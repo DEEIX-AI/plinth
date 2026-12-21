@@ -61,7 +61,6 @@ impl App {
             && (self.panels.sidebar.visible
                 || self.settings.open
                 || self.overlays.picker.open
-                || self.window.standalone_doc
                 || self.is_start_home())
         {
             self.panels.sidebar.peek = false;
@@ -224,7 +223,7 @@ impl App {
     fn place_writing_card(&mut self, shown: f32) {
         self.layout.card = Rect::default();
         self.layout.card_radius = 0.0;
-        if !self.writing_workspace() || self.window.standalone_doc || self.editor.panes.is_split() {
+        if !self.writing_workspace() || self.editor.panes.is_split() {
             return;
         }
         let tabbed = self.tab_strip_shown();
@@ -358,13 +357,12 @@ impl App {
                 .editor
                 .active()
                 .is_some_and(|d| d.reading.is_none() && d.diff.is_none());
-        let standalone = self.window.standalone_doc;
         let tabbed = self.tab_strip_shown();
         let show_doc = has_doc && self.writing_workspace();
         self.extensions.toolbar.clear();
         #[cfg(not(target_arch = "wasm32"))]
         if has_doc && !self.extensions.items.is_empty() {
-            let available = if show_doc && !standalone && tabbed && self.layout.editor.h > 120.0 {
+            let available = if show_doc && tabbed && self.layout.editor.h > 120.0 {
                 self.layout.editor.w - 96.0
             } else {
                 self.layout.tabs.w - BUTTON
@@ -381,7 +379,7 @@ impl App {
         if !show_doc && self.extensions.toolbar.is_empty() {
             return;
         }
-        if show_doc && !standalone && tabbed && l.editor.h > 120.0 {
+        if show_doc && tabbed && l.editor.h > 120.0 {
             let vh = Rect::new(l.editor.x, l.editor.y, l.editor.w, VIEW_HEADER_H);
             l.view_header = vh;
             l.editor.y += VIEW_HEADER_H;
@@ -419,10 +417,6 @@ impl App {
 
     /// 终端模块启用时，在顶栏右端留出终端面板开关按钮，标签栏让出这一块。
     fn place_terminal_button(&mut self) {
-        if self.window.standalone_doc {
-            self.layout.terminal_button = Rect::default();
-            return;
-        }
         let enabled = self.terminal_enabled();
         let share =
             self.motion.module_fx.terminal.share(enabled) * self.terminal_button_hover_share();

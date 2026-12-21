@@ -78,7 +78,7 @@ pub(crate) use settings::shortcuts::KeyEdit;
 pub use settings::{DefaultMarkdownStatus, DialogCache, SettingsState};
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
-pub use status::status_bar::{StatusItem, indent_label};
+pub use status::status_bar::{StatusItem, WindowUpdate, indent_label};
 #[allow(unused_imports)]
 pub use workspace::file_drop::DropZone;
 pub use workspace::files::{Pick, PlaceholderAction, TabBar, TabHit};
@@ -634,6 +634,7 @@ impl Hover {
                         | StatusItem::Zoom
                         | StatusItem::Backlinks,
                 )
+                | Hover::Start(StartAction::Update(_))
                 | Hover::TreeMore
                 | Hover::TreeRowAction(..)
                 | Hover::CloudBadge(_)
@@ -656,6 +657,8 @@ impl Hover {
                         | workspace::notebook::SidebarTarget::TreeMenu
                         | workspace::notebook::SidebarTarget::ViewModeToggle
                         | workspace::notebook::SidebarTarget::MoreFolders
+                        | workspace::notebook::SidebarTarget::OpenFolder
+                        | workspace::notebook::SidebarTarget::Update(_)
                         | workspace::notebook::SidebarTarget::Settings
                 )
                 | Hover::Outline(OutlineTarget::Pin)

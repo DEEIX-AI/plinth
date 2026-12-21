@@ -12,7 +12,9 @@ mod tests;
 mod writing;
 
 use super::*;
-use crate::app::{StatusEntry, StatusItem, StatusKey, StatusMotion, StatusRow, indent_label};
+use crate::app::{
+    StatusEntry, StatusItem, StatusKey, StatusMotion, StatusRow, WindowUpdate, indent_label,
+};
 use crate::icons::{Direction, UiIcon};
 
 /// 路径中相邻两段文字之间的距离（逻辑像素），箭头绘制在正中。
@@ -310,7 +312,10 @@ fn draw_content(
     }
     let p = &app.palette;
     let fade = |c: Color| c.alpha(c.a * alpha);
-    let ink = match update_button(app).filter(|_| key == StatusKey::Update) {
+    let ink = match (key == StatusKey::Update)
+        .then(|| update_button(app))
+        .flatten()
+    {
         Some(button) => button.colors(p, hovered).1,
         None => p.text_muted,
     };
@@ -348,84 +353,83 @@ fn draw_content(
 /// 状态栏上的更新按钮：按钮上写着点了会做什么，版本号、进度的细节和失败的原因在悬停提示里。
 struct UpdateButton {
     /// 按钮左端的图标。
-    icon: UpdateIcon,
+    icon: WindowUpdate,
     /// 按钮上的文字。
     label: String,
-}
-
-/// 更新按钮的图标，表示更新进行到哪一步。
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum UpdateIcon {
-    /// 找到了新版本，点了下载安装（macOS 上打开 Sparkle 的更新窗口）。
-    Download,
-    /// 正在下载，已下载的百分比。
-    Progress(u8),
-    /// 更新包已就绪，点了重启并安装。
-    Restart,
-    /// 准备更新包失败，点了重试。
-    Retry,
 }
 
 impl UpdateButton {
     /// 返回按钮的底色和文字、图标的颜色；`hovered` 为鼠标是否在按钮上。
     ///
-    /// 平时铺淡强调色，不和代码抢注意力；只有「重新启动」铺满强调色：更新要等这一步才完成。
-    /// 「更新」悬停时也铺满，表示可以点；失败时铺淡的出错色（[`UPDATE_ERROR_TINT`]）。
+    /// 就绪时保留普通更新入口的配色，失败时用淡的出错色。
     fn colors(&self, p: &Palette, hovered: bool) -> (Color, Color) {
         match self.icon {
-            UpdateIcon::Restart => (p.accent_fill, p.text_on_accent),
-            UpdateIcon::Download if hovered => (p.accent_fill, p.text_on_accent),
-            UpdateIcon::Retry => {
+            WindowUpdate::Restart | WindowUpdate::Download if hovered => {
+                (p.accent_fill, p.text_on_accent)
+            }
+            WindowUpdate::Retry => {
                 let (rest, hover) = UPDATE_ERROR_TINT;
                 (p.error.alpha(if hovered { hover } else { rest }), p.error)
             }
-            UpdateIcon::Download | UpdateIcon::Progress(_) => (p.selected, p.accent),
+            _ => (p.selected, p.accent),
         }
     }
 
     /// 以 `center` 为中心、用 `color` 绘制按钮的图标。
     fn draw_icon(&self, frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
         match self.icon {
-            UpdateIcon::Download => icons::download(frame, center, color, clip),
-            UpdateIcon::Progress(percent) => {
+            WindowUpdate::Download => icons::download(frame, center, color, clip),
+            WindowUpdate::Verifying | WindowUpdate::Progress(_) => {
+                let percent = match self.icon {
+                    WindowUpdate::Progress(p) => p,
+                    _ => 100,
+                };
                 let track = color.alpha(color.a * 0.3);
                 let fraction = f32::from(percent) / 100.0;
                 icons::progress_ring(frame, center, fraction, color, track, clip);
             }
-            UpdateIcon::Restart => icons::refresh(frame, center, color, clip),
-            UpdateIcon::Retry => icons::warning(frame, center, color, clip),
+            WindowUpdate::Restart | WindowUpdate::Restarting => {
+                icons::refresh(frame, center, color, clip)
+            }
+            WindowUpdate::Retry => icons::warning(frame, center, color, clip),
         }
     }
 }
 
-/// 返回状态栏上的更新按钮；后台检查没有找到新版本时为 `None`。
-///
-/// macOS 上下载、安装和重新启动都在 Sparkle 的窗口里进行，按钮一直是「更新」。
+/// 后台准备阶段不占用状态栏，手动更新保留原有的进度和重试入口。
 fn update_button(app: &App) -> Option<UpdateButton> {
-    use crate::plinth::UpdateState;
-    app.link.shared.update.borrow().as_ref()?;
-    let (icon, label) = match &*app.link.shared.update_state.borrow() {
-        UpdateState::Downloading(_, percent) => {
-            (UpdateIcon::Progress(*percent), format!("{percent}%"))
-        }
-        UpdateState::Verifying(_) => (
-            UpdateIcon::Progress(100),
-            t!("workspace-status-update-verifying").to_owned(),
-        ),
-        UpdateState::Ready(_) => (
-            UpdateIcon::Restart,
-            t!("workspace-status-update-restart").to_owned(),
-        ),
-        UpdateState::PrepareFailed(_) => (
-            UpdateIcon::Retry,
-            t!("workspace-status-update-retry").to_owned(),
-        ),
-        _ => (
-            UpdateIcon::Download,
-            t!("workspace-status-update").to_owned(),
-        ),
+    app.window_update().map(update_button_for)
+}
+
+fn update_button_for(icon: WindowUpdate) -> UpdateButton {
+    let label = match icon {
+        WindowUpdate::Progress(percent) => format!("{percent}%"),
+        _ => icon.title().to_owned(),
     };
-    Some(UpdateButton { icon, label })
+    UpdateButton { icon, label }
+}
+
+pub(in crate::view) fn draw_update_entry(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    update: WindowUpdate,
+) {
+    let button = update_button_for(update);
+    let hovered = update.enabled() && app.shell_hovered(rect, rect);
+    let p = &app.palette;
+    let color = if update == WindowUpdate::Retry {
+        p.error
+    } else {
+        p.accent
+    };
+    frame.rounded(rect, color.alpha(if hovered { 0.17 } else { 0.09 }), 6.0);
+    let show_label = rect.w > 26.0;
+    let icon_x = rect.x + if show_label { 13.0 } else { rect.w / 2.0 };
+    button.draw_icon(frame, (icon_x, rect.y + rect.h / 2.0), color, rect);
+    if show_label {
+        ui_text_small(frame, app, rect.x + 24.0, rect, &button.label, color, rect);
+    }
 }
 
 /// 找到新版本 `version` 时的说明：不由应用自己更新的安装写明从哪里取得。
@@ -518,9 +522,16 @@ pub(in crate::view) fn update_tooltip(app: &App) -> Option<String> {
     use crate::plinth::UpdateState;
     let version = app.link.shared.update.borrow().clone()?;
     let tip = match &*app.link.shared.update_state.borrow() {
+        UpdateState::Ready(ready) if *ready != version => return None,
+        UpdateState::Ready(_) if app.link.shared.restart_after_update.get() => {
+            t!("workspace-update-restarting").to_owned()
+        }
+        UpdateState::Ready(ready) => t!(
+            "workspace-update-restart-tip",
+            version = ready.trim_start_matches('v')
+        ),
         UpdateState::Downloading(..)
         | UpdateState::Verifying(_)
-        | UpdateState::Ready(_)
         | UpdateState::PrepareFailed(_) => {
             return Some(update_status(app).0);
         }

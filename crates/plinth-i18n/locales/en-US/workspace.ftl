@@ -371,7 +371,12 @@ workspace-tip-all-tabs = All Tabs
 ## Status bar
 
 workspace-status-spaces = Spaces: { $size }
+workspace-update-downloading = Downloading
 workspace-status-update = Update
+workspace-update-restart-tip = Restart to finish updating · v{ $version }
+workspace-update-restarting = Preparing to restart…
+workspace-update-save-first = Resolve unsaved changes or file conflicts in “{ $name }” before restarting.
+workspace-update-restart-failed = Couldn’t restart. Try again later or quit Plinth to finish updating.
 workspace-status-update-verifying = Verifying
 workspace-status-update-restart = Restart
 workspace-status-update-retry = Retry
@@ -523,6 +528,7 @@ workspace-saved = Saved { $name }
 workspace-drop-to-open = Drag a file or folder into the window to open it
 workspace-picker-unavailable = No file chooser is available. Install xdg-desktop-portal, or drag files and folders into the window to open them
 workspace-picker-failed = Couldn’t open the file chooser: { $error }
+workspace-switch-folder-changed = The destination folder changed. The current window was kept open.
 workspace-open-folder-failed = Couldn’t open folder “{ $name }”: { $error }
 workspace-recent-missing = Couldn’t find “{ $path }”; removed it from the recent list
 workspace-folder-missing = Couldn’t find “{ $path }”

@@ -70,6 +70,8 @@ pub struct Sidebar {
     pub(crate) file_mode: SidebarFileMode,
     /// 切换侧栏视图时，视图切换器中选中的一段从上一个视图滑入：记录上一个视图和动画时钟。
     pub(crate) view_slide: Option<(SidebarView, crate::app::animation::Clock)>,
+    /// 单文件窗口中按需浏览的目录。与 Editor.workspace 分离，不能注册、加载项目配置或接管保存。
+    pub(crate) parent_tree: Option<plinth_editor::Workspace>,
     pub(crate) navigation: notebook::Navigation,
     pub(crate) flat_notes: flat_list::FlatNotes,
     pub(in crate::app) reverse_name_order: bool,
@@ -96,6 +98,7 @@ impl Default for Sidebar {
             view: SidebarView::Files,
             file_mode: SidebarFileMode::Tree,
             view_slide: None,
+            parent_tree: None,
             navigation: notebook::Navigation::default(),
             flat_notes: flat_list::FlatNotes::default(),
             reverse_name_order: false,

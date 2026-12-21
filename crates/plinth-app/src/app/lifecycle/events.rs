@@ -28,7 +28,7 @@ impl ApplicationHandler<UserEvent> for App {
             let settings = self.settings.standalone;
             let standalone_doc = self.window.standalone_doc;
             let (default_w, default_h) = if standalone_doc {
-                (660.0, 880.0)
+                (900.0, 880.0)
             } else {
                 (DEFAULT_WIDTH, DEFAULT_HEIGHT)
             };
@@ -1029,6 +1029,9 @@ impl App {
         // 备份，或系统注销、关机）同样按当前内容写一次，不丢失最近的修改。
         if self.backup_pending() {
             self.back_up_for_quit();
+        }
+        if self.link.shared.restart_after_update.get() && self.closing.quit_requested {
+            self.quit_backups();
         }
         self.remember_window();
         self.save_session();

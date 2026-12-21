@@ -151,17 +151,18 @@ impl App {
     }
 
     /// 外部再次打开已经恢复的标签时应回到原文档，保留尚未落盘的内容。
-    pub(crate) fn has_open_document(&self, canonical: &Path) -> bool {
+    pub(crate) fn open_document(&self, canonical: &Path) -> Option<&plinth_editor::Document> {
         self.editor
             .documents
             .iter()
-            .any(|doc| doc.path.as_deref() == Some(canonical))
+            .find(|doc| doc.path.as_deref() == Some(canonical))
     }
 
     /// 打开 `targets` 里的文件（目录跳过：已经是本窗口的目录），`文件:行:列` 跳到该位置，再把
     /// 窗口切到前台。
     pub(crate) fn open_files(&mut self, targets: &[crate::cli::Target]) {
-        if !targets.iter().any(|t| self.is_folder(&t.path))
+        if !self.window.standalone_doc
+            && !targets.iter().any(|t| self.is_folder(&t.path))
             && let Some(first_file) = targets.first().map(|t| t.path.as_path())
         {
             let canon = plinth_config::files::canonicalize(first_file)
@@ -170,7 +171,7 @@ impl App {
                 .editor
                 .root()
                 .is_none_or(|root| !canon.starts_with(root))
-                && !self.has_open_document(&canon)
+                && self.open_document(&canon).is_none()
                 && let Some(ws_root) = self.state.recorded_workspace_for(first_file)
                 && self.writing_workspace()
                 && self
@@ -191,20 +192,11 @@ impl App {
             }
             opened_file = true;
             // 从窗口外打开的文件总在新标签里打开，不替换正在看的文件。
-            if self.writing_workspace() {
-                self.open_file_with(&target.path, false, true);
+            let new_tab = self.writing_workspace();
+            if target.line.is_none() {
+                self.open_external_file(&target.path, new_tab);
             } else {
-                self.open_path(&target.path);
-            }
-            if self.writing_workspace() && target.line.is_none() {
-                self.when_loaded(|app| {
-                    if app.editor.active().is_some_and(|doc| {
-                        doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
-                            && doc.preview_mode() != plinth_editor::PreviewMode::Preview
-                    }) {
-                        app.set_preview_mode(plinth_editor::PreviewMode::Preview);
-                    }
-                });
+                self.open_file_with(&target.path, false, new_tab);
             }
             self.note_opened_file(&target.path);
             if let Some(line) = target.line {
@@ -389,7 +381,7 @@ impl App {
     ///
     /// 写作工作区收起侧栏且仅余单个未固定文档时，即使设为「始终显示」也收敛为单行极简顶栏。
     pub(crate) fn tab_strip_shown(&self) -> bool {
-        if self.window.standalone_doc || self.editor.tabs().is_empty() {
+        if self.editor.tabs().is_empty() {
             return false;
         }
         let multi_needed = self.editor.tab_count() > 1
@@ -441,13 +433,6 @@ impl App {
 
     /// 当前生效的状态栏显示模式（隐藏 / 底部通栏 / 悬浮胶囊）。
     pub(crate) fn status_bar_mode(&self) -> plinth_config::StatusBarMode {
-        if self.window.standalone_doc {
-            return if self.window.standalone_status_bar {
-                plinth_config::StatusBarMode::Floating
-            } else {
-                plinth_config::StatusBarMode::Hidden
-            };
-        }
         #[cfg(test)]
         if self.panels.sidebar.legacy_chrome && self.config.status_bar_mode.is_none() {
             return if self.config.status_bar != Some(false) {
@@ -691,10 +676,8 @@ pub struct WindowState {
     #[cfg(target_os = "macos")]
     pub(in crate::app) vibrancy: crate::macos::SidebarVibrancy,
     pub(in crate::app) always_on_top: bool,
-    /// 是否为双击单篇文档打开的纯净独立文档窗口（默认隐藏侧栏、标签栏与状态栏）。
+    /// 外部文件使用普通编辑界面，窗口位置和工作区现场分开保存。
     pub(crate) standalone_doc: bool,
-    /// 纯净独立文档窗口内按当前窗口临时开关底部状态栏（不写入全局配置）。
-    pub(crate) standalone_status_bar: bool,
     /// 是否由应用绘制标题栏和窗口按钮（见 `lifecycle::title_bar`）。
     pub(crate) controls: bool,
     /// 非 macOS 桌面端是否显示左上角主菜单按钮并响应单按 `Alt` 呼出。
@@ -732,7 +715,6 @@ impl Default for WindowState {
             vibrancy: Default::default(),
             always_on_top: false,
             standalone_doc: false,
-            standalone_status_bar: false,
             controls: false,
             app_menu: false,
             focused: true,

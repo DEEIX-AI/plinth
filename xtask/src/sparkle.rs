@@ -157,8 +157,8 @@ impl UpdateConfig {
     ///
     /// 应用按时自行检查（`SUEnableAutomaticChecks` 为 false），检查时按当前选择的发布通道并发请求
     /// 该通道下的 appcast 镜像。只安装与公钥签名匹配的更新，appcast 本身也必须签名
-    /// （`SURequireSignedFeed`），解压前校验（`SUVerifyUpdateBeforeExtraction`），不提供自动下载并安装的选项
-    /// （`SUAllowsAutomaticUpdates`）。
+    /// （`SURequireSignedFeed`），解压前校验（`SUVerifyUpdateBeforeExtraction`）。定时检查由 Plinth 控制，
+    /// Sparkle 默认在后台准备更新，退出时安装。
     ///
     /// `arch` 是应用的架构，取 `arm64` 或 `x86_64`；两种架构各有一份 appcast，见 [`feed_url`]。
     pub fn plist_entries(&self, arch: &str) -> String {
@@ -204,7 +204,8 @@ impl UpdateConfig {
         };
         let first = feed_url(&self.channels[0].1, arch);
         format!(
-            "\t<key>SUAllowsAutomaticUpdates</key>\n\t<false/>\n\
+            "\t<key>SUAllowsAutomaticUpdates</key>\n\t<true/>\n\
+             \t<key>SUAutomaticallyUpdate</key>\n\t<true/>\n\
              \t<key>SUEnableAutomaticChecks</key>\n\t<false/>\n\
              \t<key>SUFeedURL</key>\n\t<string>{}</string>\n\
              \t<key>SUPublicEDKey</key>\n\t<string>{}</string>\n\

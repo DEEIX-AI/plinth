@@ -53,8 +53,8 @@ impl SaveChoice {
 pub struct SavePrompt {
     /// 要执行的关闭请求。
     pub request: CloseRequest,
-    /// 有未保存修改、需要询问的文档，按保存顺序排列。
-    pub dirty: Vec<DocumentId>,
+    /// 询问时的文档和版本，按保存顺序排列。
+    pub dirty: Vec<(DocumentId, u64)>,
 }
 
 impl App {
@@ -74,11 +74,7 @@ impl App {
         if self.editor.root() == Some(folder.as_path()) {
             return false;
         }
-        if let Some(key) = self.link.shared.window_with(&folder, self.link.key) {
-            for target in targets {
-                let open = crate::plinth::Request::OpenFileIn(key, target.path.clone());
-                self.link.shared.request(open);
-            }
+        if self.forward_files(&folder, targets) {
             return true;
         }
         if self.closing_pending() {
@@ -86,6 +82,18 @@ impl App {
             return true;
         }
         false
+    }
+
+    fn forward_files(&self, folder: &Path, targets: &[crate::cli::Target]) -> bool {
+        let Some(key) = self.link.shared.window_with(folder, self.link.key) else {
+            return false;
+        };
+        for target in targets {
+            self.link
+                .shared
+                .request(crate::plinth::Request::OpenFileIn(key, target.path.clone()));
+        }
+        true
     }
 
     /// 关闭第 `index` 个标签；有未保存的修改时先询问。
@@ -233,7 +241,25 @@ impl App {
         if self.closing.prompt.is_some() {
             return;
         }
-        if self.writing_workspace() && self.effective_auto_save() != plinth_config::AutoSave::Off {
+        let restarting =
+            request == CloseRequest::Quit && self.link.shared.restart_after_update.get();
+        let flush =
+            self.writing_workspace() && self.effective_auto_save() != plinth_config::AutoSave::Off;
+        if restarting {
+            // 写作窗口的自动保存已在写入前检查磁盘，其他窗口在弹出保存提示前检查。
+            for doc in &mut self.editor.documents {
+                if doc.in_conflict()
+                    || (!flush
+                        && doc.is_dirty()
+                        && (doc.check_overwrite() || doc.deleted_on_disk()))
+                {
+                    let id = doc.id;
+                    self.block_update_restart(id);
+                    return;
+                }
+            }
+        }
+        if flush {
             let named: Vec<_> = self
                 .editor
                 .documents
@@ -246,7 +272,10 @@ impl App {
                 .map(|doc| doc.id)
                 .collect();
             for id in named {
-                self.flush_writing_document(id);
+                if !self.flush_writing_document(id) && restarting {
+                    self.block_update_restart(id);
+                    return;
+                }
             }
         }
 
@@ -261,11 +290,11 @@ impl App {
             }
             _ => Default::default(),
         };
-        let dirty: Vec<DocumentId> = self
+        let dirty: Vec<_> = self
             .editor
             .documents
             .iter()
-            .filter(|d| d.is_dirty() && !backed_up.contains(&d.id))
+            .filter(|d| d.is_dirty() && (restarting || !backed_up.contains(&d.id)))
             .filter(|d| match &request {
                 // 其他窗格里还开着的文档只是去掉这里的标签，不用询问。
                 CloseRequest::Tabs(ids) => {
@@ -276,7 +305,7 @@ impl App {
                 | CloseRequest::Switch(_)
                 | CloseRequest::CloseFolder => true,
             })
-            .map(|d| d.id)
+            .map(|d| (d.id, d.revision))
             .collect();
 
         // 没有修改的标签先关闭，只有剩下的才需要询问。
@@ -285,10 +314,10 @@ impl App {
                 let clean: Vec<_> = ids
                     .iter()
                     .copied()
-                    .filter(|id| !dirty.contains(id))
+                    .filter(|id| !dirty.iter().any(|(dirty, _)| dirty == id))
                     .collect();
                 self.remove_tabs(&clean);
-                CloseRequest::Tabs(dirty.clone())
+                CloseRequest::Tabs(dirty.iter().map(|&(id, _)| id).collect())
             }
             other => other,
         };
@@ -312,7 +341,7 @@ impl App {
         let names: Vec<String> = prompt
             .dirty
             .iter()
-            .filter_map(|&id| self.editor.document(id))
+            .filter_map(|&(id, _)| self.editor.document(id))
             .map(|d| d.name().into_owned())
             .collect();
 
@@ -373,7 +402,21 @@ impl App {
         match choice {
             SaveChoice::Cancel => self.closing.pending_open = None,
             SaveChoice::Discard => {
-                self.archive_discarded_drafts(&prompt.dirty);
+                let ids: Vec<_> = prompt.dirty.iter().map(|&(id, _)| id).collect();
+                if prompt.request == CloseRequest::Quit
+                    && self.link.shared.restart_after_update.get()
+                {
+                    if let Some(&(id, _)) = prompt.dirty.iter().find(|&&(id, revision)| {
+                        self.editor
+                            .document(id)
+                            .is_some_and(|doc| doc.revision != revision)
+                    }) {
+                        self.block_update_restart(id);
+                        return;
+                    }
+                    self.closing.restart_discard = prompt.dirty;
+                }
+                self.archive_discarded_drafts(&ids);
                 self.finish_close(prompt.request);
             }
             SaveChoice::Save => self.save_then_close(prompt),
@@ -382,13 +425,34 @@ impl App {
         self.request_redraw();
     }
 
+    fn block_update_restart(&mut self, id: DocumentId) {
+        self.raise();
+        if let Some(doc) = self.editor.document(id) {
+            let name = doc.name();
+            self.flash(t!("workspace-update-save-first", name = name.as_ref()));
+        }
+    }
+
+    /// 其他窗口等待保存确认期间，之前确认过的文档也可能再次被编辑。
+    pub(crate) fn still_ready_to_restart(&mut self) -> bool {
+        self.wait_for_saves();
+        if let Some(doc) = self.editor.documents.iter().find(|d| {
+            d.in_conflict()
+                || (d.is_dirty() && !self.closing.restart_discard.contains(&(d.id, d.revision)))
+        }) {
+            self.block_update_restart(doc.id);
+            return false;
+        }
+        self.closing.quit_requested
+    }
+
     /// 按顺序保存 `prompt.dirty` 中的文档，全部保存后再执行关闭。
     ///
     /// 遇到未命名的文档时弹出「另存为」面板，选好路径后由 `on_picked` 回到这里；开启了保存时
     /// 格式化的文档先格式化，格式化并保存完成后由 `save_with_note` 回到这里。保存失败时中止，
     /// 不关闭。
     pub(in crate::app) fn save_then_close(&mut self, mut prompt: SavePrompt) {
-        while let Some(&id) = prompt.dirty.first() {
+        while let Some(&(id, _)) = prompt.dirty.first() {
             let Some(doc) = self.editor.document(id).filter(|d| d.is_dirty()) else {
                 prompt.dirty.remove(0);
                 continue;
@@ -397,6 +461,13 @@ impl App {
             if doc.path.is_none() {
                 self.closing.continuation = Some(prompt);
                 self.pick(Pick::SaveAs(id));
+                return;
+            }
+            if prompt.request == CloseRequest::Quit
+                && self.link.shared.restart_after_update.get()
+                && doc.deleted_on_disk()
+            {
+                self.block_update_restart(id);
                 return;
             }
             if !self.save_document(id, None) {
@@ -413,27 +484,59 @@ impl App {
         match request {
             CloseRequest::Tabs(ids) => {
                 self.remove_tabs(&ids);
+                if self.is_start_home() {
+                    // 下一个操作可能直接接管工作区，不能等下一轮定时备份才清理已确认的草稿。
+                    self.discard_folder_backups();
+                }
                 self.ensure_default_home_tab();
             }
             // 退出时不关闭标签：退出前还需要把标签记入现场。
             CloseRequest::Quit => {
-                self.quit_backups();
+                // 其他窗口或安装程序仍可能取消重启，等真正退出时再清理恢复副本。
+                if !self.link.shared.restart_after_update.get() {
+                    self.quit_backups();
+                }
                 self.closing.quit_requested = true;
             }
             CloseRequest::CloseWindow => self.close_window_now(),
             CloseRequest::Switch(folder) => {
+                // 等待保存或终端确认期间，目录可能已被移动，或已在另一个窗口打开。
+                let pending = self
+                    .closing
+                    .pending_open
+                    .take()
+                    .filter(|(to, _)| to == &folder);
+                if self.focus_window_with(&folder) {
+                    if let Some((_, targets)) = pending {
+                        self.forward_files(&folder, &targets);
+                    }
+                    return;
+                }
+                let Some(workspace) = self.prepare_folder(&folder) else {
+                    return;
+                };
+                if workspace.root != folder {
+                    self.notify(
+                        NoticeKind::Warning,
+                        t!("workspace-switch-folder-changed").to_owned(),
+                    );
+                    return;
+                }
                 if self.editor.workspace.is_some() {
                     self.quit_backups();
                     self.remember_session();
                     self.leave_backups_on_disk();
+                } else {
+                    // 无目录窗口的修改已逐项确认。换锁前清掉自己的备份，避免延迟删除其他窗口的草稿。
+                    self.discard_folder_backups();
+                    if self.window.standalone_doc {
+                        self.remember_window();
+                    }
                 }
                 self.remove_all_tabs();
                 self.close_all_terminal_tabs();
-                self.open_folder_now(&folder);
-                if let Some((to, targets)) = self.closing.pending_open.take()
-                    && to == folder
-                    && self.editor.root() == Some(folder.as_path())
-                {
+                self.open_prepared_folder(workspace, true);
+                if let Some((_, targets)) = pending {
                     self.open_files(&targets);
                 }
             }
@@ -517,6 +620,9 @@ impl App {
             if let Some(index) = return_to.and_then(|id| self.editor.index_of(id)) {
                 self.activate_tab(index);
             } else {
+                if self.window.standalone_doc {
+                    self.reveal_active();
+                }
                 self.relayout();
                 self.request_redraw();
             }
@@ -595,6 +701,8 @@ impl App {
                 self.focus = Focus::Editor;
             }
             if self.is_start_home() {
+                // 保留独立窗口的会话归属，避免从空白页退出时清空上一次工作区。
+                self.clear_parent_tree();
                 self.set_sidebar(false);
                 if self.focus_in_sidebar() || self.focus == Focus::Outline {
                     self.focus = Focus::Editor;
@@ -620,6 +728,9 @@ impl App {
         self.close_empty_editor_tools();
         self.drop_empty_pane();
         self.forget_closed_panes();
+        if self.window.standalone_doc {
+            self.reveal_active();
+        }
         self.relayout();
         self.request_redraw();
         Some(doc)
@@ -845,6 +956,8 @@ pub(crate) enum TransferredTab {
 /// 关闭与退出流程的状态：进行中的保存确认、终端确认，以及是否已可以退出。
 #[derive(Default)]
 pub struct Closing {
+    /// 仅允许丢弃用户在本次更新重启中明确放弃的版本。
+    pub(crate) restart_discard: Vec<(DocumentId, u64)>,
     /// 正在询问「要保存修改吗」。
     pub(crate) prompt: Option<SavePrompt>,
     /// 已选择「保存」、正在等待另存为面板：保存完成后继续处理余下的步骤。
@@ -861,4 +974,15 @@ pub struct Closing {
     ///
     /// 先打开的话，文件会打开在旧目录里，确认切换时又随旧目录的标签一起关掉。
     pub(crate) pending_open: Option<(PathBuf, Vec<crate::cli::Target>)>,
+}
+
+impl Closing {
+    pub(crate) fn cancel_restart(&mut self) {
+        self.restart_discard.clear();
+        // 面板的回调可能稍后才到。只撤回退出请求，不影响普通的关标签或另存为。
+        self.prompt.take_if(|p| p.request == CloseRequest::Quit);
+        self.continuation
+            .take_if(|p| p.request == CloseRequest::Quit);
+        self.confirming.take_if(|r| *r == CloseRequest::Quit);
+    }
 }

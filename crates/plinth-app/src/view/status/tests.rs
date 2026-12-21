@@ -38,11 +38,26 @@ fn update_progress_is_not_permission_to_restart() {
     set(UpdateState::Ready("0.1.0".into()));
     let (ready, _) = update_status(&app);
     assert_eq!(ready, t!("settings-updates-ready", version = "0.1.0"));
-    assert_eq!(update_tooltip(&app), Some(ready));
+    let tip = update_tooltip(&app).unwrap();
+    assert_eq!(tip, t!("workspace-update-restart-tip", version = "0.1.0"));
     let restart = t!("workspace-status-update-restart");
-    assert_eq!(update_button(&app).unwrap().label, restart);
+    assert_eq!(
+        update_button(&app).unwrap().label,
+        t!("workspace-status-update")
+    );
     assert_eq!(app.settings_update_action(), Some(restart));
     assert!(!app.can_check_updates());
+    app.link.shared.restart_after_update.set(true);
+    assert_eq!(app.settings_update_action(), None);
+    assert!(!app.window_update().unwrap().enabled());
+    assert_eq!(
+        update_tooltip(&app).unwrap(),
+        t!("workspace-update-restarting")
+    );
+    app.link.shared.restart_after_update.set(false);
+    set(UpdateState::Ready("0.1.1".into()));
+    assert!(app.window_update().is_none());
+    assert!(update_tooltip(&app).is_none());
 }
 
 #[test]

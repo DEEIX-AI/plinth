@@ -1,15 +1,15 @@
-//! 应用内更新：运行时加载应用包里的 Sparkle，检查更新交给它，由它显示更新窗口、下载和替换应用。
+//! 应用内更新：由 Sparkle 下载、验证并在退出时替换应用，手动检查沿用原生窗口。
 //!
 //! 主程序不链接 Sparkle：从 `Contents/Frameworks/Sparkle.framework` 加载；没有框架（例如
 //! `cargo run`）、`Info.plist` 里没有更新通道（`PlinthUpdateFeeds`）时不启用。检查由应用自己安排
 //! （启动后 [`FIRST_CHECK`] 秒、之后每 [`CHECK_INTERVAL`] 秒）；后台检查找到新版本时不显示窗口，
-//! 由 `found` 在状态栏上提示。
+//! 准备完成后由 `install_on_quit` 提供立即重启入口。
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 
-use block2::RcBlock;
+use block2::{Block, RcBlock};
 use ed25519_dalek::VerifyingKey;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, ClassBuilder, Sel};
@@ -49,15 +49,39 @@ struct Updater {
     bundle_key: VerifyingKey,
     /// 上一次比出来的通道；还没比过或切换通道后用当前通道列表的第一个。
     feed: Option<String>,
-    /// 正在同时请求各通道。
-    racing: bool,
-    /// 发起本轮并发请求时所使用的解析后发布通道（用于在切换通道时丢弃过期结果）。
-    racing_channel: Option<UpdateChannel>,
+    /// 仅在本次 Sparkle 会话选择「稍后提醒」后保留，切换通道即作废。
+    remind_later: Option<String>,
+    /// Sparkle 已安排正常退出时安装。只有它给出的这个回调能要求立即重启。
+    ready: Option<(String, RcBlock<dyn Fn()>)>,
+    preflight: Option<Preflight>,
+}
+
+struct Preflight {
+    /// 复用回调令牌，切回原通道时也不能接受旧请求。
+    id: u64,
     /// 发起手动检查的窗口。自动检查合并进来时不能抹掉它。
     requester: Option<WindowKey>,
 }
 
 impl Updater {
+    fn session_active(&self) -> bool {
+        // SAFETY: 控制器持有其 SPUUpdater，两个只读属性均在主线程读取。
+        unsafe {
+            let updater: *mut AnyObject = msg_send![&*self.controller, updater];
+            let active: Bool = msg_send![updater, sessionInProgress];
+            active.as_bool()
+        }
+    }
+
+    fn can_check(&self) -> bool {
+        // SAFETY: 只在主线程读取 SPUUpdater 的公开属性。
+        unsafe {
+            let updater: *mut AnyObject = msg_send![&*self.controller, updater];
+            let can_check: Bool = msg_send![updater, canCheckForUpdates];
+            self.ready.is_none() && can_check.as_bool()
+        }
+    }
+
     fn resolved_channel(&self) -> Option<UpdateChannel> {
         resolve_available_channel(
             self.channel,
@@ -89,7 +113,7 @@ struct Hooks {
 thread_local! {
     static UPDATER: RefCell<Option<Updater>> = const { RefCell::new(None) };
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
-    static PENDING_CHANNEL: Cell<Option<UpdateChannel>> = const { Cell::new(None) };
+    static PREFERENCES: Cell<Option<(UpdateChannel, bool)>> = const { Cell::new(None) };
 }
 
 const CHANNEL_STABLE: u8 = 0;
@@ -116,32 +140,33 @@ fn active_channel() -> UpdateChannel {
 /// 切换应用内更新检查使用的版本通道（稳定版 / 测试版）。
 ///
 /// 只能在主线程调用；若尚未初始化更新器，则暂存选择待 [`start`] 读取。
-pub fn set_channel(channel: UpdateChannel) {
-    PENDING_CHANNEL.set(Some(channel));
-    enum Effect {
-        Idle,
-        Unchanged,
-    }
-    let effect = UPDATER.with_borrow_mut(|updater| {
+pub fn configure(channel: UpdateChannel, automatic: bool) {
+    PREFERENCES.set(Some((channel, automatic)));
+    let reset = UPDATER.with_borrow_mut(|updater| {
         let Some(updater) = updater.as_mut() else {
             store_active_channel(channel);
-            return Effect::Unchanged;
+            return false;
         };
         if updater.channel == channel {
-            return Effect::Unchanged;
+            return !automatic
+                && updater
+                    .preflight
+                    .take_if(|p| p.requester.is_none())
+                    .is_some();
         }
+        if updater.ready.is_some() || updater.session_active() {
+            return false;
+        }
+        updater.preflight = None;
         updater.channel = channel;
+        updater.remind_later = None;
         updater.feed = None;
         if let Some(resolved) = updater.resolved_channel() {
             store_active_channel(resolved);
         }
-        if updater.racing {
-            Effect::Unchanged
-        } else {
-            Effect::Idle
-        }
+        true
     });
-    if matches!(effect, Effect::Idle) {
+    if reset {
         report(UpdateState::Idle);
         notify(None);
     }
@@ -227,8 +252,9 @@ pub fn start(
         tick: Box::new(tick),
         manual: Box::new(manual),
     }));
-    let channel = PENDING_CHANNEL
+    let channel = PREFERENCES
         .get()
+        .map(|(channel, _)| channel)
         .unwrap_or_else(|| UpdateChannel::for_version(plinth_version::VERSION));
     let resolved =
         resolve_available_channel(channel, !stable_feeds.is_empty(), !beta_feeds.is_empty())
@@ -242,9 +268,9 @@ pub fn start(
         channel,
         bundle_key,
         feed: None,
-        racing: false,
-        racing_channel: None,
-        requester: None,
+        remind_later: None,
+        ready: None,
+        preflight: None,
     }));
     report(UpdateState::Idle);
     true
@@ -255,14 +281,51 @@ pub fn available() -> bool {
     UPDATER.with_borrow(Option::is_some)
 }
 
+/// Sparkle 接手后不能撤回一个已安排的安装，也不能把当前会话切换到另一条源。
+pub fn locked_channel() -> Option<UpdateChannel> {
+    UPDATER.with_borrow(|u| {
+        let u = u.as_ref()?;
+        (u.ready.is_some() || u.session_active()).then_some(u.channel)
+    })
+}
+
+pub fn can_check() -> bool {
+    UPDATER.with_borrow(|u| u.as_ref().is_none_or(Updater::can_check))
+}
+
+/// 仅在文档窗口全部同意退出后调用。Sparkle 异步请求 `AppKit` 退出，之前须保持事件循环运行。
+pub fn restart_for_update(version: &str) -> bool {
+    let handler = UPDATER.with_borrow(|u| {
+        let (prepared, handler) = u.as_ref()?.ready.as_ref()?;
+        (prepared == version).then(|| handler.clone())
+    });
+    let Some(handler) = handler else { return false };
+    handler.call(());
+    true
+}
+
 /// 检查更新：先同时请求各通道的 appcast，比出来以后交给 Sparkle 或手动退回引导。
 ///
 /// 手动检查在预检失败时通知发起窗口，成功后由 Sparkle 提示。定时检查不弹窗。
 pub fn check(requester: Option<WindowKey>) {
+    if locked_channel().is_some() {
+        // 将已推迟的原生提示带到前台，不再预检，避免覆盖正在安装的版本。
+        if requester.is_some() && can_check() {
+            let controller = UPDATER.with_borrow(|u| u.as_ref().map(|u| u.controller.clone()));
+            if let Some(controller) = controller {
+                show_native(&controller);
+            }
+        }
+        return;
+    }
+    // 会话期间由外部配置指定的通道，最迟在下一次检查前应用。
+    if let Some((channel, automatic)) = PREFERENCES.get() {
+        configure(channel, automatic);
+    }
     let start = UPDATER.with_borrow_mut(|updater| {
         let updater = updater.as_mut()?;
-        updater.requester = requester.or(updater.requester);
-        if updater.racing {
+        if let Some(pending) = &mut updater.preflight {
+            pending.requester = requester.or(pending.requester);
             return None;
         }
         let resolved = updater.resolved_channel()?;
@@ -270,15 +333,24 @@ pub fn check(requester: Option<WindowKey>) {
         if feeds.is_empty() {
             return None;
         }
-        updater.racing = true;
-        updater.racing_channel = Some(resolved);
+        let id = RACE_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+        updater.preflight = Some(Preflight { id, requester });
         store_active_channel(resolved);
         let delegate = Retained::as_ptr(&updater.delegate) as usize;
-        Some((feeds, resolved, updater.bundle_key, delegate))
+        Some((feeds, resolved, updater.bundle_key, delegate, id))
     });
-    if let Some((feeds, channel, bundle_key, delegate)) = start {
+    if let Some((feeds, channel, bundle_key, delegate, id)) = start {
+        notify(None);
         report(UpdateState::Checking);
-        race(feeds, channel, bundle_key, delegate);
+        race(feeds, channel, bundle_key, delegate, id);
+    }
+}
+
+fn show_native(controller: &AnyObject) {
+    // SAFETY: 主线程调用控制器的公开方法，不持有 UPDATER 的借用，允许同步回调。
+    unsafe {
+        let nil: *mut AnyObject = std::ptr::null_mut();
+        let () = msg_send![controller, checkForUpdates: nil];
     }
 }
 
@@ -346,7 +418,13 @@ fn classify_appcast_response(
 /// 并发请求 `feeds`，优先将本组验证通过的清单送回主线程（`plinthRaced:`）。
 ///
 /// `delegate` 是委托对象的地址：委托活到进程结束，后台线程上的回调只拿它发消息回主线程。
-fn race(feeds: Vec<String>, channel: UpdateChannel, bundle_key: VerifyingKey, delegate: usize) {
+fn race(
+    feeds: Vec<String>,
+    channel: UpdateChannel,
+    bundle_key: VerifyingKey,
+    delegate: usize,
+    id: u64,
+) {
     let state = Arc::new(Mutex::new(Race {
         left: feeds.len(),
         ..Race::default()
@@ -358,14 +436,14 @@ fn race(feeds: Vec<String>, channel: UpdateChannel, bundle_key: VerifyingKey, de
     unsafe {
         let session: *mut AnyObject = msg_send![class!(NSURLSession), sharedSession];
         let Some(session) = session.as_ref() else {
-            return finish(delegate, Err(Failure::Network));
+            return finish(delegate, id, Err(Failure::Network));
         };
         for feed in feeds {
             let url = ns_string(&feed)
                 .map(|s| -> *mut AnyObject { msg_send![class!(NSURL), URLWithString: &*s] })
                 .filter(|url| !url.is_null());
             let Some(url) = url else {
-                settle(&state, delegate, Err(Failure::Invalid));
+                settle(&state, delegate, id, Err(Failure::Invalid));
                 continue;
             };
             // NSURLRequestReloadIgnoringLocalCacheData = 1：每次都取最新的 appcast。
@@ -376,7 +454,7 @@ fn race(feeds: Vec<String>, channel: UpdateChannel, bundle_key: VerifyingKey, de
                 timeoutInterval: FEED_TIMEOUT
             ];
             if request.is_null() {
-                settle(&state, delegate, Err(Failure::Invalid));
+                settle(&state, delegate, id, Err(Failure::Invalid));
                 continue;
             }
             let pending = Arc::clone(&state);
@@ -389,7 +467,7 @@ fn race(feeds: Vec<String>, channel: UpdateChannel, bundle_key: VerifyingKey, de
                     } else {
                         Err(Failure::Network)
                     };
-                    settle(&pending, delegate, outcome);
+                    settle(&pending, delegate, id, outcome);
                 },
             );
             let task: *mut AnyObject =
@@ -397,24 +475,23 @@ fn race(feeds: Vec<String>, channel: UpdateChannel, bundle_key: VerifyingKey, de
             if let Some(task) = task.as_ref() {
                 let () = msg_send![task, resume];
             } else {
-                settle(&state, delegate, Err(Failure::Network));
+                settle(&state, delegate, id, Err(Failure::Network));
             }
         }
     }
 
-    fn settle(state: &Mutex<Race>, delegate: usize, outcome: RaceOutcome) {
+    fn settle(state: &Mutex<Race>, delegate: usize, id: u64, outcome: RaceOutcome) {
         let result = state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .settle(outcome);
         if let Some(result) = result {
-            finish(delegate, result);
+            finish(delegate, id, result);
         }
     }
 
     /// 把结果登记并把令牌送回主线程上的委托。
-    fn finish(delegate: usize, outcome: RaceOutcome) {
-        let id = RACE_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+    fn finish(delegate: usize, id: u64, outcome: RaceOutcome) {
         if let Ok(mut results) = RACE_RESULTS.lock() {
             results.push((id, outcome));
         }
@@ -566,6 +643,29 @@ fn delegate_class() -> Option<&'static AnyClass> {
         extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject) -> isize;
     type One = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
     type Two = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject);
+    type Proceed = extern "C-unwind" fn(
+        *mut AnyObject,
+        Sel,
+        *mut AnyObject,
+        *mut AnyObject,
+        isize,
+        *mut *mut AnyObject,
+    ) -> Bool;
+    type OnQuit = extern "C-unwind" fn(
+        *mut AnyObject,
+        Sel,
+        *mut AnyObject,
+        *mut AnyObject,
+        *mut Block<dyn Fn()>,
+    ) -> Bool;
+    type Choice = extern "C-unwind" fn(
+        *mut AnyObject,
+        Sel,
+        *mut AnyObject,
+        isize,
+        *mut AnyObject,
+        *mut AnyObject,
+    );
     type None0 = extern "C-unwind" fn(*mut AnyObject, Sel);
     // SAFETY: 每个 `extern "C-unwind"` 函数的参数依次为 self、_cmd 与对应 Objective-C 方法声明的
     // 其余参数，返回类型也一致（例如 `feed_url` 返回 NSString）；方法都在 `builder.register()`
@@ -597,7 +697,19 @@ fn delegate_class() -> Option<&'static AnyClass> {
             sel!(standardUserDriverWillFinishUpdateSession),
             finished as None0,
         );
+        builder.add_method(
+            sel!(updater:userDidMakeChoice:forUpdate:state:),
+            user_choice as Choice,
+        );
         builder.add_method(sel!(updater:didFindValidUpdate:), found_update as Two);
+        builder.add_method(
+            sel!(updater:shouldProceedWithUpdate:updateCheck:error:),
+            should_proceed as Proceed,
+        );
+        builder.add_method(
+            sel!(updater:willInstallUpdateOnQuit:immediateInstallationBlock:),
+            install_on_quit as OnQuit,
+        );
         builder.add_method(sel!(updaterDidNotFindUpdate:), no_update as One);
         builder.add_method(sel!(updater:didAbortWithError:), aborted as Two);
         builder.add_method(sel!(plinthTick:), tick as One);
@@ -672,7 +784,7 @@ extern "C-unwind" fn show_scheduled(
     Bool::NO
 }
 
-/// Sparkle 即将显示一个更新：由应用处理的（后台检查找到的）不显示窗口，只在状态栏上提示版本号。
+/// Sparkle 即将显示一个更新：由应用处理的（后台检查找到的）不显示窗口，在主窗口显示入口。
 extern "C-unwind" fn will_show(
     _this: *mut AnyObject,
     _cmd: Sel,
@@ -703,12 +815,114 @@ extern "C-unwind" fn attended(_this: *mut AnyObject, _cmd: Sel, _update: *mut An
     notify(None);
 }
 
-/// 这一轮更新结束（装了、跳过了或关掉了）：收起状态栏上的提示。
-extern "C-unwind" fn finished(_this: *mut AnyObject, _cmd: Sel) {
-    notify(None);
+// SPUUserUpdateState.h 中的两个 NSInteger 枚举。安装阶段的推迟表示退出时安装。
+const CHOICE_DISMISS: isize = 2;
+
+fn remind_later(choice: isize, stage: Option<isize>) -> bool {
+    choice == CHOICE_DISMISS && matches!(stage, Some(0 | 1))
 }
 
-/// 找到了可以装的新版本。
+extern "C-unwind" fn user_choice(
+    _this: *mut AnyObject,
+    _cmd: Sel,
+    _updater: *mut AnyObject,
+    choice: isize,
+    item: *mut AnyObject,
+    state: *mut AnyObject,
+) {
+    // SAFETY: Sparkle 保证 SPUUserUpdateState 在本次回调中有效，stage 为 NSInteger。
+    let stage = unsafe { state.as_ref().map(|s| -> isize { msg_send![s, stage] }) };
+    UPDATER.with_borrow_mut(|updater| {
+        if let Some(updater) = updater {
+            updater.remind_later = if updater.feed.is_some() && remind_later(choice, stage) {
+                version_of(item)
+            } else {
+                None
+            };
+        }
+    });
+}
+
+/// 用户选择稍后提醒时，原生窗口关闭后仍可从主窗口重新进入。
+extern "C-unwind" fn finished(_this: *mut AnyObject, _cmd: Sel) {
+    let reminder = UPDATER.with_borrow_mut(|u| u.as_mut()?.remind_later.take());
+    notify(reminder);
+}
+
+/// Sparkle 会重新请求清单。在下载前复核后台检查权限和实际选中的版本。
+extern "C-unwind" fn should_proceed(
+    _this: *mut AnyObject,
+    _cmd: Sel,
+    _updater: *mut AnyObject,
+    item: *mut AnyObject,
+    check: isize,
+    error: *mut *mut AnyObject,
+) -> Bool {
+    const BACKGROUND: isize = 1; // SPUUpdateCheckUpdatesInBackground
+    if check != BACKGROUND {
+        return Bool::YES;
+    }
+    let allowed = UPDATER.with_borrow(|u| {
+        u.as_ref()
+            .is_some_and(|u| PREFERENCES.get() == Some((u.channel, true)))
+    });
+    // SAFETY: Sparkle 在委托调用期间提供有效的 SUAppcastItem 和可选的 NSError 输出指针。
+    unsafe {
+        let version: *mut AnyObject = msg_send![item, versionString];
+        if allowed
+            && version
+                .as_ref()
+                .and_then(|v| rust_string(v))
+                .is_some_and(|v| {
+                    offer_update(&v, plinth_version::VERSION, active_channel())
+                        && !is_core_downgrade(&v, plinth_version::VERSION)
+                })
+        {
+            return Bool::YES;
+        }
+        if let Some(out) = error.as_mut()
+            && let Some(domain) = ns_string("NSCocoaErrorDomain")
+        {
+            let nil: *mut AnyObject = std::ptr::null_mut();
+            *out = msg_send![class!(NSError), errorWithDomain: &*domain, code: USER_CANCELLED, userInfo: nil];
+        }
+    }
+    Bool::NO
+}
+
+const USER_CANCELLED: isize = 3072; // NSUserCancelledError
+
+/// Sparkle 完成校验和安装准备后才调用。返回 YES 让它保留会话，普通退出照常安装。
+extern "C-unwind" fn install_on_quit(
+    _this: *mut AnyObject,
+    _cmd: Sel,
+    _updater: *mut AnyObject,
+    item: *mut AnyObject,
+    handler: *mut Block<dyn Fn()>,
+) -> Bool {
+    let Some(version) = version_of(item).filter(|v| !v.is_empty()) else {
+        return Bool::NO;
+    };
+    // SAFETY: Sparkle 在本次委托调用中传入有效的 void (^)(void)，跨调用保存必须复制。
+    let Some(handler) = (unsafe { RcBlock::copy(handler) }) else {
+        return Bool::NO;
+    };
+    let accepted = UPDATER.with_borrow_mut(|u| {
+        let Some(u) = u else { return false };
+        if u.feed.is_none() {
+            return false;
+        }
+        u.remind_later = None;
+        u.ready = Some((version.clone(), handler));
+        true
+    });
+    if accepted {
+        report(UpdateState::Ready(version));
+    }
+    Bool::new(accepted)
+}
+
+/// 找到新版本还不能立即安装，不在此处发送主窗口提示。
 extern "C-unwind" fn found_update(
     _this: *mut AnyObject,
     _cmd: Sel,
@@ -720,6 +934,7 @@ extern "C-unwind" fn found_update(
 
 /// 已是最新版本。
 extern "C-unwind" fn no_update(_this: *mut AnyObject, _cmd: Sel, _updater: *mut AnyObject) {
+    notify(None);
     report(UpdateState::Latest);
 }
 
@@ -735,12 +950,15 @@ extern "C-unwind" fn aborted(
 ) {
     // SAFETY: `error` 为空或是回调期间有效的 NSError，`code` 是它的公开属性。
     let code = unsafe { error.as_ref().map(|e| -> isize { msg_send![e, code] }) };
-    if !matches!(code, Some(1001 | 4007)) {
-        // Sparkle handles its own manual UI. Never issue a second alert here.
-        report(UpdateState::Failed {
+    UPDATER.with_borrow_mut(|u| u.as_mut()?.ready.take());
+    notify(None);
+    match code {
+        Some(1001) => {}
+        Some(4007 | USER_CANCELLED) => report(UpdateState::Idle),
+        _ => report(UpdateState::Failed {
             reason: None,
             requester: None,
-        });
+        }),
     }
 }
 
@@ -758,59 +976,26 @@ extern "C-unwind" fn tick(_this: *mut AnyObject, _cmd: Sel, _timer: *mut AnyObje
 /// 预检失败时不调用 Sparkle，只有手动检查向发起窗口报告原因。
 extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObject) {
     // SAFETY: `token` 为空或是送达期间有效的 NSString。
-    let outcome = unsafe { token.as_ref().and_then(|f| rust_string(f)) }
+    let Some((id, outcome)) = (unsafe { token.as_ref().and_then(|f| rust_string(f)) })
         .and_then(|id| id.parse::<u64>().ok())
         .and_then(|id| {
             let mut results = RACE_RESULTS.lock().ok()?;
             let pos = results.iter().position(|(k, _)| *k == id)?;
-            Some(results.swap_remove(pos).1)
+            Some(results.swap_remove(pos))
         })
-        .unwrap_or(Err(Failure::Invalid));
-    enum Next {
-        Continue {
-            controller: Retained<AnyObject>,
-            requester: Option<WindowKey>,
-            outcome: RaceOutcome,
-        },
-        RetryUser(WindowKey),
-        Discard,
-    }
-    let next = UPDATER.with_borrow_mut(|updater| {
+    else {
+        return;
+    };
+    let Some((controller, requester)) = UPDATER.with_borrow_mut(|updater| {
         let updater = updater.as_mut()?;
-        updater.racing = false;
-        let expected_channel = updater.racing_channel.take();
-        let requester = updater.requester.take();
-        if expected_channel != updater.resolved_channel() {
-            updater.feed = None;
-            return Some(requester.map_or(Next::Discard, Next::RetryUser));
-        }
+        let pending = updater.preflight.take_if(|p| p.id == id)?;
         updater.feed = match &outcome {
             Ok(FeedChoice::SparkleFeed(url)) => Some(url.clone()),
             _ => None,
         };
-        Some(Next::Continue {
-            controller: updater.controller.clone(),
-            requester,
-            outcome,
-        })
-    });
-    let Some(next) = next else {
+        Some((updater.controller.clone(), pending.requester))
+    }) else {
         return;
-    };
-    let (controller, requester, outcome) = match next {
-        Next::RetryUser(key) => {
-            check(Some(key));
-            return;
-        }
-        Next::Discard => {
-            report(UpdateState::Idle);
-            return;
-        }
-        Next::Continue {
-            controller,
-            requester,
-            outcome,
-        } => (controller, requester, outcome),
     };
     match outcome {
         Ok(FeedChoice::ManualRollback(version)) => {
@@ -830,17 +1015,13 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObje
         }
         Ok(FeedChoice::SparkleFeed(_)) => {}
     }
-    // 不在借用 `UPDATER` 时调用 Sparkle：它会同步回调 `feedURLStringForUpdater:`。
-    // SAFETY: `controller` 是有效的 `SPUStandardUpdaterController`，在主线程调用它的公开方法。
-    unsafe {
-        if requester.is_some() {
-            let nil: *mut AnyObject = std::ptr::null_mut();
-            let () = msg_send![&*controller, checkForUpdates: nil];
-        } else {
+    if requester.is_some() {
+        show_native(&controller);
+    } else {
+        // SAFETY: 主线程调用公开方法，此时已经释放 UPDATER 的借用。
+        unsafe {
             let updater: *mut AnyObject = msg_send![&*controller, updater];
-            if let Some(updater) = updater.as_ref() {
-                let () = msg_send![updater, checkForUpdatesInBackground];
-            }
+            let () = msg_send![updater, checkForUpdatesInBackground];
         }
     }
 }
@@ -875,6 +1056,16 @@ fn notify(version: Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remind_only_for_deferred_updates_before_installation() {
+        assert!(remind_later(CHOICE_DISMISS, Some(0)));
+        assert!(remind_later(CHOICE_DISMISS, Some(1)));
+        assert!(!remind_later(CHOICE_DISMISS, Some(2)));
+        assert!(!remind_later(CHOICE_DISMISS, None));
+        assert!(!remind_later(0, Some(0)));
+        assert!(!remind_later(1, Some(0)));
+    }
 
     #[test]
     fn update_check_reads_native_response_bytes_including_embedded_nul() {

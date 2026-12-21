@@ -253,7 +253,7 @@ fn open_initial_window(
         app.config.system_proxy,
         app.config.network_proxy.as_deref(),
     ));
-    app.sync_update_channel();
+    app.sync_update_settings();
     app.store.config_path = config_path;
     #[cfg(not(target_arch = "wasm32"))]
     app.ensure_config_watcher();
@@ -285,7 +285,7 @@ fn open_initial_window(
         && args.targets.len() == 1
         && !plinth_backend::fs::is_dir(&args.targets[0].path)
         && app.editor.root().is_none()
-        && app.editor.documents.len() == 1
+        && !app.editor.documents.is_empty()
         && app.config.external_file_open.unwrap_or_default()
             == plinth_config::ExternalFileOpen::Standalone;
     if standalone_cold_launch {
@@ -301,6 +301,36 @@ fn open_initial_window(
     if !args.new_instance {
         plinth.listen_for_launches();
     }
+}
+
+/// 双击已登记目录里的文件，仅在有待恢复的工作区草稿时一并打开目录。
+/// 不读取备份正文，也不碰半写入的临时文件。恢复时仍由 `restore_tabs_with` 加锁处理。
+fn workspace_needs_recovery(backup_root: Option<&Path>, folder: &Path, file: &Path) -> bool {
+    use plinth_editor::backup::{Backups, FOLDERLESS_SLOTS};
+    let Some(root) = backup_root else {
+        return false;
+    };
+    let backups = Backups::new(root, Some(folder));
+    let pending = match plinth_backend::fs::read_dir(backups.dir()) {
+        Ok(mut entries) => entries.any(|e| {
+            let Ok(entry) = e else {
+                return true;
+            };
+            !entry.kind.is_dir()
+                && !entry.name.as_encoded_bytes().starts_with(b".")
+                && entry.path().extension().is_none_or(|ext| ext != "tmp")
+        }),
+        Err(err) => err.kind() != std::io::ErrorKind::NotFound,
+    };
+    if !pending {
+        return false;
+    }
+    // 目标自己的单文件草稿优先于同目录其他文件的备份。
+    let path = plinth_editor::canonical_path(file);
+    plinth_backend::fs::is_file(backups.file_for_path(&path))
+        || !(0..FOLDERLESS_SLOTS).any(|slot| {
+            plinth_backend::fs::is_file(Backups::folderless(root, slot).file_for_path(&path))
+        })
 }
 
 pub(crate) fn open_launch_targets(
@@ -323,6 +353,10 @@ pub(crate) fn open_launch_targets(
             .targets
             .iter()
             .find_map(|t| state.recorded_workspace_for(&t.path))
+        && (args.targets.len() != 1
+            || config.external_file_open.unwrap_or_default()
+                != plinth_config::ExternalFileOpen::Standalone
+            || workspace_needs_recovery(backup_root, &ws_root, &args.targets[0].path))
     {
         let session = state.session_for(&ws_root);
         let opened_ws = if let Some(session) = session {

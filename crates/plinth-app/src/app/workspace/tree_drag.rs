@@ -168,7 +168,6 @@ impl App {
 
         if !on_tree
             && !self.terminal_takes_drop(x, y)
-            && !self.window.standalone_doc
             && paths.iter().any(|p| !self.is_folder(p))
             && let Some((pane, raw_edge)) = self.pane_drop_at((x, y))
         {
@@ -325,8 +324,7 @@ impl App {
                 self.focus_pane(pane);
                 for (k, path) in files.iter().enumerate() {
                     let force_new = at.is_some() || k > 0;
-                    self.open_file_with(path, false, force_new);
-                    self.preview_dropped_markdown();
+                    self.open_external_file(path, force_new);
                     if let Some(slot) = at
                         && let Some(index) = self.editor.active
                     {

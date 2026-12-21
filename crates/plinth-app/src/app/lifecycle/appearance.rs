@@ -296,14 +296,8 @@ impl App {
         self.request_redraw();
     }
 
-    /// 切换底部状态栏显示并写回配置；纯净独立文档窗口仅切换当前窗口显示态。
+    /// 切换底部状态栏显示并写回配置。
     pub(in crate::app) fn toggle_status_bar(&mut self) {
-        if self.window.standalone_doc {
-            self.window.standalone_status_bar = !self.window.standalone_status_bar;
-            self.relayout();
-            self.request_redraw();
-            return;
-        }
         let current = self.status_bar_mode();
         let next = if current == plinth_config::StatusBarMode::Hidden {
             self.status

@@ -256,12 +256,13 @@ impl App {
                 self.desktop_menu_state(action).enabled,
             ));
         }
+        let update = self.window_update();
         let updates_enabled = self.overlays.alert.is_none()
             && !self.settings.open
             && self.overlays.form_dialog.is_none();
         entries.push(MenuEntry::Item(
-            MenuCommand::CheckForUpdates,
-            updates_enabled,
+            update.map_or(MenuCommand::CheckForUpdates, MenuCommand::ApplyUpdate),
+            updates_enabled && update.is_none_or(|update| update.enabled()),
         ));
         entries.push(MenuEntry::Separator);
         entries.push(MenuEntry::Item(

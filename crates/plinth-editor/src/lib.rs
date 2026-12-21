@@ -694,10 +694,15 @@ impl Editor {
     ///
     /// 目录不存在或没有读权限时返回 `std::io::Error`。
     pub fn open_folder(&mut self, path: &Path) -> std::io::Result<()> {
-        self.workspace = Some(Workspace::open(path)?);
+        self.install_workspace(Workspace::open(path)?);
+        Ok(())
+    }
+
+    /// 接管已成功读取的目录，让调用方可以在关闭旧标签之前确认能打开新目录。
+    pub fn install_workspace(&mut self, workspace: Workspace) {
+        self.workspace = Some(workspace);
         self.bookmarks.clear();
         self.folds.clear();
-        Ok(())
     }
 
     fn allocate_id(&mut self) -> DocumentId {

@@ -390,7 +390,7 @@ const TAB_LIST_GAP: f32 = 2.0;
 /// 同时更新 `app.tabs` 中的几何信息和各标签的命中区域。
 fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let p = &app.palette.clone();
-    if app.window.standalone_doc || app.editor.tabs().is_empty() {
+    if app.editor.tabs().is_empty() {
         frame.rect(app.layout.top_bar, p.editor_bg);
         app.tabs.new_tab = Rect::default();
         app.tabs.list = None;
@@ -1332,7 +1332,6 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     let show_history = app.writing_workspace()
-        && !app.window.standalone_doc
         && app
             .editor
             .active()

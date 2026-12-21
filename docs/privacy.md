@@ -9,7 +9,7 @@ include them in a feedback report.
 
 ## When Plinth connects to the network
 
-- Installed builds with an update source check it for releases. You can turn automatic checks off in Settings, or set `"update": {"autoCheck": false}` in your user configuration.
+- Installed builds with an update source check it for releases. Where silent installation is supported, Plinth downloads and verifies updates in the background for installation on quit. Select Update to restart Plinth sooner. System-wide Windows MSI installations require you to start the update. To prevent future automatic checks and downloads, turn off automatic checks in Settings or set `"update": {"autoCheck": false}` in your user configuration. Downloads already in progress and scheduled installations will continue.
 - Markdown previews load remote images by default. The image host receives a request when the image is downloaded. Set `"markdown": {"remoteImages": false}` in your user configuration to disable these downloads.
 - Browsing the extension catalog or downloading extensions or fonts contacts the catalog or download host. The built-in language packs work offline.
 - In builds that support workspace sync, syncing a folder sends files to the service you configure.

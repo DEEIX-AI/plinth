@@ -1,4 +1,4 @@
-//! 无侧栏、无标签栏、无状态栏的纯净独立文档窗口管理。
+//! 单文件窗口沿用编辑界面，按需浏览父目录，独立保存窗口位置。
 
 use std::path::PathBuf;
 
@@ -21,7 +21,7 @@ pub(crate) enum ExternalOpenPlan {
     ExistingWindow(WindowKey),
     /// 新建常规工作区或空白窗口（可选带工作区目录）。
     NewWindow(Option<PathBuf>),
-    /// 按纯净独立文档窗口逐个打开外部单文件。
+    /// 在单文件窗口逐个打开外部文件。
     Standalone,
 }
 
@@ -45,25 +45,41 @@ impl Plinth {
         }
 
         let first = &targets[0].path;
+        let mode = self.active_external_file_open();
+        if mode == ExternalFileOpen::Standalone {
+            // 打开相邻文件或恢复草稿后，目标可能在任一窗口的后台标签中。
+            let path = plinth_editor::canonical_path(first);
+            let active = self.active_key();
+            let existing = self
+                .windows
+                .iter()
+                .filter(|slot| !slot.app.window.hidden)
+                .filter_map(|slot| {
+                    let doc = slot.app.open_document(&path)?;
+                    Some((slot.key, doc.is_dirty()))
+                })
+                .max_by_key(|&(key, dirty)| (dirty, Some(key) == active));
+            if let Some((key, _)) = existing {
+                return ExternalOpenPlan::ExistingWindow(key);
+            }
+        }
         if let Some(key) = self.shared.window_containing(first) {
             return ExternalOpenPlan::ExistingWindow(key);
         }
 
-        match self.active_external_file_open() {
+        match mode {
             ExternalFileOpen::Standalone => {
-                // 恢复出多份无目录草稿后，已打开的文件可能是普通窗口中的后台标签。
-                let path = plinth_editor::canonical_path(first);
-                if let Some(slot) = self.windows.iter().find(|s| {
-                    !s.app.window.hidden
-                        && !s.app.window.standalone_doc
-                        && s.app.has_open_document(&path)
-                }) {
-                    return ExternalOpenPlan::ExistingWindow(slot.key);
-                }
-                if let Some(ws_root) = self.recorded_workspace_for(first)
-                    && let Some(key) = self.shared.window_with(&ws_root, None)
-                {
-                    return ExternalOpenPlan::ExistingWindow(key);
+                if let Some(ws_root) = self.recorded_workspace_for(first) {
+                    if let Some(key) = self.shared.window_with(&ws_root, None) {
+                        return ExternalOpenPlan::ExistingWindow(key);
+                    }
+                    let backup = self
+                        .template
+                        .as_ref()
+                        .and_then(|t| t.backup_root.as_deref());
+                    if crate::workspace_needs_recovery(backup, &ws_root, first) {
+                        return ExternalOpenPlan::NewWindow(Some(ws_root));
+                    }
                 }
                 ExternalOpenPlan::Standalone
             }
@@ -95,7 +111,7 @@ impl Plinth {
             }
         }
     }
-    /// 在无侧栏、无标签栏、无状态栏的纯净独立窗口中打开单个文件；已打开同一文件的独立窗口直接聚焦。
+    /// 在单文件窗口打开文件，已打开的标签直接聚焦。
     pub(super) fn open_standalone_file(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -105,15 +121,15 @@ impl Plinth {
         if let Some(existing) = self.windows.iter().find(|slot| {
             slot.app.window.standalone_doc
                 && !slot.app.window.hidden
-                && slot
-                    .app
-                    .editor
-                    .active()
-                    .is_some_and(|doc| doc.path.as_deref() == Some(path.as_path()))
+                && slot.app.open_document(&path).is_some()
         }) {
             let key = existing.key;
             if let Some(app) = self.by_key(key) {
-                app.raise();
+                app.open_files(&[Target {
+                    path,
+                    line: None,
+                    col: None,
+                }]);
             }
             self.active = Some(key);
             return Some(key);
@@ -133,7 +149,6 @@ impl Plinth {
         editor.tab_width = config.tab_width.unwrap_or(editor.tab_width);
         let (key, proxy) = self.reserve();
         let mut app = App::new(editor, proxy, Bench::off(), config);
-        app.init_standalone_doc();
         if let Some(t) = &template {
             app.store.config_path = t.config_path.clone();
             app.state = (t.state_path.as_deref())
@@ -142,6 +157,7 @@ impl Plinth {
             app.store.state_path = t.state_path.clone();
             app.backup.root = t.backup_root.clone();
         }
+        app.init_standalone_doc();
         app.editor.diff_unified = app.config.diff_inline == Some(true);
         App::apply_preview_state(&mut app.editor, &app.state);
         // 第一个独立文档优先使用自己的位置，不能被工作区的层叠偏移覆盖。

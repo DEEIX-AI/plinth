@@ -290,6 +290,24 @@ impl App {
         self.open_file_with(path, preview, false)
     }
 
+    /// 拖入或从系统打开文件。只有新打开的 Markdown 才默认切到预览，已有标签保留编辑模式。
+    pub(in crate::app) fn open_external_file(&mut self, path: &Path, force_new_tab: bool) {
+        let preview_new = self.writing_workspace()
+            && self
+                .open_document(&plinth_editor::canonical_path(path))
+                .is_none();
+        if self.open_file_with(path, false, force_new_tab) && preview_new {
+            self.when_loaded(|app| {
+                if app.editor.active().is_some_and(|doc| {
+                    doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+                        && doc.preview_mode() != plinth_editor::PreviewMode::Preview
+                }) {
+                    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+                }
+            });
+        }
+    }
+
     pub(in crate::app) fn open_file_with(
         &mut self,
         path: &Path,
@@ -1153,10 +1171,15 @@ impl App {
         self.config.auto_save.unwrap_or(AutoSave::AfterDelay)
     }
 
+    fn awaiting_update_quit(&self) -> bool {
+        self.link.shared.restart_after_update.get()
+            && (self.quit_pending() || self.closing.quit_requested)
+    }
+
     /// 事件循环空闲时调用：焦点离开编辑区（例如切到终端）时保存当前文档；「停止输入后」时，有
     /// 修改的文档在最后一次修改 [`AUTO_SAVE_DELAY`] 之后保存。返回下一次需要调用的时刻。
     pub(in crate::app) fn auto_save_tick(&mut self, now: Instant) -> Option<Instant> {
-        if self.frame.bench.silent() {
+        if self.frame.bench.silent() || self.awaiting_update_quit() {
             return None;
         }
         // 查找条和跳转条在编辑区之内，不算离开。
@@ -1223,7 +1246,8 @@ impl App {
     /// 窗口上有提示框时也不保存，提示框会使窗口失去焦点，用户随后点「不保存」就不再有效。保存成功
     /// 时不提示，失败时仍然提示。
     pub(in crate::app) fn auto_save(&mut self, ids: &[DocumentId]) {
-        if self.effective_auto_save() == AutoSave::Off {
+        // 等待其他窗口确认时，失焦和定时器都不应写回已选择「不保存」的文档。
+        if self.effective_auto_save() == AutoSave::Off || self.awaiting_update_quit() {
             return;
         }
         #[cfg(target_os = "macos")]
@@ -1423,8 +1447,13 @@ impl App {
                         self.close_documents(&[other]);
                     }
                     let path = self.editor.document(id).and_then(|d| d.path.clone());
-                    if let (Some(ws), Some(path)) = (&mut self.editor.workspace, &path) {
+                    if let (Some(ws), Some(path)) = (self.sidebar_tree_mut(), &path) {
                         ws.refresh_paths(std::slice::from_ref(path));
+                    }
+                    if self.window.standalone_doc
+                        && self.editor.active().is_some_and(|doc| doc.id == id)
+                    {
+                        self.reveal_active();
                     }
                     self.picker_touched(path.into_iter().collect());
                 }
@@ -1502,6 +1531,8 @@ impl App {
             self.invalidate_flat_notes();
             if let Some(ws) = self.editor.workspace.as_mut() {
                 ws.refresh();
+            } else {
+                self.refresh_parent_tree();
             }
             self.overlays.picker.stale = true;
         }

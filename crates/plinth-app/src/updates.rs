@@ -3,8 +3,8 @@
 //! 同样检查，找到新版本时只提醒，由下载页或包管理器取得（[`Delivery`]）。
 //!
 //! 更新通道和 EdDSA 公钥在构建时由 `PLINTH_UPDATE_CHANNELS`、`PLINTH_UPDATE_PUBLIC_KEY` 给出，两者
-//! 都有才启用；应用在启动后 [`FIRST_CHECK`]、之后每隔 [`CHECK_INTERVAL`] 检查一次。用户选择
-//! 设置页或状态栏的更新按钮后才下载（[`install`]），核对长度和签名后提示重新启动。
+//! 都有才启用；应用在启动后 [`FIRST_CHECK`]、之后每隔 [`CHECK_INTERVAL`] 检查一次。
+//! 手动检查时可决定是否下载。自动检查只对支持应用内安装的升级在后台准备，核验后才显示入口。
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -141,9 +141,23 @@ struct Work {
 }
 
 impl Work {
-    /// 通道改变时交还旧任务，调用者在锁外删除其中的暂存包。
-    fn switch_channel(&mut self, channel: plinth_config::UpdateChannel) -> Option<Self> {
-        if self.channel == Some(channel) {
+    fn ready_for(&self, version: &str) -> bool {
+        self.ready.is_some()
+            && self
+                .item
+                .as_ref()
+                .is_some_and(|item| item.version == version)
+    }
+
+    /// 切换通道或撤销尚未完成的定时检查。手动检查和已开始的下载不受自动检查开关影响。
+    fn configure(
+        &mut self,
+        channel: plinth_config::UpdateChannel,
+        automatic: bool,
+    ) -> Option<Self> {
+        if self.channel == Some(channel)
+            && (automatic || !matches!(self.activity, Activity::Checking(None)))
+        {
             return None;
         }
         let next = Self {
@@ -206,10 +220,15 @@ pub fn has_both_channels() -> bool {
     UPDATER.get().is_some_and(|u| u.feeds.has_both())
 }
 
+/// 已排入事件队列的 Ready 可能先于切换通道发出，重启前以仍持有的安装包为准。
+pub fn ready_for(version: &str) -> bool {
+    work(|w| w.ready_for(version))
+}
+
 /// 切换应用内更新检查所使用的通道（稳定版 / 测试版），并清理非当前通道遗留的检测结果或待装包。
-pub fn set_channel(channel: plinth_config::UpdateChannel) {
+pub fn configure(channel: plinth_config::UpdateChannel, automatic: bool) {
     let discarded = work(|w| {
-        let previous = w.switch_channel(channel)?;
+        let previous = w.configure(channel, automatic)?;
         if let Some(updater) = UPDATER.get() {
             (updater.hooks.found)(None);
             report(UpdateState::Idle);
@@ -330,6 +349,13 @@ fn from_scoop(exe: &Path) -> bool {
     has("scoop-install.json") || (has("install.json") && has("manifest.json"))
 }
 
+/// 只为定时检查找到的正常升级自动准备安装包，切换通道导致的降级仍需用户确认。
+fn prepare_automatically(delivery: Delivery, manual: bool, version: &str, current: &str) -> bool {
+    delivery == Delivery::Install
+        && !manual
+        && plinth_config::compare_versions(version, current).is_gt()
+}
+
 /// 在后台线程检查更新，只有手动检查记录发起窗口。
 pub fn check(requester: Option<WindowKey>) {
     let Some(updater) = UPDATER.get() else {
@@ -357,13 +383,18 @@ pub fn check(requester: Option<WindowKey>) {
         let newer = race(&feeds, &updater.key, channel).map(|item| {
             offer_update(&item.version, plinth_version::VERSION, channel).then_some(item)
         });
+        // 机器级 MSI 会在退出时请求管理员权限，须先由用户主动选择更新。
+        #[cfg(windows)]
+        let silent = platform::current_kind() == Some(platform::Kind::Nsis);
+        #[cfg(not(windows))]
+        let silent = true;
         // 通道切换会清空旧检查，迟到的结果不能清空新任务或给新通道弹错。
-        work(|w| {
+        let prepare = work(|w| {
             if w.epoch != epoch {
-                return;
+                return None;
             }
             let Activity::Checking(requester) = w.activity else {
-                return;
+                return None;
             };
             w.activity = Activity::Idle;
             let state = match newer {
@@ -374,6 +405,21 @@ pub fn check(requester: Option<WindowKey>) {
                 Ok(item) => {
                     w.item = item;
                     match &w.item {
+                        Some(item)
+                            if silent
+                                && prepare_automatically(
+                                    updater.delivery,
+                                    requester.is_some(),
+                                    &item.version,
+                                    plinth_version::VERSION,
+                                ) =>
+                        {
+                            // 在同一把锁内认领本次任务，避免切换通道后误用另一条源的包。
+                            (updater.hooks.found)(None);
+                            w.activity = Activity::Preparing;
+                            report(UpdateState::Downloading(item.version.clone(), 0));
+                            return Some(item.clone());
+                        }
                         Some(item) => UpdateState::Found(item.version.clone()),
                         None => UpdateState::Latest,
                     }
@@ -381,7 +427,11 @@ pub fn check(requester: Option<WindowKey>) {
             };
             (updater.hooks.found)(w.item.as_ref().map(|item| item.version.clone()));
             report(state);
+            None
         });
+        if let (Some(item), Some(target)) = (prepare, &updater.target) {
+            prepare_package(updater, target, item, epoch);
+        }
     });
 }
 
@@ -402,25 +452,29 @@ pub fn install() {
         }
         let item = w.item.as_ref()?;
         w.activity = Activity::Preparing;
+        // 静默下载失败后，设置中的手动重试也应显示进度。
+        (updater.hooks.found)(Some(item.version.clone()));
         report(UpdateState::Downloading(item.version.clone(), 0));
         Some((item.clone(), w.epoch))
     }) else {
         return;
     };
-    std::thread::spawn(move || {
-        let progress = |state| {
-            work(|w| {
-                if w.epoch == epoch {
-                    report(state);
-                }
-            });
-        };
-        let result = platform::prepare(&item, target, &updater.key, &progress, &|| {
-            work(|w| w.epoch == epoch)
+    std::thread::spawn(move || prepare_package(updater, target, item, epoch));
+}
+
+fn prepare_package(updater: &Updater, target: &Path, item: Item, epoch: u64) {
+    let progress = |state| {
+        work(|w| {
+            if w.epoch == epoch {
+                report(state);
+            }
         });
-        let discarded = work(|w| w.finish_preparation(epoch, item.version, result, report));
-        discard_prepared(discarded);
+    };
+    let result = platform::prepare(&item, target, &updater.key, &progress, &|| {
+        work(|w| w.epoch == epoch)
     });
+    let discarded = work(|w| w.finish_preparation(epoch, item.version, result, report));
+    discard_prepared(discarded);
 }
 
 /// 事件循环结束后应用已准备好的更新；仅在退出流程确认重启时启动新版本。

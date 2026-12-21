@@ -49,6 +49,9 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
         if app.editor.root().is_none() {
             super::notebook::draw_top_tools(app, frame);
             super::notebook::draw_empty_sidebar(app, frame);
+            if app.panels.sidebar.parent_tree.is_some() && app.layout.tree.h > 0.0 {
+                draw_tree(app, frame);
+            }
             return;
         }
         super::notebook::draw_top_tools(app, frame);
@@ -84,6 +87,17 @@ pub(in crate::view) fn draw_app_menu_button(app: &App, frame: &mut Frame<'_>) {
     icons::with_emphasized(open, || {
         icons::menu(frame, center(button), p.text_muted, button);
     });
+    if app.update_in_menu() {
+        draw_update_dot(frame, button, p);
+    }
+}
+
+pub(super) fn draw_update_dot(frame: &mut Frame<'_>, button: Rect, p: &Palette) {
+    frame.rounded(
+        Rect::new(button.right() - 8.0, button.y + 3.0, 6.0, 6.0),
+        p.accent,
+        3.0,
+    );
 }
 
 /// 绘制侧栏开关按钮。

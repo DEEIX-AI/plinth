@@ -1255,7 +1255,7 @@ impl App {
     /// 开头的行（见 [`TYPE_RESET`]）；`Esc` 先将多选收回为当前行，再次按下时回到编辑区。
     /// 打开、重命名、删除在键位表中定义。
     pub(in crate::app) fn on_key_tree(&mut self, key: &Key) {
-        let shift = self.pointer.modifiers.shift_key();
+        let shift = self.pointer.modifiers.shift_key() && self.editor.workspace.is_some();
         let plain = !(self.pointer.modifiers.super_key()
             || self.pointer.modifiers.control_key()
             || self.pointer.modifiers.alt_key());
@@ -1263,7 +1263,12 @@ impl App {
         let page = ((self.layout.tree.h / crate::theme::TREE_ROW).floor() as usize)
             .saturating_sub(1)
             .max(1);
-        let Some(ws) = &mut self.editor.workspace else {
+        let Some(ws) = self
+            .editor
+            .workspace
+            .as_mut()
+            .or(self.panels.sidebar.parent_tree.as_mut())
+        else {
             self.focus = Focus::Editor;
             return;
         };
@@ -1391,7 +1396,7 @@ impl App {
             self.set_dir_expanded(selected, Some(expand));
         }
 
-        if let Some(index) = self.editor.workspace.as_ref().and_then(|ws| ws.selected) {
+        if let Some(index) = self.sidebar_tree().and_then(|ws| ws.selected) {
             self.scroll_tree_to(index, false);
         }
         self.request_redraw();

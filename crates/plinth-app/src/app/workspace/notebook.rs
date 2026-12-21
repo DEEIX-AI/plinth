@@ -42,6 +42,7 @@ pub(crate) enum SidebarTarget {
     FolderMenu,
     ViewModeToggle,
     Settings,
+    Update(crate::app::WindowUpdate),
     Background,
     FlatRow(usize),
     OpenTab(usize),
@@ -65,6 +66,7 @@ pub(crate) struct Navigation {
     pub(crate) folder_menu: Rect,
     pub(crate) view_mode: Rect,
     pub(crate) settings: Rect,
+    pub(crate) update: Rect,
     pub(crate) footer: Rect,
     pub(crate) open_folder: Rect,
     pub(crate) open_tabs: Vec<(Rect, usize)>,
@@ -194,7 +196,12 @@ impl App {
             let (s, e) = self.effective_file_filters();
             (s, e.to_vec())
         };
-        if let Some(ws) = &mut self.editor.workspace {
+        if let Some(ws) = self.editor.workspace.as_mut().or(self
+            .panels
+            .sidebar
+            .parent_tree
+            .as_mut())
+        {
             ws.set_hidden_entries(hidden);
             ws.set_reverse_name_order(notebook && self.panels.sidebar.reverse_name_order);
             ws.set_sort_by_modified(self.panels.sidebar.sort_by_modified);
@@ -213,6 +220,18 @@ impl App {
             .map_or(self.layout.sidebar, |(rect, _)| rect);
         let pinned_items = self.sidebar_pinned_items();
         let collapsed = self.panels.sidebar.collapsed_sections;
+        let update_width = self.window_update().and_then(|update| {
+            self.frame.renderer.as_ref().map(|renderer| {
+                renderer
+                    .measure(
+                        plinth_render::FontKind::Ui,
+                        self.fonts.ui_small,
+                        update.title(),
+                    )
+                    .ceil()
+                    + 34.0
+            })
+        });
         let nav = &mut self.panels.sidebar.navigation;
 
         match (notebook, self.panels.sidebar.view) {
@@ -237,6 +256,20 @@ impl App {
                 )
                 .intersect(side);
 
+                if let Some(width) = update_width {
+                    let room = nav.settings.w - 36.0;
+                    let width = if width <= room { width } else { 26.0 };
+                    if room >= width {
+                        nav.update = Rect::new(
+                            nav.settings.right() - width,
+                            nav.settings.y + 2.0,
+                            width,
+                            24.0,
+                        )
+                        .intersect(side);
+                        nav.settings.w -= width + 4.0;
+                    }
+                }
                 nav.sections.clear();
                 nav.pinned_items.clear();
                 if self.panels.sidebar.view == SidebarView::Files {
@@ -289,10 +322,6 @@ impl App {
                 }
             }
             (false, SidebarView::Files) => {
-                if self.window.standalone_doc {
-                    self.layout.tree.h = 0.0;
-                    return;
-                }
                 // 与工作区侧栏的第一行对齐。按钮、文稿和最近目录共用行宽与点击区域。
                 let x = side.x + 10.0;
                 let width = (side.w - 20.0).max(0.0);
@@ -305,6 +334,16 @@ impl App {
                 nav.open_folder =
                     Rect::new(x, top, (width - more_w - 4.0).max(0.0), ROW).intersect(side);
                 nav.more = Rect::new(x + width - more_w, top, more_w, ROW).intersect(side);
+                if self.panels.sidebar.parent_tree.is_some() {
+                    let tree_top = top + ROW + 8.0;
+                    self.layout.tree = Rect::new(
+                        side.x,
+                        tree_top,
+                        side.w,
+                        (side.bottom() - tree_top - 8.0).max(0.0),
+                    );
+                    return;
+                }
                 let mut y = top + ROW + 16.0 + SECTION_H;
                 let tabs = self.editor.tabs();
                 const FILE_ROW: f32 = 44.0;
@@ -523,6 +562,11 @@ impl App {
     pub(in crate::app) fn notebook_sidebar_at(&self, x: f32, y: f32) -> Option<SidebarTarget> {
         let nav = &self.panels.sidebar.navigation;
         if self.sidebar_footer_present() {
+            if nav.update.contains(x, y)
+                && let Some(update) = self.window_update()
+            {
+                return Some(SidebarTarget::Update(update));
+            }
             if nav.settings.contains(x, y) {
                 return Some(SidebarTarget::Settings);
             }
@@ -590,7 +634,6 @@ impl App {
             // 没有文件夹或「文档」已折叠时，文件树高度为零，空白仍可点击。
             let tree = self.layout.tree;
             (self.writing_workspace()
-                && !self.window.standalone_doc
                 && self.panels.sidebar.view == SidebarView::Files
                 && tree.h == 0.0
                 && y >= tree.y
@@ -642,6 +685,7 @@ impl App {
                 self.relayout();
                 self.request_redraw();
             }
+            SidebarTarget::Update(update) => self.activate_window_update(update),
             SidebarTarget::Settings => {
                 let _ = self.run_action(crate::keymap::Action::Settings);
             }

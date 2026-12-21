@@ -437,11 +437,12 @@ pub enum MenuCommand {
     DesktopAction(Action),
     /// 桌面主菜单里的「检查更新…」。
     CheckForUpdates,
+    ApplyUpdate(crate::app::WindowUpdate),
     /// 桌面主菜单里的帮助链接（标题与网址）。
     OpenLink(&'static str, &'static str),
     /// 桌面主菜单里的全屏切换。
     ToggleFullscreen,
-    /// 在无侧栏、无标签栏的独立文档窗口中打开文件。
+    /// 在默认收起侧栏的单文件窗口中打开文件。
     OpenInStandaloneWindow,
     /// 一键应用界面布局预设。
     LayoutPreset(plinth_config::LayoutPreset),
@@ -721,6 +722,7 @@ impl MenuCommand {
                 crate::app::input::desktop_menu::spec::action_title(action)
             }
             MenuCommand::CheckForUpdates => t!("menu-check-updates"),
+            MenuCommand::ApplyUpdate(update) => update.title(),
             MenuCommand::OpenLink(title, _) => title,
             MenuCommand::ToggleFullscreen => t!("menu-fullscreen"),
             MenuCommand::OpenInStandaloneWindow => t!("menu-open-in-standalone-window"),

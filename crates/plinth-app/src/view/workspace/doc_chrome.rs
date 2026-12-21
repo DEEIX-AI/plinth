@@ -61,6 +61,13 @@ fn draw_doc_actions_for_pane(app: &App, frame: &mut Frame<'_>, front: bool) {
             icons::with_emphasized(active, || {
                 icons::ui(frame, icon, center(rect), 14.5, color, clip);
             });
+            if front
+                && button == DocActionButton::More
+                && app.layout.app_menu_button.w <= 0.0
+                && app.update_in_menu()
+            {
+                super::sidebar::draw_update_dot(frame, rect, p);
+            }
         }
     });
 }

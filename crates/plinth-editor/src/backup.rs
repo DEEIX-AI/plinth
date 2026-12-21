@@ -225,9 +225,14 @@ impl Backups {
     /// 文档使用 `untitled` 给出的名字，通常来自 [`untitled_name`]。
     pub fn file_for(&self, doc: &Document, untitled: &str) -> PathBuf {
         match &doc.path {
-            Some(path) => self.dir.join(format!("{:016x}", hash(path))),
+            Some(path) => self.file_for_path(path),
             None => self.dir.join(untitled),
         }
+    }
+
+    /// 指定文件的备份路径。启动时可先检查它是否存在，备份内容仍须加锁后才可读取。
+    pub fn file_for_path(&self, path: &Path) -> PathBuf {
+        self.dir.join(format!("{:016x}", hash(path)))
     }
 
     /// 是否需要备份 `doc`：有未保存的修改、可编辑、不是输出标签，且内容整份在内存里（不是按需
