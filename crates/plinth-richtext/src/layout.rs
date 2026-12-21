@@ -55,6 +55,8 @@ pub struct Laid {
     ranges: Vec<std::ops::Range<usize>>,
     /// 块间与文末可编辑空行槽位集合。
     blanks: BlankGaps,
+    /// 文末虚拟段落的缩进和相对正文底部的光标上边距。
+    pub(crate) next_paragraph: (f32, f32),
     /// 排版时光标所在的叶子块，见 [`LiveKey`]。
     ///
     /// 不能编辑时为 `None`；光标换了叶子块（表格里换了一格）、或者打了字，这一块要重排。

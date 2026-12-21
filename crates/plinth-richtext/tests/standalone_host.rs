@@ -159,6 +159,159 @@ impl Harness {
     }
 }
 
+fn end_caret(doc: &str) -> (f32, f32, f32) {
+    layout_at(doc, doc.len()).caret_point(doc.len()).unwrap()
+}
+
+fn layout_at(doc: &str, at: usize) -> Laid {
+    let mut host = Harness::new(doc);
+    host.selection = Selection::point(host.rope.byte_to_char(at));
+    host.layout("");
+    host.session.layout.take().unwrap()
+}
+
+#[test]
+fn empty_continuations_follow_the_parsed_break_without_moving_the_next_block() {
+    for (prefix, separate) in [
+        ("正文\n", false),
+        ("English\r\n", false),
+        ("正文  \n", true),
+        ("正文\\\n", true),
+        ("正文\\\\\n", false),
+    ] {
+        for suffix in ["", "\n", "\n\n下段"] {
+            let at = prefix.len();
+            let before = layout_at(&format!("{prefix}{suffix}"), at);
+            let after = layout_at(&format!("{prefix}字{suffix}"), at);
+            let (_, y, h) = before.caret_point(at).unwrap();
+            let (_, typed, typed_h) = after.caret_point(at).unwrap();
+            let (_, first, _) = before.caret_point(0).unwrap();
+            assert_eq!(y > first + 1.0, separate, "{prefix:?} | {suffix:?}");
+            assert!((y - typed).abs() < 0.5 && (h - typed_h).abs() < 0.5);
+            assert!((before.body_bottom() - after.body_bottom()).abs() < 0.5);
+        }
+    }
+}
+
+#[test]
+fn an_empty_paragraph_and_its_neighbors_keep_their_positions() {
+    for nl in ["\n", "\r\n"] {
+        for (left, count) in [
+            ("正文", 2),
+            ("正文", 3),
+            ("正文", 4),
+            ("# 标题", 1),
+            ("# 标题", 2),
+            ("```sh\napt\n```", 2),
+        ] {
+            let prefix = format!("{left}{}", nl.repeat(count));
+            let at = prefix.len();
+            for right in ["下段", "## 标题", "\n\n下段"] {
+                let suffix = format!("{nl}{nl}{right}");
+                let before = layout_at(&format!("{prefix}{suffix}"), at);
+                let after = layout_at(&format!("{prefix}字{suffix}"), at);
+                let empty = before.caret_point(at).unwrap();
+                let typed = after.caret_point(at).unwrap();
+                let next = |layout: &Laid| *layout.tops().last().unwrap();
+                assert!(
+                    (next(&before) - next(&after)).abs() < 0.5
+                        && (empty.0 - typed.0).abs() < 0.5
+                        && (empty.1 - typed.1).abs() < 0.5,
+                    "{prefix:?}|{suffix:?}: {empty:?} -> {typed:?}, next {} -> {}",
+                    next(&before),
+                    next(&after)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn trailing_paragraph_caret_stays_on_the_same_row_when_typing() {
+    for nl in ["\n", "\r\n"] {
+        for count in [2, 3, 4] {
+            let doc = format!("正文{}", nl.repeat(count));
+            let (x, blank, _) = end_caret(&doc);
+            let (_, typed, _) = end_caret(&format!("{doc}1"));
+            assert!((blank - typed).abs() < 0.5, "{doc:?}: {blank} -> {typed}");
+            let (space, y, _) = end_caret(&format!("{doc} "));
+            assert!(
+                space > x && (y - blank).abs() < 0.5,
+                "{doc:?}: {x} -> {space}"
+            );
+        }
+    }
+}
+
+#[test]
+fn typing_after_an_open_fence_preserves_the_code_or_paragraph_row() {
+    for nl in ["\n", "\r\n"] {
+        for (open, body) in [("```shell", "apt"), ("~~~~", "~~~"), ("````", "```js")] {
+            for count in [1, 2, 3] {
+                let doc = format!("{open}{nl}{body}{}", nl.repeat(count));
+                let blank = end_caret(&doc);
+                let typed = end_caret(&format!("{doc}1"));
+                assert!(
+                    (blank.0 > 0.0) == (count == 1) && blank.0 < typed.0,
+                    "{doc:?}: {blank:?} -> {typed:?}"
+                );
+                assert!(
+                    (blank.1 - typed.1).abs() < 0.5 && (blank.2 - typed.2).abs() < 0.5,
+                    "{doc:?}: {blank:?} -> {typed:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn typing_before_existing_breaks_preserves_the_row_in_and_after_code() {
+    for nl in ["\n", "\r\n"] {
+        let code = format!("```shell{nl}apt{nl}");
+        for prefix in [
+            code.clone(),
+            format!("{code}```{nl}"),
+            format!("{code}```{nl}{nl}"),
+        ] {
+            for suffix in [
+                String::new(),
+                nl.to_owned(),
+                nl.repeat(2),
+                format!("{nl}{nl}下段"),
+            ] {
+                let at = prefix.len();
+                let before = layout_at(&format!("{prefix}{suffix}"), at);
+                let after = layout_at(&format!("{prefix}字{suffix}"), at);
+                let blank = before.caret_point(at).unwrap();
+                let typed = after.caret_point(at).unwrap();
+                assert!(
+                    (blank.0 - typed.0).abs() < 0.5
+                        && (blank.1 - typed.1).abs() < 0.5
+                        && (blank.2 - typed.2).abs() < 0.5,
+                    "{prefix:?} | {suffix:?}: {blank:?} -> {typed:?}"
+                );
+                // 段落填入文字后会改变文末空白，单独比较代码框本身的高度。
+                assert_eq!(
+                    before.block_at(0).unwrap().height,
+                    after.block_at(0).unwrap().height,
+                    "{prefix:?} | {suffix:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unclosed_fence_advances_caret_for_a_trailing_space() {
+    let doc = "```shell\napt";
+    let before = end_caret(doc);
+    let after = end_caret(&format!("{doc} "));
+    assert!(
+        after.0 > before.0 && (after.1 - before.1).abs() < 0.5,
+        "{before:?} -> {after:?}"
+    );
+}
+
 #[test]
 fn standalone_host_opens_decorates_and_navigates_without_app_layer() {
     let doc = "# Heading\n\nFirst **bold** line\n\n\\begin{equation}\na = b\n\\end{equation}\n\n| A | B |\n| --- | --- |\n| $|x|$ | end |\n";

@@ -1314,6 +1314,12 @@ impl Cx<'_, '_> {
         }
     }
 
+    /// 首字输入前也沿用正文行的字体度量，避免从空行切换到正文时基线移动。
+    pub fn body_baseline(&mut self) -> f32 {
+        let m = self.frame.metrics(FontKind::Body, self.base);
+        m.ascent + ((self.base * self.line_height - m.ascent - m.descent) * 0.5).max(0.0)
+    }
+
     /// 为光标所在的空行排一行，返回排出的总高度；`blanks` 是段落之后直到光标所在行的各空行
     /// （原文起点，相对顶层块）。
     ///
@@ -1321,18 +1327,13 @@ impl Cx<'_, '_> {
     fn blank_lines(&mut self, blanks: &[usize], x: f32, y: f32, width: f32, out: &mut Out) -> f32 {
         let size = self.base;
         let line_h = (size * self.line_height).round();
-        let m = self.frame.metrics(FontKind::Body, size);
         let room = width.max(size);
         let Some((&source, before)) = blanks.split_last() else {
             return 0.0;
         };
-        let gap = if before.is_empty() {
-            (size * self.paragraph_gap)
-                .round()
-                .max((size * 0.5).round())
-        } else {
-            before.len() as f32 * blank_row_height_with(size, self.line_height, self.paragraph_gap)
-        };
+        let margin = size * self.paragraph_gap;
+        let gap = ParagraphGap::between(margin, 0.0, margin, line_h, before.len()).height();
+        let body_baseline = self.body_baseline();
         let line_text = self
             .raw
             .as_ref()
@@ -1354,7 +1355,7 @@ impl Cx<'_, '_> {
             .map(|c| if c == '\t' { ' ' } else { c })
             .collect();
         let source = u32::try_from(source + prefix).unwrap_or(0);
-        let baseline = |top: f32| top + (line_h - m.ascent - m.descent) / 2.0 + m.ascent;
+        let baseline = |top: f32| top + body_baseline;
         let base_top = y + gap;
         if chars.is_empty() {
             out.items.push(Item::Text {
@@ -1461,6 +1462,44 @@ const LIST_GAP: f32 = 0.5;
 /// Editable Markdown 视图中额外源码空行的高度，确保至少容纳完整正文行高与光标上下间隙。
 pub fn blank_row_height_with(base: f32, line_height: f32, _paragraph_gap: f32) -> f32 {
     (base * line_height).round().max((base * 1.4).ceil() + 2.0)
+}
+
+/// 段间的空段与填入首字后的段落共用上下段距。源文件里的分隔行仍可命中，
+/// 但在两端都能留出分隔行时，只有中间的空行占正文行高。
+#[derive(Clone, Copy)]
+pub struct ParagraphGap {
+    above: f32,
+    below: f32,
+    line: f32,
+    rows: usize,
+}
+
+impl ParagraphGap {
+    /// 两个块之间的段距和可编辑空行。
+    pub fn between(prev: f32, next: f32, body: f32, line: f32, blanks: usize) -> Self {
+        // 只有一个分隔符时，按相邻块的外边距折叠。空段两侧的分隔符各算一次。
+        let split = blanks >= 3;
+        Self {
+            above: if split { prev } else { prev.max(next) },
+            below: if split { body.max(next) } else { 0.0 },
+            line,
+            rows: blanks.saturating_sub(1 + usize::from(split)),
+        }
+    }
+
+    /// 该段间区域的总高度。
+    pub fn height(self) -> f32 {
+        self.above + self.rows as f32 * self.line + self.below
+    }
+
+    /// 用与总高度相同的行分配计算命中、选区和光标中心。
+    pub fn row_center(self, index: usize, center: f32) -> f32 {
+        match index {
+            0 => self.above * 0.5,
+            i if i > self.rows => self.height() - self.below * 0.5,
+            i => self.above + (i - 1) as f32 * self.line + center,
+        }
+    }
 }
 
 /// 块上下的外边距（逻辑像素）。

@@ -3,6 +3,192 @@
 use super::*;
 
 #[test]
+fn a_single_line_break_keeps_the_live_caret_on_the_typed_row() {
+    use winit::{event::Ime, keyboard::NamedKey};
+
+    for (name, keep, prefix, suffix) in [
+        ("keep", true, "正文\n", ""),
+        ("join", false, "正文\n", ""),
+        ("keep-mid", true, "正文\r\n", "\r\n\r\n下段"),
+        ("join-mid", false, "正文\r\n", "\r\n\r\n下段"),
+        ("hard", false, "正文  \n", ""),
+    ] {
+        let source = format!("{prefix}{suffix}");
+        let (mut app, dir) = live_doc(&format!("single-break-{name}"), &source);
+        app.config.markdown_custom_font_size = Some(true);
+        app.config.markdown_font_size = Some(20.0);
+        app.config.markdown_line_height = Some(1.8);
+        app.config.markdown_first_line_indent = Some(2);
+        app.config.markdown_typewriter = Some(true);
+        if app.markdown_preserve_line_breaks() != keep {
+            app.settings_toggle(crate::layout::Setting::MarkdownPreserveLineBreaks);
+        }
+        put_caret(&mut app, prefix, true);
+        app.start_live_editing();
+        settle(&mut app);
+        let empty = app.ime.cursor.unwrap();
+        assert_eq!(with_caret(&app), format!("{prefix}|{suffix}"));
+        app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
+        paint_once(&mut app);
+        let preedit = app.ime.cursor.unwrap();
+        app.on_ime(Ime::Preedit(String::new(), None));
+        app.on_ime(Ime::Commit("你".into()));
+        paint_once(&mut app);
+        let first = app.ime.cursor.unwrap();
+        settle(&mut app);
+        let typed = app.ime.cursor.unwrap();
+        assert_eq!(with_caret(&app), format!("{prefix}你|{suffix}"));
+        super::combination_matrix::assert_parsed_matches_full(&app);
+        put_caret(&mut app, "你", false);
+        let start = app.ime.cursor.unwrap();
+        named_key(&mut app, NamedKey::ArrowRight);
+        named_key(&mut app, NamedKey::Backspace);
+        paint_once(&mut app);
+        let removed = app.ime.cursor.unwrap();
+        settle(&mut app);
+        let deleted = app.ime.cursor.unwrap();
+        assert_eq!(doc_text(&app), source);
+        super::combination_matrix::assert_parsed_matches_full(&app);
+        for rect in [empty, preedit, first, start, removed, deleted] {
+            assert!(
+                (rect.y - typed.y).abs() < 1.0,
+                "{name}: {rect:?} -> {typed:?}"
+            );
+        }
+        assert!(
+            (empty.x - start.x).abs() < 1.0,
+            "{name}: {empty:?} vs {start:?}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_new_paragraph_before_existing_breaks_keeps_its_indent_and_baseline() {
+    use winit::{event::Ime, keyboard::NamedKey};
+
+    for (ending, eol) in [("lf", "\n"), ("crlf", "\r\n")] {
+        for (name, suffix) in [
+            ("one", eol.to_owned()),
+            ("tail", eol.repeat(2)),
+            ("between", format!("{eol}{eol}下一段")),
+        ] {
+            let source = format!("正文{suffix}");
+            let (mut app, dir) = live_doc(&format!("new-paragraph-{ending}-{name}"), &source);
+            app.config.markdown_custom_font_size = Some(true);
+            app.config.markdown_font_size = Some(20.0);
+            app.config.markdown_line_height = Some(1.8);
+            app.config.markdown_first_line_indent = Some(2);
+            app.config.markdown_typewriter = Some(true);
+            put_caret(&mut app, "正文", true);
+            app.start_live_editing();
+            let next_y = |app: &App| {
+                let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+                *laid.tops().last().unwrap()
+            };
+            let previous = next_y(&app);
+            let step = previous - app.preview.markdown.session.layout.as_ref().unwrap().tops()[0];
+            named_key(&mut app, NamedKey::Enter);
+            settle(&mut app);
+            let empty = app.ime.cursor.unwrap();
+            let next_empty = next_y(&app);
+            let line = format!("正文{eol}{eol}");
+            assert_eq!(with_caret(&app), format!("{line}|{suffix}"));
+            app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
+            paint_once(&mut app);
+            let composing = app.ime.cursor.unwrap();
+            let next_composing = next_y(&app);
+            app.on_ime(Ime::Preedit(String::new(), None));
+            app.on_ime(Ime::Commit("你".into()));
+            paint_once(&mut app);
+            let initial = app.ime.cursor.unwrap();
+            settle(&mut app);
+            assert_eq!(with_caret(&app), format!("{line}你|{suffix}"));
+            let typed = app.ime.cursor.unwrap();
+            let next_typed = next_y(&app);
+            named_key(&mut app, NamedKey::ArrowLeft);
+            settle(&mut app);
+            let start = app.ime.cursor.unwrap();
+            named_key(&mut app, NamedKey::ArrowRight);
+            named_key(&mut app, NamedKey::Backspace);
+            settle(&mut app);
+            assert_eq!(with_caret(&app), format!("{line}|{suffix}"));
+            let deleted = app.ime.cursor.unwrap();
+            if name == "between" {
+                for y in [next_empty, next_composing, next_typed, next_y(&app)] {
+                    assert!(
+                        (y - previous - step).abs() < 1.0,
+                        "{ending}: next paragraph {previous} -> {y}, expected one step of {step}, typed {next_typed}"
+                    );
+                }
+            }
+            for rect in [empty, composing, initial, start, deleted] {
+                assert!(
+                    (rect.y - typed.y).abs() < 1.0,
+                    "{name} {ending}: {rect:?} -> {typed:?}"
+                );
+            }
+            for rect in [empty, deleted] {
+                assert!(
+                    (rect.x - start.x).abs() < 1.0,
+                    "{name} {ending}: {rect:?} -> {start:?}"
+                );
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn typing_after_enter_at_eof_keeps_the_preview_caret_on_its_row() {
+    use plinth_editor::Command;
+    use winit::keyboard::NamedKey;
+
+    for (name, eol) in [("lf", "\n"), ("crlf", "\r\n")] {
+        for (kind, prefix, breaks) in [("prose", "正文", 2), ("code", "```shell", 1)] {
+            let source = format!("{prefix}{eol}apt");
+            let (mut app, dir) = live_doc(&format!("eof-{kind}-{name}"), &source);
+            app.config.markdown_first_line_indent = Some(2);
+            app.config.markdown_code_line_numbers = Some(true);
+            put_caret(&mut app, "apt", true);
+            app.start_live_editing();
+            let original = caret_screen_y(&app);
+            named_key(&mut app, NamedKey::Enter);
+            paint_once(&mut app);
+            let initial = caret_screen_y(&app);
+            settle(&mut app);
+            let empty = caret_screen_y(&app);
+            assert_eq!(with_caret(&app), format!("{source}{}|", eol.repeat(breaks)));
+            assert!(empty > original);
+            app.run(Command::Insert("1".into()));
+            paint_once(&mut app);
+            let first = caret_screen_y(&app);
+            settle(&mut app);
+            let typed = caret_screen_y(&app);
+            assert_eq!(
+                with_caret(&app),
+                format!("{source}{}1|", eol.repeat(breaks))
+            );
+            for y in [initial, empty, first] {
+                assert!(
+                    (y - typed).abs() < 1.0,
+                    "{name} {kind}: {initial} {empty} {first} {typed}"
+                );
+            }
+            app.run(Command::Undo);
+            settle(&mut app);
+            // 普通换行可能和紧随其后的输入合并成一次撤销，另起段落则可单独撤销。
+            if with_caret(&app) == format!("{source}{}|", eol.repeat(breaks)) {
+                assert!((caret_screen_y(&app) - empty).abs() < 1.0);
+                app.run(Command::Undo);
+            }
+            assert_eq!(with_caret(&app), format!("{source}|"));
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
 fn editor_caret_is_drawn_at_its_target_on_the_first_frame() {
     let (mut app, _dir) = live_doc("caret-first-frame", "第一段正文\n\n第二段正文\n");
     app.config.ui_animations = Some(true);
@@ -197,6 +383,9 @@ fn a_click_below_the_body_opens_one_empty_paragraph() {
         ("crlf-list", "# 标题\r\n\r\n- 最后一项\r\n", "\r\n"),
     ] {
         let (mut app, dir) = live_doc(&format!("md-click-below-{name}"), source);
+        app.config.markdown_first_line_indent = Some(2);
+        app.config.markdown_line_height = Some(1.8);
+        settle(&mut app);
         let below = |app: &App| {
             let laid = app.preview.markdown.session.layout.as_ref().unwrap();
             (
@@ -269,6 +458,17 @@ fn a_click_below_the_body_opens_one_empty_paragraph() {
         assert_eq!(doc_text(&app), expected, "{name}");
         assert!(!app.virtual_tail_active(), "{name}");
         assert!(app.editor.active().unwrap().is_dirty(), "{name}");
+        settle(&mut app);
+        put_caret(&mut app, "新段落", false);
+        let start = app.ime.cursor.unwrap();
+        assert!(
+            (start.x - down_cursor.x).abs() < 1.0,
+            "{name}: {start:?} vs {down_cursor:?}"
+        );
+        assert!(
+            (start.y - down_cursor.y).abs() < 1.0,
+            "{name}: {start:?} vs {down_cursor:?}"
+        );
 
         // One Cmd+Z undoes both separator and text, returning doc to clean state.
         app.run(Command::Undo);
