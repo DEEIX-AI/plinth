@@ -139,6 +139,10 @@ use crate::view;
 /// 后台线程和系统回调（面板、菜单、提示框）送回事件循环的事件。
 #[derive(Debug)]
 pub enum UserEvent {
+    #[cfg(target_os = "macos")]
+    QuickLookReport(u64, String),
+    #[cfg(target_os = "macos")]
+    QuickLookChoice(u64, usize),
     #[cfg(not(target_arch = "wasm32"))]
     FontTransfer(crate::font_library::Change),
     /// 用户主题目录有变化。

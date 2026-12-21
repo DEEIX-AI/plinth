@@ -10,6 +10,8 @@ mod colors;
 pub(crate) mod export_subpage;
 pub(crate) mod extensions;
 mod fields;
+#[cfg(target_os = "macos")]
+mod quick_look;
 pub(crate) use fields::ZOOM_STEPS;
 pub(crate) mod font_subpage;
 mod language;
@@ -138,6 +140,8 @@ pub struct SettingsState {
     pub offset: (f32, f32),
     /// macOS 默认 Markdown 文档打开方式的当前状态。
     pub default_markdown_status: DefaultMarkdownStatus,
+    #[cfg(target_os = "macos")]
+    quick_look_request: u64,
     /// 当前活跃的设置二级详情页（字体、导出预设或同步配置，互斥）。
     pub subpage: Option<ActiveSubpage>,
 }
@@ -245,6 +249,10 @@ impl App {
             self.pointer.drag = Drag::None;
         }
         self.settings.open = false;
+        #[cfg(target_os = "macos")]
+        {
+            self.settings.quick_look_request = self.settings.quick_look_request.wrapping_add(1);
+        }
         self.settings.motion = (!self.settings.standalone)
             .then(|| self.clock(super::animation::DIALOG_OUT))
             .flatten()

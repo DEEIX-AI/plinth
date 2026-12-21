@@ -132,6 +132,8 @@ node release/common/check-release.mjs
 node --test release/tests/*.test.mjs
 ```
 
+修改 macOS 快速查看功能时，运行 `bash xtask/scripts/check-quick-look.sh` 联测 Swift 控制器和 Rust 渲染器。有 Rosetta 时加上参数 `x86_64` 验证 Intel 架构。在打包版中打开「设置 → 通用 → 访达快速查看 → 管理 → 在访达中显示示例」。按空格确认标题上方是否显示「Plinth」，用方向键在 `.md` 和 `.markdown` 之间切换。记录访达实际使用的扩展，保留第三方扩展设置。
+
 Windows 测试使用 `cargo test --locked --workspace --no-fail-fast`。PowerShell 下先单独设置 `$env:RUSTDOCFLAGS = "-D warnings"`，再运行 Cargo 文档命令。修改 macOS 原生接口时，说明 Apple 芯片与 Intel 两种架构各自的验证情况。实验模块另跑 `cargo test --locked -p plinth-app --features experimental-modules --lib`。
 
 <a id="pull-request-review"></a>

@@ -192,7 +192,7 @@ impl SettingsPage {
                 {
                     let mut os = Vec::new();
                     if macos {
-                        os.push(Setting::DefaultMarkdownApp);
+                        os.extend([Setting::DefaultMarkdownApp, Setting::QuickLook]);
                     }
                     os.push(Setting::ShellCommand);
                     if macos {

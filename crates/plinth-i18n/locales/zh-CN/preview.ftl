@@ -13,6 +13,7 @@ preview-mode-preview = 预览
 
 ## 图片无法打开或解码的原因
 
+preview-quick-look-missing-images = 部分本地图片无法读取。访达可能只允许访问当前笔记。可在 Plinth 中打开原文查看图片。
 preview-image-format-unsupported = 不支持的图片格式
 preview-image-not-regular-file = 不是普通文件
 preview-image-too-large = 图片过大

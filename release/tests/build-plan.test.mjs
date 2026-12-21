@@ -135,6 +135,21 @@ test("all native jobs consume the plan and reject missing or colliding architect
   }
 });
 
+test("Quick Look changes run native and Rosetta previews and ship the renderer", t => {
+  const jobs = workflows(t);
+  if (!jobs) return;
+  const steps = jobs.ci.test.steps;
+  const filter = Object.values(jobs.ci).flatMap(job => job.steps ?? []).find(step => step.run?.includes("platform_files="));
+  for (const path of ["plinth-quicklook/", "plinth-markdown/src/html.rs", "plinth-preview/src/export/", "plinth-preview/src/image.rs"]) {
+    assert.ok(filter?.run.includes("crates/" + path), "Missing Quick Look CI input " + path);
+  }
+  const script = "bash xtask/scripts/check-quick-look.sh";
+  assert.equal(steps.find(s => s.run === script)?.if, "runner.os == 'macOS'");
+  assert.equal(steps.find(s => s.run === script + " x86_64")?.if, "steps.rosetta.outputs.available == 'true'");
+  const build = jobs.macos.build.steps.find(s => s.name === "Compile");
+  assert.match(build.run, /release\/build\.sh .* -p plinth-quicklook/);
+});
+
 test("the Intel CI step rejects an empty test selection and records real coverage", { skip: process.platform === "win32" }, t => {
   const jobs = workflows(t);
   if (!jobs) return;

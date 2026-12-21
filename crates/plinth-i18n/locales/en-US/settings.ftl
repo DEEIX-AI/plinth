@@ -1113,3 +1113,15 @@ settings-text-direction-auto = Auto
 settings-text-direction-ltr = LTR
 settings-text-direction-rtl = RTL
 settings-studio-bullet-twin = Twin dots
+
+settings-quick-look = Finder Quick Look
+settings-quick-look-desc = Press Space in Finder to preview Markdown without opening the editor
+settings-quick-look-manage = Manage…
+settings-quick-look-open = System Settings
+settings-quick-look-test = Show Sample in Finder
+settings-quick-look-registered = Plinth Quick Look is registered. Finder chooses the preview extension independently of the default editor.
+settings-quick-look-disabled = Plinth Quick Look is disabled. Enable it in System Settings.
+settings-quick-look-missing = Plinth Quick Look is unavailable. Open the bundled app from Applications and try again.
+settings-quick-look-unknown = Could not check the registered extensions. Check Quick Look in System Settings.
+settings-quick-look-peers = Other registered Markdown previews include { $names }. To switch, try disabling one conflicting extension at a time and retest. This can affect other file types.
+settings-quick-look-guide = In System Settings, find Quick Look under Extensions by category and enable Plinth. Select the sample and press Space. Look for “Plinth” above the heading. “Open with Plinth” only identifies the default editor.

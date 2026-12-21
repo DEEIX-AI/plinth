@@ -229,7 +229,7 @@ fn prefer_the_invoking_checkout_when_cargo_reuses_a_cached_xtask() {
 /// # Errors
 ///
 /// `cargo build` 启动失败或退出状态非零时返回错误描述。
-fn build_release(targets: &[&str]) -> Result<(), String> {
+fn build_release(targets: &[&str], extra_packages: &[&str]) -> Result<(), String> {
     // 本机打包与 CI 共用路径映射。其他平台的本地基准仍可在没有 Bash 时运行。
     let mut command = if cfg!(target_os = "macos") {
         let mut command = Command::new("/bin/bash");
@@ -242,6 +242,7 @@ fn build_release(targets: &[&str]) -> Result<(), String> {
     };
     let status = command
         .args(["-p", "plinth", "-p", "plinth-pty"])
+        .args(extra_packages.iter().flat_map(|p| ["-p", p]))
         .arg("--target-dir")
         .arg(root().join("target"))
         .args(targets.iter().flat_map(|t| ["--target", t]))

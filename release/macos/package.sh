@@ -68,7 +68,9 @@ sign_apple_app() {
 
   # Sign Mach-O leaves before their containing XPCs, frameworks and app.
   # A failed find in a process substitution would silently truncate the list.
-  find "$app/Contents" -type f -print0 > "$workdir/files"
+  local preview="$app/Contents/PlugIns/PlinthQuickLook.appex"
+  [[ -f "$preview/Contents/MacOS/PlinthQuickLook" ]] || fail "missing Quick Look extension"
+  find "$app/Contents" -path "$preview" -prune -o -type f -print0 > "$workdir/files"
   while IFS= read -r -d '' binary; do
     kind="$(file -bE "$binary")"
     if [[ "$kind" == *Mach-O* ]]; then
@@ -79,6 +81,9 @@ sign_apple_app() {
   while IFS= read -r -d '' nested; do
     codesign "${args[@]}" "$nested"
   done < "$workdir/nested"
+
+  # Sign the extension executable through its bundle, preserving its own sandbox.
+  codesign "${args[@]}" --entitlements "$root/crates/plinth-quicklook/QuickLook.entitlements" "$preview"
 
   # Only the outer app may receive the iCloud provisioning profile and entitlements.
   if [[ -f "$profile" ]]; then
@@ -122,6 +127,7 @@ case "$phase" in
     sign_external "$workdir/$release_stem.app" "$signed_app"
     [[ -d "$signed_app" ]] || fail "the signing helper did not produce an app"
     codesign --verify --deep --strict "$signed_app"
+    node "$script_dir/quick-look.mjs" "$signed_app"
     team="$(codesign -dv "$signed_app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
     [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || fail "the signing service returned an app without a Developer ID team"
     printf 'APPLE_TEAM_ID=%s\n' "$team" >> "${GITHUB_ENV:?}"

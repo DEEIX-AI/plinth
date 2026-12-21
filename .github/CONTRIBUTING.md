@@ -130,6 +130,8 @@ node release/common/check-release.mjs
 node --test release/tests/*.test.mjs
 ```
 
+For macOS Quick Look changes, run `bash xtask/scripts/check-quick-look.sh` to exercise the Swift controller with the Rust renderer. Run it with `x86_64` under Rosetta for Intel coverage. With a bundled build, open **Settings → General → Finder Quick Look → Manage → Show Sample in Finder**. Press Space and check for “Plinth” above the title. Try switching between `.md` and `.markdown` files with the arrow keys. Record which provider Finder actually used and leave third-party settings unchanged.
+
 On Windows, use `cargo test --locked --workspace --no-fail-fast` for the test step. In PowerShell set `$env:RUSTDOCFLAGS = "-D warnings"` before running Cargo doc. For changes to native macOS APIs, record which of Apple silicon and Intel you exercised. For experimental modules also run `cargo test --locked -p plinth-app --features experimental-modules --lib`.
 
 <a id="pull-request-review"></a>

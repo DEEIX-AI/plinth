@@ -415,6 +415,23 @@ pub(super) fn tag_end(tag: &str) -> Option<usize> {
     None
 }
 
+/// Read only the source and alternative text of a single image tag, including
+/// the markup produced by the editor when resizing a Markdown image. Callers
+/// must validate the source separately and escape the text for their output.
+pub fn single_html_image(raw: &str) -> Option<(String, String)> {
+    let tag = raw.trim().strip_prefix('<')?;
+    if !tag.get(..3)?.eq_ignore_ascii_case("img")
+        || !tag[3..].starts_with(char::is_whitespace)
+        || tag_end(tag)? != tag.len() - 1
+    {
+        return None;
+    }
+    Some((
+        attribute(tag, "src")?,
+        attribute(tag, "alt").unwrap_or_default(),
+    ))
+}
+
 /// 取 HTML 标签 `tag`（尖括号里的内容）中属性 `key` 的值；引号可有可无。
 pub(super) fn attribute(tag: &str, key: &str) -> Option<String> {
     attribute_range(tag, key).map(|range| decode_entities(&tag[range]))

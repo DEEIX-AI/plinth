@@ -132,6 +132,31 @@ fn format_of(path: &Path) -> Option<&'static str> {
     })
 }
 
+/// Raster formats safe to represent as inline image data in the HTML preview.
+/// Check both the declared format and the bytes before building a data URL.
+fn inline_format(format: &str) -> Option<&'static str> {
+    match format {
+        "PNG" => Some("png"),
+        "JPEG" => Some("jpeg"),
+        "WebP" => Some("webp"),
+        "GIF" => Some("gif"),
+        _ => None,
+    }
+}
+
+/// Recognized inline image subtype for a local file name.
+pub fn inline_subtype(path: &Path) -> Option<&'static str> {
+    inline_format(format_of(path)?)
+}
+
+/// Probe the actual image header, rejecting mislabeled or unsupported content.
+pub fn probe_inline(bytes: &[u8], subtype: &str) -> Option<Dimensions> {
+    if inline_format(sniff(bytes)?)? != subtype {
+        return None;
+    }
+    probe_bytes(bytes).ok()
+}
+
 /// 仅通过文件头探测位图尺寸时初始读取的字节数上限（64 KiB）。
 const PROBE_HEAD: usize = 64 * 1024;
 

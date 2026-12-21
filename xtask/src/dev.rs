@@ -32,6 +32,16 @@ struct Member {
 const LAYERS: &[(&str, &[&str])] = &[
     ("plinth", &["plinth-app"]),
     (
+        "plinth-quicklook",
+        &[
+            "plinth-backend",
+            "plinth-core",
+            "plinth-i18n",
+            "plinth-preview",
+            "plinth-search",
+        ],
+    ),
+    (
         "plinth-server",
         &["plinth-backend", "plinth-search", "plinth-watch"],
     ),

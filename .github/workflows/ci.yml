@@ -110,6 +110,15 @@ jobs:
             crates/plinth-app/src/updates/ \
             crates/plinth-update/ \
             xtask/src/verify_updates.rs \
+            crates/plinth-quicklook/ \
+            crates/plinth-markdown/src/html.rs \
+            crates/plinth-preview/src/export.rs \
+            crates/plinth-preview/src/export/ \
+            crates/plinth-preview/src/image.rs \
+            crates/plinth-app/src/app/settings/quick_look.rs \
+            xtask/src/dmg.rs \
+            xtask/src/dmg/ \
+            xtask/scripts/check-quick-look.sh \
             crates/plinth-pty/ \
             crates/plinth/ \
             release/ \
@@ -293,6 +302,10 @@ jobs:
         if: runner.os == 'macOS'
         run: node --test release/tests/macos-signing.test.mjs
 
+      - name: Test Finder Quick Look rendering
+        if: runner.os == 'macOS'
+        run: bash xtask/scripts/check-quick-look.sh
+
       - name: Detect Rosetta
         id: rosetta
         if: runner.os == 'macOS' && runner.arch == 'ARM64'
@@ -315,6 +328,10 @@ jobs:
             echo "::error::No passing Intel Mac platform tests found"
             exit 1
           }
+
+      - name: Test Intel Quick Look with Rosetta
+        if: steps.rosetta.outputs.available == 'true'
+        run: bash xtask/scripts/check-quick-look.sh x86_64
 
       - name: Install nextest
         uses: taiki-e/install-action@nextest

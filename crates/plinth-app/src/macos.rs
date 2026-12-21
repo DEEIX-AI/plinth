@@ -38,6 +38,7 @@ pub use app_menu::{
     on_reopen, suspend_menu_shortcuts,
 };
 pub use default_app::DefaultMarkdownStatus;
+pub(crate) use default_app::preferred_uti_for_extension;
 #[cfg_attr(test, allow(unused_imports))]
 pub use default_app::{default_markdown_status, set_default_markdown_app};
 pub(crate) use desktop_menu::{install as install_desktop_menu, refresh as refresh_desktop_menu};

@@ -80,23 +80,39 @@ pub struct HtmlExportOutput {
     pub inlined_images: usize,
 }
 
+/// HTML export and sandboxed previews share document metadata, Markdown extensions
+/// and line-break semantics. Each consumer still controls which resources may load.
+/// The returned events may contain untrusted HTML and URLs.
+pub fn document_events(
+    source: &str,
+    options: crate::markdown::ParseOptions,
+) -> (Option<String>, impl Iterator<Item = Event<'_>>) {
+    let (title, body) = split_front_matter(source);
+    let options = options.effective();
+    let events =
+        crate::markdown::source_events_with(body, options).map(move |(event, _)| match event {
+            Event::SoftBreak if options.preserve_line_breaks => Event::HardBreak,
+            other => other,
+        });
+    (title, events)
+}
+
 /// 将 Markdown 文本渲染为带完整样式与打印分节保护的 HTML5 文档。
 pub fn render_html(
     source: &str,
     out_stem: &str,
     options: &HtmlExportOptions<'_>,
 ) -> HtmlExportOutput {
-    let (yaml_title, body) = split_front_matter(source);
+    let mut parse_options = options.parse_options;
+    parse_options.preserve_line_breaks |= options.preserve_line_breaks;
+    let (yaml_title, parser) = document_events(source, parse_options);
     let title = yaml_title.as_deref().unwrap_or(options.title);
     let files_dir = format!("{}_files", sanitize_stem(out_stem));
     let mut used_names = HashSet::new();
     let mut assets = Vec::new();
     let mut inlined_images = 0usize;
 
-    let effective_opts = options.parse_options.effective();
-    let preserve_line_breaks = options.preserve_line_breaks || effective_opts.preserve_line_breaks;
-    let parser = crate::markdown::source_events_with(body, effective_opts);
-    let events = parser.map(|(mut event, _)| {
+    let events = parser.map(|mut event| {
         match &mut event {
             Event::Start(Tag::Link { dest_url, .. }) => {
                 if !sanitize_link_url(dest_url) {
@@ -123,9 +139,6 @@ pub fn render_html(
                 } else if !sanitize_image_url(dest_url) {
                     *dest_url = "".into();
                 }
-            }
-            Event::SoftBreak if preserve_line_breaks => {
-                event = Event::HardBreak;
             }
             _ => {}
         }

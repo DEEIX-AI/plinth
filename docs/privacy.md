@@ -19,6 +19,14 @@ Merge these keys into your existing `config.json` so your other settings are pre
 location is `~/Library/Application Support/Plinth` on macOS, `%APPDATA%\Plinth` on Windows, or
 `~/.config/plinth` on Linux (`$XDG_CONFIG_HOME/plinth` if set). On a case-sensitive Mac, Plinth continues to use the old lowercase folder if it is the only one present.
 
+## Finder previews on macOS
+
+Finder can preview Markdown without starting Plinth. The sandboxed Quick Look extension reads the selected file (up to 2 MiB) without opening a workspace. WebKit requires the network client entitlement to start in the sandbox. The preview disables scripts and navigation and does not fetch network resources. It rebuilds standalone `<img>` tags from the image source and description, discarding other HTML.
+
+The preview supports embedded PNG, JPEG, GIF and WebP images. A relative path must stay within the note’s folder, without symlinks. Finder may grant access only to the note. When a local image is unavailable, the preview shows its description or filename. Open the note in Plinth to view the original. To share a self-contained copy, enable **Settings → Export → Inline HTML Assets** and export to HTML.
+
+In **Settings → General → Operating System → Finder Quick Look**, choose **Manage** to check registered previews locally. Finder chooses the provider independently of the default editor. Plinth never changes other apps’ extensions.
+
 ## Local storage
 
 | Platform | Recovery copies and local history | Image cache | Crash logs |
