@@ -656,7 +656,7 @@ fn windows_without_a_folder_back_up_into_separate_slots() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-fn folderless_draft(root: &Path, file: &Path, marker: &str) -> App {
+pub(super) fn folderless_draft(root: &Path, file: &Path, marker: &str) -> App {
     let mut app = blank_app(false);
     app.config.auto_save = Some(plinth_config::AutoSave::Off);
     app.backup.root = Some(root.to_owned());
@@ -739,7 +739,7 @@ fn folderless_drafts_for_the_same_file_survive_two_restarts() {
     drop((first, second));
 
     // 第二次重启验证两个窗口的备份汇入同一目录后仍互不覆盖。
-    for _ in 0..2 {
+    for pass in 0..2 {
         let mut app = blank_app(false);
         app.backup.root = Some(backup.clone());
         let restored = crate::app::restore_at_launch(&mut app.editor, None, Some(&backup));
@@ -756,9 +756,13 @@ fn folderless_drafts_for_the_same_file_survive_two_restarts() {
                 "missing draft: {text}"
             );
         }
+        // 合并两个单文件窗口的草稿时，换目录或写回完成前不能让其他窗口占用旧位置。
+        let previous = Backups::folderless(&backup, 1);
+        assert_eq!(previous.lock().is_none(), pass == 0);
         back_up_now(&mut app);
+        let _released = previous.lock().expect("旧位置应在汇入后立即可用");
         assert_eq!(Backups::folderless(&backup, 0).read_all().len(), 2);
-        assert!(Backups::folderless(&backup, 1).read_all().is_empty());
+        assert!(previous.read_all().is_empty());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Notes");
     }
 }

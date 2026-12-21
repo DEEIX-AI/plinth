@@ -83,9 +83,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 t!("workspace-tip-menu").to_owned(),
             ),
             Hover::SidebarButton => {
-                let label = if app.window.standalone_doc {
-                    t!("cmd-show-outline")
-                } else if app.sidebar_open() {
+                let label = if app.sidebar_open() || app.panels.sidebar.peek {
                     t!("workspace-tip-collapse")
                 } else {
                     t!("workspace-tip-expand")
@@ -419,6 +417,10 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::app::{DiffTarget, OutlineTarget, ResultRow};
     use crate::layout::{PanelButton, PanelTool, RowAction, SearchButton};
     match app.pointer.hover {
+        Hover::Start(action @ crate::app::StartAction::Update(_)) => {
+            let (rect, _) = app.hits.start.iter().find(|(_, entry)| *entry == action)?;
+            Some((*rect, super::status::update_tooltip(app)?))
+        }
         Hover::NotebookNav(target) => {
             use crate::app::workspace::notebook::SidebarTarget::*;
             let nav = &app.panels.sidebar.navigation;
@@ -462,7 +464,12 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
                         plinth_editor::display_name(root).into_owned(),
                     )
                 }),
+                OpenFolder => Some((
+                    nav.open_folder,
+                    t!("workspace-notebook-open-folder").to_owned(),
+                )),
                 MoreFolders => Some((nav.more, t!("workspace-notebook-more-folders").to_owned())),
+                Update(_) => super::status::update_tooltip(app).map(|text| (nav.update, text)),
                 Settings => Some((nav.settings, t!("workspace-tip-settings").to_owned())),
                 _ => None,
             }

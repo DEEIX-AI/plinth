@@ -290,6 +290,24 @@ impl App {
         self.open_file_with(path, preview, false)
     }
 
+    /// 拖入或从系统打开文件。只有新打开的 Markdown 才默认切到预览，已有标签保留编辑模式。
+    pub(in crate::app) fn open_external_file(&mut self, path: &Path, force_new_tab: bool) {
+        let preview_new = self.writing_workspace()
+            && self
+                .open_document(&plinth_editor::canonical_path(path))
+                .is_none();
+        if self.open_file_with(path, false, force_new_tab) && preview_new {
+            self.when_loaded(|app| {
+                if app.editor.active().is_some_and(|doc| {
+                    doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+                        && doc.preview_mode() != plinth_editor::PreviewMode::Preview
+                }) {
+                    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+                }
+            });
+        }
+    }
+
     pub(in crate::app) fn open_file_with(
         &mut self,
         path: &Path,
@@ -1423,8 +1441,13 @@ impl App {
                         self.close_documents(&[other]);
                     }
                     let path = self.editor.document(id).and_then(|d| d.path.clone());
-                    if let (Some(ws), Some(path)) = (&mut self.editor.workspace, &path) {
+                    if let (Some(ws), Some(path)) = (self.sidebar_tree_mut(), &path) {
                         ws.refresh_paths(std::slice::from_ref(path));
+                    }
+                    if self.window.standalone_doc
+                        && self.editor.active().is_some_and(|doc| doc.id == id)
+                    {
+                        self.reveal_active();
                     }
                     self.picker_touched(path.into_iter().collect());
                 }
@@ -1502,6 +1525,8 @@ impl App {
             self.invalidate_flat_notes();
             if let Some(ws) = self.editor.workspace.as_mut() {
                 ws.refresh();
+            } else {
+                self.refresh_parent_tree();
             }
             self.overlays.picker.stale = true;
         }

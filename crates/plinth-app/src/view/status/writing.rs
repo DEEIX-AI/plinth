@@ -519,7 +519,9 @@ fn collect_writing_groups(
         );
     }
 
-    if let Some(button) = update_button(app) {
+    if !app.sidebar_footer_present()
+        && let Some(button) = update_button(app)
+    {
         push_item(
             &mut right,
             frame,

@@ -494,3 +494,148 @@ fn active_heading_summary_caches_by_doc_revision_and_tracks_caret() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn writing_window_update_entry_works_with_the_status_bar_hidden() {
+    use crate::plinth::{Plinth, UpdateState};
+    let dir = sample_folder("update-entry");
+    let mut windows = Plinth::new(None, None);
+    let key = windows.add_detached(blank_app(false));
+    let app = windows.app(key);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.hot_exit = Some(false);
+    app.open_path(&dir);
+    app.open_path(&dir.join("short.rs"));
+    app.show_files();
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.focus = Focus::Editor;
+    app.run(Command::Insert("unsaved".into()));
+    paint(app);
+    assert!(!app.status_bar_shown());
+    let settings = app.panels.sidebar.navigation.settings;
+    let at = (settings.right() - 16.0, settings.y + settings.h / 2.0);
+    *app.link.shared.update.borrow_mut() = Some("0.1.1".into());
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Ready("0.1.1".into());
+    paint(app);
+    click(app, at);
+    assert!(!windows.settle_for_test().1);
+    assert!(windows.app(key).quit_pending());
+    assert!(!windows.restart_after_update());
+}
+
+#[test]
+fn writing_window_update_moves_to_the_menu_and_clears_when_current() {
+    use crate::app::workspace::notebook::SidebarTarget;
+    use crate::plinth::UpdateState;
+    let base = sample_folder("update-preview");
+    let dir = base.join("旅行手记");
+    std::fs::create_dir_all(dir.join("影像")).unwrap();
+    let path = dir.join("京都的清晨.md");
+    std::fs::write(&path, "# 京都的清晨\n\n沿着鸭川往北走，第一班电车刚刚经过桥头。面包店的灯已经亮了，街上还有一点薄雾。\n\n## 今天的路线\n\n- 出町柳的河岸\n- 糺之森的小路\n- 一家藏在巷子里的咖啡店\n\n## 随身清单\n\n- [x] 相机和备用电池\n- [ ] 手帐和铅笔\n").unwrap();
+    std::fs::write(dir.join("出发前.md"), "# 出发前").unwrap();
+    std::fs::write(dir.join("行程安排.md"), "# 行程安排").unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(940.0, 610.0, SCALE);
+    app.open_path(&dir);
+    app.open_path(&path);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    app.wait_for_markdown();
+    app.set_sidebar(true);
+    paint(&mut app);
+    let settings = app.panels.sidebar.navigation.settings;
+    assert!(settings.w > 0.0);
+    assert_eq!(app.panels.sidebar.navigation.update.w, 0.0);
+    let found = Some("0.1.1".to_owned());
+    *app.link.shared.update.borrow_mut() = found.clone();
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Found("0.1.1".into());
+    shoot(&mut app, "update-sidebar");
+    let button = app.panels.sidebar.navigation.update;
+    assert!(button.w > 26.0);
+    assert!(app.panels.sidebar.navigation.settings.right() < button.x);
+    let at = (button.x + button.w * 0.5, button.y + button.h * 0.5);
+    app.on_mouse_move(at.0, at.1);
+    assert!(app.pointer.hover.has_tooltip());
+    app.overlays.tooltip.since = Some(Instant::now() - Duration::from_secs(1));
+    shoot(&mut app, "update-hover");
+    let update = app.window_update().unwrap();
+    assert_eq!(update.title(), plinth_i18n::t!("workspace-status-update"));
+    app.return_to_new_tab();
+    paint(&mut app);
+    assert!(
+        !app.hits
+            .start
+            .iter()
+            .any(|(_, a)| matches!(a, StartAction::Update(_)))
+    );
+    app.open_path(&path);
+    paint(&mut app);
+    app.on_mouse_move(at.0, at.1);
+    assert_eq!(
+        app.pointer.hover,
+        Hover::NotebookNav(SidebarTarget::Update(update))
+    );
+    click(&mut app, at);
+    assert!(!app.settings.open);
+    app.set_sidebar(false);
+    app.on_mouse_move(490.0, 52.0);
+    app.track_modules();
+    app.wait_for_markdown();
+    shoot(&mut app, "update-collapsed");
+    assert!(app.update_in_menu());
+    let more = app.layout.doc_actions;
+    click(&mut app, (more.right() - 14.0, more.y + 14.0));
+    assert!(menu_commands(&app).contains(&(MenuCommand::ApplyUpdate(update), true)));
+    shoot(&mut app, "update-menu");
+    // 菜单展开后版本已失效，旧命令不能触发任何更新或重启。
+    *app.link.shared.update.borrow_mut() = None;
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Latest;
+    app.run_menu_command(MenuCommand::ApplyUpdate(update));
+    assert!(!app.update_in_menu());
+    app.set_sidebar(true);
+    paint(&mut app);
+    assert_eq!(app.panels.sidebar.navigation.settings, settings);
+    assert_eq!(app.panels.sidebar.navigation.update.w, 0.0);
+}
+
+#[test]
+fn writing_window_update_on_start_page_and_app_menu_follows_progress() {
+    use crate::plinth::UpdateState;
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    *app.link.shared.update.borrow_mut() = Some("0.1.1".into());
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Found("0.1.1".into());
+    shoot(&mut app, "update-start");
+    let action = app.window_update().unwrap();
+    let rect = app
+        .hits
+        .start
+        .iter()
+        .find(|(_, entry)| *entry == StartAction::Update(action))
+        .unwrap()
+        .0;
+    app.on_mouse_move(rect.x + 10.0, rect.y + 10.0);
+    assert_eq!(app.pointer.hover, Hover::Start(StartAction::Update(action)));
+    assert!(app.pointer.hover.has_tooltip());
+    click(&mut app, (rect.x + 10.0, rect.y + 10.0));
+    assert!(!app.settings.open);
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Downloading("0.1.1".into(), 57);
+    let busy = app.window_update().unwrap();
+    assert!(!busy.enabled());
+    assert!(app.app_menu_entries().iter().any(
+        |entry| matches!(entry, MenuEntry::Item(MenuCommand::ApplyUpdate(u),false) if *u == busy)
+    ));
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Ready("0.1.1".into());
+    app.activate_window_update(action);
+    assert!(!app.link.shared.restart_after_update.get());
+    app.init_standalone_doc();
+    app.open_path(&sample_folder("update-single").join("short.rs"));
+    assert!(app.window_update().is_none());
+    app.close_tab(app.editor.active.unwrap());
+    assert!(app.is_start_home());
+    assert_eq!(app.window_update(), Some(WindowUpdate::Restart));
+}

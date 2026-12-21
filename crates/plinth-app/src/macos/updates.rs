@@ -3,7 +3,7 @@
 //! 主程序不链接 Sparkle：从 `Contents/Frameworks/Sparkle.framework` 加载；没有框架（例如
 //! `cargo run`）、`Info.plist` 里没有更新通道（`PlinthUpdateFeeds`）时不启用。检查由应用自己安排
 //! （启动后 [`FIRST_CHECK`] 秒、之后每 [`CHECK_INTERVAL`] 秒）；后台检查找到新版本时不显示窗口，
-//! 由 `found` 在状态栏上提示。
+//! 由 `found` 在主窗口提示。
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering as AtomicOrdering};
@@ -49,6 +49,8 @@ struct Updater {
     bundle_key: VerifyingKey,
     /// 上一次比出来的通道；还没比过或切换通道后用当前通道列表的第一个。
     feed: Option<String>,
+    /// 仅在本次 Sparkle 会话选择「稍后提醒」后保留，切换通道即作废。
+    remind_later: Option<String>,
     /// 正在同时请求各通道。
     racing: bool,
     /// 发起本轮并发请求时所使用的解析后发布通道（用于在切换通道时丢弃过期结果）。
@@ -131,6 +133,7 @@ pub fn set_channel(channel: UpdateChannel) {
             return Effect::Unchanged;
         }
         updater.channel = channel;
+        updater.remind_later = None;
         updater.feed = None;
         if let Some(resolved) = updater.resolved_channel() {
             store_active_channel(resolved);
@@ -242,6 +245,7 @@ pub fn start(
         channel,
         bundle_key,
         feed: None,
+        remind_later: None,
         racing: false,
         racing_channel: None,
         requester: None,
@@ -566,6 +570,14 @@ fn delegate_class() -> Option<&'static AnyClass> {
         extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject) -> isize;
     type One = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
     type Two = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject);
+    type Choice = extern "C-unwind" fn(
+        *mut AnyObject,
+        Sel,
+        *mut AnyObject,
+        isize,
+        *mut AnyObject,
+        *mut AnyObject,
+    );
     type None0 = extern "C-unwind" fn(*mut AnyObject, Sel);
     // SAFETY: 每个 `extern "C-unwind"` 函数的参数依次为 self、_cmd 与对应 Objective-C 方法声明的
     // 其余参数，返回类型也一致（例如 `feed_url` 返回 NSString）；方法都在 `builder.register()`
@@ -596,6 +608,10 @@ fn delegate_class() -> Option<&'static AnyClass> {
         builder.add_method(
             sel!(standardUserDriverWillFinishUpdateSession),
             finished as None0,
+        );
+        builder.add_method(
+            sel!(updater:userDidMakeChoice:forUpdate:state:),
+            user_choice as Choice,
         );
         builder.add_method(sel!(updater:didFindValidUpdate:), found_update as Two);
         builder.add_method(sel!(updaterDidNotFindUpdate:), no_update as One);
@@ -672,7 +688,7 @@ extern "C-unwind" fn show_scheduled(
     Bool::NO
 }
 
-/// Sparkle 即将显示一个更新：由应用处理的（后台检查找到的）不显示窗口，只在状态栏上提示版本号。
+/// Sparkle 即将显示一个更新：由应用处理的（后台检查找到的）不显示窗口，在主窗口显示入口。
 extern "C-unwind" fn will_show(
     _this: *mut AnyObject,
     _cmd: Sel,
@@ -703,9 +719,38 @@ extern "C-unwind" fn attended(_this: *mut AnyObject, _cmd: Sel, _update: *mut An
     notify(None);
 }
 
-/// 这一轮更新结束（装了、跳过了或关掉了）：收起状态栏上的提示。
+// SPUUserUpdateState.h 中的两个 NSInteger 枚举。安装阶段的推迟表示退出时安装。
+const CHOICE_DISMISS: isize = 2;
+
+fn remind_later(choice: isize, stage: Option<isize>) -> bool {
+    choice == CHOICE_DISMISS && matches!(stage, Some(0 | 1))
+}
+
+extern "C-unwind" fn user_choice(
+    _this: *mut AnyObject,
+    _cmd: Sel,
+    _updater: *mut AnyObject,
+    choice: isize,
+    item: *mut AnyObject,
+    state: *mut AnyObject,
+) {
+    // SAFETY: Sparkle 保证 SPUUserUpdateState 在本次回调中有效，stage 为 NSInteger。
+    let stage = unsafe { state.as_ref().map(|s| -> isize { msg_send![s, stage] }) };
+    UPDATER.with_borrow_mut(|updater| {
+        if let Some(updater) = updater {
+            updater.remind_later = if updater.feed.is_some() && remind_later(choice, stage) {
+                version_of(item)
+            } else {
+                None
+            };
+        }
+    });
+}
+
+/// 用户选择稍后提醒时，原生窗口关闭后仍可从主窗口重新进入。
 extern "C-unwind" fn finished(_this: *mut AnyObject, _cmd: Sel) {
-    notify(None);
+    let reminder = UPDATER.with_borrow_mut(|u| u.as_mut()?.remind_later.take());
+    notify(reminder);
 }
 
 /// 找到了可以装的新版本。
@@ -720,6 +765,7 @@ extern "C-unwind" fn found_update(
 
 /// 已是最新版本。
 extern "C-unwind" fn no_update(_this: *mut AnyObject, _cmd: Sel, _updater: *mut AnyObject) {
+    notify(None);
     report(UpdateState::Latest);
 }
 
@@ -875,6 +921,16 @@ fn notify(version: Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remind_only_for_deferred_updates_before_installation() {
+        assert!(remind_later(CHOICE_DISMISS, Some(0)));
+        assert!(remind_later(CHOICE_DISMISS, Some(1)));
+        assert!(!remind_later(CHOICE_DISMISS, Some(2)));
+        assert!(!remind_later(CHOICE_DISMISS, None));
+        assert!(!remind_later(0, Some(0)));
+        assert!(!remind_later(1, Some(0)));
+    }
 
     #[test]
     fn update_check_reads_native_response_bytes_including_embedded_nul() {

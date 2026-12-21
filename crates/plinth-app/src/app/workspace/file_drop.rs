@@ -291,8 +291,7 @@ impl App {
             && let Some(into) = self.panes.dropped_into.filter(|&p| self.has_pane(p))
         {
             self.focus_pane(into);
-            self.open_file_with(path, false, true);
-            self.preview_dropped_markdown();
+            self.open_external_file(path, true);
             self.note_opened_file(path);
             return;
         }
@@ -347,8 +346,11 @@ impl App {
     /// 选中它。
     pub(in crate::app) fn drop_plain(&mut self, path: &Path, into: Option<PathBuf>) {
         let Some(dir) = into else {
-            let is_dir = self.is_folder(path);
-            if !is_dir {
+            if self.is_folder(path) {
+                self.open_folder(path);
+                return;
+            }
+            if !self.window.standalone_doc {
                 let canon =
                     plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
                 if self
@@ -376,13 +378,13 @@ impl App {
                     }
                 }
             }
-            self.open_path(path);
-            self.preview_dropped_markdown();
+            self.open_external_file(path, false);
             self.note_opened_file(path);
-            if !is_dir {
-                self.panes.dropped_into = Some(self.editor.panes.focused);
-            }
-            if self.editor.workspace.is_none() && self.panels.sidebar.visible {
+            self.panes.dropped_into = Some(self.editor.panes.focused);
+            if self.editor.workspace.is_none()
+                && !self.window.standalone_doc
+                && self.panels.sidebar.visible
+            {
                 self.set_sidebar(false);
             }
             return;

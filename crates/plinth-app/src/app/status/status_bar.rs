@@ -427,7 +427,59 @@ impl App {
     }
 }
 
+/// 入口记录用户看到的动作，避免菜单展开期间「下载」悄悄变成「重启」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowUpdate {
+    Download,
+    Progress(u8),
+    Verifying,
+    Restart,
+    Retry,
+}
+
+impl WindowUpdate {
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Download => t!("workspace-status-update"),
+            Self::Progress(_) => t!("workspace-update-downloading"),
+            Self::Verifying => t!("workspace-status-update-verifying"),
+            Self::Restart => t!("workspace-status-update-restart"),
+            Self::Retry => t!("workspace-status-update-retry"),
+        }
+    }
+
+    pub(crate) fn enabled(self) -> bool {
+        !matches!(self, Self::Progress(_) | Self::Verifying)
+    }
+}
+
 impl App {
+    pub(crate) fn window_update(&self) -> Option<WindowUpdate> {
+        use crate::plinth::UpdateState;
+        if (self.window.standalone_doc && !self.is_start_home()) || self.settings.standalone {
+            return None;
+        }
+        self.link.shared.update.borrow().as_ref()?;
+        Some(match &*self.link.shared.update_state.borrow() {
+            UpdateState::Downloading(_, percent) => WindowUpdate::Progress(*percent),
+            UpdateState::Verifying(_) => WindowUpdate::Verifying,
+            UpdateState::Ready(_) => WindowUpdate::Restart,
+            UpdateState::PrepareFailed(_) => WindowUpdate::Retry,
+            UpdateState::Latest => return None,
+            _ => WindowUpdate::Download,
+        })
+    }
+
+    pub(crate) fn update_in_menu(&self) -> bool {
+        !self.sidebar_footer_present() && self.window_update().is_some()
+    }
+
+    pub(in crate::app) fn activate_window_update(&mut self, update: WindowUpdate) {
+        if update.enabled() && self.window_update() == Some(update) {
+            self.open_status_menu(StatusItem::Update);
+        }
+    }
+
     /// 状态栏和设置页共用的更新动作。下载完成后，由应用逐窗处理保存和退出。
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn click_update(&mut self) {

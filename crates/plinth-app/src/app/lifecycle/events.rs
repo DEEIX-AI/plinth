@@ -28,7 +28,7 @@ impl ApplicationHandler<UserEvent> for App {
             let settings = self.settings.standalone;
             let standalone_doc = self.window.standalone_doc;
             let (default_w, default_h) = if standalone_doc {
-                (660.0, 880.0)
+                (900.0, 880.0)
             } else {
                 (DEFAULT_WIDTH, DEFAULT_HEIGHT)
             };

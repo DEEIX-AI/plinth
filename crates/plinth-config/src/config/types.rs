@@ -201,7 +201,7 @@ pub enum StartupBehavior {
 /// 外部传入单个文档（不属于当前已打开工作区）时的打开方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ExternalFileOpen {
-    /// 在无侧栏、无标签栏、无状态栏的纯净独立窗口中打开（默认）。
+    /// 单文件窗口，默认收起侧栏，展开时浏览文件所在目录（默认）。
     #[default]
     Standalone,
     /// 在当前活动窗口的新标签页中打开。

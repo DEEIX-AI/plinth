@@ -100,7 +100,7 @@ pub enum Request {
     ///
     /// 带的是文件时，在开着它所属目录的窗口或新窗口里打开该文件，不当作目录打开。
     NewWindow(Option<PathBuf>),
-    /// 在无侧栏、无标签栏的纯净独立窗口中打开单个文件（双击文件时触发）。
+    /// 在默认收起侧栏的单文件窗口中打开文件（双击文件时触发）。
     OpenStandaloneFile(PathBuf),
     /// Move a document into an empty window, with its undo history.
     MoveTabToWindow(WindowKey, DocumentId),
@@ -1008,7 +1008,7 @@ impl Plinth {
         self.open_targets(event_loop, &targets.collect::<Vec<_>>(), None);
     }
 
-    /// 把 `targets` 按 [`Self::external_open_plan`] 分发到合适窗口或纯净独立窗口并切到前台。
+    /// 把 `targets` 按 [`Self::external_open_plan`] 分发到工作区或单文件窗口并切到前台。
     ///
     /// `token` 是新启动的 plinth 交来的激活令牌（见 [`App::set_activation`]）。
     fn open_targets(
@@ -1030,8 +1030,13 @@ impl Plinth {
         let key = match self.external_open_plan(targets) {
             standalone::ExternalOpenPlan::ExistingWindow(key) => key,
             standalone::ExternalOpenPlan::NewWindow(folder) => {
-                self.new_window(event_loop, folder, token.take(), true);
-                let Some(key) = self.active_key() else {
+                // 单文件带出待恢复的工作区时，和冷启动一样只恢复草稿。
+                let restore_files = self.active_external_file_open()
+                    != plinth_config::ExternalFileOpen::Standalone
+                    || targets.iter().any(|t| plinth_backend::fs::is_dir(&t.path));
+                let Some(key) =
+                    self.new_window_with(event_loop, folder, token.take(), true, restore_files)
+                else {
                     return;
                 };
                 key
@@ -1179,11 +1184,8 @@ impl Plinth {
     /// 停在开始页上、什么都没开（没有目录也没有标签）的窗口，当前窗口优先；没有时返回 `None`。
     fn blank_window(&self) -> Option<WindowKey> {
         let active = self.active_key();
-        let blank = |slot: &&Slot| {
-            !slot.app.window.standalone_doc
-                && slot.app.editor.root().is_none()
-                && slot.app.editor.documents.is_empty()
-        };
+        let blank =
+            |slot: &&Slot| slot.app.editor.root().is_none() && slot.app.editor.documents.is_empty();
         let blanks = self.windows.iter().filter(blank);
         blanks
             .min_by_key(|slot| Some(slot.key) != active)

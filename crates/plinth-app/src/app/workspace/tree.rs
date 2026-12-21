@@ -302,15 +302,16 @@ impl App {
             && self.editor.documents.is_empty()
     }
 
-    /// 顶栏左侧的侧栏开关按钮是否显示（起始主页与独立文档窗口隐藏）。
+    /// 顶栏左侧的侧栏开关按钮是否显示（起始主页隐藏）。
     pub(crate) fn sidebar_button_shown(&self) -> bool {
-        !self.is_start_home() && !self.window.standalone_doc
+        !self.is_start_home()
     }
 
-    /// 将当前窗口标记为默认纯净的独立文档窗口（无工作区目录栏）。
+    /// 单文件窗口沿用普通写作界面，初始收起侧栏。
     pub(crate) fn init_standalone_doc(&mut self) {
         self.window.standalone_doc = true;
-        self.window.standalone_status_bar = false;
+        self.restore_panel_width();
+        self.clear_parent_tree();
         self.panels.sidebar.visible = false;
         self.panels.sidebar.view = SidebarView::Files;
     }
@@ -321,8 +322,14 @@ impl App {
             return;
         }
         self.window.standalone_doc = false;
-        self.window.standalone_status_bar = false;
+        self.clear_parent_tree();
         self.restore_panel_width();
+    }
+
+    pub(in crate::app) fn clear_parent_tree(&mut self) {
+        if self.panels.sidebar.parent_tree.take().is_some() {
+            self.panels.tree = TreeState::default();
+        }
     }
 
     /// 侧栏是否处于显示状态（动画的目标状态）。
@@ -334,10 +341,6 @@ impl App {
     ///
     /// 动画中途反向时从当前位置继续。
     pub(in crate::app) fn set_sidebar(&mut self, visible: bool) {
-        // 独立文档没有文件导航，不能为它留出一整列空白。
-        if visible && self.window.standalone_doc && self.panels.sidebar.view == SidebarView::Files {
-            return;
-        }
         self.panels.sidebar.auto_hidden = false;
         self.panels.sidebar.focus_hidden = false;
         if visible {
@@ -349,6 +352,9 @@ impl App {
 
         let from = self.sidebar_shown();
         self.panels.sidebar.visible = visible;
+        if visible {
+            self.show_parent_tree();
+        }
         self.panels.sidebar.motion = self
             .motion_clock(plinth_config::Motion::Sidebar, SIDEBAR_ANIMATION)
             .map(|clock| SidebarMotion { from, clock });
@@ -360,7 +366,6 @@ impl App {
     /// 点击侧栏按钮以浮动圆角 Sheet 展示侧栏，避免并排挤压正文区域。
     pub(crate) fn sidebar_uses_sheet(&self) -> bool {
         self.writing_workspace()
-            && !self.window.standalone_doc
             && !self.is_start_home()
             && self.layout.window.w > 0.0
             && self.layout.window.w < SIDEBAR_AUTO_HIDE_WIDTH
@@ -368,10 +373,11 @@ impl App {
 
     /// 在窄窗阈值下打开浮动侧栏 Sheet。
     pub(in crate::app) fn open_sidebar_sheet(&mut self) {
-        if self.is_start_home() || self.window.standalone_doc {
+        if self.is_start_home() {
             return;
         }
         self.panels.sidebar.peek = true;
+        self.show_parent_tree();
         self.relayout();
         self.request_redraw();
     }
@@ -411,7 +417,7 @@ impl App {
             || (prev_w == 0.0 && self.writing_workspace()))
             && width > 0.0
             && width < SIDEBAR_AUTO_HIDE_WIDTH;
-        if crossed_narrow && self.panels.sidebar.visible && !self.window.standalone_doc {
+        if crossed_narrow && self.panels.sidebar.visible {
             let from = self.sidebar_shown();
             self.panels.sidebar.visible = false;
             self.panels.sidebar.auto_hidden = true;
@@ -437,6 +443,7 @@ impl App {
             if !self.panels.sidebar.visible {
                 let from = self.sidebar_shown();
                 self.panels.sidebar.visible = true;
+                self.show_parent_tree();
                 self.panels.sidebar.motion = self
                     .motion_clock(plinth_config::Motion::Sidebar, SIDEBAR_ANIMATION)
                     .map(|clock| SidebarMotion { from, clock });
@@ -534,7 +541,7 @@ impl App {
     ///
     /// `expand` 为 `None` 时切换。
     pub(in crate::app) fn set_dir_expanded(&mut self, index: usize, expand: Option<bool>) {
-        let Some(ws) = &mut self.editor.workspace else {
+        let Some(ws) = self.sidebar_tree() else {
             return;
         };
         let Some(entry) = ws.rows().get(index) else {
@@ -578,7 +585,7 @@ impl App {
 
     /// 用 `change` 展开（`expanding` 为真）或收起第 `index` 行的目录，播放子行露出或收起的动画。
     fn change_dir(&mut self, index: usize, expanding: bool, change: impl FnOnce(&mut Workspace)) {
-        let Some(ws) = &mut self.editor.workspace else {
+        let Some(ws) = self.sidebar_tree_mut() else {
             return;
         };
         let Some(entry) = ws.rows().get(index) else {
@@ -619,7 +626,7 @@ impl App {
     /// 让文件树、提交视图的改动列表和历史提交的文件列表按设置合并或逐级显示连续的单子目录。
     pub(in crate::app) fn apply_compact_folders(&mut self) {
         let compact = self.config.compact_folders != Some(false);
-        if let Some(ws) = &mut self.editor.workspace {
+        if let Some(ws) = self.sidebar_tree_mut() {
             ws.set_compact(compact);
         }
         self.request_redraw();
@@ -656,9 +663,6 @@ impl App {
         if self.is_start_home() {
             return;
         }
-        if self.window.standalone_doc {
-            return;
-        }
         if self.panels.sidebar.peek {
             self.close_sidebar_sheet();
             if self.focus != Focus::Terminal {
@@ -669,19 +673,19 @@ impl App {
         if !self.panels.sidebar.visible && self.sidebar_uses_sheet() {
             self.open_sidebar_sheet();
             self.focus = match self.panels.sidebar.view {
-                SidebarView::Files if self.editor.workspace.is_some() => Focus::Tree,
+                SidebarView::Files if self.sidebar_tree().is_some() => Focus::Tree,
                 SidebarView::Files => Focus::Editor,
                 SidebarView::Search => Focus::GlobalQuery,
             };
             return;
         }
         self.set_sidebar(!self.panels.sidebar.visible);
-        if self.editor.workspace.is_none() {
+        if self.editor.workspace.is_none() && !self.window.standalone_doc {
             let visible = self.panels.sidebar.visible;
             self.update_state(|state| state.draft_sidebar_open = Some(visible));
         }
         self.focus = match (self.panels.sidebar.visible, self.panels.sidebar.view) {
-            (true, SidebarView::Files) if self.editor.workspace.is_some() => Focus::Tree,
+            (true, SidebarView::Files) if self.sidebar_tree().is_some() => Focus::Tree,
             (true, SidebarView::Files) => Focus::Editor,
             (true, SidebarView::Search) => Focus::GlobalQuery,
             (false, _) if self.focus == Focus::Terminal => Focus::Terminal,
@@ -747,7 +751,7 @@ impl App {
     }
 
     pub(crate) fn tree_rows(&self) -> TreeRows {
-        let rows = self.editor.workspace.as_ref().map_or(0, |w| w.rows().len());
+        let rows = self.sidebar_tree().map_or(0, |w| w.rows().len());
         let motion = self.panels.tree.motion.as_ref().filter(|m| m.parent < rows);
         let height = self.tree_row_height();
         let hidden = motion.map_or(0.0, |m| m.hidden(height));
@@ -798,7 +802,7 @@ impl App {
     /// 固定该行自己。目录最后一行的下沿滚到固定位置之下时，该目录被向上推；被推上去的这一层
     /// 之下不再固定其他目录。
     pub(crate) fn tree_sticky(&self) -> Vec<StickyRow> {
-        let Some(ws) = self.editor.workspace.as_ref() else {
+        let Some(ws) = self.sidebar_tree() else {
             return Vec::new();
         };
         let rows = ws.rows();
@@ -903,9 +907,7 @@ impl App {
     /// 条目滚到上方时，该条目的各级上级目录会固定在顶部，因此要停在这些固定行之下，不能被盖住。
     pub(in crate::app) fn scroll_tree_to(&mut self, index: usize, center: bool) {
         let depth = self
-            .editor
-            .workspace
-            .as_ref()
+            .sidebar_tree()
             .and_then(|ws| ws.rows().get(index))
             .map_or(0, |e| e.depth);
         self.scroll_tree_to_slot(self.tree_slot_of(index), depth, center);
@@ -941,25 +943,85 @@ impl App {
         }
     }
 
+    // 临时目录不注册工作区监听。重新展开时刷新已浏览过的目录，保留展开状态。
+    fn show_parent_tree(&mut self) {
+        if self.window.standalone_doc {
+            self.refresh_parent_tree();
+            self.reveal_active();
+        }
+    }
+
+    pub(in crate::app) fn refresh_parent_tree(&mut self) {
+        if let Some(tree) = &self.panels.sidebar.parent_tree
+            && (self.sidebar_open() || self.panels.sidebar.peek)
+            && self.panels.sidebar.view == SidebarView::Files
+            && self
+                .editor
+                .active()
+                .and_then(|d| d.path.as_deref())
+                .is_some_and(|path| path.starts_with(&tree.root))
+        {
+            self.scan_tree(tree.scan(None));
+        }
+    }
+
+    /// 文件浏览可以借用临时目录树。文件管理、项目设置和索引仍只使用 editor.workspace。
+    pub(crate) fn sidebar_tree(&self) -> Option<&Workspace> {
+        self.editor
+            .workspace
+            .as_ref()
+            .or(self.panels.sidebar.parent_tree.as_ref())
+    }
+
+    pub(super) fn sidebar_tree_mut(&mut self) -> Option<&mut Workspace> {
+        self.editor
+            .workspace
+            .as_mut()
+            .or(self.panels.sidebar.parent_tree.as_mut())
+    }
+
+    pub(crate) fn writing_tree(&self) -> bool {
+        self.notebook_sidebar() || self.panels.sidebar.parent_tree.is_some()
+    }
+
     /// 在文件树里展开并选中当前文件。
     ///
     /// 差异标签自身没有路径，取其对应的磁盘文件（[`DiffView::disk_path`]）；没有对应的磁盘
     /// 文件时保持原有的选中。
     ///
     /// [`DiffView::disk_path`]: plinth_editor::diff_view::DiffView::disk_path
-    pub(super) fn reveal_active(&mut self) {
+    pub(in crate::app) fn reveal_active(&mut self) {
         let path = self.editor.active().and_then(|d| {
             let disk = || d.diff.as_deref().and_then(|v| v.disk_path());
             d.path.as_deref().or_else(disk).map(Path::to_path_buf)
         });
         if let Some(path) = path {
+            if self.window.standalone_doc && self.editor.workspace.is_none() {
+                if self.panels.sidebar.view != SidebarView::Files
+                    || (!self.sidebar_open() && !self.panels.sidebar.peek)
+                {
+                    return;
+                }
+                let tree = &mut self.panels.sidebar.parent_tree;
+                if tree.as_ref().is_none_or(|t| !path.starts_with(&t.root)) {
+                    *tree = path.parent().and_then(|dir| Workspace::open(dir).ok());
+                    self.apply_compact_folders();
+                    self.panels.tree = TreeState::default();
+                    self.relayout();
+                } else if let Some(tree) = tree
+                    && tree.row_of(&path).is_none()
+                {
+                    // 拖入或从外部打开刚写入的同目录文件，缓存中可能还没有这一行。
+                    tree.refresh_paths(std::slice::from_ref(&path));
+                }
+            }
             self.reveal_path(&path);
         }
     }
 
     /// 在文件树里展开并选中 `path`，滚到能看见的地方。
     pub(in crate::app) fn reveal_path(&mut self, path: &Path) {
-        let Some(ws) = &mut self.editor.workspace else {
+        let Some(ws) = self.sidebar_tree_mut() else {
             return;
         };
 
@@ -1363,7 +1425,7 @@ impl App {
         crate::layout::TreeColumns::new(
             left - self.panels.tree.scroll_x,
             depth,
-            self.notebook_sidebar(),
+            self.writing_tree(),
             self.file_icons().prefers_icons()
                 || self.active_theme.layout.tree_icons.unwrap_or_default(),
         )
@@ -1371,7 +1433,7 @@ impl App {
 
     pub(crate) fn tree_row_height(&self) -> f32 {
         let compact = self.config.ui_sidebar_density == Some(plinth_config::UiDensity::Compact);
-        if self.notebook_sidebar() {
+        if self.writing_tree() {
             if compact {
                 23.0
             } else {

@@ -71,6 +71,8 @@ pub struct BackupState {
     /// 锁为 `None` 表示该目录已被另一个 plinth 进程打开：本进程不读、不写、不删那里的备份，
     /// 退出时仍然询问。
     lock: Option<(PathBuf, Option<backup::Lock>)>,
+    /// 恢复来的其他单文件窗口的槽位，汇入当前槽位或确认放弃之前仍需独占。
+    orphan_locks: Vec<backup::Lock>,
 }
 
 /// [`App::backup_plan`] 的结果：要写的备份（文档、版本号、快照）、要删除的备份文件（所属的
@@ -116,6 +118,8 @@ pub(crate) struct Restored {
     unreadable: Vec<PathBuf>,
     /// 占用的备份目录及其锁（见 `BackupState::lock`）。
     lock: Option<(PathBuf, Option<backup::Lock>)>,
+    /// 恢复来的其他单文件窗口的槽位，汇入当前槽位或确认放弃之前仍需独占。
+    orphan_locks: Vec<backup::Lock>,
 }
 
 /// 按现场恢复窗格：`opened` 是现场中各标签打开成的文档。
@@ -182,7 +186,7 @@ pub(crate) fn restore_tabs_with(
         (Some(backups), Some((_, Some(_)))) => backups.read_all(),
         _ => Vec::new(),
     };
-    // 恢复结束前仍可能需要隔离损坏的正文，期间必须独占这些槽位。
+    // 写回当前槽位前，旧备份仍可能被清理，不能让其他窗口先复用相同文件名。
     let mut orphan_locks = Vec::new();
     // 没打开目录时，其他无目录窗口槽位里没有人占用的备份（上次异常中止时留下的）一并恢复。
     if editor.root().is_none()
@@ -193,13 +197,17 @@ pub(crate) fn restore_tabs_with(
             if plinth_backend::fs::is_dir(orphan.dir())
                 && let Some(held) = orphan.lock_within(remaining())
             {
-                orphan_locks.push(held);
-                saved.extend(orphan.read_all());
+                let drafts = orphan.read_all();
+                if !drafts.is_empty() {
+                    orphan_locks.push(held);
+                    saved.extend(drafts);
+                }
             }
         }
     }
     let mut restored = Restored {
         lock,
+        orphan_locks,
         ..Default::default()
     };
     // 指定文件启动时，后台恢复的其他草稿不能抢走已打开文件的焦点。
@@ -449,6 +457,7 @@ impl App {
         );
         if let Some(lock) = restored.lock {
             self.adopt_lock(lock);
+            self.backup.orphan_locks = restored.orphan_locks;
         }
         for (id, written) in restored.backups {
             let Some(doc) = self.editor.document(id) else {
@@ -710,13 +719,13 @@ impl App {
                 .collect()
         });
         self.backup.job = None;
-        self.backup_failed(failed);
+        self.finish_backup_batch(failed);
     }
 
-    /// 处理写入失败的备份 `failed`：清除这些文档的已写记录以便下次重写，并只在第一次失败时
-    /// 提示用户。
-    fn backup_failed(&mut self, failed: Vec<(DocumentId, String)>) {
+    /// 整批写回并清理完毕后释放旧槽位。失败的文档留待下次重写，只在第一次失败时提示。
+    fn finish_backup_batch(&mut self, failed: Vec<(DocumentId, String)>) {
         let Some((_, reason)) = failed.first().cloned() else {
+            self.backup.orphan_locks.clear();
             return;
         };
         for (id, _) in &failed {
@@ -773,7 +782,7 @@ impl App {
             .map(|w| w.file.as_path())
             .collect();
         remove_stale(removes, &wrote, &failed);
-        self.backup_failed(failed);
+        self.finish_backup_batch(failed);
         self.backup.kept = Some(done.clone());
         done
     }
@@ -830,6 +839,7 @@ impl App {
     /// 不恢复。
     pub(in crate::app) fn release_folder_lock(&mut self) {
         self.backup.lock = None;
+        self.backup.orphan_locks.clear();
     }
 
     /// 返回 `doc` 在现场中的记录方式；不需要记录时返回 `None`。

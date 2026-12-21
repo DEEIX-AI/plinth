@@ -79,7 +79,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     for (action, key, label) in actions {
         let quick = action == StartAction::QuickOpen;
         let row = Rect::new(x, y, width, if quick { quick_h } else { row_h });
-        let hovered = app.shell_hovered(row, editor);
+        let hovered = app.shell_hovered(row, editor)
+            && !matches!(
+                app.pointer.hover,
+                crate::app::Hover::Start(StartAction::Update(_))
+            );
         if quick {
             let tint = if hovered { 0.09 } else { 0.045 };
             frame.rect_clipped(row, p.text.alpha(tint), 11.0, editor);
@@ -103,7 +107,20 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         );
         let text_x = x + 38.0;
         let mut right = row.right() - 12.0;
-        if let Some(shortcut) = keymap::shortcut(key) {
+        if action == StartAction::Settings
+            && !app.sidebar_footer_present()
+            && let Some(update) = app.window_update()
+        {
+            let w = frame
+                .measure(FontKind::Ui, app.fonts.ui_small, update.title())
+                .ceil()
+                + 34.0;
+            let w = if right - text_x >= w + 74.0 { w } else { 26.0 };
+            let button = Rect::new(right - w, row.y + (row.h - 24.0) / 2.0, w, 24.0);
+            crate::view::status::draw_update_entry(app, frame, button, update);
+            app.hits.start.push((button, StartAction::Update(update)));
+            right -= w + 12.0;
+        } else if let Some(shortcut) = keymap::shortcut(key) {
             let key_width = frame.measure(FontKind::Ui, app.fonts.ui_small, &shortcut) + 14.0;
             if right - text_x >= key_width + 68.0 {
                 crate::view::editor::draw_keycap(
@@ -295,7 +312,8 @@ fn action_icon(app: &App, frame: &mut Frame<'_>, action: StartAction, row: Rect,
         StartAction::NewFile => icons::new_file(frame, (cx - 6.0, cy - 7.5), color, clip),
         StartAction::QuickOpen => icons::search(frame, (cx, cy), 1.0, color, clip),
         StartAction::OpenFolder => icons::folder(frame, (cx - 7.5, cy - 6.0), true, color, clip),
-        StartAction::Recent(_)
+        StartAction::Update(_)
+        | StartAction::Recent(_)
         | StartAction::Forget(_)
         | StartAction::RecentFile(_)
         | StartAction::ToggleRecent => {}

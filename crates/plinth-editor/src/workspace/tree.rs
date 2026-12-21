@@ -307,6 +307,12 @@ impl Workspace {
             |n| n.to_string_lossy().into_owned(),
         );
 
+        // 顶层读取失败不能当成空目录，否则切换时会关闭旧工作区。远程目录仍由后台读取。
+        let children = match ops::read_entries(&root, true) {
+            Ok(entries) => HashMap::from([(root.clone(), Rc::from(entries))]),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => HashMap::new(),
+            Err(e) => return Err(e),
+        };
         let mut workspace = Workspace {
             root: root.clone(),
             own_name: name.clone(),
@@ -328,7 +334,7 @@ impl Workspace {
             manual_orders: HashMap::new(),
             pinned: HashSet::new(),
             expanded: HashSet::from([root]),
-            children: HashMap::new(),
+            children,
             missing: Missing::default(),
             rows: Vec::new(),
         };

@@ -74,11 +74,7 @@ impl App {
         if self.editor.root() == Some(folder.as_path()) {
             return false;
         }
-        if let Some(key) = self.link.shared.window_with(&folder, self.link.key) {
-            for target in targets {
-                let open = crate::plinth::Request::OpenFileIn(key, target.path.clone());
-                self.link.shared.request(open);
-            }
+        if self.forward_files(&folder, targets) {
             return true;
         }
         if self.closing_pending() {
@@ -86,6 +82,18 @@ impl App {
             return true;
         }
         false
+    }
+
+    fn forward_files(&self, folder: &Path, targets: &[crate::cli::Target]) -> bool {
+        let Some(key) = self.link.shared.window_with(folder, self.link.key) else {
+            return false;
+        };
+        for target in targets {
+            self.link
+                .shared
+                .request(crate::plinth::Request::OpenFileIn(key, target.path.clone()));
+        }
+        true
     }
 
     /// 关闭第 `index` 个标签；有未保存的修改时先询问。
@@ -413,6 +421,10 @@ impl App {
         match request {
             CloseRequest::Tabs(ids) => {
                 self.remove_tabs(&ids);
+                if self.is_start_home() {
+                    // 下一个操作可能直接接管工作区，不能等下一轮定时备份才清理已确认的草稿。
+                    self.discard_folder_backups();
+                }
                 self.ensure_default_home_tab();
             }
             // 退出时不关闭标签：退出前还需要把标签记入现场。
@@ -422,18 +434,43 @@ impl App {
             }
             CloseRequest::CloseWindow => self.close_window_now(),
             CloseRequest::Switch(folder) => {
+                // 等待保存或终端确认期间，目录可能已被移动，或已在另一个窗口打开。
+                let pending = self
+                    .closing
+                    .pending_open
+                    .take()
+                    .filter(|(to, _)| to == &folder);
+                if self.focus_window_with(&folder) {
+                    if let Some((_, targets)) = pending {
+                        self.forward_files(&folder, &targets);
+                    }
+                    return;
+                }
+                let Some(workspace) = self.prepare_folder(&folder) else {
+                    return;
+                };
+                if workspace.root != folder {
+                    self.notify(
+                        NoticeKind::Warning,
+                        t!("workspace-switch-folder-changed").to_owned(),
+                    );
+                    return;
+                }
                 if self.editor.workspace.is_some() {
                     self.quit_backups();
                     self.remember_session();
                     self.leave_backups_on_disk();
+                } else {
+                    // 无目录窗口的修改已逐项确认。换锁前清掉自己的备份，避免延迟删除其他窗口的草稿。
+                    self.discard_folder_backups();
+                    if self.window.standalone_doc {
+                        self.remember_window();
+                    }
                 }
                 self.remove_all_tabs();
                 self.close_all_terminal_tabs();
-                self.open_folder_now(&folder);
-                if let Some((to, targets)) = self.closing.pending_open.take()
-                    && to == folder
-                    && self.editor.root() == Some(folder.as_path())
-                {
+                self.open_prepared_folder(workspace, true);
+                if let Some((_, targets)) = pending {
                     self.open_files(&targets);
                 }
             }
@@ -517,6 +554,9 @@ impl App {
             if let Some(index) = return_to.and_then(|id| self.editor.index_of(id)) {
                 self.activate_tab(index);
             } else {
+                if self.window.standalone_doc {
+                    self.reveal_active();
+                }
                 self.relayout();
                 self.request_redraw();
             }
@@ -595,6 +635,8 @@ impl App {
                 self.focus = Focus::Editor;
             }
             if self.is_start_home() {
+                // 保留独立窗口的会话归属，避免从空白页退出时清空上一次工作区。
+                self.clear_parent_tree();
                 self.set_sidebar(false);
                 if self.focus_in_sidebar() || self.focus == Focus::Outline {
                     self.focus = Focus::Editor;
@@ -620,6 +662,9 @@ impl App {
         self.close_empty_editor_tools();
         self.drop_empty_pane();
         self.forget_closed_panes();
+        if self.window.standalone_doc {
+            self.reveal_active();
+        }
         self.relayout();
         self.request_redraw();
         Some(doc)

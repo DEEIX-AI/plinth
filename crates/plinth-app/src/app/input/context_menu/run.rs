@@ -29,6 +29,10 @@ impl App {
             self.invoke_plugin_menu(i, &menu.target);
             return;
         }
+        if let MenuCommand::ApplyUpdate(update) = command {
+            self.activate_window_update(update);
+            return;
+        }
         match menu.target {
             MenuTarget::AppMenu => match command {
                 MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),

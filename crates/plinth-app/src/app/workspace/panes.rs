@@ -577,20 +577,6 @@ impl App {
         self.editor.panes.focused == id || self.editor.panes.others.iter().any(|p| p.id == id)
     }
 
-    /// 写作工作区拖入打开 Markdown 文档后切到实时预览。
-    pub(in crate::app) fn preview_dropped_markdown(&mut self) {
-        if self.writing_workspace() {
-            self.when_loaded(|app| {
-                if app.editor.active().is_some_and(|doc| {
-                    doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
-                        && doc.preview_mode() != plinth_editor::PreviewMode::Preview
-                }) {
-                    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
-                }
-            });
-        }
-    }
-
     /// 从系统拖进来的文件 `path` 在窗格 `pane` 旁边拆出的新窗格里打开（新窗格按 `axis` 和
     /// `before` 放）。同一次拖进来的几个文件开在同一个新窗格里。
     pub(in crate::app) fn open_dropped_in_split(
@@ -601,14 +587,13 @@ impl App {
     ) {
         if let Some(into) = self.panes.dropped_into.filter(|&p| self.has_pane(p)) {
             self.focus_pane(into);
-            self.open_file_with(path, false, true);
-            self.preview_dropped_markdown();
+            self.open_external_file(path, true);
             return;
         }
         self.focus_pane(pane);
         let canonical = plinth_editor::canonical_path(path);
         let had = (self.editor.tabs().iter()).any(|d| d.path.as_deref() == Some(&*canonical));
-        self.open_file_with(path, false, true);
+        self.open_external_file(path, true);
         // 没打开（读不了、被拒绝）时当前标签还是原来的，不拆。
         let Some(doc) = (self.editor.active())
             .filter(|d| d.path.as_deref() == Some(&*canonical))
@@ -616,7 +601,6 @@ impl App {
         else {
             return;
         };
-        self.preview_dropped_markdown();
         self.settle_editor_glide();
         if self.editor.split_with(axis, before, doc, pane).is_none() {
             return;

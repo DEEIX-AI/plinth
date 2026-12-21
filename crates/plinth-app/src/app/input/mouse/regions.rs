@@ -599,6 +599,11 @@ impl App {
         let Some(index) = self.tree_row_at(y) else {
             return;
         };
+        if let Some(tree) = &mut self.panels.sidebar.parent_tree {
+            tree.select(Some(index));
+            self.open_selected(false);
+            return;
+        }
         let count = self.click_count(x, y);
         let sticky = self.tree_sticky_at(y).map(|s| s.level);
         let segment = self.tree_segment_at(index, x);

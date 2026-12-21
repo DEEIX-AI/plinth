@@ -299,6 +299,7 @@ workspace-tip-all-tabs = 全部标签
 ## 状态栏
 
 workspace-status-spaces = 空格：{ $size }
+workspace-update-downloading = 下载中
 workspace-status-update = 更新
 workspace-status-update-verifying = 验证中
 workspace-status-update-restart = 重新启动
@@ -426,6 +427,7 @@ workspace-saved = 已保存 { $name }
 workspace-drop-to-open = 将文件或目录拖到窗口中即可打开
 workspace-picker-unavailable = 系统中无可用的选择面板。请安装 xdg-desktop-portal，或将文件、目录拖到窗口中打开
 workspace-picker-failed = 无法打开选择面板：{ $error }
+workspace-switch-folder-changed = 目标文件夹已更改，已取消切换。
 workspace-open-folder-failed = 无法打开目录「{ $name }」：{ $error }
 workspace-recent-missing = 未找到「{ $path }」，已从最近列表中移除
 workspace-folder-missing = 未找到「{ $path }」

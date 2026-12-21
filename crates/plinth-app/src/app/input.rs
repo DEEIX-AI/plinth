@@ -997,11 +997,6 @@ impl App {
             {
                 return false;
             }
-            Action::AddFolder | Action::ShowFiles
-                if self.writing_workspace() && self.window.standalone_doc =>
-            {
-                return false;
-            }
             Action::TogglePreview if !self.preview_switch_available() => return false,
             Action::MarkdownSourceMode
                 if !self
@@ -1101,10 +1096,10 @@ impl App {
     ///
     /// `keep_focus` 为真时焦点保留在文件树，便于继续用方向键选择下一项。
     fn open_selected(&mut self, keep_focus: bool) {
-        let Some(ws) = &self.editor.workspace else {
+        let Some(ws) = self.sidebar_tree() else {
             return;
         };
-        if ws.multi_selected() {
+        if ws.multi_selected() && self.editor.workspace.is_some() {
             self.open_tree_selection();
             return;
         }
@@ -1117,17 +1112,21 @@ impl App {
             return;
         }
         let path = entry.path.clone();
+        // 临时目录没有监听。过期的文件行即使变成了目录，也不能据此切换工作区。
+        if self.window.standalone_doc && !self.may_be_file(&path) {
+            self.refresh_parent_tree();
+            return;
+        }
         self.open_path(&path);
         if keep_focus {
             self.focus = Focus::Tree;
+        } else if self.window.standalone_doc {
+            self.close_sidebar_sheet();
         }
     }
 
     /// 将焦点移到侧栏（`⌘0`）：侧栏已收起时先展开，焦点落在当前显示的视图上。
     fn focus_sidebar(&mut self) {
-        if self.window.standalone_doc {
-            return;
-        }
         if self.writing_workspace() {
             self.ensure_sidebar_open();
         } else if !self.panels.sidebar.visible {

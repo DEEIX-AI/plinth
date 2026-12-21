@@ -195,19 +195,8 @@ impl App {
             return;
         }
 
-        if let Some(ws) = &self.editor.workspace {
-            let scan = ws.scan((!changes.rescan).then_some(changes.paths.as_slice()));
-            if !scan.dirs().is_empty() {
-                let tickets = scan
-                    .dirs()
-                    .iter()
-                    .map(|dir| self.panels.tree.scans.tickets.issue(dir.clone()))
-                    .collect();
-                let sender = self.panels.tree.scans.results.0.clone();
-                self.spawn_then(UserEvent::TreeScanned, move || {
-                    let _ = sender.send((tickets, scan.run()));
-                });
-            }
+        if let Some(ws) = self.sidebar_tree() {
+            self.scan_tree(ws.scan((!changes.rescan).then_some(changes.paths.as_slice())));
         }
 
         self.note_links_changed(changes.rescan, &changes.paths);
@@ -301,7 +290,7 @@ impl App {
             let mut tickets = tickets.into_iter();
             let scans = &mut self.panels.tree.scans.tickets;
             listing.retain(|dir| tickets.next().is_some_and(|t| scans.redeem(dir, t)));
-            if let Some(ws) = &mut self.editor.workspace {
+            if let Some(ws) = self.sidebar_tree_mut() {
                 changed |= ws.apply_scan(listing);
             }
         }
@@ -316,10 +305,19 @@ impl App {
     /// 在后台读取文件树中需要显示但尚未读取的目录（界面线程不等待远端的目录），读好后由
     /// [`App::poll_tree_scans`] 换入。
     pub(in crate::app) fn fetch_tree(&mut self) {
-        let Some(scan) = (self.editor.workspace.as_mut()).and_then(|ws| ws.take_missing()) else {
+        let Some(scan) = self.sidebar_tree_mut().and_then(|ws| ws.take_missing()) else {
             return;
         };
-        let tickets = (scan.dirs().iter())
+        self.scan_tree(scan);
+    }
+
+    pub(super) fn scan_tree(&mut self, scan: plinth_editor::DirScan) {
+        if scan.dirs().is_empty() {
+            return;
+        }
+        let tickets = scan
+            .dirs()
+            .iter()
             .map(|dir| self.panels.tree.scans.tickets.issue(dir.clone()))
             .collect();
         let sender = self.panels.tree.scans.results.0.clone();

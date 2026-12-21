@@ -460,6 +460,11 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
         frame.rect_clipped(footer, side_bg, 0.0, clip);
     }
     frame.with_opacity(opacity, |frame| {
+        if nav.update.w > 0.0
+            && let Some(update) = app.window_update()
+        {
+            crate::view::status::draw_update_entry(app, frame, nav.update, update);
+        }
         let settings = nav.settings;
         if settings.w > 0.0 && settings.h > 0.0 {
             let hovered = app.shell_hovered(settings, clip);
@@ -515,7 +520,10 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
     );
     let label = ellipsize(
         frame,
-        t!("workspace-notebook-open-folder"),
+        app.panels.sidebar.parent_tree.as_ref().map_or_else(
+            || t!("workspace-notebook-open-folder"),
+            |tree| tree.name.as_str(),
+        ),
         app.fonts.ui,
         (open.w - 40.0).max(0.0),
     );
