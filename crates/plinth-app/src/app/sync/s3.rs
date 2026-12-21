@@ -109,6 +109,8 @@ impl RemoteStore for S3Store {
         )];
         if let Some(etag) = if_match {
             extra.push(("If-Match".to_owned(), format!("\"{etag}\"")));
+        } else {
+            extra.push(("If-None-Match".to_owned(), "*".to_owned()));
         }
         let (url, headers) = self.signed("PUT", key, data, &extra);
         let resp = http_request("PUT", &url, &headers, Some(data))?;

@@ -238,8 +238,8 @@ pub enum UserEvent {
     /// An action chosen from the macOS menu bar.
     #[cfg(target_os = "macos")]
     DesktopMenuAction(crate::keymap::Action),
-    /// 已读取待永久删除条目的身份，可以请求确认。
-    PermanentDeleteReady(Result<input::context_menu::DeletePlan, (PathBuf, std::io::Error)>),
+    /// 已读取待删除条目的版本，可以请求确认。
+    DeletePlanReady(Result<input::context_menu::DeletePlan, (PathBuf, std::io::Error)>),
     /// 已确认的删除计划，以及是否勾选了「不再询问」。
     Delete(input::context_menu::DeletePlan, bool),
     /// 用户确认清理后，按原扫描范围重新核对候选。
@@ -1055,6 +1055,10 @@ impl App {
     /// 文件树的可见行变化后都会请求重绘：其中尚未读取的目录在此交给后台（[`App::fetch_tree`]）。
     /// 标记画面为脏，下一帧完整重绘，并使底层静态快照失效。
     pub(crate) fn request_redraw(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tasks.sync_guard.is_some() {
+            self.refresh_sync_guard();
+        }
         self.frame.dirty = true;
         self.frame.damage = lifecycle::FrameDamage::Full;
         self.frame.backdrop.invalidate();

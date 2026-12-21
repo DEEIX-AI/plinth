@@ -100,17 +100,13 @@ impl RemoteStore for GithubApiStore {
         data: &[u8],
         if_match: Option<&str>,
     ) -> Result<Option<String>, String> {
-        let existing_sha = match if_match {
-            Some(sha) => Some(sha.to_owned()),
-            None => self.get_object(key)?.and_then(|(_, sha)| sha),
-        };
         let mut fields = vec![
             ("message", Json::String(format!("sync: update {key}"))),
             ("content", Json::String(encode_base64(data))),
             ("branch", Json::String(self.branch.clone())),
         ];
-        if let Some(sha) = existing_sha {
-            fields.push(("sha", Json::String(sha)));
+        if let Some(sha) = if_match {
+            fields.push(("sha", Json::String(sha.to_owned())));
         }
         let payload = Json::object(fields).write(0).into_bytes();
         let mut headers = self.headers();

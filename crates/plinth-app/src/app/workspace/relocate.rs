@@ -95,7 +95,8 @@ impl App {
         to_canon: &Path,
         dir_move: bool,
     ) -> LinkRewritePlan {
-        let (edits, report) = plan_links(
+        let destination = plinth_backend::fs::symlink_metadata(to).ok();
+        let (edits, report, index) = indexed_links(
             root_canon,
             from_canon,
             to_canon,
@@ -110,6 +111,8 @@ impl App {
             root: root_canon.to_path_buf(),
             old_path: from.to_path_buf(),
             new_path: to.to_path_buf(),
+            destination,
+            index,
             edits,
         }
     }
@@ -152,9 +155,21 @@ pub(crate) fn plan_links(
     from: &Path,
     to: &Path,
     dir_move: bool,
+    include: impl FnMut(&Path) -> bool,
+    read: impl FnMut(&Path) -> Result<LoadedNote, NoteReadError>,
+) -> (Vec<LinkRewriteFile>, ScanReport) {
+    let (edits, report, _) = indexed_links(root, from, to, dir_move, include, read);
+    (edits, report)
+}
+
+fn indexed_links(
+    root: &Path,
+    from: &Path,
+    to: &Path,
+    dir_move: bool,
     mut include: impl FnMut(&Path) -> bool,
     mut read: impl FnMut(&Path) -> Result<LoadedNote, NoteReadError>,
-) -> (Vec<LinkRewriteFile>, ScanReport) {
+) -> (Vec<LinkRewriteFile>, ScanReport, Vec<PathBuf>) {
     let moving_markdown = !dir_move && is_markdown(to);
     let mut report = ScanReport::default();
     let paths = visible_note_paths(root, &mut report);
@@ -164,19 +179,19 @@ pub(crate) fn plan_links(
     }
     let mut edits = Vec::new();
     // 所有预览可见的笔记名参与消歧。正文扫描和写回仍限于工作区约定的两种后缀。
-    for path in paths {
-        if !is_rewrite_source(root, &path) || !include(&path) {
+    for path in &paths {
+        if !is_rewrite_source(root, path) || !include(path) {
             report.ignored += 1;
             continue;
         }
-        let note = match read(&path) {
+        let note = match read(path) {
             Ok(note) => note,
             Err(error) => {
-                report.record(&path, error);
+                report.record(path, error);
                 continue;
             }
         };
-        let dest = relocation.destination(&path);
+        let dest = relocation.destination(path);
         if let Some((next_text, replacements)) = relocation.rewrite(&note.text, &dest) {
             edits.push(LinkRewriteFile {
                 path: dest,
@@ -186,7 +201,7 @@ pub(crate) fn plan_links(
             });
         }
     }
-    (edits, report)
+    (edits, report, paths)
 }
 
 fn relative_pair(
@@ -329,4 +344,44 @@ fn attached_relocation_rejects_plans_after_the_folder_is_detached() {
     assert!(app.editor.workspace.as_mut().unwrap().remove_folder(&b));
     app.apply_link_rewrites(plan);
     assert_eq!(std::fs::read_to_string(note).unwrap(), "[[Old]]");
+}
+
+#[test]
+fn consistency_delayed_rewrite_expires_if_the_destination_is_moved_again() {
+    use std::fs;
+    let root = crate::app::snapshot::sample_folder("rename-again");
+    let root = plinth_editor::canonical_path(&root);
+    let old = root.join("Old.md");
+    let new = root.join("New.md");
+    let source = root.join("ref.md");
+    fs::write(&source, "[[Old]]").unwrap();
+    fs::write(&new, "target").unwrap();
+    let mut app = crate::app::snapshot::blank_app(false);
+    app.open_path(&root);
+    let plan = app.plan_relocated_links(&old, &new, &root, &old, &new, false);
+    assert_eq!(plan.edits.len(), 1);
+    fs::rename(&new, root.join("Later.md")).unwrap();
+    app.apply_link_rewrites(plan);
+    assert_eq!(fs::read(&source).unwrap(), b"[[Old]]");
+    assert!(app.notice.text.is_some());
+}
+
+#[test]
+fn consistency_delayed_rewrite_rechecks_the_disambiguation_index() {
+    use std::fs;
+    let root = crate::app::snapshot::sample_folder("rename-ambiguous");
+    let root = plinth_editor::canonical_path(&root);
+    let old = root.join("Old.md");
+    let new = root.join("New.md");
+    let source = root.join("ref.md");
+    fs::write(&source, "[[Old]]").unwrap();
+    fs::write(&new, "target").unwrap();
+    let mut app = crate::app::snapshot::blank_app(false);
+    app.open_path(&root);
+    let plan = app.plan_relocated_links(&old, &new, &root, &old, &new, false);
+    assert_eq!(plan.edits.len(), 1);
+    fs::create_dir_all(root.join("others")).unwrap();
+    fs::write(root.join("others/Old.md"), "new ambiguity").unwrap();
+    app.apply_link_rewrites(plan);
+    assert_eq!(fs::read(&source).unwrap(), b"[[Old]]");
 }

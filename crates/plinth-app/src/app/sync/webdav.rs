@@ -81,6 +81,8 @@ impl RemoteStore for WebDavStore {
         let mut headers = self.headers(&[("Content-Type", "application/octet-stream")]);
         if let Some(etag) = if_match {
             headers.push(("If-Match".to_owned(), format!("\"{etag}\"")));
+        } else {
+            headers.push(("If-None-Match".to_owned(), "*".to_owned()));
         }
         let resp = http_request("PUT", &self.url_for(key), &headers, Some(data))?;
         match resp.status {

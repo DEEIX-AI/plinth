@@ -142,6 +142,7 @@ impl Worker<'_> {
                     let path = crate::workspace::listing::checked_path(root, &at.target, &path)
                         .ok_or(io::ErrorKind::InvalidData)?;
                     FileResult {
+                        source: SearchVersion::Unversioned,
                         relative: crate::workspace::tree::labelled_path(
                             &walk.root,
                             &walk.extra,

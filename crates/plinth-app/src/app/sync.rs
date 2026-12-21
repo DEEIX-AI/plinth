@@ -18,7 +18,7 @@ use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use plinth_config::sync::{
     CredentialStore, FolderSyncProfile, SyncChannelKind, SyncCredentials, SyncSummary,
-    e2ee::derive_master_key, sync_workspace,
+    e2ee::derive_master_key, engine::sync_workspace_guarded,
 };
 use plinth_i18n::t;
 
@@ -39,13 +39,30 @@ pub(crate) struct SyncOutcome {
 enum SyncOutcomeKind {
     Git(Result<String, String>),
     Remote {
-        profile: FolderSyncProfile,
+        profile: Box<FolderSyncProfile>,
         result: Result<SyncSummary, String>,
     },
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct SyncGuard {
+    profile: FolderSyncProfile,
+    // 一旦在本轮看过未保存的内容，即使随后撤销或关闭标签，也需下一轮重新扫描。
+    drafts: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SyncGuard {
+    fn allows(&self, path: &Path) -> bool {
+        self.drafts
+            .lock()
+            .is_ok_and(|drafts| !drafts.contains(path))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 struct RemoteSyncJob {
+    guard: std::sync::Weak<SyncGuard>,
     root: PathBuf,
     state_dir: PathBuf,
     policy: plinth_config::SyncConflictPolicy,
@@ -69,6 +86,7 @@ fn run_sync_job(job: SyncJob) -> SyncOutcome {
         },
         SyncJob::Remote(job) => {
             let RemoteSyncJob {
+                guard,
                 root,
                 state_dir,
                 policy,
@@ -76,25 +94,26 @@ fn run_sync_job(job: SyncJob) -> SyncOutcome {
                 cred,
                 key,
             } = *job;
+            let allowed = |path: &Path| guard.upgrade().is_some_and(|g| g.allows(path));
+            let sync = |store: &dyn plinth_config::sync::RemoteStore| {
+                sync_workspace_guarded(&root, &state_dir, store, key.as_ref(), policy, &allowed)
+            };
             let result: Result<SyncSummary, String> = match profile.channel {
                 SyncChannelKind::S3 => {
-                    s3::S3Store::from_profile(&profile, &cred).and_then(|store| {
-                        sync_workspace(&root, &state_dir, &store, key.as_ref(), policy)
-                    })
+                    s3::S3Store::from_profile(&profile, &cred).and_then(|store| sync(&store))
                 }
                 SyncChannelKind::WebDav => webdav::WebDavStore::from_profile(&profile, &cred)
-                    .and_then(|store| {
-                        sync_workspace(&root, &state_dir, &store, key.as_ref(), policy)
-                    }),
+                    .and_then(|store| sync(&store)),
                 SyncChannelKind::GithubApi => github::GithubApiStore::from_profile(&profile, &cred)
-                    .and_then(|store| {
-                        sync_workspace(&root, &state_dir, &store, key.as_ref(), policy)
-                    }),
+                    .and_then(|store| sync(&store)),
                 SyncChannelKind::GitLocal => unreachable!(),
             };
             SyncOutcome {
                 root,
-                kind: SyncOutcomeKind::Remote { profile, result },
+                kind: SyncOutcomeKind::Remote {
+                    profile: Box::new(profile),
+                    result,
+                },
             }
         }
     }
@@ -142,6 +161,46 @@ impl App {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sync_drafts(&self) -> impl Iterator<Item = &Path> {
+        self.editor
+            .documents
+            .iter()
+            .filter(|d| d.is_dirty() || d.is_pending() || self.disk.saves.running.contains(&d.id))
+            .filter_map(|d| d.path.as_deref())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn begin_remote_sync(&mut self, profile: &FolderSyncProfile) -> std::sync::Weak<SyncGuard> {
+        let guard = std::sync::Arc::new(SyncGuard {
+            profile: profile.clone(),
+            drafts: std::sync::Mutex::default(),
+        });
+        let worker = std::sync::Arc::downgrade(&guard);
+        self.tasks.sync_guard = Some(guard);
+        worker
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn refresh_sync_guard(&mut self) {
+        let Some(guard) = &self.tasks.sync_guard else {
+            return;
+        };
+        if self.editor.root() != Some(&guard.profile.folder)
+            || !self.sync_profiles.profiles.contains(&guard.profile)
+        {
+            self.tasks.sync_guard = None;
+            return;
+        }
+        if let Ok(mut drafts) = guard.drafts.lock() {
+            for path in self.sync_drafts() {
+                if !drafts.contains(path) {
+                    drafts.insert(path.to_owned());
+                }
+            }
+        }
+    }
+
     /// 对当前打开的工作区执行一轮同步（尊重系统云盘互斥拦截与 E2EE 配置）。
     pub(crate) fn sync_active_workspace(&mut self) {
         #[cfg(target_arch = "wasm32")]
@@ -160,6 +219,15 @@ impl App {
             };
             if let Err(reason) = validate_sync_binding(&root) {
                 self.notify(NoticeKind::Warning, reason);
+                return;
+            }
+
+            let pending = self
+                .sync_drafts()
+                .find(|p| p.starts_with(&root))
+                .map(plinth_editor::display_name);
+            if let Some(name) = pending {
+                self.notify(NoticeKind::Warning, t!("sync-unsaved", name = name));
                 return;
             }
 
@@ -190,6 +258,7 @@ impl App {
                     };
                     let policy = self.config.sync_conflict_policy.unwrap_or_default();
                     SyncJob::Remote(Box::new(RemoteSyncJob {
+                        guard: self.begin_remote_sync(&profile),
                         root,
                         state_dir,
                         policy,
@@ -221,6 +290,7 @@ impl App {
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn finish_sync_workspace(&mut self, outcome: SyncOutcome) {
         self.tasks.syncing = false;
+        self.tasks.sync_guard = None;
         let same_root = self.editor.root() == Some(outcome.root.as_path());
         match outcome.kind {
             SyncOutcomeKind::Git(Ok(msg)) => {
@@ -233,16 +303,40 @@ impl App {
                 self.notify(NoticeKind::Error, t!("sync-failed", error = error));
             }
             SyncOutcomeKind::Remote {
-                mut profile,
+                profile,
                 result: Ok(summary),
             } => {
-                profile.last_synced_unix = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .ok()
-                    .map(|d| d.as_secs());
-                self.sync_profiles.upsert(profile);
-                if let Some(path) = plinth_config::sync::sync_profiles_path() {
-                    let _ = self.sync_profiles.save_to(&path);
+                let mut profile = *profile;
+                if self.sync_profiles.for_folder(&outcome.root) != Some(&profile) {
+                    if same_root {
+                        self.after_workspace_sync();
+                    }
+                    self.notify(NoticeKind::Warning, t!("sync-expired"));
+                    return;
+                }
+                if summary.complete() {
+                    profile.last_synced_unix = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()
+                        .map(|d| d.as_secs());
+                    let previous = self.sync_profiles.clone();
+                    self.sync_profiles.upsert(profile);
+                    if let Some(path) = plinth_config::sync::sync_profiles_path() {
+                        // 设置页或另一窗口可能已修改同一文件，过期结果不得覆盖。
+                        let saved = plinth_config::files::write_atomic_bytes_if(
+                            &path,
+                            self.sync_profiles.to_json().as_bytes(),
+                            || plinth_config::sync::SyncProfiles::load() == previous,
+                        );
+                        if !matches!(saved, Ok(true)) {
+                            self.sync_profiles = previous;
+                            if same_root {
+                                self.after_workspace_sync();
+                            }
+                            self.notify(NoticeKind::Warning, t!("sync-expired"));
+                            return;
+                        }
+                    }
                 }
                 self.report_sync_summary(&summary);
                 if same_root {
@@ -259,7 +353,10 @@ impl App {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn after_workspace_sync(&mut self) {
-        self.check_disk();
+        if let Some(root) = self.editor.root().map(Path::to_owned) {
+            self.sync_documents(Some(&[root]));
+        }
+        self.files_changed_under_results();
         if let Some(ws) = self.editor.workspace.as_mut() {
             ws.refresh();
         }
@@ -271,27 +368,171 @@ impl App {
         let up = summary.uploaded.to_string();
         let down = summary.downloaded.to_string();
         let merged = summary.merged.to_string();
-        if summary.conflicts > 0 || !summary.case_collisions.is_empty() {
-            let conflicts = summary.conflicts.to_string();
-            let collisions = summary.case_collisions.len().to_string();
-            self.notify(
-                NoticeKind::Warning,
-                t!(
-                    "sync-done-warnings",
-                    up = up.as_str(),
-                    down = down.as_str(),
-                    merged = merged.as_str(),
-                    conflicts = conflicts.as_str(),
-                    collisions = collisions.as_str()
-                ),
-            );
+        let mut message = if !summary.complete() {
+            t!(
+                "sync-pending",
+                up = up.as_str(),
+                down = down.as_str(),
+                merged = merged.as_str(),
+                pending = summary.pending.len(),
+                placeholders = summary.skipped_placeholders,
+                collisions = summary.case_collisions.len(),
+                conflicts = summary.conflicts
+            )
+        } else if summary.conflicts > 0 {
+            t!(
+                "sync-done-warnings",
+                up = up.as_str(),
+                down = down.as_str(),
+                merged = merged.as_str(),
+                conflicts = summary.conflicts,
+                collisions = summary.case_collisions.len()
+            )
         } else {
-            self.flash(t!(
+            t!(
                 "sync-done",
                 up = up.as_str(),
                 down = down.as_str(),
                 merged = merged.as_str()
+            )
+        };
+        if summary.deleted_local + summary.deleted_remote > 0 {
+            message.push_str(&format!(
+                "\n{}",
+                t!(
+                    "sync-deleted",
+                    local = summary.deleted_local,
+                    remote = summary.deleted_remote
+                )
             ));
         }
+        for detail in summary.pending.iter().chain(&summary.case_collisions) {
+            message.push('\n');
+            message.push_str(detail);
+        }
+        if !summary.complete() || summary.conflicts > 0 || summary.deleted_local > 0 {
+            for path in &summary.recovery {
+                message.push_str(&format!(
+                    "\n{}",
+                    t!("sync-recovery", path = path.display().to_string())
+                ));
+            }
+            self.notify(NoticeKind::Warning, message);
+        } else {
+            self.flash(message);
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    fn profile(root: &Path) -> FolderSyncProfile {
+        FolderSyncProfile {
+            folder: root.to_owned(),
+            channel: SyncChannelKind::WebDav,
+            enabled: true,
+            remote_url: String::new(),
+            bucket_or_repo: String::new(),
+            prefix_or_branch: String::new(),
+            region: String::new(),
+            e2ee_enabled: false,
+            last_synced_unix: None,
+        }
+    }
+
+    #[test]
+    fn consistency_unsaved_document_is_identified_before_starting_sync() {
+        let root = crate::app::snapshot::sample_folder("sync-dirty");
+        let mut app = crate::app::snapshot::blank_app(false);
+        app.open_path(&root);
+        app.config.auto_save = Some(plinth_config::AutoSave::Off);
+        let note = root.join("draft.md");
+        std::fs::write(&note, "original").unwrap();
+        app.open_path(&note);
+        app.run(plinth_editor::Command::Insert("dirty".into()));
+        app.sync_active_workspace();
+        assert_eq!(app.notice.kind, NoticeKind::Warning);
+        assert!(
+            app.notice
+                .text
+                .as_deref()
+                .is_some_and(|s| s.contains("draft.md"))
+        );
+        assert!(app.editor.active().unwrap().is_dirty());
+        assert_eq!(std::fs::read(note).unwrap(), b"original");
+    }
+
+    #[test]
+    fn consistency_old_outcome_cannot_enable_a_disabled_profile() {
+        let root = crate::app::snapshot::sample_folder("sync-stale");
+        let mut app = crate::app::snapshot::blank_app(false);
+        app.open_path(&root);
+        let root = app.editor.root().unwrap().to_path_buf();
+        let profile = profile(&root);
+        let mut latest = profile.clone();
+        latest.enabled = false;
+        app.sync_profiles.upsert(latest.clone());
+        app.finish_sync_workspace(SyncOutcome {
+            root: root.clone(),
+            kind: SyncOutcomeKind::Remote {
+                profile: Box::new(profile),
+                result: Ok(SyncSummary::default()),
+            },
+        });
+        assert_eq!(app.sync_profiles.for_folder(&root), Some(&latest));
+    }
+
+    #[test]
+    fn consistency_draft_created_during_sync_expires_only_its_own_download() {
+        let root = crate::app::snapshot::sample_folder("sync-inflight");
+        let mut app = crate::app::snapshot::blank_app(false);
+        app.open_path(&root);
+        let root = app.editor.root().unwrap().to_owned();
+        let note = root.join("draft.md");
+        std::fs::write(&note, "before").unwrap();
+        app.open_path(&note);
+        app.config.auto_save = Some(plinth_config::AutoSave::Off);
+        let profile = profile(&root);
+        app.sync_profiles.upsert(profile.clone());
+        let guard = app.begin_remote_sync(&profile);
+        assert!(guard.upgrade().unwrap().allows(&note));
+        app.run(plinth_editor::Command::Insert("new".into()));
+        assert!(!guard.upgrade().unwrap().allows(&note));
+        assert!(guard.upgrade().unwrap().allows(&root.join("other.md")));
+        app.sync_profiles.remove(&root);
+        app.request_redraw();
+        assert!(guard.upgrade().is_none());
+    }
+
+    #[test]
+    fn consistency_partial_sync_cannot_claim_the_entire_workspace_is_current() {
+        let root = crate::app::snapshot::sample_folder("sync-partial");
+        let mut app = crate::app::snapshot::blank_app(false);
+        app.open_path(&root);
+        let root = app.editor.root().unwrap().to_path_buf();
+        let profile = profile(&root);
+        app.sync_profiles.upsert(profile.clone());
+        let summary = SyncSummary {
+            downloaded: 1,
+            pending: vec!["pending.md".into()],
+            ..SyncSummary::default()
+        };
+        app.finish_sync_workspace(SyncOutcome {
+            root: root.clone(),
+            kind: SyncOutcomeKind::Remote {
+                profile: Box::new(profile.clone()),
+                result: Ok(summary),
+            },
+        });
+        assert_eq!(app.notice.kind, NoticeKind::Warning);
+        assert!(
+            app.notice
+                .text
+                .as_deref()
+                .is_some_and(|s| s.contains("pending.md"))
+        );
+        assert_eq!(app.sync_profiles.for_folder(&root), Some(&profile));
     }
 }

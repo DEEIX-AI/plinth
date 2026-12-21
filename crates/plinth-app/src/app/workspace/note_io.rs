@@ -7,7 +7,9 @@
 use std::io;
 use std::path::Path;
 
-use plinth_editor::{Document, DocumentId, Encoding, FileRevision, LineMatch, Query, Unsupported};
+use plinth_editor::{
+    Document, DocumentId, Encoding, FileRevision, LineMatch, Query, SearchVersion, Unsupported,
+};
 use plinth_i18n::t;
 
 /// 后台扫描与批量处理单篇笔记的默认大小上限（4 MiB）。
@@ -198,6 +200,7 @@ pub(crate) fn replace_in_closed_file(
     query: &Query,
     replacement: &str,
     matches: &[LineMatch],
+    source: SearchVersion,
 ) -> Result<usize, String> {
     // 搜索允许浏览文件链接，批量写回不能借链接越过原搜索目录和锁。
     if plinth_backend::fs::is_symlink(path) || plinth_editor::canonical_path(path) != path {
@@ -205,6 +208,9 @@ pub(crate) fn replace_in_closed_file(
     }
     let mut doc = Document::open(DocumentId(u64::MAX), path.to_path_buf())
         .map_err(|e| Into::<Unsupported>::into(e).to_string())?;
+    if matches!(source, SearchVersion::Buffer(_)) || !source.matches(&doc) {
+        return Err(t!("workspace-replace-stale").to_owned());
+    }
     let before_rope = doc.text().rope().cloned();
     let count = plinth_editor::replace_in_document(&mut doc, query, replacement, matches)
         .map_err(str::to_owned)?;
@@ -227,9 +233,10 @@ pub(crate) fn replace_in_closed_file_locked(
     query: &Query,
     replacement: &str,
     matches: &[LineMatch],
+    source: SearchVersion,
 ) -> Result<usize, String> {
     let _lock = acquire_path_write_lock(workspace_root, path)?;
-    replace_in_closed_file(path, history_root, query, replacement, matches)
+    replace_in_closed_file(path, history_root, query, replacement, matches, source)
 }
 
 #[cfg(test)]
@@ -322,7 +329,8 @@ mod tests {
                     Some(&history),
                     &query,
                     "hi",
-                    std::slice::from_ref(&hit)
+                    std::slice::from_ref(&hit),
+                    SearchVersion::Disk(FileRevision::of(&std::fs::read(&note).unwrap())),
                 ),
                 Ok(1)
             );
@@ -359,11 +367,19 @@ mod tests {
             multiline_digest: None,
         }];
 
+        let source = SearchVersion::Disk(FileRevision::of(b"hello world\n"));
         let layout = plinth_config::WorkspaceLayout::new(&ws);
         let held = layout.try_acquire_lock().unwrap().unwrap();
-        let locked_err =
-            replace_in_closed_file_locked(&note, Some(&ws), Some(&history), &query, "hi", &matches)
-                .unwrap_err();
+        let locked_err = replace_in_closed_file_locked(
+            &note,
+            Some(&ws),
+            Some(&history),
+            &query,
+            "hi",
+            &matches,
+            source,
+        )
+        .unwrap_err();
         assert!(!locked_err.is_empty());
         assert_eq!(std::fs::read_to_string(&note).unwrap(), "hello world\n");
         assert!(super::super::local_history::list_snapshots(&history, &note).is_empty());
@@ -373,15 +389,22 @@ mod tests {
         std::fs::create_dir_all(&history).unwrap();
         std::fs::write(&bucket, "blocked").unwrap();
         for root in [None, Some(history.as_path())] {
-            assert!(replace_in_closed_file(&note, root, &query, "hi", &matches).is_err());
+            assert!(replace_in_closed_file(&note, root, &query, "hi", &matches, source).is_err());
             assert_eq!(std::fs::read_to_string(&note).unwrap(), "hello world\n");
         }
         std::fs::remove_file(&bucket).unwrap();
 
         record_pre_write_snapshot(Some(&history), &note, "hello world\n").unwrap();
-        let replaced =
-            replace_in_closed_file_locked(&note, Some(&ws), Some(&history), &query, "hi", &matches)
-                .unwrap();
+        let replaced = replace_in_closed_file_locked(
+            &note,
+            Some(&ws),
+            Some(&history),
+            &query,
+            "hi",
+            &matches,
+            source,
+        )
+        .unwrap();
         assert_eq!(replaced, 1);
         assert_eq!(std::fs::read_to_string(&note).unwrap(), "hi world\n");
 

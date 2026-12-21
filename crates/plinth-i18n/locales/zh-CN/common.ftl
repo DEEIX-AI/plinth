@@ -35,6 +35,7 @@ common-trash-workspace-confirm-items = 要将这 { $count } 项移到工作区 .
 common-trash-workspace-confirm-detail = 条目会保留在当前工作区根目录的 .trash/ 文件夹中。
 common-trash-mixed = 请分别处理 .trash/ 内外的条目，回收站内的条目需要确认永久删除。
 common-trash-workspace-changed = 工作区已更改，请重新选择要删除的条目。
+common-trash-unsaved = 此处有未保存的文稿，请先保存或另存。
 common-trash-item-changed = 条目已变化，请重新确认删除。
 common-trash-workspace-moved = 已将 { $count } 项移到工作区 .trash/
 common-trash-workspace-move = 移到 .trash/

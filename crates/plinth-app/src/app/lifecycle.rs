@@ -191,6 +191,8 @@ pub(crate) struct BackgroundTasks {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) syncing: bool,
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) sync_guard: Option<std::sync::Arc<super::sync::SyncGuard>>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) importing: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) exporting: bool,

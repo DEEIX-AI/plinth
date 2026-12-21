@@ -3,12 +3,15 @@
 use super::*;
 use plinth_backend::fs;
 use plinth_config::TrashDestination::{self, Permanent, SystemTrash, WorkspaceTrash};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Component;
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub(crate) struct DeletePlan {
     entries: Vec<DeleteEntry>,
+    drafts: Vec<(DocumentId, u64, PathBuf)>,
     destination: TrashDestination,
 }
 
@@ -16,10 +19,38 @@ pub(crate) struct DeletePlan {
 struct DeleteEntry {
     root: PathBuf,
     path: PathBuf,
-    confirmed: Option<DeleteVersion>,
+    confirmed: Option<Arc<DeleteSnapshot>>,
 }
 
-/// 只查条目本身，不跟随符号链接或下载云端文件。硬链接数变化不影响其他已确认的条目。
+/// 文件夹时间不反映已有子文件的编辑。按路径对整棵树复核，不跟随链接或下载占位文件。
+#[derive(Debug, PartialEq, Eq)]
+struct DeleteSnapshot {
+    folder: bool,
+    versions: BTreeMap<PathBuf, DeleteVersion>,
+}
+
+impl DeleteSnapshot {
+    fn read(path: &Path) -> io::Result<Self> {
+        let mut remaining = vec![path.to_owned()];
+        let mut versions = BTreeMap::new();
+        while let Some(item) = remaining.pop() {
+            let meta = fs::symlink_metadata(&item)?;
+            if meta.is_dir() && !meta.cloud_placeholder {
+                for child in fs::read_dir(&item)? {
+                    remaining.push(child?.path());
+                }
+            }
+            let version = DeleteVersion::read(&item, meta)?;
+            versions.insert(item, version);
+        }
+        Ok(Self {
+            folder: versions[path].kind.is_dir(),
+            versions,
+        })
+    }
+}
+
+/// 硬链接数变化不影响其他已确认的条目。
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DeleteVersion {
     kind: fs::Kind,
@@ -27,11 +58,15 @@ struct DeleteVersion {
     created: Option<fs::Stamp>,
     modified: Option<fs::Stamp>,
     len: u64,
+    revision: Option<plinth_editor::FileRevision>,
+    placeholder: bool,
 }
 
 impl DeleteVersion {
-    fn read(path: &Path) -> io::Result<Self> {
-        let meta = fs::symlink_metadata(path)?;
+    fn read(path: &Path, meta: fs::Metadata) -> io::Result<Self> {
+        let revision = (meta.is_file() && !meta.cloud_placeholder)
+            .then(|| plinth_editor::FileRevision::read(path, meta.len))
+            .transpose()?;
         let id = if let Some(unix) = meta.unix {
             Some(format!("{}:{}", unix.dev, unix.ino))
         } else if !plinth_backend::is_remote(path) && !meta.is_symlink() {
@@ -45,6 +80,8 @@ impl DeleteVersion {
             created: meta.created,
             modified: meta.modified,
             len: meta.len,
+            revision,
+            placeholder: meta.cloud_placeholder,
         })
     }
 }
@@ -53,9 +90,9 @@ impl DeletePlan {
     fn capture(mut self) -> Result<Self, (PathBuf, io::Error)> {
         for entry in &mut self.entries {
             let version = check_parent(&entry.root, &entry.path)
-                .and_then(|()| DeleteVersion::read(&entry.path))
+                .and_then(|()| DeleteSnapshot::read(&entry.path))
                 .map_err(|error| (entry.path.clone(), error))?;
-            entry.confirmed = Some(version);
+            entry.confirmed = Some(Arc::new(version));
         }
         Ok(self)
     }
@@ -93,6 +130,15 @@ fn check_parent(root: &Path, path: &Path) -> io::Result<()> {
 impl App {
     pub(in crate::app) fn ask_delete(&mut self, path: &Path) {
         self.ask_delete_all(vec![path.to_path_buf()], false);
+    }
+
+    fn delete_drafts(&self) -> Vec<(DocumentId, u64, PathBuf)> {
+        self.editor
+            .documents
+            .iter()
+            .filter(|doc| doc.is_dirty() || doc.is_pending())
+            .filter_map(|doc| Some((doc.id, doc.revision, doc.path.clone()?)))
+            .collect()
     }
 
     fn delete_plan(
@@ -133,6 +179,7 @@ impl App {
             destination = Permanent;
         }
         Some(DeletePlan {
+            drafts: self.delete_drafts(),
             entries,
             destination,
         })
@@ -147,7 +194,7 @@ impl App {
         let Some(plan) = self.delete_plan(paths, destination) else {
             return;
         };
-        if plan.destination == Permanent {
+        if plan.destination == Permanent || self.confirm_delete_on() {
             if self.tasks.preparing_delete {
                 self.flash(t!("common-trash-in-progress"));
                 return;
@@ -156,19 +203,17 @@ impl App {
             self.tasks.preparing_delete = true;
             if let Some(proxy) = self.link.proxy.clone() {
                 plinth_editor::background::spawn_blocking(move || {
-                    let _ = proxy.send_event(UserEvent::PermanentDeleteReady(plan.capture()));
+                    let _ = proxy.send_event(UserEvent::DeletePlanReady(plan.capture()));
                 });
             } else {
-                self.permanent_delete_ready(plan.capture());
+                self.delete_plan_ready(plan.capture());
             }
-        } else if !self.confirm_delete_on() {
-            self.execute_delete(plan, |_| Ok(()));
         } else {
-            self.show_delete_prompt(plan);
+            self.execute_delete(plan, |_| Ok(()));
         }
     }
 
-    pub(in crate::app) fn permanent_delete_ready(
+    pub(in crate::app) fn delete_plan_ready(
         &mut self,
         result: Result<DeletePlan, (PathBuf, io::Error)>,
     ) {
@@ -212,10 +257,10 @@ impl App {
         let message = match plan.entries.as_slice() {
             [entry] => {
                 let name = plinth_editor::display_name(&entry.path);
-                let folder = entry.confirmed.as_ref().map_or_else(
-                    || self.is_folder(&entry.path),
-                    |version| version.kind.is_dir(),
-                );
+                let folder = entry
+                    .confirmed
+                    .as_ref()
+                    .map_or_else(|| self.is_folder(&entry.path), |snapshot| snapshot.folder);
                 match (folder, permanent, workspace_trash) {
                     (true, true, _) => {
                         plinth_i18n::trusted!("common-delete-confirm-folder", name = name)
@@ -301,6 +346,13 @@ impl App {
             self.notify(NoticeKind::Warning, t!("common-trash-workspace-changed"));
             return;
         }
+        // 已确认移入回收站的旧稿件可留在标签中。新稿、变化的稿件和永久删除必须先处理。
+        let drafts: Vec<_> = self
+            .delete_drafts()
+            .into_iter()
+            .filter(|draft| plan.destination == Permanent || !plan.drafts.contains(draft))
+            .map(|(_, _, path)| path)
+            .collect();
         let trash = self.trash;
         let run = move || {
             let destination = plan.destination;
@@ -323,13 +375,21 @@ impl App {
                         .map_err(|error| io::Error::other(error.clone()))
                         .and_then(|_| check_parent(&root, &path))
                         .and_then(|()| check(&path))
-                        .and_then(|()| match destination {
-                            Permanent => {
-                                if Some(DeleteVersion::read(&path)?) != confirmed {
-                                    return Err(io::Error::other(t!("common-trash-item-changed")));
-                                }
-                                fs::remove_all(&path)
+                        .and_then(|()| {
+                            if drafts.iter().any(|draft| {
+                                draft.starts_with(&path) || draft.starts_with(&canonical)
+                            }) {
+                                return Err(io::Error::other(t!("common-trash-unsaved")));
                             }
+                            if let Some(expected) = confirmed
+                                && *expected != DeleteSnapshot::read(&path)?
+                            {
+                                return Err(io::Error::other(t!("common-trash-item-changed")));
+                            }
+                            Ok(())
+                        })
+                        .and_then(|()| match destination {
+                            Permanent => fs::remove_all(&path),
                             WorkspaceTrash => {
                                 crate::app::workspace::link_rewrite::move_to_workspace_trash(
                                     &root, &path,
@@ -462,7 +522,7 @@ impl App {
         self.picker_touched(deleted_orig);
         self.files_changed_under_results();
         // 隐藏状态栏时，成功消息也走通知，不能覆盖需要重新确认的删除错误。
-        if destination != Permanent || deleted.len() == total || self.status_bar_shown() {
+        if deleted.len() == total || self.status_bar_shown() {
             self.flash(message);
         }
         self.relayout();

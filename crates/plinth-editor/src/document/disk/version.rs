@@ -8,6 +8,10 @@ use sha2::{Digest, Sha256};
 pub struct FileRevision([u8; 32]);
 
 impl FileRevision {
+    pub(crate) fn from_sha256(digest: [u8; 32]) -> Self {
+        Self(digest)
+    }
+
     pub(in crate::document) fn from_digest(hasher: Sha256) -> Self {
         Self(hasher.finalize().into())
     }

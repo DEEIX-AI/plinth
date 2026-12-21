@@ -20,6 +20,7 @@ struct ReplaceTarget {
     path: PathBuf,
     owner: PathBuf,
     document: Option<(plinth_editor::DocumentId, u64)>,
+    source: plinth_editor::SearchVersion,
     spans: Vec<(usize, std::ops::Range<usize>)>,
 }
 
@@ -97,6 +98,7 @@ impl App {
                 owner: ws.folder_of(&file.path)?.to_path_buf(),
                 path: file.path.clone(),
                 document: doc.map(|d| (d.id, d.revision)),
+                source: file.source,
                 spans: file
                     .matches
                     .iter()
@@ -225,6 +227,9 @@ impl App {
                         .editor
                         .document_mut(id)
                         .ok_or_else(|| t!("workspace-replace-stale").to_owned())?;
+                    if !file.source.matches(doc) {
+                        return Err(t!("workspace-replace-stale").to_owned());
+                    }
                     replace_in_document(doc, &query, &replacement, &file.matches)
                         .map_err(str::to_owned)
                 });
@@ -258,6 +263,7 @@ impl App {
                         &query,
                         &replacement,
                         &file.matches,
+                        file.source,
                     );
                     tally.add(&file.path, result, false);
                 }
@@ -378,6 +384,7 @@ impl App {
             return;
         }
         let path = file.path.clone();
+        let source = file.source;
         let Some(owner) = self.workspace_folder_of(&path) else {
             return;
         };
@@ -414,12 +421,16 @@ impl App {
                     &query,
                     &replacement,
                     &matches,
+                    source,
                 );
                 let _ = sender.send((path, result));
             });
             return;
         };
         let result = note_io::acquire_workspace_write_lock(Some(&owner)).and_then(|_lock| {
+            if !source.matches(doc) {
+                return Err(t!("workspace-replace-stale").to_owned());
+            }
             replace_in_document(doc, &query, &replacement, &matches)
                 .map(|n| n > 0)
                 .map_err(str::to_owned)

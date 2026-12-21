@@ -83,7 +83,7 @@ pub use workspace::picker::{
 };
 pub use workspace::project_search::{
     FileResult, LineMatch, MAX_RESULTS, MAX_THREADS as MAX_SEARCH_THREADS, ProjectSearch, Query,
-    ReplacePreview, replace_in_document,
+    ReplacePreview, SearchVersion, replace_in_document,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use workspace::prompt::{FolderPrompt, folder_prompt};
