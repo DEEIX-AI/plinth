@@ -51,6 +51,7 @@ pub(super) struct Item {
     name: Option<MatchRank>,
     recent: usize,
     content: Option<ContentMatch>,
+    window: Option<(usize, Box<SearchNote>)>,
 }
 
 impl Item {
@@ -60,6 +61,7 @@ impl Item {
             name: Some(c.rank),
             recent: c.recency,
             content: None,
+            window: None,
         }
     }
 
@@ -68,12 +70,14 @@ impl Item {
         name: Option<MatchRank>,
         recent: usize,
         content: ContentMatch,
+        window: Option<(usize, Box<SearchNote>)>,
     ) -> Self {
         Self {
             hit: QuickHit::File(file),
             name,
             recent,
             content: Some(content),
+            window,
         }
     }
 
@@ -254,8 +258,20 @@ impl App {
                     } else {
                         &words[..]
                     };
-                    row.preview =
-                        articles::preview(note, item.content, highlights, item.name_hit());
+                    let name_hit = item.name_hit();
+                    let mut content = item.content;
+                    if let Some((start, window)) = item.window
+                        && let Some(m) = &mut content
+                    {
+                        m.at -= start;
+                        row.window = Some(window);
+                    }
+                    row.preview = articles::preview(
+                        row.window.as_deref().unwrap_or(note),
+                        content,
+                        highlights,
+                        name_hit,
+                    );
                 }
                 rows.push(row);
             }

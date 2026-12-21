@@ -44,6 +44,7 @@ pub(super) struct QuickRow {
     hit: QuickHit,
     marks: Vec<usize>,
     preview: Option<articles::Preview>,
+    window: Option<Box<SearchNote>>,
     // Rows are rebuilt on query or index changes. Only visited rows need a longer excerpt.
     detail: std::cell::OnceCell<articles::Detail>,
 }
@@ -58,6 +59,7 @@ impl QuickRow {
             hit,
             marks,
             preview: None,
+            window: None,
             detail: Default::default(),
         }
     }
@@ -92,15 +94,17 @@ impl Picker {
         Some(&self.quick.get(row)?.preview.as_ref()?.snippet)
     }
 
-    fn indexed_note(&self, row: &QuickRow) -> Option<&SearchNote> {
+    fn indexed_note<'a>(&'a self, row: &'a QuickRow) -> Option<&'a SearchNote> {
         let i = row.hit.file()?;
         if !self.index.is_allowed(i) || !self.accepts_file(i) {
             return None;
         }
-        self.notebook_cache
+        let note = self
+            .notebook_cache
             .index
             .as_ref()?
-            .note(&self.index.absolute(i)?)
+            .note(&self.index.absolute(i)?)?;
+        Some(row.window.as_deref().unwrap_or(note))
     }
 
     // Recheck a short piece of visible text after loading, not the old line number.

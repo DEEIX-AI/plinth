@@ -621,6 +621,8 @@ impl App {
             | UserEvent::TreeScanned
             | UserEvent::NotebookSearchScanned
             | UserEvent::QuickBodySearched
+            | UserEvent::QuickPassageLocated
+            | UserEvent::NotebookQueryDone
             | UserEvent::NoteLinksScanned
             | UserEvent::BaseScanned
             | UserEvent::BaseCoverDecoded

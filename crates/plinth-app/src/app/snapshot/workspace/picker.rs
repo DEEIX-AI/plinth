@@ -918,3 +918,64 @@ fn ranked_garden_prioritizes_explicit_paths_and_surfaces_exact_actions() {
         );
     }
 }
+
+#[test]
+fn quick_search_can_preview_and_open_text_past_the_old_prefix() {
+    use crate::app::PickerPart;
+    let root = sample_folder("quick-long-note");
+    let mut source = "普通正文 segment.\n".repeat(32_000);
+    source.push_str("A **distant** lantern at the end.\n");
+    std::fs::write(root.join("long.md"), source).unwrap();
+    let mut app = ranked_garden(&root);
+    app.press_picker_part(PickerPart::SearchField(SearchField::Body));
+    assert_eq!(first_file(&mut app, "distant lantern"), Some("long.md"));
+    let p = &app.overlays.picker;
+    assert!(p.quick_snippet(0).unwrap().text.contains("distant lantern"));
+    assert!(
+        p.quick_detail(0)
+            .unwrap()
+            .body
+            .text
+            .contains("distant lantern")
+    );
+    app.picker_accept();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().line_of(doc.selection.head), 32_000);
+}
+
+#[test]
+fn notebook_index_reuses_unchanged_notes_and_removes_deleted_paths() {
+    let root = sample_folder("quick-incremental");
+    for file in ["kept.md", "change.md", "before.md"] {
+        std::fs::write(root.join(file), "old content").unwrap();
+    }
+    let mut app = ranked_garden(&root);
+    let root = app.editor.root().unwrap().to_path_buf();
+    let original = app.overlays.picker.notebook_cache.index.clone().unwrap();
+    let kept = || root.join("kept.md");
+    let changed = root.join("change.md");
+    let old = root.join("before.md");
+    let next = root.join("after.md");
+    std::fs::rename(&old, &next).unwrap();
+    std::fs::write(&changed, "new content").unwrap();
+    app.notebook_search_changed(false, &[changed.clone(), old.clone(), next.clone()]);
+    let current = app.overlays.picker.notebook_cache.index.as_ref().unwrap();
+    assert!(current.notes.iter().any(|n| n.path == next));
+    assert!(!current.notes.iter().any(|n| n.path == old));
+    assert_eq!(
+        current
+            .notes
+            .iter()
+            .find(|n| n.path == changed)
+            .unwrap()
+            .preview,
+        "new content"
+    );
+    let before = original.notes.iter().find(|n| n.path == kept()).unwrap();
+    let after = current.notes.iter().find(|n| n.path == kept()).unwrap();
+    assert!(std::ptr::eq(
+        before.preview.as_ptr(),
+        after.preview.as_ptr()
+    ));
+    assert_eq!(first_file(&mut app, "new content"), Some("change.md"));
+}

@@ -1,6 +1,6 @@
 //! Per-term BM25 with a separate exact-phrase tier and a bounded proximity bonus.
 use super::articles::ContentMatch;
-use crate::app::workspace::note_search::{NoteIndex, SearchNote};
+use crate::app::workspace::note_search::{NoteIndex, Reader, SearchNote};
 
 const MAX_TERMS: usize = 16;
 const MAX_OCCURRENCES: usize = 16;
@@ -46,6 +46,7 @@ pub(super) struct Evidence {
     at: usize,
     proximity: u16,
     phrase: bool,
+    pub(super) window: Option<(usize, Box<SearchNote>)>,
 }
 
 impl<'a> Scorer<'a> {
@@ -67,17 +68,27 @@ impl<'a> Scorer<'a> {
         }
     }
 
-    pub fn observe(&mut self, i: usize, note: &SearchNote, allow_name: bool) -> Option<Evidence> {
+    pub fn observe(
+        &mut self,
+        i: usize,
+        note: &SearchNote,
+        allow_name: bool,
+        reader: &mut Reader<'_>,
+    ) -> Option<Evidence> {
         if note.chars == 0 {
             return None;
         }
         self.documents += 1;
         self.chars += note.chars;
-        if let [term] = self.terms.as_slice()
-            && !term.possible(i)
-        {
+        if !self.terms.iter().any(|term| term.possible(i)) {
             return None;
         }
+        let loaded = if note.cold {
+            Some(reader.expand(note)?)
+        } else {
+            None
+        };
+        let note = loaded.as_ref().unwrap_or(note);
         self.positions.clear();
         let mut counts = [0; MAX_TERMS];
         let mut complete = true;
@@ -121,6 +132,7 @@ impl<'a> Scorer<'a> {
             at,
             proximity,
             phrase: phrase.is_some(),
+            window: loaded.map(|note| note.window(at)),
         })
     }
 

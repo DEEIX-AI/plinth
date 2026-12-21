@@ -40,6 +40,7 @@ impl Request {
             && picker.search_type == self.kind
             && picker.scope_folder == self.folder
             && picker.filter == self.filter
+            && !picker.notebook_cache.dirty
             && picker.index.same_search_snapshot(files)
             && picker
                 .notebook_cache
@@ -54,6 +55,7 @@ impl Request {
         }
         let lower = self.text.to_lowercase();
         let mut scorer = Scorer::new(&lower, &self.notes);
+        let mut reader = self.notes.reader();
         let allow_name = self.field == SearchField::All;
         let recent_only = self.filter == PickerFilter::Recent;
         let mut hits = Vec::new();
@@ -77,7 +79,7 @@ impl Request {
             } else {
                 None
             };
-            if let Some(evidence) = scorer.observe(i, note, allow_name)
+            if let Some(evidence) = scorer.observe(i, note, allow_name, &mut reader)
                 && let Some(id) = scoped.or_else(|| files.position_of(&note.path))
             {
                 hits.push((id, note, evidence));
@@ -86,7 +88,7 @@ impl Request {
         let score = scorer.finish();
         let mut matcher = allow_name.then(|| QuickQuery::new(&self.text));
         let mut docs = Vec::with_capacity(hits.len());
-        for (id, note, evidence) in hits {
+        for (id, note, mut evidence) in hits {
             if self.cancelled.load(Ordering::Relaxed) {
                 return None;
             }
@@ -100,7 +102,14 @@ impl Request {
                 .iter()
                 .position(|&file| file == id)
                 .unwrap_or(usize::MAX);
-            docs.push(Item::article(id, name, recent, score(note, evidence)));
+            let window = evidence.window.take();
+            docs.push(Item::article(
+                id,
+                name,
+                recent,
+                score(note, evidence),
+                window,
+            ));
         }
         Item::keep_best(&mut docs, plinth_editor::PICKER_MAX_RESULTS);
         Some(docs)

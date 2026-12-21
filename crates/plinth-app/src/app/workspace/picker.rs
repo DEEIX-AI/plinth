@@ -272,6 +272,7 @@ impl App {
         picker.hits.clear();
         picker.quick.clear();
         picker.body_search = None;
+        picker.passage_jump = None;
         picker.default = None;
         picker.goto = None;
         picker.filter = PickerFilter::All;
@@ -902,17 +903,52 @@ impl App {
             let Some(doc) = app.editor.active() else {
                 return;
             };
-            // The index only covers a bounded prefix. Never scan a large file on the UI thread.
-            let Some(rope) = doc.text().rope() else {
+            let Some(rope) = doc.text().rope().cloned() else {
                 return;
             };
-            let end =
-                rope.byte_to_char(rope.len_bytes().min(super::note_search::PER_NOTE as usize));
-            let source = rope.slice(..end).to_string();
-            if let Some(line) = plinth_preview::markdown::search_source_line(&source, &passage) {
-                app.jump_to_with_pulse(line, 0, 0);
-            }
+            let (send, reply) = std::sync::mpsc::channel();
+            app.overlays.picker.passage_jump = Some(PassageJump {
+                id: doc.id,
+                revision: doc.revision,
+                selection: doc.selection,
+                path: doc.path.clone(),
+                reply,
+            });
+            // A rope snapshot is cheap to clone. Re-parse visible Markdown off the UI
+            // thread so front matter, image paths and earlier hidden links cannot steal the jump.
+            app.spawn_then(UserEvent::QuickPassageLocated, move || {
+                let end = rope.byte_to_char(
+                    rope.len_bytes()
+                        .min(super::note_search::PER_NOTE as usize * 3),
+                );
+                let source = rope.slice(..end).to_string();
+                let _ = send.send(plinth_preview::markdown::search_source_line(
+                    &source, &passage,
+                ));
+            });
         });
+    }
+
+    pub(in crate::app) fn poll_passage_jump(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(jump) = self.overlays.picker.passage_jump.take() else {
+            return;
+        };
+        match jump.reply.try_recv() {
+            Err(TryRecvError::Empty) => self.overlays.picker.passage_jump = Some(jump),
+            Ok(Some(line))
+                if self.editor.active().is_some_and(|doc| {
+                    doc.id == jump.id
+                        && doc.revision == jump.revision
+                        && doc.selection == jump.selection
+                        && doc.path == jump.path
+                }) && !self.overlays.picker.open =>
+            {
+                self.jump_to_with_pulse(line, 0, 0);
+                self.request_redraw();
+            }
+            _ => {}
+        }
     }
 
     /// 确认选中项。
@@ -1196,6 +1232,7 @@ impl Picker {
 
 /// 快速打开面板与位置浮窗的状态：文件索引、查询、结果列表，以及符号、位置、分支等列表模式。
 pub struct Picker {
+    passage_jump: Option<PassageJump>,
     /// 工作区中各文件的路径与匹配用的索引。
     pub(crate) index: FileIndex,
     /// 快速打开面板是否打开。
@@ -1287,6 +1324,7 @@ impl Default for Picker {
             hits: Vec::new(),
             quick: Vec::new(),
             body_search: None,
+            passage_jump: None,
             locations: Vec::new(),
             armed_confirm: None,
             search_field: SearchField::All,
@@ -1321,4 +1359,12 @@ impl Default for Picker {
             places_out: None,
         }
     }
+}
+
+struct PassageJump {
+    id: DocumentId,
+    revision: u64,
+    selection: plinth_core::Selection,
+    path: Option<PathBuf>,
+    reply: std::sync::mpsc::Receiver<Option<usize>>,
 }
