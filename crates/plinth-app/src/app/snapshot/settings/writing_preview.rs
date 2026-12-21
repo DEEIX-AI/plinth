@@ -4,6 +4,9 @@ use super::*;
 use winit::keyboard::{ModifiersState, NamedKey};
 
 fn show(app: &mut App, setting: Setting) {
+    if setting.image_detail() && !app.settings.image_details {
+        app.settings_open_menu(Setting::ImageDetails);
+    }
     let layout = app.settings_layout();
     app.settings.scroll =
         (layout.row(setting).unwrap().row.y - layout.body.y + app.settings.scroll - 86.0)
@@ -217,6 +220,9 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
             (SettingsPage::Images, 7),
         ] {
             app.settings_show_page(page);
+            if page == SettingsPage::Images {
+                app.settings_open_menu(Setting::ImageDetails);
+            }
             let layout = app.settings_layout();
             let examples: Vec<_> = layout
                 .rows

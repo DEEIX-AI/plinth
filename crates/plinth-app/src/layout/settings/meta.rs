@@ -226,7 +226,7 @@ impl Setting {
             Setting::ImageRelativePath => t!("settings-image-path-style"),
             Setting::ImageEscapeUrl => t!("settings-image-escape-url"),
             Setting::ImageLocalizeRemote => t!("settings-image-localize-remote"),
-            Setting::CleanUnusedImages => t!("settings-clean-unused-images"),
+            Setting::ImageDetails => t!("settings-image-details"),
             Setting::SyncProfileForm => t!("settings-sync-profile-form"),
             Setting::SyncStatusOverview => t!("settings-sync-status-overview"),
             Setting::ExportAfterAction => t!("settings-export-after-action"),
@@ -287,7 +287,7 @@ impl Setting {
             Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
             Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
             Setting::ImageWorkspaceOverride => Some(t!("settings-workspace-image-folder-desc")),
-            Setting::ImageAskName => Some(t!("settings-image-ask-name-desc")),
+            Setting::ImageLocation => Some(t!("settings-image-global-desc")),
             Setting::ImageName => Some(t!("settings-image-name-desc")),
             Setting::MarkdownDropFileAction if cfg!(target_os = "macos") => {
                 Some(t!("settings-drop-file-action-desc-macos"))
@@ -460,7 +460,6 @@ impl Setting {
             Setting::ImageRelativePath => Some(t!("settings-image-path-style-desc")),
             Setting::ImageEscapeUrl => Some(t!("settings-image-escape-url-desc")),
             Setting::ImageLocalizeRemote => Some(t!("settings-image-localize-remote-desc")),
-            Setting::CleanUnusedImages => Some(t!("settings-clean-unused-images-desc")),
             Setting::SyncProfileForm => Some(t!("settings-sync-profile-form-desc")),
             Setting::SyncStatusOverview => Some(t!("settings-sync-status-overview-desc")),
             Setting::ExportAfterAction => Some(t!("settings-export-after-action-desc")),
@@ -673,7 +672,6 @@ impl Setting {
             | Setting::TerminalShellIntegration
             | Setting::TerminalApplicationPriority
             | Setting::ImportLocalizeImages
-            | Setting::ImageWorkspaceOverride
             | Setting::ImageAskName
             | Setting::ImageLocalizeRemote
             | Setting::ImageEscapeUrl
@@ -697,6 +695,7 @@ impl Setting {
             | Setting::FirstLineIndent
             | Setting::TerminalOptionAsMeta
             | Setting::StartupBehavior
+            | Setting::ImageDetails
             | Setting::ImageLocation
             | Setting::DefaultFileLocation
             | Setting::MarkdownDropFileAction
@@ -735,7 +734,7 @@ impl Setting {
             | Setting::QuickLook
             | Setting::FinderService
             | Setting::WorkspaceConfig
-            | Setting::CleanUnusedImages
+            | Setting::ImageWorkspaceOverride
             | Setting::ClearRecentFiles
             | Setting::CopyDiagnostics
             | Setting::OpenLogsDirectory
@@ -917,5 +916,34 @@ pub fn update_channel_label(choice: plinth_config::UpdateChannel) -> &'static st
     match choice {
         Stable => t!("settings-update-channel-stable"),
         Beta => t!("settings-update-channel-beta"),
+    }
+}
+
+impl Setting {
+    pub(crate) fn image_detail(self) -> bool {
+        matches!(
+            self,
+            Self::ImageName
+                | Self::ImageSyntax
+                | Self::ImageAlt
+                | Self::ImageRelativePath
+                | Self::ImageEscapeUrl
+                | Self::ImageSavePreview
+        )
+    }
+
+    pub(crate) fn visible_in_images(
+        self,
+        searching: bool,
+        details: bool,
+        folder: bool,
+        draft: bool,
+    ) -> bool {
+        match self {
+            Self::ImageWorkspaceOverride => draft && !searching,
+            Self::ImageFolder => folder,
+            Self::ImageSavePreview if folder && !searching => true,
+            _ => searching || details || !self.image_detail(),
+        }
     }
 }

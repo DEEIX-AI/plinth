@@ -582,3 +582,19 @@ fn project_edits_keep_legacy_keys_and_back_up_comments_only_locally() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "broken");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn image_settings_preserve_unrecognized_workspace_sections() {
+    let dir = std::env::temp_dir().join(format!("plinth-project-section-{}", std::process::id()));
+    let layout = crate::WorkspaceLayout::new(&dir);
+    layout.ensure_initialized().unwrap();
+    let path = layout.config_path();
+    for old in [r#"{"markdown":"legacy"}"#, r#"{"markdown":["unknown"]}"#] {
+        std::fs::write(&path, old).unwrap();
+        assert!(Config::save_project_image_folder_at(&dir, Some("assets"), None).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        assert!(Config::save_project_image_name(&dir, Some("shot")).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

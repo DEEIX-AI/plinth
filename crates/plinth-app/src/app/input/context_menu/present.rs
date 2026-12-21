@@ -442,10 +442,25 @@ impl App {
             MenuTarget::StartupBehavior => (0..plinth_config::StartupBehavior::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::StartupBehavior(i), true))
                 .collect(),
-            MenuTarget::ImageLocation => plinth_editor::paste::ImageLocation::ALL
-                .into_iter()
-                .map(|location| MenuEntry::Item(MenuCommand::ImageLocation(location), true))
-                .collect(),
+            MenuTarget::ImageLocation => {
+                let mut entries: Vec<_> = plinth_editor::paste::ImageLocation::ALL
+                    .into_iter()
+                    .map(|location| {
+                        MenuEntry::Item(
+                            MenuCommand::ImageLocation(location),
+                            !self.restoring_image_location(),
+                        )
+                    })
+                    .collect();
+                if self.workspace_config_root().is_some() && !self.settings_searching() {
+                    entries.push(MenuEntry::Separator);
+                    entries.push(MenuEntry::Item(
+                        MenuCommand::ImageScope(self.image_scope_label()),
+                        true,
+                    ));
+                }
+                entries
+            }
             MenuTarget::DefaultFileLocation => {
                 let mut entries = vec![MenuEntry::Item(MenuCommand::DefaultFileLocationNone, true)];
                 let options = self.default_file_location_options();
@@ -1396,6 +1411,9 @@ pub(super) fn notebook_workspace_entries(
     menu.push(MenuEntry::Item(MenuCommand::AddNotebookWorkspace, true));
     menu.push(MenuEntry::Separator);
     menu.push(MenuEntry::Item(MenuCommand::Reveal, has_workspace_root));
+    if has_workspace_root {
+        menu.push(MenuEntry::Item(MenuCommand::CleanUnusedImages, true));
+    }
     menu.push(MenuEntry::Separator);
     menu.push(MenuEntry::Item(MenuCommand::NewManagedWorkspace, true));
     menu.push(MenuEntry::Item(MenuCommand::ManageWorkspaces, true));

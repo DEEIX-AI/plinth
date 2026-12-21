@@ -91,11 +91,10 @@ impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPresetsFile => normal(t!("settings-export-presets-file-btn"), true),
-            Setting::CleanUnusedImages => {
-                let has_scope = self.editor.root().is_some()
-                    || self.editor.active().and_then(|d| d.path.as_ref()).is_some();
-                normal(t!("settings-clean-unused-images-btn"), has_scope)
-            }
+            Setting::ImageWorkspaceOverride => normal(
+                t!("settings-image-apply-scope"),
+                self.settings.image_draft.is_some(),
+            ),
             Setting::ClearRecentFiles => normal(
                 t!("settings-clear-recent-btn"),
                 !self.state.recent.is_empty() || !self.state.recent_files.is_empty(),
@@ -215,9 +214,17 @@ impl App {
                 return;
             }
             Setting::WorkspaceConfig => return self.open_settings_workspace_config(),
-            Setting::CleanUnusedImages => {
+            Setting::ImageWorkspaceOverride => return self.apply_image_scope(),
+            Setting::ImageDetails => {
+                if self.settings_searching() {
+                    self.settings_show_page(SettingsPage::Images);
+                    self.settings.image_details = false;
+                }
+                self.settings.image_details = !self.settings.image_details;
                 self.settings.selected = setting;
-                self.clean_unused_images();
+                self.settings.scroll_base = None;
+                self.settings_scroll_into_view();
+                self.request_redraw();
                 return;
             }
             Setting::ClearRecentFiles => {

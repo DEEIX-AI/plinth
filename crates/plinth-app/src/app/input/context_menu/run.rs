@@ -97,6 +97,9 @@ impl App {
             MenuTarget::NotebookWorkspaces { roots } => match command {
                 MenuCommand::AddNotebookWorkspace => self.pick(Pick::OpenFolder),
                 MenuCommand::NewManagedWorkspace => self.create_managed_workspace(),
+                MenuCommand::CleanUnusedImages if self.editor.root().is_some() => {
+                    self.clean_unused_images()
+                }
                 MenuCommand::ManageWorkspaces => {
                     self.open_settings_page(Some(crate::layout::SettingsPage::Workspaces));
                 }
@@ -347,6 +350,8 @@ impl App {
             MenuTarget::ImageLocation => {
                 if let MenuCommand::ImageLocation(location) = command {
                     self.choose_image_location(location);
+                } else if matches!(command, MenuCommand::ImageScope(_)) {
+                    self.change_image_scope();
                 }
             }
             MenuTarget::DefaultFileLocation => match command {

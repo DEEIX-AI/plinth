@@ -449,7 +449,6 @@ impl App {
         match setting {
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::DeveloperMode => self.config.ui_developer_mode == Some(true),
-            Setting::ImageWorkspaceOverride => self.image_workspace_override(),
             Setting::ImageAskName => self.config.markdown_ask_image_name == Some(true),
             Setting::RemoteImages => self.config.remote_images_enabled(),
             Setting::ImageLocalizeRemote => self.effective_image_localize_remote(),
@@ -596,10 +595,6 @@ impl App {
             Setting::RemoteImages => {
                 self.config.markdown_remote_images = Some(on);
                 self.preview.markdown.forget_images();
-            }
-            Setting::ImageWorkspaceOverride => {
-                self.set_image_workspace_override(on);
-                return;
             }
             Setting::ImageAskName => self.config.markdown_ask_image_name = Some(on),
             Setting::ImageLocalizeRemote => {

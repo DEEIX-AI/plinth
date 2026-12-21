@@ -74,7 +74,9 @@ pub struct SettingsState {
     pub(crate) test_theme_tools: bool,
     /// This App hosts the separate settings window rather than an editor.
     pub(crate) standalone: bool,
-    /// Draft location stays local to the field until the user confirms a valid path.
+    pub(crate) image_details: bool,
+    /// Scope changes stay in settings until Apply, including confirmed text edits.
+    pub(crate) image_draft: Option<images::ImageFolderDraft>,
     pub(crate) image_location_edit: Option<plinth_editor::paste::ImageLocation>,
     /// Workspace context synced from the active window; the settings window owns no documents.
     pub(crate) image_preview_root: Option<PathBuf>,
@@ -247,6 +249,10 @@ impl App {
 
         self.preview_colorway(None);
         self.settings_cancel_field();
+        self.settings.image_draft = None;
+        if self.settings.selected == Setting::ImageWorkspaceOverride {
+            self.settings.selected = Setting::ImageLocation;
+        }
         self.cancel_key_edit();
         self.clear_theme_preview();
         if self.settings_dragging() || matches!(self.pointer.drag, Drag::SidebarTransparency { .. })
@@ -379,6 +385,15 @@ impl App {
         {
             return self.extensions_layout(layout.body).part_at(x, y);
         }
+        if !layout.searching
+            && layout.body.contains(x, y)
+            && self.workspace_config_root().is_some()
+            && let Some(row) = layout.row(Setting::ImageLocation)
+            && row.text.contains(x, y)
+            && y >= row.text.y + 30.0
+        {
+            return Some(SettingsPart::ImageScope);
+        }
         match layout.part_at(x, y)? {
             // 已折叠的设置仍可搜索。点击结果中的控件也回到样式选择，避免暗中修改配置。
             SettingsPart::Switch(s) | SettingsPart::Action(s)
@@ -398,11 +413,6 @@ impl App {
             }
             SettingsPart::Switch(s) | SettingsPart::Segment(s, _) | SettingsPart::Action(s)
                 if self.workspace_controls_attachment(s) =>
-            {
-                None
-            }
-            SettingsPart::Switch(Setting::ImageWorkspaceOverride)
-                if self.workspace_config_root().is_none() =>
             {
                 None
             }
@@ -548,7 +558,10 @@ impl App {
                 .terminal
                 .share(self.terminal_enabled()),
             modules: self.settings_modules(),
-            show_image_folder: self.image_location().has_path(),
+            show_image_folder: self.show_image_folder(),
+            image_details: self.settings.image_details,
+            image_draft: self.settings.image_draft.is_some(),
+            image_workspace: self.workspace_config_root().is_some(),
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             scroll: self.settings.scroll,
             offset: self.settings.offset,

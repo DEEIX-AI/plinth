@@ -689,6 +689,10 @@ fn draw_row(
             let bottom = Rect::new(x, bottom.y, room, bottom.h);
             match row.setting {
                 // 更新：说明换成当前的状态，找到新版本时用强调色。
+                Setting::ImageLocation if !app.settings_searching() => {
+                    let text = ellipsize(frame, app.image_scope_label(), app.fonts.ui_small, room);
+                    ui_text_small(frame, app, x, bottom, &text, p.accent, clip);
+                }
                 Setting::Updates => {
                     let (text, color) = super::status::update_status(app);
                     let text = ellipsize(frame, &text, app.fonts.ui_small, room);
@@ -703,19 +707,11 @@ fn draw_row(
                         Setting::ImageName if app.panels.project_markdown.image_name.is_some() => {
                             t!("settings-image-workspace-name")
                         }
-                        Setting::ImageWorkspaceOverride
-                            if app.workspace_config_root().is_none() =>
-                        {
-                            t!("settings-workspace-image-folder-no-workspace")
-                        }
-                        Setting::ImageWorkspaceOverride if !app.image_workspace_override() => {
-                            t!("settings-image-global-desc")
-                        }
                         Setting::ImageFolder
                             if app.image_location()
                                 == plinth_editor::paste::ImageLocation::Custom =>
                         {
-                            if app.image_workspace_override() {
+                            if app.editing_project_folder() {
                                 t!("settings-image-custom-project-desc")
                             } else {
                                 t!("settings-image-custom-desc")
@@ -793,7 +789,9 @@ fn draw_row(
         SettingControl::Command | SettingControl::Choice => {
             let text = app.settings_popup_label(row.setting);
             let enabled = true;
-            if row.setting.opens_font_subpage() {
+            if row.setting.opens_font_subpage()
+                || (row.setting == Setting::ImageDetails && !app.settings.image_details)
+            {
                 widgets::subpage_trigger(app, frame, row.control, &text, enabled, clip);
             } else {
                 widgets::select(

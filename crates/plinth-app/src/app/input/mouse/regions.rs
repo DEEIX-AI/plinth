@@ -156,6 +156,7 @@ impl App {
                 self.close_settings_subpage();
             }
             Some(SettingsPart::FontChainReset) => self.font_subpage_reset(),
+            Some(SettingsPart::ImageScope) => self.change_image_scope(),
             Some(SettingsPart::TypographyReset) => self.reset_typography_settings(),
             Some(SettingsPart::MotionReset) => self.reset_motion_settings(),
             Some(SettingsPart::FontChainDrag(from)) => {

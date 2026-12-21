@@ -59,9 +59,15 @@ impl App {
         {
             self.settings_cancel_field();
         }
+        if self.settings.project.0 != project.0 {
+            self.settings.image_draft = None;
+            if self.settings.selected == Setting::ImageWorkspaceOverride {
+                self.settings.selected = Setting::ImageLocation;
+            }
+        }
         self.settings.project = project;
         self.refresh_project_markdown();
-        if self.settings.selected == Setting::ImageFolder && !self.image_location().has_path() {
+        if self.settings.selected == Setting::ImageFolder && !self.show_image_folder() {
             self.settings.selected = Setting::ImageLocation;
         }
         self.request_redraw();
@@ -190,7 +196,32 @@ impl App {
             Setting::StartupBehavior => {
                 startup_behavior_label(self.config.effective_startup_behavior())
             }
-            Setting::ImageLocation => super::image_location_label(self.image_location()),
+            Setting::ImageLocation => {
+                let label = super::image_location_label(self.image_location());
+                let path = self.image_folder_input();
+                if self.image_location().has_path() && !path.is_empty() && !self.show_image_folder()
+                {
+                    return Cow::Owned(format!("{label} · {path}"));
+                }
+                label
+            }
+            Setting::ImageDetails => {
+                let syntax = if self.config.markdown_image_html == Some(true) {
+                    "HTML"
+                } else {
+                    "Markdown"
+                };
+                let path = match self.effective_image_path_style() {
+                    plinth_config::ImagePathStyle::Relative => t!("settings-image-path-relative"),
+                    plinth_config::ImagePathStyle::DotSlash => t!("settings-image-path-dot-slash"),
+                    plinth_config::ImagePathStyle::Absolute => t!("settings-image-path-absolute"),
+                };
+                if self.settings.image_details {
+                    t!("settings-image-collapse")
+                } else {
+                    return Cow::Owned(format!("{syntax} · {path}"));
+                }
+            }
             Setting::DefaultFileLocation => {
                 if let Some(path) = self
                     .config

@@ -50,6 +50,7 @@ pub enum PluginAction {
 /// 设置浮层中可以单独悬停和点击的部件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPart {
+    ImageScope,
     /// 标题后的预览入口。
     Preview(Setting),
     /// 预览内容拦截点击，避免触发下层的控件。
@@ -178,6 +179,9 @@ pub struct SettingsView<'a> {
     pub modules: Modules,
     /// 正在输入的设置项。
     pub show_image_folder: bool,
+    pub image_details: bool,
+    pub image_draft: bool,
+    pub image_workspace: bool,
     pub editing: Option<Setting>,
     /// 正文的滚动量（像素）。
     pub scroll: f32,
@@ -341,6 +345,9 @@ impl SettingsLayout {
             terminal,
             modules,
             show_image_folder,
+            image_details,
+            image_draft,
+            image_workspace,
             editing,
             scroll,
             offset: _,
@@ -590,7 +597,12 @@ impl SettingsLayout {
             let top = y;
             let group_start = rows.len();
             for setting in in_group {
-                if setting == Setting::ImageFolder && !show_image_folder {
+                if !setting.visible_in_images(
+                    searching,
+                    image_details,
+                    show_image_folder,
+                    image_draft,
+                ) {
                     continue;
                 }
                 if !searching && !setting.visible_in_status_mode(status_bar_mode) {
@@ -681,12 +693,13 @@ impl SettingsLayout {
                 } else {
                     room
                 };
-                let text_h = if setting == Setting::Version && !searching {
-                    88.0
-                } else {
-                    row_height(setting, text_w, modules.extensions, &mut |text| {
+                let text_h = match setting {
+                    Setting::Version if !searching => 88.0,
+                    Setting::ImageLocation if !searching && image_workspace => SETTINGS_ROW_TALL,
+                    Setting::ImageLocation => SETTINGS_ROW,
+                    _ => row_height(setting, text_w, modules.extensions, &mut |text| {
                         measure(SettingsMeasure::SmallText(text))
-                    })
+                    }),
                 };
                 let text = Rect::new(row.x + SETTINGS_INSET, row.y, text_w, text_h);
                 let dy = if stacked {
@@ -860,7 +873,7 @@ impl SettingsLayout {
         if self.searching && (!row.control.contains(x, y) || row.setting == Setting::KeySearch) {
             return Some(SettingsPart::Result(row.setting));
         }
-        if !row.control.contains(x, y) {
+        if !row.control.contains(x, y) && row.setting != Setting::ImageDetails {
             return None;
         }
 

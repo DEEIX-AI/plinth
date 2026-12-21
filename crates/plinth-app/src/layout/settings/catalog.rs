@@ -305,6 +305,7 @@ pub enum Setting {
     MarkdownTabEscape,
     OpenFolder,
     DropFolder,
+    ImageDetails,
     ImageWorkspaceOverride,
     ImageLocation,
     ImageSavePreview,
@@ -613,8 +614,6 @@ pub enum Setting {
     ImageEscapeUrl,
     /// 图像与附件页：粘贴含网络图片的网页或 Markdown 时自动下载并本地化。
     ImageLocalizeRemote,
-    /// 图像与附件页：扫描工作区并安全清理未被任何笔记引用的本地图片。
-    CleanUnusedImages,
     /// 同步页：打开「同步通道配置」表单二级页面。
     SyncProfileForm,
     /// 同步页：当前工作区云盘托管、常用目录数量与同步安全状态只读概览。

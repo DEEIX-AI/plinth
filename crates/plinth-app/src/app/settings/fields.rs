@@ -176,7 +176,7 @@ impl App {
         };
 
         self.settings.image_location_edit = None;
-        if setting == Setting::ImageFolder && !self.image_location().has_path() {
+        if setting == Setting::ImageFolder && !self.show_image_folder() {
             self.settings.selected = Setting::ImageLocation;
         }
         let original = self.settings.editing_original.take();
@@ -343,6 +343,9 @@ impl App {
     pub(in crate::app) fn finish_setting_edit(&mut self) {
         self.settings.image_location_edit = None;
         self.settings.editing = None;
+        if self.settings.selected == Setting::ImageFolder && !self.show_image_folder() {
+            self.settings.selected = Setting::ImageLocation;
+        }
         self.settings.editing_original = None;
         self.settings.error = None;
         self.focus = Focus::Settings;

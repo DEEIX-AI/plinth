@@ -12,6 +12,13 @@ pub(in crate::app) fn image_location_label(location: ImageLocation) -> &'static 
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct ImageFolderDraft {
+    root: PathBuf,
+    original: Option<String>,
+    value: Option<String>,
+}
+
 impl App {
     pub(crate) fn image_workspace_override(&self) -> bool {
         self.panels.project_image_folder.is_some()
@@ -24,17 +31,55 @@ impl App {
         )
     }
 
+    // Only the settings window sees a pending change. Pasting always uses image_destination.
+    fn displayed_destination(&self) -> (ImageLocation, &str) {
+        match &self.settings.image_draft {
+            Some(draft) => ImageLocation::parse(
+                draft.value.as_deref(),
+                self.config.markdown_image_folder.as_deref(),
+            ),
+            None => self.image_destination(),
+        }
+    }
+
+    pub(crate) fn restoring_image_location(&self) -> bool {
+        self.settings
+            .image_draft
+            .as_ref()
+            .is_some_and(|d| d.original.is_some())
+    }
+
+    pub(crate) fn editing_project_folder(&self) -> bool {
+        self.settings
+            .image_draft
+            .as_ref()
+            .map_or_else(|| self.image_workspace_override(), |d| d.original.is_none())
+    }
+
+    pub(crate) fn show_image_folder(&self) -> bool {
+        !self.restoring_image_location()
+            && self.image_location().has_path()
+            && (self.settings_searching()
+                || self.settings.image_details
+                || self.settings.image_draft.is_some()
+                || matches!(self.settings.editing, Some((Setting::ImageFolder, _)))
+                || matches!(self.settings.error, Some((Setting::ImageFolder, _))))
+    }
+
     pub(crate) fn image_location(&self) -> ImageLocation {
         self.settings
             .image_location_edit
-            .unwrap_or_else(|| self.image_destination().0)
+            .unwrap_or_else(|| self.displayed_destination().0)
     }
 
     pub(crate) fn image_folder_input(&self) -> &str {
-        self.image_destination().1
+        self.displayed_destination().1
     }
 
     pub(in crate::app) fn choose_image_location(&mut self, location: ImageLocation) {
+        if self.restoring_image_location() {
+            return;
+        }
         self.settings_leave_field();
         if !location.has_path() {
             if let Err(message) = self.save_image_location(location, "") {
@@ -45,7 +90,7 @@ impl App {
             return;
         }
         // Do not persist an incomplete location when the menu is dismissed or the edit cancelled.
-        let (previous, path) = self.image_destination();
+        let (previous, path) = self.displayed_destination();
         let initial = match (previous, location) {
             (ImageLocation::Custom, ImageLocation::Custom) => path,
             (_, ImageLocation::Custom) => "",
@@ -80,18 +125,95 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn set_image_workspace_override(&mut self, on: bool) {
-        if self.workspace_config_root().is_none() || self.image_workspace_override() == on {
+    pub(crate) fn image_scope_label(&self) -> &'static str {
+        if self.settings.image_draft.is_some() {
+            t!("settings-image-cancel-scope")
+        } else if self.image_workspace_override() {
+            t!("settings-image-restore-scope")
+        } else {
+            t!("settings-image-global-desc")
+        }
+    }
+
+    pub(in crate::app) fn change_image_scope(&mut self) {
+        let Some(root) = self.workspace_config_root().map(Path::to_owned) else {
+            return;
+        };
+        self.settings_cancel_field();
+        if self.settings.image_draft.take().is_none() {
+            let original = self.panels.project_image_folder.clone();
+            // A workspace setting is shareable. Never prefill it with a private absolute path.
+            let value = if original.is_some() {
+                None
+            } else {
+                let (location, path) = self.image_destination();
+                if location == ImageLocation::Custom {
+                    Some("./assets".to_owned())
+                } else {
+                    location
+                        .setting(path, true)
+                        .or_else(|| Some("./assets".into()))
+                }
+            };
+            self.settings.image_draft = Some(ImageFolderDraft {
+                root,
+                original,
+                value,
+            });
+        }
+        self.settings.selected = Setting::ImageLocation;
+        self.settings.error = None;
+        self.settings.scroll_base = None;
+        self.settings_scroll_into_view();
+        self.request_redraw();
+    }
+
+    pub(super) fn apply_image_scope(&mut self) {
+        let Some(draft) = &self.settings.image_draft else {
+            return;
+        };
+        if matches!(
+            self.settings.error,
+            Some((Setting::ImageFolder | Setting::ImageLocation, _))
+        ) {
             return;
         }
-        // Never copy a private absolute path from user settings into a shared workspace.
-        let result = self.write_image_override(on.then(|| "assets".to_owned()));
-        self.settings.error = result.err().map(|e| (Setting::ImageWorkspaceOverride, e));
+        let current = self.workspace_config_root();
+        if current != Some(draft.root.as_path())
+            || Config::load_project_readonly(&draft.root)
+                .and_then(|(config, _)| config.markdown_image_folder)
+                .filter(|path| !path.trim().is_empty())
+                != draft.original
+        {
+            self.settings.image_draft = None;
+            self.refresh_project_markdown();
+            self.settings.selected = Setting::ImageLocation;
+            self.settings.error = Some((
+                Setting::ImageLocation,
+                t!("settings-image-scope-changed").to_owned(),
+            ));
+        } else {
+            let value = draft.value.clone();
+            match self.write_image_override(value) {
+                Ok(()) => {
+                    self.settings.image_draft = None;
+                    self.settings.selected = Setting::ImageLocation;
+                    self.settings.error = None;
+                }
+                Err(message) => {
+                    self.settings.error = Some((Setting::ImageWorkspaceOverride, message))
+                }
+            }
+        }
+        self.settings.scroll_base = None;
         self.request_redraw();
     }
 
     fn save_image_location(&mut self, location: ImageLocation, input: &str) -> Result<(), String> {
-        let project = self.image_workspace_override();
+        if self.restoring_image_location() {
+            return Ok(());
+        }
+        let project = self.editing_project_folder();
         let raw = location.setting(input, project).ok_or_else(|| {
             if location == ImageLocation::Custom {
                 t!("settings-image-custom-invalid")
@@ -112,7 +234,11 @@ impl App {
                     return Err(t!("editor-image-folder-unsafe").to_owned());
                 }
             }
-            self.write_image_override(Some(raw))?;
+            if let Some(draft) = &mut self.settings.image_draft {
+                draft.value = Some(raw);
+            } else {
+                self.write_image_override(Some(raw))?;
+            }
         } else {
             self.config.markdown_image_folder =
                 (location != ImageLocation::Document).then_some(raw);
@@ -181,7 +307,7 @@ impl App {
         match self.settings.editing.as_ref() {
             Some((Setting::ImageFolder, field)) => {
                 path = field.text().trim();
-                location.setting(path, self.image_workspace_override())?;
+                location.setting(path, self.editing_project_folder())?;
             }
             Some((Setting::ImageName, field)) => {
                 let value = field.text().trim();
@@ -196,7 +322,7 @@ impl App {
         let folder = location.resolve(root, doc, path);
         let folder = if location == ImageLocation::Custom {
             let normalized = plinth_preview::links::normalize_path(&folder)?;
-            if self.image_workspace_override() && root.is_some_and(|r| !normalized.starts_with(r)) {
+            if self.editing_project_folder() && root.is_some_and(|r| !normalized.starts_with(r)) {
                 return None;
             }
             normalized

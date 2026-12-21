@@ -759,6 +759,12 @@ impl Config {
         let Some((Json::Object(mut root_map), comments)) = parsed else {
             return Err(std::io::ErrorKind::InvalidData.into());
         };
+        // An unknown section must survive edits made by this version of Plinth.
+        let mut markdown_map = match root_map.remove("markdown") {
+            None => BTreeMap::new(),
+            Some(Json::Object(map)) => map,
+            Some(_) => return Err(std::io::ErrorKind::InvalidData.into()),
+        };
         // JSON 序列化会丢失注释，保留旧版备份行为，但备份只留在本机。
         if comments {
             let history = history.ok_or(std::io::ErrorKind::NotFound)?;
@@ -767,11 +773,6 @@ impl Config {
         }
 
         let clean = value.map(str::trim).filter(|s| !s.is_empty());
-        let mut markdown_map = root_map
-            .get("markdown")
-            .and_then(Json::as_object)
-            .cloned()
-            .unwrap_or_default();
         match clean {
             Some(value) => {
                 markdown_map.insert(key.to_owned(), Json::String(value.to_owned()));
@@ -780,9 +781,7 @@ impl Config {
                 markdown_map.remove(key);
             }
         }
-        if markdown_map.is_empty() {
-            root_map.remove("markdown");
-        } else {
+        if !markdown_map.is_empty() {
             root_map.insert("markdown".to_owned(), Json::Object(markdown_map));
         }
 

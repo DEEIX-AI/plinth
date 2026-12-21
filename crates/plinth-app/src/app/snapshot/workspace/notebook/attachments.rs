@@ -28,7 +28,8 @@ fn workspace_image_folder_and_image_drag_drop_embed_preserve_sources() {
     app.open_settings();
     app.settings_show_page(crate::layout::SettingsPage::Images);
     paint(&mut app);
-    app.settings_toggle(crate::layout::Setting::ImageWorkspaceOverride);
+    app.change_image_scope();
+    app.choose_image_location(plinth_editor::paste::ImageLocation::WorkspaceFolder);
     paint(&mut app);
     let settings_layout = app.settings_layout();
     let row_y = settings_layout
@@ -48,6 +49,7 @@ fn workspace_image_folder_and_image_drag_drop_embed_preserve_sources() {
         f.insert("attachments")
     });
     app.settings_commit_field();
+    app.settings_open_menu(Setting::ImageWorkspaceOverride);
     app.close_settings();
     paint(&mut app);
     assert_eq!(
@@ -471,7 +473,7 @@ fn image_storage_custom_parent_paths_preview_the_resolved_file() {
     );
     assert!(!root.join("pics").exists());
     app.settings_cancel_field();
-    app.settings_toggle(Setting::ImageWorkspaceOverride);
+    app.change_image_scope();
     app.choose_image_location(ImageLocation::Custom);
     app.edit_field(|f| f.insert("../../outside"));
     assert!(app.settings_copy_text(Setting::ImageSavePreview).is_none());
@@ -504,15 +506,18 @@ fn image_storage_shows_one_destination_and_honors_the_workspace_override() {
     app.settings_show_page(SettingsPage::Images);
     paint(&mut app);
     let layout = app.settings_layout();
-    assert!(layout.row(Setting::ImageFolder).is_some());
-    assert!(app.switch_on(Setting::ImageWorkspaceOverride));
+    assert!(layout.row(Setting::ImageFolder).is_none());
+    assert!(app.image_workspace_override());
     assert_eq!(app.image_folder_input(), "attachments");
     assert_eq!(
         Path::new(&app.settings_copy_text(Setting::ImageSavePreview).unwrap()),
         Path::new("attachments/shot.png")
     );
-    app.settings_toggle(Setting::ImageWorkspaceOverride);
-    assert!(!app.switch_on(Setting::ImageWorkspaceOverride));
+    app.change_image_scope();
+    assert!(app.image_workspace_override());
+    assert_eq!(app.image_folder_input(), "images");
+    app.settings_open_menu(Setting::ImageWorkspaceOverride);
+    assert!(!app.image_workspace_override());
     assert_eq!(app.image_folder_input(), "images");
     assert_eq!(
         Path::new(&app.settings_copy_text(Setting::ImageSavePreview).unwrap()),
@@ -543,6 +548,7 @@ fn image_storage_standalone_preview_tracks_edits_and_syncs_the_destination() {
     let doc = dir.join("Travel.md");
     std::fs::write(&doc, "").unwrap();
     let mut app = blank_app(false);
+    app.config.markdown_image_folder = Some("assets".into());
     app.open_path(&root);
     app.open_path(&doc);
     let mut plinth = crate::plinth::Plinth::new(None, None);
@@ -563,9 +569,16 @@ fn image_storage_standalone_preview_tracks_edits_and_syncs_the_destination() {
             .row(Setting::ImageFolder)
             .is_none()
     );
-    settings.settings_toggle(Setting::ImageWorkspaceOverride);
+    shoot(settings, "image-defaults");
+    assert_eq!(
+        settings
+            .settings_copy_text(Setting::ImageLinkPreview)
+            .as_deref(),
+        Some("![image](assets/image.png)")
+    );
+    click_part(settings, SettingsPart::ImageScope);
     click_part(settings, SettingsPart::Action(Setting::ImageLocation));
-    assert_eq!(menu_commands(settings).len(), ImageLocation::ALL.len());
+    assert_eq!(menu_commands(settings).len(), ImageLocation::ALL.len() + 1);
     shoot(settings, "image-location-menu");
     settings.run_menu_command(MenuCommand::ImageLocation(ImageLocation::WorkspaceFolder));
     settings.edit_field(|f| f.insert("assets/${filename}"));
@@ -585,12 +598,17 @@ fn image_storage_standalone_preview_tracks_edits_and_syncs_the_destination() {
     );
     assert!(!root.join("assets").exists());
     settings.settings_commit_field();
+    click_part(
+        settings,
+        SettingsPart::Action(Setting::ImageWorkspaceOverride),
+    );
     settings.choose_image_location(ImageLocation::DocumentFolder);
     settings.edit_field(|f| f.insert("invalid/../outside"));
     settings.settings_commit_field();
     assert!(settings.settings.error.is_some());
     settings.settings_cancel_field();
     assert_eq!(settings.image_location(), ImageLocation::WorkspaceFolder);
+    click_part(settings, SettingsPart::Action(Setting::ImageDetails));
     settings.settings_start_editing(Setting::ImageName);
     settings.edit_field(|f| f.insert("shot"));
     settings.settings_commit_field();
@@ -611,9 +629,11 @@ fn image_storage_standalone_preview_tracks_edits_and_syncs_the_destination() {
         "![shot](../assets/Travel/shot.png)"
     );
     settings.settings.scroll = 0.0;
-    shoot(settings, "image-storage");
-    settings.settings_scroll_setting_into_view(Setting::CleanUnusedImages);
+    settings.settings_scroll_setting_into_view(Setting::ImageLinkPreview);
     shoot(settings, "image-insertion");
+    click_part(settings, SettingsPart::Action(Setting::ImageDetails));
+    settings.settings.scroll = 0.0;
+    shoot(settings, "image-storage");
     plinth.settle_for_test();
     let editor = plinth.app(main);
     editor.paste_image(b"content");
@@ -676,7 +696,8 @@ fn image_storage_failed_override_keeps_existing_files_and_global_destination() {
     app.config.markdown_image_folder = Some("pics".into());
     app.open_settings();
     app.settings_show_page(SettingsPage::Images);
-    app.settings_toggle(Setting::ImageWorkspaceOverride);
+    app.change_image_scope();
+    app.settings_open_menu(Setting::ImageWorkspaceOverride);
     assert!(matches!(
         app.settings.error,
         Some((Setting::ImageWorkspaceOverride, _))
@@ -845,4 +866,190 @@ fn pasted_html_clipboard_image_round_trips_through_preview_and_cleanup() {
     assert_eq!(path.file_name().unwrap(), "Plan#1%20.png");
     assert_eq!(std::fs::read(path).unwrap(), b"clipboard");
     assert!(app.find_unused_images().unwrap().1.is_empty());
+}
+
+#[test]
+fn image_storage_default_page_keeps_infrequent_options_searchable() {
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Images);
+    let layout = app.settings_layout();
+    assert_eq!(layout.groups.len(), 2);
+    assert!(layout.row(Setting::ImageSyntax).is_none());
+    assert!(layout.row(Setting::ImageWorkspaceOverride).is_none());
+    assert!(layout.row(Setting::ImageLinkPreview).is_some());
+    app.settings.search.set_text(Setting::ImageSyntax.label());
+    app.settings_search_changed();
+    assert!(app.settings_layout().row(Setting::ImageSyntax).is_some());
+    app.settings_open_result(Setting::ImageSyntax);
+    assert!(app.settings_layout().row(Setting::ImageSyntax).is_some());
+}
+
+#[test]
+fn image_storage_scope_change_does_not_write_before_confirmation() {
+    let root = sample_folder("image-scope-draft");
+    let mut app = blank_app(false);
+    app.open_path(&root);
+    app.config.markdown_image_folder = Some("pictures".into());
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Images);
+    app.change_image_scope();
+    assert!(!app.image_workspace_override());
+    assert_eq!(app.image_folder_input(), "pictures");
+    let config = plinth_config::WorkspaceLayout::new(&root).config_path();
+    assert!(!config.exists());
+    app.choose_image_location(plinth_editor::paste::ImageLocation::WorkspaceFolder);
+    app.edit_field(|f| f.insert("pending"));
+    app.settings_commit_field();
+    assert_eq!(app.image_folder_input(), "pending");
+    assert_eq!(app.image_destination().1, "pictures");
+    app.change_image_scope();
+    assert!(app.settings.image_draft.is_none());
+    assert_eq!(app.image_folder_input(), "pictures");
+    assert!(!config.exists());
+    app.change_image_scope();
+    app.close_settings();
+    assert!(app.settings.image_draft.is_none());
+    assert!(!config.exists());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn image_storage_fresh_profile_seeds_once_and_creates_assets_only_on_paste() {
+    let root = sample_folder("fresh-image-profile");
+    let file = root.join("config/config.json");
+    let state = root.join("state.json");
+    let registry = root.join("workspaces.json");
+    crate::seed_image_folder(&file, &state, &registry).unwrap();
+    let (config, errors) = Config::load_from(&file);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(config.markdown_image_folder.as_deref(), Some("assets"));
+    let mut app = blank_app(false);
+    app.config = config;
+    let dir = root.join("notes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let doc = dir.join("note.md");
+    std::fs::write(&doc, "").unwrap();
+    app.open_path(&root);
+    app.open_path(&doc);
+    assert!(!dir.join("assets").exists());
+    assert_eq!(
+        app.settings_copy_text(Setting::ImageLinkPreview).as_deref(),
+        Some("![image](assets/image.png)")
+    );
+    assert!(!app.switch_on(Setting::RemoteImages));
+    assert!(!app.switch_on(Setting::ImageLocalizeRemote));
+    assert!(!app.switch_on(Setting::ImageAskName));
+    app.paste_image(b"one");
+    app.paste_image(b"two");
+    assert_eq!(std::fs::read(dir.join("assets/image.png")).unwrap(), b"one");
+    assert_eq!(
+        std::fs::read(dir.join("assets/image-1.png")).unwrap(),
+        b"two"
+    );
+    assert!(!root.join("assets").exists());
+    let before = app.config.clone();
+    app.config.markdown_image_folder = None;
+    app.config.save_to(&file, &before).unwrap();
+    crate::seed_image_folder(&file, &state, &registry).unwrap();
+    assert!(Config::load_from(&file).0.markdown_image_folder.is_none());
+}
+
+#[test]
+fn image_storage_preserves_legacy_profiles_including_missing_keys_and_invalid_config() {
+    let root = sample_folder("legacy-image-profile");
+    let file = root.join("config.json");
+    let state = root.join("state.json");
+    let registry = root.join("workspaces.json");
+    for existing in [&state, &registry] {
+        std::fs::write(existing, b"{}").unwrap();
+        crate::seed_image_folder(&file, &state, &registry).unwrap();
+        assert!(!file.exists());
+        std::fs::remove_file(existing).unwrap();
+    }
+    for raw in [
+        "{}",
+        "{broken",
+        r#"{"markdown":{"imageFolder":"images"},"unknown":1}"#,
+        r#"{"markdown":{"imageFolder":"${filename}.assets"}}"#,
+    ] {
+        std::fs::write(&file, raw).unwrap();
+        crate::seed_image_folder(&file, &state, &registry).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), raw.as_bytes());
+    }
+}
+
+#[test]
+fn image_storage_scope_draft_never_copies_private_paths_or_overwrites_a_newer_choice() {
+    let root = sample_folder("image-draft-race");
+    let mut app = blank_app(false);
+    app.open_path(&root);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Images);
+    let private = root.join("private").display().to_string();
+    app.config.markdown_image_folder = Some(private.clone());
+    app.change_image_scope();
+    assert_eq!(app.image_folder_input(), "assets");
+    Config::save_project_image_folder(&root, Some("newer")).unwrap();
+    let config = plinth_config::WorkspaceLayout::new(&root).config_path();
+    let before = std::fs::read(&config).unwrap();
+    app.settings_open_menu(Setting::ImageWorkspaceOverride);
+    assert_eq!(std::fs::read(&config).unwrap(), before);
+    assert!(app.settings.error.is_some());
+    assert_eq!(app.image_folder_input(), "newer");
+    assert_eq!(app.config.markdown_image_folder, Some(private));
+    app.change_image_scope();
+    assert!(app.restoring_image_location());
+    app.change_image_scope();
+    assert_eq!(std::fs::read(&config).unwrap(), before);
+    assert_eq!(app.image_folder_input(), "newer");
+}
+
+#[test]
+fn image_storage_scope_draft_is_bound_to_its_workspace_and_cancelled_on_navigation() {
+    let first = sample_folder("scope-1");
+    let second = sample_folder("scope-2");
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.set_settings_project((Some(first.clone()), None));
+    app.open_settings_page(Some(SettingsPage::Images));
+    app.change_image_scope();
+    app.choose_image_location(plinth_editor::paste::ImageLocation::WorkspaceFolder);
+    app.edit_field(|f| f.insert("pending"));
+    app.set_settings_project((Some(second.clone()), None));
+    app.settings_leave_field();
+    assert!(app.settings.image_draft.is_none());
+    app.settings_open_menu(Setting::ImageWorkspaceOverride);
+    app.change_image_scope();
+    app.settings_show_page(SettingsPage::General);
+    assert!(app.settings.image_draft.is_none());
+    for root in [&first, &second] {
+        assert!(
+            !plinth_config::WorkspaceLayout::new(root)
+                .config_path()
+                .exists()
+        );
+    }
+}
+
+#[test]
+fn image_storage_invalid_draft_never_applies_a_fallback_on_blur() {
+    let root = sample_folder("bad-image-draft");
+    let mut app = blank_app(false);
+    app.open_path(&root);
+    app.open_settings_page(Some(SettingsPage::Images));
+    app.change_image_scope();
+    app.choose_image_location(plinth_editor::paste::ImageLocation::WorkspaceFolder);
+    app.edit_field(|f| f.insert("../outside"));
+    click_part(
+        &mut app,
+        SettingsPart::Action(Setting::ImageWorkspaceOverride),
+    );
+    assert!(app.settings.error.is_some());
+    assert!(!app.image_workspace_override());
+    assert!(
+        !plinth_config::WorkspaceLayout::new(&root)
+            .config_path()
+            .exists()
+    );
 }

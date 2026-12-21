@@ -6,10 +6,19 @@ impl App {
     /// 键盘顺序跟随当前搜索结果、详情页或一级设置列表。
     fn settings_items(&self) -> Vec<Setting> {
         let modules = self.settings_modules();
+        let show_folder = self.show_image_folder();
+        let visible = |s: &Setting| {
+            s.visible_in_images(
+                self.settings_searching(),
+                self.settings.image_details,
+                show_folder,
+                self.settings.image_draft.is_some(),
+            )
+        };
         if self.settings_searching() {
             Setting::found(self.settings.search.text(), modules)
                 .into_iter()
-                .filter(|s| *s != Setting::ImageFolder || self.image_location().has_path())
+                .filter(visible)
                 .collect()
         } else if self.detail_subpage_setting().is_some() {
             self.settings_layout()
@@ -28,10 +37,7 @@ impl App {
             let mode = self.status_bar_mode();
             Setting::all(modules)
                 .into_iter()
-                .filter(|s| {
-                    s.visible_in_status_mode(mode)
-                        && (*s != Setting::ImageFolder || self.image_location().has_path())
-                })
+                .filter(|s| s.visible_in_status_mode(mode) && visible(s))
                 .collect()
         }
     }
@@ -41,6 +47,9 @@ impl App {
         self.clear_writing_preview();
         self.settings_leave_field();
         self.set_recording(false);
+        if self.settings.image_draft.is_some() {
+            self.change_image_scope();
+        }
         self.settings.search.select_all();
         self.focus = Focus::SettingsSearch;
         self.reset_blink();
@@ -118,6 +127,9 @@ impl App {
     pub(in crate::app) fn settings_open_result(&mut self, setting: Setting) {
         let Some(page) = setting.page() else { return };
         self.settings_show_page(page);
+        if setting.image_detail() || setting == Setting::ImageFolder {
+            self.settings.image_details = true;
+        }
         self.settings.selected = if setting.visible_in_status_mode(self.status_bar_mode()) {
             setting
         } else {
@@ -140,6 +152,9 @@ impl App {
             return;
         }
         self.settings_leave_field();
+        if page != SettingsPage::Images {
+            self.settings.image_draft = None;
+        }
         self.clear_settings_subpages();
         // 换页即离开搜索结果；选中的结果在该页时仍选中它。
         if self.settings_searching() {
@@ -186,6 +201,7 @@ impl App {
         // 搜索结果在同一列中，跨页移动不回到顶部。
         if all[next].page() != self.settings.selected.page() && !self.settings_searching() {
             self.settings.scroll = 0.0;
+            self.settings.image_draft = None;
             self.settings.error = all[next].page().and_then(|page| self.broken_font(page));
         }
         self.settings.selected = all[next];
@@ -200,7 +216,7 @@ impl App {
     }
 
     /// 滚动设置页，使选中的设置项进入可见范围。
-    fn settings_scroll_into_view(&mut self) {
+    pub(super) fn settings_scroll_into_view(&mut self) {
         self.settings_scroll_setting_into_view(self.settings.selected);
     }
 

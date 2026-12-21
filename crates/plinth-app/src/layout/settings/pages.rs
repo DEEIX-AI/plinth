@@ -474,34 +474,24 @@ impl SettingsPage {
                 group(
                     t!("settings-section-image-insert"),
                     vec![
-                        Setting::ImageInsertAction,
-                        Setting::ImageLocalizeRemote,
-                        Setting::ImageAskName,
-                    ],
-                ),
-                group(
-                    t!("settings-section-attachments"),
-                    vec![
-                        Setting::ImageWorkspaceOverride,
                         Setting::ImageLocation,
                         Setting::ImageFolder,
+                        Setting::ImageWorkspaceOverride,
+                        Setting::ImageInsertAction,
+                        Setting::ImageAskName,
+                        Setting::ImageDetails,
                         Setting::ImageName,
-                        Setting::ImageSavePreview,
-                    ],
-                ),
-                group(
-                    t!("settings-section-image-syntax"),
-                    vec![
                         Setting::ImageSyntax,
                         Setting::ImageAlt,
                         Setting::ImageRelativePath,
                         Setting::ImageEscapeUrl,
+                        Setting::ImageSavePreview,
                         Setting::ImageLinkPreview,
                     ],
                 ),
                 group(
                     t!("settings-section-remote-images"),
-                    vec![Setting::RemoteImages, Setting::CleanUnusedImages],
+                    vec![Setting::RemoteImages, Setting::ImageLocalizeRemote],
                 ),
             ],
             SettingsPage::Workspaces => {
