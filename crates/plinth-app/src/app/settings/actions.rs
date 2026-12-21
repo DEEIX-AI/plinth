@@ -73,6 +73,7 @@ impl App {
                 };
                 normal(label, enabled)
             }
+            Setting::QuickLook => normal(t!("settings-quick-look-manage"), true),
             Setting::FinderService => normal(t!("settings-finder-service-btn"), true),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::WorkspaceNewManaged => normal(t!("settings-workspace-new-managed-btn"), true),
@@ -336,6 +337,12 @@ impl App {
                         self.install_shell_command();
                     }
                 }
+                return;
+            }
+            Setting::QuickLook => {
+                self.settings.selected = setting;
+                #[cfg(target_os = "macos")]
+                self.inspect_quick_look();
                 return;
             }
             Setting::FinderService => {

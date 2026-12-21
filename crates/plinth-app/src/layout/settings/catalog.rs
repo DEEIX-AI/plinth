@@ -422,6 +422,8 @@ pub enum Setting {
     CompactFolders,
     /// macOS 上将 Plinth 设为 `.md` / `.markdown` 的系统默认打开方式。
     DefaultMarkdownApp,
+    /// Inspect Finder's Markdown preview extensions without changing file associations.
+    QuickLook,
     /// Markdown 预览显示行号（`markdown.lineNumbers`）。
     MarkdownLineNumbers,
     /// Markdown 代码块显示行号和分隔线（`markdown.codeLineNumbers`）。

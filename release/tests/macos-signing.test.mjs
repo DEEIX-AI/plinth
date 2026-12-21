@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
+import { verifyQuickLook } from "../macos/quick-look.mjs";
 import { root, workspaceVersion } from "../common/version.mjs";
 
 // Exercise the actual script with macOS's Bash 3.2 on Mac and modern Bash on Linux.
@@ -24,6 +25,9 @@ case "$tool:$1" in
   xcrun:notarytool) [[ -s "$3" ]] ;;
 esac
 `;
+
+const preview = "Contents/PlugIns/PlinthQuickLook.appex";
+const previewBinary = join(preview, "Contents/MacOS/PlinthQuickLook");
 
 function fixture(t, arch = "arm64") {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), "plinth signing "));
@@ -59,7 +63,7 @@ function fixture(t, arch = "arm64") {
 
   function run(phase, extra = {}, expected = 0) {
     if (phase === "app") {
-      for (const file of [leaf, "Contents/MacOS/plinth", "Contents/Info.plist"]) {
+      for (const file of [leaf, previewBinary, "Contents/MacOS/plinth", "Contents/Info.plist"]) {
         const path = join(bundle, "plinth.app", file);
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, "fixture");
@@ -98,10 +102,12 @@ for (const profile of [false, true]) {
     const calls = run("app", profile ? { APPLE_PROVISIONING_PROFILE: Buffer.from("profile").toString("base64") } : {});
     const signs = calls.filter(c => c[0] === "codesign");
     assert.deepEqual(signs.slice(0, 2).map(c => c.at(-1)).sort(), [join(app, leaf), join(app, "Contents/MacOS/plinth")]);
-    assert.deepEqual(signs.slice(2).map(c => c.at(-1)), [join(app, xpc), join(app, framework), app]);
+    assert.deepEqual(signs.slice(2).map(c => c.at(-1)), [join(app, xpc), join(app, framework), join(app, preview), app]);
+    const ext = signs.at(-2);
+    assert.equal(ext[ext.indexOf("--entitlements") + 1], join(dir, "crates/plinth-quicklook/QuickLook.entitlements"));
     for (const call of signs) {
       assert.equal(call[call.indexOf("--options") + 1], "runtime");
-      assert.equal(call.includes("--entitlements"), profile && call.at(-1) === app);
+      assert.equal(call.includes("--entitlements"), call === ext || (profile && call.at(-1) === app));
     }
     const embedded = join(app, "Contents/embedded.provisionprofile");
     assert.equal(existsSync(embedded), profile);
@@ -210,4 +216,38 @@ printf 'verify\\t%s\\n' "$4" >> "$CALLS"
   assert.equal(calls.length, 2);
   assert.match(calls[0][1], /\.dmg$/);
   assert.match(calls[1][1], /\.xml$/);
+});
+
+test("Quick Look must match the host and allow only the sandbox and WebKit client entitlements", () => {
+  const host = {
+    CFBundleIdentifier: "io.github.loosand.plinth", CFBundleVersion: "1.2.3",
+    CFBundleShortVersionString: "1.2.3", LSMinimumSystemVersion: "11.0",
+  };
+  const plugin = {
+    ...host, CFBundleIdentifier: host.CFBundleIdentifier + ".quicklook", CFBundleExecutable: "PlinthQuickLook",
+    CFBundlePackageType: "XPC!", NSExtension: {
+      NSExtensionPointIdentifier: "com.apple.quicklook.preview", NSExtensionPrincipalClass: "PreviewViewController",
+      NSExtensionAttributes: { QLSupportsSearchableItems: false,
+        QLSupportedContentTypes: ["net.daringfireball.markdown", "public.markdown", "net.ia.markdown"] },
+    },
+  };
+  const sandbox = { "com.apple.security.app-sandbox": true, "com.apple.security.network.client": true };
+  verifyQuickLook(host, plugin, sandbox);
+  for (const value of [{}, { "com.apple.security.app-sandbox": true },
+    { ...sandbox, "com.apple.security.network.server": true },
+    { ...sandbox, "com.apple.security.files.user-selected.read-write": true },
+    { ...sandbox, "com.apple.security.temporary-exception.files.home-relative-path.read-only": ["/"] },
+    { ...sandbox, "com.apple.developer.icloud-services": ["CloudDocuments"] }]) {
+    assert.throws(() => verifyQuickLook(host, plugin, value));
+  }
+  for (const key of ["CFBundleIdentifier", "CFBundleVersion", "CFBundleExecutable", "LSMinimumSystemVersion"]) {
+    assert.throws(() => verifyQuickLook(host, { ...plugin, [key]: "other" }, sandbox));
+  }
+  for (const key of ["QLIsDataBasedPreview", "QLSupportsSearchableItems"]) {
+    const changed = structuredClone(plugin);
+    changed.NSExtension.NSExtensionAttributes[key] = true;
+    assert.throws(() => verifyQuickLook(host, changed, sandbox));
+  }
+  plugin.NSExtension.NSExtensionAttributes.QLSupportedContentTypes.push("public.text");
+  assert.throws(() => verifyQuickLook(host, plugin, sandbox));
 });

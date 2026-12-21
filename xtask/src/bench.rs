@@ -200,7 +200,7 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
         println!("使用预先构建的程序 {}，请另存版本和哈希", exe.display());
         (exe, "unknown".to_owned())
     } else {
-        build_release(&[])?;
+        build_release(&[], &[])?;
         (
             root()
                 .join("target/release")

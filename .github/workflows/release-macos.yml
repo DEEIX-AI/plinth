@@ -79,7 +79,7 @@ jobs:
           node release/common/collect-assets.mjs --platform "$PLATFORM" --plan >> "$GITHUB_OUTPUT"
       - name: Compile
         run: |
-          bash release/build.sh --target "$TARGET" -p plinth -p plinth-pty
+          bash release/build.sh --target "$TARGET" -p plinth -p plinth-pty -p plinth-quicklook
           cargo xtask icons "target/$TARGET/release/bundle/icons"
       - name: Bundle app
         # The external provider receives an ad-hoc app; local Apple signing is

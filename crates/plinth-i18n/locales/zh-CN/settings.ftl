@@ -1109,3 +1109,15 @@ settings-text-direction-auto = 自动
 settings-text-direction-ltr = 从左到右
 settings-text-direction-rtl = 从右到左
 settings-studio-bullet-twin = 双圆点
+
+settings-quick-look = 访达快速查看
+settings-quick-look-desc = 在访达中按空格键预览 Markdown，无需打开编辑器
+settings-quick-look-manage = 管理…
+settings-quick-look-open = 系统设置
+settings-quick-look-test = 在访达中显示示例
+settings-quick-look-registered = Plinth 快速查看已注册。访达会自行选择预览扩展，默认编辑器与预览扩展可以不同。
+settings-quick-look-disabled = Plinth 快速查看已停用。请在系统设置中启用。
+settings-quick-look-missing = 未找到 Plinth 快速查看。请从「应用程序」打开完整的 Plinth 应用后重试。
+settings-quick-look-unknown = 无法查询已注册的扩展。请在系统设置中检查「快速查看」。
+settings-quick-look-peers = 其他已注册的 Markdown 预览扩展有 { $names }。如需切换，可逐个停用冲突项并复测。停用可能影响其他文件类型。
+settings-quick-look-guide = 打开系统设置，在「扩展」中按类别找到「快速查看」，启用 Plinth。选中示例后按空格，正文标题上方显示「Plinth」才表示正在使用它。右上角的「通过 Plinth 打开」只表示默认编辑器。

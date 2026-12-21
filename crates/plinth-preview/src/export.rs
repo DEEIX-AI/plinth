@@ -120,7 +120,8 @@ pub(crate) fn resolve_local_asset(
 
 pub(crate) use plinth_core::percent::decode as percent_decode;
 
-pub(super) fn escape_html_text(text: &str) -> String {
+/// Escape text for an HTML text node. Do not use this in attributes.
+pub fn escape_html_text(text: &str) -> String {
     escape_html(text, false)
 }
 

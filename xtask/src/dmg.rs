@@ -10,6 +10,7 @@ use crate::{build_release, root, run, sparkle};
 
 #[cfg(unix)]
 mod finder;
+mod quick_look;
 
 /// 应用的标识。
 ///
@@ -25,7 +26,7 @@ const APP_NAME: &str = "Plinth";
 /// 构建 release，组成临时签名（ad-hoc）的 `target/release/bundle/plinth.app`，返回应用的路径和
 /// 版本号。
 ///
-/// 应用包里有主程序、终端的辅助进程 `plinth-pty`、应用内更新用的 `Sparkle.framework` 和图标。
+/// 应用包里有主程序、终端的辅助进程 `plinth-pty`、快速查看扩展、应用内更新用的 `Sparkle.framework` 和图标。
 /// `target` 是 Rust 的目标（`aarch64-apple-darwin` 或 `x86_64-apple-darwin`，在 Apple 芯片上
 /// 交叉编译 Intel 版）；为 `None` 时构建本机架构。Apple 芯片和 Intel 各出一个安装包，各有自己的
 /// appcast。appcast 的 `SUFeedURL` 由 `sparkle::UpdateConfig::plist_entries` 按架构生成；
@@ -49,7 +50,7 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
         }
     };
     if !prebuilt {
-        build_release(target.as_slice())?;
+        build_release(target.as_slice(), &["plinth-quicklook"])?;
     }
     let io = |e: std::io::Error| e.to_string();
     let release = root().join("target/release");
@@ -71,6 +72,7 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
     std::fs::copy(built.join("plinth-pty"), &helper).map_err(io)?;
     // 主程序不链接 Sparkle，运行时从 `Contents/Frameworks` 加载；没有更新配置时也带着。
     sparkle::embed(&contents)?;
+    quick_look::embed(&contents, &built, arch, version)?;
     let updates = sparkle::UpdateConfig::load();
     std::fs::write(
         contents.join("Info.plist"),
@@ -94,7 +96,7 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
         .args(["--force", "--sign", "-"])
         .arg(&app))?;
     run(Command::new("codesign")
-        .args(["--verify", "--strict"])
+        .args(["--verify", "--strict", "--deep"])
         .arg(&app))?;
     if !updates.enabled() {
         println!(

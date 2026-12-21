@@ -649,6 +649,10 @@ impl App {
             UserEvent::PythonEnvironment(venv, load) => {
                 self.answered_python_environment(venv, load)
             }
+            #[cfg(target_os = "macos")]
+            UserEvent::QuickLookReport(request, report) => self.quick_look_report(request, &report),
+            #[cfg(target_os = "macos")]
+            UserEvent::QuickLookChoice(request, choice) => self.quick_look_choice(request, choice),
             UserEvent::ShellCommandDone(done) => self.shell_command_done(done),
             UserEvent::TerminalShells(shells) => {
                 self.terminal.shells = shells;

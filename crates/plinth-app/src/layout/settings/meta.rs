@@ -141,6 +141,7 @@ impl Setting {
             Setting::ResetWarnings => t!("settings-reset-warnings"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ShellCommand => t!("settings-shell-command"),
+            Setting::QuickLook => t!("settings-quick-look"),
             Setting::FinderService => t!("settings-finder-service"),
             Setting::TerminalModule => t!("settings-enable-terminal-module"),
             Setting::KeySearch => t!("settings-key-search"),
@@ -366,6 +367,7 @@ impl Setting {
             Setting::ResetWarnings => Some(t!("settings-reset-warnings-desc")),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ShellCommand => Some(t!("settings-shell-command-desc")),
+            Setting::QuickLook => Some(t!("settings-quick-look-desc")),
             Setting::FinderService => Some(t!("settings-finder-service-desc")),
             Setting::TerminalShell => Some(t!("settings-terminal-shell-desc")),
             Setting::TerminalCopyOnSelect => Some(t!("settings-terminal-copy-on-select-desc")),
@@ -716,6 +718,7 @@ impl Setting {
             Setting::Updates
             | Setting::DefaultMarkdownApp
             | Setting::ResetWarnings
+            | Setting::QuickLook
             | Setting::FinderService
             | Setting::WorkspaceConfig
             | Setting::CleanUnusedImages

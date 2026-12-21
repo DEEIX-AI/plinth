@@ -2486,6 +2486,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "plinth-quicklook"
+version = "0.0.0"
+dependencies = [
+ "base64ct",
+ "plinth-backend",
+ "plinth-core",
+ "plinth-i18n",
+ "plinth-preview",
+ "plinth-search",
+ "pulldown-cmark",
+ "rustix 1.1.6",
+ "tempfile",
+]
+
+[[package]]
 name = "plinth-render"
 version = "0.0.0"
 dependencies = [

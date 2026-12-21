@@ -1,4 +1,5 @@
 {
+  "crates/plinth-quicklook/Info.plist": ["plinth-quicklook", "plinth-app"],
   "docs/changelog/en.md": ["plinth-app"],
   "docs/changelog/zh-CN.md": ["plinth-app"],
   "crates/plinth-plugin/testdata/git-status/plugin.json": ["plinth-plugin", "plinth-app", "xtask"],

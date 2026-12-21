@@ -2,7 +2,7 @@
 # Verify what a macOS release ships: the .app inside the final DMG. Run after the last
 # repackaging and before anything is uploaded.
 #
-# The app binary and the terminal helper must be built for --arch and must not
+# The app binary, Quick Look extension and terminal helper must be built for --arch and must not
 # require a newer macOS than the bundle declares (LSMinimumSystemVersion), so
 # the app never installs on a system where either program cannot start. The bundle must pass codesign; with a Developer ID
 # (APPLE_TEAM_ID, from signing-identity.sh) the app and the DMG must also be
@@ -94,8 +94,11 @@ verify_app() {
   minimum="$(plutil -extract LSMinimumSystemVersion raw -o - "$plist")" || fail "$plist has no LSMinimumSystemVersion"
   executable="$(plutil -extract CFBundleExecutable raw -o - "$plist")" || fail "$plist has no CFBundleExecutable"
 
-  # The app itself and the terminal helper.
-  for binary in "$app/Contents/MacOS/$executable" "$app/Contents/MacOS/plinth-pty"; do
+  local preview="$app/Contents/PlugIns/PlinthQuickLook.appex"
+  [[ -s "$app/Contents/Resources/Quick Look.md" ]] || fail "missing Quick Look sample"
+  codesign --verify --strict "$preview"
+  node "$(dirname "$0")/quick-look.mjs" "$app"
+  for binary in "$app/Contents/MacOS/$executable" "$app/Contents/MacOS/plinth-pty" "$preview/Contents/MacOS/PlinthQuickLook"; do
     [[ -f "$binary" ]] || fail "$binary is missing"
     archs="$(lipo -archs "$binary" 2>/dev/null)" || fail "$binary is not a Mach-O executable"
     [[ "$archs" == "$arch" ]] || fail "$binary is built for '$archs', expected $arch"
@@ -112,6 +115,7 @@ verify_app() {
   codesign --verify --deep --strict --verbose=2 "$app"
   if $signed; then
     check_team "$app"
+    check_team "$preview"
     # Hardened runtime loads the embedded Sparkle framework dynamically; it
     # and its helpers must belong to the same Developer ID team as the app.
     check_team "$app/Contents/Frameworks/Sparkle.framework"

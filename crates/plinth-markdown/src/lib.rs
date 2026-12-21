@@ -1435,7 +1435,7 @@ pub mod properties;
 mod scripts;
 mod shrink;
 mod transient;
-pub use html::named_entity;
+pub use html::{named_entity, single_html_image};
 #[cfg(test)]
 mod corpus;
 pub mod math;

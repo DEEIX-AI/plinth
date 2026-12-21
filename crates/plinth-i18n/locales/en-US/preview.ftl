@@ -13,6 +13,7 @@ preview-mode-preview = Preview
 
 ## Reasons an image can’t be opened or decoded
 
+preview-quick-look-missing-images = Some local images are unavailable. Finder may only allow access to this note. Open it in Plinth to view the original.
 preview-image-format-unsupported = Unsupported image format
 preview-image-not-regular-file = Not a regular file
 preview-image-too-large = Image is too large
