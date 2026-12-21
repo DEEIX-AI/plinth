@@ -107,7 +107,9 @@ impl FileRevision {
         Ok(())
     }
 
-    pub(crate) fn hex(self) -> String {
+    /// 返回原始字节摘要的小写十六进制表示，供恢复目录校验内容。
+    #[must_use]
+    pub fn hex(self) -> String {
         plinth_config::sync::e2ee::hex_encode(&self.0)
     }
 }

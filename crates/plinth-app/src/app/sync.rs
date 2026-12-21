@@ -247,6 +247,10 @@ impl App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            if self.tasks.cleaning_recovery {
+                self.flash(t!("settings-recovery-busy"));
+                return;
+            }
             if self.tasks.syncing {
                 self.flash(t!("sync-in-progress"));
                 return;

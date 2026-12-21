@@ -193,6 +193,7 @@ pub struct DiskTake {
     chosen: Option<Encoding>,
     /// 发起时文档的内容；可以逐行比较、按一次编辑换上新内容时为 `Some`。
     current: Option<Rope>,
+    draft: Option<Box<copy::Draft>>,
     revision: u64,
 }
 
@@ -219,7 +220,14 @@ impl DiskTake {
             }
             _ => None,
         };
+        let recovery = if loaded.is_ok() && changes.is_none() {
+            self.draft
+                .map(|draft| Box::new(draft.protect(&self.path, self.encoding)))
+        } else {
+            None
+        };
         DiskTaken {
+            recovery,
             path: self.path,
             revision: self.revision,
             loaded,
@@ -235,6 +243,7 @@ pub struct DiskTaken {
     loaded: Result<Loaded, OpenError>,
     /// 从发起时的内容到磁盘内容的逐行改动；无法逐行比较时为 `None`，整个重新读取。
     changes: Option<Vec<plinth_core::Change>>,
+    recovery: Option<Box<io::Result<SavedCopy>>>,
 }
 
 /// 后台读好的一个文件，见 [`Document::read_any`]。
@@ -354,16 +363,17 @@ impl Document {
         intent: SaveTarget,
     ) -> io::Result<(Metadata, FileRevision, Option<SavedCopy>)> {
         let destination = self.save_guard(target, intent)?;
-        self.write_to(target, destination)
+        Self::write_snapshot(&self.text, self.encoding, target, destination)
     }
 
-    fn write_to(
-        &self,
+    fn write_snapshot(
+        text: &Content,
+        encoding: Encoding,
         target: &Path,
         destination: SaveDestination,
     ) -> io::Result<(Metadata, FileRevision, Option<SavedCopy>)> {
-        match &self.text {
-            Content::Rope(rope) => write_rope(target, rope, self.encoding, destination),
+        match text {
+            Content::Rope(rope) => write_rope(target, rope, encoding, destination),
             Content::Large(large) => {
                 // 改动表中的片段引用原文件的字节范围；原文件被其他程序原地修改后，按这些范围
                 // 写出的内容是错误的。
@@ -371,7 +381,7 @@ impl Document {
                     return Err(io::Error::other(t!("editor-original-changed")));
                 }
 
-                write_large(target, large, self.encoding, destination)
+                write_large(target, large, encoding, destination)
             }
         }
     }
@@ -560,12 +570,19 @@ impl Document {
     ///
     /// 文档没有路径时返回 `None`。
     pub fn begin_take_disk_version(&self) -> Option<DiskTake> {
+        self.prepare_disk_take(false)
+    }
+
+    /// 已保留独立副本的操作无需在后台另存一份；切换前仍须交回有效的副本回执。
+    pub fn prepare_disk_take(&self, kept_copy: bool) -> Option<DiskTake> {
         let path = self.path.clone()?;
         let current = match &self.text {
             Content::Rope(rope) if self.text_editable() => Some(rope.clone()),
             _ => None,
         };
+        let draft = (!kept_copy && self.is_dirty()).then(|| Box::new(copy::Draft::capture(self)));
         Some(DiskTake {
+            draft,
             path,
             encoding: self.encoding,
             chosen: self.chosen,
@@ -614,7 +631,9 @@ impl Document {
             copy.verify_draft(self)?;
             None
         } else if needs_copy {
-            Some(self.protect_draft(&taken.path)?)
+            let copy = (*taken.recovery.ok_or_else(version::changed)?)?;
+            copy.verify_draft(self)?;
+            Some(copy)
         } else {
             None
         };
@@ -1511,6 +1530,17 @@ impl SaveDestination {
     }
 }
 
+// 输出正文的编码规则必须与查找可复用草稿时使用的规则相同。BOM 由调用者处理。
+fn write_large_body(large: &LargeText, encoding: Encoding, out: &mut dyn Write) -> io::Result<()> {
+    #[cfg(target_arch = "wasm32")]
+    let _ = encoding;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(codec) = legacy_large::supported(encoding) {
+        return large.write_chunks(|chunk| legacy_large::encode(out, codec, chunk));
+    }
+    large.write_to(out)
+}
+
 fn write_large(
     target: &Path,
     large: &LargeText,
@@ -1551,11 +1581,7 @@ fn write_large(
             writer,
             hash: &mut hash,
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(codec) = legacy_large::supported(encoding) {
-            return large.write_chunks(|chunk| legacy_large::encode(&mut out, codec, chunk));
-        }
-        large.write_to(&mut out)
+        write_large_body(large, encoding, &mut out)
     })?;
     Ok((written, FileRevision::from_digest(hash), recovery))
 }
@@ -1570,6 +1596,12 @@ fn write_rope(
     encoding: Encoding,
     destination: SaveDestination,
 ) -> io::Result<(Metadata, FileRevision, Option<SavedCopy>)> {
+    // 旧编码可能无法表示新稿。先确认能编码，避免每次重试都留下无用的恢复副本。
+    let encoded = if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
+        None
+    } else {
+        Some(encoding.encode_for_save(&rope.to_string())?)
+    };
     let recovery = destination.protect(target)?;
     let validate = |path: &Path| destination.before_publish(path, recovery.as_ref());
     let options = SaveOptions {
@@ -1579,14 +1611,13 @@ fn write_rope(
         before_publish: Some(&validate),
         ..SaveOptions::default()
     };
-    if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
+    let Some(bytes) = encoded else {
         let written = write_atomic(target, &options, |out| {
             rope.chunks()
                 .try_for_each(|chunk| out.write_all(chunk.as_bytes()))
         })?;
         return Ok((written, FileRevision::utf8(rope, options.bom), recovery));
-    }
-    let bytes = encoding.encode_for_save(&rope.to_string())?;
+    };
     let written = write_atomic(target, &options, |out| out.write_all(&bytes))?;
     Ok((written, FileRevision::of(&bytes), recovery))
 }

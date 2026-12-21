@@ -16,6 +16,8 @@ mod install;
 pub(super) mod notice;
 pub(super) mod one_off;
 pub(in crate::app) mod placement;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) mod recovery;
 pub(super) mod redraw;
 pub(super) mod relayout;
 pub(super) mod shell_command;
@@ -200,6 +202,8 @@ pub(crate) struct BackgroundTasks {
     pub(crate) preparing_delete: bool,
     pub(crate) deleting: bool,
     pub(crate) scanning_images: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) cleaning_recovery: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) paste_localize_rxs:
         Vec<std::sync::mpsc::Receiver<crate::app::editor::paste::PasteLocalizeResult>>,

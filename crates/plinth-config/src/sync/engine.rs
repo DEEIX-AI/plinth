@@ -19,9 +19,11 @@ use crate::config::SyncConflictPolicy;
 use crate::files::{ensure_private_dir, write_atomic_bytes_if};
 mod apply;
 mod publication;
+mod transfers;
 use crate::json::Json;
 use apply::{Action, PrepareError, Target};
 use publication::Publication;
+use transfers::{Payload, Transfers};
 
 use super::e2ee::{decrypt_blob, encrypt_blob, hex_encode, hmac_sha256, sha256_hex};
 
@@ -353,6 +355,7 @@ pub fn sync_workspace_guarded(
     let mut plan = Vec::new();
     let mut unchanged = Vec::new();
     let mut uploaded = HashSet::new();
+    let mut transfers = Transfers::default();
     for rel in paths {
         if private_metadata(rel, false) || rel.split('/').any(should_ignore_entry) {
             continue;
@@ -383,7 +386,8 @@ pub fn sync_workspace_guarded(
             summary.pending.push(format!("{rel}: {e}"));
             continue;
         }
-        let action = match Action::prepare(local, other, base, remote, key, policy) {
+        let action = match Action::prepare(local, other, base, remote, key, policy, &mut transfers)
+        {
             Ok(action) => action,
             Err(PrepareError::Local(e)) => {
                 summary.pending.push(format!("{rel}: {e}"));
@@ -823,7 +827,10 @@ fn fetch_remote_blob(
     let (bytes, _) = remote
         .get_object(&obj_key)?
         .ok_or_else(|| format!("Missing remote object {obj_key}"))?;
-    let plain = plaintext(key, &bytes)?;
+    let plain = match key {
+        Some(k) => decrypt_blob(k, &bytes)?,
+        None => bytes,
+    };
     if build_local_entry(key, &plain, entry.modified_unix) != *entry {
         return Err(format!("Content mismatch for {obj_key}"));
     }

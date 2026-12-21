@@ -941,3 +941,48 @@ fn publication_expired_empty_workspace_cannot_create_the_first_manifest() {
     assert!(store.get_object(MANIFEST).unwrap().is_some());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn lifecycle_download_reads_each_distinct_object_once_per_sync() {
+    struct Count<'a>(&'a MemoryStore, std::cell::Cell<usize>);
+    impl RemoteStore for Count<'_> {
+        fn get_object(&self, key: &str) -> Result<Option<(Vec<u8>, Option<String>)>, String> {
+            if key.starts_with("objects/") {
+                self.1.set(self.1.get() + 1);
+            }
+            self.0.get_object(key)
+        }
+        fn put_object(&self, _: &str, _: &[u8], _: Option<&str>) -> Result<Option<String>, String> {
+            panic!("download only")
+        }
+        fn delete_object(&self, _: &str) -> Result<(), String> {
+            panic!("download only")
+        }
+    }
+    let pair = Pair::new();
+    for n in 0..80 {
+        fs::write(
+            pair.a.join(format!("{n}.md")),
+            if n % 2 == 0 { REMOTE } else { LATE },
+        )
+        .unwrap();
+    }
+    pair.sync(&pair.a).unwrap();
+    let remote = Count(&pair.store, std::cell::Cell::new(0));
+    let result = sync_workspace(
+        &pair.b,
+        &pair.dir.join("state"),
+        &remote,
+        None,
+        SyncConflictPolicy::AutoMerge,
+    )
+    .unwrap();
+    assert_eq!(result.downloaded, 80);
+    for n in 0..80 {
+        assert_eq!(
+            fs::read(pair.b.join(format!("{n}.md"))).unwrap(),
+            if n % 2 == 0 { REMOTE } else { LATE }
+        );
+    }
+    assert_eq!(remote.1.get(), 2);
+}

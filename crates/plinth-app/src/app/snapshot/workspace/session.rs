@@ -633,6 +633,30 @@ fn discarding_dirty_drafts_archives_snapshots_and_renders_settings_entry() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn lifecycle_recovery_folders_can_be_found_again_after_a_restart() {
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Files);
+    paint(&mut app);
+    let state = plinth_config::files::state_dir().unwrap();
+    for (names, dir) in [
+        (["文件恢复副本", "File Recovery Copies"], "file-recovery"),
+        (["同步恢复副本", "Sync Recovery Copies"], "sync-recovery"),
+    ] {
+        let item = app
+            .settings_layout()
+            .rows
+            .iter()
+            .map(|r| r.setting)
+            .find(|s| names.contains(&s.label()))
+            .expect("missing recovery folder");
+        app.settings_open_menu(item);
+        assert!(state.join(dir).is_dir());
+    }
+}
+
 #[test]
 fn windows_without_a_folder_back_up_into_separate_slots() {
     use plinth_editor::backup::Backups;

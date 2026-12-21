@@ -449,6 +449,12 @@ impl SettingsPage {
                         Setting::FileSwitch(FileSwitch::ConfirmClose),
                         #[cfg(not(target_arch = "wasm32"))]
                         Setting::DiscardedDraftsFolder,
+                        #[cfg(not(target_arch = "wasm32"))]
+                        Setting::FileRecoveryFolder,
+                        #[cfg(not(target_arch = "wasm32"))]
+                        Setting::SyncRecoveryFolder,
+                        #[cfg(not(target_arch = "wasm32"))]
+                        Setting::CleanRecoveryCopies,
                     ],
                 ),
                 group(

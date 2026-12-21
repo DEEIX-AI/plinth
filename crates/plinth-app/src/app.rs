@@ -246,6 +246,15 @@ pub enum UserEvent {
     ConfirmUnusedImages(std::sync::Arc<workspace::unused_images::CleanupPlan>),
     /// 后台扫描完成，回到界面线程核对草稿版本。
     UnusedImagesScanned(Box<workspace::unused_images::ScanResult>),
+    /// 完成恢复目录扫描，等待用户确认。
+    #[cfg(not(target_arch = "wasm32"))]
+    RecoveryScanned(Box<std::io::Result<lifecycle::recovery::Plan>>),
+    /// 用户确认本次预览中的副本。
+    #[cfg(not(target_arch = "wasm32"))]
+    ConfirmRecoveryCleanup(std::sync::Arc<lifecycle::recovery::Plan>),
+    /// 系统废纸篓处理结果。
+    #[cfg(not(target_arch = "wasm32"))]
+    RecoveryCleaned(lifecycle::recovery::Report),
     /// 用户确认切换更新通道（如从测试版切回稳定版）。
     ConfirmUpdateChannel(plinth_config::UpdateChannel),
     /// macOS 检测到需要手动覆盖安装的正式版退回目标。

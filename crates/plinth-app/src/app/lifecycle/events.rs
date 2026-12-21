@@ -749,6 +749,12 @@ impl App {
             }
             UserEvent::ConfirmUnusedImages(plan) => self.confirm_unused_images(plan),
             UserEvent::UnusedImagesScanned(result) => self.finish_image_scan(*result),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::RecoveryScanned(result) => self.preview_recovery(*result),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::ConfirmRecoveryCleanup(plan) => self.clean_recovery(plan),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::RecoveryCleaned(report) => self.finish_recovery(report),
             UserEvent::ConfirmUpdateChannel(channel) => self.apply_update_channel(channel),
             UserEvent::ManualUpdatePrompt(version) => {
                 self.show_action_confirm(

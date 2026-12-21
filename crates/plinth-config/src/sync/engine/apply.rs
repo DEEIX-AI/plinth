@@ -11,10 +11,10 @@ pub(super) enum Action<'a> {
     Agree,
     Upload(&'a LocalScanned),
     DeleteRemote,
-    Download(Vec<u8>),
+    Download(Payload),
     DeleteLocal,
-    Merge(ManifestEntry, Vec<u8>),
-    Conflict(Vec<u8>),
+    Merge(ManifestEntry, Payload),
+    Conflict(Payload),
 }
 
 impl<'a> Action<'a> {
@@ -25,6 +25,7 @@ impl<'a> Action<'a> {
         remote: &dyn RemoteStore,
         key: Option<&[u8; 32]>,
         policy: SyncConflictPolicy,
+        transfers: &mut Transfers,
     ) -> Result<Self, PrepareError> {
         let ours = local.map(|f| &f.entry.blob_hash);
         let theirs = other.map(|e| &e.blob_hash);
@@ -41,21 +42,28 @@ impl<'a> Action<'a> {
                 _ => Self::DeleteLocal,
             });
         };
-        let incoming = fetch_remote_blob(remote, key, entry).map_err(PrepareError::Remote)?;
+        let incoming = transfers.fetch(remote, key, entry)?;
         let Some(local) = local.filter(|_| ours != original) else {
             return Ok(Self::Download(incoming));
         };
         if policy == SyncConflictPolicy::AutoMerge
             && let Some(base) = base
         {
-            let original = fetch_remote_blob(remote, key, base).map_err(PrepareError::Remote)?;
+            let original = transfers.fetch(remote, key, base)?;
+            let original = original.bytes().map_err(PrepareError::Local)?;
+            let incoming = incoming.bytes().map_err(PrepareError::Local)?;
             let ours = local.read().map_err(PrepareError::Local)?;
             if let (Some(old), Some(left), Some(right)) =
                 (text(&original), text(&ours), text(&incoming))
                 && let Merge3Result::Clean(merged) = merge3(old, left, right)
             {
                 let entry = build_local_entry(key, merged.as_bytes(), entry.modified_unix);
-                return Ok(Self::Merge(entry, merged.into_bytes()));
+                return Ok(Self::Merge(
+                    entry,
+                    transfers
+                        .store(merged.into_bytes())
+                        .map_err(PrepareError::Local)?,
+                ));
             }
         }
         Ok(Self::Conflict(incoming))
@@ -115,7 +123,7 @@ impl<'a> Target<'a> {
             }
             Action::Merge(_, bytes) => {
                 self.check()?;
-                Ok(std::borrow::Cow::Borrowed(bytes))
+                bytes.bytes()
             }
             _ => Err(io::ErrorKind::InvalidInput.into()),
         }
@@ -274,15 +282,15 @@ impl<'a> Target<'a> {
                 summary.deleted_local += 1;
             }
             Action::Download(bytes) => {
-                write(&bytes)?;
+                write(&bytes.bytes()?)?;
                 summary.downloaded += 1;
             }
             Action::Merge(_, bytes) => {
-                write(&bytes)?;
+                write(&bytes.bytes()?)?;
                 summary.merged += 1;
             }
             Action::Conflict(bytes) => {
-                write(&bytes)?;
+                write(&bytes.bytes()?)?;
                 summary.conflicts += 1;
             }
         }

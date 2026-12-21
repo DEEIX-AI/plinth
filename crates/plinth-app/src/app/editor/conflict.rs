@@ -356,7 +356,7 @@ impl App {
         let Some(take) = self
             .editor
             .document(id)
-            .and_then(|d| d.begin_take_disk_version())
+            .and_then(|d| d.prepare_disk_take(kept_copy.is_some()))
         else {
             return;
         };
