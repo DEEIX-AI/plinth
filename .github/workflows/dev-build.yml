@@ -29,5 +29,5 @@ jobs:
           test "$(git rev-parse --is-shallow-repository)" = false
           number=$(git rev-list --first-parent --count "$GITHUB_SHA")
           version=$(cat VERSION)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$version" =~ ^[A-Za-z0-9.+-]+$ ]] || exit 1
           printf '### Plinth %s (%s)\n\nCommit `%s`\n' "$version" "$number" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"

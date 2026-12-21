@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { releaseAssets, requireFile } from "./collect-assets.mjs";
 import { pinnedKeys, releaseAssetUrl, requireUnified } from "./config.mjs";
-import { requireStableVersion, workspaceVersion } from "./version.mjs";
+import { workspaceVersion } from "./version.mjs";
 
 function signingKey(env = process.env) {
   const encoded = (env.PLINTH_UPDATE_PRIVATE_KEY ?? "").trim();
@@ -109,7 +109,6 @@ export function verifyStagedUpdates({ platform, version, directory, key }) {
 
 export function checkSigner(version, candidate) {
   requireUnified(version);
-  requireStableVersion(version);
   if (candidate !== pinnedKeys.unified) throw new Error(`Update signing key missing or incompatible with ${version}`);
 }
 

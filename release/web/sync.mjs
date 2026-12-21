@@ -9,7 +9,7 @@ import { releaseAssets, releasePlatforms } from "../common/collect-assets.mjs";
 import { githubOnly, MIRROR_BASE } from "../common/config.mjs";
 import { checkActiveRelease, forAssets, githubFallback, latestStable, publicJSON, publicReleases, publishedRelease } from "../distribution/published.mjs";
 import { CHECKSUMS_FILE, shouldSyncBetaChannel, sourceArchive } from "../common/publish.mjs";
-import { compareSemver, requireStableVersion, root } from "../common/version.mjs";
+import { compareSemver, root } from "../common/version.mjs";
 
 // Only the website's display keys differ from the native release plan.
 const displayNames = { nsis: "exe", portable: "zip" };
@@ -52,17 +52,17 @@ export async function websiteRelease(tag, { expectedSha, request = fetch, checkD
   }
   const version = tag.slice(1);
   if (githubOnly(version)) throw new Error("GitHub-only releases cannot be synced to the website");
-  requireStableVersion(version);
   const { release, sourceSha, assets } = await publishedRelease({
     tag, version, expectedSha, requireSource: true, request,
   });
   const published = await publicReleases(request);
   checkActiveRelease({ tag, version, sourceSha, assets }, published);
   const latest = await latestStable(published, request);
-  if (latest.tag_name !== tag) {
+  if (!release.prerelease && latest.tag_name !== tag) {
     throw new Error(`Only the latest stable release can update the website fallback: ${tag}`);
   }
   const syncEditor = shouldSyncBetaChannel(version, [...published, latest]);
+  if (release.prerelease && !syncEditor) throw new Error(`Website editor release superseded: ${tag}`);
   if (checkDownloads) await checkWebsiteDownloads(tag, assets, request);
   return { release, assets, sourceSha, archive: sourceArchive(sourceSha), syncEditor };
 }
@@ -89,15 +89,20 @@ export async function prepareWebsite({ site, bundle, tag, expectedSha, request =
   const files = new Map();
   const metadata = "src/lib/releases.ts";
   const source = readFileSync(websiteFile(site, metadata), "utf8");
-  files.set(metadata, updateReleasesTs(source, {
-    version, publishedAt: release.published_at, sizes: extractAssetSizes(assets, version),
-  }));
-  for (const [name, path] of [["changelog.en.md", CHANGELOG.en], ["changelog.zh-CN.md", CHANGELOG.zh]]) {
-    const archive = readFileSync(websiteFile(bundle, name), "utf8");
-    const section = extractChangelogSection(archive, version);
-    if (!section) throw new Error(`Missing ${version} release notes in ${name}`);
-    validateChangelogSection(path, version, section);
-    files.set(`content/${name}`, archive);
+  if (release.prerelease) {
+    // Older website checkouts have no SOURCE.txt to guard against a delayed Beta run.
+    checkFallbackVersion(source, version);
+  } else {
+    files.set(metadata, updateReleasesTs(source, {
+      version, publishedAt: release.published_at, sizes: extractAssetSizes(assets, version),
+    }));
+    for (const [name, path] of [["changelog.en.md", CHANGELOG.en], ["changelog.zh-CN.md", CHANGELOG.zh]]) {
+      const archive = readFileSync(websiteFile(bundle, name), "utf8");
+      const section = extractChangelogSection(archive, version);
+      if (!section) throw new Error(`Missing ${version} release notes in ${name}`);
+      validateChangelogSection(path, version, section);
+      files.set(`content/${name}`, archive);
+    }
   }
   if (syncEditor) {
     const source = "public/wasm/SOURCE.txt";

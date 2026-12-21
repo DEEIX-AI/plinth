@@ -774,12 +774,10 @@ impl Config {
     /// `update` 一节。
     const UPDATE: &[Field<Self>] = &[
         bool_field!("autoCheck", update_auto_check),
-        Field {
-            // 旧版选择的通道不再生效。下次保存配置时省略，保留 autoCheck。
-            key: "channel",
-            read: |_, _, _, _| {},
-            write: |_| None,
-        },
+        enum_field!("channel", update_channel, UpdateChannel, |name| t!(
+            "config-update-channel-invalid",
+            name = name
+        )),
     ];
 
     /// `terminal` 一节。

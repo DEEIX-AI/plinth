@@ -63,7 +63,7 @@ function workflows(t, full = false) {
   return Object.fromEntries(files.map((file, i) => [file.replace(/^release-/, ""), full ? jobs[i] : jobs[i].jobs]));
 }
 
-test("each dev merge gets a stable build identity without a release or a write", t => {
+test("dev builds record the first-parent count and SHA without changing release state", t => {
   const flow = workflows(t, true)?.["dev-build"];
   if (!flow) return;
   assert.deepEqual(flow.on ?? flow.true, { push: { branches: ["dev"] } });
@@ -99,12 +99,14 @@ test("each dev merge gets a stable build identity without a release or a write",
     assert.ok(result.stdout.includes("0.1.0 (2)"));
     assert.ok(result.stdout.includes(merged));
   }
-  git("commit", "--allow-empty", "-qm", "squashed change");
+  // Recording a build must also work when VERSION contains a prerelease suffix.
+  writeFileSync(join(cwd, "VERSION"), "0.1.1-beta.1\n");
+  git("commit", "-qam", "squashed change");
   const next = git("rev-parse", "HEAD");
   assert.equal(run(next).status, 0);
   const log = readFileSync(summary, "utf8");
   assert.equal(log.split(merged).length, 3);
-  assert.ok(log.includes("0.1.0 (3)") && log.includes(next));
+  assert.ok(log.includes("0.1.1-beta.1 (3)") && log.includes(next));
   assert.equal(git("status", "--porcelain"), "");
   assert.equal(git("tag"), "");
 });
@@ -287,7 +289,7 @@ test("public pull requests run read-only CI and releases use protected jobs", t 
     }
   }
   const parent = flows.release.jobs;
-  assert.deepEqual(Object.keys(events(flows.release)), ["workflow_dispatch"]);
+  assert.deepEqual(Object.keys(events(flows.release)).sort(), ["push", "workflow_dispatch"]);
   for (const name of ["dispatch", "prepare"]) assert.match(parent[name].if, /github.repository == 'DEEIX-AI\/plinth'/);
   for (const [name, job] of Object.entries({ prepare: "resolve", macos: "build", linux: "build", windows: "build" })) {
     assert.deepEqual(Object.keys(events(flows[name])), ["workflow_call"]);

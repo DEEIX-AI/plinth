@@ -35,28 +35,39 @@ fn prereleases_and_legacy_versions_have_stable_order() {
 fn stable_channel_allows_downgrading_beta_to_stable_only() {
     // 切回稳定版通道时，正式版高于测试版（支持 0.1.0-beta.N -> 0.0.8 应用内回退）。
     assert_eq!(
-        compare_stable_versions("0.1.0-beta.3", "0.0.8"),
+        compare_versions_for_channel("0.1.0-beta.3", "0.0.8", UpdateChannel::Stable),
         Ordering::Less
     );
     assert_eq!(
-        compare_stable_versions("0.0.8", "0.1.0-beta.3"),
+        compare_versions_for_channel("0.0.8", "0.1.0-beta.3", UpdateChannel::Stable),
         Ordering::Greater
     );
 
     // 同一通道内绝不降级旧稳定版或旧测试版。
-    assert_eq!(compare_stable_versions("0.1.0", "0.0.8"), Ordering::Greater);
-    assert_eq!(compare_stable_versions("0.0.8", "0.0.8"), Ordering::Equal);
     assert_eq!(
-        compare_stable_versions("0.1.0-beta.3", "0.1.0-beta.2"),
+        compare_versions_for_channel("0.1.0", "0.0.8", UpdateChannel::Stable),
+        Ordering::Greater
+    );
+    assert_eq!(
+        compare_versions_for_channel("0.0.8", "0.0.8", UpdateChannel::Stable),
+        Ordering::Equal
+    );
+    assert_eq!(
+        compare_versions_for_channel("0.1.0-beta.3", "0.1.0-beta.2", UpdateChannel::Beta),
         Ordering::Greater
     );
 
+    // 测试版通道下新测试版和正式版毕业升级仍遵循 SemVer。
     assert_eq!(
-        compare_stable_versions("0.1.0-beta.2", "0.1.0-beta.3"),
+        compare_versions_for_channel("0.1.0-beta.2", "0.1.0-beta.3", UpdateChannel::Beta),
         Ordering::Less
     );
     assert_eq!(
-        compare_stable_versions("0.1.0-beta.3", "0.1.0"),
+        compare_versions_for_channel("0.1.0-beta.3", "0.1.0", UpdateChannel::Beta),
+        Ordering::Less
+    );
+    assert_eq!(
+        compare_versions_for_channel("0.1.0-beta.3", "0.1.0", UpdateChannel::Stable),
         Ordering::Less
     );
 }

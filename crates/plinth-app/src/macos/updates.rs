@@ -5,8 +5,8 @@
 //! （启动后 [`FIRST_CHECK`] 秒、之后每 [`CHECK_INTERVAL`] 秒）；后台检查找到新版本时不显示窗口，
 //! 由 `found` 在状态栏上提示。
 
-use std::cell::RefCell;
-use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 
 use block2::RcBlock;
@@ -14,11 +14,13 @@ use ed25519_dalek::VerifyingKey;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, ClassBuilder, Sel};
 use objc2::{class, msg_send, sel};
+use plinth_config::UpdateChannel;
 
 use super::files::{ns_string, rust_string};
 use crate::plinth::{UpdateState, WindowKey};
 use crate::update_feed::{
-    is_core_downgrade, offer_update, public_key, remember_failure, verify_appcast,
+    is_core_downgrade, offer_update, public_key, remember_failure, resolve_available_channel,
+    verify_appcast,
 };
 use crate::web::Failure;
 
@@ -39,14 +41,37 @@ struct Updater {
     delegate: Retained<AnyObject>,
     /// 稳定版通道的 appcast 地址，顺序同 `Info.plist`。
     stable_feeds: Vec<String>,
+    /// 测试版通道的 appcast 地址，顺序同 `Info.plist` 中的 `PlinthUpdateBetaFeeds`。
+    beta_feeds: Vec<String>,
+    /// 当前选择的发布通道。
+    channel: UpdateChannel,
     /// `Info.plist` 中 `SUPublicEDKey` 解析出的公钥。
     bundle_key: VerifyingKey,
-    /// 上一次选出的镜像，首次检查前使用第一个。
+    /// 上一次比出来的通道；还没比过或切换通道后用当前通道列表的第一个。
     feed: Option<String>,
     /// 正在同时请求各通道。
     racing: bool,
+    /// 发起本轮并发请求时所使用的解析后发布通道（用于在切换通道时丢弃过期结果）。
+    racing_channel: Option<UpdateChannel>,
     /// 发起手动检查的窗口。自动检查合并进来时不能抹掉它。
     requester: Option<WindowKey>,
+}
+
+impl Updater {
+    fn resolved_channel(&self) -> Option<UpdateChannel> {
+        resolve_available_channel(
+            self.channel,
+            !self.stable_feeds.is_empty(),
+            !self.beta_feeds.is_empty(),
+        )
+    }
+
+    fn feeds_for(&self, channel: UpdateChannel) -> &[String] {
+        match channel {
+            UpdateChannel::Stable => &self.stable_feeds,
+            UpdateChannel::Beta => &self.beta_feeds,
+        }
+    }
 }
 
 /// 应用交给更新器的回调。
@@ -64,6 +89,71 @@ struct Hooks {
 thread_local! {
     static UPDATER: RefCell<Option<Updater>> = const { RefCell::new(None) };
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
+    static PENDING_CHANNEL: Cell<Option<UpdateChannel>> = const { Cell::new(None) };
+}
+
+const CHANNEL_STABLE: u8 = 0;
+const CHANNEL_BETA: u8 = 1;
+
+/// 当前更新通道的线程安全镜像：Sparkle 的 `compareVersion:toVersion:` 可能在后台线程调用。
+static ACTIVE_CHANNEL: AtomicU8 = AtomicU8::new(CHANNEL_STABLE);
+
+fn store_active_channel(channel: UpdateChannel) {
+    let encoded = match channel {
+        UpdateChannel::Stable => CHANNEL_STABLE,
+        UpdateChannel::Beta => CHANNEL_BETA,
+    };
+    ACTIVE_CHANNEL.store(encoded, AtomicOrdering::Relaxed);
+}
+
+fn active_channel() -> UpdateChannel {
+    match ACTIVE_CHANNEL.load(AtomicOrdering::Relaxed) {
+        CHANNEL_BETA => UpdateChannel::Beta,
+        _ => UpdateChannel::Stable,
+    }
+}
+
+/// 切换应用内更新检查使用的版本通道（稳定版 / 测试版）。
+///
+/// 只能在主线程调用；若尚未初始化更新器，则暂存选择待 [`start`] 读取。
+pub fn set_channel(channel: UpdateChannel) {
+    PENDING_CHANNEL.set(Some(channel));
+    enum Effect {
+        Idle,
+        Unchanged,
+    }
+    let effect = UPDATER.with_borrow_mut(|updater| {
+        let Some(updater) = updater.as_mut() else {
+            store_active_channel(channel);
+            return Effect::Unchanged;
+        };
+        if updater.channel == channel {
+            return Effect::Unchanged;
+        }
+        updater.channel = channel;
+        updater.feed = None;
+        if let Some(resolved) = updater.resolved_channel() {
+            store_active_channel(resolved);
+        }
+        if updater.racing {
+            Effect::Unchanged
+        } else {
+            Effect::Idle
+        }
+    });
+    if matches!(effect, Effect::Idle) {
+        report(UpdateState::Idle);
+        notify(None);
+    }
+}
+
+/// 当前构建是否同时包含稳定版与测试版两个更新源。
+pub fn has_both_channels() -> bool {
+    UPDATER.with_borrow(|updater| {
+        updater
+            .as_ref()
+            .is_some_and(|u| !u.stable_feeds.is_empty() && !u.beta_feeds.is_empty())
+    })
 }
 
 /// 启用应用内更新，返回是否启用了；已经启用过时什么也不做，返回 `true`。
@@ -79,7 +169,8 @@ pub fn start(
         return true;
     }
     let stable_feeds = plist_feeds("PlinthUpdateFeeds").unwrap_or_default();
-    if stable_feeds.is_empty() {
+    let beta_feeds = plist_feeds("PlinthUpdateBetaFeeds").unwrap_or_default();
+    if stable_feeds.is_empty() && beta_feeds.is_empty() {
         return false;
     }
     let Some(bundle_key) = plist_string("SUPublicEDKey").and_then(|s| public_key(&s)) else {
@@ -136,13 +227,23 @@ pub fn start(
         tick: Box::new(tick),
         manual: Box::new(manual),
     }));
+    let channel = PENDING_CHANNEL
+        .get()
+        .unwrap_or_else(|| UpdateChannel::for_version(plinth_version::VERSION));
+    let resolved =
+        resolve_available_channel(channel, !stable_feeds.is_empty(), !beta_feeds.is_empty())
+            .unwrap_or(channel);
+    store_active_channel(resolved);
     UPDATER.set(Some(Updater {
         controller,
         delegate,
         stable_feeds,
+        beta_feeds,
+        channel,
         bundle_key,
         feed: None,
         racing: false,
+        racing_channel: None,
         requester: None,
     }));
     report(UpdateState::Idle);
@@ -164,14 +265,20 @@ pub fn check(requester: Option<WindowKey>) {
         if updater.racing {
             return None;
         }
-        let feeds = updater.stable_feeds.clone();
+        let resolved = updater.resolved_channel()?;
+        let feeds = updater.feeds_for(resolved).to_vec();
+        if feeds.is_empty() {
+            return None;
+        }
         updater.racing = true;
+        updater.racing_channel = Some(resolved);
+        store_active_channel(resolved);
         let delegate = Retained::as_ptr(&updater.delegate) as usize;
-        Some((feeds, updater.bundle_key, delegate))
+        Some((feeds, resolved, updater.bundle_key, delegate))
     });
-    if let Some((feeds, bundle_key, delegate)) = start {
+    if let Some((feeds, channel, bundle_key, delegate)) = start {
         report(UpdateState::Checking);
-        race(feeds, bundle_key, delegate);
+        race(feeds, channel, bundle_key, delegate);
     }
 }
 
@@ -217,15 +324,20 @@ impl Race {
 static RACE_SEQ: AtomicU64 = AtomicU64::new(1);
 static RACE_RESULTS: Mutex<Vec<(u64, RaceOutcome)>> = Mutex::new(Vec::new());
 
-fn classify_appcast_response(bytes: &[u8], feed: &str, bundle_key: VerifyingKey) -> RaceOutcome {
+fn classify_appcast_response(
+    bytes: &[u8],
+    feed: &str,
+    channel: UpdateChannel,
+    bundle_key: VerifyingKey,
+) -> RaceOutcome {
     let arch = if cfg!(target_arch = "aarch64") {
         "arm64"
     } else {
         "x86_64"
     };
     let current = plinth_version::VERSION;
-    let version = verify_appcast(bytes, &bundle_key, "macos", arch, None)?.version;
-    if offer_update(&version, current) && is_core_downgrade(&version, current) {
+    let version = verify_appcast(bytes, &bundle_key, channel, "macos", arch, None)?.version;
+    if offer_update(&version, current, channel) && is_core_downgrade(&version, current) {
         return Ok(FeedChoice::ManualRollback(version));
     }
     Ok(FeedChoice::SparkleFeed(feed.to_owned()))
@@ -234,7 +346,7 @@ fn classify_appcast_response(bytes: &[u8], feed: &str, bundle_key: VerifyingKey)
 /// 并发请求 `feeds`，优先将本组验证通过的清单送回主线程（`plinthRaced:`）。
 ///
 /// `delegate` 是委托对象的地址：委托活到进程结束，后台线程上的回调只拿它发消息回主线程。
-fn race(feeds: Vec<String>, bundle_key: VerifyingKey, delegate: usize) {
+fn race(feeds: Vec<String>, channel: UpdateChannel, bundle_key: VerifyingKey, delegate: usize) {
     let state = Arc::new(Mutex::new(Race {
         left: feeds.len(),
         ..Race::default()
@@ -271,8 +383,9 @@ fn race(feeds: Vec<String>, bundle_key: VerifyingKey, delegate: usize) {
             let handler = RcBlock::new(
                 move |data: *mut AnyObject, response: *mut AnyObject, error: *mut AnyObject| {
                     let outcome = if error.is_null() {
-                        appcast_bytes(data.as_ref(), response.as_ref())
-                            .and_then(|bytes| classify_appcast_response(bytes, &feed, bundle_key))
+                        appcast_bytes(data.as_ref(), response.as_ref()).and_then(|bytes| {
+                            classify_appcast_response(bytes, &feed, channel, bundle_key)
+                        })
                     } else {
                         Err(Failure::Network)
                     };
@@ -501,16 +614,16 @@ extern "C-unwind" fn feed_url(
 ) -> *mut AnyObject {
     let feed = UPDATER.with_borrow(|updater| {
         let updater = updater.as_ref()?;
-        updater
-            .feed
-            .clone()
-            .or_else(|| updater.stable_feeds.first().cloned())
+        updater.feed.clone().or_else(|| {
+            let resolved = updater.resolved_channel()?;
+            updater.feeds_for(resolved).first().cloned()
+        })
     });
     feed.and_then(|f| ns_string(&f))
         .map_or(std::ptr::null_mut(), Retained::autorelease_return)
 }
 
-/// `- (id<SUVersionComparison>)versionComparatorForUpdater:`：按正式版更新规则比较版本。
+/// `- (id<SUVersionComparison>)versionComparatorForUpdater:`：按当前通道比较版本，允许从测试版切回稳定版时直接降级安装最新正式版。
 extern "C-unwind" fn version_comparator(
     this: *mut AnyObject,
     _cmd: Sel,
@@ -537,7 +650,7 @@ extern "C-unwind" fn compare_version(
     let (Some(a), Some(b)) = (a, b) else {
         return 0;
     };
-    match plinth_config::compare_stable_versions(&a, &b) {
+    match plinth_config::compare_versions_for_channel(&a, &b, active_channel()) {
         std::cmp::Ordering::Less => -1,
         std::cmp::Ordering::Equal => 0,
         std::cmp::Ordering::Greater => 1,
@@ -653,20 +766,51 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObje
             Some(results.swap_remove(pos).1)
         })
         .unwrap_or(Err(Failure::Invalid));
+    enum Next {
+        Continue {
+            controller: Retained<AnyObject>,
+            requester: Option<WindowKey>,
+            outcome: RaceOutcome,
+        },
+        RetryUser(WindowKey),
+        Discard,
+    }
     let next = UPDATER.with_borrow_mut(|updater| {
         let updater = updater.as_mut()?;
-        if !updater.racing {
-            return None;
-        }
         updater.racing = false;
+        let expected_channel = updater.racing_channel.take();
+        let requester = updater.requester.take();
+        if expected_channel != updater.resolved_channel() {
+            updater.feed = None;
+            return Some(requester.map_or(Next::Discard, Next::RetryUser));
+        }
         updater.feed = match &outcome {
             Ok(FeedChoice::SparkleFeed(url)) => Some(url.clone()),
             _ => None,
         };
-        Some((updater.controller.clone(), updater.requester.take()))
+        Some(Next::Continue {
+            controller: updater.controller.clone(),
+            requester,
+            outcome,
+        })
     });
-    let Some((controller, requester)) = next else {
+    let Some(next) = next else {
         return;
+    };
+    let (controller, requester, outcome) = match next {
+        Next::RetryUser(key) => {
+            check(Some(key));
+            return;
+        }
+        Next::Discard => {
+            report(UpdateState::Idle);
+            return;
+        }
+        Next::Continue {
+            controller,
+            requester,
+            outcome,
+        } => (controller, requester, outcome),
     };
     match outcome {
         Ok(FeedChoice::ManualRollback(version)) => {
@@ -792,7 +936,7 @@ mod tests {
     #[test]
     fn update_check_distinguishes_invalid_content_and_untrusted_feed() {
         let key = public_key(crate::update_feed::LEGACY_PUBLIC_KEY).unwrap();
-        let check = |bytes| classify_appcast_response(bytes, "local", key);
+        let check = |bytes| classify_appcast_response(bytes, "local", UpdateChannel::Beta, key);
         assert_eq!(check(b"<html>server error</html>"), Err(Failure::Invalid));
         assert_eq!(check(b"<rss/>"), Err(Failure::UpdateSignature));
         let wrong = include_bytes!("../../../../release/tests/appcasts/0.1.0-beta.7.xml");

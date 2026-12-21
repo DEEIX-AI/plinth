@@ -1153,6 +1153,38 @@ impl TextDirection {
     }
 }
 
+/// 应用内更新检查使用的版本通道。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdateChannel {
+    /// 稳定版通道（跟随 GitHub `latest` 正式版）。
+    #[default]
+    Stable,
+    /// 测试版通道（跟随滚动 `beta` 预发布通道；正式版发布后自动衔接升级）。
+    Beta,
+}
+
+impl UpdateChannel {
+    /// 全部选项，顺序与设置中分段控件一致。
+    pub const ALL: [Self; 2] = [Self::Stable, Self::Beta];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+        }
+    }
+
+    /// 根据版本号判断默认通道。
+    pub fn for_version(version: &str) -> Self {
+        if version.contains('-') {
+            Self::Beta
+        } else {
+            Self::Stable
+        }
+    }
+}
+
 /// 侧栏与大纲行距密度。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UiDensity {

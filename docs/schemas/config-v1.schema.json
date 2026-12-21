@@ -1394,7 +1394,7 @@
     },
     "update": {
       "additionalProperties": false,
-      "description": "Automatic checks for stable releases. 自动检查正式版更新。",
+      "description": "Auto-update check and release channel preferences. 自动更新检查与版本通道设置。",
       "properties": {
         "autoCheck": {
           "default": true,
@@ -1402,8 +1402,12 @@
           "type": "boolean"
         },
         "channel": {
-          "deprecated": true,
-          "description": "Deprecated and ignored. Plinth checks for stable releases only. 此项已停用，Plinth 只检查正式版更新。",
+          "default": "stable",
+          "description": "Update release channel: stable or beta. 更新通道：稳定版或测试版。",
+          "enum": [
+            "stable",
+            "beta"
+          ],
           "type": "string"
         }
       },

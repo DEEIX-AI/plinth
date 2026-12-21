@@ -231,10 +231,6 @@ fn source_calls_match_the_catalog() {
         for entry in resource.body {
             if let ast::Entry::Message(msg) = entry {
                 let id = msg.id.name;
-                if language_pack::retired_message(id) {
-                    assert!(!catalog.contains_key(id));
-                    continue;
-                }
                 assert_formats(&bundle, tag, id, &catalog[id]);
                 assert!(
                     translatable.contains(id) || referenced.contains(id),

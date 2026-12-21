@@ -23,7 +23,7 @@ test("main publication requires the approved version, commit and dispatch contex
     version: "0.0.6", expectedVersion: "0.0.6", expectedSha: sha, existingTag: "",
   };
   assert.equal(mainReleaseTag(candidate), "v0.0.6");
-  assert.equal(mainReleaseTag({ ...candidate, ref: "refs/heads/release/0.0.6" }), "v0.0.6");
+  assert.equal(mainReleaseTag({ ...candidate, ref: "refs/heads/release/0.1.0-beta" }), "v0.0.6");
   assert.equal(mainReleaseTag({ ...candidate, expectedVersion: "", expectedSha: "" }), "");
   for (const mismatch of [
     { ref: "refs/heads/dev" }, { ref: "refs/tags/v0.0.6" }, { event: "push" },
@@ -74,7 +74,9 @@ test("stable publication needs one successful full CI run on the same source SHA
   }
   assert.throws(() => check([success], jobs.slice(1)), /Changes/);
   assert.throws(() => check([success], [...jobs, jobs[0]]), /Changes/);
-  assert.equal(requireReleaseCI({ version: "0.1.0", draft: true, read: () => assert.fail("unexpected API request") }), undefined);
+  for (const options of [{ version: "0.1.0-beta.7" }, { version: "0.1.0", draft: true }]) {
+    assert.equal(requireReleaseCI({ ...options, read: () => assert.fail("unexpected API request") }), undefined);
+  }
 });
 
 test("parseSemver parses stable, prerelease, and build metadata", () => {
@@ -126,7 +128,7 @@ test("channelOf, channelBase, and msiVersion resolve expected values", () => {
   assert.equal(msiVersion("0.1.0-beta.3"), "0.1.0.3");
   assert.equal(
     updateChannels("0.1.0"),
-    `stable=${STABLE_CHANNEL_BASE}/unified-{feed}`,
+    `stable=${STABLE_CHANNEL_BASE}/unified-{feed} beta=${betaBase("0.1.0")}`,
   );
   assert.equal(
     updateChannels("0.1.0-beta.8"),
@@ -146,41 +148,41 @@ test("release notes read both packaged archives and point to the tagged translat
   }
 });
 
-test("checkRelease validates version, stable releases, and categorized changelogs", () => {
+test("checkRelease validates version, prerelease format, and categorized changelogs", () => {
   const dir = mkdtempSync(join(tmpdir(), "plinth-release-check-"));
   try {
     mkdirSync(join(dir, "docs/changelog"), { recursive: true });
-    writeFileSync(join(dir, "VERSION"), "0.1.1\n");
+    writeFileSync(join(dir, "VERSION"), "0.1.0-rc.1\n");
     writeFileSync(
       join(dir, "docs/changelog/en.md"),
-      "## 0.1.1 · 2026-12-05\n\n### ✨ Feature\n\n- Added search.\n",
+      "## 0.1.0-rc.1 · 2026-12-05\n\n### ✨ Feature\n\n- Beta 1.\n",
     );
     writeFileSync(
       join(dir, "docs/changelog/zh-CN.md"),
-      "## 0.1.1 · 2026-12-05\n\n### ✨ 新功能\n\n- 新增搜索。\n",
+      "## 0.1.0-rc.1 · 2026-12-05\n\n### ✨ 新功能\n\n- 测试版 1。\n",
     );
 
     const ok = checkRelease({ directory: dir });
-    assert.equal(ok.version, "0.1.1");
-    assert.equal(ok.channel, "stable");
-    assert.equal(ok.msiVersion, "0.1.1");
+    assert.equal(ok.version, "0.1.0-rc.1");
+    assert.equal(ok.channel, "beta");
+    assert.equal(ok.msiVersion, "0.1.0.1");
     assert.throws(() => checkRelease({ version: "0.1.0+build.1", requireChangelog: false }), /build metadata/);
     assert.throws(() => checkSigner("0.1.0-beta.7+build.1", pinnedKeys.unified), /build metadata/);
 
     assert.throws(
       () => checkRelease({ directory: dir, version: "0.1.0-beta", requireChangelog: false }),
-      /Only stable/,
+      /prerelease version must match/,
     );
     assert.throws(
       () => checkRelease({ directory: dir, version: "0.1.0-beta.0", requireChangelog: false }),
-      /Only stable/,
+      /suffix must be >= 1/,
     );
     assert.throws(
       () => checkRelease({ directory: dir, version: "0.1.0", requireChangelog: true }),
       /docs\/changelog\/en\.md is missing heading/,
     );
 
-    writeFileSync(join(dir, "docs/changelog/en.md"), "## 0.1.1 · 2026-12-05\n\n- Uncategorized.\n");
+    writeFileSync(join(dir, "docs/changelog/en.md"), "## 0.1.0-rc.1 · 2026-12-05\n\n- Uncategorized.\n");
     assert.throws(
       () => checkRelease({ directory: dir }),
       /must include at least one category heading/,
@@ -188,7 +190,7 @@ test("checkRelease validates version, stable releases, and categorized changelog
 
     writeFileSync(
       join(dir, "docs/changelog/en.md"),
-      "## 0.1.1 · 2026-12-05\n\n### What's new\n\n- Wrong heading.\n",
+      "## 0.1.0-rc.1 · 2026-12-05\n\n### What's new\n\n- Wrong heading.\n",
     );
     assert.throws(
       () => checkRelease({ directory: dir }),
@@ -588,23 +590,9 @@ test("Linux deb and rpm packaging avoid bash tilde expansion in prerelease versi
   }
 });
 
-test("prereleases cannot create a release, reuse a draft or update the legacy feed", () => {
-  const sha = "a".repeat(40);
-  const gh = () => assert.fail("unexpected write");
-  for (const version of ["0.2.0-alpha.1", "0.2.0-beta.1", "0.2.0-rc.1", "0.2.0-dev.424"]) {
-    assert.throws(() => checkRelease({ version, requireChangelog: false }), /Only stable/);
-    assert.throws(() => mainReleaseTag({ version, expectedVersion: version, sha, expectedSha: sha, event: "workflow_dispatch", ref: "refs/heads/main" }), /Only stable/);
-    assert.throws(() => requireReleaseCI({ version, draft: true }), /Only stable/);
-    assert.throws(() => buildReleasePayload({ tag: "v" + version, version, sha }), /Only stable/);
-    assert.throws(() => publishDraft({ version, gh }), /Only stable/);
-    assert.equal(shouldSyncBetaChannel(version, []), false);
-    assert.throws(() => syncBetaChannel({ version, gh }), /Only stable/);
-  }
-});
-
 test("release drafts are bound to the source commit, never an archive placeholder", () => {
   const sha = "a".repeat(40);
-  for (const version of ["0.1.1", "0.1.0"]) {
+  for (const version of ["0.1.0-beta.8", "0.1.0"]) {
     const inputs = { tag: `v${version}`, version, body: "notes" };
     const draft = buildReleasePayload({ ...inputs, sha });
     assert.equal(draft.target_commitish, sha);
@@ -639,11 +627,13 @@ test("draft creation and resume require GitHub to return the correct tag and sou
 
 test("publishing a reused draft explicitly sets the channel and checks GitHub's response", () => {
   const stable = { tag_name: "v0.0.8", prerelease: false, draft: false };
-  const publish = (returned, latest = stable, version = "0.1.0") => {
+  const beta = { tag_name: "v0.1.0-beta.6", prerelease: true, draft: false };
+  const publish = (returned, latest = stable, version = "0.1.0-beta.6") => {
     const gh = (args, input) => {
       if (args[1] === "--method") {
         assert.deepEqual(args, ["api", "--method", "PATCH", "repos/owner/repo/releases/123", "--input", "-"]);
-        assert.deepEqual(JSON.parse(input), { draft: false, prerelease: false, make_latest: "true" });
+        const expectedBeta = version !== "0.1.0";
+        assert.deepEqual(JSON.parse(input), { draft: false, prerelease: expectedBeta, make_latest: String(!expectedBeta) });
         return JSON.stringify(returned);
       }
       assert.deepEqual(args, ["api", "repos/owner/repo/releases/latest"]);
@@ -651,10 +641,12 @@ test("publishing a reused draft explicitly sets the channel and checks GitHub's 
     };
     return publishDraft({ gh, repository: "owner/repo", id: 123, version, publishedReleases: [stable] });
   };
+  assert.deepEqual(publish(beta), beta);
+  assert.throws(() => publish({ ...beta, prerelease: false }), /Unexpected release state/);
+  assert.throws(() => publish({ ...beta, draft: true }), /Unexpected release state/);
+  assert.throws(() => publish({ ...beta, tag_name: "v0.1.0-beta.5" }), /Unexpected release state/);
+  assert.throws(() => publish(beta, beta), /stable channel/);
   const final = { ...stable, tag_name: "v0.1.0" };
-  for (const mismatch of [{ prerelease: true }, { draft: true }, { tag_name: "v0.1.1" }]) {
-    assert.throws(() => publish({ ...final, ...mismatch }), /Unexpected release state/);
-  }
   assert.deepEqual(publish(final, final, "0.1.0"), final);
   assert.throws(() => publish(final, stable, "0.1.0"), /stable channel/);
 });
@@ -789,8 +781,6 @@ test("the native build gate checks the installed key, signed-feed flags and next
   const version = "0.1.0";
   const executable = Buffer.from(`${updateChannels(version)}\0${pinnedKeys.unified}`);
   verifyBuild({ version, bytes: executable });
-  const dual = Buffer.from(`${updateChannels(version)} beta=${betaBase(version)}\0${pinnedKeys.unified}`);
-  assert.throws(() => verifyBuild({ version, bytes: dual }), /configuration/);
   for (const old of ["0.0.11", "0.1.0-beta.7"]) {
     const swapped = Buffer.from(`${updateChannels(old)}\0${pinnedKeys.unified}`);
     assert.throws(() => verifyBuild({ version, bytes: swapped }), /configuration/);
@@ -806,12 +796,13 @@ test("the native build gate checks the installed key, signed-feed flags and next
       CFBundleIdentifier: "io.github.loosand.plinth", CFBundleShortVersionString: version, CFBundleVersion: version,
       SUPublicEDKey: pinnedKeys.unified, SURequireSignedFeed: true, SUVerifyUpdateBeforeExtraction: true,
       SUFeedURL: stable, PlinthUpdateFeeds: [stable],
+      PlinthUpdateBetaFeeds: [beta],
     };
     const verify = overrides => verifyBuild({ version, arch, bytes: Buffer.from(JSON.stringify({ ...plist, ...overrides })) });
     verify({});
     for (const override of [
       { SUPublicEDKey: pinnedKeys.legacy }, { SURequireSignedFeed: false }, { SUVerifyUpdateBeforeExtraction: false },
-      { SUFeedURL: beta }, { PlinthUpdateFeeds: [beta] }, { PlinthUpdateBetaFeeds: [stable] }, { PlinthUpdateBetaFeeds: [beta] },
+      { SUFeedURL: beta }, { PlinthUpdateFeeds: [beta] }, { PlinthUpdateBetaFeeds: [stable] },
       { CFBundleVersion: "0.0.11" }, { CFBundleIdentifier: "other" },
     ]) assert.throws(() => verify(override), /Unexpected/);
   }

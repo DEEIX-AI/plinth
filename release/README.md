@@ -13,24 +13,16 @@ bash release/build.sh -p plinth -p plinth-pty
 
 The release script uses Bash (Git Bash on Windows) and remaps compiler paths so packaged binaries omit the build account’s home directory. Windows binaries have an `.exe` suffix. Keep the two executables together. On macOS, `cargo xtask app` creates a local app. To build the browser editor install the `wasm32-unknown-unknown` target and the `wasm-bindgen-cli` version matching `Cargo.lock`, then run `bash release/web/build.sh`. None of these commands requires production credentials.
 
-## Development builds
+## GitHub-only release candidates
 
-Plinth ships one stable release line. A merge into `dev` runs CI and records a development build in [Development build](../.github/workflows/dev-build.yml). It leaves `VERSION`, tags, installers and update feeds untouched. Only maintainers start [Release](../.github/workflows/release.yml) manually.
-
-The build number is `git rev-list --first-parent --count <sha>`. Each merge commit or squash adds one. Direct commits count too. A rebase that lands several commits can advance the count by more than one. Repeating a run for the same commit gives the same result. Use the full commit ID to distinguish branches and look up a particular build.
-
-Debug builds show the count and short commit in About. Copy the version or run `plinth --version` for the full commit. A shallow clone shows only the commit alongside the product version. Source archives and release builds show the product version alone. Build metadata never enters the updater or package version.
-
-## Historical release candidates
-
-Keep `v0.1.0-rc.1` available as a manual download on GitHub. Its [distribution policy](common/config.mjs) excludes it from automatic updates, mirror recovery and website sync.
+The distribution policy in [config.mjs](common/config.mjs) keeps `v0.1.0-rc.1` on GitHub. The signed packages remain manual downloads. Publication, recovery and website sync must leave Stable, Beta, the mirror and the website build untouched. Keep this historical exception when shipping later versions so the active Beta can still be verified. Compare the latest stable release, the heads of `update-channels` and `update-channels-c` (including absence) and the frozen `beta` tag before and after publication.
 
 ## Prepare a release
 
 ### 1. Prepare `VERSION` and bilingual changelogs
 
 1. Land changes on `dev` (or a `release/*` branch for hotfixes) after local verification.
-2. Update root `VERSION` to an unused stable version (`X.Y.Z`).
+2. Update root `VERSION` to an unused version (`X.Y.Z` for stable, `X.Y.Z-beta.N` for beta).
 3. Add matching `## <version> · YYYY-MM-DD` sections at the top of both [English](../docs/changelog/en.md) and [Simplified Chinese](../docs/changelog/zh-CN.md) release notes:
    - English headings: `### ✨ Feature`, `### ⚡ Optimization`, `### 🐛 Fixed`
    - Chinese headings: `### ✨ 新功能`, `### ⚡ 优化与性能`, `### 🐛 问题修复`
@@ -75,7 +67,7 @@ Cut a protected `release/<version>` branch at the reviewed `dev` commit. Check i
 | Artifacts only | On a branch, leave all inputs empty. This runs native packaging and feed signing without creating a tag or release. |
 | New version | Provide `expected_sha` and `expected_version` together. Preparation rejects an existing tag. After all platforms pass, the workflow validates the assets, creates an annotated tag and assembles a GitHub release. |
 | Draft | Set `draft` when requesting a release to stop before publication, update-feed changes and R2 sync. The tag and uploaded files can already exist. |
-| Existing release tag | Provide the stable `release_tag` alone on a protected release branch or `main` to dispatch in that tag’s context. Pushing a tag does not start Release. Only use a tag containing the approved source and workflow. |
+| Existing release tag | Provide `release_tag` alone on a branch to dispatch in that tag's context. A version tag event also enters the release path. Only use a tag containing the approved source and workflow. |
 
 Publication uses the repository's `GITHUB_TOKEN`. The publisher checks that the tag resolves to the build SHA before uploading and again before making the draft public. It includes a link to the exact source archive and build scripts in the release notes, including when resuming a draft. Keep the corresponding source available to recipients of mirrored downloads and the browser build under [GPL-3.0-or-later](../LICENSE).
 
@@ -99,19 +91,19 @@ node release/distribution/verify-published.mjs --tag v0.0.11 --skip-r2
 node release/distribution/verify-published.mjs --tag v0.1.0-beta.7 --skip-r2
 ```
 
-Save the source SHA, CI and build run links, asset digests, verification output and any skipped checks in the release record. Test stable upgrades on real devices, including clients that previously selected Beta. Verify the version, notes and drafts after restart and after a cancelled or failed installation.
+Save the source SHA, CI and build run links, asset digests, verification output and any skipped checks in the release record. Separately test upgrading from stable and Beta on real devices. Record the version after restart, note and draft contents, and results for cancellation, failed installation and channel switching.
 
-For a new stable release on a protected `release/*` branch, the promotion job checks Latest, the tag and the commit's ancestry on `dev`. It reports the completed publication and verification jobs as commit statuses because [GitHub branch rules filter manually triggered checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks). It then fast-forwards `main` to the verified commit. Drafts, artifact builds and tag reruns do not advance `main`.
+For a new stable release on a protected `release/*` branch, the promotion job checks Latest, the tag and the commit's ancestry on `dev`. It reports the completed publication and verification jobs as commit statuses because [GitHub branch rules filter manually triggered checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks). It then fast-forwards `main` to the verified commit. Drafts, prereleases, artifact builds and tag reruns do not advance `main`.
 
 Keep `main` protected against deletion and force pushes. Require the push CI check, `release/published`, `release/verified` and a successful deployment to `release`. Check the resulting SHA against the peeled tag and revoke temporary environment access. If promotion fails, inspect the checks and retry only the failed job. Never republish a public version or force the branch.
 
 ### 4. Update the website and Scoop
 
-[Release](../.github/workflows/release.yml) queues [Sync website](../.github/workflows/release-sync-website.yml) on protected `main` with the verified tag and commit. A new stable release from `release/*` waits for promotion. Artifact builds, drafts, GitHub-only releases, existing-tag runs and failed verification never trigger this dispatch.
+[Release](../.github/workflows/release.yml) queues [Sync website](../.github/workflows/release-sync-website.yml) on protected `main` with the verified tag and commit. A new stable release from `release/*` waits for promotion. Eligible prereleases can refresh the editor without moving `main`. Artifact builds, drafts, GitHub-only releases, existing-tag runs and failed verification never trigger this dispatch.
 
 The separate run checks the `website` deployment policy before building the browser editor from the tagged commit without website credentials. The write job uses tooling from protected `main`. It rechecks the tag, source archive, active releases and public download routes before staging files. Each route must serve the expected size or redirect to the exact GitHub release asset.
 
-The latest stable release supplies `public/wasm`, including `LICENSE`, `NOTICE` and `SOURCE.txt`. It updates the fallback version, publication time and asset sizes in `src/lib/releases.ts`. It also supplies `content/changelog.en.md` and `content/changelog.zh-CN.md` from the same tagged commit so an offline build can still show the correct release notes. The version checks prevent a delayed sync from downgrading an installed editor.
+The newest eligible release supplies `public/wasm`, including `LICENSE`, `NOTICE` and `SOURCE.txt`. Only the latest stable updates the fallback version, publication time and asset sizes in `src/lib/releases.ts`. It also supplies `content/changelog.en.md` and `content/changelog.zh-CN.md` from the same tagged commit so an offline build can still show the correct release notes. A stable hotfix can refresh downloads while a newer Beta keeps its editor.
 
 A push to the website's `main` triggers its separate Cloudflare deployment. Check the sync run, website commit and deployment result. Verify `/downloads`, `/zh/downloads` and `/wasm/SOURCE.txt` on the deployed site. The download pages are generated at build time. If a retry has no file changes, it makes no commit and triggers no deployment.
 
@@ -135,19 +127,23 @@ cargo xtask markdown --latency
 
 On macOS, pin a unique physical display with `PLINTH_BENCH_DISPLAY=2560x1440` when needed. For a two-hour session, sample the same process with `python3 xtask/scripts/bench/writing_memory.py "$pid" > target/writing-memory.csv`. Repeat typing, composition, paste, scrolling and search every 20 minutes, then close extra documents and compare idle memory. Verify system IME and frame presentation on the device. The latency test replays input offscreen.
 
-## Versioning and update compatibility
+## Versioning and Update Channels
 
-The root `VERSION` contains a stable `X.Y.Z`. Release preparation rejects prereleases and build suffixes. Keep historical versions in the changelogs, package migration checks and verification fixtures.
+Plinth follows [Semantic Versioning 2.0.0](https://semver.org/) with root `VERSION` as the single source of truth:
 
-New clients use the C key and `releases/latest/download/unified-appcast-*.xml`. Saving settings drops the retired `update.channel` preference and preserves `update.autoCheck`. The release workflow also copies the same signed stable feeds into `update-channels-c/beta/` for existing C clients that previously selected Beta. That address has no separate package or release schedule.
+- **Core versions**: `0.0.x` during early incubation, `0.x.y` before `1.0.0`, `1.x.y` for stable API/UX lines.
+- **Prereleases**: `X.Y.Z-alpha.N`, `X.Y.Z-beta.N`, or `X.Y.Z-rc.N` with a trailing positive integer (`N >= 1`), e.g. `0.1.0-beta.1` -> `0.1.0-beta.2` -> `0.1.0`. Windows MSI maps the trailing integer to its 4th numeric field (`major.minor.patch.N`).
+- **Update feeds**:
+  - **Stable** clients with key C use `releases/latest/download/unified-appcast-*.xml`. Preserve the signed A responses under the original unprefixed names. Build one set of installers with C.
+  - **Beta** clients with key C use `update-channels-c/beta/appcast-*.xml` on raw.githubusercontent.com. Keep B’s `update-channels/beta` branch and the frozen `releases/download/beta` assets separate. Only the highest eligible version owns C’s Beta feeds.
 
-Keep the original signed A responses under the unprefixed asset names, B’s `update-channels/beta` branch and the frozen `releases/download/beta` assets. A and B clients need one manual installation. Keep historical signing material out of release jobs. See the [upgrade matrix](../docs/zh-CN/upgrade.md).
+New builds sign only with C. A and B clients need one manual installation. Preserve their archived responses and keep historical signing material out of the release jobs. See the [upgrade matrix](../docs/zh-CN/upgrade.md).
 
 ## Workflow & Directory Layout
 
 | Path | Contents |
 | --- | --- |
-| `.github/workflows/release.yml` | Manual release preparation, platform builds and publication |
+| `.github/workflows/release.yml` | Entry point (`v*` tag push or manual dispatch): prepare, platform builds, and publication from the same repository |
 | `.github/workflows/release-{prepare,macos,linux,windows}.yml` | Reusable jobs called by `release.yml` |
 | `.github/workflows/release-sync-website.yml` | Verified website sync, automatically dispatched with manual retries |
 | `.github/workflows/ci.yml` | Read-only PR checks and full push or manual CI |
@@ -179,7 +175,7 @@ Use protected GitHub Actions environments with branch and tag restrictions. Keep
 
 1. Create the `website` environment in the public Plinth repository. Under **Selected branches and tags**, allow exactly the branch `main` and no tags. The workflow checks this before requesting the environment.
 2. Set the destination and a new scoped credential in that environment only. Remove and revoke the previous repository-level `PLINTH_SITE_SYNC_TOKEN` after checking its consumers. Keep the new name out of repository and organization secrets.
-3. Confirm the reviewed workflow is on the default branch and on protected `main` through normal stable promotion. The old workflow does not accept `expected_sha`. Wait for promotion before retrying a sync. Never advance `main` solely to deploy the website.
+3. Confirm the reviewed workflow is on the default branch and on protected `main` through normal stable promotion. The old workflow does not accept `expected_sha`. Wait for promotion before syncing a prerelease or retrying a sync. Never advance `main` solely to deploy the website.
 
 Do **not** change shipped platform identifiers (`io.github.loosand.plinth`, `iCloud.io.github.loosand.plinth`, Windows MSI `UpgradeCode` `613AD7CC-CBDD-5750-8C4F-4BEA3E98D506`) or the pinned update keys without a coordinated migration plan.
 
@@ -202,10 +198,10 @@ Plinth remains available in **Open With**. Users choose the default Markdown app
 
 ### Windows MSI migration ([#312](https://github.com/DEEIX-AI/plinth/issues/312))
 
-The old family `00FDC6A5-D527-59AE-B4A5-E051B25222F3` is Winc's. Plinth now uses UUIDv5(DNS, `io.github.loosand.plinth`) for stable and historical Beta installations. Keep the old family **detect-only**. The installer adds only known Plinth product codes to the normal major upgrade, before feature migration and transactional removal. Unknown builds and Winc stay installed.
+The old family `00FDC6A5-D527-59AE-B4A5-E051B25222F3` is Winc's. Plinth now uses UUIDv5(DNS, `io.github.loosand.plinth`) for both channels. Keep the old family **detect-only**. The installer adds only known Plinth product codes to the normal major upgrade, before feature migration and transactional removal. Unknown builds and Winc stay installed.
 
 - The allowlist in `windows/installer.wxs` comes from the MSI `Property` table of the [published x64 installers](https://github.com/DEEIX-AI/plinth/releases) for 0.0.1–0.0.8 and 0.1.0-beta.2–4. Beta.1 had no published MSI. Verify the release SHA-256, `ProductName`, `Manufacturer`, `UpgradeCode` and `ProductCode` before adding any other historical package. Rebuilding a tag generates a different product code.
-- Ship the installer and updater guard together in stable releases. Keep the MSI marker, signed feeds and install path unchanged. New MSI clients skip the old packages. Roll back by shipping a corrected build under the new family. Never repoint a feed to a shared-family MSI.
+- Ship the installer and updater guard together in fresh releases for both channels, preferably stable first. Keep the MSI marker, signed feeds and install path unchanged. New MSI clients skip the old packages when switching channels. Roll back by shipping a corrected build under the new family. Never repoint a feed to a shared-family MSI.
 - Run `windows/verify.ps1` on a clean Windows runner. Before rollout, also check both install orders with Winget Winc and the new MSI on Windows 11. Upgrade each app and uninstall each independently. Check both Start menu entries, executables and installed versions. Test silent updates from 0.0.8 and beta.4 in a custom directory with optional file associations enabled.
 - Old packages can still remove each other. If an app is already missing, install the fixed Plinth MSI first, then reinstall Winc if needed. Until a fixed MSI ships, use the Plinth portable ZIP in a separate directory. For unpublished Plinth builds, remove the old Plinth entry manually before migrating.
 
@@ -221,10 +217,10 @@ The old family `00FDC6A5-D527-59AE-B4A5-E051B25222F3` is Winc's. Plinth now uses
 Run the read-only check first. Resolve any GitHub asset or signature mismatch before attempting repairs. Use exactly one command for the affected channel. Both commands download and validate the published release again. Neither rebuilds packages, changes the release, moves a tag or updates the website repository.
 
 ```bash
-# Restore the stable feed for former Beta clients using gh
+# Beta branch only, using gh authenticated for the public repository
 node release/distribution/verify-published.mjs --tag "$tag" --repair beta
 # Missing mirror keys only. Export CLOUDFLARE_ACCOUNT_ID and R2_BUCKET first.
 AWS_PROFILE=plinth-r2 node release/distribution/verify-published.mjs --tag "$tag" --repair r2
 ```
 
-Recovery for former Beta clients only writes `update-channels-c`. It compares the pinned branch head, rejects a newer release or conflicting same-version feed and uses a non-forced update. R2 recovery checks every public mirror file before writing and uses [conditional creation](https://developers.cloudflare.com/r2/api/s3/conditional-operations/) through `aws s3api put-object --if-none-match '*'`. Use an AWS CLI version with this option and R2 S3 credentials. The normal workflow uses its existing Cloudflare API token for the initial sync. If a key already exists or cached content remains stale, inspect the origin and wait for cache propagation. Run the full read-only check again after recovery.
+Beta recovery only writes `update-channels-c`. It compares the pinned branch head, rejects a newer release or conflicting same-version feed and uses a non-forced update. R2 recovery checks every public mirror file before writing and uses [conditional creation](https://developers.cloudflare.com/r2/api/s3/conditional-operations/) through `aws s3api put-object --if-none-match '*'`. Use an AWS CLI version with this option and R2 S3 credentials. The normal workflow uses its existing Cloudflare API token for the initial sync. If a key already exists or cached content remains stale, inspect the origin and wait for cache propagation. Run the full read-only check again after recovery.

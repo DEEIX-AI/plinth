@@ -32,7 +32,7 @@ pub fn documentation_url() -> &'static str {
 
 pub fn about_value(setting: Setting) -> Option<String> {
     let text = match setting {
-        Setting::Version => return Some(format!("v{}", plinth_version::display_version())),
+        Setting::Version => return Some(display_version(&plinth_version::display_version())),
         Setting::ReleaseNotes => t!("settings-release-notes-view"),
         Setting::Website => env!("CARGO_PKG_HOMEPAGE").trim_start_matches("https://"),
         Setting::Documentation => t!("settings-documentation-open"),
@@ -54,6 +54,13 @@ pub fn about_link(setting: Setting) -> Option<String> {
 pub fn value_area(control: Rect, content: f32) -> Rect {
     let w = (content + VALUE_PADDING).min(control.w);
     Rect::new(control.right() - w, control.y, w, control.h)
+}
+
+fn display_version(version: &str) -> String {
+    match version.split_once("-beta.") {
+        Some((base, number)) => format!("v{base} Beta {number}"),
+        None => format!("v{version}"),
+    }
 }
 
 /// 描述当前运行的构建，避免将 Intel 兼容版本误标成 Apple Silicon 版本。
@@ -94,9 +101,15 @@ mod tests {
 
     #[test]
     fn display_labels_distinguish_builds_without_changing_release_ids() {
+        assert_eq!(display_version("0.1.0-beta.5"), "v0.1.0 Beta 5");
+        assert_eq!(display_version("1.2.0"), "v1.2.0");
+        assert_eq!(
+            display_version("0.1.0-beta.5 (424 · abc)"),
+            "v0.1.0 Beta 5 (424 · abc)"
+        );
         assert_eq!(
             about_value(Setting::Version),
-            Some(format!("v{}", plinth_version::display_version()))
+            Some(display_version(&plinth_version::display_version()))
         );
         assert!(version_label().contains(&plinth_version::diagnostic_version()));
         assert_eq!(platform("macos", "aarch64"), "macOS · Apple Silicon");

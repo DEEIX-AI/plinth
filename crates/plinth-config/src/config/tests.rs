@@ -3,17 +3,6 @@
 use super::*;
 
 #[test]
-fn retired_update_channel_is_ignored_without_resetting_auto_check() {
-    for channel in ["beta", "stable"] {
-        let raw = format!(r#"{{"update":{{"channel":"{channel}","autoCheck":false}}}}"#);
-        let (config, problems) = Config::parse(&raw);
-        assert!(problems.is_empty());
-        assert_eq!(config.update_auto_check, Some(false));
-        assert!(!config.to_json().contains("\"channel\""));
-    }
-}
-
-#[test]
 fn sidebar_transparency_accepts_percentages_and_rejects_invalid_values() {
     for value in [0, 100] {
         let raw = format!(r#"{{"ui":{{"sidebarTransparency":{value}}}}}"#);
@@ -235,6 +224,7 @@ fn round_trips_through_json() {
         markdown_image_localize_remote: Some(true),
         markdown_drop_file_action: Some(DropFileAction::InsertLink),
         update_auto_check: Some(false),
+        update_channel: Some(UpdateChannel::Beta),
         confirm_drag_and_drop: Some(false),
         compact_folders: Some(false),
         preview_on_click: Some(true),

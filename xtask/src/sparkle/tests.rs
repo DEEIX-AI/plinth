@@ -69,25 +69,34 @@ fn info_plist_gets_update_keys_only_when_configured() {
 }
 
 #[test]
-fn info_plist_only_uses_stable_mirrors_even_with_a_legacy_beta_preference() {
-    for channels in [
-        "beta=https://x/beta stable=https://x/latest",
-        "stable=https://x/latest beta-mirror=https://x/beta",
-    ] {
-        let config = UpdateConfig::parse(TEXT, |key| {
-            (key == "PLINTH_UPDATE_CHANNELS").then(|| channels.to_owned())
-        });
-        let plist = config.plist_entries("arm64");
-        assert!(plist.contains(
-            "<key>SUFeedURL</key>\n\t<string>https://x/latest/appcast-macos-arm64.xml</string>"
-        ));
-        assert!(!plist.to_lowercase().contains("beta"));
-    }
-    let only_beta = UpdateConfig::parse(TEXT, |key| {
-        (key == "PLINTH_UPDATE_CHANNELS").then(|| "beta=https://x/beta".to_owned())
-    });
-    assert!(!only_beta.enabled());
-    assert!(only_beta.plist_entries("x86_64").is_empty());
+fn info_plist_splits_stable_and_beta_feeds_keeping_primary_su_feed() {
+    let stable_first = UpdateConfig::parse(
+        "PLINTH_UPDATE_CHANNELS=\"stable=https://dl.example.com/latest beta=https://dl.example.com/beta\"\n\
+         PLINTH_UPDATE_PUBLIC_KEY=\"k\"\n",
+        |_| None,
+    )
+    .plist_entries("arm64");
+    assert!(stable_first.contains("<key>SUFeedURL</key>\n\t<string>https://dl.example.com/latest/appcast-macos-arm64.xml</string>"));
+    assert!(stable_first.contains(
+        "<key>PlinthUpdateFeeds</key>\n\t<array>\n\t\t<string>https://dl.example.com/latest/appcast-macos-arm64.xml</string>\n\t</array>"
+    ));
+    assert!(stable_first.contains(
+        "<key>PlinthUpdateBetaFeeds</key>\n\t<array>\n\t\t<string>https://dl.example.com/beta/appcast-macos-arm64.xml</string>\n\t</array>"
+    ));
+
+    let beta_first = UpdateConfig::parse(
+        "PLINTH_UPDATE_CHANNELS=\"beta=https://dl.example.com/beta stable=https://dl.example.com/latest\"\n\
+         PLINTH_UPDATE_PUBLIC_KEY=\"k\"\n",
+        |_| None,
+    )
+    .plist_entries("x86_64");
+    assert!(beta_first.contains("<key>SUFeedURL</key>\n\t<string>https://dl.example.com/beta/appcast-macos-x86_64.xml</string>"));
+    assert!(beta_first.contains(
+        "<key>PlinthUpdateFeeds</key>\n\t<array>\n\t\t<string>https://dl.example.com/latest/appcast-macos-x86_64.xml</string>\n\t</array>"
+    ));
+    assert!(beta_first.contains(
+        "<key>PlinthUpdateBetaFeeds</key>\n\t<array>\n\t\t<string>https://dl.example.com/beta/appcast-macos-x86_64.xml</string>\n\t</array>"
+    ));
 }
 
 #[test]
@@ -103,7 +112,7 @@ fn incomplete_cached_sparkle_directory_is_not_intact() {
 }
 
 #[test]
-fn stable_feed_templates_and_legacy_urls_exclude_beta() {
+fn new_stable_feed_names_do_not_change_beta_or_legacy_urls() {
     for arch in ["arm64", "x86_64"] {
         let config = UpdateConfig::parse(
             "PLINTH_UPDATE_CHANNELS=\"stable=https://x/unified-{feed} beta=https://x/beta\"\nPLINTH_UPDATE_PUBLIC_KEY=\"k\"\n",
@@ -116,8 +125,7 @@ fn stable_feed_templates_and_legacy_urls_exclude_beta() {
                 .count(),
             2
         );
-        assert!(!plist.contains("https://x/beta"));
-        assert!(!plist.contains("PlinthUpdateBetaFeeds"));
+        assert!(plist.contains(&format!("https://x/beta/appcast-macos-{arch}.xml")));
         assert!(!plist.contains("{feed}"));
         let legacy = UpdateConfig::parse(
             "PLINTH_UPDATE_CHANNELS=\"stable=https://x\"\nPLINTH_UPDATE_PUBLIC_KEY=\"k\"\n",

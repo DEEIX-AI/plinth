@@ -69,8 +69,9 @@ jobs:
           if (tag && tag !== `v${version}`) throw new Error(`Tag ${tag} does not match the VERSION file ${version}`);
           if (newTag || tag) checkRelease();
           appendFileSync(process.env.GITHUB_OUTPUT, `github-only=${githubOnly(version)}\n`);
+          const channel = version.includes('-') ? 'beta' : 'stable';
           appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\nrelease-tag=${newTag || tag}\ncreate-tag=${Boolean(newTag)}\n`);
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Source: ${sha}\n\nVersion: ${version} (stable)\n`);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Source: ${sha}\n\nVersion: ${version} (${channel})\n`);
           JS
       - name: Check the unified signing key
         env:

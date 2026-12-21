@@ -142,7 +142,9 @@ Use the [pull request template](pull_request_template.md) to explain the observe
 
 After a merge, review `git status` and `git worktree list` before removing the task branch. Keep any worktree with uncommitted files until the work is accounted for.
 
-Every push to `dev` records the first-parent count and commit SHA in [Development build](workflows/dev-build.yml). Debug builds show both in About and `plinth --version`. Include the commit when reporting a regression. The stable release workflow is manual.
+Each push to `dev` records the build number and full commit ID in [Development build](workflows/dev-build.yml). The number is `git rev-list --first-parent --count HEAD`. A merge commit or squash adds one. Direct commits count too. Reruns keep the same number.
+
+In debug builds, About shows the number and a short commit ID. Copy the version or run `plinth --version` for the full ID. Shallow clones omit the number. Source archives and release builds use the product version alone.
 
 Keep version changes in [VERSION](../VERSION) for release work. Changes to public formats or behavior should update the corresponding behavior test, [schema](../docs/schemas) or [privacy notes](../docs/privacy.md). Keep third-party attributions in [NOTICE](../NOTICE). See the [project license](../LICENSE).
 

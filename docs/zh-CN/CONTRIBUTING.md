@@ -138,7 +138,9 @@ Windows 测试使用 `cargo test --locked --workspace --no-fail-fast`。PowerShe
 
 ## 提交与评审
 
-每次合入 `dev`，[Development build](../../.github/workflows/dev-build.yml) 都会记录构建号和完整提交标识。构建号按 `git rev-list --first-parent --count HEAD` 计算。合并提交和压缩合并各增加一次，同一提交重跑时编号不变。开发版可在「设置 → 关于」查看编号，复制版本信息或运行 `plinth --version` 可获取完整提交标识。反馈问题时请附上这两项。日常 PR 无需修改 `VERSION`，维护者按需手动发布正式版。
+每次推送到 `dev`，[Development build](../../.github/workflows/dev-build.yml) 都会记录构建号和完整提交标识。构建号按 `git rev-list --first-parent --count HEAD` 计算。合并提交和压缩合并各增加一次，直接提交也计数。同一提交重跑时编号不变。
+
+开发版可在「设置 → 关于」查看构建号和短提交标识。复制版本信息或运行 `plinth --version` 可获取完整提交标识。浅克隆不显示构建号，源码归档和发布构建只显示产品版本号。
 
 标题遵循 Conventional Commits，使用可打印 ASCII 和英文祈使句，例如 `fix(markdown): preserve blank lines when splitting a paragraph`。PR 以 `dev` 为目标，在 **Change** 一栏链接讨论过范围的 Issue。小修复和文档改动如已有相关 Issue，也请附上链接。
 

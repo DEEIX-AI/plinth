@@ -434,6 +434,8 @@ pub enum Setting {
     MarkdownTypewriter,
     /// 定时检查更新。
     CheckUpdates,
+    /// 应用内更新检查使用的版本通道（稳定版 / 测试版）。
+    UpdateChannel,
     /// 联网命令的代理策略（跟随系统 / 直连 / 自定义地址）。
     NetworkProxy,
     /// 重置所有确认弹窗的「不再询问」记录。
@@ -973,6 +975,11 @@ const TEXT_DIRECTION_LABELS: [Label; 3] = [
     || t!("settings-text-direction-rtl"),
 ];
 
+const UPDATE_CHANNEL_LABELS: [Label; 2] = [
+    || t!("settings-update-channel-stable"),
+    || t!("settings-update-channel-beta"),
+];
+
 const SIDEBAR_DENSITY_LABELS: [Label; 2] = [
     || t!("settings-sidebar-density-compact"),
     || t!("settings-sidebar-density-comfortable"),
@@ -1039,6 +1046,7 @@ impl Setting {
             Setting::SyncFormChannel => Some(&SYNC_CHANNEL_LABELS),
             Setting::TerminalPosition => Some(&TERMINAL_POSITION_LABELS),
             Setting::TerminalTabPosition => Some(&TERMINAL_TAB_POSITION_LABELS),
+            Setting::UpdateChannel => Some(&UPDATE_CHANNEL_LABELS),
             Setting::SidebarDensity => Some(&SIDEBAR_DENSITY_LABELS),
             _ => None,
         }

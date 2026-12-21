@@ -60,13 +60,20 @@ fn sign_feed(feed: &str, key: &SigningKey) -> String {
 }
 
 #[test]
-fn installed_channel_templates_only_resolve_stable_feeds() {
+fn installed_channel_templates_resolve_separate_stable_feeds() {
     let feeds =
         parse_feeds("stable=https://example.org/unified-{feed} beta=https://example.org/beta");
-    assert_eq!(feeds, [format!("https://example.org/unified-{FEED_FILE}")]);
-    assert!(parse_feeds("beta=https://example.org/beta").is_empty());
+    assert_eq!(
+        feeds.stable,
+        [format!("https://example.org/unified-{FEED_FILE}")]
+    );
+    assert_eq!(
+        feeds.beta,
+        [format!("https://example.org/beta/{FEED_FILE}")]
+    );
     let legacy = parse_feeds("stable=https://example.org/");
-    assert_eq!(legacy, [format!("https://example.org/{FEED_FILE}")]);
+    assert_eq!(legacy.stable, [format!("https://example.org/{FEED_FILE}")]);
+    assert!(legacy.beta.is_empty());
 }
 
 #[test]
@@ -269,13 +276,15 @@ fn feeds_must_carry_a_matching_signature() {
 }
 
 #[test]
-fn only_stable_releases_are_offered() {
-    assert!(offer_update("0.0.8", "0.1.0-beta.3"));
-    assert!(!offer_update("0.0.8", "0.1.0"));
-    assert!(!offer_update("0.0.8", "0.0.8"));
-    assert!(!offer_update("0.1.0-beta.3", "0.0.8"));
-    assert!(offer_update("0.1.0", "0.1.0-beta.3"));
-    assert!(!offer_update("0.1.0-beta.7", "0.1.0-beta.4"));
+fn channel_aware_update_offering_supports_beta_to_stable_downgrade() {
+    use plinth_config::UpdateChannel::{Beta, Stable};
+
+    assert!(offer_update("0.0.8", "0.1.0-beta.3", Stable));
+    assert!(!offer_update("0.0.8", "0.1.0", Stable));
+    assert!(!offer_update("0.0.8", "0.0.8", Stable));
+    assert!(offer_update("0.1.0-beta.3", "0.0.8", Beta));
+    assert!(offer_update("0.1.0", "0.1.0-beta.3", Beta));
+    assert!(!offer_update("0.1.0-beta.7", "0.1.0-beta.4", Stable));
     for from in [
         "0.0.1",
         "0.0.8",
@@ -284,11 +293,11 @@ fn only_stable_releases_are_offered() {
         "0.1.0-beta.3",
         "0.1.0-beta.7",
     ] {
-        assert!(offer_update("0.1.0", from));
+        assert!(offer_update("0.1.0", from, Stable));
     }
-    assert!(!offer_update("0.1.0", "0.1.0"));
-    assert!(offer_update("0.1.1", "0.1.0"));
-    assert!(!offer_update("0.1.0-beta.2", "0.1.0-beta.3"));
+    assert!(!offer_update("0.1.0", "0.1.0", Stable));
+    assert!(offer_update("0.1.1", "0.1.0", Stable));
+    assert!(!offer_update("0.1.0-beta.2", "0.1.0-beta.3", Beta));
 }
 
 fn update_item(version: &str) -> Item {
@@ -298,6 +307,37 @@ fn update_item(version: &str) -> Item {
         length: 1,
         signature: [0; 64],
     }
+}
+
+#[test]
+fn effective_delivery_routes_beta_pkg_managers_to_download() {
+    let beta = update_item("0.1.0-beta.7");
+    let stable = update_item("0.1.0");
+    assert_eq!(
+        effective_delivery(Delivery::Install, Some(&stable)),
+        Delivery::Install
+    );
+    assert_eq!(
+        effective_delivery(Delivery::Scoop, Some(&beta)),
+        Delivery::Download
+    );
+    assert_eq!(
+        effective_delivery(Delivery::Pacman, Some(&beta)),
+        Delivery::Download
+    );
+    assert_eq!(
+        effective_delivery(Delivery::Scoop, Some(&stable)),
+        Delivery::Scoop
+    );
+    assert_eq!(
+        effective_delivery(Delivery::Pacman, Some(&stable)),
+        Delivery::Pacman
+    );
+    assert_eq!(
+        effective_delivery(Delivery::Install, Some(&beta)),
+        Delivery::Install
+    );
+    assert_eq!(effective_delivery(Delivery::Scoop, None), Delivery::Scoop);
 }
 
 #[cfg(unix)]
@@ -378,7 +418,11 @@ fn update_check_reports_wrong_signer_separately_from_an_invalid_response() {
         &Base64::encode_string(&[1; 64]),
     )]);
     std::fs::write(&path, sign_feed(&feed, &SigningKey::from_bytes(&[9; 32]))).unwrap();
-    let result = race(&[file_url(&path)], &key);
+    let result = race(
+        &[file_url(&path)],
+        &key,
+        plinth_config::UpdateChannel::Stable,
+    );
     assert!(
         matches!(result, Err(Failure::UpdateSignature)),
         "the signature failure lost its reason"
@@ -399,7 +443,11 @@ fn update_check_does_not_report_latest_for_broken_package_metadata() {
     )]);
     std::fs::write(&path, sign_feed(&feed, &key)).unwrap();
     assert!(matches!(
-        race(&[file_url(&path)], &key.verifying_key()),
+        race(
+            &[file_url(&path)],
+            &key.verifying_key(),
+            plinth_config::UpdateChannel::Stable
+        ),
         Err(Failure::Invalid)
     ));
 }
@@ -438,8 +486,11 @@ fn update_check_manual_request_joins_background_work_but_not_an_install() {
 }
 
 #[test]
-fn new_check_rejects_late_success_and_failure_without_resetting_new_work() {
+fn update_channel_switch_rejects_late_success_and_failure_without_resetting_new_work() {
+    use plinth_config::UpdateChannel::{Beta, Stable};
+
     let mut work = Work {
+        channel: Some(Beta),
         activity: Activity::Preparing,
         ..Work::default()
     };
@@ -449,7 +500,9 @@ fn new_check_rejects_late_success_and_failure_without_resetting_new_work() {
         staged: None,
         sha256: String::new(),
     };
-    work.activity = Activity::Idle;
+    assert!(work.switch_channel(Beta).is_none());
+    assert!(work.switch_channel(Stable).is_some());
+    assert!(work.switch_channel(Beta).is_some());
     assert!(work.begin_check(None));
 
     let discarded = work.finish_preparation(epoch, "0.1.0".into(), Ok(package.clone()), |_| {
@@ -470,8 +523,11 @@ fn new_check_rejects_late_success_and_failure_without_resetting_new_work() {
 }
 
 #[test]
-fn update_restart_requires_a_verified_package() {
+fn update_restart_requires_a_verified_package_from_this_channel() {
+    use plinth_config::UpdateChannel::{Beta, Stable};
+
     let mut work = Work {
+        channel: Some(Beta),
         activity: Activity::Preparing,
         ..Work::default()
     };
@@ -501,7 +557,7 @@ fn update_restart_requires_a_verified_package() {
     assert_eq!(states.last(), Some(&UpdateState::Ready("0.1.0".into())));
     assert_eq!(work.ready.as_ref(), Some(&package));
     assert!(!work.begin_check(None));
-    assert_eq!(work.ready.take(), Some(package));
+    assert_eq!(work.switch_channel(Stable).unwrap().ready, Some(package));
     assert!(work.ready.is_none());
     assert!(work.begin_check(None));
 }

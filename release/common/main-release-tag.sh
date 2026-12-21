@@ -8,7 +8,7 @@ case "$mode" in
   check|create) ;;
   *) echo "unsupported tag operation: $mode" >&2; exit 2 ;;
 esac
-[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ "$tag" == v[0-9]* ]]
 ref="refs/tags/$tag"
 git check-ref-format "$ref"
 test "$source_sha" = "$(git rev-parse HEAD)"

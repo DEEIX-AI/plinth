@@ -730,6 +730,7 @@ impl App {
             }
             UserEvent::ConfirmUnusedImages(plan) => self.confirm_unused_images(plan),
             UserEvent::UnusedImagesScanned(result) => self.finish_image_scan(*result),
+            UserEvent::ConfirmUpdateChannel(channel) => self.apply_update_channel(channel),
             UserEvent::ManualUpdatePrompt(version) => {
                 self.show_action_confirm(
                     &t!("settings-update-manual-rollback-title", version = version),

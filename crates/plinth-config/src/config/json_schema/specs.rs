@@ -975,17 +975,18 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
         ),
         (
             "update",
-            "Automatic checks for stable releases. 自动检查正式版更新。",
+            "Auto-update check and release channel preferences. 自动更新检查与版本通道设置。",
             vec![
                 b(
                     "autoCheck",
                     true,
                     "Automatically check for Plinth updates. 自动检查更新。",
                 ),
-                deprecated(
+                e(
                     "channel",
-                    ConfigValueKind::String,
-                    "Deprecated and ignored. Plinth checks for stable releases only. 此项已停用，Plinth 只检查正式版更新。",
+                    Some(UpdateChannel::Stable.name()),
+                    enum_names(&UpdateChannel::ALL, UpdateChannel::name),
+                    "Update release channel: stable or beta. 更新通道：稳定版或测试版。",
                 ),
             ],
         ),

@@ -646,6 +646,22 @@ impl App {
             theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
             extensions: self.extensions_enabled(),
             updates: self.updates_supported(),
+            update_channels: self.update_channels_switchable(),
+        }
+    }
+
+    fn update_channels_switchable(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            crate::macos::has_both_update_channels()
+        }
+        #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+        {
+            crate::updates::has_both_channels()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
         }
     }
 
@@ -828,6 +844,56 @@ impl App {
         )
     }
 
+    /// 返回当前生效的更新通道：优先使用 `config.update_channel`，未配置时按构建版本推断。
+    pub(crate) fn effective_update_channel(&self) -> plinth_config::UpdateChannel {
+        self.config
+            .effective_update_channel(plinth_version::VERSION)
+    }
+
+    /// 将当前更新通道同步到后台更新器（macOS Sparkle / 非 macOS 更新器）。
+    pub(crate) fn sync_update_channel(&self) {
+        let channel = self.effective_update_channel();
+        #[cfg(target_os = "macos")]
+        {
+            crate::macos::set_update_channel(channel);
+        }
+        #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+        {
+            crate::updates::set_channel(channel);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = channel;
+    }
+
+    /// 切换应用内更新通道（稳定版 / 测试版）：从测试版切回稳定版且有窗口时先明确提示本地笔记与设置将完整保留。
+    pub(crate) fn set_update_channel(&mut self, choice: plinth_config::UpdateChannel) {
+        if self.config.update_channel == Some(choice) {
+            return;
+        }
+        if let Some((title, detail, button)) =
+            update_channel_switch_confirmation(self.effective_update_channel(), choice)
+            && self.window.handle.is_some()
+        {
+            self.show_action_confirm(title, detail, button, move |ok| {
+                ok.then_some(UserEvent::ConfirmUpdateChannel(choice))
+            });
+            return;
+        }
+        self.apply_update_channel(choice);
+    }
+
+    /// 实际应用更新通道变更并写回配置。
+    pub(in crate::app) fn apply_update_channel(&mut self, choice: plinth_config::UpdateChannel) {
+        if self.config.update_channel == Some(choice) {
+            return;
+        }
+        self.config.update_channel = Some(choice);
+        *self.link.shared.update.borrow_mut() = None;
+        self.sync_update_channel();
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 将值 `setting`（版本号或当前同步状态概览）复制到剪贴板，并在状态栏提示。
     pub(in crate::app) fn settings_copy_value(&mut self, setting: Setting) {
         self.settings.selected = setting;
@@ -887,9 +953,64 @@ impl App {
     }
 }
 
+/// 仅在从 Beta 切回 Stable 时返回确认框文案（标题、详情、确认按钮），其余切换无需确认。
+fn update_channel_switch_confirmation(
+    current: plinth_config::UpdateChannel,
+    next: plinth_config::UpdateChannel,
+) -> Option<(&'static str, &'static str, &'static str)> {
+    (current == plinth_config::UpdateChannel::Beta && next == plinth_config::UpdateChannel::Stable)
+        .then(|| {
+            (
+                t!("settings-update-channel-stable-confirm"),
+                t!("settings-update-channel-stable-confirm-detail"),
+                t!("settings-update-channel-stable-confirm-btn"),
+            )
+        })
+}
+
 #[cfg(test)]
-mod update_tests {
+mod update_channel_tests {
     use super::*;
+    use plinth_config::UpdateChannel;
+
+    #[test]
+    fn beta_to_stable_requires_confirmation_copy_while_other_transitions_do_not() {
+        let (title, detail, button) =
+            update_channel_switch_confirmation(UpdateChannel::Beta, UpdateChannel::Stable)
+                .expect("Beta -> Stable should require confirmation");
+        assert!(!title.trim().is_empty());
+        assert!(!detail.trim().is_empty());
+        assert!(!button.trim().is_empty());
+        assert_eq!(
+            update_channel_switch_confirmation(UpdateChannel::Stable, UpdateChannel::Beta),
+            None
+        );
+        assert_eq!(
+            update_channel_switch_confirmation(UpdateChannel::Stable, UpdateChannel::Stable),
+            None
+        );
+        assert_eq!(
+            update_channel_switch_confirmation(UpdateChannel::Beta, UpdateChannel::Beta),
+            None
+        );
+    }
+
+    #[test]
+    fn headless_set_update_channel_switches_from_beta_to_stable() {
+        let mut app = App::new(
+            plinth_editor::Editor::default(),
+            None,
+            crate::bench::Bench::off(),
+            plinth_config::Config::default(),
+        );
+        app.set_update_channel(UpdateChannel::Beta);
+        assert_eq!(app.config.update_channel, Some(UpdateChannel::Beta));
+        assert_eq!(app.effective_update_channel(), UpdateChannel::Beta);
+
+        app.set_update_channel(UpdateChannel::Stable);
+        assert_eq!(app.config.update_channel, Some(UpdateChannel::Stable));
+        assert_eq!(app.effective_update_channel(), UpdateChannel::Stable);
+    }
 
     #[test]
     fn manual_rollback_prompt_uses_non_destructive_primary_button() {

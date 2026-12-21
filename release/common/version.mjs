@@ -64,17 +64,10 @@ export function compareSemver(a, b) {
   return lPre.length < rPre.length ? -1 : 1;
 }
 
-// Historical manifests may contain prereleases. New builds and writes must be stable.
-export function requireStableVersion(version) {
-  const { prerelease, build } = parseSemver(version);
-  if (build) throw new Error("Release tags and update channels do not support build metadata");
-  if (prerelease.length) throw new Error(`Only stable X.Y.Z versions can be released: ${version}`);
-  return version;
-}
-
 export function workspaceVersion(directory = root) {
   const version = readFileSync(join(directory, "VERSION"), "utf8").trim();
-  return requireStableVersion(version);
+  parseSemver(version);
+  return version;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

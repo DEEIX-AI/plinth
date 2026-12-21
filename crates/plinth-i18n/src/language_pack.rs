@@ -50,18 +50,6 @@ pub fn check_language_pack(
     checked_bundle(tag, sources).map(|(_, coverage)| coverage)
 }
 
-// Offline packs pinned at v0.2.2 still contain these retired labels. Do not count them
-// toward coverage or require users to replace a verified pack.
-pub(super) fn retired_message(id: &str) -> bool {
-    matches!(
-        id,
-        "settings-update-channel"
-            | "settings-update-channel-desc"
-            | "settings-update-channel-stable"
-            | "settings-update-channel-beta"
-    )
-}
-
 /// Both activation and inspection must validate the same messages and variables.
 pub(super) fn checked_bundle(
     tag: &str,
@@ -87,9 +75,7 @@ pub(super) fn checked_bundle(
             };
             let id = msg.id.name;
             let Some(expected) = catalog.get(id) else {
-                if !retired_message(id) {
-                    coverage.unknown.push(id.to_owned());
-                }
+                coverage.unknown.push(id.to_owned());
                 continue;
             };
             let Some(pattern) = &msg.value else {
