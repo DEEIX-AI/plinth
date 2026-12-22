@@ -306,7 +306,7 @@ pub(super) fn section_heading(
     rect: Rect,
     title: &str,
     clip: Rect,
-) {
+) -> f32 {
     let label = truncate_end(frame, title, app.fonts.ui_small, rect.w);
     ui_text_small(
         frame,
@@ -316,7 +316,7 @@ pub(super) fn section_heading(
         &label,
         section_heading_color(&app.palette),
         clip,
-    );
+    )
 }
 
 /// 绘制统一圆角徽标（Beta、计划中、推荐、已安装、云端同步来源等）。

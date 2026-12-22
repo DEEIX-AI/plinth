@@ -316,6 +316,7 @@ fn export_preset_navigation_stays_in_the_detail_page_and_returns_to_its_button()
             SettingsPart::Action(Setting::ExportPresetsManager),
         );
         assert_eq!(app.settings.selected, Setting::ExportSubpagePreset);
+        assert!(app.settings_layout().header_is_beta());
         press(&mut app, key);
         assert_eq!(app.settings.selected, Setting::ExportSubpageName);
         for _ in 0..15 {
