@@ -210,6 +210,13 @@ pub struct SettingsView<'a> {
     pub status_bar_mode: plinth_config::StatusBarMode,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsHeading {
+    pub rect: Rect,
+    pub title: String,
+    pub beta: bool,
+}
+
 /// 设置浮层的整套几何。
 ///
 /// 绘制、悬停和点击都从这里取位置，保证三者一致。
@@ -245,7 +252,9 @@ pub struct SettingsLayout {
     /// 每组的底色区域。
     pub groups: Vec<Rect>,
     /// 组上方的标题：标题所在行的位置和标题文字。
-    pub headings: Vec<(Rect, String)>,
+    pub headings: Vec<SettingsHeading>,
+    /// 徽标宽度和标题右侧的间隔，侧栏和分组标题共用。
+    pub beta_space: f32,
     /// 组内行与行之间的细线。
     pub separators: Vec<Rect>,
     /// 各设置行。
@@ -352,6 +361,13 @@ fn image_folder_controls(
 }
 
 impl SettingsLayout {
+    pub(crate) fn header_is_beta(&self) -> bool {
+        !self.searching
+            && (self.page.is_beta()
+                || self.font_subpage.is_some()
+                || self.detail_subpage == Some(Setting::ExportPresetsManager))
+    }
+
     /// 计算设置浮层的几何。
     ///
     /// `window` 是窗口矩形，`view` 是当前的界面状态，`measure` 返回文字的宽度（逻辑像素）。
@@ -408,8 +424,13 @@ impl SettingsLayout {
         let standalone = chrome.is_some();
 
         // 按选中态字重预留图标、内边距和标题位置，换页时保持左右栏稳定。
+        let beta_space =
+            measure(SettingsMeasure::SmallText(t!("settings-badge-beta"))).ceil() + 20.0;
         let nav_w = SettingsPage::listed(modules)
-            .map(|p| measure(SettingsMeasure::Title(p.title())).ceil() + 16.0 + 38.0)
+            .map(|p| {
+                let badge = if p.is_beta() { beta_space } else { 0.0 };
+                measure(SettingsMeasure::Title(p.title())).ceil() + 16.0 + 38.0 + badge
+            })
             .fold(SETTINGS_NAV_W, f32::max);
         let nav = Rect::new(card.x, card.y, nav_w.min(card.w * 0.38), card.h);
         let top = card.y + chrome.unwrap_or_default().min(card.h);
@@ -609,8 +630,18 @@ impl SettingsLayout {
                 } else {
                     (group_w - SETTINGS_INSET).max(0.0)
                 };
-                let line = Rect::new(x + SETTINGS_INSET, y, title_w, SETTINGS_TITLE);
-                headings.push((line, title));
+                // 搜索结果没有单独的页标题，徽标随来源分组显示。
+                let beta = section.beta || (searching && source.is_beta());
+                let text_w = if beta {
+                    (title_w - beta_space).max(0.0)
+                } else {
+                    title_w
+                };
+                headings.push(SettingsHeading {
+                    rect: Rect::new(x + SETTINGS_INSET, y, text_w, SETTINGS_TITLE),
+                    title,
+                    beta,
+                });
                 y += SETTINGS_TITLE;
             }
             let mut items = section.items;
@@ -830,6 +861,7 @@ impl SettingsLayout {
             keys_header,
             groups,
             headings,
+            beta_space,
             separators,
             rows,
             segments,

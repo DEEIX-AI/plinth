@@ -338,7 +338,7 @@ fn draw_nav_row(
         SettingsPage::About => icons::info(frame, icon, icon_color, layout.nav),
     });
     let beta_reserve = if page.is_beta() {
-        frame.measure(FontKind::Ui, app.fonts.ui_small, t!("settings-badge-beta")) + 20.0
+        layout.beta_space
     } else {
         0.0
     };
@@ -409,7 +409,7 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             .subpage_title
             .as_deref()
             .unwrap_or_else(|| sub_setting.label());
-        widgets::label_bold(
+        let end = widgets::label_bold(
             frame,
             app,
             sub_size,
@@ -418,6 +418,9 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             widgets::title_color(p),
             header,
         );
+        if layout.header_is_beta() {
+            draw_beta_badge(app, p, frame, end + 10.0, back, header);
+        }
         if !app.settings.standalone {
             widgets::close_button(app, frame, layout.close, 7.0, layout.card, None);
         }
@@ -445,7 +448,7 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         widgets::title_color(p),
         header,
     );
-    if !layout.searching && layout.page.is_beta() {
+    if layout.header_is_beta() {
         draw_beta_badge(app, &app.palette, frame, end + 10.0, header, header);
     }
 
@@ -488,8 +491,11 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     }
 
     // 组标题使用小字号和淡色，避免与设置项争夺视觉重心。
-    for (rect, title) in &layout.headings {
-        widgets::section_heading(app, frame, *rect, title, body);
+    for heading in &layout.headings {
+        let end = widgets::section_heading(app, frame, heading.rect, &heading.title, body);
+        if heading.beta {
+            draw_beta_badge(app, p, frame, end + 8.0, heading.rect, body);
+        }
     }
     if let Some(reset) = layout.motion_reset
         && reset.bottom() >= body.y
@@ -735,19 +741,11 @@ fn draw_row(
         }
         return None;
     }
-    let is_beta_setting = row.setting == Setting::ExperimentalExtensions;
-    let badge_reserve = if is_beta_setting {
-        frame.measure(FontKind::Ui, app.fonts.ui_small, t!("settings-badge-beta")) + 20.0
-    } else {
-        0.0
-    };
     let max_label_width = if row.setting == Setting::KeySearch {
         (row.row.w - SETTINGS_INSET * 2.0 - 20.0).max(0.0)
     } else {
         // 未悬停时也预留按钮宽度，避免鼠标移入后长标题突然重新截断。
-        row.preview
-            .map_or(room - badge_reserve, |r| r.x - x - 4.0)
-            .max(0.0)
+        row.preview.map_or(room, |r| r.x - x - 4.0).max(0.0)
     };
     let label =
         widgets::truncate_medium_end(frame, row.setting.label(), app.fonts.ui, max_label_width);
@@ -761,9 +759,7 @@ fn draw_row(
         _ if tall => {
             let (top, bottom) = two_lines(row.text);
             let end = widgets::ui_text_medium(frame, app, x, top, &label, label_color, clip);
-            if is_beta_setting {
-                draw_beta_badge(app, &app.palette, frame, end + 8.0, top, clip);
-            } else if let Some(error) = error {
+            if let Some(error) = error {
                 let err_room = (row.control.x - 12.0 - end - 16.0).max(0.0);
                 let error = ellipsize(frame, &error, app.fonts.ui_small, err_room);
                 let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &error);

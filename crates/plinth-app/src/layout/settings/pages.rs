@@ -50,6 +50,23 @@ pub struct Section {
     pub title: Option<&'static str>,
     /// 组内的设置项，从上到下排列。
     pub items: Vec<Setting>,
+    /// 仅此分组处于 Beta 阶段。整页标记由 [`SettingsPage::is_beta`] 决定。
+    pub beta: bool,
+}
+
+fn group(title: impl Into<Option<&'static str>>, items: Vec<Setting>) -> Section {
+    Section {
+        title: title.into(),
+        items,
+        beta: false,
+    }
+}
+
+fn beta_group(title: &'static str, items: Vec<Setting>) -> Section {
+    Section {
+        beta: true,
+        ..group(title, items)
+    }
 }
 
 impl SettingsPage {
@@ -72,7 +89,8 @@ impl SettingsPage {
 
     /// 返回该分页是否显示 Beta 徽标。
     pub fn is_beta(self) -> bool {
-        matches!(self, SettingsPage::Extensions)
+        matches!(self, Self::Workspaces | Self::Extensions | Self::Terminal)
+            || (self == Self::ImportExport && !cfg!(feature = "experimental-modules"))
     }
 
     /// 返回该设置页在当前构建配置下是否对外展示。
@@ -161,10 +179,6 @@ impl SettingsPage {
     }
 
     pub(crate) fn sections_for_platform(self, macos: bool) -> Vec<Section> {
-        let group = |title, items| Section {
-            title: Some(title),
-            items,
-        };
         match self {
             SettingsPage::General => {
                 let mut app_items = vec![
@@ -228,7 +242,7 @@ impl SettingsPage {
                         Setting::ThemeStudio,
                     ],
                 ),
-                group(
+                beta_group(
                     t!("settings-section-fonts"),
                     vec![
                         Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm),
@@ -252,7 +266,7 @@ impl SettingsPage {
                     ],
                 ),
                 #[cfg(not(target_arch = "wasm32"))]
-                group(
+                beta_group(
                     t!("settings-section-theme-files"),
                     vec![Setting::InstallTheme, Setting::ThemesDirectory],
                 ),
@@ -430,7 +444,7 @@ impl SettingsPage {
                 ),
             ],
             SettingsPage::Files => vec![
-                group(
+                beta_group(
                     t!("settings-section-workspace-startup"),
                     vec![
                         Setting::StartupBehavior,
@@ -441,7 +455,7 @@ impl SettingsPage {
                         Setting::ClearRecentFiles,
                     ],
                 ),
-                group(
+                beta_group(
                     t!("settings-section-save-restore"),
                     vec![
                         Setting::AutoSave,
@@ -451,7 +465,7 @@ impl SettingsPage {
                         Setting::DiscardedDraftsFolder,
                     ],
                 ),
-                group(
+                beta_group(
                     t!("settings-section-new-files"),
                     vec![
                         Setting::DefaultFileName,
@@ -538,6 +552,8 @@ impl SettingsPage {
                 sections
             }
             SettingsPage::ImportExport => {
+                // 实验构建中导入、导出共用一页，只给导出部分标记。
+                let export_group = if self.is_beta() { group } else { beta_group };
                 #[cfg_attr(
                     not(all(not(target_arch = "wasm32"), feature = "experimental-modules")),
                     allow(unused_mut)
@@ -548,14 +564,14 @@ impl SettingsPage {
                         t!("settings-section-import-defaults"),
                         vec![Setting::ImportLocalizeImages, Setting::ImportOpenAfter],
                     ),
-                    group(t!("settings-section-export-defaults"), {
+                    export_group(t!("settings-section-export-defaults"), {
                         let mut items = vec![Setting::ExportPreset, Setting::ExportAfterAction];
                         #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
                         items.push(Setting::ExportPresetsFile);
                         items.push(Setting::ExportPresetsManager);
                         items
                     }),
-                    group(
+                    export_group(
                         t!("settings-section-export-pdf-image"),
                         vec![
                             Setting::ExportPdfPageSize,
@@ -564,7 +580,7 @@ impl SettingsPage {
                             Setting::ExportImageScale,
                         ],
                     ),
-                    group(
+                    export_group(
                         t!("settings-section-export-html-md"),
                         vec![
                             Setting::ExportHtmlInlineAssets,
@@ -574,20 +590,20 @@ impl SettingsPage {
                     ),
                 ];
                 #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
-                sections.push(group(
+                sections.push(export_group(
                     t!("settings-section-external-tools"),
                     vec![Setting::ExportPandocPath],
                 ));
                 sections
             }
-            SettingsPage::Extensions => vec![Section {
-                title: Some(t!("plugin-manager")),
-                items: vec![
+            SettingsPage::Extensions => vec![group(
+                t!("plugin-manager"),
+                vec![
                     Setting::ExperimentalExtensions,
                     Setting::ExtensionsDirectory,
                     Setting::ExtensionsReload,
                 ],
-            }],
+            )],
             SettingsPage::Terminal => {
                 let mut behavior = vec![Setting::TerminalApplicationPriority];
                 if macos {
@@ -616,15 +632,15 @@ impl SettingsPage {
                 ]
             }
             SettingsPage::Keys => Vec::new(),
-            SettingsPage::About => vec![Section {
-                title: None,
-                items: vec![
+            SettingsPage::About => vec![group(
+                None,
+                vec![
                     Setting::Version,
                     Setting::ReleaseNotes,
                     Setting::Website,
                     Setting::Documentation,
                 ],
-            }],
+            )],
         }
     }
 
@@ -639,10 +655,6 @@ impl SettingsPage {
 
 /// 返回下钻二级设置页的分组布局；非二级入口时返回空列表。
 pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
-    let group = |title, items| Section {
-        title: Some(title),
-        items,
-    };
     match entry {
         Setting::ImageLocation => {
             let mut items: Vec<_> = plinth_editor::paste::ImageLocation::ALL
@@ -651,22 +663,19 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
                 .collect();
             items.extend([Setting::ImageFolder, Setting::ImageBrowse]);
             vec![
-                Section { title: None, items },
-                Section {
-                    title: None,
-                    items: vec![
+                group(None, items),
+                group(
+                    None,
+                    vec![
                         Setting::ImageSavePreview,
                         Setting::ImageScope,
                         Setting::ImageWorkspaceOverride,
                     ],
-                },
+                ),
             ]
         }
         Setting::ImageDetails => vec![
-            Section {
-                title: None,
-                items: vec![Setting::ImageName],
-            },
+            group(None, vec![Setting::ImageName]),
             group(
                 t!("settings-image-insertion"),
                 vec![Setting::ImageSyntax, Setting::ImageAlt],
@@ -675,10 +684,7 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
                 t!("settings-image-links"),
                 vec![Setting::ImageRelativePath, Setting::ImageEscapeUrl],
             ),
-            Section {
-                title: None,
-                items: vec![Setting::ImageLinkPreview],
-            },
+            group(None, vec![Setting::ImageLinkPreview]),
         ],
         Setting::ExportPresetsManager => vec![
             group(
@@ -795,10 +801,7 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
             page_name.push_str(&t!("settings-extensions-alias").to_lowercase());
         }
         let mut sections = if page == SettingsPage::Keys {
-            vec![Section {
-                title: None,
-                items: vec![Setting::KeySearch],
-            }]
+            vec![group(None, vec![Setting::KeySearch])]
         } else {
             page.visible_sections(modules)
         };
@@ -812,10 +815,7 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
                             && !(cfg!(target_arch = "wasm32") && *s == Setting::ImageBrowse)
                     })
                     .collect();
-                sections.push(Section {
-                    title: Some(entry.label()),
-                    items,
-                });
+                sections.push(group(entry.label(), items));
             }
         }
         let mut inherited_title: Option<&'static str> = None;
@@ -834,17 +834,18 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
                     &group_name,
                     modules.extensions,
                 ) {
-                    found.push((rank, page, effective_title, setting));
+                    found.push((rank, page, effective_title, section.beta, setting));
                 }
             }
         }
     }
     found.sort_by_key(|hit| hit.0);
     let mut sections: Vec<(SettingsPage, Section)> = Vec::new();
-    for (_, page, title, setting) in found {
+    for (_, page, title, beta, setting) in found {
         if let Some((last_page, last)) = sections.last_mut()
             && *last_page == page
             && last.title == title
+            && last.beta == beta
         {
             last.items.push(setting);
         } else {
@@ -852,6 +853,7 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
                 page,
                 Section {
                     title,
+                    beta,
                     items: vec![setting],
                 },
             ));

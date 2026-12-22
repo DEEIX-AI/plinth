@@ -1402,6 +1402,7 @@ fn font_library_compact_panel_scrolls_without_moving_the_results() {
     app.relayout();
     app.open_settings_page(Some(SettingsPage::Appearance));
     app.open_font_subpage(Setting::BodyFont);
+    assert!(app.settings_layout().header_is_beta());
     let layout = |app: &App| app.settings_layout().font_subpage_layout.unwrap();
     let initial = layout(&app);
     let rows = initial.catalog_rows;
