@@ -666,6 +666,7 @@ fn standalone_host_incremental_settle_patch_and_ime_preedit() {
             .is_some();
     });
     assert!(patched);
+    assert_source_lookup(&laid, host.rope.len_bytes());
     assert!(laid.has_preedit());
     assert!(
         laid.caret_point(host.rope.char_to_byte(host.selection.head))
@@ -679,4 +680,131 @@ fn standalone_host_incremental_settle_patch_and_ime_preedit() {
     let _ = host.session.unmount_view();
     assert_eq!(host.session.decorations.len(), 1);
     assert!(host.session.parsed.is_some());
+}
+
+fn assert_source_lookup(laid: &Laid, bytes: usize) {
+    let ranges: Vec<_> = (0..laid.block_count())
+        .map(|i| laid.block_range(i).unwrap())
+        .collect();
+    for at in 0..=bytes + 1 {
+        let expected = ranges
+            .iter()
+            .rposition(|r| r.contains(&at))
+            .or_else(|| ranges.iter().rposition(|r| !r.is_empty() && r.end == at))
+            .or_else(|| ranges.iter().rposition(|r| r.end == at));
+        assert_eq!(laid.block_at_source(at), expected, "source byte {at}");
+    }
+}
+
+#[test]
+fn scroll_pacing_preserves_blank_rows_footnotes_and_live_boundaries() {
+    let doc = "# 标题\n\nFirst[^x] and [^y].\n\n[^y]: 乙\n\n\nTail 🚀\n\n[^x]: 甲\n\nEnd\n";
+    for at in [
+        0,
+        doc.find("乙").unwrap(),
+        doc.find("Tail").unwrap(),
+        doc.len(),
+    ] {
+        let laid = layout_at(doc, at);
+        assert!(
+            (1..laid.block_count()).any(
+                |i| laid.block_range(i).unwrap().start < laid.block_range(i - 1).unwrap().start
+            )
+        );
+        assert_source_lookup(&laid, doc.len());
+    }
+    assert_source_lookup(&layout_at("", 0), 0);
+}
+
+#[test]
+fn scroll_pacing_visible_controls_match_full_scan_even_at_view_edges() {
+    let doc = "# 中文\n\nbody\n\n<div>test</div>\n\n".repeat(384);
+    let laid = layout_at(&doc, 0);
+    assert!(laid.block_count() > 1_000);
+    for i in [0, 1, 432, laid.block_count() - 1] {
+        for offset in [0.0, 0.25, laid.block_at(i).unwrap().height] {
+            let origin = 42.0 - laid.top(i) - offset;
+            let expected: Vec<_> = laid
+                .iter_blocks()
+                .filter(|&(_, y, b)| origin + y <= 480.0 && origin + y + b.height >= 42.0)
+                .map(|(i, ..)| i)
+                .collect();
+            let visible: Vec<_> = laid
+                .visible_blocks(origin, 42.0, 480.0)
+                .map(|(i, ..)| i)
+                .collect();
+            assert_eq!(visible, expected, "block {i}, offset {offset}");
+        }
+    }
+}
+
+#[test]
+fn scroll_pacing_split_sync_matches_reference_after_repositioning() {
+    use plinth_richtext::layout::interpolate;
+    let doc = "\n\n# Top\n\nFirst[^x] and [^y]\n\n[^x]: X\n\n正文\n\n[^y]: Y\n\n# End\n";
+    let mut host = Harness::new(doc);
+    host.layout("");
+    let mut laid = host.session.layout.take().unwrap();
+    let lines = &host.session.parsed.as_ref().unwrap().lines;
+    for pad in [0.0, 17.25] {
+        laid.place(0.0, pad, None);
+        for total in [1, host.rope.len_lines(), host.rope.len_lines() + 5] {
+            let mut points = vec![(0.0, 0.0)];
+            for (&line, &top) in lines.iter().zip(laid.tops()) {
+                if line as f32 > points.last().unwrap().0 {
+                    points.push((line as f32, pad + top));
+                }
+            }
+            if total as f32 > points.last().unwrap().0 {
+                points.push((total as f32, laid.height()));
+            }
+            for (line, y) in points.clone() {
+                for delta in [-1.0, 0.0, 0.125, 1.0, 50.0] {
+                    assert_eq!(
+                        laid.y_of_line(line + delta, total),
+                        interpolate(&points, line + delta, false)
+                    );
+                    assert_eq!(
+                        laid.line_of_y(y + delta, total),
+                        interpolate(&points, y + delta, true)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn scroll_pacing_projects_only_matching_blocks_and_retains_footnote_marks() {
+    let doc = "Intro[^n]\n\n[^n]: footnote\n\nFirst text\n\nLast text\n";
+    let laid = layout_at(doc, 0);
+    let first = doc.find("First").unwrap();
+    let last = doc.find("Last").unwrap();
+    let note = doc.find("footnote").unwrap();
+    let a = laid.mark_rects(first..first + 5);
+    let b = laid.mark_rects(last..last + 4);
+    let c = laid.mark_rects(note..note + 8);
+    assert_eq!((a.len(), b.len(), c.len()), (1, 1, 1));
+    assert!(a[0].y < b[0].y && b[0].y < c[0].y);
+    let both = laid.mark_rects(first..last + 4);
+    assert_eq!(both.len(), 2);
+    assert_eq!((both[0].y, both[1].y), (a[0].y, b[0].y));
+}
+
+#[test]
+fn scroll_pacing_selection_keeps_only_intersecting_blank_rows() {
+    let doc = "Start\n\n\n\nMiddle\n\n\n\nEnd";
+    let mid = doc.find("Middle").unwrap();
+    let end = doc.find("End").unwrap();
+    // An empty paragraph has an explicit stop. Extra newlines alone collapse into spacing.
+    let laid = layout_with_starts(doc, 0, &[mid - 2, end - 2]);
+    let before = laid.blank_selection_rects(0, mid);
+    let after = laid.blank_selection_rects(mid, end);
+    assert!(!before.is_empty() && !after.is_empty());
+    assert!(before.last().unwrap().y < after[0].y);
+    assert_eq!(
+        laid.blank_selection_rects(0, end).len(),
+        before.len() + after.len()
+    );
+    assert!(laid.blank_selection_rects(mid, mid + 6).is_empty());
 }

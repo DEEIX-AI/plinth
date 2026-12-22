@@ -87,6 +87,13 @@ pub(super) fn shift_ranges_for_live(
 }
 
 impl Laid {
+    pub(super) fn ordered_prefix(ranges: &[std::ops::Range<usize>]) -> usize {
+        ranges
+            .windows(2)
+            .position(|p| p[0].start > p[1].start || p[0].end > p[1].end)
+            .map_or(ranges.len(), |i| i + 1)
+    }
+
     /// 编辑器核心 · 排版入口：把解析块变成带屏幕坐标的绘制项，由 `plinth-typeset` 排字、折行。
     /// `reuse` 里有同样内容的块直接沿用；长文只在需要的范围保留绘制项。
     ///
@@ -163,7 +170,12 @@ impl Laid {
             shift_ranges_for_live(&mut ranges, parsed.len, rope, live);
             ranges
         };
-        let widget_buckets = WidgetBuckets::collect(decorations, parsed.blocks.len(), &ranges);
+        let ordered_ranges = Self::ordered_prefix(&ranges);
+        let widget_buckets = WidgetBuckets::collect(
+            decorations,
+            &ranges[..parsed.blocks.len().min(ranges.len())],
+            ordered_ranges,
+        );
         let mut widgets: Vec<LaidWidget> = Vec::new();
         let (mut y, mut below, mut chars) = (0.0, None, 0);
         let body_margin = key.base * key.paragraph_gap;
@@ -478,6 +490,7 @@ impl Laid {
             } else {
                 parsed.lines.clone()
             },
+            ordered_ranges,
             ranges,
             blanks,
             next_paragraph: (indent, below.unwrap_or_default() + offset),

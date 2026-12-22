@@ -370,11 +370,7 @@ impl ApplicationHandler<UserEvent> for App {
 
             // 显示链接绑定窗口所在的屏幕，因此在窗口显示之后才创建。
             #[cfg(target_os = "macos")]
-            {
-                let redraw = window.clone();
-                self.frame.display_link =
-                    crate::macos::DisplayLink::new(&window, move || redraw.request_redraw());
-            }
+            self.refresh_display_link();
             #[cfg(windows)]
             {
                 let redraw = window.clone();
@@ -395,6 +391,15 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        #[cfg(target_os = "macos")]
+        if self
+            .frame
+            .display_link
+            .as_ref()
+            .is_some_and(|link| link.needs_refresh(&event))
+        {
+            self.refresh_display_link();
+        }
         match event {
             WindowEvent::CloseRequested if self.settings.standalone => self.close_settings(),
             WindowEvent::CloseRequested => self.request_close_window(),

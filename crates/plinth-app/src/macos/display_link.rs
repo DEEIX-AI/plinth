@@ -4,40 +4,116 @@
 //! [`DisplayLink`] 的回调，回调请求重绘：这次刷新之后绘制、下一次刷新时显示。不使用计时器：它总
 //! 略晚于预定时刻唤醒，60 Hz 屏幕上相邻两帧实际隔 17.4 ms，每二十帧左右就有一次刷新没有新的帧。
 //! `NSView` 的 `displayLinkWithTarget:selector:`（macOS 14 起）跟随窗口所在屏幕的刷新率，更早的
-//! 系统退回计时器。
+//! 系统退回计时器。超过 120 Hz 时由独立运行循环接收刷新，窗口操作仍在主线程执行。
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, Weak};
 
 use objc2::encode::{Encode, Encoding};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
-use objc2::{class, msg_send, sel};
+use objc2::runtime::{AnyObject, Bool, NSObject};
+use objc2::{AnyThread, DefinedClass, class, define_class, msg_send, sel};
+use winit::event::WindowEvent;
 use winit::window::Window;
 
-/// 每次刷新时调用的回调（请求重绘本窗口）。
+use super::WindowObserver;
+use clock::RefreshThread;
+
+mod clock;
+
 type Tick = Arc<dyn Fn() + Send + Sync>;
 
-/// 各个显示链接的回调，按接收回调的目标对象（每个窗口一个）的地址找：一个进程里有几个窗口，
-/// 每个窗口的显示链接各叫各的窗口重画。
-static TICKS: Mutex<Vec<(usize, Tick)>> = Mutex::new(Vec::new());
+/// 主线程忙时最多排队一次。暂停不能撤销已经投递的 selector，必须等它被消费。
+#[derive(Default)]
+enum Pending {
+    #[default]
+    Idle,
+    Queued,
+    Cancelled,
+}
 
-/// 实现 `- (void)plinthFrame:(CADisplayLink *)link`：屏幕每次刷新时推进动画。
-extern "C-unwind" fn frame(this: *mut AnyObject, _cmd: Sel, _link: *mut AnyObject) {
-    #[cfg(test)]
-    tests::FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // 先取出回调、放开锁再调：回调里请求重画，不会回到这里，但不必在锁里做事。
-    let tick = TICKS.lock().ok().and_then(|ticks| {
-        let found = ticks.iter().find(|(target, _)| *target == this as usize);
-        found.map(|(_, tick)| Arc::clone(tick))
-    });
-    if let Some(tick) = tick {
-        tick();
+#[derive(Default)]
+struct Delivery {
+    running: bool,
+    pending: Pending,
+}
+
+impl Delivery {
+    fn set_running(&mut self, running: bool) {
+        self.running = running;
+        if !running && matches!(self.pending, Pending::Queued) {
+            self.pending = Pending::Cancelled;
+        }
+    }
+
+    fn enqueue(&mut self) -> bool {
+        if !self.running || !matches!(self.pending, Pending::Idle) {
+            return false;
+        }
+        self.pending = Pending::Queued;
+        true
+    }
+
+    fn deliver(&mut self, forwarded: bool) -> bool {
+        let valid = !forwarded || matches!(std::mem::take(&mut self.pending), Pending::Queued);
+        self.running && valid
+    }
+}
+
+struct Target {
+    delivery: Mutex<Delivery>,
+    // 排队的回调可以比窗口活得更久，不能延长窗口和渲染资源的寿命。
+    tick: Weak<dyn Fn() + Send + Sync>,
+}
+
+define_class!(
+    // SAFETY: NSObject 无额外子类要求。跨线程共享的状态由互斥锁保护。
+    #[unsafe(super = NSObject)]
+    #[ivars = Target]
+    struct PlinthFrameTarget;
+
+    impl PlinthFrameTarget {
+        // SAFETY: CADisplayLink 传入自身，转发到主线程时传入 nil，签名均为 void(id)。
+        #[unsafe(method(plinthFrame:))]
+        fn frame(&self, link: Option<&AnyObject>) {
+            let target = self.ivars();
+            if objc2::MainThreadMarker::new().is_none() {
+                if target.delivery.lock().unwrap().enqueue() {
+                    // SAFETY: Foundation 保留目标直到主线程调用，异步转发不持锁、不等待 UI。
+                    unsafe {
+                        let _: () = msg_send![self, performSelectorOnMainThread: sel!(plinthFrame:),
+                            withObject: std::ptr::null_mut::<AnyObject>(), waitUntilDone: Bool::NO];
+                    }
+                }
+                return;
+            }
+            let deliver = target.delivery.lock().unwrap().deliver(link.is_none());
+            if deliver && let Some(tick) = target.tick.upgrade() {
+                tick();
+            }
+        }
+    }
+);
+
+impl PlinthFrameTarget {
+    fn set_running(&self, running: bool) {
+        self.ivars().delivery.lock().unwrap().set_running(running);
+    }
+
+    fn new(tick: &Tick) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(Target {
+            delivery: Mutex::default(),
+            tick: Arc::downgrade(tick),
+        });
+        // SAFETY: 已初始化本类的全部字段，调用 NSObject 的指定初始化方法。
+        unsafe { msg_send![super(this), init] }
     }
 }
 
 /// `CAFrameRateRange`：最低、最高和期望的刷新率（Hz）。
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct FrameRateRange {
     /// 最低刷新率（Hz）。
     minimum: f32,
@@ -56,74 +132,170 @@ unsafe impl Encode for FrameRateRange {
     );
 }
 
-/// 显示链接：显示器每次刷新时唤醒界面；平时暂停，有动画时才运行。
+// 按实际显示模式请求刷新，避免将外接高刷屏限到 120 Hz，也不要给低刷屏设置过高的下限。
+// 可变刷新率屏幕可能没有标称值，这时保留原来的 ProMotion 请求范围。
+fn preferred_range(millihertz: Option<u32>) -> FrameRateRange {
+    let hz = millihertz
+        .filter(|&rate| rate >= 30_000)
+        .map_or(120.0, |rate| rate as f32 / 1000.0);
+    FrameRateRange {
+        minimum: hz.min(60.0),
+        maximum: hz,
+        preferred: hz,
+    }
+}
+
+impl FrameRateRange {
+    // 在 120 Hz 内屏和 144 Hz 外屏并用时，AppKit 主循环会把外屏回调合并到 120 Hz。
+    fn independent(self) -> bool {
+        self.preferred > 120.0
+    }
+}
+
+/// 通知只标记变化并安排重绘，避免在 `AppKit` 切屏过程中重入窗口操作，
+/// 也不必在每个移动、缩放事件中查询显示模式。
 pub struct DisplayLink {
-    /// 底层的 `CADisplayLink` 对象。
-    link: Retained<AnyObject>,
-    /// 接收回调的目标对象的地址，在 [`TICKS`] 里找本链接的回调用。
-    target: usize,
-    /// 是否正在运行（未暂停）。
-    running: bool,
+    binding: Binding,
+    screen_changed: Rc<Cell<bool>>,
+    screen: Option<WindowObserver>,
+    _parameters: Option<WindowObserver>,
+    tick: Tick,
 }
 
 impl DisplayLink {
-    /// 为 `window` 创建一个处于暂停状态的显示链接，每次刷新调用 `tick`。
-    ///
-    /// 系统没有 `displayLinkWithTarget:selector:`（macOS 14 以下）时返回 `None`。
-    pub fn new(window: &Window, tick: impl Fn() + Send + Sync + 'static) -> Option<DisplayLink> {
-        let view = super::ns_view(window)?;
-        let selector = sel!(displayLinkWithTarget:selector:);
-        // SAFETY: `view` 是有效的 NSView；`respondsToSelector:` 是 NSObject 的公开方法，参数
-        // 是有效的 selector。
-        let available: bool = unsafe { msg_send![view, respondsToSelector: selector] };
-        if !available {
-            return None;
+    pub fn new(window: &Arc<Window>, rate: Option<u32>) -> Option<Self> {
+        let redraw = window.clone();
+        Self::with_tick(window, rate, Arc::new(move || redraw.request_redraw()))
+    }
+
+    fn with_tick(window: &Window, rate: Option<u32>, tick: Tick) -> Option<Self> {
+        let binding = Binding::attach(super::ns_view(window)?, preferred_range(rate), &tick)?;
+        let screen_changed = Rc::new(Cell::new(false));
+        let changed = {
+            let dirty = screen_changed.clone();
+            let tick = Arc::downgrade(&tick);
+            move || {
+                if !dirty.replace(true)
+                    && let Some(tick) = tick.upgrade()
+                {
+                    tick();
+                }
+            }
+        };
+        let screen = super::ns_window(window).and_then(|object| {
+            WindowObserver::new(
+                "NSWindowDidChangeScreenNotification",
+                object,
+                changed.clone(),
+            )
+        });
+        // SAFETY: 窗口和应用的屏幕通知均由 AppKit 在主线程发送，监听随本窗口注销。
+        let app: Retained<AnyObject> =
+            unsafe { msg_send![class!(NSApplication), sharedApplication] };
+        let parameters = WindowObserver::new(
+            "NSApplicationDidChangeScreenParametersNotification",
+            &app,
+            changed,
+        );
+        Some(Self {
+            binding,
+            screen_changed,
+            screen,
+            _parameters: parameters,
+            tick,
+        })
+    }
+
+    pub(crate) fn needs_refresh(&self, event: &WindowEvent) -> bool {
+        match event {
+            WindowEvent::RedrawRequested => self.screen_changed.get(),
+            // 监听注册失败时保留移动和缩放事件作为回退。
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => self.screen.is_none(),
+            WindowEvent::Focused(true)
+            | WindowEvent::Occluded(false)
+            | WindowEvent::ScaleFactorChanged { .. } => true,
+            _ => false,
         }
+    }
 
-        // SAFETY: 本块用到的都是公开 API，在主线程上调用。目标对象是只添加了一个方法的
-        // `NSObject` 子类，方法签名与类型编码一致（返回 void，参数为 self、_cmd、link）。
-        // `CADisplayLink` 强引用目标，`new` 得到的那一次引用交给 `Retained`，在函数末尾释放。
-        // 显示链接是自动释放的对象，`Retained::retain` 持有一次，使其继续存活。
+    pub(crate) fn refresh_display(&mut self, window: &Window, rate: Option<u32>) {
+        if let Some(view) = super::ns_view(window) {
+            self.screen_changed.set(false);
+            self.binding
+                .refresh(view, preferred_range(rate), &self.tick);
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.binding.running
+    }
+
+    pub fn set_running(&mut self, running: bool) {
+        self.binding.set_running(running);
+    }
+}
+
+/// 每次换运行循环都使用独立的目标，旧链接已排队的回调不能唤醒新链接。
+struct Binding {
+    link: Retained<AnyObject>,
+    target: Retained<PlinthFrameTarget>,
+    clock: Option<Rc<RefreshThread>>,
+    running: bool,
+    range: FrameRateRange,
+}
+
+impl Binding {
+    fn attach(view: &AnyObject, range: FrameRateRange, tick: &Tick) -> Option<Self> {
+        // SAFETY: 仅在主线程上创建链接，macOS 14 之前保留原有计时器回退。
         unsafe {
-            let target: Retained<AnyObject> = msg_send![target_class()?, new];
-            let link: *mut AnyObject =
+            let available: bool =
+                msg_send![view, respondsToSelector: sel!(displayLinkWithTarget:selector:)];
+            if !available {
+                return None;
+            }
+            let target = PlinthFrameTarget::new(tick);
+            let link: Option<Retained<AnyObject>> =
                 msg_send![view, displayLinkWithTarget: &*target, selector: sel!(plinthFrame:)];
-            let link = Retained::retain(link)?;
-            let key = Retained::as_ptr(&target) as usize;
-            TICKS.lock().ok()?.push((key, Arc::new(tick)));
-
-            // ProMotion 屏幕默认不一定使用最高刷新率，因此声明期望的范围：60 到 120 Hz，期望
-            // 120 Hz。
-            let range = FrameRateRange {
-                minimum: 60.0,
-                maximum: 120.0,
-                preferred: 120.0,
-            };
+            let link = link?;
             let _: () = msg_send![&*link, setPreferredFrameRateRange: range];
             let _: () = msg_send![&*link, setPaused: Bool::YES];
-
-            let run_loop: *mut AnyObject = msg_send![class!(NSRunLoop), mainRunLoop];
-            schedule(&link, run_loop);
-
-            Some(DisplayLink {
+            let clock = range.independent().then(RefreshThread::shared).flatten();
+            if let Some(clock) = &clock {
+                clock.bind(&link);
+            } else {
+                schedule(&link);
+            }
+            Some(Self {
                 link,
-                target: key,
+                target,
+                clock,
                 running: false,
+                range,
             })
         }
     }
 
-    /// 当前显示链接是否处于运行状态（未暂停）。
-    pub fn is_running(&self) -> bool {
-        self.running
+    fn refresh(&mut self, view: &AnyObject, range: FrameRateRange, tick: &Tick) {
+        // 用实际绑定判断是否需要换运行循环。创建失败时保留可用的旧链接，下次仍可重试。
+        if range.independent() != self.clock.is_some()
+            && let Some(mut next) = Self::attach(view, range, tick)
+        {
+            next.set_running(self.running);
+            *self = next;
+        } else if self.range != range {
+            // SAFETY: 在主线程更新同一运行循环上的有效链接。
+            unsafe {
+                let _: () = msg_send![&*self.link, setPreferredFrameRateRange: range];
+            }
+            self.range = range;
+        }
     }
 
-    /// 设置显示链接是否运行：有动画时运行，没有动画时暂停，避免无谓地唤醒界面。
-    pub fn set_running(&mut self, running: bool) {
+    fn set_running(&mut self, running: bool) {
         if running != self.running {
             self.running = running;
-            // SAFETY: `self.link` 是有效的 `CADisplayLink`；`setPaused:` 是其公开方法，调用方在
-            // 主线程上调用。
+            self.target.set_running(running);
+            // SAFETY: 在主线程修改有效的 CADisplayLink，操作系统对象前已释放锁。
             unsafe {
                 let _: () = msg_send![&*self.link, setPaused: Bool::new(!running)];
             }
@@ -131,45 +303,24 @@ impl DisplayLink {
     }
 }
 
-impl Drop for DisplayLink {
+impl Drop for Binding {
     fn drop(&mut self) {
-        // SAFETY: `self.link` 是有效的 `CADisplayLink`；`invalidate` 把它从运行循环中移除，并
-        // 释放它持有的目标。
+        self.target.set_running(false);
+        // SAFETY: invalidate 可跨线程调用。先拒绝迟到的回调，再从运行循环移除，
+        // 最后随字段释放对共享线程的引用。
         unsafe {
             let _: () = msg_send![&*self.link, invalidate];
         }
-        if let Ok(mut ticks) = TICKS.lock() {
-            ticks.retain(|(target, _)| *target != self.target);
-        }
     }
 }
 
-/// 把显示链接加入 `run_loop` 的「通用模式」。
-///
-/// 拖动窗口、按住菜单时，主线程的运行循环处于其他模式，动画仍需继续，因此加在通用模式中。
-///
-/// # Safety
-///
-/// `link` 必须是有效的 `CADisplayLink`，`run_loop` 指向有效的 `NSRunLoop`。
-unsafe fn schedule(link: &AnyObject, run_loop: *mut AnyObject) {
-    // SAFETY: 由调用方保证 `link` 指向有效的 CADisplayLink、`run_loop` 指向有效的 NSRunLoop；
-    // `NSRunLoopCommonModes` 是 Foundation 导出的常量，在进程内始终有效；本函数只在主线程调用。
+/// 把链接加入当前线程的通用模式，拖动窗口和菜单展开时也继续刷新。
+fn schedule(link: &AnyObject) {
+    // SAFETY: 调用方传入有效的 CADisplayLink，运行循环只在其所属线程上操作。
     unsafe {
+        let run_loop: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
         let _: () = msg_send![link, addToRunLoop: run_loop, forMode: NSRunLoopCommonModes];
     }
-}
-
-/// 返回接收显示链接回调的类：`NSObject` 的子类，只添加一个方法 `plinthFrame:`；类注册失败时
-/// 返回 `None`。
-fn target_class() -> Option<&'static AnyClass> {
-    static CLASS: OnceLock<Option<&'static AnyClass>> = OnceLock::new();
-    *CLASS.get_or_init(|| {
-        let mut builder = ClassBuilder::new(c"PlinthFrameTarget", class!(NSObject))?;
-        type Frame = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
-        // SAFETY: 方法的签名与 `Frame` 一致（返回 void，参数为 self、_cmd、link）。
-        unsafe { builder.add_method(sel!(plinthFrame:), frame as Frame) };
-        Some(builder.register())
-    })
 }
 
 #[link(name = "Foundation", kind = "framework")]

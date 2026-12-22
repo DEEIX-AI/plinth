@@ -375,8 +375,15 @@ pub(super) fn draw_decoration_widgets(
         origin_y,
         clip,
     } = *ctx;
-    for (at, text, style) in decorations.inline_widgets() {
-        if let Some((x, y, h)) = laid.inline_widget_point(at.0) {
+    let visible = visible_mark_range(laid, origin_y, clip);
+    for dec in visible
+        .into_iter()
+        .flat_map(|range| decorations.in_range(range))
+    {
+        let plinth_richtext::DecorationKind::InlineWidget { text, style } = &dec.kind else {
+            continue;
+        };
+        if let Some((x, y, h)) = laid.inline_widget_point(dec.range.start.0) {
             let sy = origin_y + laid.content_y(y);
             if sy + h <= clip.y || sy >= clip.bottom() {
                 continue;
@@ -526,7 +533,7 @@ pub(super) fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect
         let (left, _) = laid.column_bounds();
         let scroll = app.preview.markdown.drawn.visual_offset();
         let origin_y = laid.origin_y(area.y, scroll);
-        // 每条诊断投影都要遍历排版块。只投影视口附近的标记，避免长文每帧做全篇交叉扫描。
+        // 仅投影视口附近的标记，避免长文每帧做全篇交叉扫描。
         if let Some(range) = visible_mark_range(laid, origin_y, area) {
             let decorations = &app.preview.markdown.session.decorations;
             for dec in decorations
