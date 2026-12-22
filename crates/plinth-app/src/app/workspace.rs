@@ -118,6 +118,9 @@ pub(crate) struct DiskState {
     pub(in crate::app) watcher: Option<plinth_editor::Watcher>,
     /// 各个附加目录的文件监视器。
     pub(in crate::app) extra_watchers: Vec<plinth_editor::Watcher>,
+    /// 工作区之外当前关注的文件。记录启动失败的路径，避免每帧重试。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) single_watch: Option<(PathBuf, Option<plinth_editor::Watcher>)>,
     /// 打开的目录属于一组目录，但这个窗口单独打开了它，没有恢复附加的目录。
     pub(in crate::app) solo: bool,
     /// 下一次打开这个目录时单独打开，不恢复它那一组附加的目录。

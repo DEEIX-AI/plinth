@@ -453,6 +453,22 @@ fn external_delete_marks_tab_shows_banner_and_confirms_recreate() {
 }
 
 #[test]
+fn remote_commit_unsupported_or_lost_save_offers_save_as() {
+    use std::io::{Error, ErrorKind};
+    let dir = sample_folder("remote-save-failed");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    let doc = app.editor.active_mut().unwrap();
+    let id = doc.id;
+    let target = plinth_backend::Target::new("remote-save-unsupported").unwrap();
+    doc.path = Some(plinth_backend::virtual_path(&target, b"/work/note.md"));
+    for kind in [ErrorKind::Unsupported, ErrorKind::BrokenPipe] {
+        app.save_failed(id, "note.md", &Error::from(kind));
+        assert_eq!(app.notice.action, Some(NoticeAction::SaveAs(id)));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn readonly_save_failure_offers_save_as_and_clears_retry_queue() {
     let dir = sample_folder("watch-readonly-save-as");
     let dir = plinth_config::files::canonicalize(&dir).unwrap();
@@ -557,6 +573,12 @@ fn conflict_keep_both_preserves_original_encoding_and_aborts_if_edited_mid_reloa
 
     // Verify stale DiskBack::Taken after a newer revision does not flash "kept-both" or clear conflict.
     let mut doc_id = app.editor.active().unwrap().id;
+    let saved = app
+        .editor
+        .document(doc_id)
+        .unwrap()
+        .create_copy(&dir.join("stale.conflict.txt"))
+        .unwrap();
     let take = app
         .editor
         .document(doc_id)
@@ -569,7 +591,15 @@ fn conflict_keep_both_preserves_original_encoding_and_aborts_if_edited_mid_reloa
     app.apply_changes(changes(&dir, &["utf16.txt"]));
     doc_id = app.editor.active().unwrap().id;
     app.status.message = None;
-    app.finish_take_disk_version(doc_id, take.read(), Some("stale.conflict.txt".into()));
+    app.finish_take_disk_version(doc_id, take.read(), Some(saved));
+    assert!(
+        app.notice
+            .text
+            .as_deref()
+            .unwrap()
+            .contains("stale.conflict.txt")
+    );
+    assert!(app.notice.action.is_some());
     assert!(app.editor.active().unwrap().in_conflict());
     assert!(
         app.status.message.is_none(),

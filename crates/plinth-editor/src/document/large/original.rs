@@ -1,6 +1,7 @@
 //! 磁盘上的原文：分段并行扫描以建立检查点索引，按行号或字符位置定位并读取字节。
 
 use super::*;
+use sha2::{Digest, Sha256};
 
 /// 原文件中某一行行首的位置记录。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +17,7 @@ pub(super) struct Checkpoint {
 /// 磁盘上的原文件及其行索引。
 pub(super) struct Original {
     pub(super) file: Handle,
+    pub(super) revision: FileRevision,
     /// 文件开头是否有 UTF-8 BOM。
     pub(super) bom: bool,
     /// 内容在文件中的起点（字节偏移）：有 BOM 时跳过它。
@@ -107,13 +109,47 @@ impl Original {
         let bom = file.read_full(0, &mut head)? == 3 && head == UTF8_BOM;
         let base = if bom { 3 } else { 0 };
 
+        let len = metadata.len.saturating_sub(base);
+        let bounds = segment_bounds(&file, base, len, workers)?;
+        let parts = bounds.len() - 1;
+        let (segments, revision) = if parts == 1 {
+            // 通常建索引只扫描一段，顺便核对全部字节，不再读第二遍。
+            let mut hash = Sha256::new();
+            if bom {
+                hash.update(UTF8_BOM);
+            }
+            let part = scan_segment(&file, base, 0, len, progress, Some(&mut hash))?;
+            (vec![part], FileRevision::from_digest(hash))
+        } else {
+            // 多段并行索引需要独立顺序读取，保证版本与普通文件使用相同的摘要。
+            let revision = FileRevision::prefix(&file, metadata.len)?;
+            let shared = Arc::new(file.try_clone()?);
+            let progress = progress.cloned();
+            let segments = crate::background::split(parts, parts, move |i| {
+                scan_segment(
+                    &shared,
+                    base,
+                    bounds[i],
+                    bounds[i + 1],
+                    progress.as_ref(),
+                    None,
+                )
+            })
+            .into_iter()
+            .collect::<io::Result<Vec<_>>>()?;
+            (segments, revision)
+        };
+        if file.metadata()? != metadata || segments.last().is_none_or(|s| s.end != len) {
+            return Err(io::Error::other(t!("editor-original-changed")));
+        }
         let mut original = Original {
+            revision,
             file,
             bom,
             base,
             size: metadata.len,
             mtime: metadata.modified,
-            len: metadata.len.saturating_sub(base),
+            len,
             chars: 0,
             newlines: 0,
             checkpoints: Vec::new(),
@@ -123,30 +159,17 @@ impl Original {
             longest_line: 0,
             tail: Vec::new(),
         };
-        original.index(workers, progress)?;
+        original.index(&segments);
         Ok(original)
     }
 
-    /// 把内容切成约 `count` 段并行扫描，再按顺序合并各段的检查点。
-    fn index(&mut self, count: u64, progress: Option<&ReadProgress>) -> io::Result<()> {
-        let bounds = segment_bounds(&self.file, self.base, self.len, count)?;
-
-        // 每段使用一个后台线程；线程不能借用 `self.file`，因此克隆文件句柄后以 `Arc` 共享。
-        let file = Arc::new(self.file.try_clone()?);
-        let (base, parts) = (self.base, bounds.len() - 1);
-        let bounds: Arc<[u64]> = bounds.into();
-        let progress = progress.cloned();
-        let segments = crate::background::split(parts, parts, move |i| {
-            scan_segment(&file, base, bounds[i], bounds[i + 1], progress.as_ref())
-        })
-        .into_iter()
-        .collect::<io::Result<Vec<_>>>()?;
-
+    /// 按文件顺序合并各段的检查点。
+    fn index(&mut self, segments: &[Segment]) {
         let total: usize = segments.iter().map(|s| s.checkpoints.len()).sum();
         self.checkpoints = Vec::with_capacity(total);
         let (mut line, mut char) = (0, 0);
 
-        for segment in &segments {
+        for segment in segments {
             let shift = |c: &Checkpoint| Checkpoint {
                 line: line + c.line,
                 byte: c.byte,
@@ -175,7 +198,6 @@ impl Original {
         }
         self.newlines = line;
         self.chars = char;
-        Ok(())
     }
 
     /// 读取内容中从 `offset`（字节偏移）开始的字节，不超过建索引时的长度；返回读到的字节数。
@@ -325,6 +347,7 @@ pub(super) fn scan_segment(
     from: u64,
     to: u64,
     progress: Option<&ReadProgress>,
+    mut hash: Option<&mut Sha256>,
 ) -> io::Result<Segment> {
     // 按平均每行 64 字节预估检查点个数，一次分配到位，避免反复扩容留下的内存碎片；估计值的
     // 偏差只影响扩容次数，不影响结果。
@@ -364,6 +387,9 @@ pub(super) fn scan_segment(
             complete_prefix(&buf[..n]).max(1)
         };
         let chunk = &buf[..take];
+        if let Some(hash) = &mut hash {
+            hash.update(chunk);
+        }
         let valid = std::str::from_utf8(chunk).is_ok();
         let count = |bytes: &[u8]| {
             if valid {

@@ -20,6 +20,7 @@ use plinth_core::text::{EditBuffer, Line, Lines};
 use plinth_i18n::t;
 use plinth_search::{LINE_CAP, complete_prefix, visible_len};
 
+use crate::document::disk::FileRevision;
 use crate::document::encoding::UTF8_BOM;
 use crate::document::progress::ReadProgress;
 
@@ -185,10 +186,20 @@ impl LargeText {
         self.original.longest_line > self.line_cap as u64
     }
 
+    /// 建立索引所对应的文件字节，可能是转码用的私有文件。
+    pub(super) fn original_revision(&self) -> FileRevision {
+        self.original.revision
+    }
+
+    fn original_intact(&self) -> bool {
+        let o = &self.original;
+        FileRevision::prefix(&o.file, o.size).is_ok_and(|revision| revision == o.revision)
+    }
+
     /// 原文件在打开之后是否被其他程序原地修改过，且不只是在末尾追加内容。
     ///
     /// 片段引用原文件中的字节，原文件变化后再保存会写出错误的内容。只在末尾追加（例如日志）
-    /// 时，片段引用的部分没有变化，仍然可以写出；追加的内容不在文档中，保存后被文档的内容覆盖。
+    /// 时仍然可以导出副本。这里只做快速筛查，写出时还要复核原始字节与实际目标。
     pub fn original_changed(&self) -> bool {
         let Ok(metadata) = self.original.file.metadata() else {
             return true;
@@ -248,11 +259,14 @@ impl LargeText {
             byte: line_byte,
             char: line_char,
         };
-        let mut segment = scan_segment(&o.file, o.base, line_byte, new_len, None).ok()?;
+        let mut segment = scan_segment(&o.file, o.base, line_byte, new_len, None, None).ok()?;
         if !segment.utf8 || segment.end < new_len {
             return None;
         }
 
+        let revision =
+            FileRevision::extend_prefix(&o.file, o.base + segment.end, Some((o.size, o.revision)))
+                .ok()?;
         let added_chars = line_char + segment.chars - o.chars;
         let original = &mut self.original;
         // 接入新内容后内容末尾已经变化，重新记录末尾的 4 KiB。
@@ -291,6 +305,7 @@ impl LargeText {
         }
         // 记录的大小只到已接入的位置：尚未写完的字符留到下一次接入。
         original.size = original.base + segment.end;
+        original.revision = revision;
         original.mtime = metadata.modified;
 
         self.pieces = vec![Piece {
@@ -379,7 +394,7 @@ impl LargeText {
                 t!("editor-large-original-truncated"),
             ));
         }
-        if result.is_ok() && self.original_changed() {
+        if result.is_ok() && (self.original_changed() || !self.original_intact()) {
             return Err(io::Error::other(t!("editor-original-changed")));
         }
         result

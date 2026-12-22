@@ -39,6 +39,7 @@ use animation::{
     TREE_ANIMATION,
 };
 pub(crate) use diff::{DIFF_TEXT_PAD, DiffParts, DiffTarget, HunkKind, diff_parts};
+pub(crate) use editor::conflict::ReviewState;
 pub use editor::conflict::{ConflictAction, DeletedAction, OverwriteChoice};
 pub use editor::editing::BraceKey;
 pub use editor::folding::FoldMotion;
@@ -238,10 +239,19 @@ pub enum UserEvent {
     /// An action chosen from the macOS menu bar.
     #[cfg(target_os = "macos")]
     DesktopMenuAction(crate::keymap::Action),
-    /// 已读取待永久删除条目的身份，可以请求确认。
-    PermanentDeleteReady(Result<input::context_menu::DeletePlan, (PathBuf, std::io::Error)>),
+    /// 已读取待删除条目的版本，可以请求确认。
+    DeletePlanReady(Result<input::context_menu::DeletePlan, (PathBuf, std::io::Error)>),
     /// 已确认的删除计划，以及是否勾选了「不再询问」。
     Delete(input::context_menu::DeletePlan, bool),
+    /// 完成恢复目录扫描，等待用户确认。
+    #[cfg(not(target_arch = "wasm32"))]
+    RecoveryScanned(Box<std::io::Result<lifecycle::recovery::Plan>>),
+    /// 用户确认本次预览中的副本。
+    #[cfg(not(target_arch = "wasm32"))]
+    ConfirmRecoveryCleanup(std::sync::Arc<lifecycle::recovery::Plan>),
+    /// 系统废纸篓处理结果。
+    #[cfg(not(target_arch = "wasm32"))]
+    RecoveryCleaned(lifecycle::recovery::Report),
     /// 用户确认切换更新通道（如从测试版切回稳定版）。
     ConfirmUpdateChannel(plinth_config::UpdateChannel),
     /// macOS 检测到需要手动覆盖安装的正式版退回目标。
@@ -286,9 +296,9 @@ pub enum UserEvent {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     NewWindow,
     /// 保存磁盘上已被修改的文档时，提示框上选择了是否覆盖。
-    Overwrite(DocumentId, OverwriteChoice),
+    Overwrite(plinth_editor::SaveConfirmation, OverwriteChoice),
     /// 确认重建已从磁盘删除的文件。
-    RecreateDeleted(DocumentId),
+    RecreateDeleted(plinth_editor::SaveConfirmation),
     /// 用户确认放弃未保存的修改，按指定编码重新打开文档。
     ReopenEncoding(DocumentId, plinth_editor::Encoding),
     /// 后台完成了一张图片的解码，或一个 SVG 的绘制。
@@ -690,6 +700,12 @@ impl Hover {
                         | DiffTarget::Next
                         | DiffTarget::Layout
                         | DiffTarget::Collapse
+                        | DiffTarget::Resolve(
+                            _,
+                            ConflictAction::TakeDisk
+                                | ConflictAction::KeepBoth
+                                | ConflictAction::KeepMine
+                        )
                 )
         )
     }
@@ -1051,6 +1067,10 @@ impl App {
     /// 文件树的可见行变化后都会请求重绘：其中尚未读取的目录在此交给后台（[`App::fetch_tree`]）。
     /// 标记画面为脏，下一帧完整重绘，并使底层静态快照失效。
     pub(crate) fn request_redraw(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tasks.sync_guard.is_some() {
+            self.refresh_sync_guard();
+        }
         self.frame.dirty = true;
         self.frame.damage = lifecycle::FrameDamage::Full;
         self.frame.backdrop.invalidate();

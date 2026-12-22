@@ -27,6 +27,9 @@ pub fn metadata_many<P: AsRef<Path>>(paths: &[P]) -> Vec<io::Result<Metadata>> {
     paths.iter().map(metadata).collect()
 }
 
+/// 虚拟文件系统没有符号链接。
+pub use metadata_many as symlink_metadata_many;
+
 /// 读取 `path` 的全部内容。
 ///
 /// # Errors

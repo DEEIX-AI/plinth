@@ -24,6 +24,27 @@ fn wait_for(watcher: &Watcher, woken: &mpsc::Receiver<()>, want: &[&Path]) -> Ve
 }
 
 #[test]
+fn single_file_watch_tracks_replacements_and_ignores_neighbors() {
+    let dir = scratch("one-file");
+    let file = dir.join("note.md");
+    fs::write(&file, "base").unwrap();
+    let (sender, woken) = mpsc::channel();
+    let watcher = Watcher::start_file(&file, move || {
+        let _ = sender.send(());
+    })
+    .unwrap();
+    let neighbor = dir.join("other.md");
+    fs::write(&neighbor, "other").unwrap();
+    fs::write(&file, "first").unwrap();
+    let expected = std::slice::from_ref(&file);
+    assert_eq!(wait_for(&watcher, &woken, &[&file]), expected);
+    fs::rename(&neighbor, &file).unwrap();
+    assert_eq!(wait_for(&watcher, &woken, &[&file]), expected);
+    fs::write(&file, "last").unwrap();
+    assert_eq!(wait_for(&watcher, &woken, &[&file]), expected);
+}
+
+#[test]
 fn changes_inside_the_folder_are_reported() {
     let dir = scratch("events");
     fs::create_dir_all(dir.join(".git")).unwrap();

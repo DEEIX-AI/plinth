@@ -203,3 +203,22 @@ fn inflight_sync_import_and_delete_guards_skip_duplicate_triggers() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn io_policy_private_state_is_refused_before_binding_even_before_first_copy() {
+    let state = plinth_config::files::state_dir().unwrap();
+    for name in [
+        "file-recovery",
+        "sync-recovery",
+        "sync-state",
+        "backups",
+        "discarded-drafts",
+        "local-history",
+    ] {
+        let root = state.join(name);
+        assert!(validate_sync_binding(&root).is_err(), "accepted {name}");
+        assert!(validate_sync_binding(&root.join("sub")).is_err());
+    }
+    assert!(validate_sync_binding(&state).is_err());
+    assert!(validate_sync_binding(&temp_dir("ordinary").join("file-recovery")).is_ok());
+}

@@ -32,7 +32,7 @@ impl Copying {
                 return Err(io::ErrorKind::Unsupported.into());
             }
             let content = match meta.kind {
-                fs::Kind::File => Content::File(FileRevision::read(&path, meta.len)?),
+                fs::Kind::File => Content::File(FileRevision::read_at(&path, meta)?),
                 fs::Kind::Symlink => Content::Link(fs::read_link(&path)?),
                 fs::Kind::Dir => {
                     for entry in fs::read_dir(&path)? {
@@ -42,7 +42,7 @@ impl Copying {
                 }
                 fs::Kind::Other => return Err(io::ErrorKind::Unsupported.into()),
             };
-            if fs::symlink_metadata(&path)? != meta {
+            if !meta.is_file() && fs::symlink_metadata(&path)? != meta {
                 return Err(changed());
             }
             items.insert(

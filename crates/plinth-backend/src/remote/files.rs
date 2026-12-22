@@ -9,10 +9,19 @@ use super::*;
 const METADATA_BATCH: usize = 4096;
 
 impl Connection {
-    /// 取若干远端路径的文件信息（跟随符号链接），结果与 `paths` 的顺序对应。
+    /// 取若干远端路径的文件信息，结果与 `paths` 的顺序对应。
     ///
     /// 每 [`METADATA_BATCH`] 个路径一次往返：各应答合计不能超过一帧。
-    pub(crate) fn metadata_many(&self, paths: &[&[u8]]) -> io::Result<Vec<io::Result<Metadata>>> {
+    pub(crate) fn metadata_many(
+        &self,
+        paths: &[&[u8]],
+        follow: bool,
+    ) -> io::Result<Vec<io::Result<Metadata>>> {
+        let request = if follow {
+            kind::METADATA
+        } else {
+            kind::SYMLINK_METADATA
+        };
         let decode = |reply: Vec<u8>| {
             let mut reply = Reader::new(&reply);
             let metadata = wire::read_metadata(&mut reply)?;
@@ -22,7 +31,7 @@ impl Connection {
         let mut found = Vec::with_capacity(paths.len());
         for paths in paths.chunks(METADATA_BATCH) {
             let requests: Vec<(u8, Vec<u8>)> = (paths.iter())
-                .map(|path| (kind::METADATA, Writer::default().bytes(path).finish()))
+                .map(|path| (request, Writer::default().bytes(path).finish()))
                 .collect();
             let replies = self.batch(&requests)?;
             found.extend(replies.into_iter().map(|reply| reply.and_then(decode)));
@@ -249,33 +258,86 @@ impl Connection {
         options: &crate::fs::SaveOptions<'_>,
         write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     ) -> Result<Metadata, SaveError> {
-        let begin = Writer::default()
-            .bytes(&location.path)
-            .flag(options.bom)
-            .flag(options.in_memory)
-            .flag(options.prefer_in_place)
-            .finish();
-        let (id, replies) = self.link.send(kind::SAVE_BEGIN, &begin)?;
+        let (id, replies) = self.begin_save(location, options)?;
         let mut upload = Upload {
             link: &self.link,
             id,
             pending: Vec::new(),
         };
-        let written = write(&mut upload).and_then(|()| upload.flush());
-        let end = Writer::default().flag(written.is_ok()).finish();
-        self.link.write(kind::SAVE_END, id, &end)?;
-        let reply = match replies.recv() {
-            Ok(frame) => finish(frame),
-            Err(_) => Err(unavailable(Unavailable::Lost)),
-        };
-        // 本机一侧的错误（例如内容无法按所选的编码写出）优先于对端对「放弃」的应答。
-        written?;
-        let reply = reply?;
+        if let Err(e) = write(&mut upload).and_then(|()| upload.flush()) {
+            // 没有发出提交意图，断线也不能把本机的编码或版本错误换成结果未知。
+            self.link.forget(id);
+            let _ = self.link.write(kind::SAVE_END, id, &[0]);
+            return Err(e.into());
+        }
+        if self.link.closed() {
+            return Err(unavailable(Unavailable::Lost).into());
+        }
+        let end: &[u8] = if options.create_new { &[1, 1] } else { &[1] };
+        self.link.write(kind::SAVE_END, id, end).map_err(|e| {
+            self.link.forget(id);
+            SaveError::Unconfirmed(e)
+        })?;
+        let frame = replies
+            .recv()
+            .map_err(|_| SaveError::Unconfirmed(unavailable(Unavailable::Lost)))?;
+        Self::save_result(location, frame)
+    }
+
+    fn begin_save(
+        &self,
+        location: &crate::Location,
+        options: &crate::fs::SaveOptions<'_>,
+    ) -> Result<(u32, mpsc::Receiver<Frame>), SaveError> {
+        let begin = Writer::default()
+            .bytes(&location.path)
+            .flag(options.bom)
+            .flag(options.in_memory)
+            .flag(options.prefer_in_place);
+        if options.create_new {
+            if options.remote_version.is_some() {
+                return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
+            }
+            // 排他新建已有 v5 的明确语义，不依赖目标现存版本。
+            Ok(self.link.send(kind::SAVE_BEGIN, &begin.finish())?)
+        } else {
+            let begin = match options.remote_version {
+                Some((meta, digest)) => {
+                    wire::write_metadata(begin.flag(true), &meta).bytes(&digest)
+                }
+                None => begin.flag(false),
+            };
+            let (id, replies) = self.link.send(kind::SAVE_CHECKED, &begin.finish())?;
+            let ready = replies.recv().map_err(|_| unavailable(Unavailable::Lost))?;
+            match ready.kind {
+                kind::CHUNK if ready.payload.is_empty() => {}
+                kind::ERROR => {
+                    let e = wire::decode_error(&ready.payload);
+                    if e.kind() == io::ErrorKind::Unsupported {
+                        return Err(io::Error::new(e.kind(), "Remote server cannot check file versions. Reconnect to an updated server or save a copy.").into());
+                    }
+                    return Err(e.into());
+                }
+                _ => {
+                    self.link.forget(id);
+                    let _ = self.link.write(kind::SAVE_END, id, &[0]);
+                    return Err(wire::invalid("missing save readiness acknowledgement").into());
+                }
+            }
+            Ok((id, replies))
+        }
+    }
+
+    fn save_result(location: &crate::Location, frame: Frame) -> Result<Metadata, SaveError> {
+        if frame.kind == kind::ERROR {
+            return Err(wire::decode_error(&frame.payload).into());
+        }
+        let reply = finish(frame).map_err(SaveError::Unconfirmed)?;
         let mut reply = Reader::new(&reply);
-        match reply.u8()? {
+        match reply.u8().map_err(SaveError::Unconfirmed)? {
             kind::SAVED => {
-                let metadata = wire::read_metadata(&mut reply)?;
-                reply.finish()?;
+                let metadata = wire::read_metadata(&mut reply).map_err(SaveError::Unconfirmed)?;
+                reply.finish().map_err(SaveError::Unconfirmed)?;
                 Ok(metadata)
             }
             kind::SAVE_READ_ONLY => Err(SaveError::ReadOnly),
@@ -283,12 +345,15 @@ impl Connection {
             kind::SAVE_TEMPORARY => Err(SaveError::TemporaryFile),
             kind::SAVE_CHANGED => Err(SaveError::Changed),
             kind::SAVE_RECOVERY => {
-                let path = crate::virtual_path(&location.target, reply.bytes()?);
-                let error = wire::decode_error(reply.bytes()?);
-                reply.finish()?;
+                let path = crate::virtual_path(
+                    &location.target,
+                    reply.bytes().map_err(SaveError::Unconfirmed)?,
+                );
+                let error = wire::decode_error(reply.bytes().map_err(SaveError::Unconfirmed)?);
+                reply.finish().map_err(SaveError::Unconfirmed)?;
                 Err(SaveError::Recovery { path, error })
             }
-            _ => Err(wire::invalid("unknown save result").into()),
+            _ => Err(SaveError::Unconfirmed(wire::invalid("unknown save result"))),
         }
     }
 }

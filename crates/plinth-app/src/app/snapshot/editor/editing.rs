@@ -110,7 +110,7 @@ fn auto_save_writes_on_switching_tabs_and_leaving_the_window() {
     assert!(app.editor.active().unwrap().is_dirty());
 
     // 磁盘上的文件被其他程序删除后，自动保存不写回文件，只提示一次如何重新创建；再次失去焦点
-    // 不再提示。用户手动保存时仍然新建文件。
+    // 不再提示。手动保存先请求确认，确认重建后才新建文件。
     std::fs::remove_file(&b).unwrap();
     let ids: Vec<DocumentId> = app.editor.documents.iter().map(|d| d.id).collect();
     app.auto_save(&ids);
@@ -121,6 +121,9 @@ fn auto_save_writes_on_switching_tabs_and_leaving_the_window() {
     app.auto_save(&ids);
     assert!(app.notice.text.is_none());
     assert!(app.run_action(crate::keymap::Action::Save));
+    assert!(!b.exists());
+    assert!(app.active_deleted().is_some());
+    app.resolve_deleted(DeletedAction::Recreate);
     assert!(b.exists());
 
     // 从未保存的新文档不自动保存：该文档没有路径，且自动保存不会弹出「另存为」。

@@ -62,7 +62,11 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
                 kind_icon.0,
                 (switcher.x + 12.0, cy),
                 14.5,
-                kind_icon.1,
+                if app.cloud_upload_issue().is_some() {
+                    p.warning
+                } else {
+                    kind_icon.1
+                },
                 switcher,
             );
         });

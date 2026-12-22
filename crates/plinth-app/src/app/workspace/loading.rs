@@ -155,6 +155,11 @@ impl App {
             };
             // 未读取的标签不参与磁盘同步，读取期间文件可能再次被修改：读完后按路径同步一次元数据。
             if let Some(path) = self.editor.documents[index].path.clone() {
+                #[cfg(target_os = "macos")]
+                self.panels
+                    .tree
+                    .cloud
+                    .invalidate(Some(std::slice::from_ref(&path)));
                 self.sync_documents(Some(std::slice::from_ref(&path)));
             }
             // 不是当前标签时记录的动作保留，再次切到该标签时由 `run_when_loaded` 执行。

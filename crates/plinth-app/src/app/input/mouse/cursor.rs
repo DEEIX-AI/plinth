@@ -515,7 +515,11 @@ impl App {
         } else if matches!(
             self.pointer.hover,
             Hover::TerminalBlock(_)
-                | Hover::Diff(crate::app::DiffTarget::Sticky(..))
+                | Hover::Diff(
+                    crate::app::DiffTarget::Sticky(..)
+                        | crate::app::DiffTarget::Resolve(..)
+                        | crate::app::DiffTarget::Later(_)
+                )
                 | Hover::MarkdownLink(_)
                 | Hover::RemoteImage(_)
                 | Hover::SourceButton(_)

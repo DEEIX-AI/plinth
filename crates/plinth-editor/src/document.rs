@@ -574,10 +574,18 @@ pub struct Document {
     disk_len: u64,
     /// 最近一次读取或保存时本机持有的磁盘基线正文（用于无损三方自动合并）。
     disk_base: Option<String>,
-    /// 最近接受的磁盘原始字节。仅用于整份读入的文本。
-    pub(crate) disk_revision: Option<disk::FileRevision>,
+    /// 与磁盘基线对应的编码。用户可在正文不变或后台写入期间另选保存编码。
+    disk_encoding: Encoding,
+    /// 最近接受的磁盘原始字节和文件身份。
+    pub(crate) disk_version: Option<disk::DiskVersion>,
     /// 当前冲突提示或比较所依据的版本，尚未获准覆盖。
-    reviewed: Option<disk::FileRevision>,
+    reviewed: Option<disk::DiskVersion>,
+    /// 只授权已审阅的一次写入，不能随草稿恢复。
+    approved_overwrite: Option<Box<disk::SaveConfirmation>>,
+    /// 最近一次覆盖或不可撤销重载所保留的副本，交给窗口显示。
+    last_recovery: Option<disk::SavedCopy>,
+    /// 最后一次合入外部正文的撤销单元，与磁盘后来再次变化产生的冲突独立。
+    disk_edit: Option<DiskEdit>,
     /// 磁盘文件已被其他程序修改，而文档也有未保存的修改：任何一边的内容都不能被静默覆盖。
     ///
     /// 保存或重新加载后清除。
@@ -596,18 +604,21 @@ pub struct Document {
     started_empty: bool,
 }
 
+struct DiskEdit {
+    version: u64,
+    undone: bool,
+}
+
 /// 从磁盘读出的内容。
 struct Loaded {
     text: Content,
-    disk_revision: Option<disk::FileRevision>,
+    disk_revision: disk::FileRevision,
     /// 检测到的编码。
     encoding: Encoding,
     /// 检测到的换行风格。
     line_ending: LineEnding,
-    /// 读取时文件的修改时间。
-    mtime: Option<Stamp>,
-    /// 读取时文件的大小（字节）。
-    len: u64,
+    /// 与正文来自同一打开句柄的文件信息。
+    metadata: plinth_backend::fs::Metadata,
 }
 
 impl Document {
@@ -679,8 +690,12 @@ impl Document {
             disk_mtime: None,
             disk_len: 0,
             disk_base: None,
-            disk_revision: None,
+            disk_encoding: Encoding::Utf8,
+            disk_version: None,
             reviewed: None,
+            approved_overwrite: None,
+            last_recovery: None,
+            disk_edit: None,
             conflict: false,
             disk_deleted: false,
             pending: false,
@@ -908,12 +923,12 @@ impl Document {
     /// 创建对应文件已不在磁盘上的文档：内容为空，未保存的内容只能从备份恢复
     /// （见 [`Document::restore_unsaved`]）。
     ///
-    /// `mtime` 是文件存在时的修改时间（记录在备份中）。有值时文件按已删除处理
-    /// （[`Document::deleted_on_disk`]），自动保存不重建该文件，用户手动保存时才重新创建。
+    /// 即使旧备份没有记录修改时间，仍需用户明确确认才可重建原路径。
     pub fn missing(id: DocumentId, path: PathBuf, mtime: Option<Stamp>) -> Self {
         let mut document = Document::empty(id);
         document.set_path(path);
         document.disk_mtime = mtime;
+        document.disk_deleted = true;
         document
     }
 
@@ -1166,8 +1181,9 @@ impl Document {
 
     /// 是否有未保存的修改。
     pub fn is_dirty(&self) -> bool {
-        self.history.is_dirty()
-            && (self.path.is_some() || !self.started_empty || self.text.end_pos() != 0)
+        (self.disk_version.is_some() && self.encoding != self.disk_encoding)
+            || (self.history.is_dirty()
+                && (self.path.is_some() || !self.started_empty || self.text.end_pos() != 0))
     }
 
     /// 最近观察到的修改时间。冲突时它可能比编辑基线新。
@@ -1203,9 +1219,13 @@ impl Document {
         }
         self.selection = selection.clamped(self.text.end_pos());
 
+        if self.disk_deleted {
+            // 空草稿和不存在的原件同样没有正文，但清空文件也是尚未保存的编辑。
+            self.history.invalidate_saved();
+        }
         let changed = conflict || (self.disk_mtime.is_some() && mtime != self.disk_mtime);
         if changed && self.is_dirty() {
-            self.reviewed = self.disk_revision;
+            self.reviewed = self.disk_version;
             // A restored draft did not start from the file just opened.
             self.disk_base = None;
             self.conflict = true;

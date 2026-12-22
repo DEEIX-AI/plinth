@@ -78,6 +78,12 @@ impl Setting {
             Setting::SyncProfilesFile => t!("settings-sync-profiles-file"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::DiscardedDraftsFolder => t!("settings-discarded-drafts-folder"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::FileRecoveryFolder => t!("settings-file-recovery-folder"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::SyncRecoveryFolder => t!("settings-sync-recovery-folder"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::CleanRecoveryCopies => t!("settings-clean-recovery"),
             Setting::SyncConflictPolicy => t!("settings-sync-conflict-policy"),
             Setting::WorkspaceConfig => t!("settings-workspace-config"),
             Setting::ImportLocalizeImages => t!("settings-import-localize-images"),
@@ -360,6 +366,12 @@ impl Setting {
             Setting::FileSwitch(item) => Some(item.description()),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::DiscardedDraftsFolder => Some(t!("settings-discarded-drafts-folder-desc")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::FileRecoveryFolder => Some(t!("settings-file-recovery-folder-desc")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::SyncRecoveryFolder => Some(t!("settings-sync-recovery-folder-desc")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::CleanRecoveryCopies => Some(t!("settings-clean-recovery-desc")),
             Setting::TabWidth => Some(t!("settings-tab-width-desc")),
             Setting::MarkdownLineNumbers => Some(t!("settings-markdown-line-numbers-desc")),
             Setting::DefaultLineEnding => Some(t!("settings-default-eol-desc")),
@@ -742,6 +754,9 @@ impl Setting {
             | Setting::SyncNow
             | Setting::SyncProfilesFile
             | Setting::DiscardedDraftsFolder
+            | Setting::FileRecoveryFolder
+            | Setting::SyncRecoveryFolder
+            | Setting::CleanRecoveryCopies
             | Setting::ExportPresetsFile => SettingControl::Button,
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ShellCommand => SettingControl::Button,

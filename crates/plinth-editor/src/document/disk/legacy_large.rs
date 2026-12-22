@@ -5,7 +5,8 @@ use std::io::{self, Read, Write};
 use encoding_rs::{CoderResult, GB18030, GBK};
 use plinth_backend::fs::Opened;
 
-use super::{Encoding, LargeText, ReadProgress, UTF8_BOM};
+use super::{Encoding, FileRevision, LargeText, ReadProgress, UTF8_BOM};
+use sha2::{Digest, Sha256};
 
 type Codec = &'static encoding_rs::Encoding;
 
@@ -20,7 +21,7 @@ pub(super) fn decode(
     mut opened: Opened,
     codec: Codec,
     progress: Option<&ReadProgress>,
-) -> io::Result<(LargeText, bool)> {
+) -> io::Result<(LargeText, bool, FileRevision)> {
     let mut backing = plinth_backend::local::scratch_file()?;
     // LargeText hides the BOM. This keeps a leading U+FEFF from the decoded text intact.
     backing.write_all(&UTF8_BOM)?;
@@ -29,8 +30,10 @@ pub(super) fn decode(
     let mut input = vec![0; 64 << 10];
     let mut output = vec![0; 256 << 10];
     let mut damaged = false;
+    let mut original = Sha256::new();
     loop {
         let n = source.read(&mut input)?;
+        original.update(&input[..n]);
         if let Some(progress) = progress {
             progress.add(n as u64);
         }
@@ -55,7 +58,11 @@ pub(super) fn decode(
     if initial != (found.len, found.modified) {
         return Err(io::Error::other(plinth_i18n::t!("editor-original-changed")));
     }
-    Ok((LargeText::open(backing)?, damaged))
+    Ok((
+        LargeText::open(backing)?,
+        damaged,
+        FileRevision::from_digest(original),
+    ))
 }
 
 pub(super) fn encode(sink: &mut dyn Write, codec: Codec, chunk: &[u8]) -> io::Result<()> {

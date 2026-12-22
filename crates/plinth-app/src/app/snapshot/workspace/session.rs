@@ -180,6 +180,15 @@ fn quitting_keeps_unsaved_changes_for_next_time() {
     assert!(!next.editor.documents[0].is_dirty());
     next.activate_tab(3);
     next.save_active();
+    // 重开时原件已缺失，保存请求应等候明确重建，期间保留可读回的草稿。
+    assert!(!gone.exists() && next.editor.documents[3].is_dirty());
+    assert_eq!(next.active_deleted().as_deref(), Some("gone.txt"));
+    back_up_now(&mut next);
+    let waiting = plinth_editor::backup::Backups::new(&root, next.editor.root()).read_all();
+    assert!(waiting.iter().any(|copy| {
+        copy.path == next.editor.documents[3].path && copy.text().unwrap() == "留着 x"
+    }));
+    next.resolve_deleted(DeletedAction::Recreate);
     assert_eq!(std::fs::read_to_string(&gone).unwrap(), "留着 x");
     back_up_now(&mut next);
     let left = plinth_editor::backup::Backups::new(&root, next.editor.root()).read_all();
@@ -229,8 +238,7 @@ fn unsaved_changes_survive_a_crash() {
     // 后台通道在回报结果前断开，不能把未确认的版本视为可安全退出。
     let doc = app.editor.active().unwrap();
     assert!(app.kept_on_quit(doc));
-    let (_, disconnected) = std::sync::mpsc::channel();
-    app.backup.job = Some((disconnected, vec![doc.id]));
+    app.interrupt_backup(doc.id);
     app.collect_backups(true);
     assert!(!app.kept_on_quit(app.editor.active().unwrap()));
     back_up_now(&mut app);
@@ -309,15 +317,12 @@ fn a_second_plinth_on_the_same_folder_leaves_the_first_ones_backups_alone() {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    // 同一个文件只有一个备份文件：以第二个实例中打开的内容为准。
+    // 接手锁并不表示第一个窗口的草稿已经恢复，两个版本必须同时可读。
     let left = backups.read_all();
-    assert_eq!(left.len(), 1);
-    let text = left[0].text().unwrap();
-    assert!(
-        text.starts_with("第二个 接手 "),
-        "备份内容：{text:?}；第二个持有锁：{}",
-        second.holds_backup_lock(),
-    );
+    assert_eq!(left.len(), 2);
+    let texts: Vec<_> = left.iter().map(|b| b.text().unwrap()).collect();
+    assert!(texts.iter().any(|text| text.starts_with("第一个 ")));
+    assert!(texts.iter().any(|text| text.starts_with("第二个 接手 ")));
 
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&root);
@@ -626,6 +631,30 @@ fn discarding_dirty_drafts_archives_snapshots_and_renders_settings_entry() {
 
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn lifecycle_recovery_folders_can_be_found_again_after_a_restart() {
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Files);
+    paint(&mut app);
+    let state = plinth_config::files::state_dir().unwrap();
+    for (names, dir) in [
+        (["文件恢复副本", "File Recovery Copies"], "file-recovery"),
+        (["同步恢复副本", "Sync Recovery Copies"], "sync-recovery"),
+    ] {
+        let item = app
+            .settings_layout()
+            .rows
+            .iter()
+            .map(|r| r.setting)
+            .find(|s| names.contains(&s.label()))
+            .expect("missing recovery folder");
+        app.settings_open_menu(item);
+        assert!(state.join(dir).is_dir());
+    }
 }
 
 #[test]

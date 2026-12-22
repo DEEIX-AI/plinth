@@ -4,6 +4,9 @@
 use super::*;
 
 pub(super) mod doc_chrome;
+mod external_changes;
+mod failure_recovery;
+mod file_io;
 pub(super) mod folders;
 pub(super) mod loading;
 mod local_history;
@@ -14,6 +17,7 @@ mod panes;
 pub(super) mod picker;
 pub(super) mod recent;
 mod safety;
+mod save_races;
 pub(super) mod search;
 pub(super) mod selection;
 pub(super) mod session;

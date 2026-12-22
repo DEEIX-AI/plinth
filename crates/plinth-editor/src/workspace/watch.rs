@@ -211,9 +211,29 @@ impl Watcher {
     ///
     /// 系统无法创建监视器或无法监视该目录时返回错误描述。
     pub fn start(root: &Path, wake: impl Fn() + Send + Sync + 'static) -> Result<Watcher, String> {
+        Self::start_scoped(root, false, wake)
+    }
+
+    /// 只报告指定本地文件的变化。非递归地监听父目录，原子替换后仍能收到通知。
+    ///
+    /// # Errors
+    /// 无法监视父目录时返回错误，调用方仍须在使用文件前复核版本。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start_file(
+        path: &Path,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Watcher, String> {
+        Self::start_scoped(path, true, wake)
+    }
+
+    fn start_scoped(
+        root: &Path,
+        single: bool,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Watcher, String> {
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = wake;
+            let _ = (wake, single);
             Ok(Watcher {
                 root: root.to_path_buf(),
             })
@@ -223,6 +243,9 @@ impl Watcher {
             let pending = Arc::new(Mutex::new(Pending::default()));
             let shared = Arc::clone(&pending);
             if let Some(at) = plinth_backend::locate(root) {
+                if single {
+                    return Err(std::io::Error::from(std::io::ErrorKind::Unsupported).to_string());
+                }
                 let watcher =
                     remote::Monitor::start(root, at, shared, wake).map_err(|e| e.to_string())?;
                 return Ok(Watcher {
@@ -240,6 +263,11 @@ impl Watcher {
                         Ok(event) if event.need_rescan() => pending.rescan = true,
                         // 打开、读取文件不算变化。
                         Ok(event) if matches!(event.kind, EventKind::Access(_)) => return,
+                        Ok(event) if single => {
+                            if event.paths.iter().any(|path| base.starts_with(path)) {
+                                pending.paths.insert(base.clone());
+                            }
+                        }
                         Ok(event) => pending.add_paths(&base, event.paths),
                         Err(err) if matches!(err.kind, notify::ErrorKind::MaxFilesWatch) => {
                             pending.limit = true;
@@ -253,9 +281,12 @@ impl Watcher {
                     }
                 })
                 .map_err(|e| e.to_string())?;
-            inner
-                .watch(root, RecursiveMode::Recursive)
-                .map_err(|e| e.to_string())?;
+            let (path, mode) = if single {
+                (root.parent().unwrap_or(root), RecursiveMode::NonRecursive)
+            } else {
+                (root, RecursiveMode::Recursive)
+            };
+            inner.watch(path, mode).map_err(|e| e.to_string())?;
             Ok(Watcher {
                 root: root.to_path_buf(),
                 pending,
@@ -284,7 +315,7 @@ impl Watcher {
         }
     }
 
-    /// 返回被监视的根目录。
+    /// 返回监视的根目录或单个文件。
     pub fn root(&self) -> &Path {
         &self.root
     }

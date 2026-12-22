@@ -9,42 +9,97 @@ use plinth_i18n::t;
 use super::progress::{Counted, ReadProgress};
 
 mod append;
+mod copy;
+pub use copy::SavedCopy;
 #[cfg(not(target_arch = "wasm32"))]
 mod legacy_large;
 mod save_job;
 mod version;
 pub use save_job::{HandedSave, SaveJob, Saved};
-pub use version::FileRevision;
+pub(crate) use version::DiskVersion;
+pub use version::{FileRevision, SaveConfirmation};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SaveTarget {
+    Original,
+    Overwrite(DiskVersion),
+    Recreate,
+    Other,
+}
 
 /// 自动三方合并磁盘改动的尝试结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoMergeOutcome {
     /// 非重叠修改已自动合并并保留撤销记录。
     Merged,
-    /// 存在交叉冲突，保留冲突状态等待人工处理。
+    /// 存在交叉修改，或用户已撤销合入，保留冲突状态等待人工处理。
     Conflict,
-    /// 当前文档缺少基线、处于只读/大文件/特殊视图，无法自动合并。
+    /// 缺少基线、格式不兼容或无法无损读写，无法自动合并。
     Unavailable,
 }
 
 /// Regular text's saved size and timestamp, captured for a background check.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct DiskProbe {
+    base: DiskVersion,
     modified: Option<Stamp>,
     len: u64,
 }
 
-impl DiskProbe {
-    /// Only read bytes when metadata alone cannot distinguish two revisions.
-    pub fn read(self, path: &Path, metadata: &Metadata) -> Option<FileRevision> {
-        if self.modified != metadata.modified
-            || self.len != metadata.len
-            || !metadata.is_file()
-            || metadata.cloud_placeholder
-        {
-            return None;
+/// 后台检查保留访问错误。只有确认没有目录项，才能显示「重新创建」。
+pub struct DiskCheck(io::Result<(Option<Metadata>, Option<FileRevision>)>);
+
+impl DiskCheck {
+    /// 监视器只报告比较是否过期，不更新用户正在确认的版本。
+    pub fn differs_from(&self, probe: DiskProbe) -> bool {
+        let Ok((Some(info), revision)) = &self.0 else {
+            return true;
+        };
+        info.len != probe.len
+            || !probe.base.same_file(info)
+            || revision.map_or(info.modified != probe.modified, |rev| {
+                rev != probe.base.revision
+            })
+    }
+
+    /// 接受批量读取的一项结果。仅在元数据无法区分版本时读取原始字节。
+    pub fn read(path: &Path, found: io::Result<Metadata>, probe: Option<DiskProbe>) -> Self {
+        Self(checked_metadata(found).and_then(|metadata| {
+            let revision = match (metadata, probe) {
+                (Some(info), Some(probe))
+                    if probe.len == info.len && probe.base.same_file(&info) =>
+                {
+                    Some(FileRevision::read_at(path, info)?)
+                }
+                _ => None,
+            };
+            Ok((metadata, revision))
+        }))
+    }
+}
+
+fn regular_file(metadata: &Metadata) -> io::Result<()> {
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            t!("editor-disk-not-file"),
+        ));
+    }
+    if metadata.cloud_placeholder {
+        return Err(io::Error::other(t!("editor-disk-offline")));
+    }
+    Ok(())
+}
+
+/// 输入来自 `symlink_metadata` 或其批量读取版本。悬空链接仍有目录项。
+fn checked_metadata(found: io::Result<Metadata>) -> io::Result<Option<Metadata>> {
+    match found {
+        Ok(info) => {
+            regular_file(&info)?;
+            Ok(Some(info))
         }
-        FileRevision::read(path, self.len).ok()
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -53,44 +108,76 @@ impl DiskProbe {
 pub enum DiskSync {
     /// 已经就地处理完。
     Done(DiskChange),
-    /// 要读文件（只读末尾追加的部分，或者整个重读）：在后台 [`Reread::read`]，读好后交给
+    /// 文件暂时不可用，正文和保存基线不变。
+    Unavailable(io::Error),
+    /// 要读文件（接入追加部分，或者整个重读）：在后台 [`Reread::read`]，读好后交给
     /// [`Document::apply_reread`]。
     Reread(Reread),
 }
 
-/// 一次要在后台执行的读取：文件路径、编码、发出时文档的版本号，以及试读追加部分时使用的内容
-/// 副本。
+/// 保存和只改编码都可能不递增正文修订号。三种重读只替换发起时的那份稿件。
+#[derive(Debug)]
+struct ReadOrigin {
+    id: DocumentId,
+    path: PathBuf,
+    revision: u64,
+    encoding: Encoding,
+    chosen: Option<Encoding>,
+    baseline: Option<DiskVersion>,
+    reviewed: Option<DiskVersion>,
+}
+
+impl ReadOrigin {
+    fn capture(doc: &Document, path: PathBuf) -> Box<Self> {
+        Box::new(Self {
+            id: doc.id,
+            path,
+            revision: doc.revision,
+            encoding: doc.encoding,
+            chosen: doc.chosen,
+            baseline: doc.disk_version,
+            reviewed: doc.reviewed,
+        })
+    }
+
+    fn matches(&self, doc: &Document) -> bool {
+        self.id == doc.id
+            && Some(&self.path) == doc.path.as_ref()
+            && self.revision == doc.revision
+            && self.encoding == doc.encoding
+            && self.chosen == doc.chosen
+            && self.baseline == doc.disk_version
+            && self.reviewed == doc.reviewed
+    }
+
+    fn load(&self) -> Result<Loaded, OpenError> {
+        load_chosen(
+            &self.path,
+            self.chosen,
+            self.encoding == Encoding::Binary,
+            self.encoding,
+        )
+    }
+}
+
+/// 后台读取任务，可能携带用于增量追加的内容副本。
 #[derive(Debug)]
 pub struct Reread {
-    path: PathBuf,
-    allow_binary: bool,
-    encoding: Encoding,
-    /// 用户选的编码（见 `Document::chosen`）：有时按它解码。
-    chosen: Option<Encoding>,
-    revision: u64,
+    origin: Box<ReadOrigin>,
     append: Option<append::Append>,
 }
 
 impl Reread {
-    /// 读取文件，在后台线程上调用；文件只在末尾追加了内容时只读取追加的部分，否则整个重读。
+    /// 后台核对原有字节，纯追加时复用原内容，否则整个重读。
     ///
     /// 耗时与文件大小成正比，发出读取时已备好追加部分的内容副本。
     pub fn read(self) -> DiskRead {
-        let Reread {
-            path,
-            allow_binary,
-            encoding,
-            chosen,
-            revision,
-            append,
-        } = self;
-        let outcome = match append.and_then(|a| a.read(&path)) {
+        let outcome = match self.append.and_then(|a| a.read(&self.origin.path)) {
             Some(appended) => Outcome::Appended(appended),
-            None => Outcome::Loaded(load_chosen(&path, chosen, allow_binary, encoding)),
+            None => Outcome::Loaded(self.origin.load()),
         };
         DiskRead {
-            path,
-            revision,
+            origin: self.origin,
             outcome,
         }
     }
@@ -98,8 +185,7 @@ impl Reread {
 
 /// 后台读好的文件内容，交给 [`Document::apply_reread`]。
 pub struct DiskRead {
-    path: PathBuf,
-    revision: u64,
+    origin: Box<ReadOrigin>,
     outcome: Outcome,
 }
 
@@ -107,28 +193,25 @@ pub struct DiskRead {
 /// [`Document::finish_reopen_with_encoding`]。
 #[derive(Debug)]
 pub struct EncodingReread {
-    path: PathBuf,
     encoding: Encoding,
-    revision: u64,
+    origin: Box<ReadOrigin>,
 }
 
 impl EncodingReread {
     /// 读取文件并按指定编码解码（耗时与文件大小成正比，在后台线程上调用）。
     pub fn read(self) -> EncodingRead {
         EncodingRead {
-            loaded: load_as(&self.path, self.encoding),
-            path: self.path,
+            loaded: load_as(&self.origin.path, self.encoding),
             encoding: self.encoding,
-            revision: self.revision,
+            origin: self.origin,
         }
     }
 }
 
 /// 按用户选择的编码读好的文件内容，见 [`EncodingReread`]。
 pub struct EncodingRead {
-    path: PathBuf,
     encoding: Encoding,
-    revision: u64,
+    origin: Box<ReadOrigin>,
     loaded: Result<Loaded, OpenError>,
 }
 
@@ -141,21 +224,16 @@ impl EncodingRead {
 
 /// 「使用磁盘版本」要在后台执行的读取和比较，见 [`Document::begin_take_disk_version`]。
 pub struct DiskTake {
-    path: PathBuf,
-    /// 发起时文档的编码：非 UTF-8 的文件按该编码重新解码。
-    encoding: Encoding,
-    /// 用户选的编码（见 `Document::chosen`）：有时按它解码。
-    chosen: Option<Encoding>,
+    origin: Box<ReadOrigin>,
     /// 发起时文档的内容；可以逐行比较、按一次编辑换上新内容时为 `Some`。
     current: Option<Rope>,
-    revision: u64,
+    draft: Option<Box<copy::Draft>>,
 }
 
 impl DiskTake {
     /// 读取文件，可以逐行比较时算出改动（耗时与文件大小成正比，在后台线程上调用）。
     pub fn read(self) -> DiskTaken {
-        let binary = self.encoding == Encoding::Binary;
-        let loaded = load_chosen(&self.path, self.chosen, binary, self.encoding);
+        let loaded = self.origin.load();
         let changes = match (&loaded, &self.current) {
             (Ok(fresh), Some(current))
                 if !matches!(fresh.encoding, Encoding::Lossy | Encoding::Binary) =>
@@ -174,9 +252,15 @@ impl DiskTake {
             }
             _ => None,
         };
+        let recovery = if loaded.is_ok() && changes.is_none() {
+            self.draft
+                .map(|draft| Box::new(draft.protect(&self.origin.path, self.origin.encoding)))
+        } else {
+            None
+        };
         DiskTaken {
-            path: self.path,
-            revision: self.revision,
+            recovery,
+            origin: self.origin,
             loaded,
             changes,
         }
@@ -185,11 +269,11 @@ impl DiskTake {
 
 /// 后台读好的磁盘版本，交给 [`Document::finish_take_disk_version`]。
 pub struct DiskTaken {
-    path: PathBuf,
-    revision: u64,
+    origin: Box<ReadOrigin>,
     loaded: Result<Loaded, OpenError>,
     /// 从发起时的内容到磁盘内容的逐行改动；无法逐行比较时为 `None`，整个重新读取。
     changes: Option<Vec<plinth_core::Change>>,
+    recovery: Option<Box<io::Result<SavedCopy>>>,
 }
 
 /// 后台读好的一个文件，见 [`Document::read_any`]。
@@ -220,15 +304,8 @@ enum OpenedContent {
 enum Outcome {
     /// 整个重读的内容。
     Loaded(Result<Loaded, OpenError>),
-    /// 只读了末尾追加的部分。
+    /// 核对原有字节后接入了末尾追加的部分。
     Appended(append::Appended),
-}
-
-impl DiskRead {
-    /// 读的时候目标路径和版本号是否与当前一致。
-    fn matches(&self, path: Option<&Path>, revision: u64) -> bool {
-        revision == self.revision && path == Some(self.path.as_path())
-    }
 }
 
 impl Document {
@@ -241,10 +318,45 @@ impl Document {
     /// 文档没有路径或只读、文本含当前编码无法表示的字符、原文件在打开后被其他程序
     /// 修改，或写入失败时返回 `std::io::Error`。
     pub fn save(&mut self) -> io::Result<()> {
-        self.save_current(true)
+        self.save_current(SaveTarget::Original, None)
     }
 
-    fn save_current(&mut self, same_file: bool) -> io::Result<()> {
+    /// 当前磁盘基线的原始字节版本，编辑内存稿件不会改变它。
+    pub fn disk_revision(&self) -> Option<FileRevision> {
+        self.disk_version.map(|v| v.revision)
+    }
+
+    /// 使用常规保存流程，发布之前额外复核调用方持有的恢复材料。
+    ///
+    /// # Errors
+    /// 与 [`Self::save`] 相同。额外复核失败时不发布新内容。
+    pub fn save_with_check(
+        &mut self,
+        check: impl Fn(&Path) -> io::Result<()> + Sync,
+    ) -> io::Result<()> {
+        self.save_current(SaveTarget::Original, Some(&check))
+    }
+
+    /// 用户确认重建后调用。只允许创建，不覆盖后来出现的同名文件。
+    /// 普通本地文件写完返回 `None`，其余返回与 [`Self::begin_save`] 相同的后台任务。
+    ///
+    /// # Errors
+    ///
+    /// 目标已存在、正在处理冲突或保存失败。
+    pub fn recreate(&mut self) -> io::Result<Option<SaveJob>> {
+        let job = self.prepare_save(SaveTarget::Recreate)?;
+        if job.is_none() {
+            self.save_current(SaveTarget::Recreate, None)?;
+        }
+        Ok(job)
+    }
+
+    fn save_current(
+        &mut self,
+        intent: SaveTarget,
+        check: Option<PublishCheck<'_>>,
+    ) -> io::Result<()> {
+        let intent = self.consume_overwrite(intent);
         let Some(path) = &self.path else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -258,26 +370,25 @@ impl Document {
 
         // 符号链接写入其指向的文件，不替换链接本身。
         let target = plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
-        let guarded = same_file && !self.is_large();
-        #[cfg(not(target_arch = "wasm32"))]
-        let guarded = guarded || (same_file && plinth_backend::is_remote(&target));
-        let result = self.write_content(&target, guarded);
-        if guarded && result.is_err() {
-            self.check_overwrite();
+        self.save_to(&target, intent, check)
+    }
+
+    fn save_to(
+        &mut self,
+        target: &Path,
+        intent: SaveTarget,
+        check: Option<PublishCheck<'_>>,
+    ) -> io::Result<()> {
+        let result = self.write_content(target, intent, check);
+        if intent != SaveTarget::Other && result.is_err() {
+            self.check_failed_save(target);
         }
-        let (written, revision) = result?;
-        self.disk_revision = revision;
-        self.reviewed = None;
-        self.history.mark_saved();
-        (self.disk_mtime, self.disk_len) = (written.modified, written.len);
-        self.disk_base = match &self.text {
-            Content::Rope(rope) if !matches!(self.encoding, Encoding::Lossy | Encoding::Binary) => {
-                Some(rope.to_string())
-            }
-            _ => None,
-        };
-        self.conflict = false;
-        self.disk_deleted = false;
+        let (written, revision, recovery) = result?;
+        self.last_recovery = recovery;
+        if matches!(intent, SaveTarget::Other | SaveTarget::Overwrite(_)) {
+            self.disk_edit = None;
+        }
+        self.mark_current_saved(written, revision);
         Ok(())
     }
 
@@ -290,33 +401,32 @@ impl Document {
     pub fn write_copy(&self, path: &Path) -> io::Result<()> {
         let target =
             plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        self.write_content(&target, false).map(drop)
+        self.write_content(&target, SaveTarget::Other, None)
+            .map(drop)
     }
 
     /// 把文档的内容按当前的编码写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。
     fn write_content(
         &self,
         target: &Path,
-        guarded: bool,
-    ) -> io::Result<(Metadata, Option<FileRevision>)> {
-        let written = match &self.text {
-            Content::Rope(rope) => {
-                let expected = if guarded {
-                    self.save_guard(target)?
-                } else {
-                    None
-                };
-                let validate = |path: &Path| match expected {
-                    Some(revision) if FileRevision::read(path, self.disk_len)? == revision => {
-                        Ok(())
-                    }
-                    None if SaveDestination::read(path)?.0.is_none() => Ok(()),
-                    _ => Err(version::changed()),
-                };
-                let (written, revision) =
-                    write_rope(target, rope, self.encoding, guarded.then_some(&validate))?;
-                return Ok((written, Some(revision)));
-            }
+        intent: SaveTarget,
+        check: Option<PublishCheck<'_>>,
+    ) -> io::Result<(Metadata, FileRevision, Option<SavedCopy>)> {
+        let destination = SaveDestination {
+            extra_check: check,
+            ..self.save_guard(target, intent)?
+        };
+        Self::write_snapshot(&self.text, self.encoding, target, destination)
+    }
+
+    fn write_snapshot(
+        text: &Content,
+        encoding: Encoding,
+        target: &Path,
+        destination: SaveDestination<'_>,
+    ) -> io::Result<(Metadata, FileRevision, Option<SavedCopy>)> {
+        match text {
+            Content::Rope(rope) => write_rope(target, rope, encoding, destination),
             Content::Large(large) => {
                 // 改动表中的片段引用原文件的字节范围；原文件被其他程序原地修改后，按这些范围
                 // 写出的内容是错误的。
@@ -324,22 +434,9 @@ impl Document {
                     return Err(io::Error::other(t!("editor-original-changed")));
                 }
 
-                // 片段引用原文件的字节范围，原地写入会在读取这些片段之前截断原文件。
-                let destination = SaveDestination::read(target)?;
-                // 远端大文件的片段来源是本机快照。校验远端原件并将同一份元数据传给发布步骤。
-                if guarded
-                    && let Some(found) = destination.0
-                    && (self.conflict || self.disk_differs(&found))
-                {
-                    return Err(version::changed());
-                }
-                write_large(target, large, self.encoding, destination)?
-                // 继续引用被替换掉的原文件（打开着的句柄仍指向原来的内容），与新文件内容相同：
-                // 重新打开要按文件大小重建行索引，同步保存在界面线程上执行（另存为、关闭前保存），
-                // 不在这里做。原文件占的磁盘空间在文档关闭或重新载入时释放。
+                write_large(target, large, encoding, destination)
             }
-        };
-        Ok((written, None))
+        }
     }
 
     /// 另存为：换成新路径（语言按新文件名重新识别）并保存。
@@ -350,29 +447,22 @@ impl Document {
     ///
     /// 与 [`Document::save`] 相同。
     pub fn save_as(&mut self, path: PathBuf) -> io::Result<()> {
-        let before = (
-            self.path.clone(),
-            self.highlighter.clone(),
-            self.editorconfig.clone(),
-        );
-        let mode = self.preview_mode();
-        let same_file = self.path.as_ref().is_some_and(|original| {
-            *original == path || crate::canonical_path(original) == crate::canonical_path(&path)
-        });
-        self.set_path(path);
-        let result = self.save_current(same_file);
-        if result.is_ok() {
-            self.disk_deleted = false;
-            self.show_markdown_after_path_change();
-        } else {
-            (self.path, self.highlighter, self.editorconfig) = before;
-            if self.preview_mode() != mode {
-                self.set_preview_mode(mode);
-            }
-            self.revision += 1;
-            self.columns = None;
+        // 选址或身份检查本身也可能失败，先消耗这次确认。
+        let original = self.consume_overwrite(SaveTarget::Original);
+        if let Some(reason) = self.unwritable_reason() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, reason));
         }
-        result
+        // 只有成功写入后才切换关联。核对目标期间仍然需要原路径来识别硬链接。
+        let target = crate::canonical_path(&path);
+        let intent = if self.shares_file(&target)? {
+            original
+        } else {
+            SaveTarget::Other
+        };
+        self.save_to(&target, intent, None)?;
+        self.set_path(path);
+        self.show_markdown_after_path_change();
+        Ok(())
     }
 
     /// 是否能不询问用户直接保存（自动保存）：磁盘文件自上次读写后没有被其他程序修改或删除，
@@ -390,10 +480,11 @@ impl Document {
 
     /// 仅筛选适合发起自动保存的文档。实际写入前仍需在工作区锁内核对正文。
     pub fn can_attempt_auto_save(&self) -> bool {
-        !self.conflict
+        !self.disk_deleted
+            && !self.in_conflict()
             && self.path.as_deref().is_some_and(|path| {
-                plinth_backend::fs::metadata(path)
-                    .is_ok_and(|metadata| !metadata.readonly && !self.disk_differs(&metadata))
+                matches!(SaveDestination::metadata(path), Ok(Some(metadata))
+                    if !metadata.readonly && !self.disk_differs(&metadata))
             })
     }
 
@@ -406,8 +497,8 @@ impl Document {
         let Some(path) = &self.path else {
             return false;
         };
-        self.disk_mtime.is_some()
-            && plinth_backend::fs::metadata(path).is_err_and(|e| plinth_backend::fs::is_absent(&e))
+        (self.disk_deleted || self.disk_mtime.is_some() || self.disk_version.is_some())
+            && matches!(SaveDestination::metadata(path), Ok(None))
     }
 
     /// 最近一次同步磁盘时是否确认该文件已从磁盘删除。
@@ -417,6 +508,12 @@ impl Document {
 
     /// 更新「文件已从磁盘删除」状态标记（由保存或同步状态更新）。
     pub fn set_disk_deleted(&mut self, deleted: bool) {
+        if deleted && self.overwrite_approved() {
+            // 已授权的原件不存在了。重建必须走独立的确认路径。
+            self.cancel_overwrite();
+            self.conflict = false;
+            self.reviewed = None;
+        }
         self.disk_deleted = deleted;
     }
 
@@ -426,12 +523,44 @@ impl Document {
     /// 系统），保存后同一秒内别的程序再写一次，修改时间可能不变，大小通常会变。最近一次读写时
     /// 文件还不存在（`disk_mtime` 为 `None`）而现在有了，也算不同。
     fn disk_differs(&self, metadata: &Metadata) -> bool {
-        metadata.modified != self.disk_mtime || metadata.len != self.disk_len
+        metadata.modified != self.disk_mtime
+            || metadata.len != self.disk_len
+            || (!self.conflict
+                && self
+                    .disk_version
+                    .is_some_and(|version| !version.same_file(metadata)))
     }
 
-    /// 磁盘文件是否已被其他程序修改，而文档也有未保存的修改，用户还没有决定保留哪一边。
+    fn same_saved_content(&self, info: &Metadata, revision: Option<FileRevision>) -> bool {
+        self.disk_len == info.len
+            && self
+                .disk_version
+                .is_some_and(|base| base.same_file(info) && Some(base.revision) == revision)
+    }
+
+    /// 本地与磁盘存在待确认的差异，包括撤销了已接受的外部修改。
     pub fn in_conflict(&self) -> bool {
-        self.conflict
+        // 确认删除后只能选择重建或关闭。保留原来的冲突标记，文件重现时仍须复核。
+        !self.disk_deleted
+            && (self.conflict || self.reverted_disk_edit())
+            && !self.overwrite_approved()
+    }
+
+    fn reverted_disk_edit(&self) -> bool {
+        self.disk_edit.as_ref().is_some_and(|edit| edit.undone)
+    }
+
+    /// 只有跨过合入外部正文的那一笔事务，才改变它的写回限制。
+    /// 撤销后另起编辑分支时重做栈会被丢弃，仍需保留限制。
+    pub(super) fn crossed_disk_edit(&mut self, version: u64, undo: bool) {
+        if let Some(edit) = &mut self.disk_edit
+            && edit.version == version
+        {
+            edit.undone = undo;
+            if !self.conflict {
+                self.reviewed = None;
+            }
+        }
     }
 
     /// 是否在保存时会覆盖其他程序对磁盘文件所做的修改：已经标记为冲突，或者磁盘文件自上次读写后
@@ -439,25 +568,48 @@ impl Document {
     ///
     /// 后一种情况同时标记为冲突。
     ///
-    /// 磁盘上已没有该文件、没有路径时返回 `false`：保存只会新建文件。
+    /// 没有待处理的冲突时，磁盘上已没有该文件、没有路径时返回 `false`。
     pub fn check_overwrite(&mut self) -> bool {
-        if self.conflict {
+        if self.overwrite_approved() {
+            if self.deleted_on_disk() {
+                self.set_disk_deleted(true);
+                return false;
+            }
+            if self
+                .path
+                .as_deref()
+                .is_some_and(|path| self.matches_saved_bytes(path))
+            {
+                return false;
+            }
+            self.cancel_overwrite();
+        }
+        if self.begin_conflict_review() {
             return true;
         }
         let Some(path) = &self.path else {
             return false;
         };
-        match plinth_backend::fs::metadata(path) {
-            Ok(metadata) if self.disk_differs(&metadata) || !self.matches_saved_bytes(path) => {
-                self.mark_conflict(&metadata);
+        // 访问失败时让写入前的复核报告具体错误，不能锁定一个从未读到的冲突版本。
+        if let Ok(Some(metadata)) = SaveDestination::metadata(path) {
+            self.disk_deleted = false;
+            if self.in_conflict() {
+                return true;
             }
-            Err(error) if !plinth_backend::fs::is_absent(&error) => {
-                self.reviewed = None;
-                self.conflict = true;
+            if !self.is_large() && metadata.len == self.disk_len {
+                let Ok(revision) = FileRevision::read_at(path, metadata) else {
+                    return false;
+                };
+                if self.same_saved_content(&metadata, Some(revision)) {
+                    self.disk_mtime = metadata.modified;
+                    return false;
+                }
+            } else if !self.disk_differs(&metadata) {
+                return false;
             }
-            _ => {}
+            self.mark_conflict(&metadata);
         }
-        self.conflict
+        self.in_conflict()
     }
 
     /// 解决冲突：换成磁盘上的内容，放弃未保存的修改。
@@ -479,17 +631,21 @@ impl Document {
     ///
     /// 文档没有路径时返回 `None`。
     pub fn begin_take_disk_version(&self) -> Option<DiskTake> {
+        self.prepare_disk_take(false)
+    }
+
+    /// 已保留独立副本的操作无需在后台另存一份；切换前仍须交回有效的副本回执。
+    pub fn prepare_disk_take(&self, kept_copy: bool) -> Option<DiskTake> {
         let path = self.path.clone()?;
         let current = match &self.text {
             Content::Rope(rope) if self.text_editable() => Some(rope.clone()),
             _ => None,
         };
+        let draft = (!kept_copy && self.is_dirty()).then(|| Box::new(copy::Draft::capture(self)));
         Some(DiskTake {
-            path,
-            encoding: self.encoding,
-            chosen: self.chosen,
+            draft,
+            origin: ReadOrigin::capture(self, path),
             current,
-            revision: self.revision,
         })
     }
 
@@ -506,85 +662,118 @@ impl Document {
         &mut self,
         taken: DiskTaken,
     ) -> Result<Option<bool>, OpenError> {
-        if self.revision != taken.revision || self.path.as_deref() != Some(taken.path.as_path()) {
+        self.finish_take_disk_version_with_copy(taken, None)
+    }
+
+    /// 「保留两份」已写出用户可见的本地稿。仅当它仍对应当前稿件时才可复用。
+    ///
+    /// # Errors
+    /// 读取失败、旧副本不再有效或无法保护不可撤销的本地稿时保留当前文档。
+    pub fn finish_take_disk_version_with_copy(
+        &mut self,
+        taken: DiskTaken,
+        kept: Option<&SavedCopy>,
+    ) -> Result<Option<bool>, OpenError> {
+        if !taken.origin.matches(self) {
             return Ok(None);
         }
         let loaded = taken.loaded?;
-        let Some(changes) = taken.changes.filter(|_| self.text_editable()) else {
+        let read = DiskVersion::new(&loaded.metadata, loaded.disk_revision);
+        let conflicts = self.conflict || self.reverted_disk_edit();
+        if conflicts && self.reviewed.is_some_and(|reviewed| reviewed != read) {
+            return Err(version::changed().into());
+        }
+        let changes = taken.changes.filter(|_| self.text_editable());
+        let needs_copy = changes.is_none() && self.is_dirty();
+        let recovery = if let Some(copy) = kept {
+            copy.verify_draft(self)?;
+            None
+        } else if needs_copy {
+            let copy = (*taken.recovery.ok_or_else(version::changed)?)?;
+            copy.verify_draft(self)?;
+            Some(copy)
+        } else {
+            None
+        };
+        read.verify(&taken.origin.path, loaded.metadata.len)?;
+        self.last_recovery = recovery;
+        let Some(changes) = changes else {
             self.replace_content(loaded);
             return Ok(Some(false));
         };
 
-        if !changes.is_empty() {
-            let before = self.selection;
-            let mapped = diff::map_positions(&changes, &[before.anchor, before.head]);
-            let after = Selection {
-                anchor: mapped[0],
-                head: mapped[1],
-            };
-            // 预览中的 SVG 暂时只读，`apply` 会忽略修改：替换内容时临时解除。
-            let readonly = std::mem::replace(&mut self.readonly, false);
-            self.apply_unlocked(Transaction::new(changes, before, after, EditKind::Other));
-            self.readonly = readonly;
-            self.selection = after.clamped(self.text.end_pos());
-        }
+        self.apply_disk_changes(changes);
         self.encoding = loaded.encoding;
         self.line_ending = loaded.line_ending;
-        self.disk_mtime = loaded.mtime;
-        self.disk_len = loaded.len;
-        self.disk_revision = loaded.disk_revision;
-        self.reviewed = None;
-        self.disk_base = match &self.text {
-            Content::Rope(rope) if !matches!(self.encoding, Encoding::Lossy | Encoding::Binary) => {
-                Some(rope.to_string())
-            }
-            _ => None,
-        };
-        self.history.mark_saved();
-        self.conflict = false;
-        self.disk_deleted = false;
+        self.mark_current_saved(loaded.metadata, loaded.disk_revision);
         Ok(Some(true))
+    }
+
+    /// 采用磁盘版本与三方合并都应能单独撤销，不能混入用户正在进行的编辑分组。
+    fn apply_disk_changes(&mut self, changes: Vec<plinth_core::Change>) {
+        if changes.is_empty() {
+            if self.reverted_disk_edit() {
+                self.disk_edit = None;
+            }
+            return;
+        }
+        let before = self.selection;
+        let mapped = diff::map_positions(&changes, &[before.anchor, before.head]);
+        let after = Selection {
+            anchor: mapped[0],
+            head: mapped[1],
+        };
+        self.history.seal();
+        // SVG 预览暂时只读，允许更新底层正文。
+        let readonly = std::mem::replace(&mut self.readonly, false);
+        self.apply_unlocked(Transaction::new(changes, before, after, EditKind::Other));
+        self.readonly = readonly;
+        self.selection = after.clamped(self.text.end_pos());
+        self.disk_edit = Some(DiskEdit {
+            version: self.history.seal(),
+            undone: false,
+        });
     }
 
     /// 当磁盘与本地存在并发修改时，基于最近一次本机基线尝试三方无损自动合并。
     ///
-    /// 若双方改动落在不同段落或改动内容完全一致，合并结果作为一次可撤销编辑合入当前缓冲区
-    /// 并保持未保存修改；若存在同一段落交叉修改，保留冲突标记返回 [`AutoMergeOutcome::Conflict`]。
+    /// 互不重叠的外部改动作为一次可撤销编辑合入。结果与磁盘一致时标为已保存，
+    /// 否则保留未保存修改。交叉修改或撤销了上次合入时保留冲突。
     ///
     /// # Errors
     ///
     /// 读取磁盘版本失败、文件变成二进制或超过大文件阈值时返回 [`OpenError`]。
     pub fn try_auto_merge_disk(&mut self) -> Result<AutoMergeOutcome, OpenError> {
-        let Some(base) = self.disk_base.clone() else {
+        if self.reverted_disk_edit() {
+            return Ok(AutoMergeOutcome::Conflict);
+        }
+        let Some(base) = self.disk_base.as_deref() else {
             return Ok(AutoMergeOutcome::Unavailable);
         };
         if !self.text_editable() {
             return Ok(AutoMergeOutcome::Unavailable);
         }
+        let disk = self.disk_snapshot()?;
+        if !disk.can_merge_into(self) {
+            return Ok(AutoMergeOutcome::Unavailable);
+        }
         let Some(mine) = self.text.rope().map(Rope::to_string) else {
             return Ok(AutoMergeOutcome::Unavailable);
         };
-        let disk = self.disk_snapshot()?;
 
-        match diff::merge3(&base, &mine, &disk.text) {
+        match diff::merge3(base, &mine, &disk.text) {
             diff::Merge3Result::Clean(merged) => {
+                if matches!(self.encoding, Encoding::Legacy(_))
+                    && self.encoding.encode(&merged).is_err()
+                {
+                    return Ok(AutoMergeOutcome::Unavailable);
+                }
                 let changes = if mine == merged {
                     Vec::new()
                 } else {
                     diff::line_changes(&mine, &merged)
                 };
-                if !changes.is_empty() {
-                    let before = self.selection;
-                    let mapped = diff::map_positions(&changes, &[before.anchor, before.head]);
-                    let after = Selection {
-                        anchor: mapped[0],
-                        head: mapped[1],
-                    };
-                    let readonly = std::mem::replace(&mut self.readonly, false);
-                    self.apply_unlocked(Transaction::new(changes, before, after, EditKind::Other));
-                    self.readonly = readonly;
-                    self.selection = after.clamped(self.text.end_pos());
-                }
+                self.apply_disk_changes(changes);
                 self.accept_disk_base(disk);
                 Ok(AutoMergeOutcome::Merged)
             }
@@ -602,6 +791,7 @@ impl Document {
     pub fn sync_with_disk(&mut self) -> Result<DiskChange, OpenError> {
         match self.check_disk() {
             DiskSync::Done(change) => Ok(change),
+            DiskSync::Unavailable(error) => Err(error.into()),
             DiskSync::Reread(reread) => self.apply_reread(reread.read()),
         }
     }
@@ -611,24 +801,51 @@ impl Document {
     ///
     /// 普通文本首次出现冲突时读取磁盘指纹，后续通知不能改变用户正在确认的版本。
     pub fn check_disk(&mut self) -> DiskSync {
-        let metadata = (self.path.as_ref()).and_then(|p| plinth_backend::fs::metadata(p).ok());
-        let revision = self
-            .disk_probe()
-            .and_then(|probe| probe.read(self.path.as_deref()?, metadata.as_ref()?));
-        self.check_disk_version(metadata.as_ref(), revision)
+        let Some(path) = self.path.as_deref() else {
+            return DiskSync::Done(DiskChange::Unchanged);
+        };
+        self.apply_disk_check(DiskCheck::read(
+            path,
+            plinth_backend::fs::symlink_metadata(path),
+            self.disk_probe(),
+        ))
     }
 
-    /// Pending, conflicted and lazily mapped files do not have a comparable text snapshot.
+    /// 应用后台检查的结果。只有确认不存在才进入删除状态。
+    pub fn apply_disk_check(&mut self, check: DiskCheck) -> DiskSync {
+        match check.0 {
+            Ok((metadata, revision)) => self.check_disk_version(metadata.as_ref(), revision),
+            Err(_) if self.pending || self.path.is_none() => DiskSync::Done(DiskChange::Unchanged),
+            Err(error) => {
+                self.disk_deleted = false;
+                DiskSync::Unavailable(error)
+            }
+        }
+    }
+
+    /// 尚未读入、已处于冲突中的文件没有可供本次核对的基线。
     pub fn disk_probe(&self) -> Option<DiskProbe> {
-        self.disk_revision?;
+        let base = self.disk_version?;
         (!self.pending && !self.conflict && self.unsupported.is_none()).then_some(DiskProbe {
+            base,
             modified: self.disk_mtime,
             len: self.disk_len,
         })
     }
 
-    /// 和 [`Document::check_disk`] 一样，但用调用方读好的文件元数据 `metadata`（文件不存在或
-    /// 无法访问时为 `None`），自身不访问磁盘。
+    /// 冲突比较页只核对用户看到的版本。其他文档仍使用原有监视策略。
+    pub fn review_probe(&self) -> Option<DiskProbe> {
+        if !self.in_conflict() {
+            return self.disk_probe();
+        }
+        Some(DiskProbe {
+            base: self.reviewed?,
+            modified: self.disk_mtime,
+            len: self.disk_len,
+        })
+    }
+
+    /// 使用调用方读好的元数据。只有确认不存在时才传 `None`。访问失败请使用 [`Document::apply_disk_check`]。
     pub fn check_disk_with(&mut self, metadata: Option<&Metadata>) -> DiskSync {
         self.check_disk_version(metadata, None)
     }
@@ -647,13 +864,16 @@ impl Document {
         }
 
         let Some(metadata) = metadata else {
-            if self.disk_mtime.is_some() && !self.disk_deleted {
-                self.disk_deleted = true;
+            if (self.disk_mtime.is_some() || self.disk_version.is_some()) && !self.disk_deleted {
+                self.set_disk_deleted(true);
                 return DiskSync::Done(DiskChange::Deleted);
             }
             return DiskSync::Done(DiskChange::Unchanged);
         };
         self.disk_deleted = false;
+        if let Err(error) = regular_file(metadata) {
+            return DiskSync::Unavailable(error);
+        }
 
         // 图片、工作簿、docx、EPUB、PDF 被其他程序修改：重新读取。递增 `revision` 使正在进行的
         // 那次读取结果被丢弃（见 `set_picture`、`set_table`），工作簿随后按新版本重新读
@@ -685,10 +905,15 @@ impl Document {
             return DiskSync::Done(DiskChange::Unchanged);
         }
 
+        if !self.conflict && self.same_saved_content(metadata, revision) {
+            // touch 或同步工具只更新了时间戳。保留正文、撤销历史和保存位置。
+            self.disk_mtime = metadata.modified;
+            return DiskSync::Done(DiskChange::Unchanged);
+        }
         let rewritten = !self.conflict
             && revision
-                .zip(self.disk_revision)
-                .is_some_and(|(now, saved)| now != saved);
+                .zip(self.disk_version)
+                .is_some_and(|(now, saved)| now != saved.revision);
         if !self.disk_differs(metadata) && !rewritten {
             return DiskSync::Done(DiskChange::Unchanged);
         }
@@ -700,22 +925,18 @@ impl Document {
         }
 
         DiskSync::Reread(Reread {
-            path,
-            allow_binary: self.encoding == Encoding::Binary,
-            encoding: self.encoding,
-            chosen: self.chosen,
-            revision: self.revision,
+            origin: ReadOrigin::capture(self, path),
             append: self.append_source(),
         })
     }
 
     /// 后台读回的 `reread` 是否仍然适用于当前文档：版本、路径都没变，也没有未保存的修改。
     pub fn accepts_reread(&self, reread: &DiskRead) -> bool {
-        reread.matches(self.path.as_deref(), self.revision) && !self.is_dirty()
+        reread.origin.matches(self) && !self.is_dirty()
     }
 
     /// 换上后台读好的内容 `reread`（见 [`Document::check_disk`]）：整个重读的返回
-    /// [`DiskChange::Reloaded`]，只读末尾追加部分的接上后返回 [`DiskChange::Appended`]。
+    /// [`DiskChange::Reloaded`]，只接入末尾追加部分的返回 [`DiskChange::Appended`]。
     ///
     /// 读取期间文档变了（编辑过、换了路径）时读好的内容不能用，返回 [`DiskChange::Unchanged`]。
     ///
@@ -728,7 +949,15 @@ impl Document {
         }
         match reread.outcome {
             Outcome::Loaded(loaded) => {
-                self.replace_content(loaded?);
+                let loaded = loaded?;
+                if loaded.encoding == Encoding::Lossy && self.encoding.writable() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        t!("editor-disk-lossy"),
+                    )
+                    .into());
+                }
+                self.replace_content(loaded);
                 Ok(DiskChange::Reloaded)
             }
             Outcome::Appended(appended) => {
@@ -775,9 +1004,8 @@ impl Document {
             return Err(t!("editor-large-utf8-only").to_owned());
         }
         Ok(EncodingReread {
-            path: path.clone(),
             encoding,
-            revision: self.revision,
+            origin: ReadOrigin::capture(self, path.clone()),
         })
     }
 
@@ -789,10 +1017,13 @@ impl Document {
     ///
     /// 读取失败时返回原因（显示给用户的文字），文档不变。
     pub fn finish_reopen_with_encoding(&mut self, read: EncodingRead) -> Result<bool, String> {
-        if self.revision != read.revision || self.path.as_deref() != Some(read.path.as_path()) {
+        if !read.origin.matches(self) {
             return Ok(false);
         }
         let loaded = read.loaded.map_err(|e| e.to_string())?;
+        DiskVersion::new(&loaded.metadata, loaded.disk_revision)
+            .verify(&read.origin.path, loaded.metadata.len)
+            .map_err(|e| e.to_string())?;
         self.replace_content(loaded);
         self.chosen = Some(read.encoding);
         Ok(true)
@@ -805,8 +1036,11 @@ impl Document {
         if !self.can_save_with(encoding) {
             return false;
         }
-        self.encoding = encoding;
-        self.chosen = self.chosen.map(|_| encoding);
+        if encoding != self.encoding {
+            self.cancel_overwrite();
+            self.encoding = encoding;
+            self.chosen = self.chosen.map(|_| encoding);
+        }
         true
     }
 
@@ -1033,16 +1267,8 @@ impl Document {
         self.clear_folds();
         self.encoding = loaded.encoding;
         self.line_ending = loaded.line_ending;
-        self.disk_mtime = loaded.mtime;
-        self.disk_len = loaded.len;
-        self.disk_revision = loaded.disk_revision;
-        self.reviewed = None;
-        self.disk_base = match &self.text {
-            Content::Rope(rope) if !self.readonly => Some(rope.to_string()),
-            _ => None,
-        };
-        self.conflict = false;
-        self.disk_deleted = false;
+        self.disk_edit = None;
+        self.mark_current_saved(loaded.metadata, loaded.disk_revision);
         self.detected_indent = indent::detect(&self.text);
         // 尚不含换行符的文件（例如新建的空文件）使用 `.editorconfig` 指定的换行风格。
         if let Some(eol) = self.editorconfig.end_of_line
@@ -1060,30 +1286,28 @@ impl Document {
 /// 修改时间早于实际内容，之后的磁盘同步仍能发现这次修改。
 fn load_as(path: &Path, encoding: Encoding) -> Result<Loaded, OpenError> {
     let mut opened = plinth_backend::fs::open(path, 0)?;
-    let mtime = opened.metadata.modified;
+    let metadata = opened.metadata;
     if opened.metadata.len > OPEN_LIMIT {
         return Err(OpenError::TooLarge(opened.metadata.len));
     }
     if opened.metadata.len > LARGE_FILE {
         if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
-            let size = opened.metadata.len;
             let large = open_large(path, opened, None)?;
             let encoding = if large.is_utf8() {
                 encoding
             } else {
                 Encoding::Lossy
             };
-            return Ok(loaded_large(large, encoding, mtime, size));
+            return Ok(loaded_large(large, encoding, metadata, None));
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(codec) = legacy_large::supported(encoding) {
-            let size = opened.metadata.len;
-            let (large, damaged) = legacy_large::decode(opened, codec, None)?;
+            let (large, damaged, revision) = legacy_large::decode(opened, codec, None)?;
             return Ok(loaded_large(
                 large,
                 if damaged { Encoding::Lossy } else { encoding },
-                mtime,
-                size,
+                metadata,
+                Some(revision),
             ));
         }
     }
@@ -1104,9 +1328,11 @@ fn load_as(path: &Path, encoding: Encoding) -> Result<Loaded, OpenError> {
         line_ending: LineEnding::detect(&rope),
         text: Content::Rope(rope),
         encoding: if damaged { Encoding::Lossy } else { encoding },
-        mtime,
-        len: bytes.len() as u64,
-        disk_revision: Some(FileRevision::of(&bytes)),
+        metadata: Metadata {
+            len: bytes.len() as u64,
+            ..metadata
+        },
+        disk_revision: FileRevision::of(&bytes),
     })
 }
 
@@ -1142,7 +1368,7 @@ fn load_with(
 ) -> Result<Loaded, OpenError> {
     let mut opened = plinth_backend::fs::open(path, BINARY_SNIFF)?;
     let size = opened.metadata.len;
-    let mtime = opened.metadata.modified;
+    let metadata = opened.metadata;
     if let Some(progress) = progress {
         progress.begin(size);
     }
@@ -1170,21 +1396,26 @@ fn load_with(
         #[cfg(not(target_arch = "wasm32"))]
         if encoding == Encoding::Lossy {
             let mut raw = plinth_backend::fs::open(path, 0)?;
-            if raw.metadata.len == size && raw.metadata.modified == mtime {
+            if raw.metadata == metadata {
                 let codec = legacy_large::supported(prefer).or_else(|| {
                     plinth_search::text::detect_large_gb18030(&mut raw, &|| Ok(()))
                         .ok()
                         .flatten()
                 });
                 if let Some(codec) = codec {
-                    let (decoded, damaged) = legacy_large::decode(raw, codec, None)?;
+                    let (decoded, damaged, revision) = legacy_large::decode(raw, codec, None)?;
                     if !damaged {
-                        return Ok(loaded_large(decoded, Encoding::Legacy(codec), mtime, size));
+                        return Ok(loaded_large(
+                            decoded,
+                            Encoding::Legacy(codec),
+                            metadata,
+                            Some(revision),
+                        ));
                     }
                 }
             }
         }
-        return Ok(loaded_large(large, encoding, mtime, size));
+        return Ok(loaded_large(large, encoding, metadata, None));
     }
 
     // 合法的 UTF-8 边读边建 rope，内存中不会同时存在整个文件的另一份副本；BOM 的处理与
@@ -1225,8 +1456,10 @@ fn load_with(
                     Rope::from_str(&String::from_utf8_lossy(&bytes)),
                     Encoding::Binary,
                 )
-            } else if let Encoding::Legacy(_) = prefer {
-                // 用户指定了编码：按该编码解码，无法解码的字节替换为 U+FFFD（文档只读）。
+            } else if let Encoding::Legacy(_) = prefer
+                && encoding_rs::Encoding::for_bom(&bytes).is_none()
+            {
+                // 旧编码只作无 BOM 时的偏好，不能掩盖新文件明确标记的编码和解码错误。
                 let (text, damaged) = charset::decode_as(&bytes, prefer);
                 (
                     Rope::from_str(&text),
@@ -1246,38 +1479,17 @@ fn load_with(
         text: Content::Rope(rope),
         encoding,
         line_ending,
-        mtime,
-        len: size,
-        disk_revision: Some(disk_revision),
+        metadata,
+        disk_revision,
     })
 }
 
 /// 把 `write` 写出的内容原子地保存到 `path`，返回写入后的文件信息，见 [`plinth_backend::fs::save`]。
 ///
-/// `bom` 为 `true` 时先写入 UTF-8 BOM；`in_memory` 为 `true` 时写出的内容全部在内存中，改名替换
-/// 不可行或会改变文件属性的情况改为原地写入。WSL 发行版中的文件经 Windows 改名替换会丢失 Linux
-/// 权限和属主：内存中的内容原地写入，大文件由发行版把权限复制到临时文件。
-///
 /// # Errors
 ///
 /// 目标文件只读、改名替换会改变文件身份，或写入失败时返回 `std::io::Error`。
 pub(super) fn write_atomic(
-    path: &Path,
-    bom: bool,
-    in_memory: bool,
-    before_publish: Option<plinth_backend::fs::BeforePublish<'_>>,
-    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-) -> io::Result<Metadata> {
-    let options = SaveOptions {
-        bom,
-        in_memory,
-        before_publish,
-        ..SaveOptions::default()
-    };
-    save_with_options(path, &options, write)
-}
-
-fn save_with_options(
     path: &Path,
     options: &SaveOptions<'_>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
@@ -1296,6 +1508,18 @@ fn save_with_options(
             path = path.display().to_string(),
             error = error.to_string()
         ))),
+        Err(SaveError::Unconfirmed(_)) => Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            t!("editor-remote-save-unconfirmed"),
+        )),
+        Err(SaveError::Io(error))
+            if plinth_backend::is_remote(path) && error.kind() == io::ErrorKind::Unsupported =>
+        {
+            Err(io::Error::new(
+                error.kind(),
+                t!("editor-remote-save-unsupported"),
+            ))
+        }
         Err(SaveError::Io(error)) => Err(error),
     }
 }
@@ -1337,63 +1561,120 @@ fn large_encoding(encoding: Encoding) -> bool {
     return false;
 }
 
-fn loaded_large(large: LargeText, encoding: Encoding, mtime: Option<Stamp>, len: u64) -> Loaded {
+fn loaded_large(
+    large: LargeText,
+    encoding: Encoding,
+    metadata: Metadata,
+    source: Option<FileRevision>,
+) -> Loaded {
     let line_ending = if large.is_crlf() {
         LineEnding::CrLf
     } else {
         LineEnding::Lf
     };
     Loaded {
+        disk_revision: source.unwrap_or_else(|| large.original_revision()),
         text: Content::Large(Box::new(large)),
-        disk_revision: None,
         encoding,
         line_ending,
-        mtime,
-        len,
+        metadata,
     }
 }
 
-/// Snapshot the real destination. A transcoded large buffer points to a scratch file.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct SaveDestination(Option<Metadata>);
+type PublishCheck<'a> = &'a (dyn Fn(&Path) -> io::Result<()> + Sync);
 
-impl SaveDestination {
-    fn read(path: &Path) -> io::Result<Self> {
-        match plinth_backend::fs::metadata(path) {
-            Ok(metadata) => Ok(Self(Some(metadata))),
-            Err(error) if plinth_backend::fs::is_absent(&error) => Ok(Self(None)),
-            Err(error) => Err(error),
-        }
+/// 目标身份取自准备保存时。覆盖所依据的字节必须来自打开、上次保存或明确确认。
+#[derive(Clone, Copy)]
+struct SaveDestination<'a> {
+    extra_check: Option<PublishCheck<'a>>,
+    create_new: bool,
+    preserve: bool,
+    metadata: Option<Metadata>,
+    revision: Option<FileRevision>,
+}
+
+impl SaveDestination<'_> {
+    fn remote_version(self) -> Option<(Metadata, [u8; 32])> {
+        self.metadata
+            .zip(self.revision)
+            .map(|(meta, rev)| (meta, rev.sha256()))
+    }
+
+    fn metadata(path: &Path) -> io::Result<Option<Metadata>> {
+        checked_metadata(plinth_backend::fs::symlink_metadata(path))
     }
 
     fn check(self, path: &Path) -> io::Result<()> {
-        if Self::read(path)? != self {
-            return Err(io::Error::other(t!("editor-original-changed")));
+        // 独占新建由最终发布操作保证，在客户端检查无法消除远端写入竞争。
+        if self.create_new {
+            return Ok(());
         }
-        Ok(())
+        if Self::metadata(path)? != self.metadata {
+            return Err(version::changed());
+        }
+        match (self.revision, self.metadata) {
+            (Some(revision), Some(metadata)) => revision.verify_at(path, metadata),
+            (None, None) => Ok(()),
+            _ => Err(version::changed()),
+        }
     }
+}
+
+// 输出正文的编码规则必须与查找可复用草稿时使用的规则相同。BOM 由调用者处理。
+fn write_large_body(large: &LargeText, encoding: Encoding, out: &mut dyn Write) -> io::Result<()> {
+    #[cfg(target_arch = "wasm32")]
+    let _ = encoding;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(codec) = legacy_large::supported(encoding) {
+        return large.write_chunks(|chunk| legacy_large::encode(out, codec, chunk));
+    }
+    large.write_to(out)
 }
 
 fn write_large(
     target: &Path,
     large: &LargeText,
     encoding: Encoding,
-    destination: SaveDestination,
-) -> io::Result<Metadata> {
-    destination.check(target)?;
-    let validate = |path: &Path| destination.check(path);
+    destination: SaveDestination<'_>,
+) -> io::Result<(Metadata, FileRevision, Option<SavedCopy>)> {
+    use sha2::{Digest, Sha256};
+
+    // 保存回执只接受实际输出的字节，不重新读取可能已被再次替换的路径作为基线。
+    struct Output<'a> {
+        writer: &'a mut dyn Write,
+        hash: &'a mut Sha256,
+    }
+    impl Write for Output<'_> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let n = self.writer.write(bytes)?;
+            self.hash.update(&bytes[..n]);
+            Ok(n)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.writer.flush()
+        }
+    }
+    let mut hash = Sha256::new();
+    let recovery = destination.protect(target)?;
+    let validate = |path: &Path| destination.before_publish(path, recovery.as_ref());
     let options = SaveOptions {
+        create_new: destination.create_new,
+        remote_version: destination.remote_version(),
         bom: encoding == Encoding::Utf8Bom,
         before_publish: Some(&validate),
         ..SaveOptions::default()
     };
-    save_with_options(target, &options, |out| {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(codec) = legacy_large::supported(encoding) {
-            return large.write_chunks(|chunk| legacy_large::encode(out, codec, chunk));
-        }
-        large.write_to(out)
-    })
+    if options.bom {
+        hash.update(UTF8_BOM);
+    }
+    let written = write_atomic(target, &options, |writer| {
+        let mut out = Output {
+            writer,
+            hash: &mut hash,
+        };
+        write_large_body(large, encoding, &mut out)
+    })?;
+    Ok((written, FileRevision::from_digest(hash), recovery))
 }
 
 /// 把 `rope` 按编码 `encoding` 写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。
@@ -1404,17 +1685,31 @@ fn write_rope(
     target: &Path,
     rope: &Rope,
     encoding: Encoding,
-    validate: Option<plinth_backend::fs::BeforePublish<'_>>,
-) -> io::Result<(Metadata, FileRevision)> {
-    if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
-        let bom = encoding == Encoding::Utf8Bom;
-        let written = write_atomic(target, bom, true, validate, |out| {
+    destination: SaveDestination<'_>,
+) -> io::Result<(Metadata, FileRevision, Option<SavedCopy>)> {
+    // 旧编码可能无法表示新稿。先确认能编码，避免每次重试都留下无用的恢复副本。
+    let encoded = if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
+        None
+    } else {
+        Some(encoding.encode_for_save(&rope.to_string())?)
+    };
+    let recovery = destination.protect(target)?;
+    let validate = |path: &Path| destination.before_publish(path, recovery.as_ref());
+    let options = SaveOptions {
+        create_new: destination.create_new,
+        remote_version: destination.remote_version(),
+        bom: encoding == Encoding::Utf8Bom,
+        in_memory: true,
+        before_publish: Some(&validate),
+        ..SaveOptions::default()
+    };
+    let Some(bytes) = encoded else {
+        let written = write_atomic(target, &options, |out| {
             rope.chunks()
                 .try_for_each(|chunk| out.write_all(chunk.as_bytes()))
         })?;
-        return Ok((written, FileRevision::utf8(rope, bom)));
-    }
-    let bytes = encoding.encode_for_save(&rope.to_string())?;
-    let written = write_atomic(target, false, true, validate, |out| out.write_all(&bytes))?;
-    Ok((written, FileRevision::of(&bytes)))
+        return Ok((written, FileRevision::utf8(rope, options.bom), recovery));
+    };
+    let written = write_atomic(target, &options, |out| out.write_all(&bytes))?;
+    Ok((written, FileRevision::of(&bytes), recovery))
 }

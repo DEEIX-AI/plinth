@@ -1,6 +1,6 @@
 //! iCloud status for the visible file tree. File metadata is read on a worker.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use web_time::{Duration, Instant};
 
 use plinth_i18n::t;
@@ -15,28 +15,20 @@ use super::*;
 pub(crate) enum CloudStatus {
     OnlineOnly,
     Downloading,
-    Uploading,
-    Failed,
 }
 
 impl CloudStatus {
-    pub(crate) fn transferring(self) -> bool {
-        matches!(self, Self::Downloading | Self::Uploading)
-    }
-
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::OnlineOnly => t!("workspace-icloud-online-only"),
             Self::Downloading => t!("workspace-icloud-downloading"),
-            Self::Uploading => t!("workspace-icloud-uploading"),
-            Self::Failed => t!("workspace-icloud-error"),
         }
     }
 }
 
 #[derive(Default)]
 pub(crate) struct CloudRows {
-    statuses: HashMap<PathBuf, CloudStatus>,
+    placeholders: HashSet<PathBuf>,
     next_badge_frame: Option<Instant>,
     #[cfg(target_os = "macos")]
     probe: Probe,
@@ -46,16 +38,17 @@ impl App {
     fn cloud_rows_active(&self) -> bool {
         self.window.focused
             && !self.unseen()
-            && self.sidebar_open()
+            && (self.sidebar_open() || self.panels.sidebar.peek)
             && self.panels.sidebar.view == crate::layout::SidebarView::Files
             && self.notebook_sidebar()
+            && !self.sidebar_flat_list()
     }
 
-    /// 传输可能持续数分钟。只刷新可见的进度环，失焦暂停轮询时也暂停动画。
+    /// 只在主动打开云端文件时刷新可见的进度环，窗口失焦时暂停。
     pub(in crate::app) fn cloud_badge_tick(&mut self, now: Instant) -> Option<Instant> {
         const INTERVAL: Duration = Duration::from_millis(50);
         let transferring = |(badge, status): &(Rect, CloudStatus)| {
-            badge.w > 0.0 && badge.h > 0.0 && status.transferring()
+            badge.w > 0.0 && badge.h > 0.0 && *status == CloudStatus::Downloading
         };
         if !self.hits.cloud_badges.iter().any(transferring)
             || !self.cloud_rows_active()
@@ -88,16 +81,17 @@ impl App {
     }
 
     pub(crate) fn cloud_status(&self, path: &Path) -> Option<CloudStatus> {
-        let status = *self.panels.tree.cloud.statuses.get(path)?;
-        if status == CloudStatus::OnlineOnly
-            && self
-                .editor
-                .active()
-                .is_some_and(|doc| doc.path.as_deref() == Some(path) && doc.is_pending())
-        {
+        if !self.panels.tree.cloud.placeholders.contains(path) {
+            return None;
+        }
+        if self.editor.active().is_some_and(|doc| {
+            doc.path.as_deref() == Some(path)
+                && doc.is_pending()
+                && self.disk.loads.tickets.is_waiting(&doc.id)
+        }) {
             return Some(CloudStatus::Downloading);
         }
-        Some(status)
+        Some(CloudStatus::OnlineOnly)
     }
 }
 
@@ -108,6 +102,10 @@ use polling::Probe;
 
 #[cfg(not(target_os = "macos"))]
 impl App {
+    pub(crate) fn cloud_upload_issue(&self) -> Option<&Path> {
+        None
+    }
+
     pub(in crate::app) fn cloud_rows_tick(&mut self, _: Instant) -> Option<Instant> {
         None
     }

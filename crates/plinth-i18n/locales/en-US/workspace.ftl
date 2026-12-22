@@ -149,8 +149,7 @@ workspace-hide-from-list = Remove from List
 workspace-hidden-toast = Removed “{ $name }” from the workspace list (local files untouched)
 workspace-icloud-online-only = In iCloud only. Downloads when opened.
 workspace-icloud-downloading = Downloading from iCloud
-workspace-icloud-uploading = Uploading to iCloud
-workspace-icloud-error = iCloud sync needs attention
+workspace-icloud-upload-issue = iCloud couldn’t upload “{ $name }”. Check its status in Finder.
 workspace-library-create-failed = Could not create the note: { $error }
 workspace-start-open-folder = Open…
 workspace-start-empty = No recent items
@@ -568,6 +567,7 @@ workspace-stdin-truncated = Only the first { $size } MB of standard input was re
 workspace-backup-locked = This folder is open in another Plinth window; unsaved changes in this window won’t be backed up automatically
 workspace-backup-unreadable = Some drafts could not be restored. Check the backup files at { $paths }.
 workspace-backup-interrupted = The backup task stopped before confirming the write.
+workspace-backup-unavailable = The draft backup is unavailable. Keep the tab open and try saving a copy.
 workspace-backup-failed = Couldn’t back up unsaved changes: { $error }
 workspace-notebook-more-folders = More Folders…
 workspace-search-scope-name = File name
@@ -601,7 +601,7 @@ properties-conversion-resets = Requires resetting the value
 
 workspace-reload-all-detail = { $count } open files have unsaved changes. Reloading will discard those changes.
 workspace-reload-all-discard = Discard Changes and Reload
-workspace-save-all-conflicts = { $count } files have conflicts. Resolve them before saving.
+workspace-save-all-conflicts = Skipped { $count } files because they changed or are missing on disk. Review them before saving.
 
 workspace-picker-path-not-found = The file does not exist at that path
 

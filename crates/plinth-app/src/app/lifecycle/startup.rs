@@ -226,6 +226,8 @@ impl App {
             disk: crate::app::workspace::DiskState {
                 watcher: None,
                 extra_watchers: Vec::new(),
+                #[cfg(not(target_arch = "wasm32"))]
+                single_watch: None,
                 solo: false,
                 open_alone: None,
                 changes_due: None,

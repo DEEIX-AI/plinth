@@ -31,7 +31,7 @@ pub use matcher::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use query::{Filter, GlobError, Query};
 pub use queue::SearchQueue;
-pub use scan::{search_file, search_local_file};
+pub use scan::{LocalMatches, search_file, search_local_file, search_local_versioned};
 #[cfg(not(target_arch = "wasm32"))]
 pub use walk::{
     DEPENDENCY_FOLDERS, MATCHER_DIRS, Probe, dependency_folders, descend, gather, is_listed_file,

@@ -15,6 +15,8 @@ pub struct LinkRewritePlan {
     pub(crate) root: PathBuf,
     pub(crate) old_path: PathBuf,
     pub(crate) new_path: PathBuf,
+    pub(crate) destination: Option<plinth_backend::fs::Metadata>,
+    pub(crate) index: Vec<PathBuf>,
     pub(crate) edits: Vec<LinkRewriteFile>,
 }
 
@@ -146,6 +148,20 @@ impl App {
                 return;
             }
         };
+        // 确认期间即使原文未变，移动目标或用于消歧的其他笔记也可能已变。
+        let mut report = super::scan::ScanReport::default();
+        let destination = plinth_backend::fs::symlink_metadata(&plan.new_path).ok();
+        if destination.is_none_or(|meta| meta.is_symlink() || meta.cloud_placeholder)
+            || destination != plan.destination
+            || super::scan::visible_note_paths(&plan.root, &mut report) != plan.index
+            || !report.complete()
+        {
+            self.notify(
+                NoticeKind::Warning,
+                t!("workspace-links-skipped", files = total),
+            );
+            return;
+        }
         let mut updated_files = 0usize;
         let mut updated_links = 0usize;
 

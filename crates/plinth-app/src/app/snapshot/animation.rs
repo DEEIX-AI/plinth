@@ -15,32 +15,31 @@ fn idle_redraw_stops_when_a_cloud_transfer_loses_focus() {
     app.config.ui_animations = Some(true);
     let badge = Rect::new(24.0, 32.0, 16.0, 18.0);
     let now = web_time::Instant::now();
-    for status in [CloudStatus::Uploading, CloudStatus::Downloading] {
-        app.window.focused = true;
-        app.frame.dirty = false;
-        app.frame.damage = FrameDamage::Idle;
-        app.hits.cloud_badges = vec![
-            (badge, status),
-            (Rect::default(), status),
-            (Rect::new(24.0, 64.0, 16.0, 18.0), CloudStatus::OnlineOnly),
-        ];
-        let due = app.cloud_badge_tick(now).expect("visible transfer");
-        assert!(due > now && !app.frame.dirty);
-        assert!(app.cloud_badge_tick(due).unwrap() > due);
-        assert!(matches!(&app.frame.damage, FrameDamage::Partial(rects) if rects == &[badge]));
+    let status = CloudStatus::Downloading;
+    app.window.focused = true;
+    app.frame.dirty = false;
+    app.frame.damage = FrameDamage::Idle;
+    app.hits.cloud_badges = vec![
+        (badge, status),
+        (Rect::default(), status),
+        (Rect::new(24.0, 64.0, 16.0, 18.0), CloudStatus::OnlineOnly),
+    ];
+    let due = app.cloud_badge_tick(now).expect("visible transfer");
+    assert!(due > now && !app.frame.dirty);
+    assert!(app.cloud_badge_tick(due).unwrap() > due);
+    assert!(matches!(&app.frame.damage, FrameDamage::Partial(rects) if rects == &[badge]));
 
-        app.window.focused = false;
-        app.frame.dirty = false;
-        app.schedule_frame(due);
-        assert!(app.frame.next_frame.is_none(), "{status:?}");
-        assert!(app.cloud_badge_tick(due + Duration::from_secs(1)).is_none());
-        assert!(!app.frame.dirty);
-    }
+    app.window.focused = false;
+    app.frame.dirty = false;
+    app.schedule_frame(due);
+    assert!(app.frame.next_frame.is_none());
+    assert!(app.cloud_badge_tick(due + Duration::from_secs(1)).is_none());
+    assert!(!app.frame.dirty);
     app.window.focused = true;
     app.config.ui_animations = Some(false);
     assert!(app.cloud_badge_tick(now).is_none());
     app.config.ui_animations = Some(true);
-    app.hits.cloud_badges.clear();
+    app.hits.cloud_badges = vec![(badge, CloudStatus::OnlineOnly)];
     assert!(app.cloud_badge_tick(now).is_none());
 }
 

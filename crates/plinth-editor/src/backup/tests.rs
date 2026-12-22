@@ -25,6 +25,24 @@ fn type_into(doc: &mut Document, at: usize, text: &str) {
 }
 
 #[test]
+fn failure_recovery_missing_legacy_mtime_is_not_permission_to_recreate() {
+    let dir = scratch("missing-without-mtime");
+    let file = dir.join("note.md");
+    let slot = Backups::new(&dir, None);
+    fs::create_dir_all(slot.dir()).unwrap();
+    let path = Json::String(file.to_string_lossy().into_owned()).compact();
+    let header = format!("{MAGIC}{{\"head\":0,\"anchor\":0,\"path\":{path}}}\nold draft");
+    fs::write(slot.file_for_path(&file), header).unwrap();
+    let mut next = Editor::default();
+    let (index, _) = next.restore_backup(&slot.read_all()[0]).unwrap();
+    let doc = &mut next.documents[index];
+    assert!(doc.save().is_err());
+    assert!(!file.exists() && doc.is_dirty() && doc.deleted_on_disk());
+    doc.recreate().unwrap();
+    assert_eq!(fs::read(file).unwrap(), b"old draft");
+}
+
+#[test]
 fn folder_keys_stay_the_same_across_versions() {
     // 备份子目录以它命名：值变了，升级前留下的备份就找不到了。
     assert_eq!(
@@ -121,6 +139,28 @@ fn only_one_plinth_owns_a_folders_backups() {
 }
 
 #[test]
+fn failure_recovery_leaves_unrelated_files_in_the_backup_folder_alone() {
+    let dir = scratch("backup-unrelated");
+    let slot = Backups::new(&dir, None);
+    let _lock = slot.lock().unwrap();
+    fs::create_dir_all(slot.dir()).unwrap();
+    let files = [".DS_Store", "readme", "other.tmp"];
+    for name in files {
+        fs::write(slot.dir().join(name), b"unrelated").unwrap();
+    }
+    let mut unreadable = Vec::new();
+    assert!(slot.read_for_restore(&mut unreadable).is_empty());
+    for name in files {
+        assert_eq!(
+            fs::read(slot.dir().join(name)).unwrap_or_default(),
+            b"unrelated",
+            "{name}"
+        );
+    }
+    assert!(unreadable.is_empty());
+}
+
+#[test]
 fn leftover_temp_files_and_bad_headers_are_skipped() {
     let dir = scratch("bad");
     let folder = dir.join("src");
@@ -141,8 +181,15 @@ fn leftover_temp_files_and_bad_headers_are_skipped() {
     let mut good = fs::read(&snapshot.file).unwrap();
     good.truncate(good.len() - 3);
     fs::write(&tmp, &good).unwrap();
-    assert_eq!(backups.read_all().len(), 1, "只认改好名的那一份");
-    assert!(!tmp.exists(), "留下的临时文件读的时候删掉");
+    let mut incomplete = Vec::new();
+    assert_eq!(
+        backups.read_for_restore(&mut incomplete).len(),
+        1,
+        "只认改好名的那一份"
+    );
+    assert!(!tmp.exists());
+    assert_eq!(incomplete.len(), 1);
+    assert_eq!(fs::read(&incomplete[0]).unwrap(), good);
 
     // 头中的日期损坏：转换为 `SystemTime` 会溢出。读备份在每次启动时执行，不能 panic。
     fs::write(
@@ -209,9 +256,10 @@ fn files_changed_or_gone_meanwhile_are_still_restored() {
     assert_eq!(doc.path.as_deref(), Some(gone.as_path()));
     assert_eq!(doc.text().rope().unwrap(), "kept x\n");
     assert!(doc.is_dirty());
-    // 已删除的文件（例如期间切换了分支）不由自动保存重建，用户手动保存时才写入。
+    // 已删除的文件（例如期间切换了分支）只在确认重建时写入。
     assert!(doc.deleted_on_disk() && !doc.can_save_quietly());
-    doc.save().unwrap();
+    assert!(doc.save().is_err() && !gone.exists());
+    assert!(doc.recreate().unwrap().is_none());
     assert!(!doc.deleted_on_disk() && doc.can_save_quietly());
     assert_eq!(fs::read_to_string(&gone).unwrap(), "kept x\n");
 
@@ -252,11 +300,16 @@ fn unresolved_conflicts_survive_a_restart() {
     assert!(next.documents[a].in_conflict());
     assert!(!next.documents[a].can_save_quietly());
 
-    // 选择保留以后再备份：不再记为冲突。
-    next.documents[a].keep_mine();
+    // 未兑现的覆盖授权不能跨重启生效。
+    assert!(next.documents[a].keep_mine());
     let snapshot = backups.snapshot(&next.documents[a], "", 0).unwrap();
     snapshot.write().unwrap();
-    assert!(!backups.read_all()[0].conflict);
+    let read = backups.read_all();
+    assert!(read[0].conflict);
+    let mut restarted = Editor::default();
+    let (i, conflict) = restarted.restore_backup(&read[0]).unwrap();
+    assert!(conflict && restarted.documents[i].in_conflict());
+    assert!(!restarted.documents[i].can_save_quietly());
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -346,7 +399,8 @@ fn encoding_and_line_endings_survive_a_restore() {
     let doc = &mut next.documents[i];
     assert_eq!(doc.encoding, encoding);
     assert_eq!(doc.line_ending, LineEnding::CrLf);
-    doc.save().unwrap();
+    assert!(doc.save().is_err() && !file.exists());
+    assert!(doc.recreate().unwrap().is_none());
     let (expected, _, _) = encoding_rs::GBK.encode("改：你好，世界。这是一段用 GBK 写的中文。\r\n");
     assert_eq!(fs::read(&file).unwrap(), &*expected);
 
@@ -402,4 +456,25 @@ fn restore_checks_the_pre_exit_file_even_if_its_timestamp_survives() {
     assert_eq!(legacy.documents[i].text().rope().unwrap(), "my one\n");
     assert!(!legacy.documents[i].can_save_quietly());
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn io_policy_restored_format_request_cannot_silently_reencode_external_text() {
+    let dir = scratch("backup-format-conflict");
+    let file = dir.join("note.txt");
+    fs::write(&file, "base").unwrap();
+    let backups = Backups::new(&dir.join("backups"), None);
+    let mut editor = Editor::default();
+    editor.open(&file);
+    let doc = &mut editor.documents[0];
+    type_into(doc, 0, "mine ");
+    assert!(doc.set_save_encoding(Encoding::Utf8Bom));
+    backups.snapshot(doc, "", 0).unwrap().write().unwrap();
+    fs::write(&file, "mine base").unwrap();
+    let mut next = Editor::default();
+    let (i, conflict) = next.restore_backup(&backups.read_all()[0]).unwrap();
+    let restored = &next.documents[i];
+    assert!(conflict && restored.in_conflict() && restored.is_dirty());
+    assert_eq!(restored.encoding, Encoding::Utf8Bom);
+    assert_eq!(fs::read(file).unwrap(), b"mine base");
 }

@@ -143,8 +143,7 @@ workspace-hide-from-list = 从列表中移除
 workspace-hidden-toast = 已从工作区列表移除「{ $name }」（本地文件未受影响）
 workspace-icloud-online-only = 仅存于 iCloud，打开时下载
 workspace-icloud-downloading = 正在从 iCloud 下载
-workspace-icloud-uploading = 正在上传到 iCloud
-workspace-icloud-error = iCloud 同步遇到问题
+workspace-icloud-upload-issue = iCloud 未能上传「{ $name }」，请在访达中查看。
 workspace-library-create-failed = 无法新建笔记：{ $error }
 workspace-start-open-folder = 打开…
 workspace-start-empty = 暂无最近项目
@@ -465,6 +464,7 @@ workspace-stdin-truncated = 仅读取了标准输入的前 { $size } MB
 workspace-backup-locked = 此目录已在另一个 Plinth 窗口中打开，此窗口未保存的修改不会自动备份
 workspace-backup-unreadable = 部分草稿无法恢复，请检查以下备份文件 { $paths }。
 workspace-backup-interrupted = 备份任务中断，写入结果未确认。
+workspace-backup-unavailable = 无法备份最新草稿。请保留当前标签，尝试另存一份。
 workspace-backup-failed = 无法备份未保存的修改：{ $error }
 workspace-notebook-more-folders = 更多文件夹…
 workspace-search-scope-name = 文件名
@@ -494,7 +494,7 @@ properties-conversion-resets = 需要重置值
 
 workspace-reload-all-detail = 有 { $count } 个文件包含未保存的修改。重新加载会放弃这些修改。
 workspace-reload-all-discard = 放弃修改并重新加载
-workspace-save-all-conflicts = 有 { $count } 个文件存在磁盘冲突，请处理冲突后再保存。
+workspace-save-all-conflicts = 已跳过 { $count } 个磁盘内容有冲突或原件已移走的文件，请确认后再保存。
 
 workspace-picker-path-not-found = 该路径下没有文件
 

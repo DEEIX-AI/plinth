@@ -9,6 +9,9 @@ use crate::test_util::scratch;
 use std::fs;
 use web_time::SystemTime;
 
+mod external_changes;
+mod save_races;
+
 #[cfg(unix)]
 #[test]
 fn atomic_writes_use_a_fresh_private_temporary_file() {
@@ -20,7 +23,11 @@ fn atomic_writes_use_a_fresh_private_temporary_file() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
 
     // 临时文件新建时只有所有者可读写，写入完成后改为原文件的权限。
-    write_atomic(&path, false, true, None, |out| {
+    let options = plinth_backend::fs::SaveOptions {
+        in_memory: true,
+        ..Default::default()
+    };
+    write_atomic(&path, &options, |out| {
         let tmp = fs::read_dir(&dir)
             .unwrap()
             .flatten()
@@ -268,7 +275,8 @@ fn a_file_deleted_on_disk_is_not_saved_quietly() {
     assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Unchanged);
     assert!(doc.deleted_on_disk() && !doc.can_save_quietly());
     assert!(!doc.check_overwrite());
-    doc.save().unwrap();
+    assert!(doc.save().is_err() && !path.exists());
+    assert!(doc.recreate().unwrap().is_none());
     assert!(path.exists());
     assert!(!doc.deleted_on_disk() && !doc.is_deleted_on_disk() && doc.can_save_quietly());
     fs::remove_dir_all(&dir).unwrap();
@@ -492,6 +500,133 @@ fn three_way_auto_merge_merges_disjoint_edits_and_preserves_undo() {
     assert!(doc.in_conflict());
 
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn undoing_a_saved_merge_still_protects_external_text() {
+    let dir = scratch("saved-merge");
+    let path = dir.join("note.md");
+    fs::write(&path, "one\ntwo\nthree\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    doc.execute(Command::Insert("local ".into()), 10, 4);
+    fs::write(&path, "one\ntwo\nexternal three\n").unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
+    assert_eq!(
+        doc.try_auto_merge_disk().unwrap(),
+        crate::AutoMergeOutcome::Merged
+    );
+    doc.save().unwrap();
+
+    // 撤销普通输入可回到保存位置。再撤销一步才会撤掉外部修改。
+    doc.execute(Command::Insert("x".into()), 10, 4);
+    doc.execute(Command::Undo, 10, 4);
+    assert!(!doc.is_dirty() && !doc.in_conflict());
+    doc.execute(Command::Undo, 10, 4);
+    assert!(doc.is_dirty() && doc.in_conflict());
+    assert!(doc.save().is_err());
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "local one\ntwo\nexternal three\n"
+    );
+    doc.execute(Command::Redo, 10, 4);
+    assert!(!doc.is_dirty() && !doc.in_conflict());
+    assert!(doc.can_save_quietly());
+}
+
+#[test]
+fn redo_after_taking_disk_cannot_clear_a_newer_conflict() {
+    let dir = scratch("redo-disk");
+    let path = dir.join("note.md");
+    fs::write(&path, "one\ntwo\nthree\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    doc.execute(Command::Insert("local ".into()), 10, 4);
+    fs::write(&path, "one\ntwo\nexternal three\n").unwrap();
+    assert!(doc.check_overwrite());
+    assert!(doc.take_disk_version().unwrap());
+    doc.execute(Command::Undo, 10, 4);
+    assert!(doc.in_conflict() && !doc.can_save_quietly());
+    fs::write(&path, "one\nnew two\nexternal three\n").unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
+    assert_eq!(
+        doc.try_auto_merge_disk().unwrap(),
+        crate::AutoMergeOutcome::Conflict
+    );
+    doc.execute(Command::Redo, 10, 4);
+    assert!(doc.in_conflict());
+    assert!(doc.save().is_err());
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "one\nnew two\nexternal three\n"
+    );
+}
+
+#[test]
+fn a_new_notification_does_not_advance_a_review_after_undo() {
+    let dir = scratch("review-undo");
+    let path = dir.join("note.md");
+    fs::write(&path, "one\ntwo\nthree\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    doc.execute(Command::Insert("local ".into()), 10, 4);
+    fs::write(&path, "one\ntwo\nexternal three\n").unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
+    assert_eq!(
+        doc.try_auto_merge_disk().unwrap(),
+        crate::AutoMergeOutcome::Merged
+    );
+    doc.execute(Command::Undo, 10, 4);
+    assert!(doc.check_overwrite());
+    assert_eq!(
+        doc.compare_disk_text().unwrap(),
+        "one\ntwo\nexternal three\n"
+    );
+
+    fs::write(&path, "newer\n").unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
+    assert!(!doc.keep_mine());
+    assert!(!doc.keep_mine());
+    assert!(doc.save().is_err());
+    assert_eq!(doc.compare_disk_text().unwrap(), "newer\n");
+    assert!(doc.keep_mine());
+    doc.save().unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), "local one\ntwo\nthree\n");
+}
+
+#[test]
+fn an_external_bom_takes_precedence_over_a_previous_legacy_encoding() {
+    let dir = scratch("legacy-to-lossy");
+    let path = dir.join("note.md");
+    fs::write(&path, "first\nsecond\nthird\nfourth\nlast\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    doc.reopen_with_encoding(Encoding::Legacy(encoding_rs::WINDOWS_1252))
+        .unwrap();
+    doc.selection = Selection::point("first\nsecond\n".len());
+    doc.execute(Command::Insert("local ".into()), 10, 4);
+    let external = b"\xef\xbb\xbffirst\nsecond\nthird\nfourth\nlast\xff\n";
+    fs::write(&path, external).unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
+    assert_eq!(
+        doc.try_auto_merge_disk().unwrap(),
+        crate::AutoMergeOutcome::Unavailable
+    );
+    assert!(doc.in_conflict() && doc.save().is_err());
+    assert_eq!(fs::read(path).unwrap(), external);
+}
+
+#[test]
+fn identical_concurrent_edits_are_already_saved() {
+    let dir = scratch("identical-merge");
+    let path = dir.join("note.md");
+    fs::write(&path, "one\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    doc.execute(Command::Insert("same ".into()), 10, 4);
+    fs::write(&path, "same one\n").unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
+    assert_eq!(
+        doc.try_auto_merge_disk().unwrap(),
+        crate::AutoMergeOutcome::Merged
+    );
+    assert!(!doc.in_conflict() && !doc.is_dirty());
+    assert!(doc.can_save_quietly());
 }
 
 #[test]

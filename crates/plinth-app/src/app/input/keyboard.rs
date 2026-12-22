@@ -82,6 +82,17 @@ impl App {
         } else {
             m.control_key()
         };
+        let review_input = self.focus == Focus::Editor
+            && match event.logical_key {
+                Key::Named(NamedKey::Tab) => {
+                    m.is_empty() || m == winit::keyboard::ModifiersState::SHIFT
+                }
+                Key::Named(NamedKey::Enter) => m.is_empty(),
+                _ => false,
+            };
+        if !review_input && event.logical_key != Key::Named(NamedKey::Shift) {
+            self.diff.review_focus = None;
+        }
         // 非英文输入法下按住主修饰键时，把空/控制字符/全角或 CJK 标点归一化回键帽字符，
         // 让设置/弹窗/输入框里的 `cmd && base == ...` 分支与键位表保持一致。
         let normalized_base = cmd
@@ -191,6 +202,10 @@ impl App {
             if self.focus != Focus::BaseFilterValue {
                 self.commit_base_filter_value();
             }
+            return;
+        }
+
+        if review_input && self.review_key(&event.logical_key, event.repeat) {
             return;
         }
 

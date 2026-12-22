@@ -24,13 +24,16 @@ use std::sync::{Arc, Mutex, PoisonError, atomic::Ordering::Relaxed};
 use std::thread;
 use web_time::{Duration, Instant};
 
+use crate::FileRevision;
 #[cfg(not(target_arch = "wasm32"))]
 use ignore::WalkState;
 #[cfg(not(target_arch = "wasm32"))]
 use ignore::overrides::{Override, OverrideBuilder};
 use plinth_core::Lines;
 pub use plinth_search::LineMatch;
-use plinth_search::{Matcher, Options, Pattern, Replacement, search_lines, search_local_file};
+#[cfg(test)]
+use plinth_search::search_local_file;
+use plinth_search::{Matcher, Options, Pattern, Replacement, search_lines, search_local_versioned};
 use ropey::Rope;
 
 #[cfg(target_arch = "wasm32")]
@@ -111,9 +114,48 @@ impl Query {
     }
 }
 
+/// 产生搜索结果时使用的内容，区分原始磁盘字节和未保存的文本。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchVersion {
+    /// 完整文件，包括编码与字节序标记。
+    Disk(FileRevision),
+    /// 编辑区内容，只可用于该内容仍然打开的文档。
+    Buffer(FileRevision),
+    /// 其他结果，如文件名或远端协议返回的匹配。
+    Unversioned,
+}
+
+impl SearchVersion {
+    fn disk(hash: Option<[u8; 32]>) -> Self {
+        hash.map_or(Self::Unversioned, |h| {
+            Self::Disk(FileRevision::from_sha256(h))
+        })
+    }
+
+    fn buffer(rope: &Rope) -> Self {
+        Self::Buffer(FileRevision::utf8(rope, false))
+    }
+
+    /// 验证替换依据。远端服务不传输文件摘要，保留已有的逐行检查。
+    pub fn matches(self, doc: &Document) -> bool {
+        match self {
+            Self::Disk(expected) => {
+                !doc.is_dirty() && doc.disk_version.is_some_and(|v| v.revision == expected)
+            }
+            Self::Buffer(_) => doc
+                .text()
+                .rope()
+                .is_some_and(|rope| Self::buffer(rope) == self),
+            Self::Unversioned => doc.path.as_deref().is_some_and(plinth_backend::is_remote),
+        }
+    }
+}
+
 /// 一个文件的搜索结果：路径、全部匹配，以及是否含无法解码的字节。
 #[derive(Debug, Clone)]
 pub struct FileResult {
+    /// 替换前需复核的内容版本。
+    pub source: SearchVersion,
     /// Matching tab when searching the contents of open documents.
     pub open_document: Option<DocumentId>,
     /// 文件的绝对路径。
@@ -301,6 +343,7 @@ impl ProjectSearch {
                     if sender
                         .send(Message::File(FileResult {
                             open_document: Some(id),
+                            source: SearchVersion::Unversioned,
                             path,
                             relative: name,
                             matches,
@@ -581,18 +624,24 @@ impl ProjectSearch {
             name_result(roots, matcher, path)
         } else {
             let found = match rope {
-                Some(rope) => Some((search_lines(matcher, rope, MAX_RESULTS + 1), false)),
-                None => search_local_file(
+                Some(rope) => Some((
+                    search_lines(matcher, rope, MAX_RESULTS + 1),
+                    false,
+                    SearchVersion::buffer(rope),
+                )),
+                None => search_local_versioned(
                     matcher,
                     &mut Vec::new(),
                     path,
                     MAX_RESULTS + 1,
                     &AtomicBool::new(false),
-                ),
+                )
+                .map(|f| (f.matches, f.lossy, SearchVersion::disk(f.revision))),
             };
             self.incomplete |= found.is_none();
-            let content =
-                found.and_then(|(matches, lossy)| file_result(roots, path, matches, lossy));
+            let content = found.and_then(|(matches, lossy, source)| {
+                file_result(roots, path, matches, lossy, source)
+            });
             if self.query.as_ref().is_some_and(|query| query.hybrid) {
                 content.or_else(|| name_result(roots, matcher, path))
             } else {
