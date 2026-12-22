@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
 
 use plinth_config::WorkspaceLock;
-use plinth_editor::{SaveJob, Saved};
+use plinth_editor::{SaveConfirmation, SaveJob, Saved};
 
 use super::*;
 
@@ -24,8 +24,8 @@ struct Done {
 pub(crate) struct BackgroundSaves {
     /// 正在后台保存的文档：同一个文档同一时刻只保存一次。
     pub(in crate::app) running: HashSet<DocumentId>,
-    /// An automatic request is valid only for that revision. None is an explicit save.
-    pub(in crate::app) again: HashMap<DocumentId, Option<u64>>,
+    /// 自动保存仅适用于排队时的稿件、目标和编码。None 为显式保存。
+    pub(in crate::app) again: HashMap<DocumentId, Option<SaveConfirmation>>,
     results: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
 }
 
@@ -40,16 +40,11 @@ impl Default for BackgroundSaves {
 }
 
 impl BackgroundSaves {
-    pub(in crate::app) fn queue(&mut self, id: DocumentId, revision: Option<u64>) {
+    pub(in crate::app) fn queue(&mut self, id: DocumentId, draft: Option<SaveConfirmation>) {
         // An automatic request must never supersede a manual one.
-        self.again
-            .entry(id)
-            .and_modify(|pending| {
-                if pending.is_some() {
-                    *pending = revision;
-                }
-            })
-            .or_insert(revision);
+        if !matches!(self.again.get(&id), Some(None)) {
+            self.again.insert(id, draft);
+        }
     }
 }
 
@@ -145,16 +140,16 @@ impl App {
     }
 
     pub(in crate::app) fn resume_queued_save(&mut self, id: DocumentId, ok: bool) {
-        if let Some(revision) = self.disk.saves.again.remove(&id)
+        if let Some(request) = self.disk.saves.again.remove(&id)
             && ok
             && self.editor.document(id).is_some_and(|d| d.is_dirty())
         {
-            if let Some(revision) = revision {
+            if let Some(draft) = request {
                 // A later edit gets its own idle interval, even if the previous write was slow.
                 if self
                     .editor
                     .document(id)
-                    .is_some_and(|doc| doc.revision == revision)
+                    .is_some_and(|doc| draft.matches(doc))
                 {
                     self.auto_save(&[id]);
                 }

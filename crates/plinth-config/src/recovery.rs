@@ -6,6 +6,103 @@ use std::path::{Path, PathBuf};
 use plinth_backend::fs;
 use sha2::{Digest, Sha256};
 
+const DISK: &str = "disk";
+const DRAFT: &str = "draft";
+const MAX_COPIES: u8 = 100;
+const MAX_STEM: usize = 20;
+
+fn stem_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '-' | '_')
+}
+
+/// 文件冲突时保留的内容。两类副本分组，清理时各自保留最新版本。
+#[derive(Clone, Copy, Debug)]
+pub enum FileCopyKind {
+    /// 即将被覆盖的磁盘原件。
+    Disk,
+    /// 即将被替换的本地草稿。
+    Draft,
+}
+
+impl FileCopyKind {
+    /// 依次尝试同一版本的候选文件名。名字只用于查找，复用前仍要验证实际内容。
+    pub fn names(self, source: &Path, revision: [u8; 32]) -> impl Iterator<Item = String> {
+        use crate::sync::e2ee::hex_encode;
+
+        let kind = match self {
+            Self::Disk => DISK,
+            Self::Draft => DRAFT,
+        };
+        let owner = hex_encode(&Sha256::digest(source.as_os_str().as_encoded_bytes()));
+        let hash = hex_encode(&revision);
+        let stem: String = source
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("note")
+            .chars()
+            .filter(|&c| stem_char(c))
+            .take(MAX_STEM)
+            .collect();
+        let ext = if source
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+        {
+            "md"
+        } else {
+            "txt"
+        };
+        (0..MAX_COPIES).map(move |index| format!("{kind}-{owner}-{hash}-{index}-{stem}.{ext}"))
+    }
+}
+
+fn digest(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// 文件副本按类型和原路径摘要分组，同步副本按工作区和相对路径分组。
+/// 旧命名、临时文件及未知布局一律不参与。
+pub fn identify_copy(relative: &Path) -> Option<(PathBuf, String)> {
+    use crate::files::{FILE_RECOVERY, SYNC_RECOVERY};
+
+    let mut parts = relative.iter();
+    match parts.next()?.to_str()? {
+        FILE_RECOVERY => {
+            let mut fields = parts.next()?.to_str()?.splitn(5, '-');
+            let (kind, owner, hash, index, name) = (
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+            );
+            let stem = name
+                .strip_suffix(".md")
+                .or_else(|| name.strip_suffix(".txt"))?;
+            (parts.next().is_none()
+                && matches!(kind, DISK | DRAFT)
+                && digest(owner)
+                && digest(hash)
+                && index
+                    .parse::<u8>()
+                    .is_ok_and(|n| n < MAX_COPIES && n.to_string() == index)
+                && stem.chars().count() <= MAX_STEM
+                && stem.chars().all(stem_char))
+            .then(|| (Path::new(kind).join(owner), hash.to_owned()))
+        }
+        SYNC_RECOVERY => {
+            let workspace = parts.next()?.to_str()?;
+            let hash = parts.next()?.to_str()?;
+            let path = parts.as_path();
+            (digest(workspace) && digest(hash) && !path.as_os_str().is_empty())
+                .then(|| (Path::new(workspace).join(path), hash.to_owned()))
+        }
+        _ => None,
+    }
+}
+
 // Unix 文件身份已随 Metadata 传入 read_checked。Windows 还要核对卷和文件索引。
 #[cfg(windows)]
 pub(crate) fn windows_instance(path: &Path) -> io::Result<Option<String>> {
@@ -206,4 +303,59 @@ fn check_parents(root: &Path, path: &Path) -> io::Result<()> {
         check(&dir)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::files::FILE_RECOVERY;
+
+    #[test]
+    fn generated_names_keep_the_existing_cleanup_format() {
+        let hash = "0a".repeat(32);
+        for (kind, tag, source, name) in [
+            (FileCopyKind::Disk, "disk", "第一 章-a.MD", "第一章-a.md"),
+            (FileCopyKind::Draft, "draft", "⚡.log", ".txt"),
+            (
+                FileCopyKind::Draft,
+                "draft",
+                "12345678901234567890多.md",
+                "12345678901234567890.md",
+            ),
+        ] {
+            let source = Path::new(source);
+            let owner = crate::sha256_hex(source.as_os_str().as_encoded_bytes());
+            let mut names = kind.names(source, [0x0a; 32]);
+            for index in 0..100 {
+                let expected = format!("{tag}-{owner}-{hash}-{index}-{name}");
+                assert_eq!(names.next().as_deref(), Some(expected.as_str()));
+                assert_eq!(
+                    identify_copy(&Path::new(FILE_RECOVERY).join(expected)),
+                    Some((Path::new(tag).join(&owner), hash.clone()))
+                );
+            }
+            assert!(names.next().is_none());
+        }
+    }
+
+    #[test]
+    fn cleanup_does_not_claim_lookalike_files() {
+        let digest = "a".repeat(64);
+        let prefix = format!("disk-{digest}-{digest}");
+        for name in [
+            format!("{prefix}-00-note.md"),
+            format!("{prefix}-100-note.md"),
+            format!("{prefix}-0-note.md.tmp"),
+            format!("{prefix}-0-{}.txt", "字".repeat(21)),
+            format!("{prefix}-0-invalid!.md"),
+            format!("other-{digest}-{digest}-0-note.md"),
+            format!("disk-{digest}-bad-0-note.md"),
+            format!("nested/{prefix}-0-note.md"),
+        ] {
+            assert!(
+                identify_copy(&Path::new(FILE_RECOVERY).join(&name)).is_none(),
+                "{name}"
+            );
+        }
+    }
 }

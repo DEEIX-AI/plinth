@@ -109,20 +109,37 @@ fn local_rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
 }
 
+// MoveFileExW 不会像 Rust 标准库那样自动扩展长路径。恢复副本和临时文件可能
+// 各自超过 MAX_PATH。只做词法绝对化，不解引用链接，也不要求目标已经存在。
+#[cfg(windows)]
+fn move_path(path: &Path) -> io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Prefix};
+    use windows_sys::Win32::Foundation::MAX_PATH;
+
+    let absolute = std::path::absolute(path)?;
+    let mut wide: Vec<_> = absolute.as_os_str().encode_wide().collect();
+    if wide.contains(&0) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    if wide.len() >= MAX_PATH as usize
+        && let Some(Component::Prefix(prefix)) = absolute.components().next()
+    {
+        match prefix.kind() {
+            Prefix::Disk(_) => drop(wide.splice(..0, r"\\?\".encode_utf16())),
+            Prefix::UNC(..) => drop(wide.splice(..2, r"\\?\UNC\".encode_utf16())),
+            _ => {} // 已经是扩展路径或设备路径。
+        }
+    }
+    wide.push(0);
+    Ok(wide)
+}
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
 fn local_rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
-    let wide = |p: &Path| -> io::Result<Vec<u16>> {
-        let mut buf: Vec<_> = p.as_os_str().encode_wide().collect();
-        if buf.contains(&0) {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        buf.push(0);
-        Ok(buf)
-    };
-    let (src, dst) = (wide(from)?, wide(to)?);
+    let (src, dst) = (move_path(from)?, move_path(to)?);
     // SAFETY: 两段以 NUL 结尾的缓冲区在调用期间有效。不开启覆盖或跨卷复制。
     if unsafe { MoveFileExW(src.as_ptr(), dst.as_ptr(), 0) } == 0 {
         return Err(io::Error::last_os_error());

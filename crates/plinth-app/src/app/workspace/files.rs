@@ -8,7 +8,7 @@ use std::io;
 
 use web_time::{Duration, Instant};
 
-use plinth_config::AutoSave;
+use plinth_editor::{Document, SaveConfirmation};
 use plinth_i18n::t;
 
 use super::*;
@@ -26,7 +26,7 @@ const AUTO_SAVE_DELAY: Duration = Duration::from_secs(15);
 /// Original files only follow idle time. Recovery copies have their own bounded timer.
 #[derive(Debug)]
 struct PendingSave {
-    revision: u64,
+    draft: SaveConfirmation,
     /// None after an attempt. A failed revision must not start a retry loop.
     due: Option<Instant>,
     /// Cleared after each scan so closed and clean documents can be dropped in one pass.
@@ -34,18 +34,18 @@ struct PendingSave {
 }
 
 impl PendingSave {
-    fn new(revision: u64, now: Instant) -> Self {
+    fn new(doc: &Document, now: Instant) -> Self {
         Self {
-            revision,
+            draft: doc.save_confirmation(),
             due: Some(now + AUTO_SAVE_DELAY),
             seen: false,
         }
     }
 
-    fn observe(&mut self, revision: u64, now: Instant) -> Option<Instant> {
+    fn observe(&mut self, doc: &Document, now: Instant) -> Option<Instant> {
         self.seen = true;
-        if self.revision != revision {
-            self.revision = revision;
+        if !self.draft.matches(doc) {
+            self.draft = doc.save_confirmation();
             self.due = Some(now + AUTO_SAVE_DELAY);
         }
         self.due
@@ -1213,27 +1213,13 @@ impl App {
 
     pub(in crate::app) fn reset_auto_save(&mut self) {
         self.auto_save_watch = Default::default();
-        self.disk
-            .saves
-            .again
-            .retain(|_, revision| revision.is_none());
+        self.disk.saves.again.retain(|_, draft| draft.is_none());
     }
 
-    pub(crate) fn effective_auto_save(&self) -> AutoSave {
-        if self.config.save_after_idle() {
-            AutoSave::AfterDelay
-        } else if self.config.save_on_switch() {
-            AutoSave::OnFocusChange
-        } else {
-            AutoSave::Off
-        }
-    }
-
-    pub(crate) fn auto_save_for(&self, doc: &plinth_editor::Document) -> AutoSave {
-        if doc.path.is_none() || self.is_recovered_draft(doc) {
-            return AutoSave::Off;
-        }
-        self.effective_auto_save()
+    /// 只判断自动写回是否启用。停笔与切换分别检查自己的触发条件。
+    pub(crate) fn auto_save_enabled_for(&self, doc: &Document) -> bool {
+        doc.auto_save_path().is_some()
+            && (self.config.save_after_idle() || self.config.save_on_switch())
     }
 
     /// Diff editing forwards commands to the right-hand file, never to the view.
@@ -1245,6 +1231,7 @@ impl App {
         Some(doc)
     }
 
+    // closing_pending 包含退出及更新重启的确认框，quit_requested 还覆盖等待其他窗口的阶段。
     fn auto_save_paused(&self) -> bool {
         if self.closing_pending() || self.closing.quit_requested || self.overlays.alert.is_some() {
             return true;
@@ -1261,20 +1248,11 @@ impl App {
         false
     }
 
-    fn suspend_auto_save_for_quit(&self) -> bool {
-        (self.link.shared.restart_after_update.get()
-            && (self.quit_pending() || self.closing.quit_requested))
-            || (self.closing.quit_requested && !self.closing.quit_discard.is_empty())
-    }
-
     /// 事件循环空闲时调用：焦点离开编辑区（例如切到终端）时保存当前文档；「停止输入后」时，有
     /// 修改的文档在最后一次修改 [`AUTO_SAVE_DELAY`] 之后保存。返回下一次需要调用的时刻。
     pub(in crate::app) fn auto_save_tick(&mut self, now: Instant) -> Option<Instant> {
-        if self.frame.bench.silent() || self.suspend_auto_save_for_quit() {
-            return None;
-        }
-        // Leave deadlines armed while a modal decision can still be cancelled.
-        if self.auto_save_paused() {
+        // 等待确认时保留计时器，取消关闭后继续计时。
+        if self.frame.bench.silent() || self.auto_save_paused() {
             return None;
         }
         if let Some(id) = self.auto_save_watch.deferred_focus
@@ -1302,18 +1280,15 @@ impl App {
         let mut ready = Vec::new();
         let mut next = None;
         for doc in &self.editor.documents {
-            if !doc.is_dirty()
-                || doc.in_conflict()
-                || self.auto_save_for(doc) != AutoSave::AfterDelay
-            {
+            if !doc.is_dirty() || doc.in_conflict() || doc.auto_save_path().is_none() {
                 continue;
             }
             let timer = self
                 .auto_save_watch
                 .pending
                 .entry(doc.id)
-                .or_insert_with(|| PendingSave::new(doc.revision, now));
-            let Some(due) = timer.observe(doc.revision, now) else {
+                .or_insert_with(|| PendingSave::new(doc, now));
+            let Some(due) = timer.observe(doc, now) else {
                 continue;
             };
             // The next IME event wakes the loop. Do not spin on an expired deadline.
@@ -1359,10 +1334,6 @@ impl App {
     /// 窗口上有提示框时也不保存，提示框会使窗口失去焦点，用户随后点「不保存」就不再有效。保存成功
     /// 时不提示，失败时仍然提示。
     pub(in crate::app) fn auto_save(&mut self, ids: &[DocumentId]) {
-        // 等待其他窗口确认时，失焦和定时器都不应写回已选择「不保存」的文档。
-        if self.effective_auto_save() == AutoSave::Off || self.suspend_auto_save_for_quit() {
-            return;
-        }
         if self.auto_save_paused() {
             return;
         }
@@ -1371,7 +1342,7 @@ impl App {
             let Some(doc) = self.editor.document(id) else {
                 continue;
             };
-            if self.auto_save_for(doc) == AutoSave::Off {
+            if !self.auto_save_enabled_for(doc) {
                 continue;
             }
             if Some(id) == composing {
@@ -1493,7 +1464,9 @@ impl App {
                 let Some(doc) = self.editor.document(id) else {
                     return false;
                 };
-                self.disk.saves.queue(id, quiet.then_some(doc.revision));
+                self.disk
+                    .saves
+                    .queue(id, quiet.then(|| doc.save_confirmation()));
                 return true;
             }
             self.wait_for_save(id);

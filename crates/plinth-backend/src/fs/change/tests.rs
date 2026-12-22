@@ -89,3 +89,40 @@ fn exclusive_move_preserves_late_files_directories_and_dangling_links() {
     assert!(source.is_dir() && other.is_dir());
     remove_all(dir).unwrap();
 }
+
+#[cfg(windows)]
+#[test]
+fn exclusive_move_handles_long_recovery_paths_without_overwriting() {
+    let root = scratch("long-move");
+    let dir = root
+        .join("recovery")
+        .join("a".repeat(64))
+        .join("b".repeat(64));
+    create_dir_all(&dir).unwrap();
+    let source = dir.join(format!("{}.tmp", "c".repeat(135)));
+    let dest = dir.join(format!("{}.md", "稿".repeat(135)));
+    create_new(&source, b"draft").unwrap();
+    create_new(&dest, b"existing").unwrap();
+    assert_eq!(
+        rename_no_replace(&source, &dest).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read(&source).unwrap(), b"draft");
+    assert_eq!(std::fs::read(&dest).unwrap(), b"existing");
+    let available = dest.with_extension("txt");
+    rename_no_replace(&source, &available).unwrap();
+    assert!(!source.exists());
+    assert_eq!(std::fs::read(&available).unwrap(), b"draft");
+}
+
+#[cfg(windows)]
+#[test]
+fn exclusive_move_extends_unc_once_and_rejects_nul() {
+    let tail = "folder\\".repeat(40);
+    let plain = format!(r"\\server\share\{tail}note.md");
+    let extended = format!(r"\\?\UNC\server\share\{tail}note.md");
+    let expected: Vec<_> = extended.encode_utf16().chain([0]).collect();
+    assert_eq!(move_path(Path::new(&plain)).unwrap(), expected);
+    assert_eq!(move_path(Path::new(&extended)).unwrap(), expected);
+    assert!(move_path(Path::new("file\0name")).is_err());
+}

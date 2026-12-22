@@ -147,7 +147,7 @@ fn queued_auto_save_respects_policy_changes_without_losing_a_manual_request() {
     app.run(Command::Insert("new ".into()));
     app.disk
         .saves
-        .queue(id, Some(app.editor.active().unwrap().revision));
+        .queue(id, Some(app.editor.active().unwrap().save_confirmation()));
     app.config.auto_save = Some(AutoSave::Off);
     app.resume_queued_save(id, true);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
@@ -157,7 +157,7 @@ fn queued_auto_save_respects_policy_changes_without_losing_a_manual_request() {
     app.disk.saves.queue(id, None);
     app.disk
         .saves
-        .queue(id, Some(app.editor.active().unwrap().revision));
+        .queue(id, Some(app.editor.active().unwrap().save_confirmation()));
     app.resume_queued_save(id, true);
     app.wait_for_saves();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "new original");
@@ -656,9 +656,10 @@ fn queued_save_never_recreates_an_original_removed_while_writing() {
         let mut app = app_with(&path, false);
         app.run(Command::Insert("A".into()));
         let id = app.editor.active().unwrap().id;
-        app.disk
-            .saves
-            .queue(id, quiet.then_some(app.editor.active().unwrap().revision));
+        app.disk.saves.queue(
+            id,
+            quiet.then(|| app.editor.active().unwrap().save_confirmation()),
+        );
         std::fs::rename(&path, &moved).unwrap();
         app.resume_queued_save(id, true);
         app.wait_for_saves();
@@ -688,6 +689,10 @@ fn auto_save_switch_and_idle_are_independent_of_focus() {
         app.run(Command::Insert("X".into()));
         let now = Instant::now();
         app.focus = Focus::Editor;
+        assert_eq!(
+            app.auto_save_enabled_for(app.editor.active().unwrap()),
+            idle || switch
+        );
         let due = app.auto_save_tick(now);
         assert_eq!(due, idle.then_some(now + Duration::from_secs(15)));
         app.focus = Focus::Terminal;
@@ -747,4 +752,41 @@ fn save_trim_defaults_preserve_markdown_breaks_and_editorconfig() {
     app.save_active();
     app.wait_for_saves();
     assert!(std::fs::read_to_string(&file).unwrap().starts_with("x   "));
+}
+
+#[test]
+fn auto_save_deadline_and_queue_do_not_inherit_another_encoding() {
+    use web_time::{Duration, Instant};
+    for queued in [false, true] {
+        let dir = sample_folder("autosave-encoding");
+        let path = dir.join("draft.md");
+        std::fs::write(&path, "base").unwrap();
+        let mut app = app_with(&path, false);
+        app.config.auto_save = Some(plinth_config::AutoSave::AfterDelay);
+        let id = app.editor.active().unwrap().id;
+        app.run(Command::Insert("edit ".into()));
+        let first = app.auto_save_tick(Instant::now()).unwrap();
+        if queued {
+            app.disk.saves.running.insert(id);
+            app.auto_save_tick(first);
+            app.disk.saves.running.remove(&id);
+            assert!(app.disk.saves.again.contains_key(&id));
+        }
+        assert!(
+            app.editor
+                .active_mut()
+                .unwrap()
+                .set_save_encoding(plinth_editor::Encoding::Utf8Bom)
+        );
+        if queued {
+            app.resume_queued_save(id, true);
+        }
+        let next = app.auto_save_tick(first);
+        app.wait_for_saves();
+        assert_eq!(std::fs::read(&path).unwrap(), b"base", "queued={queued}");
+        assert_eq!(next, Some(first + Duration::from_secs(15)));
+        app.auto_save_tick(next.unwrap());
+        app.wait_for_saves();
+        assert_eq!(std::fs::read(path).unwrap(), b"\xef\xbb\xbfedit base");
+    }
 }

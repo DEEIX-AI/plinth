@@ -623,22 +623,26 @@ fn format_position(doc: &plinth_editor::Document) -> String {
     }
 }
 
-/// 返回文档当前的保存 / 编辑状态文案。
-fn document_save_state(app: &App, doc: &plinth_editor::Document) -> Option<String> {
+fn pending_save_state(app: &App, doc: &plinth_editor::Document) -> Option<String> {
     if app.saving(doc.id) {
         Some(t!("workspace-status-saving").to_owned())
     } else if doc.is_dirty() {
-        let label = if app.auto_save_for(doc) == plinth_config::AutoSave::Off {
-            t!("workspace-status-unsaved")
-        } else {
+        let label = if app.auto_save_enabled_for(doc) {
             t!("workspace-status-editing")
+        } else {
+            t!("workspace-status-unsaved")
         };
         Some(label.to_owned())
-    } else if app.saved_notice_visible(doc.id) {
-        Some(t!("workspace-status-saved").to_owned())
     } else {
         None
     }
+}
+
+fn document_save_state(app: &App, doc: &plinth_editor::Document) -> Option<String> {
+    pending_save_state(app, doc).or_else(|| {
+        app.saved_notice_visible(doc.id)
+            .then(|| t!("workspace-status-saved").to_owned())
+    })
 }
 
 /// 传统多标签模式下的状态栏右侧文档条目。

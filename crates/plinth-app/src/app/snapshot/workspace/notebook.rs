@@ -107,10 +107,8 @@ fn notebook_saves_after_fifteen_idle_seconds_without_flushing_on_switch() {
     let tea = root.join("Recipes/茶.md");
     let mint = root.join("薄荷.md");
     assert_eq!(app.config.auto_save, None);
-    assert_eq!(
-        app.effective_auto_save(),
-        plinth_config::AutoSave::AfterDelay
-    );
+    assert!(app.config.save_after_idle());
+    assert!(!app.config.save_on_switch());
     app.open_path(&tea);
     let tea_id = app.editor.active().unwrap().id;
     app.run(Command::Insert("first edit\n".into()));

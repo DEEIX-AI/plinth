@@ -482,7 +482,7 @@ impl Document {
     pub fn can_attempt_auto_save(&self) -> bool {
         !self.disk_deleted
             && !self.in_conflict()
-            && self.path.as_deref().is_some_and(|path| {
+            && self.auto_save_path().is_some_and(|path| {
                 matches!(SaveDestination::metadata(path), Ok(Some(metadata))
                     if !metadata.readonly && !self.disk_differs(&metadata))
             })

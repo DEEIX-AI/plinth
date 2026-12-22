@@ -643,8 +643,13 @@ mod tests {
         let profile = profile(&root);
         app.sync_profiles.upsert(profile.clone());
         let guard = app.begin_remote_sync(&profile);
+        app.request_redraw();
         assert!(guard.upgrade().unwrap().allows(&note));
         app.run(plinth_editor::Command::Insert("new".into()));
+        // 还未绘制下一帧，后台就必须能看到保护。撤销不能使本轮旧扫描重新生效。
+        assert!(!guard.upgrade().unwrap().allows(&note));
+        app.run(plinth_editor::Command::Undo);
+        assert!(!app.editor.active().unwrap().is_dirty());
         assert!(!guard.upgrade().unwrap().allows(&note));
         assert!(guard.upgrade().unwrap().allows(&root.join("other.md")));
         app.sync_profiles.remove(&root);

@@ -1,5 +1,6 @@
 //! 冲突副本的回执绑定写出的字节和文件身份，不改变文档的保存状态。
 use super::*;
+use plinth_config::recovery::FileCopyKind;
 
 /// 独占创建副本时记录的路径、文件身份与编码后的内容摘要。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,31 +88,13 @@ fn recovery_dir() -> io::Result<PathBuf> {
 
 fn recover(
     source: &Path,
-    kind: &str,
+    kind: FileCopyKind,
     revision: FileRevision,
     mut create: impl FnMut(&Path) -> io::Result<SavedCopy>,
 ) -> io::Result<SavedCopy> {
     let dir = recovery_dir()?;
-    let owner = FileRevision::of(source.as_os_str().as_encoded_bytes()).hex();
-    let hash = revision.hex();
-    let name = source
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("note")
-        .chars()
-        .filter(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_'))
-        .take(20)
-        .collect::<String>();
-    let ext = if source
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-    {
-        "md"
-    } else {
-        "txt"
-    };
-    for index in 0..100 {
-        let path = dir.join(format!("{kind}-{owner}-{hash}-{index}-{name}.{ext}"));
+    for name in kind.names(source, revision.sha256()) {
+        let path = dir.join(name);
         // 名称仅用于查找。已编辑、已替换为链接或不可读的副本原样保留，另选新位置。
         match plinth_backend::fs::symlink_metadata(&path) {
             Ok(info) => {
@@ -156,7 +139,7 @@ impl SaveDestination<'_> {
         }
         let revision = self.revision.ok_or_else(version::changed)?;
         self.check(source)?;
-        let copy = recover(source, "disk", revision, |path| {
+        let copy = recover(source, FileCopyKind::Disk, revision, |path| {
             let options = SaveOptions {
                 create_new: true,
                 ..SaveOptions::default()
@@ -229,7 +212,7 @@ impl Draft {
                 FileRevision::from_digest(hash)
             }
         };
-        let mut copy = recover(source, "draft", revision, |path| {
+        let mut copy = recover(source, FileCopyKind::Draft, revision, |path| {
             create(path, &text, encoding, &self.origin)
         })?;
         if copy.version.revision != revision {

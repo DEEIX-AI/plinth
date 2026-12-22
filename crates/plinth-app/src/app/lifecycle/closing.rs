@@ -1,5 +1,6 @@
 //! 关闭标签、切换目录和退出，以及有未保存修改时的「保存」「不保存」「取消」选择。
 
+use plinth_editor::SaveConfirmation;
 use plinth_i18n::t;
 
 use crate::app::{AlertButton, AlertKey};
@@ -54,9 +55,9 @@ pub struct SavePrompt {
     /// 要执行的关闭请求。
     pub request: CloseRequest,
     /// 询问时的文档和版本，按保存顺序排列。
-    pub dirty: Vec<(DocumentId, u64)>,
+    pub dirty: Vec<SaveConfirmation>,
     /// 此次关闭没有列进提示、但已有可用备份的版本。
-    covered: Vec<(DocumentId, u64)>,
+    covered: Vec<SaveConfirmation>,
 }
 
 impl App {
@@ -282,7 +283,7 @@ impl App {
                 | CloseRequest::Switch(_)
                 | CloseRequest::CloseFolder => true,
             })
-            .map(|d| (d.id, d.revision))
+            .map(plinth_editor::Document::save_confirmation)
             .collect();
 
         // 没有修改的标签先关闭，只有剩下的才需要询问。
@@ -291,10 +292,10 @@ impl App {
                 let clean: Vec<_> = ids
                     .iter()
                     .copied()
-                    .filter(|id| !dirty.iter().any(|(dirty, _)| dirty == id))
+                    .filter(|id| !dirty.iter().any(|entry| entry.id == *id))
                     .collect();
                 self.remove_tabs(&clean);
-                CloseRequest::Tabs(dirty.iter().map(|&(id, _)| id).collect())
+                CloseRequest::Tabs(dirty.iter().map(|entry| entry.id).collect())
             }
             other => other,
         };
@@ -309,7 +310,7 @@ impl App {
             .documents
             .iter()
             .filter(|doc| !restarting && backed_up.contains(&doc.id))
-            .map(|doc| (doc.id, doc.revision))
+            .map(plinth_editor::Document::save_confirmation)
             .collect();
         self.closing.prompt = Some(SavePrompt {
             request,
@@ -329,7 +330,7 @@ impl App {
         let names: Vec<String> = prompt
             .dirty
             .iter()
-            .filter_map(|&(id, _)| self.editor.document(id))
+            .filter_map(|entry| self.editor.document(entry.id))
             .map(|d| d.name().into_owned())
             .collect();
 
@@ -382,7 +383,7 @@ impl App {
     }
 
     /// 对话框或另存为面板等待期间，未在原确认范围内的稿件不能随窗口一起消失。
-    fn close_needs_review(&mut self, prompt: &SavePrompt) -> bool {
+    pub(in crate::app) fn close_needs_review(&mut self, prompt: &SavePrompt) -> bool {
         let changed = self.editor.documents.iter().find(|doc| {
             let affected = match &prompt.request {
                 CloseRequest::Tabs(ids) => {
@@ -390,11 +391,13 @@ impl App {
                 }
                 _ => true,
             };
-            let version = (doc.id, doc.revision);
             affected
                 && doc.is_dirty()
-                && !prompt.dirty.contains(&version)
-                && !prompt.covered.contains(&version)
+                && !prompt
+                    .dirty
+                    .iter()
+                    .chain(&prompt.covered)
+                    .any(|entry| entry.matches(doc))
         });
         let Some(doc) = changed else {
             return false;
@@ -415,13 +418,11 @@ impl App {
 
         match choice {
             SaveChoice::Cancel => self.closing.pending_open = None,
+            _ if self.close_needs_review(&prompt) => return,
             SaveChoice::Discard => {
-                if self.close_needs_review(&prompt) {
-                    return;
-                }
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Err(error) =
-                    self.archive_discarded_drafts(prompt.dirty.iter().map(|&(id, _)| id))
+                    self.archive_discarded_drafts(prompt.dirty.iter().map(|entry| entry.id))
                 {
                     self.closing.pending_open = None;
                     self.notify(
@@ -452,10 +453,12 @@ impl App {
     /// 其他窗口等待保存确认期间，之前确认过的文档也可能再次被编辑。
     pub(crate) fn still_ready_to_restart(&mut self) -> bool {
         self.wait_for_saves();
-        if let Some(doc) = self.editor.documents.iter().find(|d| {
-            d.in_conflict()
-                || (d.is_dirty() && !self.closing.quit_discard.contains(&(d.id, d.revision)))
-        }) {
+        if let Some(doc) = self
+            .editor
+            .documents
+            .iter()
+            .find(|d| d.in_conflict() || (d.is_dirty() && !self.closing.discarded(d)))
+        {
             self.block_update_restart(doc.id);
             return false;
         }
@@ -468,7 +471,8 @@ impl App {
     /// 格式化的文档先格式化，格式化并保存完成后由 `save_with_note` 回到这里。保存失败时中止，
     /// 不关闭。
     pub(in crate::app) fn save_then_close(&mut self, mut prompt: SavePrompt) {
-        while let Some(&(id, _)) = prompt.dirty.first() {
+        while let Some(entry) = prompt.dirty.first() {
+            let id = entry.id;
             let Some(doc) = self.editor.document(id).filter(|d| d.is_dirty()) else {
                 prompt.dirty.remove(0);
                 continue;
@@ -975,7 +979,7 @@ pub(crate) enum TransferredTab {
 #[derive(Default)]
 pub struct Closing {
     /// 仅允许丢弃用户在本次退出或更新重启中明确放弃的版本。
-    pub(crate) quit_discard: Vec<(DocumentId, u64)>,
+    pub(crate) quit_discard: Vec<SaveConfirmation>,
     /// 正在询问「要保存修改吗」。
     pub(crate) prompt: Option<SavePrompt>,
     /// 已选择「保存」、正在等待另存为面板：保存完成后继续处理余下的步骤。
@@ -995,6 +999,10 @@ pub struct Closing {
 }
 
 impl Closing {
+    pub(super) fn discarded(&self, doc: &plinth_editor::Document) -> bool {
+        self.quit_discard.iter().any(|choice| choice.matches(doc))
+    }
+
     pub(crate) fn cancel_restart(&mut self) {
         self.quit_discard.clear();
         // 面板的回调可能稍后才到。只撤回退出请求，不影响普通的关标签或另存为。
