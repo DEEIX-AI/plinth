@@ -618,6 +618,12 @@ impl App {
             self.parse_markdown_inline();
         }
         let leaf = live.then(|| self.live_leaf()).flatten();
+        // 上一行末尾和折到下一行的图片左侧共享一个原文位置。继续键入（含 IME 提交）
+        // 后文档版本已变，保留点击时选择的文字行归属。
+        let before_wrapped_image = live
+            && self
+                .live_upstream()
+                .is_some_and(|at| self.live_image_starting_at(at).is_some());
         let property_start = self.property_body_start();
         let smart_quotes = self.smart_quotes();
         let auto_pair_brackets = self.markdown_auto_pair();
@@ -733,6 +739,16 @@ impl App {
             }
             TypedOutcome::Rule(plan) => self.apply_typing_input_rule(*plan, live),
             TypedOutcome::Fallback => self.run(Command::Insert(text)),
+        }
+        if before_wrapped_image
+            && let Some(doc) = self.editor.active()
+            && doc.selection.is_empty()
+        {
+            self.preview
+                .markdown
+                .session
+                .live
+                .set_line_end(true, doc.selection.head, doc.revision);
         }
     }
 

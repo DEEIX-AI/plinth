@@ -160,20 +160,50 @@ pub(super) fn hit_content(
             *slot = Some(((dy, dx), hit));
         }
     }
-    if inside.is_some() {
-        return inside.map(|(_, hit)| hit);
-    }
     for block in visible {
         let top = tops[block];
-        for (k, rect, (start, source)) in blocks[block].1.source_spots() {
-            let off = shift(block, k).0;
-            if rect.contains(x + off, y - top) {
+        let laid = &blocks[block].1;
+        for (k, rect, (start, source)) in laid.source_spots() {
+            let (off, clip) = shift(block, k);
+            let (x, y) = (x + off, y - top);
+            if let Item::Image { source_len, .. } = &laid.items()[k] {
+                // 图片行两侧的空白也能落光标。与同行文字按距离竞争，不能跨表格单元格。
+                if rect.w <= 0.0
+                    || y < rect.y
+                    || y >= rect.bottom()
+                    || clip.is_some_and(|r| !r.contains(x - off, y))
+                {
+                    continue;
+                }
+                let slot = match &table {
+                    Some((b, cell)) if *b == block && cell.contains(rect.x - off, rect.y) => {
+                        &mut inside
+                    }
+                    Some(_) => continue,
+                    None => &mut best,
+                };
+                let dx = (rect.x - x).max(x - rect.right()).max(0.0);
+                if slot.as_ref().is_none_or(|(d, _)| (0.0, dx) < *d) {
+                    let right = x >= rect.x + rect.w * 0.5;
+                    let edge = source as usize + if right { *source_len as usize } else { 0 };
+                    *slot = Some((
+                        (0.0, dx),
+                        Hit {
+                            offset: Some(starts[block] + start),
+                            source: ranges.get(block).map(|r| r.start + edge),
+                        },
+                    ));
+                }
+            } else if inside.is_none() && rect.contains(x, y) {
                 return Some(Hit {
                     offset: Some(starts[block] + start),
                     source: ranges.get(block).map(|r| r.start + source as usize),
                 });
             }
         }
+    }
+    if inside.is_some() {
+        return inside.map(|(_, hit)| hit);
     }
     if best.as_ref().is_none_or(|((dy, _), _)| *dy > 0.0)
         && let Some(source) = blanks.hit(x, y)
@@ -280,6 +310,29 @@ pub(super) fn point_in_items(
         let (y, h) = line_box(top + baseline, size);
         return Some((x, pad + y, h));
     }
+    // 文字折行的行尾归属优先。其余情况下光标贴着图片边缘，贯穿整张图片。
+    for (off, item) in laid.items()[start..end].iter().enumerate() {
+        let Item::Image {
+            at: Some((_, at)),
+            source_len,
+            rect,
+            ..
+        } = item
+        else {
+            continue;
+        };
+        if rect.w <= 0.0 || rect.h <= 0.0 {
+            continue;
+        }
+        let x = if source == *at as usize {
+            rect.x - 2.0
+        } else if source == *at as usize + *source_len as usize {
+            rect.right() + 2.0
+        } else {
+            continue;
+        };
+        return Some((x - shift(block, start + off).0, pad + top + rect.y, rect.h));
+    }
     if let Some((top, x, baseline, size, span, text)) = spans_iter
         .clone()
         .filter(|(.., span, _)| span.source.is_some_and(|s| s as usize <= source))
@@ -353,7 +406,32 @@ pub(super) fn source_lines_in_view(
 }
 
 impl Laid {
-    /// 从排版项给出的块内偏移取出单张图片的原文字节范围。
+    /// 已排版图片使用整篇文档解析时的范围，也支持定义在其他块里的引用式图片。
+    pub fn image_item_range(
+        &self,
+        rope: &ropey::Rope,
+        block: usize,
+        item: usize,
+    ) -> Option<Range<usize>> {
+        let Item::Image {
+            at: Some((_, source)),
+            source_len,
+            ..
+        } = self.block_at(block)?.items().get(item)?
+        else {
+            return None;
+        };
+        let range = self.block_range(block)?;
+        let start = range.start + *source as usize;
+        let end = start + *source_len as usize;
+        if end > range.end {
+            return None;
+        }
+        let text = rope.get_byte_slice(start..end)?;
+        matches!(text.get_byte(0), Some(b'!' | b'<')).then_some(start..end)
+    }
+
+    /// 只有起点的占位符仍从原文中解析图片范围。
     pub fn image_range_from(
         &self,
         rope: &ropey::Rope,

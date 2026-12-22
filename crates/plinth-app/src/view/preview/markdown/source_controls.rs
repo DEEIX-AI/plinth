@@ -127,15 +127,12 @@ pub(super) fn collect_source_targets(
         }
     }
 
-    // 补充图片目标（复用已排版的 `ImageAt` 矩形，用 `image_span` 精确定位单张图片源码）。
+    // 补充图片目标，复用已排版图片的矩形和原文范围。
     for &img in images {
         if img.rect.w <= 0.0 || img.rect.h <= 0.0 {
             continue;
         }
-        let Some(source) = img.source else {
-            continue;
-        };
-        let Some(range) = rope.and_then(|r| laid.image_range_from(r, img.block, source)) else {
+        let Some(range) = rope.and_then(|r| laid.image_item_range(r, img.block, img.item)) else {
             continue;
         };
         if open_range

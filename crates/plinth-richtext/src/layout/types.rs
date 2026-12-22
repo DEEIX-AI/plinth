@@ -291,12 +291,32 @@ pub(super) fn build_live_raw(
     rope: Option<&ropey::Rope>,
     preedit: &str,
     live: Option<&LiveLeaf>,
-    parsed_len: usize,
-    parse_options: plinth_markdown::ParseOptions,
+    parsed: &plinth_markdown::Markdown,
     hide_syntax: bool,
 ) -> Option<(usize, Raw)> {
     let live = live?;
     let rope = rope?;
+    // 图片边缘没有要展开的语法。直接使用完整解析结果，避免只解析当前段落时
+    // 把定义在其他段落的引用式图片变回源码。输入法组字仍需即时排版。
+    if live.fresh
+        && preedit.is_empty()
+        && let Some(block) = parsed.blocks.get(live.block)
+    {
+        let at = live.at.saturating_sub(live.range.start);
+        let end = live.leaf.end.saturating_sub(live.range.start);
+        if matches!(rope.get_byte(live.at), Some(b'!' | b'<'))
+            && block
+                .image_source_window(at, end)
+                .is_some_and(|r| r.start == at)
+            || at > 0
+                && matches!(rope.get_byte(live.at - 1), Some(b')' | b']' | b'>'))
+                && block
+                    .image_source_window(at - 1, end)
+                    .is_some_and(|r| r.end == at)
+        {
+            return None;
+        }
+    }
     let snap = |b: usize| rope.char_to_byte(rope.byte_to_char(b.min(rope.len_bytes())));
     let (start, end) = (snap(live.range.start), snap(live.range.end));
     let text: Arc<str> = rope.byte_slice(start..end).to_string().into();
@@ -308,8 +328,8 @@ pub(super) fn build_live_raw(
     Some((
         live.block,
         Raw::new(text, leaf, parsed_end, caret, live.prose, preedit)
-            .with_source_delta(rope.len_bytes() as isize - parsed_len as isize)
-            .with_parse_options(parse_options)
+            .with_source_delta(rope.len_bytes() as isize - parsed.len as isize)
+            .with_parse_options(parsed.parse_options)
             .with_hide_syntax(hide_syntax),
     ))
 }

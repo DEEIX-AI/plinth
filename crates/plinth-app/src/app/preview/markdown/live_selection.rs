@@ -107,7 +107,16 @@ impl App {
         }
         self.clear_table_selection_overlay();
         self.preview.markdown.session.live.clear_virtual_tail();
+        // 与源码按钮共用单张图的精确范围，不能用上一版本的命中区选择新内容。
+        let image = self.hits.markdown_source_targets.iter().rev().find(|t| {
+            !t.drawer_open && t.image.is_some_and(|i| i.editable) && t.rect.contains(x, y)
+        });
+        if image.is_some_and(|hit| !self.markdown_version_matches(hit.version)) {
+            return;
+        }
+        let image = image.map(|hit| hit.range.clone());
         let tail = count == 1
+            && image.is_none()
             && clicked_cell.is_none()
             && self.pointer.modifiers.is_empty()
             && self
@@ -123,6 +132,7 @@ impl App {
         if count == 1
             && !shift
             && !tail
+            && image.is_none()
             && clicked_cell.is_none()
             && self.hits.markdown_source_targets.iter().any(|t| {
                 !t.drawer_open
@@ -145,7 +155,9 @@ impl App {
             self.focus = crate::app::Focus::Editor;
             return;
         }
-        let mut source = if tail {
+        let mut source = if let Some(range) = &image {
+            Some(range.start)
+        } else if tail {
             self.editor
                 .active()
                 .and_then(|doc| doc.text().rope())
@@ -209,9 +221,11 @@ impl App {
         } else {
             source
         };
-        let Some((unit, mut target)) =
-            self.selection_from_click(source, if missing.is_some() { 1 } else { count })
-        else {
+        let Some((unit, mut target)) = self.selection_from_click(
+            source,
+            if missing.is_some() { 1 } else { count },
+            image.as_ref(),
+        ) else {
             return;
         };
         if let Some((hit, r, c)) = &clicked_cell
@@ -230,7 +244,7 @@ impl App {
             target.selection = clamped;
             target.position = pos;
         }
-        let upstream = count == 1 && self.live_row_affinity(source, y);
+        let upstream = image.is_none() && count == 1 && self.live_row_affinity(source, y);
 
         let Some(doc) = self.editor.active_mut() else {
             return;
@@ -278,7 +292,7 @@ impl App {
             if let Some(head) = self.editor.active().map(|d| d.selection.head) {
                 self.seamless_settle_caret(head);
             }
-            if count == 1 && !shift && !tail {
+            if count == 1 && !shift && !tail && image.is_none() {
                 self.open_seamless_popover_after_click();
             } else {
                 self.close_seamless_popovers();
@@ -446,6 +460,35 @@ impl App {
         self.request_redraw();
     }
 
+    /// 按当前文档核对图片边界，排版尚未追上键入时也不依赖上一帧的命中区。
+    pub(in crate::app) fn live_image_starting_at(
+        &self,
+        at: usize,
+    ) -> Option<std::ops::Range<usize>> {
+        let source = self.live_source()?;
+        source
+            .image_range_at(&source.leaf_at(at)?, at)
+            .filter(|image| image.start == at)
+    }
+
+    /// 鼠标或键盘恰好选中一张图时，操作的对象是图本身，保留外围的列表和引用标记。
+    pub(super) fn single_image_selected(&self) -> bool {
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let selection = doc.selection;
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        if selection.is_empty() || !matches!(rope.get_char(selection.from()), Some('!' | '<')) {
+            return false;
+        }
+        let start = rope.char_to_byte(selection.from());
+        let end = rope.char_to_byte(selection.to().min(rope.len_chars()));
+        self.live_image_starting_at(start)
+            .is_some_and(|range| range.end == end)
+    }
+
     /// 编辑和复制时补齐隐藏的语法。已展开的标记可以按实际选区单独编辑。
     pub(in crate::app) fn markdown_operation_range(&self) -> Option<std::ops::Range<usize>> {
         if self.caret_in_source_drawer() {
@@ -458,6 +501,9 @@ impl App {
         }
         let rope = doc.text().rope()?;
         let preview = &self.preview.markdown;
+        if self.single_image_selected() {
+            return Some(selection.range());
+        }
         if let Some(range) =
             preview
                 .session
@@ -540,9 +586,27 @@ impl App {
         &self,
         source: usize,
         count: u8,
+        image: Option<&std::ops::Range<usize>>,
     ) -> Option<(SelectionUnit, SelectionTarget)> {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
+        if let Some(range) = image {
+            let start = rope.try_byte_to_char(range.start).ok()?;
+            let end = rope.try_byte_to_char(range.end).ok()?;
+            // Shift 单击取远离固定端的一侧，确保整张图都在选区中。
+            let position = if doc.selection.anchor >= end {
+                start
+            } else {
+                end
+            };
+            return Some((
+                SelectionUnit::Character,
+                SelectionTarget {
+                    position,
+                    selection: Selection::new(start, end),
+                },
+            ));
+        }
         plinth_richtext::selection::selection_from_click(doc.text(), rope, source, count, |byte| {
             self.paragraph_selection(doc, rope, byte)
         })

@@ -401,10 +401,16 @@ impl Item {
                 color: *color,
                 radii: *radii,
             },
-            Item::Image { rect: r, path, at } => Item::Image {
+            Item::Image {
+                rect: r,
+                path,
+                at,
+                source_len,
+            } => Item::Image {
                 rect: rect(r),
                 path: path.clone(),
                 at: at.map(|(c, s)| (c + dc, s)),
+                source_len: *source_len,
             },
             Item::RemoteImage {
                 rect: r,

@@ -86,14 +86,7 @@ impl Laid {
         let mut deltas: Vec<(usize, f32, isize)> = Vec::new();
         if needs_layout {
             let key = self.key;
-            let raw = build_live_raw(
-                input.rope,
-                input.preedit,
-                live,
-                parsed.len,
-                parsed.parse_options,
-                key.hide_syntax,
-            );
+            let raw = build_live_raw(input.rope, input.preedit, live, parsed, key.hide_syntax);
             let table_widths = input.table_widths;
             let rope = input.rope;
             prepare_memo(input.memo, key);
@@ -319,14 +312,7 @@ impl Laid {
 
         let key = self.key;
         let live_key = live.map(|l| l.key(input.preedit));
-        let raw = build_live_raw(
-            input.rope,
-            input.preedit,
-            live,
-            parsed.len,
-            parsed.parse_options,
-            key.hide_syntax,
-        );
+        let raw = build_live_raw(input.rope, input.preedit, live, parsed, key.hide_syntax);
         prepare_memo(input.memo, key);
 
         let mut new_blocks: Vec<(usize, u64, LaidBlock)> = Vec::with_capacity(dirty.len());
