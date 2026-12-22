@@ -364,6 +364,9 @@ impl Cx<'_, '_> {
             lang: "mermaid".into(),
             fence,
             diagram: true,
+            editing: false,
+            label_width: 0.0,
+            slot_cy: 0.0,
         });
         let rel_range = if env.depth == 0 {
             0..u32::MAX

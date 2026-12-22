@@ -85,25 +85,12 @@ fn callout_autocomplete_header_switcher_and_backspace_revert() {
     settle(&mut app);
     assert_eq!(doc_text(&app), "> [!TIP]\n> ");
 
-    // 点击 Callout 头部链接打开切换菜单并切到 Warning。
-    let (rect, link_idx) = app
-        .hits
-        .markdown_links
-        .iter()
-        .enumerate()
-        .find(|(_, (_, url))| url.starts_with(plinth_richtext::CALLOUT))
-        .map(|(i, (r, _))| (*r, i))
-        .unwrap();
-    let _ = rect;
-    app.open_markdown_link(link_idx);
-    paint(&mut app);
-    assert!(app.hits.suggest_card.is_some());
-    // Warning 是第 4 项（下标 3）。
-    app.accept_suggest(3);
-    settle(&mut app);
-    assert_eq!(doc_text(&app), "> [!WARNING]\n> ");
+    // 点击 Callout 头部徽标打开原生/浮层类别菜单，不跳转光标也不展开源码补全卡片。
+    use crate::app::input::context_menu::{MenuCommand, MenuIcon, MenuTarget, PopupRow};
+    use plinth_preview::markdown::Alert;
 
-    // 点击 Callout 头部并选择「转为普通引用」（最后一项）。
+    let caret_before = app.editor.active().unwrap().selection;
+    let rev_before = app.editor.active().unwrap().revision;
     let link_idx = app
         .hits
         .markdown_links
@@ -112,15 +99,51 @@ fn callout_autocomplete_header_switcher_and_backspace_revert() {
         .unwrap();
     app.open_markdown_link(link_idx);
     paint(&mut app);
-    let last = app.preview.markdown.suggest.hits.len() - 1;
-    app.accept_suggest(last);
-    settle(&mut app);
-    assert_eq!(doc_text(&app), "> ");
+    assert!(app.hits.suggest_card.is_none());
+    assert_eq!(app.editor.active().unwrap().selection, caret_before);
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    assert!(matches!(
+        menu.target,
+        MenuTarget::CalloutKind {
+            current: Alert::Tip,
+            ..
+        }
+    ));
+    let popup = menu.popup.as_ref().unwrap();
+    let rows = &popup.levels[0].rows;
+    assert_eq!(rows.len(), Alert::ALL.len());
+    for (row, expected) in rows.iter().zip(Alert::ALL) {
+        assert!(matches!(
+            row,
+            PopupRow::Item {
+                icon: Some(MenuIcon::Callout(alert)),
+                checked,
+                enabled: true,
+                ..
+            } if *alert == expected && *checked == (expected == Alert::Tip)
+        ));
+    }
 
-    // Undo 后恢复 `[!WARNING]`，再在正文行首 `> ` 后按 Backspace 退回普通引用。
-    app.run(plinth_editor::Command::Undo);
+    // 选择当前已激活的类别不产生修改。
+    app.run_menu_command(MenuCommand::CalloutKind(Alert::Tip));
+    assert_eq!(doc_text(&app), "> [!TIP]\n> ");
+    assert_eq!(app.editor.active().unwrap().revision, rev_before);
+
+    // 重新打开菜单并切到 Warning，正文中的光标位置随标记长度平移保留。
+    app.open_markdown_link(link_idx);
+    app.run_menu_command(MenuCommand::CalloutKind(Alert::Warning));
     settle(&mut app);
     assert_eq!(doc_text(&app), "> [!WARNING]\n> ");
+    let shifted = "[!WARNING]".len() - "[!TIP]".len();
+    assert_eq!(
+        app.editor.active().unwrap().selection,
+        plinth_core::Selection::point(caret_before.head + shifted)
+    );
+
+    // Undo 后恢复 `[!TIP]`，再在正文行首 `> ` 后按 Backspace 退回普通引用。
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "> [!TIP]\n> ");
     let end = app
         .editor
         .active()
@@ -134,6 +157,42 @@ fn callout_autocomplete_header_switcher_and_backspace_revert() {
     assert!(app.markdown_key(&bs, false));
     settle(&mut app);
     assert_eq!(doc_text(&app), "> ");
+
+    // 版本已变更时拒绝应用过期的 Callout 菜单目标。
+    let mut app_stale = {
+        let (a, d) = live_doc("stage3-callout-stale", "> [!NOTE]\n> body");
+        (a, d)
+    };
+    paint(&mut app_stale.0);
+    let note_link = app_stale
+        .0
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url)| url.starts_with(plinth_richtext::CALLOUT))
+        .unwrap();
+    app_stale.0.open_markdown_link(note_link);
+    app_stale.0.run(plinth_editor::Command::Insert("x".into()));
+    let text_after_edit = doc_text(&app_stale.0);
+    app_stale
+        .0
+        .run_menu_command(MenuCommand::CalloutKind(Alert::Caution));
+    assert_eq!(doc_text(&app_stale.0), text_after_edit);
+    let _ = std::fs::remove_dir_all(&app_stale.1);
+
+    // 只读文档点击 Callout 徽标不弹出类别切换菜单。
+    let (mut ro_app, ro_dir) = live_doc("stage3-callout-ro", "> [!NOTE]\n> body");
+    ro_app.editor.active_mut().unwrap().set_locked(true);
+    paint(&mut ro_app);
+    let ro_link = ro_app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url)| url.starts_with(plinth_richtext::CALLOUT))
+        .unwrap();
+    ro_app.open_markdown_link(ro_link);
+    assert!(ro_app.overlays.context_menu.is_none());
+    let _ = std::fs::remove_dir_all(&ro_dir);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

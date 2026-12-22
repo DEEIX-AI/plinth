@@ -547,6 +547,21 @@ fn draw_level(
                                     color,
                                     clip,
                                 );
+                            } else if let MenuIcon::Callout(alert) = icon {
+                                let color = if hovered {
+                                    ink
+                                } else if enabled {
+                                    muted_color
+                                } else {
+                                    dim_color
+                                };
+                                crate::app::draw_callout_menu_icon(
+                                    frame,
+                                    alert,
+                                    (at.0 + w / 2.0, at.1 + h / 2.0),
+                                    color,
+                                    clip,
+                                );
                             } else {
                                 app.draw_menu_icon(frame, icon, at, clip);
                             }

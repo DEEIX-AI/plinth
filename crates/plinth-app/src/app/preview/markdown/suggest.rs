@@ -533,14 +533,14 @@ impl App {
         hits
     }
 
-    /// 点击 Callout 提示块标题（图标 + 标题）时弹出类型切换菜单（再次点击则收起）。
+    /// 点击 Callout 提示块标题（图标 + 标题）时弹出原生类别切换菜单。
     pub(crate) fn open_callout_picker(
         &mut self,
         hint_byte: usize,
         button_rect: plinth_render::Rect,
     ) {
         let Some((doc_id, revision, target)) = self.editor.active().and_then(|doc| {
-            if doc.readonly_reason().is_some() {
+            if !doc.edits_text() || doc.readonly_reason().is_some() {
                 return None;
             }
             let rope = doc.text().rope()?;
@@ -549,40 +549,75 @@ impl App {
         }) else {
             return;
         };
-        if self.preview.markdown.suggest.at == Some((doc_id, target.start_char, Kind::Callout)) {
-            self.clear_markdown_trigger();
-            self.request_redraw();
+        self.open_context_menu(
+            crate::app::MenuTarget::CalloutKind {
+                doc: doc_id,
+                revision,
+                start_char: target.start_char,
+                current: target.alert,
+            },
+            crate::app::input::context_menu::menu_below(button_rect),
+        );
+    }
+
+    /// 执行 Callout 标题徽标菜单中的类别切换，不移动正文或源码抽屉中的光标选区。
+    pub(in crate::app) fn apply_callout_kind_menu(
+        &mut self,
+        doc_id: DocumentId,
+        revision: u64,
+        start_char: usize,
+        current: Alert,
+        alert: Alert,
+    ) {
+        if alert == current {
             return;
         }
-        self.prepare_badge_trigger();
-        self.focus = Focus::Editor;
+        let Some(plan) = self.editor.active().and_then(|doc| {
+            if doc.id != doc_id
+                || doc.revision != revision
+                || !doc.edits_text()
+                || doc.readonly_reason().is_some()
+            {
+                return None;
+            }
+            let rope = doc.text().rope()?;
+            let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
+            let mut plan = plan_accept_callout(
+                rope,
+                start_char,
+                doc.selection.head,
+                Some(alert),
+                true,
+                crlf,
+            )?;
+            // 只替换 `[!KIND]` 标记，保留选区在正文或源码抽屉中的位置与方向。
+            let inserted_len = plan.insert.chars().count();
+            let remap = |pos: usize| {
+                if pos <= plan.replace.start {
+                    pos
+                } else if pos <= plan.replace.end {
+                    plan.replace.start + inserted_len
+                } else {
+                    plan.replace.start + inserted_len + (pos - plan.replace.end)
+                }
+            };
+            plan.selection =
+                plinth_core::Selection::new(remap(doc.selection.anchor), remap(doc.selection.head));
+            Some(plan)
+        }) else {
+            self.request_redraw();
+            return;
+        };
         if let Some(doc) = self.editor.active_mut() {
+            doc.history.seal();
             doc.collapse_selections();
-            doc.selection = plinth_core::Selection::point(target.end_char);
+        }
+        if !self.apply_edit_plan(plan, false) {
+            return;
         }
         if self.markdown_live() {
-            self.start_live_editing();
+            self.finish_live_edit();
         }
-        let hits = self.callout_hits("", true);
-        let selected = hits
-            .iter()
-            .position(|h| matches!(h, Hit::Callout(Some(alert)) if *alert == target.alert))
-            .unwrap_or(0);
-        let picker_len = self.overlays.picker.index.len();
-        let suggest = &mut self.preview.markdown.suggest;
-        suggest.at = Some((doc_id, target.start_char, Kind::Callout));
-        suggest.token = Some(self.preview.markdown.session.overlays.trigger(
-            doc_id,
-            revision,
-            CharOffset(target.start_char),
-        ));
-        suggest.anchor = Some(button_rect);
-        suggest.dismissed = None;
-        suggest.seen = Some((doc_id, revision));
-        suggest.basis = Some((target.alert.tag().to_owned(), picker_len));
-        suggest.hits = hits;
-        suggest.selected = selected;
-        suggest.scroll = 0.0;
         self.request_redraw();
     }
 

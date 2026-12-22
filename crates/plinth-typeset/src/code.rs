@@ -170,6 +170,13 @@ impl Cx<'_, '_> {
             lang: lang.into(),
             fence,
             diagram: false,
+            editing: false,
+            label_width: label_info.map_or(0.0, |(_, w)| w),
+            slot_cy: if fence.is_some() {
+                outer_pad_y + line_h * 0.5
+            } else {
+                (outer_pad_y + line_h * 0.5).min(20.0)
+            },
         });
         Flow {
             height,

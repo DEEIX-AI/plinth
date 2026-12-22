@@ -40,6 +40,16 @@ impl SourceBlockKind {
     }
 }
 
+/// 源码抽屉与实时预览的排布模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum SourceDrawerLayout {
+    /// 上下分栏（预览在上、源码在下，或源码在上、预览在下）。
+    #[default]
+    Stacked,
+    /// 左右分栏（源码在左、预览在右）。
+    SideBySide,
+}
+
 /// 传入 `plinth-typeset` 的当前打开源码抽屉描述。
 #[derive(Clone)]
 pub struct SourceDrawerInput {
@@ -49,6 +59,8 @@ pub struct SourceDrawerInput {
     pub rel_range: std::ops::Range<usize>,
     /// 块类型，决定源码着色语言与围栏识别。
     pub kind: SourceBlockKind,
+    /// 源码抽屉与预览的排布模式（上下分栏或左右分栏）。
+    pub layout: SourceDrawerLayout,
     /// 解析实时预览使用的语法开关。
     pub parse_options: plinth_markdown::ParseOptions,
 }
@@ -72,8 +84,12 @@ pub struct SourceTarget {
 
 /// 展开态源码抽屉右上角 `[复制]` + `[×]` 按钮区预留的宽度（逻辑像素）。
 pub const DRAWER_TOOLS_W: f32 = 66.0;
+/// 展开态 Mermaid 源码抽屉右上角 `[分栏]` + `[复制]` + `[×]` 按钮区预留的宽度（逻辑像素）。
+pub const DRAWER_TOOLS_W_THREE: f32 = 96.0;
 /// 展开态源码抽屉右上角 `[复制]` + `[×]` 按钮区预留的高度（逻辑像素）。
 pub const DRAWER_TOOLS_H: f32 = 30.0;
+/// 左右分栏模式生效所需的最小可用宽度（逻辑像素）。
+const SIDE_BY_SIDE_MIN_WIDTH: f32 = 360.0;
 
 /// 识别围栏/数学定界行，返回 `(mark_end_byte, is_open_or_close_info)`。
 ///
@@ -388,6 +404,21 @@ impl Cx<'_, '_> {
         let language = plinth_syntax::resolve_fence(lang);
         let mut state = plinth_syntax::LineState::default();
 
+        let gap = (self.base * 0.75).round();
+        let side_by_side =
+            drawer.layout == SourceDrawerLayout::SideBySide && width >= SIDE_BY_SIDE_MIN_WIDTH;
+        let (drawer_w, preview_x, preview_w) = if side_by_side {
+            let left_w = ((width - gap) * 0.5).floor().max(120.0);
+            (left_w, left_w + gap, (width - left_w - gap).max(120.0))
+        } else {
+            (width, 0.0, width)
+        };
+        let tools_w = if drawer.kind == SourceBlockKind::Mermaid {
+            DRAWER_TOOLS_W_THREE
+        } else {
+            DRAWER_TOOLS_W
+        };
+
         let pad_x = self.base;
         let pad_y = (self.base * 0.65).round().max(10.0);
         let drawer_radius = self.style.code_radius.max(8.0);
@@ -396,7 +427,7 @@ impl Cx<'_, '_> {
         let m = self.frame.metrics(FontKind::Mono, size);
         let bg_at = out.items.len();
         out.items.push(Item::Fill {
-            rect: Rect::new(0.0, 0.0, width, 0.0),
+            rect: Rect::new(0.0, 0.0, drawer_w, 0.0),
             color: self.colors.code_block,
             radius: drawer_radius,
         });
@@ -413,12 +444,12 @@ impl Cx<'_, '_> {
             let source = u32::try_from(rs + byte_off).unwrap_or(0);
             byte_off += raw_line.len() + 1;
             let reserve = if top < pad_y + DRAWER_TOOLS_H {
-                DRAWER_TOOLS_W
+                tools_w
             } else {
                 0.0
             };
             let row = Row {
-                room: (width - pad_x * 2.0 - reserve).max(size),
+                room: (drawer_w - pad_x * 2.0 - reserve).max(size),
                 size,
                 line_h,
                 ascent: m.ascent,
@@ -443,15 +474,14 @@ impl Cx<'_, '_> {
             top += flow.height;
         }
         let drawer_h = (top + pad_y).max(pad_y * 2.0 + line_h);
-        let mut drawer_rect = Rect::new(0.0, 0.0, width, drawer_h);
+        let mut drawer_rect = Rect::new(0.0, 0.0, drawer_w, drawer_h);
         out.items[bg_at] = Item::Fill {
             rect: drawer_rect,
             color: self.colors.code_block,
             radius: drawer_radius,
         };
 
-        let gap = (self.base * 0.75).round();
-        let preview_y = if drawer.kind.preview_first() {
+        let preview_y = if side_by_side || drawer.kind.preview_first() {
             0.0
         } else {
             drawer_h + gap
@@ -464,7 +494,7 @@ impl Cx<'_, '_> {
         let reparsed = plinth_markdown::parse_with_options(full, drawer.parse_options);
         let mut preview_top = preview_y;
         if reparsed.blocks.is_empty() {
-            let flow = self.block(block, 0.0, preview_top, width, env, out);
+            let flow = self.block(block, preview_x, preview_top, preview_w, env, out);
             preview_top += flow.height;
         } else {
             let mut prev_bottom: Option<f32> = None;
@@ -473,13 +503,13 @@ impl Cx<'_, '_> {
                 if let Some(prev_mb) = prev_bottom {
                     preview_top += prev_mb.max(mt);
                 }
-                let flow = self.block(b, 0.0, preview_top, width, env, out);
+                let flow = self.block(b, preview_x, preview_top, preview_w, env, out);
                 preview_top += flow.height;
                 prev_bottom = Some(mb);
             }
         }
         let preview_h = (preview_top - preview_y).max(0.0);
-        if preview_h > 0.0 && drawer.kind.preview_first() {
+        if !side_by_side && preview_h > 0.0 && drawer.kind.preview_first() {
             // 只平移源码项，预览中的图形、图片和命中区从一开始就使用最终坐标。
             drawer_rect.y = preview_h + gap;
             for item in &mut out.items[bg_at..first_preview] {
@@ -509,7 +539,7 @@ impl Cx<'_, '_> {
                 .min_by_key(|(_, at)| at.abs_diff(caret.unwrap_or(rs)))
                 .map(|(r, _)| *r)
         } else {
-            (preview_h > 0.0).then(|| Rect::new(0.0, preview_y, width, preview_h))
+            (preview_h > 0.0).then(|| Rect::new(preview_x, preview_y, preview_w, preview_h))
         };
 
         // 预览区只做可视化渲染：剥离所有 span / spot / 图片偏移及交互项，避免 truncate(saved_chars) 后产生越界或误命中。
@@ -567,7 +597,9 @@ impl Cx<'_, '_> {
 
         self.raw = saved_raw;
         Flow {
-            height: if preview_h > 0.0 {
+            height: if side_by_side {
+                drawer_h.max(preview_h)
+            } else if preview_h > 0.0 {
                 drawer_h + gap + preview_h
             } else {
                 drawer_h
