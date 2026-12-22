@@ -108,12 +108,7 @@ impl App {
             return Vec::new();
         };
         let leaf = self.markdown_live().then(|| self.live_leaf()).flatten();
-        let parsed = self
-            .preview
-            .markdown
-            .doc
-            .filter(|&id| id == doc.id)
-            .and(self.preview.markdown.session.parsed.as_deref());
+        let parsed = self.preview.markdown.parsed_for(doc.id);
         let Some(segments) = plinth_richtext::commands::inline_format_segments(
             rope,
             selection,

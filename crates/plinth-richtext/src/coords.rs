@@ -33,21 +33,21 @@ pub type ByteRange = std::ops::Range<ByteOffset>;
 /// 原文 Unicode 标量范围。
 pub type CharRange = std::ops::Range<CharOffset>;
 
-impl ByteOffset {
-    /// 将外部字节范围标注为原文坐标。
-    pub fn range(range: std::ops::Range<usize>) -> ByteRange {
-        Self(range.start)..Self(range.end)
-    }
-
-    /// 将原文坐标交给使用裸字节偏移的底层接口。
-    pub fn raw_range(range: &ByteRange) -> std::ops::Range<usize> {
-        range.start.0..range.end.0
-    }
-}
-
 macro_rules! impl_unit {
     ($($unit:ty),+) => { $(
         impl private::Sealed for $unit {}
+
+        impl $unit {
+            /// 用指定单位标注外部范围，不转换坐标。
+            pub fn range(range: std::ops::Range<usize>) -> std::ops::Range<Self> {
+                Self(range.start)..Self(range.end)
+            }
+
+            /// 将同单位范围交给使用裸偏移的底层接口。
+            pub fn raw_range(range: &std::ops::Range<Self>) -> std::ops::Range<usize> {
+                range.start.0..range.end.0
+            }
+        }
 
         impl CoordUnit for $unit {
             fn from_offset(offset: usize) -> Self { Self(offset) }

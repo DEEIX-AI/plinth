@@ -8,9 +8,8 @@ use plinth_editor::DocumentId;
 use plinth_i18n::t;
 use plinth_render::Rect;
 use plinth_richtext::seamless::{
-    FormatToggleOutcome, analyze_leaf, plan_backspace, plan_delete, plan_format_toggle,
-    plan_horizontal_move, plan_insert, plan_link_edit, plan_link_unlink, plan_math_edit,
-    plan_settle_caret,
+    FormatToggleOutcome, analyze_leaf, plan_format_toggle, plan_horizontal_move, plan_insert,
+    plan_link_edit, plan_link_unlink, plan_math_edit, plan_settle_caret,
 };
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
@@ -391,96 +390,7 @@ impl App {
             return false;
         };
         self.preview.markdown.seamless.clear();
-        self.apply_edit_plan(plan, false);
-        self.parse_markdown_inline();
-        self.finish_live_edit_reset_line();
-        self.reset_blink();
-        self.request_redraw();
-        true
-    }
-
-    /// 纯净模式下的退格处理：行首块前缀降级、跨过闭合定界符删末字并自动消除空包裹，以及跨边界选区删除。
-    pub(in crate::app) fn seamless_backspace(&mut self) -> bool {
-        if !self.markdown_live() || !self.markdown_hide_syntax() {
-            return false;
-        }
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        if !doc.extra_selections().is_empty() {
-            return false;
-        }
-        self.close_seamless_popovers();
-        self.preview.markdown.seamless.clear();
-        self.parse_markdown_inline();
-        let body_start = self.property_body_start().unwrap_or(0);
-        let leaf = self.live_leaf();
-        let opts = self.markdown_parse_options();
-        let plan = {
-            let Some(doc) = self.editor.active() else {
-                return false;
-            };
-            let Some(rope) = doc.text().rope() else {
-                return false;
-            };
-            let parsed = self
-                .preview
-                .markdown
-                .doc
-                .filter(|&id| id == doc.id)
-                .and(self.preview.markdown.session.parsed.as_deref());
-            plan_backspace(rope, parsed, leaf.as_ref(), doc.selection, body_start, opts)
-        };
-        let Some(plan) = plan else {
-            return false;
-        };
-        self.apply_edit_plan(plan, false);
-        self.parse_markdown_inline();
-        self.finish_live_edit_reset_line();
-        self.reset_blink();
-        self.request_redraw();
-        true
-    }
-
-    /// 纯净模式下的向前删除处理：跨过前置语法标记并消除被掏空的包裹或原子公式/单字链接。
-    pub(in crate::app) fn seamless_delete(&mut self) -> bool {
-        if !self.markdown_live() || !self.markdown_hide_syntax() {
-            return false;
-        }
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        if !doc.extra_selections().is_empty() {
-            return false;
-        }
-        self.close_seamless_popovers();
-        self.preview.markdown.seamless.clear();
-        self.parse_markdown_inline();
-        let leaf = self.live_leaf();
-        let opts = self.markdown_parse_options();
-        let plan = {
-            let Some(doc) = self.editor.active() else {
-                return false;
-            };
-            let Some(rope) = doc.text().rope() else {
-                return false;
-            };
-            let parsed = self
-                .preview
-                .markdown
-                .doc
-                .filter(|&id| id == doc.id)
-                .and(self.preview.markdown.session.parsed.as_deref());
-            plan_delete(rope, parsed, leaf.as_ref(), doc.selection, opts)
-        };
-        let Some(plan) = plan else {
-            return false;
-        };
-        self.apply_edit_plan(plan, false);
-        self.parse_markdown_inline();
-        self.finish_live_edit_reset_line();
-        self.reset_blink();
-        self.request_redraw();
+        self.apply_inline_plan(plan);
         true
     }
 
@@ -821,11 +731,7 @@ impl App {
         };
         let plan = plan_link_edit(rope, pop.span_bytes, &label, &url);
         self.preview.markdown.seamless.clear();
-        self.apply_edit_plan(plan, false);
-        self.parse_markdown_inline();
-        self.finish_live_edit_reset_line();
-        self.reset_blink();
-        self.request_redraw();
+        self.apply_inline_plan(plan);
     }
 
     /// 取消链接编辑浮层中的链接外壳，只保留可见文字。
@@ -845,11 +751,7 @@ impl App {
         };
         let plan = plan_link_unlink(rope, pop.span_bytes, &label);
         self.preview.markdown.seamless.clear();
-        self.apply_edit_plan(plan, false);
-        self.parse_markdown_inline();
-        self.finish_live_edit_reset_line();
-        self.reset_blink();
-        self.request_redraw();
+        self.apply_inline_plan(plan);
     }
 
     /// 应用公式编辑浮层中的 LaTeX 源码修改。
@@ -869,11 +771,7 @@ impl App {
         };
         let plan = plan_math_edit(rope, pop.span_bytes, &tex, pop.display);
         self.preview.markdown.seamless.clear();
-        self.apply_edit_plan(plan, false);
-        self.parse_markdown_inline();
-        self.finish_live_edit_reset_line();
-        self.reset_blink();
-        self.request_redraw();
+        self.apply_inline_plan(plan);
     }
 
     /// 浮层打开时优先接管键盘输入；返回 `true` 表示事件已消化。
@@ -1033,10 +931,7 @@ impl App {
                             {
                                 let plan = plan_link_unlink(rope, span_bytes, &hover.label);
                                 self.preview.markdown.seamless.clear();
-                                self.apply_edit_plan(plan, false);
-                                self.parse_markdown_inline();
-                                self.finish_live_edit_reset_line();
-                                self.reset_blink();
+                                self.apply_inline_plan(plan);
                             }
                         }
                     }

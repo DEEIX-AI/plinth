@@ -8,7 +8,7 @@ use super::*;
 fn m1_enter_splits_paragraph_mid_and_end_lf() {
     let text = "hello world";
     let plan_mid = enter_at(text, 5, false, LineEnding::Lf).unwrap();
-    let (rope, mut hist, sel) = apply_enter_plan(text, 5, plan_mid, LineEnding::Lf);
+    let (rope, mut hist, sel) = apply_enter_plan(text, 5, plan_mid);
     assert_eq!(rope.to_string(), "hello\n\n world");
     assert_eq!(sel, Selection::point(7));
     let mut r = rope;
@@ -16,8 +16,8 @@ fn m1_enter_splits_paragraph_mid_and_end_lf() {
     assert_eq!(r.to_string(), text);
 
     let plan_end = enter_at(text, text.chars().count(), false, LineEnding::Lf).unwrap();
-    assert!(plan_end.opens_empty_paragraph);
-    let (rope2, _, sel2) = apply_enter_plan(text, text.chars().count(), plan_end, LineEnding::Lf);
+    assert!(plan_end.retract.is_some());
+    let (rope2, _, sel2) = apply_enter_plan(text, text.chars().count(), plan_end);
     assert_eq!(rope2.to_string(), "hello world\n\n");
     assert_eq!(sel2, Selection::point(13));
 }
@@ -28,7 +28,7 @@ fn m1_enter_continues_and_exits_nested_unordered_lists() {
     let doc = "- 一级\n  - 二级\n    - 三级内容\n";
     let caret = doc.trim_end().chars().count();
     let plan = enter_at(doc, caret, false, LineEnding::Lf).unwrap();
-    let (rope, _, _) = apply_enter_plan(doc, caret, plan, LineEnding::Lf);
+    let (rope, _, _) = apply_enter_plan(doc, caret, plan);
     assert_eq!(
         rope.to_string(),
         "- 一级\n  - 二级\n    - 三级内容\n    - \n"
@@ -38,13 +38,13 @@ fn m1_enter_continues_and_exits_nested_unordered_lists() {
     let empty_l3 = "- 一级\n  - 二级\n    - ";
     let caret_l3 = empty_l3.chars().count();
     let plan_exit = enter_at(empty_l3, caret_l3, false, LineEnding::Lf).unwrap();
-    let (rope_exit, _, _) = apply_enter_plan(empty_l3, caret_l3, plan_exit, LineEnding::Lf);
+    let (rope_exit, _, _) = apply_enter_plan(empty_l3, caret_l3, plan_exit);
     assert_eq!(rope_exit.to_string(), "- 一级\n  - 二级\n  - ");
 
     // 顶层空列表项按回车退出为普通段落
     let empty_l1 = "- ";
     let plan_top = enter_at(empty_l1, 2, false, LineEnding::Lf).unwrap();
-    let (rope_top, _, _) = apply_enter_plan(empty_l1, 2, plan_top, LineEnding::Lf);
+    let (rope_top, _, _) = apply_enter_plan(empty_l1, 2, plan_top);
     assert_eq!(rope_top.to_string(), "\n");
 }
 
@@ -207,7 +207,7 @@ fn m6_crlf_preservation_across_enter_and_input_rules() {
     let rope = Rope::from_str(doc);
     let char_caret = rope.byte_to_char(caret);
     let plan = enter_at(doc, char_caret, false, LineEnding::CrLf).unwrap();
-    let (edited, _, _) = apply_enter_plan(doc, char_caret, plan, LineEnding::CrLf);
+    let (edited, _, _) = apply_enter_plan(doc, char_caret, plan);
     let s = edited.to_string();
     assert_eq!(s, "- 项目一\r\n- \r\n- 项目二\r\n");
     assert!(

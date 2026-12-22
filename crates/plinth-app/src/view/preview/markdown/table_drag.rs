@@ -182,7 +182,7 @@ pub(super) fn prepare(
     };
     let (doc_id, revision) = (doc.id, doc.revision);
     let animate = app.motion_on(plinth_config::Motion::TableDrag);
-    if !app.preview.markdown.is_checked(revision) {
+    if !app.preview.markdown.is_checked(doc) {
         return None;
     }
 

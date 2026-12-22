@@ -97,6 +97,8 @@ pub struct Config {
     pub ui_word_count_unit: Option<WordCountUnit>,
     /// 在桌面编辑区显示本地性能面板，默认关闭。
     pub ui_developer_mode: Option<bool>,
+    /// 开发者模式下，在 Markdown 预览中显示实际排版尺寸。
+    pub ui_markdown_layout_guides: Option<bool>,
     /// 状态栏是否显示字数统计，默认为是。
     pub status_bar_show_words: Option<bool>,
     /// 状态栏是否显示行数，默认为否。

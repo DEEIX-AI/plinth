@@ -201,7 +201,7 @@ fn markdown_byte_steps_replay_multicursor_edits_and_history() {
     ] {
         let rev = d.revision;
         run(&mut d, command);
-        // 多光标或撤销不提供局部重解析的单一包络。装饰层仍须能按顺序映射每一处改动。
+        // 多光标编辑及其撤销、重做都不提供单一包络。装饰层仍须能按顺序映射每一处改动。
         assert!(d.byte_edit_since(rev).is_none());
         let steps = d.byte_changes_since(rev).unwrap();
         assert_eq!(steps.len(), 3);
@@ -215,6 +215,23 @@ fn markdown_byte_steps_replay_multicursor_edits_and_history() {
             replay.replace_range(range, replacement);
         }
         assert_eq!(replay, text(&d));
+    }
+}
+
+#[test]
+fn markdown_byte_edit_single_step_history_uses_the_same_log_as_typing() {
+    let mut d = doc("甲\r\n\r\n乙", &[3]);
+    let mut versions = Vec::new();
+    for command in [Command::Insert("潮🌊".into()), Command::Undo, Command::Redo] {
+        versions.push((d.revision, text(&d)));
+        run(&mut d, command);
+        let current = text(&d);
+        for (rev, before) in &versions {
+            let (old, new) = d.byte_edit_since(*rev).unwrap();
+            let mut replay = before.clone();
+            replay.replace_range(old, &current[new]);
+            assert_eq!(replay, current);
+        }
     }
 }
 

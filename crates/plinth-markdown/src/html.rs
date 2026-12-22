@@ -83,7 +83,15 @@ impl Builder<'_> {
             .collect::<String>()
             .to_ascii_lowercase();
         match (name.as_str(), closing) {
-            ("br", _) => self.text("\n", 0),
+            ("br", _) => {
+                self.text("\n", 0);
+                // 标签不占显示字符，末尾没有后续文字可提供下一行的原文落点。
+                if !block && self.in_cell() {
+                    let end = self.end;
+                    let inline = self.inline();
+                    inline.map.push(inline.text.len(), end, 0);
+                }
+            }
             ("img", false) => {
                 let attr = |key: &str| attribute(tag, key);
                 let size =

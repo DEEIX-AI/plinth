@@ -559,10 +559,7 @@ pub struct Document {
     /// 最近的若干次改动：（改动后的版本号，第一处改动所在的行），供
     /// `Document::unchanged_lines_since` 判断哪些行没有变。
     edits: std::collections::VecDeque<(u64, usize)>,
-    /// 最近的若干次单一连续字节改动：（改动后的版本号，旧字节范围，新字节范围），供
-    /// Markdown 预览在局部编辑时执行块级增量重解析。
-    byte_edits: std::collections::VecDeque<(u64, std::ops::Range<usize>, std::ops::Range<usize>)>,
-    /// 最近的若干次改动按实际应用顺序记录的字节替换步骤列表，供装饰层在多光标及撤销/重做后精确映射。
+    /// 每次实际的字节替换只记一次，装饰层、撤销重做和增量解析共用。
     pub(crate) byte_change_steps: ByteStepLog,
     /// 本次打开期间由排版视图创建的段首，跟随文本事务移动，不写入文件。
     paragraphs: paragraphs::Paragraphs,
@@ -672,7 +669,6 @@ impl Document {
             windows: Mutex::new(Vec::new()),
             whole: WholeLines::default(),
             edits: std::collections::VecDeque::new(),
-            byte_edits: std::collections::VecDeque::new(),
             byte_change_steps: std::collections::VecDeque::new(),
             paragraphs: paragraphs::Paragraphs::default(),
             text,
@@ -1213,6 +1209,45 @@ impl Document {
         Some(changed && self.is_dirty())
     }
 
+    /// 提交一次单光标结构编辑。每一步保留自己的撤销边界，段首属于最后一步。
+    /// 返回正文是否发生改变，实际落点和版本可从 `selection` 和 `revision` 读取。
+    ///
+    /// # Errors
+    /// 只读或任一步超过编辑限制时，在移动选区或写入历史之前拒绝整次操作。
+    pub fn apply_planned_edit<const N: usize>(
+        &mut self,
+        steps: [Transaction; N],
+        paragraph_starts: impl IntoIterator<Item = usize>,
+    ) -> Result<bool, &'static str> {
+        if let Some(reason) = self.readonly_reason() {
+            return Err(reason);
+        }
+        for step in &steps {
+            let removed: usize = step.changes.iter().map(|c| c.removed.len()).sum();
+            if removed as u64 > EDIT_LIMIT {
+                return Err(t!("editor-selection-too-large-to-edit"));
+            }
+        }
+
+        self.collapse_selections();
+        self.goal_cell = None;
+        let mut last_start = None;
+        let mut changed = false;
+        for mut tx in steps {
+            // 单纯移动选区不产生新版本，也不能把段首挂到上一条历史上。
+            tx.changes.retain(|c| c.removed != c.inserted);
+            last_start = tx.changes.iter().map(|c| c.start).min();
+            changed |= last_start.is_some();
+            self.apply(tx);
+        }
+        if let Some(start) = last_start {
+            for pos in paragraph_starts {
+                self.remember_paragraph_start(pos, start);
+            }
+        }
+        Ok(changed)
+    }
+
     /// 编辑器核心 · 原文事务：把改动写入文本、更新选区，并记入撤销栈。只读文档忽略。
     ///
     /// 两种版本号不要混用：`history.version()` 表示当前撤销位置，用来判断是否回到已保存内容；
@@ -1221,18 +1256,6 @@ impl Document {
         if self.readonly || self.locked || self.all_locked {
             return;
         }
-
-        let byte_edit = if transaction.changes.len() == 1
-            && let Some(rope) = self.text.rope()
-        {
-            let change = &transaction.changes[0];
-            let start = rope.char_to_byte(change.start.min(rope.len_chars()));
-            let old_end = (start + change.removed.len()).min(rope.len_bytes());
-            let new_end = start + change.inserted.len();
-            Some((start..old_end, start..new_end))
-        } else {
-            None
-        };
 
         let mut byte_steps = Vec::new();
         transaction.apply(&mut Tracked {
@@ -1253,13 +1276,6 @@ impl Document {
             self.history.push(transaction);
             self.after_change(first);
             self.record_byte_steps(byte_steps);
-            if let Some((old_range, new_range)) = byte_edit {
-                self.byte_edits
-                    .push_back((self.revision, old_range, new_range));
-                if self.byte_edits.len() > EDIT_LOG {
-                    self.byte_edits.pop_front();
-                }
-            }
         }
         // 事务不含其余选区时，文本改动后其余选区随版本号变化自动失效；含其余选区时按事务恢复。
         if !extra.is_empty() {
@@ -1268,27 +1284,22 @@ impl Document {
     }
 
     /// 返回从版本 `revision` 到当前版本之间的单一连续字节改动包络 `(old_bytes, new_bytes)`；
-    /// 期间若发生撤销、多光标改动、重新加载或记录不足则返回 `None`。
+    /// 每版限一次替换（含撤销与重做），多处修改、重新加载或记录不足则返回 `None`。
     pub fn byte_edit_since(
         &self,
         revision: u64,
     ) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
-        let wanted = self.revision.checked_sub(revision)?;
-        if wanted == 0 {
-            return None;
-        }
-        let mut steps: Vec<&(u64, std::ops::Range<usize>, std::ops::Range<usize>)> = self
-            .byte_edits
-            .iter()
-            .rev()
-            .take_while(|(at, _, _)| *at > revision)
-            .collect();
-        if steps.len() as u64 != wanted {
-            return None;
-        }
-        steps.reverse();
-        let (_, mut old, mut new) = steps[0].clone();
-        for (_, o2, n2) in &steps[1..] {
+        let wanted = usize::try_from(self.revision.checked_sub(revision)?).ok()?;
+        let first = self.byte_change_steps.len().checked_sub(wanted)?;
+        let mut steps = self.byte_change_steps.range(first..).map(|(at, edits)| {
+            let &[(start, removed, added)] = edits.as_slice() else {
+                return None;
+            };
+            (*at > revision).then_some((start..start + removed, start..start + added))
+        });
+        let (mut old, mut new) = steps.next()??;
+        for step in steps {
+            let (o2, n2) = step?;
             let d1 = new.end as isize - old.end as isize;
             let d2 = n2.end as isize - o2.end as isize;
             let back_start = if o2.start <= new.start {

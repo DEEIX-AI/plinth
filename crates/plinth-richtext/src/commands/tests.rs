@@ -50,8 +50,8 @@ fn writing_commands_and_fenced_exit_produce_atomic_plans() {
         .fenced_at(10)
         .expect("应识别围栏");
     let apply_exit = |plan: EnterPlan| {
-        assert_eq!(plan.paragraph_starts, [f_rope.len_chars() + 2]);
-        let tx = plan.into_transaction(&f_rope, Selection::point(10), LineEnding::Lf);
+        assert_eq!(plan.paragraph_starts, [CharOffset(f_rope.len_chars() + 2)]);
+        let tx = plan.into_transaction(&f_rope, Selection::point(10));
         apply_tx(&f_rope, &tx)
     };
     let leave = plan_leave_fenced(&f_rope, &fence, false).expect("已闭合围栏应支持 ⌘↩ 退出");
@@ -185,7 +185,7 @@ fn select_all_two_stage_handles_paragraph_cell_fenced_and_frontmatter() {
 }
 
 #[test]
-fn paragraph_creation_follows_the_command_even_when_the_text_edits_match() {
+fn writable_row_creation_follows_the_command_even_when_the_text_edits_match() {
     for (source, shift, expected) in [
         ("- 甲\n- |", false, Some(5)),
         ("1. 甲\n2. |", false, Some(6)),
@@ -195,7 +195,11 @@ fn paragraph_creation_follows_the_command_even_when_the_text_edits_match() {
         ("甲\n\n|乙", false, Some(3)),
         ("甲|乙", false, None),
         ("甲|\n乙", false, None),
-        ("甲|", true, None),
+        // A trailing hard break reserves a continuation. A split with text on the right
+        // already has a visible line and needs no session marker.
+        ("甲|", true, Some(4)),
+        ("甲|\n\n乙", true, Some(4)),
+        ("甲|乙", true, None),
         ("- 甲|", false, None),
         ("- 甲\n  - |", false, None),
         ("> - 甲\n> - |", false, None),
@@ -216,7 +220,11 @@ fn paragraph_creation_follows_the_command_even_when_the_text_edits_match() {
             LineEnding::Lf,
         )
         .unwrap();
-        assert_eq!(plan.paragraph_starts, expected.as_slice(), "{source}");
+        assert_eq!(
+            plan.paragraph_starts,
+            expected.map(CharOffset).as_slice(),
+            "{source}"
+        );
     }
 }
 
@@ -239,7 +247,7 @@ fn m1_11_repeated_enter_and_backspace_at_paragraph_start_lf_and_crlf() {
             ending,
         )
         .expect("step 1 enter");
-        let tx1 = enter1.into_transaction(&rope, Selection::point(caret), ending);
+        let tx1 = enter1.into_transaction(&rope, Selection::point(caret));
         doc = apply_tx(&rope, &tx1);
         caret = tx1.after.head;
         assert_eq!(doc, format!("甲 {eol}{eol}乙"));
@@ -261,7 +269,7 @@ fn m1_11_repeated_enter_and_backspace_at_paragraph_start_lf_and_crlf() {
             ending,
         )
         .expect("step 2 enter");
-        let tx2 = enter2.into_transaction(&rope, Selection::point(caret), ending);
+        let tx2 = enter2.into_transaction(&rope, Selection::point(caret));
         doc = apply_tx(&rope, &tx2);
         caret = tx2.after.head;
         assert_eq!(doc, format!("甲 {eol}{eol}{eol}乙"));
@@ -366,7 +374,7 @@ fn mid_list_enter_splits_with_both_blanks_and_backspace_collapses_in_one_step() 
             ending,
         )
         .expect("enter 1");
-        let tx1 = e1.into_transaction(&rope, Selection::point(caret0), ending);
+        let tx1 = e1.into_transaction(&rope, Selection::point(caret0));
         let doc1 = apply_tx(&rope, &tx1);
         assert_eq!(doc1, format!("- 一{eol}- {eol}- 二"));
         let caret1 = tx1.after.head;
@@ -383,7 +391,7 @@ fn mid_list_enter_splits_with_both_blanks_and_backspace_collapses_in_one_step() 
             ending,
         )
         .expect("enter 2");
-        let tx2 = e2.into_transaction(&rope, Selection::point(caret1), ending);
+        let tx2 = e2.into_transaction(&rope, Selection::point(caret1));
         let doc2 = apply_tx(&rope, &tx2);
         assert_eq!(doc2, format!("- 一{eol}{eol}{eol}{eol}- 二"));
         let caret2 = tx2.after.head;
@@ -485,7 +493,7 @@ fn enter_splits_faithfully_at_caret_around_closing_inline_syntax() {
             LineEnding::Lf,
         )
         .expect("plan_enter");
-        let tx = plan.into_transaction(&rope, Selection::point(caret), LineEnding::Lf);
+        let tx = plan.into_transaction(&rope, Selection::point(caret));
         let got = apply_tx(&rope, &tx);
         assert_eq!(got, expected, "input: {with_caret:?}");
     }
@@ -615,4 +623,335 @@ fn non_empty_list_item_backspace_merges_into_prev_item_and_strips_cleanly_at_sta
     let after_fence = "- 甲\n  ```\n  x\n  ```\n- 乙\n";
     let pos = after_fence.find("- 乙").unwrap() + "- ".len();
     assert_eq!(run_bs(after_fence, pos), "- 甲\n  ```\n  x\n  ```\n|乙\n");
+}
+
+/// 将 `¦` 处的字符选区和原文快照交给按键规划器，显式覆盖多字节及两种行尾。
+fn at_caret(text: &str, check: impl Fn(&KeyContext<'_>)) {
+    for ending in [LineEnding::Lf, LineEnding::CrLf] {
+        let marked = text.replace('\n', ending.as_str());
+        let (before, after) = marked.split_once('¦').unwrap();
+        let text = format!("{before}{after}");
+        let rope = Rope::from_str(&text);
+        let parsed = markdown::parse(&text);
+        let bridge = SourceBridge::current(&rope, &parsed);
+        check(&KeyContext::new(
+            bridge,
+            Selection::point(before.chars().count()),
+            ending,
+        ));
+    }
+}
+
+#[test]
+fn key_decision_distinguishes_fence_boundaries_and_literal_content() {
+    at_caret("```rust¦\ncode\n```", |ctx| {
+        assert!(ctx.enter(false, None).is_none())
+    });
+    at_caret("```rust¦", |ctx| {
+        assert!(matches!(
+            ctx.enter(false, None),
+            Some(KeyPlan::Rule(_, None))
+        ))
+    });
+    at_caret("```\n| 甲 | 乙 |¦\n```", |ctx| {
+        for shift in [false, true] {
+            assert!(matches!(ctx.enter(shift, None), Some(KeyPlan::Edit(_))));
+        }
+        assert!(matches!(
+            ctx.tab(true, "  ", 2, true),
+            Some(KeyPlan::Consume)
+        ));
+    });
+    at_caret("```\n正文\n```¦", |ctx| {
+        assert!(matches!(ctx.enter(false, None), Some(KeyPlan::Enter(_))))
+    });
+}
+
+#[test]
+fn key_decision_prioritizes_table_navigation_over_inline_escape() {
+    at_caret("| 一 | 二 |\n| --- | --- |\n| **甲¦** | 乙 |", |ctx| {
+        assert!(matches!(
+            ctx.tab(false, "  ", 2, true),
+            Some(KeyPlan::TableStep { .. })
+        ));
+        assert!(matches!(
+            ctx.enter(false, None),
+            Some(KeyPlan::TableStep { .. })
+        ));
+        let Some(KeyPlan::TableEdit(plan)) = ctx.enter(true, None) else {
+            panic!("expected table break")
+        };
+        assert_eq!(plan.insert, "<br>");
+    });
+    at_caret("**甲¦**", |ctx| {
+        assert!(ctx.tab(false, "  ", 2, false).is_none());
+        assert!(
+            matches!(ctx.tab(false, "  ", 2, true), Some(KeyPlan::Move(sel)) if sel == Selection::point(5))
+        );
+    });
+}
+
+#[test]
+fn key_decision_uses_fence_completion_even_with_inline_pairing_disabled() {
+    at_caret("``¦", |ctx| {
+        for pair in [false, true] {
+            assert!(matches!(
+                ctx.delimiter('`', pair),
+                Some(KeyPlan::Rule(_, None))
+            ));
+        }
+    });
+    at_caret("甲 ¦", |ctx| assert!(ctx.delimiter('*', false).is_none()));
+}
+
+#[test]
+fn key_decision_protects_boundaries_before_inline_deletion() {
+    let seamless = || DeleteOptions {
+        seamless: Some(Default::default()),
+        ..Default::default()
+    };
+    for (text, forward) in [("```\n中¦\n```", true), ("```\n¦中\n```", false)] {
+        at_caret(text, |ctx| {
+            let decision = ctx.delete(forward, seamless());
+            assert!(matches!(decision.plan, Some(KeyPlan::Consume)));
+            assert!(!decision.clear_inline);
+        });
+    }
+    for ending in [LineEnding::Lf, LineEnding::CrLf] {
+        let text = format!("甲{0}{0}", ending.as_str());
+        let rope = Rope::from_str(&text);
+        let head = rope.len_chars();
+        let parsed = markdown::parse(&text);
+        let ctx = KeyContext::new(
+            SourceBridge::current(&rope, &parsed),
+            Selection::point(head),
+            ending,
+        );
+        let options = || DeleteOptions {
+            empty_paragraph: Some(ParagraphRetraction {
+                inserted: CharOffset::range(1..head),
+                restore: Selection::point(1),
+            }),
+            ..seamless()
+        };
+        let guarded = ctx.delete(
+            false,
+            DeleteOptions {
+                body_start: Some(head),
+                ..options()
+            },
+        );
+        assert!(matches!(guarded.plan, Some(KeyPlan::Consume)));
+        let retract = ctx.delete(false, options());
+        assert!(
+            matches!(retract.plan, Some(KeyPlan::Retract(retract)) if retract.inserted == CharOffset::range(1..head) && retract.restore == Selection::point(1))
+        );
+        assert!(!retract.clear_inline);
+        let forward = ctx.delete(true, options());
+        assert!(forward.plan.is_none());
+        assert!(forward.clear_inline);
+    }
+}
+
+#[test]
+fn key_decision_deletes_whole_images_in_both_directions_and_respects_selections() {
+    for (text, forward) in [("甲¦![乙](a.png)丙", true), ("甲![乙](a.png)¦丙", false)] {
+        at_caret(text, |ctx| {
+            let decision = ctx.delete(forward, DeleteOptions::default());
+            let Some(KeyPlan::Replace { range, insert, .. }) = decision.plan else {
+                panic!("expected image deletion")
+            };
+            assert_eq!(
+                CharOffset::raw_range(&range),
+                1..1 + "![乙](a.png)".chars().count()
+            );
+            assert!(insert.is_empty());
+        });
+    }
+    let rope = Rope::from_str("甲**乙");
+    let ctx = KeyContext::unparsed(&rope, Selection::new(0, 2), LineEnding::Lf);
+    for forward in [false, true] {
+        assert!(
+            ctx.delete(
+                forward,
+                DeleteOptions {
+                    markdown_pair: true,
+                    ..Default::default()
+                }
+            )
+            .plan
+            .is_none()
+        );
+    }
+}
+
+#[test]
+fn key_decision_respects_independent_pair_settings_and_direction() {
+    for (text, markdown_pair) in [("甲 *¦*", true), ("甲（¦）", false)] {
+        at_caret(text, |ctx| {
+            for enabled in [true, false] {
+                let opts = || DeleteOptions {
+                    markdown_pair: enabled == markdown_pair,
+                    cjk_pair: enabled != markdown_pair,
+                    ..Default::default()
+                };
+                assert_eq!(
+                    matches!(ctx.delete(false, opts()).plan, Some(KeyPlan::Pair(_))),
+                    enabled
+                );
+                assert!(!matches!(
+                    ctx.delete(true, opts()).plan,
+                    Some(KeyPlan::Pair(_))
+                ));
+            }
+        });
+    }
+}
+
+#[test]
+fn key_decision_maps_stale_image_boundaries_after_multibyte_input() {
+    let old = "前文 ![图](missing.png) 尾";
+    let parsed = markdown::parse(old);
+    let text = old.replace("前文", "前文中");
+    let rope = Rope::from_str(&text);
+    let start = "前文中 ".chars().count();
+    let end = start + "![图](missing.png)".chars().count();
+    for (forward, head) in [(true, start), (false, end)] {
+        let bridge = SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(vec![(
+            "前文".len(),
+            0,
+            "中".len(),
+        )]);
+        let ctx = KeyContext::new(bridge, Selection::point(head), LineEnding::Lf);
+        let Some(KeyPlan::Replace { range, insert, .. }) =
+            ctx.delete(forward, DeleteOptions::default()).plan
+        else {
+            panic!("expected the mapped image range")
+        };
+        assert_eq!(CharOffset::raw_range(&range), start..end);
+        assert!(insert.is_empty());
+    }
+    // 尚无本篇解析时不能凭相似字节删图，正文回车仍可用。
+    let ctx = KeyContext::unparsed(&rope, Selection::point(start), LineEnding::Lf);
+    assert!(ctx.delete(true, DeleteOptions::default()).plan.is_none());
+    assert!(matches!(ctx.enter(false, None), Some(KeyPlan::Enter(_))));
+}
+
+#[test]
+fn blank_backspace_preserves_the_neighboring_separator_and_caret() {
+    // Mapped list exits, loose list separators and prose deliberately have different ranges.
+    for eol in ["\n", "\r\n"] {
+        for (before, after) in [
+            ("- 甲\n|\n- 乙", "- 甲|\n- 乙"),
+            ("- 甲\n\n|\n- 乙", "- 甲|\n- 乙"),
+            ("- 甲\n\n|\n\n- 乙", "- 甲|\n- 乙"),
+            ("- 甲\n\n|\n\n\n- 乙", "- 甲\n|\n\n\n- 乙"),
+            ("甲\n|\n乙", "甲|\n\n乙"),
+            ("甲\n\n|\n乙", "甲|\n\n乙"),
+            ("甲\n\n|\n\n乙", "甲|\n\n乙"),
+            ("甲\n\n|", "甲|"),
+        ] {
+            let before = before.replace('\n', eol);
+            let pos = before.find('|').unwrap();
+            let text = before.replace('|', "");
+            let mut rope = Rope::from_str(&text);
+            let parsed = markdown::parse(&text);
+            let leaf = SourceBridge::current(&rope, &parsed).leaf_at(pos);
+            let action = plan_backspace(
+                &rope,
+                Some(&parsed),
+                leaf.as_ref(),
+                rope.byte_to_char(pos),
+                1,
+                Some(1),
+            );
+            let at = match action {
+                Some(BackspaceAction::Replace {
+                    range,
+                    insert,
+                    caret: Some(at),
+                }) => {
+                    assert!(insert.is_empty());
+                    rope.remove(range);
+                    at
+                }
+                Some(BackspaceAction::MoveCaret(at)) => at,
+                other => panic!("{before:?} {other:?}"),
+            };
+            rope.insert(at, "|");
+            assert_eq!(rope.to_string(), after.replace('\n', eol), "{before:?}");
+        }
+    }
+}
+
+#[test]
+fn retract_spans_the_separator_after_the_caret_but_never_the_next_block() {
+    for ending in [LineEnding::Lf, LineEnding::CrLf] {
+        let prefix = "# 标题🚀";
+        let nl = ending.as_str();
+        let original = format!("{prefix}{nl}- 列表");
+        let mut rope = Rope::from_str(&original);
+        let md = markdown::parse(&original);
+        let at = prefix.chars().count();
+        let before = Selection::point(at);
+        let ctx = KeyContext::new(SourceBridge::current(&rope, &md), before, ending);
+        let Some(KeyPlan::Enter(plan)) = ctx.enter(false, None) else {
+            panic!("expected paragraph")
+        };
+        let retract = plan.retract.clone().unwrap();
+        assert_eq!(plan.paragraph_starts, [plan.caret]);
+        assert_eq!(plan.caret, CharOffset(at + 2 * nl.chars().count()));
+        let tx = plan.into_transaction(&rope, before);
+        tx.apply(&mut rope);
+        assert_eq!(rope, format!("{prefix}{}- 列表", nl.repeat(4)));
+        assert_eq!(rope.slice(CharOffset::raw_range(&retract)), nl.repeat(3));
+        rope.remove(CharOffset::raw_range(&retract));
+        assert_eq!(rope, original);
+    }
+}
+
+#[test]
+fn setext_enter_uses_the_structural_end_and_keeps_the_undo_selection() {
+    for eol in [LineEnding::Lf, LineEnding::CrLf] {
+        let nl = eol.as_str();
+        for (title, suffix) in [
+            ("潮🌊\n===", "\n\n"),
+            ("第一行\n第二行\n----  ", "\n\n"),
+            ("> 题目\n> ===", "\n>\n> "),
+        ] {
+            let prefix = title.rsplit_once('\n').unwrap().0.replace('\n', nl);
+            let title = title.replace('\n', nl);
+            let mut rope = Rope::from_str(&title);
+            let parsed = markdown::parse(&title);
+            let before = Selection::point(prefix.chars().count());
+            let ctx = KeyContext::new(SourceBridge::current(&rope, &parsed), before, eol);
+            let Some(KeyPlan::Enter(plan)) = ctx.enter(false, None) else {
+                panic!("missing enter for {title:?}");
+            };
+            assert_eq!(plan.replace.start.0, rope.len_chars(), "{title:?}");
+            let tx = plan.into_transaction(&rope, before);
+            assert_eq!(tx.before, before);
+            tx.apply(&mut rope);
+            assert_eq!(rope, format!("{title}{}", suffix.replace('\n', nl)));
+        }
+    }
+}
+
+#[test]
+fn setext_detection_never_skips_unrelated_text_or_a_rule() {
+    for input in [
+        "## 甲¦\n---",
+        "甲¦\n\n---",
+        "甲¦乙\n===",
+        "甲¦\n==",
+        "甲¦\n乙\n---",
+    ] {
+        let (text, _) = input.split_once('¦').unwrap();
+        at_caret(input, |ctx| {
+            let Some(KeyPlan::Enter(plan)) = ctx.enter(false, None) else {
+                panic!("missing enter for {input:?}");
+            };
+            assert_eq!(plan.replace.start.0, text.chars().count(), "{input:?}");
+        });
+    }
 }

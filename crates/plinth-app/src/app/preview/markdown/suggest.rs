@@ -9,7 +9,7 @@
 
 pub(crate) use plinth_richtext::commands::TriggerKind as Kind;
 use plinth_richtext::{
-    CharOffset, EditPlan, LiveKey,
+    CharOffset, LiveKey,
     commands::{
         Alert, LinkTarget as Target, WikiTarget, detect_inline_trigger, extract_atx_headings,
         locate_callout_badge, locate_code_language_badge, plan_accept_callout,
@@ -680,12 +680,7 @@ impl App {
             return Vec::new();
         };
         let md = &self.preview.markdown;
-        let headings = match md
-            .session
-            .parsed
-            .as_ref()
-            .filter(|_| md.doc == Some(doc.id))
-        {
+        let headings = match md.parsed_for(doc.id) {
             Some(parsed) => parsed.headings(),
             None => {
                 let Some(rope) = doc.text().rope() else {
@@ -904,8 +899,10 @@ impl App {
         let hit = hit.clone();
         let from_badge = suggest.anchor.is_some();
         if let Hit::Directory { insert, .. } = hit {
-            doc.selection = plinth_core::Selection::new(start, doc.selection.head);
-            self.run_source_edit(plinth_editor::Command::Paste(insert));
+            let range = start..doc.selection.head;
+            if !self.paste_markdown_range(range, insert) {
+                return;
+            }
             if self.markdown_live() {
                 self.finish_live_edit();
             }
@@ -996,20 +993,7 @@ impl App {
             } else {
                 (format!("{target}]]"), 0)
             };
-            let end = start + text.chars().count() + advance_after;
-            if let Some(doc) = self.editor.active_mut() {
-                doc.selection = plinth_core::Selection::new(start, caret);
-            }
-            self.run_source_edit(plinth_editor::Command::Paste(text));
-            if let Some(doc) = self.editor.active_mut() {
-                doc.selection = plinth_core::Selection::point(end);
-            }
-            let suggest = &mut self.preview.markdown.suggest;
-            suggest.dismissed = Some((id, start));
-            if self.markdown_live() {
-                self.finish_live_edit();
-            }
-            self.request_redraw();
+            self.complete_link(id, start..caret, text, advance_after);
             return;
         }
         let dir = doc.path.as_deref().and_then(Path::parent);
@@ -1028,13 +1012,25 @@ impl App {
         let caret = doc.selection.head.min(rope.len_chars());
         let closed = caret < rope.len_chars() && rope.char(caret) == ')';
         let text = if closed { target } else { format!("{target})") };
-        let end = start + text.chars().count() + usize::from(closed);
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = plinth_core::Selection::new(start, caret);
-        }
-        self.run_source_edit(plinth_editor::Command::Paste(text));
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = plinth_core::Selection::point(end);
+        self.complete_link(id, start..caret, text, usize::from(closed));
+    }
+
+    fn complete_link(
+        &mut self,
+        id: DocumentId,
+        range: std::ops::Range<usize>,
+        text: String,
+        skip: usize,
+    ) {
+        let start = range.start;
+        let end = start + text.chars().count() + skip;
+        if !self.replace_markdown_source(
+            range,
+            &text,
+            Some(plinth_core::Selection::point(end)),
+            false,
+        ) {
+            return;
         }
         let suggest = &mut self.preview.markdown.suggest;
         suggest.dismissed = Some((id, start));
@@ -1042,18 +1038,6 @@ impl App {
             self.finish_live_edit();
         }
         self.request_redraw();
-    }
-
-    fn apply_suggest_plan(&mut self, plan: EditPlan) -> bool {
-        let Some(doc) = self.editor.active_mut() else {
-            return false;
-        };
-        doc.selection = plinth_core::Selection::new(plan.replace.start, plan.replace.end);
-        self.run_source_edit(plinth_editor::Command::Paste(plan.insert));
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = plan.selection;
-        }
-        true
     }
 
     fn accept_code_language(
@@ -1087,10 +1071,7 @@ impl App {
         }) else {
             return;
         };
-        if from_badge && let Some(doc) = self.editor.active_mut() {
-            doc.collapse_selections();
-        }
-        if !self.apply_suggest_plan(plan) {
+        if !self.apply_edit_plan(plan, false) {
             return;
         }
         if !lang_id.is_empty() {
@@ -1121,7 +1102,7 @@ impl App {
         }) else {
             return;
         };
-        if !self.apply_suggest_plan(plan) {
+        if !self.apply_edit_plan(plan, false) {
             return;
         }
         let suggest = &mut self.preview.markdown.suggest;

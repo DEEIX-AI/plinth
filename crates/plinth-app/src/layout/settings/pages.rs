@@ -222,6 +222,8 @@ impl SettingsPage {
                         Setting::TerminalModule,
                         #[cfg(not(target_arch = "wasm32"))]
                         Setting::DeveloperMode,
+                        #[cfg(not(target_arch = "wasm32"))]
+                        Setting::MarkdownLayoutGuides,
                         Setting::ResetWarnings,
                         Setting::CopyDiagnostics,
                         #[cfg(not(target_arch = "wasm32"))]

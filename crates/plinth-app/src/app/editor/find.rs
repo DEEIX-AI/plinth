@@ -384,7 +384,11 @@ impl App {
                     .search
                     .update_for(doc, plinth_editor::SearchPass::Input);
             }
-            let from = self.preview.markdown.selection.map_or(0, |(a, b)| a.min(b));
+            let from = self
+                .preview
+                .markdown
+                .selected_offsets()
+                .map_or(0, |(from, _)| from);
             self.jump_to_match(from, false);
             self.request_redraw();
             return;
@@ -513,11 +517,7 @@ impl App {
             {
                 self.bars.search.update(doc);
             }
-            let (from, to) = self
-                .preview
-                .markdown
-                .selection
-                .map_or((0, 0), |(a, b)| (a.min(b), a.max(b)));
+            let (from, to) = self.preview.markdown.selected_offsets().unwrap_or_default();
             self.jump_to_match(if backwards { from } else { to }, backwards);
             return;
         }

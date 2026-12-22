@@ -58,6 +58,14 @@ pub struct LiveLeaf {
 }
 
 impl LiveLeaf {
+    /// 按键规划已定位叶子，避免再次查询或重映射同一位置。
+    pub(crate) fn fenced(&self, rope: &Rope) -> Option<Fenced> {
+        if self.prose || self.table {
+            return None;
+        }
+        fenced_lines(rope, self.leaf.clone())
+    }
+
     /// 构造本叶子块的缓存键；`preedit` 是输入法正在组合的文字，在正文中排入光标所在的行，
     /// 因此其变化同样需要重排。
     pub fn key(&self, preedit: &str) -> LiveKey {
@@ -306,6 +314,11 @@ impl<'a> SourceBridge<'a> {
         self.changes.as_ref().map_or(start, |changes| {
             changes.map_pos(ByteOffset(start), Assoc::Before).0
         })
+    }
+
+    /// 供现有结构命令核对原文与解析版本。
+    pub(crate) fn revisions(&self) -> (u64, Option<u64>) {
+        (self.revision, self.checked)
     }
 
     /// 解析结果是否与当前文档版本一致。
@@ -613,8 +626,7 @@ impl<'a> SourceBridge<'a> {
 
     /// 返回 `caret` 所在的围栏代码块或 `$$` 公式各行的位置；不在围栏块中时为 `None`。
     pub fn fenced_at(&self, caret: usize) -> Option<Fenced> {
-        let live = self.leaf_at(caret).filter(|l| !l.prose && !l.table)?;
-        fenced_lines(self.rope, live.leaf)
+        self.leaf_at(caret)?.fenced(self.rope)
     }
 
     /// 在解析结果与原文保持一致的范围内，返回 `source` 所在段落（或回退到单行）的选区。

@@ -142,14 +142,19 @@ pub(super) fn hit_content(
                 pen += w;
                 ci = end;
             }
+            let shared = (at == 0 && dy == 0.0)
+                .then(|| blanks.shared_start(ix, base_y))
+                .flatten();
             let hit = Hit {
                 offset: Some(start + at),
-                source: ranges.get(block).map(|r| {
-                    r.start
-                        + span
-                            .source_of(text, at)
-                            .or(span.source.map(|s| s as usize))
-                            .unwrap_or(0)
+                source: shared.or_else(|| {
+                    ranges.get(block).map(|r| {
+                        r.start
+                            + span
+                                .source_of(text, at)
+                                .or(span.source.map(|s| s as usize))
+                                .unwrap_or(0)
+                    })
                 }),
             };
             *slot = Some(((dy, dx), hit));
@@ -386,6 +391,15 @@ impl Laid {
             }
         }
         end.or(empty)
+    }
+
+    /// 可见空段行框的顶边，包含列表内空段，相对于内容原点。
+    pub fn blank_row_tops(&self, band: std::ops::Range<f32>) -> impl Iterator<Item = f32> + '_ {
+        let (y, h) = line_box(self.body_line.above, self.key.base);
+        let center = y + h * 0.5;
+        self.blanks
+            .visible_centers(band.start + center - self.body_line.height()..band.end + center)
+            .map(move |c| c - center)
     }
 
     /// Position and hit height of an explicit blank row.

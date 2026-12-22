@@ -466,7 +466,7 @@ impl App {
         {
             return Some(range);
         }
-        let fresh = preview.doc == Some(doc.id) && preview.checked == Some(doc.revision);
+        let fresh = preview.is_checked(doc);
         let revealed_at = preview.session.live.layout_caret_for(doc.id, doc.revision);
         Some(plinth_richtext::clipboard::operation_range(
             rope,

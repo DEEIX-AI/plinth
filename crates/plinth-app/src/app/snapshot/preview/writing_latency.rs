@@ -78,7 +78,7 @@ fn exercise(name: &str, source: &str, mode: PreviewMode, rounds: usize, deferred
             if cycle > 0 {
                 handling.push(handled);
                 total.push(elapsed);
-                if mode == PreviewMode::Preview && !app.preview.markdown.is_checked(doc.revision) {
+                if mode == PreviewMode::Preview && !app.preview.markdown.is_checked(doc) {
                     late += 1;
                 }
             }

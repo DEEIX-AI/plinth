@@ -1041,8 +1041,8 @@ pub struct LaidBlock {
     pub(crate) preedit: bool,
     /// 比正文宽、可以横向滚动的表格，按项的先后排列。
     pub(crate) scrolls: Vec<Scroller>,
-    /// Intra-list blank gaps `(top, height, indent_x)` relative to block top, in document order.
-    list_blanks: Vec<(f32, f32, f32)>,
+    /// 按原文顺序保存空段和续行的块内位置。
+    blank_slots: Vec<BlockGap>,
     /// 显示原文的块中渲染结果的第一项和上边缘（见 [`Out::preview`]）。
     preview: Option<(u32, f32)>,
     /// 块级悬停源码按钮与顶部源码抽屉目标（坐标相对顶层块左上角）。
@@ -1114,7 +1114,7 @@ impl LaidBlock {
             memo,
             preedit: false,
             scrolls: Vec::new(),
-            list_blanks: Vec::new(),
+            blank_slots: Vec::new(),
             preview: None,
             source_targets: Vec::new(),
             shed: None,
@@ -1135,7 +1135,7 @@ impl LaidBlock {
         laid.preedit = preedit;
         laid.editing_blank_height = out.editing_blank_height;
         laid.scrolls = out.scrolls;
-        laid.list_blanks = out.list_blanks;
+        laid.blank_slots = out.blank_slots;
         laid.preview = out.preview;
         laid.source_targets = out.source_targets;
         laid.patch = out.patch;
@@ -1162,7 +1162,7 @@ impl LaidBlock {
         LaidBlock {
             height: self.height,
             editing_blank_height: self.editing_blank_height,
-            list_blanks: self.list_blanks.clone(),
+            blank_slots: self.blank_slots.clone(),
             anchors: self.anchors.clone(),
             text: self.text.clone(),
             chars: self.chars,
@@ -1233,9 +1233,9 @@ impl LaidBlock {
         &self.scrolls
     }
 
-    /// Intra-list blank gaps `(top, height, indent_x)` relative to block top, in document order.
-    pub fn list_blank_slots(&self) -> &[(f32, f32, f32)] {
-        &self.list_blanks
+    /// 按原文顺序保存空段和续行的块内位置。
+    pub fn blank_slots(&self) -> &[BlockGap] {
+        &self.blank_slots
     }
 
     /// 返回第 `index` 个可横向滚动的表格。

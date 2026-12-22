@@ -78,6 +78,24 @@ settings-language-menu-desc = Restart Plinth for the macOS menu bar to use this 
 settings-language-auto = Follow System
 settings-developer-mode = Developer Mode
 settings-developer-mode-desc = Show a performance panel in the top right of the editor with FPS, render time and input latency
+settings-markdown-layout-guides = Markdown layout guides
+settings-markdown-layout-guides-desc = Replaces the performance panel. Hover or type to see block and line heights. Hold { $platform ->
+    [macos] Option
+   *[other] Alt
+} to inspect spacing, padding and baselines.
+markdown-guide-detail = Details
+markdown-guide-list-gap = List gap
+markdown-guide-line = Line height
+markdown-guide-baseline = Baseline from top
+markdown-guide-inner = Inner space ↑ ↓
+markdown-guide-margin = Margins ↑ ↓
+markdown-guide-gap = Actual gaps ↑ ↓
+markdown-guide-row = Table row
+markdown-guide-blank = Blank paragraph
+markdown-guide-space = Block gap
+markdown-guide-body = Body line
+markdown-guide-indent = Indent
+markdown-guide-cell = Cell space ↑ ↓
 performance-idle = Idle
 performance-active = Active
 performance-scroll = Scroll

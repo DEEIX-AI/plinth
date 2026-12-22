@@ -1,4 +1,4 @@
-//! 同一串真实按键在不同的解析与绘制时序下，原文和选区应逐步相同。
+//! 同一串真实按键在不同的解析与绘制时序下，原文、选区和主动段首逐步一致，追平后再比较排版。
 use super::*;
 use winit::event::Ime;
 use winit::keyboard::{ModifiersState, NamedKey};
@@ -7,6 +7,7 @@ use winit::keyboard::{ModifiersState, NamedKey};
 pub(super) enum Action {
     Key(NamedKey),
     ExtendLeft,
+    HardBreak,
     Undo,
     Redo,
     Type(&'static str),
@@ -22,6 +23,11 @@ impl Action {
             Key(key) => named_key(app, key),
             Undo => app.run(plinth_editor::Command::Undo),
             Redo => app.run(plinth_editor::Command::Redo),
+            HardBreak => {
+                app.pointer.modifiers = ModifiersState::SHIFT;
+                named_key(app, NamedKey::Enter);
+                app.pointer.modifiers = ModifiersState::empty();
+            }
             ExtendLeft => {
                 app.pointer.modifiers = ModifiersState::SHIFT;
                 named_key(app, NamedKey::ArrowLeft);
@@ -71,10 +77,92 @@ enum Schedule {
 struct State {
     text: ropey::Rope,
     selection: plinth_core::Selection,
+    paragraph_starts: Vec<usize>,
 }
 
-fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Vec<State> {
+struct Replay {
+    states: Vec<State>,
+    tops: Vec<f32>,
+    ime_y: Option<f32>,
+}
+
+impl Replay {
+    fn assert_layout(&self, other: &Self, name: &str, schedule: Schedule) {
+        assert_eq!(
+            self.tops.len(),
+            other.tops.len(),
+            "{name} {schedule:?} 块数"
+        );
+        for (i, (a, b)) in self.tops.iter().zip(&other.tops).enumerate() {
+            assert!(
+                (a - b).abs() < 0.5,
+                "{name} {schedule:?} 块 {i} 顶部 {a} -> {b}"
+            );
+        }
+        match (self.ime_y, other.ime_y) {
+            (Some(a), Some(b)) if (a - b).abs() < 0.5 => {}
+            (None, None) => {}
+            (a, b) => panic!("{name} {schedule:?} 输入法锚点 Y {a:?} -> {b:?}"),
+        }
+    }
+}
+
+// 只在回放结束后重建，避免清空中途的缓存，让真实的连续编辑走完增量路径。
+// 不重开文件，保留同一选区、会话段首、视口和输入法状态。
+fn assert_fresh_layout(app: &mut App, state: &State) {
+    let parsed = combination_matrix::assert_parsed_matches_full(app);
+    let ime = app.ime.cursor;
+    let md = &mut app.preview.markdown;
+    let warm = md.session.unmount_view().unwrap();
+    md.memo = Default::default();
+    md.session.parsed = Some(std::sync::Arc::new(parsed));
+    settle(app);
+    let fresh = app.preview.markdown.session.layout.as_ref().unwrap();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.selection, state.selection);
+    assert_eq!(doc.paragraph_starts(), state.paragraph_starts);
+    assert_eq!(doc.text().rope().unwrap(), &state.text);
+    assert!(!warm.pending() && !fresh.pending());
+    assert_eq!(warm.full_text(), fresh.full_text());
+    assert_eq!(warm.block_count(), fresh.block_count());
+    assert!((warm.height() - fresh.height()).abs() < 0.5);
+    for (i, top, block) in warm.iter_blocks() {
+        assert_eq!(warm.block_range(i), fresh.block_range(i), "块 {i} 原文范围");
+        assert_eq!(warm.block_start(i), fresh.block_start(i), "块 {i} 可见起点");
+        assert!((top - fresh.tops()[i]).abs() < 0.5, "块 {i} 顶部");
+        assert!(
+            (block.height - fresh.block_at(i).unwrap().height).abs() < 0.5,
+            "块 {i} 高度"
+        );
+    }
+    let point = |a: Option<(f32, f32, f32)>, b: Option<(f32, f32, f32)>, at| match (a, b) {
+        (Some((x, y, h)), Some((u, v, k)))
+            if (x - u).abs() < 0.5 && (y - v).abs() < 0.5 && (h - k).abs() < 0.5 => {}
+        (None, None) => (),
+        _ => panic!("原文位置 {at} 增量 {a:?} 全量 {b:?}，原文 {:?}", state.text),
+    };
+    // 遍历合法字符边界，包括被折叠的标记、空行和文末。
+    for c in 0..=state.text.len_chars() {
+        let at = state.text.char_to_byte(c);
+        point(warm.blank_point(at), fresh.blank_point(at), at);
+        for upstream in [false, true] {
+            point(
+                warm.caret_point_with_affinity(at, upstream),
+                fresh.caret_point_with_affinity(at, upstream),
+                at,
+            );
+        }
+    }
+    point(
+        ime.map(|r| (r.x, r.y, r.h)),
+        app.ime.cursor.map(|r| (r.x, r.y, r.h)),
+        state.text.char_to_byte(state.selection.head),
+    );
+}
+
+fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Replay {
     let (mut app, dir) = live_doc("md-replay", source);
+    app.config.ui_animations = Some(false);
     put_caret(&mut app, anchor, true);
     app.start_live_editing();
     app.preview.markdown.background_only = schedule == Schedule::Background;
@@ -84,6 +172,7 @@ fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Ve
         states.push(State {
             text: doc.text().rope().unwrap().clone(),
             selection: doc.selection,
+            paragraph_starts: doc.paragraph_starts().to_vec(),
         })
     };
     for action in actions {
@@ -100,9 +189,24 @@ fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Ve
     }
     settle(&mut app);
     record(&app);
-    combination_matrix::assert_parsed_matches_full(&app);
+    // 连按与后台组的按键之间不绘制，先记录真实路径的最终帧。
+    let tops = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .tops()
+        .to_vec();
+    let ime_y = app.ime.cursor.map(|cursor| cursor.y);
+    assert_fresh_layout(&mut app, states.last().unwrap());
     std::fs::remove_dir_all(dir).unwrap();
-    states
+    Replay {
+        states,
+        tops,
+        ime_y,
+    }
 }
 
 /// 先尝试删大段，再逐渐缩小粒度。只有同一种偏差仍能复现时才保留删除。
@@ -138,24 +242,29 @@ fn shrinks_a_500_step_repro_to_the_two_required_events() {
     assert_eq!(result, [Commit("中"), Key(NamedKey::Delete)]);
 }
 
-fn compare(name: &str, source: &str, anchor: &str, actions: &[Action]) {
+fn compare(name: &str, source: &str, anchor: &str, actions: &[Action]) -> Replay {
     let reference = run(source, anchor, actions, Schedule::Frame);
     for schedule in [Schedule::Burst, Schedule::Background] {
         let observed = run(source, anchor, actions, schedule);
         let diff = |a: &[State], b: &[State]| a.iter().zip(b).position(|(x, y)| x != y);
-        if let Some(index) = diff(&reference, &observed) {
+        if let Some(index) = diff(&reference.states, &observed.states) {
             let signature = |i: usize, ops: &[Action], a: &[State], b: &[State]| {
-                (ops.get(i).copied(), a[i].text != b[i].text)
+                (
+                    ops.get(i).copied(),
+                    a[i].text != b[i].text,
+                    a[i].selection != b[i].selection,
+                    a[i].paragraph_starts != b[i].paragraph_starts,
+                )
             };
-            let cause = signature(index, actions, &reference, &observed);
+            let cause = signature(index, actions, &reference.states, &observed.states);
             eprintln!("{name} {schedule:?} step={} cause={cause:?}", index + 1);
             let minimal = shrink(&actions[..(index + 1).min(actions.len())], |ops| {
-                let a = run(source, anchor, ops, Schedule::Frame);
-                let b = run(source, anchor, ops, schedule);
+                let a = run(source, anchor, ops, Schedule::Frame).states;
+                let b = run(source, anchor, ops, schedule).states;
                 diff(&a, &b).is_some_and(|i| signature(i, ops, &a, &b) == cause)
             });
-            let a = run(source, anchor, &minimal, Schedule::Frame);
-            let b = run(source, anchor, &minimal, schedule);
+            let a = run(source, anchor, &minimal, Schedule::Frame).states;
+            let b = run(source, anchor, &minimal, schedule).states;
             let at = diff(&a, &b).expect("缩减结果必须仍可复现");
             panic!(
                 "{name} {schedule:?} step={} ops={minimal:?} reduced_step={}\nexpected={:?}\nactual={:?}",
@@ -164,6 +273,81 @@ fn compare(name: &str, source: &str, anchor: &str, actions: &[Action]) {
                 a[at],
                 b[at]
             );
+        }
+        reference.assert_layout(&observed, name, schedule);
+    }
+    reference
+}
+
+#[test]
+fn continuations_and_retraction_survive_burst_input_and_late_parsing() {
+    for source in [
+        "- 甲\n- 乙",
+        "甲\r\n\r\n乙",
+        "> 甲\n> 乙",
+        "- [ ] 甲\n- [ ] 乙",
+    ] {
+        let actions = [
+            HardBreak,
+            HardBreak,
+            Commit("字"),
+            Key(NamedKey::Backspace),
+            Undo,
+            Redo,
+        ];
+        let empty = compare("续行", source, "甲", &actions[..2]);
+        let typed = compare("填字", source, "甲", &actions[..3]);
+        let restored = compare("删空", source, "甲", &actions);
+        for result in [typed, restored] {
+            assert!(
+                (result.ime_y.unwrap() - empty.ime_y.unwrap()).abs() < 0.5,
+                "{source:?}"
+            );
+        }
+    }
+    compare(
+        "收回标题后的空段",
+        "甲\n===\n\n乙",
+        "甲",
+        &[
+            Key(NamedKey::Enter),
+            Key(NamedKey::Backspace),
+            Type("字"),
+            Undo,
+            Redo,
+        ],
+    );
+}
+
+#[test]
+fn exiting_a_list_and_typing_keep_the_reserved_row_across_schedules() {
+    let enter = Key(NamedKey::Enter);
+    let actions = [
+        enter,
+        enter,
+        Commit("字"),
+        Key(NamedKey::Backspace),
+        Undo,
+        Redo,
+    ];
+    for eol in ["\n", "\r\n"] {
+        let head = format!("- 甲{eol}- 乙{eol}- 丙");
+        let source = format!("{head}{eol}{eol}正文");
+        let start = head.len() + 2 * eol.len();
+        // 分别回放前缀，给每个检查点保留完整的连按时序。
+        let item = compare("续项", &source, &head, &actions[..1]);
+        let y = item.ime_y.unwrap();
+        let top = item.tops.last().unwrap();
+        for end in 2..=actions.len() {
+            let trace = compare("退出列表", &source, &head, &actions[..end]);
+            let state = &trace.states[end - 1];
+            let word = if matches!(end, 3 | 5) { "字" } else { "" };
+            assert_eq!(state.text, format!("{head}{eol}{eol}{word}{eol}{eol}正文"));
+            assert_eq!(state.paragraph_starts, [start]);
+            let caret = trace.ime_y.unwrap();
+            let next = trace.tops.last().unwrap();
+            assert!((caret - y).abs() < 0.5, "step={end} caret={y} -> {caret}");
+            assert!((next - top).abs() < 0.5, "step={end} top={top} -> {next}");
         }
     }
 }
@@ -179,7 +363,7 @@ fn paragraph_breaks_undo_and_redo_one_keystroke_at_a_time() {
         // 保留末尾换行，让编辑器识别原文件的换行格式。
         let source = format!("甲 乙{eol}");
         for schedule in [Schedule::Frame, Schedule::Burst, Schedule::Background] {
-            let states = run(&source, "甲 ", &actions, schedule);
+            let states = run(&source, "甲 ", &actions, schedule).states;
             let breaks = [2, 3, 2, 0, 2, 3, 2, 0, 2, 3, 2, 0, 0];
             assert_eq!(states.len(), breaks.len());
             for (state, count) in states.iter().zip(breaks) {
@@ -203,7 +387,7 @@ fn undo_restores_the_caret_on_the_original_side_of_a_structural_deletion() {
                 (NamedKey::Delete, "甲".to_owned()),
                 (NamedKey::Backspace, format!("甲{boundary}")),
             ] {
-                let states = run(&source, &anchor, &[Key(key), Undo, Redo], Schedule::Burst);
+                let states = run(&source, &anchor, &[Key(key), Undo, Redo], Schedule::Burst).states;
                 assert_eq!(states[0].text, format!("甲乙{eol}"));
                 assert_eq!(states[0].selection, plinth_core::Selection::point(1));
                 assert_eq!(states[1].text, source);
@@ -227,7 +411,8 @@ fn removing_an_ordered_marker_keeps_the_caret_before_the_renumbered_items() {
             &anchor,
             &[Key(NamedKey::Backspace), Undo, Redo],
             Schedule::Frame,
-        );
+        )
+        .states;
         assert_eq!(states[1].text, source);
         assert_eq!(
             states[1].selection,
@@ -434,7 +619,8 @@ fn unwrapping_a_fence_keeps_literal_content_and_restores_the_caret() {
                 "~~~",
                 &[Key(NamedKey::Backspace), Undo, Redo],
                 Schedule::Frame,
-            );
+            )
+            .states;
             assert_eq!(states[0].text, content.as_str());
             assert_eq!(states[0].selection, plinth_core::Selection::point(0));
             assert_eq!(states[1].text, source.as_str());
@@ -459,4 +645,56 @@ fn selection_inside_a_newly_exposed_list_marker() {
             ExtendLeft,
         ],
     );
+}
+
+#[test]
+fn list_middle_ime_and_history_agree_across_schedules() {
+    let enter = Key(NamedKey::Enter);
+    let erase = Key(NamedKey::Backspace);
+    for eol in ["\n", "\r\n"] {
+        let source = "- 甲\n- 乙\n- ".replace('\n', eol);
+        for actions in [
+            [enter, enter, Commit("拼"), erase, Undo, Redo],
+            [enter, enter, enter, erase, Undo, Redo],
+            [enter, erase, Undo, Redo, erase, Undo],
+        ] {
+            compare("list-middle-ime", &source, "甲", &actions);
+        }
+    }
+}
+
+#[test]
+fn multibyte_edits_preserve_geometry_in_prose_and_structured_blocks() {
+    for eol in ["\n", "\r\n"] {
+        for body in [
+            "正文 **混排** 定位和后文",
+            "1. 上层\n   1. 定位\n   2. 末项\n2. 下层",
+            "| 甲 | 乙 |\n| --- | --- |\n| 定位 | 文 |",
+            "```shell\napt 定位\n```",
+            "> 引用\n> 定位",
+        ] {
+            let text = format!("# 标题\n\n{body}\n\n下段").replace('\n', eol);
+            compare(
+                body,
+                &text,
+                "定位",
+                &[
+                    Type(" "),
+                    Commit("字"),
+                    Type("👩‍💻"),
+                    Type("e\u{301}"),
+                    Undo,
+                    Redo,
+                ],
+            );
+        }
+        let text = "# 标题🚀\n- 列表".replace('\n', eol);
+        let trace = compare(
+            "标题后收回空段",
+            &text,
+            "🚀",
+            &[Key(NamedKey::Enter), Key(NamedKey::Backspace), Undo, Redo],
+        );
+        assert_eq!(trace.states.last().unwrap().text, text);
+    }
 }

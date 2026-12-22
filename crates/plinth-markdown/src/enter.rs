@@ -79,9 +79,9 @@ impl Marker<'_> {
         self.bullet[..self.bullet.len() - 1].parse().ok()
     }
 
-    /// 记号（连同空格、任务框）占的宽度（字节）：同一项的续行缩进到这里。
+    /// 任务框属于项内正文，计入它会把空行后的续文多缩进四格，变成代码块。
     fn width(&self) -> usize {
-        self.bullet.len() + self.gap.len() + if self.task { 4 } else { 0 }
+        self.bullet.len() + self.gap.len()
     }
 }
 
@@ -762,6 +762,20 @@ pub fn shift<'a>(
             Some((start..end + digits, format!("{indent}{n}")))
         }
         _ => Some((start..end, indent)),
+    }
+}
+
+/// 判断紧挨可写行的上一个行尾。调用方从行首倒序读取，避免复制长行。
+pub fn follows_hard_break(mut before: impl Iterator<Item = u8>) -> bool {
+    if before.next() != Some(b'\n') {
+        return false;
+    }
+    let mut bytes = before.peekable();
+    bytes.next_if_eq(&b'\r');
+    match bytes.next() {
+        Some(b' ') => bytes.next() == Some(b' '),
+        Some(b'\\') => bytes.take_while(|&b| b == b'\\').count().is_multiple_of(2),
+        _ => false,
     }
 }
 

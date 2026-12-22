@@ -115,7 +115,7 @@ impl App {
                 let pos = (doc.scroll_line * f64::from(self.fonts.line_height)) as f32;
                 crate::ui::ScrollViewport::new(self.scroll_track(), self.content_height(), pos)
             }
-            ScrollTarget::Markdown if self.preview.markdown.doc.is_some() => {
+            ScrollTarget::Markdown if self.preview.markdown.session.doc_id.is_some() => {
                 self.markdown_viewport()
             }
             ScrollTarget::Tree => self.sidebar_viewport(),

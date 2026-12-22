@@ -17,7 +17,7 @@ use super::block::{
     list_item_content_hash, raw_shows_list_marker, table_row_content_hash, table_row_images,
 };
 use super::{
-    Cx, Env, Item, LIST_GAP, LaidBlock, Out, Para, Raw, RawKind, blanks, is_fence, rounded_frame,
+    Cx, Env, Item, LaidBlock, Out, Para, Raw, RawKind, is_fence, rounded_frame, trailing_blank,
 };
 
 /// 把新排出的项中的字符偏移统一加上 `char_offset`。
@@ -94,7 +94,7 @@ impl Cx<'_, '_> {
             || (p.width - width).abs() >= 0.01
             || p.show_numbers != (self.line_numbers && !matches!(&*p.lang, "latex" | "math"))
             || p.leaf_start != raw.leaf.start
-            || !blanks(raw).is_empty()
+            || trailing_blank(raw).is_some()
             || p.lines.len() < 3
             || p.lines[0].shown != !raw.hide_syntax
             || p.lines.last().is_some_and(|l| l.shown != !raw.hide_syntax)
@@ -381,7 +381,7 @@ impl Cx<'_, '_> {
             || (p.width - width).abs() >= 0.01
             || (p.base - self.base).abs() >= 0.01
             || p.color != env.color
-            || !laid.list_blank_slots().is_empty()
+            || !laid.blank_slots().is_empty()
             || list_items.iter().any(|item| item.blank_lines_before > 0)
         {
             return false;
@@ -509,11 +509,7 @@ impl Cx<'_, '_> {
                 &mut item_out.items,
             ),
         }
-        let new_h = flow.height.max(if item.blocks.is_empty() {
-            (base * self.line_height).round()
-        } else {
-            0.0
-        });
+        let new_h = self.item_height(item, flow.height);
 
         let old_entry = &p.entries[k];
         let old_items_range = old_entry.items.start as usize..old_entry.items.end as usize;
@@ -581,7 +577,6 @@ impl Cx<'_, '_> {
             }
         }
         p.live_delta = new_live_delta;
-        let _ = LIST_GAP;
         true
     }
 

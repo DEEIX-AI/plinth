@@ -43,9 +43,9 @@ fn invariant_12_long_doc_edits_stay_synchronous_via_incremental_reparse() {
         app.run(plinth_editor::Command::Insert(insert.into()));
         // 只绘制 1 帧，不调用 wait_for_markdown / settle！
         paint(&mut app);
-        let rev = app.editor.active().unwrap().revision;
+        let doc = app.editor.active().unwrap();
         assert!(
-            app.preview.markdown.is_checked(rev),
+            app.preview.markdown.is_checked(doc),
             "[{name}] 长文档常规输入未通过增量重解析同步完成（仍退回后台异步解析）"
         );
         // 验证增量解析出的 Markdown 与全文解析逐字段一致。
@@ -70,9 +70,9 @@ fn invariant_12_long_doc_edits_stay_synchronous_via_incremental_reparse() {
     app.preview.markdown.cost = Some(std::time::Duration::from_millis(25));
     assert!(app.markdown_key(&enter, false));
     paint(&mut app);
-    let rev = app.editor.active().unwrap().revision;
+    let doc = app.editor.active().unwrap();
     assert!(
-        app.preview.markdown.is_checked(rev),
+        app.preview.markdown.is_checked(doc),
         "[拆段] 长文档回车拆段未通过增量重解析同步完成"
     );
 
@@ -432,8 +432,8 @@ fn run_invariant_16_scenario(
             break;
         }
         if app.ime.preedit.is_empty()
-            && let Some(rev) = app.editor.active().map(|d| d.revision)
-            && app.preview.markdown.is_checked(rev)
+            && let Some(doc) = app.editor.active()
+            && app.preview.markdown.is_checked(doc)
             && let Some(parsed) = app.preview.markdown.session.parsed.as_deref()
         {
             let full =

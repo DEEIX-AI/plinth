@@ -3,6 +3,18 @@
 
 use super::*;
 
+#[test]
+fn task_continuation_uses_the_list_margin_without_the_checkbox() {
+    for (before, expected) in [
+        ("- [ ] 甲", "  \n  "),
+        ("- [x] 甲", "  \n  "),
+        ("  1. [X] 甲", "  \n     "),
+        ("> - [ ] 甲", "  \n>   "),
+    ] {
+        assert_eq!(hard_break(before).text, expected);
+    }
+}
+
 /// 在 `text` 的光标处（用 `|` 标出）按回车，返回改完的文字（光标仍用 `|` 标出）。
 fn press(text: &str) -> String {
     let at = text.find('|').unwrap();

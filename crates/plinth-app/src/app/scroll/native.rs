@@ -212,7 +212,10 @@ mod tests {
     fn native_bounds_never_save_overscroll_or_override_a_jump() {
         let mut app = crate::app::snapshot::blank_app(false);
         app.editor.new_untitled_note();
-        app.preview.markdown.doc = app.editor.active().map(|d| d.id);
+        app.preview
+            .markdown
+            .session
+            .reset(app.editor.active().map(|d| d.id));
         app.preview.markdown.area = app.layout.editor;
         app.preview.markdown.height = app.layout.editor.h + 400.0;
         let mut track = Track::new(&app, ScrollTarget::Markdown).unwrap();
