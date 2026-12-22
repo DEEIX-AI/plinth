@@ -237,6 +237,11 @@ impl App {
             return;
         }
 
+        #[cfg(target_os = "macos")]
+        self.panels
+            .tree
+            .cloud
+            .invalidate((!changes.rescan).then_some(changes.paths.as_slice()));
         if let Some(ws) = self.sidebar_tree() {
             self.scan_tree(ws.scan((!changes.rescan).then_some(changes.paths.as_slice())));
         }

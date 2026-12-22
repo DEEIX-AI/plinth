@@ -630,7 +630,7 @@ fn draw_cloud_badge(
     let (x, y) = center(badge);
     match status {
         CloudStatus::OnlineOnly => icons::cloud_outline(frame, (x, y), p.text_muted, clip),
-        CloudStatus::Downloading | CloudStatus::Uploading => {
+        CloudStatus::Downloading => {
             let radius = 4.5;
             frame.stroke(&[Stroke::Circle(x, y, radius)], 1.3, p.separator, clip);
             let start = if app.animations_on() {
@@ -644,14 +644,6 @@ fn draw_cloud_badge(
                 p.text_muted,
                 clip,
             );
-        }
-        CloudStatus::Failed => {
-            let warning = [
-                Stroke::Circle(x, y, 5.0),
-                Stroke::Line(x, y - 2.5, x, y + 0.4),
-                Stroke::Line(x, y + 2.6, x, y + 2.7),
-            ];
-            frame.stroke(&warning, 1.1, p.error, clip);
         }
     }
 }

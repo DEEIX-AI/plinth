@@ -459,10 +459,14 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
                     Some((nav.view_mode, label.to_owned()))
                 }
                 FolderMenu => app.editor.root().map(|root| {
-                    (
-                        nav.folder_menu,
-                        plinth_editor::display_name(root).into_owned(),
-                    )
+                    let tip = match app.cloud_upload_issue() {
+                        Some(path) => t!(
+                            "workspace-icloud-upload-issue",
+                            name = plinth_editor::display_name(path).into_owned()
+                        ),
+                        None => plinth_editor::display_name(root).into_owned(),
+                    };
+                    (nav.folder_menu, tip)
                 }),
                 OpenFolder => Some((
                     nav.open_folder,
