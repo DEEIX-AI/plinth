@@ -41,3 +41,5 @@ Linux 的下载字体、导入字体和自定义标签保存在 `$XDG_DATA_HOME/
 在 [GitHub Issues](https://github.com/DEEIX-AI/plinth/issues/new/choose) 填写「设置 → 关于」中的版本、系统、安装包类型和复现步骤。优先用合成样本复现。公开截图或日志片段前，先移除用户名、文件路径、主机名、凭据、文档正文和含隐私的终端输出。崩溃日志保存在本机，可能包含原始错误消息。
 
 安全漏洞请按照[私下报告说明](../../.github/SECURITY.md)提交。
+
+维护者可能使用 [AI 初审](../../.github/issue-review/README.md)处理公开 Issue。工作流会把标题、部分正文、最多四条相关公开 Issue 的标题和编号，以及相关的公开配置说明发给 Cloudflare Workers AI。它不会下载附件或发送评论记录。预览可能显示在公开的 Actions 运行摘要中。开启自动初审后，机器人还可能在 Issue 下留言。若不希望自己的 Issue 参与初审或被列为相关讨论，请在**提交前**在标题或正文中加入 `[no-ai]`。

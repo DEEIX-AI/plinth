@@ -185,6 +185,7 @@ jobs:
           python3 -B xtask/scripts/test-language-packs.py
           python3 -B xtask/scripts/test-markdown-editor.py
           python3 -B xtask/scripts/test-data-compat.py
+          node --test .github/issue-review/*.test.mjs
 
       - name: Release metadata
         if: runner.os == 'Linux'

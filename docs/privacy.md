@@ -50,3 +50,9 @@ remove usernames, paths, hostnames, credentials, document contents and terminal 
 private information. A crash log is local and may contain details from the error message.
 
 For security reports, follow the [private reporting instructions](../.github/SECURITY.md).
+
+Maintainers may use [AI issue review](../.github/issue-review/README.md) on public issues. The workflow sends the title,
+an excerpt of the report, up to four related public issue titles and numbers, and relevant public settings descriptions
+to Cloudflare Workers AI. It does not fetch attachments or send comment threads. A preview may appear in a public
+Actions summary. If automatic review is enabled, a suggestion may appear on the issue. Include `[no-ai]` in the
+title or body **before submitting** to exclude the report from reviews and related issue suggestions.

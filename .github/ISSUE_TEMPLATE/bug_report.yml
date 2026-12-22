@@ -8,6 +8,7 @@ body:
     attributes:
       value: |
         Thanks for reporting a bug. Report vulnerabilities through our [private security channel](https://github.com/DEEIX-AI/plinth/security/policy).
+        We may use [Cloudflare Workers AI](https://github.com/DEEIX-AI/plinth/blob/dev/docs/privacy.md#reporting-a-problem) to review public issues. Include `[no-ai]` in the title to opt out.
   - type: dropdown
     id: area
     attributes:
