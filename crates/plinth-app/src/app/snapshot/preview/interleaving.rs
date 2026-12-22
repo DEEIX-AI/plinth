@@ -68,6 +68,49 @@ fn character_key(app: &mut App, text: &str, code: winit::keyboard::KeyCode, comm
 }
 
 #[test]
+fn save_tidy_keeps_live_typing_on_the_same_line_during_ime_composition() {
+    use web_time::Instant;
+    use winit::keyboard::KeyCode;
+
+    let (mut app, dir) = live_doc("live-save-ime", "按");
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.insert_final_newline = Some(true);
+    app.config.auto_save = Some(plinth_config::AutoSave::AfterDelay);
+    app.focus = Focus::Editor;
+    put_caret(&mut app, "按", true);
+    let read = || std::fs::read_to_string(dir.join("LIVE.md")).unwrap();
+
+    app.on_ime(Ime::Commit("键".into()));
+    let due = app.auto_save_tick(Instant::now()).unwrap();
+    app.on_ime(Ime::Preedit("hui".into(), Some((3, 3))));
+    app.auto_save_tick(due);
+    app.wait_for_saves();
+    settle(&mut app);
+    assert_eq!(read(), "按键\n");
+    assert_eq!(app.ime.preedit, "hui");
+    assert_eq!(with_caret(&app), "按键|\n");
+
+    app.on_ime(Ime::Preedit(String::new(), None));
+    app.on_ime(Ime::Commit("会".into()));
+    character_key(&mut app, "a", KeyCode::KeyA, false);
+    let due = app.auto_save_tick(due).unwrap();
+    app.auto_save_tick(due);
+    app.wait_for_saves();
+    assert_eq!(read(), "按键会a\n");
+    assert_eq!(with_caret(&app), "按键会a|\n");
+
+    // 删除末尾换行后再保存，取消的组字不能写入正文，后续按键仍落在上一行。
+    app.run(Command::Delete { word: false });
+    assert_eq!(doc_text(&app), "按键会a");
+    app.on_ime(Ime::Preedit("qu".into(), Some((2, 2))));
+    app.save_active();
+    app.on_ime(Ime::Preedit(String::new(), None));
+    character_key(&mut app, "b", KeyCode::KeyB, false);
+    assert_eq!(read(), "按键会a\n");
+    assert_eq!(with_caret(&app), "按键会ab|\n");
+}
+
+#[test]
 fn task_click_and_history_keep_the_real_caret_and_scroll() {
     let prefix = format!("开头\n\n{}", "上方正文\n\n".repeat(50));
     for mark in [" ", "x", "X"] {

@@ -41,6 +41,55 @@ fn atomic_writes_use_a_fresh_private_temporary_file() {
 }
 
 #[test]
+fn save_tidy_preserves_typing_at_every_caret_across_line_endings() {
+    let dir = scratch("save-caret-eol");
+    let path = dir.join("note.md");
+    fs::write(dir.join(".editorconfig"), "root = true\n").unwrap();
+    for eol in [LineEnding::Lf, LineEnding::CrLf, LineEnding::Cr] {
+        let nl = eol.as_str();
+        let mut doc = Document::from_text(DocumentId(1), &format!("甲{nl}乙"));
+        doc.line_ending = eol;
+        let end = doc.text().end_pos();
+        doc.set_selections(vec![Selection::point(1), Selection::point(end)], 1);
+        assert!(doc.tidy_for_save_with_defaults(Some(&path), true, Some(true)));
+        doc.execute(Command::Insert("字".into()), 10, 4);
+        assert!(!doc.tidy_for_save_with_defaults(Some(&path), true, Some(true)));
+        assert_eq!(
+            doc.text_range(0, usize::MAX).unwrap(),
+            format!("甲字{nl}乙字{nl}")
+        );
+        assert_eq!(doc.selection, Selection::point(end + 2));
+    }
+}
+
+#[test]
+fn save_tidy_preserves_multiple_carets_and_reverse_selections_through_undo() {
+    let dir = scratch("save-cursors");
+    let path = dir.join("note.md");
+    fs::write(
+        dir.join(".editorconfig"),
+        "root = true\n[*.md]\nend_of_line = crlf\ninsert_final_newline = true\ntrim_trailing_whitespace = true\n",
+    )
+    .unwrap();
+    let original = "甲 \n乙  丙\n丁😀";
+    let mut doc = Document::from_text(DocumentId(1), original);
+    let before = vec![Selection::point(5), Selection::new(10, 8)];
+    doc.set_selections(before.clone(), 0);
+    assert!(doc.tidy_for_save(Some(&path), false));
+    let after = vec![Selection::point(5), Selection::new(11, 9)];
+    assert_eq!(
+        doc.text_range(0, usize::MAX).unwrap(),
+        "甲\r\n乙  丙\r\n丁😀\r\n"
+    );
+    assert_eq!(doc.selections(), (after.clone(), 0));
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), original);
+    assert_eq!(doc.selections(), (before, 0));
+    doc.execute(Command::Redo, 10, 4);
+    assert_eq!(doc.selections(), (after, 0));
+}
+
+#[test]
 fn save_round_trip_preserves_bytes() {
     let dir = scratch("save");
     let path = dir.join("a.py");
