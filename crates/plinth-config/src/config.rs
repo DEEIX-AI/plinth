@@ -137,7 +137,7 @@ pub struct Config {
     ///
     /// 可用范围见 [`Config::TAB_WIDTH_RANGE`]。
     pub tab_width: Option<usize>,
-    /// 什么时候自动保存修改，默认不保存。
+    /// 未设置时工作区默认延迟保存，单文件窗口默认手动保存。
     pub auto_save: Option<AutoSave>,
     /// 热退出：退出时不逐个询问是否保存，未保存的内容在下次启动时恢复，默认为开。
     pub hot_exit: Option<bool>,

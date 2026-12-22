@@ -396,7 +396,8 @@ settings-key-search = Search Shortcuts
 
 ## Setting descriptions.
 
-settings-auto-save-desc = Save modified files automatically after an idle delay or when leaving focus
+settings-auto-save-desc = By default, only workspaces use Delay. Save after 2 seconds idle, 30 seconds of typing, or when switching files.
+settings-auto-save-default = Default
 settings-auto-save-off = Off
 settings-auto-save-focus = Focus
 settings-auto-save-delay = Delay

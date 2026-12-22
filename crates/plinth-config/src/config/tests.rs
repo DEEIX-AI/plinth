@@ -528,10 +528,25 @@ fn generated_json_schema_covers_all_config_fields_and_matches_committed_file() {
         .iter()
         .find(|e| e.section == Some("editor") && e.key == "autoSave")
         .expect("editor.autoSave schema entry");
-    assert_eq!(
-        auto_save_entry.default_value,
-        Some(Json::String(AutoSave::AfterDelay.name().to_owned()))
-    );
+    assert_eq!(auto_save_entry.default_value, None);
+}
+
+#[test]
+fn auto_save_preserves_legacy_choices_and_omits_the_contextual_default() {
+    assert!(!Config::default().to_json().contains("autoSave"));
+    for (value, mode) in [
+        ("false", AutoSave::Off),
+        ("true", AutoSave::OnFocusChange),
+        (r#""off""#, AutoSave::Off),
+        (r#""onFocusChange""#, AutoSave::OnFocusChange),
+        (r#""afterDelay""#, AutoSave::AfterDelay),
+    ] {
+        let raw = format!(r#"{{"editor":{{"autoSave":{value}}}}}"#);
+        let (config, problems) = Config::parse(&raw);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config.auto_save, Some(mode));
+        assert_eq!(Config::parse(&config.to_json()).0.auto_save, Some(mode));
+    }
 }
 
 #[test]

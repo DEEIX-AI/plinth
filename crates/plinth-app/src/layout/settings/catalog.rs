@@ -861,7 +861,8 @@ const DEFAULT_LINE_ENDING_LABELS: [Label; 2] = [
     || t!("settings-default-eol-crlf"),
 ];
 
-const AUTO_SAVE_LABELS: [Label; 3] = [
+const AUTO_SAVE_LABELS: [Label; 4] = [
+    || t!("settings-auto-save-default"),
     || t!("settings-auto-save-off"),
     || t!("settings-auto-save-focus"),
     || t!("settings-auto-save-delay"),

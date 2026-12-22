@@ -21,18 +21,58 @@ mod picker;
 #[cfg(test)]
 pub(crate) use naming::suggested_markdown_stem;
 
-/// 写作窗口从第一次修改计时；其他窗口在「停止输入后」从最后一次修改计时。
-const AUTO_SAVE_DELAY: Duration = Duration::from_secs(1);
+const AUTO_SAVE_DELAY: Duration = Duration::from_secs(2);
+const MAX_UNSAVED_INTERVAL: Duration = Duration::from_secs(30);
 
-/// 自动保存的时机（见 [`App::auto_save_tick`]）。
+/// Each document has its own idle deadline, bounded even during continuous typing.
+#[derive(Debug)]
+struct PendingSave {
+    revision: u64,
+    limit: Instant,
+    /// None after an attempt. A failed revision must not start a retry loop.
+    due: Option<Instant>,
+    /// Cleared after each scan so closed and clean documents can be dropped in one pass.
+    seen: bool,
+}
+
+impl PendingSave {
+    fn new(revision: u64, now: Instant) -> Self {
+        Self {
+            revision,
+            limit: now + MAX_UNSAVED_INTERVAL,
+            due: Some(now + AUTO_SAVE_DELAY),
+            seen: false,
+        }
+    }
+
+    fn observe(&mut self, revision: u64, now: Instant) -> Option<Instant> {
+        self.seen = true;
+        if self.revision != revision {
+            if self.due.is_none() {
+                self.limit = now + MAX_UNSAVED_INTERVAL;
+            }
+            self.revision = revision;
+            self.due = Some((now + AUTO_SAVE_DELAY).min(self.limit));
+        }
+        self.due
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct AutoSaveWatch {
-    /// 上次检查时的焦点。
-    focus: Option<Focus>,
-    /// 等待保存的文档（标识和版本号）和到期时刻。
-    due: Option<(Vec<(DocumentId, u64)>, Instant)>,
-    /// 上次保存时的文档和版本号。
-    pub(in crate::app) tried: Vec<(DocumentId, u64)>,
+    in_editor: bool,
+    pending: HashMap<DocumentId, PendingSave>,
+    /// A real focus change while the IME still owns the next edit.
+    deferred_focus: Option<DocumentId>,
+}
+
+impl AutoSaveWatch {
+    pub(in crate::app) fn forget(&mut self, id: DocumentId) {
+        self.pending.remove(&id);
+        if self.deferred_focus == Some(id) {
+            self.deferred_focus = None;
+        }
+    }
 }
 
 /// A batch keeps the workspace's saves in sequence until background writes release the lock.
@@ -324,9 +364,11 @@ impl App {
 
         let was_start_home = self.is_start_home();
         let writing = self.writing_workspace();
-        if writing {
+        let canonical = plinth_editor::canonical_path(path);
+        if self.active_save_target().and_then(|doc| doc.path.as_ref()) != Some(&canonical) {
             self.auto_save_active();
-            let canonical = plinth_editor::canonical_path(path);
+        }
+        if writing {
             let already_in_pane = self
                 .editor
                 .tabs()
@@ -383,7 +425,6 @@ impl App {
         let multi_tab = force_new_tab;
         let pristine_untitled = (!force_new_tab)
             .then(|| {
-                let canonical = plinth_editor::canonical_path(path);
                 let already_open = self
                     .editor
                     .documents
@@ -412,7 +453,6 @@ impl App {
             self.preview_tab = None;
         }
         let _ = multi_tab;
-        self.auto_save_active();
         let count = self.editor.tab_count();
         let index = self.editor.open_tab(path);
         let id = self.editor.documents[index].id;
@@ -1170,8 +1210,58 @@ impl App {
     }
 
     /// 返回当前生效的自动保存模式：未显式配置时默认在停止输入后自动保存。
+    /// 单文件窗口例外，只有明确启用自动保存才写回原件。
     pub(crate) fn effective_auto_save(&self) -> AutoSave {
-        self.config.auto_save.unwrap_or(AutoSave::AfterDelay)
+        self.config.auto_save.unwrap_or_else(|| {
+            if self.window.standalone_doc || self.editor.root().is_none() {
+                AutoSave::Off
+            } else {
+                AutoSave::AfterDelay
+            }
+        })
+    }
+
+    /// A workspace window can also contain loose files. Use the actual target
+    /// for every batch member, including files in attached workspace folders.
+    pub(crate) fn auto_save_for(&self, doc: &plinth_editor::Document) -> AutoSave {
+        let Some(path) = &doc.path else {
+            return AutoSave::Off;
+        };
+        if self.config.auto_save.is_none()
+            && !self
+                .editor
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| ws.folder_of(path).is_some())
+        {
+            return AutoSave::Off;
+        }
+        self.effective_auto_save()
+    }
+
+    /// Diff editing forwards commands to the right-hand file, never to the view.
+    pub(super) fn active_save_target(&self) -> Option<&plinth_editor::Document> {
+        let doc = self.editor.active()?;
+        if let Some(view) = doc.diff.as_deref() {
+            return self.open_document(view.new.path.as_deref()?);
+        }
+        Some(doc)
+    }
+
+    fn auto_save_paused(&self) -> bool {
+        if self.closing_pending() || self.closing.quit_requested || self.overlays.alert.is_some() {
+            return true;
+        }
+        #[cfg(target_os = "macos")]
+        if self
+            .window
+            .handle
+            .as_deref()
+            .is_some_and(crate::macos::has_sheet)
+        {
+            return true;
+        }
+        false
     }
 
     fn awaiting_update_quit(&self) -> bool {
@@ -1185,59 +1275,79 @@ impl App {
         if self.frame.bench.silent() || self.awaiting_update_quit() {
             return None;
         }
+        // Leave deadlines armed while a modal decision can still be cancelled.
+        if self.auto_save_paused() {
+            return None;
+        }
+        if let Some(id) = self.auto_save_watch.deferred_focus
+            && self.composing_document() != Some(id)
+        {
+            self.auto_save_watch.deferred_focus = None;
+            self.auto_save(&[id]);
+        }
         // 查找条和跳转条在编辑区之内，不算离开。
-        let left = self.auto_save_watch.focus == Some(Focus::Editor)
-            && !matches!(
-                self.focus,
-                Focus::Editor | Focus::Search | Focus::Replace | Focus::Prompt
-            );
-        self.auto_save_watch.focus = Some(self.focus);
+        let in_editor = matches!(
+            self.focus,
+            Focus::Editor | Focus::Search | Focus::Replace | Focus::Prompt
+        );
+        let left = self.auto_save_watch.in_editor && !in_editor;
+        self.auto_save_watch.in_editor = in_editor;
         if left {
             self.auto_save_active();
         }
 
-        let writing = self.writing_workspace();
-        let auto_save = self.effective_auto_save();
-        let watch = &mut self.auto_save_watch;
-        if auto_save != AutoSave::AfterDelay {
-            watch.due = None;
+        if self.effective_auto_save() != AutoSave::AfterDelay {
+            self.auto_save_watch.pending.clear();
             return None;
         }
-        let dirty: Vec<(DocumentId, u64)> = (self.editor.documents.iter())
-            .filter(|doc| doc.is_dirty() && !doc.in_conflict())
-            .filter(|doc| !writing || doc.path.is_some())
-            .map(|doc| (doc.id, doc.revision))
-            .collect();
-        // 保存过而没有保存成功的（只读、已删除、没有路径）不每隔一段时间重试，再修改后再保存。
-        if dirty.is_empty() || dirty == watch.tried {
-            watch.due = None;
+        let composing = self.composing_document();
+        let mut ready = Vec::new();
+        let mut next = None;
+        for doc in &self.editor.documents {
+            if !doc.is_dirty()
+                || doc.in_conflict()
+                || self.auto_save_for(doc) != AutoSave::AfterDelay
+            {
+                continue;
+            }
+            let timer = self
+                .auto_save_watch
+                .pending
+                .entry(doc.id)
+                .or_insert_with(|| PendingSave::new(doc.revision, now));
+            let Some(due) = timer.observe(doc.revision, now) else {
+                continue;
+            };
+            // The next IME event wakes the loop. Do not spin on an expired deadline.
+            if Some(doc.id) == composing {
+                continue;
+            }
+            if due <= now {
+                timer.due = None;
+                ready.push(doc.id);
+            } else {
+                next = Some(next.map_or(due, |other: Instant| other.min(due)));
+            }
+        }
+        self.auto_save_watch
+            .pending
+            .retain(|_, timer| std::mem::take(&mut timer.seen));
+        if !ready.is_empty() {
+            self.auto_save(&ready);
+        }
+        next
+    }
+
+    pub(in crate::app) fn composing_document(&self) -> Option<DocumentId> {
+        if self.preedit_at(Focus::Editor).is_empty() {
             return None;
         }
-        let due = watch.due.as_ref().and_then(|(seen, at)| {
-            let same = *seen == dirty
-                || (writing && seen.iter().map(|d| d.0).eq(dirty.iter().map(|d| d.0)));
-            same.then_some(*at)
-        });
-        match due {
-            Some(at) if now < at => Some(at),
-            Some(_) => {
-                let ids: Vec<DocumentId> = dirty.iter().map(|&(id, _)| id).collect();
-                watch.due = None;
-                watch.tried = dirty;
-                self.auto_save(&ids);
-                None
-            }
-            _ => {
-                let at = now + AUTO_SAVE_DELAY;
-                watch.due = Some((dirty, at));
-                Some(at)
-            }
-        }
+        self.active_save_target().map(|doc| doc.id)
     }
 
     /// 开启「自动保存」时，在切换离开之前保存当前文档。
     pub(super) fn auto_save_active(&mut self) {
-        if let Some(id) = self.editor.active().map(|d| d.id) {
+        if let Some(id) = self.active_save_target().map(|d| d.id) {
             self.auto_save(&[id]);
         }
     }
@@ -1253,40 +1363,56 @@ impl App {
         if self.effective_auto_save() == AutoSave::Off || self.awaiting_update_quit() {
             return;
         }
-        #[cfg(target_os = "macos")]
-        if self
-            .window
-            .handle
-            .as_deref()
-            .is_some_and(crate::macos::has_sheet)
-        {
+        if self.auto_save_paused() {
             return;
         }
+        let composing = self.composing_document();
         for &id in ids {
             let Some(doc) = self.editor.document(id) else {
                 continue;
             };
-            let candidate =
-                doc.is_dirty() && doc.title.is_none() && doc.unwritable_reason().is_none();
-            // 文件已从磁盘上删除：不自动写回，改为提示一次重新创建的方法；文件恢复后被再次删除时
-            // 重新提示。
-            if candidate && doc.deleted_on_disk() {
-                if self.deleted_told.insert(id) {
-                    let name = doc.name().into_owned();
-                    let message = match crate::keymap::shortcut(crate::keymap::Action::Save) {
-                        Some(key) => t!("workspace-deleted-on-disk-key", name = name, key = key),
-                        None => t!("workspace-deleted-on-disk", name = name),
-                    };
-                    self.notify(NoticeKind::Warning, message);
-                }
+            if self.auto_save_for(doc) == AutoSave::Off {
                 continue;
             }
-            self.deleted_told.remove(&id);
+            if Some(id) == composing {
+                self.auto_save_watch.deferred_focus = Some(id);
+                continue;
+            }
+            let candidate =
+                doc.is_dirty() && doc.title.is_none() && doc.unwritable_reason().is_none();
+            if !candidate || self.save_target_missing(id) {
+                continue;
+            }
             // 这里仅看元数据。拿到锁后由 write_document_with 核对原文，避免重复读盘。
-            if candidate && doc.can_attempt_auto_save() {
+            if self
+                .editor
+                .document(id)
+                .is_some_and(|doc| doc.can_attempt_auto_save())
+            {
                 self.write_document_with(id, None, true, true);
             }
         }
+    }
+
+    /// A queued save never grants permission to recreate a moved file. Keep
+    /// the draft dirty and direct the user back to an explicit save.
+    pub(super) fn save_target_missing(&mut self, id: DocumentId) -> bool {
+        let Some(doc) = self.editor.document(id) else {
+            return true;
+        };
+        if !doc.deleted_on_disk() {
+            self.deleted_told.remove(&id);
+            return false;
+        }
+        if self.deleted_told.insert(id) {
+            let name = doc.name().into_owned();
+            let message = match crate::keymap::shortcut(crate::keymap::Action::Save) {
+                Some(key) => t!("workspace-deleted-on-disk-key", name = name, key = key),
+                None => t!("workspace-deleted-on-disk", name = name),
+            };
+            self.notify(NoticeKind::Warning, message);
+        }
+        true
     }
 
     /// 返回是否保存成功：保存标签 `id`（给出 `to` 时另存为到该路径），并在状态栏提示结果。
@@ -1481,7 +1607,8 @@ impl App {
     /// 同步写入或后台任务确认成功后才更新历史、索引和界面。排队不算完成。
     pub(super) fn document_saved(&mut self, id: DocumentId, name: &str, quiet: bool, edited: bool) {
         if self.editor.document(id).is_some_and(|doc| !doc.is_dirty()) {
-            self.record_local_history(id);
+            self.auto_save_watch.forget(id);
+            self.record_local_history(id, quiet);
         }
         self.note_edit_saved(id, edited);
         self.mark_document_saved(id);

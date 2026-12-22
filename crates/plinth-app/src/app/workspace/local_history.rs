@@ -11,6 +11,7 @@ pub(crate) const MAX_SNAPSHOTS: usize = 30;
 /// 日常保存的快照上限。批量修改前的恢复副本另受编辑器文件上限约束。
 pub(crate) const MAX_SNAPSHOT_BYTES: usize = 2 * 1024 * 1024;
 const SNAPSHOT_EXT: &str = "snap";
+const AUTO_SNAPSHOT_INTERVAL: web_time::Duration = web_time::Duration::from_secs(5 * 60);
 
 /// 本地版本历史列表中的单条快照记录（按时间从新到旧排列）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,7 +196,7 @@ impl App {
     }
 
     /// 在文档保存完成后，为其写入一条本地版本历史快照。
-    pub(in crate::app) fn record_local_history(&self, id: DocumentId) {
+    pub(in crate::app) fn record_local_history(&mut self, id: DocumentId, automatic: bool) {
         let Some(doc) = self.editor.document(id) else {
             return;
         };
@@ -208,18 +209,27 @@ impl App {
         if rope.len_bytes() > MAX_SNAPSHOT_BYTES {
             return;
         }
-        let text = rope.to_string();
-
         if cfg!(target_arch = "wasm32") && self.history.local_history_root.is_none() {
             return;
         }
         let Some(root) = self.local_history_root() else {
             return;
         };
+        // Throttle only routine history. Explicit saves and pre-write recovery copies
+        // still record changed bytes immediately. Avoid materializing the rope when skipped.
+        let now = web_time::Instant::now();
+        let recent = &mut self.history.recent_snapshots;
+        recent.retain(|_, at| now.duration_since(*at) < AUTO_SNAPSHOT_INTERVAL);
+        if automatic && recent.contains_key(path) {
+            return;
+        }
+        let text = rope.to_string();
         let now_ms = web_time::SystemTime::now()
             .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
-        record_snapshot(&root, path, text.as_bytes(), now_ms);
+        if record_snapshot(&root, path, text.as_bytes(), now_ms) {
+            recent.insert(path.to_owned(), now);
+        }
     }
 
     /// 命令「本地版本历史…」：在快速打开面板中列出当前文档的所有本地与工作区历史版本。

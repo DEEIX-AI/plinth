@@ -628,7 +628,7 @@ fn document_save_state(app: &App, doc: &plinth_editor::Document) -> Option<Strin
     if app.saving(doc.id) {
         Some(t!("workspace-status-saving").to_owned())
     } else if doc.is_dirty() {
-        let label = if app.effective_auto_save() == plinth_config::AutoSave::Off {
+        let label = if app.auto_save_for(doc) == plinth_config::AutoSave::Off {
             t!("workspace-status-unsaved")
         } else {
             t!("workspace-status-editing")

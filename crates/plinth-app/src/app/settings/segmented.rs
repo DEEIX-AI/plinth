@@ -82,8 +82,8 @@ impl App {
                 .unwrap_or(0),
             Setting::AutoSave => plinth_config::AutoSave::ALL
                 .iter()
-                .position(|&m| m == self.effective_auto_save())
-                .unwrap_or(2),
+                .position(|&m| Some(m) == self.config.auto_save)
+                .map_or(0, |index| index + 1),
             Setting::TrashDestination => plinth_config::TrashDestination::ALL
                 .iter()
                 .position(|&d| d == self.trash_destination())
@@ -292,8 +292,10 @@ impl App {
                 }
             }
             Setting::AutoSave => {
-                if let Some(&choice) = plinth_config::AutoSave::ALL.get(index) {
-                    self.set_auto_save_mode(choice);
+                if index == 0 {
+                    self.set_auto_save_mode(None);
+                } else if let Some(&choice) = plinth_config::AutoSave::ALL.get(index - 1) {
+                    self.set_auto_save_mode(Some(choice));
                 }
             }
             Setting::TrashDestination => {

@@ -180,9 +180,10 @@ impl App {
         }
     }
 
-    /// 设定自动保存策略（关闭 / 延迟后自动保存 / 失焦时保存）。
-    pub(in crate::app) fn set_auto_save_mode(&mut self, mode: plinth_config::AutoSave) {
-        self.config.auto_save = Some(mode);
+    /// None restores the window-specific default without persisting an override.
+    pub(in crate::app) fn set_auto_save_mode(&mut self, mode: Option<plinth_config::AutoSave>) {
+        self.config.auto_save = mode;
+        self.auto_save_watch = Default::default();
         self.save_config();
         self.request_redraw();
     }

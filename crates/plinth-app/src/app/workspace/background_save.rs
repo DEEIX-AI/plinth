@@ -137,11 +137,21 @@ impl App {
         if let Some(path) = path {
             self.sync_documents(Some(std::slice::from_ref(&path)));
         }
+        self.resume_queued_save(id, ok);
+    }
+
+    pub(in crate::app) fn resume_queued_save(&mut self, id: DocumentId, ok: bool) {
         if let Some(quiet) = self.disk.saves.again.remove(&id)
             && ok
             && self.editor.document(id).is_some_and(|d| d.is_dirty())
         {
-            self.write_document_with(id, None, quiet, true);
+            if quiet {
+                // Preferences, conflicts and IME state may have changed during the write.
+                self.auto_save_watch.forget(id);
+                self.auto_save(&[id]);
+            } else if !self.save_target_missing(id) {
+                self.save_by_id(id);
+            }
         }
     }
 

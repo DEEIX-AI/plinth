@@ -241,6 +241,7 @@ impl App {
                 commands: Vec::new(),
                 closed: Vec::new(),
                 local_history_root: None,
+                recent_snapshots: Default::default(),
             },
             pending_chord: None,
             taps: Default::default(),

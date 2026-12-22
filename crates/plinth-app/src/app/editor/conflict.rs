@@ -166,7 +166,7 @@ impl App {
             self.notify(NoticeKind::Warning, t!("editor-disk-conflict-review-again"));
             return false;
         }
-        self.auto_save_watch.tried.retain(|(d, _)| *d != id);
+        self.auto_save_watch.forget(id);
         true
     }
 

@@ -392,7 +392,8 @@ settings-key-search = 搜索快捷键
 
 ## 设置项的说明。
 
-settings-auto-save-desc = 选择不自动保存、切出焦点时保存，或停止输入 1 秒后自动保存
+settings-auto-save-desc = 默认仅工作区启用延迟保存。停笔 2 秒、连续输入 30 秒或切换文件时保存
+settings-auto-save-default = 默认
 settings-auto-save-off = 关闭
 settings-auto-save-focus = 失焦时
 settings-auto-save-delay = 延迟

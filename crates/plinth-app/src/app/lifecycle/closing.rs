@@ -246,12 +246,10 @@ impl App {
         let flush =
             self.writing_workspace() && self.effective_auto_save() != plinth_config::AutoSave::Off;
         if restarting {
-            // 写作窗口的自动保存已在写入前检查磁盘，其他窗口在弹出保存提示前检查。
+            // A single window can contain both manual and automatically saved files.
             for doc in &mut self.editor.documents {
                 if doc.in_conflict()
-                    || (!flush
-                        && doc.is_dirty()
-                        && (doc.check_overwrite() || doc.deleted_on_disk()))
+                    || (doc.is_dirty() && (doc.check_overwrite() || doc.deleted_on_disk()))
                 {
                     let id = doc.id;
                     self.block_update_restart(id);
@@ -260,11 +258,16 @@ impl App {
             }
         }
         if flush {
+            let composing = self.composing_document();
             let named: Vec<_> = self
                 .editor
                 .documents
                 .iter()
                 .filter(|doc| doc.is_dirty() && doc.path.is_some() && !doc.in_conflict())
+                .filter(|doc| {
+                    Some(doc.id) != composing
+                        && self.auto_save_for(doc) != plinth_config::AutoSave::Off
+                })
                 .filter(|doc| match &request {
                     CloseRequest::Tabs(ids) => ids.contains(&doc.id),
                     _ => true,

@@ -7,6 +7,53 @@ use super::*;
 use crate::plinth::{ExternalOpenPlan, Plinth};
 
 #[test]
+fn auto_save_settings_round_trip_and_restore_the_window_default() {
+    use plinth_config::{AutoSave, Config};
+    let root = sample_folder("save-mode");
+    let path = root.join("config.json");
+    let mut app = app_with(&root, false);
+    app.store.config_path = Some(path.clone());
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(520.0, 825.0, SCALE);
+    app.open_settings_page(Some(SettingsPage::Files));
+    app.settings_scroll_setting_into_view(Setting::AutoSave);
+    shoot(&mut app, "autosave-settings-narrow");
+    let layout = app.settings_layout();
+    let row = layout.row(Setting::AutoSave).unwrap();
+    let segments = layout.segment_rects(Setting::AutoSave).unwrap();
+    assert_eq!(segments.len(), 4);
+    let labels = Setting::AutoSave.segmented_labels().unwrap();
+    assert_ne!(labels[0](), "settings-auto-save-default");
+    let description = t!("settings-auto-save-desc");
+    assert!(description.contains('2') && description.contains("30"));
+    assert!(row.text.right() <= row.control.x || row.text.bottom() <= row.control.y);
+    assert!(
+        segments
+            .iter()
+            .all(|s| s.x >= row.row.x && s.right() <= row.row.right())
+    );
+    assert_eq!(app.segmented_index(Setting::AutoSave), 0);
+    for (index, mode) in AutoSave::ALL.into_iter().enumerate() {
+        click_part(
+            &mut app,
+            SettingsPart::Segment(Setting::AutoSave, index + 1),
+        );
+        assert_eq!(app.segmented_index(Setting::AutoSave), index + 1);
+        assert_eq!(app.effective_auto_save(), mode);
+        assert_eq!(Config::load_from(&path).0.auto_save, Some(mode));
+    }
+    click_part(&mut app, SettingsPart::Segment(Setting::AutoSave, 0));
+    assert_eq!(app.segmented_index(Setting::AutoSave), 0);
+    assert_eq!(app.effective_auto_save(), AutoSave::AfterDelay);
+    assert_eq!(Config::load_from(&path).0.auto_save, None);
+    assert!(!std::fs::read_to_string(path).unwrap().contains("autoSave"));
+}
+
+#[test]
 fn about_shows_build_and_product_links_and_keeps_diagnostics_searchable() {
     for dark in [false, true] {
         let mut app = blank_app(dark);
