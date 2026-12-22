@@ -1225,6 +1225,11 @@
           ],
           "type": "string"
         },
+        "markdownLayoutGuides": {
+          "default": false,
+          "description": "Show Markdown layout guides in desktop developer mode. 桌面开发者模式下显示 Markdown 排版标尺。",
+          "type": "boolean"
+        },
         "menuButton": {
           "default": true,
           "description": "Show top-left hamburger menu button on Windows/Linux. 在顶栏左上角显示主菜单按钮（Windows/Linux）。",

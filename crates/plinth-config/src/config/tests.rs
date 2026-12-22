@@ -110,6 +110,7 @@ fn round_trips_through_json() {
         ui_accent_color: Some("#285E50".to_string()),
         ui_word_count_unit: Some(WordCountUnit::Characters),
         ui_developer_mode: Some(true),
+        ui_markdown_layout_guides: Some(true),
         status_bar_show_words: Some(false),
         status_bar_show_lines: Some(false),
         status_bar_show_read_time: Some(false),

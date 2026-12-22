@@ -78,6 +78,24 @@ settings-language-menu-desc = 重启 Plinth 后，菜单栏将使用此语言
 settings-language-auto = 跟随系统
 settings-developer-mode = 开发者模式
 settings-developer-mode-desc = 在编辑器右上角显示性能面板，查看帧率（FPS）、渲染耗时和输入延迟
+settings-markdown-layout-guides = Markdown 排版标尺
+settings-markdown-layout-guides-desc = 在预览中替换性能面板。悬停或输入时显示块高和行高，按住 { $platform ->
+    [macos] ⌥
+   *[other] Alt
+} 查看间距、留白和基线。
+markdown-guide-detail = 详情
+markdown-guide-list-gap = 列表项间隔
+markdown-guide-line = 行高
+markdown-guide-baseline = 基线距行顶
+markdown-guide-inner = 块内留白 ↑ ↓
+markdown-guide-margin = 外边距 ↑ ↓
+markdown-guide-gap = 实际间隔 ↑ ↓
+markdown-guide-row = 表格行高
+markdown-guide-blank = 空段
+markdown-guide-space = 块间隔
+markdown-guide-body = 正文基准
+markdown-guide-indent = 缩进
+markdown-guide-cell = 单元格内 ↑ ↓
 performance-idle = 空闲
 performance-active = 活跃
 performance-scroll = 滚动

@@ -112,12 +112,21 @@ impl App {
             }
     }
 
+    /// 诊断层只读已排版的预览，不进入导出、无头基准或源码视图。
+    pub(crate) fn markdown_layout_guides(&self) -> bool {
+        self.developer_mode()
+            && !self.frame.bench.silent()
+            && self.config.ui_markdown_layout_guides == Some(true)
+            && self.markdown_shown_area().is_some()
+    }
+
     /// 绘制、滚动搬移和空闲刷新使用同一外框。避开滚动条，在过小的窗格中隐藏。
     pub(crate) fn performance_bounds(&self) -> Option<Rect> {
         const WIDTH: f32 = 252.0;
         const HEIGHT: f32 = 236.0;
         const PAD: f32 = 12.0;
         if !self.developer_mode()
+            || self.markdown_layout_guides()
             || self.settings.standalone
             || self.settings.open
             || self.settings.motion.is_some()
@@ -217,7 +226,8 @@ impl App {
         let scrolled = self.begin_scroll_frame();
         let pending_damage = std::mem::replace(&mut self.frame.damage, FrameDamage::Idle);
         let scale = renderer.scale_factor();
-        let cur_scroll = if self.stretched() {
+        // 标尺读数固定在视口，不能随已绘制的正文像素一起搬移。
+        let cur_scroll = if self.stretched() || self.markdown_layout_guides() {
             None
         } else {
             self.clean_editor_scroll_snapshot(scale)

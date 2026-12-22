@@ -11,6 +11,7 @@ mod caret;
 mod combination_matrix;
 mod editor_writing;
 mod epub;
+mod guides;
 mod images;
 mod interleaving;
 mod invariants;

@@ -56,6 +56,9 @@ impl App {
     pub(crate) fn cursor_left(&mut self) {
         let prev_header_tools = self.closed_header_tools_present();
         let prev_terminal_hover = self.terminal_button_present();
+        if self.markdown_layout_guides() {
+            self.request_redraw();
+        }
         self.pointer.cursor_inside = false;
         self.pointer.header_hit = None;
         self.pointer.hover_tools = None;
