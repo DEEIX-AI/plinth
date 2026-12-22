@@ -108,9 +108,7 @@ pub fn replace_src(text: &str, new_src: &str) -> Option<(Range<usize>, String)> 
     }
     let tag = img_tags(text).next().filter(|at| at.start == 0)?;
     let raw = &text[tag.clone()];
-    let inner_end = raw.len() - 1 - usize::from(raw[..raw.len() - 1].trim_end().ends_with('/'));
-    let inner = &raw[4..inner_end];
-    let close = &raw[inner_end..];
+    let (inner, close) = image_tag_parts(raw)?;
     let mut kept = String::new();
     let mut replaced = false;
     for attr in attributes(inner) {
@@ -125,7 +123,7 @@ pub fn replace_src(text: &str, new_src: &str) -> Option<(Range<usize>, String)> 
     if !replaced {
         kept.push_str(&format!(" src=\"{}\"", html_attr(new_src)));
     }
-    let new = format!("<img{kept}{}", close.trim_start());
+    let new = format!("<img{kept}{close}");
     (new != raw).then_some((tag, new))
 }
 
@@ -417,6 +415,14 @@ fn tag_end(text: &str, from: usize) -> Option<usize> {
     None
 }
 
+/// Split before the closing marker, retaining even non-ASCII spacing around the slash.
+fn image_tag_parts(raw: &str) -> Option<(&str, &str)> {
+    let rest = raw.get(4..)?;
+    let body = rest.strip_suffix('>')?.trim_end();
+    let attrs = body.strip_suffix('/').unwrap_or(body).trim_end();
+    Some(rest.split_at(attrs.len()))
+}
+
 /// 改写 `<img>` 标签 `text[tag]`：去掉 `width`、`height` 属性和 `style` 中的大小，写宽度时
 /// 加上 `width` 属性；只剩 `src`、`alt`、`title` 且 `standalone` 时改为 `![alt](src)`。
 fn html(
@@ -426,9 +432,7 @@ fn html(
     standalone: bool,
 ) -> Option<(Range<usize>, String)> {
     let raw = &text[tag.clone()];
-    let inner_end = raw.len() - 1 - usize::from(raw[..raw.len() - 1].trim_end().ends_with('/'));
-    let inner = &raw[4..inner_end];
-    let close = &raw[inner_end..];
+    let (inner, close) = image_tag_parts(raw)?;
     let mut kept = String::new();
     let (mut src, mut alt, mut title, mut plain) = (None, String::new(), None, true);
     for attr in attributes(inner) {
@@ -452,18 +456,14 @@ fn html(
         kept.push_str(attr.raw.trim());
     }
     let new = match width {
-        Some(width) => format!(
-            "<img{kept} width=\"{}\"{}",
-            value(width),
-            close.trim_start()
-        ),
+        Some(width) => format!("<img{kept} width=\"{}\"{close}", value(width)),
         None if plain && standalone => {
             let src = super::html::decode_entities(&src?);
             let alt = super::html::decode_entities(&alt);
             let title = title.map(|t| super::html::decode_entities(&t));
             image_markdown(&alt, &src, title.as_deref())
         }
-        None => format!("<img{kept}{}", close.trim_start()),
+        None => format!("<img{kept}{close}"),
     };
     (new != raw).then_some((tag, new))
 }

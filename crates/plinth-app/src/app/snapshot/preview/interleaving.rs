@@ -1411,3 +1411,28 @@ fn structural_keys_leave_the_source_intact_until_ime_commit() {
     assert_eq!(with_caret(&app), "前文\n\n```rust\n|\n```\n\n后文\n");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn html_image_resize_preserves_unicode_spacing_and_undo_restores_the_caret() {
+    let dir = sample_folder("md-resize-unicode");
+    let path = dir.join("images.md");
+    let png = plinth_editor::paste::encode_png(48, 40, &[100; 48 * 40 * 4]).unwrap();
+    std::fs::write(dir.join("a.png"), png).unwrap();
+    // A standalone malformed tag is literal Markdown. An HTML block exposes it to the menu.
+    let source = "前文\n\n<p><img src=\"a.png\" alt=\"示例\" /　></p>\n\n后文\n";
+    std::fs::write(&path, source).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    put_caret(&mut app, "后文", true);
+    app.preview.markdown.menu_image = Some(app.hits.markdown_images[0]);
+    app.resize_image_to(50);
+    assert_eq!(
+        doc_text(&app),
+        source.replace(" /　>", " width=\"50%\" /　>")
+    );
+    app.run(Command::Undo);
+    assert_eq!(with_caret(&app), source.replace("后文", "后文|"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
