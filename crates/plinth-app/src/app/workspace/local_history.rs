@@ -5,12 +5,15 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::app::input::palette::{matched, needle, rate};
+use plinth_config::recovery::RecoveryCopy;
+use plinth_editor::FileRevision;
 
 /// 每个文档最多保留的本地历史快照数量。
 pub(crate) const MAX_SNAPSHOTS: usize = 30;
 /// 日常保存的快照上限。批量修改前的恢复副本另受编辑器文件上限约束。
 pub(crate) const MAX_SNAPSHOT_BYTES: usize = 2 * 1024 * 1024;
 const SNAPSHOT_EXT: &str = "snap";
+const AUTO_SNAPSHOT_INTERVAL: web_time::Duration = web_time::Duration::from_secs(5 * 60);
 
 /// 本地版本历史列表中的单条快照记录（按时间从新到旧排列）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,14 +64,33 @@ fn preview_snippet(bytes: &[u8]) -> String {
     }
 }
 
-fn collect_snap_files(dir: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
-    let mut snaps = Vec::new();
+#[derive(Default)]
+struct HistoryFiles {
+    snaps: Vec<(u64, PathBuf)>,
+    originals: Vec<(u64, PathBuf)>,
+}
+
+fn collect_snap_files(dir: &Path) -> io::Result<HistoryFiles> {
+    let mut files = HistoryFiles::default();
     for entry in plinth_backend::fs::read_dir(dir)? {
         let entry = entry?;
         if !entry.kind.is_file() {
             continue;
         }
         let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "original") {
+            if let Some((ts, hash)) = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .and_then(|name| name.split_once('.'))
+                && let Ok(ts) = ts.parse::<u64>()
+                && hash.len() == 64
+                && hash.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                files.originals.push((ts, path));
+            }
+            continue;
+        }
         if path.extension().and_then(|s| s.to_str()) != Some(SNAPSHOT_EXT) {
             continue;
         }
@@ -79,10 +101,10 @@ fn collect_snap_files(dir: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
         else {
             continue;
         };
-        snaps.push((ts, path));
+        files.snaps.push((ts, path));
     }
-    snaps.sort_by_key(|a| std::cmp::Reverse(a.0));
-    Ok(snaps)
+    files.snaps.sort_by_key(|a| std::cmp::Reverse(a.0));
+    Ok(files)
 }
 
 /// 若内容与最新快照不同且不超过 [`MAX_SNAPSHOT_BYTES`]，为 `doc_path` 写入一条新快照并裁剪旧记录。
@@ -91,13 +113,34 @@ pub(crate) fn record_snapshot(root: &Path, doc_path: &Path, content: &[u8], now_
         && ensure_snapshot(root, doc_path, content, now_ms).unwrap_or(false)
 }
 
-/// 成功时返回是否新建。只有逐字节相同的现存快照可以复用。
-pub(super) fn ensure_snapshot(
+fn ensure_snapshot(root: &Path, doc_path: &Path, content: &[u8], now_ms: u64) -> io::Result<bool> {
+    store_snapshot(root, doc_path, content, None, now_ms).map(|s| s.created)
+}
+
+/// 旧的 .snap 仍供历史面板直接读取。原始字节不同时，保留同时间戳的独立原件。
+pub(super) struct Snapshot {
+    created: bool,
+    text: RecoveryCopy,
+    original: Option<RecoveryCopy>,
+}
+
+impl Snapshot {
+    pub(super) fn verify(&self) -> io::Result<()> {
+        self.text.verify()?;
+        if let Some(copy) = &self.original {
+            copy.verify()?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn store_snapshot(
     root: &Path,
     doc_path: &Path,
     content: &[u8],
+    original: Option<(&[u8], FileRevision)>,
     mut now_ms: u64,
-) -> io::Result<bool> {
+) -> io::Result<Snapshot> {
     use plinth_backend::fs;
     if content.len() as u64 > plinth_editor::LARGE_FILE {
         return Err(io::ErrorKind::FileTooLarge.into());
@@ -109,17 +152,32 @@ pub(super) fn ensure_snapshot(
             return Err(io::ErrorKind::NotADirectory.into());
         }
     }
-    let mut existing = collect_snap_files(&dir)?;
-    let matches = |path: &Path| -> io::Result<bool> {
-        let meta = fs::symlink_metadata(path)?;
-        Ok(meta.is_file() && meta.len == content.len() as u64 && fs::read(path)? == content)
-    };
-    if let Some((_, latest)) = existing.first()
-        && matches(latest)?
-    {
-        return Ok(false);
-    }
-    if let Some((latest, _)) = existing.first() {
+    let files = collect_snap_files(&dir)?;
+    let original_path =
+        |ts: u64, revision: FileRevision| dir.join(format!("{ts}.{}.original", revision.hex()));
+    if let Some((latest, path)) = files.snaps.first() {
+        if let Ok(text) = RecoveryCopy::capture(root, path, content) {
+            match original {
+                None => {
+                    return Ok(Snapshot {
+                        created: false,
+                        text,
+                        original: None,
+                    });
+                }
+                Some((bytes, revision)) => {
+                    if let Ok(copy) =
+                        RecoveryCopy::capture(root, &original_path(*latest, revision), bytes)
+                    {
+                        return Ok(Snapshot {
+                            created: false,
+                            text,
+                            original: Some(copy),
+                        });
+                    }
+                }
+            }
+        }
         now_ms = now_ms.max(latest.saturating_add(1));
     }
     let snap_path = loop {
@@ -132,14 +190,31 @@ pub(super) fn ensure_snapshot(
             Err(error) => return Err(error),
         }
     };
-    if !matches(&snap_path)? {
-        return Err(io::ErrorKind::InvalidData.into());
+    let text = RecoveryCopy::capture(root, &snap_path, content)?;
+    let original = if let Some((bytes, revision)) = original {
+        let path = original_path(now_ms, revision);
+        plinth_config::local_history::create_snapshot(&path, bytes)?;
+        Some(RecoveryCopy::capture(root, &path, bytes)?)
+    } else {
+        None
+    };
+    // 仅在新副本完整后裁剪，保留同名的未知文件和已经改变的原件。
+    for (ts, old_path) in files.snaps.into_iter().skip(MAX_SNAPSHOTS - 1) {
+        if fs::remove_file(old_path).is_ok() {
+            for (_, path) in files.originals.iter().filter(|(stamp, _)| *stamp == ts) {
+                if let Ok(hash) = FileRevision::read(path, plinth_editor::LARGE_FILE)
+                    && original_path(ts, hash) == *path
+                {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
     }
-    existing.insert(0, (now_ms, snap_path));
-    for (_, old_path) in existing.into_iter().skip(MAX_SNAPSHOTS) {
-        let _ = plinth_backend::fs::remove_file(old_path);
-    }
-    Ok(true)
+    Ok(Snapshot {
+        created: true,
+        text,
+        original,
+    })
 }
 
 /// 返回 `doc_path` 已保存的全部本地历史快照（最新在前）。
@@ -147,6 +222,7 @@ pub(crate) fn list_snapshots(root: &Path, doc_path: &Path) -> Vec<HistorySnapsho
     let dir = plinth_config::local_history::snapshot_dir(root, doc_path);
     collect_snap_files(&dir)
         .unwrap_or_default()
+        .snaps
         .into_iter()
         .filter_map(|(timestamp_ms, path)| {
             let bytes = plinth_backend::fs::read(&path).ok()?;
@@ -195,7 +271,7 @@ impl App {
     }
 
     /// 在文档保存完成后，为其写入一条本地版本历史快照。
-    pub(in crate::app) fn record_local_history(&self, id: DocumentId) {
+    pub(in crate::app) fn record_local_history(&mut self, id: DocumentId, automatic: bool) {
         let Some(doc) = self.editor.document(id) else {
             return;
         };
@@ -208,18 +284,27 @@ impl App {
         if rope.len_bytes() > MAX_SNAPSHOT_BYTES {
             return;
         }
-        let text = rope.to_string();
-
         if cfg!(target_arch = "wasm32") && self.history.local_history_root.is_none() {
             return;
         }
         let Some(root) = self.local_history_root() else {
             return;
         };
+        // Throttle only routine history. Explicit saves and pre-write recovery copies
+        // still record changed bytes immediately. Avoid materializing the rope when skipped.
+        let now = web_time::Instant::now();
+        let recent = &mut self.history.recent_snapshots;
+        recent.retain(|_, at| now.duration_since(*at) < AUTO_SNAPSHOT_INTERVAL);
+        if automatic && recent.contains_key(path) {
+            return;
+        }
+        let text = rope.to_string();
         let now_ms = web_time::SystemTime::now()
             .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
-        record_snapshot(&root, path, text.as_bytes(), now_ms);
+        if record_snapshot(&root, path, text.as_bytes(), now_ms) {
+            recent.insert(path.to_owned(), now);
+        }
     }
 
     /// 命令「本地版本历史…」：在快速打开面板中列出当前文档的所有本地与工作区历史版本。
@@ -427,6 +512,44 @@ mod tests {
         );
         assert!(!dir.join("16.snap").exists());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn acceptance_original_follows_snapshot_reuse_relocation_and_retention() {
+        let dir = plinth_config::files::canonicalize(temp_root("original-retention")).unwrap();
+        let root = dir.join("history");
+        let file = dir.join("note.md");
+        let moved = dir.join("moved.md");
+        let original = b"\xef\xbb\xbfhello\r\n";
+        std::fs::write(&file, original).unwrap();
+        let bytes = Some((&original[..], FileRevision::of(original)));
+        let first = store_snapshot(&root, &file, b"hello\r\n", bytes, 1).unwrap();
+        let again = store_snapshot(&root, &file, b"hello\r\n", bytes, 2).unwrap();
+        assert!(first.created && !again.created);
+        again.verify().unwrap();
+        let name = first.original.as_ref().unwrap().path().file_name().unwrap();
+        std::fs::rename(&file, &moved).unwrap();
+        plinth_config::local_history::relocate(&root, &file, &moved).unwrap();
+        assert!(first.verify().is_err());
+        let bucket = plinth_config::local_history::snapshot_dir(&root, &moved);
+        let raw = bucket.join(name);
+        assert_eq!(std::fs::read(&raw).unwrap(), original);
+        let other = bucket.join(format!("1.{}.original", "0".repeat(64)));
+        std::fs::write(&other, b"unrelated").unwrap();
+        for ts in 2..=MAX_SNAPSHOTS as u64 {
+            assert!(record_snapshot(
+                &root,
+                &moved,
+                ts.to_string().as_bytes(),
+                ts
+            ));
+        }
+        assert!(raw.exists());
+        assert!(record_snapshot(&root, &moved, b"next", 100));
+        assert_eq!(list_snapshots(&root, &moved).len(), MAX_SNAPSHOTS);
+        assert!(!raw.exists() && !bucket.join("1.snap").exists());
+        assert_eq!(std::fs::read(&other).unwrap(), b"unrelated");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

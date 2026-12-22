@@ -9,6 +9,7 @@ pub(crate) mod appearance;
 pub(super) mod backup;
 pub(super) mod closing;
 pub(super) mod corners;
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) mod discarded;
 pub(super) mod events;
 #[cfg(target_os = "macos")]
@@ -16,6 +17,8 @@ mod install;
 pub(super) mod notice;
 pub(super) mod one_off;
 pub(in crate::app) mod placement;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) mod recovery;
 pub(super) mod redraw;
 pub(super) mod relayout;
 pub(super) mod shell_command;
@@ -191,12 +194,16 @@ pub(crate) struct BackgroundTasks {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) syncing: bool,
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) sync_guard: Option<std::sync::Arc<super::sync::SyncGuard>>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) importing: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) exporting: bool,
     pub(crate) last_export_format: Option<crate::app::export::ExportFormat>,
     pub(crate) preparing_delete: bool,
     pub(crate) deleting: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) cleaning_recovery: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) paste_localize_rxs:
         Vec<std::sync::mpsc::Receiver<crate::app::editor::paste::PasteLocalizeResult>>,

@@ -20,6 +20,8 @@ use super::wire::{self, Frame, Reader, Writer, kind};
 use crate::host_path::{self, Wire};
 
 mod relay;
+mod save_guard;
+use save_guard::Guard;
 pub(super) mod tree;
 
 use relay::Relay;
@@ -329,8 +331,15 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
                 Ok(())
             }
             // 保存的内容分多帧到达，先按请求号存起来，收到结束的一帧才写入并应答。
+            kind::SAVE_CHECKED => match Upload::begin(&frame.payload, true) {
+                Ok(upload) => {
+                    uploads.insert(frame.id, upload);
+                    write_frame(&output, kind::CHUNK, frame.id, &[])
+                }
+                Err(e) => reply(&output, frame.id, Err(e)),
+            },
             kind::SAVE_BEGIN => {
-                if let Ok(upload) = Upload::begin(&frame.payload) {
+                if let Ok(upload) = Upload::begin(&frame.payload, false) {
                     uploads.insert(frame.id, upload);
                 }
                 Ok(())
@@ -601,6 +610,7 @@ const UPLOAD_MAX: usize = 64 << 20;
 
 /// 正在接收的一次保存。
 struct Upload {
+    guard: Option<Guard>,
     path: Vec<u8>,
     bom: bool,
     in_memory: bool,
@@ -615,13 +625,19 @@ struct Upload {
 
 impl Upload {
     /// 解析 [`kind::SAVE_BEGIN`] 的载荷。
-    fn begin(payload: &[u8]) -> io::Result<Self> {
+    fn begin(payload: &[u8], checked: bool) -> io::Result<Self> {
         let mut input = Reader::new(payload);
         let path = input.bytes()?.to_vec();
         let (bom, in_memory) = (input.u8()? != 0, input.u8()? != 0);
         let prefer_in_place = input.u8()? != 0;
+        let guard = if checked {
+            Some(Guard::prepare(&host_path::native(&path)?, &mut input)?)
+        } else {
+            None
+        };
         input.finish()?;
         Ok(Self {
+            guard,
             path,
             bom,
             in_memory,
@@ -679,25 +695,69 @@ impl Upload {
 /// 结束一次保存：`payload` 是 [`kind::SAVE_END`] 的载荷；`upload` 为 `None` 说明没有收到合法的
 /// 开始一帧。
 fn finish_upload(upload: Option<Upload>, payload: &[u8]) -> io::Result<Vec<u8>> {
-    let mut input = Reader::new(payload);
-    let commit = input.u8()? != 0;
-    input.finish()?;
-    let upload = upload.ok_or_else(|| wire::invalid("save was not started"))?;
-    if !commit {
-        return Err(io::Error::new(io::ErrorKind::Interrupted, "save abandoned"));
-    }
-    let mut upload = upload;
+    let create_new = match payload {
+        [0] | [0, 1] => return Err(io::Error::new(io::ErrorKind::Interrupted, "save abandoned")),
+        [1] => false,
+        [1, 1] => true,
+        _ => return Err(wire::invalid("invalid save commit")),
+    };
+    let mut upload = upload.ok_or_else(|| wire::invalid("save was not started"))?;
     if let Some(error) = upload.failed.take() {
         return Err(error);
     }
+    let path = host_path::native(&upload.path)?;
+    let guard = upload.guard.as_ref();
+    let (target, exclusive) = match (guard, create_new) {
+        (Some(guard), false) => {
+            if !guard.matches(&path, false)? {
+                return Ok(vec![kind::SAVE_CHANGED]);
+            }
+            guard.ensure_parent()?;
+            (guard.target.as_path(), guard.version.is_none())
+        }
+        (None, true) => (path.as_path(), true),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "save requires a version or exclusive creation",
+            ));
+        }
+    };
+    // 不同连接可能各自启动一个服务进程。复核与发布必须在同一把锁内完成。
+    // Unix 原地写入已在 write_in_place 锁定原文件，只有改名路径需要补锁。
+    #[cfg(unix)]
+    let commit_lock = std::cell::OnceCell::new();
+    #[cfg(unix)]
+    let lock_for_replace = |target: &Path, _: &Path| {
+        commit_lock
+            .set(save_guard::lock_original(target)?)
+            .map_err(|_| io::Error::other("duplicate save lock"))
+    };
+    #[cfg(windows)]
+    let _commit_lock = (!exclusive)
+        .then(|| save_guard::lock_original(target))
+        .transpose()?;
+    let changed = std::cell::Cell::new(false);
+    let validate = |_: &Path| {
+        if let Some(guard) = guard
+            && !guard.matches(&path, true)?
+        {
+            changed.set(true);
+            return Err(io::Error::other("save target changed"));
+        }
+        Ok(())
+    };
     let options = crate::fs::SaveOptions {
         bom: upload.bom,
         in_memory: upload.in_memory,
         prefer_in_place: upload.prefer_in_place,
+        create_new: exclusive,
+        #[cfg(unix)]
+        before_replace: Some(&lock_for_replace),
+        before_publish: Some(&validate),
         ..Default::default()
     };
-    let target = save_target(host_path::native(&upload.path)?)?;
-    let saved = crate::local::save_local(&target, &options, |out| match &mut upload.spilled {
+    let saved = crate::local::save_local(target, &options, |out| match &mut upload.spilled {
         Some(file) => {
             use std::io::Seek;
             file.rewind()?;
@@ -720,7 +780,14 @@ fn finish_upload(upload: Option<Upload>, payload: &[u8]) -> io::Result<Vec<u8>> 
                 .bytes(&wire::encode_error(&error))
                 .finish());
         }
-        Err(crate::fs::SaveError::Io(error)) => return Err(error),
+        Err(crate::fs::SaveError::Io(e))
+            if changed.get() || e.kind() == io::ErrorKind::WouldBlock =>
+        {
+            kind::SAVE_CHANGED
+        }
+        Err(crate::fs::SaveError::Unconfirmed(error) | crate::fs::SaveError::Io(error)) => {
+            return Err(error);
+        }
     };
     Ok(Writer::default().u8(result).finish())
 }
@@ -829,6 +896,7 @@ fn batch(payload: &[u8]) -> io::Result<Vec<u8>> {
             | kind::READ_DIR
             | kind::BATCH
             | kind::PART
+            | kind::SAVE_CHECKED
             | kind::SAVE_BEGIN
             | kind::SAVE_DATA
             | kind::SAVE_END => Err(io::Error::new(

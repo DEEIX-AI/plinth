@@ -55,7 +55,7 @@ pub use files::{default_browser, move_to_trash};
 pub use folder_menu::{FolderItem, on_folder_menu, popup_folder_menu};
 #[cfg_attr(test, allow(unused_imports))]
 pub(crate) use icloud::ubiquity_documents_dir;
-pub(crate) use icloud::{icloud_file_status, is_icloud_item};
+pub(crate) use icloud::{ICloudFile, icloud_file_status, is_icloud_item};
 pub use mouse::{capture_left_click_count, take_left_click_count};
 // 测试中由 `App` 上的字段代替剪贴板，不使用这两个函数。
 #[cfg(not(test))]

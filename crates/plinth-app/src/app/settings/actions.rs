@@ -90,6 +90,15 @@ impl App {
                 normal(t!("settings-discarded-drafts-folder-btn"), true)
             }
             #[cfg(not(target_arch = "wasm32"))]
+            Setting::FileRecoveryFolder | Setting::SyncRecoveryFolder => {
+                normal(t!("settings-open-recovery"), true)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::CleanRecoveryCopies => normal(
+                t!("settings-review-recovery"),
+                !self.tasks.cleaning_recovery && !self.tasks.syncing,
+            ),
+            #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPresetsFile => normal(t!("settings-export-presets-file-btn"), true),
             Setting::ImageScope => normal(
                 self.image_scope_label(),
@@ -269,6 +278,22 @@ impl App {
             Setting::DiscardedDraftsFolder => {
                 self.settings.selected = setting;
                 self.open_discarded_drafts_dir();
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::FileRecoveryFolder
+            | Setting::SyncRecoveryFolder
+            | Setting::CleanRecoveryCopies => {
+                self.settings.selected = setting;
+                match setting {
+                    Setting::FileRecoveryFolder => {
+                        self.open_recovery_folder(plinth_config::files::FILE_RECOVERY)
+                    }
+                    Setting::SyncRecoveryFolder => {
+                        self.open_recovery_folder(plinth_config::files::SYNC_RECOVERY)
+                    }
+                    _ => self.scan_recovery(),
+                }
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]

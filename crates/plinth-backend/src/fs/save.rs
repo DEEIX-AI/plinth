@@ -22,7 +22,7 @@ use crate::meta::Metadata;
 /// # Errors
 ///
 /// 见 [`SaveError`]。远端保存不支持 `before_replace`；`before_publish` 在本机发送最终
-/// 写入请求之前执行，校验与远端发布之间存在网络往返。
+/// 写入请求之前执行，远端在实际发布时独立核对目标版本或排他创建。
 pub fn save(
     path: impl AsRef<Path>,
     options: &SaveOptions<'_>,

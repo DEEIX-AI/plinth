@@ -189,6 +189,7 @@ impl Config {
             t!("config-eol-invalid", name = name)
         }),
         bool_field!("insertFinalNewline", insert_final_newline),
+        bool_field!("trimTrailingWhitespace", trim_trailing_whitespace),
         bool_field!("confirmDelete", confirm_delete),
         enum_field!(
             "trashDestination",
@@ -309,6 +310,7 @@ impl Config {
                     .map(|mode| Json::String(mode.name().into()))
             },
         },
+        bool_field!("saveOnSwitch", save_on_switch),
         bool_field!("hotExit", hot_exit),
         bool_field!("confirmClose", confirm_close),
         bool_field!("restoreFolder", restore_folder),

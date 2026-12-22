@@ -8,12 +8,25 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use plinth_backend::fs;
 use plinth_core::diff::{Merge3Result, merge3};
+use sha2::{Digest, Sha256};
+use std::io;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::WorkspaceLayout;
 use crate::config::SyncConflictPolicy;
-use crate::files::write_atomic_bytes;
+use crate::files::{ensure_private_dir, write_atomic_bytes_if};
+mod apply;
+mod publication;
+mod transfers;
 use crate::json::Json;
+#[cfg(windows)]
+use crate::recovery::windows_instance;
+use crate::recovery::{LocalVersion, RecoveryCopy, local_digest};
+use apply::{Action, PrepareError, Target};
+use publication::Publication;
+use transfers::{Payload, Transfers};
 
 use super::e2ee::{decrypt_blob, encrypt_blob, hex_encode, hmac_sha256, sha256_hex};
 
@@ -68,43 +81,49 @@ impl WorkspaceManifest {
     pub(super) fn from_json_bytes(bytes: &[u8]) -> Result<Self, String> {
         let text = std::str::from_utf8(bytes)
             .map_err(|e| format!("Invalid UTF-8 in remote manifest: {e}"))?;
-        let root = Json::parse(text).ok_or_else(|| "Invalid JSON in manifest".to_owned())?;
+        let root = Json::parse_unique(text)
+            .ok_or_else(|| "Invalid JSON or duplicate key in manifest".to_owned())?;
         let obj = root
             .as_object()
             .ok_or_else(|| "Manifest root is not an object".to_owned())?;
-        let version = obj
-            .get("version")
-            .and_then(Json::as_number)
-            .map_or(1, |v| v as u32);
+        if obj.get("version").and_then(Json::as_number) != Some(1.0) {
+            return Err("Missing or unsupported sync manifest version".into());
+        }
+        let version = 1;
         let mut files = BTreeMap::new();
-        if let Some(map) = obj.get("files").and_then(Json::as_object) {
-            for (rel, item) in map {
-                if !is_safe_sync_rel(rel) {
-                    return Err(format!("Unsafe sync manifest path: {rel:?}"));
-                }
-                let Some(item) = item.as_object() else {
-                    continue;
-                };
-                let Some(blob_hash) = item.get("blobHash").and_then(Json::as_str) else {
-                    continue;
-                };
-                if !is_valid_blob_hash(blob_hash) {
-                    return Err(format!("Invalid sync blob hash for {rel:?}"));
-                }
-                let size = item.get("size").and_then(Json::as_number).unwrap_or(0.0) as u64;
-                let modified_unix = item
-                    .get("modifiedUnix")
-                    .and_then(Json::as_number)
-                    .unwrap_or(0.0) as u64;
-                files.insert(
-                    rel.clone(),
-                    ManifestEntry {
-                        blob_hash: blob_hash.to_owned(),
-                        size,
-                        modified_unix,
-                    },
-                );
+        let map = obj
+            .get("files")
+            .and_then(Json::as_object)
+            .ok_or("Missing sync manifest entries")?;
+        for (rel, item) in map {
+            if !is_safe_sync_rel(rel) {
+                return Err(format!("Unsafe sync manifest path: {rel:?}"));
             }
+            let item = item
+                .as_object()
+                .ok_or_else(|| format!("Invalid manifest entry for {rel:?}"))?;
+            let blob_hash = item
+                .get("blobHash")
+                .and_then(Json::as_str)
+                .filter(|h| is_valid_blob_hash(h))
+                .ok_or_else(|| format!("Invalid sync blob hash for {rel:?}"))?;
+            let number = |field| {
+                item.get(field)
+                    .and_then(Json::as_number)
+                    .filter(|n| *n >= 0.0 && *n <= (1_u64 << 53) as f64 && n.fract() == 0.0)
+                    .map(|n| n as u64)
+                    .ok_or_else(|| format!("Invalid {field} for {rel:?}"))
+            };
+            let size = number("size")?;
+            let modified_unix = number("modifiedUnix")?;
+            files.insert(
+                rel.clone(),
+                ManifestEntry {
+                    blob_hash: blob_hash.to_owned(),
+                    size,
+                    modified_unix,
+                },
+            );
         }
         Ok(Self { version, files })
     }
@@ -129,6 +148,17 @@ pub struct SyncSummary {
     pub skipped_placeholders: usize,
     /// 发现的跨平台仅大小写不同的重名路径数量。
     pub case_collisions: Vec<String>,
+    /// 未能确认同步的相对路径及原因，保留旧基线以供重试。
+    pub pending: Vec<String>,
+    /// 本次替换或移除前已核验的本机恢复副本。
+    pub recovery: Vec<PathBuf>,
+}
+
+impl SyncSummary {
+    /// 每条当前路径均已处理，没有遗漏的占位项或重名项。
+    pub fn complete(&self) -> bool {
+        self.pending.is_empty() && self.case_collisions.is_empty() && self.skipped_placeholders == 0
+    }
 }
 
 /// 远端对象读取结果（字节内容与可选 `ETag`）。
@@ -136,13 +166,20 @@ pub type RemoteObject = (Vec<u8>, Option<String>);
 
 /// 统一远端对象存储契约（S3、WebDAV、无 `.git` GitHub、本地/内存测试存储共用）。
 pub trait RemoteStore {
+    /// 同一数据集跨连接保持不变。按实际服务、账户范围和对象位置区分，不含凭据。
+    ///
+    /// # Errors
+    /// 不能确定数据集时停止同步，避免借用其他目标的删除记录。
+    fn dataset_id(&self) -> Result<String, String>;
+
     /// 读取键 `key` 对应的字节与可选 `ETag`；不存在时返回 `Ok(None)`。
     ///
     /// # Errors
     /// 网络、权限或存储 I/O 错误时返回原因。
     fn get_object(&self, key: &str) -> Result<Option<RemoteObject>, String>;
 
-    /// 写入键 `key`；当 `if_match` 为 `Some(etag)` 且远端版本已变化时应拒绝并发覆盖。
+    /// 条件发布。None 只允许新建，Some(etag) 只允许替换指定版本。
+    /// 如果返回版本标识，必须与随后读取同一对象时使用的标识可比较。
     ///
     /// # Errors
     /// 条件写冲突或传输失败时返回原因。
@@ -163,10 +200,21 @@ pub trait RemoteStore {
 /// 进程内线程安全测试远端存储。
 #[derive(Debug, Default)]
 pub struct MemoryStore {
+    dataset: std::sync::OnceLock<Result<String, String>>,
     objects: Mutex<BTreeMap<String, (Vec<u8>, String)>>,
 }
 
 impl RemoteStore for MemoryStore {
+    fn dataset_id(&self) -> Result<String, String> {
+        self.dataset
+            .get_or_init(|| {
+                let mut id = [0; 16];
+                getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
+                Ok(format!("memory:{}", hex_encode(&id)))
+            })
+            .clone()
+    }
+
     fn get_object(&self, key: &str) -> Result<Option<(Vec<u8>, Option<String>)>, String> {
         let guard = self.objects.lock().unwrap_or_else(|e| e.into_inner());
         Ok(guard
@@ -181,14 +229,8 @@ impl RemoteStore for MemoryStore {
         if_match: Option<&str>,
     ) -> Result<Option<String>, String> {
         let mut guard = self.objects.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(expected) = if_match {
-            match guard.get(key) {
-                Some((_, current)) if current == expected => {}
-                Some(_) => {
-                    return Err(format!("ETag mismatch writing {key}"));
-                }
-                None => return Err(format!("Missing target for conditional write {key}")),
-            }
+        if guard.get(key).map(|(_, tag)| tag.as_str()) != if_match {
+            return Err(format!("Remote version conflict writing {key}"));
         }
         let etag = sha256_hex(data);
         guard.insert(key.to_owned(), (data.to_vec(), etag.clone()));
@@ -223,6 +265,14 @@ impl LocalDirStore {
 }
 
 impl RemoteStore for LocalDirStore {
+    fn dataset_id(&self) -> Result<String, String> {
+        let root = crate::workspace::resolve_with_existing_ancestor(&self.root);
+        Ok(format!(
+            "local:{}",
+            sha256_hex(root.as_os_str().as_encoded_bytes())
+        ))
+    }
+
     fn get_object(&self, key: &str) -> Result<Option<(Vec<u8>, Option<String>)>, String> {
         let path = self.safe_path(key)?;
         match plinth_backend::fs::read(&path) {
@@ -242,25 +292,56 @@ impl RemoteStore for LocalDirStore {
         if_match: Option<&str>,
     ) -> Result<Option<String>, String> {
         let path = self.safe_path(key)?;
-        if let Some(expected) = if_match {
-            let current = plinth_backend::fs::read(&path)
-                .map_err(|e| format!("Failed reading {key} for if-match: {e}"))?;
-            if sha256_hex(&current) != expected {
-                return Err(format!("Remote manifest changed concurrently on {key}"));
+        fs::create_dir_all(&self.root).map_err(|e| e.to_string())?;
+        let _lock = workspace_lock(&self.root)?;
+        let check = |_: &Path| {
+            if let Some(expected) = if_match
+                && sha256_hex(&fs::read(&path)?) != expected
+            {
+                return Err(io::Error::other("Remote object changed concurrently"));
             }
-        }
-        write_atomic_bytes(&path, data).map_err(|e| format!("Failed writing object {key}: {e}"))?;
+            Ok(())
+        };
+        save_checked(&path, data, if_match.is_none(), &check).map_err(|e| e.to_string())?;
         Ok(Some(sha256_hex(data)))
     }
 
     fn delete_object(&self, key: &str) -> Result<(), String> {
         let path = self.safe_path(key)?;
+        let _lock = workspace_lock(&self.root)?;
         match plinth_backend::fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(format!("Failed deleting object {key}: {e}")),
         }
     }
+}
+
+/// 对适配器解析后的各段分别计长，避免仓库、分支或前缀中的分隔符产生歧义。
+pub fn dataset_fingerprint(parts: &[&str]) -> String {
+    let mut hash = Sha256::new();
+    for part in parts {
+        hash.update((part.len() as u64).to_le_bytes());
+        hash.update(part.as_bytes());
+    }
+    hex_encode(&hash.finalize())
+}
+
+pub(super) fn baseline_id(
+    root: &Path,
+    remote: &dyn RemoteStore,
+    encrypted: bool,
+) -> Result<String, String> {
+    let local = crate::files::canonicalize(root).map_err(|e| e.to_string())?;
+    Ok(dataset_fingerprint(&[
+        &sha256_hex(local.as_os_str().as_encoded_bytes()),
+        &remote.dataset_id()?,
+        if encrypted {
+            "manifest.enc"
+        } else {
+            "manifest.json"
+        },
+    ]))
 }
 
 /// 对工作区 `root` 与 `remote` 执行一轮完整的内容寻址（可选 E2EE）三方同步。
@@ -276,177 +357,291 @@ pub fn sync_workspace(
     key: Option<&[u8; 32]>,
     conflict_policy: SyncConflictPolicy,
 ) -> Result<SyncSummary, String> {
+    sync_workspace_guarded(root, state_dir, remote, key, conflict_policy, &|_| true)
+}
+
+/// 和 [`sync_workspace`] 相同，发布前还会复核编辑器中的稿件与工作区授权。
+///
+/// # Errors
+/// 基线或清单失效、无法锁定工作区、对象不完整或传输失败时返回错误。
+pub fn sync_workspace_guarded(
+    root: &Path,
+    state_dir: &Path,
+    remote: &dyn RemoteStore,
+    key: Option<&[u8; 32]>,
+    policy: SyncConflictPolicy,
+    allowed: &dyn Fn(&Path) -> bool,
+) -> Result<SyncSummary, String> {
+    if crate::files::overlaps_private_state(root, state_dir) {
+        return Err("Workspace overlaps private sync state".into());
+    }
     let mut summary = SyncSummary::default();
+    // 旧的路径基线没有目标归属，保留原文件，但不能用它推断任一端的删除。
+    let id = baseline_id(root, remote, key.is_some())?;
+    let baseline_path = state_dir
+        .join(crate::files::SYNC_STATE)
+        .join(format!("{id}.json"));
+    let (baseline, version) = {
+        let _lock = workspace_lock(root)?;
+        load_baseline(&baseline_path)?
+    };
     let scanned = scan_local_workspace(root, key, &mut summary)?;
+    let (manifest, mut publication) = Publication::read(remote, key, &baseline)?;
 
-    let baseline_path = state_dir.join("sync-state").join(format!(
-        "{}.json",
-        sha256_hex(root.to_string_lossy().as_bytes())
-    ));
-    let baseline = load_baseline(&baseline_path);
-
-    let manifest_key = if key.is_some() {
-        "manifest.enc"
-    } else {
-        "manifest.json"
-    };
-    let (remote_manifest, remote_etag) = match remote.get_object(manifest_key)? {
-        Some((bytes, etag)) => {
-            let plain = match key {
-                Some(k) => decrypt_blob(k, &bytes)?,
-                None => bytes,
-            };
-            (WorkspaceManifest::from_json_bytes(&plain)?, etag)
-        }
-        None => (WorkspaceManifest::default(), None),
-    };
-
-    let mut all_paths: BTreeSet<String> = BTreeSet::new();
-    all_paths.extend(scanned.files.keys().cloned());
-    all_paths.extend(remote_manifest.files.keys().cloned());
-    all_paths.extend(baseline.files.keys().cloned());
-
-    let mut next_manifest = WorkspaceManifest::default();
-    let mut uploaded_blobs = HashSet::new();
-
-    for rel in all_paths {
-        // Keep old remote records intact without downloading, deleting or re-uploading them.
-        if private_metadata(&rel, false) {
-            if let Some(entry) = remote_manifest.files.get(&rel) {
-                next_manifest.files.insert(rel, entry.clone());
-            }
-            continue;
-        }
-        let local_item = scanned.files.get(&rel);
-        let remote_entry = remote_manifest.files.get(&rel);
-        let base_entry = baseline.files.get(&rel);
-
-        let local_hash = local_item.map(|i| i.entry.blob_hash.as_str());
-        let remote_hash = remote_entry.map(|e| e.blob_hash.as_str());
-        let base_hash = base_entry.map(|e| e.blob_hash.as_str());
-
-        if local_hash == remote_hash {
-            if let Some(entry) = local_item.map(|i| &i.entry) {
-                next_manifest.files.insert(rel, entry.clone());
-            }
-            continue;
-        }
-
-        let local_changed = local_hash != base_hash;
-        let remote_changed = remote_hash != base_hash;
-
-        if local_changed && !remote_changed {
-            // 仅本地新增或修改（包括删除）。
-            if let Some(local) = local_item {
-                upload_blob_if_needed(remote, key, local, &mut uploaded_blobs)?;
-                next_manifest.files.insert(rel, local.entry.clone());
-                summary.uploaded += 1;
-            } else {
-                summary.deleted_remote += 1;
-            }
-        } else if !local_changed && remote_changed {
-            // 仅远端新增或修改（包括删除）。
-            if let Some(rem) = remote_entry {
-                let bytes = fetch_remote_blob(remote, key, &rem.blob_hash)?;
-                write_local_synced_file(root, &rel, &bytes)?;
-                next_manifest.files.insert(rel, rem.clone());
-                summary.downloaded += 1;
-            } else if let Some(local) = local_item {
-                let _ = plinth_backend::fs::remove_file(&local.abs_path);
-                summary.deleted_local += 1;
-            }
-        } else {
-            // 双端均发生变化：根据本地/远端内容决定是否可三方自动合并或生成冲突副本。
-            match (local_item, remote_entry) {
-                (Some(local), Some(rem)) => {
-                    let remote_bytes = fetch_remote_blob(remote, key, &rem.blob_hash)?;
-                    if conflict_policy == SyncConflictPolicy::AutoMerge
-                        && let Some(base_b) = base_hash
-                        && let Ok(base_bytes) = fetch_remote_blob(remote, key, base_b)
-                        && let (Ok(base_str), Ok(ours_str), Ok(theirs_str)) = (
-                            std::str::from_utf8(&base_bytes),
-                            std::str::from_utf8(&local.bytes),
-                            std::str::from_utf8(&remote_bytes),
-                        )
-                        && let Merge3Result::Clean(merged) = merge3(base_str, ours_str, theirs_str)
-                    {
-                        let merged_bytes = merged.into_bytes();
-                        write_local_synced_file(root, &rel, &merged_bytes)?;
-                        let entry = build_local_entry(key, &merged_bytes, rem.modified_unix);
-                        let merged_file = LocalScanned {
-                            abs_path: root.join(&rel),
-                            entry: entry.clone(),
-                            bytes: merged_bytes,
-                        };
-                        upload_blob_if_needed(remote, key, &merged_file, &mut uploaded_blobs)?;
-                        next_manifest.files.insert(rel, entry);
-                        summary.merged += 1;
-                        continue;
-                    }
-                    // 存在不可无损合并的交叉冲突：本地另存冲突副本，工作路径写回远端最新版本以免丢任何一方。
-                    if let Some((dir, file)) = rel.rsplit_once('/')
-                        && dir
-                            .rsplit('/')
-                            .next()
-                            .is_some_and(|name| name.eq_ignore_ascii_case(".plinth"))
-                    {
-                        // 共享配置的冲突副本留在本机同一工作区的同步状态旁。
-                        write_sync_conflict_copy(
-                            &baseline_path
-                                .with_extension("conflicts")
-                                .join(Path::new(dir).parent().unwrap_or(Path::new(""))),
-                            file,
-                            &local.bytes,
-                        )?;
-                    } else {
-                        write_sync_conflict_copy(root, &rel, &local.bytes)?;
-                    }
-                    write_local_synced_file(root, &rel, &remote_bytes)?;
-                    next_manifest.files.insert(rel, rem.clone());
-                    summary.conflicts += 1;
-                }
-                (Some(local), None) => {
-                    // 远端删除但本地有未同步新改动：保留并重传本地版本，不静默删文件。
-                    upload_blob_if_needed(remote, key, local, &mut uploaded_blobs)?;
-                    next_manifest.files.insert(rel, local.entry.clone());
-                    summary.uploaded += 1;
-                }
-                (None, Some(rem)) => {
-                    // 本地已删但远端有新改动：拉回远端新版本以免丢改动。
-                    let remote_bytes = fetch_remote_blob(remote, key, &rem.blob_hash)?;
-                    write_local_synced_file(root, &rel, &remote_bytes)?;
-                    next_manifest.files.insert(rel, rem.clone());
-                    summary.downloaded += 1;
-                }
-                (None, None) => {}
-            }
+    // 准备阶段只传输不可变对象。清单发布成功前不改写任何工作文件。
+    let paths: BTreeSet<_> = scanned
+        .files
+        .keys()
+        .chain(manifest.files.keys())
+        .chain(baseline.files.keys())
+        .collect();
+    let mut aliases = HashMap::new();
+    for rel in &paths {
+        let folded = rel.nfc().collect::<String>().to_lowercase();
+        if let Some(first) = aliases.insert(folded, rel) {
+            summary.case_collisions.push(format!("{first} <-> {rel}"));
         }
     }
-
-    let manifest_changed = next_manifest != remote_manifest || remote_etag.is_none();
-    if manifest_changed {
-        let plain = next_manifest.to_json_bytes();
-        let payload = match key {
-            Some(k) => encrypt_blob(k, &plain)?,
-            None => plain,
+    if !summary.case_collisions.is_empty() {
+        return Ok(summary);
+    }
+    let mut plan = Vec::new();
+    let mut unchanged = Vec::new();
+    let mut uploaded = HashSet::new();
+    let mut transfers = Transfers::default();
+    for rel in paths {
+        if private_metadata(rel, false) || rel.split('/').any(should_ignore_entry) {
+            continue;
+        }
+        let local = scanned.files.get(rel);
+        let base = baseline.files.get(rel);
+        let other = manifest.files.get(rel);
+        if Path::new(rel).ancestors().any(|p| scanned.gaps.contains(p)) {
+            summary
+                .pending
+                .push(format!("{rel}: unavailable during scan"));
+            continue;
+        }
+        if let Some(entry) = other {
+            for known in [local.map(|f| &f.entry), base].into_iter().flatten() {
+                if known.blob_hash == entry.blob_hash && known.size != entry.size {
+                    return Err(format!("Inconsistent sync manifest size for {rel}"));
+                }
+            }
+        }
+        if local.map(|f| &f.entry.blob_hash) == other.map(|e| &e.blob_hash) && base == other {
+            // 推迟到对象传输后再检查，只暂存路径引用，避免重复读正文。
+            unchanged.push(rel);
+            continue;
+        }
+        let target = Target::new(root, &scanned, rel, allowed);
+        if let Err(e) = target.check() {
+            summary.pending.push(format!("{rel}: {e}"));
+            continue;
+        }
+        let action = match Action::prepare(local, other, base, remote, key, policy, &mut transfers)
+        {
+            Ok(action) => action,
+            Err(PrepareError::Local(e)) => {
+                summary.pending.push(format!("{rel}: {e}"));
+                continue;
+            }
+            Err(PrepareError::Remote(e)) => return Err(e),
         };
-        remote.put_object(manifest_key, &payload, remote_etag.as_deref())?;
+        if let Some(entry) = action.upload()
+            && !uploaded.contains(&entry.blob_hash)
+        {
+            let obj_key = object_key(&entry.blob_hash, key.is_some())?;
+            let stored = remote.get_object(&obj_key)?;
+            // 查询是否已有对象也要等待网络。只向远端传送这次复核过的内容。
+            let _upload_lock = stored.is_none().then(|| workspace_lock(root)).transpose()?;
+            let bytes = match target.upload_bytes(&action) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    summary.pending.push(format!("{rel}: {e}"));
+                    continue;
+                }
+            };
+            upload_blob_if_needed(remote, key, &obj_key, stored, &bytes)?;
+            uploaded.insert(entry.blob_hash.clone());
+        }
+        plan.push((target, action));
+    }
+    let check_baseline = || verify_baseline(&baseline_path, version.as_ref());
+    let recovery = state_dir.join(crate::files::SYNC_RECOVERY).join(id);
+    if !plan.is_empty() {
+        let _lock = workspace_lock(root)?;
+        check_baseline()?;
+        plan.retain_mut(|(target, action)| {
+            if let Err(e) = target.preflight(action, &recovery) {
+                summary.pending.push(format!("{}: {e}", target.rel));
+                return false;
+            }
+            true
+        });
+    }
+    publication.verify_objects(&plan, &manifest)?;
+    for rel in unchanged {
+        if let Err(e) = Target::new(root, &scanned, rel, allowed).check() {
+            summary.pending.push(format!("{rel}: {e}"));
+        }
+    }
+    // 只下载、只删除本地文件或没有变更时也要确认此前看到的清单。
+    publication.verify()?;
+    let _lock = workspace_lock(root)?;
+    scanned.check_directory(root).map_err(|e| e.to_string())?;
+    let mut next = manifest.clone();
+    plan.retain(|(target, action)| {
+        // 先前逐项预检期间，较早的来源仍可能被其他程序替换。仅将仍有效的变更写入清单。
+        if let Err(e) = target.before_publish(action) {
+            summary.pending.push(format!("{}: {e}", target.rel));
+            return false;
+        }
+        if let Some(entry) = action.upload() {
+            next.files.insert(target.rel.into(), entry.clone());
+        } else if matches!(action, Action::DeleteRemote) {
+            next.files.remove(target.rel);
+        }
+        true
+    });
+    check_baseline()?;
+    if plan.is_empty() {
+        if publication.exists() || !summary.complete() {
+            return Ok(summary);
+        }
+        // 初次同步空目录时没有文件可触发逐项的授权检查。
+        if !allowed(root) {
+            return Err("Expired sync request".into());
+        }
+    }
+    if next != manifest || !publication.exists() {
+        publication.publish(&next)?;
+        check_baseline()?;
     }
 
-    write_atomic_bytes(&baseline_path, &next_manifest.to_json_bytes())
+    // 从上次共同基线逐项前进。跳过与失败项不能从远端清单直接复制到基线。
+    let mut confirmed = baseline.clone();
+    for (target, action) in plan {
+        let rel = target.rel;
+        if let Err(e) = target.apply(action, &baseline_path, &recovery, &mut summary) {
+            summary.pending.push(format!("{rel}: {e}"));
+            continue;
+        }
+        if let Some(entry) = next.files.get(rel) {
+            confirmed.files.insert(rel.into(), entry.clone());
+        } else {
+            confirmed.files.remove(rel);
+        }
+    }
+    if confirmed != baseline {
+        // 外部设备可能在本地应用期间再次发布。失效时保留实际文件和恢复材料，下次重扫。
+        publication.verify()?;
+        let saved = write_atomic_bytes_if(&baseline_path, &confirmed.to_json_bytes(), || {
+            check_baseline().is_ok()
+        })
         .map_err(|e| format!("Failed saving local sync baseline: {e}"))?;
-
+        if !saved {
+            return Err("Local sync baseline changed concurrently".into());
+        }
+    }
     Ok(summary)
 }
 
+fn workspace_lock(root: &Path) -> Result<crate::WorkspaceLock, String> {
+    WorkspaceLayout::new(root)
+        .try_write_lock()
+        .map_err(|e| format!("{}: {e}", root.display()))
+}
+
 struct LocalScanned {
+    version: LocalVersion,
     abs_path: PathBuf,
     entry: ManifestEntry,
-    bytes: Vec<u8>,
+}
+
+impl LocalScanned {
+    fn scan(path: PathBuf, meta: fs::Metadata, key: Option<&[u8; 32]>) -> io::Result<Self> {
+        #[cfg(windows)]
+        let instance = windows_instance(&path)?;
+        let modified_unix = meta.modified.map_or(0, |s| s.secs.max(0) as u64);
+        let (entry, digest) = if key.is_some() {
+            let mut bytes = Vec::new();
+            fs::read_checked(&path, meta, &mut bytes)?;
+            (
+                build_local_entry(key, &bytes, modified_unix),
+                Sha256::digest(&bytes).into(),
+            )
+        } else {
+            let digest = local_digest(&path, meta)?;
+            (
+                ManifestEntry {
+                    blob_hash: hex_encode(&digest),
+                    size: meta.len,
+                    modified_unix,
+                },
+                digest,
+            )
+        };
+        Ok(Self {
+            version: LocalVersion {
+                meta,
+                digest,
+                #[cfg(windows)]
+                instance,
+            },
+            abs_path: path,
+            entry,
+        })
+    }
+
+    fn read(&self) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        fs::read_checked(&self.abs_path, self.version.meta, &mut bytes)?;
+        #[cfg(windows)]
+        if self.version.instance != windows_instance(&self.abs_path)? {
+            return Err(io::Error::other("Local file replaced during sync"));
+        }
+        if <[u8; 32]>::from(Sha256::digest(&bytes)) != self.version.digest {
+            return Err(io::Error::other("Local content changed during sync"));
+        }
+        Ok(bytes)
+    }
 }
 
 struct ScannedWorkspace {
+    // 子项增删会改变目录大小与时间，只核对目录自身的身份。
+    directories: HashMap<PathBuf, fs::Metadata>,
+    #[cfg(windows)]
+    instances: HashMap<PathBuf, Option<String>>,
+    gaps: HashSet<PathBuf>,
     files: BTreeMap<String, LocalScanned>,
+}
+
+impl ScannedWorkspace {
+    // 允许同一轮下载创建缺失的目录，但已扫描的目录不能被替换或移走。
+    fn check_directory(&self, path: &Path) -> io::Result<bool> {
+        let expected = self.directories.get(path);
+        let current = match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound && expected.is_none() => {
+                return Ok(false);
+            }
+            result => result?,
+        };
+        let id = |meta: &fs::Metadata| (meta.created, meta.unix.map(|m| (m.dev, m.ino)));
+        if !current.is_dir()
+            || current.cloud_placeholder
+            || expected.is_some_and(|meta| id(meta) != id(&current))
+        {
+            return Err(io::Error::other("Sync directory changed or unavailable"));
+        }
+        #[cfg(windows)]
+        if let Some(id) = self.instances.get(path)
+            && id != &windows_instance(path)?
+        {
+            return Err(io::Error::other("Sync directory replaced"));
+        }
+        Ok(true)
+    }
 }
 
 fn scan_local_workspace(
@@ -454,35 +649,43 @@ fn scan_local_workspace(
     key: Option<&[u8; 32]>,
     summary: &mut SyncSummary,
 ) -> Result<ScannedWorkspace, String> {
-    let mut files = BTreeMap::new();
-    let mut lower_seen: HashMap<String, String> = HashMap::new();
-    walk_sync_dir(root, "", key, &mut files, &mut lower_seen, summary)?;
-    Ok(ScannedWorkspace { files })
+    let root_meta = fs::symlink_metadata(root).map_err(|e| e.to_string())?;
+    if !root_meta.is_dir() || root_meta.cloud_placeholder {
+        return Err(format!("Workspace unavailable: {}", root.display()));
+    }
+    let mut scan = ScannedWorkspace {
+        directories: HashMap::from([(root.to_owned(), root_meta)]),
+        #[cfg(windows)]
+        instances: HashMap::from([(
+            root.to_owned(),
+            windows_instance(root).map_err(|e| e.to_string())?,
+        )]),
+        files: BTreeMap::new(),
+        gaps: HashSet::new(),
+    };
+    walk_sync_dir(root, "", key, &mut scan, &mut HashMap::new(), summary)?;
+    Ok(scan)
 }
 
 fn walk_sync_dir(
     dir: &Path,
     prefix: &str,
     key: Option<&[u8; 32]>,
-    out: &mut BTreeMap<String, LocalScanned>,
+    out: &mut ScannedWorkspace,
     lower_seen: &mut HashMap<String, String>,
     summary: &mut SyncSummary,
 ) -> Result<(), String> {
     let rd = plinth_backend::fs::read_dir(dir)
         .map_err(|e| format!("Failed reading {}: {e}", dir.display()))?;
     for entry in rd {
-        let Ok(entry) = entry else { continue };
+        let entry = entry.map_err(|e| format!("Failed listing {}: {e}", dir.display()))?;
         let path = entry.path();
-        let Ok(meta) = plinth_backend::fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.is_symlink() {
-            continue;
-        }
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|e| format!("Failed inspecting {}: {e}", path.display()))?;
         let raw_name = path
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or_default();
+            .ok_or_else(|| format!("Invalid sync file name: {}", path.display()))?;
         let name_nfc: String = raw_name.nfc().collect();
         let rel = if prefix.is_empty() {
             name_nfc
@@ -492,33 +695,32 @@ fn walk_sync_dir(
         if should_ignore_entry(raw_name) || private_metadata(&rel, meta.is_dir()) {
             continue;
         }
-        if meta.cloud_placeholder {
-            summary.skipped_placeholders += 1;
+        if !is_safe_sync_rel(&rel) {
+            return Err(format!("Unsafe local sync path: {rel:?}"));
+        }
+        if meta.cloud_placeholder || !(meta.is_file() || meta.is_dir()) {
+            summary.skipped_placeholders += usize::from(meta.cloud_placeholder);
+            out.gaps.insert(rel.into());
             continue;
         }
         if meta.is_dir() {
+            out.directories.insert(path.clone(), meta);
+            #[cfg(windows)]
+            out.instances.insert(
+                path.clone(),
+                windows_instance(&path).map_err(|e| e.to_string())?,
+            );
             walk_sync_dir(&path, &rel, key, out, lower_seen, summary)?;
         } else if meta.is_file() {
             let lower = rel.to_ascii_lowercase();
-            if let Some(first) = lower_seen.get(&lower)
-                && first != &rel
-            {
+            if let Some(first) = lower_seen.get(&lower) {
                 summary.case_collisions.push(format!("{first} <-> {rel}"));
                 continue;
             }
             lower_seen.insert(lower, rel.clone());
-            let bytes = plinth_backend::fs::read(&path)
-                .map_err(|e| format!("Failed reading {}: {e}", path.display()))?;
-            let modified_unix = meta.modified.map_or(0, |s| s.secs.max(0) as u64);
-            let entry = build_local_entry(key, &bytes, modified_unix);
-            out.insert(
-                rel,
-                LocalScanned {
-                    abs_path: path,
-                    entry,
-                    bytes,
-                },
-            );
+            let file = LocalScanned::scan(path, meta, key)
+                .map_err(|e| format!("Failed reading {rel}: {e}"))?;
+            out.files.insert(rel, file);
         }
     }
     Ok(())
@@ -608,57 +810,74 @@ fn object_key(blob_hash: &str, encrypted: bool) -> Result<String, String> {
 fn upload_blob_if_needed(
     remote: &dyn RemoteStore,
     key: Option<&[u8; 32]>,
-    local: &LocalScanned,
-    uploaded: &mut HashSet<String>,
+    obj_key: &str,
+    stored: Option<RemoteObject>,
+    bytes: &[u8],
 ) -> Result<(), String> {
-    if !uploaded.insert(local.entry.blob_hash.clone()) {
+    if let Some((stored, _)) = stored {
+        if plaintext(key, &stored)? != bytes {
+            return Err(format!("Content mismatch for {obj_key}"));
+        }
         return Ok(());
     }
-    let obj_key = object_key(&local.entry.blob_hash, key.is_some())?;
-    if remote.get_object(&obj_key)?.is_some() {
-        return Ok(());
+    if let Some(k) = key {
+        remote.put_object(obj_key, &encrypt_blob(k, bytes)?, None)?;
+    } else {
+        remote.put_object(obj_key, bytes, None)?;
     }
-    let payload = match key {
-        Some(k) => encrypt_blob(k, &local.bytes)?,
-        None => local.bytes.clone(),
-    };
-    remote.put_object(&obj_key, &payload, None)?;
     Ok(())
+}
+
+fn plaintext(key: Option<&[u8; 32]>, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    match key {
+        Some(k) => decrypt_blob(k, bytes),
+        None => Ok(bytes.to_vec()),
+    }
 }
 
 fn fetch_remote_blob(
     remote: &dyn RemoteStore,
     key: Option<&[u8; 32]>,
-    blob_hash: &str,
+    entry: &ManifestEntry,
 ) -> Result<Vec<u8>, String> {
-    let obj_key = object_key(blob_hash, key.is_some())?;
+    let obj_key = object_key(&entry.blob_hash, key.is_some())?;
     let (bytes, _) = remote
         .get_object(&obj_key)?
         .ok_or_else(|| format!("Missing remote object {obj_key}"))?;
-    match key {
-        Some(k) => decrypt_blob(k, &bytes),
-        None => Ok(bytes),
+    let plain = match key {
+        Some(k) => decrypt_blob(k, &bytes)?,
+        None => bytes,
+    };
+    if build_local_entry(key, &plain, entry.modified_unix) != *entry {
+        return Err(format!("Content mismatch for {obj_key}"));
     }
+    Ok(plain)
 }
 
-fn write_local_synced_file(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
-    if !is_safe_sync_rel(rel) {
-        return Err(format!("Refusing unsafe sync path: {rel:?}"));
+fn save_checked(
+    path: &Path,
+    bytes: &[u8],
+    create_new: bool,
+    check: fs::BeforePublish<'_>,
+) -> io::Result<()> {
+    if create_new && let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
     }
-    let mut target = root.to_owned();
-    for component in rel.split('/') {
-        target.push(component);
-        if plinth_backend::fs::is_symlink(&target) {
-            return Err(format!("Refusing symlink in sync path: {rel:?}"));
-        }
+    let options = fs::SaveOptions {
+        create_new,
+        before_publish: Some(check),
+        ..Default::default()
+    };
+    fs::save(path, &options, |out| out.write_all(bytes)).map_err(io::Error::other)?;
+    if fs::read(path)? != bytes {
+        return Err(io::Error::other("Content changed after writing"));
     }
-    write_atomic_bytes(&target, bytes)
-        .map_err(|e| format!("Failed writing {}: {e}", target.display()))
+    Ok(())
 }
 
-fn write_sync_conflict_copy(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
+fn write_sync_conflict_copy(root: &Path, rel: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     if !is_safe_sync_rel(rel) {
-        return Err(format!("Refusing unsafe sync conflict path: {rel:?}"));
+        return Err(io::Error::other("Unsafe sync conflict path"));
     }
     #[cfg(not(target_arch = "wasm32"))]
     let secs = std::time::SystemTime::now()
@@ -678,7 +897,6 @@ fn write_sync_conflict_copy(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), 
         Some((s, e)) if !s.is_empty() => (s, Some(e)),
         _ => (file, None),
     };
-    let mut candidate = String::new();
     for suffix in 0..1000 {
         let name = match (ext, suffix) {
             (Some(ext), 0) => format!("{stem}.sync-conflict-{secs}.{ext}"),
@@ -686,20 +904,60 @@ fn write_sync_conflict_copy(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), 
             (None, 0) => format!("{stem}.sync-conflict-{secs}"),
             (None, n) => format!("{stem}.sync-conflict-{secs}-{n}"),
         };
-        candidate = match dir {
+        let candidate = match dir {
             Some(d) => format!("{d}/{name}"),
             None => name,
         };
-        if !plinth_backend::fs::exists(root.join(&candidate)) {
-            break;
+        let path = root.join(&candidate);
+        if !fs::exists(&path) {
+            save_checked(&path, bytes, true, &|_| Ok(()))?;
+            return Ok(path);
         }
     }
-    write_local_synced_file(root, &candidate, bytes)
+    Err(io::Error::other("No available conflict copy name"))
 }
 
-fn load_baseline(path: &Path) -> WorkspaceManifest {
-    let Ok(bytes) = plinth_backend::fs::read(path) else {
-        return WorkspaceManifest::default();
+// 应用状态目录由用户指定，其下的基线、冲突和恢复目录必须是私有的真实目录。
+fn private_dir(dir: &Path) -> io::Result<()> {
+    if fs::is_symlink(dir) {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    ensure_private_dir(dir)
+}
+
+fn baseline_metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
+    private_dir(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && !meta.cloud_placeholder => Ok(Some(meta)),
+        Ok(_) => Err(io::ErrorKind::InvalidData.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn load_baseline(path: &Path) -> Result<(WorkspaceManifest, Option<LocalVersion>), String> {
+    let failure = |e| format!("Failed reading {}: {e}", path.display());
+    let Some(meta) = baseline_metadata(path).map_err(failure)? else {
+        return Ok((WorkspaceManifest::default(), None));
     };
-    WorkspaceManifest::from_json_bytes(&bytes).unwrap_or_default()
+    let mut bytes = Vec::new();
+    fs::read_checked(path, meta, &mut bytes).map_err(failure)?;
+    let version = LocalVersion {
+        meta,
+        #[cfg(windows)]
+        instance: windows_instance(path).map_err(failure)?,
+        digest: Sha256::digest(&bytes).into(),
+    };
+    Ok((WorkspaceManifest::from_json_bytes(&bytes)?, Some(version)))
+}
+
+fn verify_baseline(path: &Path, expected: Option<&LocalVersion>) -> Result<(), String> {
+    match (expected, baseline_metadata(path)) {
+        (None, Ok(None)) => Ok(()),
+        (Some(version), Ok(Some(meta))) if version.meta == meta => {
+            version.verify(path).map_err(|e| e.to_string())
+        }
+        (_, Err(e)) => Err(format!("Failed reading {}: {e}", path.display())),
+        _ => Err("Local sync baseline changed concurrently".into()),
+    }
 }

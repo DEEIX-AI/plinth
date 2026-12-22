@@ -24,7 +24,10 @@ impl App {
         // 关闭流程中的「保存」在等待这次另存为：保存成功后继续处理剩下的文档；
         // 取消或保存失败时放弃整个关闭。
         let continuation = match kind {
-            Pick::SaveAs(_) => self.closing.continuation.take(),
+            Pick::SaveAs(id) => self
+                .closing
+                .continuation
+                .take_if(|pending| pending.dirty.first().is_some_and(|entry| entry.id == id)),
             #[cfg(not(target_arch = "wasm32"))]
             Pick::InstallTheme
             | Pick::PluginPackage { .. }
@@ -92,10 +95,20 @@ impl App {
                 }
             }
             Pick::SaveAs(id) => {
-                let saved = self.save_document(id, Some(path));
-                if saved && let Some(prompt) = continuation {
-                    self.save_then_close(prompt);
+                // 关闭确认和文件选择之间可能有新编辑。写入前先复核整次请求。
+                if let Some(prompt) = continuation {
+                    if self.close_needs_review(&prompt) {
+                        return;
+                    }
+                    // 文件面板打开期间可能已撤销至空稿，避免创建或覆盖目标。
+                    if !self.editor.document(id).is_some_and(|doc| doc.is_dirty())
+                        || self.save_document(id, Some(path))
+                    {
+                        self.save_then_close(prompt);
+                    }
+                    return;
                 }
+                let saved = self.save_document(id, Some(path));
                 if batch_draft {
                     if saved {
                         self.disk.save_all_drafts.pop_front();

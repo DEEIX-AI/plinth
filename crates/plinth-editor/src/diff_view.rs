@@ -266,9 +266,22 @@ pub struct ReadSelection {
     pub range: (usize, usize),
 }
 
+/// 仅磁盘冲突的比较页持有来源。刷新比较前不跟随源文档的变动。
+#[derive(Debug)]
+pub struct ConflictReview {
+    /// 生成两侧正文时的原文档、本地修订、路径、编码及磁盘版本。
+    pub source: crate::SaveConfirmation,
+    /// 磁盘版本的实际解码结果，决定切换前是否需要额外保护草稿。
+    pub encoding: crate::Encoding,
+    /// 监视或点击复核发现磁盘已变化。只有明确重新比较才清除。
+    pub stale: bool,
+}
+
 /// 并排差异视图。
 #[derive(Debug)]
 pub struct DiffView {
+    /// 整篇冲突处理的上下文。普通比较、Git 和历史版本都没有它。
+    pub conflict: Option<Box<ConflictReview>>,
     /// 左侧：改动前的内容。
     pub old: DiffSide,
     /// 右侧：改动后的内容。
@@ -348,6 +361,7 @@ impl DiffView {
             keys,
         } = Compared::new(&old.text, &new.text);
         let mut view = DiffView {
+            conflict: None,
             old,
             new,
             hunks,

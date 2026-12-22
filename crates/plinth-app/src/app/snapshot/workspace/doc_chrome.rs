@@ -499,6 +499,36 @@ fn single_file_app(name: &str) -> (App, PathBuf) {
 }
 
 #[test]
+fn standalone_autosave_uses_the_same_idle_timer_and_honors_explicit_choices() {
+    use plinth_config::AutoSave;
+    use web_time::Instant;
+
+    let (mut app, root) = single_file_app("single-file-save-default");
+    app.config.auto_save = None;
+    let note = root.join("first.md");
+    app.run(Command::Insert("改".into()));
+    let id = app.editor.active().unwrap().id;
+    let now = Instant::now();
+    assert_eq!(
+        app.auto_save_tick(now),
+        Some(now + web_time::Duration::from_secs(15))
+    );
+    app.config.auto_save = Some(AutoSave::Off);
+    assert_eq!(app.auto_save_tick(Instant::now()), None);
+    app.auto_save(&[id]);
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "first");
+    assert!(app.editor.active().unwrap().is_dirty());
+    app.config.auto_save = Some(AutoSave::OnFocusChange);
+    app.auto_save(&[id]);
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "改first");
+    app.config.auto_save = Some(AutoSave::AfterDelay);
+    app.run(Command::Insert("好".into()));
+    let due = app.auto_save_tick(Instant::now()).unwrap();
+    app.auto_save_tick(due);
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "改好first");
+}
+
+#[test]
 fn single_file_failed_switch_after_prompt_preserves_document_and_backup() {
     use plinth_editor::backup::Backups;
     let (mut app, root) = single_file_app("single-file-switch-prompt");

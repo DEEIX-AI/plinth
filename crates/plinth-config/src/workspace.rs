@@ -46,6 +46,11 @@ impl WorkspaceLayout {
         &self.root
     }
 
+    /// 与笔记相对路径不同，私有目录和根目录本身也属于工作区。
+    pub(crate) fn contains_path(&self, path: &Path) -> bool {
+        strip_workspace_root(&self.root, path).is_some()
+    }
+
     /// 返回 `.plinth/` 目录路径。
     pub fn plinth_dir(&self) -> PathBuf {
         self.root.join(WORKSPACE_DIR)
@@ -199,6 +204,32 @@ impl WorkspaceLayout {
         Self::try_acquire_lock_at(&path)
     }
 
+    /// 取得写锁，锁竞争统一返回 `WouldBlock`。
+    ///
+    /// # Errors
+    /// 目录不可用、加锁失败或其他写入正在进行。
+    pub fn try_write_lock(&self) -> std::io::Result<WorkspaceLock> {
+        self.try_acquire_lock()?
+            .ok_or_else(|| ErrorKind::WouldBlock.into())
+    }
+
+    /// 规范化后按实际锁路径排序和去重。中途失败时释放前面取得的锁。
+    ///
+    /// # Errors
+    /// 任一工作区锁目录不可用、加锁失败或已有其他写入时返回错误。
+    pub fn try_write_locks<'a>(
+        roots: impl IntoIterator<Item = &'a Path>,
+    ) -> std::io::Result<Vec<WorkspaceLock>> {
+        let paths = roots
+            .into_iter()
+            .map(|root| Self::new(root).prepare_lock())
+            .collect::<std::io::Result<std::collections::BTreeSet<_>>>()?;
+        paths
+            .into_iter()
+            .map(|path| Self::lock_at(&path, false)?.ok_or_else(|| ErrorKind::WouldBlock.into()))
+            .collect()
+    }
+
     /// 在指定锁文件路径上阻塞获取独占写锁（主要用于测试或自定义锁目录）。
     ///
     /// # Errors
@@ -275,7 +306,7 @@ fn strip_workspace_root(root: &Path, path: &Path) -> Option<PathBuf> {
 }
 
 /// 当目标文件尚未落盘时，规范化其最深层已存在的父目录并拼回尾部路径。
-fn resolve_with_existing_ancestor(path: &Path) -> PathBuf {
+pub(crate) fn resolve_with_existing_ancestor(path: &Path) -> PathBuf {
     if let Ok(canon) = canonicalize(path) {
         return canon;
     }

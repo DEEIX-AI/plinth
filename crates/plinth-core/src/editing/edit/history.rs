@@ -112,6 +112,13 @@ impl History {
         self.sealed = true;
     }
 
+    /// 已保存的内容被外部版本替代，当前撤销栈中没有对应的保存位置。
+    /// 保留所有事务，直到下一次保存前，回到旧位置也算未保存。
+    pub fn invalidate_saved(&mut self) {
+        self.saved_version = u64::MAX;
+        self.sealed = true;
+    }
+
     /// 封口并返回当前版本号，使下一次键入另起一个撤销单元。
     ///
     /// 后台保存发起时调用；写完时把这个版本记为已保存

@@ -38,6 +38,30 @@ pub use save::{BeforePublish, BeforeReplace, SaveError, SaveOptions, save};
 use std::io;
 use std::path::Path;
 
+/// 只读取已检查过的普通文件，按块交给摘要或内容缓冲。失败时调用方必须丢弃输出。
+/// 读取前核对打开的句柄，结束时核对路径，避免将两个文件的元数据和内容拼成一份版本。
+///
+/// # Errors
+///
+/// 占位文件、长度不符、文件被替换、读取或输出失败时返回错误。
+pub fn read_checked(path: &Path, expected: Metadata, mut output: impl io::Write) -> io::Result<()> {
+    use io::Read;
+    if !expected.is_file() || expected.cloud_placeholder {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut opened = open(path, 0)?;
+    if opened.metadata != expected
+        || io::copy(
+            &mut opened.reader()?.take(expected.len.saturating_add(1)),
+            &mut output,
+        )? != expected.len
+        || symlink_metadata(path)? != expected
+    {
+        return Err(io::Error::other("File changed while reading"));
+    }
+    Ok(())
+}
+
 /// 是否表示文件不存在：路径上没有该项，或路径中间的一段不是目录。
 ///
 /// 其他错误（权限不足、连接中断等）不说明文件是否存在，不能据此认为文件已被删除。

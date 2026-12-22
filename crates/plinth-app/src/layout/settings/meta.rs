@@ -79,6 +79,12 @@ impl Setting {
             Setting::SyncProfilesFile => t!("settings-sync-profiles-file"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::DiscardedDraftsFolder => t!("settings-discarded-drafts-folder"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::FileRecoveryFolder => t!("settings-file-recovery-folder"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::SyncRecoveryFolder => t!("settings-sync-recovery-folder"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::CleanRecoveryCopies => t!("settings-clean-recovery"),
             Setting::SyncConflictPolicy => t!("settings-sync-conflict-policy"),
             Setting::WorkspaceConfig => t!("settings-workspace-config"),
             Setting::ImportLocalizeImages => t!("settings-import-localize-images"),
@@ -119,6 +125,7 @@ impl Setting {
             Setting::TabWidth => t!("settings-tab-width"),
             Setting::DefaultLineEnding => t!("settings-default-eol"),
             Setting::AutoSave => t!("settings-auto-save"),
+            Setting::SaveOnSwitch => t!("settings-save-on-switch"),
             Setting::FileSwitch(item) => item.label(),
             Setting::StartupBehavior => t!("settings-startup-behavior"),
             Setting::DefaultFileLocation => t!("settings-default-file-location"),
@@ -356,9 +363,16 @@ impl Setting {
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
+            Setting::SaveOnSwitch => Some(t!("settings-save-on-switch-desc")),
             Setting::FileSwitch(item) => Some(item.description()),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::DiscardedDraftsFolder => Some(t!("settings-discarded-drafts-folder-desc")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::FileRecoveryFolder => Some(t!("settings-file-recovery-folder-desc")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::SyncRecoveryFolder => Some(t!("settings-sync-recovery-folder-desc")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::CleanRecoveryCopies => Some(t!("settings-clean-recovery-desc")),
             Setting::TabWidth => Some(t!("settings-tab-width-desc")),
             Setting::MarkdownLineNumbers => Some(t!("settings-markdown-line-numbers-desc")),
             Setting::DefaultLineEnding => Some(t!("settings-default-eol-desc")),
@@ -588,7 +602,6 @@ impl Setting {
             | Setting::MarkdownFrontMatterView
             | Setting::MarkdownBulletMarker
             | Setting::MarkdownMathAlign
-            | Setting::AutoSave
             | Setting::TrashDestination
             | Setting::DefaultFileExtension
             | Setting::DefaultFileName
@@ -630,6 +643,8 @@ impl Setting {
             | Setting::MarkdownAutoPair
             | Setting::MarkdownShortcuts
             | Setting::MarkdownTabEscape
+            | Setting::AutoSave
+            | Setting::SaveOnSwitch
             | Setting::FileSwitch(_)
             | Setting::ConfirmDelete
             | Setting::CompactFolders
@@ -742,6 +757,9 @@ impl Setting {
             | Setting::SyncNow
             | Setting::SyncProfilesFile
             | Setting::DiscardedDraftsFolder
+            | Setting::FileRecoveryFolder
+            | Setting::SyncRecoveryFolder
+            | Setting::CleanRecoveryCopies
             | Setting::ExportPresetsFile => SettingControl::Button,
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ShellCommand => SettingControl::Button,

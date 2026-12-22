@@ -522,6 +522,8 @@ pub struct Document {
     pub reading: Option<Reading>,
     /// 文本每变化一次加 1，搜索结果等缓存据此判断是否失效。
     pub revision: u64,
+    /// 跟随文档跨窗口移动。恢复本身不能授权把草稿自动写回原件。
+    recovered_revision: Option<u64>,
     /// 滚动位置的首行（行，从 0 起，可以是小数，用于平滑滚动）。
     pub scroll_line: f64,
     /// 横向滚动的偏移（像素）。
@@ -571,10 +573,18 @@ pub struct Document {
     disk_len: u64,
     /// 最近一次读取或保存时本机持有的磁盘基线正文（用于无损三方自动合并）。
     disk_base: Option<String>,
-    /// 最近接受的磁盘原始字节。仅用于整份读入的文本。
-    pub(crate) disk_revision: Option<disk::FileRevision>,
+    /// 与磁盘基线对应的编码。用户可在正文不变或后台写入期间另选保存编码。
+    disk_encoding: Encoding,
+    /// 最近接受的磁盘原始字节和文件身份。
+    pub(crate) disk_version: Option<disk::DiskVersion>,
     /// 当前冲突提示或比较所依据的版本，尚未获准覆盖。
-    reviewed: Option<disk::FileRevision>,
+    reviewed: Option<disk::DiskVersion>,
+    /// 只授权已审阅的一次写入，不能随草稿恢复。
+    approved_overwrite: Option<Box<disk::SaveConfirmation>>,
+    /// 最近一次覆盖或不可撤销重载所保留的副本，交给窗口显示。
+    last_recovery: Option<disk::SavedCopy>,
+    /// 最后一次合入外部正文的撤销单元，与磁盘后来再次变化产生的冲突独立。
+    disk_edit: Option<DiskEdit>,
     /// 磁盘文件已被其他程序修改，而文档也有未保存的修改：任何一边的内容都不能被静默覆盖。
     ///
     /// 保存或重新加载后清除。
@@ -593,18 +603,21 @@ pub struct Document {
     started_empty: bool,
 }
 
+struct DiskEdit {
+    version: u64,
+    undone: bool,
+}
+
 /// 从磁盘读出的内容。
 struct Loaded {
     text: Content,
-    disk_revision: Option<disk::FileRevision>,
+    disk_revision: disk::FileRevision,
     /// 检测到的编码。
     encoding: Encoding,
     /// 检测到的换行风格。
     line_ending: LineEnding,
-    /// 读取时文件的修改时间。
-    mtime: Option<Stamp>,
-    /// 读取时文件的大小（字节）。
-    len: u64,
+    /// 与正文来自同一打开句柄的文件信息。
+    metadata: plinth_backend::fs::Metadata,
 }
 
 impl Document {
@@ -651,6 +664,7 @@ impl Document {
             title: None,
             reading: None,
             revision: 0,
+            recovered_revision: None,
             scroll_line: 0.0,
             scroll_x: 0.0,
             extra: Default::default(),
@@ -675,8 +689,12 @@ impl Document {
             disk_mtime: None,
             disk_len: 0,
             disk_base: None,
-            disk_revision: None,
+            disk_encoding: Encoding::Utf8,
+            disk_version: None,
             reviewed: None,
+            approved_overwrite: None,
+            last_recovery: None,
+            disk_edit: None,
             conflict: false,
             disk_deleted: false,
             pending: false,
@@ -904,12 +922,12 @@ impl Document {
     /// 创建对应文件已不在磁盘上的文档：内容为空，未保存的内容只能从备份恢复
     /// （见 [`Document::restore_unsaved`]）。
     ///
-    /// `mtime` 是文件存在时的修改时间（记录在备份中）。有值时文件按已删除处理
-    /// （[`Document::deleted_on_disk`]），自动保存不重建该文件，用户手动保存时才重新创建。
+    /// 即使旧备份没有记录修改时间，仍需用户明确确认才可重建原路径。
     pub fn missing(id: DocumentId, path: PathBuf, mtime: Option<Stamp>) -> Self {
         let mut document = Document::empty(id);
         document.set_path(path);
         document.disk_mtime = mtime;
+        document.disk_deleted = true;
         document
     }
 
@@ -1162,13 +1180,22 @@ impl Document {
 
     /// 是否有未保存的修改。
     pub fn is_dirty(&self) -> bool {
-        self.history.is_dirty()
-            && (self.path.is_some() || !self.started_empty || self.text.end_pos() != 0)
+        (self.disk_version.is_some() && self.encoding != self.disk_encoding)
+            || (self.history.is_dirty()
+                && (self.path.is_some() || !self.started_empty || self.text.end_pos() != 0))
     }
 
     /// 最近观察到的修改时间。冲突时它可能比编辑基线新。
     pub fn disk_mtime(&self) -> Option<Stamp> {
         self.disk_mtime
+    }
+
+    /// 只返回允许自动写回的原件路径。恢复本身不授权写盘，实际写入仍须复核磁盘版本。
+    pub fn auto_save_path(&self) -> Option<&Path> {
+        if self.recovered_revision == Some(self.revision) {
+            return None;
+        }
+        self.path.as_deref()
     }
 
     /// 恢复备份中上次未保存的内容，返回备份写入后磁盘文件是否被外部修改；无法恢复时返回 `None`。
@@ -1199,13 +1226,18 @@ impl Document {
         }
         self.selection = selection.clamped(self.text.end_pos());
 
+        if self.disk_deleted {
+            // 空草稿和不存在的原件同样没有正文，但清空文件也是尚未保存的编辑。
+            self.history.invalidate_saved();
+        }
         let changed = conflict || (self.disk_mtime.is_some() && mtime != self.disk_mtime);
         if changed && self.is_dirty() {
-            self.reviewed = self.disk_revision;
+            self.reviewed = self.disk_version;
             // A restored draft did not start from the file just opened.
             self.disk_base = None;
             self.conflict = true;
         }
+        self.recovered_revision = self.is_dirty().then_some(self.revision);
         Some(changed && self.is_dirty())
     }
 
@@ -1381,17 +1413,31 @@ impl Document {
         self.tidy_for_save_with_defaults(to, keep_caret, None)
     }
 
-    /// 保存前按 `.editorconfig` 与默认末尾空行设置清理文本，返回是否有改动。
+    /// 保留只指定末尾换行的调用方式。
     pub fn tidy_for_save_with_defaults(
         &mut self,
         to: Option<&Path>,
         keep_caret: bool,
         default_final_newline: Option<bool>,
     ) -> bool {
+        self.tidy_for_save_with_formatting(to, keep_caret, default_final_newline, None)
+    }
+
+    /// 保存前按 `.editorconfig` 与全局格式设置清理文本，返回是否有改动。
+    pub fn tidy_for_save_with_formatting(
+        &mut self,
+        to: Option<&Path>,
+        keep_caret: bool,
+        default_final_newline: Option<bool>,
+        default_trim: Option<bool>,
+    ) -> bool {
         let Some(path) = to.or(self.path.as_deref()) else {
             return false;
         };
         let mut config = editorconfig::lookup(path);
+        if config.trim_trailing_whitespace.is_none() {
+            config.trim_trailing_whitespace = default_trim;
+        }
         if config.insert_final_newline.is_none() {
             config.insert_final_newline = default_final_newline;
         }
@@ -1419,8 +1465,15 @@ impl Document {
             }
         }
         let old = rope.to_string();
-        let new =
-            editorconfig::tidy_with_hard_breaks(&old, &config, self.line_ending, &keep, markdown);
+        let mut mapped = all.clone();
+        let new = editorconfig::tidy_with_hard_breaks(
+            &old,
+            &config,
+            self.line_ending,
+            &keep,
+            markdown,
+            &mut mapped,
+        );
         if let Some(eol) = config.end_of_line {
             self.line_ending = eol;
         }
@@ -1428,15 +1481,8 @@ impl Document {
             return false;
         }
 
-        // 每个选区都按修改映射过去，撤销时也回到原来的各个选区，多光标不会因保存而丢失。
+        // 清理行尾空白后可能有选区重合。将清理前后的所有选区一并记入撤销历史。
         let changes = diff::line_changes(&old, &new);
-        let ends: Vec<usize> = all.iter().flat_map(|s| [s.anchor, s.head]).collect();
-        let mapped = diff::map_positions(&changes, &ends)
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|ends| Selection::new(ends[0], ends[1]))
-            .collect();
         let (mapped, after) = merge(mapped, primary);
         let mut transaction =
             Transaction::new(changes, all[primary], mapped[after], EditKind::Other);

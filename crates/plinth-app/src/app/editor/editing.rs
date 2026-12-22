@@ -300,14 +300,8 @@ impl App {
     /// 差异标签让出顶部的标题栏，滑块、概览标尺和点击范围都不延伸到标题栏中的按钮旁边。
     pub(crate) fn scroll_track(&self) -> Rect {
         let editor = self.layout.editor;
-        if self.editor.active().is_some_and(|d| d.diff.is_some()) {
-            let header = crate::app::diff::DIFF_HEADER;
-            Rect::new(
-                editor.x,
-                editor.y + header,
-                editor.w,
-                (editor.h - header).max(0.0),
-            )
+        if let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) {
+            crate::app::diff::diff_body(editor, view)
         } else {
             editor
         }

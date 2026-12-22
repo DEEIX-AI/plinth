@@ -289,6 +289,26 @@ fn prepend(doc: &mut Document, text: &str) {
 }
 
 #[test]
+fn external_changes_remote_copy_refuses_a_name_taken_during_upload() {
+    let dir = scratch("remote-conflict-copy");
+    let (target, root) = workspace_at("remote-conflict-copy", &dir);
+    let copy = root.join("note.conflict.md");
+    let local = dir.join("note.conflict.md");
+    let competing = |_: &Path| std::fs::write(&local, b"competitor");
+    let options = fs::SaveOptions {
+        create_new: true,
+        before_publish: Some(&competing),
+        ..Default::default()
+    };
+    let result = fs::save(&copy, &options, |out| out.write_all(b"draft"));
+    disconnect(&target);
+    assert_eq!(std::fs::read(&local).unwrap(), b"competitor");
+    assert!(
+        matches!(result, Err(fs::SaveError::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists)
+    );
+}
+
+#[test]
 fn background_save_keeps_new_edits_and_detects_an_intervening_write() {
     let (target, root) = workspace("save-jobs");
     let path = root.join("note.md");
@@ -308,6 +328,34 @@ fn background_save_keeps_new_edits_and_detects_an_intervening_write() {
     assert!(doc.finish_save(job.run()).is_err());
     assert!(doc.in_conflict());
     assert_eq!(fs::read_to_string(&path).unwrap(), "外部修改");
+    disconnect(&target);
+}
+
+#[test]
+fn a_background_save_finishing_after_undo_marks_only_the_merged_version_saved() {
+    use crate::{AutoMergeOutcome, Command, DiskChange};
+
+    let (target, root) = workspace("undo-save-job");
+    let path = root.join("note.md");
+    fs::write(&path, "one\ntwo\nthree\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    prepend(&mut doc, "local ");
+    fs::write(&path, "one\ntwo\nexternal three\n").unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
+    assert_eq!(doc.try_auto_merge_disk().unwrap(), AutoMergeOutcome::Merged);
+
+    let job = doc.begin_save().unwrap().unwrap();
+    doc.execute(Command::Undo, 10, 4);
+    doc.finish_save(job.run()).unwrap();
+    assert!(doc.is_dirty() && doc.in_conflict());
+    assert!(doc.begin_save().is_err());
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "local one\ntwo\nexternal three\n"
+    );
+    doc.execute(Command::Redo, 10, 4);
+    assert!(!doc.is_dirty() && !doc.in_conflict());
+    assert!(doc.can_save_quietly());
     disconnect(&target);
 }
 
@@ -447,4 +495,65 @@ fn openssh_workspace() {
     git_roundtrip(&root);
     drop(cleanup);
     disconnect(&target);
+}
+
+#[test]
+fn remote_commit_recreate_requires_the_original_parent_and_keeps_the_draft() {
+    let dir = scratch("recreate-parent");
+    let (target, root) = workspace_at("recreate-parent", &dir);
+    let local = dir.join("folder/note.md");
+    std::fs::create_dir(dir.join("folder")).unwrap();
+    std::fs::write(&local, b"original").unwrap();
+    let path = root.join("folder/note.md");
+    let mut doc = Document::open(DocumentId(1), path).unwrap();
+    prepend(&mut doc, "draft ");
+    std::fs::remove_file(&local).unwrap();
+    doc.check_disk();
+    let job = doc.recreate().unwrap().unwrap();
+    std::fs::remove_dir(dir.join("folder")).unwrap();
+    let result = doc.finish_save(job.run());
+    assert!(!dir.join("folder").exists());
+    assert!(result.is_err() && doc.is_dirty());
+    assert_eq!(doc.text_range(0, 14).unwrap(), "draft original");
+    std::fs::create_dir(dir.join("folder")).unwrap();
+    let job = doc.recreate().unwrap().unwrap();
+    std::fs::write(&local, b"new owner").unwrap();
+    assert!(doc.finish_save(job.run()).is_err());
+    assert_eq!(std::fs::read(&local).unwrap(), b"new owner");
+    assert!(doc.is_dirty() && doc.in_conflict());
+    disconnect(&target);
+}
+
+#[test]
+fn remote_commit_recreate_accepts_a_confirmed_missing_file_once() {
+    let dir = scratch("recreate-once");
+    let (target, root) = workspace_at("recreate-once", &dir);
+    let local = dir.join("note.md");
+    std::fs::write(&local, b"original").unwrap();
+    let mut doc = Document::open(DocumentId(1), root.join("note.md")).unwrap();
+    prepend(&mut doc, "draft ");
+    std::fs::remove_file(&local).unwrap();
+    doc.check_disk();
+    let job = doc.recreate().unwrap().unwrap();
+    doc.finish_save(job.run()).unwrap();
+    assert_eq!(std::fs::read(&local).unwrap(), b"draft original");
+    assert!(!doc.is_dirty() && !doc.is_deleted_on_disk());
+    assert!(doc.recreate().is_err());
+    disconnect(&target);
+}
+
+#[test]
+fn remote_commit_interrupted_save_keeps_the_unsaved_document() {
+    let dir = scratch("interrupted-save");
+    let (target, root) = workspace_at("interrupted-save", &dir);
+    let local = dir.join("note.md");
+    std::fs::write(&local, b"original").unwrap();
+    let mut doc = Document::open(DocumentId(1), root.join("note.md")).unwrap();
+    prepend(&mut doc, "draft ");
+    let job = doc.begin_save().unwrap().unwrap();
+    disconnect(&target);
+    assert!(doc.finish_save(job.run()).is_err());
+    assert!(doc.is_dirty());
+    assert_eq!(doc.text_range(0, 14).unwrap(), "draft original");
+    assert_eq!(std::fs::read(&local).unwrap(), b"original");
 }

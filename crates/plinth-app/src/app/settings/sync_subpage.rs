@@ -152,6 +152,17 @@ impl App {
         let Some(root) = sub.workspace_root.as_deref() else {
             return;
         };
+        let validate = crate::app::sync::validate_sync_binding;
+        #[cfg(not(target_arch = "wasm32"))]
+        let validate = if sub.draft.enabled && sub.draft.channel == SyncChannelKind::GitLocal {
+            crate::app::sync::validate_git_binding
+        } else {
+            validate
+        };
+        if let Err(reason) = validate(root) {
+            self.notify(NoticeKind::Warning, reason);
+            return;
+        }
         let mut profile = sub.draft.clone();
         profile.folder = root.to_path_buf();
         self.sync_profiles.upsert(profile);

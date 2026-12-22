@@ -404,11 +404,22 @@ pub enum Setting {
     TabWidth,
     /// 自动保存。
     AutoSave,
+    /// 切换文件时保存上一份文档。
+    SaveOnSwitch,
     /// 只读写单个布尔配置的文件开关。带额外副作用的选项单独处理。
     FileSwitch(FileSwitch),
     /// 打开放弃（不保存）草稿的临时恢复目录。
     #[cfg(not(target_arch = "wasm32"))]
     DiscardedDraftsFolder,
+    /// 打开本机文件恢复目录。
+    #[cfg(not(target_arch = "wasm32"))]
+    FileRecoveryFolder,
+    /// 打开本机同步恢复目录。
+    #[cfg(not(target_arch = "wasm32"))]
+    SyncRecoveryFolder,
+    /// 预览并清理有较新副本的旧版本。
+    #[cfg(not(target_arch = "wasm32"))]
+    CleanRecoveryCopies,
     /// 新建文档默认使用的换行符风格。
     DefaultLineEnding,
     /// 启动行为（打开新文件、恢复文件夹、恢复文件和文件夹）。
@@ -702,6 +713,7 @@ impl Setting {
             Self::BodyFont => &["正文字体", "body font"],
             Self::MarkdownFontSize => &["字体大小", "font size"],
             Self::FirstLineIndent => &["首行空两格", "first line indent"],
+            Self::SaveOnSwitch => &["切换时保存", "save on switch"],
             Self::AutoSave => &["自动保存", "自动存储", "auto save", "autosave"],
             Self::MarkdownTypewriter => &["打字机模式", "typewriter"],
             Self::WordWrap => &["自动换行", "word wrap"],
@@ -860,12 +872,6 @@ const TREE_MENU_STYLE_LABELS: [Label; 2] = [
 const DEFAULT_LINE_ENDING_LABELS: [Label; 2] = [
     || t!("settings-default-eol-lf"),
     || t!("settings-default-eol-crlf"),
-];
-
-const AUTO_SAVE_LABELS: [Label; 3] = [
-    || t!("settings-auto-save-off"),
-    || t!("settings-auto-save-focus"),
-    || t!("settings-auto-save-delay"),
 ];
 
 const TRASH_DESTINATION_LABELS: [Label; 3] = [
@@ -1038,7 +1044,6 @@ impl Setting {
             Setting::FilesVisibility => Some(&FILE_VISIBILITY_LABELS),
             Setting::StatusBarMode => Some(&STATUS_BAR_MODE_LABELS),
             Setting::TextDirection => Some(&TEXT_DIRECTION_LABELS),
-            Setting::AutoSave => Some(&AUTO_SAVE_LABELS),
             Setting::TrashDestination => Some(&TRASH_DESTINATION_LABELS),
             Setting::DefaultFileExtension => Some(&DEFAULT_FILE_EXT_LABELS),
             Setting::DefaultFileName => Some(&DEFAULT_FILE_NAME_LABELS),
@@ -1105,5 +1110,6 @@ file_switches! {
     ConfirmClose => confirm_close, false, t!("settings-confirm-close"), t!("settings-confirm-close-desc");
     ConfirmDragAndDrop => confirm_drag_and_drop, true, t!("settings-confirm-drag"), t!("settings-confirm-drag-desc");
     RememberRecentFiles => remember_recent_files, true, t!("settings-remember-recent-files"), t!("settings-remember-recent-files-desc");
+    TrimTrailingWhitespace => trim_trailing_whitespace, false, t!("settings-trim-trailing"), t!("settings-trim-trailing-desc");
     InsertFinalNewline => insert_final_newline, false, t!("settings-insert-final-newline"), t!("settings-insert-final-newline-desc");
 }

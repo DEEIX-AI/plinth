@@ -98,6 +98,14 @@ pub(in crate::view) struct NavCrumb {
     pub(in crate::view) crumb_index: Option<usize>,
 }
 
+fn modified_dot_color(app: &App, doc: &plinth_editor::Document) -> Color {
+    if app.auto_save_enabled_for(doc) {
+        app.palette.text_dim.alpha(0.6)
+    } else {
+        app.palette.modified_dot
+    }
+}
+
 /// 在 `row` 区域绘制路径面包屑与未保存指示圆点，返回绘制结束后的水平坐标。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_nav_breadcrumbs(
@@ -165,12 +173,11 @@ pub(super) fn draw_nav_breadcrumbs(
             x += sep_w;
         }
     }
-    if show_dirty && app.editor.active().is_some_and(|d| d.is_dirty()) && x + 12.0 < row.right() {
-        let dot_color = if app.effective_auto_save() == plinth_config::AutoSave::Off {
-            p.modified_dot
-        } else {
-            p.text_dim.alpha(0.6)
-        };
+    if show_dirty
+        && let Some(doc) = app.editor.active().filter(|doc| doc.is_dirty())
+        && x + 12.0 < row.right()
+    {
+        let dot_color = modified_dot_color(app, doc);
         frame.rect_clipped(Rect::new(x + 6.0, cy - 3.0, 6.0, 6.0), dot_color, 3.0, row);
         x += 12.0;
     }
@@ -1083,11 +1090,7 @@ fn draw_tab(
     let close = tab_close(tab);
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     if doc.is_dirty() && !hovered {
-        let dot_color = if app.effective_auto_save() == plinth_config::AutoSave::Off {
-            p.modified_dot
-        } else {
-            p.text_dim.alpha(0.6)
-        };
+        let dot_color = modified_dot_color(app, doc);
         let dot = Rect::new(close.x + 5.0, close.y + 5.0, 6.0, 6.0);
         frame.rect_clipped(dot, dot_color, 3.0, view);
     } else if doc.is_pinned() {

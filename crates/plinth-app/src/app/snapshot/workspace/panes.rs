@@ -168,3 +168,25 @@ fn reopening_closed_tab_restores_untitled_draft_and_origin_pane() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn auto_save_follows_a_real_pane_switch_but_not_layout_or_paint() {
+    let root = sample_folder("save-pane");
+    let mut app = app_with(&root.join("a.txt"), false);
+    app.config.auto_save = Some(plinth_config::AutoSave::OnFocusChange);
+    let left = app.editor.panes.focused;
+    app.run_action(Action::SplitRight);
+    let right = root.join("short.rs");
+    let original = std::fs::read_to_string(&right).unwrap();
+    app.open_path(&right);
+    app.run(Command::Insert("right ".into()));
+    paint(&mut app);
+    app.with_pane(left, |_| {});
+    assert_eq!(std::fs::read_to_string(&right).unwrap(), original);
+    app.focus_pane(left);
+    app.wait_for_saves();
+    assert_eq!(
+        std::fs::read_to_string(&right).unwrap(),
+        format!("right {original}")
+    );
+}

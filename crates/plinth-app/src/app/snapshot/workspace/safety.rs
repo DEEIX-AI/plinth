@@ -50,14 +50,14 @@ fn attached_base_property_respects_lock_encoding_and_history() {
         plinth_editor::encoding::decode_unknown(&std::fs::read(&path).unwrap());
     assert_eq!(actual_encoding, encoding);
     assert!(updated.contains("ready") && updated.ends_with("正文\r\n"));
-    let bucket = plinth_config::local_history::snapshot_dir(&history, &path);
-    let saved = std::fs::read_dir(bucket)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    assert_eq!(std::fs::read_to_string(saved).unwrap(), before);
+    // 历史面板只展示文本，同时间戳的原始副本保留 UTF-16 字节和 BOM。
+    let snapshots = crate::app::workspace::local_history::list_snapshots(&history, &path);
+    assert_eq!(snapshots.len(), 1);
+    let saved = &snapshots[0];
+    assert_eq!(std::fs::read_to_string(&saved.path).unwrap(), before);
+    let digest = plinth_editor::FileRevision::of(&bytes).hex();
+    let original = saved.path.with_extension(format!("{digest}.original"));
+    assert_eq!(std::fs::read(original).unwrap(), bytes);
 }
 
 #[test]

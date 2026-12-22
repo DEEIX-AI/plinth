@@ -145,7 +145,12 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "autoSave",
                     Some(AutoSave::AfterDelay.name()),
                     enum_names(&AutoSave::ALL, AutoSave::name),
-                    "Auto-save timing: off, onFocusChange, or afterDelay. 自动保存时机：关闭、失焦保存、延时保存。",
+                    "Save after 15 seconds of inactivity. The legacy onFocusChange mode also saves on focus loss. 停止输入 15 秒后保存，旧版失焦模式仍然生效。",
+                ),
+                b(
+                    "saveOnSwitch",
+                    false,
+                    "Save when switching documents, independently of the idle timer. 切换文件时保存，独立于停笔计时。",
                 ),
                 b(
                     "hotExit",
@@ -568,6 +573,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     Some(DefaultEol::Lf.name()),
                     enum_names(&DefaultEol::ALL, DefaultEol::name),
                     "Default line ending for new files: lf or crlf. 新建文件默认换行符。",
+                ),
+                b(
+                    "trimTrailingWhitespace",
+                    false,
+                    "Trim trailing whitespace on save unless overridden by .editorconfig. 保存时清除行尾空白，优先遵循 .editorconfig。",
                 ),
                 b(
                     "insertFinalNewline",

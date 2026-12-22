@@ -110,7 +110,7 @@ fn auto_save_writes_on_switching_tabs_and_leaving_the_window() {
     assert!(app.editor.active().unwrap().is_dirty());
 
     // 磁盘上的文件被其他程序删除后，自动保存不写回文件，只提示一次如何重新创建；再次失去焦点
-    // 不再提示。用户手动保存时仍然新建文件。
+    // 不再提示。手动保存先请求确认，确认重建后才新建文件。
     std::fs::remove_file(&b).unwrap();
     let ids: Vec<DocumentId> = app.editor.documents.iter().map(|d| d.id).collect();
     app.auto_save(&ids);
@@ -121,6 +121,9 @@ fn auto_save_writes_on_switching_tabs_and_leaving_the_window() {
     app.auto_save(&ids);
     assert!(app.notice.text.is_none());
     assert!(app.run_action(crate::keymap::Action::Save));
+    assert!(!b.exists());
+    assert!(app.active_deleted().is_some());
+    app.resolve_deleted(DeletedAction::Recreate);
     assert!(b.exists());
 
     // 从未保存的新文档不自动保存：该文档没有路径，且自动保存不会弹出「另存为」。
@@ -133,8 +136,70 @@ fn auto_save_writes_on_switching_tabs_and_leaving_the_window() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn queued_auto_save_respects_policy_changes_without_losing_a_manual_request() {
+    use plinth_config::AutoSave;
+    let dir = sample_folder("queued-auto-save");
+    let path = dir.join("draft.md");
+    std::fs::write(&path, "original").unwrap();
+    let mut app = app_with(&path, false);
+    let id = app.editor.active().unwrap().id;
+    app.run(Command::Insert("new ".into()));
+    app.disk
+        .saves
+        .queue(id, Some(app.editor.active().unwrap().save_confirmation()));
+    app.config.auto_save = Some(AutoSave::Off);
+    app.resume_queued_save(id, true);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert!(app.disk.saves.again.is_empty());
+
+    app.disk.saves.queue(id, None);
+    app.disk
+        .saves
+        .queue(id, Some(app.editor.active().unwrap().save_confirmation()));
+    app.resume_queued_save(id, true);
+    app.wait_for_saves();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "new original");
+    assert!(!app.editor.active().unwrap().is_dirty());
+}
+
+#[test]
+fn auto_save_keeps_independent_deadlines_for_dirty_tabs() {
+    use plinth_config::AutoSave;
+    use web_time::{Duration, Instant};
+    use winit::event::Ime;
+    let dir = plinth_config::files::canonicalize(sample_folder("two-idle-timers")).unwrap();
+    let first = dir.join("a.txt");
+    let second = dir.join("short.rs");
+    let original = std::fs::read_to_string(&second).unwrap();
+    let mut app = app_with(&first, false);
+    app.config.auto_save = Some(AutoSave::Off);
+    app.run(Command::Insert("first".into()));
+    app.open_path(&second);
+    app.config.auto_save = Some(AutoSave::AfterDelay);
+    let now = Instant::now();
+    let at = |s| now + Duration::from_secs(s);
+    assert_eq!(app.auto_save_tick(now), Some(at(15)));
+    app.run(Command::Insert("second".into()));
+    assert_eq!(app.auto_save_tick(at(1)), Some(at(15)));
+    app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
+    assert_eq!(app.auto_save_tick(at(15)), None);
+    app.wait_for_saves();
+    assert!(std::fs::read_to_string(first).unwrap().starts_with("first"));
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), original);
+    app.on_ime(Ime::Preedit(String::new(), None));
+    assert_eq!(app.auto_save_tick(at(15)), Some(at(16)));
+    assert_eq!(app.auto_save_tick(at(16)), None);
+    app.wait_for_saves();
+    assert_eq!(
+        std::fs::read_to_string(second).unwrap(),
+        format!("second{original}")
+    );
+}
+
 /// 焦点离开编辑区（切到终端）时保存当前文档，查找条不算离开；「停止输入后」在最后一次修改
-/// 一秒后保存，再修改时重新计时，没有保存成功的文档不反复重试。
+/// 十五秒后保存，再修改时重新计时，未命名草稿不触发自动保存。
 #[test]
 fn auto_save_writes_when_the_editor_loses_focus_and_after_typing_stops() {
     use plinth_config::AutoSave;
@@ -162,22 +227,21 @@ fn auto_save_writes_when_the_editor_loses_focus_and_after_typing_stops() {
     app.config.auto_save = Some(AutoSave::AfterDelay);
     app.focus = Focus::Editor;
     app.run(Command::Insert("y".into()));
-    let second = Duration::from_secs(1);
-    assert_eq!(app.auto_save_tick(now), Some(now + second));
-    let later = now + second / 2;
+    let delay = Duration::from_secs(15);
+    assert_eq!(app.auto_save_tick(now), Some(now + delay));
+    let later = now + delay / 2;
     app.run(Command::Insert("z".into()));
-    assert_eq!(app.auto_save_tick(later), Some(later + second));
-    assert_eq!(app.auto_save_tick(now + second), Some(later + second));
+    assert_eq!(app.auto_save_tick(later), Some(later + delay));
+    assert_eq!(app.auto_save_tick(now + delay), Some(later + delay));
     assert!(read(&a).starts_with('x'));
-    assert_eq!(app.auto_save_tick(later + second), None);
+    assert_eq!(app.auto_save_tick(later + delay), None);
     assert!(read(&a).starts_with("xyz"), "{}", read(&a));
 
-    // 没有路径的新文档保存不了：到期一次以后不再计时。
+    // Untitled drafts use recovery storage only, without arming a file write.
     app.new_file();
     app.run(Command::Insert("new".into()));
-    assert!(app.auto_save_tick(now).is_some());
-    assert_eq!(app.auto_save_tick(now + 2 * second), None);
-    assert_eq!(app.auto_save_tick(now + 3 * second), None);
+    assert_eq!(app.auto_save_tick(now), None);
+    assert!(app.editor.active().unwrap().is_dirty());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -211,6 +275,10 @@ fn editorconfig_sets_indentation_and_tidies_on_save() {
     assert_eq!(read(), "def run():\n    return 1\nx = 2\n");
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.line_ending, plinth_core::LineEnding::Lf);
+    assert_eq!(
+        doc.selection,
+        plinth_core::Selection::point(doc.text().end_pos() - 1)
+    );
     assert!(!doc.is_dirty());
     app.run(Command::Undo);
     let doc = app.editor.active().unwrap();
@@ -224,6 +292,11 @@ fn editorconfig_sets_indentation_and_tidies_on_save() {
     let ids: Vec<DocumentId> = app.editor.documents.iter().map(|d| d.id).collect();
     app.auto_save(&ids);
     assert_eq!(read(), "def run():\n    return 1\nx = 2  \n");
+    let doc = app.editor.active().unwrap();
+    assert_eq!(
+        doc.selection,
+        plinth_core::Selection::point(doc.text().end_pos() - 1)
+    );
 
     // Markdown 中行尾两个空格表示换行；`.editorconfig` 对 `*.md` 关闭了
     // `trim_trailing_whitespace`，因此保留。
@@ -235,6 +308,42 @@ fn editorconfig_sets_indentation_and_tidies_on_save() {
     assert_eq!(std::fs::read_to_string(&md).unwrap(), "#a  \nb\n");
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn save_tidy_uses_the_destination_rules_and_keeps_an_explicit_newline() {
+    use plinth_core::Selection;
+    let dir = sample_folder("save-as-final-newline");
+    std::fs::write(
+        dir.join(".editorconfig"),
+        "root = true\n[*.txt]\ninsert_final_newline = false\n[*.md]\ninsert_final_newline = true\nend_of_line = crlf\n",
+    ).unwrap();
+    let src = dir.join("note.txt");
+    let dst = dir.join("note.md");
+    std::fs::write(&src, "").unwrap();
+    let mut app = app_with(&src, false);
+    app.config.insert_final_newline = Some(true);
+    app.run(Command::Insert("甲".into()));
+    app.save_active();
+    assert_eq!(std::fs::read_to_string(&src).unwrap(), "甲");
+
+    app.config.insert_final_newline = Some(false);
+    let id = app.editor.active().unwrap().id;
+    assert!(app.save_document(id, Some(dst.clone())));
+    assert_eq!(std::fs::read_to_string(&dst).unwrap(), "甲\r\n");
+    assert_eq!(app.editor.active().unwrap().selection, Selection::point(1));
+    app.run(Command::Insert("乙".into()));
+    app.save_all();
+    app.wait_for_saves();
+    assert_eq!(std::fs::read_to_string(&dst).unwrap(), "甲乙\r\n");
+    assert_eq!(std::fs::read_to_string(&src).unwrap(), "甲");
+
+    // 主动在最后一个换行后输入并回车，保存时仍应停留在新的空行。
+    app.select(4, 4);
+    app.run(Command::Insert("丙\n".into()));
+    app.save_active();
+    assert_eq!(std::fs::read_to_string(&dst).unwrap(), "甲乙\r\n丙\r\n");
+    assert_eq!(app.editor.active().unwrap().selection, Selection::point(7));
 }
 
 #[test]
@@ -466,4 +575,218 @@ fn wrapped_long_lines_cut_inside_a_character_draw_every_part() {
     app.editor.active_mut().unwrap().scroll_line = (rows - 2) as f64;
     paint(&mut app);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn auto_save_defers_a_focus_request_until_composition_finishes() {
+    use web_time::Instant;
+    use winit::event::Ime;
+    let path = sample_folder("save-focus-ime").join("test.txt");
+    std::fs::write(&path, "old").unwrap();
+    let mut app = app_with(&path, false);
+    app.config.auto_save = Some(plinth_config::AutoSave::OnFocusChange);
+    app.run(Command::Insert("A".into()));
+    let id = app.editor.active().unwrap().id;
+    app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
+    app.auto_save(&[id]);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+    app.on_ime(Ime::Commit("你".into()));
+    app.auto_save_tick(Instant::now());
+    app.wait_for_saves();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "A你old");
+}
+
+#[test]
+fn auto_save_uses_the_editable_diff_source_for_ime_and_focus() {
+    use plinth_editor::diff_view::{DiffSide, DiffView};
+    use web_time::Instant;
+    use winit::event::Ime;
+    let path = sample_folder("save-diff-ime").join("test.txt");
+    std::fs::write(&path, "old").unwrap();
+    let mut app = app_with(&path, false);
+    let doc = app.editor.active().unwrap();
+    let language = doc.highlighter.language();
+    let mut view = DiffView::new(
+        DiffSide::new("Before", "before", None, language),
+        DiffSide::new("Working", "old", doc.path.clone(), language),
+    );
+    view.editing = true;
+    app.editor.show_diff("changes", view);
+    app.focus = Focus::Editor;
+    app.on_ime(Ime::Commit("A".into()));
+    let due = app.auto_save_tick(Instant::now()).unwrap();
+    app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
+    app.auto_save_tick(due);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+    app.on_ime(Ime::Commit("你".into()));
+    app.config.auto_save = Some(plinth_config::AutoSave::OnFocusChange);
+    app.new_tab();
+    app.wait_for_saves();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "A你old");
+}
+
+#[test]
+fn auto_save_focus_tracks_search_as_part_of_the_editor() {
+    use web_time::Instant;
+    let dir = sample_folder("save-focus-search");
+    let path = dir.join("note.md");
+    std::fs::write(&path, "old").unwrap();
+    let mut app = app_with(&path, false);
+    app.config.auto_save = Some(plinth_config::AutoSave::OnFocusChange);
+    app.run(Command::Insert("A".into()));
+    let now = Instant::now();
+    for focus in [Focus::Editor, Focus::Search, Focus::Replace, Focus::Prompt] {
+        app.focus = focus;
+        app.auto_save_tick(now);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+    }
+    app.focus = Focus::Terminal;
+    app.auto_save_tick(now);
+    app.wait_for_saves();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "Aold");
+}
+
+#[test]
+fn queued_save_never_recreates_an_original_removed_while_writing() {
+    for quiet in [true, false] {
+        let dir = sample_folder("save-queue-moved");
+        let path = dir.join("note.md");
+        let moved = dir.join("moved.md");
+        std::fs::write(&path, "old").unwrap();
+        let mut app = app_with(&path, false);
+        app.run(Command::Insert("A".into()));
+        let id = app.editor.active().unwrap().id;
+        app.disk.saves.queue(
+            id,
+            quiet.then(|| app.editor.active().unwrap().save_confirmation()),
+        );
+        std::fs::rename(&path, &moved).unwrap();
+        app.resume_queued_save(id, true);
+        app.wait_for_saves();
+        assert!(!path.exists(), "quiet={quiet}");
+        assert_eq!(std::fs::read_to_string(moved).unwrap(), "old");
+        assert!(app.editor.active().unwrap().is_dirty());
+        assert_eq!(app.notice.kind, NoticeKind::Warning);
+    }
+}
+
+#[test]
+fn auto_save_switch_and_idle_are_independent_of_focus() {
+    use web_time::{Duration, Instant};
+    for (idle, switch) in [(true, false), (true, true), (false, true), (false, false)] {
+        let dir = sample_folder("switch-policy");
+        let file = dir.join("a.txt");
+        let original = std::fs::read(&file).unwrap();
+        let mut app = app_with(&file, false);
+        app.config.auto_save = None;
+        app.settings_toggle(crate::layout::Setting::AutoSave);
+        if idle {
+            app.settings_toggle(crate::layout::Setting::AutoSave);
+        }
+        if switch {
+            app.settings_toggle(crate::layout::Setting::SaveOnSwitch);
+        }
+        app.run(Command::Insert("X".into()));
+        let now = Instant::now();
+        app.focus = Focus::Editor;
+        assert_eq!(
+            app.auto_save_enabled_for(app.editor.active().unwrap()),
+            idle || switch
+        );
+        let due = app.auto_save_tick(now);
+        assert_eq!(due, idle.then_some(now + Duration::from_secs(15)));
+        app.focus = Focus::Terminal;
+        app.auto_save_tick(now);
+        app.wait_for_saves();
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+        app.open_path(&dir.join("short.rs"));
+        app.wait_for_saves();
+        assert_eq!(std::fs::read(&file).unwrap() != original, switch);
+        app.auto_save_tick(now + Duration::from_secs(20));
+        app.wait_for_saves();
+        assert_eq!(std::fs::read(&file).unwrap() != original, idle || switch);
+    }
+}
+
+#[test]
+fn auto_save_queued_write_never_includes_newer_typing_before_idle() {
+    let file = sample_folder("queue-idle").join("a.txt");
+    let original = std::fs::read(&file).unwrap();
+    let mut app = app_with(&file, false);
+    app.config.auto_save = None;
+    let id = app.editor.active().unwrap().id;
+    app.run(Command::Insert("ready".into()));
+    app.disk.saves.running.insert(id);
+    app.auto_save(&[id]);
+    app.run(Command::Insert("typing".into()));
+    app.disk.saves.running.remove(&id);
+    app.resume_queued_save(id, true);
+    app.wait_for_saves();
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    let due = app.auto_save_tick(web_time::Instant::now()).unwrap();
+    app.auto_save_tick(due);
+    app.wait_for_saves();
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .starts_with("readytyping")
+    );
+}
+
+#[test]
+fn save_trim_defaults_preserve_markdown_breaks_and_editorconfig() {
+    let dir = sample_folder("trim-default");
+    let file = dir.join("note.md");
+    std::fs::write(&file, "a    \r\nb \r\nc  ").unwrap();
+    let mut app = app_with(&file, false);
+    app.config.trim_trailing_whitespace = Some(true);
+    app.save_active();
+    app.wait_for_saves();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "a  \r\nb\r\nc");
+    std::fs::write(
+        dir.join(".editorconfig"),
+        "root = true\n[*.md]\ntrim_trailing_whitespace = false\n",
+    )
+    .unwrap();
+    app.run(Command::Insert("x   \n".into()));
+    app.save_active();
+    app.wait_for_saves();
+    assert!(std::fs::read_to_string(&file).unwrap().starts_with("x   "));
+}
+
+#[test]
+fn auto_save_deadline_and_queue_do_not_inherit_another_encoding() {
+    use web_time::{Duration, Instant};
+    for queued in [false, true] {
+        let dir = sample_folder("autosave-encoding");
+        let path = dir.join("draft.md");
+        std::fs::write(&path, "base").unwrap();
+        let mut app = app_with(&path, false);
+        app.config.auto_save = Some(plinth_config::AutoSave::AfterDelay);
+        let id = app.editor.active().unwrap().id;
+        app.run(Command::Insert("edit ".into()));
+        let first = app.auto_save_tick(Instant::now()).unwrap();
+        if queued {
+            app.disk.saves.running.insert(id);
+            app.auto_save_tick(first);
+            app.disk.saves.running.remove(&id);
+            assert!(app.disk.saves.again.contains_key(&id));
+        }
+        assert!(
+            app.editor
+                .active_mut()
+                .unwrap()
+                .set_save_encoding(plinth_editor::Encoding::Utf8Bom)
+        );
+        if queued {
+            app.resume_queued_save(id, true);
+        }
+        let next = app.auto_save_tick(first);
+        app.wait_for_saves();
+        assert_eq!(std::fs::read(&path).unwrap(), b"base", "queued={queued}");
+        assert_eq!(next, Some(first + Duration::from_secs(15)));
+        app.auto_save_tick(next.unwrap());
+        app.wait_for_saves();
+        assert_eq!(std::fs::read(path).unwrap(), b"\xef\xbb\xbfedit base");
+    }
 }

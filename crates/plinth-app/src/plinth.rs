@@ -794,6 +794,8 @@ impl Plinth {
             slot.app.closing.quit_requested = false;
             if restarting {
                 slot.app.closing.cancel_restart();
+            } else {
+                slot.app.closing.quit_discard.clear();
             }
             slot.app.request_redraw();
         }

@@ -7,6 +7,7 @@ use super::github::encode_base64;
 
 pub(crate) struct WebDavStore {
     base_url: String,
+    username: String,
     auth_header: String,
 }
 
@@ -40,6 +41,7 @@ impl WebDavStore {
 
         Ok(Self {
             base_url,
+            username: cred.username.clone().unwrap_or_default(),
             auth_header,
         })
     }
@@ -58,6 +60,14 @@ impl WebDavStore {
 }
 
 impl RemoteStore for WebDavStore {
+    fn dataset_id(&self) -> Result<String, String> {
+        Ok(plinth_config::sync::engine::dataset_fingerprint(&[
+            "webdav",
+            &self.base_url,
+            &self.username,
+        ]))
+    }
+
     fn get_object(&self, key: &str) -> Result<Option<(Vec<u8>, Option<String>)>, String> {
         let url = self.url_for(key);
         let resp = http_request("GET", &url, &self.headers(&[]), None)?;
@@ -81,6 +91,8 @@ impl RemoteStore for WebDavStore {
         let mut headers = self.headers(&[("Content-Type", "application/octet-stream")]);
         if let Some(etag) = if_match {
             headers.push(("If-Match".to_owned(), format!("\"{etag}\"")));
+        } else {
+            headers.push(("If-None-Match".to_owned(), "*".to_owned()));
         }
         let resp = http_request("PUT", &self.url_for(key), &headers, Some(data))?;
         match resp.status {

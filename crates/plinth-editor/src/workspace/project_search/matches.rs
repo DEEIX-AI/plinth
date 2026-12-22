@@ -8,12 +8,14 @@ pub(super) fn file_result(
     path: &Path,
     matches: Vec<LineMatch>,
     lossy: bool,
+    source: SearchVersion,
 ) -> Option<FileResult> {
     if matches.is_empty() {
         return None;
     }
 
     Some(FileResult {
+        source,
         open_document: None,
         path: path.to_path_buf(),
         relative: crate::workspace::tree::labelled_path(root, extra, path),
@@ -33,6 +35,7 @@ pub(super) fn name_result(
         .is_break()
         && plinth_backend::fs::is_file(path))
     .then(|| FileResult {
+        source: SearchVersion::Unversioned,
         open_document: None,
         path: path.to_path_buf(),
         relative: crate::workspace::tree::labelled_path(root, extra, path),

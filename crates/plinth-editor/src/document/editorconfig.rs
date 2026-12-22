@@ -7,6 +7,7 @@
 use std::ops::Range;
 use std::path::{Component, Path};
 
+use plinth_core::Selection;
 use plinth_core::indent::Indent;
 use plinth_core::text::LineEnding;
 use regex::Regex;
@@ -429,16 +430,25 @@ pub fn tidy(
     fallback: LineEnding,
     keep: &[Range<usize>],
 ) -> String {
-    tidy_with_hard_breaks(text, config, fallback, keep, false)
+    tidy_with_hard_breaks(text, config, fallback, keep, false, &mut [])
 }
 
+/// 清理只改变行尾，按原行和字符列跟踪选区。只排序端点的引用，保留选区顺序和方向。
 pub(super) fn tidy_with_hard_breaks(
     text: &str,
     config: &FileConfig,
     fallback: LineEnding,
     keep: &[Range<usize>],
     markdown: bool,
+    selections: &mut [Selection],
 ) -> String {
+    let mut positions: Vec<_> = selections
+        .iter_mut()
+        .flat_map(|s| [&mut s.anchor, &mut s.head])
+        .collect();
+    positions.sort_unstable_by_key(|p| **p);
+    let mut positions = positions.into_iter().peekable();
+    let (mut old_start, mut new_start) = (0, 0);
     let trim = config.trim_trailing_whitespace == Some(true);
     // 行号与范围都从小到大排列：游标一路往后移动即可，不必每行检查全部范围。
     let mut keep = keep.iter().peekable();
@@ -458,6 +468,7 @@ pub(super) fn tidy_with_hard_breaks(
         };
         while keep.next_if(|r| r.end <= line).is_some() {}
         let kept = keep.peek().is_some_and(|r| r.contains(&line));
+        let start = out.len();
         if trim && !kept {
             let trimmed = content.trim_end_matches([' ', '\t']);
             out.push_str(trimmed);
@@ -468,16 +479,32 @@ pub(super) fn tidy_with_hard_breaks(
         } else {
             out.push_str(content);
         }
-        let ending = match eol {
+        let new_ending = match eol {
             Some(eol) if !ending.is_empty() => eol.as_str(),
             _ => ending,
         };
-        out.push_str(ending);
-        last_ending = ending;
+        if positions.peek().is_some() {
+            // 删掉的空格、Tab 和换行符均为 ASCII，正文只需数一次字符。
+            let kept_content = &out[start..];
+            let new_len = kept_content.chars().count();
+            let removed = content.len() - kept_content.len();
+            let next_start = old_start + new_len + removed + ending.len();
+            while let Some(pos) = positions.next_if(|p| **p < next_start) {
+                *pos = new_start + (*pos - old_start).min(new_len);
+            }
+            old_start = next_start;
+            new_start += new_len + new_ending.len();
+        }
+        out.push_str(new_ending);
+        last_ending = new_ending;
         rest = next;
         line += 1;
     }
 
+    // 原文末尾的光标停在补入的换行符之前，下一次输入仍在同一行。
+    for pos in positions {
+        *pos = new_start;
+    }
     if config.insert_final_newline == Some(true) && !out.is_empty() && last_ending.is_empty() {
         out.push_str(eol.unwrap_or(fallback).as_str());
     }
