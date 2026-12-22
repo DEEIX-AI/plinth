@@ -10,13 +10,13 @@ use plinth_typeset::{Env, LaidBlock, ParagraphGap, Raw, themed_margins};
 
 use crate::mapping::LiveLeaf;
 
-use super::blanks::{BlankGaps, FirstLine, GapOwner, ParagraphRows};
+use super::blanks::{BlankGaps, Continuations, FirstLine, GapOwner, ParagraphRows};
 use super::types::{
     Key, Later, LayoutInput, Near, SHED_BLOCKS, block_has_toggle, build_cx, build_live_raw,
     prepare_memo,
 };
 use super::widgets::{WidgetBuckets, WidgetPosition, WidgetSlots};
-use super::{Laid, LaidWidget, block_table_hash};
+use super::{Laid, LaidWidget, block_layout_hash};
 
 /// 判断实时光标是否落在块间、段内或文末的可编辑空行槽位中。
 pub(super) fn live_on_blank_gap(
@@ -93,7 +93,10 @@ impl Laid {
         let table_widths = input.table_widths;
         let table_widths_rev = input.table_widths_rev;
         let source_drawer = input.source_drawer.clone();
-        let on_gap = checked && live_on_blank_gap(parsed, live);
+        let continuations = Continuations::collect(parsed, rope.filter(|_| checked), paragraphs);
+        let on_gap = checked
+            && (live_on_blank_gap(parsed, live)
+                || live.is_some_and(|leaf| continuations.contains(leaf.at)));
         // 已有段间几何时无需为光标复制整段原文。围栏需要先确认末行的归属。
         let raw = build_live_raw(
             rope,
@@ -201,7 +204,7 @@ impl Laid {
             if !range.is_empty() && code_row == Some(range.start) {
                 range.start += 1;
             }
-            range
+            continuations.remaining(blank.offsets(), range)
         };
         let after = prose_rows(blank.after());
         let paragraph_gap =
@@ -212,10 +215,11 @@ impl Laid {
             indent,
             center,
         };
-        let mut list_paragraphs = rows.list_paragraphs(
+        let mut block_rows = rows.block_rows(
             parsed,
             paragraph_gap(body_margin, body_margin),
             checked && editable,
+            &continuations,
         );
         let mut stale = Vec::new();
         let near = near.filter(|_| parsed.blocks.len() > SHED_BLOCKS);
@@ -231,13 +235,18 @@ impl Laid {
                 continue;
             }
             let custom_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
+            let continued = continuations.connects(i);
+            let env = Env {
+                allow_first_line_indent: !continued,
+                ..env
+            };
             let (block, hash) = if let (0, Some(panel)) = (i, &properties) {
                 (
                     panel,
                     plinth_typeset::memo_key(|h| std::hash::Hash::hash(&(hash, panel), h)),
                 )
             } else {
-                (block, block_table_hash(hash, custom_widths))
+                (block, block_layout_hash(hash, custom_widths, continued))
             };
             let repeat = if block_has_toggle(block) {
                 *repeats.entry(hash).and_modify(|n| *n += 1).or_insert(0)
@@ -292,8 +301,8 @@ impl Laid {
                 None => hash,
             };
             let (slots, projected) =
-                list_paragraphs(i, parsed.ranges.get(i).map_or(0, |range| range.start));
-            let hash = plinth_typeset::ListGap::layout_key(hash, &slots);
+                block_rows(i, parsed.ranges.get(i).map_or(0, |range| range.start));
+            let hash = plinth_typeset::BlockGap::layout_key(hash, &slots);
             let kept = later.as_ref().and_then(|later| {
                 let (old, block) = later.old.get(i)?;
                 let keep = *old == hash
@@ -310,7 +319,11 @@ impl Laid {
             let (margin, margin_bottom) =
                 themed_margins(block, key.base, key.paragraph_gap, false, cx.style);
             let offsets = prose_rows(blank.before(i));
-            let collapsed = below.map_or(0.0, |prev: f32| prev.max(margin));
+            let collapsed = if continued {
+                0.
+            } else {
+                below.map_or(0.0, |prev: f32| prev.max(margin))
+            };
             // 同一行既可能是普通分隔符，也可能是清空结构前缀后保留的段首。
             let starts_row = offsets.len() > 1
                 && (i == 0
@@ -389,8 +402,9 @@ impl Laid {
             starts.push(chars);
             chars += laid.chars;
             tops.push(top);
-            for (gap, slot) in projected.into_iter().zip(laid.list_blank_slots()) {
-                if let Some(relative) = slot.top() {
+            for (mut gap, slot) in projected.into_iter().zip(laid.blank_slots()) {
+                if let Some((x, relative)) = slot.origin() {
+                    gap.set_origin(x);
                     blanks.place(gap, top + relative);
                 }
             }
@@ -422,6 +436,8 @@ impl Laid {
                 );
             }
         }
+        drop(block_rows);
+        blanks.continuations = continuations;
         // 全空文档没有解析块，首行仍是一个可编辑的正文位置。
         if let (Some(_), Some(rope)) = (&empty, rope) {
             let first = rope.line(0).to_string();

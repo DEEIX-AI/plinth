@@ -142,14 +142,19 @@ pub(super) fn hit_content(
                 pen += w;
                 ci = end;
             }
+            let shared = (at == 0 && dy == 0.0)
+                .then(|| blanks.shared_start(ix, base_y))
+                .flatten();
             let hit = Hit {
                 offset: Some(start + at),
-                source: ranges.get(block).map(|r| {
-                    r.start
-                        + span
-                            .source_of(text, at)
-                            .or(span.source.map(|s| s as usize))
-                            .unwrap_or(0)
+                source: shared.or_else(|| {
+                    ranges.get(block).map(|r| {
+                        r.start
+                            + span
+                                .source_of(text, at)
+                                .or(span.source.map(|s| s as usize))
+                                .unwrap_or(0)
+                    })
                 }),
             };
             *slot = Some(((dy, dx), hit));

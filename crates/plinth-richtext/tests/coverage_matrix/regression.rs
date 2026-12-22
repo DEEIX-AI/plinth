@@ -564,7 +564,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
     // 第 521 块最初在视口外。重新进入时必须保留项间空段，只随图片增高整体平移。
     let list = laid.block_at(521).unwrap();
     assert!(list.is_shed());
-    assert_eq!(list.list_blank_slots().len(), 1);
+    assert_eq!(list.blank_slots().len(), 1);
     let list_height = list.height;
     let list_y = laid.caret_point(list_blank).unwrap().1;
     let height_before = laid.height();
@@ -629,7 +629,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
         "list height {list_height} -> {}",
         list.height
     );
-    assert_eq!(list.list_blank_slots().len(), 1);
+    assert_eq!(list.blank_slots().len(), 1);
     assert!((laid.caret_point(list_blank).unwrap().1 - list_y - dy).abs() < 0.5);
     assert!((laid.height() - height_before - dy).abs() < 0.5);
     let (_, blank_y_after, _) = laid.caret_point(trailing_blank_src).unwrap();

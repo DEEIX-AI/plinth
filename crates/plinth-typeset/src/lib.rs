@@ -14,7 +14,7 @@ use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 use plinth_syntax::TokenKind;
 
 mod out;
-pub use out::{BlockLayoutOptions, ListGap, Out};
+pub use out::{BlockGap, BlockLayoutOptions, Out};
 
 /// 排版阶段所需的单张图片加载状态与尺寸元数据，不携带像素或解码对象。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -583,6 +583,8 @@ impl Span {
         let jumps = self.jumps.as_deref().map(Vec::as_slice).unwrap_or_default();
         let (mut next, mut pos) = (0, at);
         for (k, c) in text.chars().enumerate() {
+            // 被折叠的软换行和行内标记不占字宽。跳过它们前的字尾仍是同一个插入点。
+            let previous_end = pos;
             while let Some(&(i, d)) = jumps.get(next)
                 && i as usize <= k
             {
@@ -591,7 +593,11 @@ impl Span {
             }
             // 第一个字的位置就是 `at`，不超过 `source`，所以这里的 `k` 至少是 1。
             if pos > source {
-                return Some(k - 1);
+                return Some(if previous_end <= source {
+                    k
+                } else {
+                    k.saturating_sub(1)
+                });
             }
             pos += c.len_utf8();
         }
@@ -888,6 +894,12 @@ impl Cx<'_, '_> {
         let mut top = y;
         let mut result = Flow::default();
         let mut below: Option<f32> = None;
+        let has_rows = !out.blank_slots.is_empty() && !matches!(mode, BlockMode::Revealed);
+        let line = if has_rows {
+            self.body_line().height()
+        } else {
+            0.
+        };
         for (index, block) in blocks.iter().enumerate() {
             let (before, after) = themed_margins(
                 block,
@@ -926,7 +938,13 @@ impl Cx<'_, '_> {
                 result.first_marker_baseline = laid.first_marker_baseline;
             }
             top += laid.height;
-            below = Some(after);
+            let (extra, adjacent) = if has_rows {
+                out.continuation(block, blocks.get(index + 1), x, top, line)
+            } else {
+                (0., false)
+            };
+            top += extra;
+            below = (!adjacent).then_some(after);
         }
         result.height = top - y;
         result

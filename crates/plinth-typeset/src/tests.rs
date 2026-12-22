@@ -900,10 +900,10 @@ fn body_rhythm_follows_the_same_metrics_in_lists_quotes_and_paragraphs() {
                 env,
                 None,
                 BlockLayoutOptions::default(),
-                vec![ListGap::new(at, space)],
+                vec![BlockGap::before_item(at, space)],
             );
             assert!((laid.height - (3. * line + 2. * gap)).abs() < 0.01);
-            assert!((laid.list_blank_slots()[0].top().unwrap() - line).abs() < 0.01);
+            assert!((laid.blank_slots()[0].origin().unwrap().1 - line).abs() < 0.01);
         });
     }
 }

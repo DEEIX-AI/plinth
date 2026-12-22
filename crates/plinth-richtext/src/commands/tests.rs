@@ -728,7 +728,10 @@ fn key_decision_protects_boundaries_before_inline_deletion() {
             ending,
         );
         let options = || DeleteOptions {
-            empty_paragraph: Some(1..head),
+            empty_paragraph: Some(ParagraphRetraction {
+                inserted: CharOffset::range(1..head),
+                restore: Selection::point(1),
+            }),
             ..seamless()
         };
         let guarded = ctx.delete(
@@ -741,7 +744,7 @@ fn key_decision_protects_boundaries_before_inline_deletion() {
         assert!(matches!(guarded.plan, Some(KeyPlan::Consume)));
         let retract = ctx.delete(false, options());
         assert!(
-            matches!(retract.plan, Some(KeyPlan::Retract(range)) if range == CharOffset::range(1..head))
+            matches!(retract.plan, Some(KeyPlan::Retract(retract)) if retract.inserted == CharOffset::range(1..head) && retract.restore == Selection::point(1))
         );
         assert!(!retract.clear_inline);
         let forward = ctx.delete(true, options());

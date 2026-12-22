@@ -341,13 +341,12 @@ impl App {
     fn plan_live_delete(&mut self, forward: bool) -> Option<KeyPlan> {
         let ctx = self.live_key_context()?;
         let doc = self.editor.active()?;
-        let empty_paragraph = self
-            .preview
-            .markdown
-            .session
-            .live
-            .matching_empty_paragraph(doc.id, doc.revision, doc.selection, doc.has_cursors())
-            .map(|(start, end, _)| start..end);
+        let empty_paragraph = self.preview.markdown.session.live.matching_empty_paragraph(
+            doc.id,
+            doc.revision,
+            doc.selection,
+            doc.has_cursors(),
+        );
         let decision = ctx.delete(
             forward,
             DeleteOptions {

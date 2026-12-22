@@ -6,7 +6,7 @@ use plinth_core::{EditKind, Lines, Selection, Transaction};
 use plinth_editor::Command;
 use plinth_richtext::{
     ByteOffset, CharOffset, CharRange, EditPlan, InputRulePlan,
-    commands::{EnterPlan, KeyPlan},
+    commands::{EnterPlan, KeyPlan, ParagraphRetraction},
 };
 
 use crate::app::App;
@@ -29,6 +29,7 @@ impl App {
         let Some(doc) = self.editor.active_mut().filter(|doc| doc.edits_text()) else {
             return false;
         };
+        let restore = doc.selection;
         let lines = doc.text().line_count();
         let changed =
             match doc.apply_planned_edit(steps, effects.paragraph_starts.iter().map(|at| at.0)) {
@@ -48,7 +49,10 @@ impl App {
                 md.session.live.remember_empty(
                     doc.id,
                     doc.revision,
-                    CharOffset::raw_range(&range),
+                    ParagraphRetraction {
+                        inserted: range,
+                        restore,
+                    },
                     doc.selection.head,
                 );
             }
@@ -277,9 +281,14 @@ impl App {
                     self.finish_live_edit();
                 }
             }
-            KeyPlan::Retract(range) => {
+            KeyPlan::Retract(retract) => {
                 let id = self.editor.active().map(|doc| doc.id);
-                if self.replace_markdown_source(CharOffset::raw_range(&range), "", None, false) {
+                if self.replace_markdown_source(
+                    CharOffset::raw_range(&retract.inserted),
+                    "",
+                    Some(retract.restore),
+                    false,
+                ) {
                     self.preview
                         .markdown
                         .session

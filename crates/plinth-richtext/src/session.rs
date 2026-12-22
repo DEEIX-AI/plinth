@@ -9,6 +9,7 @@ use plinth_core::Selection;
 use plinth_markdown::Markdown;
 use ropey::Rope;
 
+use crate::commands::ParagraphRetraction;
 use crate::mapping::{SourceBridge, line_end};
 use crate::{
     ByteOffset, CharOffset, CharRange,
@@ -62,7 +63,7 @@ enum EditTransient<D> {
     EmptyParagraph {
         document: D,
         revision: u64,
-        inserted: CharRange,
+        retract: ParagraphRetraction,
         caret: CharOffset,
     },
     /// 表格工具刚修改的文档版本：后台排版接手时保持页面滚动位置。
@@ -524,13 +525,13 @@ impl<D: Copy + Eq> LiveState<D> {
         &mut self,
         document: D,
         revision: u64,
-        inserted: Range<usize>,
+        retract: ParagraphRetraction,
         caret: usize,
     ) {
         self.transient = EditTransient::EmptyParagraph {
             document,
             revision,
-            inserted: CharOffset(inserted.start)..CharOffset(inserted.end),
+            retract,
             caret: CharOffset(caret),
         };
     }
@@ -542,18 +543,18 @@ impl<D: Copy + Eq> LiveState<D> {
         }
     }
 
-    /// 检查当前光标是否仍停留在刚插入的可编辑空段上，是则返回 `(start, end, caret)`。
+    /// 仅在原文、版本和光标均匹配时允许原地收回空段。
     pub fn matching_empty_paragraph(
         &self,
         id: D,
         revision: u64,
         selection: Selection,
         has_cursors: bool,
-    ) -> Option<(usize, usize, usize)> {
+    ) -> Option<ParagraphRetraction> {
         let EditTransient::EmptyParagraph {
             document,
             revision: rev,
-            inserted,
+            retract,
             caret,
         } = &self.transient
         else {
@@ -566,7 +567,7 @@ impl<D: Copy + Eq> LiveState<D> {
         {
             return None;
         }
-        Some((inserted.start.0, inserted.end.0, caret.0))
+        Some(retract.clone())
     }
 
     /// 收回空段后清除记录、重置目标列并维持编辑态。

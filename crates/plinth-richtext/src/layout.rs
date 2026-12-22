@@ -94,13 +94,14 @@ pub struct Laid {
     table_widths_rev: u64,
 }
 
-pub(super) fn block_table_hash(hash: u64, widths: Option<&[f32]>) -> u64 {
-    let Some(widths) = widths else {
+/// 表格列宽和上一段的续行归属都可能在当前块原文不变时改变排版。
+fn block_layout_hash(hash: u64, widths: Option<&[f32]>, continued: bool) -> u64 {
+    if widths.is_none() && !continued {
         return hash;
-    };
+    }
     plinth_typeset::memo_key(|h| {
-        std::hash::Hash::hash(&hash, h);
-        for &w in widths {
+        std::hash::Hash::hash(&(hash, continued), h);
+        for &w in widths.unwrap_or_default() {
             std::hash::Hash::hash(&w.to_bits(), h);
         }
     })

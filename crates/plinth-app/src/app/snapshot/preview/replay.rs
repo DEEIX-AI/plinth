@@ -7,6 +7,7 @@ use winit::keyboard::{ModifiersState, NamedKey};
 pub(super) enum Action {
     Key(NamedKey),
     ExtendLeft,
+    HardBreak,
     Undo,
     Redo,
     Type(&'static str),
@@ -22,6 +23,11 @@ impl Action {
             Key(key) => named_key(app, key),
             Undo => app.run(plinth_editor::Command::Undo),
             Redo => app.run(plinth_editor::Command::Redo),
+            HardBreak => {
+                app.pointer.modifiers = ModifiersState::SHIFT;
+                named_key(app, NamedKey::Enter);
+                app.pointer.modifiers = ModifiersState::empty();
+            }
             ExtendLeft => {
                 app.pointer.modifiers = ModifiersState::SHIFT;
                 named_key(app, NamedKey::ArrowLeft);
@@ -271,6 +277,46 @@ fn compare(name: &str, source: &str, anchor: &str, actions: &[Action]) -> Replay
         reference.assert_layout(&observed, name, schedule);
     }
     reference
+}
+
+#[test]
+fn continuations_and_retraction_survive_burst_input_and_late_parsing() {
+    for source in [
+        "- 甲\n- 乙",
+        "甲\r\n\r\n乙",
+        "> 甲\n> 乙",
+        "- [ ] 甲\n- [ ] 乙",
+    ] {
+        let actions = [
+            HardBreak,
+            HardBreak,
+            Commit("字"),
+            Key(NamedKey::Backspace),
+            Undo,
+            Redo,
+        ];
+        let empty = compare("续行", source, "甲", &actions[..2]);
+        let typed = compare("填字", source, "甲", &actions[..3]);
+        let restored = compare("删空", source, "甲", &actions);
+        for result in [typed, restored] {
+            assert!(
+                (result.ime_y.unwrap() - empty.ime_y.unwrap()).abs() < 0.5,
+                "{source:?}"
+            );
+        }
+    }
+    compare(
+        "收回标题后的空段",
+        "甲\n===\n\n乙",
+        "甲",
+        &[
+            Key(NamedKey::Enter),
+            Key(NamedKey::Backspace),
+            Type("字"),
+            Undo,
+            Redo,
+        ],
+    );
 }
 
 #[test]

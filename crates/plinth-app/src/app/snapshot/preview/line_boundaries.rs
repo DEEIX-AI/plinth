@@ -185,3 +185,148 @@ fn empty_repeated_and_mid_cell_breaks_have_real_caret_rows() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn retract_restores_the_visible_insertion_point() {
+    for (suffix, mark) in [("", "==="), ("", "---"), ("  ", "==="), (" ", "---")] {
+        for eol in ["\n", "\r\n"] {
+            let source = format!("标题{suffix}{eol}{mark}{eol}{eol}乙");
+            let (mut app, dir) = sample(&source, "标题");
+            let original = with_caret(&app);
+            enter(&mut app, ModifiersState::empty());
+            let inserted = with_caret(&app);
+            named_key(&mut app, NamedKey::Backspace);
+            settle(&mut app);
+            assert_eq!(with_caret(&app), original);
+            for (cmd, expected) in [(Command::Undo, inserted), (Command::Redo, original)] {
+                app.run(cmd);
+                settle(&mut app);
+                assert_eq!(with_caret(&app), expected);
+            }
+            app.insert_typed_text("字".into());
+            settle(&mut app);
+            assert_eq!(doc_text(&app), source.replace("标题", "标题字"));
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn retract_after_leaving_a_block_returns_to_the_editing_position() {
+    for (source, mods) in [
+        (TABLE, command_modifiers() | ModifiersState::SHIFT),
+        ("```sh\n甲\n```", command_modifiers()),
+    ] {
+        let (mut app, dir) = sample(source, "甲");
+        let original = with_caret(&app);
+        enter(&mut app, mods);
+        assert_eq!(with_caret(&app), format!("{source}\n\n|"));
+        named_key(&mut app, NamedKey::Backspace);
+        settle(&mut app);
+        assert_eq!(with_caret(&app), original);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn consecutive_hard_breaks_keep_every_writable_row() {
+    for source in [
+        "- 甲\n- 乙",
+        "1. 甲\n2. 乙",
+        "- [ ] 甲\n- [ ] 乙",
+        "甲\n\n乙",
+        "甲\n乙",
+    ] {
+        for count in [2, 3] {
+            let (mut app, dir) = sample(source, "甲");
+            let initial = caret_screen_y(&app);
+            for i in 1..=count {
+                enter(&mut app, ModifiersState::SHIFT);
+                let dy = caret_screen_y(&app) - initial;
+                assert!((dy - 21. * i as f32).abs() < 0.5, "{source:?} {i}: {dy}");
+            }
+            let target = next_y(&app);
+            check_first_input(&mut app, target);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn hard_break_before_a_joined_line_respects_parse_options() {
+    for source in ["甲\n乙", "甲\r\n乙"] {
+        let (mut app, dir) = sample(source, "甲");
+        app.settings_toggle(crate::layout::Setting::MarkdownPreserveLineBreaks);
+        settle(&mut app);
+        let target = next_y(&app) + 21.;
+        enter(&mut app, ModifiersState::SHIFT);
+        check_y(&app, target);
+        check_first_input(&mut app, target);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn continuation_hit_and_text_share_one_origin_across_containers() {
+    for source in [
+        "甲",
+        "甲\n乙",
+        "甲\n\n乙",
+        "- 甲",
+        "- 甲\n\n乙",
+        "- 甲\n- 乙",
+        "- 甲\n  子\n- 乙",
+        "1. 甲\n2. 乙",
+        "- [ ] 甲\n- [x] 乙",
+        "- 上\n  - 甲\n  - 乙",
+        "> 甲\n> 乙",
+        "> - 甲\n> - 乙",
+    ] {
+        for (n, preserve) in [(1, true), (2, true), (1, false), (2, false)] {
+            let (mut app, dir) = sample(source, "甲");
+            app.config.markdown_first_line_indent = Some(2);
+            if app.markdown_preserve_line_breaks() != preserve {
+                app.settings_toggle(crate::layout::Setting::MarkdownPreserveLineBreaks);
+            }
+            app.relayout();
+            settle(&mut app);
+            for _ in 0..n {
+                enter(&mut app, ModifiersState::SHIFT);
+            }
+            let at = app.live_caret_source().unwrap();
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+            let (x, y, h) = laid.caret_point(at).unwrap();
+            let empty = with_caret(&app);
+            assert_eq!(
+                laid.source_at(0., 0., laid.left() + x, y + h / 2.),
+                Some(at),
+                "{empty:?}"
+            );
+            app.insert_typed_text("字".into());
+            settle(&mut app);
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+            let (left, top, _) = laid.caret_point(at).unwrap();
+            let (right, _, _) = laid.caret_point(at + "字".len()).unwrap();
+            assert!(
+                (x - left).abs() < 0.5 && (y - top).abs() < 0.5 && right > left,
+                "{empty:?}: ({x}, {y}) -> ({left}..{right}, {top})"
+            );
+            named_key(&mut app, NamedKey::Backspace);
+            settle(&mut app);
+            assert_eq!(with_caret(&app), empty);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn hard_break_within_a_container_keeps_the_next_line_in_place() {
+    for source in ["> 甲\n> 乙", "- 甲\n  子\n- 乙", "- 甲\n  - 子\n- 乙"] {
+        let (mut app, dir) = sample(source, "甲");
+        let target = next_y(&app) + 21.;
+        enter(&mut app, ModifiersState::SHIFT);
+        check_y(&app, target);
+        check_first_input(&mut app, target);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

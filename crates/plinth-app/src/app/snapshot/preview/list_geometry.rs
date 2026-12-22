@@ -248,8 +248,8 @@ fn identical_list_sources_keep_distinct_geometry_across_repeated_undo() {
         let active = laid.block_at(0).unwrap();
         let inactive = laid.block_at(2).unwrap();
         assert!((active.height - inactive.height - step).abs() < 0.5);
-        assert_eq!(active.list_blank_slots().len(), 1);
-        assert!(inactive.list_blank_slots().is_empty());
+        assert_eq!(active.blank_slots().len(), 1);
+        assert!(inactive.blank_slots().is_empty());
         assert!((list_distance(app, '甲', '乙') - 2. * step).abs() < 0.5);
     };
     check(&app);

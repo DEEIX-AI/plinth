@@ -209,6 +209,15 @@ pub struct EditPlan {
     pub slide: bool,
 }
 
+/// 纯插入的逆操作。结构末尾和用户按回车的位置可能分处两行。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParagraphRetraction {
+    /// 只撤回实际插入的文本。
+    pub inserted: CharRange,
+    /// 还原插入前的选区，和历史撤销的落点一致。
+    pub restore: Selection,
+}
+
 /// 正文回车的编辑规划结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnterPlan {
@@ -721,12 +730,9 @@ pub fn plan_enter(
         Action::ParagraphBefore => Some(CharOffset(a)),
         // 硬换行末尾还没有正文时，解析器不会产生下一行。登记实际行首，复用撤销和重做。
         Action::LineBreak if shift && after.trim().is_empty() => {
-            text.rsplit_once('\n').and_then(|(_, prefix)| {
-                prefix
-                    .trim()
-                    .is_empty()
-                    .then(|| CharOffset(caret.0 - prefix.chars().count()))
-            })
+            // 引用前缀、列表缩进都属于容器，在源码行首登记同一个可写位置。
+            text.rsplit_once('\n')
+                .map(|(_, prefix)| CharOffset(caret.0 - prefix.chars().count()))
         }
         Action::ContinueBlock
         | Action::ListItem

@@ -42,7 +42,7 @@ pub enum KeyPlan {
     /// 纯净模式的行内删除，提交后需重算光标的折行归属。
     Inline(EditPlan),
     /// 收回刚创建的空段，成功后清掉本次回车记录。
-    Retract(CharRange),
+    Retract(ParagraphRetraction),
     /// 删除空的成对符号。
     Pair(Transaction),
     /// 单元格内换行。
@@ -142,7 +142,12 @@ impl<'a> KeyContext<'a> {
         }
         let line = self.rope.char_to_line(self.selection.head);
         let next = self.rope.try_line_to_byte(line + 1).ok()?;
-        if !leaf.leaf.contains(&next) || line_end(self.rope, line) != self.selection.head {
+        if !leaf.leaf.contains(&next)
+            || !self
+                .rope
+                .get_slice(self.selection.head..line_end(self.rope, line))
+                .is_some_and(|suffix| suffix.chars().all(|c| matches!(c, ' ' | '\t')))
+        {
             return None;
         }
         let underline = line_text(self.rope, line + 1);
@@ -309,8 +314,8 @@ impl<'a> KeyContext<'a> {
 pub struct DeleteOptions {
     /// 隐藏属性之后的正文起点（字符偏移）。
     pub body_start: Option<usize>,
-    /// 刚由本次回车插入的完整字符范围。
-    pub empty_paragraph: Option<Range<usize>>,
+    /// 仅在原地退格时有效的逆操作。
+    pub empty_paragraph: Option<ParagraphRetraction>,
     /// 隐藏语法时使用的解析配置。
     pub seamless: Option<plinth_markdown::ParseOptions>,
     /// 允许退格删除空的行内标记对。
@@ -368,8 +373,8 @@ impl KeyContext<'_> {
             if options.body_start.is_some_and(|start| head <= start) {
                 return Some(KeyPlan::Consume);
             }
-            if let Some(range) = &options.empty_paragraph {
-                return Some(KeyPlan::Retract(CharOffset::range(range.clone())));
+            if let Some(retract) = &options.empty_paragraph {
+                return Some(KeyPlan::Retract(retract.clone()));
             }
         }
         let source = self.source.as_ref()?;

@@ -15,10 +15,14 @@ fn live_state_tracks_editing_empty_paragraph_and_caret_anchor() {
     assert!(state.advance_followed(Some((1, 5, 2))));
 
     // 记录空段并在精确匹配时可收回。
-    state.remember_empty(1, 2, 10..12, 12);
+    let retract = ParagraphRetraction {
+        inserted: CharOffset::range(10..12),
+        restore: Selection::point(5),
+    };
+    state.remember_empty(1, 2, retract.clone(), 12);
     assert_eq!(
         state.matching_empty_paragraph(1, 2, Selection::point(12), false),
-        Some((10, 12, 12))
+        Some(retract)
     );
     assert_eq!(
         state.matching_empty_paragraph(1, 2, Selection::point(11), false),

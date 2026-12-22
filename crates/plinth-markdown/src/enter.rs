@@ -79,9 +79,9 @@ impl Marker<'_> {
         self.bullet[..self.bullet.len() - 1].parse().ok()
     }
 
-    /// 记号（连同空格、任务框）占的宽度（字节）：同一项的续行缩进到这里。
+    /// 任务框属于项内正文，计入它会把空行后的续文多缩进四格，变成代码块。
     fn width(&self) -> usize {
-        self.bullet.len() + self.gap.len() + if self.task { 4 } else { 0 }
+        self.bullet.len() + self.gap.len()
     }
 }
 

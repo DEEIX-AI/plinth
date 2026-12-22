@@ -32,42 +32,77 @@ impl Default for BlockLayoutOptions {
     }
 }
 
-/// 会话保留的项间段落。输入为后项的块内字节位置及所需间距，输出为该间距的块内顶边。
-/// 用后项定位，避免折叠容器、嵌套列表或相同内容的缓存复用导致错配。
+/// 可写行附着于真实块。项间空段替换项距，续行由原段落给出正文起点和底边。
 #[derive(Debug, Clone, Copy)]
-pub struct ListGap {
-    item: usize,
+pub struct BlockGap {
+    at: usize,
+    kind: GapKind,
     height: f32,
-    top: Option<f32>,
+    origin: Option<(f32, f32)>,
 }
 
-impl ListGap {
-    /// `item` 相对顶层块起点。每块内按 `item` 递增传入。
-    pub fn new(item: usize, height: f32) -> Self {
+#[derive(Debug, Clone, Copy, Hash)]
+enum GapKind {
+    BeforeItem,
+    AfterText {
+        end: usize,
+        next_end: usize,
+        join: bool,
+    },
+}
+
+impl BlockGap {
+    /// 后项相对顶层块的源码起点。
+    pub fn before_item(at: usize, height: f32) -> Self {
         Self {
-            item,
+            at,
+            kind: GapKind::BeforeItem,
             height,
-            top: None,
+            origin: None,
         }
     }
 
-    /// 缓存只取决于哪些项需要额外空间以及空间大小。绝对位置、光标和计算结果不参与。
+    /// 以原段落的源码范围定位。紧邻的下一段可能是暂时被空行断开的同一段正文。
+    pub fn after_text(
+        range: std::ops::Range<usize>,
+        next_end: usize,
+        join: bool,
+        height: f32,
+    ) -> Self {
+        Self {
+            at: range.start,
+            kind: GapKind::AfterText {
+                end: range.end,
+                next_end,
+                join,
+            },
+            height,
+            origin: None,
+        }
+    }
+
+    /// 缓存只取决于相对位置、归属和尺寸，不能混入排版结果。
     pub fn layout_key(hash: u64, gaps: &[Self]) -> u64 {
         if gaps.is_empty() {
             return hash;
         }
         memo::key(|h| {
             use std::hash::Hash;
-            ("list-paragraphs", hash).hash(h);
+            ("writable-rows", hash).hash(h);
             for gap in gaps {
-                (gap.item, gap.height.to_bits()).hash(h);
+                (gap.at, gap.kind, gap.height.to_bits()).hash(h);
             }
         })
     }
 
-    /// 如果该项实际参与了排版，返回间距的块内顶边。
-    pub fn top(self) -> Option<f32> {
-        self.top
+    /// 按块内原文顺序排列。
+    pub fn source(self) -> usize {
+        self.at
+    }
+
+    /// 若所在段落或列表项实际参与排版，返回块内正文左上角。
+    pub fn origin(self) -> Option<(f32, f32)> {
+        self.origin
     }
 }
 
@@ -81,8 +116,8 @@ pub struct Out {
     pub anchors: Vec<(String, f32)>,
     /// 比正文宽、可以横向滚动的表格与代码块。
     pub scrolls: Vec<Scroller>,
-    /// 按下一项位置排序的空段。
-    pub(crate) list_blanks: Vec<ListGap>,
+    /// 按块内源码起点排序的可写行。
+    pub(crate) blank_slots: Vec<BlockGap>,
     /// 显示原文的块中渲染结果的第一项和上边缘（相对块的左上角）。
     pub preview: Option<(u32, f32)>,
     /// 块级悬停源码按钮与顶部源码抽屉目标（坐标相对顶层块左上角）。
@@ -100,7 +135,7 @@ impl Default for Out {
             items: Vec::new(),
             anchors: Vec::new(),
             scrolls: Vec::new(),
-            list_blanks: Vec::new(),
+            blank_slots: Vec::new(),
             preview: None,
             source_targets: Vec::new(),
             patch: None,
@@ -111,17 +146,52 @@ impl Default for Out {
 
 impl Out {
     pub(super) fn item_gap(&mut self, item: &ListItem, top: f32) -> Option<f32> {
-        if self.list_blanks.is_empty() {
+        if self.blank_slots.is_empty() {
             return None;
         }
         let at = item.meta.as_ref()?.range.start;
-        let index = self
-            .list_blanks
-            .binary_search_by_key(&at, |g| g.item)
-            .ok()?;
-        let slot = &mut self.list_blanks[index];
-        slot.top = Some(top);
+        let index = self.blank_slots.binary_search_by_key(&at, |g| g.at).ok()?;
+        let slot = &mut self.blank_slots[index];
+        if !matches!(slot.kind, GapKind::BeforeItem) {
+            return None;
+        }
+        slot.origin = Some((0., top));
         Some(slot.height)
+    }
+
+    /// 返回段末续行占高和与下一段的连接关系。仅同一容器内相邻的正文可以共享行框。
+    pub(super) fn continuation(
+        &mut self,
+        block: &Block,
+        next: Option<&Block>,
+        x: f32,
+        top: f32,
+        line: f32,
+    ) -> (f32, bool) {
+        let Block::Paragraph(text) = block else {
+            return (0., false);
+        };
+        let i = self
+            .blank_slots
+            .partition_point(|gap| gap.at <= text.source);
+        let Some(slot) = i.checked_sub(1).map(|i| &mut self.blank_slots[i]) else {
+            return (0., false);
+        };
+        let GapKind::AfterText {
+            end,
+            next_end,
+            join,
+        } = slot.kind
+        else {
+            return (0., false);
+        };
+        if text.source >= end {
+            return (0., false);
+        }
+        slot.origin = Some((x, top));
+        let adjacent = matches!(next, Some(Block::Paragraph(after)) if after.source < next_end);
+        let shared = adjacent && join;
+        (slot.height - if shared { line } else { 0. }, adjacent)
     }
 }
 
@@ -180,7 +250,7 @@ impl Cx<'_, '_> {
         self.layout_block_with_gaps(block, width, env, raw, options, Vec::new())
     }
 
-    /// 排版含会话空段的块。没有可见空段时，列表只保留原有项距。
+    /// 排版含会话空段和续行的块。
     pub fn layout_block_with_gaps(
         &mut self,
         block: &Block,
@@ -188,11 +258,11 @@ impl Cx<'_, '_> {
         env: Env,
         raw: Option<&Raw>,
         options: BlockLayoutOptions,
-        list_blanks: Vec<ListGap>,
+        blank_slots: Vec<BlockGap>,
     ) -> LaidBlock {
         let mut out = Out {
             options,
-            list_blanks,
+            blank_slots,
             ..Out::default()
         };
         self.text.clear();
@@ -227,6 +297,11 @@ impl Cx<'_, '_> {
         }
         self.raw = None;
         self.drawer = None;
+        if !out.blank_slots.is_empty() {
+            flow.height += out
+                .continuation(block, None, 0., flow.height, self.body_line().height())
+                .0;
+        }
         LaidBlock::from_layout(
             flow.height,
             out,
