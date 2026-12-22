@@ -9,6 +9,7 @@ use std::io;
 use web_time::{Duration, Instant};
 
 use plinth_config::AutoSave;
+use plinth_editor::{Document, SaveConfirmation};
 use plinth_i18n::t;
 
 use super::*;
@@ -26,7 +27,7 @@ const AUTO_SAVE_DELAY: Duration = Duration::from_secs(15);
 /// Original files only follow idle time. Recovery copies have their own bounded timer.
 #[derive(Debug)]
 struct PendingSave {
-    revision: u64,
+    draft: SaveConfirmation,
     /// None after an attempt. A failed revision must not start a retry loop.
     due: Option<Instant>,
     /// Cleared after each scan so closed and clean documents can be dropped in one pass.
@@ -34,18 +35,18 @@ struct PendingSave {
 }
 
 impl PendingSave {
-    fn new(revision: u64, now: Instant) -> Self {
+    fn new(doc: &Document, now: Instant) -> Self {
         Self {
-            revision,
+            draft: doc.save_confirmation(),
             due: Some(now + AUTO_SAVE_DELAY),
             seen: false,
         }
     }
 
-    fn observe(&mut self, revision: u64, now: Instant) -> Option<Instant> {
+    fn observe(&mut self, doc: &Document, now: Instant) -> Option<Instant> {
         self.seen = true;
-        if self.revision != revision {
-            self.revision = revision;
+        if !self.draft.matches(doc) {
+            self.draft = doc.save_confirmation();
             self.due = Some(now + AUTO_SAVE_DELAY);
         }
         self.due
@@ -1213,10 +1214,7 @@ impl App {
 
     pub(in crate::app) fn reset_auto_save(&mut self) {
         self.auto_save_watch = Default::default();
-        self.disk
-            .saves
-            .again
-            .retain(|_, revision| revision.is_none());
+        self.disk.saves.again.retain(|_, draft| draft.is_none());
     }
 
     pub(crate) fn effective_auto_save(&self) -> AutoSave {
@@ -1230,7 +1228,7 @@ impl App {
     }
 
     pub(crate) fn auto_save_for(&self, doc: &plinth_editor::Document) -> AutoSave {
-        if doc.path.is_none() || self.is_recovered_draft(doc) {
+        if doc.path.is_none() || doc.is_recovered_draft() {
             return AutoSave::Off;
         }
         self.effective_auto_save()
@@ -1312,8 +1310,8 @@ impl App {
                 .auto_save_watch
                 .pending
                 .entry(doc.id)
-                .or_insert_with(|| PendingSave::new(doc.revision, now));
-            let Some(due) = timer.observe(doc.revision, now) else {
+                .or_insert_with(|| PendingSave::new(doc, now));
+            let Some(due) = timer.observe(doc, now) else {
                 continue;
             };
             // The next IME event wakes the loop. Do not spin on an expired deadline.
@@ -1493,7 +1491,9 @@ impl App {
                 let Some(doc) = self.editor.document(id) else {
                     return false;
                 };
-                self.disk.saves.queue(id, quiet.then_some(doc.revision));
+                self.disk
+                    .saves
+                    .queue(id, quiet.then(|| doc.save_confirmation()));
                 return true;
             }
             self.wait_for_save(id);

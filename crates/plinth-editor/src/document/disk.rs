@@ -480,7 +480,8 @@ impl Document {
 
     /// 仅筛选适合发起自动保存的文档。实际写入前仍需在工作区锁内核对正文。
     pub fn can_attempt_auto_save(&self) -> bool {
-        !self.disk_deleted
+        !self.is_recovered_draft()
+            && !self.disk_deleted
             && !self.in_conflict()
             && self.path.as_deref().is_some_and(|path| {
                 matches!(SaveDestination::metadata(path), Ok(Some(metadata))

@@ -259,6 +259,9 @@ impl Document {
     /// 同步读写、外部合入和后台保存只在接受磁盘结果时清除对应的提示。
     /// 保存位置由调用方决定，后台写出的版本可能已经不是当前稿。
     pub(super) fn finish_disk_sync(&mut self, mtime: Option<Stamp>, len: u64) {
+        if !self.is_dirty() {
+            self.recovered_revision = None;
+        }
         self.disk_mtime = mtime;
         self.disk_len = len;
         self.cancel_overwrite();
@@ -276,8 +279,8 @@ impl Document {
             .rope()
             .filter(|_| self.encoding.writable())
             .map(Rope::to_string);
-        self.finish_disk_sync(metadata.modified, metadata.len);
         self.history.mark_saved();
+        self.finish_disk_sync(metadata.modified, metadata.len);
     }
 
     /// 接受外部原文不代表当前稿已保存。仅元数据变动时保留原保存位置。

@@ -185,3 +185,39 @@ fn empty_repeated_and_mid_cell_breaks_have_real_caret_rows() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn live_input_waits_for_ime_and_preserves_a_concurrent_disk_edit() {
+    let (mut app, dir) = sample("起", "起");
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.auto_save = Some(plinth_config::AutoSave::AfterDelay);
+    app.config.insert_final_newline = Some(true);
+    app.focus = Focus::Editor;
+    let path = dir.join("LIVE.md");
+    let now = web_time::Instant::now();
+    app.on_ime(Ime::Commit("风".into()));
+    let due = app.auto_save_tick(now).unwrap();
+    app.on_ime(Ime::Preedit("le".into(), Some((2, 2))));
+    app.auto_save_tick(due);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "起");
+    app.on_ime(Ime::Commit("了".into()));
+    let next = app.auto_save_tick(due).unwrap();
+    assert!(next > due);
+    app.auto_save_tick(next);
+    app.wait_for_saves();
+    settle(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "起风了\n");
+    assert_eq!(with_caret(&app), "起风了|\n");
+    combination_matrix::assert_parsed_matches_full(&app);
+
+    app.on_ime(Ime::Commit("。".into()));
+    let due = app.auto_save_tick(next).unwrap();
+    std::fs::write(&path, "external change\n").unwrap();
+    app.auto_save_tick(due);
+    app.wait_for_saves();
+    app.save_active();
+    app.wait_for_saves();
+    assert!(app.active_conflict().is_some());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "external change\n");
+    assert_eq!(with_caret(&app), "起风了。|\n");
+}

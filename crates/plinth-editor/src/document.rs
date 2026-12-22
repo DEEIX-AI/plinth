@@ -522,6 +522,8 @@ pub struct Document {
     pub reading: Option<Reading>,
     /// 文本每变化一次加 1，搜索结果等缓存据此判断是否失效。
     pub revision: u64,
+    /// 跟随文档跨窗口移动。恢复本身不能授权把草稿自动写回原件。
+    recovered_revision: Option<u64>,
     /// 滚动位置的首行（行，从 0 起，可以是小数，用于平滑滚动）。
     pub scroll_line: f64,
     /// 横向滚动的偏移（像素）。
@@ -662,6 +664,7 @@ impl Document {
             title: None,
             reading: None,
             revision: 0,
+            recovered_revision: None,
             scroll_line: 0.0,
             scroll_x: 0.0,
             extra: Default::default(),
@@ -1187,6 +1190,11 @@ impl Document {
         self.disk_mtime
     }
 
+    /// 恢复后，正文尚未再次编辑且未手动保存。
+    pub fn is_recovered_draft(&self) -> bool {
+        self.recovered_revision == Some(self.revision)
+    }
+
     /// 恢复备份中上次未保存的内容，返回备份写入后磁盘文件是否被外部修改；无法恢复时返回 `None`。
     ///
     /// 调用前文档应已按磁盘上当前的内容打开。恢复时把内容替换为 `text`，记为一次修改，⌘Z 可回到
@@ -1226,6 +1234,7 @@ impl Document {
             self.disk_base = None;
             self.conflict = true;
         }
+        self.recovered_revision = self.is_dirty().then_some(self.revision);
         Some(changed && self.is_dirty())
     }
 

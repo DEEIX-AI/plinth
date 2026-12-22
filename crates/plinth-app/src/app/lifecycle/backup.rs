@@ -51,8 +51,6 @@ pub(crate) struct BackupJob {
 /// 热退出备份的运行状态。
 #[derive(Default)]
 pub struct BackupState {
-    /// Recovery reopens drafts for review. Only a new edit or explicit save may publish them.
-    restored: HashMap<DocumentId, u64>,
     /// 存放备份的目录（状态文件旁边的 `backups` 目录）。
     ///
     /// 基准测量和测试中为 `None`：不备份，退出时仍然询问。
@@ -456,10 +454,6 @@ impl App {
         self.backup.lock = Some(lock);
     }
 
-    pub(in crate::app) fn is_recovered_draft(&self, doc: &plinth_editor::Document) -> bool {
-        self.backup.restored.get(&doc.id) == Some(&doc.revision)
-    }
-
     /// 记录刚恢复的文档已有备份，不需要立即重写；对磁盘上的文件在此期间被修改过的文档，提示用户。
     pub(crate) fn adopt_restored(&mut self, restored: Restored) {
         self.disk.loads.text_scrolls.extend(
@@ -485,7 +479,6 @@ impl App {
                     .names
                     .insert(id, name.to_string_lossy().into_owned());
             }
-            self.backup.restored.insert(id, doc.revision);
             self.backup.written.insert(id, written);
         }
         let mut warnings = Vec::new();
@@ -564,9 +557,7 @@ impl App {
                 }
                 continue;
             }
-            if self.closing.quit_requested
-                && self.closing.quit_discard.contains(&(id, doc.revision))
-            {
+            if self.closing.quit_requested && self.closing.discarded(doc) {
                 continue;
             }
             if !force
@@ -591,7 +582,6 @@ impl App {
 
         // 已关闭的标签：删除其备份，并清除名称记录。
         let open: HashSet<DocumentId> = self.editor.documents.iter().map(|d| d.id).collect();
-        self.backup.restored.retain(|id, _| open.contains(id));
         let closed: Vec<DocumentId> = self
             .backup
             .written
@@ -845,13 +835,13 @@ impl App {
     /// `kept` 中的备份留到下次启动时恢复。
     pub(super) fn quit_backups(&mut self) {
         let mut kept = self.backup.kept.take().unwrap_or_default();
-        for &(id, revision) in &self.closing.quit_discard {
+        for choice in &self.closing.quit_discard {
             if self
                 .editor
-                .document(id)
-                .is_some_and(|d| d.revision == revision)
+                .document(choice.id)
+                .is_some_and(|doc| choice.matches(doc))
             {
-                kept.remove(&id);
+                kept.remove(&choice.id);
             }
         }
         let gone: Vec<DocumentId> = self
@@ -876,7 +866,6 @@ impl App {
     pub(super) fn leave_backups_on_disk(&mut self) {
         self.collect_backups(true);
         self.backup.written.clear();
-        self.backup.restored.clear();
         self.backup.names.clear();
         self.backup.kept = None;
         self.backup.due = None;

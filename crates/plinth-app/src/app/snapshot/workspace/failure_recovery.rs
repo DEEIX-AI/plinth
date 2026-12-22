@@ -384,3 +384,118 @@ fn io_policy_backup_refreshes_encoding_when_text_did_not_change() {
     assert_eq!(drafts(&next), ["mine base\n"]);
     assert_eq!(next.editor.active().unwrap().encoding, Encoding::Utf8Bom);
 }
+
+#[test]
+fn recovery_guard_follows_a_draft_to_another_window() {
+    let (note, root) = note_and_root("transfer-recovery");
+    drop(folderless_draft(&root, &note, "draft "));
+    let mut source = recover(&root);
+    let id = source.editor.active().unwrap().id;
+    let moved = source.take_or_copy_tab_for_window(id, false).unwrap();
+    let mut target = blank_app(false);
+    target.config.auto_save = Some(plinth_config::AutoSave::AfterDelay);
+    target.config.save_on_switch = Some(true);
+    let new_id = target.receive_transferred_tab(moved).unwrap();
+    let now = web_time::Instant::now();
+    target.auto_save_tick(now);
+    target.auto_save_tick(now + std::time::Duration::from_secs(90));
+    target.new_tab();
+    target.wait_for_saves();
+    assert_eq!(fs::read(&note).unwrap(), b"base\n");
+    assert!(target.editor.document(new_id).unwrap().is_dirty());
+    target.save_by_id(new_id);
+    target.wait_for_saves();
+    assert_eq!(fs::read(note).unwrap(), b"draft base\n");
+}
+
+#[test]
+fn closing_save_rechecks_edits_before_writing_the_original() {
+    let (note, root) = note_and_root("stale-save");
+    let mut app = folderless_draft(&root, &note, "before ");
+    app.config.hot_exit = Some(false);
+    app.request_quit();
+    assert!(app.closing.prompt.is_some());
+    app.run(Command::Insert("after ".into()));
+    app.answer_save_prompt(SaveChoice::Save);
+    assert_eq!(fs::read(&note).unwrap(), b"base\n");
+    assert!(!app.closing.quit_requested && app.closing.prompt.is_some());
+    app.answer_save_prompt(SaveChoice::Save);
+    assert_eq!(fs::read(note).unwrap(), b"before after base\n");
+    assert!(app.closing.quit_requested);
+}
+
+#[test]
+fn closing_save_as_rechecks_the_draft_before_creating_a_file() {
+    let (note, _) = note_and_root("save-as-changed");
+    let dest = note.with_file_name("draft.md");
+    let mut app = blank_app(false);
+    app.new_file();
+    app.run(Command::Insert("before".into()));
+    let id = app.editor.active().unwrap().id;
+    app.close_tabs(vec![id]);
+    app.answer_save_prompt(SaveChoice::Save);
+    assert!(app.closing.continuation.is_some());
+    app.run(Command::Insert(" after".into()));
+    app.on_picked(Pick::SaveAs(id), Some(dest.clone()));
+    assert!(!dest.exists());
+    assert!(app.closing.prompt.is_some());
+    assert_eq!(drafts(&app), ["before after"]);
+    app.answer_save_prompt(SaveChoice::Save);
+    app.on_picked(Pick::SaveAs(id), Some(dest.clone()));
+    assert_eq!(fs::read_to_string(dest).unwrap(), "before after");
+    assert!(app.editor.document(id).is_none());
+}
+
+#[test]
+fn closing_discard_rechecks_a_pending_encoding_change() {
+    let (note, root) = note_and_root("stale-discard-encoding");
+    let mut app = folderless_draft(&root, &note, "draft ");
+    app.config.hot_exit = Some(false);
+    app.request_quit();
+    assert!(app.closing.prompt.is_some());
+    assert!(
+        app.editor
+            .active_mut()
+            .unwrap()
+            .set_save_encoding(plinth_editor::Encoding::Utf8Bom)
+    );
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(!app.closing.quit_requested && app.closing.prompt.is_some());
+    assert_eq!(drafts(&app), ["draft base\n"]);
+    assert_eq!(fs::read(note).unwrap(), b"base\n");
+}
+
+#[test]
+fn unrelated_save_as_cannot_consume_a_pending_close() {
+    let (note, _) = note_and_root("unrelated-save-as");
+    let mut app = blank_app(false);
+    app.open_path(&note);
+    let other = app.editor.active().unwrap().id;
+    app.new_file();
+    app.run(Command::Insert("draft".into()));
+    let id = app.editor.active().unwrap().id;
+    app.close_tabs(vec![id]);
+    app.answer_save_prompt(SaveChoice::Save);
+    assert!(app.closing.continuation.is_some());
+    app.on_picked(Pick::SaveAs(other), None);
+    assert!(app.closing.continuation.is_some());
+    app.on_picked(Pick::SaveAs(id), None);
+    assert!(app.closing.continuation.is_none());
+    assert!(app.editor.document(id).unwrap().is_dirty());
+}
+
+#[test]
+fn closing_save_as_does_not_publish_a_draft_undone_while_choosing_a_path() {
+    let (note, _) = note_and_root("undo-save-as");
+    let dest = note.with_file_name("draft.md");
+    let mut app = blank_app(false);
+    app.new_file();
+    app.run(Command::Insert("draft".into()));
+    let id = app.editor.active().unwrap().id;
+    app.close_tabs(vec![id]);
+    app.answer_save_prompt(SaveChoice::Save);
+    app.run(Command::Undo);
+    assert!(!app.editor.document(id).unwrap().is_dirty());
+    app.on_picked(Pick::SaveAs(id), Some(dest.clone()));
+    assert!(!dest.exists());
+}
