@@ -1,4 +1,4 @@
-## 0.1.1 · 2026-12-21
+## 0.1.1 · 2026-12-22
 
 On Plinth 0.1.0 stable, check for updates on the Stable channel. If you use 0.0.x or a 0.1.0 beta, save your work, quit Plinth and manually install the matching package once. Keep your settings and workspaces.
 
@@ -10,12 +10,14 @@ On Plinth 0.1.0 stable, check for updates on the Stable channel. If you use 0.0.
 
 ### ⚡ Optimization
 
+- Scrolling through large Markdown documents with many headings or links is smoother. On macOS, scrolling follows the refresh rate of the current display.
 - Remote images now stay blocked by default. Plinth keeps your explicit preference. Click a placeholder to open settings or retry a failed load.
 - New profiles save pasted images in an `assets/` subfolder beside the document. Existing profiles keep their settings and files stay in place.
 - An update action appears in the main window when a new version is available. Supported platforms can prepare updates in the background. Plinth checks for unsaved edits and file conflicts before restarting.
 
 ### 🐛 Fixed
 
+- Pressing Enter in an empty note now moves the caret by one paragraph, even with a custom font size or line spacing.
 - In Live Preview, pressing Enter twice to leave a list now leaves a blank line for typing. The next paragraph stays in place, and moving the caret no longer changes paragraph spacing.
 - Keep the caret steady when typing. Toggling a task checkbox, undoing or redoing it preserves the selection and scroll position.
 - Resume typing after leaving source or split view. Pressing Enter in a nested list keeps its children at the correct level.

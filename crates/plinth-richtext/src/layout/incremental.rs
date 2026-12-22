@@ -427,6 +427,7 @@ impl Laid {
         // 就地更新原文范围、行号与空行偏移表。
         self.ranges.clone_from(&parsed.ranges);
         shift_ranges_for_live(&mut self.ranges, parsed.len, input.rope, live);
+        self.ordered_ranges = Self::ordered_prefix(&self.ranges);
         self.lines.clone_from(&parsed.lines);
         self.blanks.commit_edit(
             &blank_shifts,

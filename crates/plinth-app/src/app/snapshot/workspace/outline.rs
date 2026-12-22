@@ -446,3 +446,45 @@ fn crossing_the_rail_does_not_capture_a_checkbox_click() {
     assert_ne!(app.editor.active().unwrap().selection.head, head);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn scroll_pacing_outline_tracks_viewport_and_keeps_keyboard_selection() {
+    let dir = sample_folder("outline-scroll-pacing");
+    let path = dir.join("headings.md");
+    let mut text = String::from("Intro[^a]\n\n[^a]: footnote\n\n");
+    let mut headings = Vec::new();
+    for i in 0..120 {
+        headings.push(text.len());
+        text.push_str(&format!("## 第 {i} 节\n\nBody text.\n\n"));
+    }
+    std::fs::write(&path, text).unwrap();
+    let mut app = app_with(&path, false);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    settle(&mut app);
+    assert_eq!(app.panels.outline.items.len(), headings.len());
+    let max = app.preview.markdown.max_scroll();
+    assert!(max > 0.0);
+    for y in [0.0, max * 0.25, max * 0.9, max, max * 0.5, 0.0] {
+        app.scroll_markdown_to(y);
+        paint(&mut app);
+        let md = &app.preview.markdown;
+        let laid = md.session.layout.as_ref().unwrap();
+        let probe = md.scroll()
+            + if md.scroll() >= md.max_scroll() - 1.0 {
+                md.area.h * 0.5
+            } else {
+                24.0
+            };
+        let expected = headings
+            .iter()
+            .take_while(|&&byte| laid.content_y(laid.source_top(byte).unwrap()).max(0.0) <= probe)
+            .count()
+            .saturating_sub(1);
+        assert_eq!(app.outline_current(), Some(expected));
+    }
+    app.panels.outline.selected = Some(17);
+    assert_eq!(app.outline_highlight(), Some(17));
+    app.set_preview_mode(plinth_editor::PreviewMode::Source);
+    settle(&mut app);
+    assert_eq!(app.outline_current(), Some(0));
+}

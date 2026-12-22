@@ -35,7 +35,7 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
                 app.hits.outline.clear();
                 return;
             }
-            app.reveal_outline_current();
+            app.reveal_outline_current(active);
             let show_pin = app.panels.outline.dock_hovered;
             frame.within(clip, |frame| {
                 draw_heading_list(app, frame, rect, true, show_pin, active, &mut hits);
@@ -60,7 +60,7 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
                 return;
             }
             if app.panels.outline.popover_open {
-                app.reveal_outline_current();
+                app.reveal_outline_current(active);
             }
             let slide_x = (1.0 - t) * -6.0;
             let rect = Rect::new(base_rect.x + slide_x, base_rect.y, base_rect.w, base_rect.h);

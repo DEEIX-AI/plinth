@@ -182,22 +182,20 @@ pub(super) fn hit_content(
 }
 
 /// 将任意原文区间 `range` 投影为内容坐标系下的正文高亮矩形列表，并追加到 `rects`。
-pub(super) fn append_mark_rects(
-    blocks: &[(u64, Arc<LaidBlock>)],
-    tops: &[f32],
-    ranges: &[Range<usize>],
-    range: Range<usize>,
-    shift: &impl Fn(usize, usize) -> (f32, Option<Rect>),
-    rects: &mut Vec<Rect>,
-) {
-    for (block_idx, block_range) in ranges.iter().enumerate() {
+fn append_mark_rects(layout: &Laid, range: Range<usize>, rects: &mut Vec<Rect>) {
+    for block_idx in crate::mapping::source_candidates(
+        &layout.ranges,
+        layout.ordered_ranges,
+        range.start..=range.end,
+    ) {
+        let block_range = &layout.ranges[block_idx];
         if block_range.end <= range.start || block_range.start >= range.end {
             continue;
         }
-        let Some((_, laid)) = blocks.get(block_idx) else {
+        let Some((_, laid)) = layout.blocks.get(block_idx) else {
             continue;
         };
-        let top = tops[block_idx];
+        let top = layout.tops[block_idx];
         for (k, item) in laid.items().iter().enumerate() {
             let Item::Text {
                 x: ix_raw,
@@ -218,7 +216,7 @@ pub(super) fn append_mark_rects(
             if a >= b {
                 continue;
             }
-            let ix = *ix_raw - shift(block_idx, k).0;
+            let ix = *ix_raw - layout.shift(block_idx, k).0;
             let (left, right) = span.visual_range(a, b);
             let x = ix + left;
             let w = right - left;
@@ -369,15 +367,25 @@ impl Laid {
 
     /// 查找原文字节所属的显示块。脚注的显示顺序与原文不同。
     pub fn block_at_source(&self, source: usize) -> Option<usize> {
-        self.ranges
-            .iter()
-            .rposition(|range| range.contains(&source))
-            .or_else(|| {
-                self.ranges
-                    .iter()
-                    .rposition(|range| !range.is_empty() && range.end == source)
-            })
-            .or_else(|| self.ranges.iter().rposition(|range| range.end == source))
+        let mut end = None;
+        let mut empty = None;
+        for i in
+            crate::mapping::source_candidates(&self.ranges, self.ordered_ranges, source..=source)
+                .rev()
+        {
+            let r = &self.ranges[i];
+            if r.contains(&source) {
+                return Some(i);
+            }
+            if r.end == source {
+                if r.is_empty() {
+                    empty.get_or_insert(i);
+                } else {
+                    end.get_or_insert(i);
+                }
+            }
+        }
+        end.or(empty)
     }
 
     /// Position and hit height of an explicit blank row.
@@ -403,14 +411,7 @@ impl Laid {
             return Vec::new();
         }
         let mut rects = self.blank_selection_rects(range.start, range.end);
-        append_mark_rects(
-            &self.blocks,
-            &self.tops,
-            &self.ranges,
-            range,
-            &|block, item| self.shift(block, item),
-            &mut rects,
-        );
+        append_mark_rects(self, range, &mut rects);
         rects
     }
 
@@ -422,9 +423,8 @@ impl Laid {
     /// Whether a byte begins an actual glyph in the visible source mapping.
     pub(crate) fn shows_source(&self, source: usize) -> bool {
         let Some(block) = self
-            .ranges
-            .iter()
-            .rposition(|range| range.contains(&source))
+            .block_at_source(source)
+            .filter(|&i| self.ranges[i].contains(&source))
         else {
             return false;
         };
@@ -503,7 +503,10 @@ impl Laid {
         if let Some(point) = self.blank_point(source) {
             return Some(point);
         }
-        let block = self.block_at_source(source)?;
+        self.point_in_block(self.block_at_source(source)?, source, upstream)
+    }
+
+    fn point_in_block(&self, block: usize, source: usize, upstream: bool) -> Option<Point> {
         let source = source - self.ranges[block].start;
         // 超大块通过原位修补索引先查局部项窗口（O(log N)），未命中时再回退全块扫描。
         if let Some(win) = self.blocks[block].1.source_item_window(source)
@@ -557,12 +560,17 @@ impl Laid {
 
     /// 原文第 `byte` 个字节所在行或块的上边缘（含留白），用于定位跳转。
     pub fn source_top(&self, byte: usize) -> Option<f32> {
-        let block_top = self
-            .ranges
-            .partition_point(|range| range.start <= byte)
-            .checked_sub(1)
+        // 大纲每帧会查询多个标题。复用块位置，避免二次查找或覆盖编辑光标缓存。
+        let block = self.block_at_source(byte);
+        let block_top = block
+            .or_else(|| {
+                self.ranges[..self.ordered_ranges]
+                    .partition_point(|range| range.start <= byte)
+                    .checked_sub(1)
+            })
             .map(|i| self.tops[i] + self.pad);
-        self.caret_point(byte)
+        self.blank_point(byte)
+            .or_else(|| self.point_in_block(block?, byte, self.drawn_upstream == Some(byte)))
             .map(|(_, top, height)| match block_top {
                 Some(bt) if top - bt <= height * 0.35 => bt,
                 _ => top,

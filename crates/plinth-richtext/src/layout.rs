@@ -54,6 +54,8 @@ pub struct Laid {
     lines: Vec<usize>,
     /// 各顶层块在原文中的字节范围（见 `Markdown::ranges`），预览与原文互相定位用。
     ranges: Vec<std::ops::Range<usize>>,
+    /// 可二分查找的有序前缀长度，实时编辑替换区间后也要重新确定。
+    ordered_ranges: usize,
     /// 块间与文末可编辑空行槽位集合。
     blanks: BlankGaps,
     /// 文末虚拟段落的缩进和相对正文底部的光标上边距。
@@ -270,6 +272,23 @@ impl Laid {
             .zip(&self.tops)
             .enumerate()
             .map(|(i, ((_, block), &top))| (i, top, block.as_ref()))
+    }
+
+    /// 枚举与视口相交的块，包含恰好接触上、下边缘的块，供悬停控件命中测试。
+    pub fn visible_blocks(
+        &self,
+        origin: f32,
+        top: f32,
+        bottom: f32,
+    ) -> impl Iterator<Item = (usize, f32, &LaidBlock)> {
+        let first = self
+            .tops
+            .partition_point(|&y| origin + y < top)
+            .saturating_sub(1);
+        self.iter_blocks()
+            .skip(first)
+            .take_while(move |&(_, y, _)| origin + y <= bottom)
+            .filter(move |&(_, y, block)| origin + y + block.height >= top)
     }
 
     /// 返回第 `index` 个顶层块的排版结果。

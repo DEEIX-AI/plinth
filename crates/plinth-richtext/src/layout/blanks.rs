@@ -452,20 +452,27 @@ impl BlankGaps {
         }
         let (_, body_height) = line_box(0.0, base);
         let mut rects = Vec::new();
-        for gap in &self.gaps {
+        // 空行槽按原文排列。与定位光标相同，从可能覆盖 from 的那一段开始。
+        let first = self
+            .gaps
+            .partition_point(|gap| self.slice_for(gap)[0] < from)
+            .saturating_sub(1);
+        for gap in &self.gaps[first..] {
             let slice = self.slice_for(gap);
             let Some((&end, starts)) = slice.split_last() else {
                 continue;
             };
-            if end <= from || starts[0] >= to {
+            if starts[0] >= to {
+                break;
+            }
+            if end <= from {
                 continue;
             }
-            for (stop, &row) in gap.stops.iter().enumerate() {
+            let start = gap.stops.partition_point(|&row| slice[row + 1] <= from);
+            let end = gap.stops.partition_point(|&row| starts[row] < to);
+            for stop in start..end {
+                let row = gap.stops[stop];
                 let row_start = starts[row];
-                let row_next = slice[row + 1];
-                if to <= row_start || from >= row_next {
-                    continue;
-                }
                 let cols = gap.rows[row].cols;
                 let text_end = row_start + cols;
                 let a = from.saturating_sub(row_start).min(cols);

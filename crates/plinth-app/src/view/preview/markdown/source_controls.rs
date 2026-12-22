@@ -15,13 +15,6 @@ const BTN_INSET: f32 = 8.0;
 const MIN_IMG_W: f32 = 32.0;
 const MIN_IMG_H: f32 = 28.0;
 
-fn safe_byte_slice(rope: &ropey::Rope, range: std::ops::Range<usize>) -> Option<String> {
-    if range.is_empty() {
-        return None;
-    }
-    rope.get_byte_slice(range).map(|s| s.to_string())
-}
-
 /// 收集当前帧可见的所有悬停/抽屉目标（排版块目标 + 图片 + 原始 HTML 块）。
 pub(super) fn collect_source_targets(
     md: &MarkdownPreview,
@@ -36,11 +29,8 @@ pub(super) fn collect_source_targets(
     let open_range = md.source_drawer.as_ref().map(|d| d.range.clone());
     let parsed = md.session.parsed.as_ref();
     let mut covered_blocks: Vec<usize> = Vec::new();
-    for (i, top_rel, block) in laid.iter_blocks() {
+    for (i, top_rel, block) in laid.visible_blocks(origin_y, area.y, area.bottom()) {
         let top = origin_y + top_rel;
-        if top > area.bottom() || top + block.height < area.y {
-            continue;
-        }
         let Some(br) = laid.block_range(i) else {
             continue;
         };
@@ -169,14 +159,11 @@ pub(super) fn collect_source_targets(
 
     // 补充原始 HTML 块（排除 `<details>`、YAML 属性面板和已有整块目标）。
     if let (Some(parsed), Some(rope)) = (md.session.parsed.as_ref(), rope) {
-        for (i, top_rel, block) in laid.iter_blocks() {
+        for (i, top_rel, block) in laid.visible_blocks(origin_y, area.y, area.bottom()) {
             if covered_blocks.contains(&i) {
                 continue;
             }
-            if matches!(
-                block,
-                _ if i == 0 && parsed.properties.is_some()
-            ) {
+            if i == 0 && parsed.properties.is_some() {
                 continue;
             }
             if matches!(
@@ -191,19 +178,17 @@ pub(super) fn collect_source_targets(
                 continue;
             }
             let top = origin_y + top_rel;
-            if top > area.bottom() || top + block.height < area.y {
-                continue;
-            }
             let Some(br) = laid.block_range(i) else {
                 continue;
             };
-            let Some(text) = safe_byte_slice(rope, br.clone()) else {
+            let Some(slice) = rope.get_byte_slice(br.clone()) else {
                 continue;
             };
-            let trimmed = text.trim_start();
-            if !trimmed.starts_with('<') {
+            if slice.chars().find(|c| !c.is_whitespace()) != Some('<') {
                 continue;
             }
+            let text = slice.to_string();
+            let trimmed = text.trim_start();
             if trimmed
                 .get(..8)
                 .is_some_and(|p| p.eq_ignore_ascii_case("<details"))
@@ -212,9 +197,9 @@ pub(super) fn collect_source_targets(
             }
             // 仅将解析为非正文、非表格叶子的真正 HTML 块视为 Html，排除以 `<kbd>`/`<u>`/`<https://...>` 开头的普通段落。
             let html_start = br.start + (text.len() - trimmed.len());
-            if !parsed.leaves.iter().any(|l| {
-                !l.prose && !l.table && l.range.start <= html_start && html_start < l.range.end
-            }) {
+            if !plinth_richtext::leaf_at_or_before(parsed, html_start)
+                .is_some_and(|l| !l.prose && !l.table && l.range.contains(&html_start))
+            {
                 continue;
             }
             // 纯 `<img>` / `<picture>` 单图段落交给 Image 目标，不重复添加 Html `[</>]`。
@@ -259,10 +244,8 @@ fn resolve_range(
         return s..e;
     }
     if let Some(md) = parsed
-        && let Some(leaf) = md
-            .leaves
-            .iter()
-            .find(|l| l.range.start <= s && s < l.range.end && l.range.end <= block_range.end)
+        && let Some(leaf) = plinth_richtext::leaf_at_or_before(md, s)
+            .filter(|l| l.range.contains(&s) && l.range.end <= block_range.end)
     {
         return leaf.range.clone();
     }

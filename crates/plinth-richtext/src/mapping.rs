@@ -12,6 +12,19 @@ use plinth_core::Selection;
 use plinth_markdown::{self as markdown, LeafRange, Markdown};
 use ropey::{Rope, RopeSlice};
 
+/// 正文区间的起点和终点均递增。保留边界上相邻的候选块，调用方分别处理
+/// 半开区间、行末与空块。重排到文末的脚注仍按显示顺序参与查找。
+pub(crate) fn source_candidates(
+    ranges: &[Range<usize>],
+    ordered: usize,
+    query: std::ops::RangeInclusive<usize>,
+) -> impl DoubleEndedIterator<Item = usize> {
+    let body = &ranges[..ordered];
+    let start = body.partition_point(|r| r.end < *query.start());
+    let end = body.partition_point(|r| r.start <= *query.end());
+    (start..end).chain(ordered..ranges.len())
+}
+
 /// 可编辑的预览中显示原文的块的缓存键；各字段均不变时沿用上一次的排版。
 pub type LiveKey = (usize, Range<usize>, u64, Option<usize>, String);
 
@@ -446,16 +459,19 @@ impl<'a> SourceBridge<'a> {
             quote > 0 && text[quote..].trim().is_empty()
         };
         let block_of = |at: usize| {
-            self.parsed
-                .ranges
-                .iter()
-                .rposition(|r| r.contains(&at))
-                .or_else(|| {
-                    self.parsed
-                        .ranges
-                        .iter()
-                        .rposition(|r| r.start == at && r.end == at)
-                })
+            let ranges = &self.parsed.ranges;
+            let ordered = self.parsed.blank_rows.before_len().min(ranges.len());
+            let mut empty = None;
+            for i in source_candidates(ranges, ordered, at..=at).rev() {
+                let r = &ranges[i];
+                if r.contains(&at) {
+                    return Some(i);
+                }
+                if r.is_empty() && r.start == at {
+                    empty.get_or_insert(i);
+                }
+            }
+            empty
         };
         let prev = i.checked_sub(1).map(|k| &self.parsed.leaves[k]);
         let next = self.parsed.leaves.get(i);
@@ -939,6 +955,27 @@ pub fn sentence_char_range(rope: &Rope, caret_char: usize) -> Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scroll_pacing_source_lookup_only_visits_neighbors_and_reordered_tail() {
+        let count = 200_000;
+        let mut ranges: Vec<_> = (0..count).map(|i| 4 * i..4 * i + 4).collect();
+        ranges.extend([5..8, 0..3]);
+        for at in [0, 1, 4, 8, 400_000, 799_999, 800_000, 800_001] {
+            let candidates: Vec<_> = source_candidates(&ranges, count, at..=at).collect();
+            assert!(candidates.len() <= 4, "{at}");
+            let expected: Vec<_> = (0..ranges.len())
+                .filter(|&i| ranges[i].contains(&at) || ranges[i].end == at)
+                .collect();
+            assert_eq!(
+                candidates
+                    .into_iter()
+                    .filter(|&i| ranges[i].contains(&at) || ranges[i].end == at)
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn change_map_tracks_insert_delete_and_replace_positions() {

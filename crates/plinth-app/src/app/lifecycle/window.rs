@@ -146,6 +146,11 @@ impl App {
             window.set_visible(false);
         }
         self.window.hidden = true;
+        // 最后一个窗口可能留在程序坞等待重开，隐藏时就释放屏幕监听和刷新线程。
+        #[cfg(target_os = "macos")]
+        {
+            self.frame.display_link = None;
+        }
         self.update_foreground(false);
         self.set_occluded(true);
     }
@@ -308,6 +313,10 @@ impl App {
     pub(crate) fn detach_window(&mut self) {
         if self.opening.glyphs_from.is_none() {
             self.opening.glyphs_from = self.shared_glyphs();
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            self.frame.display_link = None;
         }
         self.window.handle = None;
         self.frame.renderer = None;
@@ -626,6 +635,8 @@ impl App {
             self.load_active_in_background();
         }
         self.restore_hidden_frame();
+        #[cfg(target_os = "macos")]
+        self.refresh_display_link();
         // 关着时系统当它看不见；显示之前先画好一帧，不等 `Occluded(false)`。
         self.set_occluded(false);
         self.relayout();
@@ -634,6 +645,21 @@ impl App {
         if let Some(window) = &self.window.handle {
             window.set_visible(true);
             window.focus_window();
+        }
+    }
+
+    /// 创建、重开、换屏时用同一次查询同步刷新回调和绘制失败后的重试间隔。
+    #[cfg(target_os = "macos")]
+    pub(super) fn refresh_display_link(&mut self) {
+        let Some(window) = &self.window.handle else {
+            return;
+        };
+        let rate = refresh_rate(window);
+        self.frame.frame_interval = timer_interval(rate);
+        if let Some(link) = &mut self.frame.display_link {
+            link.refresh_display(window, rate);
+        } else {
+            self.frame.display_link = crate::macos::DisplayLink::new(window, rate);
         }
     }
 
@@ -658,12 +684,32 @@ impl App {
 ///
 /// 查询不到刷新率，或刷新率低于 30 Hz 时按 60 Hz 计算。
 pub(in crate::app) fn frame_interval(window: &Window) -> Duration {
-    let millihertz = window
+    timer_interval(refresh_rate(window))
+}
+
+fn refresh_rate(window: &Window) -> Option<u32> {
+    window
         .current_monitor()
         .and_then(|m| m.refresh_rate_millihertz())
-        .filter(|&mhz| mhz >= 30_000)
-        .unwrap_or(60_000);
+}
+
+fn timer_interval(rate: Option<u32>) -> Duration {
+    let millihertz = rate.filter(|&mhz| mhz >= 30_000).unwrap_or(60_000);
     Duration::from_micros(1_000_000_000 / u64::from(millihertz))
+}
+
+#[test]
+fn scroll_pacing_timer_tracks_display_and_keeps_the_unknown_rate_fallback() {
+    for (rate, micros) in [
+        (Some(144_000), 6944),
+        (Some(120_000), 8333),
+        (Some(59_940), 16683),
+        (Some(48_000), 20833),
+        (Some(0), 16666),
+        (None, 16666),
+    ] {
+        assert_eq!(timer_interval(rate), Duration::from_micros(micros));
+    }
 }
 
 /// 系统窗口及其状态：窗口句柄、是否有焦点、是否隐藏、是否由应用绘制窗口按钮、保存的位置。
