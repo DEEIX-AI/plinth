@@ -1408,8 +1408,15 @@ impl Document {
             }
         }
         let old = rope.to_string();
-        let new =
-            editorconfig::tidy_with_hard_breaks(&old, &config, self.line_ending, &keep, markdown);
+        let mut mapped = all.clone();
+        let new = editorconfig::tidy_with_hard_breaks(
+            &old,
+            &config,
+            self.line_ending,
+            &keep,
+            markdown,
+            &mut mapped,
+        );
         if let Some(eol) = config.end_of_line {
             self.line_ending = eol;
         }
@@ -1417,15 +1424,8 @@ impl Document {
             return false;
         }
 
-        // 每个选区都按修改映射过去，撤销时也回到原来的各个选区，多光标不会因保存而丢失。
+        // 清理行尾空白后可能有选区重合。将清理前后的所有选区一并记入撤销历史。
         let changes = diff::line_changes(&old, &new);
-        let ends: Vec<usize> = all.iter().flat_map(|s| [s.anchor, s.head]).collect();
-        let mapped = diff::map_positions(&changes, &ends)
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|ends| Selection::new(ends[0], ends[1]))
-            .collect();
         let (mapped, after) = merge(mapped, primary);
         let mut transaction =
             Transaction::new(changes, all[primary], mapped[after], EditKind::Other);

@@ -211,6 +211,10 @@ fn editorconfig_sets_indentation_and_tidies_on_save() {
     assert_eq!(read(), "def run():\n    return 1\nx = 2\n");
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.line_ending, plinth_core::LineEnding::Lf);
+    assert_eq!(
+        doc.selection,
+        plinth_core::Selection::point(doc.text().end_pos() - 1)
+    );
     assert!(!doc.is_dirty());
     app.run(Command::Undo);
     let doc = app.editor.active().unwrap();
@@ -224,6 +228,11 @@ fn editorconfig_sets_indentation_and_tidies_on_save() {
     let ids: Vec<DocumentId> = app.editor.documents.iter().map(|d| d.id).collect();
     app.auto_save(&ids);
     assert_eq!(read(), "def run():\n    return 1\nx = 2  \n");
+    let doc = app.editor.active().unwrap();
+    assert_eq!(
+        doc.selection,
+        plinth_core::Selection::point(doc.text().end_pos() - 1)
+    );
 
     // Markdown 中行尾两个空格表示换行；`.editorconfig` 对 `*.md` 关闭了
     // `trim_trailing_whitespace`，因此保留。
@@ -235,6 +244,42 @@ fn editorconfig_sets_indentation_and_tidies_on_save() {
     assert_eq!(std::fs::read_to_string(&md).unwrap(), "#a  \nb\n");
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn save_tidy_uses_the_destination_rules_and_keeps_an_explicit_newline() {
+    use plinth_core::Selection;
+    let dir = sample_folder("save-as-final-newline");
+    std::fs::write(
+        dir.join(".editorconfig"),
+        "root = true\n[*.txt]\ninsert_final_newline = false\n[*.md]\ninsert_final_newline = true\nend_of_line = crlf\n",
+    ).unwrap();
+    let src = dir.join("note.txt");
+    let dst = dir.join("note.md");
+    std::fs::write(&src, "").unwrap();
+    let mut app = app_with(&src, false);
+    app.config.insert_final_newline = Some(true);
+    app.run(Command::Insert("甲".into()));
+    app.save_active();
+    assert_eq!(std::fs::read_to_string(&src).unwrap(), "甲");
+
+    app.config.insert_final_newline = Some(false);
+    let id = app.editor.active().unwrap().id;
+    assert!(app.save_document(id, Some(dst.clone())));
+    assert_eq!(std::fs::read_to_string(&dst).unwrap(), "甲\r\n");
+    assert_eq!(app.editor.active().unwrap().selection, Selection::point(1));
+    app.run(Command::Insert("乙".into()));
+    app.save_all();
+    app.wait_for_saves();
+    assert_eq!(std::fs::read_to_string(&dst).unwrap(), "甲乙\r\n");
+    assert_eq!(std::fs::read_to_string(&src).unwrap(), "甲");
+
+    // 主动在最后一个换行后输入并回车，保存时仍应停留在新的空行。
+    app.select(4, 4);
+    app.run(Command::Insert("丙\n".into()));
+    app.save_active();
+    assert_eq!(std::fs::read_to_string(&dst).unwrap(), "甲乙\r\n丙\r\n");
+    assert_eq!(app.editor.active().unwrap().selection, Selection::point(7));
 }
 
 #[test]
