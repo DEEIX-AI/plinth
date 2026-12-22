@@ -79,6 +79,15 @@ struct Piece {
     orig_line: u64,
 }
 
+impl Piece {
+    // Both halves must fit their character counts and keep the indexed total.
+    // A live file handle can yield new bytes even before the watcher fires.
+    fn left_newlines(self, chars: u64, observed: u64) -> u64 {
+        let min = self.newlines.saturating_sub(self.chars - chars);
+        observed.clamp(min, self.newlines.min(chars))
+    }
+}
+
 /// 文本中的一个位置：第 `piece` 个片段（从 0 起）内的第 `offset` 个字节。
 ///
 /// `piece` 等于片段数时表示文本末尾。
@@ -94,6 +103,9 @@ struct Loc {
 /// 文件不必整篇读入内存。
 pub struct LargeText {
     original: Original,
+    /// A split observed bytes incompatible with the index. Even if the file
+    /// changes back later, its old offsets cannot certify this piece table.
+    invalid_split: bool,
     /// 新增缓冲：插入的文字都追加在这里，只增不减。
     added: String,
     pieces: Vec<Piece>,
@@ -153,6 +165,7 @@ impl LargeText {
 
         let mut text = LargeText {
             original,
+            invalid_split: false,
             added: String::new(),
             pieces,
             chars_before: Vec::new(),
@@ -201,6 +214,9 @@ impl LargeText {
     /// 片段引用原文件中的字节，原文件变化后再保存会写出错误的内容。只在末尾追加（例如日志）
     /// 时仍然可以导出副本。这里只做快速筛查，写出时还要复核原始字节与实际目标。
     pub fn original_changed(&self) -> bool {
+        if self.invalid_split {
+            return true;
+        }
         let Ok(metadata) = self.original.file.metadata() else {
             return true;
         };
@@ -225,7 +241,7 @@ impl LargeText {
             [p] => p.source == Source::Original && p.start == 0 && p.bytes == self.original.len,
             _ => false,
         };
-        if !only_original || !self.added.is_empty() {
+        if self.invalid_split || !only_original || !self.added.is_empty() {
             return None;
         }
         let metadata = self.original.file.metadata().ok()?;
@@ -342,6 +358,7 @@ impl LargeText {
     pub fn try_clone(&self) -> io::Result<Self> {
         Ok(Self {
             original: self.original.try_clone()?,
+            invalid_split: self.invalid_split,
             added: self.added.clone(),
             pieces: self.pieces.clone(),
             chars_before: self.chars_before.clone(),
@@ -367,6 +384,9 @@ impl LargeText {
         &self,
         mut write: impl FnMut(&[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
+        if self.invalid_split {
+            return Err(io::Error::other(t!("editor-original-changed")));
+        }
         let mut result = Ok(());
         let mut written = 0u64;
 
@@ -448,7 +468,9 @@ impl LargeText {
 
     /// 返回片段 `i` 中第 `c` 个字符的（字节偏移，该字符之前的换行数），偏移相对于片段起点。
     fn split_point(&self, i: usize, c: u64) -> (u64, u64) {
-        self.cut_point(&self.pieces[i], c)
+        let p = self.pieces[i];
+        let (byte, observed) = self.cut_point(&p, c);
+        (byte, p.left_newlines(c, observed))
     }
 
     /// 返回片段 `p` 中第 `c` 个字符的（片段内字节偏移，之前的换行数）。
@@ -510,7 +532,7 @@ impl LargeText {
                 let (byte, char) = self.original.locate_line(p.orig_line + k);
                 (
                     byte.saturating_sub(p.start),
-                    char.saturating_sub(p.orig_char),
+                    char.saturating_sub(p.orig_char).min(p.chars),
                 )
             }
             Source::Added => {
@@ -655,8 +677,10 @@ impl LargeText {
     }
 
     /// 把片段 `p` 在第 `c` 个字符处切成两段。
-    fn cut(&self, p: Piece, c: u64) -> (Piece, Piece) {
-        let (offset, newlines) = self.cut_point(&p, c);
+    fn cut(&mut self, p: Piece, c: u64) -> (Piece, Piece) {
+        let (offset, observed) = self.cut_point(&p, c);
+        let newlines = p.left_newlines(c, observed);
+        self.invalid_split |= observed != newlines;
         let left = Piece {
             bytes: offset,
             chars: c,
