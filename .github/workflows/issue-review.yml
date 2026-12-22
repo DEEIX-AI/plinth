@@ -57,7 +57,6 @@ jobs:
     timeout-minutes: 2
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -68,6 +67,7 @@ jobs:
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.PLINTH_ASSISTANT_CLIENT_ID }}
+          private-key: ${{ secrets.PLINTH_ASSISTANT_PRIVATE_KEY }}
           owner: DEEIX-AI
           repositories: plinth
           permission-issues: write

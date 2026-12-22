@@ -23,12 +23,12 @@ After the workflow reaches `dev`, select **Actions → Issue review → Run work
 
 ## Posting as Plinth Assistant
 
-The preview shows the [Plinth mark](../assets/brand/mark.svg) alongside the app name. On an issue, GitHub supplies the avatar and the `plinth-assistant` bot identity. Publishing requires a private GitHub App owned by DEEIX-AI. The workflow never falls back to posting with the default Actions token.
+The preview shows the [Plinth mark](../assets/brand/mark.svg) alongside the app name. On an issue, GitHub supplies the avatar and the `plinth-assistant` bot identity. The workflow never falls back to posting with the default Actions token.
 
-1. Register **Plinth Assistant** for this organization only. Disable webhooks and grant **Issues → Read and write**. Install it only on `DEEIX-AI/plinth`.
+1. A personally owned GitHub App must allow installation on **Any account** to reach an organization repository. For **Plinth Assistant**, disable webhooks and grant **Issues → Read and write**. On DEEIX-AI, choose **Only select repositories** and select only `plinth`.
 2. Under the app's display settings, upload the brand mark as a square PNG. To export it, run `rsvg-convert -w 200 -h 200 -o plinth-assistant.png .github/assets/brand/mark.svg` from the repository root.
-3. Configure [workload federation](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/creating-a-workload-federation-policy-for-a-github-app) for GitHub Actions. Restrict the policy to `DEEIX-AI/plinth`, branch `dev`, workflow `.github/workflows/issue-review.yml` and event `issues`.
-4. Store the app's client ID in the Actions variable `PLINTH_ASSISTANT_CLIENT_ID`. Only the publishing job can request a short-lived installation token. It needs no private key in the repository.
+3. Set the Actions variable `PLINTH_ASSISTANT_CLIENT_ID` to the app's client ID. Generate a [private key](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps) and store the entire PEM as the repository Actions secret `PLINTH_ASSISTANT_PRIVATE_KEY`. Keep it out of the checkout and logs.
+4. The publishing job uses the key to obtain a short-lived installation token limited to Issues in `DEEIX-AI/plinth`. The preview job receives neither the key nor this token. The app key itself can authenticate for any installation of the app. Restrict workflow write access and rotate the key if it is exposed.
 
 ## Optional automatic replies
 
