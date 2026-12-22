@@ -336,7 +336,7 @@ impl Laid {
                             &parsed.blocks[i - 1],
                             rope,
                             blank.offsets()[offsets.start],
-                            parsed.preserve_line_breaks,
+                            parsed.parse_options.preserve_line_breaks,
                         )
                     };
                     let gap = paragraph_gap(below.unwrap_or_default(), margin);
@@ -430,7 +430,7 @@ impl Laid {
                 .map_or(blocks.len() - 1, |(i, _)| i);
             let prev = &parsed.blocks[last];
             let start = blank.offsets()[after.start];
-            let first = first_line(prev, rope, start, parsed.preserve_line_breaks);
+            let first = first_line(prev, rope, start, parsed.parse_options.preserve_line_breaks);
             // 单个常规文件结束符没有常驻空行。显式进入该位置时，按续行或新段定位。
             if after.len() > 2 || live.is_some_and(|l| l.at >= start) {
                 let gap = paragraph_gap(below.unwrap_or_default(), 0.0);

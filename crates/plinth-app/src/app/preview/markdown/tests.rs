@@ -25,11 +25,6 @@ impl MarkdownPreview {
         );
     }
 
-    /// The revision whose parsed Markdown has been applied to the preview.
-    pub(crate) fn parsed_revision(&self) -> Option<u64> {
-        self.checked
-    }
-
     /// 测试用：后台还有没做完的解析、读图、画图或灯箱缩略图生成。
     pub fn is_busy(&self) -> bool {
         let viewer_busy = self.diagram.as_ref().is_some_and(|view| {

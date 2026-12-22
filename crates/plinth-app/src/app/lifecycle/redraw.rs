@@ -856,8 +856,7 @@ impl App {
 
         let md = &self.preview.markdown;
         if md.area != area
-            || md.doc != Some(doc_id)
-            || !md.is_checked(revision)
+            || !md.is_checked(doc)
             || md.pending.is_some()
             || md.animating()
             || md.motion.is_some()
@@ -934,7 +933,7 @@ impl App {
         Some(MarkdownScrollSnapshot {
             doc_id,
             revision,
-            parse_serial: md.parse_serial,
+            parse_serial: md.session.parse_serial,
             theme_rev,
             font_rev,
             images_paint_rev: md.images.paint_rev(),

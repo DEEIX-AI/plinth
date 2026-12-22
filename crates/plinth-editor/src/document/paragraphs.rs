@@ -93,7 +93,7 @@ impl Document {
     }
 
     /// 在成功的正文回车事务之后登记落点。只在空行上排出额外行。
-    pub fn remember_paragraph_start(&mut self, pos: usize) {
+    pub(super) fn remember_paragraph_start(&mut self, pos: usize) {
         let Some(rope) = self.text().rope() else {
             return;
         };

@@ -150,17 +150,7 @@ impl App {
         };
         let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
         let tx = commands::plan_insert_footnote(rope, doc.selection, crlf);
-        let live = self.markdown_live();
-        if live {
-            self.commit_live_transaction(tx, false);
-            self.finish_live_edit_reset_line();
-        } else if let Some(doc) = self.editor.active_mut() {
-            doc.collapse_selections();
-            doc.apply(tx);
-        }
-        self.ensure_caret_visible();
-        self.reset_blink();
-        self.request_redraw();
+        self.commit_writing_transaction(tx);
     }
 
     /// 聚焦或插入 YAML Front Matter 属性头。
@@ -236,16 +226,7 @@ impl App {
             plinth_core::Selection::point(caret),
             plinth_core::EditKind::Other,
         );
-        if self.markdown_live() {
-            self.commit_live_transaction(tx, false);
-            self.finish_live_edit_reset_line();
-        } else if let Some(doc) = self.editor.active_mut() {
-            doc.collapse_selections();
-            doc.apply(tx);
-        }
-        self.ensure_caret_visible();
-        self.reset_blink();
-        self.request_redraw();
+        self.commit_writing_transaction(tx);
     }
 
     /// 提取当前选中正文内容创建新的未命名笔记。
@@ -304,26 +285,20 @@ impl App {
         );
     }
 
-    /// 在第 `line` 行下面隔一个空行插入块 `block`，光标放在块中的 `at`（字节偏移）。
-    pub(super) fn insert_below(&mut self, line: usize, block: &str, at: usize) {
-        self.run_writing_command(
-            false,
-            WritingCommand::InsertBelow {
-                line,
-                block,
-                caret_byte: at,
-            },
-        );
+    fn commit_writing_transaction(&mut self, tx: plinth_core::Transaction) -> bool {
+        if !self.commit_live_transaction(tx, false) {
+            return false;
+        }
+        if self.markdown_live() {
+            self.finish_live_edit_reset_line();
+        }
+        true
     }
 
     fn apply_writing_plan(&mut self, plan: plinth_richtext::EditPlan) {
-        self.apply_edit_plan(plan, false);
-        if self.markdown_live() {
+        if self.apply_edit_plan(plan, false) && self.markdown_live() {
             self.finish_live_edit_reset_line();
-            self.reset_blink();
         }
-        self.ensure_caret_visible();
-        self.request_redraw();
     }
 
     /// 当前标签是否在编辑 Markdown：可以修改的 Markdown 文件，显示着源代码，或者是可编辑的预览。
@@ -452,17 +427,9 @@ impl App {
         if !doc.fits_edit(prefix, old_end) {
             return;
         }
-        if self.markdown_live() {
-            self.commit_live_transaction(tx, false);
-            self.finish_live_edit_reset_line();
-        } else if let Some(doc) = self.editor.active_mut() {
-            doc.collapse_selections();
-            doc.apply(tx);
-            self.ensure_caret_visible();
+        if self.commit_writing_transaction(tx) {
+            self.flash(plinth_i18n::t!("editor-cjk-spacing-formatted"));
         }
-        self.reset_blink();
-        self.flash(plinth_i18n::t!("editor-cjk-spacing-formatted"));
-        self.request_redraw();
     }
 
     /// 返回当前生效的专注模式范围（关闭 / 当前句 / 当前段）。

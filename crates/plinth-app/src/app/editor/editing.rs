@@ -12,7 +12,6 @@ use crate::app::scroll::editor::TopRow;
 enum EditTarget {
     Selection,
     SourceRange,
-    PropertyPatch,
 }
 
 /// 括号配对缓存的键：文档、版本号和光标位置都不变时，配对结果不变。
@@ -778,19 +777,19 @@ impl App {
         self.execute_text_command(command, EditTarget::Selection);
     }
 
-    /// 已按原文计算出范围的编辑，例如列表续行和补全链接。
+    /// 工作区命令直接作用于源码选区，跳过 Markdown 输入规则。
     pub(in crate::app) fn run_source_edit(&mut self, command: Command) {
         self.execute_text_command(command, EditTarget::SourceRange);
     }
 
-    /// A validated property patch targets YAML rather than the visible body.
-    pub(in crate::app) fn run_note_property_patch(&mut self, command: Command) {
-        debug_assert!(matches!(command, Command::Paste(_)));
-        self.execute_text_command(command, EditTarget::PropertyPatch);
+    pub(in crate::app) fn auto_pair_options(&self) -> plinth_editor::AutoPairOptions {
+        plinth_editor::AutoPairOptions {
+            brackets: self.markdown_auto_pair(),
+            smart_quotes: self.smart_quotes(),
+        }
     }
 
     fn execute_text_command(&mut self, mut command: Command, target: EditTarget) {
-        let property_patch = target == EditTarget::PropertyPatch;
         if target == EditTarget::Selection
             && self.focus == Focus::Editor
             && let Command::Insert(text) | Command::Paste(text) = &command
@@ -816,7 +815,7 @@ impl App {
             .active()
             .is_some_and(|doc| doc.history_keeps_selection(&command));
         if !keep_selection && self.virtual_tail_active() {
-            let materialize = if !property_patch && self.focus == Focus::Editor {
+            let materialize = if self.focus == Focus::Editor {
                 match &command {
                     Command::Insert(_) | Command::Paste(_) => {
                         self.editor.active().and_then(|doc| {
@@ -853,8 +852,7 @@ impl App {
             self.clear_markdown_trigger();
         }
         let lines_before = self.line_count();
-        let property_start = (!property_patch
-            && self.focus == Focus::Editor
+        let property_start = (self.focus == Focus::Editor
             && command.is_edit()
             && !matches!(command, Command::Undo | Command::Redo))
         .then(|| self.property_body_start())
@@ -862,10 +860,7 @@ impl App {
         let repair = (target == EditTarget::Selection && self.focus == Focus::Editor)
             .then(|| self.markdown_selection_replacement(&command, tab_width))
             .flatten();
-        let auto_pair = plinth_editor::AutoPairOptions {
-            brackets: self.markdown_auto_pair(),
-            smart_quotes: self.smart_quotes(),
-        };
+        let auto_pair = self.auto_pair_options();
 
         let Some(doc) = self.editor.active_mut() else {
             return;
@@ -922,7 +917,7 @@ impl App {
             self.relayout();
         }
 
-        if !property_patch && !keep_selection {
+        if !keep_selection {
             self.ensure_caret_visible();
         }
         self.reset_blink();

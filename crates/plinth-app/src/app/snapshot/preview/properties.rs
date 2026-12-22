@@ -48,15 +48,23 @@ fn notebook_properties_panel_edits_one_field_and_saves_portable_yaml() {
     assert!(entries.contains(&MenuEntry::Item(MenuCommand::PropertyNestedInsert(1), true)));
 
     // Convert top-level scalar `kind` into an Object and verify sibling comments stay intact.
+    let end = source.trim_end().chars().count();
+    let before = plinth_core::Selection::new(end, end - 2);
+    app.editor.active_mut().unwrap().selection = before;
     app.run_menu_command(MenuCommand::PropertyNestedType(ValueKind::Object));
     settle(&mut app);
     assert!(doc_text(&app).contains("kind: {value: 文章}"));
     assert!(doc_text(&app).contains("complex: {a: 2} # 别动"));
 
-    // Undo restores the original YAML header; Redo reapplies and persists cleanly to disk.
+    // 修改属性时正文中的反向选区也要随事务一起撤销、重做。
+    let end = doc_text(&app).trim_end().chars().count();
+    let after = plinth_core::Selection::new(end, end - 2);
+    assert_eq!(app.editor.active().unwrap().selection, after);
     app.run(plinth_editor::Command::Undo);
     assert_eq!(doc_text(&app), source);
+    assert_eq!(app.editor.active().unwrap().selection, before);
     app.run(plinth_editor::Command::Redo);
+    assert_eq!(app.editor.active().unwrap().selection, after);
     let expected = doc_text(&app);
     let id = app.editor.active().unwrap().id;
     assert!(app.save_document(id, None));

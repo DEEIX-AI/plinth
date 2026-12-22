@@ -1114,7 +1114,6 @@ impl Builder<'_> {
             ranges: self.ranges,
             leaves,
             len: source.len(),
-            preserve_line_breaks: self.options.preserve_line_breaks,
             parse_options: self.options,
             has_link_defs: !link_def_ranges.is_empty(),
             link_def_ranges,

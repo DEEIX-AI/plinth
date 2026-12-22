@@ -1,9 +1,10 @@
 //! Markdown 预览中的实时编辑适配器：将窗口按键与菜单操作转发至 `plinth_richtext`。
 
 use plinth_richtext::{
-    BlockSelectionKeyAction, InputRulePlan, LiveKey, LiveKeyAction, LiveKeyModifiers,
-    TableSelectionKeyAction, TableStep, route_block_selection_key, route_table_selection_key,
-    table_cell_caret_byte,
+    BlockSelectionKeyAction, LiveKey, LiveKeyAction, LiveKeyModifiers, TableSelectionKeyAction,
+    TableStep,
+    commands::{DeleteOptions, KeyContext, KeyPlan},
+    route_block_selection_key, route_table_selection_key, table_cell_caret_byte,
 };
 
 use super::*;
@@ -67,42 +68,6 @@ impl App {
         }
     }
 
-    pub(super) fn apply_live_transactions(
-        &mut self,
-        txs: impl IntoIterator<Item = plinth_core::Transaction>,
-        record_table: bool,
-    ) {
-        let previous = self.editor.active().map(|d| (d.id, d.revision));
-        if let Some(doc) = self.editor.active_mut() {
-            doc.collapse_selections();
-            doc.goal_cell = None;
-            for tx in txs {
-                doc.apply(tx);
-            }
-            if record_table
-                && let Some((id, prev_rev)) = previous
-                && doc.id == id
-                && doc.revision != prev_rev
-            {
-                self.preview
-                    .markdown
-                    .session
-                    .live
-                    .record_table_edit(id, doc.revision);
-            }
-        }
-        self.relayout();
-        self.ensure_caret_visible();
-    }
-
-    pub(super) fn commit_live_transaction(
-        &mut self,
-        tx: plinth_core::Transaction,
-        record_table: bool,
-    ) {
-        self.apply_live_transactions([tx], record_table);
-    }
-
     /// 实时 Markdown 模式下的两段式全选：首次选中当前块（段落、单元格或代码块正文），
     /// 再次触发或无局部选区时选中整篇正文（跳过隐藏的属性头）。
     pub(crate) fn live_select_all(&mut self) -> bool {
@@ -131,29 +96,43 @@ impl App {
     }
 
     /// 可编辑的预览中 ↑↓ 按显示行移动光标（加 ⇧ 扩展选区），`PageUp` / `PageDown` 移动一屏；
-    /// 正文里的回车、⇧ 回车见 [`App::live_enter`]。
+    /// 正文里的结构编辑见 [`KeyContext`]。
     pub(super) fn live_key(&mut self, key: &Key, cmd: bool, area: plinth_render::Rect) -> bool {
         let live_key = to_live_key(key);
         let is_character = matches!(key, Key::Character(_));
+        // 组字尚未提交时，候选操作可能同时送来普通按键事件。此时透传回车或删除
+        // 会让通用编辑器提前改写原文。文本仍由输入法的 Commit 事件提交。
+        if !cmd && !self.preedit_at(Focus::Editor).is_empty() {
+            match live_key {
+                Some(LiveKey::Enter | LiveKey::Tab | LiveKey::Backspace | LiveKey::Delete) => {
+                    return true;
+                }
+                Some(LiveKey::Space | LiveKey::Char(_)) => return false,
+                _ => {}
+            }
+        }
         let alt = self.pointer.modifiers.alt_key();
         let ctrl = self.pointer.modifiers.control_key();
         if let Some(sel) = self.active_table_selection() {
-            if !cmd && self.selected_missing_cell().is_some() {
-                match live_key {
-                    Some(LiveKey::Tab) => {
-                        return self.live_table_step(if self.pointer.modifiers.shift_key() {
-                            TableStep::Previous
-                        } else {
-                            TableStep::Next
-                        });
-                    }
-                    Some(LiveKey::Enter) if self.pointer.modifiers.shift_key() => {
-                        return self.fill_missing_cell("\n");
-                    }
-                    Some(LiveKey::Enter) => return self.live_table_step(TableStep::Down),
+            if !cmd && let Some(cell) = self.selected_missing_cell() {
+                let shift = self.pointer.modifiers.shift_key();
+                let step = match live_key {
+                    Some(LiveKey::Tab) => Some(if shift {
+                        TableStep::Previous
+                    } else {
+                        TableStep::Next
+                    }),
+                    Some(LiveKey::Enter) if shift => return self.fill_missing_cell("\n"),
+                    Some(LiveKey::Enter) => Some(TableStep::Down),
                     Some(LiveKey::Backspace | LiveKey::Delete) => return true,
                     _ if is_character || live_key == Some(LiveKey::Space) => return false,
-                    _ => {}
+                    _ => None,
+                };
+                if let Some(step) = step {
+                    let plan = self
+                        .live_key_context()
+                        .and_then(|ctx| ctx.table_step(step, Some(cell.position.1)));
+                    return self.apply_key_plan(plan);
                 }
             }
             match route_table_selection_key(live_key, is_character, cmd, alt, ctrl) {
@@ -245,30 +224,15 @@ impl App {
         if live_key == LiveKey::Escape && self.escape_source_drawer() {
             return true;
         }
-        // 抽屉显示原文，保留显示行导航，其余按键走普通文本编辑路径。
         let in_drawer = self.caret_in_source_drawer();
-        if in_drawer
-            && !matches!(
-                live_key,
-                LiveKey::ArrowLeft
-                    | LiveKey::ArrowRight
-                    | LiveKey::ArrowUp
-                    | LiveKey::ArrowDown
-                    | LiveKey::Home
-                    | LiveKey::End
-                    | LiveKey::PageUp
-                    | LiveKey::PageDown
-            )
-        {
-            return false;
-        }
         let mods = LiveKeyModifiers {
             cmd,
             shift: self.pointer.modifiers.shift_key(),
             alt: self.pointer.modifiers.alt_key(),
             macos: cfg!(target_os = "macos"),
         };
-        let in_table = !in_drawer && self.live_leaf().is_some_and(|l| l.table);
+        // 只有命令修饰键需要提前区分表格，其余编辑在规划时定位一次。
+        let in_table = mods.cmd && !in_drawer && self.live_leaf().is_some_and(|l| l.table);
         let Some(plinth_richtext::SessionEffect::LiveKey(action)) = self
             .preview
             .markdown
@@ -281,7 +245,17 @@ impl App {
         else {
             return false;
         };
-        use TableStep as Step;
+        // 抽屉内只保留显示行导航，编辑交给普通文本路径。
+        if in_drawer
+            && !matches!(
+                action,
+                LiveKeyAction::LineEdge { .. }
+                    | LiveKeyAction::Horizontal { .. }
+                    | LiveKeyAction::Vertical { .. }
+            )
+        {
+            return false;
+        }
         if self.virtual_tail_active() {
             use plinth_richtext::VirtualTailKeyAction;
             match plinth_richtext::route_virtual_tail_key(action) {
@@ -310,88 +284,86 @@ impl App {
                 VirtualTailKeyAction::ClearAndFallback => self.clear_virtual_tail(),
             }
         }
-        match action {
-            LiveKeyAction::LineEdge { end } => self.live_line_edge(end),
-            LiveKeyAction::LeaveFenced => self.live_leave_fenced(),
-            LiveKeyAction::LeaveTable => self.live_leave_table(),
-            LiveKeyAction::TableTool(op) => self.live_table_tool(op),
-            LiveKeyAction::TabOrListShift { reverse } => {
-                self.live_table_step(if reverse { Step::Previous } else { Step::Next })
-                    || self.live_fenced_indent(reverse)
-                    || self.live_list_shift(reverse)
-                    || self.live_inline_tab_escape(reverse)
-            }
-            LiveKeyAction::Enter { shift } => {
-                if shift {
-                    self.live_table_line_break() || self.live_enter(true)
-                } else {
-                    self.live_table_step(Step::Down) || self.live_enter(false)
-                }
-            }
-            LiveKeyAction::Backspace => self.live_backspace(),
-            LiveKeyAction::Delete => self.live_delete(),
-            LiveKeyAction::Horizontal { right } => self.live_horizontal(right),
-            LiveKeyAction::SpaceRule => self.live_space(),
-            LiveKeyAction::FenceChar(ch) => {
-                let mut buf = [0u8; 4];
-                self.live_fence_char(ch.encode_utf8(&mut buf)) || self.live_inline_pair(ch)
-            }
-            LiveKeyAction::InlinePair(ch) => self.live_inline_pair(ch),
+        let plan = match action {
+            LiveKeyAction::LineEdge { end } => return self.live_line_edge(end),
+            LiveKeyAction::TableTool(op) => return self.live_table_tool(op),
+            LiveKeyAction::Horizontal { right } => return self.live_horizontal(right),
             LiveKeyAction::Vertical { down, page } => {
                 let step = page.then(|| (area.h * 0.9).max(self.fonts.line_height));
                 self.live_vertical(down, step);
-                true
+                return true;
             }
-        }
+            LiveKeyAction::Backspace | LiveKeyAction::Delete => {
+                self.plan_live_delete(matches!(action, LiveKeyAction::Delete))
+            }
+            LiveKeyAction::LeaveFenced => {
+                self.live_key_context().and_then(|ctx| ctx.leave_fenced())
+            }
+            LiveKeyAction::LeaveTable => self.live_key_context().and_then(|ctx| ctx.leave_table()),
+            LiveKeyAction::TabOrListShift { reverse } => self.live_key_context().and_then(|ctx| {
+                ctx.tab(
+                    reverse,
+                    self.editor.active()?.indent().unit(),
+                    self.editor.active_tab_width(),
+                    self.config.markdown_tab_escape != Some(false),
+                )
+            }),
+            LiveKeyAction::Enter { shift } => self
+                .live_key_context()
+                .and_then(|ctx| ctx.enter(shift, self.markdown_operation_range())),
+            LiveKeyAction::SpaceRule => self
+                .live_key_context()
+                .and_then(|ctx| ctx.space(self.config.markdown_cjk_shortcuts != Some(false))),
+            LiveKeyAction::FenceChar(ch) | LiveKeyAction::InlinePair(ch) => {
+                self.live_key_context().and_then(|ctx| {
+                    ctx.delimiter(
+                        ch,
+                        !self.markdown_hide_syntax() && self.markdown_auto_pair(),
+                    )
+                })
+            }
+        };
+        self.apply_key_plan(plan)
     }
 
-    /// 按两段式事务应用可单步撤销的输入规则（先原输入，再独立的自动结构转换事务）。
-    pub(in crate::app) fn apply_input_rule(&mut self, rule: InputRulePlan) -> bool {
-        let Some((start, end)) = rule.raw_range() else {
-            return false;
-        };
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        if !doc.fits_edit(start, end) {
-            return true;
+    /// 单光标结构命令不能把多选区折叠到主光标。
+    fn live_key_context(&self) -> Option<KeyContext<'_>> {
+        let doc = self.editor.active()?;
+        if doc.has_cursors() {
+            return None;
         }
-        self.apply_live_transactions([rule.raw, rule.transform], false);
-        self.finish_live_edit();
-        self.reset_blink();
-        self.request_redraw();
-        true
+        Some(match self.live_source() {
+            Some(source) => KeyContext::new(source, doc.selection, doc.line_ending),
+            None => KeyContext::unparsed(doc.text().rope()?, doc.selection, doc.line_ending),
+        })
     }
 
-    /// 在行内格式标记（`**`、`*`、`` ` ``、`$…$`、`[label](url)`）或配对符号边缘按 Tab / Shift+Tab 跳出。
-    pub(super) fn live_inline_tab_escape(&mut self, reverse: bool) -> bool {
-        if self.config.markdown_tab_escape == Some(false) {
-            return false;
+    fn plan_live_delete(&mut self, forward: bool) -> Option<KeyPlan> {
+        let ctx = self.live_key_context()?;
+        let doc = self.editor.active()?;
+        let empty_paragraph = self
+            .preview
+            .markdown
+            .session
+            .live
+            .matching_empty_paragraph(doc.id, doc.revision, doc.selection, doc.has_cursors())
+            .map(|(start, end, _)| start..end);
+        let decision = ctx.delete(
+            forward,
+            DeleteOptions {
+                body_start: self.property_body_start(),
+                empty_paragraph,
+                seamless: self
+                    .markdown_hide_syntax()
+                    .then(|| self.markdown_parse_options()),
+                markdown_pair: self.markdown_auto_pair(),
+                cjk_pair: self.config.markdown_auto_pair_cjk != Some(false),
+            },
+        );
+        if decision.clear_inline {
+            self.close_seamless_popovers();
+            self.preview.markdown.seamless.clear();
         }
-        let next_caret = {
-            let Some(doc) = self.editor.active() else {
-                return false;
-            };
-            if !doc.selection.is_empty() {
-                return false;
-            }
-            let Some(rope) = doc.text().rope() else {
-                return false;
-            };
-            plinth_richtext::input_rules::inline_tab_target(rope, doc.selection.head, reverse)
-        };
-
-        let Some(target) = next_caret else {
-            return false;
-        };
-        if let Some(doc) = self.editor.active_mut() {
-            doc.goal_cell = None;
-            doc.collapse_selections();
-            doc.selection = plinth_core::Selection::point(target);
-        }
-        self.finish_live_edit();
-        self.reset_blink();
-        self.request_redraw();
-        true
+        decision.plan
     }
 }

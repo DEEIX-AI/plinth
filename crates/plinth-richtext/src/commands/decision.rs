@@ -1,0 +1,424 @@
+//! 按键路由完成后，在同一份原文和解析快照上选择一个操作。
+//! `None` 交还普通编辑器，`Some(Consume)` 明确吞键。执行失败不能再尝试其他规则。
+
+use super::*;
+use crate::{
+    TableStep,
+    input_rules::{self, FenceEnterRule, InputRulePlan},
+};
+
+/// 一次结构按键的只读上下文。未取得当前文档的解析时仍可执行纯文本规则。
+pub struct KeyContext<'a> {
+    rope: &'a Rope,
+    source: Option<SourceBridge<'a>>,
+    selection: Selection,
+    ending: LineEnding,
+    caret_byte: usize,
+    leaf: Option<LiveLeaf>,
+}
+
+/// 已选定的操作。宿主只负责提交事务和更新交互状态。
+#[derive(Debug)]
+pub enum KeyPlan {
+    /// 已到结构边界，不改变原文或光标。
+    Consume,
+    /// 跳过行内标记或已存在的配对符号。
+    Move(Selection),
+    /// 按正文或块边界创建段落。
+    Enter(EnterPlan),
+    /// 缩进或围栏内换行。
+    Edit(EditPlan),
+    /// 原样替换，禁止再次触发输入规则。
+    Replace {
+        /// 字符范围。
+        range: Range<usize>,
+        /// 替换文本。
+        insert: String,
+        /// 显式落点，省略时落在替换末尾。
+        caret: Option<usize>,
+    },
+    /// 纯净模式的行内删除，提交后需重算光标的折行归属。
+    Inline(EditPlan),
+    /// 收回刚创建的空段，成功后清掉本次回车记录。
+    Retract(Range<usize>),
+    /// 删除空的成对符号。
+    Pair(Transaction),
+    /// 单元格内换行或退出空尾行，保留表格编辑的刷新语义。
+    TableEdit(EditPlan),
+    /// 切换单元格，目标可能还没有原文。
+    TableStep {
+        /// 步进及可选的插行事务。
+        plan: TableStepPlan,
+        /// 当前表格的顶层块号。
+        block: usize,
+        /// 表格叶子的原文字节范围。
+        range: Range<usize>,
+    },
+    /// 原始输入与自动转换分两次撤销。可选段首只属于转换后的一步。
+    Rule(Box<InputRulePlan>, Option<usize>),
+}
+
+impl KeyPlan {
+    fn rule(rule: InputRulePlan) -> Self {
+        Self::Rule(Box::new(rule), None)
+    }
+
+    fn erase(range: Range<usize>) -> Self {
+        Self::Replace {
+            range,
+            insert: String::new(),
+            caret: None,
+        }
+    }
+}
+
+impl<'a> KeyContext<'a> {
+    /// 直接从坐标桥取得当前原文，避免把另一份原文和解析快照拼在一起。
+    pub fn new(source: SourceBridge<'a>, selection: Selection, ending: LineEnding) -> Self {
+        let mut ctx = Self::unparsed(source.rope, selection, ending);
+        ctx.leaf = source.leaf_at(ctx.caret_byte);
+        ctx.source = Some(source);
+        ctx
+    }
+
+    /// 解析尚未到达时，仅依据原文决策。选区使用字符偏移，块定位使用字节偏移。
+    pub fn unparsed(rope: &'a Rope, selection: Selection, ending: LineEnding) -> Self {
+        let len = rope.len_chars();
+        let selection = Selection::new(selection.anchor.min(len), selection.head.min(len));
+        Self {
+            rope,
+            source: None,
+            selection,
+            ending,
+            caret_byte: rope.char_to_byte(selection.head),
+            leaf: None,
+        }
+    }
+
+    fn fenced(&self) -> Option<Fenced> {
+        self.leaf.as_ref()?.fenced(self.rope)
+    }
+
+    /// 普通单元格和省略格共用步进规则。空尾行的回车先尝试退表。
+    pub fn table_step(&self, step: TableStep, missing_col: Option<usize>) -> Option<KeyPlan> {
+        let leaf = self.leaf.as_ref().filter(|l| l.table)?;
+        if step == TableStep::Down
+            && let Some(plan) = plan_table_empty_last_row_exit(
+                self.rope,
+                leaf,
+                self.caret_byte,
+                self.ending == LineEnding::CrLf,
+            )
+        {
+            return Some(KeyPlan::TableEdit(plan));
+        }
+        let plan = plan_table_step_from(self.rope, leaf, self.caret_byte, step, missing_col)?;
+        Some(KeyPlan::TableStep {
+            plan,
+            block: leaf.block,
+            range: leaf.leaf.clone(),
+        })
+    }
+
+    /// 回车依次处理表格、围栏、行级输入规则和正文。Shift 只允许显式换行。
+    pub fn enter(&self, shift: bool, operation: Option<Range<usize>>) -> Option<KeyPlan> {
+        let (rope, leaf, sel, ending) =
+            (self.rope, self.leaf.as_ref(), self.selection, self.ending);
+        if shift {
+            if let Some(plan) = plan_table_line_break(rope, leaf, sel) {
+                return Some(KeyPlan::TableEdit(plan));
+            }
+        } else {
+            if let Some(plan) = self.table_step(TableStep::Down, None) {
+                return Some(plan);
+            }
+            if let Some(rule) = input_rules::plan_fence_enter_rule(rope, leaf, sel, ending) {
+                // 已有闭围栏时由普通编辑器插入单个换行，不能继续匹配正文分段。
+                return match rule {
+                    FenceEnterRule::Closed => None,
+                    FenceEnterRule::AutoClose(rule) => Some(KeyPlan::Rule(rule, None)),
+                };
+            }
+        }
+        let fenced = self.fenced();
+        if let Some(f) = &fenced
+            && let Some(plan) = plan_fenced_enter(rope, f, sel, ending == LineEnding::CrLf)
+        {
+            return Some(KeyPlan::Edit(plan));
+        }
+        if !shift {
+            if let Some(rule) = input_rules::plan_rule_enter_rule(rope, leaf, sel, ending) {
+                let start = rule.transform.after.head;
+                return Some(KeyPlan::Rule(Box::new(rule), Some(start)));
+            }
+            if let Some(rule) = input_rules::plan_table_header_enter_rule(rope, leaf, sel, ending) {
+                return Some(KeyPlan::rule(rule));
+            }
+        }
+        // 闭围栏末尾已回到正文边界，开围栏和块内仍受非正文保护。
+        let after_fence = !shift
+            && sel.is_empty()
+            && leaf.is_some_and(|l| !l.prose)
+            && fenced.is_some_and(|f| f.closed && sel.head == line_end(rope, f.last));
+        plan_enter(
+            rope,
+            leaf.filter(|_| !after_fence),
+            sel,
+            operation,
+            shift,
+            ending,
+        )
+        .map(KeyPlan::Enter)
+    }
+
+    /// 表格优先步进，其次缩进围栏或列表。已命中且无可减少的缩进时禁止跳出标记。
+    pub fn tab(
+        &self,
+        reverse: bool,
+        indent: &str,
+        tab_width: usize,
+        escape: bool,
+    ) -> Option<KeyPlan> {
+        let step = if reverse {
+            TableStep::Previous
+        } else {
+            TableStep::Next
+        };
+        if let Some(plan) = self.table_step(step, None) {
+            return Some(plan);
+        }
+        let indent = self
+            .fenced()
+            .and_then(|f| {
+                plan_fenced_indent(
+                    self.rope,
+                    &f,
+                    self.selection,
+                    reverse,
+                    indent,
+                    tab_width,
+                    self.ending == LineEnding::CrLf,
+                )
+            })
+            .or_else(|| plan_list_shift(self.rope, self.selection, self.leaf.as_ref(), reverse));
+        if let Some(plan) = indent {
+            return Some(plan.map_or(KeyPlan::Consume, KeyPlan::Edit));
+        }
+        if !escape || !self.selection.is_empty() {
+            return None;
+        }
+        input_rules::inline_tab_target(self.rope, self.selection.head, reverse)
+            .map(|at| KeyPlan::Move(Selection::point(at)))
+    }
+
+    /// 空格简写只使用当前叶子和当前文档的换行风格。
+    pub fn space(&self, cjk_shortcuts: bool) -> Option<KeyPlan> {
+        input_rules::plan_space_input_rule_with(
+            self.rope,
+            self.selection,
+            self.leaf.as_ref(),
+            self.ending,
+            cjk_shortcuts,
+        )
+        .map(KeyPlan::rule)
+    }
+
+    /// 第三个围栏字符优先于行内配对，已有右定界符优先于新配对。
+    pub fn delimiter(&self, ch: char, pair: bool) -> Option<KeyPlan> {
+        let (rope, sel, leaf) = (self.rope, self.selection, self.leaf.as_ref());
+        if matches!(ch, '`' | '~')
+            && let Some(rule) = input_rules::plan_fence_char_rule(
+                rope,
+                sel,
+                leaf,
+                ch.encode_utf8(&mut [0; 4]),
+                self.ending,
+            )
+        {
+            return Some(KeyPlan::rule(rule));
+        }
+        if !pair || !sel.is_empty() {
+            return None;
+        }
+        if let Some(next) = input_rules::plan_inline_pair_skip(rope, sel, leaf, ch, true) {
+            return Some(KeyPlan::Move(next));
+        }
+        input_rules::plan_inline_pair_rule(rope, sel, leaf, ch, true).map(KeyPlan::rule)
+    }
+
+    /// 在当前围栏下方另起一段。
+    pub fn leave_fenced(&self) -> Option<KeyPlan> {
+        plan_leave_fenced(self.rope, &self.fenced()?, self.ending == LineEnding::CrLf)
+            .map(KeyPlan::Enter)
+    }
+
+    /// 在表格下方另起一段。
+    pub fn leave_table(&self) -> Option<KeyPlan> {
+        plan_leave_table(
+            self.rope,
+            self.leaf.as_ref()?,
+            self.ending == LineEnding::CrLf,
+        )
+        .map(KeyPlan::Enter)
+    }
+}
+
+/// 删除时额外需要的会话信息。宿主只传入与当前文档、版本和光标匹配的空段。
+#[derive(Default)]
+pub struct DeleteOptions {
+    /// 隐藏属性之后的正文起点（字符偏移）。
+    pub body_start: Option<usize>,
+    /// 刚由本次回车插入的完整字符范围。
+    pub empty_paragraph: Option<Range<usize>>,
+    /// 隐藏语法时使用的解析配置。
+    pub seamless: Option<plinth_markdown::ParseOptions>,
+    /// 允许退格删除空的行内标记对。
+    pub markdown_pair: bool,
+    /// 允许退格删除空的中文标点对。
+    pub cjk_pair: bool,
+}
+
+/// 纯净模式中普通删除即使交还文本编辑器也应结束待输入格式，受保护边界则保留。
+pub struct DeleteDecision {
+    /// 删除操作，未命中时交给普通编辑器。
+    pub plan: Option<KeyPlan>,
+    /// 关闭行内浮层并清理待输入格式。
+    pub clear_inline: bool,
+}
+
+impl KeyContext<'_> {
+    /// 退格与向前删除共用边界顺序。选区只参与纯净模式的跨标记删除。
+    pub fn delete(&self, forward: bool, options: DeleteOptions) -> DeleteDecision {
+        if self.selection.is_empty()
+            && let Some(plan) = self.delete_boundary(forward, &options)
+        {
+            return DeleteDecision {
+                plan: Some(plan),
+                clear_inline: false,
+            };
+        }
+        let inline = options.seamless.and_then(|opts| {
+            let parsed = self.source.as_ref().map(|s| s.parsed);
+            let leaf = self.leaf.as_ref();
+            if forward {
+                crate::seamless::plan_delete(self.rope, parsed, leaf, self.selection, opts)
+            } else {
+                crate::seamless::plan_backspace(
+                    self.rope,
+                    parsed,
+                    leaf,
+                    self.selection,
+                    options.body_start.unwrap_or(0),
+                    opts,
+                )
+            }
+        });
+        DeleteDecision {
+            plan: inline
+                .map(KeyPlan::Inline)
+                .or_else(|| self.delete_content(forward, &options)),
+            clear_inline: options.seamless.is_some(),
+        }
+    }
+
+    fn delete_boundary(&self, forward: bool, options: &DeleteOptions) -> Option<KeyPlan> {
+        let head = self.selection.head;
+        if !forward {
+            if options.body_start.is_some_and(|start| head <= start) {
+                return Some(KeyPlan::Consume);
+            }
+            if let Some(range) = &options.empty_paragraph {
+                return Some(KeyPlan::Retract(range.clone()));
+            }
+        }
+        let source = self.source.as_ref()?;
+        if !source.paragraph_starts.is_empty()
+            && let Some(action) = plan_delete_paragraph_break(source, head, forward)
+        {
+            return Some(action.into());
+        }
+        let fence = self.fenced()?;
+        if forward {
+            fenced_delete_blocked(self.rope, &fence, head).then_some(KeyPlan::Consume)
+        } else {
+            plan_fenced_backspace(self.rope, &fence, head).map(KeyPlan::from)
+        }
+    }
+
+    fn delete_content(&self, forward: bool, options: &DeleteOptions) -> Option<KeyPlan> {
+        let (rope, sel, leaf) = (self.rope, self.selection, self.leaf.as_ref());
+        if !sel.is_empty() {
+            return None;
+        }
+        if let Some(range) = self.adjacent_image(forward) {
+            return Some(KeyPlan::erase(range));
+        }
+        if !forward
+            && let Some(tx) =
+                input_rules::plan_inline_pair_backspace(rope, sel, leaf, options.markdown_pair)
+                    .or_else(|| crate::plan_cjk_pair_backspace(rope, sel, leaf, options.cjk_pair))
+        {
+            return Some(KeyPlan::Pair(tx));
+        }
+        let source = self.source.as_ref();
+        let parsed = source.map(|s| s.parsed);
+        let (revision, checked) = source.map_or((0, None), SourceBridge::revisions);
+        if forward {
+            let action = plan_delete(rope, parsed, leaf, sel.head, revision, checked)?;
+            Some(match action {
+                DeleteAction::Consume => KeyPlan::Consume,
+                DeleteAction::MoveCaret(at) => KeyPlan::Move(Selection::point(at)),
+                DeleteAction::Delete(range) => KeyPlan::erase(range),
+            })
+        } else {
+            plan_backspace(rope, parsed, leaf, sel.head, revision, checked).map(KeyPlan::from)
+        }
+    }
+
+    /// 字符边界用于退一格，字节边界用于图片命中。只有紧邻完整图片才允许原子删除。
+    fn adjacent_image(&self, forward: bool) -> Option<Range<usize>> {
+        let at = self.caret_byte;
+        let probe = if forward {
+            at
+        } else {
+            self.rope.char_to_byte(self.selection.head.checked_sub(1)?)
+        };
+        if !matches!(
+            (forward, self.rope.get_byte(probe)),
+            (true, Some(b'!' | b'<')) | (false, Some(b')' | b']' | b'>'))
+        ) {
+            return None;
+        }
+        let source = self.source.as_ref()?;
+        let previous;
+        let leaf = if forward {
+            self.leaf.as_ref()?
+        } else {
+            previous = source.leaf_at(probe)?;
+            &previous
+        };
+        let image = source.image_range_at(leaf, probe)?;
+        if (forward && image.start != at) || (!forward && image.end != at) {
+            return None;
+        }
+        Some(self.rope.byte_to_char(image.start)..self.rope.byte_to_char(image.end))
+    }
+}
+
+impl From<BackspaceAction> for KeyPlan {
+    fn from(action: BackspaceAction) -> Self {
+        match action {
+            BackspaceAction::Consume => Self::Consume,
+            BackspaceAction::MoveCaret(at) => Self::Move(Selection::point(at)),
+            BackspaceAction::Replace {
+                range,
+                insert,
+                caret,
+            } => Self::Replace {
+                range,
+                insert,
+                caret,
+            },
+        }
+    }
+}

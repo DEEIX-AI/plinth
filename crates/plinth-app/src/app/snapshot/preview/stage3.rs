@@ -47,6 +47,18 @@ fn wikilink_autocomplete_searches_workspace_notes_and_closes_brackets() {
     assert!(app.suggest_key(&Key::Named(NamedKey::Enter)));
     settle(&mut app);
     assert!(doc_text(&app).contains("详见 [[guide]]"));
+    let completed = doc_text(&app);
+    let after = plinth_core::Selection::point(completed.chars().count());
+    assert_eq!(app.editor.active().unwrap().selection, after);
+    app.run(plinth_editor::Command::Undo);
+    assert!(doc_text(&app).ends_with("[[guid]]"));
+    assert_eq!(
+        app.editor.active().unwrap().selection,
+        plinth_core::Selection::point(caret + 1)
+    );
+    app.run(plinth_editor::Command::Redo);
+    assert_eq!(doc_text(&app), completed);
+    assert_eq!(app.editor.active().unwrap().selection, after);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

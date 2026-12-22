@@ -1134,10 +1134,7 @@ pub struct DocumentSession<D> {
     pub checked_revision: Option<u64>,
     /// 解析结果提交或失效的单调代数，供排版缓存判旧。
     pub parse_serial: usize,
-    /// 是否按硬换行模式解析正文中的软换行。
-    pub preserve_line_breaks: bool,
-    /// 当前文档会话使用的 Markdown 解析开关。
-    pub parse_options: plinth_markdown::ParseOptions,
+    parse_options: plinth_markdown::ParseOptions,
     /// 已挂载的排版视图。
     pub layout: Option<Laid>,
 }
@@ -1193,7 +1190,6 @@ impl<D> Default for DocumentSession<D> {
             parsed: None,
             checked_revision: None,
             parse_serial: 0,
-            preserve_line_breaks: false,
             parse_options: plinth_markdown::ParseOptions::default(),
             layout: None,
         }
@@ -1207,41 +1203,57 @@ impl<D: Copy + Eq> DocumentSession<D> {
         self.live.reset_doc();
         self.decorations.clear();
         self.overlays.activate(crate::overlay::ActiveOverlay::None);
+        self.clear_parse();
+    }
+
+    fn clear_parse(&mut self) {
         self.parsed = None;
-        self.checked_revision = None;
-        self.parse_serial = self.parse_serial.wrapping_add(1);
+        self.invalidate_parsed();
         self.unmount_view();
+    }
+
+    /// 会话请求的开关。解析快照另存应用严格模式后实际生效的开关。
+    pub fn parse_options(&self) -> plinth_markdown::ParseOptions {
+        self.parse_options
     }
 
     /// 设置软换行是否按硬换行解析。
     pub fn set_preserve_line_breaks(&mut self, preserve: bool) {
-        self.preserve_line_breaks = preserve;
-        self.parse_options.preserve_line_breaks = preserve;
+        self.set_parse_options(plinth_markdown::ParseOptions {
+            preserve_line_breaks: preserve,
+            ..self.parse_options
+        });
     }
 
-    /// 设置完整的 Markdown 解析开关。
-    pub fn set_parse_options(&mut self, opts: plinth_markdown::ParseOptions) {
+    /// 开关变化会影响未编辑的段落，旧解析和排版都不能复用。返回是否发生变化。
+    pub fn set_parse_options(&mut self, opts: plinth_markdown::ParseOptions) -> bool {
+        if self.parse_options == opts {
+            return false;
+        }
         self.parse_options = opts;
-        self.preserve_line_breaks = opts.preserve_line_breaks;
+        self.clear_parse();
+        true
+    }
+
+    fn advance_parse(&mut self, revision: Option<u64>) {
+        self.checked_revision = revision;
+        self.parse_serial = self.parse_serial.wrapping_add(1);
     }
 
     /// 提交一次完整的解析结果，并同步推进版本号与单调代数。
     pub fn commit_parsed(&mut self, revision: u64, parsed: Option<Markdown>) {
         self.parsed = parsed.map(std::sync::Arc::new);
-        self.checked_revision = Some(revision);
-        self.parse_serial = self.parse_serial.wrapping_add(1);
+        self.advance_parse(Some(revision));
     }
 
     /// 在 [`Self::reparse`] 成功原位推进解析结果后记录已校验版本与单调代数。
     pub fn commit_reparse(&mut self, revision: u64) {
-        self.checked_revision = Some(revision);
-        self.parse_serial = self.parse_serial.wrapping_add(1);
+        self.advance_parse(Some(revision));
     }
 
     /// 使当前解析版本号失效并推进代数（如扩展宏表变化时）。
     pub fn invalidate_parsed(&mut self) {
-        self.checked_revision = None;
-        self.parse_serial = self.parse_serial.wrapping_add(1);
+        self.advance_parse(None);
     }
 
     /// 挂载宿主已排版的视图。
@@ -1291,7 +1303,8 @@ impl<D: Copy + Eq> DocumentSession<D> {
                         self.parse_options,
                     )));
                 }
-                self.parse_serial = self.parse_serial.wrapping_add(1);
+                // Settle 没有宿主修订号，不能沿用上一次提交的版本。
+                self.advance_parse(None);
                 None
             }
         }

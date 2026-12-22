@@ -280,7 +280,8 @@ impl App {
             ScrollTarget::Markdown => self
                 .preview
                 .markdown
-                .doc
+                .session
+                .doc_id
                 .map(|_| self.preview.markdown.scroll()),
             ScrollTarget::Pdf => Some(self.preview.pdf.scroll),
             ScrollTarget::Base(id) if self.preview.base.doc == Some(id) => self.base_pane_scroll(),

@@ -31,8 +31,6 @@ pub struct Raw {
     pub(crate) quote_depth: usize,
     pub(crate) in_callout: bool,
     pub(crate) blank_quote_x: Option<f32>,
-    /// Whether ordinary single newlines render as visible breaks when revealing prose.
-    pub preserve_line_breaks: bool,
     /// 实时揭示正文时使用的完整语法开关。
     pub parse_options: plinth_markdown::ParseOptions,
     /// 纯净写作模式下隐藏所有语法符号（标题 `#`、引用 `>`、行内标记、代码块围栏、数学块原文）。
@@ -78,7 +76,6 @@ impl Raw {
             in_callout: false,
             blank_quote_x: None,
             empty_paragraphs: 0,
-            preserve_line_breaks: false,
             parse_options: plinth_markdown::ParseOptions::default(),
             hide_syntax: false,
         };
@@ -94,7 +91,6 @@ impl Raw {
 
     /// 设置实时揭示正文时使用的完整解析配置。
     pub fn with_parse_options(mut self, opts: plinth_markdown::ParseOptions) -> Self {
-        self.preserve_line_breaks = opts.preserve_line_breaks;
         self.parse_options = opts;
         self
     }

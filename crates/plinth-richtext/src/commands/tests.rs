@@ -616,3 +616,207 @@ fn non_empty_list_item_backspace_merges_into_prev_item_and_strips_cleanly_at_sta
     let pos = after_fence.find("- 乙").unwrap() + "- ".len();
     assert_eq!(run_bs(after_fence, pos), "- 甲\n  ```\n  x\n  ```\n|乙\n");
 }
+
+/// 将 `¦` 处的字符选区和原文快照交给按键规划器，显式覆盖多字节及两种行尾。
+fn at_caret(text: &str, check: impl Fn(&KeyContext<'_>)) {
+    for ending in [LineEnding::Lf, LineEnding::CrLf] {
+        let marked = text.replace('\n', ending.as_str());
+        let (before, after) = marked.split_once('¦').unwrap();
+        let text = format!("{before}{after}");
+        let rope = Rope::from_str(&text);
+        let parsed = markdown::parse(&text);
+        let bridge = SourceBridge::current(&rope, &parsed);
+        check(&KeyContext::new(
+            bridge,
+            Selection::point(before.chars().count()),
+            ending,
+        ));
+    }
+}
+
+#[test]
+fn key_decision_distinguishes_fence_boundaries_and_literal_content() {
+    at_caret("```rust¦\ncode\n```", |ctx| {
+        assert!(ctx.enter(false, None).is_none())
+    });
+    at_caret("```rust¦", |ctx| {
+        assert!(matches!(
+            ctx.enter(false, None),
+            Some(KeyPlan::Rule(_, None))
+        ))
+    });
+    at_caret("```\n| 甲 | 乙 |¦\n```", |ctx| {
+        for shift in [false, true] {
+            assert!(matches!(ctx.enter(shift, None), Some(KeyPlan::Edit(_))));
+        }
+        assert!(matches!(
+            ctx.tab(true, "  ", 2, true),
+            Some(KeyPlan::Consume)
+        ));
+    });
+    at_caret("```\n正文\n```¦", |ctx| {
+        assert!(matches!(ctx.enter(false, None), Some(KeyPlan::Enter(_))))
+    });
+}
+
+#[test]
+fn key_decision_prioritizes_table_navigation_over_inline_escape() {
+    at_caret("| 一 | 二 |\n| --- | --- |\n| **甲¦** | 乙 |", |ctx| {
+        assert!(matches!(
+            ctx.tab(false, "  ", 2, true),
+            Some(KeyPlan::TableStep { .. })
+        ));
+        assert!(matches!(
+            ctx.enter(false, None),
+            Some(KeyPlan::TableStep { .. })
+        ));
+        let Some(KeyPlan::TableEdit(plan)) = ctx.enter(true, None) else {
+            panic!("expected table break")
+        };
+        assert_eq!(plan.insert, "<br>");
+    });
+    at_caret("**甲¦**", |ctx| {
+        assert!(ctx.tab(false, "  ", 2, false).is_none());
+        assert!(
+            matches!(ctx.tab(false, "  ", 2, true), Some(KeyPlan::Move(sel)) if sel == Selection::point(5))
+        );
+    });
+}
+
+#[test]
+fn key_decision_uses_fence_completion_even_with_inline_pairing_disabled() {
+    at_caret("``¦", |ctx| {
+        for pair in [false, true] {
+            assert!(matches!(
+                ctx.delimiter('`', pair),
+                Some(KeyPlan::Rule(_, None))
+            ));
+        }
+    });
+    at_caret("甲 ¦", |ctx| assert!(ctx.delimiter('*', false).is_none()));
+}
+
+#[test]
+fn key_decision_protects_boundaries_before_inline_deletion() {
+    let seamless = || DeleteOptions {
+        seamless: Some(Default::default()),
+        ..Default::default()
+    };
+    for (text, forward) in [("```\n中¦\n```", true), ("```\n¦中\n```", false)] {
+        at_caret(text, |ctx| {
+            let decision = ctx.delete(forward, seamless());
+            assert!(matches!(decision.plan, Some(KeyPlan::Consume)));
+            assert!(!decision.clear_inline);
+        });
+    }
+    for ending in [LineEnding::Lf, LineEnding::CrLf] {
+        let text = format!("甲{0}{0}", ending.as_str());
+        let rope = Rope::from_str(&text);
+        let head = rope.len_chars();
+        let parsed = markdown::parse(&text);
+        let ctx = KeyContext::new(
+            SourceBridge::current(&rope, &parsed),
+            Selection::point(head),
+            ending,
+        );
+        let options = || DeleteOptions {
+            empty_paragraph: Some(1..head),
+            ..seamless()
+        };
+        let guarded = ctx.delete(
+            false,
+            DeleteOptions {
+                body_start: Some(head),
+                ..options()
+            },
+        );
+        assert!(matches!(guarded.plan, Some(KeyPlan::Consume)));
+        let retract = ctx.delete(false, options());
+        assert!(matches!(retract.plan, Some(KeyPlan::Retract(range)) if range == (1..head)));
+        assert!(!retract.clear_inline);
+        let forward = ctx.delete(true, options());
+        assert!(forward.plan.is_none());
+        assert!(forward.clear_inline);
+    }
+}
+
+#[test]
+fn key_decision_deletes_whole_images_in_both_directions_and_respects_selections() {
+    for (text, forward) in [("甲¦![乙](a.png)丙", true), ("甲![乙](a.png)¦丙", false)] {
+        at_caret(text, |ctx| {
+            let decision = ctx.delete(forward, DeleteOptions::default());
+            let Some(KeyPlan::Replace { range, insert, .. }) = decision.plan else {
+                panic!("expected image deletion")
+            };
+            assert_eq!(range, 1..1 + "![乙](a.png)".chars().count());
+            assert!(insert.is_empty());
+        });
+    }
+    let rope = Rope::from_str("甲**乙");
+    let ctx = KeyContext::unparsed(&rope, Selection::new(0, 2), LineEnding::Lf);
+    for forward in [false, true] {
+        assert!(
+            ctx.delete(
+                forward,
+                DeleteOptions {
+                    markdown_pair: true,
+                    ..Default::default()
+                }
+            )
+            .plan
+            .is_none()
+        );
+    }
+}
+
+#[test]
+fn key_decision_respects_independent_pair_settings_and_direction() {
+    for (text, markdown_pair) in [("甲 *¦*", true), ("甲（¦）", false)] {
+        at_caret(text, |ctx| {
+            for enabled in [true, false] {
+                let opts = || DeleteOptions {
+                    markdown_pair: enabled == markdown_pair,
+                    cjk_pair: enabled != markdown_pair,
+                    ..Default::default()
+                };
+                assert_eq!(
+                    matches!(ctx.delete(false, opts()).plan, Some(KeyPlan::Pair(_))),
+                    enabled
+                );
+                assert!(!matches!(
+                    ctx.delete(true, opts()).plan,
+                    Some(KeyPlan::Pair(_))
+                ));
+            }
+        });
+    }
+}
+
+#[test]
+fn key_decision_maps_stale_image_boundaries_after_multibyte_input() {
+    let old = "前文 ![图](missing.png) 尾";
+    let parsed = markdown::parse(old);
+    let text = old.replace("前文", "前文中");
+    let rope = Rope::from_str(&text);
+    let start = "前文中 ".chars().count();
+    let end = start + "![图](missing.png)".chars().count();
+    for (forward, head) in [(true, start), (false, end)] {
+        let bridge = SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(vec![(
+            "前文".len(),
+            0,
+            "中".len(),
+        )]);
+        let ctx = KeyContext::new(bridge, Selection::point(head), LineEnding::Lf);
+        let Some(KeyPlan::Replace { range, insert, .. }) =
+            ctx.delete(forward, DeleteOptions::default()).plan
+        else {
+            panic!("expected the mapped image range")
+        };
+        assert_eq!(range, start..end);
+        assert!(insert.is_empty());
+    }
+    // 尚无本篇解析时不能凭相似字节删图，正文回车仍可用。
+    let ctx = KeyContext::unparsed(&rope, Selection::point(start), LineEnding::Lf);
+    assert!(ctx.delete(true, DeleteOptions::default()).plan.is_none());
+    assert!(matches!(ctx.enter(false, None), Some(KeyPlan::Enter(_))));
+}

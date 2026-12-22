@@ -95,7 +95,7 @@ impl App {
         range: std::ops::Range<usize>,
         replacement: String,
     ) -> bool {
-        let Some(doc) = self.editor.active_mut() else {
+        let Some(doc) = self.editor.active() else {
             return false;
         };
         let Some(rope) = doc.text().rope() else {
@@ -118,17 +118,9 @@ impl App {
             .session
             .live
             .caret_shown_for(Some(doc.id));
-        doc.collapse_selections();
-        doc.selection = plinth_core::Selection::new(a, b);
-        self.preview.markdown.slide = true;
-        let cmd = if replacement.is_empty() {
-            plinth_editor::Command::Delete { word: false }
-        } else {
-            plinth_editor::Command::Insert(replacement)
-        };
-        self.run_source_edit(cmd);
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = plinth_core::Selection::new(keep(old.anchor), keep(old.head));
+        let after = plinth_core::Selection::new(keep(old.anchor), keep(old.head));
+        if !self.replace_markdown_source(a..b, &replacement, Some(after), true) {
+            return false;
         }
         let current = self
             .live_caret_source()

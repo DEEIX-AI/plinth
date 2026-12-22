@@ -76,31 +76,6 @@ impl App {
         }
     }
 
-    /// 记录这次事务实际插入的范围，供紧接着的退格恢复原文。
-    pub(super) fn remember_empty_paragraph(
-        &mut self,
-        previous_revision: u64,
-        start: usize,
-        trailing: usize,
-    ) {
-        if let Some(doc) = self
-            .editor
-            .active()
-            .filter(|doc| doc.revision != previous_revision)
-        {
-            let caret = doc.selection.head;
-            let end = caret + trailing * doc.line_ending.as_str().len();
-            self.preview.markdown.session.live.remember_empty(
-                doc.id,
-                doc.revision,
-                start..end,
-                caret,
-            );
-        } else {
-            self.preview.markdown.session.live.clear_empty();
-        }
-    }
-
     /// 当前是否处于文末虚拟新增空行态（尚未写入原文与撤销栈）。
     pub(crate) fn virtual_tail_active(&self) -> bool {
         self.editor.active().is_some_and(|doc| {
@@ -162,48 +137,6 @@ impl App {
             self.reset_blink();
             self.request_redraw();
         }
-    }
-
-    /// 将 `plinth-richtext` 产出的 [`plinth_richtext::EditPlan`] 应用到当前活动文档。
-    pub(super) fn apply_edit_plan(
-        &mut self,
-        plan: plinth_richtext::EditPlan,
-        record_table: bool,
-    ) -> bool {
-        if plan.slide {
-            self.preview.markdown.slide = true;
-        }
-        let previous_revision = self.editor.active().map(|d| d.revision);
-        let changed = !plan.replace.is_empty() || !plan.insert.is_empty();
-        if let Some(doc) = self.editor.active_mut() {
-            doc.collapse_selections();
-            doc.selection = plinth_core::Selection::new(plan.replace.start, plan.replace.end);
-        } else {
-            return false;
-        }
-        if changed {
-            let cmd = if plan.paste {
-                plinth_editor::Command::Paste(plan.insert)
-            } else {
-                plinth_editor::Command::Insert(plan.insert)
-            };
-            self.run_source_edit(cmd);
-        }
-        if let Some(doc) = self.editor.active_mut() {
-            let chars = doc.text().rope().map_or(0, ropey::Rope::len_chars);
-            doc.selection = plinth_core::Selection::new(
-                plan.selection.anchor.min(chars),
-                plan.selection.head.min(chars),
-            );
-            if record_table && Some(doc.revision) != previous_revision {
-                self.preview
-                    .markdown
-                    .session
-                    .live
-                    .record_table_edit(doc.id, doc.revision);
-            }
-        }
-        true
     }
 
     /// 文档的最后一行属于代码块、表格、分隔线等不是正文的块时，在文末另起一段并把光标移到
@@ -315,9 +248,9 @@ impl App {
         ) else {
             return;
         };
-        if md.doc != Some(doc.id)
-            || (laid.source == md.parse_serial
-                && (md.is_checked(doc.revision) || laid.live_revision() == Some(doc.revision)))
+        if md.session.doc_id != Some(doc.id)
+            || (laid.source == md.session.parse_serial
+                && (md.is_checked(doc) || laid.live_revision() == Some(doc.revision)))
         {
             return;
         }
@@ -448,10 +381,10 @@ impl App {
         // 仍在原来的行上（已是第一行或最后一行）时，移到可编辑正文的开头、末尾。
         let body_start = self.property_body_start().unwrap_or(0);
         let parsed = self.preview.markdown.session.parsed.clone();
-        let fresh = self.editor.active().is_some_and(|doc| {
-            self.preview.markdown.doc == Some(doc.id)
-                && self.preview.markdown.checked == Some(doc.revision)
-        });
+        let fresh = self
+            .editor
+            .active()
+            .is_some_and(|doc| self.preview.markdown.is_checked(doc));
         let parse_options = self.markdown_parse_options();
         let (pos, upstream) = {
             let Some(doc) = self.editor.active() else {

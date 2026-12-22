@@ -217,7 +217,7 @@ impl App {
     /// 文字光标在原文中的位置（字节偏移）；解析结果不是当前版本时为 `None`。
     pub(crate) fn markdown_caret_source(&self) -> Option<usize> {
         let doc = self.editor.active()?;
-        if self.preview.markdown.checked != Some(doc.revision) {
+        if !self.preview.markdown.is_checked(doc) {
             return None;
         }
         let rope = doc.text().rope()?;
@@ -229,7 +229,7 @@ impl App {
     fn current_source_at(&self, x: f32, y: f32) -> Option<usize> {
         let doc = self.editor.active()?;
         // docx 的预览由转换得到，位置不对应文档中的文字。
-        if doc.unsupported.is_some() || self.preview.markdown.checked != Some(doc.revision) {
+        if doc.unsupported.is_some() || !self.preview.markdown.is_checked(doc) {
             return None;
         }
         self.preview.markdown.source_at(x, y)

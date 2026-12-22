@@ -1,4 +1,4 @@
-//! 同一串真实按键在不同的解析与绘制时序下，原文和选区应逐步相同。
+//! 同一串真实按键在不同的解析与绘制时序下，原文、选区和主动段首逐步一致，追平后再比较排版。
 use super::*;
 use winit::event::Ime;
 use winit::keyboard::{ModifiersState, NamedKey};
@@ -71,10 +71,39 @@ enum Schedule {
 struct State {
     text: ropey::Rope,
     selection: plinth_core::Selection,
+    paragraph_starts: Vec<usize>,
 }
 
-fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Vec<State> {
+struct Replay {
+    states: Vec<State>,
+    tops: Vec<f32>,
+    ime_y: Option<f32>,
+}
+
+impl Replay {
+    fn assert_layout(&self, other: &Self, name: &str, schedule: Schedule) {
+        assert_eq!(
+            self.tops.len(),
+            other.tops.len(),
+            "{name} {schedule:?} 块数"
+        );
+        for (i, (a, b)) in self.tops.iter().zip(&other.tops).enumerate() {
+            assert!(
+                (a - b).abs() < 0.5,
+                "{name} {schedule:?} 块 {i} 顶部 {a} -> {b}"
+            );
+        }
+        match (self.ime_y, other.ime_y) {
+            (Some(a), Some(b)) if (a - b).abs() < 0.5 => {}
+            (None, None) => {}
+            (a, b) => panic!("{name} {schedule:?} 输入法锚点 Y {a:?} -> {b:?}"),
+        }
+    }
+}
+
+fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Replay {
     let (mut app, dir) = live_doc("md-replay", source);
+    app.config.ui_animations = Some(false);
     put_caret(&mut app, anchor, true);
     app.start_live_editing();
     app.preview.markdown.background_only = schedule == Schedule::Background;
@@ -84,6 +113,7 @@ fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Ve
         states.push(State {
             text: doc.text().rope().unwrap().clone(),
             selection: doc.selection,
+            paragraph_starts: doc.paragraph_starts().to_vec(),
         })
     };
     for action in actions {
@@ -102,7 +132,20 @@ fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Ve
     record(&app);
     combination_matrix::assert_parsed_matches_full(&app);
     std::fs::remove_dir_all(dir).unwrap();
-    states
+    // 连按与后台组的按键之间不绘制，不能把旧帧的坐标记到新按键上。
+    Replay {
+        states,
+        tops: app
+            .preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .tops()
+            .to_vec(),
+        ime_y: app.ime.cursor.map(|cursor| cursor.y),
+    }
 }
 
 /// 先尝试删大段，再逐渐缩小粒度。只有同一种偏差仍能复现时才保留删除。
@@ -138,24 +181,29 @@ fn shrinks_a_500_step_repro_to_the_two_required_events() {
     assert_eq!(result, [Commit("中"), Key(NamedKey::Delete)]);
 }
 
-fn compare(name: &str, source: &str, anchor: &str, actions: &[Action]) {
+fn compare(name: &str, source: &str, anchor: &str, actions: &[Action]) -> Replay {
     let reference = run(source, anchor, actions, Schedule::Frame);
     for schedule in [Schedule::Burst, Schedule::Background] {
         let observed = run(source, anchor, actions, schedule);
         let diff = |a: &[State], b: &[State]| a.iter().zip(b).position(|(x, y)| x != y);
-        if let Some(index) = diff(&reference, &observed) {
+        if let Some(index) = diff(&reference.states, &observed.states) {
             let signature = |i: usize, ops: &[Action], a: &[State], b: &[State]| {
-                (ops.get(i).copied(), a[i].text != b[i].text)
+                (
+                    ops.get(i).copied(),
+                    a[i].text != b[i].text,
+                    a[i].selection != b[i].selection,
+                    a[i].paragraph_starts != b[i].paragraph_starts,
+                )
             };
-            let cause = signature(index, actions, &reference, &observed);
+            let cause = signature(index, actions, &reference.states, &observed.states);
             eprintln!("{name} {schedule:?} step={} cause={cause:?}", index + 1);
             let minimal = shrink(&actions[..(index + 1).min(actions.len())], |ops| {
-                let a = run(source, anchor, ops, Schedule::Frame);
-                let b = run(source, anchor, ops, schedule);
+                let a = run(source, anchor, ops, Schedule::Frame).states;
+                let b = run(source, anchor, ops, schedule).states;
                 diff(&a, &b).is_some_and(|i| signature(i, ops, &a, &b) == cause)
             });
-            let a = run(source, anchor, &minimal, Schedule::Frame);
-            let b = run(source, anchor, &minimal, schedule);
+            let a = run(source, anchor, &minimal, Schedule::Frame).states;
+            let b = run(source, anchor, &minimal, schedule).states;
             let at = diff(&a, &b).expect("缩减结果必须仍可复现");
             panic!(
                 "{name} {schedule:?} step={} ops={minimal:?} reduced_step={}\nexpected={:?}\nactual={:?}",
@@ -164,6 +212,41 @@ fn compare(name: &str, source: &str, anchor: &str, actions: &[Action]) {
                 a[at],
                 b[at]
             );
+        }
+        reference.assert_layout(&observed, name, schedule);
+    }
+    reference
+}
+
+#[test]
+fn exiting_a_list_and_typing_keep_the_reserved_row_across_schedules() {
+    let enter = Key(NamedKey::Enter);
+    let actions = [
+        enter,
+        enter,
+        Commit("字"),
+        Key(NamedKey::Backspace),
+        Undo,
+        Redo,
+    ];
+    for eol in ["\n", "\r\n"] {
+        let head = format!("- 甲{eol}- 乙{eol}- 丙");
+        let source = format!("{head}{eol}{eol}正文");
+        let start = head.len() + 2 * eol.len();
+        // 分别回放前缀，给每个检查点保留完整的连按时序。
+        let item = compare("续项", &source, &head, &actions[..1]);
+        let y = item.ime_y.unwrap();
+        let top = item.tops.last().unwrap();
+        for end in 2..=actions.len() {
+            let trace = compare("退出列表", &source, &head, &actions[..end]);
+            let state = &trace.states[end - 1];
+            let word = if matches!(end, 3 | 5) { "字" } else { "" };
+            assert_eq!(state.text, format!("{head}{eol}{eol}{word}{eol}{eol}正文"));
+            assert_eq!(state.paragraph_starts, [start]);
+            let caret = trace.ime_y.unwrap();
+            let next = trace.tops.last().unwrap();
+            assert!((caret - y).abs() < 0.5, "step={end} caret={y} -> {caret}");
+            assert!((next - top).abs() < 0.5, "step={end} top={top} -> {next}");
         }
     }
 }
@@ -179,7 +262,7 @@ fn paragraph_breaks_undo_and_redo_one_keystroke_at_a_time() {
         // 保留末尾换行，让编辑器识别原文件的换行格式。
         let source = format!("甲 乙{eol}");
         for schedule in [Schedule::Frame, Schedule::Burst, Schedule::Background] {
-            let states = run(&source, "甲 ", &actions, schedule);
+            let states = run(&source, "甲 ", &actions, schedule).states;
             let breaks = [2, 3, 2, 0, 2, 3, 2, 0, 2, 3, 2, 0, 0];
             assert_eq!(states.len(), breaks.len());
             for (state, count) in states.iter().zip(breaks) {
@@ -203,7 +286,7 @@ fn undo_restores_the_caret_on_the_original_side_of_a_structural_deletion() {
                 (NamedKey::Delete, "甲".to_owned()),
                 (NamedKey::Backspace, format!("甲{boundary}")),
             ] {
-                let states = run(&source, &anchor, &[Key(key), Undo, Redo], Schedule::Burst);
+                let states = run(&source, &anchor, &[Key(key), Undo, Redo], Schedule::Burst).states;
                 assert_eq!(states[0].text, format!("甲乙{eol}"));
                 assert_eq!(states[0].selection, plinth_core::Selection::point(1));
                 assert_eq!(states[1].text, source);
@@ -227,7 +310,8 @@ fn removing_an_ordered_marker_keeps_the_caret_before_the_renumbered_items() {
             &anchor,
             &[Key(NamedKey::Backspace), Undo, Redo],
             Schedule::Frame,
-        );
+        )
+        .states;
         assert_eq!(states[1].text, source);
         assert_eq!(
             states[1].selection,
@@ -434,7 +518,8 @@ fn unwrapping_a_fence_keeps_literal_content_and_restores_the_caret() {
                 "~~~",
                 &[Key(NamedKey::Backspace), Undo, Redo],
                 Schedule::Frame,
-            );
+            )
+            .states;
             assert_eq!(states[0].text, content.as_str());
             assert_eq!(states[0].selection, plinth_core::Selection::point(0));
             assert_eq!(states[1].text, source.as_str());

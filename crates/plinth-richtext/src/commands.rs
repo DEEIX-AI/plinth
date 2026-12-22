@@ -16,12 +16,14 @@ use ropey::Rope;
 
 use crate::mapping::LiveLeaf;
 
+mod decision;
 mod fenced;
 mod stage3;
 mod table_navigation;
 mod trigger;
 mod writing;
 use crate::mapping::{Fenced, SourceBridge, fenced_lines, leaf_at_or_before, line_end, line_text};
+pub use decision::{DeleteDecision, DeleteOptions, KeyContext, KeyPlan};
 pub use fenced::*;
 pub use stage3::*;
 pub use table_navigation::*;
@@ -219,8 +221,6 @@ pub struct EnterPlan {
     pub text: String,
     /// `text` 中需要转换换行符的前缀字节长度。
     pub generated_len: usize,
-    /// `text` 中实际主编辑部分的字节长度（不含额外尾随内容与重编号复制段）。
-    pub primary_len: usize,
     /// 完成后光标所在的文档字符偏移（已按 `line_ending` 计算）。
     pub caret: usize,
     /// 本次回车创建的可编辑段首（新文档字符偏移），包括首次写入的文末虚拟段。
@@ -229,8 +229,6 @@ pub struct EnterPlan {
     pub opens_empty_paragraph: bool,
     /// 尾随保留的换行符个数（用于记录空段收回范围）。
     pub trailing_len: usize,
-    /// 是否需要直接构造显式 [`Transaction`]（当光标落在插入文本中间或操作范围扩选了隐藏标记时）。
-    pub explicit_transaction: bool,
 }
 
 impl EnterPlan {
@@ -245,13 +243,11 @@ impl EnterPlan {
             replace: end..end,
             remove_before: None,
             generated_len: text.len(),
-            primary_len: text.len(),
             text,
             caret,
             paragraph_starts: vec![caret],
             opens_empty_paragraph: true,
             trailing_len: 0,
-            explicit_transaction: true,
         }
     }
 
@@ -718,8 +714,7 @@ pub fn plan_enter(
         text.push('\n');
     }
     text.push_str(&edit.text);
-    let primary_len = text.len();
-    let caret_len = writing::chars_in(&text, primary_len, line_ending == LineEnding::CrLf);
+    let caret_len = writing::chars_in(&text, text.len(), line_ending == LineEnding::CrLf);
     text.push_str(trailing);
     let generated_len = text.len();
     let mut end_byte = b_byte;
@@ -746,22 +741,15 @@ pub fn plan_enter(
         | Action::SplitParagraph => None,
     };
     let opens_empty_paragraph = action == Action::NewParagraph && a == b && selection.is_empty();
-    let explicit_transaction = action == Action::ExitBlock
-        || reuse_gap
-        || insert_line > to_line
-        || text.len() > primary_len
-        || op_range != selection.range();
     Some(EnterPlan {
         replace: a..b,
         remove_before,
         text,
         generated_len,
-        primary_len,
         caret,
         paragraph_starts: paragraph_start.into_iter().collect(),
         opens_empty_paragraph,
         trailing_len: trailing.len(),
-        explicit_transaction,
     })
 }
 

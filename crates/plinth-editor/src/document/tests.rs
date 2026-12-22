@@ -67,8 +67,9 @@ fn editable_paragraphs_follow_history_but_never_reach_disk() {
     fs::write(&path, format!("{prefix}甲\r\n\r\n乙")).unwrap();
     let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
     doc.selection = Selection::point(1);
-    doc.execute(Command::Insert("\n\n".into()), 10, 4);
-    doc.remember_paragraph_start(doc.selection.head);
+    let tx = doc.transaction(&Command::Insert("\n\n".into()), 4).unwrap();
+    let pos = tx.after.head;
+    assert!(doc.apply_planned_edit([tx], &[pos]).unwrap());
     let start = "甲\r\n\r\n".len();
     assert_eq!(doc.paragraph_starts(), &[start]);
     doc.save().unwrap();
@@ -99,6 +100,58 @@ fn editable_paragraphs_follow_history_but_never_reach_disk() {
     doc.execute(Command::Redo, 10, 4);
     assert!(doc.paragraph_starts().is_empty());
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn planned_edits_check_all_steps_before_changing_the_document() {
+    let mut doc = Document::empty(DocumentId(1));
+    doc.execute(Command::Insert("甲乙".into()), 10, 4);
+    doc.selection = Selection::new(2, 1);
+    doc.goal_cell = Some(8);
+    let before = (
+        doc.revision,
+        doc.history.version(),
+        doc.selection,
+        doc.goal_cell,
+    );
+    let raw = doc.literal_replacement(1..2, "\n").unwrap();
+
+    doc.set_locked(true);
+    assert!(doc.apply_planned_edit([raw.clone()], &[2]).is_err());
+    doc.set_locked(false);
+    // 第二步超限，不能留下已经写入的第一步或覆盖原选区。
+    let mut oversized = raw.clone();
+    oversized.changes[0].removed = "x".repeat(EDIT_LIMIT as usize + 1);
+    assert!(doc.apply_planned_edit([raw, oversized], &[2]).is_err());
+    assert_eq!(doc.text().rope().unwrap(), "甲乙");
+    assert!(doc.paragraph_starts().is_empty());
+    assert_eq!(
+        (
+            doc.revision,
+            doc.history.version(),
+            doc.selection,
+            doc.goal_cell
+        ),
+        before
+    );
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!(doc.text().rope().unwrap(), "");
+}
+
+#[test]
+fn selection_only_plans_do_not_claim_a_revision_or_the_previous_undo_step() {
+    let mut doc = Document::empty(DocumentId(1));
+    doc.execute(Command::Paste("甲\n乙".into()), 10, 4);
+    let before = (doc.revision, doc.history.version());
+    let tx = doc.literal_replacement(1..2, "\n").unwrap();
+    assert!(!doc.apply_planned_edit([tx], &[2]).unwrap());
+    assert_eq!(doc.selection, Selection::point(2));
+    assert_eq!((doc.revision, doc.history.version()), before);
+    assert!(doc.paragraph_starts().is_empty());
+    doc.execute(Command::Undo, 10, 4);
+    doc.execute(Command::Redo, 10, 4);
+    assert_eq!(doc.selection, Selection::point(3));
+    assert!(doc.paragraph_starts().is_empty());
 }
 
 #[test]

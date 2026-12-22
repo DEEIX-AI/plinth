@@ -1018,8 +1018,8 @@ impl App {
             .preprobed_key
             .as_ref()
             .is_some_and(|(doc, serial, version, workspace)| {
-                *doc == md.doc
-                    && *serial == md.parse_serial
+                *doc == md.session.doc_id
+                    && *serial == md.session.parse_serial
                     && *version == md.images.version()
                     && workspace.as_deref() == root
             })
@@ -1056,7 +1056,12 @@ impl App {
             // 增删同名引用也会改变未编辑的 Wiki 块，不能沿用其旧排版。
             images.version += 1;
         }
-        md.preprobed_key = Some((md.doc, md.parse_serial, images.version(), root));
+        md.preprobed_key = Some((
+            md.session.doc_id,
+            md.session.parse_serial,
+            images.version(),
+            root,
+        ));
         if urls.is_empty() {
             return;
         }

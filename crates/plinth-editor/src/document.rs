@@ -1213,6 +1213,46 @@ impl Document {
         Some(changed && self.is_dirty())
     }
 
+    /// 提交一次单光标结构编辑。每一步保留自己的撤销边界，段首属于最后一步。
+    /// 返回正文是否发生改变，实际落点和版本可从 `selection` 和 `revision` 读取。
+    ///
+    /// # Errors
+    /// 只读或任一步超过编辑限制时，在移动选区或写入历史之前拒绝整次操作。
+    pub fn apply_planned_edit<const N: usize>(
+        &mut self,
+        steps: [Transaction; N],
+        paragraph_starts: &[usize],
+    ) -> Result<bool, &'static str> {
+        if let Some(reason) = self.readonly_reason() {
+            return Err(reason);
+        }
+        for step in &steps {
+            let removed: usize = step.changes.iter().map(|c| c.removed.len()).sum();
+            if removed as u64 > EDIT_LIMIT {
+                return Err(t!("editor-selection-too-large-to-edit"));
+            }
+        }
+
+        self.collapse_selections();
+        self.goal_cell = None;
+        let mut changed = false;
+        for (i, mut tx) in steps.into_iter().enumerate() {
+            // 单纯移动选区不产生新版本，也不能把段首挂到上一条历史上。
+            tx.changes.retain(|c| c.removed != c.inserted);
+            let edits_text = !tx.changes.is_empty();
+            self.apply(tx);
+            if edits_text {
+                changed = true;
+                if i + 1 == N {
+                    for &pos in paragraph_starts {
+                        self.remember_paragraph_start(pos);
+                    }
+                }
+            }
+        }
+        Ok(changed)
+    }
+
     /// 编辑器核心 · 原文事务：把改动写入文本、更新选区，并记入撤销栈。只读文档忽略。
     ///
     /// 两种版本号不要混用：`history.version()` 表示当前撤销位置，用来判断是否回到已保存内容；

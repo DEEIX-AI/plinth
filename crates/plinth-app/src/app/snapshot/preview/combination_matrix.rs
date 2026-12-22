@@ -7,7 +7,7 @@ pub(super) fn assert_parsed_matches_full(app: &App) {
     assert!(
         app.preview
             .markdown
-            .is_checked(app.editor.active().unwrap().revision),
+            .is_checked(app.editor.active().unwrap()),
         "尚未追平当前原文"
     );
     let text = doc_text(app);
