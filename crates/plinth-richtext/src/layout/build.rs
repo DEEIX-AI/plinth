@@ -437,30 +437,29 @@ impl Laid {
             let mut laid = cx.layout_raw(raw, key.width, key.block_options());
             starts.push(0);
             tops.push(0.0);
-            if rope.len_lines() > 1 {
-                let offsets: Arc<[usize]> = (0..rope.len_lines())
-                    .map(|i| rope.line_to_byte(i))
-                    .chain(std::iter::once(rope.len_bytes() + 1))
-                    .collect();
-                blanks = BlankGaps::new(Arc::clone(&offsets), Arc::from([]), space_width);
-                laid.height = blanks
-                    .push(
-                        0..offsets.len(),
-                        Some(rope),
-                        0.0,
-                        0.0,
-                        indent,
-                        GapOwner::Trailing,
-                    )
-                    .align_paragraphs(
-                        paragraph_gap(0.0, 0.0),
-                        center,
-                        indent,
-                        FirstLine::Paragraph,
-                        &offsets,
-                        paragraphs,
-                    );
-            }
+            // 空文件也要用正文基线。否则第一次回车会从等宽占位行跳到正文行。
+            let offsets: Arc<[usize]> = (0..rope.len_lines())
+                .map(|i| rope.line_to_byte(i))
+                .chain(std::iter::once(rope.len_bytes() + 1))
+                .collect();
+            blanks = BlankGaps::new(Arc::clone(&offsets), Arc::from([]), space_width);
+            laid.height = blanks
+                .push(
+                    0..offsets.len(),
+                    Some(rope),
+                    0.0,
+                    0.0,
+                    indent,
+                    GapOwner::Trailing,
+                )
+                .align_paragraphs(
+                    paragraph_gap(0.0, 0.0),
+                    center,
+                    indent,
+                    FirstLine::Paragraph,
+                    &offsets,
+                    paragraphs,
+                );
             y = laid.height;
             blocks.push((0, Arc::new(laid)));
         }

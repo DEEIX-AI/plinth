@@ -304,35 +304,46 @@ fn session_paragraph_exit_rule_can_undo_and_redo_the_empty_paragraph() {
 #[test]
 fn session_paragraph_at_document_start_and_empty_file() {
     use winit::keyboard::NamedKey;
-    for source in ["", "乙", "甲\n\n乙", "甲"] {
-        let (mut app, dir) = live_doc("session-edges", source);
-        if source.contains('乙') {
-            put_caret(&mut app, "乙", false);
-        } else if source == "甲" {
-            put_caret(&mut app, "甲", true);
-        }
-        app.start_live_editing();
-        settle(&mut app);
-        let initial = caret_screen_y(&app);
-        for n in 1..=4 {
-            named_key(&mut app, NamedKey::Enter);
+    for custom in [false, true] {
+        for source in ["", "乙", "甲\n\n乙", "甲"] {
+            let (mut app, dir) = live_doc("session-edges", source);
+            if custom {
+                app.config.markdown_custom_font_size = Some(true);
+                app.config.markdown_font_size = Some(20.0);
+                app.config.markdown_line_height = Some(1.8);
+                app.config.markdown_paragraph_spacing = Some(0.6);
+                settle(&mut app);
+            }
+            if source.contains('乙') {
+                put_caret(&mut app, "乙", false);
+            } else if source == "甲" {
+                put_caret(&mut app, "甲", true);
+            }
+            app.start_live_editing();
             settle(&mut app);
-            let dy = caret_screen_y(&app) - initial;
+            let initial = caret_screen_y(&app);
+            let step = app.markdown_base_size()
+                * (app.markdown_line_height() + app.markdown_paragraph_gap());
+            for n in 1..=4 {
+                named_key(&mut app, NamedKey::Enter);
+                settle(&mut app);
+                let dy = caret_screen_y(&app) - initial;
+                assert!(
+                    (dy - step * n as f32).abs() < 1.0,
+                    "{source:?} n={n} dy={dy} step={step}, {:?}",
+                    with_caret(&app)
+                );
+            }
+            let y = app.ime.cursor.unwrap().y;
+            app.run(plinth_editor::Command::Insert("开".into()));
+            settle(&mut app);
             assert!(
-                (dy - 30.0 * n as f32).abs() < 1.0,
-                "{source:?} n={n} dy={dy}, {:?}",
+                (app.ime.cursor.unwrap().y - y).abs() < 1.0,
+                "{source:?} {}",
                 with_caret(&app)
             );
+            std::fs::remove_dir_all(dir).unwrap();
         }
-        let y = app.ime.cursor.unwrap().y;
-        app.run(plinth_editor::Command::Insert("开".into()));
-        settle(&mut app);
-        assert!(
-            (app.ime.cursor.unwrap().y - y).abs() < 1.0,
-            "{source:?} {}",
-            with_caret(&app)
-        );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
