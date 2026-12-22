@@ -174,7 +174,11 @@ impl App {
     }
 
     /// 段首随历史保留。紧接着按退格可收回的范围只对本次提交的版本有效。
-    pub(super) fn apply_enter_plan(&mut self, mut plan: EnterPlan) -> bool {
+    pub(super) fn apply_enter_plan(&mut self, plan: EnterPlan) -> bool {
+        self.commit_enter(plan, false)
+    }
+
+    fn commit_enter(&mut self, mut plan: EnterPlan, table_changed: bool) -> bool {
         let Some(doc) = self.editor.active() else {
             return false;
         };
@@ -197,7 +201,8 @@ impl App {
             EditEffects {
                 paragraph_starts: &starts,
                 retract,
-                ..Default::default()
+                table: table_changed,
+                slide: table_changed,
             },
         ) {
             self.finish_live_edit();
@@ -287,6 +292,9 @@ impl App {
                 if self.commit_live_transaction(tx, false) {
                     self.finish_live_edit();
                 }
+            }
+            KeyPlan::TableExit(plan) => {
+                self.commit_enter(plan, true);
             }
             KeyPlan::TableEdit(plan) => {
                 self.apply_table_plan(plan);

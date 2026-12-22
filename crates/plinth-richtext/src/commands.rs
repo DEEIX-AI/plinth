@@ -220,7 +220,7 @@ pub struct EnterPlan {
     pub text: String,
     /// 编辑后的光标位置。
     pub caret: CharOffset,
-    /// 编辑后的可写段首，包括首次写入的文末虚拟段。
+    /// 编辑后需要保留的可写行首。布局根据前一行区分段首与显式续行。
     pub paragraph_starts: Vec<CharOffset>,
     /// 紧接着按退格可整段收回的范围，相对于编辑后的原文。
     pub retract: Option<CharRange>,
@@ -719,6 +719,15 @@ pub fn plan_enter(
     let paragraph_start = match action {
         Action::NewParagraph | Action::ExitBlock => Some(caret),
         Action::ParagraphBefore => Some(CharOffset(a)),
+        // 硬换行末尾还没有正文时，解析器不会产生下一行。登记实际行首，复用撤销和重做。
+        Action::LineBreak if shift && after.trim().is_empty() => {
+            text.rsplit_once('\n').and_then(|(_, prefix)| {
+                prefix
+                    .trim()
+                    .is_empty()
+                    .then(|| CharOffset(caret.0 - prefix.chars().count()))
+            })
+        }
         Action::ContinueBlock
         | Action::ListItem
         | Action::Outdent

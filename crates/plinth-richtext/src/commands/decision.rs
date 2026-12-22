@@ -45,8 +45,10 @@ pub enum KeyPlan {
     Retract(CharRange),
     /// 删除空的成对符号。
     Pair(Transaction),
-    /// 单元格内换行或退出空尾行，保留表格编辑的刷新语义。
+    /// 单元格内换行。
     TableEdit(EditPlan),
+    /// 移除空尾行并在表后建立正文，保留表格结构变动的刷新语义。
+    TableExit(EnterPlan),
     /// 切换单元格，目标可能还没有原文。
     TableStep {
         /// 步进及可选的插行事务。
@@ -113,7 +115,7 @@ impl<'a> KeyContext<'a> {
                 self.ending == LineEnding::CrLf,
             )
         {
-            return Some(KeyPlan::TableEdit(plan));
+            return Some(KeyPlan::TableExit(plan));
         }
         let plan = plan_table_step_from(self.rope, leaf, self.caret_byte.0, step, missing_col)?;
         Some(KeyPlan::TableStep {
@@ -123,10 +125,46 @@ impl<'a> KeyContext<'a> {
         })
     }
 
+    /// Setext 标题的可见尾部在末行文字之后，结构尾部还包括同一叶子的下划线。
+    /// 只移动本次编辑的插入点，保留真实选区作为撤销落点。
+    fn setext_end(&self) -> Option<usize> {
+        use plinth_markdown::Block;
+        let leaf = self.leaf.as_ref().filter(|l| l.prose && !l.blank)?;
+        let block = self.source.as_ref()?.parsed.blocks.get(leaf.block)?;
+        if !matches!(
+            block,
+            Block::Heading(1 | 2, _)
+                | Block::Quote(..)
+                | Block::Footnote(..)
+                | Block::Details { .. }
+        ) {
+            return None;
+        }
+        let line = self.rope.char_to_line(self.selection.head);
+        let next = self.rope.try_line_to_byte(line + 1).ok()?;
+        if !leaf.leaf.contains(&next) || line_end(self.rope, line) != self.selection.head {
+            return None;
+        }
+        let underline = line_text(self.rope, line + 1);
+        let mark = underline.trim_start_matches([' ', '\t', '>']).trim_end();
+        let ch = *mark.as_bytes().first()?;
+        if mark.len() < 3 || !matches!(ch, b'=' | b'-') || !mark.bytes().all(|b| b == ch) {
+            return None;
+        }
+        Some(line_end(self.rope, line + 1))
+    }
+
     /// 回车依次处理表格、围栏、行级输入规则和正文。Shift 只允许显式换行。
     pub fn enter(&self, shift: bool, operation: Option<Range<usize>>) -> Option<KeyPlan> {
         let (rope, leaf, sel, ending) =
             (self.rope, self.leaf.as_ref(), self.selection, self.ending);
+        if !shift
+            && sel.is_empty()
+            && operation.is_none()
+            && let Some(end) = self.setext_end()
+        {
+            return plan_enter(rope, leaf, sel, Some(end..end), false, ending).map(KeyPlan::Enter);
+        }
         if shift {
             if let Some(plan) = plan_table_line_break(rope, leaf, sel) {
                 return Some(KeyPlan::TableEdit(plan));

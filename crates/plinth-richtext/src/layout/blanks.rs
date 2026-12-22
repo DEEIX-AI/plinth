@@ -22,7 +22,58 @@ pub(super) enum GapOwner {
 pub(super) enum FirstLine {
     Joined,
     Continuation,
+    // 在原有软换行前插入硬换行，填字后两侧仍在同一段。
+    BetweenLines,
     Paragraph,
+}
+
+impl FirstLine {
+    pub(super) fn for_gap(
+        md: &Markdown,
+        owner: GapOwner,
+        rope: Option<&ropey::Rope>,
+        offsets: &[usize],
+        marked: bool,
+    ) -> Self {
+        use plinth_markdown::Block;
+        let previous = match owner {
+            GapOwner::BeforeBlock(i) => i.checked_sub(1),
+            GapOwner::InBlock(i) => Some(i),
+            GapOwner::Trailing => md
+                .ranges
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| !r.is_empty())
+                .max_by_key(|(_, r)| r.end)
+                .map(|(i, _)| i),
+        }
+        .and_then(|i| md.blocks.get(i));
+        let paragraph = matches!(previous, Some(Block::Paragraph(_)));
+        if !(paragraph || marked && matches!(previous, Some(Block::List(..) | Block::Quote(..)))) {
+            return Self::Paragraph;
+        }
+        let hard = rope
+            .filter(|r| offsets[0] <= r.len_bytes())
+            .is_some_and(|r| {
+                plinth_markdown::enter::follows_hard_break(r.bytes_at(offsets[0]).reversed())
+            });
+        if marked
+            && hard
+            && paragraph
+            && offsets.len() == 2
+            && let GapOwner::BeforeBlock(i) = owner
+            && matches!(md.blocks.get(i), Some(Block::Paragraph(_)))
+        {
+            return Self::BetweenLines;
+        }
+        if hard || (!marked && md.parse_options.preserve_line_breaks) {
+            Self::Continuation
+        } else if marked {
+            Self::Paragraph
+        } else {
+            Self::Joined
+        }
+    }
 }
 
 /// 相邻的源码分隔行整体折叠。快速按键不依赖上一帧是否已经画出。
@@ -132,10 +183,11 @@ impl ParagraphRows<'_> {
     /// 先按正文测量会话段落。列表根据后项的块内位置安排间距，排完再回填实际顶边。
     pub(super) fn list_paragraphs<'a>(
         &'a self,
-        blank: &'a BlankRows,
+        md: &'a Markdown,
         gap: ParagraphGap,
         enabled: bool,
     ) -> impl FnMut(usize, usize) -> (Vec<ListGap>, Vec<BlankGap>) + 'a {
+        let blank = &md.blank_rows;
         let mut marked = marked_gaps(blank, if enabled { self.paragraphs } else { &[] }).peekable();
         move |block, start| {
             let mut slots = Vec::new();
@@ -144,13 +196,16 @@ impl ParagraphRows<'_> {
                 if i != block {
                     continue;
                 }
-                let group = self.measure(
-                    range,
-                    blank.in_offsets(),
+                let offsets = &blank.in_offsets()[range.clone()];
+                let first = FirstLine::for_gap(
+                    md,
                     GapOwner::InBlock(i),
-                    gap,
-                    FirstLine::Paragraph,
+                    self.rope,
+                    offsets,
+                    self.paragraphs.binary_search(&offsets[0]).is_ok(),
                 );
+                let group =
+                    self.measure(range, blank.in_offsets(), GapOwner::InBlock(i), gap, first);
                 if !group.stops.is_empty() {
                     slots.push(ListGap::new(at - start, group.height));
                     groups.push(group);
@@ -173,6 +228,15 @@ impl ParagraphRows<'_> {
         let mut rows = Vec::with_capacity(starts.len() - 1);
         let mut stops = Vec::new();
         let mut marked = self.paragraphs.partition_point(|&at| at < starts[0]);
+        let gap = if first == FirstLine::BetweenLines {
+            gap.within_paragraph()
+        } else if first == FirstLine::Continuation
+            && self.paragraphs.get(marked) == Some(&starts[0])
+        {
+            gap.continuing()
+        } else {
+            gap
+        };
         for (i, pair) in starts.windows(2).enumerate() {
             let (start, next) = (pair[0], pair[1]);
             // 文末空行的右边界是 EOF + 1，哨兵不属于原文。
@@ -299,7 +363,13 @@ impl BlankGaps {
     }
 
     /// 判断新解析的 `blank` 空行索引结构是否与当前空行槽完全一致，以决定能否走单块就地平移快路径。
-    pub(super) fn matches_layout(&self, blank: &BlankRows, paragraphs: &[usize]) -> bool {
+    pub(super) fn matches_layout(
+        &self,
+        md: &Markdown,
+        rope: Option<&ropey::Rope>,
+        paragraphs: &[usize],
+    ) -> bool {
+        let blank = &md.blank_rows;
         if blank.offsets().len() != self.offsets.len()
             || blank.in_offsets().len() != self.in_offsets.len()
         {
@@ -327,6 +397,17 @@ impl BlankGaps {
             let offsets = &all[expected];
             let first = paragraphs.partition_point(|&p| p < offsets[0]);
             let end = paragraphs.partition_point(|&p| p < offsets[offsets.len() - 1]);
+            // 修改前一行末尾的空格就可能切换续行与段首，空行数量不一定改变。
+            if FirstLine::for_gap(
+                md,
+                gap.owner,
+                rope,
+                offsets,
+                paragraphs.get(first) == Some(&offsets[0]),
+            ) != gap.first
+            {
+                return false;
+            }
             let implicit = (offsets[0] == 0).then_some(0);
             if !gap.stops.iter().map(|&i| offsets[i]).eq(implicit
                 .into_iter()

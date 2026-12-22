@@ -220,3 +220,19 @@ fn atx_heading_prefix_stays_hidden_and_leading_hashes_stay_literal() {
     assert_eq!(inline.text, "### Title");
     assert_eq!(inline.source_of(0), Some(3));
 }
+
+#[test]
+fn explicit_cell_breaks_keep_an_anchor_after_the_tag() {
+    for source in ["甲<br>", "<br>", "甲<br/><BR />"] {
+        for reveal in [reveal_table_cell_with_options, reveal_table_cell_hidden] {
+            let inline = reveal(
+                source,
+                source.len(),
+                None,
+                super::super::ParseOptions::default(),
+            );
+            assert!(inline.text.ends_with('\n'), "{source} -> {inline:?}");
+            assert_eq!(inline.char_source_of(inline.text.len()), Some(source.len()));
+        }
+    }
+}

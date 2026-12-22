@@ -185,7 +185,7 @@ fn select_all_two_stage_handles_paragraph_cell_fenced_and_frontmatter() {
 }
 
 #[test]
-fn paragraph_creation_follows_the_command_even_when_the_text_edits_match() {
+fn writable_row_creation_follows_the_command_even_when_the_text_edits_match() {
     for (source, shift, expected) in [
         ("- 甲\n- |", false, Some(5)),
         ("1. 甲\n2. |", false, Some(6)),
@@ -195,7 +195,11 @@ fn paragraph_creation_follows_the_command_even_when_the_text_edits_match() {
         ("甲\n\n|乙", false, Some(3)),
         ("甲|乙", false, None),
         ("甲|\n乙", false, None),
-        ("甲|", true, None),
+        // A trailing hard break reserves a continuation. A split with text on the right
+        // already has a visible line and needs no session marker.
+        ("甲|", true, Some(4)),
+        ("甲|\n\n乙", true, Some(4)),
+        ("甲|乙", true, None),
         ("- 甲|", false, None),
         ("- 甲\n  - |", false, None),
         ("> - 甲\n> - |", false, None),
@@ -900,5 +904,51 @@ fn retract_spans_the_separator_after_the_caret_but_never_the_next_block() {
         assert_eq!(rope.slice(CharOffset::raw_range(&retract)), nl.repeat(3));
         rope.remove(CharOffset::raw_range(&retract));
         assert_eq!(rope, original);
+    }
+}
+
+#[test]
+fn setext_enter_uses_the_structural_end_and_keeps_the_undo_selection() {
+    for eol in [LineEnding::Lf, LineEnding::CrLf] {
+        let nl = eol.as_str();
+        for (title, suffix) in [
+            ("潮🌊\n===", "\n\n"),
+            ("第一行\n第二行\n----  ", "\n\n"),
+            ("> 题目\n> ===", "\n>\n> "),
+        ] {
+            let prefix = title.rsplit_once('\n').unwrap().0.replace('\n', nl);
+            let title = title.replace('\n', nl);
+            let mut rope = Rope::from_str(&title);
+            let parsed = markdown::parse(&title);
+            let before = Selection::point(prefix.chars().count());
+            let ctx = KeyContext::new(SourceBridge::current(&rope, &parsed), before, eol);
+            let Some(KeyPlan::Enter(plan)) = ctx.enter(false, None) else {
+                panic!("missing enter for {title:?}");
+            };
+            assert_eq!(plan.replace.start.0, rope.len_chars(), "{title:?}");
+            let tx = plan.into_transaction(&rope, before);
+            assert_eq!(tx.before, before);
+            tx.apply(&mut rope);
+            assert_eq!(rope, format!("{title}{}", suffix.replace('\n', nl)));
+        }
+    }
+}
+
+#[test]
+fn setext_detection_never_skips_unrelated_text_or_a_rule() {
+    for input in [
+        "## 甲¦\n---",
+        "甲¦\n\n---",
+        "甲¦乙\n===",
+        "甲¦\n==",
+        "甲¦\n乙\n---",
+    ] {
+        let (text, _) = input.split_once('¦').unwrap();
+        at_caret(input, |ctx| {
+            let Some(KeyPlan::Enter(plan)) = ctx.enter(false, None) else {
+                panic!("missing enter for {input:?}");
+            };
+            assert_eq!(plan.replace.start.0, text.chars().count(), "{input:?}");
+        });
     }
 }

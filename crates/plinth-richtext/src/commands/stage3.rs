@@ -6,7 +6,7 @@ use plinth_markdown::{cells, paragraph};
 use ropey::Rope;
 
 use super::{
-    BackspaceAction, EditPlan, LiveLeaf, Selection, diff_replace_plan, line_end, line_text,
+    BackspaceAction, EditPlan, EnterPlan, LiveLeaf, diff_replace_plan, line_end, line_text,
 };
 
 /// Callout 提示块首行标记退格，或紧邻裸 `[!TYPE]` 首行之下的首个正文引用行退格：
@@ -114,7 +114,7 @@ pub fn plan_table_empty_last_row_exit(
     leaf: &LiveLeaf,
     caret_byte: usize,
     crlf: bool,
-) -> Option<EditPlan> {
+) -> Option<EnterPlan> {
     if !leaf.table || !(leaf.leaf.start..=leaf.leaf.end).contains(&caret_byte) {
         return None;
     }
@@ -156,14 +156,9 @@ pub fn plan_table_empty_last_row_exit(
     if line == 0 {
         return None;
     }
-    let replace_start = line_end(rope, line - 1);
-    let replace_end = line_end(rope, line);
-    let added = if crlf { 4 } else { 2 };
-    Some(EditPlan {
-        replace: replace_start..replace_end,
-        insert: "\n\n".to_owned(),
-        selection: Selection::point(replace_start + added),
-        paste: false,
-        slide: true,
-    })
+    // 与显式退表共用段首和行尾计算。收回纯插入不能还原删掉的行，交给撤销。
+    let mut plan = EnterPlan::after_block(line_end(rope, line - 1), crlf);
+    plan.replace.end = super::CharOffset(line_end(rope, line));
+    plan.retract = None;
+    Some(plan)
 }

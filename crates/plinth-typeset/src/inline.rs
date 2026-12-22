@@ -524,7 +524,10 @@ impl Cx<'_, '_> {
                         brk: true,
                         attached: false,
                         space: false,
-                        source,
+                        // 显式换行保存的是下一行的起点，不能用 "\n" 的字节数推算 HTML 长度。
+                        source: inline
+                            .char_source_of(start + i + 1)
+                            .and_then(|s| u32::try_from(s).ok()),
                     });
                     continue;
                 }
@@ -934,6 +937,15 @@ impl Cx<'_, '_> {
                     atoms[line.start].lead_shift = squeeze;
                 }
             }
+            let anchor = anchor.or_else(|| {
+                if !line.is_empty() {
+                    return None;
+                }
+                let previous = atoms.get(line.start.checked_sub(1)?)?;
+                matches!(previous.kind, AtomKind::Newline)
+                    .then_some(previous.source)
+                    .flatten()
+            });
             let atoms = &atoms[line.clone()];
             // 行高取正文的行距，图片较高时增加该行的高度；基线以下保留正文的下行高度。
             let (mut ascent, mut descent) = (main.ascent, main.descent);
@@ -1675,7 +1687,13 @@ fn break_lines(atoms: &[Atom], width: f32, first_indent: f32) -> Vec<std::ops::R
         x += atom.width;
         i += 1;
     }
-    if start < atoms.len() || lines.is_empty() {
+    // 末尾仍带原文落点的显式换行拥有空的下一行，普通自动折行不增加空行。
+    if start < atoms.len()
+        || lines.is_empty()
+        || atoms
+            .last()
+            .is_some_and(|a| matches!(a.kind, AtomKind::Newline) && a.source.is_some())
+    {
         lines.push(start..atoms.len());
     }
     lines

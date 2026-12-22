@@ -255,7 +255,7 @@ impl Laid {
             || parsed.blank_rows.before_len() != n
             || !self
                 .blanks
-                .matches_layout(&parsed.blank_rows, input.paragraph_starts)
+                .matches_layout(parsed, input.rope, input.paragraph_starts)
         {
             return None;
         }

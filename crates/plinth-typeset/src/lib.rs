@@ -1325,8 +1325,16 @@ impl Cx<'_, '_> {
         let line_h = line.height();
         let room = width.max(size);
         let margin = size * self.paragraph_gap;
-        let gap = ParagraphGap::between(margin, 0.0, margin, line_h)
-            .row_top(self.raw.as_ref().map_or(0, |r| r.empty_paragraphs));
+        let mut gap = ParagraphGap::between(margin, 0.0, margin, line_h);
+        if self
+            .raw
+            .as_ref()
+            .and_then(|raw| raw.block.get(..source))
+            .is_some_and(|before| plinth_markdown::enter::follows_hard_break(before.bytes().rev()))
+        {
+            gap = gap.continuing();
+        }
+        let gap = gap.row_top(self.raw.as_ref().map_or(0, |r| r.empty_paragraphs));
         let body_baseline = line.above;
         let line_text = self
             .raw
@@ -1473,6 +1481,16 @@ impl ParagraphGap {
             body,
             line,
         }
+    }
+
+    /// 段内续行贴着上一行，只有末行结束后才折叠与下一块的间距。
+    pub fn continuing(self) -> Self {
+        Self { prev: 0.0, ..self }
+    }
+
+    /// 一段之内的两个断点之间只有行框。
+    pub fn within_paragraph(self) -> Self {
+        Self::between(0., 0., 0., self.line)
     }
 
     /// 每个空段都按一行正文参与外边距折叠。

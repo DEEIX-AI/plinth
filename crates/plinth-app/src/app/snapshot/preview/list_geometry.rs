@@ -253,7 +253,11 @@ fn identical_list_sources_keep_distinct_geometry_across_repeated_undo() {
         assert!((list_distance(app, '甲', '乙') - 2. * step).abs() < 0.5);
     };
     check(&app);
-    for _ in 0..100 {
+    for i in 0..100 {
+        // 后半程模拟上一次全文解析超出帧预算，不能依赖它来掩盖撤销时的增量缺口。
+        if i >= 50 {
+            app.preview.markdown.cost = Some(std::time::Duration::MAX);
+        }
         app.insert_typed_text("文".into());
         paint_once(&mut app);
         assert!((list_distance(&app, '甲', '乙') - 2. * step).abs() < 0.5);
@@ -261,6 +265,7 @@ fn identical_list_sources_keep_distinct_geometry_across_repeated_undo() {
         paint_once(&mut app);
         assert_eq!(doc_text(&app), original);
         assert_eq!(app.editor.active().unwrap().selection, selected);
+        combination_matrix::assert_parsed_matches_full(&app);
         check(&app);
     }
     put_caret(&mut app, "分隔", true);

@@ -87,7 +87,7 @@ impl Paragraphs {
 }
 
 impl Document {
-    /// 当前会话显式创建的段首（按 UTF-8 字节位置升序）。
+    /// 当前会话显式创建的段首或硬换行行首，按 UTF-8 字节位置升序。
     pub fn paragraph_starts(&self) -> &[usize] {
         &self.paragraphs.starts
     }

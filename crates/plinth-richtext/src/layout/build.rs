@@ -18,34 +18,6 @@ use super::types::{
 use super::widgets::{WidgetBuckets, WidgetPosition, WidgetSlots};
 use super::{Laid, LaidWidget, block_table_hash};
 
-/// 原文中第一处换行的解释只决定插入位置，不参与段间空白的切分。
-fn first_line(
-    block: &Block,
-    rope: Option<&ropey::Rope>,
-    start: usize,
-    preserve: bool,
-) -> FirstLine {
-    if !matches!(block, Block::Paragraph(_)) {
-        return FirstLine::Paragraph;
-    }
-    let hard = rope.is_some_and(|rope| {
-        let mut bytes = rope
-            .bytes_at(start)
-            .reversed()
-            .skip_while(|b| matches!(b, b'\n' | b'\r'));
-        match bytes.next() {
-            Some(b' ') => bytes.next() == Some(b' '),
-            Some(b'\\') => bytes.take_while(|&b| b == b'\\').count().is_multiple_of(2),
-            _ => false,
-        }
-    });
-    if preserve || hard {
-        FirstLine::Continuation
-    } else {
-        FirstLine::Joined
-    }
-}
-
 /// 判断实时光标是否落在块间、段内或文末的可编辑空行槽位中。
 pub(super) fn live_on_blank_gap(
     parsed: &plinth_markdown::Markdown,
@@ -241,7 +213,7 @@ impl Laid {
             center,
         };
         let mut list_paragraphs = rows.list_paragraphs(
-            blank,
+            parsed,
             paragraph_gap(body_margin, body_margin),
             checked && editable,
         );
@@ -340,7 +312,7 @@ impl Laid {
             let offsets = prose_rows(blank.before(i));
             let collapsed = below.map_or(0.0, |prev: f32| prev.max(margin));
             // 同一行既可能是普通分隔符，也可能是清空结构前缀后保留的段首。
-            let starts_paragraph = offsets.len() > 1
+            let starts_row = offsets.len() > 1
                 && (i == 0
                     || paragraphs
                         .binary_search(&blank.offsets()[offsets.start])
@@ -348,20 +320,17 @@ impl Laid {
             let space = if !editable
                 || !checked
                 || offsets.len() <= 1
-                || (!starts_paragraph && offsets.len() == 2)
+                || (!starts_row && offsets.len() == 2)
             {
                 collapsed
             } else {
-                let first = if starts_paragraph {
-                    FirstLine::Paragraph
-                } else {
-                    first_line(
-                        &parsed.blocks[i - 1],
-                        rope,
-                        blank.offsets()[offsets.start],
-                        parsed.parse_options.preserve_line_breaks,
-                    )
-                };
+                let first = FirstLine::for_gap(
+                    parsed,
+                    GapOwner::BeforeBlock(i),
+                    rope,
+                    &blank.offsets()[offsets.clone()],
+                    starts_row,
+                );
                 let gap = paragraph_gap(below.unwrap_or_default(), margin);
                 blanks.place(
                     rows.measure(
@@ -435,17 +404,17 @@ impl Laid {
             blocks.push((hash, laid));
         }
         if checked && after.len() > 1 && !blocks.is_empty() {
-            let last = ranges
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| !r.is_empty())
-                .max_by_key(|(_, r)| r.end)
-                .map_or(blocks.len() - 1, |(i, _)| i);
-            let prev = &parsed.blocks[last];
             let start = blank.offsets()[after.start];
-            let first = first_line(prev, rope, start, parsed.parse_options.preserve_line_breaks);
+            let marked = paragraphs.binary_search(&start).is_ok();
+            let first = FirstLine::for_gap(
+                parsed,
+                GapOwner::Trailing,
+                rope,
+                &blank.offsets()[after.clone()],
+                marked,
+            );
             // 单个常规文件结束符没有常驻空行。显式进入该位置时，按续行或新段定位。
-            if after.len() > 2 || live.is_some_and(|l| l.at >= start) {
+            if marked || after.len() > 2 || live.is_some_and(|l| l.at >= start) {
                 let gap = paragraph_gap(below.unwrap_or_default(), 0.0);
                 y += blanks.place(
                     rows.measure(after, blank.offsets(), GapOwner::Trailing, gap, first),
