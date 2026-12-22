@@ -101,6 +101,59 @@ impl Replay {
     }
 }
 
+// 只在回放结束后重建，避免清空中途的缓存，让真实的连续编辑走完增量路径。
+// 不重开文件，保留同一选区、会话段首、视口和输入法状态。
+fn assert_fresh_layout(app: &mut App, state: &State) {
+    let parsed = combination_matrix::assert_parsed_matches_full(app);
+    let ime = app.ime.cursor;
+    let md = &mut app.preview.markdown;
+    let warm = md.session.unmount_view().unwrap();
+    md.memo = Default::default();
+    md.session.parsed = Some(std::sync::Arc::new(parsed));
+    settle(app);
+    let fresh = app.preview.markdown.session.layout.as_ref().unwrap();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.selection, state.selection);
+    assert_eq!(doc.paragraph_starts(), state.paragraph_starts);
+    assert_eq!(doc.text().rope().unwrap(), &state.text);
+    assert!(!warm.pending() && !fresh.pending());
+    assert_eq!(warm.full_text(), fresh.full_text());
+    assert_eq!(warm.block_count(), fresh.block_count());
+    assert!((warm.height() - fresh.height()).abs() < 0.5);
+    for (i, top, block) in warm.iter_blocks() {
+        assert_eq!(warm.block_range(i), fresh.block_range(i), "块 {i} 原文范围");
+        assert_eq!(warm.block_start(i), fresh.block_start(i), "块 {i} 可见起点");
+        assert!((top - fresh.tops()[i]).abs() < 0.5, "块 {i} 顶部");
+        assert!(
+            (block.height - fresh.block_at(i).unwrap().height).abs() < 0.5,
+            "块 {i} 高度"
+        );
+    }
+    let point = |a: Option<(f32, f32, f32)>, b: Option<(f32, f32, f32)>, at| match (a, b) {
+        (Some((x, y, h)), Some((u, v, k)))
+            if (x - u).abs() < 0.5 && (y - v).abs() < 0.5 && (h - k).abs() < 0.5 => {}
+        (None, None) => (),
+        _ => panic!("原文位置 {at} 增量 {a:?} 全量 {b:?}，原文 {:?}", state.text),
+    };
+    // 遍历合法字符边界，包括被折叠的标记、空行和文末。
+    for c in 0..=state.text.len_chars() {
+        let at = state.text.char_to_byte(c);
+        point(warm.blank_point(at), fresh.blank_point(at), at);
+        for upstream in [false, true] {
+            point(
+                warm.caret_point_with_affinity(at, upstream),
+                fresh.caret_point_with_affinity(at, upstream),
+                at,
+            );
+        }
+    }
+    point(
+        ime.map(|r| (r.x, r.y, r.h)),
+        app.ime.cursor.map(|r| (r.x, r.y, r.h)),
+        state.text.char_to_byte(state.selection.head),
+    );
+}
+
 fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Replay {
     let (mut app, dir) = live_doc("md-replay", source);
     app.config.ui_animations = Some(false);
@@ -130,21 +183,23 @@ fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Re
     }
     settle(&mut app);
     record(&app);
-    combination_matrix::assert_parsed_matches_full(&app);
+    // 连按与后台组的按键之间不绘制，先记录真实路径的最终帧。
+    let tops = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .tops()
+        .to_vec();
+    let ime_y = app.ime.cursor.map(|cursor| cursor.y);
+    assert_fresh_layout(&mut app, states.last().unwrap());
     std::fs::remove_dir_all(dir).unwrap();
-    // 连按与后台组的按键之间不绘制，不能把旧帧的坐标记到新按键上。
     Replay {
         states,
-        tops: app
-            .preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .unwrap()
-            .tops()
-            .to_vec(),
-        ime_y: app.ime.cursor.map(|cursor| cursor.y),
+        tops,
+        ime_y,
     }
 }
 
@@ -559,5 +614,41 @@ fn list_middle_ime_and_history_agree_across_schedules() {
         ] {
             compare("list-middle-ime", &source, "甲", &actions);
         }
+    }
+}
+
+#[test]
+fn multibyte_edits_preserve_geometry_in_prose_and_structured_blocks() {
+    for eol in ["\n", "\r\n"] {
+        for body in [
+            "正文 **混排** 定位和后文",
+            "1. 上层\n   1. 定位\n   2. 末项\n2. 下层",
+            "| 甲 | 乙 |\n| --- | --- |\n| 定位 | 文 |",
+            "```shell\napt 定位\n```",
+            "> 引用\n> 定位",
+        ] {
+            let text = format!("# 标题\n\n{body}\n\n下段").replace('\n', eol);
+            compare(
+                body,
+                &text,
+                "定位",
+                &[
+                    Type(" "),
+                    Commit("字"),
+                    Type("👩‍💻"),
+                    Type("e\u{301}"),
+                    Undo,
+                    Redo,
+                ],
+            );
+        }
+        let text = "# 标题🚀\n- 列表".replace('\n', eol);
+        let trace = compare(
+            "标题后收回空段",
+            &text,
+            "🚀",
+            &[Key(NamedKey::Enter), Key(NamedKey::Backspace), Undo, Redo],
+        );
+        assert_eq!(trace.states.last().unwrap().text, text);
     }
 }

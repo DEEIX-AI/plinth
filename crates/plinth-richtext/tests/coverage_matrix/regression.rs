@@ -9,13 +9,13 @@ fn b02_empty_quote_line_enter_exits_one_level() {
     let nested = "> > 内层\n> > ";
     let caret = nested.chars().count();
     let plan = enter_at(nested, caret, false, LineEnding::Lf).unwrap();
-    let (rope, _, _) = apply_enter_plan(nested, caret, plan, LineEnding::Lf);
+    let (rope, _, _) = apply_enter_plan(nested, caret, plan);
     assert_eq!(rope.to_string(), "> > 内层\n>\n> ");
 
     let single = "> 引用\n> ";
     let caret_single = single.chars().count();
     let plan_single = enter_at(single, caret_single, false, LineEnding::Lf).unwrap();
-    let (rope_single, _, _) = apply_enter_plan(single, caret_single, plan_single, LineEnding::Lf);
+    let (rope_single, _, _) = apply_enter_plan(single, caret_single, plan_single);
     assert_eq!(rope_single.to_string(), "> 引用\n\n");
 }
 
@@ -120,7 +120,7 @@ fn m7_1_list_multilevel_enter_tab_backspace_renumber_and_undo_roundtrip() {
         LineEnding::Lf,
     )
     .unwrap();
-    let tx1 = p1.into_transaction(&rope, Selection::point(caret), LineEnding::Lf);
+    let tx1 = p1.into_transaction(&rope, Selection::point(caret));
     caret = push_tx(&mut rope, &mut history, tx1);
     assert_eq!(rope.to_string(), "1. 第一项\n2. \n3. 第二项\n");
 
@@ -167,7 +167,7 @@ fn m7_1_list_multilevel_enter_tab_backspace_renumber_and_undo_roundtrip() {
         LineEnding::Lf,
     )
     .unwrap();
-    let tx3 = p2.into_transaction(&rope, Selection::point(caret), LineEnding::Lf);
+    let tx3 = p2.into_transaction(&rope, Selection::point(caret));
     caret = push_tx(&mut rope, &mut history, tx3);
     assert_eq!(
         rope.to_string(),
@@ -690,7 +690,7 @@ fn renumber_keeps_nested_tasks_and_fenced_content_with_their_parent() {
     let expected = "98. 早班\r\n99. \r\n100. 晚班\r\n     - [x] 领队\r\n\r\n     ```md\r\n     4. 原样\r\n     ```\r\n101. 离场\r\n";
     let caret = "98. 早班".chars().count();
     let plan = enter_at(input, caret, false, LineEnding::CrLf).unwrap();
-    let (mut rope, mut history, selection) = apply_enter_plan(input, caret, plan, LineEnding::CrLf);
+    let (mut rope, mut history, selection) = apply_enter_plan(input, caret, plan);
     assert_eq!(rope.to_string(), expected);
     assert_eq!(selection.head, "98. 早班\r\n99. ".chars().count());
     history.undo(&mut rope).unwrap();
@@ -704,7 +704,7 @@ fn split_quoted_parent_across_ten_adjusts_only_its_own_children() {
     let input = "> 9) 上下\n>    - [x] 已办\n>    > 说明\n> 10) 末尾\n\n   独立段落\n";
     let caret = "> 9) 上".chars().count();
     let plan = enter_at(input, caret, false, LineEnding::Lf).unwrap();
-    let (rope, _, _) = apply_enter_plan(input, caret, plan, LineEnding::Lf);
+    let (rope, _, _) = apply_enter_plan(input, caret, plan);
     assert_eq!(
         rope.to_string(),
         "> 9) 上\n> 10) 下\n>     - [x] 已办\n>     > 说明\n> 11) 末尾\n\n   独立段落\n"
@@ -716,7 +716,7 @@ fn rollover_only_reindents_the_current_list_even_with_lazy_continuations() {
     let input = "8. A\n9. B\n续行\n   - [x] C\n10. D\n\n1) 独立列表\n   - 另一个子项\n";
     let expected = "8. A\n9. \n10. B\n续行\n    - [x] C\n11. D\n\n1) 独立列表\n   - 另一个子项\n";
     let plan = enter_at(input, 4, false, LineEnding::Lf).unwrap();
-    let (rope, _, _) = apply_enter_plan(input, 4, plan, LineEnding::Lf);
+    let (rope, _, _) = apply_enter_plan(input, 4, plan);
     assert_eq!(rope.to_string(), expected);
     let parsed = markdown::parse(expected);
     let markdown::Block::List(_, items) = &parsed.blocks[0] else {
@@ -733,7 +733,7 @@ fn rollover_preserves_independent_python_and_nested_literal_whitespace() {
     let separate = "\n\n  ```python\n  if ok:\n      save()\n  ```\n";
     let input = format!("8. A\n9. B\n   ```text\n   a\n    \n   b\n   ```{separate}");
     let plan = enter_at(&input, 4, false, LineEnding::Lf).unwrap();
-    let (mut rope, mut history, _) = apply_enter_plan(&input, 4, plan, LineEnding::Lf);
+    let (mut rope, mut history, _) = apply_enter_plan(&input, 4, plan);
     let output = rope.to_string();
     assert_eq!(
         output,

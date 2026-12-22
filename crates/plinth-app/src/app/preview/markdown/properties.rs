@@ -1149,7 +1149,7 @@ impl App {
                 }
             };
             tx.after = plinth_core::Selection::new(map(tx.before.anchor), map(tx.before.head));
-            if doc.apply_planned_edit([tx], &[]).is_err() {
+            if doc.apply_planned_edit([tx], []).is_err() {
                 return false;
             }
             if doc.text().rope().is_some_and(|r| r.len_lines() != lines) {

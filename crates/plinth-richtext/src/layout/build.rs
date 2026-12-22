@@ -500,6 +500,7 @@ impl Laid {
             ordered_ranges,
             ranges,
             blanks,
+            body_line,
             next_paragraph: (indent, below.unwrap_or_default() + offset),
             live: live.map(|l| l.key(preedit)),
             caret: std::cell::Cell::new(None),

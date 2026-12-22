@@ -1034,6 +1034,7 @@ impl Cx<'_, '_> {
                     size: para.size,
                     color: para.color,
                     span: Some(Span {
+                        line: TextLine { above, below },
                         preedit: false,
                         start: self.chars,
                         advances: Arc::from([]),
@@ -1076,6 +1077,10 @@ impl Cx<'_, '_> {
             let group = out.len();
             let start = *pen;
             let at = baseline - st.rise;
+            let line = TextLine {
+                above: at - top,
+                below: height - (at - top),
+            };
             let mut text = Pending::default();
             let at_char = self.chars;
             let mut j = i;
@@ -1087,7 +1092,7 @@ impl Cx<'_, '_> {
                 match &atom.kind {
                     AtomKind::Char(c) => {
                         if !text.text.is_empty() && text.source.is_some() != atom.source.is_some() {
-                            flush_text(out, &mut text, at, st, keep_spaces);
+                            flush_text(out, &mut text, at, line, st, keep_spaces);
                         }
                         if text.text.is_empty() {
                             text.x = *pen;
@@ -1111,7 +1116,7 @@ impl Cx<'_, '_> {
                         self.chars += 1;
                     }
                     AtomKind::Note { card, h } => {
-                        flush_text(out, &mut text, at, st, keep_spaces);
+                        flush_text(out, &mut text, at, line, st, keep_spaces);
                         let r = Rect::new(*pen, baseline - st.size * 0.35 - h / 2., atom.width, *h);
                         self.draw_note_card(card, r, st.size, out);
                         if let Some(source) = atom.source {
@@ -1122,7 +1127,7 @@ impl Cx<'_, '_> {
                         }
                     }
                     AtomKind::Remote { state, alt, h } => {
-                        flush_text(out, &mut text, at, st, keep_spaces);
+                        flush_text(out, &mut text, at, line, st, keep_spaces);
                         let rect =
                             Rect::new(*pen, baseline - st.size * 0.35 - h / 2., atom.width, *h);
                         out.push(Item::RemoteImage {
@@ -1141,7 +1146,7 @@ impl Cx<'_, '_> {
                         self.chars += alt.chars().count();
                     }
                     AtomKind::Image { path, h } => {
-                        flush_text(out, &mut text, at, st, keep_spaces);
+                        flush_text(out, &mut text, at, line, st, keep_spaces);
                         out.push(Item::Image {
                             rect: Rect::new(*pen, baseline - h, atom.width, *h),
                             path: path.clone(),
@@ -1149,7 +1154,7 @@ impl Cx<'_, '_> {
                         });
                     }
                     AtomKind::Math { b, tex } => {
-                        flush_text(out, &mut text, at, st, keep_spaces);
+                        flush_text(out, &mut text, at, line, st, keep_spaces);
                         let x = *pen;
                         out.extend(b.items.iter().map(|item| item.moved(x, baseline, 0)));
                         // 公式中没有可定位的字：点击公式时光标移到公式的原文处。
@@ -1184,7 +1189,7 @@ impl Cx<'_, '_> {
                         ));
                     }
                     AtomKind::Pad | AtomKind::Newline => {
-                        flush_text(out, &mut text, at, st, keep_spaces);
+                        flush_text(out, &mut text, at, line, st, keep_spaces);
                     }
                 }
                 if !rtl {
@@ -1192,7 +1197,7 @@ impl Cx<'_, '_> {
                 }
                 j += 1;
             }
-            flush_text(out, &mut text, at, st, keep_spaces);
+            flush_text(out, &mut text, at, line, st, keep_spaces);
             // 末尾的空格不算进底色、删除线和链接的范围。
             let trimmed_end = atoms[i..j]
                 .iter()
@@ -1566,6 +1571,7 @@ fn flush_text(
     out: &mut Vec<Item>,
     text: &mut Pending,
     baseline: f32,
+    line: TextLine,
     st: RunStyle,
     keep_spaces: bool,
 ) {
@@ -1584,13 +1590,14 @@ fn flush_text(
         size: st.size,
         color: st.color,
         span: Some(Span {
+            line,
             preedit: st.flags & Style::PREEDIT != 0,
             start: pending.start,
             advances: pending.advances.into(),
             lead_shift: pending.lead_shift,
             rtl: pending.rtl,
             source: pending.source,
-            jumps: (!pending.jumps.is_empty()).then(|| pending.jumps.into()),
+            jumps: (!pending.jumps.is_empty()).then(|| Arc::new(pending.jumps)),
         }),
     });
 }

@@ -907,3 +907,30 @@ fn body_rhythm_follows_the_same_metrics_in_lists_quotes_and_paragraphs() {
         });
     }
 }
+
+#[test]
+fn trailing_blank_tracks_only_the_active_line_in_the_leaf() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = "列表🚀 ";
+        let text = format!("{prefix}内容 {eol} \t{eol}{eol}  ");
+        let first = text.find('\n').unwrap() + 1;
+        let last = text.rfind('\n').unwrap() + 1;
+        for (caret, expected) in [
+            (first - 1, None),
+            (first, Some(first)),
+            (first + 2, Some(first)),
+            (last, Some(last)),
+            (text.len(), Some(last)),
+        ] {
+            let raw = Raw::new(
+                Arc::from(text.as_str()),
+                prefix.len()..text.len(),
+                text.len(),
+                caret,
+                true,
+                None,
+            );
+            assert_eq!(trailing_blank(&raw), expected, "{eol:?} {caret}");
+        }
+    }
+}

@@ -16,7 +16,9 @@ use super::block::{
     CodeBoxPatch, CodeLineSpan, ListPatch, PatchIndex, TablePatch, fenced_body, first_block_source,
     list_item_content_hash, raw_shows_list_marker, table_row_content_hash, table_row_images,
 };
-use super::{Cx, Env, Item, LaidBlock, Out, Para, Raw, RawKind, blanks, is_fence, rounded_frame};
+use super::{
+    Cx, Env, Item, LaidBlock, Out, Para, Raw, RawKind, is_fence, rounded_frame, trailing_blank,
+};
 
 /// 把新排出的项中的字符偏移统一加上 `char_offset`。
 fn offset_item_chars(items: &mut [Item], char_offset: usize) {
@@ -92,7 +94,7 @@ impl Cx<'_, '_> {
             || (p.width - width).abs() >= 0.01
             || p.show_numbers != (self.line_numbers && !matches!(&*p.lang, "latex" | "math"))
             || p.leaf_start != raw.leaf.start
-            || !blanks(raw).is_empty()
+            || trailing_blank(raw).is_some()
             || p.lines.len() < 3
             || p.lines[0].shown != !raw.hide_syntax
             || p.lines.last().is_some_and(|l| l.shown != !raw.hide_syntax)

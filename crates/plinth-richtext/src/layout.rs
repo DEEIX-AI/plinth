@@ -40,6 +40,8 @@ pub use widgets::{LaidWidget, WIDGET_GAP};
 pub struct Laid {
     /// 本次排版使用的外部条件键。
     pub key: Key,
+    /// 正文排版所用的实际行框，含字体度量撑高的部分。
+    pub body_line: plinth_typeset::TextLine,
     /// 排版依据的解析结果（`Arc` 的地址），换了说明文字改了。
     pub source: usize,
     /// 各顶层块：内容哈希和排版结果。

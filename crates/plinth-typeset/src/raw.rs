@@ -213,34 +213,23 @@ pub(super) enum RawState {
     ///
     /// 规则见 `plinth_markdown::reveal`。当编辑期间拆出多个块时逐块保持排版；
     /// 引用首行前留下的空引用行在 `leading_blanks` 中占位；光标位于段落之后的空行上时，
-    /// 这些空行（原文起点，相对顶层块）在 `blanks` 中排一行，供光标定位。
+    /// `trailing` 指向当前空行的块内字节起点。
     Reveal {
         leading_blanks: Vec<usize>,
         blocks: Vec<Block>,
-        blanks: Vec<usize>,
+        trailing: Option<usize>,
     },
     /// 光标所在的分隔线，见 [`Cx::raw_rule`]。
     Rule,
 }
 
-/// 返回光标位于叶子块内容之后的空行上时需要排版的空行（原文起点，相对顶层块）。
-///
-/// 范围从内容之后的第一行到光标所在的行；在块末尾按回车后，光标位于这些行上。
-pub(super) fn blanks(raw: &Raw) -> Vec<usize> {
-    let text = raw.block.get(raw.leaf.clone()).unwrap_or_default();
+/// 解析未追平时只定位光标所在的尾部空行，空段数量由编辑会话提供。
+pub(super) fn trailing_blank(raw: &Raw) -> Option<usize> {
+    let text = raw.block.get(raw.leaf.clone())?;
     let caret = raw.caret.saturating_sub(raw.leaf.start).min(text.len());
     let content = text.trim_end().len();
-    match text[content..].find('\n').map(|n| content + n + 1) {
-        Some(first) if caret >= first => std::iter::once(first)
-            .chain(
-                text[first..caret]
-                    .match_indices('\n')
-                    .map(|(n, _)| first + n + 1),
-            )
-            .map(|at| raw.leaf.start + at)
-            .collect(),
-        _ => Vec::new(),
-    }
+    let newline = text.get(content..caret)?.rfind('\n')?;
+    Some(raw.leaf.start + content + newline + 1)
 }
 
 /// 返回最后一个非空白行的行尾（不含 `\r`/`\n`，保留该行末尾的空格与制表符）；
@@ -256,7 +245,7 @@ fn content_end(text: &str) -> usize {
 
 /// 返回光标所在的段落、标题按当前原文生成的块列表（见 `plinth_markdown::reveal`）、
 /// 引用首行之前的空引用行起点、段落之后的空行起点，以及组字是否已排入该块。
-pub(super) fn reveal(raw: &Raw) -> (Vec<usize>, Vec<Block>, Vec<usize>, bool) {
+pub(super) fn reveal(raw: &Raw) -> (Vec<usize>, Vec<Block>, Option<usize>, bool) {
     let before = &raw.block[..raw.leaf.start];
     let prefix = before
         .rsplit(['\n', '\r'])
@@ -302,20 +291,17 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<usize>, Vec<Block>, Vec<usize>, bool) {
     let leading_quote = body_text.trim_start_matches([' ', '\t']).starts_with('>')
         && !quote_body.trim().is_empty()
         && !alert;
-    let (content, blanks) = if let Some((row, _, _)) = raw.active_quote_blank() {
-        let mut rows = vec![row];
+    let (content, trailing) = if let Some((row, _, _)) = raw.active_quote_blank() {
         let mut first = row;
         for previous in raw.block[body_start..row].rsplit_terminator('\n') {
             if quote_blank_prefix(previous).is_none() {
                 break;
             }
             first -= previous.len() + 1;
-            rows.push(first);
         }
-        rows.reverse();
-        (content_end(&raw.block[body_start..first]), rows)
+        (content_end(&raw.block[body_start..first]), Some(row))
     } else {
-        (content_end(body_text), blanks(raw))
+        (content_end(body_text), trailing_blank(raw))
     };
     let at = raw.caret.checked_sub(body_start).filter(|&c| c <= content);
     let preedit = raw.preedit.as_deref().filter(|_| at.is_some());
@@ -356,7 +342,7 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<usize>, Vec<Block>, Vec<usize>, bool) {
             _ => {}
         }
     }
-    (leading_blanks, blocks, blanks, preedit.is_some())
+    (leading_blanks, blocks, trailing, preedit.is_some())
 }
 
 impl Cx<'_, '_> {
@@ -408,12 +394,12 @@ impl Cx<'_, '_> {
                 if matches!(block, Block::Paragraph(_) | Block::Heading(..))
                     && let Some(raw) = self.raw.as_ref().filter(|r| r.kind == RawKind::Prose)
                 {
-                    let (leading_blanks, blocks, blanks, placed) = reveal(raw);
+                    let (leading_blanks, blocks, trailing, placed) = reveal(raw);
                     self.preedit |= placed;
                     return RawState::Reveal {
                         leading_blanks,
                         blocks,
-                        blanks,
+                        trailing,
                     };
                 }
                 if matches!(block, Block::Rule(_)) {
@@ -465,6 +451,7 @@ impl Cx<'_, '_> {
                 size,
                 color,
                 span: Some(Span {
+                    line: metrics,
                     preedit: false,
                     start: self.chars,
                     advances: Arc::new([]),
@@ -851,10 +838,10 @@ impl Cx<'_, '_> {
                 }
             });
         // 未闭合围栏的末尾空格和换行仍是代码，交给等宽行排版，避免在框外再排正文空行。
-        let (text, blanks) = if fenced && closes.is_some() && !has_close {
-            (text, Vec::new())
+        let (text, trailing) = if fenced && closes.is_some() && !has_close {
+            (text, None)
         } else {
-            (trimmed, blanks(raw))
+            (trimmed, trailing_blank(raw))
         };
         let count = text.split('\n').count();
         let body_lines = if fenced && count > 1 {
@@ -899,7 +886,7 @@ impl Cx<'_, '_> {
             && has_close
             && indent == 0
             && count >= block::HUGE_CODE_LINES
-            && blanks.is_empty();
+            && trailing.is_none();
         let mut line_spans = if record {
             Vec::with_capacity(count)
         } else {
@@ -1059,9 +1046,7 @@ impl Cx<'_, '_> {
                 leaf_start: leaf.start,
             })));
         }
-        let mut blank_out = Out::default();
-        let extra = self.blank_lines(&blanks, x, y + height, width, &mut blank_out);
-        out.items.append(&mut blank_out.items);
+        let extra = self.blank_line(trailing, x, y + height, width, out);
         Flow {
             height: height + extra,
             first_baseline,

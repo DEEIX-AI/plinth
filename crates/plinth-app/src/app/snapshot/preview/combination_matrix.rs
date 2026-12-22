@@ -3,7 +3,7 @@
 
 use super::*;
 
-pub(super) fn assert_parsed_matches_full(app: &App) {
+pub(super) fn assert_parsed_matches_full(app: &App) -> plinth_preview::markdown::Markdown {
     assert!(
         app.preview
             .markdown
@@ -23,6 +23,7 @@ pub(super) fn assert_parsed_matches_full(app: &App) {
         parsed, &full,
         "incremental AST drifted from full parse for {text:?}"
     );
+    full
 }
 
 #[test]

@@ -67,12 +67,13 @@ impl MarkdownPreview {
     }
 
     /// 预览上窗口坐标 `(x, y)` 处是整份文字里的第几个字符。
-    pub(crate) fn offset_at(&self, x: f32, y: f32) -> Option<usize> {
-        self.session
-            .layout
-            .as_ref()?
-            .offset_at(self.drawn.clip().y, self.drawn.visual_offset(), x, y)
-            .map(|offset| offset.0)
+    pub(crate) fn offset_at(&self, x: f32, y: f32) -> Option<VisualOffset> {
+        self.session.layout.as_ref()?.offset_at(
+            self.drawn.clip().y,
+            self.drawn.visual_offset(),
+            x,
+            y,
+        )
     }
 
     /// 预览上窗口坐标 `(x, y)` 处的字在原文中的字节偏移。

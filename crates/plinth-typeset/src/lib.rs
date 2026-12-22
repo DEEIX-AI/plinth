@@ -141,7 +141,7 @@ pub use colors::Colors;
 pub use math::{MathBox, layout_inline_math};
 pub use memo::Memo;
 pub use memo::key as memo_key;
-use raw::{LiveCell, RawState, blanks};
+use raw::{LiveCell, RawState, trailing_blank};
 pub use raw::{Raw, RawKind};
 pub use table::MIN_TABLE_COL_WIDTH;
 
@@ -373,6 +373,7 @@ impl Item {
                 size: *size,
                 color: *color,
                 span: span.as_ref().map(|s| Span {
+                    line: s.line,
                     start: s.start + dc,
                     advances: Arc::clone(&s.advances),
                     lead_shift: s.lead_shift,
@@ -503,6 +504,8 @@ pub fn shift(s: Stroke, dx: f32, dy: f32) -> Stroke {
 /// 原文中的位置。
 #[derive(Clone)]
 pub struct Span {
+    /// 此段所在完整行框，以自身基线为原点，移动块或单元格时无需平移。
+    pub line: TextLine,
     /// 这一段在块文字里的起点（字符偏移）。
     pub start: usize,
     /// 每个字的宽度（逻辑像素）。
@@ -519,7 +522,8 @@ pub struct Span {
     /// 原文不连续之处：（第几个字，该字相对 `source` 的字节偏移），按字的先后排列。
     ///
     /// 其余的字在原文中紧接前一个字。
-    pub jumps: Option<Arc<[(u32, u32)]>>,
+    /// 不连续时才分配。共享原来的 Vec，避免每个行内片段都携带切片长度。
+    pub jumps: Option<Arc<Vec<(u32, u32)>>>,
 }
 
 impl Span {
@@ -576,7 +580,7 @@ impl Span {
         if at > source {
             return None;
         }
-        let jumps = self.jumps.as_deref().unwrap_or_default();
+        let jumps = self.jumps.as_deref().map(Vec::as_slice).unwrap_or_default();
         let (mut next, mut pos) = (0, at);
         for (k, c) in text.chars().enumerate() {
             while let Some(&(i, d)) = jumps.get(next)
@@ -778,6 +782,16 @@ struct Row {
     descent: f32,
 }
 
+impl Row {
+    fn line(self) -> TextLine {
+        let above = (self.line_h - self.ascent - self.descent) * 0.5 + self.ascent;
+        TextLine {
+            above,
+            below: self.line_h - above,
+        }
+    }
+}
+
 /// 排一段行内文字的结果。
 #[derive(Default, Clone, Copy)]
 pub struct Flow {
@@ -937,7 +951,7 @@ impl Cx<'_, '_> {
             RawState::Reveal {
                 leading_blanks,
                 blocks,
-                blanks,
+                trailing,
             } => {
                 let lead = self.leading_quote_blanks(&leading_blanks, x, y, env, out);
                 let raw = self.raw.take();
@@ -953,7 +967,7 @@ impl Cx<'_, '_> {
                 self.raw = raw;
                 body.height += lead.height;
                 body.first_baseline = lead.first_baseline.or(body.first_baseline);
-                let extra = self.blank_lines(&blanks, x, y + body.height, width, out);
+                let extra = self.blank_line(trailing, x, y + body.height, width, out);
                 out.editing_blank_height += extra;
                 body.height += extra;
                 return body;
@@ -1294,18 +1308,22 @@ impl Cx<'_, '_> {
         }
     }
 
-    /// 为光标所在的空行排一行，返回排出的总高度；`blanks` 是段落之后直到光标所在行的各空行
-    /// （原文起点，相对顶层块）。
-    ///
-    /// 只将第一行计入正常段落间距；再按回车要给每个额外空行留下实际高度。
-    fn blank_lines(&mut self, blanks: &[usize], x: f32, y: f32, width: f32, out: &mut Out) -> f32 {
+    /// 仅绘制当前输入行。顶部间距包含已经登记的空段。
+    fn blank_line(
+        &mut self,
+        trailing: Option<usize>,
+        x: f32,
+        y: f32,
+        width: f32,
+        out: &mut Out,
+    ) -> f32 {
+        let Some(source) = trailing else {
+            return 0.0;
+        };
         let size = self.base;
         let line = self.body_line();
         let line_h = line.height();
         let room = width.max(size);
-        let Some(&source) = blanks.last() else {
-            return 0.0;
-        };
         let margin = size * self.paragraph_gap;
         let gap = ParagraphGap::between(margin, 0.0, margin, line_h)
             .row_top(self.raw.as_ref().map_or(0, |r| r.empty_paragraphs));
@@ -1343,6 +1361,7 @@ impl Cx<'_, '_> {
                 size,
                 color: self.colors.text,
                 span: Some(Span {
+                    line,
                     preedit: false,
                     start: self.chars,
                     advances: Arc::new([]),
@@ -1378,6 +1397,7 @@ impl Cx<'_, '_> {
                     size,
                     color: self.colors.text,
                     span: Some(Span {
+                        line,
                         preedit: false,
                         start: run_start,
                         advances: std::mem::take(&mut run_adv).into(),
@@ -1413,6 +1433,7 @@ impl Cx<'_, '_> {
                 size,
                 color: self.colors.text,
                 span: Some(Span {
+                    line,
                     preedit: false,
                     start: run_start,
                     advances: run_adv.into(),

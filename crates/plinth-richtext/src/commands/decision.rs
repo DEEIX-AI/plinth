@@ -13,7 +13,7 @@ pub struct KeyContext<'a> {
     source: Option<SourceBridge<'a>>,
     selection: Selection,
     ending: LineEnding,
-    caret_byte: usize,
+    caret_byte: ByteOffset,
     leaf: Option<LiveLeaf>,
 }
 
@@ -31,18 +31,18 @@ pub enum KeyPlan {
     /// 原样替换，禁止再次触发输入规则。
     Replace {
         /// 字符范围。
-        range: Range<usize>,
+        range: CharRange,
         /// 替换文本。
         insert: String,
         /// 显式落点，省略时落在替换末尾。
-        caret: Option<usize>,
+        caret: Option<CharOffset>,
         /// 去掉空项的前缀后，保留原来的可写行。
-        paragraph_start: Option<usize>,
+        paragraph_start: Option<CharOffset>,
     },
     /// 纯净模式的行内删除，提交后需重算光标的折行归属。
     Inline(EditPlan),
     /// 收回刚创建的空段，成功后清掉本次回车记录。
-    Retract(Range<usize>),
+    Retract(CharRange),
     /// 删除空的成对符号。
     Pair(Transaction),
     /// 单元格内换行或退出空尾行，保留表格编辑的刷新语义。
@@ -54,10 +54,10 @@ pub enum KeyPlan {
         /// 当前表格的顶层块号。
         block: usize,
         /// 表格叶子的原文字节范围。
-        range: Range<usize>,
+        range: ByteRange,
     },
     /// 原始输入与自动转换分两次撤销。可选段首只属于转换后的一步。
-    Rule(Box<InputRulePlan>, Option<usize>),
+    Rule(Box<InputRulePlan>, Option<CharOffset>),
 }
 
 impl KeyPlan {
@@ -67,7 +67,7 @@ impl KeyPlan {
 
     fn erase(range: Range<usize>) -> Self {
         Self::Replace {
-            range,
+            range: CharOffset::range(range),
             insert: String::new(),
             caret: None,
             paragraph_start: None,
@@ -79,7 +79,7 @@ impl<'a> KeyContext<'a> {
     /// 直接从坐标桥取得当前原文，避免把另一份原文和解析快照拼在一起。
     pub fn new(source: SourceBridge<'a>, selection: Selection, ending: LineEnding) -> Self {
         let mut ctx = Self::unparsed(source.rope, selection, ending);
-        ctx.leaf = source.leaf_at(ctx.caret_byte);
+        ctx.leaf = source.leaf_at(ctx.caret_byte.0);
         ctx.source = Some(source);
         ctx
     }
@@ -93,7 +93,7 @@ impl<'a> KeyContext<'a> {
             source: None,
             selection,
             ending,
-            caret_byte: rope.char_to_byte(selection.head),
+            caret_byte: SourceBridge::to_byte(rope, CharOffset(selection.head)),
             leaf: None,
         }
     }
@@ -109,17 +109,17 @@ impl<'a> KeyContext<'a> {
             && let Some(plan) = plan_table_empty_last_row_exit(
                 self.rope,
                 leaf,
-                self.caret_byte,
+                self.caret_byte.0,
                 self.ending == LineEnding::CrLf,
             )
         {
             return Some(KeyPlan::TableEdit(plan));
         }
-        let plan = plan_table_step_from(self.rope, leaf, self.caret_byte, step, missing_col)?;
+        let plan = plan_table_step_from(self.rope, leaf, self.caret_byte.0, step, missing_col)?;
         Some(KeyPlan::TableStep {
             plan,
             block: leaf.block,
-            range: leaf.leaf.clone(),
+            range: ByteOffset::range(leaf.leaf.clone()),
         })
     }
 
@@ -151,7 +151,7 @@ impl<'a> KeyContext<'a> {
         }
         if !shift {
             if let Some(rule) = input_rules::plan_rule_enter_rule(rope, leaf, sel, ending) {
-                let start = rule.transform.after.head;
+                let start = CharOffset(rule.transform.after.head);
                 return Some(KeyPlan::Rule(Box::new(rule), Some(start)));
             }
             if let Some(rule) = input_rules::plan_table_header_enter_rule(rope, leaf, sel, ending) {
@@ -331,7 +331,7 @@ impl KeyContext<'_> {
                 return Some(KeyPlan::Consume);
             }
             if let Some(range) = &options.empty_paragraph {
-                return Some(KeyPlan::Retract(range.clone()));
+                return Some(KeyPlan::Retract(CharOffset::range(range.clone())));
             }
         }
         let source = self.source.as_ref()?;
@@ -386,8 +386,8 @@ impl KeyContext<'_> {
             {
                 let line = rope.char_to_line(sel.head);
                 if *at == range.start
-                    && *at == rope.line_to_char(line)
-                    && *at < sel.head
+                    && at.0 == rope.line_to_char(line)
+                    && at.0 < sel.head
                     && sel.head == line_end(rope, line)
                 {
                     *paragraph_start = Some(*at);
@@ -399,7 +399,7 @@ impl KeyContext<'_> {
 
     /// 字符边界用于退一格，字节边界用于图片命中。只有紧邻完整图片才允许原子删除。
     fn adjacent_image(&self, forward: bool) -> Option<Range<usize>> {
-        let at = self.caret_byte;
+        let at = self.caret_byte.0;
         let probe = if forward {
             at
         } else {
@@ -437,9 +437,9 @@ impl From<BackspaceAction> for KeyPlan {
                 insert,
                 caret,
             } => Self::Replace {
-                range,
+                range: CharOffset::range(range),
                 insert,
-                caret,
+                caret: caret.map(CharOffset),
                 paragraph_start: None,
             },
         }

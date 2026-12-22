@@ -345,7 +345,10 @@ impl App {
     }
 
     /// 返回双击处的词：连续的字母数字、连续的中日韩文字，或单个其他字符。
-    fn markdown_word(&self, at: usize) -> Option<(usize, usize)> {
+    fn markdown_word(
+        &self,
+        VisualOffset(at): VisualOffset,
+    ) -> Option<(VisualOffset, VisualOffset)> {
         let laid = self.preview.markdown.session.layout.as_ref()?;
         const REACH: usize = 64;
         let from = at.saturating_sub(REACH);
@@ -365,7 +368,7 @@ impl App {
         };
         let kind = class(*text.get(i)?);
         if kind == 0 {
-            return Some((at, at + 1));
+            return Some((VisualOffset(at), VisualOffset(at + 1)));
         }
         let start = text[..i]
             .iter()
@@ -375,7 +378,7 @@ impl App {
             .iter()
             .position(|&c| class(c) != kind)
             .map_or(text.len(), |p| i + p);
-        Some((from + start, from + end))
+        Some((VisualOffset(from + start), VisualOffset(from + end)))
     }
 
     /// 处理拖动选择文字：拖出上下边缘时随之滚动。
@@ -408,14 +411,8 @@ impl App {
 
     /// 返回预览中选中的文字；没有选中时返回 `None`。
     pub(crate) fn markdown_selected_text(&self) -> Option<String> {
-        let (a, b) = self.preview.markdown.selection?;
-        let text = self
-            .preview
-            .markdown
-            .session
-            .layout
-            .as_ref()?
-            .text(a.min(b), a.max(b));
+        let (a, b) = self.preview.markdown.selected_offsets()?;
+        let text = self.preview.markdown.session.layout.as_ref()?.text(a, b);
         (!text.is_empty()).then_some(text)
     }
 
@@ -428,7 +425,7 @@ impl App {
             .layout
             .as_ref()
             .map_or(0, |l| l.chars());
-        self.preview.markdown.selection = Some((0, chars));
+        self.preview.markdown.selection = Some((VisualOffset(0), VisualOffset(chars)));
         self.request_redraw();
     }
 
@@ -450,7 +447,7 @@ impl App {
     /// 选中预览中第 `from` 到 `to` 个字符（查找跳转到的匹配）并滚动使其可见：已在屏幕内时
     /// 不滚动，否则滚动到距顶部三分之一屏处。
     pub(crate) fn select_in_markdown(&mut self, from: usize, to: usize) {
-        self.preview.markdown.selection = Some((from, to));
+        self.preview.markdown.selection = Some((VisualOffset(from), VisualOffset(to)));
         if let Some(y) = self.preview.markdown.offset_top(from) {
             let md = &mut self.preview.markdown;
             let scroll = md.scroll();

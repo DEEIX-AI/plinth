@@ -1221,7 +1221,7 @@ impl Document {
     pub fn apply_planned_edit<const N: usize>(
         &mut self,
         steps: [Transaction; N],
-        paragraph_starts: &[usize],
+        paragraph_starts: impl IntoIterator<Item = usize>,
     ) -> Result<bool, &'static str> {
         if let Some(reason) = self.readonly_reason() {
             return Err(reason);
@@ -1235,19 +1235,18 @@ impl Document {
 
         self.collapse_selections();
         self.goal_cell = None;
+        let mut last_start = None;
         let mut changed = false;
-        for (i, mut tx) in steps.into_iter().enumerate() {
+        for mut tx in steps {
             // 单纯移动选区不产生新版本，也不能把段首挂到上一条历史上。
             tx.changes.retain(|c| c.removed != c.inserted);
-            let start = tx.changes.iter().map(|c| c.start).min();
+            last_start = tx.changes.iter().map(|c| c.start).min();
+            changed |= last_start.is_some();
             self.apply(tx);
-            if let Some(start) = start {
-                changed = true;
-                if i + 1 == N {
-                    for &pos in paragraph_starts {
-                        self.remember_paragraph_start(pos, start);
-                    }
-                }
+        }
+        if let Some(start) = last_start {
+            for pos in paragraph_starts {
+                self.remember_paragraph_start(pos, start);
             }
         }
         Ok(changed)

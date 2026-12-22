@@ -40,7 +40,7 @@ fn compute_near(
             .min(app.preview.markdown.max_scroll()),
     ) - pad;
     let around = |block: usize| block.saturating_sub(NEAR_BLOCKS)..block + NEAR_BLOCKS + 1;
-    let chosen = app.preview.markdown.selection;
+    let chosen = app.preview.markdown.selected_offsets();
     let picked = (app.preview.markdown.session.layout.as_ref().zip(chosen))
         .map(|(laid, (a, b))| laid.block_range_for_selection(a, b));
     let caret = live.as_ref().map(|live| around(live.block));

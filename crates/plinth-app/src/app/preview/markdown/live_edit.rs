@@ -5,7 +5,7 @@ use std::ops::Range;
 use plinth_core::{EditKind, Lines, Selection, Transaction};
 use plinth_editor::Command;
 use plinth_richtext::{
-    EditPlan, InputRulePlan,
+    ByteOffset, CharOffset, CharRange, EditPlan, InputRulePlan,
     commands::{EnterPlan, KeyPlan},
 };
 
@@ -13,8 +13,8 @@ use crate::app::App;
 
 #[derive(Default)]
 struct EditEffects<'a> {
-    paragraph_starts: &'a [usize],
-    retract: Option<Range<usize>>,
+    paragraph_starts: &'a [CharOffset],
+    retract: Option<CharRange>,
     table: bool,
     slide: bool,
 }
@@ -30,13 +30,14 @@ impl App {
             return false;
         };
         let lines = doc.text().line_count();
-        let changed = match doc.apply_planned_edit(steps, effects.paragraph_starts) {
-            Ok(changed) => changed,
-            Err(reason) => {
-                self.flash(reason);
-                return false;
-            }
-        };
+        let changed =
+            match doc.apply_planned_edit(steps, effects.paragraph_starts.iter().map(|at| at.0)) {
+                Ok(changed) => changed,
+                Err(reason) => {
+                    self.flash(reason);
+                    return false;
+                }
+            };
         if changed {
             let md = &mut self.preview.markdown;
             md.slide |= effects.slide;
@@ -44,9 +45,12 @@ impl App {
                 md.session.live.record_table_edit(doc.id, doc.revision);
             }
             if let Some(range) = effects.retract {
-                md.session
-                    .live
-                    .remember_empty(doc.id, doc.revision, range, doc.selection.head);
+                md.session.live.remember_empty(
+                    doc.id,
+                    doc.revision,
+                    CharOffset::raw_range(&range),
+                    doc.selection.head,
+                );
             }
         }
         if doc.text().line_count() != lines {
@@ -177,19 +181,17 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        if !doc.fits_edit(plan.replace.start, plan.replace.end)
+        if !doc.fits_edit(plan.replace.start.0, plan.replace.end.0)
             || plan
                 .remove_before
                 .as_ref()
-                .is_some_and(|r| !doc.fits_edit(r.start, r.end))
+                .is_some_and(|r| !doc.fits_edit(r.start.0, r.end.0))
         {
             return true;
         }
-        let retract = plan.opens_empty_paragraph.then(|| {
-            plan.replace.start..plan.caret + plan.trailing_len * doc.line_ending.as_str().len()
-        });
+        let retract = plan.retract.take();
         let starts = std::mem::take(&mut plan.paragraph_starts);
-        let tx = plan.into_transaction(rope, doc.selection, doc.line_ending);
+        let tx = plan.into_transaction(rope, doc.selection);
         if self.commit_live(
             [tx],
             EditEffects {
@@ -211,7 +213,7 @@ impl App {
     pub(super) fn apply_input_rule_with_starts(
         &mut self,
         rule: InputRulePlan,
-        paragraph_starts: &[usize],
+        paragraph_starts: &[CharOffset],
     ) -> bool {
         if rule.raw.changes.is_empty() {
             return false;
@@ -259,9 +261,9 @@ impl App {
                 paragraph_start,
             } => {
                 if self.replace_with_effects(
-                    range,
+                    CharOffset::raw_range(&range),
                     &insert,
-                    caret.map(Selection::point),
+                    caret.map(|at| Selection::point(at.0)),
                     EditEffects {
                         paragraph_starts: paragraph_start.as_slice(),
                         ..Default::default()
@@ -272,7 +274,7 @@ impl App {
             }
             KeyPlan::Retract(range) => {
                 let id = self.editor.active().map(|doc| doc.id);
-                if self.replace_markdown_source(range, "", None, false) {
+                if self.replace_markdown_source(CharOffset::raw_range(&range), "", None, false) {
                     self.preview
                         .markdown
                         .session
@@ -290,7 +292,7 @@ impl App {
                 self.apply_table_plan(plan);
             }
             KeyPlan::TableStep { plan, block, range } => {
-                self.apply_table_step(plan, block, range);
+                self.apply_table_step(plan, block, ByteOffset::raw_range(&range));
             }
             KeyPlan::Rule(rule, start) => {
                 self.apply_input_rule_with_starts(*rule, start.as_slice());

@@ -413,6 +413,23 @@ impl BlankGaps {
         })
     }
 
+    /// 已经占据高度的可写行中心。折叠的分隔换行不占额外行框。
+    pub(super) fn visible_centers(&self, band: Range<f32>) -> impl Iterator<Item = f32> + '_ {
+        let first = self.gaps.partition_point(|g| g.bottom() < band.start);
+        self.gaps[first..]
+            .iter()
+            .take_while(move |g| g.top <= band.end)
+            .flat_map(move |g| {
+                let start = g
+                    .stops
+                    .partition_point(|&i| g.top + g.rows[i].center < band.start);
+                g.stops[start..]
+                    .iter()
+                    .map(|&i| g.top + g.rows[i].center)
+                    .take_while(move |&y| y <= band.end)
+            })
+    }
+
     /// 返回显式空行上原文偏移 `source` 对应的光标位置与高度。
     pub(super) fn point(&self, source: usize, base: f32, pad: f32) -> Option<Point> {
         let (gap, row, starts) = self.locate(source)?;

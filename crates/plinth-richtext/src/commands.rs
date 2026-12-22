@@ -14,7 +14,7 @@ use plinth_markdown::{
 };
 use ropey::Rope;
 
-use crate::mapping::LiveLeaf;
+use crate::{ByteOffset, ByteRange, CharOffset, CharRange, mapping::LiveLeaf};
 
 mod decision;
 mod fenced;
@@ -212,23 +212,27 @@ pub struct EditPlan {
 /// 正文回车的编辑规划结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnterPlan {
-    /// 需要替换的文档字符范围。
-    pub replace: Range<usize>,
-    /// 空列表项退层并移动到父列表末尾时，原空项及换行的范围。
-    pub remove_before: Option<Range<usize>>,
-    /// 替换文本：前 `generated_len` 字节为新生成的文本（需按文档行尾风格转换 `\n`），
-    /// 之后的部分为后续列表重编号期间复制的原文（保持原有换行）。
+    /// 以下两个范围均相对于编辑前的原文。
+    pub replace: CharRange,
+    /// 空列表项退层时，先前位置上需要移除的空项及换行。
+    pub remove_before: Option<CharRange>,
+    /// 直接写入原文的完整文本，只有新生成的部分使用文档行尾风格。
     pub text: String,
-    /// `text` 中需要转换换行符的前缀字节长度。
-    pub generated_len: usize,
-    /// 完成后光标所在的文档字符偏移（已按 `line_ending` 计算）。
-    pub caret: usize,
-    /// 本次回车创建的可编辑段首（新文档字符偏移），包括首次写入的文末虚拟段。
-    pub paragraph_starts: Vec<usize>,
-    /// 本次回车是否打开了一个可按退格整段收回的空段。
-    pub opens_empty_paragraph: bool,
-    /// 尾随保留的换行符个数（用于记录空段收回范围）。
-    pub trailing_len: usize,
+    /// 编辑后的光标位置。
+    pub caret: CharOffset,
+    /// 编辑后的可写段首，包括首次写入的文末虚拟段。
+    pub paragraph_starts: Vec<CharOffset>,
+    /// 紧接着按退格可整段收回的范围，相对于编辑后的原文。
+    pub retract: Option<CharRange>,
+}
+
+/// 在拼接原文和计算落点前一次性确定新文本的行尾。
+fn generated_text(text: String, crlf: bool) -> String {
+    if crlf {
+        text.replace('\n', "\r\n")
+    } else {
+        text
+    }
 }
 
 impl EnterPlan {
@@ -238,45 +242,36 @@ impl EnterPlan {
     }
 
     fn insert_paragraph(end: usize, text: String, crlf: bool) -> Self {
-        let caret = end + writing::chars_in(&text, text.len(), crlf);
+        let text = generated_text(text, crlf);
+        let caret = CharOffset(end + text.chars().count());
         Self {
-            replace: end..end,
+            replace: CharOffset::range(end..end),
             remove_before: None,
-            generated_len: text.len(),
             text,
             caret,
             paragraph_starts: vec![caret],
-            opens_empty_paragraph: true,
-            trailing_len: 0,
+            retract: Some(CharOffset(end)..caret),
         }
     }
 
-    /// 按给定文档行尾风格将规划结果物化为单个原子 [`Transaction`]。
-    pub fn into_transaction(
-        self,
-        rope: &Rope,
-        before: Selection,
-        line_ending: LineEnding,
-    ) -> Transaction {
-        let ending = line_ending.as_str();
-        let mut inserted = self.text[..self.generated_len].replace('\n', ending);
-        inserted.push_str(&self.text[self.generated_len..]);
+    /// 将规划好的文本与落点一起写入单个原子 [`Transaction`]。
+    pub fn into_transaction(self, rope: &Rope, before: Selection) -> Transaction {
         let mut changes = vec![Change {
-            start: self.replace.start,
-            removed: rope.slice(self.replace.clone()).to_string(),
-            inserted,
+            start: self.replace.start.0,
+            removed: rope.slice(CharOffset::raw_range(&self.replace)).to_string(),
+            inserted: self.text,
         }];
         if let Some(range) = self.remove_before {
             changes.push(Change {
-                start: range.start,
-                removed: rope.slice(range).to_string(),
+                start: range.start.0,
+                removed: rope.slice(CharOffset::raw_range(&range)).to_string(),
                 inserted: String::new(),
             });
         }
         Transaction::new(
             changes,
             before,
-            Selection::point(self.caret),
+            Selection::point(self.caret.0),
             EditKind::Other,
         )
     }
@@ -356,8 +351,8 @@ pub fn plan_virtual_tail_enter(rope: &Rope, selection: Selection, crlf: bool) ->
     let first = end + writing::chars_in(&prefix, prefix.len(), crlf);
     prefix.push('\n');
     let mut plan = EnterPlan::insert_paragraph(end, prefix, crlf);
-    plan.paragraph_starts.insert(0, first);
-    plan.opens_empty_paragraph = false;
+    plan.paragraph_starts.insert(0, CharOffset(first));
+    plan.retract = None;
     Some(plan)
 }
 
@@ -709,47 +704,36 @@ pub fn plan_enter(
     } else {
         enter::renumber(item, below)
     };
-    let mut text = String::new();
+    let mut text = edit.text;
     if remove_before.is_some() {
-        text.push('\n');
+        text.insert(0, '\n');
     }
-    text.push_str(&edit.text);
-    let caret_len = writing::chars_in(&text, text.len(), line_ending == LineEnding::CrLf);
+    let crlf = line_ending == LineEnding::CrLf;
+    let caret_len = writing::chars_in(&text, text.len(), crlf);
     text.push_str(trailing);
-    let generated_len = text.len();
-    let mut end_byte = b_byte;
-    for (i, range, replacement) in changes {
-        let line_start = rope.line_to_byte(insert_line + 1 + i);
-        text.push_str(
-            &rope
-                .byte_slice(end_byte..line_start + range.start)
-                .to_string(),
-        );
-        text.push_str(&replacement);
-        end_byte = line_start + range.end;
-    }
+    let mut text = generated_text(text, crlf);
+    let end_byte = append_numbering(rope, insert_line, b_byte, &mut text, changes);
     let (a, b) = (rope.byte_to_char(a_byte), rope.byte_to_char(end_byte));
-    let caret = a + caret_len - remove_before.as_ref().map_or(0, Range::len);
+    let caret = CharOffset(a + caret_len - remove_before.as_ref().map_or(0, Range::len));
     // 创建可见的空段和按一次退格撤回纯插入是两个不同的决定。
     let paragraph_start = match action {
         Action::NewParagraph | Action::ExitBlock => Some(caret),
-        Action::ParagraphBefore => Some(a),
+        Action::ParagraphBefore => Some(CharOffset(a)),
         Action::ContinueBlock
         | Action::ListItem
         | Action::Outdent
         | Action::LineBreak
         | Action::SplitParagraph => None,
     };
-    let opens_empty_paragraph = action == Action::NewParagraph && a == b && selection.is_empty();
+    let retract = (action == Action::NewParagraph && a == b && selection.is_empty())
+        .then(|| CharOffset(a)..CharOffset(a + text.chars().count()));
     Some(EnterPlan {
-        replace: a..b,
-        remove_before,
+        replace: CharOffset::range(a..b),
+        remove_before: remove_before.map(CharOffset::range),
         text,
-        generated_len,
         caret,
         paragraph_starts: paragraph_start.into_iter().collect(),
-        opens_empty_paragraph,
-        trailing_len: trailing.len(),
+        retract,
     })
 }
 
@@ -1011,6 +995,25 @@ fn plan_table_delete(
     }
 }
 
+/// 续项和删项共享同一种替换。未改动的行尾与缩进直接从原文复制。
+fn append_numbering(
+    rope: &Rope,
+    line: usize,
+    mut end: usize,
+    text: &mut String,
+    changes: Vec<enter::NumberingEdit>,
+) -> usize {
+    for (i, range, replacement) in changes {
+        let start = rope.line_to_byte(line + 1 + i);
+        for chunk in rope.byte_slice(end..start + range.start).chunks() {
+            text.push_str(chunk);
+        }
+        text.push_str(&replacement);
+        end = start + range.end;
+    }
+    end
+}
+
 /// 规划正文中的退格键（移除块标记、跨空行合并上一段、遇代码块/表格时仅移光标）。
 pub fn plan_backspace(
     rope: &Rope,
@@ -1041,79 +1044,35 @@ pub fn plan_backspace(
         let a_byte = caret - edit.before;
         let b_byte = caret + edit.after;
         let a = rope.byte_to_char(a_byte);
-        let b = rope.byte_to_char(b_byte);
         let mut stripped = before[..before.len() - edit.before].to_owned();
         stripped.push_str(&edit.text);
         if enter::list_prefix(before).is_some() && enter::list_prefix(&stripped).is_none() {
-            let (quote_len, _) = enter::margins(before);
-            let delete_start = if after.trim().is_empty() {
-                if keeps_indent {
-                    a
-                } else {
-                    rope.byte_to_char(start + quote_len)
-                }
-            } else if prev_line_in_same_list(rope, parsed, revision, checked, line, before) {
+            let delete_start = if !after.trim().is_empty()
+                && prev_line_in_same_list(rope, parsed, revision, checked, line, before)
+            {
                 line_end(rope, line - 1)
             } else if keeps_indent {
                 a
             } else {
-                rope.byte_to_char(start + quote_len)
+                rope.byte_to_char(start + enter::margins(before).0)
             };
             let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
-            let changes = enter::renumber_after_removal(before, below);
-            if !changes.is_empty() {
-                let mut combined = String::new();
-                let mut end_byte = b_byte;
-                for (i, range, replacement) in changes {
-                    let line_start = rope.line_to_byte(line + 1 + i);
-                    combined.push_str(
-                        &rope
-                            .byte_slice(end_byte..line_start + range.start)
-                            .to_string(),
-                    );
-                    combined.push_str(&replacement);
-                    end_byte = line_start + range.end;
-                }
-                let end = rope.byte_to_char(end_byte);
-                return Some(BackspaceAction::Replace {
-                    range: delete_start..end,
-                    insert: combined,
-                    caret: Some(delete_start),
-                });
-            }
+            let mut insert = String::new();
+            let end = append_numbering(
+                rope,
+                line,
+                b_byte,
+                &mut insert,
+                enter::renumber_after_removal(before, below),
+            );
             return Some(BackspaceAction::Replace {
-                range: delete_start..b,
-                insert: String::new(),
+                range: delete_start..rope.byte_to_char(end),
+                insert,
                 caret: Some(delete_start),
             });
         }
-        if after.trim().is_empty() && enter::list_prefix(&stripped).is_none() {
-            let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
-            let changes = enter::renumber_after_removal(before, below);
-            if !changes.is_empty() {
-                let mut combined = edit.text.clone();
-                let mut end_byte = b_byte;
-                for (i, range, replacement) in changes {
-                    let line_start = rope.line_to_byte(line + 1 + i);
-                    combined.push_str(
-                        &rope
-                            .byte_slice(end_byte..line_start + range.start)
-                            .to_string(),
-                    );
-                    combined.push_str(&replacement);
-                    end_byte = line_start + range.end;
-                }
-                let end = rope.byte_to_char(end_byte);
-                let new_caret = a + edit.text.chars().count();
-                return Some(BackspaceAction::Replace {
-                    range: a..end,
-                    insert: combined,
-                    caret: Some(new_caret),
-                });
-            }
-        }
         return Some(BackspaceAction::Replace {
-            range: a..b,
+            range: a..rope.byte_to_char(b_byte),
             insert: edit.text,
             caret: None,
         });
@@ -1123,92 +1082,45 @@ pub fn plan_backspace(
     }
     let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
     if before.is_empty() && blank(line) {
-        if is_intra_list_blank(
+        let in_list = is_intra_list_blank(
             rope,
             parsed.filter(|_| checked == Some(revision)),
             caret,
             line,
-        ) {
-            // 情况 1：列表中间退出形成的独立空段（前一项 / 空 / 光标空 / 空 / 后一项），
-            // 一次退格收回全部 3 个拆列表空行，光标一步回到前一项行尾（对标 Typora）。
-            if line >= 2
-                && !blank(line - 2)
-                && blank(line - 1)
-                && line + 2 < rope.len_lines()
-                && blank(line + 1)
-                && !blank(line + 2)
-            {
-                let delete_from = line_end(rope, line - 2);
-                let delete_to = line_end(rope, line + 1);
-                return (delete_from < delete_to).then_some(BackspaceAction::Replace {
-                    range: delete_from..delete_to,
-                    insert: String::new(),
-                    caret: Some(delete_from),
-                });
-            }
-            // 情况 2：恰好 2 个连续列表空行且光标在第 2 个空行，一次收回回到前一项行尾。
-            if line >= 2
-                && !blank(line - 2)
-                && blank(line - 1)
-                && (line + 1 == rope.len_lines() || !blank(line + 1))
-            {
-                let delete_from = line_end(rope, line - 2);
-                let delete_to = line_end(rope, line);
-                return (delete_from < delete_to).then_some(BackspaceAction::Replace {
-                    range: delete_from..delete_to,
-                    insert: String::new(),
-                    caret: Some(delete_from),
-                });
-            }
-            // 情况 3（单空行）与情况 4（更多空行）：删除紧邻上方的一个换行。
-            let delete_from = line_end(rope, line - 1);
-            let delete_to = line_end(rope, line);
-            return (delete_from < delete_to).then_some(BackspaceAction::Replace {
-                range: delete_from..delete_to,
-                insert: String::new(),
-                caret: Some(delete_from),
-            });
-        }
-        if blank(line - 1) {
-            let prev_is_content = line >= 2 && !blank(line - 2);
-            // Only the empty paragraph separator remains (followed by blank lines or EOF):
-            // remove the full empty paragraph (2 line endings) and return to end of previous block,
-            // even if text was typed and deleted back to empty before pressing Backspace.
-            let has_blank_or_eof_after = line + 1 == rope.len_lines() || blank(line + 1);
-            if prev_is_content && has_blank_or_eof_after {
-                let delete_from = line_end(rope, line - 2);
-                let delete_to = line_end(rope, line);
-                if delete_from < delete_to {
-                    return Some(BackspaceAction::Replace {
-                        range: delete_from..delete_to,
-                        insert: String::new(),
-                        caret: Some(delete_from),
-                    });
-                }
-            }
-            // 连续空行恰好剩 2 个（即 1 个额外空行 + 1 个常规段落分隔空行）且前后均有块时：
-            // 删除这个额外空行并直接把光标退回上一段末尾，避免光标悬停在折叠分隔行上、
-            // 再次退格时把两段误粘成同一行。
-            let next_is_content = line + 1 < rope.len_lines() && !blank(line + 1);
-            if prev_is_content && next_is_content {
-                let delete_from = line_end(rope, line - 1);
-                let delete_to = rope.line_to_char(line);
-                if delete_from < delete_to {
-                    return Some(BackspaceAction::Replace {
-                        range: delete_from..delete_to,
-                        insert: String::new(),
-                        caret: Some(line_end(rope, line - 2)),
-                    });
-                }
-            }
-            // 多余空行仍有更多时，普通退格逐行删除。
+        );
+        let prev_blank = blank(line - 1);
+        let one_above = prev_blank && line >= 2 && !blank(line - 2);
+        let next = (line + 1 < rope.len_lines()).then(|| blank(line + 1));
+        let prev = line_end(rope, line - 1);
+        let (range, target) = if in_list {
+            // 退出列表时，上下的分隔行随空段一起收回。更长的连续空白只删一个换行。
+            let split =
+                one_above && next == Some(true) && line + 2 < rope.len_lines() && !blank(line + 2);
+            let from = if one_above && (split || next != Some(true)) {
+                line_end(rope, line - 2)
+            } else {
+                prev
+            };
+            (from..line_end(rope, line + usize::from(split)), from)
+        } else if one_above {
+            let target = line_end(rope, line - 2);
+            // 下一行有正文时保留原来的段落分隔。
+            let range = if next == Some(false) {
+                prev..rope.line_to_char(line)
+            } else {
+                target..line_end(rope, line)
+            };
+            (range, target)
+        } else if !prev_blank && next == Some(false) {
+            return Some(BackspaceAction::MoveCaret(prev));
+        } else {
             return None;
-        }
-        // 光标落在两段之间唯一的分隔空行上时，退格只将光标移回上一段末尾，不把两段强行合并为一行。
-        if line + 1 < rope.len_lines() && !blank(line + 1) {
-            return Some(BackspaceAction::MoveCaret(line_end(rope, line - 1)));
-        }
-        return None;
+        };
+        return (!range.is_empty()).then_some(BackspaceAction::Replace {
+            range,
+            insert: String::new(),
+            caret: Some(target),
+        });
     }
     let to = rope.byte_to_char(caret);
     let from = if !blank(line - 1) {

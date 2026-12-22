@@ -246,10 +246,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
 
     let drawn = {
         let md = &app.preview.markdown;
-        let selection = md
-            .selection
-            .map(|(a, b)| (a.min(b), a.max(b)))
-            .filter(|(a, b)| a < b);
+        let selection = md.selected_offsets().filter(|(a, b)| a < b);
         // 查找条在查预览的文字时，标出匹配（可编辑预览的查找匹配已统一走 `DecorationLayer::Search`）。
         let search_bar = &app.bars.search;
         let search = (app.layout.search.h > 0.0

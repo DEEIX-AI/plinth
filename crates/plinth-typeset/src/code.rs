@@ -258,7 +258,7 @@ impl Cx<'_, '_> {
         // 起点、横坐标、颜色、在原文中的位置。代码行与原文逐字节相同（制表符换成的空格也是
         // 一个字节），没有不连续之处。
         let size = row.size;
-        let baseline = |top: f32| top + (row.line_h - row.ascent - row.descent) / 2.0 + row.ascent;
+        let baseline = |top: f32| top + row.line().above;
         let flush = |out: &mut Vec<Item>,
                      run: &mut (String, Vec<f32>, usize, f32, Option<Color>, Option<u32>),
                      top: f32| {
@@ -272,6 +272,7 @@ impl Cx<'_, '_> {
                     size,
                     color: run.4.unwrap_or(text_color),
                     span: Some(Span {
+                        line: row.line(),
                         preedit: false,
                         start: run.2,
                         advances: std::mem::take(&mut run.1).into(),
@@ -326,6 +327,7 @@ impl Cx<'_, '_> {
                 size,
                 color: text_color,
                 span: Some(Span {
+                    line: row.line(),
                     preedit: false,
                     start: self.chars,
                     advances: Arc::new([]),

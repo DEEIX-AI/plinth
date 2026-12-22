@@ -17,6 +17,7 @@ use plinth_i18n::t;
 use plinth_preview::epub::TocEntry;
 use plinth_preview::image::{self, Picture, Pixels};
 use plinth_preview::markdown::{self, Markdown};
+use plinth_richtext::VisualOffset;
 
 use super::system_glyphs;
 use winit::keyboard::{Key, NamedKey};
@@ -185,7 +186,7 @@ pub(crate) struct MarkdownPreview {
     /// 上一帧排版的总高度（逻辑像素），滚动时据此限制范围。
     pub height: f32,
     /// 选中的文字：起点和终点（整份文字里的字符偏移，见 `laid::Laid::text`）。
-    pub selection: Option<(usize, usize)>,
+    pub selection: Option<(VisualOffset, VisualOffset)>,
     /// 最近一次点击是否在预览上：为真时分栏中的 ⌘C、⌘A、⌘F 作用于预览；点击左侧文字后
     /// 恢复为作用于文字。
     pub focused: bool,
@@ -410,6 +411,11 @@ impl Default for MarkdownPreview {
 }
 
 impl MarkdownPreview {
+    /// 复制、查找与绘制都按可见文字的顺序读取，保留原选区的拖拽方向。
+    pub(crate) fn selected_offsets(&self) -> Option<(usize, usize)> {
+        self.selection.map(|(a, b)| (a.min(b).0, a.max(b).0))
+    }
+
     pub(crate) fn parsed_version(&self) -> Option<MarkdownVersion> {
         Some(MarkdownVersion {
             doc: self.session.doc_id?,
