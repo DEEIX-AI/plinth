@@ -1,15 +1,29 @@
-//! macOS 默认 Markdown 文档打开方式的查询与设置（LaunchServices）。
+//! macOS 默认文档打开方式的查询与设置（LaunchServices）。
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 
-use super::files::{application_path, ns_string, rust_string};
+use super::files::{application_display_name, application_path, ns_string, rust_string};
 use super::*;
 
 const TAG_CLASS_EXTENSION: &str = "public.filename-extension";
 const MARKDOWN_UTI: &str = "net.daringfireball.markdown";
+const PDF_UTI: &str = "com.adobe.pdf";
 const PLINTH_BUNDLE_ID: &str = "io.github.loosand.plinth";
+const LS_ROLES_VIEWER: u32 = 0x0000_0002;
 const LS_ROLES_EDITOR: u32 = 0x0000_0004;
 const LS_ROLES_ALL: u32 = 0xFFFF_FFFF;
+
+/// 单个文件扩展名在 macOS 上的默认打开应用信息。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionHandler {
+    /// 不含前导点的扩展名（例如 `"md"`、`"pdf"`）。
+    pub ext: &'static str,
+    /// 当前默认应用是否为 Plinth。
+    pub is_plinth: bool,
+    /// 当前默认应用的本地化显示名称；未设置或无法解析时为 `None`。
+    pub app_name: Option<String>,
+}
 
 /// macOS 默认 `.md` 打开方式的当前状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -83,6 +97,17 @@ pub(crate) fn preferred_uti_for_extension(ext: &str) -> Option<String> {
     }
 }
 
+/// 按扩展名获取用于查询/注册的 UTI，常见类型提供回退值。
+fn uti_for_extension(ext: &str) -> Option<String> {
+    preferred_uti_for_extension(ext)
+        .filter(|s| !s.is_empty())
+        .or_else(|| match ext {
+            "md" | "markdown" => Some(MARKDOWN_UTI.to_owned()),
+            "pdf" => Some(PDF_UTI.to_owned()),
+            _ => None,
+        })
+}
+
 /// 查询指定 UTI 和角色的默认处理应用 Bundle ID。
 fn default_role_handler(uti: &str, role: u32) -> Option<String> {
     let uti = ns_string(uti)?;
@@ -95,39 +120,86 @@ fn default_role_handler(uti: &str, role: u32) -> Option<String> {
     }
 }
 
-/// 查询当前系统中 Plinth 作为默认 `.md` 文档打开方式的状态。
-pub fn default_markdown_status() -> DefaultMarkdownStatus {
-    let Some(bundle_id) = plinth_bundle_id() else {
-        return DefaultMarkdownStatus::Unavailable;
-    };
-    let uti = preferred_uti_for_extension("md").unwrap_or_else(|| MARKDOWN_UTI.to_owned());
-    let current = default_role_handler(&uti, LS_ROLES_EDITOR)
-        .or_else(|| default_role_handler(&uti, LS_ROLES_ALL));
-    if current.is_some_and(|id| id.eq_ignore_ascii_case(&bundle_id)) {
-        DefaultMarkdownStatus::Default
+/// 查询指定扩展名当前默认的 Bundle ID（PDF 优先查 Viewer 角色，其余优先查 Editor 角色）。
+fn handler_bundle_id_for_extension(ext: &str, uti: &str) -> Option<String> {
+    if ext == "pdf" {
+        default_role_handler(uti, LS_ROLES_VIEWER)
+            .or_else(|| default_role_handler(uti, LS_ROLES_ALL))
+            .or_else(|| default_role_handler(uti, LS_ROLES_EDITOR))
     } else {
-        DefaultMarkdownStatus::Available
+        default_role_handler(uti, LS_ROLES_EDITOR)
+            .or_else(|| default_role_handler(uti, LS_ROLES_ALL))
     }
 }
 
-/// 将 Plinth 设为 `.md` 与 `.markdown` 文档的默认打开方式。
+/// 当 `NSWorkspace` 无法解析显示名时，从 Bundle ID 末段推导一个可读名称。
+fn fallback_app_name(bundle_id: &str) -> Option<String> {
+    let last = bundle_id.rsplit('.').next()?.trim();
+    (!last.is_empty()).then(|| last.to_owned())
+}
+
+/// 批量查询多个扩展名的默认打开应用，返回 `(是否检测到 Plinth.app, 各扩展名状态)`。
+pub fn query_default_apps(exts: &[&'static str]) -> (bool, Vec<ExtensionHandler>) {
+    let plinth_id = plinth_bundle_id();
+    let available = plinth_id.is_some();
+    let mut name_cache: HashMap<String, Option<String>> = HashMap::new();
+    let mut results = Vec::with_capacity(exts.len());
+
+    for &ext in exts {
+        let handler =
+            uti_for_extension(ext).and_then(|uti| handler_bundle_id_for_extension(ext, &uti));
+        let is_plinth = plinth_id
+            .as_deref()
+            .zip(handler.as_deref())
+            .is_some_and(|(ours, cur)| cur.eq_ignore_ascii_case(ours));
+        let app_name = if is_plinth {
+            Some("Plinth".to_owned())
+        } else if let Some(bundle_id) = handler {
+            let key = bundle_id.to_ascii_lowercase();
+            name_cache
+                .entry(key)
+                .or_insert_with(|| {
+                    application_display_name(&bundle_id).or_else(|| fallback_app_name(&bundle_id))
+                })
+                .clone()
+        } else {
+            None
+        };
+        results.push(ExtensionHandler {
+            ext,
+            is_plinth,
+            app_name,
+        });
+    }
+
+    (available, results)
+}
+
+/// 将 Plinth 设为指定扩展名列表的默认打开方式。
 ///
 /// # Errors
 ///
 /// 找不到已安装的 `Plinth.app`，或 `LaunchServices` 返回非零 `OSStatus` 时返回错误原因。
 #[cfg_attr(test, allow(dead_code))]
-pub fn set_default_markdown_app() -> Result<(), String> {
+pub fn set_default_app_for_extensions(exts: &[&str]) -> Result<(), String> {
     let bundle_id = plinth_bundle_id().ok_or_else(|| "Plinth.app not found".to_owned())?;
     let ns_bundle_id =
         ns_string(&bundle_id).ok_or_else(|| "invalid bundle identifier".to_owned())?;
 
-    let mut utis = vec![MARKDOWN_UTI.to_owned()];
-    for ext in ["md", "markdown"] {
-        if let Some(uti) = preferred_uti_for_extension(ext)
-            && !uti.is_empty()
-            && !utis.contains(&uti)
-        {
+    let mut utis = Vec::new();
+    let mut push_unique = |uti: String| {
+        if !uti.is_empty() && !utis.contains(&uti) {
             utis.push(uti);
+        }
+    };
+    for &ext in exts {
+        if matches!(ext, "md" | "markdown") {
+            push_unique(MARKDOWN_UTI.to_owned());
+        } else if ext == "pdf" {
+            push_unique(PDF_UTI.to_owned());
+        }
+        if let Some(uti) = preferred_uti_for_extension(ext) {
+            push_unique(uti);
         }
     }
 
@@ -149,4 +221,46 @@ pub fn set_default_markdown_app() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// 查询当前系统中 Plinth 作为默认 `.md` 文档打开方式的状态。
+#[cfg_attr(test, allow(dead_code))]
+pub fn default_markdown_status() -> DefaultMarkdownStatus {
+    let (available, items) = query_default_apps(&["md"]);
+    if !available {
+        DefaultMarkdownStatus::Unavailable
+    } else if items.first().is_some_and(|item| item.is_plinth) {
+        DefaultMarkdownStatus::Default
+    } else {
+        DefaultMarkdownStatus::Available
+    }
+}
+
+/// 将 Plinth 设为 `.md` 与 `.markdown` 文档的默认打开方式。
+///
+/// # Errors
+///
+/// 找不到已安装的 `Plinth.app`，或 `LaunchServices` 返回非零 `OSStatus` 时返回错误原因。
+#[cfg_attr(test, allow(dead_code))]
+pub fn set_default_markdown_app() -> Result<(), String> {
+    set_default_app_for_extensions(&["md", "markdown"])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_pdf_uti_and_queries_txt_without_mutating_launch_services() {
+        let uti = uti_for_extension("pdf");
+        assert_eq!(uti.as_deref(), Some(PDF_UTI));
+
+        let (_, results) = query_default_apps(&["txt"]);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].ext, "txt");
+        assert!(
+            results[0].app_name.is_some(),
+            "expected a default handler name for .txt on macOS"
+        );
+    }
 }

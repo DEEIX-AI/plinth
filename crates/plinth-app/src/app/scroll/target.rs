@@ -69,7 +69,13 @@ impl App {
             return ScrollTarget::Blocked;
         }
         if self.settings.open {
-            return ScrollTarget::Settings(self.settings_layout().body.contains(x, y));
+            let layout = self.settings_layout();
+            let in_popover = layout
+                .default_apps
+                .popover
+                .as_ref()
+                .is_some_and(|pop| pop.card.contains(x, y));
+            return ScrollTarget::Settings(in_popover || layout.body.contains(x, y));
         }
         if !self.overlays.picker.open
             && self
@@ -173,6 +179,16 @@ impl App {
             }
             ScrollTarget::Settings(true) => {
                 let layout = self.settings_layout();
+                if let Some(pop) = &layout.default_apps.popover {
+                    if pop.card.contains(x, y) {
+                        if let Some(state) = self.settings.default_apps.popover.as_mut() {
+                            state.scroll = (pop.scroll - dy).clamp(0.0, pop.max_scroll);
+                        }
+                        self.request_redraw();
+                        return;
+                    }
+                    self.close_default_app_popover();
+                }
                 if let Some(fonts) = &layout.font_subpage_layout
                     && fonts.panel.is_none()
                     && fonts.chain_max_scroll > 0.

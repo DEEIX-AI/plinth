@@ -77,6 +77,24 @@ pub(crate) fn application_path(bundle_id: &str) -> Option<PathBuf> {
     }
 }
 
+/// 返回已安装应用的本地化显示名称（例如「文本编辑」「控制台」「Xcode」），找不到时返回 `None`。
+pub(crate) fn application_display_name(bundle_id: &str) -> Option<String> {
+    let path = application_path(bundle_id)?;
+    let path_str = path.to_str()?;
+    let ns_path = ns_string(path_str)?;
+    // SAFETY: `NSFileManager.defaultManager` 与 `displayNameAtPath:` 是公开的线程安全 API，
+    // 返回自动释放的 `NSString`（或空指针），判空后立即通过 `rust_string` 拷贝。
+    let display = unsafe {
+        let manager: *mut AnyObject = msg_send![class!(NSFileManager), defaultManager];
+        let name: *mut AnyObject = msg_send![manager.as_ref()?, displayNameAtPath: &*ns_path];
+        name.as_ref().and_then(|s| rust_string(s))
+    };
+    display
+        .map(|s| s.strip_suffix(".app").unwrap_or(&s).to_owned())
+        .filter(|s| !s.is_empty())
+        .or_else(|| path.file_stem().and_then(|s| s.to_str()).map(str::to_owned))
+}
+
 /// 把 Rust 字符串转成 NSString（不要求以 NUL 结尾）；创建失败时返回 `None`。
 pub(super) fn ns_string(text: &str) -> Option<Retained<AnyObject>> {
     // NSUTF8StringEncoding = 4。

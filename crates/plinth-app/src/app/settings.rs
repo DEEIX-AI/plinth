@@ -7,6 +7,7 @@ mod actions;
 mod adopt;
 mod card;
 mod colors;
+pub(crate) mod default_apps;
 pub(crate) mod export_subpage;
 pub(crate) mod extensions;
 mod fields;
@@ -147,6 +148,8 @@ pub struct SettingsState {
     pub offset: (f32, f32),
     /// macOS 默认 Markdown 文档打开方式的当前状态。
     pub default_markdown_status: DefaultMarkdownStatus,
+    /// 「默认应用」分组的分类状态缓存与 `(i)` 详情浮层。
+    pub default_apps: default_apps::DefaultAppsState,
     #[cfg(target_os = "macos")]
     quick_look_request: u64,
     /// 当前活跃的设置二级详情页（字体、导出预设或同步配置，互斥）。
@@ -221,10 +224,8 @@ impl App {
         self.settings.keyboard = false;
         self.settings.hover = None;
         self.clear_writing_preview();
-        #[cfg(all(target_os = "macos", not(test)))]
-        {
-            self.settings.default_markdown_status = crate::macos::default_markdown_status();
-        }
+        self.settings.default_apps.popover = None;
+        self.refresh_default_apps();
         // 列出字体要读取字体文件，先在后台读好，打开字体菜单时不必等待；「默认 Shell」菜单中的
         // shell 同样在后台检测。
         #[cfg(not(target_arch = "wasm32"))]
@@ -275,6 +276,7 @@ impl App {
         self.settings.switch_slide = None;
         self.settings.error = None;
         self.clear_settings_subpages();
+        self.settings.default_apps.popover = None;
         if let Some(renderer) = &mut self.frame.renderer {
             renderer.clear_preview_fonts();
         }
@@ -367,6 +369,13 @@ impl App {
         x: f32,
         y: f32,
     ) -> Option<SettingsPart> {
+        if let Some(part) =
+            layout
+                .default_apps
+                .popover_part_at(x, y, self.settings.default_apps.available)
+        {
+            return Some(part);
+        }
         if let Some(preview) = &self.settings.preview
             && let Some(panel) = layout.preview(preview.setting)
             && panel.contains(x, y)
@@ -417,6 +426,17 @@ impl App {
             SettingsPart::Action(Setting::Updates) if !self.updates_supported() => None,
             SettingsPart::Action(Setting::DefaultMarkdownApp)
                 if self.settings.default_markdown_status != DefaultMarkdownStatus::Available =>
+            {
+                None
+            }
+            SettingsPart::DefaultAppApplyCategory(_) | SettingsPart::DefaultAppApplyExt(..)
+                if !self.settings.default_apps.available =>
+            {
+                None
+            }
+            SettingsPart::DefaultAppApplyAll
+                if !self.settings.default_apps.available
+                    || !self.settings.default_apps.any_not_plinth() =>
             {
                 None
             }
@@ -572,6 +592,7 @@ impl App {
             font_chain_len,
             font_catalog_indices: &font_catalog,
             status_bar_mode: self.status_bar_mode(),
+            default_apps: &self.settings.default_apps,
         };
         let mut measure = |item: SettingsMeasure<'_>| match item {
             SettingsMeasure::SmallText(text) => {

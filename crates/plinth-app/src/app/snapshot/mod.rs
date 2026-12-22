@@ -470,6 +470,35 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             Rect::new(row.x, row.y, crate::theme::SETTINGS_INSET, row.h)
         }
         SettingsPart::StatusBarReset => layout.status_bar_reset.unwrap(),
+        SettingsPart::DefaultAppInfo(cat) => layout
+            .default_apps
+            .rows
+            .iter()
+            .find(|r| r.category == cat)
+            .unwrap()
+            .info_btn
+            .unwrap(),
+        SettingsPart::DefaultAppApplyCategory(cat) => layout
+            .default_apps
+            .rows
+            .iter()
+            .find(|r| r.category == cat)
+            .unwrap()
+            .action_btn
+            .unwrap(),
+        SettingsPart::DefaultAppApplyAll => layout.default_apps.apply_all_btn,
+        SettingsPart::DefaultAppPopoverBody => layout.default_apps.popover.as_ref().unwrap().card,
+        SettingsPart::DefaultAppApplyExt(_, idx) => layout
+            .default_apps
+            .popover
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .find(|r| r.ext_index == idx)
+            .unwrap()
+            .action_btn
+            .unwrap(),
         SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Action(s) => {
             if layout.page == SettingsPage::Extensions && !layout.searching {
                 app.extensions_layout(layout.body)

@@ -159,6 +159,19 @@ pub enum SettingsPart {
     FontCatalogRow(usize),
     /// 主题工作室二级页面内的交互控件。
     ThemeStudio(crate::app::settings::ThemeStudioPart),
+    /// 「默认应用」分组中分类行的 `(i)` 详情按钮。
+    DefaultAppInfo(crate::app::settings::default_apps::DefaultAppCategory),
+    /// 「默认应用」分组中某分类的「使用 Plinth」按钮。
+    DefaultAppApplyCategory(crate::app::settings::default_apps::DefaultAppCategory),
+    /// 「默认应用」分组底部的「全部使用 Plinth」按钮。
+    DefaultAppApplyAll,
+    /// 「默认应用」详情浮层主体（拦截点击，避免误触底层设置）。
+    DefaultAppPopoverBody,
+    /// 「默认应用」详情浮层中某个扩展名的「使用 Plinth」按钮。
+    DefaultAppApplyExt(
+        crate::app::settings::default_apps::DefaultAppCategory,
+        usize,
+    ),
 }
 
 /// 计算设置浮层布局所需的界面状态。
@@ -208,6 +221,8 @@ pub struct SettingsView<'a> {
     pub font_catalog_indices: &'a [usize],
     /// 当前状态栏显示模式（决定条件行是否显示）。
     pub status_bar_mode: plinth_config::StatusBarMode,
+    /// 「默认应用」分组状态与详情浮层滚动位置。
+    pub default_apps: &'a crate::app::settings::default_apps::DefaultAppsState,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -272,6 +287,8 @@ pub struct SettingsLayout {
     pub status_bar_reset: Option<Rect>,
     /// 「同步」页常用文件夹列表卡片的布局。
     pub sync_folders: SyncFoldersLayout,
+    /// 「通用」页「默认应用」分组卡片与详情浮层布局。
+    pub default_apps: DefaultAppsLayout,
     /// 若处于字体二级页面，则为对应的字体设置项。
     pub font_subpage: Option<Setting>,
     /// 是否处于主题工作室二级页面。
@@ -419,6 +436,7 @@ impl SettingsLayout {
             font_chain_len,
             font_catalog_indices,
             status_bar_mode,
+            default_apps: default_apps_state,
         } = view;
         let searching = !query.trim().is_empty();
         let standalone = chrome.is_some();
@@ -515,6 +533,7 @@ impl SettingsLayout {
         let mut status_bar_reset = None;
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut sync_folders = SyncFoldersLayout::default();
+        let mut default_apps = DefaultAppsLayout::default();
 
         let active_font_subpage = (!searching && page == SettingsPage::Appearance)
             .then_some(font_subpage)
@@ -663,8 +682,21 @@ impl SettingsLayout {
             let has_theme_bar = !searching && items.contains(&Setting::ThemeStudio);
             #[cfg(not(target_arch = "wasm32"))]
             let has_sync_folders = !searching && items.contains(&Setting::SyncAddFolder);
+            let has_default_apps = !searching && items == [Setting::DefaultMarkdownApp];
             let in_group = items;
 
+            if has_default_apps {
+                default_apps = default_apps::compute(
+                    x,
+                    &mut y,
+                    group_w,
+                    body,
+                    card,
+                    default_apps_state,
+                    measure,
+                );
+                continue;
+            }
             if has_theme_bar {
                 theme_bar = themes::compute(
                     x,
@@ -871,6 +903,7 @@ impl SettingsLayout {
             motion_reset,
             status_bar_reset,
             sync_folders,
+            default_apps,
             font_subpage: active_font_subpage.map(|s| s.setting),
             theme_studio: active_theme_studio.is_some(),
             detail_subpage: active_detail_subpage,
@@ -972,6 +1005,9 @@ impl SettingsLayout {
             }
         }
 
+        if let Some(part) = self.default_apps.card_part_at(x, y) {
+            return Some(part);
+        }
         if let Some(reset) = self.status_bar_reset
             && reset.contains(x, y)
         {

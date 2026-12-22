@@ -48,6 +48,7 @@ impl App {
     /// 只在第一次输入时记住来处，连续改词和无结果都不覆盖它。
     pub(in crate::app) fn settings_search_changed(&mut self) {
         self.clear_writing_preview();
+        self.settings.default_apps.popover = None;
         self.settings.keyboard = false;
         if self.settings_searching() {
             if self.settings.search_origin.is_none() {
@@ -145,6 +146,7 @@ impl App {
     pub(in crate::app) fn settings_show_page(&mut self, page: SettingsPage) {
         self.preview_colorway(None);
         self.clear_writing_preview();
+        self.settings.default_apps.popover = None;
         // 未列出的页（模块关闭后正在淡出的那一项）不切换过去。
         if !SettingsPage::listed(self.settings_modules()).any(|listed| listed == page) {
             return;
@@ -169,6 +171,9 @@ impl App {
             self.settings.error = self.broken_font(page);
         }
         self.set_recording(false);
+        if page == SettingsPage::General {
+            self.refresh_default_apps();
+        }
         self.focus = if page == SettingsPage::Keys {
             Focus::KeySearch
         } else {
@@ -231,6 +236,11 @@ impl App {
                 return;
             };
             (rect, ext.max_scroll())
+        } else if setting == Setting::DefaultMarkdownApp
+            && !layout.searching
+            && layout.default_apps.card.w > 0.0
+        {
+            (layout.default_apps.card, layout.max_scroll())
         } else {
             let Some(row) = layout.row(setting) else {
                 return;
@@ -252,6 +262,7 @@ impl App {
         self.preview_colorway(None);
         self.settings.hover = None;
         self.clear_writing_preview();
+        self.settings.default_apps.popover = None;
         if self.settings.font_subpage().is_some_and(|s| s.show_filters)
             && let Some(panel) = self
                 .settings_layout()

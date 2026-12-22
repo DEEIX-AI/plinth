@@ -204,9 +204,15 @@ impl SettingsPage {
 
                 #[cfg(not(target_arch = "wasm32"))]
                 {
+                    if macos {
+                        sections.push(group(
+                            t!("settings-section-default-app"),
+                            vec![Setting::DefaultMarkdownApp],
+                        ));
+                    }
                     let mut os = Vec::new();
                     if macos {
-                        os.extend([Setting::DefaultMarkdownApp, Setting::QuickLook]);
+                        os.push(Setting::QuickLook);
                     }
                     os.push(Setting::ShellCommand);
                     if macos {

@@ -36,6 +36,23 @@ impl App {
                 return;
             }
         }
+        if self.settings.default_apps.popover.is_some() {
+            match part {
+                Some(SettingsPart::DefaultAppPopoverBody) => return,
+                Some(SettingsPart::DefaultAppApplyExt(cat, idx)) => {
+                    self.apply_default_app_extension(cat, idx);
+                    return;
+                }
+                Some(SettingsPart::DefaultAppInfo(cat)) => {
+                    self.toggle_default_app_popover(cat);
+                    return;
+                }
+                _ => {
+                    self.close_default_app_popover();
+                    return;
+                }
+            }
+        }
         if matches!(part, Some(SettingsPart::PreviewBody)) {
             return;
         }
@@ -168,6 +185,15 @@ impl App {
 
         match part {
             Some(SettingsPart::Preview(_) | SettingsPart::PreviewBody) => {}
+            Some(SettingsPart::DefaultAppPopoverBody) => {}
+            Some(SettingsPart::DefaultAppInfo(cat)) => self.toggle_default_app_popover(cat),
+            Some(SettingsPart::DefaultAppApplyCategory(cat)) => {
+                self.apply_default_app_category(cat);
+            }
+            Some(SettingsPart::DefaultAppApplyAll) => self.apply_default_app_all(),
+            Some(SettingsPart::DefaultAppApplyExt(cat, idx)) => {
+                self.apply_default_app_extension(cat, idx);
+            }
             Some(SettingsPart::Close) => self.close_settings(),
             Some(SettingsPart::SubpageBack) => {
                 self.close_settings_subpage();

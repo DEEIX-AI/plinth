@@ -481,3 +481,116 @@ fn deleting_a_preset_leaves_the_next_tab_at_pdf_settings() {
     press(&mut app, NamedKey::Tab);
     assert_eq!(app.settings.selected, Setting::ExportSubpageDuplicate);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn default_apps_card_popover_scroll_and_actions_work_end_to_end() {
+    use crate::app::settings::default_apps::{CategorySummary, DefaultAppCategory};
+
+    let mut app = blank_app(false);
+    app.open_settings_page(Some(SettingsPage::General));
+    app.settings_scroll_setting_into_view(Setting::DefaultMarkdownApp);
+    paint(&mut app);
+
+    let layout = app.settings_layout();
+    assert_eq!(
+        layout.default_apps.rows.len(),
+        DefaultAppCategory::ALL.len()
+    );
+    assert!(layout.default_apps.card.w > 0.0);
+    assert!(
+        layout
+            .default_apps
+            .rows
+            .iter()
+            .find(|r| r.category == DefaultAppCategory::Pdf)
+            .unwrap()
+            .info_btn
+            .is_none()
+    );
+    assert!(
+        Setting::found("默认", app.settings_modules()).contains(&Setting::DefaultMarkdownApp)
+            || Setting::found("Default App", app.settings_modules())
+                .contains(&Setting::DefaultMarkdownApp)
+    );
+
+    // Clicking (i) on SourceCode opens the scrollable popover.
+    click_part(
+        &mut app,
+        SettingsPart::DefaultAppInfo(DefaultAppCategory::SourceCode),
+    );
+    paint(&mut app);
+    let pop = app
+        .settings_layout()
+        .default_apps
+        .popover
+        .expect("SourceCode popover should be open");
+    assert!(pop.max_scroll > 0.0);
+    let body_scroll_before = app.settings.scroll;
+
+    // Clicking inside the popover body keeps it open.
+    click(&mut app, (pop.card.x + 8.0, pop.card.y + 4.0));
+    assert!(app.settings.default_apps.popover.is_some());
+
+    // Wheel scrolling inside the popover scrolls the popover, not the settings body.
+    app.pointer.mouse = (pop.list.x + pop.list.w / 2.0, pop.list.y + pop.list.h / 2.0);
+    app.on_wheel(winit::event::MouseScrollDelta::PixelDelta(
+        winit::dpi::PhysicalPosition::new(0.0, -40.0),
+    ));
+    assert!(app.settings.default_apps.popover.unwrap().scroll > 0.0);
+    assert_eq!(app.settings.scroll, body_scroll_before);
+
+    // Reset popover scroll and click the first extension's button (.swift).
+    app.settings.default_apps.popover.as_mut().unwrap().scroll = 0.0;
+    paint(&mut app);
+    click_part(
+        &mut app,
+        SettingsPart::DefaultAppApplyExt(DefaultAppCategory::SourceCode, 0),
+    );
+    assert!(
+        app.settings
+            .default_apps
+            .category_items(DefaultAppCategory::SourceCode)[0]
+            .is_plinth
+    );
+
+    // Pressing Escape dismisses the popover without closing settings.
+    press(&mut app, NamedKey::Escape);
+    assert!(app.settings.default_apps.popover.is_none());
+    assert!(app.settings.open);
+
+    // Clicking category button marks Markdown as all Plinth.
+    paint(&mut app);
+    click_part(
+        &mut app,
+        SettingsPart::DefaultAppApplyCategory(DefaultAppCategory::Markdown),
+    );
+    assert_eq!(
+        app.settings
+            .default_apps
+            .category_summary(DefaultAppCategory::Markdown),
+        CategorySummary::AllPlinth
+    );
+
+    // Re-open PlainText popover and click outside to dismiss.
+    paint(&mut app);
+    click_part(
+        &mut app,
+        SettingsPart::DefaultAppInfo(DefaultAppCategory::PlainText),
+    );
+    assert!(app.settings.default_apps.popover.is_some());
+    let outside = (
+        app.settings_layout().nav.x + 12.0,
+        app.settings_layout().nav.y + 120.0,
+    );
+    click(&mut app, outside);
+    assert!(app.settings.default_apps.popover.is_none());
+    assert!(app.settings.open);
+
+    // Clicking "Use Plinth for All" updates every extension and disables the button.
+    paint(&mut app);
+    click_part(&mut app, SettingsPart::DefaultAppApplyAll);
+    assert!(app.settings.default_apps.all_plinth());
+    let (all_x, all_y) = settings_point(&app, SettingsPart::DefaultAppApplyAll);
+    assert_eq!(app.settings_part_at(all_x, all_y), None);
+}

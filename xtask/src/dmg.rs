@@ -628,9 +628,10 @@ fn write_services_menu(resources: &Path) -> Result<(), String> {
 
 /// 生成 `Info.plist`；`arch` 是应用的架构（`arm64` 或 `x86_64`），决定请求哪一份 appcast。
 ///
-/// `CFBundleDocumentTypes` 声明能打开 Markdown 文档（`net.daringfireball.markdown`）、文本文件
-/// （`public.text`）和文件夹（`public.folder`）：有了这一项，文件和文件夹才能拖到程序坞的图标
-/// 上，「打开方式」里也才列出 Plinth。等级是 `Alternate`，不占用其他应用的默认打开方式。
+/// `CFBundleDocumentTypes` 声明能打开 Markdown 文档（`net.daringfireball.markdown`）、PDF 文档
+/// （`com.adobe.pdf`）、文本文件（`public.text`）和文件夹（`public.folder`）：有了这一项，文件和
+/// 文件夹才能拖到程序坞的图标上，「打开方式」里也才列出 Plinth。等级是 `Alternate`，不占用其他
+/// 应用的默认打开方式。
 ///
 /// `UTImportedTypeDeclarations` 显式导入 `net.daringfireball.markdown` 及常见 Markdown 扩展名，
 /// 确保系统即使未预先注册该 UTI 也能将 `.md` / `.markdown` 归类到同一类型。
@@ -661,6 +662,18 @@ fn info_plist(version: &str, updates: &sparkle::UpdateConfig, arch: &str) -> Str
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>net.daringfireball.markdown</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>PDF Document</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.adobe.pdf</string>
 			</array>
 		</dict>
 		<dict>

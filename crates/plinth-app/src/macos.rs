@@ -40,7 +40,10 @@ pub use app_menu::{
 pub use default_app::DefaultMarkdownStatus;
 pub(crate) use default_app::preferred_uti_for_extension;
 #[cfg_attr(test, allow(unused_imports))]
-pub use default_app::{default_markdown_status, set_default_markdown_app};
+pub use default_app::{
+    default_markdown_status, query_default_apps, set_default_app_for_extensions,
+    set_default_markdown_app,
+};
 pub(crate) use desktop_menu::{install as install_desktop_menu, refresh as refresh_desktop_menu};
 pub use dialogs::{
     AlertButton, MOD_COMMAND, MenuIcon, MenuItem, MenuPlace, Panel, alert, key_equivalent,

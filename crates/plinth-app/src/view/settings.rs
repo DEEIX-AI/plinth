@@ -3,6 +3,7 @@
 //! 分类、滚动位置和控件状态来自 `app::settings`；本模块按 [`SettingsLayout`] 给出的
 //! 几何绘制，并记录当前页中各控件的可点击区域。
 
+mod default_apps;
 mod extensions;
 mod fonts;
 mod keys;
@@ -202,6 +203,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
     };
     preview::draw(app, frame, layout);
+    default_apps::draw_popover(app, frame, layout);
     let caret = caret.or(search_caret);
     if caret.is_some() {
         app.ime.cursor = caret;
@@ -556,6 +558,7 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         );
     }
     sync::draw(app, frame, layout);
+    default_apps::draw_card(app, frame, layout);
 
     // 窗口太矮、内容放不下时，右侧有一条细滚动条，滚动时或鼠标移到右边缘时显示。
     let page = layout.page as u64;

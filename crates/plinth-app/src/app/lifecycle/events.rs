@@ -460,6 +460,11 @@ impl ApplicationHandler<UserEvent> for App {
                     self.check_disk();
                     self.reset_blink();
                     self.terminal_window_focused();
+                    if self.settings.open
+                        && self.settings.selected.page() == Some(SettingsPage::General)
+                    {
+                        self.refresh_default_apps();
+                    }
                     // 其他 plinth 窗口可能修改了最近列表，重新读取后开始页和项目菜单显示最新内容。
                     if let Some(path) = &self.store.state_path {
                         self.state = State::load_from(path);

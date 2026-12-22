@@ -12,6 +12,7 @@ pub(crate) const MEDIUM: plinth_render::Faux = plinth_render::Faux {
 mod about;
 mod catalog;
 mod controls;
+pub(crate) mod default_apps;
 pub(crate) mod extensions;
 pub(crate) mod fonts;
 mod geometry;
@@ -38,6 +39,7 @@ pub(crate) use catalog::{
     OPEN_FOLDER_OPTIONS, drop_folder_label, language_label, open_folder_label,
 };
 pub use controls::*;
+pub use default_apps::DefaultAppsLayout;
 pub use fonts::{FontPanel, FontSubpageLayout};
 #[cfg(not(target_arch = "wasm32"))]
 pub use geometry::PluginAction;

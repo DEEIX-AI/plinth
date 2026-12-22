@@ -3,7 +3,7 @@
 use super::*;
 
 #[test]
-fn open_with_only_offers_markdown_text_and_folders_as_alternates() {
+fn open_with_only_offers_markdown_pdf_text_and_folders_as_alternates() {
     let plist = info_plist("1.2.3", &sparkle::UpdateConfig::default(), "arm64");
     let document = roxmltree::Document::parse_with_options(
         &plist,
@@ -41,6 +41,7 @@ fn open_with_only_offers_markdown_text_and_folders_as_alternates() {
         declared,
         [
             "net.daringfireball.markdown",
+            "com.adobe.pdf",
             "public.text",
             "public.folder"
         ]

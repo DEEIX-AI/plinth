@@ -645,6 +645,11 @@ impl App {
     fn on_key_settings(&mut self, event: &KeyPress, base: &str, cmd: bool) {
         self.preview_colorway(None);
         let shift = self.pointer.modifiers.shift_key();
+        if matches!(event.logical_key, Key::Named(NamedKey::Escape))
+            && self.close_default_app_popover()
+        {
+            return;
+        }
         if self.dismiss_hover_preview() && matches!(event.logical_key, Key::Named(NamedKey::Escape))
         {
             return;

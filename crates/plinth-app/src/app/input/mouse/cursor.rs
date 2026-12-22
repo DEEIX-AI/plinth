@@ -311,7 +311,9 @@ impl App {
                 Some(SettingsPart::ThemeStudio(
                     crate::app::settings::theme_studio::ThemeStudioPart::PickerBody,
                 )) => CursorIcon::Default,
-                Some(SettingsPart::PreviewBody) => CursorIcon::Default,
+                Some(SettingsPart::PreviewBody | SettingsPart::DefaultAppPopoverBody) => {
+                    CursorIcon::Default
+                }
                 Some(SettingsPart::TypographyReset) => {
                     if self.typography_is_default() {
                         CursorIcon::Default
@@ -378,6 +380,10 @@ impl App {
                     | SettingsPart::FontPackageAction(_)
                     | SettingsPart::FontCatalogRefresh
                     | SettingsPart::FontCatalogFilter(_)
+                    | SettingsPart::DefaultAppInfo(_)
+                    | SettingsPart::DefaultAppApplyCategory(_)
+                    | SettingsPart::DefaultAppApplyAll
+                    | SettingsPart::DefaultAppApplyExt(..)
                     | SettingsPart::FontCatalogRow(_),
                 ) => CursorIcon::Pointer,
                 None => CursorIcon::Default,
