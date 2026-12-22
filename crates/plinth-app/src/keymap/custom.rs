@@ -29,7 +29,8 @@ impl Custom {
             // Retired actions may still be present in keyboard.shortcuts.
             if matches!(
                 id.as_str(),
-                "toggleAttribution"
+                "cleanUnusedImages"
+                    | "toggleAttribution"
                     | "pasteAsAi"
                     | "pasteEditsFromAi"
                     | "markSelectionAsAi"

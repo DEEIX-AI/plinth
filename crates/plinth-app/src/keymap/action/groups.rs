@@ -183,7 +183,6 @@ impl Action {
             | SyncWorkspace
             | PageSetup
             | Print
-            | CleanUnusedImages
             | CloseTab
             | CloseOtherTabs
             | CloseAllTabs

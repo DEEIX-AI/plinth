@@ -529,7 +529,6 @@ impl App {
             SyncWorkspace => self.sync_active_workspace(),
             PageSetup => self.open_page_setup(),
             Print => self.print_active_document(),
-            CleanUnusedImages => self.clean_unused_images(),
             CloseTab => {
                 if let Some(index) = self.editor.active
                     && !self.editor.documents[index].is_pinned()

@@ -231,6 +231,10 @@ fn source_calls_match_the_catalog() {
         for entry in resource.body {
             if let ast::Entry::Message(msg) = entry {
                 let id = msg.id.name;
+                if language_pack::RETIRED_MESSAGES.contains(&id) {
+                    assert!(!catalog.contains_key(id));
+                    continue;
+                }
                 assert_formats(&bundle, tag, id, &catalog[id]);
                 assert!(
                     translatable.contains(id) || referenced.contains(id),
@@ -247,6 +251,16 @@ fn source_calls_match_the_catalog() {
         .filter(|id| !used.contains(id.as_str()) && !referenced.contains(*id))
         .collect();
     assert!(unused.is_empty(), "语言包中有未使用的消息：{unused:?}");
+}
+
+#[test]
+fn retired_pack_messages_do_not_count_as_translations_or_mask_typos() {
+    let retired = "cmd-clean-unused-images = Nettoyer";
+    assert!(check_language_pack("fr", &[("ui.ftl", retired)]).is_err());
+    let source = format!("{retired}\ncommon-save = Enregistrer\ncmd-typo = Test");
+    let coverage = check_language_pack("fr", &[("ui.ftl", &source)]).unwrap();
+    assert_eq!(coverage.translated, 1);
+    assert_eq!(coverage.unknown, ["cmd-typo"]);
 }
 
 #[test]

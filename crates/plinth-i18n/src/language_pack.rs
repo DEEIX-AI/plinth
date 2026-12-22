@@ -8,6 +8,9 @@ use unic_langid::LanguageIdentifier;
 
 type Messages = BTreeMap<String, BTreeSet<String>>;
 
+// 随应用分发的 0.2.2 离线包仍含旧命令。既不计入翻译覆盖率，也不当作拼写错误。
+pub(super) const RETIRED_MESSAGES: &[&str] = &["cmd-clean-unused-images"];
+
 fn english() -> &'static Messages {
     static CATALOG: OnceLock<Messages> = OnceLock::new();
     CATALOG.get_or_init(|| {
@@ -75,7 +78,9 @@ pub(super) fn checked_bundle(
             };
             let id = msg.id.name;
             let Some(expected) = catalog.get(id) else {
-                coverage.unknown.push(id.to_owned());
+                if !RETIRED_MESSAGES.contains(&id) {
+                    coverage.unknown.push(id.to_owned());
+                }
                 continue;
             };
             let Some(pattern) = &msg.value else {

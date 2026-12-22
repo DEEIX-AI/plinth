@@ -242,10 +242,6 @@ pub enum UserEvent {
     PermanentDeleteReady(Result<input::context_menu::DeletePlan, (PathBuf, std::io::Error)>),
     /// 已确认的删除计划，以及是否勾选了「不再询问」。
     Delete(input::context_menu::DeletePlan, bool),
-    /// 用户确认清理后，按原扫描范围重新核对候选。
-    ConfirmUnusedImages(std::sync::Arc<workspace::unused_images::CleanupPlan>),
-    /// 后台扫描完成，回到界面线程核对草稿版本。
-    UnusedImagesScanned(Box<workspace::unused_images::ScanResult>),
     /// 用户确认切换更新通道（如从测试版切回稳定版）。
     ConfirmUpdateChannel(plinth_config::UpdateChannel),
     /// macOS 检测到需要手动覆盖安装的正式版退回目标。
