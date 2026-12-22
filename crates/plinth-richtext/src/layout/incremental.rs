@@ -135,7 +135,7 @@ impl Laid {
                         .map(|(_, r)| r);
                     cx.table_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
                     cx.drawer = if !(i == 0 && properties.is_some())
-                        && let Some((dr, kind)) = &source_drawer
+                        && let Some((dr, kind, layout)) = &source_drawer
                         && let Some(br) = self.ranges.get(i)
                         && let Some(rope) = rope
                         && dr.start >= br.start
@@ -150,6 +150,7 @@ impl Laid {
                                 block_text: rope.byte_slice(s..e).to_string().into(),
                                 rel_range: (dr.start - s)..(dr.end - s),
                                 kind: *kind,
+                                layout: *layout,
                                 parse_options: parsed.parse_options,
                             }
                         })

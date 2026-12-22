@@ -25,6 +25,7 @@ pub(super) fn target_uses_anchor_icons(target: &MenuTarget) -> bool {
             | MenuTarget::Diff(..)
             | MenuTarget::TableHandle { .. }
             | MenuTarget::NoteProperty(_)
+            | MenuTarget::CalloutKind { .. }
             | MenuTarget::Base(_)
             | MenuTarget::Picture(_)
     )
@@ -69,5 +70,19 @@ pub(super) fn command_anchor_icon(command: MenuCommand) -> Option<MenuAnchorIcon
         MenuCommand::DesktopAction(Action::Find) => Some(MenuAnchorIcon::Search),
         MenuCommand::DesktopAction(action) => spec::action_icon(action),
         _ => None,
+    }
+}
+
+/// Native macOS SF Symbol name for a popup/context menu command.
+#[cfg(target_os = "macos")]
+pub(super) fn command_sf_symbol(command: MenuCommand) -> Option<&'static str> {
+    use plinth_preview::markdown::Alert;
+    match command {
+        MenuCommand::CalloutKind(Alert::Note) => Some("info.circle"),
+        MenuCommand::CalloutKind(Alert::Tip) => Some("lightbulb"),
+        MenuCommand::CalloutKind(Alert::Important) => Some("exclamationmark.circle"),
+        MenuCommand::CalloutKind(Alert::Warning) => Some("exclamationmark.triangle"),
+        MenuCommand::CalloutKind(Alert::Caution) => Some("xmark.circle"),
+        _ => command_anchor_icon(command).map(MenuAnchorIcon::sf_symbol),
     }
 }

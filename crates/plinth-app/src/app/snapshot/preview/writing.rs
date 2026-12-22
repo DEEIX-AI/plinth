@@ -388,6 +388,88 @@ fn code_tools_keep_the_document_still_and_scroll_by_pixels() {
 }
 
 #[test]
+fn code_block_copy_button_shows_on_hover_and_in_edit_mode() {
+    use crate::app::preview::markdown::laid::COPY;
+    use plinth_typeset::Item;
+
+    let source = "```json\n{\"ok\": true}\n```\n\n后文\n";
+    let (mut app, dir) = live_doc("md-code-copy-ux", source);
+    let block = app.hits.markdown_codes[0];
+
+    // 1. 未聚焦且未悬停：不注册复制按钮。
+    app.on_mouse_move(block.x, block.bottom() + 40.0);
+    paint(&mut app);
+    assert!(!app.hits.markdown_links.iter().any(|(_, url)| url == COPY));
+
+    // 2. 未聚焦但悬停代码块：复制按钮出现在右上角语言标签左侧，点击复制代码正文。
+    app.on_mouse_move(block.x + 24.0, block.y + block.h * 0.5);
+    paint(&mut app);
+    let copy_idx = app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url)| url == COPY)
+        .expect("hovered code block must show copy button");
+    let copy_rect = app.hits.markdown_links[copy_idx].0;
+    let label_x = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .block_at(0)
+        .unwrap()
+        .items()
+        .iter()
+        .find_map(|it| match it {
+            Item::Text {
+                x,
+                text,
+                span: None,
+                ..
+            } if &**text == "json" => Some(
+                *x + app
+                    .preview
+                    .markdown
+                    .session
+                    .layout
+                    .as_ref()
+                    .unwrap()
+                    .column_bounds()
+                    .0,
+            ),
+            _ => None,
+        })
+        .expect("static json label present");
+    assert!(
+        copy_rect.right() <= label_x,
+        "copy button {copy_rect:?} must sit left of label_x={label_x}"
+    );
+    app.open_markdown_link(copy_idx);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("{\"ok\": true}"));
+
+    // 3. 进入编辑模式后即使鼠标移出代码块，右上角仍保持复制按钮且可复制正文。
+    super::click(&mut app, (block.x + 24.0, block.y + block.h * 0.5));
+    settle(&mut app);
+    app.on_mouse_move(block.x, block.bottom() + 60.0);
+    paint(&mut app);
+    let edit_copy_idx = app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url)| url == COPY)
+        .expect("editing code block must keep top-right copy button");
+    let edit_copy_rect = app.hits.markdown_links[edit_copy_idx].0;
+    assert!(edit_copy_rect.right() > label_x);
+    app.clipboard.copied = None;
+    app.open_markdown_link(edit_copy_idx);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("{\"ok\": true}"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn code_language_badge_keeps_attributes_on_an_empty_code_block() {
     let (mut app, dir) = live_doc("md-code-lang-empty-badge", "```rust {1}\n```\n");
     let block = app.hits.markdown_codes[0];

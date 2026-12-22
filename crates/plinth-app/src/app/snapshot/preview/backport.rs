@@ -150,7 +150,7 @@ fn badge_triggers_reclaim_overlay_ownership_and_reject_stale_keys() {
         target: MenuTarget::TableHandle {
             version: app.hits.markdown_version.unwrap(),
             block: table.block,
-            range: table.range,
+            range: table.range.clone(),
             kind: TableMenuKind::Table,
         },
         entries: vec![MenuEntry::Item(MenuCommand::Table("delete"), true)],
@@ -160,8 +160,9 @@ fn badge_triggers_reclaim_overlay_ownership_and_reject_stale_keys() {
     app.preview.markdown.toolbar = Some((doc_id, plinth_core::Selection::new(0, 2)));
     assert!(app.selection_toolbar().is_none());
 
-    // 徽标触发清空之前的菜单、选区浮层与表格选区，并成为单一所有者。
-    app.open_callout_picker(0, plinth_render::Rect::new(10.0, 10.0, 40.0, 20.0));
+    // 徽标触发（代码块语言）清空之前的菜单、选区浮层与表格选区，并成为单一所有者。
+    let fence_byte = md.find("```rust").unwrap();
+    app.open_code_language_picker(fence_byte, plinth_render::Rect::new(10.0, 10.0, 40.0, 20.0));
     assert!(app.overlays.context_menu.is_none());
     assert!(app.preview.markdown.table_selection.is_none());
     assert!(app.preview.markdown.toolbar.is_none());
@@ -181,6 +182,31 @@ fn badge_triggers_reclaim_overlay_ownership_and_reject_stale_keys() {
     app.activate_markdown_control(ControlOverlay::Menu, false);
     assert!(!app.suggest_key(&Key::Named(NamedKey::Enter)));
     assert!(app.selection_toolbar().is_none());
+
+    // 撤销测试用插入以恢复合法的 Callout 首行，再验证 Callout 徽标改为打开系统/浮层菜单，
+    // 同样清掉旧选区与触发浮层并接管控制所有权。
+    app.run(plinth_editor::Command::Undo);
+    app.preview.markdown.table_selection = Some(crate::app::preview::markdown::TableSelection {
+        doc: doc_id,
+        revision: app.editor.active().unwrap().revision,
+        block: table.block,
+        range: table.range,
+        anchor: (0, 0),
+        focus: (0, 0),
+    });
+    app.preview.markdown.toolbar = Some((doc_id, plinth_core::Selection::new(0, 2)));
+    app.open_callout_picker(0, plinth_render::Rect::new(10.0, 10.0, 40.0, 20.0));
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(MenuTarget::CalloutKind { .. })
+    ));
+    assert!(app.preview.markdown.table_selection.is_none());
+    assert!(app.preview.markdown.toolbar.is_none());
+    assert!(app.hits.suggest_card.is_none());
+    assert!(matches!(
+        app.preview.markdown.session.overlays.active,
+        ActiveOverlay::Control(control) if control.kind == ControlOverlay::Menu
+    ));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

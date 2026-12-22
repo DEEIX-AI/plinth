@@ -169,6 +169,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) image_hover: Option<plinth_render::Rect>,
     /// 当前打开的源码抽屉（锚定到文档 UTF-8 字节范围）。
     pub(crate) source_drawer: Option<source_drawer::OpenSourceDrawer>,
+    /// 源码抽屉与实时预览的排布模式（上下分栏或左右分栏）。
+    pub(crate) source_drawer_layout: plinth_typeset::SourceDrawerLayout,
     /// 鼠标所在源码抽屉 / 悬停目标的字节范围（变化时触发重绘）。
     pub(crate) source_hover: Option<std::ops::Range<usize>>,
     /// 开关源码抽屉后跳过一帧旧光标锚定，下方源码只在插入点出界时滚动。
@@ -359,6 +361,7 @@ impl Default for MarkdownPreview {
             copied_code: None,
             image_hover: None,
             source_drawer: None,
+            source_drawer_layout: plinth_typeset::SourceDrawerLayout::Stacked,
             source_hover: None,
             suppress_caret_scroll_once: false,
             table_hover: None,

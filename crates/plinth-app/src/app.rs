@@ -50,7 +50,7 @@ pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
 pub use hits::TreeRowAction;
 pub(crate) use input::context_menu::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
-    PopupRow, WorkspaceMenuIcon, folder_rows,
+    PopupRow, WorkspaceMenuIcon, draw_callout_menu_icon, folder_rows,
 };
 pub use input::context_menu::{
     ContextMenu, MenuButton, MenuCommand, MenuEntry, MenuTarget, TableMenuKind,

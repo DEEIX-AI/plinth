@@ -657,7 +657,19 @@ impl App {
         if had_block {
             self.clear_block_selection_overlay();
         }
-        if !self.try_start_margin_marquee(x, y) && (had_table || had_block) {
+        let closed_mermaid = self
+            .preview
+            .markdown
+            .source_drawer
+            .as_ref()
+            .is_some_and(|d| {
+                d.kind == plinth_typeset::SourceBlockKind::Mermaid
+                    && self.editor.active().is_some_and(|doc| doc.id == d.doc)
+            });
+        if closed_mermaid {
+            self.close_source_drawer();
+        }
+        if !self.try_start_margin_marquee(x, y) && (had_table || had_block || closed_mermaid) {
             self.request_redraw();
         }
     }

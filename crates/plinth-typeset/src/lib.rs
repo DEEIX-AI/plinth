@@ -115,7 +115,8 @@ impl ImageMetrics for HashMap<PathBuf, ImageStatus> {
 
 mod source_drawer;
 pub use source_drawer::{
-    DRAWER_TOOLS_H, DRAWER_TOOLS_W, SourceBlockKind, SourceDrawerInput, SourceTarget,
+    DRAWER_TOOLS_H, DRAWER_TOOLS_W, DRAWER_TOOLS_W_THREE, SourceBlockKind, SourceDrawerInput,
+    SourceDrawerLayout, SourceTarget,
 };
 mod base_embed;
 mod block;
@@ -460,12 +461,18 @@ impl Item {
                 lang,
                 fence,
                 diagram,
+                editing,
+                label_width,
+                slot_cy,
             } => Item::Code {
                 rect: rect(r),
                 text: Arc::clone(text),
                 lang: Arc::clone(lang),
                 fence: *fence,
                 diagram: *diagram,
+                editing: *editing,
+                label_width: *label_width,
+                slot_cy: *slot_cy,
             },
             Item::Path {
                 rect: r,

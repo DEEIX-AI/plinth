@@ -395,7 +395,9 @@ impl App {
         }
         let markdown_control = matches!(
             target,
-            MenuTarget::NoteProperty(_) | MenuTarget::TableHandle { .. }
+            MenuTarget::NoteProperty(_)
+                | MenuTarget::TableHandle { .. }
+                | MenuTarget::CalloutKind { .. }
         );
         let entries = match &target {
             #[cfg(not(target_arch = "wasm32"))]
@@ -768,6 +770,10 @@ impl App {
                 }
                 entries
             }
+            MenuTarget::CalloutKind { .. } => plinth_preview::markdown::Alert::ALL
+                .into_iter()
+                .map(|alert| MenuEntry::Item(MenuCommand::CalloutKind(alert), true))
+                .collect(),
             MenuTarget::TerminalTab(id) => vec![
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),
                 MenuEntry::Item(MenuCommand::SplitTerminal, self.terminal_splittable(*id)),
@@ -975,7 +981,8 @@ impl App {
             | MenuTarget::Diff(..)
             | MenuTarget::Markdown
             | MenuTarget::DocumentMore
-            | MenuTarget::TableHandle { .. } => Context::Editor,
+            | MenuTarget::TableHandle { .. }
+            | MenuTarget::CalloutKind { .. } => Context::Editor,
             MenuTarget::Terminal(_) | MenuTarget::TerminalTab(_) => Context::Terminal,
             MenuTarget::SearchResult(..) => Context::Panel,
             _ => Context::Other,
@@ -1166,10 +1173,7 @@ impl App {
                 MenuEntry::Item(command, enabled) | MenuEntry::Alternate(command, enabled) => {
                     let icon = self.menu_icon(*command);
                     let sf_symbol = (allow_anchors && icon.is_none())
-                        .then(|| {
-                            super::anchors::command_anchor_icon(*command)
-                                .map(MenuAnchorIcon::sf_symbol)
-                        })
+                        .then(|| super::anchors::command_sf_symbol(*command))
                         .flatten();
                     Some(Prepared {
                         tag: {
@@ -1289,6 +1293,15 @@ impl App {
                     icon,
                     (x + 7.0, y + 7.0),
                     14.0,
+                    self.palette.text_muted,
+                    clip,
+                );
+            }
+            MenuIcon::Callout(alert) => {
+                super::popup::draw_callout_menu_icon(
+                    frame,
+                    alert,
+                    (x + 7.0, y + 7.0),
                     self.palette.text_muted,
                     clip,
                 );

@@ -113,7 +113,7 @@ fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_pla
         paint(&mut app);
         let target = find_target(&app, kind);
         if kind == SourceBlockKind::Mermaid {
-            // Mermaid 悬停必须同时提供 [放大预览] 与 [</>]。
+            // Mermaid 悬停必须按「源码、复制、预览」顺序提供三个按钮。
             app.on_mouse_move(target.rect.x + 12.0, target.rect.y + 12.0);
             paint(&mut app);
             let btns: Vec<SourceButtonKind> = app
@@ -125,7 +125,11 @@ fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_pla
                 .collect();
             assert_eq!(
                 btns,
-                vec![SourceButtonKind::Zoom, SourceButtonKind::ToggleSource]
+                vec![
+                    SourceButtonKind::ToggleSource,
+                    SourceButtonKind::Copy,
+                    SourceButtonKind::Zoom
+                ]
             );
         }
         let target = find_target(&app, kind);
@@ -143,20 +147,51 @@ fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_pla
             SourceBlockKind::Math | SourceBlockKind::Mermaid | SourceBlockKind::Table
         ) {
             assert_eq!(preview_y, 0.0);
-            assert_close_at(&app, source_btn);
-            let open = app
-                .hits
-                .markdown_source_targets
-                .iter()
-                .find(|t| t.drawer_open)
-                .unwrap();
-            let preview = open.preview_rect.unwrap();
-            assert!(open.rect.y >= preview.bottom());
-            assert!(
-                (preview.y - target.rect.y).abs() <= 1.0,
-                "{kind:?}: {:?} -> {preview:?}",
-                target.rect
-            );
+            if kind == SourceBlockKind::Mermaid {
+                let open = app
+                    .hits
+                    .markdown_source_targets
+                    .iter()
+                    .find(|t| t.drawer_open)
+                    .unwrap();
+                let preview = open.preview_rect.unwrap();
+                let drawer_btns: Vec<_> = app
+                    .hits
+                    .markdown_source_buttons
+                    .iter()
+                    .filter(|b| b.target.drawer_open && b.rect.y >= open.rect.y)
+                    .map(|b| b.button)
+                    .collect();
+                assert_eq!(
+                    drawer_btns,
+                    [
+                        SourceButtonKind::ToggleSplit,
+                        SourceButtonKind::Copy,
+                        SourceButtonKind::Close
+                    ]
+                );
+                assert!(open.rect.y >= preview.bottom());
+                assert!(
+                    (preview.y - target.rect.y).abs() <= 1.0,
+                    "{kind:?}: {:?} -> {preview:?}",
+                    target.rect
+                );
+            } else {
+                assert_close_at(&app, source_btn);
+                let open = app
+                    .hits
+                    .markdown_source_targets
+                    .iter()
+                    .find(|t| t.drawer_open)
+                    .unwrap();
+                let preview = open.preview_rect.unwrap();
+                assert!(open.rect.y >= preview.bottom());
+                assert!(
+                    (preview.y - target.rect.y).abs() <= 1.0,
+                    "{kind:?}: {:?} -> {preview:?}",
+                    target.rect
+                );
+            }
         } else {
             assert!(preview_y > 0.0);
         }
@@ -265,6 +300,149 @@ fn source_below_preview_scrolls_only_to_the_caret_and_closes_from_the_drawer() {
     assert!(app.markdown_live());
     assert_eq!(doc_text(&app), source);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn mermaid_pointer_click_to_open_outside_close_copy_and_split_modes() {
+    let source = "前文段落\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n后文段落\n";
+    let (mut app, dir) = live_doc("md-mermaid-ux", source);
+
+    // 1. 悬停闭合态 Mermaid 图表：光标为 Pointer，按钮顺序为「源码、复制、预览」。
+    let mermaid = find_target(&app, SourceBlockKind::Mermaid);
+    app.on_mouse_move(mermaid.rect.x + 16.0, mermaid.rect.y + 16.0);
+    settle_hover(&mut app);
+    paint(&mut app);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Pointer);
+    let btns: Vec<SourceButtonKind> = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .filter(|b| b.target.range == mermaid.range)
+        .map(|b| b.button)
+        .collect();
+    assert_eq!(
+        btns,
+        vec![
+            SourceButtonKind::ToggleSource,
+            SourceButtonKind::Copy,
+            SourceButtonKind::Zoom
+        ]
+    );
+
+    // 2. 点击悬停态的复制按钮直接复制 Mermaid 源码并记录反馈。
+    let copy_rect = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::Copy)
+        .unwrap()
+        .rect;
+    super::click(&mut app, center(copy_rect));
+    assert!(app.clipboard.copied.is_some());
+    assert!(app.preview.markdown.source_drawer.is_none());
+
+    // 3. 单击 Mermaid 图表主体展开源码模式（默认上下分栏）。
+    let mermaid = find_target(&app, SourceBlockKind::Mermaid);
+    super::click(&mut app, center(mermaid.rect));
+    settle(&mut app);
+    assert_eq!(
+        app.preview.markdown.source_drawer.as_ref().map(|d| d.kind),
+        Some(SourceBlockKind::Mermaid)
+    );
+    assert_eq!(
+        app.preview.markdown.source_drawer_layout,
+        plinth_typeset::SourceDrawerLayout::Stacked
+    );
+    let open = app
+        .hits
+        .markdown_source_targets
+        .iter()
+        .find(|t| t.drawer_open)
+        .cloned()
+        .unwrap();
+    let preview = open.preview_rect.unwrap();
+    assert!(open.rect.y >= preview.bottom());
+
+    // 4. 展开态下预览侧光标为 Pointer，源码编辑器侧光标为 Text。
+    app.on_mouse_move(preview.x + 16.0, preview.y + 16.0);
+    settle_hover(&mut app);
+    paint(&mut app);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Pointer);
+    app.on_mouse_move(open.rect.x + 16.0, open.rect.y + 20.0);
+    settle_hover(&mut app);
+    paint(&mut app);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Text);
+
+    // 5. 切换为左右分栏：源码在左、预览在右且顶边对齐；再次点击回到上下分栏。
+    let split_rect = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::ToggleSplit)
+        .unwrap()
+        .rect;
+    super::click(&mut app, center(split_rect));
+    settle(&mut app);
+    assert_eq!(
+        app.preview.markdown.source_drawer_layout,
+        plinth_typeset::SourceDrawerLayout::SideBySide
+    );
+    let side = app
+        .hits
+        .markdown_source_targets
+        .iter()
+        .find(|t| t.drawer_open)
+        .cloned()
+        .unwrap();
+    let side_preview = side.preview_rect.unwrap();
+    assert!(side.rect.right() <= side_preview.x);
+    assert!((side.rect.y - side_preview.y).abs() <= 1.0);
+
+    let split_rect = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::ToggleSplit)
+        .unwrap()
+        .rect;
+    super::click(&mut app, center(split_rect));
+    settle(&mut app);
+    assert_eq!(
+        app.preview.markdown.source_drawer_layout,
+        plinth_typeset::SourceDrawerLayout::Stacked
+    );
+
+    // 6. 单击预览侧关闭源码模式。
+    let open = app
+        .hits
+        .markdown_source_targets
+        .iter()
+        .find(|t| t.drawer_open)
+        .cloned()
+        .unwrap();
+    super::click(&mut app, center(open.preview_rect.unwrap()));
+    settle(&mut app);
+    assert!(app.preview.markdown.source_drawer.is_none());
+
+    // 7. 再次展开后单击下方普通段落，关闭源码模式并将光标留在点击的段落上。
+    let mermaid = find_target(&app, SourceBlockKind::Mermaid);
+    super::click(&mut app, center(mermaid.rect));
+    settle(&mut app);
+    assert!(app.preview.markdown.source_drawer.is_some());
+    let tail_at = source.find("后文段落").unwrap();
+    let (left, (tx, ty, th)) = {
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+        (laid.column_bounds().0, laid.caret_point(tail_at).unwrap())
+    };
+    let screen_x = left + tx + 8.0;
+    let screen_y = app.preview.markdown.drawn.screen_y(ty + th * 0.5);
+    super::click(&mut app, (screen_x, screen_y));
+    settle(&mut app);
+    assert!(app.preview.markdown.source_drawer.is_none());
+    let caret = app.live_caret_source().unwrap();
+    assert!(caret >= tail_at, "caret={caret} tail_at={tail_at}");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -776,17 +954,54 @@ fn same_point_toggles_source_without_opening_the_viewer() {
         let before = app.preview.markdown.scroll();
         let rect = hover_and_click_source(&mut app, &target);
         assert_eq!(before, app.preview.markdown.scroll(), "{kind:?}");
-        assert_close_at(&app, rect);
-        if kind.has_preview_zoom() {
+        if kind == SourceBlockKind::Mermaid {
+            let (x, y) = center(rect);
+            let hit = app
+                .source_button_at(x, y)
+                .expect("original source button slot must stay clickable");
+            assert_eq!(hit.button, SourceButtonKind::ToggleSplit);
+            assert_eq!(hit.rect, rect);
             let zoom = app
                 .hits
                 .markdown_source_buttons
                 .iter()
                 .find(|b| b.button == SourceButtonKind::Zoom)
                 .unwrap();
-            assert!(zoom.rect.right() < rect.x);
+            assert!(zoom.rect.x > rect.right());
+            let drawer_buttons: Vec<_> = app
+                .hits
+                .markdown_source_buttons
+                .iter()
+                .filter(|b| b.target.drawer_open && b.rect.y >= hit.target.rect.y)
+                .collect();
+            let drawer_kinds: Vec<_> = drawer_buttons.iter().map(|b| b.button).collect();
+            assert_eq!(
+                drawer_kinds,
+                [
+                    SourceButtonKind::ToggleSplit,
+                    SourceButtonKind::Copy,
+                    SourceButtonKind::Close,
+                ]
+            );
+            let close_rect = drawer_buttons
+                .iter()
+                .find(|b| b.button == SourceButtonKind::Close)
+                .unwrap()
+                .rect;
+            super::click(&mut app, center(close_rect));
+        } else {
+            assert_close_at(&app, rect);
+            if kind.has_preview_zoom() {
+                let zoom = app
+                    .hits
+                    .markdown_source_buttons
+                    .iter()
+                    .find(|b| b.button == SourceButtonKind::Zoom)
+                    .unwrap();
+                assert!(zoom.rect.right() < rect.x);
+            }
+            super::click(&mut app, center(rect));
         }
-        super::click(&mut app, center(rect));
         settle(&mut app);
         assert!(app.preview.markdown.source_drawer.is_none(), "{kind:?}");
         assert!(app.preview.markdown.diagram.is_none());

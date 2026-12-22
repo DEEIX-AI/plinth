@@ -186,6 +186,16 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                     _ => (*rect, text),
                 }
             }
+            Hover::MarkdownLink(i)
+                if app
+                    .hits
+                    .markdown_links
+                    .get(i)
+                    .is_some_and(|(_, url)| url == crate::app::preview::markdown::laid::COPY) =>
+            {
+                let (rect, _) = &app.hits.markdown_links[i];
+                (*rect, t!("preview-code-copy").to_owned())
+            }
             Hover::MarkdownLink(i) => {
                 use plinth_preview::markdown::properties::control::{
                     NestedAction, PropertyControl, RowAction,

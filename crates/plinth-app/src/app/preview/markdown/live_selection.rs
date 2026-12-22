@@ -120,6 +120,65 @@ impl App {
                     let preview = &self.preview.markdown;
                     y >= preview.drawn.screen_y(layout.body_bottom())
                 });
+        let open_mermaid_rects = self
+            .preview
+            .markdown
+            .source_drawer
+            .as_ref()
+            .filter(|d| {
+                d.kind == plinth_typeset::SourceBlockKind::Mermaid
+                    && self.editor.active().is_some_and(|doc| doc.id == d.doc)
+            })
+            .and_then(|_| {
+                self.hits
+                    .markdown_source_targets
+                    .iter()
+                    .find(|t| t.drawer_open && t.kind == plinth_typeset::SourceBlockKind::Mermaid)
+                    .map(|t| (t.rect, t.preview_rect))
+            });
+        let open_mermaid = self
+            .preview
+            .markdown
+            .source_drawer
+            .as_ref()
+            .is_some_and(|d| {
+                d.kind == plinth_typeset::SourceBlockKind::Mermaid
+                    && self.editor.active().is_some_and(|doc| doc.id == d.doc)
+            });
+        if count == 1
+            && !shift
+            && open_mermaid_rects.is_some_and(|(drawer_rect, preview_rect)| {
+                preview_rect.is_some_and(|pr| pr.contains(x, y)) && !drawer_rect.contains(x, y)
+            })
+        {
+            self.pointer.last_click = None;
+            self.close_source_drawer();
+            return;
+        }
+        if count == 1
+            && !shift
+            && !tail
+            && clicked_cell.is_none()
+            && !self.markdown_hide_syntax()
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| doc.edits_text() && doc.readonly_reason().is_none())
+            && let Some(mermaid_target) = self
+                .hits
+                .markdown_source_targets
+                .iter()
+                .find(|t| {
+                    !t.drawer_open
+                        && t.kind == plinth_typeset::SourceBlockKind::Mermaid
+                        && t.rect.contains(x, y)
+                })
+                .cloned()
+        {
+            self.pointer.last_click = None;
+            self.toggle_source_drawer_for_target(&mermaid_target);
+            return;
+        }
         if count == 1
             && !shift
             && !tail
@@ -137,6 +196,9 @@ impl App {
                     && t.rect.contains(x, y)
             })
         {
+            if open_mermaid {
+                self.close_source_drawer();
+            }
             if let Some(doc) = self.editor.active_mut()
                 && !doc.selection.is_empty()
             {
@@ -283,6 +345,12 @@ impl App {
             } else {
                 self.close_seamless_popovers();
             }
+        }
+        if open_mermaid
+            && !open_mermaid_rects.is_some_and(|(drawer_rect, _)| drawer_rect.contains(x, y))
+            && !self.caret_in_source_drawer()
+        {
+            self.close_source_drawer();
         }
         self.reset_blink();
     }

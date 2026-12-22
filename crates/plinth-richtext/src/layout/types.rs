@@ -231,8 +231,12 @@ pub struct LayoutInput<'a> {
     pub base_embeds: Option<&'a dyn plinth_typeset::BaseEmbedResolver>,
     /// Revision for embedded Base data (`0` when absent).
     pub base_embeds_rev: u64,
-    /// 当前打开的顶部源码抽屉（文档字节范围 + 块类型）；为空时无抽屉展开。
-    pub source_drawer: Option<(std::ops::Range<usize>, plinth_typeset::SourceBlockKind)>,
+    /// 当前打开的顶部源码抽屉（文档字节范围 + 块类型 + 排布模式）；为空时无抽屉展开。
+    pub source_drawer: Option<(
+        std::ops::Range<usize>,
+        plinth_typeset::SourceBlockKind,
+        plinth_typeset::SourceDrawerLayout,
+    )>,
 }
 
 impl LayoutInput<'_> {

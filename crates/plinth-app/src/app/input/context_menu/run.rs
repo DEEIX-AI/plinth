@@ -256,6 +256,16 @@ impl App {
                 _ => {}
             },
             MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
+            MenuTarget::CalloutKind {
+                doc,
+                revision,
+                start_char,
+                current,
+            } => {
+                if let MenuCommand::CalloutKind(alert) = command {
+                    self.apply_callout_kind_menu(doc, revision, start_char, current, alert);
+                }
+            }
             MenuTarget::TableHandle {
                 version,
                 block,

@@ -75,9 +75,13 @@ preview-markdown-link-open-failed = 无法打开链接：{ $error }
 preview-markdown-cache-folder-invalid = 缓存目录无效
 preview-markdown-download-failed = 下载失败
 preview-image-preview = 预览图片
+preview-mermaid-preview = 预览图表
 preview-source-show = 源码
 preview-source-hide = 隐藏源码
 preview-source-copy = 复制源码
+preview-source-split-side = 左右分栏
+preview-source-split-stack = 上下分栏
+preview-code-copy = 复制代码
 
 ## Markdown 表格工具栏
 
