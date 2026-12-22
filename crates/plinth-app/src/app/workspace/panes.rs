@@ -236,7 +236,17 @@ impl App {
     }
 
     /// 把窗格 `pane` 换到前台：编辑器的标签和视图状态，以及标签栏的状态一起换。
-    pub(in crate::app) fn switch_pane(&mut self, pane: PaneId) -> bool {
+    fn switch_pane(&mut self, pane: PaneId) -> bool {
+        let previous = self.active_save_target().map(|doc| doc.id);
+        if !self.exchange_pane(pane) {
+            return false;
+        }
+        self.save_after_pane_change(previous);
+        true
+    }
+
+    // Layout and paint visit other panes temporarily, without a focus change.
+    fn exchange_pane(&mut self, pane: PaneId) -> bool {
         let old = self.editor.panes.focused;
         if pane == old {
             return false;
@@ -304,13 +314,23 @@ impl App {
         }
     }
 
+    // Painting also visits other panes. Only user navigation is a focus change.
+    fn save_after_pane_change(&mut self, previous: Option<DocumentId>) {
+        if self.config.save_on_switch()
+            && let Some(id) = previous
+            && self.active_save_target().map(|doc| doc.id) != Some(id)
+        {
+            self.auto_save(&[id]);
+        }
+    }
+
     /// 临时把窗格 `pane` 换到前台、编辑区换成它的位置，运行 `f`，再换回原来的前台窗格。
     pub(crate) fn with_pane<T>(&mut self, pane: PaneId, f: impl FnOnce(&mut App) -> T) -> T {
         let back = self.editor.panes.focused;
         let rects = self.panes.rects.iter().find(|r| r.id == pane).copied();
         // 前台窗格的平滑滚动留到换回来以后接着走。
         let glide = self.scroll.glide.take();
-        let switched = rects.is_some() && self.switch_pane(pane);
+        let switched = rects.is_some() && self.exchange_pane(pane);
         let Some(rects) = rects.filter(|_| switched) else {
             self.scroll.glide = glide;
             return f(self);
@@ -320,7 +340,7 @@ impl App {
         self.place_editor_parts();
         self.sync_wrap();
         let result = f(self);
-        self.switch_pane(back);
+        self.exchange_pane(back);
         self.layout = saved;
         self.sync_wrap();
         self.scroll.glide = glide;
@@ -647,18 +667,19 @@ impl App {
             return;
         };
         let source = self.editor.panes.focused;
+        let previous = self.active_save_target().map(|doc| doc.id);
         self.settle_editor_glide();
         self.tabs.marked.clear();
         let mut slot = None;
         match drop {
             TabDrop::Into { pane, at } => {
-                if !self.switch_pane(pane) {
+                if !self.exchange_pane(pane) {
                     return;
                 }
                 slot = at;
             }
             TabDrop::Split { pane, axis, before } => {
-                if pane != source && !self.switch_pane(pane) {
+                if pane != source && !self.exchange_pane(pane) {
                     return;
                 }
                 if self
@@ -690,6 +711,7 @@ impl App {
         if let Some(index) = self.editor.index_of(shown) {
             self.activate_tab(index);
         }
+        self.save_after_pane_change(previous);
         self.focus = Focus::Editor;
         self.relayout();
         self.advance_previews();

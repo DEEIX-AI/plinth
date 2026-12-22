@@ -9,6 +9,7 @@ pub(crate) mod appearance;
 pub(super) mod backup;
 pub(super) mod closing;
 pub(super) mod corners;
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) mod discarded;
 pub(super) mod events;
 #[cfg(target_os = "macos")]

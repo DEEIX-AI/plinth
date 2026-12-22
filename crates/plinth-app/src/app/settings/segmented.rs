@@ -80,10 +80,6 @@ impl App {
                 .iter()
                 .position(|&d| d == self.markdown_text_direction())
                 .unwrap_or(0),
-            Setting::AutoSave => plinth_config::AutoSave::ALL
-                .iter()
-                .position(|&m| m == self.effective_auto_save())
-                .unwrap_or(2),
             Setting::TrashDestination => plinth_config::TrashDestination::ALL
                 .iter()
                 .position(|&d| d == self.trash_destination())
@@ -289,11 +285,6 @@ impl App {
             Setting::TextDirection => {
                 if let Some(&dir) = plinth_config::TextDirection::ALL.get(index) {
                     self.set_markdown_text_direction(dir);
-                }
-            }
-            Setting::AutoSave => {
-                if let Some(&choice) = plinth_config::AutoSave::ALL.get(index) {
-                    self.set_auto_save_mode(choice);
                 }
             }
             Setting::TrashDestination => {

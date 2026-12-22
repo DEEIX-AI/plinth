@@ -368,16 +368,7 @@ impl Snapshot {
         &self.header
     }
 
-    /// 写入磁盘：先在同一目录下新建临时文件并写入（不覆盖已有文件），同步到磁盘后再改名覆盖
-    /// 目标文件。
-    ///
-    /// 写入过程中断电不会损坏原有的备份。
-    ///
-    /// # Errors
-    ///
-    /// 创建目录、写临时文件、同步或改名失败时返回对应的 `std::io::Error`。
-    pub fn write(&self) -> io::Result<()> {
-        // 只在确实要写出时扫描正文。界面比较快照头时无需重算整个文档。
+    fn encoded_header(&self) -> io::Result<String> {
         let Some(Json::Object(mut fields)) = Json::parse(&self.header) else {
             return Err(io::ErrorKind::InvalidData.into());
         };
@@ -387,6 +378,54 @@ impl Snapshot {
         if (MAGIC.len() + header.len() + 1) as u64 > HEADER_LIMIT {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        Ok(header)
+    }
+
+    /// 退出时分块核对已有副本，避免把同长度的损坏正文当作可恢复内容。
+    ///
+    /// # Errors
+    ///
+    /// 无法读回或与本次快照不一致。
+    pub fn verify(&self) -> io::Result<()> {
+        self.verify_at(&self.file, &self.encoded_header()?)
+    }
+
+    fn verify_at(&self, file: &Path, header: &str) -> io::Result<()> {
+        if !plinth_backend::fs::symlink_metadata(file)?.is_file() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut input = plinth_backend::fs::open(file, 0)?;
+        let len = MAGIC.len() + header.len() + 1 + self.rope.len_bytes();
+        if !input.metadata.is_file() || input.metadata.len != len as u64 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut reader = io::BufReader::new(input.reader()?);
+        let mut buf = [0; 8192];
+        for part in [MAGIC, header, "\n"].into_iter().chain(self.rope.chunks()) {
+            for expected in part.as_bytes().chunks(buf.len()) {
+                let actual = &mut buf[..expected.len()];
+                reader.read_exact(actual)?;
+                if actual != expected {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+            }
+        }
+        if !reader.fill_buf()?.is_empty() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(())
+    }
+
+    /// 写入磁盘：先在同一目录下新建临时文件并写入（不覆盖已有文件），同步到磁盘后再改名覆盖
+    /// 目标文件。
+    ///
+    /// 写入过程中断电不会损坏原有的备份。
+    ///
+    /// # Errors
+    ///
+    /// 创建目录、写临时文件、同步或改名失败时返回对应的 `std::io::Error`。
+    pub fn write(&self) -> io::Result<()> {
+        let header = self.encoded_header()?;
         #[cfg(target_arch = "wasm32")]
         {
             if let Some(dir) = self.file.parent() {
@@ -413,11 +452,11 @@ impl Snapshot {
                 .file
                 .with_extension(format!("{:x}-{n:x}.tmp", crate::process_id()));
 
+            let mut options = fs::OpenOptions::new();
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let file = options.write(true).create_new(true).open(&tmp)?;
             let result = (|| {
-                let mut options = fs::OpenOptions::new();
-                #[cfg(unix)]
-                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-                let file = options.write(true).create_new(true).open(&tmp)?;
                 let mut out = io::BufWriter::with_capacity(1 << 20, file);
                 out.write_all(MAGIC.as_bytes())?;
                 out.write_all(header.as_bytes())?;

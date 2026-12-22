@@ -460,12 +460,12 @@ fn readonly_save_failure_offers_save_as_and_clears_retry_queue() {
     let mut app = app_with(&a, false);
     let id = app.editor.active().unwrap().id;
 
-    app.disk.saves.again.insert(id, false);
-    assert!(!app.write_document_with(id, None, true, true) || !app.disk.saves.again[&id]);
+    app.disk.saves.queue(id, None);
+    assert!(!app.write_document_with(id, None, true, true) || app.disk.saves.again[&id].is_none());
     app.disk.saves.running.insert(id);
     // 后台保存过程中若同时有自动保存（quiet=true）与手动保存（quiet=false），保留 non-quiet。
     app.write_document_with(id, None, true, true);
-    assert_eq!(app.disk.saves.again.get(&id), Some(&false));
+    assert_eq!(app.disk.saves.again.get(&id), Some(&None));
     app.disk.saves.running.remove(&id);
     app.disk.saves.again.clear();
 

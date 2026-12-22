@@ -243,15 +243,10 @@ impl App {
         }
         let restarting =
             request == CloseRequest::Quit && self.link.shared.restart_after_update.get();
-        let flush =
-            self.writing_workspace() && self.effective_auto_save() != plinth_config::AutoSave::Off;
         if restarting {
-            // 写作窗口的自动保存已在写入前检查磁盘，其他窗口在弹出保存提示前检查。
             for doc in &mut self.editor.documents {
                 if doc.in_conflict()
-                    || (!flush
-                        && doc.is_dirty()
-                        && (doc.check_overwrite() || doc.deleted_on_disk()))
+                    || (doc.is_dirty() && (doc.check_overwrite() || doc.deleted_on_disk()))
                 {
                     let id = doc.id;
                     self.block_update_restart(id);
@@ -259,26 +254,6 @@ impl App {
                 }
             }
         }
-        if flush {
-            let named: Vec<_> = self
-                .editor
-                .documents
-                .iter()
-                .filter(|doc| doc.is_dirty() && doc.path.is_some() && !doc.in_conflict())
-                .filter(|doc| match &request {
-                    CloseRequest::Tabs(ids) => ids.contains(&doc.id),
-                    _ => true,
-                })
-                .map(|doc| doc.id)
-                .collect();
-            for id in named {
-                if !self.flush_writing_document(id) && restarting {
-                    self.block_update_restart(id);
-                    return;
-                }
-            }
-        }
-
         // 退出、关闭开着目录的窗口时先写入备份，已备份的文档不再询问（热退出），下次启动或再次
         // 打开该目录时恢复。没开目录的窗口关闭后，这些备份没有恢复的时机，因此逐个询问。
         let backed_up = match request {
@@ -402,21 +377,35 @@ impl App {
         match choice {
             SaveChoice::Cancel => self.closing.pending_open = None,
             SaveChoice::Discard => {
-                let ids: Vec<_> = prompt.dirty.iter().map(|&(id, _)| id).collect();
+                // A stale dialog must never discard edits made after it was shown.
+                if let Some(&(id, _)) = prompt.dirty.iter().find(|&&(id, revision)| {
+                    self.editor
+                        .document(id)
+                        .is_some_and(|doc| doc.revision != revision)
+                }) {
+                    if self.link.shared.restart_after_update.get() {
+                        self.block_update_restart(id);
+                    } else {
+                        self.request_close(prompt.request);
+                    }
+                    return;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Err(error) =
+                    self.archive_discarded_drafts(prompt.dirty.iter().map(|&(id, _)| id))
+                {
+                    self.closing.pending_open = None;
+                    self.notify(
+                        NoticeKind::Error,
+                        t!("workspace-backup-failed", error = error.to_string()),
+                    );
+                    return;
+                }
                 if prompt.request == CloseRequest::Quit
                     && self.link.shared.restart_after_update.get()
                 {
-                    if let Some(&(id, _)) = prompt.dirty.iter().find(|&&(id, revision)| {
-                        self.editor
-                            .document(id)
-                            .is_some_and(|doc| doc.revision != revision)
-                    }) {
-                        self.block_update_restart(id);
-                        return;
-                    }
                     self.closing.restart_discard = prompt.dirty;
                 }
-                self.archive_discarded_drafts(&ids);
                 self.finish_close(prompt.request);
             }
             SaveChoice::Save => self.save_then_close(prompt),

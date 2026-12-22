@@ -48,9 +48,9 @@ fn beta_badges_follow_pages_and_sections_in_search() {
         (
             Files,
             vec![
-                t!("settings-section-workspace-startup"),
                 t!("settings-section-save-restore"),
                 t!("settings-section-new-files"),
+                t!("settings-section-workspace-startup"),
             ],
         ),
         (Images, vec![]),

@@ -130,6 +130,7 @@ fn round_trips_through_json() {
         smooth_scrolling: Some(false),
         tab_width: Some(8),
         auto_save: Some(AutoSave::AfterDelay),
+        save_on_switch: Some(true),
         hot_exit: Some(false),
         confirm_close: Some(true),
         restore_folder: Some(false),
@@ -263,6 +264,7 @@ fn round_trips_through_json() {
         files_show_hidden: Some(true),
         default_line_ending: Some(DefaultEol::CrLf),
         insert_final_newline: Some(true),
+        trim_trailing_whitespace: Some(true),
         confirm_delete: Some(false),
         trash_destination: Some(TrashDestination::WorkspaceTrash),
         default_file_extension: Some(DefaultNoteExt::Markdown),
@@ -530,8 +532,29 @@ fn generated_json_schema_covers_all_config_fields_and_matches_committed_file() {
         .expect("editor.autoSave schema entry");
     assert_eq!(
         auto_save_entry.default_value,
-        Some(Json::String(AutoSave::AfterDelay.name().to_owned()))
+        Some(Json::String("afterDelay".into()))
     );
+}
+
+#[test]
+fn auto_save_preserves_legacy_choices_and_omits_implicit_defaults() {
+    assert!(!Config::default().to_json().contains("autoSave"));
+    for (value, mode) in [
+        ("false", AutoSave::Off),
+        ("true", AutoSave::OnFocusChange),
+        (r#""off""#, AutoSave::Off),
+        (r#""onFocusChange""#, AutoSave::OnFocusChange),
+        (r#""afterDelay""#, AutoSave::AfterDelay),
+    ] {
+        let raw = format!(r#"{{"editor":{{"autoSave":{value}}}}}"#);
+        let (config, problems) = Config::parse(&raw);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config.auto_save, Some(mode));
+        assert_eq!(config.save_after_idle(), mode == AutoSave::AfterDelay);
+        assert_eq!(config.save_on_switch(), mode == AutoSave::OnFocusChange);
+        assert_eq!(config.legacy_focus_save(), mode == AutoSave::OnFocusChange);
+        assert_eq!(Config::parse(&config.to_json()).0.auto_save, Some(mode));
+    }
 }
 
 #[test]

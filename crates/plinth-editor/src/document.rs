@@ -1370,17 +1370,31 @@ impl Document {
         self.tidy_for_save_with_defaults(to, keep_caret, None)
     }
 
-    /// 保存前按 `.editorconfig` 与默认末尾空行设置清理文本，返回是否有改动。
+    /// 保留只指定末尾换行的调用方式。
     pub fn tidy_for_save_with_defaults(
         &mut self,
         to: Option<&Path>,
         keep_caret: bool,
         default_final_newline: Option<bool>,
     ) -> bool {
+        self.tidy_for_save_with_formatting(to, keep_caret, default_final_newline, None)
+    }
+
+    /// 保存前按 `.editorconfig` 与全局格式设置清理文本，返回是否有改动。
+    pub fn tidy_for_save_with_formatting(
+        &mut self,
+        to: Option<&Path>,
+        keep_caret: bool,
+        default_final_newline: Option<bool>,
+        default_trim: Option<bool>,
+    ) -> bool {
         let Some(path) = to.or(self.path.as_deref()) else {
             return false;
         };
         let mut config = editorconfig::lookup(path);
+        if config.trim_trailing_whitespace.is_none() {
+            config.trim_trailing_whitespace = default_trim;
+        }
         if config.insert_final_newline.is_none() {
             config.insert_final_newline = default_final_newline;
         }

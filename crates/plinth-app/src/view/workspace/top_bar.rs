@@ -165,8 +165,11 @@ pub(super) fn draw_nav_breadcrumbs(
             x += sep_w;
         }
     }
-    if show_dirty && app.editor.active().is_some_and(|d| d.is_dirty()) && x + 12.0 < row.right() {
-        let dot_color = if app.effective_auto_save() == plinth_config::AutoSave::Off {
+    if show_dirty
+        && let Some(doc) = app.editor.active().filter(|doc| doc.is_dirty())
+        && x + 12.0 < row.right()
+    {
+        let dot_color = if app.auto_save_for(doc) == plinth_config::AutoSave::Off {
             p.modified_dot
         } else {
             p.text_dim.alpha(0.6)
@@ -1083,7 +1086,7 @@ fn draw_tab(
     let close = tab_close(tab);
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     if doc.is_dirty() && !hovered {
-        let dot_color = if app.effective_auto_save() == plinth_config::AutoSave::Off {
+        let dot_color = if app.auto_save_for(doc) == plinth_config::AutoSave::Off {
             p.modified_dot
         } else {
             p.text_dim.alpha(0.6)

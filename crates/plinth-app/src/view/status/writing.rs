@@ -206,7 +206,7 @@ fn collect_writing_groups(
                         true,
                     )
                 } else if doc.is_dirty() {
-                    let text = if app.effective_auto_save() == plinth_config::AutoSave::Off {
+                    let text = if app.auto_save_for(doc) == plinth_config::AutoSave::Off {
                         t!("workspace-status-unsaved")
                     } else {
                         t!("workspace-status-editing")

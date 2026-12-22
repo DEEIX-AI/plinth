@@ -167,6 +167,8 @@ pub(crate) struct History {
     pub(in crate::app) closed: Vec<ClosedTab>,
     /// 测试覆盖本地版本历史目录时使用的临时根目录；运行时为 `None`。
     pub(crate) local_history_root: Option<PathBuf>,
+    /// Successful checkpoints in this window, keyed by file even across tab switches.
+    pub(in crate::app) recent_snapshots: HashMap<PathBuf, web_time::Instant>,
 }
 
 /// 当前工作区 `.plinth/config.json` 中的 Markdown 局部覆盖项（除已在 `Panels::project_image_folder` 中维护的目录配置外）。

@@ -21,16 +21,13 @@ impl App {
 
     /// 将 `ids` 中含非空修改内容的文档写入临时草稿恢复目录，并清理超过 30 天的旧快照。
     ///
-    /// 仅作为尽力而为的安全网：单文件写入失败不会阻断标签关闭或退出。
-    pub(in crate::app) fn archive_discarded_drafts(&mut self, ids: &[DocumentId]) {
-        if ids.is_empty() {
-            return;
-        }
-        let Some(dir) = self.discarded_drafts_dir() else {
-            return;
-        };
+    /// 归档失败时由调用者中止关闭，保留编辑器中的原稿。
+    pub(in crate::app) fn archive_discarded_drafts(
+        &mut self,
+        ids: impl IntoIterator<Item = DocumentId>,
+    ) -> std::io::Result<()> {
         let mut candidates = Vec::new();
-        for &id in ids {
+        for id in ids {
             let Some(doc) = self.editor.document(id) else {
                 continue;
             };
@@ -42,11 +39,12 @@ impl App {
             }
         }
         if candidates.is_empty() {
-            return;
+            return Ok(());
         }
-        if plinth_config::files::ensure_private_dir(&dir).is_err() {
-            return;
-        }
+        let dir = self
+            .discarded_drafts_dir()
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        plinth_config::files::ensure_private_dir(&dir)?;
         prune_discarded_drafts(&dir, SystemTime::now(), DISCARDED_RETENTION);
 
         let now = crate::system::local_time();
@@ -54,13 +52,12 @@ impl App {
             let Some(doc) = self.editor.document(id) else {
                 continue;
             };
-            let dest = unique_discarded_path(&dir, doc, now);
-            let _ = doc.write_copy(&dest);
+            archive_copy(&dir, doc, now)?;
         }
+        Ok(())
     }
 
     /// 在系统文件管理器中打开「未保存草稿恢复目录」（不存在时先创建并顺带清理过期文件）。
-    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn open_discarded_drafts_dir(&mut self) {
         let Some(dir) = self.discarded_drafts_dir() else {
             self.flash(plinth_i18n::t!(
@@ -118,11 +115,11 @@ pub(crate) fn prune_discarded_drafts(dir: &Path, now: SystemTime, max_age: Durat
     }
 }
 
-fn unique_discarded_path(
+fn archive_copy(
     dir: &Path,
     doc: &plinth_editor::Document,
     (y, mo, d, h, m, s): (i32, i32, i32, i32, i32, i32),
-) -> PathBuf {
+) -> std::io::Result<()> {
     let raw_name = match &doc.path {
         Some(path) => plinth_editor::display_name(path).into_owned(),
         None if doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown) => {
@@ -151,28 +148,57 @@ fn unique_discarded_path(
         .and_then(|e| e.to_str())
         .filter(|e| !e.is_empty());
     let stamp = format!("{y:04}{mo:02}{d:02}-{h:02}{m:02}{s:02}");
-    let mut index = 1usize;
-    loop {
-        let base = if index == 1 {
-            format!("{stamp}-{stem}")
-        } else {
-            format!("{stamp}-{stem}-{index}")
-        };
-        let filename = match ext {
-            Some(ext) => format!("{base}.{ext}"),
-            None => base,
-        };
-        let candidate = dir.join(filename);
-        if !plinth_backend::fs::exists(&candidate) {
-            return candidate;
+    // Another window can discard the same filename in the same second.
+    // Publish only a complete copy, without replacing a concurrent arrival.
+    let (temp, handle) = plinth_config::files::create_temporary(dir, "draft", true)?;
+    drop(handle);
+    let result = doc.write_copy(&temp).and_then(|()| {
+        for index in 1usize.. {
+            let base = if index == 1 {
+                format!("{stamp}-{stem}")
+            } else {
+                format!("{stamp}-{stem}-{index}")
+            };
+            let filename = match ext {
+                Some(ext) => format!("{base}.{ext}"),
+                None => base,
+            };
+            match plinth_config::files::rename_no_replace(&temp, dir.join(filename)) {
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                other => return other,
+            }
         }
-        index += 1;
+        Err(std::io::ErrorKind::AlreadyExists.into())
+    });
+    if result.is_err() {
+        let _ = plinth_backend::fs::remove_file(&temp);
+    } else {
+        plinth_config::files::sync_dir(dir);
     }
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_second_drafts_never_overwrite_earlier_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::app::snapshot::blank_app(false);
+        app.new_file();
+        let stamp = (2026, 1, 2, 3, 4, 5);
+        for text in ["a", "b"] {
+            app.run(Command::Insert(text.into()));
+            archive_copy(dir.path(), app.editor.active().unwrap(), stamp).unwrap();
+        }
+        let mut copies: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect();
+        copies.sort();
+        assert_eq!(copies, ["a", "ab"]);
+    }
 
     #[test]
     fn prune_discarded_drafts_removes_expired_and_keeps_recent() {

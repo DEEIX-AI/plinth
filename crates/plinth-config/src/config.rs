@@ -137,8 +137,10 @@ pub struct Config {
     ///
     /// 可用范围见 [`Config::TAB_WIDTH_RANGE`]。
     pub tab_width: Option<usize>,
-    /// 什么时候自动保存修改，默认不保存。
+    /// 未设置时，所有有路径的文档均在停止输入后保存。
     pub auto_save: Option<AutoSave>,
+    /// 独立控制切换文档时的保存；旧版失焦模式仍包含切换文档。
+    pub save_on_switch: Option<bool>,
     /// 热退出：退出时不逐个询问是否保存，未保存的内容在下次启动时恢复，默认为开。
     pub hot_exit: Option<bool>,
     /// 关闭窗口或退出前是否先确认，默认为否。
@@ -421,6 +423,8 @@ pub struct Config {
     pub default_line_ending: Option<DefaultEol>,
     /// 保存时是否在文件末尾补充换行（`.editorconfig` 优先级更高）。
     pub insert_final_newline: Option<bool>,
+    /// 保存时清除行尾空白，优先遵循 .editorconfig。
+    pub trim_trailing_whitespace: Option<bool>,
     /// 删除文件或目录前是否弹出确认提示，默认为是。
     pub confirm_delete: Option<bool>,
     /// 删除文件时的处理去向（系统废纸篓 / 工作区 `.trash` / 永久删除），默认为系统废纸篓。
@@ -472,6 +476,22 @@ pub struct Config {
 }
 
 impl Config {
+    /// Save a named document after the user stops typing.
+    pub fn save_after_idle(&self) -> bool {
+        self.auto_save.unwrap_or(AutoSave::AfterDelay) == AutoSave::AfterDelay
+    }
+
+    /// Save the previous document when navigating to a different one.
+    pub fn save_on_switch(&self) -> bool {
+        self.save_on_switch
+            .unwrap_or(self.auto_save == Some(AutoSave::OnFocusChange))
+    }
+
+    /// Retain the legacy focus trigger until the user chooses the independent switches.
+    pub fn legacy_focus_save(&self) -> bool {
+        self.auto_save == Some(AutoSave::OnFocusChange) && self.save_on_switch.is_none()
+    }
+
     /// Remote Markdown images require an explicit user opt-in.
     pub fn remote_images_enabled(&self) -> bool {
         self.markdown_remote_images == Some(true)

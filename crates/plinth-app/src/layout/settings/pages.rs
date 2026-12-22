@@ -445,22 +445,11 @@ impl SettingsPage {
             ],
             SettingsPage::Files => vec![
                 beta_group(
-                    t!("settings-section-workspace-startup"),
-                    vec![
-                        Setting::StartupBehavior,
-                        Setting::DefaultFileLocation,
-                        Setting::OpenFolder,
-                        Setting::DropFolder,
-                        Setting::FileSwitch(FileSwitch::RememberRecentFiles),
-                        Setting::ClearRecentFiles,
-                    ],
-                ),
-                beta_group(
                     t!("settings-section-save-restore"),
                     vec![
                         Setting::AutoSave,
+                        Setting::SaveOnSwitch,
                         Setting::FileSwitch(FileSwitch::HotExit),
-                        Setting::FileSwitch(FileSwitch::ConfirmClose),
                         #[cfg(not(target_arch = "wasm32"))]
                         Setting::DiscardedDraftsFolder,
                     ],
@@ -472,11 +461,24 @@ impl SettingsPage {
                         Setting::DefaultFileExtension,
                         Setting::DefaultLineEnding,
                         Setting::FileSwitch(FileSwitch::InsertFinalNewline),
+                        Setting::FileSwitch(FileSwitch::TrimTrailingWhitespace),
+                    ],
+                ),
+                beta_group(
+                    t!("settings-section-workspace-startup"),
+                    vec![
+                        Setting::StartupBehavior,
+                        Setting::DefaultFileLocation,
+                        Setting::OpenFolder,
+                        Setting::DropFolder,
+                        Setting::FileSwitch(FileSwitch::RememberRecentFiles),
+                        Setting::ClearRecentFiles,
                     ],
                 ),
                 group(
                     t!("settings-section-workspace-safety"),
                     vec![
+                        Setting::FileSwitch(FileSwitch::ConfirmClose),
                         Setting::ConfirmDelete,
                         Setting::FileSwitch(FileSwitch::ConfirmDragAndDrop),
                         Setting::TrashDestination,

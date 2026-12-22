@@ -467,8 +467,11 @@ impl ApplicationHandler<UserEvent> for App {
                     self.sync_cursor_on_focus();
                 } else {
                     self.pointer.cursor_icon_dirty = true;
-                    let ids: Vec<DocumentId> = self.editor.documents.iter().map(|d| d.id).collect();
-                    self.auto_save(&ids);
+                    if self.config.legacy_focus_save() {
+                        let ids: Vec<DocumentId> =
+                            self.editor.documents.iter().map(|d| d.id).collect();
+                        self.auto_save(&ids);
+                    }
                     self.hand_tree_drag_out();
                     self.drop_drags();
                 }
@@ -1030,7 +1033,7 @@ impl App {
         // 同意退出后不再定时写备份，但其他窗口仍在询问期间本窗口的文档可能再被修改，因此按当前
         // 内容再写一次备份，使下次启动恢复最新内容。未经询问直接退出时（未保存的内容均已有
         // 备份，或系统注销、关机）同样按当前内容写一次，不丢失最近的修改。
-        if self.backup_pending() {
+        if self.backup_pending() || !self.closing.quit_requested {
             self.back_up_for_quit();
         }
         if self.link.shared.restart_after_update.get() && self.closing.quit_requested {
