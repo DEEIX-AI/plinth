@@ -81,9 +81,9 @@ fn save_tidy_keeps_live_typing_on_the_same_line_during_ime_composition() {
     let read = || std::fs::read_to_string(dir.join("LIVE.md")).unwrap();
 
     app.on_ime(Ime::Commit("键".into()));
-    let due = app.auto_save_tick(Instant::now()).unwrap();
     app.on_ime(Ime::Preedit("hui".into(), Some((3, 3))));
-    app.auto_save_tick(due);
+    // Force a save during composition independently of the automatic save policy.
+    app.save_active();
     app.wait_for_saves();
     settle(&mut app);
     assert_eq!(read(), "按键\n");
@@ -93,7 +93,7 @@ fn save_tidy_keeps_live_typing_on_the_same_line_during_ime_composition() {
     app.on_ime(Ime::Preedit(String::new(), None));
     app.on_ime(Ime::Commit("会".into()));
     character_key(&mut app, "a", KeyCode::KeyA, false);
-    let due = app.auto_save_tick(due).unwrap();
+    let due = app.auto_save_tick(Instant::now()).unwrap();
     app.auto_save_tick(due);
     app.wait_for_saves();
     assert_eq!(read(), "按键会a\n");
