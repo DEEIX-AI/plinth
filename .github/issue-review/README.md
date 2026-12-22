@@ -1,4 +1,4 @@
-# Plinth issue review
+# Plinth Assistant
 
 The [workflow](../workflows/issue-review.yml) starts in **preview mode**. It reviews one open public Plinth issue in Chinese or English. It does not inspect private reports, browse links or run submitted code. A similar title is a lead for a maintainer to check. The bot cannot establish that a bug reproduces.
 
@@ -20,6 +20,15 @@ For GitHub Actions, set two repository secrets under **Settings → Secrets and 
 | `PLINTH_WORKERS_AI_TOKEN` | Dedicated API token scoped to that account with [Workers AI Read](https://developers.cloudflare.com/api/ai/methods/run-model/) for inference |
 
 After the workflow reaches `dev`, select **Actions → Issue review → Run workflow**, choose `dev` and enter the issue number. Read the **public** run summary. Manual runs have read-only GitHub permissions even when automatic reviews are enabled. Missing credentials skip the review.
+
+## Posting as Plinth Assistant
+
+The preview shows the [Plinth mark](../assets/brand/mark.svg) alongside the app name. On an issue, GitHub supplies the avatar and the `plinth-assistant` bot identity. Publishing requires a private GitHub App owned by DEEIX-AI. The workflow never falls back to posting with the default Actions token.
+
+1. Register **Plinth Assistant** for this organization only. Disable webhooks and grant **Issues → Read and write**. Install it only on `DEEIX-AI/plinth`.
+2. Under the app's display settings, upload the brand mark as a square PNG. To export it, run `rsvg-convert -w 200 -h 200 -o plinth-assistant.png .github/assets/brand/mark.svg` from the repository root.
+3. Configure [workload federation](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/creating-a-workload-federation-policy-for-a-github-app) for GitHub Actions. Restrict the policy to `DEEIX-AI/plinth`, branch `dev`, workflow `.github/workflows/issue-review.yml` and event `issues`.
+4. Store the app's client ID in the Actions variable `PLINTH_ASSISTANT_CLIENT_ID`. Only the publishing job can request a short-lived installation token. It needs no private key in the repository.
 
 ## Optional automatic replies
 

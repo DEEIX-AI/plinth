@@ -73,7 +73,11 @@ export async function run(env, mode, api = github, generate = infer) {
     appendFileSync(env.GITHUB_OUTPUT, "review=" + JSON.stringify(plan) + "\n");
     return;
   }
-  return `## Preview · #${number}\n\nSuggested label · ${plan.label ?? "no change"}\n\n${plan.comment}`;
+  const logo = "https://raw.githubusercontent.com/DEEIX-AI/plinth/dev/.github/assets/brand/mark.svg";
+  return [
+    `<img src="${logo}" width="32" height="32" align="middle" alt=""> **Plinth Assistant** · Preview · #${number}`,
+    plan.comment, `Suggested label · ${plan.label ?? "no change"}`,
+  ].join("\n\n");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

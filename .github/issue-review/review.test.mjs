@@ -13,7 +13,11 @@ const issue = {
 };
 const other = { ...issue, number: 31, title: "搜索目录过滤", body: "Unrelated private text" };
 const data = context(issue, [other], {});
-const answer = { kind: "enhancement", summary: "需要过滤搜索目录。", next: "是否保留文件树中的目录？", related: 31 };
+const answer = {
+  kind: "enhancement", area: "Search", stage: "clarify", setting: "none", coverage: "unknown",
+  summary: "需要过滤搜索目录。", solution: "可以增加独立的 search.exclude 配置。",
+  next: "是否保留文件树中的目录？", related: 31,
+};
 const preview = {
   GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "workflow_dispatch", ISSUE_NUMBER: "42",
   CF_ACCOUNT_ID: "a".repeat(32), CF_API_TOKEN: "test-only",
@@ -30,11 +34,16 @@ test("preview reads only, preserves existing labels and uses real Plinth setting
     assert.equal(input.language, "Chinese");
     assert.deepEqual(input.issues, [{ number: 31, title: other.title }]);
     assert.equal(payload.response_format.type, "json_schema");
-    return JSON.stringify(answer);
+    return JSON.stringify({ ...answer, setting: "files.exclude", coverage: "partial" });
   });
   assert.match(summary, /Preview · #42/);
   assert.match(summary, /no change/);
   assert.match(summary, /可能相关的讨论 · #31/);
+  assert.match(summary, /brand\/mark\.svg.*\*\*Plinth Assistant\*\*/);
+  assert.match(summary, /### Issue Review\n\n🟡 \*\*需要进一步确认\*\*/);
+  assert.match(summary, /可能的解决方案.*`search\.exclude`.*需要确认/s);
+  assert.ok(summary.includes("| 类型 | 缺陷反馈 |\n| 涉及模块 | Search · Settings |\n| 已有功能 | 部分覆盖 |\n| 建议状态 | 等待补充 |"));
+  assert.match(summary, /AI-generated review · Powered by Plinth Assistant/);
   await assert.rejects(run(preview, "publish", get), /cannot publish/);
 });
 
@@ -72,6 +81,8 @@ test("standard bug form is eligible and logs, links, code and user IDs stay out 
 test("model cannot add arbitrary labels, links, mentions, issue references or multiline content", () => {
   for (const patch of [
     { kind: "P0" }, { related: 999 }, { summary: "@someone" }, { next: "https://example.org" },
+    { stage: "toString" }, { area: "Search | @owner" }, { solution: "![link](example)" },
+    { coverage: "unknown | malicious" }, { setting: "invented.key" },
     { summary: "<img>" }, { next: "do\nsomething" }, { next: "#4" }, { next: " " },
     { summary: "x".repeat(321) }, { next: "hidden\u202econtrol" },
   ]) assert.throws(() => review(issue, data, { ...answer, ...patch }));
@@ -82,9 +93,29 @@ test("model cannot add arbitrary labels, links, mentions, issue references or mu
 
 test("a standalone follow-up can omit the summary but an empty reply cannot be published", () => {
   const followup = { ...answer, summary: "" };
-  assert.match(review(issue, data, followup).comment, /初审\*\*\n\n是否保留/);
+  assert.match(review(issue, data, followup).comment, /需要确认\*\*\n\n是否保留/);
   assert.throws(() => review(issue, data, { ...followup, next: "" }));
   assert.throws(() => review(issue, data, { ...followup, next: "@someone" }));
+});
+
+test("an unresolved question takes precedence over a ready classification", () => {
+  const { comment } = review(issue, data, { ...answer, stage: "ready" });
+  assert.ok(comment.includes("🟡 **需要进一步确认**"));
+  assert.ok(comment.includes("| 建议状态 | 等待补充 |"));
+  assert.doesNotMatch(comment, /建议验证|信息充分/);
+});
+
+test("English verification and ready states avoid unsupported claims and unnecessary questions", () => {
+  for (const stage of ["verify", "ready"]) {
+    const { comment } = review(issue, { ...data, language: "English" }, {
+      ...answer, stage, coverage: "covered", related: 0, summary: "Search includes every folder.",
+      solution: "Consider a search filter.", next: "Check that the sidebar still lists the folder.",
+    });
+    assert.ok(comment.includes(stage === "verify" ? "🔵 **Verification needed**" : "🟢 **Ready for review**"));
+    assert.ok(comment.includes("| Existing support | Unconfirmed |"));
+    assert.ok(comment.includes("**Suggested check**"));
+    assert.doesNotMatch(comment, /Possibly related|<img|Question/);
+  }
 });
 
 test("Cloudflare errors stop after one request with no credential or response text in the error", async () => {
