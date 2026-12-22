@@ -636,22 +636,14 @@ impl App {
         if change.removed == change.inserted {
             return false;
         }
-        doc.collapse_selections();
-        doc.goal_cell = None;
-        doc.apply(Transaction::new(
-            vec![change],
-            doc.selection,
-            plan.selection,
-            EditKind::Other,
-        ));
+        let tx = Transaction::new(vec![change], doc.selection, plan.selection, EditKind::Other);
+        if !self.commit_live_transaction(tx, false) {
+            return false;
+        }
         self.preview.markdown.blocks.clear();
         self.preview.markdown.slide |= plan.slide;
         self.focus = Focus::Editor;
-        self.relayout();
         self.finish_live_edit();
-        self.ensure_caret_visible();
-        self.reset_blink();
-        self.request_redraw();
         true
     }
 
@@ -852,18 +844,11 @@ impl App {
         self.parse_markdown_inline();
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
-        let parsed = self
-            .preview
-            .markdown
-            .session
-            .parsed
-            .as_ref()
-            .filter(|_| self.preview.markdown.doc == Some(doc.id))
-            .cloned()?;
+        let parsed = self.preview.markdown.parsed_for(doc.id)?;
         let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
         let source = rope.to_string();
         let (diff_bytes, replacement, caret_abs) =
-            blocks::plan_move_units(&source, &parsed, ranges, target, crlf)?;
+            blocks::plan_move_units(&source, parsed, ranges, target, crlf)?;
         let plan = build_byte_diff_plan(rope, &diff_bytes, &replacement, caret_abs, slide);
         self.apply_native_block_plan(plan).then_some(caret_abs)
     }
@@ -880,21 +865,13 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        let Some(parsed) = self
-            .preview
-            .markdown
-            .session
-            .parsed
-            .as_ref()
-            .filter(|_| self.preview.markdown.doc == Some(doc.id))
-            .cloned()
-        else {
+        let Some(parsed) = self.preview.markdown.parsed_for(doc.id) else {
             return false;
         };
         let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
         let source = rope.to_string();
         let Some((diff_bytes, replacement, caret_abs)) =
-            blocks::plan_delete_units(&source, &parsed, &sel.ranges, crlf)
+            blocks::plan_delete_units(&source, parsed, &sel.ranges, crlf)
         else {
             return false;
         };

@@ -163,7 +163,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        if self.preview.markdown.doc != Some(doc.id) {
+        if self.preview.markdown.session.doc_id != Some(doc.id) {
             return;
         }
         let current_key = spell_key_parts(&self.config, doc.id, doc.revision, self.palette.error);
@@ -270,32 +270,12 @@ impl App {
         let end_b = range.end.min(len_bytes).max(start_b);
         let start_c = rope.byte_to_char(start_b);
         let end_c = rope.byte_to_char(end_b);
-        if !doc.fits_edit(start_c, end_c) {
+        let live = self.markdown_live();
+        if !self.replace_markdown_source(start_c..end_c, replacement, None, false) {
             return;
         }
-        let removed = rope.slice(start_c..end_c).to_string();
-        let after = start_c + replacement.chars().count();
-        let tx = plinth_core::Transaction::new(
-            vec![plinth_core::Change {
-                start: start_c,
-                removed,
-                inserted: replacement.to_owned(),
-            }],
-            doc.selection,
-            plinth_core::Selection::point(after),
-            plinth_core::EditKind::Other,
-        );
-        let live = self.markdown_live();
         if live {
-            self.commit_live_transaction(tx, false);
             self.finish_live_edit();
-        } else {
-            if let Some(doc) = self.editor.active_mut() {
-                doc.collapse_selections();
-                doc.goal_cell = None;
-                doc.apply(tx);
-            }
-            self.ensure_caret_visible();
         }
         self.preview.markdown.spell_deco_key = None;
         self.source_spell.cache_key = None;

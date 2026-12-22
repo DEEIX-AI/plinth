@@ -32,6 +32,45 @@ impl Default for BlockLayoutOptions {
     }
 }
 
+/// 会话保留的项间段落。输入为后项的块内字节位置及所需间距，输出为该间距的块内顶边。
+/// 用后项定位，避免折叠容器、嵌套列表或相同内容的缓存复用导致错配。
+#[derive(Debug, Clone, Copy)]
+pub struct ListGap {
+    item: usize,
+    height: f32,
+    top: Option<f32>,
+}
+
+impl ListGap {
+    /// `item` 相对顶层块起点。每块内按 `item` 递增传入。
+    pub fn new(item: usize, height: f32) -> Self {
+        Self {
+            item,
+            height,
+            top: None,
+        }
+    }
+
+    /// 缓存只取决于哪些项需要额外空间以及空间大小。绝对位置、光标和计算结果不参与。
+    pub fn layout_key(hash: u64, gaps: &[Self]) -> u64 {
+        if gaps.is_empty() {
+            return hash;
+        }
+        memo::key(|h| {
+            use std::hash::Hash;
+            ("list-paragraphs", hash).hash(h);
+            for gap in gaps {
+                (gap.item, gap.height.to_bits()).hash(h);
+            }
+        })
+    }
+
+    /// 如果该项实际参与了排版，返回间距的块内顶边。
+    pub fn top(self) -> Option<f32> {
+        self.top
+    }
+}
+
 /// 收集一个块里要画的项和标题锚点。
 pub struct Out {
     /// Height added for the live editing caret's blank rows.
@@ -42,8 +81,8 @@ pub struct Out {
     pub anchors: Vec<(String, f32)>,
     /// 比正文宽、可以横向滚动的表格与代码块。
     pub scrolls: Vec<Scroller>,
-    /// Intra-list blank gaps `(top, height, indent_x)` relative to block top, in document order.
-    pub list_blanks: Vec<(f32, f32, f32)>,
+    /// 按下一项位置排序的空段。
+    pub(crate) list_blanks: Vec<ListGap>,
     /// 显示原文的块中渲染结果的第一项和上边缘（相对块的左上角）。
     pub preview: Option<(u32, f32)>,
     /// 块级悬停源码按钮与顶部源码抽屉目标（坐标相对顶层块左上角）。
@@ -67,6 +106,22 @@ impl Default for Out {
             patch: None,
             options: BlockLayoutOptions::default(),
         }
+    }
+}
+
+impl Out {
+    pub(super) fn item_gap(&mut self, item: &ListItem, top: f32) -> Option<f32> {
+        if self.list_blanks.is_empty() {
+            return None;
+        }
+        let at = item.meta.as_ref()?.range.start;
+        let index = self
+            .list_blanks
+            .binary_search_by_key(&at, |g| g.item)
+            .ok()?;
+        let slot = &mut self.list_blanks[index];
+        slot.top = Some(top);
+        Some(slot.height)
     }
 }
 
@@ -122,8 +177,22 @@ impl Cx<'_, '_> {
         raw: Option<&Raw>,
         options: BlockLayoutOptions,
     ) -> LaidBlock {
+        self.layout_block_with_gaps(block, width, env, raw, options, Vec::new())
+    }
+
+    /// 排版含会话空段的块。没有可见空段时，列表只保留原有项距。
+    pub fn layout_block_with_gaps(
+        &mut self,
+        block: &Block,
+        width: f32,
+        env: Env,
+        raw: Option<&Raw>,
+        options: BlockLayoutOptions,
+        list_blanks: Vec<ListGap>,
+    ) -> LaidBlock {
         let mut out = Out {
             options,
+            list_blanks,
             ..Out::default()
         };
         self.text.clear();

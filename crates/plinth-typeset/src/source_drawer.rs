@@ -265,7 +265,7 @@ impl Cx<'_, '_> {
             if run_text.is_empty() {
                 return;
             }
-            let baseline = top + (row.line_h - row.ascent - row.descent) / 2.0 + row.ascent;
+            let baseline = top + row.line().above;
             out.push(Item::Text {
                 x: x + pen_x,
                 baseline,
@@ -275,6 +275,7 @@ impl Cx<'_, '_> {
                 size: row.size,
                 color: run_color,
                 span: Some(Span {
+                    line: row.line(),
                     preedit: false,
                     start: run_start,
                     advances: std::mem::take(run_adv).into(),
@@ -304,9 +305,7 @@ impl Cx<'_, '_> {
                     run_start,
                     run_source,
                 );
-                first_baseline.get_or_insert(
-                    top + (row.line_h - row.ascent - row.descent) / 2.0 + row.ascent,
-                );
+                first_baseline.get_or_insert(top + row.line().above);
                 top += row.line_h;
                 pen = 0.0;
                 run_x = 0.0;
@@ -341,7 +340,7 @@ impl Cx<'_, '_> {
             self.chars += 1;
             pen += w;
         }
-        let baseline = top + (row.line_h - row.ascent - row.descent) / 2.0 + row.ascent;
+        let baseline = top + row.line().above;
         first_baseline.get_or_insert(baseline);
         flush(
             out,

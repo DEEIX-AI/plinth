@@ -15,7 +15,7 @@ use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::math::MathBox;
-use super::{Cx, Flow, Item, Para, Span};
+use super::{Cx, Flow, Item, Para, Span, TextLine};
 use crate::ImageStatus;
 
 mod paragraph;
@@ -524,7 +524,10 @@ impl Cx<'_, '_> {
                         brk: true,
                         attached: false,
                         space: false,
-                        source,
+                        // 显式换行保存的是下一行的起点，不能用 "\n" 的字节数推算 HTML 长度。
+                        source: inline
+                            .char_source_of(start + i + 1)
+                            .and_then(|s| u32::try_from(s).ok()),
                     });
                     continue;
                 }
@@ -934,6 +937,15 @@ impl Cx<'_, '_> {
                     atoms[line.start].lead_shift = squeeze;
                 }
             }
+            let anchor = anchor.or_else(|| {
+                if !line.is_empty() {
+                    return None;
+                }
+                let previous = atoms.get(line.start.checked_sub(1)?)?;
+                matches!(previous.kind, AtomKind::Newline)
+                    .then_some(previous.source)
+                    .flatten()
+            });
             let atoms = &atoms[line.clone()];
             // 行高取正文的行距，图片较高时增加该行的高度；基线以下保留正文的下行高度。
             let (mut ascent, mut descent) = (main.ascent, main.descent);
@@ -966,19 +978,19 @@ impl Cx<'_, '_> {
                 }
             }
             let first_line = first_baseline.is_none();
-            let half = ((line_h - ascent - descent) / 2.0).max(0.0);
-            let above = (ascent + half).max(image_h);
-            let below = (descent + half).max(math_below);
+            let text_line = TextLine::new(ascent, descent, line_h);
+            let above = text_line.above.max(image_h);
+            let below = text_line.below.max(math_below);
             let baseline = top + above;
             first_baseline.get_or_insert(baseline);
-            if first_line && image_h > ascent + half {
+            if first_line && image_h > text_line.above {
                 let has_non_space_text = atoms.iter().any(|a| match &a.kind {
                     AtomKind::Char(_) => !a.space,
                     AtomKind::Math { .. } => true,
                     _ => false,
                 });
                 if !has_non_space_text {
-                    first_marker_baseline = Some(top + ascent + half);
+                    first_marker_baseline = Some(top + text_line.above);
                 }
             }
             let height = above + below;
@@ -1034,6 +1046,7 @@ impl Cx<'_, '_> {
                     size: para.size,
                     color: para.color,
                     span: Some(Span {
+                        line: TextLine { above, below },
                         preedit: false,
                         start: self.chars,
                         advances: Arc::from([]),
@@ -1076,6 +1089,10 @@ impl Cx<'_, '_> {
             let group = out.len();
             let start = *pen;
             let at = baseline - st.rise;
+            let line = TextLine {
+                above: at - top,
+                below: height - (at - top),
+            };
             let mut text = Pending::default();
             let at_char = self.chars;
             let mut j = i;
@@ -1087,7 +1104,7 @@ impl Cx<'_, '_> {
                 match &atom.kind {
                     AtomKind::Char(c) => {
                         if !text.text.is_empty() && text.source.is_some() != atom.source.is_some() {
-                            flush_text(out, &mut text, at, st, keep_spaces);
+                            flush_text(out, &mut text, at, line, st, keep_spaces);
                         }
                         if text.text.is_empty() {
                             text.x = *pen;
@@ -1111,7 +1128,7 @@ impl Cx<'_, '_> {
                         self.chars += 1;
                     }
                     AtomKind::Note { card, h } => {
-                        flush_text(out, &mut text, at, st, keep_spaces);
+                        flush_text(out, &mut text, at, line, st, keep_spaces);
                         let r = Rect::new(*pen, baseline - st.size * 0.35 - h / 2., atom.width, *h);
                         self.draw_note_card(card, r, st.size, out);
                         if let Some(source) = atom.source {
@@ -1122,7 +1139,7 @@ impl Cx<'_, '_> {
                         }
                     }
                     AtomKind::Remote { state, alt, h } => {
-                        flush_text(out, &mut text, at, st, keep_spaces);
+                        flush_text(out, &mut text, at, line, st, keep_spaces);
                         let rect =
                             Rect::new(*pen, baseline - st.size * 0.35 - h / 2., atom.width, *h);
                         out.push(Item::RemoteImage {
@@ -1141,7 +1158,7 @@ impl Cx<'_, '_> {
                         self.chars += alt.chars().count();
                     }
                     AtomKind::Image { path, h } => {
-                        flush_text(out, &mut text, at, st, keep_spaces);
+                        flush_text(out, &mut text, at, line, st, keep_spaces);
                         out.push(Item::Image {
                             rect: Rect::new(*pen, baseline - h, atom.width, *h),
                             path: path.clone(),
@@ -1149,7 +1166,7 @@ impl Cx<'_, '_> {
                         });
                     }
                     AtomKind::Math { b, tex } => {
-                        flush_text(out, &mut text, at, st, keep_spaces);
+                        flush_text(out, &mut text, at, line, st, keep_spaces);
                         let x = *pen;
                         out.extend(b.items.iter().map(|item| item.moved(x, baseline, 0)));
                         // 公式中没有可定位的字：点击公式时光标移到公式的原文处。
@@ -1184,7 +1201,7 @@ impl Cx<'_, '_> {
                         ));
                     }
                     AtomKind::Pad | AtomKind::Newline => {
-                        flush_text(out, &mut text, at, st, keep_spaces);
+                        flush_text(out, &mut text, at, line, st, keep_spaces);
                     }
                 }
                 if !rtl {
@@ -1192,7 +1209,7 @@ impl Cx<'_, '_> {
                 }
                 j += 1;
             }
-            flush_text(out, &mut text, at, st, keep_spaces);
+            flush_text(out, &mut text, at, line, st, keep_spaces);
             // 末尾的空格不算进底色、删除线和链接的范围。
             let trimmed_end = atoms[i..j]
                 .iter()
@@ -1566,6 +1583,7 @@ fn flush_text(
     out: &mut Vec<Item>,
     text: &mut Pending,
     baseline: f32,
+    line: TextLine,
     st: RunStyle,
     keep_spaces: bool,
 ) {
@@ -1584,13 +1602,14 @@ fn flush_text(
         size: st.size,
         color: st.color,
         span: Some(Span {
+            line,
             preedit: st.flags & Style::PREEDIT != 0,
             start: pending.start,
             advances: pending.advances.into(),
             lead_shift: pending.lead_shift,
             rtl: pending.rtl,
             source: pending.source,
-            jumps: (!pending.jumps.is_empty()).then(|| pending.jumps.into()),
+            jumps: (!pending.jumps.is_empty()).then(|| Arc::new(pending.jumps)),
         }),
     });
 }
@@ -1668,7 +1687,13 @@ fn break_lines(atoms: &[Atom], width: f32, first_indent: f32) -> Vec<std::ops::R
         x += atom.width;
         i += 1;
     }
-    if start < atoms.len() || lines.is_empty() {
+    // 末尾仍带原文落点的显式换行拥有空的下一行，普通自动折行不增加空行。
+    if start < atoms.len()
+        || lines.is_empty()
+        || atoms
+            .last()
+            .is_some_and(|a| matches!(a.kind, AtomKind::Newline) && a.source.is_some())
+    {
         lines.push(start..atoms.len());
     }
     lines

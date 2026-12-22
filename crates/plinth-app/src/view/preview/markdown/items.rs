@@ -103,6 +103,7 @@ pub(super) fn draw_blocks(
     frame: &mut Frame<'_>,
     ctx: &BlockDrawCtx<'_>,
     hits: &mut Hits,
+    mut guides: Option<&mut super::guides::Guides>,
 ) -> DrawnBlocks {
     let p = ctx.palette;
     let laid = ctx.laid;
@@ -182,6 +183,9 @@ pub(super) fn draw_blocks(
             }
             _ => area,
         };
+        let mut guide = guides
+            .as_deref_mut()
+            .and_then(|g| g.block(i, Rect::new(left, top, ctx.key_width, block.height), area));
         let fading = motion.map_or(&[][..], |m| m.fading(i));
         let fade = motion.map_or(1.0, |m| m.clock.progress());
         let fixed = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
@@ -307,6 +311,9 @@ pub(super) fn draw_blocks(
                 let (off, strip) = laid.shift(i, k);
                 let area = strip.map_or(area, |s| area.intersect(fixed(&s)));
                 let left = left - off + drag_shift.0;
+                if let Some(g) = guide.as_deref_mut() {
+                    g.item(item, left, top, area);
+                }
                 let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
                 match item {
                     Item::Text {

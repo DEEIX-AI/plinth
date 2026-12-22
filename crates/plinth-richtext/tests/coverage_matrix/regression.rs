@@ -9,13 +9,13 @@ fn b02_empty_quote_line_enter_exits_one_level() {
     let nested = "> > 内层\n> > ";
     let caret = nested.chars().count();
     let plan = enter_at(nested, caret, false, LineEnding::Lf).unwrap();
-    let (rope, _, _) = apply_enter_plan(nested, caret, plan, LineEnding::Lf);
+    let (rope, _, _) = apply_enter_plan(nested, caret, plan);
     assert_eq!(rope.to_string(), "> > 内层\n>\n> ");
 
     let single = "> 引用\n> ";
     let caret_single = single.chars().count();
     let plan_single = enter_at(single, caret_single, false, LineEnding::Lf).unwrap();
-    let (rope_single, _, _) = apply_enter_plan(single, caret_single, plan_single, LineEnding::Lf);
+    let (rope_single, _, _) = apply_enter_plan(single, caret_single, plan_single);
     assert_eq!(rope_single.to_string(), "> 引用\n\n");
 }
 
@@ -120,7 +120,7 @@ fn m7_1_list_multilevel_enter_tab_backspace_renumber_and_undo_roundtrip() {
         LineEnding::Lf,
     )
     .unwrap();
-    let tx1 = p1.into_transaction(&rope, Selection::point(caret), LineEnding::Lf);
+    let tx1 = p1.into_transaction(&rope, Selection::point(caret));
     caret = push_tx(&mut rope, &mut history, tx1);
     assert_eq!(rope.to_string(), "1. 第一项\n2. \n3. 第二项\n");
 
@@ -167,7 +167,7 @@ fn m7_1_list_multilevel_enter_tab_backspace_renumber_and_undo_roundtrip() {
         LineEnding::Lf,
     )
     .unwrap();
-    let tx3 = p2.into_transaction(&rope, Selection::point(caret), LineEnding::Lf);
+    let tx3 = p2.into_transaction(&rope, Selection::point(caret));
     caret = push_tx(&mut rope, &mut history, tx3);
     assert_eq!(
         rope.to_string(),
@@ -444,6 +444,8 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
     for idx in 0..525 {
         if idx == 520 {
             doc.push_str("![sample](img.png)\n\n");
+        } else if idx == 521 {
+            doc.push_str("- 甲\n\n\n\n- 乙\n\n");
         } else {
             doc.push_str(&format!("Paragraph block {idx}\n\n"));
         }
@@ -453,6 +455,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
     let parsed = markdown::parse(&doc);
     assert!(parsed.blocks.len() > 512);
 
+    let list_blank = doc.find("- 甲").unwrap() + "- 甲\n\n".len();
     let trailing_blank_src = doc.len() - 1;
     let block522_src = doc.find("Paragraph block 522").unwrap();
     let mut decorations = DecorationSet::new();
@@ -514,7 +517,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
     let mut laid = None;
     renderer.draw(|frame| {
         let input = LayoutInput {
-            paragraph_starts: &[],
+            paragraph_starts: &[list_blank],
             style: &style,
             rope: Some(&rope),
             preedit: "",
@@ -558,6 +561,12 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
     let mut laid = laid.unwrap();
 
     let top521_before = laid.iter_blocks().nth(521).unwrap().1;
+    // 第 521 块最初在视口外。重新进入时必须保留项间空段，只随图片增高整体平移。
+    let list = laid.block_at(521).unwrap();
+    assert!(list.is_shed());
+    assert_eq!(list.list_blank_slots().len(), 1);
+    let list_height = list.height;
+    let list_y = laid.caret_point(list_blank).unwrap().1;
     let height_before = laid.height();
     let (_, blank_y_before, _) = laid.caret_point(trailing_blank_src).unwrap();
     let widget_y_before = laid.widget_by_id(DecorationId(1)).unwrap().rect.y;
@@ -577,7 +586,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
     });
     renderer.draw(|frame| {
         let input = LayoutInput {
-            paragraph_starts: &[],
+            paragraph_starts: &[list_blank],
             style: &style,
             rope: Some(&rope),
             preedit: "",
@@ -613,6 +622,15 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
     let top521_after = laid.iter_blocks().nth(521).unwrap().1;
     let dy = top521_after - top521_before;
     assert!(dy > 60.0, "expected block 520 growth, got dy={dy}");
+    let list = laid.block_at(521).unwrap();
+    assert!(!list.is_shed());
+    assert!(
+        (list.height - list_height).abs() < 0.5,
+        "list height {list_height} -> {}",
+        list.height
+    );
+    assert_eq!(list.list_blank_slots().len(), 1);
+    assert!((laid.caret_point(list_blank).unwrap().1 - list_y - dy).abs() < 0.5);
     assert!((laid.height() - height_before - dy).abs() < 0.5);
     let (_, blank_y_after, _) = laid.caret_point(trailing_blank_src).unwrap();
     assert!((blank_y_after - blank_y_before - dy).abs() < 0.5);
@@ -672,7 +690,7 @@ fn renumber_keeps_nested_tasks_and_fenced_content_with_their_parent() {
     let expected = "98. 早班\r\n99. \r\n100. 晚班\r\n     - [x] 领队\r\n\r\n     ```md\r\n     4. 原样\r\n     ```\r\n101. 离场\r\n";
     let caret = "98. 早班".chars().count();
     let plan = enter_at(input, caret, false, LineEnding::CrLf).unwrap();
-    let (mut rope, mut history, selection) = apply_enter_plan(input, caret, plan, LineEnding::CrLf);
+    let (mut rope, mut history, selection) = apply_enter_plan(input, caret, plan);
     assert_eq!(rope.to_string(), expected);
     assert_eq!(selection.head, "98. 早班\r\n99. ".chars().count());
     history.undo(&mut rope).unwrap();
@@ -686,7 +704,7 @@ fn split_quoted_parent_across_ten_adjusts_only_its_own_children() {
     let input = "> 9) 上下\n>    - [x] 已办\n>    > 说明\n> 10) 末尾\n\n   独立段落\n";
     let caret = "> 9) 上".chars().count();
     let plan = enter_at(input, caret, false, LineEnding::Lf).unwrap();
-    let (rope, _, _) = apply_enter_plan(input, caret, plan, LineEnding::Lf);
+    let (rope, _, _) = apply_enter_plan(input, caret, plan);
     assert_eq!(
         rope.to_string(),
         "> 9) 上\n> 10) 下\n>     - [x] 已办\n>     > 说明\n> 11) 末尾\n\n   独立段落\n"
@@ -698,7 +716,7 @@ fn rollover_only_reindents_the_current_list_even_with_lazy_continuations() {
     let input = "8. A\n9. B\n续行\n   - [x] C\n10. D\n\n1) 独立列表\n   - 另一个子项\n";
     let expected = "8. A\n9. \n10. B\n续行\n    - [x] C\n11. D\n\n1) 独立列表\n   - 另一个子项\n";
     let plan = enter_at(input, 4, false, LineEnding::Lf).unwrap();
-    let (rope, _, _) = apply_enter_plan(input, 4, plan, LineEnding::Lf);
+    let (rope, _, _) = apply_enter_plan(input, 4, plan);
     assert_eq!(rope.to_string(), expected);
     let parsed = markdown::parse(expected);
     let markdown::Block::List(_, items) = &parsed.blocks[0] else {
@@ -715,7 +733,7 @@ fn rollover_preserves_independent_python_and_nested_literal_whitespace() {
     let separate = "\n\n  ```python\n  if ok:\n      save()\n  ```\n";
     let input = format!("8. A\n9. B\n   ```text\n   a\n    \n   b\n   ```{separate}");
     let plan = enter_at(&input, 4, false, LineEnding::Lf).unwrap();
-    let (mut rope, mut history, _) = apply_enter_plan(&input, 4, plan, LineEnding::Lf);
+    let (mut rope, mut history, _) = apply_enter_plan(&input, 4, plan);
     let output = rope.to_string();
     assert_eq!(
         output,

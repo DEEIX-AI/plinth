@@ -465,6 +465,7 @@ impl Config {
             |name| t!("config-word-count-unit-invalid", name = name)
         ),
         bool_field!("developerMode", ui_developer_mode),
+        bool_field!("markdownLayoutGuides", ui_markdown_layout_guides),
         bool_field!("statusBarShowWords", status_bar_show_words),
         bool_field!("statusBarShowLines", status_bar_show_lines),
         bool_field!("statusBarShowReadTime", status_bar_show_read_time),

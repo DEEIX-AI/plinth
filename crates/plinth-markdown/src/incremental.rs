@@ -165,6 +165,27 @@ fn plan_local(
     let mut b0 = doc.ranges[..main]
         .partition_point(|r| r.end < old_edit.start)
         .min(main);
+    let mut b1 = doc.ranges[..main]
+        .partition_point(|r| r.start <= old_edit.end)
+        .max(b0);
+    // 删空段落会让两侧重新相邻，甚至合成同一列表。把相邻块一并交给原有的
+    // 窗口边界与预算检查，避免只重解析一段没有任何块的空白。
+    if new_edit.is_empty()
+        && !old_edit.is_empty()
+        && let Some(i) = b1.checked_sub(1)
+        && matches!(doc.blocks[i], Block::Paragraph(_))
+        && let Some(range) = doc.ranges.get(i)
+        && old_edit.start == range.start
+        && range.len() <= max_window_bytes
+        && (old_edit.end >= range.end
+            || slice(new_edit.end..shift_byte(range.end, byte_delta))
+                .trim()
+                .is_empty())
+    {
+        // 列表的原文范围可能已包含分隔空行，此时 b0 本身就是前一块。
+        b0 = b0.min(i.saturating_sub(1));
+        b1 = (b1 + 1).min(main);
+    }
     // 向前找到与前一块之间存在空行隔离的安全起点（含前一块为列表时先停在空行，稍后再校验首行是否续接列表）。
     while b0 > 0 {
         let gap = doc.blank_rows.before(b0);
@@ -186,9 +207,6 @@ fn plan_local(
     };
 
     // 向后找到与后一块之间存在空行隔离的安全终点。
-    let mut b1 = doc.ranges[..main]
-        .partition_point(|r| r.start <= old_edit.end)
-        .max(b0);
     while b1 < main {
         let gap = doc.blank_rows.before(b1);
         if !gap.is_empty() && doc.blank_rows.offsets()[gap.start] > old_edit.end {
@@ -528,7 +546,9 @@ pub fn reparse_list_items_local(
         let end = base + meta.range.end;
         let read_end = end.max(previous.range.end);
         let new_end = end.checked_add_signed(delta)?;
+        // 项间分隔也会定位到下一项。只有旧编辑完全在项内，项首才仍是新文本的字节边界。
         if !meta.plain_line
+            || old.start < start
             || old.end > end
             || meta.range.len().max(new_end.checked_sub(start)?) > max_window_bytes
         {
@@ -826,6 +846,39 @@ mod tests {
     }
 
     #[test]
+    fn edits_between_list_items_never_slice_the_following_item() {
+        for eol in ["\n", "\r\n"] {
+            let old = "- 1\n\n\n\n- 2\n- ".replace('\n', eol);
+            let at = 3 + 2 * eol.len();
+            for insert in ["文", "🦀", "a", "两个字"] {
+                let mut doc = parse(&old);
+                let mut new = old.clone();
+                new.insert_str(at, insert);
+                let range = at..at + insert.len();
+                assert!(!reparse_list_items_local(
+                    &mut doc,
+                    at..at,
+                    range.clone(),
+                    new.len(),
+                    |r| panic!("reading an unrelated item at {r:?} for {insert:?}"),
+                    64,
+                ));
+                assert_eq!(doc, parse(&old));
+                if let Some(parsed) = reparse_local(
+                    &doc,
+                    at..at,
+                    range,
+                    new.len(),
+                    |byte| new[..byte].bytes().filter(|&b| b == b'\n').count(),
+                    |r| new[r].to_owned(),
+                ) {
+                    assert_eq!(parsed, parse(&new));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn item_fast_path_rejects_structure_and_scope_changes() {
         let old = "- first\n- second\n- third\n";
         let mut doc = parse(old);
@@ -874,6 +927,35 @@ mod tests {
                 inc.is_none(),
                 "expected fallback to full parse for {next:?}"
             );
+        }
+    }
+
+    #[test]
+    fn removing_a_paragraph_reconsiders_both_neighbors_within_the_budget() {
+        for text in [
+            "- 甲\n\n文\n\n- 乙\n\n分隔\n\n- 甲\n\n\n\n- 乙",
+            "开头\n\n1. 甲\n\n文\n\n2. 乙\n\n尾段",
+            "甲\n\n文\n\n乙",
+            "甲\n\n文",
+            "文\n\n乙",
+        ] {
+            for nl in ["\n", "\r\n"] {
+                let source = text.replace('\n', nl);
+                let at = source.find('文').unwrap();
+                apply_and_check(&source, at..at + '文'.len_utf8(), "", true);
+                let mut doc = parse(&source);
+                let new = source.replace('文', "");
+                assert!(!reparse_local_bounded(
+                    &mut doc,
+                    at..at + '文'.len_utf8(),
+                    at..at,
+                    new.len(),
+                    |b| new[..b].matches('\n').count(),
+                    |range| new[range].to_owned(),
+                    3
+                ));
+                assert_eq!(doc, parse(&source));
+            }
         }
     }
 

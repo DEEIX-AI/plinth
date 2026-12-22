@@ -152,12 +152,14 @@ impl Laid {
                     } else {
                         None
                     };
-                    let laid = cx.layout_block_with_options(
+                    // 滚动后只恢复绘制数据，保留离开视口前同一份空段几何。
+                    let laid = cx.layout_block_with_gaps(
                         block,
                         key.width,
                         env,
                         raw_i,
                         key.block_options(),
+                        self.blocks[i].1.list_blank_slots().to_vec(),
                     );
                     cx.drawer = None;
                     cx.table_widths = None;
@@ -253,7 +255,7 @@ impl Laid {
             || parsed.blank_rows.before_len() != n
             || !self
                 .blanks
-                .matches_layout(&parsed.blank_rows, input.paragraph_starts)
+                .matches_layout(parsed, input.rope, input.paragraph_starts)
         {
             return None;
         }
@@ -284,6 +286,10 @@ impl Laid {
                 .and_then(|m| m.get(&i))
                 .map(Vec::as_slice);
             let expected_hash = block_table_hash(parsed.hashes[i], custom_widths);
+            let expected_hash = plinth_typeset::ListGap::layout_key(
+                expected_hash,
+                self.blocks[i].1.list_blank_slots(),
+            );
             if self.blocks[i].0 != expected_hash && !dirty.contains(&i) {
                 dirty.push(i);
                 if dirty.len() > 4 {
@@ -381,12 +387,14 @@ impl Laid {
                     cx.repeat = 0;
                     cx.toggles.clear();
                     cx.table_widths = custom_widths;
-                    let laid = cx.layout_block_with_options(
+                    // 滚动后只恢复绘制数据，保留离开视口前同一份空段几何。
+                    let laid = cx.layout_block_with_gaps(
                         block,
                         key.width,
                         env,
                         raw_i,
                         key.block_options(),
+                        self.blocks[i].1.list_blank_slots().to_vec(),
                     );
                     cx.table_widths = None;
                     // 若编辑产生额外空行高度（如段尾按回车），交给完整 `Laid::build` 精确处理块间距。

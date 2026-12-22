@@ -16,15 +16,10 @@ fn apply_edit_plan(text: &str, plan: &EditPlan) -> (Rope, Selection) {
     (rope, plan.selection)
 }
 
-fn apply_enter_plan(
-    text: &str,
-    caret: usize,
-    plan: EnterPlan,
-    ending: LineEnding,
-) -> (Rope, History, Selection) {
+fn apply_enter_plan(text: &str, caret: usize, plan: EnterPlan) -> (Rope, History, Selection) {
     let mut rope = Rope::from_str(text);
     let mut history = History::default();
-    let tx = plan.into_transaction(&rope, Selection::point(caret), ending);
+    let tx = plan.into_transaction(&rope, Selection::point(caret));
     let after = tx.after;
     tx.apply(&mut rope);
     history.push(tx);

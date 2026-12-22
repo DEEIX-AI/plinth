@@ -242,6 +242,12 @@ impl App {
     /// 执行命令 `command`：先删去已输入的 `/命令名`（从字符位置 `start` 到光标）；执行成功时
     /// 返回真。
     pub(super) fn run_slash(&mut self, command: Slash, start: usize) -> bool {
+        if let Some(text) = command.inline() {
+            return self.apply_snippet(&text, true, start);
+        }
+        if let Some(text) = command.block() {
+            return self.apply_snippet(&text, false, start);
+        }
         let Some(doc) = self.editor.active_mut() else {
             return false;
         };
@@ -256,50 +262,31 @@ impl App {
 
     /// 插入扩展 `/` 片段 `body`（支持 `$0` 或 `\u{1}` 光标占位），作为单步撤销事务执行。
     pub(in crate::app) fn apply_snippet(&mut self, body: &str, inline: bool, start: usize) -> bool {
-        let Some(doc) = self.editor.active_mut() else {
+        let Some(doc) = self.editor.active() else {
             return false;
         };
-        let id = doc.id;
-        doc.begin_undo_group();
-        let caret = doc.selection.head;
-        doc.selection = plinth_core::Selection::new(start, caret);
-        self.run_source_edit(plinth_editor::Command::Insert(String::new()));
-
-        let expanded = plinth_richtext::expand_snippet(body);
-        let applied = if inline {
-            let cur = self.editor.active().map_or(0, |d| d.selection.head);
-            self.run(plinth_editor::Command::Insert(expanded.text));
-            if let Some(doc) = self.editor.active_mut() {
-                doc.selection = plinth_core::Selection::point(cur + expanded.caret_chars);
-            }
-            true
-        } else if let Some((line, _, _)) = self.selected_lines()
-            && let Some(rope) = self.editor.active().and_then(|d| d.text().rope())
-        {
-            let content = line_text(rope, line);
-            let at = expanded.caret_byte;
-            match content.trim().is_empty() {
-                true => self.replace_lines(line, line, &expanded.text, at..at),
-                false => self.insert_below(line, &expanded.text, at),
-            }
-            true
-        } else {
-            false
+        let Some(rope) = doc.text().rope() else {
+            return false;
         };
-
-        if let Some(doc) = self.editor.document_mut(id) {
-            doc.end_undo_group();
-        }
-        applied
+        let Some(plan) = plinth_richtext::commands::plan_snippet(
+            rope,
+            start..doc.selection.head,
+            body,
+            inline,
+            doc.line_ending == plinth_core::LineEnding::CrLf,
+        ) else {
+            return false;
+        };
+        self.replace_markdown_source(plan.replace, &plan.insert, Some(plan.selection), false)
     }
 
     fn apply_slash(&mut self, command: Slash, start: usize) -> bool {
-        let Some(doc) = self.editor.active_mut() else {
+        let Some(doc) = self.editor.active() else {
             return false;
         };
-        let caret = doc.selection.head;
-        doc.selection = plinth_core::Selection::new(start, caret);
-        self.run_source_edit(plinth_editor::Command::Insert(String::new()));
+        if !self.replace_markdown_source(start..doc.selection.head, "", None, false) {
+            return false;
+        }
         let Some((line, _, _)) = self.selected_lines() else {
             return false;
         };
@@ -312,24 +299,6 @@ impl App {
             match content.trim().is_empty() {
                 true => self.replace_lines(line, line, &mark, mark.len()..mark.len()),
                 false => self.markdown_paragraph(kind),
-            }
-            return true;
-        }
-        if let Some(text) = command.inline() {
-            let expanded = plinth_richtext::expand_snippet(&text);
-            let caret = self.editor.active().map_or(0, |d| d.selection.head);
-            self.run(plinth_editor::Command::Insert(expanded.text));
-            if let Some(doc) = self.editor.active_mut() {
-                doc.selection = plinth_core::Selection::point(caret + expanded.caret_chars);
-            }
-            return true;
-        }
-        if let Some(block) = command.block() {
-            let expanded = plinth_richtext::expand_snippet(&block);
-            let at = expanded.caret_byte;
-            match content.trim().is_empty() {
-                true => self.replace_lines(line, line, &expanded.text, at..at),
-                false => self.insert_below(line, &expanded.text, at),
             }
             return true;
         }

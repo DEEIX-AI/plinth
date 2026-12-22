@@ -765,6 +765,20 @@ pub fn shift<'a>(
     }
 }
 
+/// 判断紧挨可写行的上一个行尾。调用方从行首倒序读取，避免复制长行。
+pub fn follows_hard_break(mut before: impl Iterator<Item = u8>) -> bool {
+    if before.next() != Some(b'\n') {
+        return false;
+    }
+    let mut bytes = before.peekable();
+    bytes.next_if_eq(&b'\r');
+    match bytes.next() {
+        Some(b' ') => bytes.next() == Some(b' '),
+        Some(b'\\') => bytes.take_while(|&b| b == b'\\').count().is_multiple_of(2),
+        _ => false,
+    }
+}
+
 /// 返回 ⇧ 回车的硬换行。普通换行在 `CommonMark` 中会并回当前段落；行尾两个空格保留可见换行。
 /// 空行不加空格，列表与引用继续使用原来的续行前缀。
 pub fn hard_break(before: &str) -> Edit {

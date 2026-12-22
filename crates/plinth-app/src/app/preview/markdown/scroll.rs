@@ -67,12 +67,13 @@ impl MarkdownPreview {
     }
 
     /// 预览上窗口坐标 `(x, y)` 处是整份文字里的第几个字符。
-    pub(crate) fn offset_at(&self, x: f32, y: f32) -> Option<usize> {
-        self.session
-            .layout
-            .as_ref()?
-            .offset_at(self.drawn.clip().y, self.drawn.visual_offset(), x, y)
-            .map(|offset| offset.0)
+    pub(crate) fn offset_at(&self, x: f32, y: f32) -> Option<VisualOffset> {
+        self.session.layout.as_ref()?.offset_at(
+            self.drawn.clip().y,
+            self.drawn.visual_offset(),
+            x,
+            y,
+        )
     }
 
     /// 预览上窗口坐标 `(x, y)` 处的字在原文中的字节偏移。
@@ -145,7 +146,10 @@ impl App {
     /// 排版完成后，若有属于该文档的待跳转标题（见 [`App::open_markdown_file`]），滚动到该标题。
     pub(crate) fn scroll_to_pending_anchor(&mut self) {
         let md = &mut self.preview.markdown;
-        let Some((_, anchor)) = md.pending_anchor.take_if(|(id, _)| md.doc == Some(*id)) else {
+        let Some((_, anchor)) = md
+            .pending_anchor
+            .take_if(|(id, _)| md.session.doc_id == Some(*id))
+        else {
             return;
         };
         match self.preview.markdown.anchor_top(&anchor) {
@@ -171,7 +175,7 @@ impl App {
             .preview
             .markdown
             .pending_source_jump
-            .take_if(|(id, _, _, _)| self.preview.markdown.doc == Some(*id))
+            .take_if(|(id, _, _, _)| self.preview.markdown.session.doc_id == Some(*id))
         else {
             return;
         };
@@ -239,7 +243,7 @@ impl App {
         self.preview.markdown.pending_anchor = None;
 
         let layout_ready = !was_live_editing
-            && self.preview.markdown.doc == Some(doc_id)
+            && self.preview.markdown.session.doc_id == Some(doc_id)
             && self.preview.markdown.pending.is_none()
             && self
                 .preview
@@ -452,7 +456,7 @@ impl App {
             return None;
         }
         let laid = self.preview.markdown.session.layout.as_ref()?;
-        (old == PreviewMode::Preview && self.preview.markdown.doc == Some(doc.id))
+        (old == PreviewMode::Preview && self.preview.markdown.session.doc_id == Some(doc.id))
             .then(|| laid.line_of_y(self.preview.markdown.scroll(), doc.text().line_count()))
     }
 }

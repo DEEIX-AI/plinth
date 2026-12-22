@@ -20,6 +20,7 @@ impl Setting {
             Setting::Language => t!("settings-language"),
             Setting::RestoreWindow => t!("settings-restore-window"),
             Setting::DeveloperMode => t!("settings-developer-mode"),
+            Setting::MarkdownLayoutGuides => t!("settings-markdown-layout-guides"),
             Setting::RemoteImages => t!("settings-remote-images"),
             Setting::UiZoom => t!("settings-ui-zoom"),
             Setting::StatusBarMode => t!("settings-status-bar-mode"),
@@ -477,6 +478,7 @@ impl Setting {
             Setting::SidebarVibrancy => Some(t!("settings-sidebar-vibrancy-desc")),
             Setting::ConfirmDelete => Some(t!("settings-confirm-delete-desc")),
             Setting::DeveloperMode => Some(t!("settings-developer-mode-desc")),
+            Setting::MarkdownLayoutGuides => Some(t!("settings-markdown-layout-guides-desc")),
             Setting::TrashDestination => Some(t!("settings-trash-destination-desc")),
             Setting::DefaultFileExtension => Some(t!("settings-default-file-extension-desc")),
             Setting::DefaultFileName => Some(t!("settings-default-file-name-desc")),
@@ -630,6 +632,7 @@ impl Setting {
             Setting::RestoreWindow
             | Setting::RemoteImages
             | Setting::DeveloperMode
+            | Setting::MarkdownLayoutGuides
             | Setting::StatusBarReadTime
             | Setting::StatusBarAutoFade
             | Setting::AppMenuButton

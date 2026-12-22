@@ -489,6 +489,11 @@ impl ApplicationHandler<UserEvent> for App {
                 self.set_occluded(occluded);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
+                if self.pointer.modifiers.alt_key() != modifiers.state().alt_key()
+                    && self.markdown_layout_guides()
+                {
+                    self.request_redraw();
+                }
                 self.pointer.modifiers = modifiers.state();
                 let pressed = winit::keyboard::ModifiersKeyState::Pressed;
                 self.pointer.option_side = (

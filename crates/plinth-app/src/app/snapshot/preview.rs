@@ -11,10 +11,13 @@ mod caret;
 mod combination_matrix;
 mod editor_writing;
 mod epub;
+mod guides;
 mod images;
 mod interleaving;
 mod invariants;
 mod json;
+mod line_boundaries;
+mod list_geometry;
 mod live;
 mod markdown;
 mod navigation;
@@ -292,8 +295,9 @@ fn point_of(app: &App, offset: usize) -> (f32, f32) {
     while y < area.bottom() {
         let mut x = area.x;
         while x < area.right() {
-            if app.preview.markdown.offset_at(x, y) == Some(offset)
-                && app.preview.markdown.offset_at(x + 4.0, y) == Some(offset + 1)
+            if app.preview.markdown.offset_at(x, y) == Some(plinth_richtext::VisualOffset(offset))
+                && app.preview.markdown.offset_at(x + 4.0, y)
+                    == Some(plinth_richtext::VisualOffset(offset + 1))
             {
                 return (x, y);
             }

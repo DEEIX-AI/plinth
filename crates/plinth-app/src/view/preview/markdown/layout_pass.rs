@@ -40,7 +40,7 @@ fn compute_near(
             .min(app.preview.markdown.max_scroll()),
     ) - pad;
     let around = |block: usize| block.saturating_sub(NEAR_BLOCKS)..block + NEAR_BLOCKS + 1;
-    let chosen = app.preview.markdown.selection;
+    let chosen = app.preview.markdown.selected_offsets();
     let picked = (app.preview.markdown.session.layout.as_ref().zip(chosen))
         .map(|(laid, (a, b))| laid.block_range_for_selection(a, b));
     let caret = live.as_ref().map(|live| around(live.block));
@@ -72,9 +72,10 @@ fn with_layout_input<R>(
     let active_doc_id = app.editor.active().map(|d| d.id);
     let remote_images = app.config.remote_images_enabled();
     let editable = app.markdown_live();
-    let checked = app.editor.active().is_some_and(|d| {
-        app.preview.markdown.doc == Some(d.id) && app.preview.markdown.is_checked(d.revision)
-    });
+    let checked = app
+        .editor
+        .active()
+        .is_some_and(|d| app.preview.markdown.is_checked(d));
     let image_path = |url: &str| {
         crate::app::preview::markdown::image_path(doc_path.as_deref(), url, remote_images)
     };
@@ -137,7 +138,7 @@ pub(super) fn resolve_layout(
     let base = app.markdown_base_size();
     let style = app.theme_variant().style;
     let colors = plinth_typeset::Colors::from_theme(app.theme_variant());
-    let source = app.preview.markdown.parse_serial;
+    let source = app.preview.markdown.session.parse_serial;
     let live = (!block_selected).then(|| app.live_layout_leaf()).flatten();
     let live_key = (live.as_ref()).map(|l| l.key(app.preedit_at(Focus::Editor)));
     let current_rev = app.editor.active().map(|d| d.revision);
@@ -474,7 +475,10 @@ pub(super) fn resolve_layout(
             }
         }
     });
-    let is_checked = current_rev.is_some_and(|rev| app.preview.markdown.is_checked(rev));
+    let is_checked = app
+        .editor
+        .active()
+        .is_some_and(|doc| app.preview.markdown.is_checked(doc));
     if is_checked
         && app
             .preview

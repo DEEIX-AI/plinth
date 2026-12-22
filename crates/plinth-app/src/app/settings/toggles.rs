@@ -418,6 +418,7 @@ impl App {
             setting if self.workspace_controls_attachment(setting) => true,
             Setting::ImageBase(_) => self.restoring_image_location(),
             Setting::ImageWorkspaceOverride => self.workspace_config_root().is_none(),
+            Setting::MarkdownLayoutGuides => self.config.ui_developer_mode != Some(true),
             Setting::Motion(_) => !self.animations_on(),
             Setting::SidebarTransparency => !self.sidebar_vibrancy_on(),
             Setting::MarkdownExtHighlight
@@ -443,6 +444,7 @@ impl App {
         match setting {
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::DeveloperMode => self.config.ui_developer_mode == Some(true),
+            Setting::MarkdownLayoutGuides => self.config.ui_markdown_layout_guides == Some(true),
             Setting::ImageAskName => self.config.markdown_ask_image_name == Some(true),
             Setting::RemoteImages => self.config.remote_images_enabled(),
             Setting::ImageLocalizeRemote => self.effective_image_localize_remote(),
@@ -588,6 +590,12 @@ impl App {
             }
             Setting::RestoreWindow => self.config.restore_window = Some(on),
             Setting::DeveloperMode => self.config.ui_developer_mode = Some(on),
+            Setting::MarkdownLayoutGuides => {
+                if self.setting_dimmed(setting) {
+                    return;
+                }
+                self.config.ui_markdown_layout_guides = Some(on);
+            }
             Setting::RemoteImages => {
                 self.config.markdown_remote_images = Some(on);
                 self.preview.markdown.forget_images();

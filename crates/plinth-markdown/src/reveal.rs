@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Tag};
+use pulldown_cmark::{Event, Tag, TagEnd};
 
 use super::{Block, Builder, Inline, Run, SourceMap, Style, parse_with_options};
 
@@ -166,14 +166,25 @@ fn reveal_table_cell_with(
             ))
         })
     };
+    // 与整表解析共用单元格语义。只有 <br> 的单元格仍包含可编辑的行。
     let mut builder = Builder {
         source: text,
+        options: parse_options,
         ..Builder::default()
     };
+    builder.step(Event::Start(Tag::Table(Vec::new())), 0..text.len());
     for (event, range) in events() {
+        let event = match event {
+            Event::Start(Tag::Paragraph) => Event::Start(Tag::TableCell),
+            Event::End(TagEnd::Paragraph) => Event::End(TagEnd::TableCell),
+            other => other,
+        };
         builder.step(event, range);
     }
-    let [Block::Paragraph(inline)] = builder.root.as_slice() else {
+    let Some(super::Container::Table(_, _, cells, _)) = builder.stack.pop() else {
+        return verbatim(text, insert.map(|text| (caret, text)), Some);
+    };
+    let [inline] = cells.as_slice() else {
         return verbatim(text, insert.map(|text| (caret, text)), Some);
     };
     let lines = Lines::strip(text, false);
@@ -181,7 +192,7 @@ fn reveal_table_cell_with(
         text,
         0..text.len(),
         0,
-        inline.source,
+        0,
         inline,
         Some(caret),
         insert.map(|text| (caret, text)),
@@ -776,6 +787,7 @@ impl Lines {
             // 不显示生成的文字。
             let own = !generated.trim().is_empty();
             let gap_start = gap.start;
+            let gap_end = gap.end;
             let shown = out.gap(plain, gap, &elements, caret, own, self, hide_syntax);
             let image = generated.contains(super::IMAGE_MARK);
             if !(shown && own) || image {
@@ -786,7 +798,12 @@ impl Lines {
                         .map_or(gap_start, |e| e.range.start);
                     out.map.push(out.text.len(), self.to_text(img_src), 0);
                 }
+                let break_end =
+                    generated.ends_with('\n') && inline.map.char_source(made.end).is_some();
                 out.copy(inline, made, None, &elements, caret, hide_syntax);
+                if break_end {
+                    out.map.push(out.text.len(), self.to_text(gap_end), 0);
+                }
             }
         };
         for (at, raw_src, len) in inline.map.iter_spans() {

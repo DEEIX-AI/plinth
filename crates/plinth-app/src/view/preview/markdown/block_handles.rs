@@ -200,7 +200,7 @@ pub(super) fn prepare(
         return None;
     };
     let rope = doc.text().rope()?;
-    if !app.preview.markdown.is_checked(doc.revision) || parsed.len != rope.len_bytes() {
+    if !app.preview.markdown.is_checked(doc) || parsed.len != rope.len_bytes() {
         // 解析与原文版本追平前先保持已有命中框或等待下一帧，防止偏移错乱。
         return None;
     }

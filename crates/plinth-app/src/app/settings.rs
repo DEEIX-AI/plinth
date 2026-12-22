@@ -656,7 +656,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 标准桌面构建的开发者模式只控制性能面板，不开放主题编辑。
+    /// 标准桌面构建的开发者模式控制性能面板和排版标尺，不开放主题编辑。
     fn theme_tools_enabled(&self) -> bool {
         #[cfg(test)]
         if self.settings.test_theme_tools {

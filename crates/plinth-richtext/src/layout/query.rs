@@ -388,6 +388,15 @@ impl Laid {
         end.or(empty)
     }
 
+    /// 可见空段行框的顶边，包含列表内空段，相对于内容原点。
+    pub fn blank_row_tops(&self, band: std::ops::Range<f32>) -> impl Iterator<Item = f32> + '_ {
+        let (y, h) = line_box(self.body_line.above, self.key.base);
+        let center = y + h * 0.5;
+        self.blanks
+            .visible_centers(band.start + center - self.body_line.height()..band.end + center)
+            .map(move |c| c - center)
+    }
+
     /// Position and hit height of an explicit blank row.
     pub fn blank_point(&self, source: usize) -> Option<Point> {
         self.blanks.point(source, self.key.base, self.pad)

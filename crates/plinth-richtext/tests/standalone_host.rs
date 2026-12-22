@@ -90,6 +90,13 @@ impl Harness {
     }
 
     fn layout(&mut self, preedit: &str) {
+        let laid = self.render(preedit, None);
+        self.session.mount_view(laid);
+    }
+
+    // Feed identical content, cursor, IME and style into both layout paths.
+    // A requested incremental render must actually patch, never silently rebuild.
+    fn render(&mut self, preedit: &str, mut previous: Option<Laid>) -> Laid {
         self.serial += 1;
         let key = self.key();
         let parsed = self.session.parsed.as_ref().unwrap().clone();
@@ -125,6 +132,18 @@ impl Harness {
                 base_embeds_rev: 0,
                 source_drawer: None,
             };
+            if let Some(mut laid) = previous.take() {
+                let near = Near {
+                    rows: (0.0, 520.0),
+                    blocks: std::iter::once(0..parsed.blocks.len().min(NEAR_BLOCKS)).collect(),
+                };
+                let wanted = laid
+                    .patch_edited(input, frame, &parsed, serial, live.as_ref(), near)
+                    .expect("expected incremental layout");
+                assert!(wanted.is_empty());
+                out = Some(laid);
+                return;
+            }
             let (mut laid, wanted) = Laid::build(
                 input,
                 frame,
@@ -140,7 +159,7 @@ impl Harness {
             laid.place(PAD, PAD, None);
             out = Some(laid);
         });
-        self.session.mount_view(out.unwrap());
+        out.unwrap()
     }
 
     fn apply(&mut self, tx: Transaction) {
@@ -624,48 +643,20 @@ fn standalone_host_incremental_settle_patch_and_ime_preedit() {
     );
 
     // Patch edited block in-place while also attaching IME composition preedit text.
-    let mut laid = host.session.unmount_view().unwrap();
-    let key = host.key();
-    let parsed = host.session.parsed.as_ref().unwrap().clone();
-    let live = host.live_leaf();
-    let colors = Colors::new(key.text, Color::hex(0x707070), Color::hex(0x3574f0), false);
-    let mut patched = false;
-    host.renderer.draw(|frame| {
-        let token = |_| Color::hex(0x005cc5);
-        let image_path = |_: &str| None;
-        let input = LayoutInput {
-            paragraph_starts: &[],
-            style: &TypesetStyle::BUILTIN,
-            rope: Some(&host.rope),
-            preedit: "zhongwen",
-            surface: key.background,
-            accent: Color::hex(0x3574f0),
-            colors,
-            dark: false,
-            token: &token,
-            images: &(),
-            image_path: &image_path,
-            memo: &mut host.memo,
-            toggled: &host.toggled,
-            editable: true,
-            checked: true,
-            properties: None,
-            decorations: Some(&host.session.decorations),
-            table_widths: None,
-            table_widths_rev: 0,
-            base_embeds: None,
-            base_embeds_rev: 0,
-            source_drawer: None,
-        };
-        let near = Near {
-            rows: (0.0, 520.0),
-            blocks: std::iter::once(0..parsed.blocks.len().min(NEAR_BLOCKS)).collect(),
-        };
-        patched = laid
-            .patch_edited(input, frame, &parsed, 99, live.as_ref(), near)
-            .is_some();
-    });
-    assert!(patched);
+    let old = host.session.unmount_view().unwrap();
+    let laid = host.render("zhongwen", Some(old));
+    host.memo = Memo::default();
+    let fresh = host.render("zhongwen", None);
+    assert_eq!(laid.full_text(), fresh.full_text());
+    assert_eq!(laid.tops(), fresh.tops());
+    assert_eq!(laid.height(), fresh.height());
+    for at in 0..=host.rope.len_bytes() {
+        assert_eq!(
+            laid.caret_point(at),
+            fresh.caret_point(at),
+            "source byte {at}"
+        );
+    }
     assert_source_lookup(&laid, host.rope.len_bytes());
     assert!(laid.has_preedit());
     assert!(

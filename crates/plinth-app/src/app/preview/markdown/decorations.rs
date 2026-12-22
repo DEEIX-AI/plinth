@@ -23,7 +23,7 @@ impl App {
             return;
         };
         let (doc_id, doc_rev) = (doc.id, doc.revision);
-        if self.preview.markdown.doc != Some(doc_id) {
+        if self.preview.markdown.session.doc_id != Some(doc_id) {
             return;
         }
         // 1. 先按精确顺序字节替换步骤推进已有的持久装饰（批注、AI 原位预览、块级挂件等）；
@@ -91,7 +91,7 @@ impl App {
 
         // 1b. 当前解析结果已追上文档版本时，确保展开的源码抽屉仍严格落在单个顶层块内，
         // 避免拆块/删除后进入「幽灵打开态」。
-        if self.preview.markdown.checked == Some(doc_rev)
+        if self.preview.markdown.is_checked(doc)
             && self
                 .preview
                 .markdown
@@ -198,12 +198,10 @@ impl App {
 
         // 3. 同步断链诊断层（`DecorationLayer::Diagnostic`）：仅在解析结果追上当前版本时重算，
         // 异步重解析期间保留上一步 `ChangeMap` 映射后的锚点。
-        if self.preview.markdown.checked == Some(doc_rev)
-            && self.preview.markdown.session.parsed.is_some()
-        {
+        if self.preview.markdown.is_checked(doc) && self.preview.markdown.session.parsed.is_some() {
             let diag_key = Some((
                 doc_id,
-                self.preview.markdown.parse_serial,
+                self.preview.markdown.session.parse_serial,
                 self.preview.markdown.links.generation,
                 color_bits(self.palette.error),
             ));

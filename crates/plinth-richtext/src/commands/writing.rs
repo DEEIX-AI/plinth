@@ -877,6 +877,54 @@ pub fn inline_link_active(segments: &[(String, Range<usize>)]) -> bool {
     )
 }
 
+/// 直接在触发词所在行规划替换，避免先删触发词再读一次已更改的文档。
+pub fn plan_snippet(
+    rope: &Rope,
+    trigger: Range<usize>,
+    body: &str,
+    inline: bool,
+    crlf: bool,
+) -> Option<EditPlan> {
+    if trigger.start > trigger.end || trigger.end > rope.len_chars() {
+        return None;
+    }
+    let mut replace = trigger;
+    let mut insert = String::new();
+    if !inline {
+        let line = rope.char_to_line(replace.start);
+        let start = rope.line_to_char(line);
+        let end = line_end(rope, line);
+        if replace.end > end {
+            return None;
+        }
+        let prefix = rope.slice(start..replace.start);
+        let suffix = rope.slice(replace.end..end);
+        if prefix
+            .chars()
+            .chain(suffix.chars())
+            .all(char::is_whitespace)
+        {
+            replace.start = start;
+        } else {
+            // 保留触发词两侧的正文，在它下方新起一段。
+            insert.extend(suffix.chars());
+            insert.push_str("\n\n");
+        }
+        replace.end = end;
+    }
+    let expanded = expand_snippet(&body.replace("\r\n", "\n").replace('\r', "\n"));
+    let caret_byte = insert.len() + expanded.caret_byte;
+    insert.push_str(&expanded.text);
+    let caret = replace.start + chars_in(&insert, caret_byte, crlf);
+    Some(EditPlan {
+        replace,
+        insert,
+        selection: Selection::point(caret),
+        paste: true,
+        slide: false,
+    })
+}
+
 /// 光标占位符 `\u{1}`，用于内部与 `/` 片段模板展开。
 pub const SNIPPET_CARET_MARKER: char = '\u{1}';
 

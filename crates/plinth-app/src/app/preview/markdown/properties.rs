@@ -172,11 +172,7 @@ impl App {
         }
         let doc = self.editor.active()?;
         let md = &self.preview.markdown;
-        let parsed = md
-            .session
-            .parsed
-            .as_ref()
-            .filter(|_| md.doc == Some(doc.id) && md.checked == Some(doc.revision))?;
+        let parsed = md.session.parsed.as_ref().filter(|_| md.is_checked(doc))?;
         let (end, _) = parsed.properties.as_ref()?;
         let rope = doc.text().rope()?;
         let start = parsed
@@ -1106,51 +1102,11 @@ impl App {
     }
 
     fn apply_native_property_import(&mut self, plan: properties::HeaderImportPlan) -> bool {
-        use plinth_core::{Change, EditKind, Selection, Transaction};
-        use plinth_richtext::{ByteOffset, SourceBridge};
-        let Some(doc) = self
-            .editor
-            .active_mut()
-            .filter(|doc| doc.readonly_reason().is_none())
-        else {
-            return false;
-        };
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        let start = SourceBridge::to_char(rope, ByteOffset(plan.replace.start)).0;
-        let end = SourceBridge::to_char(rope, ByteOffset(plan.replace.end)).0;
-        if !doc.fits_edit(start, end) {
+        if !self.apply_property_patch(plan.replace, plan.insert) {
             return false;
         }
-        let inserted = plan.insert.chars().count();
-        let map = |pos| {
-            if pos >= end {
-                pos + inserted - (end - start)
-            } else if pos >= start {
-                start + inserted
-            } else {
-                pos
-            }
-        };
-        let before = doc.selection;
-        let after = Selection::new(map(before.anchor), map(before.head));
-        let change = Change {
-            start,
-            removed: rope.slice(start..end).to_string(),
-            inserted: plan.insert,
-        };
-        doc.collapse_selections();
-        doc.apply(Transaction::new(
-            vec![change],
-            before,
-            after,
-            EditKind::Other,
-        ));
         self.set_property_panel_open(true);
-        self.invalidate_property_panel();
         self.relayout();
-        self.request_redraw();
         true
     }
 
@@ -1169,43 +1125,38 @@ impl App {
             })
     }
 
+    /// 面板编辑只迁移正文选区，不把光标或视口带到 YAML 区域。
     fn apply_property_patch(&mut self, span: std::ops::Range<usize>, replacement: String) -> bool {
-        let Some(doc) = self.editor.active() else {
+        let Some(doc) = self.editor.active_mut() else {
             return false;
         };
-        if doc.text().rope().is_none() {
+        let Some(rope) = doc.text().rope() else {
             return false;
-        }
+        };
         if !span.is_empty() || !replacement.is_empty() {
-            let replaced = replacement.bytes().filter(|&b| b == b'\n').count();
-            let inserted =
-                replacement.chars().count() + replaced * (doc.line_ending.as_str().len() - 1);
-            let command = plinth_editor::Command::Paste(replacement);
-            if doc.edit_blocked(&command).is_some() {
-                return false;
-            }
-            let doc = self.editor.active_mut().unwrap();
-            let rope = doc.text().rope().unwrap();
             let range = rope.byte_to_char(span.start)..rope.byte_to_char(span.end);
-            let prior = doc.selection;
-            let original = range.len();
-            let pos = range.start;
-            doc.collapse_selections();
-            doc.selection = plinth_core::Selection::new(range.start, range.end);
-            self.run_note_property_patch(command);
-            let mapped = |p: usize| {
-                if p >= range.end {
-                    p + inserted - original
-                } else if p >= pos {
-                    pos + inserted
+            let lines = rope.len_lines();
+            let Ok(mut tx) = doc.literal_replacement(range.clone(), &replacement) else {
+                return false;
+            };
+            // 用统一行尾后的实际落点计算偏移，保留反向选区。
+            let end = tx.after.head;
+            let map = |pos: usize| {
+                if pos < range.start {
+                    pos
                 } else {
-                    p
+                    end + pos.saturating_sub(range.end)
                 }
             };
-            if let Some(doc) = self.editor.active_mut() {
-                doc.selection =
-                    plinth_core::Selection::new(mapped(prior.anchor), mapped(prior.head));
+            tx.after = plinth_core::Selection::new(map(tx.before.anchor), map(tx.before.head));
+            if doc.apply_planned_edit([tx], []).is_err() {
+                return false;
             }
+            if doc.text().rope().is_some_and(|r| r.len_lines() != lines) {
+                self.relayout();
+            }
+            self.reset_blink();
+            self.request_redraw();
         }
         self.invalidate_property_panel();
         true

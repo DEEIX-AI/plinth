@@ -553,13 +553,22 @@ fn edge_pull_never_changes_the_saved_reading_position() {
     paint(&mut app);
     assert_eq!(app.preview.markdown.scroll(), 0.0);
     let moved = y + app.edge_offset(ScrollTarget::Markdown);
-    assert_eq!(app.preview.markdown.offset_at(x, moved), Some(1));
+    assert_eq!(
+        app.preview.markdown.offset_at(x, moved),
+        Some(plinth_richtext::VisualOffset(1))
+    );
     app.on_wheel_event(pixel(-280.0), TouchPhase::Moved);
     assert!(app.preview.markdown.scroll() > 0.0);
     // 新输入已经改变逻辑位置，下一帧提交前仍应命中屏幕上看到的字。
-    assert_eq!(app.preview.markdown.offset_at(x, moved), Some(1));
+    assert_eq!(
+        app.preview.markdown.offset_at(x, moved),
+        Some(plinth_richtext::VisualOffset(1))
+    );
     paint(&mut app);
-    assert_ne!(app.preview.markdown.offset_at(x, moved), Some(1));
+    assert_ne!(
+        app.preview.markdown.offset_at(x, moved),
+        Some(plinth_richtext::VisualOffset(1))
+    );
     assert_eq!(app.edge_offset(ScrollTarget::Markdown), 0.0);
     app.config.ui_animations = Some(false);
     app.on_wheel_event(pixel(500.0), TouchPhase::Started);

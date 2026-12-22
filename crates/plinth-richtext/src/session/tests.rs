@@ -82,6 +82,12 @@ fn session_parse_lifecycle_and_line_breaks_stay_consistent() {
     assert_eq!(session.checked_revision, Some(3));
     assert_eq!(session.parse_serial, serial_after_reset + 1);
 
+    // 相同的开关不应丢弃刚提交的快照，也不触发额外的排版。
+    assert!(!session.set_parse_options(markdown::ParseOptions::default()));
+    assert!(session.parsed.is_some());
+    assert_eq!(session.checked_revision, Some(3));
+    assert_eq!(session.parse_serial, serial_after_reset + 1);
+
     session.commit_reparse(4);
     assert_eq!(session.checked_revision, Some(4));
     assert_eq!(session.parse_serial, serial_after_reset + 2);
@@ -91,6 +97,8 @@ fn session_parse_lifecycle_and_line_breaks_stay_consistent() {
     assert_eq!(session.parse_serial, serial_after_reset + 3);
 
     session.set_preserve_line_breaks(true);
+    assert!(session.parsed.is_none());
+    assert_eq!(session.parse_serial, serial_after_reset + 4);
     session.dispatch(SessionInput::Settle {
         rope: &Rope::from_str("first\nsecond\n"),
         edit: None,
@@ -102,7 +110,41 @@ fn session_parse_lifecycle_and_line_breaks_stay_consistent() {
             true
         ))
     );
-    assert_eq!(session.parse_serial, serial_after_reset + 4);
+    assert_eq!(session.parse_serial, serial_after_reset + 5);
+}
+
+#[test]
+fn changed_options_apply_to_the_whole_document_on_the_next_edit() {
+    let mut session = DocumentSession::<u64>::default();
+    let before = "甲\n乙\n\n末段\n";
+    let after = "甲\n乙\n\n末段字\n";
+    session.commit_parsed(1, Some(markdown::parse(before)));
+    session.set_preserve_line_breaks(true);
+    assert_eq!(session.checked_revision, None);
+    let at = before.trim_end().len();
+    session.dispatch(SessionInput::Settle {
+        rope: &Rope::from_str(after),
+        edit: Some((
+            ByteOffset::range(at..at),
+            ByteOffset::range(at..at + "字".len()),
+        )),
+    });
+    assert_eq!(
+        session.parsed.as_deref(),
+        Some(&markdown::parse_with_line_breaks(after, true))
+    );
+}
+
+#[test]
+fn settling_without_a_revision_cannot_certify_the_last_host_revision() {
+    let mut session = DocumentSession::<u64>::default();
+    session.commit_parsed(7, Some(markdown::parse("甲")));
+    session.dispatch(SessionInput::Settle {
+        rope: &Rope::from_str("乙"),
+        edit: None,
+    });
+    assert_eq!(session.checked_revision, None);
+    assert_eq!(session.parsed.as_deref(), Some(&markdown::parse("乙")));
 }
 
 #[test]

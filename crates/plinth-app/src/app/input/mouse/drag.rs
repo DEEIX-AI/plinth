@@ -80,6 +80,12 @@ impl App {
         let prev_header_tools = self.closed_header_tools_present();
         let prev_terminal_hover = self.terminal_button_present();
         self.pointer.mouse = (x, y);
+        if self.markdown_layout_guides()
+            && (self.preview.markdown.area.contains(x, y)
+                || prev_pointer.is_some_and(|(px, py)| self.preview.markdown.area.contains(px, py)))
+        {
+            self.request_redraw();
+        }
         if self.markdown_focus() && (y <= TOP_BAR_END + 12.0) != prev_top {
             self.request_redraw();
         }

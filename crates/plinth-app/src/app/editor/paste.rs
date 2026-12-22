@@ -55,16 +55,13 @@ impl App {
     /// Markdown 中网址、图片网址和表格单元格按 [`App::markdown_paste`] 改写。
     fn apply_paste_plan(&mut self, plan: plinth_richtext::clipboard::PastePlan) {
         if plan.replace_before > 0 {
-            if let Some(doc) = self.editor.active_mut()
+            if let Some(doc) = self.editor.active()
                 && let Some(rope) = doc.text().rope()
             {
-                let from_byte = rope.char_to_byte(doc.selection.from().min(rope.len_chars()));
-                let start_char = rope.byte_to_char(from_byte.saturating_sub(plan.replace_before));
-                let end_char = doc.selection.to();
-                doc.collapse_selections();
-                doc.selection = plinth_core::Selection::new(start_char, end_char);
+                let from = rope.char_to_byte(doc.selection.from().min(rope.len_chars()));
+                let start = rope.byte_to_char(from.saturating_sub(plan.replace_before));
+                self.paste_markdown_range(start..doc.selection.to(), plan.text);
             }
-            self.run_source_edit(Command::Paste(plan.text));
         } else {
             self.run(Command::Paste(plan.text));
         }
