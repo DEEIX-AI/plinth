@@ -690,7 +690,7 @@ impl App {
                 if self
                     .editor
                     .document(id)
-                    .is_some_and(|doc| doc.save_confirmation() == confirmation)
+                    .is_some_and(|doc| confirmation.matches(doc))
                 {
                     self.answer_overwrite(id, choice);
                 } else if matches!(choice, OverwriteChoice::Overwrite) {
@@ -698,9 +698,11 @@ impl App {
                 }
             }
             UserEvent::RecreateDeleted(confirmation) => {
-                if self.editor.document(confirmation.id).is_some_and(|doc| {
-                    doc.is_deleted_on_disk() && doc.save_confirmation() == confirmation
-                }) {
+                if self
+                    .editor
+                    .document(confirmation.id)
+                    .is_some_and(|doc| doc.is_deleted_on_disk() && confirmation.matches(doc))
+                {
                     self.recreate_deleted(confirmation.id);
                 }
             }

@@ -141,7 +141,7 @@ impl App {
         }
         doc.set_disk_deleted(true);
         let name = doc.name().into_owned();
-        let confirmation = doc.save_confirmation();
+        let confirmation = Arc::new(doc.save_confirmation());
         self.request_redraw();
 
         if self.window.handle.is_some() {
@@ -614,7 +614,7 @@ impl App {
         if !doc.check_overwrite() {
             return false;
         }
-        let confirmation = doc.save_confirmation();
+        let confirmation = Arc::new(doc.save_confirmation());
         let name = doc.name().into_owned();
         self.request_redraw();
 

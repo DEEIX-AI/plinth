@@ -296,9 +296,9 @@ pub enum UserEvent {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     NewWindow,
     /// 保存磁盘上已被修改的文档时，提示框上选择了是否覆盖。
-    Overwrite(plinth_editor::SaveConfirmation, OverwriteChoice),
+    Overwrite(Arc<plinth_editor::SaveConfirmation>, OverwriteChoice),
     /// 确认重建已从磁盘删除的文件。
-    RecreateDeleted(plinth_editor::SaveConfirmation),
+    RecreateDeleted(Arc<plinth_editor::SaveConfirmation>),
     /// 用户确认放弃未保存的修改，按指定编码重新打开文档。
     ReopenEncoding(DocumentId, plinth_editor::Encoding),
     /// 后台完成了一张图片的解码，或一个 SVG 的绘制。

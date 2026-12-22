@@ -82,7 +82,7 @@ fn an_overwrite_prompt_cannot_be_reused_after_another_comparison_or_edit() {
         let id = app.editor.active().unwrap().id;
         assert!(app.confirm_overwrite(id));
         let answer = UserEvent::Overwrite(
-            app.editor.active().unwrap().save_confirmation(),
+            app.editor.active().unwrap().save_confirmation().into(),
             OverwriteChoice::Overwrite,
         );
         if edit_local {
@@ -114,14 +114,14 @@ fn a_recreate_confirmation_expires_on_further_edits_or_moves() {
     let confirmation = doc.save_confirmation();
     assert!(doc.is_deleted_on_disk());
     app.run(Command::Insert("again ".into()));
-    app.handle_event(UserEvent::RecreateDeleted(confirmation));
+    app.handle_event(UserEvent::RecreateDeleted(confirmation.into()));
     assert!(!note.exists());
     let next = note.with_file_name("moved.md");
     let doc = app.editor.document_mut(id).unwrap();
     let confirmation = doc.save_confirmation();
     doc.moved_to(next.clone());
     doc.set_disk_deleted(true);
-    app.handle_event(UserEvent::RecreateDeleted(confirmation));
+    app.handle_event(UserEvent::RecreateDeleted(confirmation.into()));
     assert!(!next.exists() && !note.exists());
     assert!(app.editor.active().unwrap().is_dirty());
 }
