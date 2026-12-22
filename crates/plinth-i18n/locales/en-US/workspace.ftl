@@ -652,33 +652,6 @@ workspace-drop-file-ask-detail = You can change the default behavior in Settings
 workspace-drop-file-insert-link = Insert Relative Link
 workspace-drop-file-open = Open File
 
-workspace-unused-images-no-scope = Open a workspace folder or saved Markdown note first
-workspace-unused-images-incomplete = Some notes, folders or images could not be read. Cleanup stopped. Check permissions, offline files and text encoding, then try again.
-workspace-unused-image-changed = The image changed. It was left in place.
-workspace-unused-images-changed = The list of unused images or the workspace changed. No images were removed. Scan again.
-workspace-unused-images-none = No unused local images found
-workspace-unused-images-none-skipped-shared = No safely removable images found ({ $count ->
-        [one] { $count } image
-       *[other] { $count } images
-    } in shared attachment folders skipped to prevent accidental deletion)
-workspace-unused-images-skipped-shared-note = Skipped { $count ->
-        [one] { $count } image
-       *[other] { $count } images
-    } in shared attachment folders to prevent accidental deletion.
-workspace-unused-images-confirm = Move { $count ->
-        [one] { $count } unused image
-       *[other] { $count } unused images
-    } to Trash?
-workspace-unused-images-workspace-confirm = Move { $count ->
-        [one] { $count } unused image
-       *[other] { $count } unused images
-    } to the workspace .trash/ folder?
-workspace-unused-images-detail = Only images in the scanned folder will be moved. Cancel if notes elsewhere also use these images.
-    Total size: { $size }
-
-    { $list }
-workspace-unused-images-more = and { $count } more
-
 workspace-picker-themes = { $count ->
         [one] { $count } theme
        *[other] { $count } themes

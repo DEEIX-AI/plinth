@@ -61,9 +61,9 @@ fn delayed_download_tracks_surrounding_edits_and_preserves_cursors() {
     assert_eq!(doc.selection.head, expected.chars().count());
     assert_eq!(doc.extra_selections(), &[Selection::point(1)]);
     assert_eq!(fs::read(folder.join("trip.png")).unwrap(), b"test");
-    assert!(app.find_unused_images().unwrap().1.is_empty());
     app.run(Command::Undo);
     assert_eq!(text(&app), format!("前言🌲 {IMAGE}\n继续输入"));
+    assert_eq!(fs::read(folder.join("trip.png")).unwrap(), b"test");
 }
 
 #[test]
@@ -223,7 +223,6 @@ fn adjacent_pastes_can_finish_out_of_order_without_overwriting_each_other() {
     assert_eq!(text(&app), "![图](img/trip-1.png)![图](img/trip.png)");
     assert_eq!(fs::read(folder.join("trip.png")).unwrap(), b"second");
     assert_eq!(fs::read(folder.join("trip-1.png")).unwrap(), b"test");
-    assert!(app.find_unused_images().unwrap().1.is_empty());
 }
 
 #[test]

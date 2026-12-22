@@ -541,21 +541,6 @@ workspace-drop-file-ask-detail = 可在「设置 → 工作区 → 向正文拖�
 workspace-drop-file-insert-link = 插入相对链接
 workspace-drop-file-open = 直接打开
 
-workspace-unused-images-no-scope = 请先打开工作区文件夹或已保存的 Markdown 笔记
-workspace-unused-images-incomplete = 无法完整读取笔记、目录或图片，已停止清理。请检查文件权限、云端文件下载状态和笔记编码后重试。
-workspace-unused-image-changed = 图片已变化，已保留该文件。
-workspace-unused-images-changed = 图片引用或清理范围已变化，本次未清理。请重新扫描。
-workspace-unused-images-none = 未发现未被引用的本地图片
-workspace-unused-images-none-skipped-shared = 未发现可安全清理的图片（已跳过共用附件目录中的 { $count } 张图片以避免误删）
-workspace-unused-images-skipped-shared-note = 已跳过共用附件目录中的 { $count } 张图片以避免误删。
-workspace-unused-images-confirm = 要将 { $count } 张未使用的本地图片移到废纸篓吗？
-workspace-unused-images-workspace-confirm = 要将 { $count } 张未使用的本地图片移到工作区 .trash/ 吗？
-workspace-unused-images-detail = 仅清理扫描目录内的图片。若其他目录的笔记也在用这些图片，请取消清理。
-    共计 { $size }
-
-    { $list }
-workspace-unused-images-more = 另有 { $count } 张
-
 workspace-picker-themes = { $count } 个主题
 workspace-picker-themes-placeholder = 输入主题名称…
 workspace-picker-no-matching-themes = 无匹配的主题

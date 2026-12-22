@@ -162,7 +162,7 @@ impl App {
                 self.permanent_delete_ready(plan.capture());
             }
         } else if !self.confirm_delete_on() {
-            self.execute_delete(plan, |_| Ok(()));
+            self.execute_delete(plan);
         } else {
             self.show_delete_prompt(plan);
         }
@@ -203,7 +203,7 @@ impl App {
             self.config.confirm_delete = Some(false);
             self.save_config();
         }
-        self.execute_delete(plan, |_| Ok(()));
+        self.execute_delete(plan);
     }
 
     fn delete_prompt(&self, plan: &DeletePlan) -> (String, String, String) {
@@ -264,34 +264,7 @@ impl App {
         (message, detail.to_string(), button.to_string())
     }
 
-    /// 图片清理保留工作区回收站偏好，但不能用清理确认代替永久删除确认。
-    pub(in crate::app) fn image_trash_destination(&self) -> TrashDestination {
-        match self.trash_destination() {
-            Permanent => SystemTrash,
-            other => other,
-        }
-    }
-
-    pub(in crate::app) fn trash_checked_images(
-        &mut self,
-        paths: Vec<PathBuf>,
-        check: impl Fn(&Path) -> io::Result<()> + Send + 'static,
-    ) {
-        let Some(plan) = self.delete_plan(paths, self.image_trash_destination()) else {
-            return;
-        };
-        if plan.destination == Permanent {
-            self.notify(NoticeKind::Warning, t!("workspace-unused-images-changed"));
-            return;
-        }
-        self.execute_delete(plan, check);
-    }
-
-    fn execute_delete(
-        &mut self,
-        plan: DeletePlan,
-        check: impl Fn(&Path) -> io::Result<()> + Send + 'static,
-    ) {
+    fn execute_delete(&mut self, plan: DeletePlan) {
         if self.tasks.deleting {
             self.flash(t!("common-trash-in-progress"));
             return;
@@ -322,7 +295,6 @@ impl App {
                         .as_ref()
                         .map_err(|error| io::Error::other(error.clone()))
                         .and_then(|_| check_parent(&root, &path))
-                        .and_then(|()| check(&path))
                         .and_then(|()| match destination {
                             Permanent => {
                                 if Some(DeleteVersion::read(&path)?) != confirmed {

@@ -618,7 +618,8 @@ fn language_pack_is_a_reviewed_l0_resource_and_survives_zip() {
         assert!(pkg.can_activate() && pkg.grant.is_none() && pkg.warnings.is_empty());
         let (lang, coverage) = &pkg.localizations[0];
         assert_eq!(lang.locale, tag);
-        assert!(coverage.translated >= 832 && coverage.translated <= coverage.total);
+        // The 0.2.2 packs contain 832 messages, including one retired image command.
+        assert!(coverage.translated >= 831 && coverage.translated <= coverage.total);
         assert_eq!(*total.get_or_insert(coverage.total), coverage.total);
         assert!(coverage.unknown.is_empty());
     }

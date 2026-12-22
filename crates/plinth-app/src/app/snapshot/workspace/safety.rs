@@ -1,4 +1,4 @@
-//! 附加工作区的文件写入、引用与清理边界。
+//! 附加工作区的文件写入与引用边界。
 
 use super::*;
 
@@ -96,31 +96,25 @@ fn attached_relocation_scans_and_locks_only_its_owner() {
 }
 
 #[test]
-fn attached_cleanup_scans_cross_folder_references_and_rechecks_scope() {
-    let (mut app, a, b) = attached_workspace("cleanup-owner");
+fn removing_the_last_image_link_leaves_workspace_files_in_place() {
+    use plinth_editor::Command;
+
+    let (mut app, a, b) = attached_workspace("keep-images");
     let image = a.join("kept.png");
-    std::fs::write(&image, b"img").unwrap();
-    std::fs::write(b.join("note.md"), "![img](../A/kept.png)").unwrap();
-    assert!(app.find_unused_images().unwrap().1.is_empty());
-    std::fs::write(b.join("note.md"), "").unwrap();
-    assert_eq!(
-        app.find_unused_images().unwrap().1,
-        std::slice::from_ref(&image)
-    );
-    let plan = app.image_cleanup_plan().unwrap();
-    app.editor.workspace.as_mut().unwrap().remove_folder(&b);
-    app.confirm_unused_images(plan);
-    assert!(image.exists());
-    app.add_folder(&b);
-    let huge = b.join("huge.md");
-    std::fs::File::create(&huge)
-        .unwrap()
-        .set_len((4 << 20) + 1)
-        .unwrap();
-    assert!(app.find_unused_images().is_err());
-    std::fs::remove_file(huge).unwrap();
-    app.open_path(&b.join("note.md"));
-    assert_eq!(app.find_unused_images().unwrap().0, b);
+    let photo = b.join("photo.jpg");
+    std::fs::write(&image, b"linked").unwrap();
+    std::fs::write(&photo, b"never linked").unwrap();
+    let note = b.join("note.md");
+    std::fs::write(&note, "![img](../A/kept.png)").unwrap();
+    app.trash = |_| panic!("editing a link must not trash files");
+    app.open_path(&note);
+    let id = app.editor.active().unwrap().id;
+    app.run(Command::SelectAll);
+    app.run(Command::Backspace { word: false });
+    assert!(app.save_document(id, None));
+    assert!(std::fs::read(note).unwrap().is_empty());
+    assert_eq!(std::fs::read(image).unwrap(), b"linked");
+    assert_eq!(std::fs::read(photo).unwrap(), b"never linked");
 }
 
 #[test]

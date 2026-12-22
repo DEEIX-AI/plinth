@@ -1390,9 +1390,6 @@ pub(super) fn notebook_workspace_entries(
     menu.push(MenuEntry::Item(MenuCommand::AddNotebookWorkspace, true));
     menu.push(MenuEntry::Separator);
     menu.push(MenuEntry::Item(MenuCommand::Reveal, has_workspace_root));
-    if has_workspace_root {
-        menu.push(MenuEntry::Item(MenuCommand::CleanUnusedImages, true));
-    }
     menu.push(MenuEntry::Separator);
     menu.push(MenuEntry::Item(MenuCommand::NewManagedWorkspace, true));
     menu.push(MenuEntry::Item(MenuCommand::ManageWorkspaces, true));

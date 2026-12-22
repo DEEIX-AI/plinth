@@ -58,7 +58,6 @@ impl Action {
             SyncWorkspace => "Sync Workspace Now",
             PageSetup => "Page Setup",
             Print => "Print",
-            CleanUnusedImages => "Clean Up Unused Local Images",
             CloseTab => "Close Editor",
             CloseOtherTabs => "Close Other Editors",
             CloseAllTabs => "Close All Editors",
