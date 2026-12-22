@@ -949,6 +949,8 @@ impl App {
         {
             if now >= at {
                 renderer.make_idle_purgeable();
+                // 合成器可能还在读上一帧。即使之后没有重绘，也要唤醒重试。
+                earliest(&mut wake, renderer.purgeable_at());
             } else {
                 earliest(&mut wake, Some(at));
             }
