@@ -3,6 +3,8 @@ use super::*;
 use plinth_editor::{Changes, Command};
 use std::fs;
 
+mod comparison;
+
 fn open_note(tag: &str) -> (App, PathBuf) {
     let dir = plinth_config::files::canonicalize(sample_folder(tag)).unwrap();
     let note = dir.join("note.md");
@@ -125,7 +127,7 @@ fn a_superseded_reload_still_identifies_the_saved_copy() {
         .rereads
         .results
         .0
-        .send((id, ticket, DiskBack::Taken(read, Some(receipt))))
+        .send((id, ticket, DiskBack::Taken(read, Some(receipt), None)))
         .unwrap();
     app.poll_rereads();
     assert!(app.active_conflict().is_some());

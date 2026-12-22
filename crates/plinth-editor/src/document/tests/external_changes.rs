@@ -10,6 +10,19 @@ fn edited(tag: &str) -> (Document, PathBuf) {
 }
 
 #[test]
+fn recreate_losing_to_another_writer_returns_to_conflict_with_the_draft_intact() {
+    let (mut doc, note) = edited("io-recreate-conflict");
+    fs::remove_file(&note).unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Deleted);
+    fs::write(&note, b"new owner").unwrap();
+    assert!(doc.recreate().is_err());
+    assert_eq!(fs::read(&note).unwrap(), b"new owner");
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "mine base");
+    assert!(doc.is_dirty() && doc.in_conflict());
+    assert!(!doc.is_deleted_on_disk());
+}
+
+#[test]
 fn denied_offline_or_placeholder_is_never_a_deletion_or_a_content_change() {
     use crate::{DiskCheck, DiskSync};
     let (mut doc, path) = edited("io-inaccessible");

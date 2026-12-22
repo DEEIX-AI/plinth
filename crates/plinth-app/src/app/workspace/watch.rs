@@ -38,7 +38,11 @@ pub(crate) enum DiskBack {
     /// 按用户选择的编码读到的文件内容，交给 `Document::finish_reopen_with_encoding`。
     Reencoded(EncodingRead),
     /// 「使用磁盘版本」读到的内容和比较结果，交给 `Document::finish_take_disk_version`。
-    Taken(DiskTaken, Option<plinth_editor::SavedCopy>),
+    Taken(
+        DiskTaken,
+        Option<plinth_editor::SavedCopy>,
+        Option<crate::app::diff::ReviewTab>,
+    ),
 }
 
 /// 在后台检查、重读被其他程序修改过的文件。
@@ -116,6 +120,31 @@ impl App {
         self.index_folder();
     }
 
+    /// 单文件窗口没有工作区监视器。进入比较页后，继续监视原稿对应的路径。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn watch_single_file(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        let path = self.editor.active().and_then(|tab| {
+            let source = match tab.diff.as_ref().and_then(|diff| diff.conflict.as_ref()) {
+                Some(review) => self.editor.document(review.source.id)?,
+                None if self.window.standalone_doc => tab,
+                None => return None,
+            };
+            source.path.as_ref()
+        });
+        let path = path.filter(|p| {
+            !plinth_backend::is_remote(p)
+                && !self
+                    .disk
+                    .watcher
+                    .iter()
+                    .chain(&self.disk.extra_watchers)
+                    .any(|watcher| p.starts_with(watcher.root()))
+        });
+        if self.disk.single_watch.as_ref().map(|(p, _)| p) != path {
+            self.disk.single_watch = path.map(|p| (p.clone(), Watcher::start_file(p, wake).ok()));
+        }
+    }
+
     /// 记录系统发来的目录变化通知，并在 [`SETTLE`] 之后统一处理。
     ///
     /// 已有等待中的批次时不重新计时。
@@ -127,11 +156,24 @@ impl App {
 
     /// 到达处理时间后处理已累积的变化，返回下一次需要检查的时刻；没有待处理的批次时返回 `None`。
     pub(in crate::app) fn changes_tick(&mut self, now: Instant) -> Option<Instant> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(proxy) = self.link.proxy.clone() {
+            self.watch_single_file(move || {
+                let _ = proxy.send_event(UserEvent::FilesChanged);
+            });
+        }
         let due = self.disk.changes_due?;
         if now < due {
             return Some(due);
         }
         self.disk.changes_due = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((path, Some(watcher))) = &self.disk.single_watch
+            && !watcher.take().is_empty()
+        {
+            let path = path.clone();
+            self.sync_documents(Some(&[path]));
+        }
         self.preview.markdown.links.clear();
         if self.disk.watcher.as_ref().is_some_and(Watcher::take_limit) {
             let name = self.editor.root().map(plinth_editor::display_name);
@@ -234,6 +276,18 @@ impl App {
         self.request_redraw();
     }
 
+    /// 原文档到冲突比较页的映射。只对打开了冲突比较的原文档额外核对字节。
+    fn conflict_comparisons(&self) -> std::collections::HashMap<DocumentId, DocumentId> {
+        self.editor
+            .documents
+            .iter()
+            .filter_map(|tab| {
+                let review = tab.diff.as_ref()?.conflict.as_ref()?;
+                Some((review.source.id, tab.id))
+            })
+            .collect()
+    }
+
     /// 同步指定路径的已打开文档；`None` 表示检查全部文档的元数据。
     ///
     /// 在后台读取元数据和必要的内容指纹（见 [`Rereads`]），读好后由 [`App::poll_rereads`] 判断：没有未保存修改
@@ -242,6 +296,8 @@ impl App {
     /// 被修改，因此对所有文档调用。
     pub(in crate::app) fn sync_documents(&mut self, paths: Option<&[PathBuf]>) {
         let mut checks = Vec::new();
+        let comparisons = self.conflict_comparisons();
+        let active = self.editor.active().map(|d| d.id);
         for doc in &self.editor.documents {
             // 正在后台保存的文档不同步：写出的文件来自本程序，保存完成后再检查
             // （见 `background_save.rs`）。
@@ -253,12 +309,19 @@ impl App {
             if !self.disk.saves.running.contains(&doc.id) {
                 let ticket = self.disk.rereads.tickets.issue(doc.id);
                 // 精确通知只核验命中的文件。全量检查只核验前台文档，避免每次聚焦重读所有标签。
-                let verify =
-                    paths.is_some() || self.editor.active().is_some_and(|d| d.id == doc.id);
+                let comparison = comparisons.get(&doc.id);
+                let verify = paths.is_some()
+                    || active == Some(doc.id)
+                    || comparison.copied().is_some_and(|id| Some(id) == active);
                 // Web 只使用虚拟文件系统，没有桌面端的远程主机路径。
                 #[cfg(not(target_arch = "wasm32"))]
                 let verify = verify && !plinth_backend::is_remote(path);
-                checks.push((doc.id, ticket, path.clone(), doc.disk_probe(), verify));
+                let probe = if comparison.is_some() {
+                    doc.review_probe()
+                } else {
+                    doc.disk_probe()
+                };
+                checks.push((doc.id, ticket, path.clone(), probe, verify));
             }
         }
         if checks.is_empty() {
@@ -357,6 +420,7 @@ impl App {
         let mut rereads = Vec::new();
         let mut reencoded = Vec::new();
         let mut taken = Vec::new();
+        let comparisons = self.conflict_comparisons();
         let active = self.editor.active().map(|d| d.id);
         let revision = self.editor.active().map(|doc| (doc.id, doc.revision));
         let auto_merge_conflict = self.config.sync_conflict_policy.unwrap_or_default()
@@ -371,7 +435,7 @@ impl App {
                 || self.disk.saves.running.contains(&id)
                 || self.editor.document(id).is_none()
             {
-                if let DiskBack::Taken(_, Some(copy)) = back {
+                if let DiskBack::Taken(_, Some(copy), _) = back {
                     self.show_pending_copy(copy);
                 }
                 continue;
@@ -385,11 +449,19 @@ impl App {
                         continue;
                     }
                     // 后台检查期间一次同步保存也能更新基线，而编辑版本号可能不变。
-                    if doc.disk_probe() != base {
+                    let comparison = comparisons.get(&id).copied().filter(|_| doc.in_conflict());
+                    let probe = if comparison.is_some() {
+                        doc.review_probe()
+                    } else {
+                        doc.disk_probe()
+                    };
+                    if probe != base {
                         recheck.push(path);
                         continue;
                     }
                     let was_deleted = doc.is_deleted_on_disk();
+                    let outdated =
+                        comparison.filter(|_| base.is_some_and(|probe| check.differs_from(probe)));
                     let sync = doc.apply_disk_check(check);
                     report.marked |= was_deleted != doc.is_deleted_on_disk();
                     match sync {
@@ -403,14 +475,18 @@ impl App {
                             report.reloaded.push(doc.name().into_owned());
                         }
                         DiskSync::Done(DiskChange::Conflict) => {
+                            // 用户正在对这两份内容做决定，即使后来的写入变得可合并也不能替换草稿。
                             if auto_merge_conflict
+                                && comparison.is_none()
                                 && matches!(doc.try_auto_merge_disk(), Ok(AutoMergeOutcome::Merged))
                             {
                                 report.changed = true;
                                 report.auto_merged.push(doc.name().into_owned());
                             } else {
                                 report.marked = true;
-                                if active != Some(id) {
+                                if active != Some(id)
+                                    && comparison.is_none_or(|tab| active != Some(tab))
+                                {
                                     report.conflicts.push(doc.name().into_owned());
                                 }
                             }
@@ -423,6 +499,9 @@ impl App {
                         }
                         DiskSync::Done(_) => {}
                     }
+                    if let Some(tab) = outdated {
+                        self.invalidate_comparison(tab);
+                    }
                     continue;
                 }
                 DiskBack::Read(read) => read,
@@ -430,8 +509,8 @@ impl App {
                     reencoded.push((id, read));
                     continue;
                 }
-                DiskBack::Taken(read, kept_copy) => {
-                    taken.push((id, read, kept_copy));
+                DiskBack::Taken(read, kept_copy, tab) => {
+                    taken.push((id, read, kept_copy, tab));
                     continue;
                 }
             };
@@ -471,8 +550,12 @@ impl App {
         for (id, read) in reencoded {
             self.finish_reopen_with_encoding(id, read);
         }
-        for (id, read, kept_copy) in taken {
-            self.finish_take_disk_version(id, read, kept_copy);
+        for (id, read, kept_copy, tab) in taken {
+            if let Some(tab) = tab {
+                self.finish_comparison(tab, id, read, kept_copy);
+            } else {
+                self.finish_take_disk_version(id, read, kept_copy);
+            }
         }
         if self.editor.active().map(|doc| (doc.id, doc.revision)) != revision {
             use crate::app::Drag;

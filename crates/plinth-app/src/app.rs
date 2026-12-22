@@ -39,6 +39,7 @@ use animation::{
     TREE_ANIMATION,
 };
 pub(crate) use diff::{DIFF_TEXT_PAD, DiffParts, DiffTarget, HunkKind, diff_parts};
+pub(crate) use editor::conflict::ReviewState;
 pub use editor::conflict::{ConflictAction, DeletedAction, OverwriteChoice};
 pub use editor::editing::BraceKey;
 pub use editor::folding::FoldMotion;
@@ -703,6 +704,12 @@ impl Hover {
                         | DiffTarget::Next
                         | DiffTarget::Layout
                         | DiffTarget::Collapse
+                        | DiffTarget::Resolve(
+                            _,
+                            ConflictAction::TakeDisk
+                                | ConflictAction::KeepBoth
+                                | ConflictAction::KeepMine
+                        )
                 )
         )
     }

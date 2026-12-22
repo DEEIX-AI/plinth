@@ -283,11 +283,7 @@ impl Document {
             return Err(io::Error::other(t!("editor-moved-while-saving")));
         }
         if let Some((found, reviewed)) = saved.changed {
-            (self.disk_mtime, self.disk_len) = (found.modified, found.len);
-            if !self.conflict && self.reviewed.is_none() {
-                self.reviewed = reviewed.map(|revision| DiskVersion::new(&found, revision));
-            }
-            self.conflict = true;
+            self.mark_conflict_with(&found, |_| reviewed);
         }
         let written = saved.result?;
         if written.recovery.is_some()

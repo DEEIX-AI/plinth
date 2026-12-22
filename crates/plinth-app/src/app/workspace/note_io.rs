@@ -482,7 +482,7 @@ mod tests {
 
     #[test]
     fn acceptance_closed_replacement_rejects_replaced_original_and_keeps_the_edit() {
-        let dir = temp_dir("replace-identity");
+        let dir = temp_dir("closed-replacement-identity");
         let root = dir.join("history");
         let note = dir.join("note.md");
         let text = "hello\r\n";

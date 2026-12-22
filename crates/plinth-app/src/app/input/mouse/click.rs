@@ -38,6 +38,7 @@ impl App {
 
     fn dispatch_mouse_down(&mut self, button: MouseButton, native_click_count: Option<u8>) {
         self.taps.clear();
+        self.diff.review_focus = None;
         self.scroll.keyed = false;
         let (x, y) = self.pointer.mouse;
         if self.preview.markdown.suggest.code_badge.is_some()
@@ -489,6 +490,9 @@ impl App {
             Target::Placeholder(action) => self.run_placeholder_action(action),
             Target::Suggest(row) => self.accept_suggest(row),
             Target::SelectionTool(tool) => self.run_selection_tool(tool),
+            // 刷新会把「重新比较」换成三个决定按钮，连击不能顺便确认新版本。
+            Target::Diff(crate::app::DiffTarget::Resolve(..))
+                if native_click_count.unwrap_or_else(|| self.click_count(x, y)) > 1 => {}
             Target::Diff(target) => self.press_diff(target),
             // 按住 `⌥` 点击最近的目录时在新窗口中打开，与项目菜单中 `⌥` 的含义保持统一。
             Target::Start(crate::app::StartAction::Recent(i))

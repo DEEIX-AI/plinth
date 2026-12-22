@@ -28,13 +28,15 @@ use plinth_render::Rect;
 use winit::keyboard::{Key, NamedKey};
 
 use super::animation::{Clock, FOLD_ANIMATION};
-use super::{App, Focus, ScrollArea, UserEvent, sticky_limit};
+use super::{App, ConflictAction, Focus, ScrollArea, UserEvent, sticky_limit};
 use crate::keymap::Action;
 use crate::layout::{Scrollbar, hscrollbar_thumb};
 use crate::theme::SCROLLBAR_HIT;
 
 /// 差异标签顶部标题栏的高度（逻辑像素）；标题栏包含两侧的标题，右端为统计和按钮。
 pub(crate) const DIFF_HEADER: f32 = 36.0;
+/// 只有很窄的分栏才将三个文字按钮纵向排列，绘制与滚动共用这一边界。
+pub(crate) const REVIEW_ROW_WIDTH: f32 = 320.0;
 /// 两侧行号之间连接改动的连接带宽度（逻辑像素）。
 const DIFF_RIBBON: f32 = 48.0;
 /// 行号左右各留的空白（逻辑像素）。
@@ -108,9 +110,22 @@ impl Default for RediffState {
     }
 }
 
+/// 点击和后台回执均绑定到绘制时的比较页。刷新会保留标签标识，但会改变修订号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewTab {
+    /// 比较页的文档标识。
+    pub id: DocumentId,
+    /// 生成本页的修订号。
+    pub revision: u64,
+}
+
 /// 差异标签中的可点击目标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffTarget {
+    /// 在冲突比较页选择整篇处理方式，或重新比较。
+    Resolve(ReviewTab, ConflictAction),
+    /// 关闭比较页，原稿保持原状。
+    Later(ReviewTab),
     /// 上一处改动。
     Previous,
     /// 下一处改动。
@@ -253,6 +268,8 @@ impl App {
     /// 处理差异标签中 `target` 的点击。
     pub(super) fn press_diff(&mut self, target: DiffTarget) {
         match target {
+            DiffTarget::Resolve(tab, action) => self.resolve_comparison(tab, action),
+            DiffTarget::Later(tab) => self.leave_comparison(tab),
             DiffTarget::Previous => self.jump_difference(false),
             DiffTarget::Next => self.jump_difference(true),
             DiffTarget::Layout => self.settings_toggle(crate::layout::Setting::DiffInline),
@@ -664,17 +681,73 @@ impl App {
         self.editor.active().is_some_and(|d| d.diff.is_some())
     }
 
+    /// 只遍历当前比较页实际显示的操作。确认时仍由点击入口复核版本。
+    pub(super) fn review_key(&mut self, key: &Key, repeat: bool) -> bool {
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !matches!(key, Key::Named(NamedKey::Tab | NamedKey::Enter))
+            || doc.diff.as_ref().is_none_or(|view| view.conflict.is_none())
+        {
+            return false;
+        }
+        let tab = ReviewTab {
+            id: doc.id,
+            revision: doc.revision,
+        };
+        let mut actions = self.hits.diff.iter().filter_map(|&(_, target)| {
+            matches!(target, DiffTarget::Resolve(t, _) if t == tab).then_some(target)
+        });
+        let previous = self.diff.review_focus.take();
+        if *key == Key::Named(NamedKey::Tab) {
+            let mut choices: Vec<_> = actions.collect();
+            if self.pointer.modifiers.shift_key() {
+                choices.reverse();
+            }
+            self.diff.review_focus = choices
+                .iter()
+                .position(|&target| Some(target) == previous)
+                .and_then(|i| choices.get(i + 1))
+                .or(choices.first())
+                .copied();
+        } else if !repeat
+            && let Some(target) = previous
+            && actions.any(|t| t == target)
+        {
+            self.press_diff(target);
+        }
+        true
+    }
+
     /// 处理差异标签中的滚动按键。
     ///
     /// `↑` `↓` 滚动一行，翻页键滚动一屏，`⌘↑` `⌘↓`（其他系统为 `Ctrl+Home` `Ctrl+End`）
     /// 与 `Home` `End` 跳到开头和结尾，`←` `→` 横向滚动。其他按键不处理。
     pub(super) fn diff_key(&mut self, key: &Key, cmd: bool) {
-        let page = self.visible_lines().saturating_sub(1).max(1) as f64;
+        let reviewing = self
+            .editor
+            .active()
+            .and_then(|doc| doc.diff.as_ref())
+            .is_some_and(|view| view.conflict.is_some());
+        let lines = if reviewing {
+            (self.scroll_track().h / self.fonts.line_height) as usize
+        } else {
+            self.visible_lines()
+        };
+        let page = lines.saturating_sub(1).max(1) as f64;
         let cell = self.metrics.cell;
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
         match key {
+            Key::Named(NamedKey::Escape) if reviewing => {
+                let tab = ReviewTab {
+                    id: doc.id,
+                    revision: doc.revision,
+                };
+                self.leave_comparison(tab);
+                return;
+            }
             Key::Named(NamedKey::ArrowUp) if cmd => set_scroll_line(doc, 0.0),
             Key::Named(NamedKey::ArrowDown) if cmd => set_scroll_line(doc, f64::MAX),
             Key::Named(NamedKey::Home) => set_scroll_line(doc, 0.0),
@@ -858,18 +931,31 @@ impl App {
     }
 }
 
+/// 绘制、选择、滚动与导航共用正文区域，操作栏不盖住最后几行。
+pub(crate) fn diff_body(editor: Rect, view: &DiffView) -> Rect {
+    let height = (editor.h - DIFF_HEADER).max(0.0);
+    let footer: f32 = if view.conflict.is_none() {
+        0.0
+    } else if editor.w < REVIEW_ROW_WIDTH {
+        128.0
+    } else {
+        68.0
+    };
+    Rect::new(
+        editor.x,
+        editor.y + DIFF_HEADER,
+        editor.w,
+        height - footer.min(height * 0.65),
+    )
+}
+
 /// 在编辑区 `editor` 中计算差异 `view` 的几何布局。
 ///
 /// 中间从左到右依次是「»」、左侧行号栏、连接带、右侧行号栏、勾选框，两侧文字区平分剩余宽度；
 /// 行号栏按两侧最大行号的位数定宽。
 pub(crate) fn diff_parts(editor: Rect, view: &DiffView, cell: f32) -> DiffParts {
     let header = Rect::new(editor.x, editor.y, editor.w, DIFF_HEADER);
-    let body = Rect::new(
-        editor.x,
-        header.bottom(),
-        editor.w,
-        (editor.h - DIFF_HEADER).max(0.0),
-    );
+    let body = diff_body(editor, view);
     let lines = view.old.text.len_lines().max(view.new.text.len_lines());
     let digits = lines.to_string().len().max(2) as f32;
     let gutter_w = (digits * cell + 2.0 * DIFF_GUTTER_PAD).round();
@@ -939,6 +1025,8 @@ pub(crate) fn diff_parts(editor: Rect, view: &DiffView, cell: f32) -> DiffParts 
 /// 差异视图的界面状态：跳转高亮与后台重新比较。
 #[derive(Default)]
 pub struct DiffState {
+    /// Tab 选中的操作，绑定比较页和修订号。打开、刷新时均不默认选择。
+    pub(crate) review_focus: Option<DiffTarget>,
     /// 跳转到一处改动时该段改动的短暂高亮；没有时为 `None`。
     pub(crate) pulse: Option<crate::app::animation::Clock>,
     /// 大文件的差异在后台重新比较。

@@ -4,12 +4,22 @@
 //! 任何一边：当前文档冲突时，编辑区右上角一直显示冲突卡片，等待用户选择「比较」「使用磁盘版本」
 //! （可撤销，或先留存草稿）或「保留当前修改」；自动保存跳过冲突的文档，`⌘S` 保存时先确认。
 
+use crate::app::diff::ReviewTab;
 use crate::app::workspace::watch::DiskBack;
-use plinth_editor::diff_view::{DiffSide, DiffView};
+use plinth_editor::diff_view::{ConflictReview, DiffSide, DiffView};
 use plinth_editor::{DiskTaken, SavedCopy};
 use plinth_i18n::t;
 
 use super::*;
+
+/// 冲突比较页的操作状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReviewState {
+    Ready,
+    Stale,
+    Busy,
+    Finished,
+}
 
 /// 冲突卡片上的按钮。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,25 +175,120 @@ impl App {
 
     /// 对当前文档执行冲突卡片上的操作 `action`。
     pub(in crate::app) fn resolve_conflict(&mut self, action: ConflictAction) {
-        let Some(id) = self.editor.active().map(|d| d.id) else {
+        let Some(id) = self
+            .editor
+            .active()
+            .filter(|doc| doc.in_conflict())
+            .map(|d| d.id)
+        else {
             return;
         };
+        self.apply_conflict_action(id, action, None);
+    }
+
+    pub(crate) fn review_state(&self, review: &ConflictReview) -> ReviewState {
+        let Some(doc) = self
+            .editor
+            .document(review.source.id)
+            .filter(|doc| doc.in_conflict())
+        else {
+            return ReviewState::Finished;
+        };
+        if self.saving(doc.id) || self.disk.rereads.reencodes.is_waiting(&doc.id) {
+            ReviewState::Busy
+        } else if review.stale || !review.source.matches(doc) {
+            ReviewState::Stale
+        } else {
+            ReviewState::Ready
+        }
+    }
+
+    fn comparison(&self, tab: ReviewTab) -> Option<&ConflictReview> {
+        let doc = self.editor.document(tab.id)?;
+        if doc.revision != tab.revision {
+            return None;
+        }
+        doc.diff.as_deref()?.conflict.as_deref()
+    }
+
+    pub(in crate::app) fn leave_comparison(&mut self, tab: ReviewTab) {
+        let Some(review) = self.comparison(tab) else {
+            return;
+        };
+        let source = review.source.id;
+        let active = self.editor.active().is_some_and(|d| d.id == tab.id);
+        self.remove_tabs(&[tab.id]);
+        if active && let Some(index) = self.editor.index_of(source) {
+            self.activate_tab(index);
+        }
+    }
+
+    pub(in crate::app) fn resolve_comparison(&mut self, tab: ReviewTab, action: ConflictAction) {
+        if self.editor.active().is_none_or(|doc| doc.id != tab.id) {
+            return;
+        }
+        let Some(review) = self.comparison(tab) else {
+            return;
+        };
+        let source = review.source.id;
+        match (self.review_state(review), action) {
+            (ReviewState::Stale, ConflictAction::Compare) => self.compare_with_disk(source),
+            (ReviewState::Ready, ConflictAction::Compare) => {}
+            (ReviewState::Ready, _) => {
+                // 保留本地稿由 keep_mine 复核。另存副本前也要拦住未收到通知的外部修改。
+                if action != ConflictAction::KeepMine
+                    && !self
+                        .editor
+                        .document(source)
+                        .is_some_and(|doc| doc.reviewed_version_is_current())
+                {
+                    self.invalidate_comparison(tab.id);
+                    return;
+                }
+                self.apply_conflict_action(source, action, Some(tab));
+            }
+            _ => {}
+        }
+    }
+
+    pub(in crate::app) fn invalidate_comparison(&mut self, tab: DocumentId) {
+        if let Some(review) = self
+            .editor
+            .document_mut(tab)
+            .and_then(|doc| doc.diff.as_mut()?.conflict.as_mut())
+        {
+            review.stale = true;
+        }
+        self.request_redraw();
+    }
+
+    fn apply_conflict_action(
+        &mut self,
+        id: DocumentId,
+        action: ConflictAction,
+        tab: Option<ReviewTab>,
+    ) {
         match action {
             ConflictAction::Compare => self.compare_with_disk(id),
-            ConflictAction::TakeDisk => self.take_disk_version(id),
+            ConflictAction::TakeDisk => self.take_disk_version_with(id, None, tab),
             ConflictAction::KeepMine => {
                 if self.keep_reviewed_version(id) {
+                    if let Some(tab) = tab {
+                        self.leave_comparison(tab);
+                    }
                     self.flash(t!("editor-disk-conflict-kept-mine"));
+                } else if let Some(tab) = tab {
+                    self.invalidate_comparison(tab.id);
                 }
             }
-            ConflictAction::KeepBoth => self.keep_both_conflict(id),
+            ConflictAction::KeepBoth => self.keep_both_conflict(id, tab),
         }
         self.set_hover(Hover::None);
         self.request_redraw();
     }
 
     /// 把未保存的内容另存为同目录下的时间戳冲突副本，再重新载入磁盘上的版本。
-    fn keep_both_conflict(&mut self, id: DocumentId) {
+    fn keep_both_conflict(&mut self, id: DocumentId, tab: Option<ReviewTab>) {
         let Some(doc) = self.editor.document(id) else {
             return;
         };
@@ -224,7 +329,7 @@ impl App {
         }
         drop(lock);
         self.files_created(vec![copy.path().to_owned()]);
-        self.take_disk_version_with(id, Some(copy));
+        self.take_disk_version_with(id, Some(copy), tab);
     }
 
     pub(in crate::app) fn verify_conflict_copy(&mut self, copy: &SavedCopy) -> bool {
@@ -261,7 +366,7 @@ impl App {
             return;
         };
         let name = doc.name().into_owned();
-        let disk = match doc.compare_disk_text() {
+        let (disk, encoding) = match doc.compare_disk() {
             Ok(text) => text,
             Err(e) => {
                 let error = e.to_string();
@@ -273,9 +378,10 @@ impl App {
             }
         };
         let mine = doc.text_range(0, usize::MAX).unwrap_or_default();
+        let source = doc.save_confirmation();
         let language = doc.highlighter.language();
         let path = doc.path.clone();
-        let view = DiffView::new(
+        let mut view = DiffView::new(
             DiffSide::new(
                 t!("editor-disk-conflict-side-disk"),
                 &disk,
@@ -289,12 +395,20 @@ impl App {
                 language,
             ),
         );
-        if view.is_identical() {
+        if view.is_identical()
+            && encoding.writable()
+            && self.editor.active().is_some_and(|d| d.id == id)
+        {
             self.take_disk_version(id);
             self.flash(t!("editor-disk-conflict-identical", name = name.as_str()));
             return;
         }
 
+        view.conflict = Some(Box::new(ConflictReview {
+            source,
+            encoding,
+            stale: false,
+        }));
         self.editor
             .show_diff(&t!("editor-disk-conflict-compare-title", name = name), view);
         self.focus = Focus::Editor;
@@ -349,10 +463,15 @@ impl App {
     /// 读取和比较在后台进行（大文件需要重新建索引，普通文件需要逐行比较），完成后由
     /// [`App::finish_take_disk_version`] 换上。
     fn take_disk_version(&mut self, id: DocumentId) {
-        self.take_disk_version_with(id, None);
+        self.take_disk_version_with(id, None, None);
     }
 
-    fn take_disk_version_with(&mut self, id: DocumentId, kept_copy: Option<SavedCopy>) {
+    fn take_disk_version_with(
+        &mut self,
+        id: DocumentId,
+        kept_copy: Option<SavedCopy>,
+        tab: Option<ReviewTab>,
+    ) {
         let Some(take) = self
             .editor
             .document(id)
@@ -363,8 +482,36 @@ impl App {
         let ticket = self.disk.rereads.reencodes.issue(id);
         let sender = self.disk.rereads.results.0.clone();
         self.spawn_then(UserEvent::Reread, move || {
-            let _ = sender.send((id, ticket, DiskBack::Taken(take.read(), kept_copy)));
+            let _ = sender.send((id, ticket, DiskBack::Taken(take.read(), kept_copy, tab)));
         });
+    }
+
+    /// 异步读取结束时，关闭或刷新的比较页不能再替原稿作决定。
+    pub(in crate::app) fn finish_comparison(
+        &mut self,
+        tab: ReviewTab,
+        id: DocumentId,
+        read: DiskTaken,
+        copy: Option<SavedCopy>,
+    ) {
+        if !self.comparison(tab).is_some_and(|review| {
+            review.source.id == id && self.review_state(review) == ReviewState::Ready
+        }) {
+            if let Some(copy) = copy {
+                self.show_pending_copy(copy);
+            }
+            return;
+        }
+        if self.finish_take_disk_version(id, read, copy) {
+            self.leave_comparison(tab);
+        } else if !self
+            .editor
+            .document(id)
+            .is_some_and(|doc| doc.reviewed_version_is_current())
+        {
+            self.invalidate_comparison(tab.id);
+        }
+        self.request_redraw();
     }
 
     /// 换上后台读好的磁盘版本 `read`；读取期间文档被编辑过时不换，冲突仍然保留。
@@ -373,17 +520,17 @@ impl App {
         id: DocumentId,
         read: DiskTaken,
         kept_copy: Option<SavedCopy>,
-    ) {
+    ) -> bool {
         if let Some(copy) = &kept_copy
             && !self.verify_conflict_copy(copy)
         {
-            return;
+            return false;
         }
         let Some(doc) = self.editor.document_mut(id) else {
             if let Some(copy) = kept_copy {
                 self.show_pending_copy(copy);
             }
-            return;
+            return false;
         };
         let name = doc.name().into_owned();
         match doc.finish_take_disk_version_with_copy(read, kept_copy.as_ref()) {
@@ -433,6 +580,7 @@ impl App {
                 self.relayout();
                 self.ensure_caret_visible();
                 self.request_redraw();
+                return true;
             }
             Err(e) => {
                 let error = e.to_string();
@@ -446,7 +594,7 @@ impl App {
                         ),
                         NoticeAction::OpenCopy(copy),
                     );
-                    return;
+                    return false;
                 }
                 self.notify(
                     NoticeKind::Error,
@@ -454,6 +602,7 @@ impl App {
                 );
             }
         }
+        false
     }
 
     /// 是否需要先确认才能保存文档 `id`：保存会覆盖其他程序对磁盘文件所做的修改时，弹出提示框

@@ -50,6 +50,18 @@ pub struct DiskProbe {
 pub struct DiskCheck(io::Result<(Option<Metadata>, Option<FileRevision>)>);
 
 impl DiskCheck {
+    /// 监视器只报告比较是否过期，不更新用户正在确认的版本。
+    pub fn differs_from(&self, probe: DiskProbe) -> bool {
+        let Ok((Some(info), revision)) = &self.0 else {
+            return true;
+        };
+        info.len != probe.len
+            || !probe.base.same_file(info)
+            || revision.map_or(info.modified != probe.modified, |rev| {
+                rev != probe.base.revision
+            })
+    }
+
     /// 接受批量读取的一项结果。仅在元数据无法区分版本时读取原始字节。
     pub fn read(path: &Path, found: io::Result<Metadata>, probe: Option<DiskProbe>) -> Self {
         Self(checked_metadata(found).and_then(|metadata| {
@@ -468,7 +480,8 @@ impl Document {
 
     /// 仅筛选适合发起自动保存的文档。实际写入前仍需在工作区锁内核对正文。
     pub fn can_attempt_auto_save(&self) -> bool {
-        !self.in_conflict()
+        !self.disk_deleted
+            && !self.in_conflict()
             && self.path.as_deref().is_some_and(|path| {
                 matches!(SaveDestination::metadata(path), Ok(Some(metadata))
                     if !metadata.readonly && !self.disk_differs(&metadata))
@@ -527,7 +540,10 @@ impl Document {
 
     /// 本地与磁盘存在待确认的差异，包括撤销了已接受的外部修改。
     pub fn in_conflict(&self) -> bool {
-        (self.conflict || self.reverted_disk_edit()) && !self.overwrite_approved()
+        // 确认删除后只能选择重建或关闭。保留原来的冲突标记，文件重现时仍须复核。
+        !self.disk_deleted
+            && (self.conflict || self.reverted_disk_edit())
+            && !self.overwrite_approved()
     }
 
     fn reverted_disk_edit(&self) -> bool {
@@ -576,6 +592,10 @@ impl Document {
         };
         // 访问失败时让写入前的复核报告具体错误，不能锁定一个从未读到的冲突版本。
         if let Ok(Some(metadata)) = SaveDestination::metadata(path) {
+            self.disk_deleted = false;
+            if self.in_conflict() {
+                return true;
+            }
             if !self.is_large() && metadata.len == self.disk_len {
                 let Ok(revision) = FileRevision::read_at(path, metadata) else {
                     return false;
@@ -808,6 +828,18 @@ impl Document {
         let base = self.disk_version?;
         (!self.pending && !self.conflict && self.unsupported.is_none()).then_some(DiskProbe {
             base,
+            modified: self.disk_mtime,
+            len: self.disk_len,
+        })
+    }
+
+    /// 冲突比较页只核对用户看到的版本。其他文档仍使用原有监视策略。
+    pub fn review_probe(&self) -> Option<DiskProbe> {
+        if !self.in_conflict() {
+            return self.disk_probe();
+        }
+        Some(DiskProbe {
+            base: self.reviewed?,
             modified: self.disk_mtime,
             len: self.disk_len,
         })

@@ -597,6 +597,7 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::Diff(target) => {
             let rect = app.hits.diff.iter().find(|(_, t)| *t == target)?.0;
             let label = match target {
+                DiffTarget::Later(_) | DiffTarget::Resolve(..) => return None,
                 DiffTarget::Previous => t!("workspace-tip-previous-change"),
                 DiffTarget::Next => t!("workspace-tip-next-change"),
                 DiffTarget::Layout if app.editor.diff_unified => {

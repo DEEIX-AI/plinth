@@ -164,6 +164,17 @@ pub struct SaveConfirmation {
     reviewed: Option<DiskVersion>,
 }
 
+impl SaveConfirmation {
+    /// 比较页可以跨帧保留，检查来源时不复制路径，也不访问磁盘。
+    pub fn matches(&self, doc: &Document) -> bool {
+        self.id == doc.id
+            && self.path == doc.path
+            && self.revision == doc.revision
+            && self.encoding == doc.encoding
+            && self.reviewed == doc.reviewed
+    }
+}
+
 /// The text and its identity must come from the same open file.
 pub(super) struct DiskSnapshot {
     pub(super) text: String,
@@ -302,10 +313,26 @@ impl Document {
     ///
     /// See [`Document::disk_text`].
     pub fn compare_disk_text(&mut self) -> Result<String, OpenError> {
+        self.compare_disk().map(|(text, _)| text)
+    }
+
+    /// 用同一次读取确定展示的正文和能否撤销，避免再读一次得到另一个版本。
+    ///
+    /// # Errors
+    /// 同 [`Document::disk_text`]。
+    pub fn compare_disk(&mut self) -> Result<(String, Encoding), OpenError> {
         let disk = self.disk_snapshot()?;
         self.reviewed = Some(disk.version);
         (self.disk_mtime, self.disk_len) = (disk.metadata.modified, disk.metadata.len);
-        Ok(disk.text)
+        Ok((disk.text, disk.encoding))
+    }
+
+    /// 在用户操作前复核刚才比较的文件身份与原始字节，不以通知或时间戳代替复核。
+    pub fn reviewed_version_is_current(&self) -> bool {
+        self.path
+            .as_deref()
+            .zip(self.reviewed)
+            .is_some_and(|(path, version)| version.verify(path, self.disk_len).is_ok())
     }
 
     pub(super) fn disk_snapshot(&self) -> Result<DiskSnapshot, OpenError> {
@@ -345,10 +372,10 @@ impl Document {
         if !self.begin_conflict_review() {
             return false;
         }
-        let (Some(path), Some(reviewed)) = (self.path.as_deref(), self.reviewed) else {
+        if self.path.is_none() || self.reviewed.is_none() {
             return false;
-        };
-        if reviewed.verify(path, self.disk_len).is_err() {
+        }
+        if !self.reviewed_version_is_current() {
             self.reviewed = None;
             self.conflict = true;
             return false;
@@ -360,13 +387,9 @@ impl Document {
 
     /// 内容或目标变化后，即使回到原来的文字，也必须重新决定。
     pub fn overwrite_approved(&self) -> bool {
-        self.approved_overwrite.as_deref().is_some_and(|approval| {
-            approval.id == self.id
-                && approval.revision == self.revision
-                && approval.path == self.path
-                && approval.encoding == self.encoding
-                && approval.reviewed == self.reviewed
-        })
+        self.approved_overwrite
+            .as_deref()
+            .is_some_and(|approval| approval.matches(self))
     }
 
     /// 工作区锁等外层准备失败时同样消耗本次授权，保留原冲突。
@@ -386,14 +409,24 @@ impl Document {
     /// Pin the version the first conflict prompt refers to. Watch notifications must
     /// never silently advance that decision while the user is looking at an old diff.
     pub(super) fn mark_conflict(&mut self, metadata: &Metadata) {
+        self.mark_conflict_with(metadata, |path| FileRevision::read(path, OPEN_LIMIT).ok());
+    }
+
+    /// 后台保存使用回执中的版本，不再读取一次。重建被抢先时，原来的删除提示也随之失效。
+    pub(super) fn mark_conflict_with(
+        &mut self,
+        metadata: &Metadata,
+        revision: impl FnOnce(&Path) -> Option<FileRevision>,
+    ) {
         if !self.conflict && self.reviewed.is_none() {
             self.reviewed = self
                 .path
                 .as_deref()
-                .and_then(|path| FileRevision::read(path, OPEN_LIMIT).ok())
+                .and_then(revision)
                 .map(|revision| DiskVersion::new(metadata, revision));
         }
         (self.disk_mtime, self.disk_len) = (metadata.modified, metadata.len);
+        self.disk_deleted = false;
         self.conflict = true;
     }
 
@@ -419,11 +452,13 @@ impl Document {
         }
         match SaveDestination::metadata(path) {
             Ok(Some(found))
-                if self.disk_differs(&found) || self.saved_bytes_differ(path).unwrap_or(false) =>
+                if self.disk_deleted
+                    || self.disk_differs(&found)
+                    || self.saved_bytes_differ(path).unwrap_or(false) =>
             {
                 self.mark_conflict(&found);
             }
-            Ok(None) => self.disk_deleted = true,
+            Ok(None) => self.set_disk_deleted(true),
             _ => {}
         }
     }
@@ -434,7 +469,9 @@ impl Document {
         path: &Path,
         intent: SaveTarget,
     ) -> io::Result<SaveDestination<'static>> {
-        if matches!(intent, SaveTarget::Original | SaveTarget::Recreate) && self.in_conflict() {
+        if (intent == SaveTarget::Original && self.disk_deleted)
+            || (matches!(intent, SaveTarget::Original | SaveTarget::Recreate) && self.in_conflict())
+        {
             return Err(changed());
         }
         let metadata = SaveDestination::metadata(path)?;
