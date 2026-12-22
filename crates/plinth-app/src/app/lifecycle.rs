@@ -110,6 +110,8 @@ pub(crate) struct FrameState {
     pub(in crate::app) system_icons: super::file_icons::SystemIcons,
     /// 渲染器；尚未创建时为 `None`。
     pub(in crate::app) renderer: Option<Renderer>,
+    /// 系统窗口连续变宽或变窄时暂缓长文档的全量断行。
+    pub(in crate::app) resize_wrap: Option<relayout::ResizeWrap>,
     /// 动画下一帧的绘制时刻（没有显示链接时按计时器安排）。
     pub(in crate::app) next_frame: Option<Instant>,
     /// 显示器每刷新一次触发一次回调；有动画时据此绘制下一帧（macOS 14 起、Windows）。

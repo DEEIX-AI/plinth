@@ -1275,21 +1275,26 @@ impl App {
 
     /// 主编辑区当前是否满足使用 macOS 硬件光标层的条件（窗口聚焦、位于编辑区、无输入法组字且无浮层遮挡）。
     pub(crate) fn hardware_caret_eligible(&self) -> bool {
+        self.focus == Focus::Editor
+            && self.bars.goto_input.is_none()
+            && self.layout.search.h == 0.0
+            && self.overlays.form_dialog.is_none()
+            && self.caret_unobscured()
+    }
+
+    /// 编辑区与输入框光标共用的遮挡和动画检查。
+    fn caret_unobscured(&self) -> bool {
         self.window.focused
-            && self.focus == Focus::Editor
             && self.ime.preedit.is_empty()
             && !self.settings.standalone
             && !self.settings.open
             && self.settings.motion.is_none()
-            && self.overlays.form_dialog.is_none()
             && self.overlays.alert.is_none()
             && self.popup().is_none()
             && !self.overlays.picker.open
             && self.overlays.picker.property.is_none()
             && self.overlays.picker.places_out.is_none()
             && !self.overlays.tooltip.shown
-            && self.bars.goto_input.is_none()
-            && self.layout.search.h == 0.0
             && self.notice.text.is_none()
             && self.notice.leaving.is_none()
             && self.terminal.grow.is_none()

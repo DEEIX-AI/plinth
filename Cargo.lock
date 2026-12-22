@@ -2271,6 +2271,7 @@ dependencies = [
  "ctor",
  "ed25519-dalek",
  "libc",
+ "memchr",
  "notify",
  "objc2 0.6.5",
  "objc2-core-foundation",
