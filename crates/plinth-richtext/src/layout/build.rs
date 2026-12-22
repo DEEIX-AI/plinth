@@ -10,7 +10,7 @@ use plinth_typeset::{Env, LaidBlock, ParagraphGap, Raw, themed_margins};
 
 use crate::mapping::LiveLeaf;
 
-use super::blanks::{BlankGaps, FirstLine, GapOwner};
+use super::blanks::{BlankGaps, FirstLine, GapOwner, ParagraphRows};
 use super::types::{
     Key, Later, LayoutInput, Near, SHED_BLOCKS, block_has_toggle, build_cx, build_live_raw,
     prepare_memo,
@@ -179,8 +179,8 @@ impl Laid {
         let mut widgets: Vec<LaidWidget> = Vec::new();
         let (mut y, mut below, mut chars) = (0.0, None, 0);
         let body_margin = key.base * key.paragraph_gap;
-        let body_line = key.base * key.line_height;
-        let (offset, height) = super::types::line_box(cx.body_baseline(), key.base);
+        let body_line = cx.body_line();
+        let (offset, height) = super::types::line_box(body_line.above, key.base);
         let indent = (key.base * cx.first_line_indent).min((key.width - key.base).max(0.0));
         let center = offset + height * 0.5;
         let blank = &parsed.blank_rows;
@@ -232,7 +232,19 @@ impl Laid {
             range
         };
         let after = prose_rows(blank.after());
-        let paragraph_gap = |prev, next| ParagraphGap::between(prev, next, body_margin, body_line);
+        let paragraph_gap =
+            |prev, next| ParagraphGap::between(prev, next, body_margin, body_line.height());
+        let rows = ParagraphRows {
+            rope,
+            paragraphs,
+            indent,
+            center,
+        };
+        let mut list_paragraphs = rows.list_paragraphs(
+            blank,
+            paragraph_gap(body_margin, body_margin),
+            checked && editable,
+        );
         let mut stale = Vec::new();
         let near = near.filter(|_| parsed.blocks.len() > SHED_BLOCKS);
         let mut fresh = 0usize;
@@ -307,6 +319,9 @@ impl Laid {
                 }),
                 None => hash,
             };
+            let (slots, projected) =
+                list_paragraphs(i, parsed.ranges.get(i).map_or(0, |range| range.start));
+            let hash = plinth_typeset::ListGap::layout_key(hash, &slots);
             let kept = later.as_ref().and_then(|later| {
                 let (old, block) = later.old.get(i)?;
                 let keep = *old == hash
@@ -324,33 +339,41 @@ impl Laid {
                 themed_margins(block, key.base, key.paragraph_gap, false, cx.style);
             let offsets = prose_rows(blank.before(i));
             let collapsed = below.map_or(0.0, |prev: f32| prev.max(margin));
-            // 只有顶层块之间的额外空段参与排版；列表内部的行槽由列表块自己生成。
-            let space =
-                if !editable || !checked || offsets.len() <= 1 || (i > 0 && offsets.len() == 2) {
-                    collapsed
+            // 同一行既可能是普通分隔符，也可能是清空结构前缀后保留的段首。
+            let starts_paragraph = offsets.len() > 1
+                && (i == 0
+                    || paragraphs
+                        .binary_search(&blank.offsets()[offsets.start])
+                        .is_ok());
+            let space = if !editable
+                || !checked
+                || offsets.len() <= 1
+                || (!starts_paragraph && offsets.len() == 2)
+            {
+                collapsed
+            } else {
+                let first = if starts_paragraph {
+                    FirstLine::Paragraph
                 } else {
-                    let first = if i == 0 {
-                        FirstLine::Paragraph
-                    } else {
-                        first_line(
-                            &parsed.blocks[i - 1],
-                            rope,
-                            blank.offsets()[offsets.start],
-                            parsed.parse_options.preserve_line_breaks,
-                        )
-                    };
-                    let gap = paragraph_gap(below.unwrap_or_default(), margin);
-                    blanks
-                        .push(
-                            offsets,
-                            rope,
-                            y,
-                            collapsed,
-                            indent,
-                            GapOwner::BeforeBlock(i),
-                        )
-                        .align_paragraphs(gap, center, indent, first, blank.offsets(), paragraphs)
+                    first_line(
+                        &parsed.blocks[i - 1],
+                        rope,
+                        blank.offsets()[offsets.start],
+                        parsed.parse_options.preserve_line_breaks,
+                    )
                 };
+                let gap = paragraph_gap(below.unwrap_or_default(), margin);
+                blanks.place(
+                    rows.measure(
+                        offsets,
+                        blank.offsets(),
+                        GapOwner::BeforeBlock(i),
+                        gap,
+                        first,
+                    ),
+                    y,
+                )
+            };
             let top = widget_buckets.place(
                 WidgetPosition::Before(i),
                 key.width,
@@ -373,12 +396,13 @@ impl Laid {
                 }
                 cx.table_widths = custom_widths;
                 cx.drawer = drawer_i.clone();
-                let laid = Arc::new(cx.layout_block_with_options(
+                let laid = Arc::new(cx.layout_block_with_gaps(
                     block,
                     key.width,
                     env,
                     raw.map(|(_, r)| r),
                     key.block_options(),
+                    slots,
                 ));
                 cx.drawer = None;
                 cx.table_widths = None;
@@ -396,20 +420,9 @@ impl Laid {
             starts.push(chars);
             chars += laid.chars;
             tops.push(top);
-            if checked {
-                let slots = laid.list_blank_slots();
-                let in_gaps: Vec<_> = blank.in_block(i).collect();
-                if slots.len() == in_gaps.len() {
-                    for (offsets, &(slot_top, slot_h, indent_x)) in in_gaps.into_iter().zip(slots) {
-                        blanks.push(
-                            offsets,
-                            rope,
-                            top + slot_top,
-                            slot_h,
-                            indent_x,
-                            GapOwner::InBlock(i),
-                        );
-                    }
+            for (gap, slot) in projected.into_iter().zip(laid.list_blank_slots()) {
+                if let Some(relative) = slot.top() {
+                    blanks.place(gap, top + relative);
                 }
             }
             y = widget_buckets.place(
@@ -434,9 +447,10 @@ impl Laid {
             // 单个常规文件结束符没有常驻空行。显式进入该位置时，按续行或新段定位。
             if after.len() > 2 || live.is_some_and(|l| l.at >= start) {
                 let gap = paragraph_gap(below.unwrap_or_default(), 0.0);
-                y += blanks
-                    .push(after, rope, y, 0.0, indent, GapOwner::Trailing)
-                    .align_paragraphs(gap, center, indent, first, blank.offsets(), paragraphs);
+                y += blanks.place(
+                    rows.measure(after, blank.offsets(), GapOwner::Trailing, gap, first),
+                    y,
+                );
             }
         }
         // 全空文档没有解析块，首行仍是一个可编辑的正文位置。
@@ -455,23 +469,16 @@ impl Laid {
                 .chain(std::iter::once(rope.len_bytes() + 1))
                 .collect();
             blanks = BlankGaps::new(Arc::clone(&offsets), Arc::from([]), space_width);
-            laid.height = blanks
-                .push(
+            laid.height = blanks.place(
+                rows.measure(
                     0..offsets.len(),
-                    Some(rope),
-                    0.0,
-                    0.0,
-                    indent,
-                    GapOwner::Trailing,
-                )
-                .align_paragraphs(
-                    paragraph_gap(0.0, 0.0),
-                    center,
-                    indent,
-                    FirstLine::Paragraph,
                     &offsets,
-                    paragraphs,
-                );
+                    GapOwner::Trailing,
+                    paragraph_gap(0.0, 0.0),
+                    FirstLine::Paragraph,
+                ),
+                0.0,
+            );
             y = laid.height;
             blocks.push((0, Arc::new(laid)));
         }

@@ -528,7 +528,9 @@ pub fn reparse_list_items_local(
         let end = base + meta.range.end;
         let read_end = end.max(previous.range.end);
         let new_end = end.checked_add_signed(delta)?;
+        // 项间分隔也会定位到下一项。只有旧编辑完全在项内，项首才仍是新文本的字节边界。
         if !meta.plain_line
+            || old.start < start
             || old.end > end
             || meta.range.len().max(new_end.checked_sub(start)?) > max_window_bytes
         {
@@ -822,6 +824,39 @@ mod tests {
         );
         if let Some(updated) = updated {
             assert_eq!(updated, parse(&source));
+        }
+    }
+
+    #[test]
+    fn edits_between_list_items_never_slice_the_following_item() {
+        for eol in ["\n", "\r\n"] {
+            let old = "- 1\n\n\n\n- 2\n- ".replace('\n', eol);
+            let at = 3 + 2 * eol.len();
+            for insert in ["文", "🦀", "a", "两个字"] {
+                let mut doc = parse(&old);
+                let mut new = old.clone();
+                new.insert_str(at, insert);
+                let range = at..at + insert.len();
+                assert!(!reparse_list_items_local(
+                    &mut doc,
+                    at..at,
+                    range.clone(),
+                    new.len(),
+                    |r| panic!("reading an unrelated item at {r:?} for {insert:?}"),
+                    64,
+                ));
+                assert_eq!(doc, parse(&old));
+                if let Some(parsed) = reparse_local(
+                    &doc,
+                    at..at,
+                    range,
+                    new.len(),
+                    |byte| new[..byte].bytes().filter(|&b| b == b'\n').count(),
+                    |r| new[r].to_owned(),
+                ) {
+                    assert_eq!(parsed, parse(&new));
+                }
+            }
         }
     }
 

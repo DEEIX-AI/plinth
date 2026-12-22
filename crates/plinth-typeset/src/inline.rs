@@ -15,7 +15,7 @@ use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::math::MathBox;
-use super::{Cx, Flow, Item, Para, Span};
+use super::{Cx, Flow, Item, Para, Span, TextLine};
 use crate::ImageStatus;
 
 mod paragraph;
@@ -966,19 +966,19 @@ impl Cx<'_, '_> {
                 }
             }
             let first_line = first_baseline.is_none();
-            let half = ((line_h - ascent - descent) / 2.0).max(0.0);
-            let above = (ascent + half).max(image_h);
-            let below = (descent + half).max(math_below);
+            let text_line = TextLine::new(ascent, descent, line_h);
+            let above = text_line.above.max(image_h);
+            let below = text_line.below.max(math_below);
             let baseline = top + above;
             first_baseline.get_or_insert(baseline);
-            if first_line && image_h > ascent + half {
+            if first_line && image_h > text_line.above {
                 let has_non_space_text = atoms.iter().any(|a| match &a.kind {
                     AtomKind::Char(_) => !a.space,
                     AtomKind::Math { .. } => true,
                     _ => false,
                 });
                 if !has_non_space_text {
-                    first_marker_baseline = Some(top + ascent + half);
+                    first_marker_baseline = Some(top + text_line.above);
                 }
             }
             let height = above + below;

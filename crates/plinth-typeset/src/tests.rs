@@ -851,3 +851,59 @@ fn unsupported_mermaid_preserves_the_editable_and_copyable_source() {
         });
     }
 }
+
+#[test]
+fn body_rhythm_follows_the_same_metrics_in_lists_quotes_and_paragraphs() {
+    for item_gap in [None, Some(0.25)] {
+        let style = plinth_theme::TypesetStyle {
+            list_gap: item_gap,
+            ..plinth_theme::TypesetStyle::BUILTIN
+        };
+        draw_typeset(&(), 0.0, &style, |cx, env| {
+            cx.base = 15.0;
+            cx.line_height = 1.65;
+            cx.paragraph_gap = 0.75;
+            let line = 15.0 * 1.65;
+            let gap = 15.0 * 0.75;
+            let step = line + 15.0 * item_gap.unwrap_or(0.75);
+            for (text, expected) in [
+                ("文", line),
+                ("- 文", line),
+                ("- ", line),
+                ("> 文", line),
+                ("- 文\n- ", step + line),
+                ("- [x] 一\n- [ ] 二", step + line),
+                ("- 一\n  - 二", step + line),
+                ("- 一\n\n- 二", step + line),
+                ("- 一\n\n\n\n- 二", step + line),
+                ("- 一\n- \n- 二", step * 2.0 + line),
+                ("- 一\n\n  二", line * 2.0 + gap),
+                ("- [x] 一\n\n  二", line * 2.0 + gap),
+                ("> 一\n>\n> 二", line * 2.0 + gap),
+                ("- 一  \n  二", line * 2.0),
+            ] {
+                let doc = plinth_markdown::parse(text);
+                assert_eq!(doc.blocks.len(), 1, "{text:?}");
+                let height = cx.layout_block(&doc.blocks[0], 600., env, None).height;
+                assert!(
+                    (height - expected).abs() < 0.01,
+                    "{text:?}: {height} != {expected}"
+                );
+            }
+            // 空项退出时两个项距分别换成段距，保留的空段本身只占一行。
+            let doc = plinth_markdown::parse("- 一\n\n\n\n- 二");
+            let (_, at, _) = doc.blank_rows.list_gaps().next().unwrap();
+            let space = ParagraphGap::between(gap, gap, gap, line).height(1);
+            let laid = cx.layout_block_with_gaps(
+                &doc.blocks[0],
+                600.,
+                env,
+                None,
+                BlockLayoutOptions::default(),
+                vec![ListGap::new(at, space)],
+            );
+            assert!((laid.height - (3. * line + 2. * gap)).abs() < 0.01);
+            assert!((laid.list_blank_slots()[0].top().unwrap() - line).abs() < 0.01);
+        });
+    }
+}

@@ -642,7 +642,7 @@ pub fn plan_enter(
         action,
     } = if shift {
         enter::Plan::new(enter::hard_break(&before), Action::LineBreak)
-    } else if before.is_empty() && after.is_empty() && !is_list_blank_fallback(rope, from_line) {
+    } else if before.is_empty() && after.is_empty() {
         enter::Plan::paragraph()
     } else {
         let next_line = to_line + 1;
@@ -1306,7 +1306,7 @@ fn gap_before_children(rope: &Rope, line: usize) -> bool {
     enter::is_child_item(&line_text(rope, line - 1), &line_text(rope, line + 1))
 }
 
-/// 收回一个已登记的空段。列表内部的间隔由列表的拆分和合并命令处理。
+/// 收回一个已登记的空段。退出列表后最后一个段首仍交给结构合并命令。
 pub fn plan_delete_paragraph_break(
     bridge: &SourceBridge<'_>,
     at: usize,
@@ -1329,24 +1329,26 @@ pub fn plan_delete_paragraph_break(
     } else {
         line + 2
     };
-    if end == 0
-        || !marked(end)
-        || is_intra_list_blank(
-            rope,
-            bridge.is_fresh().then_some(bridge.parsed),
-            rope.line_to_byte(end),
-            end,
-        )
-    {
+    if end == 0 || !marked(end) {
         return None;
     }
-    let previous = if marked(end - 1) {
-        end - 1
-    } else if end >= 2 && rope.line_to_char(end - 1) == line_end(rope, end - 1) {
-        end - 2
-    } else {
-        return None;
-    };
+    // 只跨过没有段首的空白分隔行。清空结构前缀时，前面可能只剩一个换行。
+    let previous =
+        if end >= 2 && !marked(end - 1) && rope.line_to_char(end - 1) == line_end(rope, end - 1) {
+            if !marked(end - 2)
+                && is_intra_list_blank(
+                    rope,
+                    bridge.is_fresh().then_some(bridge.parsed),
+                    rope.line_to_byte(end),
+                    end,
+                )
+            {
+                return None;
+            }
+            end - 2
+        } else {
+            end - 1
+        };
     let a = line_end(rope, previous);
     let b = rope.line_to_char(end);
     if b != line_end(rope, end) || at != (if forward { a } else { b }) {

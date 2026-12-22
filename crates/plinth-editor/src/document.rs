@@ -1239,13 +1239,13 @@ impl Document {
         for (i, mut tx) in steps.into_iter().enumerate() {
             // 单纯移动选区不产生新版本，也不能把段首挂到上一条历史上。
             tx.changes.retain(|c| c.removed != c.inserted);
-            let edits_text = !tx.changes.is_empty();
+            let start = tx.changes.iter().map(|c| c.start).min();
             self.apply(tx);
-            if edits_text {
+            if let Some(start) = start {
                 changed = true;
                 if i + 1 == N {
                     for &pos in paragraph_starts {
-                        self.remember_paragraph_start(pos);
+                        self.remember_paragraph_start(pos, start);
                     }
                 }
             }

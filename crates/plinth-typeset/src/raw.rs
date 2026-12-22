@@ -434,12 +434,12 @@ impl Cx<'_, '_> {
         env: Env,
         out: &mut Out,
     ) -> Flow {
+        let metrics = self.body_line();
         let Some(raw) = self.raw.as_ref() else {
             return Flow::default();
         };
         let size = self.base;
-        let line_h = (size * self.line_height).round();
-        let m = self.frame.metrics(FontKind::Body, size);
+        let line_h = metrics.height();
         let color = env.color;
         let mut top = y;
         let mut first_baseline = None;
@@ -452,7 +452,7 @@ impl Cx<'_, '_> {
                 .unwrap_or("");
             let prefix = quote_blank_prefix(line).unwrap_or(0);
             let source = u32::try_from(row_start + prefix).unwrap_or(0);
-            let baseline = top + (line_h - m.ascent - m.descent) / 2.0 + m.ascent;
+            let baseline = top + metrics.above;
             if first_baseline.is_none() {
                 first_baseline = Some(baseline);
             }

@@ -14,7 +14,7 @@ use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 use plinth_syntax::TokenKind;
 
 mod out;
-pub use out::{BlockLayoutOptions, Out};
+pub use out::{BlockLayoutOptions, ListGap, Out};
 
 /// 排版阶段所需的单张图片加载状态与尺寸元数据，不携带像素或解码对象。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -789,6 +789,37 @@ pub struct Flow {
     first_marker_baseline: Option<f32>,
 }
 
+#[derive(Clone, Copy)]
+enum BlockMode {
+    Normal,
+    Checked,
+    Revealed,
+}
+
+/// 正文行框的上下沿由字体度量和行距共同决定，基线相对行顶。
+#[derive(Clone, Copy)]
+pub struct TextLine {
+    /// 基线上方的空间。
+    pub above: f32,
+    /// 基线下方的空间。
+    pub below: f32,
+}
+
+impl TextLine {
+    fn new(ascent: f32, descent: f32, line_height: f32) -> Self {
+        let leading = ((line_height - ascent - descent) * 0.5).max(0.0);
+        Self {
+            above: ascent + leading,
+            below: descent + leading,
+        }
+    }
+
+    /// 含上下行距的完整行高。
+    pub fn height(self) -> f32 {
+        self.above + self.below
+    }
+}
+
 impl Flow {
     /// Baseline for aligning list markers (`first_marker_baseline.or(first_baseline)`).
     pub(crate) fn marker_baseline(self) -> Option<f32> {
@@ -797,8 +828,6 @@ impl Flow {
 }
 
 impl Cx<'_, '_> {
-    /// 排一串块，相邻两块的间距取两者外边距的较大值（上下外边距合并），第一块上面、最后
-    /// 一块下面不留空。
     fn blocks(
         &mut self,
         blocks: &[Block],
@@ -808,34 +837,7 @@ impl Cx<'_, '_> {
         env: Env,
         out: &mut Out,
     ) -> Flow {
-        let mut top = y;
-        let mut first_baseline = None;
-        let mut first_marker_baseline = None;
-        let mut below: Option<f32> = None;
-        for block in blocks {
-            let (margin_top, margin_bottom) = themed_margins(
-                block,
-                self.base,
-                self.paragraph_gap,
-                env.depth > 0,
-                self.style,
-            );
-            if let Some(below) = below {
-                top += below.max(margin_top);
-            }
-            let laid = self.block(block, x, top, width, env, out);
-            if first_baseline.is_none() {
-                first_baseline = laid.first_baseline;
-                first_marker_baseline = laid.first_marker_baseline;
-            }
-            top += laid.height;
-            below = Some(margin_bottom);
-        }
-        Flow {
-            height: top - y,
-            first_baseline,
-            first_marker_baseline,
-        }
+        self.block_sequence(blocks, x, y, width, env, out, BlockMode::Normal)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -849,49 +851,17 @@ impl Cx<'_, '_> {
         env: Env,
         out: &mut Out,
     ) -> Flow {
-        if !checked || !matches!(blocks.first(), Some(Block::Paragraph(_))) {
-            return self.blocks(blocks, x, y, width, env, out);
-        }
-        let strike = out.options.task_strikethrough;
-        let own_env = Env {
-            color: if strike { self.colors.muted } else { env.color },
-            strike,
-            ..env
+        let mode = if checked && out.options.task_strikethrough {
+            BlockMode::Checked
+        } else {
+            BlockMode::Normal
         };
-        if blocks.len() == 1 {
-            return self.blocks(blocks, x, y, width, own_env, out);
-        }
-        let first = self.blocks(&blocks[..1], x, y, width, own_env, out);
-        let (_, below) = themed_margins(
-            &blocks[0],
-            self.base,
-            self.paragraph_gap,
-            env.depth > 0,
-            self.style,
-        );
-        let (next_top, _) = themed_margins(
-            &blocks[1],
-            self.base,
-            self.paragraph_gap,
-            env.depth > 0,
-            self.style,
-        );
-        let gap = below.max(next_top);
-        let rest_y = y + first.height + gap;
-        let rest = self.blocks(&blocks[1..], x, rest_y, width, env, out);
-        Flow {
-            height: first.height + gap + rest.height,
-            first_baseline: first.first_baseline.or(rest.first_baseline),
-            first_marker_baseline: if first.first_baseline.is_some() {
-                first.first_marker_baseline
-            } else {
-                rest.first_marker_baseline
-            },
-        }
+        self.block_sequence(blocks, x, y, width, env, out, mode)
     }
 
-    /// 排实时编辑状态下的显露块列表：段落与标题启用 `keep_spaces`，使纯空格段也能定位光标。
-    fn revealed_blocks(
+    /// 标记显露与任务完成态只影响文字。子块的边界、首基线与高度沿用同一套计算。
+    #[allow(clippy::too_many_arguments)]
+    fn block_sequence(
         &mut self,
         blocks: &[Block],
         x: f32,
@@ -899,48 +869,53 @@ impl Cx<'_, '_> {
         width: f32,
         env: Env,
         out: &mut Out,
+        mode: BlockMode,
     ) -> Flow {
         let mut top = y;
-        let mut first_baseline = None;
-        let mut first_marker_baseline = None;
+        let mut result = Flow::default();
         let mut below: Option<f32> = None;
-        for block in blocks {
-            let (margin_top, margin_bottom) = themed_margins(
+        for (index, block) in blocks.iter().enumerate() {
+            let (before, after) = themed_margins(
                 block,
                 self.base,
                 self.paragraph_gap,
                 env.depth > 0,
                 self.style,
             );
-            if let Some(below) = below {
-                top += below.max(margin_top);
+            if let Some(prev) = below {
+                top += prev.max(before);
             }
-            let laid = match block {
-                Block::Paragraph(inline) => {
+            let laid = match (mode, block) {
+                (BlockMode::Revealed, Block::Paragraph(inline)) => {
                     out.anchors
                         .extend(inline.ids.iter().map(|id| (id.clone(), top)));
                     let para = self.paragraph_para(inline, env, true);
                     self.flow(inline, x, top, width, para, &mut out.items)
                 }
-                Block::Heading(level, inline) => {
+                (BlockMode::Revealed, Block::Heading(level, inline)) => {
                     out.anchors
                         .extend(inline.ids.iter().map(|id| (id.clone(), top)));
                     self.heading_live(*level, inline, x, top, width, env, out)
                 }
-                other => self.block(other, x, top, width, env, out),
+                (BlockMode::Checked, Block::Paragraph(_)) if index == 0 => {
+                    let checked = Env {
+                        color: self.colors.muted,
+                        strike: true,
+                        ..env
+                    };
+                    self.block(block, x, top, width, checked, out)
+                }
+                _ => self.block(block, x, top, width, env, out),
             };
-            if first_baseline.is_none() {
-                first_baseline = laid.first_baseline;
-                first_marker_baseline = laid.first_marker_baseline;
+            if result.first_baseline.is_none() {
+                result.first_baseline = laid.first_baseline;
+                result.first_marker_baseline = laid.first_marker_baseline;
             }
             top += laid.height;
-            below = Some(margin_bottom);
+            below = Some(after);
         }
-        Flow {
-            height: top - y,
-            first_baseline,
-            first_marker_baseline,
-        }
+        result.height = top - y;
+        result
     }
 
     /// 排一个块，左上角在 `(x, y)`、宽 `width`（逻辑像素），要画的项追加到 `out`。
@@ -966,7 +941,15 @@ impl Cx<'_, '_> {
             } => {
                 let lead = self.leading_quote_blanks(&leading_blanks, x, y, env, out);
                 let raw = self.raw.take();
-                let mut body = self.revealed_blocks(&blocks, x, y + lead.height, width, env, out);
+                let mut body = self.block_sequence(
+                    &blocks,
+                    x,
+                    y + lead.height,
+                    width,
+                    env,
+                    out,
+                    BlockMode::Revealed,
+                );
                 self.raw = raw;
                 body.height += lead.height;
                 body.first_baseline = lead.first_baseline.or(body.first_baseline);
@@ -1130,10 +1113,7 @@ impl Cx<'_, '_> {
         color: Color,
     ) -> Item {
         let size = self.base;
-        let baseline = baseline.unwrap_or_else(|| {
-            let m = self.frame.metrics(FontKind::Body, size);
-            y + (size * self.line_height - m.ascent - m.descent) / 2.0 + m.ascent
-        });
+        let baseline = baseline.unwrap_or_else(|| y + self.body_line().above);
         let gap = size * 0.35;
         let width = self.frame.measure(FontKind::Body, size, marker);
         Item::Text {
@@ -1162,7 +1142,7 @@ impl Cx<'_, '_> {
         let base = self.base;
         let rtl = self.text_direction == TextDirection::Rtl;
         let indent = base * self.style.list_indent.unwrap_or(1.5);
-        let list_gap = self.style.list_gap.unwrap_or(LIST_GAP);
+        let list_gap = self.style.list_gap.unwrap_or(self.paragraph_gap);
         let marker_color = self.colors.elements.list_marker.unwrap_or(env.color);
         let content_x = if rtl { x } else { x + indent };
         let marker_edge = if rtl { x + width - indent } else { content_x };
@@ -1189,17 +1169,7 @@ impl Cx<'_, '_> {
         let mut first_marker_baseline = None;
         for (i, item) in items.iter().enumerate() {
             if i > 0 {
-                let list_gap_px = base * list_gap;
-                if item.blank_lines_before > 0 {
-                    let blank_row_h =
-                        blank_row_height_with(base, self.line_height, self.paragraph_gap);
-                    let blank_h = f32::from(item.blank_lines_before) * blank_row_h;
-                    let pad_y = list_gap_px;
-                    out.list_blanks.push((top + pad_y, blank_h, content_x));
-                    top += blank_h + pad_y * 2.0;
-                } else {
-                    top += list_gap_px;
-                }
+                top += out.item_gap(item, top).unwrap_or(base * list_gap);
             }
             let item_top = top;
             let item_start = out.items.len() as u32;
@@ -1266,11 +1236,7 @@ impl Cx<'_, '_> {
                 (None, None) => self.bullet(marker_edge, rtl, top, baseline, env, &mut out.items),
             }
             // 空的一项也占一行。
-            let item_h = flow.height.max(if item.blocks.is_empty() {
-                (base * self.line_height).round()
-            } else {
-                0.0
-            });
+            let item_h = self.item_height(item, flow.height);
             top += item_h;
             if record {
                 let fallback_src = entries
@@ -1314,10 +1280,18 @@ impl Cx<'_, '_> {
         }
     }
 
-    /// 首字输入前也沿用正文行的字体度量，避免从空行切换到正文时基线移动。
-    pub fn body_baseline(&mut self) -> f32 {
+    /// 空段、列表标记和普通正文共享同一行框，不逐行取整。
+    pub fn body_line(&mut self) -> TextLine {
         let m = self.frame.metrics(FontKind::Body, self.base);
-        m.ascent + ((self.base * self.line_height - m.ascent - m.descent) * 0.5).max(0.0)
+        TextLine::new(m.ascent, m.descent, self.base * self.line_height)
+    }
+
+    fn item_height(&mut self, item: &ListItem, height: f32) -> f32 {
+        if item.blocks.is_empty() {
+            height.max(self.body_line().height())
+        } else {
+            height
+        }
     }
 
     /// 为光标所在的空行排一行，返回排出的总高度；`blanks` 是段落之后直到光标所在行的各空行
@@ -1326,7 +1300,8 @@ impl Cx<'_, '_> {
     /// 只将第一行计入正常段落间距；再按回车要给每个额外空行留下实际高度。
     fn blank_lines(&mut self, blanks: &[usize], x: f32, y: f32, width: f32, out: &mut Out) -> f32 {
         let size = self.base;
-        let line_h = size * self.line_height;
+        let line = self.body_line();
+        let line_h = line.height();
         let room = width.max(size);
         let Some(&source) = blanks.last() else {
             return 0.0;
@@ -1334,7 +1309,7 @@ impl Cx<'_, '_> {
         let margin = size * self.paragraph_gap;
         let gap = ParagraphGap::between(margin, 0.0, margin, line_h)
             .row_top(self.raw.as_ref().map_or(0, |r| r.empty_paragraphs));
-        let body_baseline = self.body_baseline();
+        let body_baseline = line.above;
         let line_text = self
             .raw
             .as_ref()
@@ -1458,12 +1433,6 @@ impl Cx<'_, '_> {
 pub const BODY_LINE: f32 = plinth_theme::TypesetStyle::BUILTIN.line_height;
 /// 默认段落间距（em）。
 pub const PARAGRAPH_GAP: f32 = plinth_theme::TypesetStyle::BUILTIN.paragraph_gap;
-const LIST_GAP: f32 = 0.5;
-
-/// Editable Markdown 视图中额外源码空行的高度，确保至少容纳完整正文行高与光标上下间隙。
-pub fn blank_row_height_with(base: f32, line_height: f32, _paragraph_gap: f32) -> f32 {
-    (base * line_height).round().max((base * 1.4).ceil() + 2.0)
-}
 
 /// 两块之间的自然段距和编辑会话中保留的空段。源码分隔行不占正文行高。
 #[derive(Clone, Copy)]
@@ -1506,7 +1475,7 @@ impl ParagraphGap {
 
 /// 块上下的外边距（逻辑像素）。
 ///
-/// `tight` 为真时在列表项里：段落之间不额外留空，嵌套的列表之前只留出列表项之间的间距。
+/// 列表项内由后一个子块提供间距，续行仍由段落本身排版。
 pub fn margins(block: &Block, base: f32, tight: bool) -> (f32, f32) {
     margins_with(block, base, PARAGRAPH_GAP, tight)
 }
@@ -1530,10 +1499,9 @@ pub fn themed_margins(
     tight: bool,
     style: &plinth_theme::TypesetStyle,
 ) -> (f32, f32) {
-    let list_gap = style.list_gap.unwrap_or(LIST_GAP);
+    let list_gap = style.list_gap.unwrap_or(paragraph_gap);
     match block {
-        // 项里的文字之后接嵌套的容器或列表时，间距与相邻两项之间相同（见 [`LIST_GAP`]）。
-        Block::Paragraph(_) => (0.0, if tight { 0.0 } else { base * paragraph_gap }),
+        Block::Paragraph(_) if tight => (base * paragraph_gap, 0.0),
         Block::List(..) if tight => (base * list_gap, 0.0),
         Block::Heading(level, ..) => {
             let level = usize::from(*level).clamp(1, 6);
@@ -1554,7 +1522,7 @@ pub fn themed_margins(
             (margin, margin)
         }
         Block::Footnote(..) => (0.0, base * paragraph_gap),
-        _ if tight => (base * list_gap, 0.0),
+        _ if tight => (base * paragraph_gap, 0.0),
         _ => (0.0, base * paragraph_gap),
     }
 }

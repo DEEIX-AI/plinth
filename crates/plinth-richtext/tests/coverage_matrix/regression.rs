@@ -444,6 +444,8 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
     for idx in 0..525 {
         if idx == 520 {
             doc.push_str("![sample](img.png)\n\n");
+        } else if idx == 521 {
+            doc.push_str("- 甲\n\n\n\n- 乙\n\n");
         } else {
             doc.push_str(&format!("Paragraph block {idx}\n\n"));
         }
@@ -453,6 +455,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
     let parsed = markdown::parse(&doc);
     assert!(parsed.blocks.len() > 512);
 
+    let list_blank = doc.find("- 甲").unwrap() + "- 甲\n\n".len();
     let trailing_blank_src = doc.len() - 1;
     let block522_src = doc.find("Paragraph block 522").unwrap();
     let mut decorations = DecorationSet::new();
@@ -514,7 +517,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
     let mut laid = None;
     renderer.draw(|frame| {
         let input = LayoutInput {
-            paragraph_starts: &[],
+            paragraph_starts: &[list_blank],
             style: &style,
             rope: Some(&rope),
             preedit: "",
@@ -558,6 +561,12 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
     let mut laid = laid.unwrap();
 
     let top521_before = laid.iter_blocks().nth(521).unwrap().1;
+    // 第 521 块最初在视口外。重新进入时必须保留项间空段，只随图片增高整体平移。
+    let list = laid.block_at(521).unwrap();
+    assert!(list.is_shed());
+    assert_eq!(list.list_blank_slots().len(), 1);
+    let list_height = list.height;
+    let list_y = laid.caret_point(list_blank).unwrap().1;
     let height_before = laid.height();
     let (_, blank_y_before, _) = laid.caret_point(trailing_blank_src).unwrap();
     let widget_y_before = laid.widget_by_id(DecorationId(1)).unwrap().rect.y;
@@ -577,7 +586,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
     });
     renderer.draw(|frame| {
         let input = LayoutInput {
-            paragraph_starts: &[],
+            paragraph_starts: &[list_blank],
             style: &style,
             rope: Some(&rope),
             preedit: "",
@@ -613,6 +622,15 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
     let top521_after = laid.iter_blocks().nth(521).unwrap().1;
     let dy = top521_after - top521_before;
     assert!(dy > 60.0, "expected block 520 growth, got dy={dy}");
+    let list = laid.block_at(521).unwrap();
+    assert!(!list.is_shed());
+    assert!(
+        (list.height - list_height).abs() < 0.5,
+        "list height {list_height} -> {}",
+        list.height
+    );
+    assert_eq!(list.list_blank_slots().len(), 1);
+    assert!((laid.caret_point(list_blank).unwrap().1 - list_y - dy).abs() < 0.5);
     assert!((laid.height() - height_before - dy).abs() < 0.5);
     let (_, blank_y_after, _) = laid.caret_point(trailing_blank_src).unwrap();
     assert!((blank_y_after - blank_y_before - dy).abs() < 0.5);

@@ -545,3 +545,19 @@ fn selection_inside_a_newly_exposed_list_marker() {
         ],
     );
 }
+
+#[test]
+fn list_middle_ime_and_history_agree_across_schedules() {
+    let enter = Key(NamedKey::Enter);
+    let erase = Key(NamedKey::Backspace);
+    for eol in ["\n", "\r\n"] {
+        let source = "- 甲\n- 乙\n- ".replace('\n', eol);
+        for actions in [
+            [enter, enter, Commit("拼"), erase, Undo, Redo],
+            [enter, enter, enter, erase, Undo, Redo],
+            [enter, erase, Undo, Redo, erase, Undo],
+        ] {
+            compare("list-middle-ime", &source, "甲", &actions);
+        }
+    }
+}

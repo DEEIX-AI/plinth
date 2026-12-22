@@ -36,6 +36,8 @@ pub enum KeyPlan {
         insert: String,
         /// 显式落点，省略时落在替换末尾。
         caret: Option<usize>,
+        /// 去掉空项的前缀后，保留原来的可写行。
+        paragraph_start: Option<usize>,
     },
     /// 纯净模式的行内删除，提交后需重算光标的折行归属。
     Inline(EditPlan),
@@ -68,6 +70,7 @@ impl KeyPlan {
             range,
             insert: String::new(),
             caret: None,
+            paragraph_start: None,
         }
     }
 }
@@ -371,7 +374,26 @@ impl KeyContext<'_> {
                 DeleteAction::Delete(range) => KeyPlan::erase(range),
             })
         } else {
-            plan_backspace(rope, parsed, leaf, sel.head, revision, checked).map(KeyPlan::from)
+            let action = plan_backspace(rope, parsed, leaf, sel.head, revision, checked)?;
+            let mut plan = KeyPlan::from(action);
+            // 清空整行结构前缀与合并到上一行的落点不同。重编号可能同时改到下一行。
+            if let KeyPlan::Replace {
+                range,
+                caret: Some(at),
+                paragraph_start,
+                ..
+            } = &mut plan
+            {
+                let line = rope.char_to_line(sel.head);
+                if *at == range.start
+                    && *at == rope.line_to_char(line)
+                    && *at < sel.head
+                    && sel.head == line_end(rope, line)
+                {
+                    *paragraph_start = Some(*at);
+                }
+            }
+            Some(plan)
         }
     }
 
@@ -418,6 +440,7 @@ impl From<BackspaceAction> for KeyPlan {
                 range,
                 insert,
                 caret,
+                paragraph_start: None,
             },
         }
     }

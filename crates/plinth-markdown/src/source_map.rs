@@ -14,6 +14,8 @@ const REACH: usize = 4096;
 /// Blank row offsets strictly inside a single top-level container block (e.g. between list items).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct BlockBlankGap {
+    /// 下一项记号相对所在行首的字节数。嵌套项的记号不一定在行首。
+    prefix: usize,
     /// Index of the owning top-level block in [`Markdown::blocks`].
     pub block: usize,
     /// Indices into [`BlankRows::in_offsets`].
@@ -88,26 +90,29 @@ impl BlankRows {
             .map(|g| g.offsets.clone())
     }
 
-    /// Whether `source` falls inside a visible intra-block blank gap (such as between list items).
-    pub fn contains_in_block(&self, source: usize) -> bool {
-        let idx = self.in_block.partition_point(|g| {
-            g.offsets
-                .end
-                .checked_sub(1)
-                .and_then(|end| self.in_offsets.get(end))
-                .is_some_and(|&end| end <= source)
-        });
-        self.in_block.get(idx).is_some_and(|g| {
-            g.offsets.len() >= 2
-                && self
-                    .in_offsets
-                    .get(g.offsets.start)
-                    .is_some_and(|&start| start <= source)
-                && self
-                    .in_offsets
-                    .get(g.offsets.end - 1)
-                    .is_some_and(|&end| source < end)
+    /// 按原文顺序给出顶层块号、后项记号的绝对字节位置和项间空白的偏移索引。
+    pub fn list_gaps(&self) -> impl Iterator<Item = (usize, usize, Range<usize>)> + '_ {
+        self.in_block.iter().map(|g| {
+            (
+                g.block,
+                self.in_offsets[g.offsets.end - 1] + g.prefix,
+                g.offsets.clone(),
+            )
         })
+    }
+
+    /// 原文字节是否落在项间空白中。可见段首由编辑会话决定。
+    pub fn contains_in_block(&self, source: usize) -> bool {
+        self.in_block_at(source).is_some()
+    }
+
+    /// 包含该字节的项间空白行首，最后一个偏移是下一项所在行的起点。
+    pub fn in_block_at(&self, source: usize) -> Option<&[usize]> {
+        let idx = self
+            .in_block
+            .partition_point(|g| self.in_offsets[g.offsets.end - 1] <= source);
+        let offsets = &self.in_offsets[self.in_block.get(idx)?.offsets.clone()];
+        (offsets[0] <= source).then_some(offsets)
     }
 
     pub(super) fn shift_after(&mut self, after: usize, delta: isize) {
@@ -238,6 +243,7 @@ impl BlankRows {
             in_block.push(BlockBlankGap {
                 block: gap.block,
                 offsets: s..in_offsets.len(),
+                prefix: gap.prefix,
             });
         }
         for gap in &local.in_block {
@@ -250,6 +256,7 @@ impl BlankRows {
             in_block.push(BlockBlankGap {
                 block: b0 + gap.block,
                 offsets: s..in_offsets.len(),
+                prefix: gap.prefix,
             });
         }
         if b1 < main {
@@ -264,6 +271,7 @@ impl BlankRows {
                 in_block.push(BlockBlankGap {
                     block: gap.block.saturating_add_signed(block_delta),
                     offsets: s..in_offsets.len(),
+                    prefix: gap.prefix,
                 });
             }
         }
@@ -592,6 +600,7 @@ pub(super) fn blank_rows(
         }
         let s = in_offsets.len();
         let mut line = line_start(at);
+        let prefix = at - line;
         for _ in 0..rows {
             in_offsets.push(line);
             line = previous_line(line);
@@ -601,6 +610,7 @@ pub(super) fn blank_rows(
         in_block.push(BlockBlankGap {
             block,
             offsets: s..in_offsets.len(),
+            prefix,
         });
     }
     BlankRows {

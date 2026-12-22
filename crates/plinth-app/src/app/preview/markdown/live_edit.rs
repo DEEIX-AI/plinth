@@ -76,6 +76,24 @@ impl App {
         selection: Option<Selection>,
         slide: bool,
     ) -> bool {
+        self.replace_with_effects(
+            range,
+            text,
+            selection,
+            EditEffects {
+                slide,
+                ..Default::default()
+            },
+        )
+    }
+
+    fn replace_with_effects(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        selection: Option<Selection>,
+        effects: EditEffects<'_>,
+    ) -> bool {
         let Some(doc) = self.editor.active() else {
             return false;
         };
@@ -89,13 +107,7 @@ impl App {
         if let Some(after) = selection {
             tx.after = after;
         }
-        self.commit_live(
-            [tx],
-            EditEffects {
-                slide,
-                ..Default::default()
-            },
-        )
+        self.commit_live([tx], effects)
     }
 
     /// 粘贴目标可能包含输入光标之前的语法标记。保留编辑器的换行和缩进规则。
@@ -244,9 +256,17 @@ impl App {
                 range,
                 insert,
                 caret,
+                paragraph_start,
             } => {
-                if self.replace_markdown_source(range, &insert, caret.map(Selection::point), false)
-                {
+                if self.replace_with_effects(
+                    range,
+                    &insert,
+                    caret.map(Selection::point),
+                    EditEffects {
+                        paragraph_starts: paragraph_start.as_slice(),
+                        ..Default::default()
+                    },
+                ) {
                     self.finish_live_edit();
                 }
             }

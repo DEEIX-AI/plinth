@@ -15,6 +15,7 @@ mod images;
 mod interleaving;
 mod invariants;
 mod json;
+mod list_geometry;
 mod live;
 mod markdown;
 mod navigation;

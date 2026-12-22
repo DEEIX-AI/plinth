@@ -1041,8 +1041,8 @@ pub struct LaidBlock {
     pub(crate) preedit: bool,
     /// 比正文宽、可以横向滚动的表格，按项的先后排列。
     pub(crate) scrolls: Vec<Scroller>,
-    /// Intra-list blank gaps `(top, height, indent_x)` relative to block top, in document order.
-    list_blanks: Vec<(f32, f32, f32)>,
+    /// 按原文顺序保存项间空段的块内位置。
+    list_blanks: Vec<ListGap>,
     /// 显示原文的块中渲染结果的第一项和上边缘（见 [`Out::preview`]）。
     preview: Option<(u32, f32)>,
     /// 块级悬停源码按钮与顶部源码抽屉目标（坐标相对顶层块左上角）。
@@ -1233,8 +1233,8 @@ impl LaidBlock {
         &self.scrolls
     }
 
-    /// Intra-list blank gaps `(top, height, indent_x)` relative to block top, in document order.
-    pub fn list_blank_slots(&self) -> &[(f32, f32, f32)] {
+    /// 按原文顺序保存项间空段的块内位置。
+    pub fn list_blank_slots(&self) -> &[ListGap] {
         &self.list_blanks
     }
 

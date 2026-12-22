@@ -15,7 +15,7 @@ pub(super) struct Paragraphs {
 
 #[derive(Default)]
 struct ParagraphChange {
-    // 行首回车创建的空段位于插入点左侧，撤销时未被原文替换自动移除。
+    // 修改起点及其左侧的段首（行首回车、清空列表前缀），撤销时不会被原文替换自动移除。
     left: Option<usize>,
     removed: Vec<usize>,
 }
@@ -93,7 +93,7 @@ impl Document {
     }
 
     /// 在成功的正文回车事务之后登记落点。只在空行上排出额外行。
-    pub(super) fn remember_paragraph_start(&mut self, pos: usize) {
+    pub(super) fn remember_paragraph_start(&mut self, pos: usize, change_start: usize) {
         let Some(rope) = self.text().rope() else {
             return;
         };
@@ -103,7 +103,7 @@ impl Document {
             && let Err(i) = self.paragraphs.starts.binary_search(&at)
         {
             self.paragraphs.starts.insert(i, at);
-            if pos < self.selection.head {
+            if pos <= change_start {
                 self.paragraphs
                     .changes
                     .entry(self.history.version())

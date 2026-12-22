@@ -16,9 +16,7 @@ use super::block::{
     CodeBoxPatch, CodeLineSpan, ListPatch, PatchIndex, TablePatch, fenced_body, first_block_source,
     list_item_content_hash, raw_shows_list_marker, table_row_content_hash, table_row_images,
 };
-use super::{
-    Cx, Env, Item, LIST_GAP, LaidBlock, Out, Para, Raw, RawKind, blanks, is_fence, rounded_frame,
-};
+use super::{Cx, Env, Item, LaidBlock, Out, Para, Raw, RawKind, blanks, is_fence, rounded_frame};
 
 /// 把新排出的项中的字符偏移统一加上 `char_offset`。
 fn offset_item_chars(items: &mut [Item], char_offset: usize) {
@@ -509,11 +507,7 @@ impl Cx<'_, '_> {
                 &mut item_out.items,
             ),
         }
-        let new_h = flow.height.max(if item.blocks.is_empty() {
-            (base * self.line_height).round()
-        } else {
-            0.0
-        });
+        let new_h = self.item_height(item, flow.height);
 
         let old_entry = &p.entries[k];
         let old_items_range = old_entry.items.start as usize..old_entry.items.end as usize;
@@ -581,7 +575,6 @@ impl Cx<'_, '_> {
             }
         }
         p.live_delta = new_live_delta;
-        let _ = LIST_GAP;
         true
     }
 
