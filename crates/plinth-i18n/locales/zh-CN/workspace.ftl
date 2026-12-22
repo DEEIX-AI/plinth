@@ -444,7 +444,6 @@ workspace-disk-conflicts = { $names } 已被其他程序修改，与未保存的
 
 ## 关闭
 
-workspace-notebook-switch-unsaved = 无法切换文档，请先保存「{ $name }」。
 workspace-close-save-one = 要保存对「{ $name }」的修改吗？
 workspace-close-save-detail = 不保存将丢失所做的修改。
 workspace-close-save = 保存

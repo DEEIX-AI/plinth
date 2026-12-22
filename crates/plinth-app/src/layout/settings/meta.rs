@@ -118,6 +118,7 @@ impl Setting {
             Setting::TabWidth => t!("settings-tab-width"),
             Setting::DefaultLineEnding => t!("settings-default-eol"),
             Setting::AutoSave => t!("settings-auto-save"),
+            Setting::SaveOnSwitch => t!("settings-save-on-switch"),
             Setting::FileSwitch(item) => item.label(),
             Setting::StartupBehavior => t!("settings-startup-behavior"),
             Setting::DefaultFileLocation => t!("settings-default-file-location"),
@@ -355,6 +356,7 @@ impl Setting {
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
+            Setting::SaveOnSwitch => Some(t!("settings-save-on-switch-desc")),
             Setting::FileSwitch(item) => Some(item.description()),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::DiscardedDraftsFolder => Some(t!("settings-discarded-drafts-folder-desc")),
@@ -586,7 +588,6 @@ impl Setting {
             | Setting::MarkdownFrontMatterView
             | Setting::MarkdownBulletMarker
             | Setting::MarkdownMathAlign
-            | Setting::AutoSave
             | Setting::TrashDestination
             | Setting::DefaultFileExtension
             | Setting::DefaultFileName
@@ -627,6 +628,8 @@ impl Setting {
             | Setting::MarkdownAutoPair
             | Setting::MarkdownShortcuts
             | Setting::MarkdownTabEscape
+            | Setting::AutoSave
+            | Setting::SaveOnSwitch
             | Setting::FileSwitch(_)
             | Setting::ConfirmDelete
             | Setting::CompactFolders

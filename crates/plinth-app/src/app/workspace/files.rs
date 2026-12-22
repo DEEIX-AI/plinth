@@ -21,14 +21,12 @@ mod picker;
 #[cfg(test)]
 pub(crate) use naming::suggested_markdown_stem;
 
-const AUTO_SAVE_DELAY: Duration = Duration::from_secs(2);
-const MAX_UNSAVED_INTERVAL: Duration = Duration::from_secs(30);
+const AUTO_SAVE_DELAY: Duration = Duration::from_secs(15);
 
-/// Each document has its own idle deadline, bounded even during continuous typing.
+/// Original files only follow idle time. Recovery copies have their own bounded timer.
 #[derive(Debug)]
 struct PendingSave {
     revision: u64,
-    limit: Instant,
     /// None after an attempt. A failed revision must not start a retry loop.
     due: Option<Instant>,
     /// Cleared after each scan so closed and clean documents can be dropped in one pass.
@@ -39,7 +37,6 @@ impl PendingSave {
     fn new(revision: u64, now: Instant) -> Self {
         Self {
             revision,
-            limit: now + MAX_UNSAVED_INTERVAL,
             due: Some(now + AUTO_SAVE_DELAY),
             seen: false,
         }
@@ -48,11 +45,8 @@ impl PendingSave {
     fn observe(&mut self, revision: u64, now: Instant) -> Option<Instant> {
         self.seen = true;
         if self.revision != revision {
-            if self.due.is_none() {
-                self.limit = now + MAX_UNSAVED_INTERVAL;
-            }
             self.revision = revision;
-            self.due = Some((now + AUTO_SAVE_DELAY).min(self.limit));
+            self.due = Some(now + AUTO_SAVE_DELAY);
         }
         self.due
     }
@@ -501,26 +495,6 @@ impl App {
         let replaceable = !doc.is_pinned()
             && (matches!(doc.reading, Some(plinth_editor::Reading::NewTab)) || !doc.is_dirty());
         replaceable.then_some((index, doc.id))
-    }
-
-    pub(in crate::app) fn flush_writing_document(&mut self, id: DocumentId) -> bool {
-        self.wait_for_save(id);
-        let Some(doc) = self.editor.document_mut(id) else {
-            return true;
-        };
-        if doc.is_dirty() && (doc.in_conflict() || doc.check_overwrite()) {
-            return false;
-        }
-        if doc.is_dirty() && (doc.path.is_none() || doc.deleted_on_disk()) {
-            let name = doc.name().into_owned();
-            self.notify(
-                NoticeKind::Warning,
-                t!("workspace-notebook-switch-unsaved", name = name),
-            );
-            return false;
-        }
-        // The regular save path reports I/O errors without stealing focus on conflicts.
-        !doc.is_dirty() || self.write_document(id, None, true)
     }
 
     /// 用新打开的第 `new` 个标签替换预览标签（第 `old` 个）：新标签移到原位置，原标签关闭，
@@ -1209,31 +1183,26 @@ impl App {
         self.write_document_with(id, None, false, true);
     }
 
-    /// 返回当前生效的自动保存模式：未显式配置时默认在停止输入后自动保存。
-    /// 单文件窗口例外，只有明确启用自动保存才写回原件。
-    pub(crate) fn effective_auto_save(&self) -> AutoSave {
-        self.config.auto_save.unwrap_or_else(|| {
-            if self.window.standalone_doc || self.editor.root().is_none() {
-                AutoSave::Off
-            } else {
-                AutoSave::AfterDelay
-            }
-        })
+    pub(in crate::app) fn reset_auto_save(&mut self) {
+        self.auto_save_watch = Default::default();
+        self.disk
+            .saves
+            .again
+            .retain(|_, revision| revision.is_none());
     }
 
-    /// A workspace window can also contain loose files. Use the actual target
-    /// for every batch member, including files in attached workspace folders.
+    pub(crate) fn effective_auto_save(&self) -> AutoSave {
+        if self.config.save_after_idle() {
+            AutoSave::AfterDelay
+        } else if self.config.save_on_switch() {
+            AutoSave::OnFocusChange
+        } else {
+            AutoSave::Off
+        }
+    }
+
     pub(crate) fn auto_save_for(&self, doc: &plinth_editor::Document) -> AutoSave {
-        let Some(path) = &doc.path else {
-            return AutoSave::Off;
-        };
-        if self.config.auto_save.is_none()
-            && !self
-                .editor
-                .workspace
-                .as_ref()
-                .is_some_and(|ws| ws.folder_of(path).is_some())
-        {
+        if doc.path.is_none() || self.is_recovered_draft(doc) {
             return AutoSave::Off;
         }
         self.effective_auto_save()
@@ -1292,11 +1261,11 @@ impl App {
         );
         let left = self.auto_save_watch.in_editor && !in_editor;
         self.auto_save_watch.in_editor = in_editor;
-        if left {
+        if left && self.config.legacy_focus_save() {
             self.auto_save_active();
         }
 
-        if self.effective_auto_save() != AutoSave::AfterDelay {
+        if !self.config.save_after_idle() {
             self.auto_save_watch.pending.clear();
             return None;
         }
@@ -1345,9 +1314,11 @@ impl App {
         self.active_save_target().map(|doc| doc.id)
     }
 
-    /// 开启「自动保存」时，在切换离开之前保存当前文档。
+    /// A real document switch is independent of the per-document idle timer.
     pub(super) fn auto_save_active(&mut self) {
-        if let Some(id) = self.active_save_target().map(|d| d.id) {
+        if self.config.save_on_switch()
+            && let Some(id) = self.active_save_target().map(|d| d.id)
+        {
             self.auto_save(&[id]);
         }
     }
@@ -1469,7 +1440,10 @@ impl App {
         // 保持写入顺序。后台请求排队，同步请求等上一次保存完成。
         if self.saving(id) {
             if background && to.is_none() {
-                self.disk.saves.queue(id, quiet);
+                let Some(doc) = self.editor.document(id) else {
+                    return false;
+                };
+                self.disk.saves.queue(id, quiet.then_some(doc.revision));
                 return true;
             }
             self.wait_for_save(id);
@@ -1542,7 +1516,12 @@ impl App {
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
-        doc.tidy_for_save_with_defaults(to.as_deref(), quiet, self.config.insert_final_newline);
+        doc.tidy_for_save_with_formatting(
+            to.as_deref(),
+            quiet,
+            self.config.insert_final_newline,
+            self.config.trim_trailing_whitespace,
+        );
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };

@@ -499,7 +499,7 @@ fn single_file_app(name: &str) -> (App, PathBuf) {
 }
 
 #[test]
-fn standalone_autosave_default_protects_the_original_and_honors_explicit_choices() {
+fn standalone_autosave_uses_the_same_idle_timer_and_honors_explicit_choices() {
     use plinth_config::AutoSave;
     use web_time::Instant;
 
@@ -508,7 +508,12 @@ fn standalone_autosave_default_protects_the_original_and_honors_explicit_choices
     let note = root.join("first.md");
     app.run(Command::Insert("改".into()));
     let id = app.editor.active().unwrap().id;
-    assert_eq!(app.effective_auto_save(), AutoSave::Off);
+    let now = Instant::now();
+    assert_eq!(
+        app.auto_save_tick(now),
+        Some(now + web_time::Duration::from_secs(15))
+    );
+    app.config.auto_save = Some(AutoSave::Off);
     assert_eq!(app.auto_save_tick(Instant::now()), None);
     app.auto_save(&[id]);
     assert_eq!(std::fs::read_to_string(&note).unwrap(), "first");

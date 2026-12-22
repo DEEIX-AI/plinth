@@ -24,8 +24,8 @@ struct Done {
 pub(crate) struct BackgroundSaves {
     /// 正在后台保存的文档：同一个文档同一时刻只保存一次。
     pub(in crate::app) running: HashSet<DocumentId>,
-    /// 保存期间又请求保存的文档，以及那次请求是否不提示：本次保存完成后再保存一次。
-    pub(in crate::app) again: HashMap<DocumentId, bool>,
+    /// An automatic request is valid only for that revision. None is an explicit save.
+    pub(in crate::app) again: HashMap<DocumentId, Option<u64>>,
     results: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
 }
 
@@ -40,12 +40,16 @@ impl Default for BackgroundSaves {
 }
 
 impl BackgroundSaves {
-    /// Queues a follow-up background save while preserving any non-quiet manual save feedback.
-    pub(in crate::app) fn queue(&mut self, id: DocumentId, quiet: bool) {
+    pub(in crate::app) fn queue(&mut self, id: DocumentId, revision: Option<u64>) {
+        // An automatic request must never supersede a manual one.
         self.again
             .entry(id)
-            .and_modify(|prev| *prev &= quiet)
-            .or_insert(quiet);
+            .and_modify(|pending| {
+                if pending.is_some() {
+                    *pending = revision;
+                }
+            })
+            .or_insert(revision);
     }
 }
 
@@ -141,14 +145,19 @@ impl App {
     }
 
     pub(in crate::app) fn resume_queued_save(&mut self, id: DocumentId, ok: bool) {
-        if let Some(quiet) = self.disk.saves.again.remove(&id)
+        if let Some(revision) = self.disk.saves.again.remove(&id)
             && ok
             && self.editor.document(id).is_some_and(|d| d.is_dirty())
         {
-            if quiet {
-                // Preferences, conflicts and IME state may have changed during the write.
-                self.auto_save_watch.forget(id);
-                self.auto_save(&[id]);
+            if let Some(revision) = revision {
+                // A later edit gets its own idle interval, even if the previous write was slow.
+                if self
+                    .editor
+                    .document(id)
+                    .is_some_and(|doc| doc.revision == revision)
+                {
+                    self.auto_save(&[id]);
+                }
             } else if !self.save_target_missing(id) {
                 self.save_by_id(id);
             }

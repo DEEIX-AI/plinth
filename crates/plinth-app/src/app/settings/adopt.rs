@@ -10,10 +10,10 @@ impl App {
     pub(crate) fn adopt_config(&mut self, config: Config) {
         let old = std::mem::replace(&mut self.config, config);
         let new = &self.config;
-        if old.auto_save != new.auto_save {
-            self.auto_save_watch = Default::default();
+        if old.auto_save != new.auto_save || old.save_on_switch != new.save_on_switch {
+            self.reset_auto_save();
         }
-        if old.shortcuts != new.shortcuts {
+        if old.shortcuts != self.config.shortcuts {
             self.reinstall_keymap();
         }
         let new = &self.config;

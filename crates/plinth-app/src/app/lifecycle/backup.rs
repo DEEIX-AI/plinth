@@ -48,6 +48,8 @@ type BackupJob = (mpsc::Receiver<Vec<(DocumentId, String)>>, Vec<DocumentId>);
 /// 热退出备份的运行状态。
 #[derive(Default)]
 pub struct BackupState {
+    /// Recovery reopens drafts for review. Only a new edit or explicit save may publish them.
+    restored: HashMap<DocumentId, u64>,
     /// 存放备份的目录（状态文件旁边的 `backups` 目录）。
     ///
     /// 基准测量和测试中为 `None`：不备份，退出时仍然询问。
@@ -447,6 +449,10 @@ impl App {
         self.backup.lock = Some(lock);
     }
 
+    pub(in crate::app) fn is_recovered_draft(&self, doc: &plinth_editor::Document) -> bool {
+        self.backup.restored.get(&doc.id) == Some(&doc.revision)
+    }
+
     /// 记录刚恢复的文档已有备份，不需要立即重写；对磁盘上的文件在此期间被修改过的文档，提示用户。
     pub(crate) fn adopt_restored(&mut self, restored: Restored) {
         self.disk.loads.text_scrolls.extend(
@@ -472,6 +478,7 @@ impl App {
                     .names
                     .insert(id, name.to_string_lossy().into_owned());
             }
+            self.backup.restored.insert(id, doc.revision);
             self.backup.written.insert(id, written);
         }
         let mut warnings = Vec::new();
@@ -582,7 +589,9 @@ impl App {
                 .written
                 .get(&id)
                 .and_then(|w| w.header.as_deref());
-            if current && header == Some(snapshot.header()) {
+            // A cached success cannot justify a silent exit if the copy was
+            // removed or corrupted. This disk check runs only on forced backup.
+            if current && header == Some(snapshot.header()) && snapshot.verify().is_ok() {
                 unchanged.push(id);
             } else {
                 writes.push((id, doc.revision, snapshot));
@@ -591,6 +600,7 @@ impl App {
 
         // 已关闭的标签：删除其备份，并清除名称记录。
         let open: HashSet<DocumentId> = self.editor.documents.iter().map(|d| d.id).collect();
+        self.backup.restored.retain(|id, _| open.contains(id));
         let closed: Vec<DocumentId> = self
             .backup
             .written
@@ -740,15 +750,21 @@ impl App {
         }
     }
 
-    /// 文档 `doc` 退出时是否会写进备份、不必询问：开着热退出，文档可以备份，且之前已为它写过
-    /// 备份（备份目录可用，写入没有失败）。
+    /// 仅持锁且当前版本已确认写入时，系统退出才可跳过询问。
     ///
     /// 只看内存里的状态，不碰磁盘；每处理完一批事件都调用。
     pub(crate) fn kept_on_quit(&self, doc: &plinth_editor::Document) -> bool {
         self.config.hot_exit != Some(false)
             && self.backup.job.is_none()
             && Backups::wanted(doc)
-            && self.backup.written.contains_key(&doc.id)
+            && self.backup.lock.as_ref().is_some_and(|(dir, lock)| {
+                lock.is_some()
+                    && self
+                        .backup
+                        .written
+                        .get(&doc.id)
+                        .is_some_and(|w| w.current(doc, dir))
+            })
     }
 
     /// 退出前备份全部未保存的内容：等待后台正在写的一批完成，再同步写入内容或头部有变化的文档
@@ -823,6 +839,7 @@ impl App {
     pub(super) fn leave_backups_on_disk(&mut self) {
         self.collect_backups(true);
         self.backup.written.clear();
+        self.backup.restored.clear();
         self.backup.names.clear();
         self.backup.kept = None;
         self.backup.due = None;

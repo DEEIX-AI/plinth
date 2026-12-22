@@ -180,14 +180,6 @@ impl App {
         }
     }
 
-    /// None restores the window-specific default without persisting an override.
-    pub(in crate::app) fn set_auto_save_mode(&mut self, mode: Option<plinth_config::AutoSave>) {
-        self.config.auto_save = mode;
-        self.auto_save_watch = Default::default();
-        self.save_config();
-        self.request_redraw();
-    }
-
     /// 设定删除后移入位置。
     pub(in crate::app) fn set_trash_destination(&mut self, dest: plinth_config::TrashDestination) {
         self.config.trash_destination = Some(dest);
@@ -484,6 +476,8 @@ impl App {
             }
             Setting::SpellCheck => self.config.markdown_spell_check == Some(true),
             Setting::SpellAutoCorrect => self.spell_auto_correct(),
+            Setting::AutoSave => self.config.save_after_idle(),
+            Setting::SaveOnSwitch => self.config.save_on_switch(),
             Setting::FileSwitch(item) => item.enabled(&self.config),
             Setting::ConfirmDelete => self.confirm_delete_on(),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close == Some(true),
@@ -637,6 +631,29 @@ impl App {
             Setting::AutoPairCjk => self.config.markdown_auto_pair_cjk = Some(on),
             Setting::CornerQuotes => self.config.markdown_corner_quotes = Some(on),
             Setting::CjkShortcuts => self.config.markdown_cjk_shortcuts = Some(on),
+            Setting::AutoSave | Setting::SaveOnSwitch => {
+                use plinth_config::AutoSave;
+                // Resolve both before changing either: legacy onFocusChange implies switching.
+                let idle = if setting == Setting::AutoSave {
+                    on
+                } else {
+                    self.config.save_after_idle()
+                };
+                let switch = if setting == Setting::SaveOnSwitch {
+                    on
+                } else {
+                    self.config.save_on_switch()
+                };
+                self.config.auto_save = Some(if idle {
+                    AutoSave::AfterDelay
+                } else if switch {
+                    AutoSave::OnFocusChange
+                } else {
+                    AutoSave::Off
+                });
+                self.config.save_on_switch = Some(switch);
+                self.reset_auto_save();
+            }
             Setting::FileSwitch(item) => item.set(&mut self.config, on),
             Setting::ConfirmDelete => self.config.confirm_delete = Some(on),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),

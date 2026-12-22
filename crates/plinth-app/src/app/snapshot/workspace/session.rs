@@ -608,7 +608,7 @@ fn discarding_dirty_drafts_archives_snapshots_and_renders_settings_entry() {
     let before = std::fs::read_dir(&discarded_dir).unwrap().count();
     app.new_file();
     let empty_id = app.editor.active().unwrap().id;
-    app.archive_discarded_drafts(&[empty_id]);
+    app.archive_discarded_drafts([empty_id]).unwrap();
     assert_eq!(std::fs::read_dir(&discarded_dir).unwrap().count(), before);
 
     // 3. 验证「文件与保存」设置页渲染恢复目录入口。
@@ -765,4 +765,109 @@ fn folderless_drafts_for_the_same_file_survive_two_restarts() {
         assert!(previous.read_all().is_empty());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Notes");
     }
+}
+
+#[test]
+fn auto_save_recovered_edits_stay_in_recovery_until_edited_or_saved() {
+    let dir = search_folder("recover-no-overwrite");
+    let root = backup_root("recover-no-overwrite");
+    let path = dir.join("src/main.rs");
+    let original = std::fs::read(&path).unwrap();
+    let mut app = app_with(&path, false);
+    app.config.auto_save = None;
+    app.backup.root = Some(root.clone());
+    app.save_session();
+    let session = app.state.last_session().cloned().unwrap();
+    app.run(Command::Insert("draft".into()));
+    back_up_now(&mut app);
+    drop(app);
+    let mut editor = Editor::default();
+    assert!(crate::open_session_folder(&mut editor, &session));
+    let restored = crate::app::restore_at_launch(&mut editor, Some(&session), Some(&root));
+    let mut next = App::new(editor, None, Bench::from_env(), Config::default());
+    next.backup.root = Some(root);
+    next.adopt_restored(restored);
+    let now = Instant::now();
+    assert!(next.editor.active().unwrap().is_dirty());
+    next.auto_save_tick(now);
+    next.auto_save_tick(now + Duration::from_secs(90));
+    next.wait_for_saves();
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    next.run(Command::Insert("!".into()));
+    let due = next.auto_save_tick(now).unwrap();
+    next.auto_save_tick(due);
+    next.wait_for_saves();
+    assert!(std::fs::read_to_string(path).unwrap().starts_with("draft!"));
+}
+
+#[test]
+fn auto_save_failed_discard_archive_keeps_the_draft_open() {
+    let dir = search_folder("failed-discard");
+    let mut app = app_with(&dir.join("src/main.rs"), false);
+    app.new_file();
+    app.run(Command::Insert("keep this draft".into()));
+    let id = app.editor.active().unwrap().id;
+    let archive = app.discarded_drafts_dir().unwrap();
+    std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
+    std::fs::write(&archive, "blocked").unwrap();
+    app.close_tabs(vec![id]);
+    assert!(app.closing.prompt.is_some());
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(app.editor.document(id).is_some_and(|d| d.is_dirty()));
+    assert_eq!(app.notice.kind, NoticeKind::Error);
+    assert_eq!(std::fs::read_to_string(archive).unwrap(), "blocked");
+}
+
+#[test]
+fn auto_save_quit_recreates_a_missing_recovery_copy() {
+    let dir = search_folder("missing-backup-on-quit");
+    let root = backup_root("missing-backup-on-quit");
+    let path = dir.join("src/main.rs");
+    let mut app = app_with(&path, false);
+    app.backup.root = Some(root.clone());
+    app.run(Command::Insert("keep".into()));
+    back_up_now(&mut app);
+    let backups = plinth_editor::backup::Backups::new(&root, app.editor.root());
+    // A backend can keep a damaged copy for inspection and publish the
+    // complete draft in a separate slot. Check the restored bytes.
+    let intact = || {
+        backups
+            .read_all()
+            .into_iter()
+            .find(|b| b.text().is_ok_and(|s| s.starts_with("keep")))
+            .expect("a complete copy of the current draft")
+            .file
+    };
+    let file = intact();
+    let mut bytes = std::fs::read(&file).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(&file, &bytes).unwrap();
+    // macOS can bypass request_close and go straight to prepare_exit.
+    assert!(!app.asks_before_quit());
+    app.prepare_exit();
+    let file = intact();
+    std::fs::write(&file, &bytes[..bytes.len() - 1]).unwrap();
+    app.prepare_exit();
+    std::fs::remove_file(intact()).unwrap();
+    app.request_quit();
+    assert!(app.closing.quit_requested);
+    assert!(intact().is_file());
+}
+
+#[test]
+fn auto_save_quit_never_substitutes_an_original_for_a_failed_backup() {
+    let (mut app, dir) = note_app("unwritable-recovery");
+    let path = dir.join("薄荷.md");
+    let original = std::fs::read(&path).unwrap();
+    let bad_root = backup_root("unwritable-recovery");
+    std::fs::write(&bad_root, b"blocked").unwrap();
+    app.backup.root = Some(bad_root);
+    app.open_path(&path);
+    app.run(Command::Insert("preserve".into()));
+    app.request_quit();
+    assert!(!app.closing.quit_requested);
+    assert!(app.closing.prompt.is_some());
+    app.answer_save_prompt(SaveChoice::Cancel);
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(std::fs::read(path).unwrap(), original);
 }

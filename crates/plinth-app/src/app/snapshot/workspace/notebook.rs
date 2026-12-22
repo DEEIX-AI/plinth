@@ -100,7 +100,7 @@ fn notebook_links_with_equally_near_targets_open_a_choice_not_a_note() {
 }
 
 #[test]
-fn notebook_saves_after_two_idle_seconds_and_flushes_before_switching() {
+fn notebook_saves_after_fifteen_idle_seconds_without_flushing_on_switch() {
     use web_time::{Duration, Instant};
 
     let (mut app, root) = note_app("minc-writing-autosave");
@@ -115,11 +115,11 @@ fn notebook_saves_after_two_idle_seconds_and_flushes_before_switching() {
     let tea_id = app.editor.active().unwrap().id;
     app.run(Command::Insert("first edit\n".into()));
     let now = Instant::now();
-    let deadline = now + Duration::from_secs(2);
+    let deadline = now + Duration::from_secs(15);
     assert_eq!(app.auto_save_tick(now), Some(deadline));
     app.run(Command::Insert("second edit\n".into()));
     let later = now + Duration::from_millis(700);
-    let revised = later + Duration::from_secs(2);
+    let revised = later + Duration::from_secs(15);
     assert_eq!(app.auto_save_tick(later), Some(revised));
     assert_eq!(app.auto_save_tick(deadline), Some(revised));
     assert!(
@@ -137,13 +137,22 @@ fn notebook_saves_after_two_idle_seconds_and_flushes_before_switching() {
     assert!(!app.editor.active().unwrap().is_dirty());
 
     app.run(Command::Insert("before switching\n".into()));
+    let due = app.auto_save_tick(revised).unwrap();
     app.open_path(&mint);
-    assert!(app.editor.document(tea_id).is_none());
-    assert_eq!(app.editor.documents.len(), 1);
+    app.wait_for_saves();
+    assert!(app.editor.document(tea_id).unwrap().is_dirty());
     assert_eq!(
         app.editor.active().unwrap().path.as_deref(),
         Some(mint.as_path())
     );
+    assert!(
+        !std::fs::read_to_string(&tea)
+            .unwrap()
+            .contains("before switching")
+    );
+    assert_eq!(app.auto_save_tick(revised), Some(due));
+    app.auto_save_tick(due);
+    app.wait_for_saves();
     assert!(
         std::fs::read_to_string(&tea)
             .unwrap()
@@ -153,7 +162,7 @@ fn notebook_saves_after_two_idle_seconds_and_flushes_before_switching() {
 }
 
 #[test]
-fn notebook_autosave_waits_for_ime_even_at_the_continuous_typing_limit() {
+fn notebook_autosave_waits_for_idle_and_ime_after_continuous_typing() {
     use web_time::{Duration, Instant};
     use winit::event::Ime;
 
@@ -162,19 +171,23 @@ fn notebook_autosave_waits_for_ime_even_at_the_continuous_typing_limit() {
     let original = std::fs::read_to_string(&note).unwrap();
     app.open_path(&note);
     let now = Instant::now();
-    for second in 0..30 {
+    for second in 0..45 {
         app.run(Command::Insert("字".into()));
         let due = app.auto_save_tick(now + Duration::from_secs(second));
-        assert_eq!(due, Some(now + Duration::from_secs((second + 2).min(30))));
+        assert_eq!(due, Some(now + Duration::from_secs(second + 15)));
     }
     app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
-    assert_eq!(app.auto_save_tick(now + Duration::from_secs(30)), None);
+    assert_eq!(app.auto_save_tick(now + Duration::from_secs(60)), None);
     assert_eq!(std::fs::read_to_string(&note).unwrap(), original);
     app.on_ime(Ime::Commit("你".into()));
-    app.auto_save_tick(now + Duration::from_secs(31));
+    let due = app.auto_save_tick(now + Duration::from_secs(61)).unwrap();
+    assert_eq!(due, now + Duration::from_secs(76));
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), original);
+    app.auto_save_tick(due);
+    app.wait_for_saves();
     assert_eq!(
         std::fs::read_to_string(&note).unwrap(),
-        format!("{}你{original}", "字".repeat(30))
+        format!("{}你{original}", "字".repeat(45))
     );
     assert!(!app.editor.active().unwrap().is_dirty());
 }
@@ -200,7 +213,7 @@ fn notebook_autosave_does_not_retry_a_locked_revision_or_delay_the_next_edit() {
     assert_eq!(app.auto_save_tick(later), None);
     assert_eq!(std::fs::read_to_string(&note).unwrap(), original);
     app.run(Command::Insert("B".into()));
-    let due = later + Duration::from_secs(2);
+    let due = later + Duration::from_secs(15);
     assert_eq!(app.auto_save_tick(later), Some(due));
     assert_eq!(app.auto_save_tick(due), None);
     app.wait_for_saves();
@@ -338,7 +351,7 @@ fn notebook_switch_prompts_to_save_when_auto_save_is_off() {
 }
 
 #[test]
-fn auto_save_defaults_only_apply_to_files_in_mounted_folders() {
+fn auto_save_uses_the_same_timer_for_attached_and_external_files() {
     use plinth_config::AutoSave;
     use web_time::Instant;
     let (mut app, a, b) = attached_workspace("save-scope");
@@ -350,25 +363,27 @@ fn auto_save_defaults_only_apply_to_files_in_mounted_folders() {
     app.run(Command::Insert("B".into()));
     app.open_path(&outside);
     app.wait_for_saves();
-    assert!(std::fs::read_to_string(&note).unwrap().starts_with('B'));
+    assert!(!std::fs::read_to_string(&note).unwrap().starts_with('B'));
     app.run(Command::Insert("A".into()));
-    let id = app.editor.active().unwrap().id;
-    assert_eq!(
-        app.auto_save_for(app.editor.active().unwrap()),
-        AutoSave::Off
-    );
-    assert_eq!(app.auto_save_tick(Instant::now()), None);
-    app.auto_save(&[id]);
+    let now = Instant::now();
+    let due = app.auto_save_tick(now).unwrap();
+    assert_eq!(due, now + web_time::Duration::from_secs(15));
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside");
+    app.auto_save_tick(due);
+    app.wait_for_saves();
+    assert!(std::fs::read_to_string(&note).unwrap().starts_with('B'));
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "Aoutside");
+    app.run(Command::Insert("B".into()));
+    let id = app.editor.active().unwrap().id;
     app.panels.sidebar.legacy_chrome = false;
     app.run_action(crate::keymap::Action::CloseTab);
     assert!(app.closing.prompt.is_some());
     app.answer_save_prompt(SaveChoice::Cancel);
-    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside");
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "Aoutside");
     app.config.auto_save = Some(AutoSave::OnFocusChange);
     app.auto_save(&[id]);
     app.wait_for_saves();
-    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "Aoutside");
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "ABoutside");
 }
 
 #[test]
@@ -435,4 +450,21 @@ fn auto_save_does_not_write_when_reselecting_the_active_note() {
     app.wait_for_saves();
     assert!(app.editor.active().unwrap().is_dirty());
     assert_eq!(std::fs::read(&note).unwrap(), original);
+}
+
+#[test]
+fn auto_save_close_tab_asks_before_writing_and_quit_only_backs_up() {
+    let (mut app, root) = note_app("close-before-timer");
+    let note = root.join("薄荷.md");
+    let original = std::fs::read(&note).unwrap();
+    app.backup.root = Some(super::session::backup_root("close-before-timer"));
+    app.open_path(&note);
+    app.run(Command::Insert("unsaved".into()));
+    app.run_action(crate::keymap::Action::CloseTab);
+    assert!(app.closing.prompt.is_some());
+    app.answer_save_prompt(SaveChoice::Cancel);
+    assert_eq!(std::fs::read(&note).unwrap(), original);
+    app.request_quit();
+    assert!(app.closing.quit_requested);
+    assert_eq!(std::fs::read(note).unwrap(), original);
 }

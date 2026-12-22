@@ -7,8 +7,8 @@ use super::*;
 use crate::plinth::{ExternalOpenPlan, Plinth};
 
 #[test]
-fn auto_save_settings_round_trip_and_restore_the_window_default() {
-    use plinth_config::{AutoSave, Config};
+fn auto_save_settings_round_trip_as_independent_switches() {
+    use plinth_config::Config;
     let root = sample_folder("save-mode");
     let path = root.join("config.json");
     let mut app = app_with(&root, false);
@@ -20,37 +20,39 @@ fn auto_save_settings_round_trip_and_restore_the_window_default() {
         .unwrap()
         .resize_offscreen(520.0, 825.0, SCALE);
     app.open_settings_page(Some(SettingsPage::Files));
-    app.settings_scroll_setting_into_view(Setting::AutoSave);
     shoot(&mut app, "autosave-settings-narrow");
     let layout = app.settings_layout();
-    let row = layout.row(Setting::AutoSave).unwrap();
-    let segments = layout.segment_rects(Setting::AutoSave).unwrap();
-    assert_eq!(segments.len(), 4);
-    let labels = Setting::AutoSave.segmented_labels().unwrap();
-    assert_ne!(labels[0](), "settings-auto-save-default");
-    let description = t!("settings-auto-save-desc");
-    assert!(description.contains('2') && description.contains("30"));
-    assert!(row.text.right() <= row.control.x || row.text.bottom() <= row.control.y);
-    assert!(
-        segments
-            .iter()
-            .all(|s| s.x >= row.row.x && s.right() <= row.row.right())
-    );
-    assert_eq!(app.segmented_index(Setting::AutoSave), 0);
-    for (index, mode) in AutoSave::ALL.into_iter().enumerate() {
-        click_part(
-            &mut app,
-            SettingsPart::Segment(Setting::AutoSave, index + 1),
-        );
-        assert_eq!(app.segmented_index(Setting::AutoSave), index + 1);
-        assert_eq!(app.effective_auto_save(), mode);
-        assert_eq!(Config::load_from(&path).0.auto_save, Some(mode));
+    for option in [Setting::AutoSave, Setting::SaveOnSwitch] {
+        let row = layout.row(option).unwrap();
+        assert!(row.text.right() <= row.control.x || row.text.bottom() <= row.control.y);
+        assert!(row.control.right() <= row.row.right());
     }
-    click_part(&mut app, SettingsPart::Segment(Setting::AutoSave, 0));
-    assert_eq!(app.segmented_index(Setting::AutoSave), 0);
-    assert_eq!(app.effective_auto_save(), AutoSave::AfterDelay);
-    assert_eq!(Config::load_from(&path).0.auto_save, None);
-    assert!(!std::fs::read_to_string(path).unwrap().contains("autoSave"));
+    assert!(t!("settings-auto-save-desc").contains("15"));
+    assert_ne!(t!("settings-save-on-switch"), "settings-save-on-switch");
+    assert!(app.switch_on(Setting::AutoSave));
+    assert!(!app.switch_on(Setting::SaveOnSwitch));
+    for (switch, idle, on_change) in [
+        (Setting::SaveOnSwitch, true, true),
+        (Setting::AutoSave, false, true),
+        (Setting::SaveOnSwitch, false, false),
+        (Setting::AutoSave, true, false),
+    ] {
+        click_part(&mut app, SettingsPart::Switch(switch));
+        assert_eq!(app.switch_on(Setting::AutoSave), idle);
+        assert_eq!(app.switch_on(Setting::SaveOnSwitch), on_change);
+        let (config, problems) = Config::load_from(&path);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config.save_after_idle(), idle);
+        assert_eq!(config.save_on_switch(), on_change);
+        assert!(!config.legacy_focus_save());
+    }
+}
+
+#[test]
+#[ignore = "Uses the process-wide UI locale for a separate snapshot run"]
+fn english_narrow_save_policy() {
+    plinth_i18n::set_locale(plinth_i18n::Locale::EnUs);
+    auto_save_settings_round_trip_as_independent_switches();
 }
 
 #[test]

@@ -34,7 +34,8 @@
       "description": "Editor typography, viewport behavior, auto-save, and window startup preferences. 编辑器排版、视图、自动保存与窗口启动设置。",
       "properties": {
         "autoSave": {
-          "description": "Defaults to afterDelay in workspaces and off in standalone windows. 默认工作区延迟保存，单文件窗口手动保存。",
+          "default": "afterDelay",
+          "description": "Save after 15 seconds of inactivity. The legacy onFocusChange mode also saves on focus loss. 停止输入 15 秒后保存，旧版失焦模式仍然生效。",
           "enum": [
             "off",
             "onFocusChange",
@@ -129,6 +130,11 @@
         "restoreWindow": {
           "default": true,
           "description": "Restore previous window position and size on launch. 启动时恢复上次窗口大小和位置。",
+          "type": "boolean"
+        },
+        "saveOnSwitch": {
+          "default": false,
+          "description": "Save when switching documents, independently of the idle timer. 切换文件时保存，独立于停笔计时。",
           "type": "boolean"
         },
         "size": {
@@ -359,6 +365,11 @@
             "permanent"
           ],
           "type": "string"
+        },
+        "trimTrailingWhitespace": {
+          "default": false,
+          "description": "Trim trailing whitespace on save unless overridden by .editorconfig. 保存时清除行尾空白，优先遵循 .editorconfig。",
+          "type": "boolean"
         },
         "visibility": {
           "default": "custom",

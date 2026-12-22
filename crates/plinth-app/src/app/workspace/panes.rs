@@ -316,7 +316,8 @@ impl App {
 
     // Painting also visits other panes. Only user navigation is a focus change.
     fn save_after_pane_change(&mut self, previous: Option<DocumentId>) {
-        if let Some(id) = previous
+        if self.config.save_on_switch()
+            && let Some(id) = previous
             && self.active_save_target().map(|doc| doc.id) != Some(id)
         {
             self.auto_save(&[id]);

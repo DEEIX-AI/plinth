@@ -541,7 +541,6 @@ workspace-disk-conflicts = { $names } changed on disk and conflict with unsaved 
 
 ## Closing
 
-workspace-notebook-switch-unsaved = Could not switch documents. Save “{ $name }” first.
 workspace-close-save-one = Do you want to save the changes you made to “{ $name }”?
 workspace-close-save-detail = Your changes will be lost if you don’t save them.
 workspace-close-save = Save
