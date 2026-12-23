@@ -310,7 +310,7 @@ pub(crate) fn rename(from: &Path, to: &Path, replace: bool) -> io::Result<()> {
             return Err(io::Error::from(io::ErrorKind::DirectoryNotEmpty));
         }
     }
-    let prefix = from.clone();
+    let prefix = from;
     let moved: Vec<(PathBuf, Entry)> = guard
         .entries
         .keys()

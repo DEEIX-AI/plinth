@@ -110,7 +110,7 @@ pub fn code_fences(text: &str) -> impl Iterator<Item = CodeFence<'_>> + '_ {
             }
             Event::Text(_) => {
                 if let Some(fence) = &mut fence {
-                    fence.content.get_or_insert(range.clone()).end = range.end;
+                    fence.content.get_or_insert(range).end = range.end;
                 }
                 None
             }

@@ -635,7 +635,7 @@ impl App {
             Ok(()) => {
                 #[cfg(test)]
                 {
-                    self.last_print_pdf = Some(outcome.target.clone());
+                    self.last_print_pdf = Some(outcome.target);
                     self.flash_done(t!("print-ready"));
                 }
                 #[cfg(not(test))]

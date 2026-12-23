@@ -109,7 +109,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
         let scheme = text.split_once("://").map(|(scheme, _)| scheme);
         if scheme.is_some_and(|s| s.eq_ignore_ascii_case(LINK_SCHEME)) {
             let Some(target) = link(&text) else {
-                return Err(t!("cmd-cli-bad-link", link = text.as_ref()).to_owned());
+                return Err(t!("cmd-cli-bad-link", link = text.as_ref()));
             };
             parsed.targets.push(target);
             continue;

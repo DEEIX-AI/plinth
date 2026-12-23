@@ -150,7 +150,7 @@ fn note_pinning_floats_in_tree_and_flat_list_relocates_prunes_and_persists_local
     assert!(app.is_note_pinned(&renamed));
 
     // Unpinning returns note to alphabetical order.
-    app.run_tree_command(MenuCommand::TreePinNote(false), Some(alpha.clone()));
+    app.run_tree_command(MenuCommand::TreePinNote(false), Some(alpha));
     assert!(app.is_note_pinned(&renamed));
     app.run_tree_command(MenuCommand::TreePinNote(false), Some(renamed.clone()));
     assert!(!app.is_note_pinned(&renamed));

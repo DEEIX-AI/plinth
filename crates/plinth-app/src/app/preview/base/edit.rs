@@ -727,9 +727,9 @@ impl App {
                 }
             };
         let dir = if defaults.folder.is_empty() {
-            root.clone()
+            root
         } else {
-            let mut target = root.clone();
+            let mut target = root;
             for part in defaults.folder.split('/').filter(|s| !s.is_empty()) {
                 if !matches!(
                     Path::new(part).components().collect::<Vec<_>>().as_slice(),

@@ -1042,14 +1042,14 @@ mod tests {
 
         let fn_rope = Rope::from_str("Text[^2]\n\n[^2]: old");
         let tx = plan_insert_footnote(&fn_rope, Selection::point(4), false);
-        let mut out = fn_rope.clone();
+        let mut out = fn_rope;
         tx.apply(&mut out);
         assert_eq!(out.to_string(), "Text[^3][^2]\n\n[^2]: old\n\n[^3]: ");
         assert_eq!(tx.after, Selection::point(out.len_chars()));
 
         let eof_rope = Rope::from_str("Hello");
         let eof_tx = plan_insert_footnote(&eof_rope, Selection::point(eof_rope.len_chars()), false);
-        let mut eof_out = eof_rope.clone();
+        let mut eof_out = eof_rope;
         eof_tx.apply(&mut eof_out);
         assert_eq!(eof_out.to_string(), "Hello[^1]\n\n[^1]: ");
         assert_eq!(eof_tx.after, Selection::point(eof_out.len_chars()));

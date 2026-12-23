@@ -439,10 +439,7 @@ impl App {
         match result {
             Ok(true) => {}
             Ok(false) => self.flash(t!("workspace-replace-stale")),
-            Err(e) => self.notify(
-                NoticeKind::Error,
-                t!("workspace-replace-failed", error = e.to_string()),
-            ),
+            Err(e) => self.notify(NoticeKind::Error, t!("workspace-replace-failed", error = e)),
         }
 
         // 只重新搜索这一个文件，避免结果列表被整个清空再重建。

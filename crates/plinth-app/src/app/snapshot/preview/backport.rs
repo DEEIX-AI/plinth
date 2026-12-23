@@ -321,7 +321,7 @@ fn stale_or_readonly_table_handle_rejects_mutations() {
         target: MenuTarget::TableHandle {
             version: app.hits.markdown_version.unwrap(),
             block: table.block,
-            range: table.range.clone(),
+            range: table.range,
             kind: TableMenuKind::Table,
         },
         entries: vec![MenuEntry::Item(MenuCommand::Table("delete"), true)],

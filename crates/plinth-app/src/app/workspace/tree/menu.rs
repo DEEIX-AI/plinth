@@ -347,7 +347,7 @@ impl App {
             path.to_path_buf()
         };
         let changed = if let Some(ws) = &mut self.editor.workspace {
-            let mut changed = ws.set_note_pinned(key.clone(), pin);
+            let mut changed = ws.set_note_pinned(key, pin);
             if !pin && on_disk {
                 changed |= ws.set_note_pinned(path.to_path_buf(), false);
             }

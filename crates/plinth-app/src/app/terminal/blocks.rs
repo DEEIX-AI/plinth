@@ -458,7 +458,7 @@ impl App {
             return;
         };
         let cwd = if block.cwd.is_empty() {
-            root.clone()
+            root
         } else {
             Some(path_from_bytes(&block.cwd))
         };

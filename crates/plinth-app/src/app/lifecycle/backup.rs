@@ -734,7 +734,7 @@ impl App {
             self.backup.warned = true;
             self.notify(
                 NoticeKind::Error,
-                plinth_i18n::t!("workspace-backup-failed", error = reason.to_string()),
+                plinth_i18n::t!("workspace-backup-failed", error = reason),
             );
         }
     }

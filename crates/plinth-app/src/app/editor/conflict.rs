@@ -382,12 +382,7 @@ impl App {
         let language = doc.highlighter.language();
         let path = doc.path.clone();
         let mut view = DiffView::new(
-            DiffSide::new(
-                t!("editor-disk-conflict-side-disk"),
-                &disk,
-                path.clone(),
-                language,
-            ),
+            DiffSide::new(t!("editor-disk-conflict-side-disk"), &disk, path, language),
             DiffSide::new(
                 t!("editor-disk-conflict-side-unsaved"),
                 &mine,

@@ -514,7 +514,7 @@ fn nested_empty_list_backspace_strips_directly_without_creating_parent_item() {
                 insert,
                 caret: next_caret,
             } => {
-                let mut r = rope.clone();
+                let mut r = rope;
                 r.remove(range.clone());
                 r.insert(range.start, &insert);
                 (
@@ -566,7 +566,7 @@ fn non_empty_list_item_backspace_merges_into_prev_item_and_strips_cleanly_at_sta
                 insert,
                 caret: next_caret,
             } => {
-                let mut r = rope.clone();
+                let mut r = rope;
                 r.remove(range.clone());
                 r.insert(range.start, &insert);
                 let out_caret = next_caret.unwrap_or(range.start + insert.chars().count());

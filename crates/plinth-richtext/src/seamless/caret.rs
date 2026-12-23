@@ -159,7 +159,7 @@ pub fn plan_settle_caret(
     let head_byte = rope.char_to_byte(base.head.min(rope.len_chars()));
     let active_range = leaf
         .filter(|l| l.prose && l.leaf.start <= head_byte && head_byte <= l.leaf.end)
-        .map(|l| l.leaf.clone())
+        .map(|l| l.leaf)
         .or_else(|| {
             parsed
                 .and_then(|p| crate::mapping::leaf_at_or_before(p, head_byte))

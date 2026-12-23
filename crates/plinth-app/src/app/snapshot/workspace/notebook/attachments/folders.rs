@@ -134,7 +134,7 @@ fn image_storage_native_picker_cancellation_and_stale_callbacks_do_not_commit() 
     let (new, _) = app.begin_image_picker().unwrap();
     app.on_picked(Pick::ImageFolder(old), Some(picked.clone()));
     assert_eq!(app.image_folder_input(), "assets");
-    app.on_picked(Pick::ImageFolder(new), Some(picked.clone()));
+    app.on_picked(Pick::ImageFolder(new), Some(picked));
     assert_eq!(app.image_folder_input(), "photos");
     let before = app.config.clone();
     for step in 0..5 {

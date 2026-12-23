@@ -663,7 +663,7 @@ fn decode_gif(bytes: &[u8], edge: u32) -> Result<(Pixels, (u32, u32)), String> {
     let kept = kept_size(width, height, edge);
     if kept == (width, height) {
         let mut rgba = vec![0u8; (width * height * 4) as usize];
-        for y in rows.clone().filter(|_| cols > 0) {
+        for y in rows.filter(|_| cols > 0) {
             let Some((row, at)) = frame_row(y) else {
                 break;
             };

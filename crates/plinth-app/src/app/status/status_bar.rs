@@ -284,7 +284,7 @@ impl App {
             Err(reason) => {
                 self.notify(
                     NoticeKind::Error,
-                    t!("workspace-reopen-failed", error = reason.to_string()),
+                    t!("workspace-reopen-failed", error = reason),
                 );
                 self.request_redraw();
             }
@@ -320,7 +320,7 @@ impl App {
             Ok(false) => {}
             Err(reason) => self.notify(
                 NoticeKind::Error,
-                t!("workspace-reopen-failed", error = reason.to_string()),
+                t!("workspace-reopen-failed", error = reason),
             ),
         }
         self.request_redraw();

@@ -298,8 +298,7 @@ impl ProjectSearch {
         let matcher = match Matcher::requiring(&query.text, query.options(), &query.required) {
             Ok(matcher) => matcher,
             Err(error) => {
-                let message =
-                    plinth_i18n::t!("workspace-search-regex-error", error = error.to_string());
+                let message = plinth_i18n::t!("workspace-search-regex-error", error = error);
                 self.error = Some(SearchError::Pattern(message));
                 return;
             }
@@ -391,7 +390,6 @@ impl ProjectSearch {
         let matcher = match Matcher::requiring(&query.text, query.options(), &query.required) {
             Ok(matcher) => matcher,
             Err(error) => {
-                let error = error.to_string();
                 let message = plinth_i18n::t!("workspace-search-regex-error", error = error);
                 self.error = Some(SearchError::Pattern(message));
                 return;

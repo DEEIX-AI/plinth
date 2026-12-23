@@ -244,7 +244,7 @@ pub fn first_line_indent_label(chars: u8) -> String {
     if chars == 0 {
         t!("settings-first-line-indent-off").to_owned()
     } else {
-        t!("settings-first-line-indent-chars", count = chars).to_owned()
+        t!("settings-first-line-indent-chars", count = chars)
     }
 }
 
