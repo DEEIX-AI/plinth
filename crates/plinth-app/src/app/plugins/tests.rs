@@ -805,7 +805,7 @@ fn desktop_plugin_archive_confirmation_permissions_and_recovery() {
             folder: true,
             target: Some("test.words".into()),
         },
-        Some(local.clone()),
+        Some(local),
     );
     assert!(
         app.overlays
