@@ -331,14 +331,16 @@ pub const OVERSCROLL: f32 = 0.4;
 
 /// 返回编辑区（以及差异、日志）的最大滚动位置（显示行，可以是小数）。
 ///
-/// 内容放得下时为 0，不滚动；放不下时滚到底，最后一行下面留 [`OVERSCROLL`] 的空白。
+/// 最后一行尚未进入底部 [`OVERSCROLL`] 留白区时为 0，不滚动；进入后即可向上滚动，
+/// 滚到底时最后一行下方留出 [`OVERSCROLL`] 屏高的空白。
 pub fn editor_max_scroll(lines: usize, view_height: f32, line_height: f32) -> f64 {
     let (view_height, line_height) = (f64::from(view_height), f64::from(line_height));
-    let content = lines as f64 * line_height;
-    if content <= view_height || line_height <= 0.0 {
+    if line_height <= 0.0 || view_height <= 0.0 {
         return 0.0;
     }
-    (content - view_height * (1.0 - f64::from(OVERSCROLL))) / line_height
+    let content = lines as f64 * line_height;
+    let keep = f64::from(1.0_f32 - OVERSCROLL);
+    ((content - view_height * keep) / line_height).max(0.0)
 }
 
 /// 返回编辑区内容的总高度（逻辑像素），供滚动条使用：最大滚动距离加一屏的高度。
