@@ -83,7 +83,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     for (input, (rect, part)) in view.inputs.iter().zip(fields) {
         draw_field(app, frame, rect, part, input.placeholder);
     }
-    render_dialog_footer(
+    app.hits.dialog_footer = render_dialog_footer(
         app,
         frame,
         layout,
@@ -146,7 +146,7 @@ fn render_right_labels<'a>(
     }
 }
 
-/// 用声明式 [`widgets::dialog_footer`] 绘制底部错误说明与「取消 / 确认」按钮组。
+/// 用声明式 [`widgets::dialog_footer`] 绘制底部错误说明与「取消 / 确认」按钮组，返回命中表。
 fn render_dialog_footer(
     app: &App,
     frame: &mut Frame<'_>,
@@ -154,7 +154,7 @@ fn render_dialog_footer(
     error: Option<&str>,
     confirm: &str,
     enabled: bool,
-) {
+) -> ui::HitMap<DialogPart> {
     let footer_rect = Rect::new(
         layout.card.x + SETTINGS_PAD,
         layout.cancel.y,
@@ -180,17 +180,13 @@ fn render_dialog_footer(
             action: DialogPart::Confirm,
         },
     );
-    #[expect(
-        clippy::let_underscore_must_use,
-        reason = "命中由 DialogLayout::part_at 判定，待迁移"
-    )]
-    let _ = ui::render_with_input(
+    ui::render_with_input(
         frame,
         ui::text_basis(app.fonts.ui, app.metrics.ui),
         footer_rect,
         node,
         app.ui_input(),
-    );
+    )
 }
 
 /// 绘制 `part` 对应的输入框：有焦点时与设置中正在编辑的输入框相同，编辑区底色、外圈强调色。

@@ -2,7 +2,7 @@
   "hits_non_hitmap_fields": 49,
   "user_event_top_variants": 102,
   "user_event_bare_bool_variants": 12,
-  "view_let_underscore_expects": 18,
+  "view_let_underscore_expects": 17,
   "view_mut_app_fns": 148,
   "too_many_arguments_allows": 39,
   "not_wasm32_cfgs": 697,

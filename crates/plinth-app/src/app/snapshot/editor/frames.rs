@@ -181,3 +181,44 @@ fn software_blink_matches_full_frames_at_both_scales() {
         }
     }
 }
+
+#[test]
+fn dialog_footer_hitmap_matches_layout() {
+    use crate::layout::DialogPart;
+
+    let mut app = blank_app(false);
+    // 禁用态（空名称，Confirm 不可用）
+    app.show_form_dialog(
+        crate::app::dialog::FormKind::NewWorkspace,
+        TextField::default(),
+        DialogPart::Branch,
+    );
+    paint(&mut app);
+    let layout = app.dialog_layout();
+    assert!(
+        !app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
+            .enabled
+    );
+    assert_same_hits(layout.card, 0.5, &app.hits.dialog_footer, |x, y| {
+        layout.part_at(x, y).filter(|p| *p == DialogPart::Cancel)
+    });
+
+    // 启用态（输入有效名称，Cancel 与 Confirm 都应命中）
+    app.overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .insert("新分组");
+    paint(&mut app);
+    let layout = app.dialog_layout();
+    assert!(
+        app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
+            .enabled
+    );
+    assert_same_hits(layout.card, 0.5, &app.hits.dialog_footer, |x, y| {
+        layout
+            .part_at(x, y)
+            .filter(|p| matches!(p, DialogPart::Cancel | DialogPart::Confirm))
+    });
+}

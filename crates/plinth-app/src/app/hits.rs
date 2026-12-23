@@ -51,6 +51,8 @@ pub struct Hits {
     pub(crate) crumbs: Vec<(Rect, usize)>,
     /// 顶栏声明式控件的命中表。
     pub(crate) top_bar: plinth_cpui::HitMap<TopBarHit>,
+    /// 表单对话框底栏按钮的声明式命中表。
+    pub(crate) dialog_footer: plinth_cpui::HitMap<crate::layout::DialogPart>,
     /// 文件树工具栏各按钮的位置，绘制时填入，点击时使用。
     pub(crate) tree_tools: Vec<(Rect, TreeTool)>,
     /// 工具栏收起后「⋯」按钮的位置；所有按钮都放得下时为 `None`。
@@ -188,6 +190,7 @@ impl Hits {
             status_capsules,
             crumbs,
             top_bar,
+            dialog_footer,
             tree_tools,
             tree_more,
             tree_segments,
@@ -244,6 +247,7 @@ impl Hits {
         status.clear();
         crumbs.clear();
         top_bar.clear();
+        dialog_footer.clear();
         tree_tools.clear();
         *tree_more = None;
         tree_segments.clear();
