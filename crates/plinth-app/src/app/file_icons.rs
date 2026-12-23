@@ -200,7 +200,7 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             return;
         }
-        self.settings.cache = None;
+        self.settings.snapshots.invalidate_motion();
         self.save_config();
         self.request_redraw();
     }

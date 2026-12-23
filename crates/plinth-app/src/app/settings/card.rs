@@ -8,6 +8,60 @@ use super::*;
 /// 释放快照后统一绘制。
 const SCROLL_BASE_KEEP: Duration = Duration::from_millis(150);
 
+/// 设置卡片的帧快照：出现、消失动画用的底图和卡片，以及滚动期间复用的底图。
+#[derive(Debug, Default)]
+pub(crate) struct CardSnapshots {
+    motion: Option<DialogCache>,
+    scroll_base: Option<plinth_render::Snapshot>,
+}
+
+impl CardSnapshots {
+    pub(crate) fn invalidate_motion(&mut self) {
+        self.motion = None;
+    }
+
+    pub(crate) fn invalidate_scroll(&mut self) {
+        self.scroll_base = None;
+    }
+
+    pub(crate) fn invalidate_all(&mut self) {
+        self.motion = None;
+        self.scroll_base = None;
+    }
+
+    pub(crate) fn set_motion(&mut self, cache: DialogCache) {
+        self.motion = Some(cache);
+    }
+
+    pub(crate) fn motion(&self) -> Option<&DialogCache> {
+        self.motion.as_ref()
+    }
+
+    pub(crate) fn motion_covers(&self, bounds: Rect, card: Rect, scale: f32) -> bool {
+        self.motion
+            .as_ref()
+            .is_some_and(|c| c.base.covers(bounds, scale) && c.card.covers(card, scale))
+    }
+
+    pub(crate) fn has_scroll_base(&self) -> bool {
+        self.scroll_base.is_some()
+    }
+
+    pub(crate) fn set_scroll_base(&mut self, snapshot: plinth_render::Snapshot) {
+        self.scroll_base = Some(snapshot);
+    }
+
+    pub(crate) fn scroll_base(&self) -> Option<&plinth_render::Snapshot> {
+        self.scroll_base.as_ref()
+    }
+
+    pub(crate) fn scroll_base_covers(&self, bounds: Rect, scale: f32) -> bool {
+        self.scroll_base
+            .as_ref()
+            .is_some_and(|b| b.covers(bounds, scale))
+    }
+}
+
 impl App {
     /// 拖动卡片的标题行：卡片左上角移到鼠标 (`x`, `y`) 减去按下时的 `grab`，限制在窗口内。
     pub(in crate::app) fn drag_settings_card(&mut self, x: f32, y: f32, grab: (f32, f32)) {
@@ -30,7 +84,7 @@ impl App {
             && self.settings.open
             && self.settings.motion.is_none()
             && self.settings.scrolled_at.is_some()
-            && (self.settings.scroll_base.as_ref()).is_some_and(|b| b.covers(bounds, scale))
+            && self.settings.snapshots.scroll_base_covers(bounds, scale)
     }
 
     /// 是否正在拖动设置卡片的标题行。
@@ -45,7 +99,7 @@ impl App {
             return Some(due);
         }
         self.settings.scrolled_at = None;
-        self.settings.scroll_base = None;
+        self.settings.snapshots.invalidate_scroll();
         self.request_redraw();
         None
     }

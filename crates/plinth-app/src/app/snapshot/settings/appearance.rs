@@ -1985,7 +1985,7 @@ templates = "templates"
             .any(|e| e.id == "acme.legacy" && e.is_valid())
     );
     let item = Setting::FileIconThemes;
-    settings.settings.cache = None;
+    settings.settings.snapshots.invalidate_motion();
     assert!(settings.settings_layout().row(item).is_some());
     settings.settings_scroll_setting_into_view(item);
     paint_once(settings);

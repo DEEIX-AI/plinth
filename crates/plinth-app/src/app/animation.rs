@@ -416,7 +416,7 @@ impl App {
         self.motion.dialog_card.settle();
         self.motion.alert_card.settle();
         if self.settings.motion.is_none() {
-            self.settings.cache = None;
+            self.settings.snapshots.invalidate_motion();
             if settings_closing && let Some(renderer) = &mut self.frame.renderer {
                 renderer.clear_preview_fonts();
             }

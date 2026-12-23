@@ -141,10 +141,8 @@ pub struct SettingsState {
     pub(crate) colorway_preview: Option<(String, crate::layout::settings::themes::ColorwayAction)>,
     /// 刚切换的开关（`Setting`）：圆钮滑到另一侧，底色渐变到新状态的颜色。
     pub switch_slide: Option<(Setting, super::animation::Clock)>,
-    /// 出现、消失动画用的快照，动画开头画一次存下来，动画结束就释放。
-    pub cache: Option<DialogCache>,
-    /// 设置页滚动或拖动期间保存的窗口画面（含遮罩），用于代替逐帧重绘浮层下方的界面。
-    pub scroll_base: Option<plinth_render::Snapshot>,
+    /// 动画与滚动复用的帧快照，字段私有，统一经方法失效。
+    pub(crate) snapshots: card::CardSnapshots,
     /// 最近一次滚动或拖动的时刻；两者都未进行时为 `None`。
     pub scrolled_at: Option<Instant>,
     /// 卡片相对窗口中央的偏移（逻辑像素），拖动标题行时改变；窗口存在期间保留，再次打开时
@@ -247,7 +245,7 @@ impl App {
             .then(|| self.clock(super::animation::DIALOG_IN))
             .flatten()
             .map(|clock| (true, clock));
-        self.settings.cache = None;
+        self.settings.snapshots.invalidate_motion();
         self.settings.scroll = 0.0;
         self.settings.selected = Setting::default();
         self.settings.search.set_text("");
@@ -319,8 +317,7 @@ impl App {
             .then(|| self.clock(super::animation::DIALOG_OUT))
             .flatten()
             .map(|clock| (false, clock));
-        self.settings.cache = None;
-        self.settings.scroll_base = None;
+        self.settings.snapshots.invalidate_all();
         self.settings.scrolled_at = None;
         self.settings.segment_slide = None;
         self.settings.switch_slide = None;
@@ -410,7 +407,7 @@ impl App {
         let drag = Drag::SidebarTransparency { track, value };
         if self.pointer.drag != drag {
             self.pointer.drag = drag;
-            self.settings.scroll_base = None;
+            self.settings.snapshots.invalidate_scroll();
             self.request_redraw();
         }
     }

@@ -106,7 +106,7 @@ impl App {
                 };
                 self.apply_theme(next_choice);
                 self.save_config();
-                self.settings.cache = None;
+                self.settings.snapshots.invalidate_motion();
                 self.flash_done(t!("plugin-theme-applied", name = theme.meta.name.as_str()));
                 self.request_redraw();
             }
@@ -131,7 +131,7 @@ impl App {
                 };
                 self.config.ui_file_icons = Some(plinth_config::FileIcons::Plinth);
                 self.config.ui_file_icon_theme = Some(key);
-                self.settings.cache = None;
+                self.settings.snapshots.invalidate_motion();
                 self.save_config();
                 self.flash_done(t!("plugin-icons-applied", name = label));
                 self.request_redraw();

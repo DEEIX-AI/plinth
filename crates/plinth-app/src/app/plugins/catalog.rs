@@ -230,7 +230,7 @@ impl App {
     }
 
     pub(super) fn catalog_layout_changed(&mut self) {
-        self.settings.cache = None;
+        self.settings.snapshots.invalidate_motion();
         // Keep filters under the pointer when the new list still fills the viewport.
         if self.settings.open
             && self.settings.selected.page() == Some(SettingsPage::Extensions)
@@ -253,7 +253,7 @@ impl App {
 
     pub(in crate::app) fn finish_catalog(&mut self, result: Result<Vec<Release>, String>) {
         self.plugin_runs.transferring = false;
-        self.settings.cache = None;
+        self.settings.snapshots.invalidate_motion();
         self.request_redraw();
         if !self.extensions_enabled() {
             return;

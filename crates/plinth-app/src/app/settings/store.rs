@@ -241,7 +241,7 @@ impl App {
             _ => return false,
         }
         self.store.config_rev += 1;
-        self.settings.scroll_base = None;
+        self.settings.snapshots.invalidate_scroll();
         self.request_redraw();
         true
     }
@@ -317,8 +317,7 @@ impl App {
     pub(in crate::app) fn set_icon_style(&mut self, choice: plinth_config::IconStyle) {
         self.config.ui_icon_style = Some(choice);
         crate::icons::set_style(choice);
-        self.settings.scroll_base = None;
-        self.settings.cache = None;
+        self.settings.snapshots.invalidate_all();
         self.save_config();
         self.request_redraw();
     }
@@ -352,7 +351,7 @@ impl App {
     pub(crate) fn save_config(&mut self) {
         self.store.config_rev += 1;
         // 开关、数值等直接变更立即使设置卡片下方的背景快照失效，避免主区未跟着重绘。
-        self.settings.scroll_base = None;
+        self.settings.snapshots.invalidate_scroll();
         self.write_config();
     }
 

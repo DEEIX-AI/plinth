@@ -338,7 +338,7 @@ impl App {
         self.window.occluded = false;
         self.ime.allowed = None;
         self.ime.last_area = None;
-        self.settings.scroll_base = None;
+        self.settings.snapshots.invalidate_scroll();
     }
 
     /// 记下新启动的 plinth 交来的激活令牌 `token`（见 [`crate::instance::launch_token`]），在下一次

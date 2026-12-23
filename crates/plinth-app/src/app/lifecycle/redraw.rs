@@ -75,8 +75,7 @@ impl App {
         let active = self.sidebar_vibrancy_active();
         if previous != active {
             self.frame.backdrop.clear();
-            self.settings.cache = None;
-            self.settings.scroll_base = None;
+            self.settings.snapshots.invalidate_all();
         }
         renderer.set_window_opaque(!active);
     }

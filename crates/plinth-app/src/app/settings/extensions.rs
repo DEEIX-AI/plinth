@@ -23,7 +23,7 @@ impl App {
 
     /// 按当前开关与 `extensions-state.json` 同步扩展目录及全部 L0 能力。
     pub(crate) fn sync_extensions(&mut self) {
-        self.settings.cache = None;
+        self.settings.snapshots.invalidate_motion();
         #[cfg(not(target_arch = "wasm32"))]
         self.reset_plugin_runs();
         if !self.extensions_enabled() {
