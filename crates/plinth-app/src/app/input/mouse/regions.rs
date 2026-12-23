@@ -169,6 +169,11 @@ impl App {
         match part {
             Some(SettingsPart::Preview(_) | SettingsPart::PreviewBody) => {}
             Some(SettingsPart::Close) => self.close_settings(),
+            Some(SettingsPart::EditConfigJson) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.edit_config_file();
+            }
+            Some(SettingsPart::EditActiveTheme) => self.edit_active_theme_file(),
             Some(SettingsPart::SubpageBack) => {
                 self.close_settings_subpage();
             }
@@ -209,7 +214,69 @@ impl App {
                 self.font_subpage_set_filter(filter);
             }
             Some(SettingsPart::FontCatalogRow(idx)) => self.font_click_catalog_row(idx),
-            Some(SettingsPart::Page(page)) => self.settings_show_page(page),
+            Some(SettingsPart::NavToggle(page)) => {
+                self.settings.toggle_nav_expanded(page);
+                if self.settings.selected.page() != Some(page)
+                    || self.settings.subpage.is_some()
+                    || self.settings_searching()
+                {
+                    self.settings_show_page(page);
+                } else {
+                    self.settings.scroll = 0.0;
+                    self.settings.selected = page.first();
+                    self.settings.keyboard = false;
+                }
+                let max = self.settings_layout().nav_max_scroll();
+                self.settings.nav_scroll = self.settings.nav_scroll.clamp(0.0, max);
+                self.ensure_settings_nav_visible(page, None);
+                self.request_redraw();
+            }
+            Some(SettingsPart::Page(page)) => {
+                let double = self.click_count(x, y) == 2;
+                let collapsible = self.settings_layout().collapsible_pages.contains(&page);
+                if double && collapsible {
+                    self.settings.toggle_nav_expanded(page);
+                }
+                if self.settings.selected.page() != Some(page)
+                    || self.settings.subpage.is_some()
+                    || self.settings_searching()
+                {
+                    self.settings_show_page(page);
+                } else {
+                    self.settings.scroll = 0.0;
+                    self.settings.selected = page.first();
+                    self.settings.keyboard = false;
+                }
+                let max = self.settings_layout().nav_max_scroll();
+                self.settings.nav_scroll = self.settings.nav_scroll.clamp(0.0, max);
+                self.ensure_settings_nav_visible(page, None);
+                self.request_redraw();
+            }
+            Some(SettingsPart::NavSection(page, idx)) => {
+                if self.settings.selected.page() != Some(page)
+                    || self.settings.subpage.is_some()
+                    || self.settings_searching()
+                {
+                    self.settings_show_page(page);
+                }
+                let layout = self.settings_layout();
+                if let Some(&off) = layout.heading_offsets.get(idx) {
+                    self.settings.scroll = off.clamp(0.0, layout.max_scroll());
+                }
+                if let Some(first_setting) = page
+                    .visible_sections(self.settings_modules())
+                    .into_iter()
+                    .filter(|s| s.title.is_some())
+                    .nth(idx)
+                    .and_then(|s| s.items.into_iter().next())
+                {
+                    self.settings.selected = first_setting;
+                }
+                self.settings.keyboard = false;
+                self.ensure_settings_nav_visible(page, Some(idx));
+                self.settings.scrolled_at = Some(Instant::now());
+                self.request_redraw();
+            }
             Some(SettingsPart::Result(setting)) => self.settings_open_result(setting),
             Some(SettingsPart::Field(setting)) => {
                 self.settings.selected = setting;
@@ -345,6 +412,30 @@ impl App {
             Some(SettingsPart::Plugin(crate::layout::PluginAction::Search)) => {
                 self.focus = Focus::ExtensionSearch;
                 self.click_field(x, y);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(SettingsPart::Plugin(
+                action @ (crate::layout::PluginAction::PageMenu
+                | crate::layout::PluginAction::ItemMenu(_)),
+            )) => {
+                if self.extensions_enabled() && !self.plugin_transfer_active() {
+                    let at = self
+                        .hits
+                        .extensions_parts
+                        .iter()
+                        .find(|(_, p)| *p == SettingsPart::Plugin(action))
+                        .map_or((x, y), |(r, _)| (r.x, r.bottom() + 4.0));
+                    let target = match action {
+                        crate::layout::PluginAction::PageMenu => {
+                            crate::app::MenuTarget::ExtensionsPage
+                        }
+                        crate::layout::PluginAction::ItemMenu(i) => {
+                            crate::app::MenuTarget::ExtensionItem(i)
+                        }
+                        _ => unreachable!(),
+                    };
+                    self.open_context_menu(target, at);
+                }
             }
             #[cfg(not(target_arch = "wasm32"))]
             Some(SettingsPart::Plugin(action)) => self.manage_plugin(action),

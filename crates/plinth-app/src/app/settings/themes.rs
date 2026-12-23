@@ -279,6 +279,32 @@ impl App {
         self.request_redraw();
     }
 
+    /// 若当前激活主题存在可编辑的 `theme.toml`（用户主题目录或已启用扩展主题），返回其安全路径。
+    pub(crate) fn active_theme_source_path(&self) -> Option<std::path::PathBuf> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.theme_preview.is_some() {
+                return None;
+            }
+            let id = &self.active_theme.meta.id;
+            self.themes
+                .user_theme_toml_path(id)
+                .or_else(|| self.extensions.theme_sources.get(id).cloned())
+        }
+    }
+
+    /// 在 Plinth 编辑器中直接打开当前激活主题的 `theme.toml`。
+    pub(in crate::app) fn edit_active_theme_file(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = self.active_theme_source_path() {
+            self.open_file_from_settings(path);
+        }
+    }
+
     /// 返回「浅色主题 / 深色主题」下拉框当前展示的名称。
     pub(crate) fn theme_dropdown_label(&self, dark: bool) -> String {
         if let Some(recipe) = &self.settings.theme_mixer.recipe
@@ -643,6 +669,10 @@ impl App {
                 self.forget_theme_colors(id);
                 self.config.theme_colorways.remove(id);
                 self.config.theme_rhythms.remove(id);
+                let prefix = format!("{id}.");
+                self.config
+                    .theme_options
+                    .retain(|key, _| !key.starts_with(&prefix));
                 self.apply_theme(self.theme_choice);
                 self.save_config();
                 self.notify(NoticeKind::Done, t!("settings-theme-removed", id = id));

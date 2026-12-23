@@ -50,8 +50,10 @@ impl ApplicationHandler<UserEvent> for App {
             let placed =
                 frame.map(|frame| place(&frame, &screens(event_loop.available_monitors())));
             let (width, height) = if settings {
-                let side = f64::from(crate::theme::SETTINGS_W);
-                (side, side)
+                (
+                    f64::from(crate::theme::SETTINGS_WINDOW_W),
+                    f64::from(crate::theme::SETTINGS_WINDOW_H),
+                )
             } else {
                 placed.map_or((default_w, default_h), |p| (p.width, p.height))
             };

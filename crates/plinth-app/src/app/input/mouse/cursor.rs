@@ -332,11 +332,15 @@ impl App {
                 }
                 Some(
                     SettingsPart::Close
+                    | SettingsPart::EditConfigJson
+                    | SettingsPart::EditActiveTheme
                     | SettingsPart::Preview(_)
                     | SettingsPart::SubpageBack
                     | SettingsPart::SearchClear
                     | SettingsPart::KeySearchClear
                     | SettingsPart::Page(_)
+                    | SettingsPart::NavToggle(_)
+                    | SettingsPart::NavSection(..)
                     | SettingsPart::Result(_)
                     | SettingsPart::Switch(_)
                     | SettingsPart::StatusBarReset

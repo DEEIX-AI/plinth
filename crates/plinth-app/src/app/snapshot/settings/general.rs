@@ -481,3 +481,111 @@ fn deleting_a_preset_leaves_the_next_tab_at_pdf_settings() {
     press(&mut app, NamedKey::Tab);
     assert_eq!(app.settings.selected, Setting::ExportSubpageDuplicate);
 }
+
+#[test]
+fn settings_nav_reaches_last_section_and_toggles_tree_independently() {
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(720.0, 618.0, SCALE);
+    app.relayout();
+
+    // 默认所有菜单全部折叠（与 Zed build_navbar 一致）。
+    app.open_settings_page(Some(SettingsPage::General));
+    assert_eq!(app.settings.nav_expanded, 0);
+
+    // 单击目录只打开页面，不自动展开子项。
+    click_part(&mut app, SettingsPart::Page(SettingsPage::Appearance));
+    assert_eq!(app.settings.selected.page(), Some(SettingsPage::Appearance));
+    assert_eq!(app.settings.nav_expanded, 0);
+    shoot(&mut app, "zed-style-collapsed");
+
+    // 点击折叠箭头才展开并切换到该页。
+    click_part(&mut app, SettingsPart::NavToggle(SettingsPage::General));
+    assert!(app.settings.is_nav_expanded(SettingsPage::General));
+    assert_eq!(app.settings.selected.page(), Some(SettingsPage::General));
+    let gen_layout = app.settings_layout();
+    let gen_last_idx = gen_layout.heading_offsets.len().checked_sub(1).unwrap();
+    assert!(gen_last_idx >= 1);
+    assert!(gen_layout.max_scroll() >= gen_layout.heading_offsets[gen_last_idx]);
+    click_part(
+        &mut app,
+        SettingsPart::NavSection(SettingsPage::General, gen_last_idx),
+    );
+    let after_gen = app.settings_layout();
+    let gen_last_heading = after_gen.headings.last().unwrap();
+    assert!((gen_last_heading.rect.y - after_gen.body.y).abs() <= 1.0);
+    assert_eq!(
+        after_gen.active_nav_section(app.settings.scroll),
+        Some(gen_last_idx)
+    );
+    if let Some(row) = after_gen.row(Setting::AdvancedSettings) {
+        assert!(row.text.w >= 120.0);
+    }
+    shoot(&mut app, "zed-style-scrolled-no-divider");
+
+    // 同时展开 General、Appearance、Interface 三个菜单。
+    click_part(&mut app, SettingsPart::NavToggle(SettingsPage::Appearance));
+    click_part(&mut app, SettingsPart::NavToggle(SettingsPage::Interface));
+    assert!(app.settings.is_nav_expanded(SettingsPage::General));
+    assert!(app.settings.is_nav_expanded(SettingsPage::Appearance));
+    assert!(app.settings.is_nav_expanded(SettingsPage::Interface));
+    assert_eq!(app.settings.selected.page(), Some(SettingsPage::Interface));
+
+    // 单击 Editor 只切换内容页，不展开 Editor，也不收起已展开的三组。
+    click_part(&mut app, SettingsPart::Page(SettingsPage::Editor));
+    assert_eq!(app.settings.selected.page(), Some(SettingsPage::Editor));
+    assert!(!app.settings.is_nav_expanded(SettingsPage::Editor));
+    assert!(app.settings.is_nav_expanded(SettingsPage::General));
+    assert!(app.settings.is_nav_expanded(SettingsPage::Appearance));
+    assert!(app.settings.is_nav_expanded(SettingsPage::Interface));
+    let multi_layout = app.settings_layout();
+    assert!(multi_layout.nav_max_scroll() > 0.0);
+    shoot(&mut app, "zed-style-multi-expanded");
+
+    // 点击已展开 Interface 的最后一个子节：切到 Interface、保留其余展开并顶格锚定。
+    let iface_last_idx = multi_layout
+        .nav_sections
+        .iter()
+        .filter(|(p, _, _, _)| *p == SettingsPage::Interface)
+        .count()
+        .checked_sub(1)
+        .unwrap();
+    click_part(
+        &mut app,
+        SettingsPart::NavSection(SettingsPage::Interface, iface_last_idx),
+    );
+    assert_eq!(app.settings.selected.page(), Some(SettingsPage::Interface));
+    assert!(app.settings.is_nav_expanded(SettingsPage::General));
+    assert!(app.settings.is_nav_expanded(SettingsPage::Appearance));
+    let after_iface = app.settings_layout();
+    let iface_last_heading = after_iface.headings.last().unwrap();
+    assert!((iface_last_heading.rect.y - after_iface.body.y).abs() <= 1.0);
+    assert_eq!(
+        after_iface.active_nav_section(app.settings.scroll),
+        Some(iface_last_idx)
+    );
+    for entry in [Setting::StatusBarSettings, Setting::MotionSettings] {
+        if let Some(row) = after_iface.row(entry) {
+            assert!(row.text.w >= 120.0);
+        }
+    }
+
+    // 再次点击 Interface 的折叠箭头只折叠 Interface，其余两组保持展开。
+    click_part(&mut app, SettingsPart::NavToggle(SettingsPage::Interface));
+    assert!(!app.settings.is_nav_expanded(SettingsPage::Interface));
+    assert!(app.settings.is_nav_expanded(SettingsPage::General));
+    assert!(app.settings.is_nav_expanded(SettingsPage::Appearance));
+
+    // 二级详情页（动效与动画）右上角仍保留「编辑 config.json」。
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        app.open_settings_page(Some(SettingsPage::Interface));
+        app.open_detail_subpage(Setting::MotionSettings);
+        assert!(app.settings_layout().edit_config.is_some());
+        assert!(app.settings_layout().edit_theme.is_none());
+    }
+}

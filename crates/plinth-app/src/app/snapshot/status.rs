@@ -135,6 +135,7 @@ fn status_style_picker_uses_the_whole_thumbnail_and_caption() {
             .resize_offscreen(width, 550.0, SCALE);
         app.relayout();
         app.open_settings_page(Some(SettingsPage::Interface));
+        app.open_detail_subpage(Setting::StatusBarSettings);
         let setting = Setting::StatusBarMode;
         let layout = app.settings_layout();
         app.settings.scroll = layout.row(setting).unwrap().row.y - layout.body.y - 42.0;
@@ -245,6 +246,7 @@ fn status_bar_styles_reading_time_auto_fade_and_reset_defaults() {
     // 通过设置面板切换为 Bar（底部通栏）、切换阅读时间并点击「恢复默认」。
     app.open_settings();
     app.settings_show_page(SettingsPage::Interface);
+    app.open_detail_subpage(Setting::StatusBarSettings);
     app.settings_scroll_setting_into_view(Setting::StatusBarMode);
     paint(&mut app);
     // 此前开启了 AutoFade，故「恢复默认」此时可点击。

@@ -9,6 +9,10 @@ pub enum ActiveSubpage {
         entry: Setting,
         return_scroll: f32,
     },
+    Detail {
+        entry: Setting,
+        return_scroll: f32,
+    },
     /// 「外观 → 字体」二级页面。
     Font(Box<FontSubpageState>),
     /// 「外观 → 主题工作室」二级页面。
@@ -23,6 +27,10 @@ impl ActiveSubpage {
     fn exit_meta(&self) -> (f32, Option<Setting>, Setting) {
         match self {
             Self::Images {
+                entry,
+                return_scroll,
+            }
+            | Self::Detail {
                 entry,
                 return_scroll,
             } => (*return_scroll, None, *entry),
@@ -134,11 +142,33 @@ impl App {
     /// 返回当前打开的通用二级详情页入口设置项。
     pub(crate) fn detail_subpage_setting(&self) -> Option<Setting> {
         match &self.settings.subpage {
-            Some(ActiveSubpage::Images { entry, .. }) => Some(*entry),
+            Some(ActiveSubpage::Images { entry, .. } | ActiveSubpage::Detail { entry, .. }) => {
+                Some(*entry)
+            }
             Some(ActiveSubpage::Export(_)) => Some(Setting::ExportPresetsManager),
             Some(ActiveSubpage::Sync(_)) => Some(Setting::SyncProfileForm),
             Some(ActiveSubpage::Font(_)) | Some(ActiveSubpage::ThemeStudio(_)) | None => None,
         }
+    }
+
+    /// 打开通用分组二级详情页（状态栏、动效、高级与诊断等）。
+    pub(crate) fn open_detail_subpage(&mut self, entry: Setting) {
+        if !entry.opens_detail_subpage() {
+            return;
+        }
+        if entry.opens_image_subpage() {
+            self.open_image_subpage(entry);
+            return;
+        }
+        self.prepare_settings_subpage(entry);
+        let return_scroll = self.settings.scroll;
+        self.enter_settings_subpage(
+            ActiveSubpage::Detail {
+                entry,
+                return_scroll,
+            },
+            entry,
+        );
     }
 
     /// 退出当前打开的任意设置二级详情页。

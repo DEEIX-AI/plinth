@@ -106,6 +106,9 @@ impl Setting {
             }
             Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => t!("settings-theme-rhythm"),
             Setting::ThemeGroup { .. } => t!("settings-theme-option"),
+            Setting::StatusBarSettings => t!("settings-status-bar-entry"),
+            Setting::MotionSettings => t!("settings-motion-entry"),
+            Setting::AdvancedSettings => t!("settings-advanced-entry"),
             Setting::ThemeStudio => t!("settings-theme-studio"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory => t!("settings-themes-directory"),
@@ -521,6 +524,9 @@ impl Setting {
             Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
                 Some(t!("settings-theme-rhythm-desc"))
             }
+            Setting::StatusBarSettings => Some(t!("settings-status-bar-entry-desc")),
+            Setting::MotionSettings => Some(t!("settings-motion-entry-desc")),
+            Setting::AdvancedSettings => Some(t!("settings-advanced-entry-desc")),
             Setting::ThemeStudio => Some(t!("settings-theme-studio-desc")),
             _ => None,
         }
@@ -573,6 +579,8 @@ impl Setting {
             | Setting::MarkdownFontSize
             | Setting::LineHeight
             | Setting::ParagraphSpacing
+            | Setting::ContentWidth
+            | Setting::FirstLineIndent
             | Setting::LetterSpacing => SettingControl::Stepper,
             Setting::SidebarTransparency => SettingControl::Slider,
             Setting::ImageFolder
@@ -587,7 +595,6 @@ impl Setting {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPandocPath => SettingControl::Text,
             Setting::Theme
-            | Setting::ContentWidth
             | Setting::LayoutPreset
             | Setting::TabBarMode
             | Setting::EditorSurface
@@ -726,12 +733,14 @@ impl Setting {
             | Setting::HeadingFont
             | Setting::CodeFont
             | Setting::WordCountUnit
-            | Setting::FirstLineIndent
             | Setting::TerminalOptionAsMeta
             | Setting::StartupBehavior
             | Setting::ImageBase(_)
             | Setting::ImageDetails
             | Setting::ImageLocation
+            | Setting::StatusBarSettings
+            | Setting::MotionSettings
+            | Setting::AdvancedSettings
             | Setting::DefaultFileLocation
             | Setting::MarkdownDropFileAction
             | Setting::FileIconThemes
@@ -962,6 +971,35 @@ pub fn update_channel_label(choice: plinth_config::UpdateChannel) -> &'static st
 impl Setting {
     pub(crate) fn opens_image_subpage(self) -> bool {
         matches!(self, Self::ImageLocation | Self::ImageDetails)
+    }
+
+    pub(crate) fn opens_detail_subpage(self) -> bool {
+        self.opens_image_subpage()
+            || matches!(
+                self,
+                Self::StatusBarSettings | Self::MotionSettings | Self::AdvancedSettings
+            )
+    }
+
+    pub(crate) fn detail_parent(self) -> Option<Self> {
+        if let Some(parent) = self.image_parent() {
+            return Some(parent);
+        }
+        match self {
+            Self::StatusBarMode
+            | Self::WordCountUnit
+            | Self::StatusBarReadTime
+            | Self::StatusBarAutoFade => Some(Self::StatusBarSettings),
+            Self::UiAnimations | Self::Motion(_) => Some(Self::MotionSettings),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::TerminalModule | Self::DeveloperMode | Self::MarkdownLayoutGuides => {
+                Some(Self::AdvancedSettings)
+            }
+            Self::ResetWarnings | Self::CopyDiagnostics => Some(Self::AdvancedSettings),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::OpenLogsDirectory => Some(Self::AdvancedSettings),
+            _ => None,
+        }
     }
 
     pub(crate) fn image_parent(self) -> Option<Self> {

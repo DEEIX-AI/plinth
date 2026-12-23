@@ -216,6 +216,30 @@ impl App {
             Setting::StartupBehavior => {
                 startup_behavior_label(self.config.effective_startup_behavior())
             }
+            Setting::StatusBarSettings => {
+                let idx = plinth_config::StatusBarMode::ALL
+                    .iter()
+                    .position(|&m| m == self.status_bar_mode())
+                    .unwrap_or(0);
+                Setting::StatusBarMode
+                    .segmented_labels()
+                    .and_then(|labels| labels.get(idx))
+                    .map_or("", |label| label())
+            }
+            Setting::MotionSettings => {
+                let master = self.switch_on(Setting::UiAnimations);
+                if !master {
+                    t!("settings-motion-summary-off")
+                } else if plinth_config::Motion::ALL
+                    .into_iter()
+                    .all(|m| self.config.ui_motion.enabled(m))
+                {
+                    t!("settings-motion-summary-on")
+                } else {
+                    t!("settings-motion-summary-custom")
+                }
+            }
+            Setting::AdvancedSettings => "",
             Setting::ImageLocation => {
                 let label = Setting::ImageBase(self.image_location()).label();
                 let path = self.image_folder_input();

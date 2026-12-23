@@ -101,6 +101,10 @@ pub struct SettingsState {
     pub error: Option<(Setting, String)>,
     /// 当前页内容的纵向滚动位置（逻辑像素），换页时回到顶部。
     pub scroll: f32,
+    /// 左侧分类栏展开子分组的独立纵向滚动位置。
+    pub nav_scroll: f32,
+    /// 左侧分类栏中已展开子分组的页面位图（默认 `0`，全部折叠，切页不自动展开/收起）。
+    pub nav_expanded: u32,
     /// 鼠标悬停的部件。
     pub hover: Option<SettingsPart>,
     /// 分类栏顶部的搜索框：按设置项的分类、分组、名称和说明搜索，不为空白时正文换成搜索结果。
@@ -149,8 +153,22 @@ pub struct SettingsState {
     pub default_markdown_status: DefaultMarkdownStatus,
     #[cfg(target_os = "macos")]
     quick_look_request: u64,
+    /// 「关于」页「小隙」徽标的弹跳眨眼动效时钟。
+    pub about_mascot_hop: Option<super::animation::Clock>,
     /// 当前活跃的设置二级详情页（字体、导出预设或同步配置，互斥）。
     pub subpage: Option<ActiveSubpage>,
+}
+
+const _: () = assert!(SettingsPage::ALL.len() <= u32::BITS as usize);
+
+impl SettingsState {
+    pub fn is_nav_expanded(&self, page: SettingsPage) -> bool {
+        (self.nav_expanded & (1u32 << (page as u32))) != 0
+    }
+
+    pub fn toggle_nav_expanded(&mut self, page: SettingsPage) {
+        self.nav_expanded ^= 1u32 << (page as u32);
+    }
 }
 
 /// 设置浮层出现、消失的动画用的两张快照：动画开头画一次，途中每帧直接拿来用。
@@ -172,6 +190,21 @@ impl App {
             self.close_settings();
             self.open_path(&path);
         }
+    }
+
+    /// 在编辑器中直接打开 `config.json`（仿 Zed 的 `Edit in settings.json`）。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn edit_config_file(&mut self) {
+        let Some(path) = self
+            .store
+            .config_path
+            .clone()
+            .or_else(plinth_config::config_path)
+        else {
+            return;
+        };
+        self.save_config();
+        self.open_file_from_settings(path);
     }
 
     /// 打开设置浮层；已经打开时不处理。
@@ -573,6 +606,8 @@ impl App {
             image_workspace: self.workspace_config_root().is_some(),
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             scroll: self.settings.scroll,
+            nav_scroll: self.settings.nav_scroll,
+            nav_expanded: self.settings.nav_expanded,
             offset: self.settings.offset,
             theme_mixer_active: self.settings.theme_mixer.recipe.is_some(),
             sync_folders: &sync_folders,
@@ -703,6 +738,7 @@ impl App {
             icon_packs: self.icon_pack_count() > 0,
             theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
             theme_groups,
+            editable_theme: self.active_theme_source_path().is_some(),
             extensions: self.extensions_enabled(),
             updates: self.updates_supported(),
             update_channels: self.update_channels_switchable(),

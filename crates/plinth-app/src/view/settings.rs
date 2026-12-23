@@ -22,7 +22,7 @@ use crate::app::DialogCache;
 use crate::app::Focus;
 use crate::icons::Direction;
 use crate::layout::{
-    Setting, SettingControl, SettingRow, SettingsLayout, SettingsPage, settings_thumb,
+    Setting, SettingControl, SettingRow, SettingsLayout, SettingsPage, SettingsPart, settings_thumb,
 };
 use plinth_i18n::t;
 
@@ -239,24 +239,86 @@ fn draw_search(
     caret
 }
 
-/// 绘制分类栏：每项一个图标加名称，行样式与文件树的行相同：当前页铺选中底色，悬停的项铺淡底色。
-fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout, nav: &SettingsNavStyle) {
-    for &(page, row) in &layout.pages {
-        // 「终端」一项随模块开关淡入淡出（`App::track_modules`），高度在布局中按显示比例收放；
-        // 图标和文字仍按整行的高度居中，不随高度挤压。
-        let opacity = match page {
-            SettingsPage::Terminal => app
-                .motion
-                .module_fx
-                .terminal
-                .opacity(app.terminal_enabled()),
-            _ => 1.0,
-        };
-        let full = Rect::new(row.x, row.y, row.w, layout.nav_row_height);
-        frame.with_opacity(opacity, |frame| {
-            draw_nav_row(app, frame, layout, page, row, full, nav);
-        });
-    }
+/// 绘制分类栏：支持 Zed 风格的折叠树子分组、垂直缩进引导线与独立滚动条。
+fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout, nav: &SettingsNavStyle) {
+    let clip = layout.nav_list_clip;
+    let active_section = layout.active_nav_section(app.settings.scroll);
+    let guide_color = widgets::hairline(nav.palette);
+    frame.within(clip, |frame| {
+        for &(page, row) in &layout.pages {
+            let opacity = match page {
+                SettingsPage::Terminal => app
+                    .motion
+                    .module_fx
+                    .terminal
+                    .opacity(app.terminal_enabled()),
+                _ => 1.0,
+            };
+            let full = Rect::new(row.x, row.y, row.w, layout.nav_row_height);
+            frame.with_opacity(opacity, |frame| {
+                draw_nav_row(app, frame, layout, page, row, full, nav, clip);
+            });
+        }
+        let mut guide: Option<(SettingsPage, f32, f32, f32)> = None;
+        for &(page, idx, ref title, row) in &layout.nav_sections {
+            match &mut guide {
+                Some((gp, _, _, y_end)) if *gp == page => *y_end = row.bottom(),
+                Some((_, gx, y_start, y_end)) => {
+                    frame.rect_clipped(
+                        Rect::new(*gx, *y_start, 1.0, (*y_end - *y_start).max(0.0)),
+                        guide_color,
+                        0.0,
+                        clip,
+                    );
+                    guide = Some((page, row.x + 11.0, row.y, row.bottom()));
+                }
+                None => guide = Some((page, row.x + 11.0, row.y, row.bottom())),
+            }
+            let selected = page == layout.page && active_section == Some(idx);
+            let hovered = widgets::hovered_rect(app, row, clip, None);
+            if selected {
+                frame.rect_clipped(row, nav.active, RADIUS_ROW, clip);
+            } else if hovered {
+                frame.rect_clipped(row, nav.hover, RADIUS_ROW, clip);
+            }
+            let room = (row.w - 32.0).max(0.0);
+            let text = truncate_end(frame, title, app.fonts.ui, room);
+            let color = if selected {
+                widgets::title_color(nav.palette)
+            } else {
+                nav.palette.text_muted
+            };
+            super::label(
+                frame,
+                app,
+                app.fonts.ui,
+                (row.x + 26.0, row),
+                &text,
+                color,
+                clip,
+            );
+        }
+        if let Some((_, gx, y_start, y_end)) = guide {
+            frame.rect_clipped(
+                Rect::new(gx, y_start, 1.0, (y_end - y_start).max(0.0)),
+                guide_color,
+                0.0,
+                clip,
+            );
+        }
+        let max_scroll = layout.nav_max_scroll();
+        let thumb = settings_thumb(clip, app.settings.nav_scroll, max_scroll);
+        let look = app.scrollbar_look(
+            ScrollArea::SettingsNav,
+            0,
+            app.settings.nav_scroll,
+            thumb.map(|_| clip),
+        );
+        if let Some(thumb) = thumb {
+            let color = look.color(nav.palette.scrollbar, nav.palette.scrollbar_active);
+            frame.rounded(thumb, color, 2.0);
+        }
+    });
 }
 
 fn draw_beta_badge(
@@ -286,7 +348,8 @@ fn draw_beta_badge(
     );
 }
 
-/// 绘制分类栏中的一项：`row` 是该项当前占的区域（底色），`full` 是整行高度的区域（图标、文字）。
+/// 绘制分类栏中的一项：`row` 是该项当前占的区域（底色），`full` 是整行高度的区域（折叠箭头、文字）。
+#[allow(clippy::too_many_arguments)]
 fn draw_nav_row(
     app: &App,
     frame: &mut Frame<'_>,
@@ -295,83 +358,63 @@ fn draw_nav_row(
     row: Rect,
     full: Rect,
     nav: &SettingsNavStyle,
+    clip: Rect,
 ) {
     let p = nav.palette;
-    // 搜索时正文是各页的结果，不标出当前页。
-    let current = page == layout.page && !layout.searching;
-    let hovered = widgets::hovered_rect(app, row, layout.nav, None);
+    let collapsible = layout.collapsible_pages.contains(&page);
+    let expanded = !layout.searching && app.settings.is_nav_expanded(page) && collapsible;
+    let current = page == layout.page
+        && !layout.searching
+        && (!expanded || !collapsible || layout.subpage_back.is_some());
+    let hovered = widgets::hovered_rect(app, row, clip, None);
     if current {
-        frame.rect_clipped(row, nav.active, RADIUS_ROW, layout.nav);
+        frame.rect_clipped(row, nav.active, RADIUS_ROW, clip);
     } else if hovered {
-        frame.rect_clipped(row, nav.hover, RADIUS_ROW, layout.nav);
+        frame.rect_clipped(row, nav.hover, RADIUS_ROW, clip);
     }
 
-    let icon_color = widgets::nav_icon_color(p, current);
-    let icon = (full.x + 16.0, full.y + full.h / 2.0);
-    icons::with_emphasized(current, || match page {
-        SettingsPage::General => icons::gear(frame, icon, icon_color, layout.nav),
-        SettingsPage::Appearance => icons::appearance(frame, icon, icon_color, layout.nav),
-        SettingsPage::Interface => icons::ui(
+    if collapsible {
+        let toggle_hovered = matches!(
+            app.settings.hover,
+            Some(SettingsPart::NavToggle(t)) if t == page
+        );
+        icons::chevron(
             frame,
-            icons::UiIcon::PanelLeft,
-            icon,
-            15.0,
-            icon_color,
-            layout.nav,
-        ),
-        SettingsPage::Editor => icons::compose_new(frame, icon, icon_color, layout.nav),
-        SettingsPage::Markdown => icons::markdown(frame, icon, icon_color, layout.nav),
-        SettingsPage::Files => icons::folder_small(frame, icon, icon_color, layout.nav),
-        SettingsPage::Images => icons::image(frame, icon, icon_color, layout.nav),
-        SettingsPage::Workspaces => icons::ui(
-            frame,
-            icons::UiIcon::WorkspaceGrid,
-            icon,
-            15.0,
-            icon_color,
-            layout.nav,
-        ),
-        SettingsPage::ImportExport => icons::import_export(frame, icon, icon_color, layout.nav),
-        SettingsPage::Keys => icons::keyboard(frame, icon, icon_color, layout.nav),
-        SettingsPage::Extensions => icons::puzzle(frame, icon, icon_color, layout.nav),
-        SettingsPage::Terminal => icons::console(frame, icon, icon_color, layout.nav),
-        SettingsPage::About => icons::info(frame, icon, icon_color, layout.nav),
-    });
+            (full.x + 11.0, full.y + full.h / 2.0),
+            5.0,
+            if expanded {
+                Direction::Down
+            } else {
+                Direction::Right
+            },
+            if toggle_hovered {
+                widgets::title_color(p)
+            } else {
+                p.text_dim
+            },
+            clip,
+        );
+    }
+
     let beta_reserve = if page.is_beta() {
         layout.beta_space
     } else {
         0.0
     };
-    let room = (full.w - 38.0 - beta_reserve).max(0.0);
-    let end = if current {
-        let title = widgets::truncate_medium_end(frame, page.title(), app.fonts.ui, room);
-        widgets::ui_text_medium(
-            frame,
-            app,
-            full.x + 32.0,
-            full,
-            &title,
-            widgets::title_color(p),
-            layout.nav,
-        )
+    let room = (full.w - 32.0 - beta_reserve).max(0.0);
+    let title = truncate_end(frame, page.title(), app.fonts.ui, room);
+    let color = if current {
+        widgets::title_color(p)
     } else {
-        let title = truncate_end(frame, page.title(), app.fonts.ui, room);
-        ui_text(
-            frame,
-            app,
-            full.x + 32.0,
-            full,
-            &title,
-            widgets::nav_label_color(p),
-            layout.nav,
-        )
+        widgets::nav_label_color(p)
     };
+    let end = ui_text(frame, app, full.x + 26.0, full, &title, color, clip);
     if page.is_beta() {
-        draw_beta_badge(app, nav.palette, frame, end + 6.0, full, layout.nav);
+        draw_beta_badge(app, nav.palette, frame, end + 6.0, full, clip);
     }
 }
 
-/// 绘制右栏顶部页面大标题（与右上角关闭按钮）；静止时不画底部分隔线，仅在内容滚动后补一条发丝细线。
+/// 绘制右栏顶部页面大标题（与右上角按钮/关闭按钮）；仿 Zed 不在主区 header 下画横线。
 fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &app.palette;
     let header = layout.header;
@@ -421,14 +464,20 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         if layout.header_is_beta() {
             draw_beta_badge(app, p, frame, end + 10.0, back, header);
         }
+        if let Some(rect) = layout.edit_config {
+            widgets::button_sized(
+                app,
+                frame,
+                rect,
+                t!("settings-edit-config-json"),
+                app.fonts.ui_small,
+                ButtonRole::Normal,
+                true,
+                header,
+            );
+        }
         if !app.settings.standalone {
             widgets::close_button(app, frame, layout.close, 7.0, layout.card, None);
-        }
-        if app.settings.scroll > 2.0 {
-            frame.rect(
-                Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
-                widgets::hairline(p),
-            );
         }
         return;
     }
@@ -451,15 +500,33 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     if layout.header_is_beta() {
         draw_beta_badge(app, &app.palette, frame, end + 10.0, header, header);
     }
+    if let Some(rect) = layout.edit_theme {
+        widgets::button_sized(
+            app,
+            frame,
+            rect,
+            t!("settings-theme-edit-file-btn"),
+            app.fonts.ui_small,
+            ButtonRole::Normal,
+            true,
+            header,
+        );
+    }
+    if let Some(rect) = layout.edit_config {
+        widgets::button_sized(
+            app,
+            frame,
+            rect,
+            t!("settings-edit-config-json"),
+            app.fonts.ui_small,
+            ButtonRole::Normal,
+            true,
+            header,
+        );
+    }
 
     if !app.settings.standalone {
         widgets::close_button(app, frame, layout.close, 7.0, layout.card, None);
-    }
-    if app.settings.scroll > 2.0 {
-        frame.rect(
-            Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
-            widgets::hairline(p),
-        );
     }
 }
 
@@ -648,7 +715,7 @@ fn draw_row(
                 && !row.preview.is_some_and(|r| r.contains(px, py))
                 && (!row.control.contains(px, py)
                     || row.setting == Setting::KeySearch
-                    || row.setting.image_parent().is_some())
+                    || row.setting.detail_parent().is_some())
         });
     let label_color = if result_hovered {
         p.accent
@@ -659,7 +726,7 @@ fn draw_row(
     };
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
     let room = row.text.w;
-    if layout.searching && row.setting.image_parent().is_some() {
+    if layout.searching && row.setting.detail_parent().is_some() {
         let label = widgets::truncate_medium_end(
             frame,
             row.setting.label(),
@@ -867,7 +934,7 @@ fn draw_row(
         SettingControl::Command | SettingControl::Choice => {
             let text = app.settings_popup_label(row.setting);
             let enabled = true;
-            if row.setting.opens_font_subpage() || row.setting.opens_image_subpage() {
+            if row.setting.opens_font_subpage() || row.setting.opens_detail_subpage() {
                 widgets::subpage_trigger(app, frame, row.control, &text, enabled, clip);
             } else {
                 widgets::select(

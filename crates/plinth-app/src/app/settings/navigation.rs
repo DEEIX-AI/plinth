@@ -117,10 +117,10 @@ impl App {
         let Some(page) = setting.page() else { return };
         self.settings_show_page(page);
         if let Some(entry) = setting
-            .image_parent()
-            .or_else(|| setting.opens_image_subpage().then_some(setting))
+            .detail_parent()
+            .or_else(|| setting.opens_detail_subpage().then_some(setting))
         {
-            self.open_image_subpage(entry);
+            self.open_detail_subpage(entry);
             if self.settings_layout().row(setting).is_some() {
                 self.settings.selected = setting;
             }
@@ -159,7 +159,7 @@ impl App {
             self.settings.search.set_text("");
             self.settings.scroll = 0.0;
         }
-        if let Some(entry) = self.settings.selected.image_parent() {
+        if let Some(entry) = self.settings.selected.detail_parent() {
             self.settings.selected = entry;
             self.settings.scroll = 0.;
         }
@@ -167,6 +167,7 @@ impl App {
             self.settings.selected = page.first();
             self.settings.scroll = 0.0;
             self.settings.error = self.broken_font(page);
+            self.ensure_settings_nav_visible(page, None);
         }
         self.set_recording(false);
         self.focus = if page == SettingsPage::Keys {
@@ -215,6 +216,41 @@ impl App {
         };
         self.settings_scroll_into_view();
         self.request_redraw();
+    }
+
+    /// 确保左侧分类栏中的目标行（主分类或子分组）在可视范围内，并顺带收紧 `nav_scroll` 上限。
+    pub(in crate::app) fn ensure_settings_nav_visible(
+        &mut self,
+        page: SettingsPage,
+        section: Option<usize>,
+    ) {
+        let layout = self.settings_layout();
+        let max = layout.nav_max_scroll();
+        let current = self.settings.nav_scroll.clamp(0.0, max);
+        let clip = layout.nav_list_clip;
+        let target = section
+            .and_then(|idx| {
+                layout
+                    .nav_sections
+                    .iter()
+                    .find(|(p, i, _, _)| *p == page && *i == idx)
+                    .map(|(_, _, _, r)| *r)
+            })
+            .or_else(|| {
+                layout
+                    .pages
+                    .iter()
+                    .find(|(p, _)| *p == page)
+                    .map(|(_, r)| *r)
+            });
+        let Some(row) = target else {
+            self.settings.nav_scroll = current;
+            return;
+        };
+        let drawn_nav = crate::layout::drawn_scroll(self.settings.nav_scroll).clamp(0.0, max);
+        let top = row.y - clip.y + drawn_nav;
+        let bottom = row.bottom() - clip.y + drawn_nav;
+        self.settings.nav_scroll = scroll_to_show(current, top, bottom, clip.h).clamp(0.0, max);
     }
 
     /// 滚动设置页，使选中的设置项进入可见范围。
@@ -278,10 +314,8 @@ impl App {
             (keys.list, keys.max_scroll())
         } else {
             if layout.page == SettingsPage::Extensions && !layout.searching {
-                return (
-                    layout.body,
-                    self.extensions_layout(layout.body).max_scroll(),
-                );
+                let ext = self.extensions_layout(layout.body);
+                return (ext.scroll_body, ext.max_scroll());
             }
             if let Some(sub) = &layout.font_subpage_layout {
                 return (sub.scroll_body, sub.max_scroll());
@@ -302,7 +336,7 @@ impl App {
             self.step_colorway(dark, forward);
             return;
         }
-        if self.settings_searching() && setting.image_parent().is_some() {
+        if self.settings_searching() && setting.detail_parent().is_some() {
             if forward {
                 self.settings_open_result(setting);
             }
@@ -311,12 +345,12 @@ impl App {
         match setting.control() {
             SettingControl::Stepper => self.settings_adjust(setting, forward),
             SettingControl::Slider => {
-                let value = self.sidebar_transparency();
+                let value = i16::from(self.sidebar_transparency());
                 let next = if forward {
-                    (value + 1).min(100)
+                    (value + 5).min(100)
                 } else {
-                    value.saturating_sub(1)
-                };
+                    (value - 5).max(0)
+                } as u8;
                 self.set_sidebar_transparency(Some(next));
             }
             SettingControl::Segmented => {
@@ -334,7 +368,7 @@ impl App {
             }
             SettingControl::Switch => self.settings_set_switch(setting, forward),
             SettingControl::Font if forward => self.settings_open_menu(setting),
-            SettingControl::Choice if forward && setting.opens_image_subpage() => {
+            SettingControl::Choice if forward && setting.opens_detail_subpage() => {
                 self.settings_open_menu(setting)
             }
             SettingControl::Choice if forward && setting.opens_font_subpage() => {
@@ -358,8 +392,8 @@ impl App {
         self.settings.keyboard = true;
         let setting = self.settings.selected;
         if self.settings_searching()
-            && (setting.image_parent().is_some()
-                || setting.opens_image_subpage()
+            && (setting.detail_parent().is_some()
+                || setting.opens_detail_subpage()
                 || !setting.visible_in_status_mode(self.status_bar_mode()))
         {
             self.settings_open_result(setting);
@@ -375,7 +409,13 @@ impl App {
             SettingControl::CopyValue => self.settings_copy_value(setting),
             SettingControl::Link => self.settings_open_link(setting),
             SettingControl::Stepper | SettingControl::Segmented => self.settings_step(true),
-            SettingControl::Slider => self.set_sidebar_transparency(None),
+            SettingControl::Slider => {
+                if setting == Setting::SidebarTransparency {
+                    self.set_sidebar_transparency(None);
+                } else if setting.stepper_editable() {
+                    self.settings_start_editing(setting);
+                }
+            }
             SettingControl::Search => self.focus = Focus::KeySearch,
         }
     }

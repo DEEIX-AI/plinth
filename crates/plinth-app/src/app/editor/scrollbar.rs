@@ -41,6 +41,8 @@ pub(crate) enum ScrollArea {
     Outline,
     /// 设置页的内容，包括快捷键列表。
     Settings,
+    /// 设置页左侧折叠导航树的独立滚动区域。
+    SettingsNav,
     /// 终端面板的回滚缓冲。
     Terminal,
     /// Markdown 预览。
@@ -65,7 +67,7 @@ pub(crate) enum ScrollArea {
 
 impl ScrollArea {
     /// 全部区域，遍历时用。
-    const ALL: [ScrollArea; 19] = [
+    const ALL: [ScrollArea; 20] = [
         ScrollArea::Editor,
         ScrollArea::EditorHorizontal,
         ScrollArea::DiffLeftHorizontal,
@@ -75,6 +77,7 @@ impl ScrollArea {
         ScrollArea::Picker,
         ScrollArea::Outline,
         ScrollArea::Settings,
+        ScrollArea::SettingsNav,
         ScrollArea::Terminal,
         ScrollArea::Markdown,
         ScrollArea::MarkdownTable,
@@ -99,6 +102,7 @@ impl ScrollArea {
             ScrollArea::Picker => Some(Scrollbar::Picker),
             ScrollArea::Outline => Some(Scrollbar::Outline),
             ScrollArea::Settings => Some(Scrollbar::Settings),
+            ScrollArea::SettingsNav => None,
             ScrollArea::Terminal => Some(Scrollbar::Terminal),
             ScrollArea::Markdown => Some(Scrollbar::Markdown),
             ScrollArea::MarkdownTable => Some(Scrollbar::MarkdownTable),
@@ -309,7 +313,7 @@ impl App {
             || self.overlays.picker.notebook.is_some()
             || self.product_search_dialog();
         let hovered = ScrollArea::ALL.into_iter().find(|&area| {
-            if modal || settings != (area == ScrollArea::Settings) {
+            if modal || settings != matches!(area, ScrollArea::Settings | ScrollArea::SettingsNav) {
                 return false;
             }
             // 鼠标在展开了完整名称的一行上：不唤出文件树的滚动条。

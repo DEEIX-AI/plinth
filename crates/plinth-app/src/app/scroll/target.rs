@@ -69,7 +69,9 @@ impl App {
             return ScrollTarget::Blocked;
         }
         if self.settings.open {
-            return ScrollTarget::Settings(self.settings_layout().body.contains(x, y));
+            let layout = self.settings_layout();
+            let hit = layout.body.contains(x, y) || layout.nav_list_clip.contains(x, y);
+            return ScrollTarget::Settings(hit);
         }
         if !self.overlays.picker.open
             && self
@@ -173,6 +175,14 @@ impl App {
             }
             ScrollTarget::Settings(true) => {
                 let layout = self.settings_layout();
+                if layout.nav_list_clip.contains(x, y) {
+                    let max = (layout.nav_content_h - layout.nav_list_clip.h).max(0.0);
+                    if max > 0.0 {
+                        self.settings.nav_scroll = (self.settings.nav_scroll - dy).clamp(0.0, max);
+                        self.request_redraw();
+                    }
+                    return;
+                }
                 if let Some(fonts) = &layout.font_subpage_layout
                     && fonts.panel.is_none()
                     && fonts.chain_max_scroll > 0.

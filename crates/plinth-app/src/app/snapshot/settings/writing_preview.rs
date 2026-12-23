@@ -4,7 +4,8 @@ use super::*;
 use winit::keyboard::{ModifiersState, NamedKey};
 
 fn show(app: &mut App, setting: Setting) {
-    if setting.page() == Some(SettingsPage::Images) && app.settings_layout().row(setting).is_none()
+    if (setting.page() == Some(SettingsPage::Images) || setting.detail_parent().is_some())
+        && app.settings_layout().row(setting).is_none()
     {
         app.settings_open_result(setting);
     }
@@ -213,7 +214,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
             (SettingsPage::Markdown, 23),
             (SettingsPage::Files, 1),
             (SettingsPage::Workspaces, 4),
-            (SettingsPage::Appearance, 3),
+            (SettingsPage::Appearance, 1),
             (
                 SettingsPage::Interface,
                 3 + plinth_config::Motion::ALL.len(),
@@ -228,6 +229,24 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                 .filter(|r| r.preview.is_some())
                 .map(|r| r.setting)
                 .collect();
+            if page == SettingsPage::Interface {
+                app.settings_open_menu(Setting::MotionSettings);
+                examples.extend(
+                    app.settings_layout()
+                        .rows
+                        .iter()
+                        .filter(|r| r.preview.is_some())
+                        .map(|r| r.setting),
+                );
+                app.close_settings_subpage();
+                app.settings_open_menu(Setting::StatusBarSettings);
+                assert!(
+                    app.settings_layout()
+                        .segment_rects(Setting::StatusBarMode)
+                        .is_some(),
+                );
+                app.close_settings_subpage();
+            }
             if page == SettingsPage::Images {
                 app.settings_open_menu(Setting::ImageDetails);
                 examples.extend(
@@ -240,10 +259,6 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                 app.close_settings_subpage();
             }
             assert_eq!(examples.len(), count);
-            assert_eq!(
-                layout.segment_rects(Setting::StatusBarMode).is_some(),
-                page == SettingsPage::Interface
-            );
             for setting in examples {
                 show(&mut app, setting);
                 let at = match setting {
@@ -320,8 +335,6 @@ fn writing_preview_workspace_and_page_samples_are_isolated() {
         (LayoutPreset, &[2100]),
         (TabBarMode, &[500, 2020]),
         (FirstLineIndent, &[500, 2020]),
-        (ParagraphSpacing, &[500, 2020]),
-        (ContentWidth, &[500, 2020]),
     ] {
         let page = setting.page().unwrap();
         if app.settings.selected.page() != Some(page) {

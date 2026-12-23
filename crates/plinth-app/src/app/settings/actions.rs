@@ -410,6 +410,10 @@ impl App {
             self.open_font_subpage(setting);
             return;
         }
+        if setting.opens_detail_subpage() {
+            self.open_detail_subpage(setting);
+            return;
+        }
         let target = match setting {
             Setting::LightTheme => MenuTarget::LightTheme,
             Setting::DarkTheme => MenuTarget::DarkTheme,

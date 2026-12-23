@@ -373,6 +373,12 @@ pub enum Setting {
         index: u8,
         toggle: bool,
     },
+    /// 进入「状态栏」二级设置页。
+    StatusBarSettings,
+    /// 进入「动效与动画」二级设置页。
+    MotionSettings,
+    /// 进入「高级与诊断」二级设置页。
+    AdvancedSettings,
     /// 打开全细粒度主题工作室二级页面。
     ThemeStudio,
     /// 打开用户主题目录。
@@ -773,6 +779,9 @@ impl Setting {
                 }
             }
             let subpages: &[(Setting, SettingsPage)] = &[
+                (Setting::StatusBarSettings, SettingsPage::Interface),
+                (Setting::MotionSettings, SettingsPage::Interface),
+                (Setting::AdvancedSettings, SettingsPage::General),
                 (Setting::ImageLocation, SettingsPage::Images),
                 (Setting::ImageDetails, SettingsPage::Images),
                 (Setting::ExportPresetsManager, SettingsPage::ImportExport),

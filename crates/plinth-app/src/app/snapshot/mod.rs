@@ -394,7 +394,17 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             .preview(app.settings.preview.as_ref().unwrap().setting)
             .unwrap(),
         SettingsPart::Close => layout.close,
+        SettingsPart::EditConfigJson => layout.edit_config.unwrap(),
+        SettingsPart::EditActiveTheme => layout.edit_theme.unwrap(),
         SettingsPart::SubpageBack => layout.subpage_back.unwrap(),
+        SettingsPart::NavSection(page, idx) => {
+            layout
+                .nav_sections
+                .iter()
+                .find(|(p, i, _, _)| *p == page && *i == idx)
+                .unwrap()
+                .3
+        }
         SettingsPart::FontChainReset => layout.font_subpage_layout.as_ref().unwrap().reset_button,
         SettingsPart::TypographyReset => layout.typography_reset.unwrap(),
         SettingsPart::MotionReset => layout.motion_reset.unwrap(),
@@ -465,6 +475,10 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         }
         SettingsPart::SearchField => layout.search,
         SettingsPart::Page(page) => layout.pages.iter().find(|(p, _)| *p == page).unwrap().1,
+        SettingsPart::NavToggle(page) => {
+            let r = layout.pages.iter().find(|(p, _)| *p == page).unwrap().1;
+            Rect::new(r.x, r.y, 22.0, r.h)
+        }
         SettingsPart::Result(setting) => {
             let row = layout.row(setting).unwrap().row;
             Rect::new(row.x, row.y, crate::theme::SETTINGS_INSET, row.h)
