@@ -768,14 +768,28 @@ fn desktop_plugin_archive_confirmation_permissions_and_recovery() {
     app.prepare_local_plugin(None, archive);
     approve(&mut app);
     assert!(!app.extensions.entries[0].enabled);
-    manage_click(&mut app, Details(0));
-    manage_click(&mut app, Permissions(0));
+    let has_menu_action = |app: &App, idx: usize, action| {
+        app.extension_item_menu_entries(idx)
+            .into_iter()
+            .any(|entry| {
+                matches!(
+                    entry,
+                    crate::app::input::context_menu::MenuEntry::Item(
+                        crate::app::input::context_menu::MenuCommand::ExtensionItemAction(a),
+                        true
+                    ) if a == action
+                )
+            })
+    };
+    assert!(has_menu_action(&app, 0, Permissions(0)));
+    app.manage_plugin(Permissions(0));
     assert!(app.overlays.alert.as_ref().unwrap().detail.contains("tr"));
     app.alert_key(&Key::Named(NamedKey::Escape), false);
     app.toggle_extension(0);
     approve(&mut app);
     assert!(app.extensions.entries[0].enabled);
-    manage_click(&mut app, Update(0));
+    assert!(has_menu_action(&app, 0, Update(0)));
+    app.manage_plugin(Update(0));
     assert!(
         app.overlays
             .alert
@@ -804,14 +818,16 @@ fn desktop_plugin_archive_confirmation_permissions_and_recovery() {
     approve(&mut app);
     assert!(!app.extensions.entries[0].enabled);
     assert_eq!(app.extensions.entries[0].version, "2.0.0");
-    manage_click(&mut app, Restore(0));
+    assert!(has_menu_action(&app, 0, Restore(0)));
+    app.manage_plugin(Restore(0));
     approve(&mut app);
     assert_eq!(app.extensions.entries[0].version, "1.0.0");
     assert!(!app.extensions.entries[0].enabled);
-    manage_click(&mut app, Remove(0));
+    assert!(has_menu_action(&app, 0, Remove(0)));
+    app.manage_plugin(Remove(0));
     app.alert_key(&Key::Named(NamedKey::Escape), false);
     assert!(root.join("test.words").is_dir());
-    manage_click(&mut app, Remove(0));
+    app.manage_plugin(Remove(0));
     approve(&mut app);
     assert!(app.extensions.entries.is_empty());
     manage_click(&mut app, Restore(0));
@@ -1030,8 +1046,11 @@ fn install_and_switch_language_packs_from_general_settings() {
     app.relayout();
     app.clear_flash();
     shoot(&mut app, "extensions-english-narrow");
-    manage_click(&mut app, crate::layout::PluginAction::ToggleInstalled);
-    assert!(app.extension_browser().installed_collapsed);
+    manage_click(
+        &mut app,
+        crate::layout::PluginAction::Browse(crate::app::CatalogView::All),
+    );
+    assert_eq!(app.extension_browser().view, crate::app::CatalogView::All);
 }
 
 #[test]
@@ -1050,10 +1069,29 @@ fn catalog_keeps_installed_controls_in_place_when_switching_categories() {
         "summary":{"en":"Paper and ink","zh":"纸与墨"}
     });
     app.finish_catalog(Ok(vec![serde_json::from_value(item).unwrap()]));
+    let installed_view = |app: &App| app.extensions_layout(app.settings_layout().body);
+    let inst = installed_view(&app);
+    assert_eq!(inst.items.len(), 1);
+    assert_eq!(inst.items[0].title, "Words");
+    let (switch, _) = inst.items[0].toggle.unwrap();
+    assert_eq!(
+        switch.y + switch.h / 2.,
+        inst.items[0].rect.y + inst.items[0].rect.h / 2.
+    );
+    assert!(
+        inst.parts
+            .iter()
+            .any(|(_, p)| *p == SettingsPart::Plugin(ItemMenu(0)))
+    );
+    assert!(
+        inst.parts
+            .iter()
+            .any(|(_, p)| *p == SettingsPart::Plugin(PageMenu))
+    );
     manage_click(&mut app, Browse(All));
-    let layout = |app: &App| app.extensions_layout(app.settings_layout().body);
-    let before = layout(&app);
-    assert_eq!(before.items.len(), 3);
+    let before = installed_view(&app);
+    assert_eq!(before.items.len(), 1);
+    assert_eq!(before.items[0].title, "Ink");
     assert!(
         !before
             .parts
@@ -1061,33 +1099,26 @@ fn catalog_keeps_installed_controls_in_place_when_switching_categories() {
             .any(|(_, p)| *p == SettingsPart::Plugin(Browse(Icons)))
     );
     manage_click(&mut app, Browse(Themes));
-    let themed = layout(&app);
+    let themed = installed_view(&app);
     assert_eq!(before.filters[0].track, themed.filters[0].track);
-    assert_eq!(before.items[1].rect, themed.items[1].rect);
-    let (switch, _) = themed.items[1].toggle.unwrap();
-    let installed = themed.items[1].rect;
-    assert_eq!(switch.y + switch.h / 2., installed.y + installed.h / 2.);
+    assert_eq!(before.filters[1].track, themed.filters[1].track);
     let download = themed
         .buttons
         .iter()
         .find(|b| b.part == SettingsPart::Plugin(Download(0)))
         .unwrap();
-    let listing = &themed.items[2];
+    let listing = &themed.items[0];
     assert_eq!(
         download.rect.y + download.rect.h / 2.,
         listing.rect.y + listing.rect.h / 2.
     );
     assert!(listing.preview);
     assert_eq!(listing.lines.len(), 1);
-    manage_click(&mut app, ToggleInstalled);
-    assert_eq!(layout(&app).items.len(), 2);
-    app.settings.extension_query.set_text("words");
-    let found = layout(&app);
-    assert_eq!(found.items[1].title, "Words");
+    app.settings.extension_query.set_text("ink");
+    assert_eq!(installed_view(&app).items.len(), 1);
     manage_click(&mut app, ClearSearch);
-    assert!(app.extension_browser().installed_collapsed);
-    manage_click(&mut app, ToggleInstalled);
-    manage_click(&mut app, Details(0));
+    assert_eq!(app.settings.extension_query.text(), "");
+    manage_click(&mut app, Browse(Installed));
     for width in [320., 382., 494., 626., 860.] {
         let pane = plinth_render::Rect::new(20., 0., width, 1800.);
         let layout = app.extensions_layout(pane);
@@ -1138,7 +1169,7 @@ fn find_shortcut_selects_the_local_extension_query() {
 
 #[test]
 fn expanded_extension_options_commit_only_after_approval_without_executing() {
-    use crate::layout::PluginAction::{Details, Options};
+    use crate::layout::PluginAction::{ItemMenu, Options};
     let src = r#"{
       "id":"test.words","name":"Words","version":"1.0.0","winc":">=0.3.0",
       "permissions":[{"kind":"process","command":"tr"}],
@@ -1151,12 +1182,16 @@ fn expanded_extension_options_commit_only_after_approval_without_executing() {
     app.open_settings_page(Some(crate::layout::SettingsPage::Extensions));
     app.settings.motion = None;
     app.settings.standalone = true;
-    assert!(app.extension_browser().expanded.is_empty());
+    let view = app.extensions_layout(app.settings_layout().body);
+    assert!(
+        view.parts
+            .iter()
+            .any(|(_, p)| *p == crate::layout::SettingsPart::Plugin(ItemMenu(0)))
+    );
     manage_click(&mut app, Options(0));
     press_first_action(&mut app);
     app.alert_key(&Key::Named(NamedKey::Escape), false);
     assert!(!app.extensions.state.config.contains_key("test.words"));
-    manage_click(&mut app, Details(0));
     manage_click(&mut app, Options(0));
     press_first_action(&mut app);
     approve(&mut app);
@@ -1164,6 +1199,4 @@ fn expanded_extension_options_commit_only_after_approval_without_executing() {
     assert_eq!(state.config["test.words"]["enabled"], true);
     assert!(app.settings.open && app.plugin_runs.task.is_none());
     assert!(app.plugin_context(&app.extensions.commands[0]).is_none());
-    manage_click(&mut app, Details(0));
-    assert!(app.extension_browser().expanded.is_empty());
 }
