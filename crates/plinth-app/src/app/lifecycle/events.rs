@@ -748,11 +748,7 @@ impl App {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::RecoveryScanned(result) => self.preview_recovery(*result),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ConfirmRecoveryCleanup(plan) => self.clean_recovery(plan),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::RecoveryCleaned(report) => self.finish_recovery(report),
+            UserEvent::Recovery(event) => self.handle_recovery_event(event),
             UserEvent::ConfirmUpdateChannel(channel) => self.apply_update_channel(channel),
             UserEvent::ManualUpdatePrompt(version) => {
                 self.show_action_confirm(

@@ -71,6 +71,8 @@ pub(crate) use lifecycle::backup::{
 };
 pub use lifecycle::closing::{CloseRequest, SaveChoice};
 pub use lifecycle::notice::{NoticeAction, NoticeGhost, NoticeKind};
+#[cfg(not(target_arch = "wasm32"))]
+pub use lifecycle::recovery::RecoveryEvent;
 pub use lifecycle::title_bar::WindowControl;
 pub(crate) use lifecycle::title_bar::resize_cursor;
 #[cfg(not(target_arch = "wasm32"))]
@@ -341,15 +343,9 @@ pub enum UserEvent {
         /// 是否继续询问。
         ask: AskAgain,
     },
-    /// 完成恢复目录扫描，等待用户确认。
+    /// 本机恢复材料子系统事件。
     #[cfg(not(target_arch = "wasm32"))]
-    RecoveryScanned(Box<std::io::Result<lifecycle::recovery::Plan>>),
-    /// 用户确认本次预览中的副本。
-    #[cfg(not(target_arch = "wasm32"))]
-    ConfirmRecoveryCleanup(std::sync::Arc<lifecycle::recovery::Plan>),
-    /// 系统废纸篓处理结果。
-    #[cfg(not(target_arch = "wasm32"))]
-    RecoveryCleaned(lifecycle::recovery::Report),
+    Recovery(RecoveryEvent),
     /// 用户确认切换更新通道（如从测试版切回稳定版）。
     ConfirmUpdateChannel(plinth_config::UpdateChannel),
     /// macOS 检测到需要手动覆盖安装的正式版退回目标。
