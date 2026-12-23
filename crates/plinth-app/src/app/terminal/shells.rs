@@ -12,8 +12,6 @@ use std::path::PathBuf;
 
 use super::HeaderHit;
 use crate::app::App;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::app::UserEvent;
 use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
 
 /// 列出的 Unix shell，按这个顺序排在默认 shell 后面。
@@ -209,7 +207,7 @@ pub(super) fn still_usable(command: &str) -> bool {
 
 impl App {
     /// 第一次启动终端或打开设置时在后台检测本机的 shell，结果由事件
-    /// [`UserEvent::TerminalShells`] 送回。
+    /// [`super::TerminalEvent::Shells`] 送回。
     pub(in crate::app) fn detect_terminal_shells(&mut self) {
         if std::mem::replace(&mut self.terminal.shells_detected, true) {
             return;
@@ -224,7 +222,7 @@ impl App {
                 return;
             };
             std::thread::spawn(move || {
-                let _ = proxy.send_event(UserEvent::TerminalShells(detect()));
+                let _ = proxy.send_event(super::TerminalEvent::Shells(detect()).into());
             });
         }
     }

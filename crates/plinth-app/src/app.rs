@@ -83,6 +83,7 @@ pub use settings::{DefaultMarkdownStatus, DialogCache, SettingsState};
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
 pub use status::status_bar::{StatusItem, WindowUpdate, indent_label};
+pub use terminal::TerminalEvent;
 #[allow(unused_imports, reason = "向 app 子模块统一重导出")]
 pub use workspace::file_drop::DropZone;
 pub use workspace::files::{Pick, PlaceholderAction, TabBar, TabHit};
@@ -467,47 +468,14 @@ pub enum UserEvent {
     Rediffed,
     /// 后台已提取完大纲的符号。
     Outline,
-    /// 终端的辅助进程发来了消息。
-    Terminal,
-    /// 确认框中确认关闭参数所指的终端（其中仍有程序在运行）：第二个参数为真时关掉它所在的
-    /// 整个标签；勾选「不再询问」时第三个参数为 `true`。
-    TerminalClose {
-        /// 目标终端编号。
-        id: u16,
-        /// 关闭范围。
-        scope: TerminalCloseScope,
-        /// 是否继续询问。
-        ask: AskAgain,
-    },
-    /// 确认框中确认重新启动参数所指的终端标签（伪终端已断开，其中的程序可能仍在运行）。
-    TerminalRestart(u16),
-    /// 提示框中回答了是否为终端加载指定的 Python 环境。
-    PythonEnvironment {
-        /// Python 虚拟环境路径。
-        venv: PathBuf,
-        /// 是否加载。
-        choice: PythonEnvChoice,
-    },
+    /// 终端子系统事件。
+    Terminal(TerminalEvent),
     /// 需要授权的 `plinth` 命令安装或卸载已结束。
     #[cfg_attr(
         not(target_os = "macos"),
         allow(dead_code, reason = "仅 macOS 平台路径调用")
     )]
     ShellCommandDone(crate::shell_command::Done),
-    /// 本机可用 shell 的检测已完成。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
-    )]
-    TerminalShells(Vec<terminal::shells::ShellChoice>),
-    /// 退出或关闭窗口前的确认结果（终端中有程序在运行）：用户确认时第一个参数为真，
-    /// 勾选「不再询问」时第二个参数为真。
-    TerminalQuit {
-        /// 用户是否确认退出或关闭。
-        decision: ConfirmDecision,
-        /// 是否继续询问。
-        ask: AskAgain,
-    },
     /// 关闭前确认（`confirm_close`）的结果。
     CloseConfirmed {
         /// 用户是否确认关闭。
@@ -521,8 +489,6 @@ pub enum UserEvent {
     /// 校验确认时的主题仍对应同一个用户包，防止误删后来替换的主题。
     #[cfg(not(target_arch = "wasm32"))]
     RemoveTheme(usize, std::sync::Arc<plinth_theme::Theme>),
-    /// 确认框中确认把文字粘贴到指定的终端标签（多行文字，且程序未开启括号粘贴）。
-    TerminalPaste(u16, String),
     /// 拖放结束后询问拖入的目录怎样处理：目录，以及落在文件树上时的目标目录。
     FolderDropAsk(PathBuf, Option<PathBuf>),
     /// 对拖入目录的询问的答复：目录、文件树上的目标目录、是否加为附加目录（否则按落点处理）、

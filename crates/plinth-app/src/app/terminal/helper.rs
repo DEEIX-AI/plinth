@@ -88,7 +88,7 @@ impl App {
         let detail = plinth_i18n::t!("terminal-restart-confirm-detail");
         let action = plinth_i18n::t!("terminal-restart-confirm-action");
         self.show_confirm(message, detail, action, move |ok| {
-            ok.then_some(UserEvent::TerminalRestart(id))
+            ok.then(|| super::TerminalEvent::Restart(id).into())
         });
     }
 
@@ -399,10 +399,13 @@ impl App {
             } else {
                 crate::app::PythonEnvChoice::Decline
             };
-            Some(UserEvent::PythonEnvironment {
-                venv: asked.clone(),
-                choice,
-            })
+            Some(
+                super::TerminalEvent::PythonEnvironment {
+                    venv: asked.clone(),
+                    choice,
+                }
+                .into(),
+            )
         });
         // 提示框暂时无法弹出（已有别的提示框）时不记录，下一次排版再问。
         if shown {

@@ -19,6 +19,82 @@ mod split;
 pub(crate) mod strip;
 mod tab;
 
+/// 终端子系统送回事件循环的事件。
+#[derive(Debug)]
+pub enum TerminalEvent {
+    /// 终端的辅助进程发来了消息。
+    Output,
+    /// 确认框中确认关闭参数所指的终端（其中仍有程序在运行）。
+    Close {
+        /// 目标终端编号。
+        id: u16,
+        /// 关闭范围。
+        scope: crate::app::TerminalCloseScope,
+        /// 是否继续询问。
+        ask: crate::app::AskAgain,
+    },
+    /// 确认框中确认重新启动参数所指的终端标签（伪终端已断开，其中的程序可能仍在运行）。
+    Restart(u16),
+    /// 提示框中回答了是否为终端加载指定的 Python 环境。
+    PythonEnvironment {
+        /// Python 虚拟环境路径。
+        venv: PathBuf,
+        /// 是否加载。
+        choice: crate::app::PythonEnvChoice,
+    },
+    /// 本机可用 shell 的检测已完成。
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    )]
+    Shells(Vec<shells::ShellChoice>),
+    /// 退出或关闭窗口前的确认结果（终端中有程序在运行）。
+    Quit {
+        /// 用户是否确认退出或关闭。
+        decision: crate::app::ConfirmDecision,
+        /// 是否继续询问。
+        ask: crate::app::AskAgain,
+    },
+    /// 确认框中确认把文字粘贴到指定的终端标签（多行文字，且程序未开启括号粘贴）。
+    Paste(u16, String),
+}
+
+impl From<TerminalEvent> for UserEvent {
+    fn from(event: TerminalEvent) -> Self {
+        Self::Terminal(event)
+    }
+}
+
+impl App {
+    pub(in crate::app) fn handle_terminal_event(&mut self, event: TerminalEvent) {
+        match event {
+            TerminalEvent::Output => self.poll_terminal(),
+            TerminalEvent::Close { id, scope, ask } => {
+                if ask.suppress_future() {
+                    self.config.terminal_confirm_close = Some(false);
+                    self.save_config();
+                }
+                self.confirmed_terminal_close(
+                    id,
+                    scope == crate::app::TerminalCloseScope::WholeTab,
+                );
+            }
+            TerminalEvent::Restart(id) => self.confirmed_terminal_restart(id),
+            TerminalEvent::PythonEnvironment { venv, choice } => {
+                self.answered_python_environment(venv, choice == crate::app::PythonEnvChoice::Load);
+            }
+            TerminalEvent::Shells(shells) => {
+                self.terminal.shells = shells;
+                self.request_redraw();
+            }
+            TerminalEvent::Quit { decision, ask } => {
+                self.terminal_quit_confirmed(decision.confirmed(), ask.suppress_future());
+            }
+            TerminalEvent::Paste(id, text) => self.confirmed_terminal_paste(id, text),
+        }
+    }
+}
+
 use shells::*;
 
 use std::path::PathBuf;
@@ -607,7 +683,7 @@ impl App {
     /// 退出、关闭窗口、换目录或关闭目录（`request`）前，终端中仍有程序在运行时先确认
     /// （`terminal.confirmClose`）。
     ///
-    /// 已弹出确认框或正在确认时返回真。用户确认后，由 [`UserEvent::TerminalQuit`] 继续处理
+    /// 已弹出确认框或正在确认时返回真。用户确认后，由 [`TerminalEvent::Quit`] 继续处理
     /// 关闭请求 `request`；用户取消时不执行任何操作。
     pub(super) fn confirm_terminal_quit(&mut self, request: CloseRequest) -> bool {
         if self.closing.confirming.is_some() {
@@ -671,10 +747,13 @@ impl App {
                     } else {
                         crate::app::ConfirmDecision::Cancel
                     };
-                    Some(UserEvent::TerminalQuit {
-                        decision,
-                        ask: crate::app::AskAgain::from_dont_ask(never),
-                    })
+                    Some(
+                        TerminalEvent::Quit {
+                            decision,
+                            ask: crate::app::AskAgain::from_dont_ask(never),
+                        }
+                        .into(),
+                    )
                 },
             );
             // 没有弹出时不记「正在确认」：否则退出、关窗口一直等一个不会来的回答。这次关闭
@@ -950,10 +1029,13 @@ impl App {
                     } else {
                         crate::app::TerminalCloseScope::PaneOnly
                     };
-                    ok.then_some(UserEvent::TerminalClose {
-                        id,
-                        scope,
-                        ask: crate::app::AskAgain::from_dont_ask(never),
+                    ok.then(|| {
+                        TerminalEvent::Close {
+                            id,
+                            scope,
+                            ask: crate::app::AskAgain::from_dont_ask(never),
+                        }
+                        .into()
                     })
                 },
             );
@@ -1355,7 +1437,7 @@ impl App {
         let proxy = self.link.proxy.clone();
         let wake = move || {
             if let Some(proxy) = &proxy {
-                let _ = proxy.send_event(UserEvent::Terminal);
+                let _ = proxy.send_event(TerminalEvent::Output.into());
             }
         };
         match Client::start(&path, wake) {

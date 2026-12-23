@@ -651,30 +651,12 @@ impl App {
             UserEvent::CopiedFolderPrompt(prompt) => self.finish_folder_prompt(prompt),
             UserEvent::Outline => self.poll_outline(),
             UserEvent::ReplaceAllConfirmed(plan) => self.replace_all_confirmed(&plan),
-            UserEvent::TerminalClose { id, scope, ask } => {
-                if ask.suppress_future() {
-                    self.config.terminal_confirm_close = Some(false);
-                    self.save_config();
-                }
-                self.confirmed_terminal_close(id, scope == TerminalCloseScope::WholeTab);
-            }
-            UserEvent::TerminalRestart(id) => self.confirmed_terminal_restart(id),
-            UserEvent::PythonEnvironment { venv, choice } => {
-                self.answered_python_environment(venv, choice == PythonEnvChoice::Load);
-            }
+            UserEvent::Terminal(event) => self.handle_terminal_event(event),
             #[cfg(target_os = "macos")]
             UserEvent::QuickLookReport(request, report) => self.quick_look_report(request, &report),
             #[cfg(target_os = "macos")]
             UserEvent::QuickLookChoice(request, choice) => self.quick_look_choice(request, choice),
             UserEvent::ShellCommandDone(done) => self.shell_command_done(done),
-            UserEvent::TerminalShells(shells) => {
-                self.terminal.shells = shells;
-                self.request_redraw();
-            }
-            UserEvent::TerminalPaste(id, text) => self.confirmed_terminal_paste(id, text),
-            UserEvent::TerminalQuit { decision, ask } => {
-                self.terminal_quit_confirmed(decision.confirmed(), ask.suppress_future());
-            }
             UserEvent::CloseConfirmed { decision, ask } => {
                 self.close_confirmed(decision.confirmed(), ask.suppress_future());
             }
@@ -829,7 +811,6 @@ impl App {
             UserEvent::PrintDone(outcome) => self.finish_print_done(*outcome),
             UserEvent::TrashDone(outcome) => self.finish_delete_entries(*outcome),
             UserEvent::ImageReady => self.poll_images(),
-            UserEvent::Terminal => self.poll_terminal(),
         }
     }
 
