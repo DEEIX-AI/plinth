@@ -1609,6 +1609,10 @@ pub(super) fn notebook_workspace_entries(
     menu
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub(super) fn table_handle_menu(
     kind: TableMenuKind,
     has_custom_widths: bool,

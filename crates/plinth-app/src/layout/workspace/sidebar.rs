@@ -19,6 +19,10 @@ impl TreeColumns {
     const ICON_SLOT: f32 = 20.0;
     const HIT_WIDTH: f32 = 16.0;
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(crate) fn new(left: f32, depth: usize, notebook: bool, icons: bool) -> Self {
         let start = left + Self::LEADING + depth as f32 * TREE_INDENT;
         let icon_x = (!notebook || icons).then_some(start + Self::DISCLOSURE_WIDTH);

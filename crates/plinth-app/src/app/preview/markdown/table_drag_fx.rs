@@ -119,6 +119,10 @@ impl TableDragFx {
         clippy::too_many_arguments,
         reason = "参数较多，待后续按语义分组或改为方法"
     )]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(crate) fn start_drop_glide(
         &mut self,
         doc: DocumentId,

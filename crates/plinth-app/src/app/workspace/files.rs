@@ -358,6 +358,10 @@ impl App {
         }
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(in crate::app) fn open_file_with(
         &mut self,
         path: &Path,
@@ -1412,6 +1416,10 @@ impl App {
 
     /// 同步写入返回是否成功。仅 ⌘S 和自动保存允许后台写出，此时返回是否已受理，
     /// 实际结果由 `background_save.rs` 处理。关闭和提交前必须等写完。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(in crate::app) fn write_document_with(
         &mut self,
         id: DocumentId,
@@ -1623,6 +1631,10 @@ impl App {
     }
 
     /// 同步写入或后台任务确认成功后才更新历史、索引和界面。排队不算完成。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(super) fn document_saved(&mut self, id: DocumentId, name: &str, quiet: bool, edited: bool) {
         if self.editor.document(id).is_some_and(|doc| !doc.is_dirty()) {
             self.auto_save_watch.forget(id);

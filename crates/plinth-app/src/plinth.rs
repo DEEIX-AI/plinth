@@ -1285,6 +1285,10 @@ impl Plinth {
         self.new_window_with(event_loop, folder, token, cascade, true)
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     fn new_window_with(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -1303,6 +1307,10 @@ impl Plinth {
         )
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     fn new_window_at(
         &mut self,
         event_loop: &ActiveEventLoop,

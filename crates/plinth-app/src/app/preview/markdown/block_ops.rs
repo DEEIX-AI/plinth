@@ -976,6 +976,10 @@ fn same_marker_group(a: ListMarker, b: ListMarker) -> bool {
     }
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 fn is_noop_target(
     source: &str,
     norm: &[Range<usize>],

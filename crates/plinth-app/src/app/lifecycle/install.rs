@@ -55,6 +55,10 @@ impl App {
 
     /// 处理是否移到「应用程序」文件夹的选择：`accept` 为真时复制到该文件夹，退出后从新位置重新
     /// 启动；选择不移动并勾选「不再询问」（`never`）时记入状态，以后启动时不询问。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(super) fn answer_move_to_applications(&mut self, accept: bool, never: bool) {
         if !accept {
             if never {

@@ -17,6 +17,10 @@ pub(super) fn explicit_file(text: &str) -> bool {
 const MIXED_DOCUMENTS: usize = 4;
 
 impl SearchGroup {
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(super) fn limit(
         self,
         explicit: bool,

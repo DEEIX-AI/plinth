@@ -72,6 +72,10 @@ impl FlatNotes {
     }
 
     /// 如果目录或设置变化或缓存已脏，重新扫描 `folders` 下的平铺笔记列表。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(crate) fn sync(
         &mut self,
         folders: &[PathBuf],
@@ -90,6 +94,10 @@ impl FlatNotes {
     }
 
     /// 扫描工作区 `folders` 并按置顶优先、最近修改时间倒序排序（无修改时间时按路径排序）。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(crate) fn refresh(
         &mut self,
         folders: &[PathBuf],

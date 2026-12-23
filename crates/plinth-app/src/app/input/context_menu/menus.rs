@@ -85,6 +85,10 @@ pub fn line_ending_menu(current: LineEnding, editable: bool) -> Vec<MenuEntry> {
 /// 返回状态栏只读菜单的菜单项。
 ///
 /// `own` 表示文档自身已设为只读；`all` 表示窗口的全部文档已设为只读，此时文档自身的一项禁用。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub fn read_only_menu(own: bool, all: bool) -> Vec<MenuEntry> {
     vec![
         MenuEntry::Item(MenuCommand::ReadOnly(!own), !all),
@@ -93,6 +97,10 @@ pub fn read_only_menu(own: bool, all: bool) -> Vec<MenuEntry> {
 }
 
 /// 返回「快捷键」页中一行的菜单项：`has_keys` 表示命令现在有快捷键，`customized` 表示改过。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub fn shortcut_menu(has_keys: bool, customized: bool) -> Vec<MenuEntry> {
     vec![
         MenuEntry::Item(MenuCommand::ShortcutChange, true),
@@ -197,6 +205,10 @@ pub fn tree_selection_menu(files: usize) -> Vec<MenuEntry> {
 ///
 /// `has_path` 表示该文档有路径，`in_workspace` 表示该文档在已打开的目录内，`any_saved`
 /// 表示是否有没有未保存修改的标签。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub fn tab_menu(
     (first, last): (usize, usize),
     selected: usize,
@@ -237,6 +249,10 @@ pub fn tab_menu(
 /// 匹配行是复制这一行的文字；最后是替换（`replace`：替换输入展开着）和从结果中移除。
 ///
 /// `file` 表示右键点着的是文件行。结果都来自打开的目录，因此相对路径、在文件树中显示总是可用。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub fn search_result_menu(file: bool, replace: bool) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
@@ -266,6 +282,10 @@ pub fn search_result_menu(file: bool, replace: bool) -> Vec<MenuEntry> {
 /// `bookmarked` 决定「添加书签」「删除书签」哪个可用。没有选区时剪切、复制作用于光标所在的整行，
 /// 与 `⌘X`、`⌘C` 相同；只读的文件不能格式化、剪切、粘贴。格式化和修复总是可以点击，无法执行时
 /// 点击后说明原因。「粘贴」不检查剪贴板里有没有文字：弹出菜单不应读取其他应用复制的内容。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub fn editor_menu(editable: bool, _selected: bool, bookmarked: bool) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
@@ -285,6 +305,10 @@ pub fn editor_menu(editable: bool, _selected: bool, bookmarked: bool) -> Vec<Men
 /// 返回终端里的菜单项：右键点在命令块上时（`block`：报了命令行，能不能重新运行）先是复制命令、
 /// 复制输出、重新运行；然后复制（有选区时）、粘贴（程序还在运行时）、全选，查找、清屏，最大化
 /// 面板，新建、关闭终端。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub fn terminal_menu(selected: bool, running: bool, block: Option<(bool, bool)>) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};

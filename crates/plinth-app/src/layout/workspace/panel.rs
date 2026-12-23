@@ -150,6 +150,10 @@ impl PanelParts {
         Self::build(panel, replace_shown, details_shown, summary, heights, true)
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     fn build(
         panel: Rect,
         replace_shown: f32,

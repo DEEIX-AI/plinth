@@ -945,6 +945,10 @@ fn flatten_quad(
     clippy::too_many_arguments,
     reason = "参数较多，待后续按语义分组或改为方法"
 )]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 fn flatten_arc(
     p0: (f32, f32),
     rx_in: f32,

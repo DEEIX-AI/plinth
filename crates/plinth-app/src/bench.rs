@@ -564,6 +564,10 @@ impl Bench {
     ///
     /// 查找、高亮测量使用 `done`，工作区首批命中使用 `has_results`。完成时输出从开始到当前的
     /// 耗时、累计帧数和期间进程消耗的 CPU 时间，返回 `true`，调用方应退出事件循环。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub fn on_progress(&mut self, done: bool, has_results: bool) -> bool {
         let Some((started, cpu, frames)) = &mut self.progress else {
             return false;

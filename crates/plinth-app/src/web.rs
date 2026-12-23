@@ -308,6 +308,10 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
     target_os = "macos",
     allow(dead_code, reason = "仅非 macOS 平台路径调用")
 )]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub(crate) fn failure(output: &std::process::Output, wget: bool, proxied: bool) -> Failure {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let code = output.status.code();

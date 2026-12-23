@@ -85,6 +85,10 @@ impl App {
     /// 窗口打开。
     ///
     /// `never_ask` 为真（勾选了「不再询问」）时把这次的选择写入配置，之后不再询问。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(in crate::app) fn open_folder_in(
         &mut self,
         path: &Path,

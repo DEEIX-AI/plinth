@@ -371,6 +371,10 @@ pub(super) fn launch(shell: Option<&str>, cwd: Vec<u8>, windows: bool) -> Launch
 
 /// 返回给终端的环境变量；`prompt`、`python` 为假时分别加上 `PLINTH_PROMPT=0`、`PLINTH_PYTHON=0`，
 /// 集成脚本据此不替换默认提示符、不加载启动目录中的 Python 环境。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub(super) fn environment(prompt: bool, python: bool) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut env: Vec<_> = std::env::vars_os()
         .filter(|(k, _)| k != "PLINTH_PROMPT" && k != "PLINTH_PYTHON")

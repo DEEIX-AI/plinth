@@ -55,6 +55,10 @@ impl App {
     }
 
     /// 在后台写出 `job`（文档 `id` 的保存），完成后由 [`App::poll_saves`] 收取。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(super) fn save_in_background(
         &mut self,
         id: DocumentId,

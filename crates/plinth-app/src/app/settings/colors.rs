@@ -6,6 +6,10 @@ use plinth_theme::{Palette, Rgba, ThemeOption, parse_hex_rgb};
 
 const ROLES: [&str; 3] = ["background", "foreground", "accent"];
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 fn keys(id: &str, dark: bool, saved: bool) -> [String; 3] {
     let mode = if dark { "dark" } else { "light" };
     let prefix = if saved { "saved." } else { "" };
@@ -163,6 +167,10 @@ impl App {
         }
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(in crate::app) fn step_colorway(&mut self, dark: bool, forward: bool) {
         let Some(strip) = self.colorway_strips()[dark as usize] else {
             return;

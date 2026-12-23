@@ -6,6 +6,10 @@ use plinth_config::UpdateChannel;
 pub use plinth_update::{public_key, signed_part};
 
 /// Resolves the channel a build can actually check without silently falling back across channels.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub fn resolve_available_channel(
     requested: UpdateChannel,
     has_stable: bool,

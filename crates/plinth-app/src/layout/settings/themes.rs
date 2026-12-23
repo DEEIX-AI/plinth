@@ -113,6 +113,10 @@ pub struct ThemeBarLayout {
 }
 
 /// 在 `(x, *y)` 处计算顶部一排主题按钮，并将 `*y` 推进到卡片顶部。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub(crate) fn compute(
     x: f32,
     y: &mut f32,

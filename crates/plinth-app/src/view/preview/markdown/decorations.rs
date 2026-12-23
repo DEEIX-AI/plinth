@@ -18,6 +18,10 @@ pub(in crate::view) fn draw_items(
     draw_items_inner(frame, items, origin, clip, cull_y, true);
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 fn draw_items_inner(
     frame: &mut Frame<'_>,
     items: &[Item],

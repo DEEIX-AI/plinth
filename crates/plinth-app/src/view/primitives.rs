@@ -17,6 +17,10 @@ pub(in crate::view) const CARD_SHADOW: f32 = 24.0;
 /// 外环宽度为整数个物理像素（缩放倍数四舍五入，至少为 1）：输入框四边先对齐到物理像素，再向外
 /// 扩出外环。缩放倍数不是整数（系统缩放 125%、界面缩放 110% 等）时，若按逻辑像素外扩 1，四边
 /// 各自取整后宽度在 0 到 2 个物理像素之间，宽度不一致。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub(in crate::view) fn field_box(
     app: &App,
     frame: &mut Frame<'_>,
@@ -102,6 +106,10 @@ pub(in crate::view) fn draw_empty_state(
 ///
 /// 选中的行在有焦点时用强调的选中色，没有焦点时用不透明度减半的选中色，以便与悬停时的浅灰
 /// 区分。未选中但悬停的行用浅色，其余行没有底色。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub(in crate::view) fn row_color(
     p: &Palette,
     selected: bool,
@@ -200,6 +208,10 @@ pub(in crate::view) fn center(rect: Rect) -> (f32, f32) {
 }
 
 /// 按下优先于悬停，与声明式图标按钮使用同一组状态。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub(in crate::view) fn draw_button(
     frame: &mut Frame<'_>,
     p: &Palette,
@@ -248,6 +260,10 @@ pub(in crate::view) fn draw_cpui_close_button(
 }
 
 /// 绘制选项开关（`Aa`、`ab`、`.*`）的底色：打开时用淡强调色，悬停时再叠加一层浅色。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub(in crate::view) fn draw_toggle(
     frame: &mut Frame<'_>,
     p: &Palette,
@@ -282,6 +298,10 @@ pub(in crate::view) fn draw_text_toolbar(
 }
 
 /// 悬停只加深底色，已选中时保留强调色。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub(in crate::view) fn draw_toolbar_button(
     frame: &mut Frame<'_>,
     p: &Palette,

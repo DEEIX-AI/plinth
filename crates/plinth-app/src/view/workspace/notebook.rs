@@ -142,6 +142,10 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
 }
 
 /// 绘制写作侧栏分组标题（「置顶 / 最近 / 文档」）：左对齐小号半粗体标题，悬停或已折叠时在文字后显示折叠箭头。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 fn draw_section_heading(
     app: &App,
     frame: &mut Frame<'_>,

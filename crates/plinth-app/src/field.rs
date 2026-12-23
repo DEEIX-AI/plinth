@@ -355,11 +355,19 @@ impl TextField {
     }
 
     /// 在多行输入框中把光标上移或下移一个显示行，见 [`Self::move_rows`]。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub fn move_vertical(&mut self, down: bool, extend: bool) -> bool {
         self.move_rows(if down { 1 } else { -1 }, extend)
     }
 
     /// 在多行输入框中把光标上移或下移一页：一页的行数为可见的整行数，至少一行。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub fn move_page(&mut self, down: bool, extend: bool) -> bool {
         let visible = if self.view.line_height > 0.0 {
             (self.view.area.h / self.view.line_height).floor().max(1.0) as i64
@@ -396,6 +404,10 @@ impl TextField {
     }
 
     /// 把光标移到文字开头（`forward` 为 `false`）或末尾；`extend` 为 `true` 时扩展选区。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub fn move_to_edge(&mut self, forward: bool, extend: bool) {
         let pos = if forward { self.text.len() } else { 0 };
         self.set_caret(pos, extend);
@@ -502,6 +514,10 @@ impl TextField {
     /// `extend` 为 `true` 时扩展选区。存在选区且不扩展选区时，按字符移动先把光标放到选区的
     /// 相应一端。多行输入框中按行移动以显示行为准：移到因折行而成的行尾时，光标显示在该行
     /// 末尾，不显示在下一行开头。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub fn move_caret(&mut self, unit: Unit, forward: bool, extend: bool) {
         if unit == Unit::Line {
             let (pos, end) = self.line_edge(forward);

@@ -247,6 +247,10 @@ impl App {
         self.open_then(path, self.preview_on_click(), then);
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(in crate::app) fn open_then_with(
         &mut self,
         path: &Path,

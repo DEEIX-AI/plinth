@@ -273,6 +273,10 @@ fn paint_recessed_track(
     frame.stroke(&outline, 1.0, rim, clip);
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 fn paint_macos_slider_thumb(
     frame: &mut Frame<'_>,
     cx: f32,
@@ -539,6 +543,10 @@ pub(super) fn button(
     clippy::too_many_arguments,
     reason = "参数较多，待后续按语义分组或改为方法"
 )]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 fn button_with_focus(
     app: &App,
     frame: &mut Frame<'_>,
@@ -585,6 +593,10 @@ pub(super) fn button_sized(
 #[allow(
     clippy::too_many_arguments,
     reason = "参数较多，待后续按语义分组或改为方法"
+)]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
 )]
 fn button_sized_with_focus(
     app: &App,
@@ -633,6 +645,10 @@ fn button_sized_with_focus(
 }
 
 /// 绘制开关控件，支持动画进度、悬停微亮与禁用态。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub(super) fn switch(
     app: &App,
     frame: &mut Frame<'_>,
@@ -767,6 +783,10 @@ pub(super) fn segmented_pills(
 }
 
 /// 绘制统一带边框的下拉选择器（Select）触发器。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 pub(super) fn select(
     app: &App,
     frame: &mut Frame<'_>,
@@ -794,6 +814,10 @@ pub(super) fn subpage_trigger(
 #[allow(
     clippy::too_many_arguments,
     reason = "参数较多，待后续按语义分组或改为方法"
+)]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
 )]
 fn picker_trigger(
     app: &App,

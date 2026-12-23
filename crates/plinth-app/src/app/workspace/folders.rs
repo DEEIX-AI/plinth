@@ -415,6 +415,10 @@ impl App {
     }
 
     /// 按询问中的选择处理拖入的目录 `path`；`remember` 时把该方式写入设置。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(in crate::app) fn folder_drop_chosen(
         &mut self,
         path: &Path,

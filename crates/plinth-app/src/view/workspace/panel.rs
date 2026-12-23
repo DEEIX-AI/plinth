@@ -267,6 +267,10 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
 }
 
 /// 侧栏里的输入框，见 [`field_box`]。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 fn draw_field_box(app: &App, frame: &mut Frame<'_>, rect: Rect, focused: bool, error: bool) {
     if app.notebook_sidebar() && !focused && !error {
         let p = &app.palette;

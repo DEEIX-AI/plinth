@@ -165,6 +165,10 @@ impl BlockDragFx {
         self.handle_reveals.get(range).map_or(0.0, |s| s.pos)
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(crate) fn step_handle_reveals(
         &mut self,
         active: Option<&Range<usize>>,

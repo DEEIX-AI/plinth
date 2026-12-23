@@ -993,6 +993,10 @@ impl App {
     ///
     /// `focus_editor` 为 `false` 时焦点留在结果列表。`keep` 为 `false` 且启用了预览标签时在预览
     /// 标签中打开：逐条查看结果时复用同一个标签；双击、回车和菜单命令在普通标签中打开。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(in crate::app) fn open_result(&mut self, index: usize, focus_editor: bool, keep: bool) {
         let Some(&row) = self.panels.global.rows().get(index) else {
             return;

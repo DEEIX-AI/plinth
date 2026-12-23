@@ -24,6 +24,10 @@ pub(crate) struct ImportOutcome {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 fn run_import_job(
     source: &Path,
     dest: &Path,

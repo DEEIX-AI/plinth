@@ -531,6 +531,10 @@ fn notebook_tree_menu(
 }
 
 /// 笔记优先（Bear 风格）单篇笔记右键菜单：高频笔记操作置顶，文件系统与路径操作折叠到最下方子菜单。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "存量多 bool 形参，待后续按语义类型化"
+)]
 fn notebook_note_first_file_menu(
     can_paste: bool,
     is_image_or_svg: bool,

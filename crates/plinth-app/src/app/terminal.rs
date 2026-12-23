@@ -767,6 +767,10 @@ impl App {
     }
 
     /// 退出或关闭前终端确认框的结果；确认且勾选「不再询问」时关闭终端关闭确认设置。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "存量多 bool 形参，待后续按语义类型化"
+    )]
     pub(in crate::app) fn terminal_quit_confirmed(&mut self, ok: bool, never_ask: bool) {
         let request = self.closing.confirming.take();
         if ok && never_ask {
