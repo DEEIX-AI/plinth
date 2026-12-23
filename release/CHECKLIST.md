@@ -2,126 +2,67 @@
 
 Follow these steps in order for a stable release. The [release guide](README.md) explains why each check exists, the update channels and how to recover a published release. When a change automates a step, delete that step here in the same pull request.
 
-The commands assume `gh` is signed in to an account that can run workflows in `DEEIX-AI/plinth`.
-
-```sh
-export GH_REPO=DEEIX-AI/plinth
-version=X.Y.Z   # the new version
-```
+The commands assume `gh` is signed in to an account that can run workflows in `DEEIX-AI/plinth`. [`release/cli.mjs`](cli.mjs) only drafts files, checks and fast-forwards `main`. The release workflow does the signing, tagging and publication.
 
 ## 1. Prepare the version on `dev`
 
-1. Branch `chore/prepare-vX-Y-Z` from the latest `dev`.
-2. Set `VERSION` to `$version`.
-3. Add `## $version · YYYY-MM-DD` to [docs/changelog/en.md](../docs/changelog/en.md) and [docs/changelog/zh-CN.md](../docs/changelog/zh-CN.md). Follow the headings and tone in the [release guide](README.md#1-prepare-version-and-bilingual-changelogs).
-4. Run the local checks:
+1. Branch `chore/prepare-vX-Y-Z` from the latest `dev` and run:
 
    ```sh
-   cargo fmt --all --check
-   cargo clippy --workspace --all-targets -- -D warnings
-   cargo xtask test --all
-   RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-   node release/common/check-release.mjs
-   node --test release/tests/*.test.mjs
-   git ls-remote --tags https://github.com/DEEIX-AI/plinth.git "refs/tags/v$version"   # must print nothing
+   node release/cli.mjs prepare X.Y.Z
    ```
 
-5. Open the pull request into `dev` and merge it after CI passes.
+   It raises `VERSION` and drafts both [changelogs](../docs/changelog/en.md) from the commit subjects since the last tag.
+2. Rewrite both changelog sections for readers, following the headings and tone in the [release guide](README.md#1-prepare-version-and-bilingual-changelogs). The Chinese file starts with English drafts.
+3. Run `cargo fmt --all --check`, `node release/common/check-release.mjs` and `node --test release/tests/*.test.mjs`, commit `chore(release): prepare Plinth X.Y.Z`, open the pull request into `dev` and merge it after CI passes.
 
 From here until publication, accept only fixes into this release. Hold new features, refactors and performance work for the next version.
 
-## 2. Run full CI on the release commit
-
-1. Record the commit once the merge lands:
-
-   ```sh
-   git fetch origin dev && sha=$(git rev-parse origin/dev)
-   ```
-
-2. Check whether `$sha` already has a complete CI run. A successful push or nightly run counts; pull request and cancelled runs do not.
-
-   ```sh
-   SOURCE_SHA="$sha" node release/common/main-release.mjs
-   ```
-
-   If it reports that no run exists, start one on `dev` while its head is still `$sha`, wait, and run the check again:
-
-   ```sh
-   gh workflow run ci.yml --ref dev
-   gh run list --workflow ci.yml --event workflow_dispatch --limit 1   # note the run ID
-   gh run watch <run-id>
-   ```
-
-3. Confirm the reporting route, and record the Intel Mac line from the check above:
-
-   ```sh
-   gh api repos/DEEIX-AI/plinth/private-vulnerability-reporting --jq .enabled
-   ```
-
-## 3. Cut the release branch and grant signing access
-
-1. Create the branch at the exact commit. The **Protect release branches** ruleset already blocks updates, force pushes and deletion for `release/*`, so a separate pin ruleset is not needed.
-
-   ```sh
-   gh api repos/DEEIX-AI/plinth/git/refs -f ref="refs/heads/release/$version" -f sha="$sha"
-   ```
-
-2. Allow only this branch in the `signing` and `release` environments:
-
-   ```sh
-   for env in signing release; do
-     gh api -X POST "repos/DEEIX-AI/plinth/environments/$env/deployment-branch-policies" \
-       -f name="release/$version" -f type=branch
-   done
-   ```
-
-## 4. Run the release
+## 2. Advance `main`
 
 ```sh
-gh workflow run release.yml --ref "release/$version" -f expected_sha="$sha" -f expected_version="$version"
-gh run list --workflow release.yml --limit 1   # note the run ID
-gh run watch <run-id>
+node release/cli.mjs ship          # checks only
+node release/cli.mjs ship --yes    # fast-forwards main to the head of dev
 ```
 
-A normal run takes about 25 minutes. Handle known failures as follows:
+`ship` checks that the version is unused, that `main` fast-forwards and that the commit has a successful full CI run (push, nightly or manual). If CI is missing because pushes to `dev` cancelled each other, run `gh workflow run ci.yml -R DEEIX-AI/plinth --ref dev`, wait for it, and run `ship` again.
 
-| Symptom | Cause | Action |
-| --- | --- | --- |
-| A macOS job is cancelled with "The job was not acquired by Runner of type hosted" | GitHub's macOS arm64 runners are at capacity | **Rerun runner shortages** reruns the failed jobs automatically, up to two times. After that, `gh run rerun <run-id> --failed`. |
-| **Advance main** fails with HTTP 422 "Required status check \"release/verified\" is expected" after six attempts | The statuses are still not visible to the branch rules | Check the two statuses on `$sha`, then `gh run rerun <run-id> --failed`. |
-| A build or verification fails because of the source | Code or packaging bug | Fix it on `dev` and restart from step 2. The release branch is locked, so cut `release/$version-<short-sha>` from the new commit. If the tag already exists, use a new version instead. |
-| Anything else after publication | — | Stop. Follow [recover one channel after publication](README.md#recover-one-channel-after-publication). Never rerun publication on a public release. |
+Moving `main` starts **Release · Start from main**, which repeats the checks and dispatches **Release** on `main`.
 
-## 5. Verify the publication
+## 3. Approve publication
+
+The six platform builds take about 25 minutes. **Rerun runner shortages** reruns jobs that GitHub cancelled for lack of a macOS runner. When the builds pass, the run waits at **Publish release** for approval in the `release` environment.
+
+1. Open the run from `gh run list -R DEEIX-AI/plinth --workflow release.yml --limit 1`. Check that every build passed and that the summary shows the expected version and commit.
+2. Choose **Review deployments**, select `release` and approve. The workflow creates the tag, publishes the release, verifies the public downloads and notifies the website.
+
+To stop instead, reject the deployment. No tag or release exists yet, so fix the problem on `dev` and repeat from step 2 with the same version.
+
+| Symptom | Action |
+| --- | --- |
+| **Start from main** fails with "already released" | `VERSION` was not raised. Raise it on `dev`, then advance `main` again. |
+| **Start from main** fails with "Run full ci.yml" | Run full CI on that commit, then rerun **Release · Start from main** from the Actions page. |
+| A macOS job is still cancelled after two automatic reruns | `gh run rerun <run-id> --failed -R DEEIX-AI/plinth` |
+| A build or verification fails because of the source | Reject the deployment if it is waiting. Fix on `dev` and repeat from step 2. If the tag already exists, raise the version. |
+| Anything fails after publication | Stop. Follow [recover one channel after publication](README.md#recover-one-channel-after-publication). Never rerun publication on a public release. |
+
+## 4. Verify and record
 
 ```sh
-gh release view "v$version" --json tagName,isDraft,isPrerelease,publishedAt,url
-node release/distribution/verify-published.mjs --tag "v$version" --sha "$sha"
-test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$sha" && echo "main advanced"
+node release/cli.mjs verify X.Y.Z
 ```
 
-Open the release page and check that the source link resolves to `$sha`.
+It runs the public download check and prints a release record with the commit, run links and times. Save it with the maintainer's release notes and fill in the timeline, problems and device results.
 
-## 6. Website, Scoop and cleanup
+## 5. Website, Scoop and devices
 
-1. **Website.** The release queues **Release · Sync website**, which notifies the website repository. Check its **Sync Plinth release** run and the commit it pushed, deploy the website, then check `/downloads`, `/zh/downloads` and `/wasm/SOURCE.txt`. Without a dispatch token the website syncs at 01:30 UTC; run **Sync Plinth release** by hand to sync sooner.
+1. **Website.** Check the **Sync Plinth release** run in the website repository and the commit it pushed, deploy the website, then check `/downloads`, `/zh/downloads` and `/wasm/SOURCE.txt`. Without a dispatch token the website syncs at 01:30 UTC; run **Sync Plinth release** by hand to sync sooner.
 2. **Scoop.** Download `SHA256SUMS` from the release, then:
 
    ```sh
-   node release/windows/scoop.mjs --version "$version" --checksums /path/to/SHA256SUMS
+   node release/windows/scoop.mjs --version "X.Y.Z" --checksums /path/to/SHA256SUMS
    node release/windows/scoop.mjs --check
    ```
 
    Submit the updated [manifest](../bucket/plinth.json) through a pull request into `dev`.
-3. **Revoke signing access.** Remove the branch from both environments:
-
-   ```sh
-   for env in signing release; do
-     id=$(gh api "repos/DEEIX-AI/plinth/environments/$env/deployment-branch-policies" \
-       --jq ".branch_policies[] | select(.name == \"release/$version\") | .id")
-     [ -n "$id" ] && gh api -X DELETE "repos/DEEIX-AI/plinth/environments/$env/deployment-branch-policies/$id"
-   done
-   ```
-
-4. **Upgrade on real devices.** Update from the previous stable release on each platform and record the version after restart, whether notes and drafts survived, and the results for cancellation and failed installation.
-5. **Record the release.** Keep the source SHA, the CI and release run links, the verification output, skipped checks, reruns and their causes, and the time from the prepare commit to publication.
+3. **Upgrade on real devices.** Update from the previous stable release on each platform and record the version after restart, whether notes and drafts survived, and the results for cancellation and failed installation.

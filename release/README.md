@@ -64,7 +64,11 @@ Record the Intel Mac result separately. `passed` means the macOS job ran Intel t
 
 Check the [public reporting instructions](https://github.com/DEEIX-AI/plinth/security) as a regular user. If private reporting is disabled, confirm that a private contact route is visible and monitored. Escalate a missing route to the distribution repository administrator.
 
-Cut a protected `release/<version>` branch at the reviewed `dev` commit. Check its SHA and prevent updates and deletion before granting the exact branch access to the signing and release environments. Run [Release](../.github/workflows/release.yml) there. Keep `dev` as the default branch and leave `main` at the previous release during the build. Never grant signing access to a wildcard or the development branch.
+A stable release starts when `main` moves. `main` only fast-forwards to commits already on `dev` (`node release/cli.mjs ship` does this after its checks). **Release · Start from main** then checks that `VERSION` has no tag, that the commit is on `dev` and that full CI passed, and dispatches [Release](../.github/workflows/release.yml) on `main` with that commit and version. A push whose version is already tagged fails. The tag is still created only after every platform builds, so a rejected or failed run never burns a version number.
+
+**Publish release** runs in the `release` environment, which requires a maintainer's approval. Review the builds in the run and approve the deployment to create the tag and publish. Rejecting it leaves no tag or release behind. The `signing` and `release` environments allow `main`; grant a maintenance branch the same access only while it ships a hotfix.
+
+For a hotfix that cannot come from `dev`, cut a protected `release/<version>` branch, allow it in both environments, and dispatch Release there with `expected_sha` and `expected_version`. The promotion job described below then fast-forwards `main` if the commit is also on `dev`. Never grant signing access to a wildcard or the development branch.
 
 | Mode | Inputs and effects |
 | --- | --- |
@@ -97,9 +101,9 @@ node release/distribution/verify-published.mjs --tag v0.1.0-beta.7 --skip-r2
 
 Save the source SHA, CI and build run links, asset digests, verification output and any skipped checks in the release record. Separately test upgrading from stable and Beta on real devices. Record the version after restart, note and draft contents, and results for cancellation, failed installation and channel switching.
 
-For a new stable release on a protected `release/*` branch, the promotion job checks Latest, the tag and the commit's ancestry on `dev`. It reports the completed publication and verification jobs as commit statuses because [GitHub branch rules filter manually triggered checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks). It then fast-forwards `main` to the verified commit, retrying for about a minute because branch rules can miss a status written a moment earlier. Drafts, prereleases, artifact builds and tag reruns do not advance `main`.
+For a new stable release on a protected `release/*` branch, the promotion job checks Latest, the tag and the commit's ancestry on `dev`. It reports the completed publication and verification jobs as commit statuses, then fast-forwards `main` to the verified commit, retrying for about a minute because branch rules can miss a status written a moment earlier. Releases started from `main` need no promotion. Drafts, prereleases, artifact builds and tag reruns do not advance `main`.
 
-Keep `main` protected against deletion and force pushes. Require the push CI check, `release/published`, `release/verified` and a successful deployment to `release`. Check the resulting SHA against the peeled tag and revoke temporary environment access. If promotion fails, inspect the checks and retry only the failed job. Never republish a public version or force the branch.
+Keep `main` protected against deletion and force pushes, and require the CI check so that it only moves to tested commits. Since `main` moves before publication, the tag and the GitHub release mark what was verified. Never republish a public version or force the branch.
 
 ### 4. Update the website and Scoop
 
@@ -150,6 +154,8 @@ New builds sign only with C. A and B clients need one manual installation. Prese
 | Path | Contents |
 | --- | --- |
 | `release/CHECKLIST.md` | Ordered steps for a stable release |
+| `release/cli.mjs` | Maintainer driver: `prepare` drafts the version and changelogs, `ship` advances `main`, `verify` checks the publication and prints a release record |
+| `.github/workflows/release-start.yml` | Starts a release when `main` moves to a new `VERSION` |
 | `.github/workflows/release.yml` | Entry point (`v*` tag push or manual dispatch): prepare, platform builds, and publication from the same repository |
 | `.github/workflows/release-{prepare,macos,linux,windows}.yml` | Reusable jobs called by `release.yml` |
 | `.github/workflows/release-sync-website.yml` | Verifies a release and notifies the website repository, automatically dispatched with manual retries |
