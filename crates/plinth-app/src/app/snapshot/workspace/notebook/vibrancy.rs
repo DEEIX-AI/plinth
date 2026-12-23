@@ -23,6 +23,7 @@ fn scrolling_fades_rows_without_painting_bands_on_sidebar_glass() {
     app.config.ui_animations = Some(false);
     app.open_path(&root);
     app.set_sidebar(true);
+    app.config.ui_sidebar_vibrancy = Some(true);
     app.window.vibrancy = SidebarVibrancy::Simulated;
     app.panels.tree.scroll = 180.0;
 
@@ -53,6 +54,7 @@ fn vibrancy_card_replaces_previous_pixels_even_with_translucent_theme() {
     base.editor_bg = Color::hex(0xffffff).alpha(0.5);
     app.palette =
         crate::theme::Palette::resolve(base, app.theme_variant(), &app.active_theme.layout);
+    app.config.ui_sidebar_vibrancy = Some(true);
     app.window.vibrancy = SidebarVibrancy::Simulated;
 
     let draw = |app: &mut App, previous: Color| {
@@ -89,6 +91,7 @@ fn vibrancy_follows_exposed_frame_and_keeps_tab_tint_in_focus_mode() {
     app.open_file_with(&root.join("Recipes/茶.md"), false, true);
     app.set_preview_mode(plinth_editor::PreviewMode::Source);
     app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+    app.config.ui_sidebar_vibrancy = Some(true);
     app.window.vibrancy = SidebarVibrancy::Simulated;
     app.pointer.mouse = (600.0, 300.0);
     paint_once(&mut app);
@@ -114,7 +117,7 @@ fn reduce_transparency_overrides_vibrancy_without_changing_preference() {
     app.panels.sidebar.motion = None;
     app.relayout();
     let setting = Setting::SidebarVibrancy;
-    assert!(app.wants_sidebar_vibrancy());
+    assert!(!app.wants_sidebar_vibrancy());
     for preference in [None, Some(true), Some(false)] {
         app.config.ui_sidebar_vibrancy = preference;
         app.window.reduce_transparency = true;
@@ -124,7 +127,7 @@ fn reduce_transparency_overrides_vibrancy_without_changing_preference() {
         app.settings_toggle(setting);
         assert_eq!(app.config.ui_sidebar_vibrancy, preference);
         app.window.reduce_transparency = false;
-        assert_eq!(app.wants_sidebar_vibrancy(), preference != Some(false));
+        assert_eq!(app.wants_sidebar_vibrancy(), preference == Some(true));
     }
     app.config.ui_sidebar_vibrancy = Some(true);
     app.window.occluded = true;

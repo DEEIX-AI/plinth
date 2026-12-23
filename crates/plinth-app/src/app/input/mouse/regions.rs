@@ -277,6 +277,7 @@ impl App {
                 self.settings.scrolled_at = Some(Instant::now());
                 self.request_redraw();
             }
+            Some(SettingsPart::About(action)) => self.settings_about_action(action),
             Some(SettingsPart::Result(setting)) => self.settings_open_result(setting),
             Some(SettingsPart::Field(setting)) => {
                 self.settings.selected = setting;
@@ -295,14 +296,23 @@ impl App {
                 self.settings.selected = crate::layout::Setting::SidebarTransparency;
                 if let Some(row) = layout.row(self.settings.selected) {
                     let slider = crate::layout::SliderParts::new(row.control);
-                    let track = slider.drag_track(x, self.sidebar_transparency());
+                    let track = slider.drag_track(x, self.sidebar_transparency_fraction());
                     self.focus = Focus::Settings;
                     self.drag_sidebar_transparency(track, x);
                 }
             }
-            Some(SettingsPart::SidebarTransparencyReset) => {
-                self.settings.selected = crate::layout::Setting::SidebarTransparency;
-                self.set_sidebar_transparency(None);
+            Some(SettingsPart::Slider(setting)) => {
+                self.settings_leave_field();
+                self.settings.selected = setting;
+                self.focus = Focus::Settings;
+                if let Some(row) = layout.row(setting)
+                    && let Some(spec) = setting.slider_spec()
+                {
+                    let parts = crate::layout::TickSliderParts::new(row.control);
+                    let fraction = spec.fraction(self.slider_value(setting));
+                    let track = parts.drag_track(x, fraction);
+                    self.drag_setting_slider(setting, track, x);
+                }
             }
             Some(SettingsPart::Decrease(setting)) => {
                 self.settings.selected = setting;

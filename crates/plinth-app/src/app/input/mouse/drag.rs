@@ -162,6 +162,10 @@ impl App {
                     self.drag_sidebar_transparency(track, x);
                     true
                 }
+                Drag::SettingSlider { setting, track, .. } => {
+                    self.drag_setting_slider(setting, track, x);
+                    true
+                }
                 Drag::StudioColorPicker { channel, rect } => {
                     self.theme_studio_picker_drag(channel, rect, x, y);
                     true
@@ -182,6 +186,13 @@ impl App {
             if part != self.settings.hover {
                 self.preview_colorway(part);
                 self.settings.hover = part;
+                self.request_redraw();
+            } else if !dragging
+                && !self.settings_searching()
+                && self.settings.selected.page() == Some(crate::layout::SettingsPage::About)
+                && self.clock(std::time::Duration::from_millis(1)).is_some()
+            {
+                // 「关于」页小隙眼神实时跟随鼠标位置，无空闲计时器开销。
                 self.request_redraw();
             }
             let on_bar = if dragging {
@@ -508,6 +519,7 @@ impl App {
             | Drag::FontChain { .. }
             | Drag::SettingsCard { .. }
             | Drag::SidebarTransparency { .. }
+            | Drag::SettingSlider { .. }
             | Drag::StudioColorPicker { .. } => {}
         }
     }

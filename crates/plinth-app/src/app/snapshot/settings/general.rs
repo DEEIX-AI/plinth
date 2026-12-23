@@ -69,24 +69,31 @@ fn about_shows_build_and_product_links_and_keeps_diagnostics_searchable() {
         app.relayout();
         app.open_settings_page(Some(SettingsPage::About));
         let layout = app.settings_layout();
+        let about = layout.about_layout.as_ref().unwrap();
+        assert!(layout.edit_config.is_none());
+        assert_eq!(layout.max_scroll(), 0.0);
         assert_eq!(
-            layout
-                .rows
+            about
+                .link_buttons
                 .iter()
-                .map(|row| row.setting)
+                .map(|p| p.action)
                 .collect::<Vec<_>>(),
             [
-                Setting::Version,
-                Setting::ReleaseNotes,
-                Setting::Website,
-                Setting::Documentation,
+                crate::layout::AboutAction::Website,
+                crate::layout::AboutAction::Documentation,
+                crate::layout::AboutAction::ReleaseNotes,
+                crate::layout::AboutAction::GitHub,
             ]
         );
-        assert_eq!(layout.max_scroll(), 0.0);
+        let winc = about.winc_row;
+        assert_eq!(
+            about.part_at(winc.x + winc.w / 2.0, winc.y + winc.h / 2.0),
+            Some(SettingsPart::About(crate::layout::AboutAction::Winc))
+        );
         assert_eq!(Setting::CopyDiagnostics.page(), Some(SettingsPage::General));
         assert!(Setting::found("诊断", app.settings_modules()).contains(&Setting::CopyDiagnostics));
         assert!(
-            Setting::found("外观 动效", app.settings_modules()).contains(&Setting::UiAnimations)
+            Setting::found("布局 动效", app.settings_modules()).contains(&Setting::UiAnimations)
         );
         assert!(
             crate::layout::about_link(Setting::Website)
@@ -99,14 +106,41 @@ fn about_shows_build_and_product_links_and_keeps_diagnostics_searchable() {
                 .starts_with("https://docs.plinthwrite.com/")
         );
         shoot(&mut app, if dark { "about-dark" } else { "about-light" });
-        let area = app.settings_value_area(&layout, Setting::Version).unwrap();
-        let version = app.settings_copy_text(Setting::Version).unwrap();
-        let renderer = app.frame.renderer.as_ref().unwrap();
-        let width = renderer.measure(plinth_render::FontKind::Ui, app.fonts.ui, &version);
-        assert!(area.w >= width + crate::layout::LINK_ICON_W + crate::layout::VALUE_PADDING);
+        if !dark {
+            // 触发小隙眨眼 + 弹跳帧，核验四层 SVG 合成与眼神追踪。
+            app.on_mouse_move(680.0, 220.0);
+            app.settings.about_mascot_hop = Some(crate::app::animation::Clock::stopped(
+                std::time::Duration::from_millis(420),
+                std::time::Duration::from_millis(142),
+            ));
+            shoot(&mut app, "about-mascot-blink");
+            app.settings.about_mascot_hop = None;
+            app.on_mouse_move(0.0, 0.0);
+        }
         if dark {
-            click(&mut app, (area.x + 1.0, area.y + area.h / 2.0));
+            click_part(
+                &mut app,
+                SettingsPart::About(crate::layout::AboutAction::Logo),
+            );
+            assert!(app.clipboard.text().is_none());
+            click_part(
+                &mut app,
+                SettingsPart::About(crate::layout::AboutAction::Version),
+            );
             assert_eq!(app.clipboard.text(), Some(crate::layout::version_label()));
+            click_part(
+                &mut app,
+                SettingsPart::About(crate::layout::AboutAction::Diagnostics),
+            );
+            assert_eq!(app.clipboard.text(), Some(app.diagnostics_summary()));
+            click_part(
+                &mut app,
+                SettingsPart::About(crate::layout::AboutAction::Contact),
+            );
+            assert_eq!(
+                app.clipboard.text().as_deref(),
+                Some(crate::layout::contact_email())
+            );
         }
         if !dark {
             for (page, name) in [
@@ -339,6 +373,7 @@ fn developer_mode_switch_is_searchable_and_updates_the_editor() {
     assert!(!settings.switch_on(item));
     for enabled in [true, false] {
         let settings = plinth.app(key);
+        settings.open_detail_subpage(Setting::AdvancedSettings);
         settings.settings_scroll_setting_into_view(item);
         paint(settings);
         click_part(settings, SettingsPart::Switch(item));

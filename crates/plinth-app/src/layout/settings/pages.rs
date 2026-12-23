@@ -39,6 +39,7 @@ pub struct Modules {
     pub theme_rhythms: bool,
     pub theme_groups: [Option<bool>; 8],
     pub editable_theme: bool,
+    pub sidebar_vibrancy: bool,
     pub icon_packs: bool,
     pub extensions: bool,
     pub updates: bool,
@@ -172,6 +173,7 @@ impl SettingsPage {
                     Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
                         modules.theme_rhythms
                     }
+                    Setting::SidebarTransparency => modules.sidebar_vibrancy,
                     _ => true,
                 });
             }
@@ -952,6 +954,7 @@ mod tests {
             theme_rhythms: false,
             theme_groups: [None; 8],
             editable_theme: false,
+            sidebar_vibrancy: false,
             icon_packs: false,
             extensions: false,
             updates: true,

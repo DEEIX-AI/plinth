@@ -180,7 +180,12 @@ pub struct DialogCache {
     pub card: plinth_render::Snapshot,
 }
 
+/// 毛玻璃透明度的 5 档离散刻度（浅色默认 80%，深色默认 60%）。
+pub(crate) const SIDEBAR_TRANSPARENCY_STOPS: [u8; 5] = [20, 40, 60, 80, 100];
+
 impl App {
+    /// 从设置页在编辑器中打开指定文件；独立设置窗口下转发给主窗口。
+    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn open_file_from_settings(&mut self, path: std::path::PathBuf) {
         if self.settings.standalone {
             self.link
@@ -299,7 +304,14 @@ impl App {
         }
         self.cancel_key_edit();
         self.clear_theme_preview();
-        if self.settings_dragging() || matches!(self.pointer.drag, Drag::SidebarTransparency { .. })
+        if matches!(self.pointer.drag, Drag::SettingSlider { dirty: true, .. }) {
+            self.save_config();
+        }
+        if self.settings_dragging()
+            || matches!(
+                self.pointer.drag,
+                Drag::SidebarTransparency { .. } | Drag::SettingSlider { .. }
+            )
         {
             self.pointer.drag = Drag::None;
         }
@@ -360,6 +372,14 @@ impl App {
         }
     }
 
+    pub(crate) fn slider_dragging(&self, setting: Setting) -> bool {
+        match self.pointer.drag {
+            Drag::SidebarTransparency { .. } => setting == Setting::SidebarTransparency,
+            Drag::SettingSlider { setting: s, .. } => s == setting,
+            _ => false,
+        }
+    }
+
     /// 没有手动指定时，深色主题多留一层底色，保持浅色文字的对比度。
     pub(crate) fn sidebar_transparency(&self) -> u8 {
         let preview = if self.settings.open {
@@ -369,13 +389,29 @@ impl App {
         };
         preview
             .or(self.config.ui_sidebar_transparency)
-            .unwrap_or(if self.palette.dark { 60 } else { 76 })
+            .unwrap_or(if self.palette.dark { 60 } else { 80 })
             .min(100)
+    }
+
+    /// 返回与当前毛玻璃透明度最接近的 5 档刻度索引（`0..=4`）。
+    pub(crate) fn sidebar_transparency_step(&self) -> usize {
+        let current = self.sidebar_transparency();
+        SIDEBAR_TRANSPARENCY_STOPS
+            .iter()
+            .enumerate()
+            .min_by_key(|&(_, &stop)| current.abs_diff(stop))
+            .map_or(0, |(idx, _)| idx)
+    }
+
+    /// 返回当前毛玻璃透明度刻度在 `0.0..=1.0` 轨道上的归一化位置。
+    pub(crate) fn sidebar_transparency_fraction(&self) -> f32 {
+        self.sidebar_transparency_step() as f32 / (SIDEBAR_TRANSPARENCY_STOPS.len() - 1) as f32
     }
 
     pub(super) fn drag_sidebar_transparency(&mut self, track: Rect, x: f32) {
         let fraction = ((x - track.x) / track.w).clamp(0.0, 1.0);
-        let value = (fraction * 100.0).round() as u8;
+        let step = (fraction * (SIDEBAR_TRANSPARENCY_STOPS.len() - 1) as f32).round() as usize;
+        let value = SIDEBAR_TRANSPARENCY_STOPS[step];
         let drag = Drag::SidebarTransparency { track, value };
         if self.pointer.drag != drag {
             self.pointer.drag = drag;
@@ -474,16 +510,7 @@ impl App {
                 .settings_button_spec(setting)
                 .filter(|spec| spec.enabled)
                 .map(|_| SettingsPart::Action(setting)),
-            SettingsPart::SidebarTransparency | SettingsPart::SidebarTransparencyReset
-                if !self.sidebar_vibrancy_on() =>
-            {
-                None
-            }
-            SettingsPart::SidebarTransparencyReset
-                if self.config.ui_sidebar_transparency.is_none() =>
-            {
-                None
-            }
+            SettingsPart::SidebarTransparency if !self.sidebar_vibrancy_on() => None,
             SettingsPart::Decrease(setting) if self.setting_value(setting).1 => None,
             SettingsPart::Increase(setting) if self.setting_value(setting).2 => None,
             SettingsPart::MotionReset if self.motion_is_default() => None,
@@ -564,6 +591,59 @@ impl App {
         }
     }
 
+    pub(in crate::app) fn settings_about_action(&mut self, action: crate::layout::AboutAction) {
+        use crate::layout::AboutAction;
+        match action {
+            AboutAction::Logo => {
+                self.settings.about_mascot_hop = self.clock(std::time::Duration::from_millis(420));
+                self.request_redraw();
+            }
+            AboutAction::Version => {
+                self.settings.about_mascot_hop = self.clock(std::time::Duration::from_millis(360));
+                self.settings_copy_value(Setting::Version);
+            }
+            AboutAction::CheckUpdates => self.settings_check_updates(),
+            AboutAction::Website => self.settings_open_link(Setting::Website),
+            AboutAction::ReleaseNotes => self.settings_open_link(Setting::ReleaseNotes),
+            AboutAction::Documentation => self.settings_open_link(Setting::Documentation),
+            AboutAction::GitHub => {
+                if let Err(e) = crate::system::open_url(crate::layout::github_url()) {
+                    self.flash(t!("settings-link-open-failed", error = e.to_string()));
+                }
+            }
+            AboutAction::Feedback => {
+                if let Err(e) = crate::system::open_url(crate::layout::feedback_url()) {
+                    self.flash(t!("settings-link-open-failed", error = e.to_string()));
+                }
+            }
+            AboutAction::Privacy => {
+                if let Err(e) = crate::system::open_url(crate::layout::privacy_url()) {
+                    self.flash(t!("settings-link-open-failed", error = e.to_string()));
+                }
+            }
+            AboutAction::License => {
+                if let Err(e) = crate::system::open_url(crate::layout::license_url()) {
+                    self.flash(t!("settings-link-open-failed", error = e.to_string()));
+                }
+            }
+            AboutAction::Contact => {
+                let email = crate::layout::contact_email();
+                self.set_clipboard(email.to_owned(), false);
+                self.flash_done(t!("settings-about-contact-copied", email = email));
+            }
+            AboutAction::Winc => {
+                if let Err(e) = crate::system::open_url(crate::layout::winc_url()) {
+                    self.flash(t!("settings-link-open-failed", error = e.to_string()));
+                }
+            }
+            AboutAction::Diagnostics => {
+                let summary = self.diagnostics_summary();
+                self.set_clipboard(summary, false);
+                self.flash_done(t!("settings-diagnostics-copied"));
+            }
+        }
+    }
+
     /// 返回设置浮层当前帧的几何布局，绘制、悬停和点击共用同一份。
     ///
     /// 说明文字和下拉触发器用渲染器量宽度；绘制期间渲染器不在 `App` 中，绘制时改用
@@ -588,8 +668,13 @@ impl App {
         let font_subpage_title = font_subpage
             .and_then(|sub| sub.studio_slot)
             .map(|slot| theme_studio::font_slot_labels()[slot]);
+        let page = self.settings.selected.page().unwrap_or_default();
+        let about_update_label = self.updates_supported().then(|| {
+            self.settings_update_action()
+                .unwrap_or_else(|| t!("settings-check-now"))
+        });
         let view = SettingsView {
-            page: self.settings.selected.page().unwrap_or_default(),
+            page,
             query: self.settings.search.text(),
             keys_query_non_empty: !self.settings.keys_query.text().is_empty(),
             has_custom_shortcuts: !self.config.shortcuts.is_empty(),
@@ -618,6 +703,7 @@ impl App {
             font_chain_len,
             font_catalog_indices: &font_catalog,
             status_bar_mode: self.status_bar_mode(),
+            about_update_label,
         };
         let mut measure = |item: SettingsMeasure<'_>| match item {
             SettingsMeasure::SmallText(text) => {
@@ -739,6 +825,7 @@ impl App {
             theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
             theme_groups,
             editable_theme: self.active_theme_source_path().is_some(),
+            sidebar_vibrancy: self.sidebar_vibrancy_on(),
             extensions: self.extensions_enabled(),
             updates: self.updates_supported(),
             update_channels: self.update_channels_switchable(),

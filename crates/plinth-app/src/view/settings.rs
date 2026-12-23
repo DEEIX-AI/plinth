@@ -3,6 +3,7 @@
 //! 分类、滚动位置和控件状态来自 `app::settings`；本模块按 [`SettingsLayout`] 给出的
 //! 几何绘制，并记录当前页中各控件的可点击区域。
 
+mod about;
 mod extensions;
 mod fonts;
 mod keys;
@@ -544,6 +545,12 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     {
         return theme_studio::draw(app, frame, layout, sub);
     }
+    if let Some(about) = &layout.about_layout
+        && !layout.searching
+    {
+        about::draw(app, frame, about);
+        return None;
+    }
 
     let p = &app.palette.clone();
     let body = layout.body;
@@ -987,10 +994,14 @@ fn draw_row(
             None
         }
         SettingControl::Slider => {
-            frame.with_opacity(if dimmed { 0.42 } else { 1.0 }, |frame| {
-                widgets::transparency_slider(app, frame, row.control, clip);
-            });
-            None
+            if row.setting == Setting::SidebarTransparency {
+                frame.with_opacity(if dimmed { 0.42 } else { 1.0 }, |frame| {
+                    widgets::transparency_slider(app, frame, row.control, clip);
+                });
+                None
+            } else {
+                widgets::tick_slider(app, frame, row.control, row.setting, clip)
+            }
         }
         SettingControl::Stepper => widgets::stepper(app, frame, row.control, row.setting, clip),
         SettingControl::Segmented => {

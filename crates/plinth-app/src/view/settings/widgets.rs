@@ -229,55 +229,220 @@ pub(super) fn close_button(
 }
 
 /// 滑块和命中测试共用轨道坐标，读数区宽度固定，避免数字变化带动滑块跳动。
+fn paint_recessed_track(
+    frame: &mut Frame<'_>,
+    groove: Rect,
+    fill_span: Option<(f32, f32)>,
+    dark: bool,
+    accent_fill: Color,
+    clip: Rect,
+) {
+    let r = groove.h / 2.0;
+    let base = if dark {
+        Color::hex(0xffffff).alpha(0.14)
+    } else {
+        Color::hex(0).alpha(0.095)
+    };
+    frame.rect_clipped(groove, base, r, clip);
+
+    if let Some((start_x, end_x)) = fill_span {
+        let x0 = start_x.min(end_x).max(groove.x);
+        let x1 = start_x.max(end_x).min(groove.right());
+        let w = x1 - x0;
+        if w > 0.5 {
+            frame.rect_clipped(Rect::new(x0, groove.y, w, groove.h), accent_fill, r, clip);
+        }
+    }
+
+    let rim = if dark {
+        Color::hex(0xffffff).alpha(0.06)
+    } else {
+        Color::hex(0).alpha(0.045)
+    };
+    let outline = plinth_render::rounded_outline(
+        groove.x + 0.5,
+        groove.y + 0.5,
+        (groove.w - 1.0).max(0.0),
+        (groove.h - 1.0).max(0.0),
+        (r - 0.5).max(0.0),
+    );
+    frame.stroke(&outline, 1.0, rim, clip);
+}
+
+fn paint_macos_slider_thumb(
+    frame: &mut Frame<'_>,
+    cx: f32,
+    cy: f32,
+    dragging: bool,
+    dark: bool,
+    clip: Rect,
+) {
+    let (w, h) = if dragging {
+        (
+            crate::layout::TickSliderParts::THUMB_W + 1.5,
+            crate::layout::TickSliderParts::THUMB_H + 1.0,
+        )
+    } else {
+        (
+            crate::layout::TickSliderParts::THUMB_W,
+            crate::layout::TickSliderParts::THUMB_H,
+        )
+    };
+    let r = h / 2.0;
+    let knob = Rect::new(cx - w / 2.0, cy - h / 2.0, w, h);
+    frame.within(clip, |frame| {
+        frame.shadow(
+            knob,
+            r,
+            4.5,
+            1.5,
+            Color::hex(0).alpha(if dark { 0.44 } else { 0.14 }),
+            None,
+        );
+        frame.shadow(
+            knob,
+            r,
+            1.5,
+            0.5,
+            Color::hex(0).alpha(if dark { 0.30 } else { 0.10 }),
+            None,
+        );
+    });
+    let rim = Color::hex(0).alpha(if dark { 0.24 } else { 0.065 });
+    let fill = if dark {
+        Color::hex(0xf5f5f7)
+    } else {
+        Color::hex(0xffffff)
+    };
+    frame.rect_clipped(knob, rim, r, clip);
+    frame.rect_clipped(knob.inset(0.5, 0.5), fill, (r - 0.5).max(0.0), clip);
+}
+
 pub(super) fn transparency_slider(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect) {
     let p = &app.palette;
     let parts = SliderParts::new(rect);
-    let value = app.sidebar_transparency();
-    let y = center(rect).1;
-    let track = Rect::new(parts.track.x, y - 2.0, parts.track.w, 4.0);
-    let x = parts.knob_x(value);
-    let fill = x - track.x;
-    frame.rect_clipped(track, p.text.alpha(0.16), 2.0, clip);
-    if fill > 0.0 {
+    let step = app.sidebar_transparency_step();
+    let fraction = app.sidebar_transparency_fraction();
+    let track_cy = rect.y + 11.0;
+    let groove = Rect::new(parts.bar.x, track_cy - 3.0, parts.bar.w, 6.0);
+    let knob_x = parts.knob_x(fraction);
+    let fill = (step > 0).then_some((groove.x, knob_x));
+    paint_recessed_track(frame, groove, fill, p.dark, p.accent_fill, clip);
+
+    let ticks = crate::app::settings::SIDEBAR_TRANSPARENCY_STOPS.len();
+    let dot_y = track_cy + 10.5;
+    let denom = (ticks - 1) as f32;
+    let dot_color = p.text.alpha(if p.dark { 0.24 } else { 0.19 });
+    for i in 0..ticks {
+        let tx = parts.track.x + parts.track.w * (i as f32 / denom);
         frame.rect_clipped(
-            Rect::new(track.x, track.y, fill, track.h),
-            p.accent,
-            2.0,
+            Rect::new(tx - 1.0, dot_y - 1.0, 2.0, 2.0),
+            dot_color,
+            1.0,
             clip,
         );
     }
-    let radius = SliderParts::RADIUS;
-    let knob = Rect::new(x - radius, y - radius, radius * 2.0, radius * 2.0);
-    let mut shadow = knob.inset(-0.5, -0.5);
-    shadow.y += 1.0;
-    frame.rect_clipped(shadow, Color::hex(0).alpha(0.10), radius + 0.5, clip);
-    frame.rect_clipped(knob, Color::hex(0).alpha(0.16), radius, clip);
-    frame.rect_clipped(
-        knob.inset(0.5, 0.5),
-        Color::hex(0xffffff),
-        radius - 0.5,
-        clip,
-    );
 
-    let text = format!("{value}%");
-    let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &text);
+    let dragging = app.slider_dragging(Setting::SidebarTransparency);
+    paint_macos_slider_thumb(frame, knob_x, track_cy, dragging, p.dark, clip);
+}
+
+/// 绘制原生 macOS `NSSlider` 风格的离散刻度滑杆：凹槽轨道、与端点齐平的胶囊滑块、
+/// 真实高斯双层阴影、轨道下方刻度圆点以及右对齐读数（支持点击内联键入精确值）。
+pub(super) fn tick_slider(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    setting: Setting,
+    clip: Rect,
+) -> Option<Rect> {
+    let clipped = rect.intersect(clip);
+    if clipped.w <= 0.0 || clipped.h <= 0.0 {
+        return None;
+    }
+    let spec = setting.slider_spec()?;
+    let parts = crate::layout::TickSliderParts::new(rect);
+    let fraction = spec.fraction(app.slider_value(setting));
+    let track_cy = rect.y + 11.0;
+    let groove = Rect::new(parts.bar.x, track_cy - 3.0, parts.bar.w, 6.0);
+    let knob_x = parts.knob_x(fraction);
+    let origin_x = parts.knob_x(spec.origin_fraction);
+    let p = &app.palette;
+
+    let fill = if spec.origin_fraction == 0.0 {
+        (fraction > 0.0).then_some((groove.x, knob_x))
+    } else {
+        ((knob_x - origin_x).abs() > 0.5).then_some((origin_x, knob_x))
+    };
+    paint_recessed_track(frame, groove, fill, p.dark, p.accent_fill, clip);
+
+    if spec.ticks >= 2 {
+        let dot_y = track_cy + 10.5;
+        let denom = (spec.ticks - 1) as f32;
+        for i in 0..spec.ticks {
+            let t = i as f32 / denom;
+            let tx = parts.track.x + parts.track.w * t;
+            let is_origin = spec.origin_fraction > 0.0 && (t - spec.origin_fraction).abs() < 0.01;
+            let (r, color) = if is_origin {
+                (1.25, p.text.alpha(if p.dark { 0.48 } else { 0.38 }))
+            } else {
+                (1.0, p.text.alpha(if p.dark { 0.24 } else { 0.19 }))
+            };
+            frame.rect_clipped(
+                Rect::new(tx - r, dot_y - r, r * 2.0, r * 2.0),
+                color,
+                r,
+                clip,
+            );
+        }
+    }
+
+    let dragging = app.slider_dragging(setting);
+    paint_macos_slider_thumb(frame, knob_x, track_cy, dragging, p.dark, clip);
+
+    let editing = matches!(&app.settings.editing, Some((s, _)) if *s == setting);
+    if editing {
+        let box_h = 22.0_f32.min(rect.h);
+        let box_y = (track_cy - box_h / 2.0).clamp(rect.y, rect.bottom() - box_h);
+        let box_rect = Rect::new(parts.value.x, box_y, parts.value.w, box_h);
+        frame.rect_clipped(box_rect, p.accent, 6.0, clip);
+        frame.rect_clipped(box_rect.inset(1.0, 1.0), p.editor_bg, 5.0, clip);
+        let focused = app.focus == Focus::Setting;
+        let (editing_setting, mut field) = app.settings.editing.take().expect("刚刚判断过在编辑");
+        let caret = frame.within(clip, |frame| {
+            draw_bar_field_sized(
+                app,
+                frame,
+                box_rect.inset(4.0, 2.0),
+                &mut field,
+                "",
+                focused,
+                app.fonts.ui_small,
+            )
+        });
+        app.settings.editing = Some((editing_setting, field));
+        return caret;
+    }
+
+    let raw_label = app.slider_label(setting);
+    let label = truncate_end(frame, &raw_label, app.fonts.ui_small, parts.value.w);
+    let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &label);
+    let value_hovered = setting.stepper_editable() && hovered_rect(app, parts.value, clip, None);
+    let color = if value_hovered {
+        title_color(p)
+    } else {
+        p.text_muted
+    };
     ui_text_small(
         frame,
         app,
-        parts.value.right() - 4.0 - w,
-        parts.value,
-        &text,
-        p.text_muted,
+        (parts.value.right() - w).max(parts.value.x),
+        Rect::new(parts.value.x, track_cy - 9.0, parts.value.w, 18.0),
+        &label,
+        color,
         clip,
     );
-    reset_link(
-        app,
-        frame,
-        parts.reset,
-        t!("settings-sidebar-transparency-reset"),
-        app.sidebar_vibrancy_on() && app.config.ui_sidebar_transparency.is_some(),
-        clip,
-    );
+    None
 }
 
 /// 绘制右对齐「恢复默认」小文字链接，带柔和强调色悬停胶囊底。

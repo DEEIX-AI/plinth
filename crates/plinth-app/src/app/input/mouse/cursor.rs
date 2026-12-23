@@ -341,6 +341,7 @@ impl App {
                     | SettingsPart::Page(_)
                     | SettingsPart::NavToggle(_)
                     | SettingsPart::NavSection(..)
+                    | SettingsPart::About(_)
                     | SettingsPart::Result(_)
                     | SettingsPart::Switch(_)
                     | SettingsPart::StatusBarReset
@@ -350,7 +351,7 @@ impl App {
                     | SettingsPart::Field(_)
                     | SettingsPart::Segment(..)
                     | SettingsPart::SidebarTransparency
-                    | SettingsPart::SidebarTransparencyReset
+                    | SettingsPart::Slider(_)
                     | SettingsPart::Decrease(_)
                     | SettingsPart::Increase(_)
                     | SettingsPart::Copy(_)

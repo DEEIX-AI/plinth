@@ -432,6 +432,7 @@ impl App {
             bar.settle();
         }
         settle(&mut self.settings.switch_slide, |s| s.1);
+        settle(&mut self.settings.about_mascot_hop, |c| *c);
         settle(&mut self.settings.key_slide, |s| s.1);
         {
             let mut pill = self.motion.picker_pill.get();
@@ -545,6 +546,7 @@ impl App {
             || self.motion.alert_card.motion.is_some()
             || self.settings.segment_slide.is_some()
             || self.settings.switch_slide.is_some()
+            || self.settings.about_mascot_hop.is_some()
             || self.settings.key_slide.is_some()
             || !self.tabs.slides.is_empty()
             || !self.tabs.closing.is_empty()

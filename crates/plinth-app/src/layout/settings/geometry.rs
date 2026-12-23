@@ -115,8 +115,8 @@ pub enum SettingsPart {
     KeyCancel,
     /// 毛玻璃透明度滑杆。
     SidebarTransparency,
-    /// 恢复随主题变化的毛玻璃透明度。
-    SidebarTransparencyReset,
+    /// 排版刻度滑杆的拖动轨道。
+    Slider(Setting),
     /// 数值的减号。
     Decrease(Setting),
     /// 数值的加号。
@@ -176,6 +176,8 @@ pub enum SettingsPart {
     FontCatalogRow(usize),
     /// 主题工作室二级页面内的交互控件。
     ThemeStudio(crate::app::settings::ThemeStudioPart),
+    /// 「关于」页中的按钮或卡片行。
+    About(super::AboutAction),
 }
 
 /// 计算设置浮层布局所需的界面状态。
@@ -229,6 +231,8 @@ pub struct SettingsView<'a> {
     pub font_catalog_indices: &'a [usize],
     /// 当前状态栏显示模式（决定条件行是否显示）。
     pub status_bar_mode: plinth_config::StatusBarMode,
+    /// 「关于」页顶部「检查更新」链接文案（不支持应用内更新时为 `None`）。
+    pub about_update_label: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -321,6 +325,8 @@ pub struct SettingsLayout {
     pub font_subpage_layout: Option<super::fonts::FontSubpageLayout>,
     /// 主题工作室二级页面正文的完整几何。
     pub theme_studio_layout: Option<super::theme_studio::ThemeStudioLayout>,
+    /// 「关于」页双卡片布局的完整几何。
+    pub about_layout: Option<super::AboutLayout>,
     /// 内容的总高度（像素），用于计算最大滚动量。
     pub content_h: f32,
 }
@@ -456,23 +462,23 @@ impl SettingsLayout {
             font_chain_len,
             font_catalog_indices,
             status_bar_mode,
+            about_update_label,
         } = view;
         let searching = !query.trim().is_empty();
         let standalone = chrome.is_some();
 
-        // 按选中态字重预留图标、内边距和标题位置，换页时保持左右栏稳定。
+        // 按树形箭头、内边距和标题位置预留宽度（仿 Zed 无图标侧栏）。
         let beta_space =
             measure(SettingsMeasure::SmallText(t!("settings-badge-beta"))).ceil() + 20.0;
         let nav_w = SettingsPage::listed(modules)
             .map(|p| {
                 let badge = if p.is_beta() { beta_space } else { 0.0 };
-                measure(SettingsMeasure::Title(p.title())).ceil() + 16.0 + 38.0 + badge
+                measure(SettingsMeasure::Title(p.title())).ceil() + 16.0 + 34.0 + badge
             })
             .fold(SETTINGS_NAV_W, f32::max);
         let nav = Rect::new(card.x, card.y, nav_w.min(card.w * 0.38), card.h);
         let top = card.y + chrome.unwrap_or_default().min(card.h);
-        // 搜索框与右侧标题行垂直居中对齐，各页列在其下。「终端」一项的高度按显示比例收放，
-        // 下方各项随之滑动。
+        // 搜索框与右侧标题行垂直居中对齐，各页列在其下。
         let search = Rect::new(
             nav.x + 8.0,
             top + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0,
@@ -659,8 +665,16 @@ impl SettingsLayout {
                 measure,
             )
         });
+        let about_layout = (!searching
+            && page == SettingsPage::About
+            && font_subpage_layout.is_none()
+            && theme_studio_layout.is_none())
+        .then(|| super::AboutLayout::compute(body, scroll, about_update_label, measure));
 
-        let sections = if font_subpage_layout.is_some() || theme_studio_layout.is_some() {
+        let sections = if font_subpage_layout.is_some()
+            || theme_studio_layout.is_some()
+            || about_layout.is_some()
+        {
             Vec::new()
         } else if let Some(sub) = active_detail_subpage {
             super::pages::subpage_sections(sub)
@@ -1029,6 +1043,7 @@ impl SettingsLayout {
             subpage_title,
             font_subpage_layout,
             theme_studio_layout,
+            about_layout,
             content_h,
         }
     }
@@ -1072,6 +1087,9 @@ impl SettingsLayout {
         }
         if let Some(sub) = &self.theme_studio_layout {
             return sub.max_scroll();
+        }
+        if let Some(about) = &self.about_layout {
+            return about.max_scroll();
         }
         (self.content_h - self.body.h).max(0.0)
     }
@@ -1126,6 +1144,9 @@ impl SettingsLayout {
         }
         if let Some(sub) = &self.theme_studio_layout {
             return sub.part_at(x, y);
+        }
+        if let Some(about) = &self.about_layout {
+            return about.part_at(x, y);
         }
 
         if self.motion_reset.is_some_and(|r| r.contains(x, y)) {
@@ -1198,13 +1219,17 @@ impl SettingsLayout {
                 Some(SettingsPart::Action(row.setting))
             }
             SettingControl::Slider => {
-                let parts = SliderParts::new(row.control);
-                if parts.reset.contains(x, y) {
-                    Some(SettingsPart::SidebarTransparencyReset)
-                } else if x < parts.value.x {
+                if row.setting == Setting::SidebarTransparency {
                     Some(SettingsPart::SidebarTransparency)
                 } else {
-                    None
+                    let parts = TickSliderParts::new(row.control);
+                    if row.setting.stepper_editable() && parts.value.contains(x, y) {
+                        Some(SettingsPart::Field(row.setting))
+                    } else if x < parts.value.x {
+                        Some(SettingsPart::Slider(row.setting))
+                    } else {
+                        None
+                    }
                 }
             }
             SettingControl::Stepper => {

@@ -1311,14 +1311,14 @@
           "type": "string"
         },
         "sidebarTransparency": {
-          "description": "Frosted glass transparency on macOS (0–100%, defaults to 76% in light themes and 60% in dark themes). macOS 毛玻璃透明度（0–100%，浅色主题默认 76%，深色主题默认 60%）。",
+          "description": "Frosted glass transparency on macOS (0–100%, defaults to 80% in light themes and 60% in dark themes). macOS 毛玻璃透明度（0–100%，浅色主题默认 80%，深色主题默认 60%）。",
           "maximum": 100,
           "minimum": 0,
           "type": "integer"
         },
         "sidebarVibrancy": {
-          "default": true,
-          "description": "Enable frosted glass for the workspace sidebar, window frame, and settings sidebar on macOS (disabled in full screen or when Reduce Transparency is on). 在 macOS 上为工作区侧栏、窗口外缘和设置侧栏启用毛玻璃效果，全屏或开启系统「降低透明度」时自动关闭。",
+          "default": false,
+          "description": "Enable frosted glass for the workspace sidebar, window frame, and settings sidebar on macOS (off by default; disabled in full screen or when Reduce Transparency is on). 在 macOS 上为工作区侧栏、窗口外缘和设置侧栏启用毛玻璃效果（默认关闭；全屏或开启系统「降低透明度」时自动停用）。",
           "type": "boolean"
         },
         "size": {

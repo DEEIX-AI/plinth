@@ -842,6 +842,12 @@ enum Drag {
         track: Rect,
         value: u8,
     },
+    /// 拖动排版刻度滑杆：实时预览排版变化，松开鼠标后再落盘。
+    SettingSlider {
+        setting: crate::layout::Setting,
+        track: Rect,
+        dirty: bool,
+    },
     /// 在主题工作室的拾色器色域面或滑条内拖动选色。
     StudioColorPicker {
         channel: crate::app::settings::theme_studio::StudioColorChannel,

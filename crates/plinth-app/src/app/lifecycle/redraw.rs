@@ -21,7 +21,7 @@ impl App {
     pub(crate) fn sidebar_vibrancy_on(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
-            !self.window.reduce_transparency && self.config.ui_sidebar_vibrancy != Some(false)
+            !self.window.reduce_transparency && self.config.ui_sidebar_vibrancy == Some(true)
         }
         #[cfg(not(target_os = "macos"))]
         {

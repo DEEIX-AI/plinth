@@ -154,11 +154,29 @@ impl App {
                 _ => {}
             }
         }
-        let transparency = self.dragged_sidebar_transparency();
+        let is_slider_drag = matches!(
+            self.pointer.drag,
+            Drag::SidebarTransparency { .. } | Drag::SettingSlider { .. }
+        );
+        if button != MouseButton::Left && is_slider_drag {
+            return;
+        }
+        let transparency = (button == MouseButton::Left)
+            .then(|| self.dragged_sidebar_transparency())
+            .flatten();
+        let ended_slider =
+            button == MouseButton::Left && matches!(self.pointer.drag, Drag::SettingSlider { .. });
+        let commit_slider = button == MouseButton::Left
+            && matches!(self.pointer.drag, Drag::SettingSlider { dirty: true, .. });
         self.pointer.drag = Drag::None;
         if let Some(value) = transparency {
-            if button == MouseButton::Left {
-                self.set_sidebar_transparency(Some(value));
+            self.set_sidebar_transparency(Some(value));
+            self.refresh_pointer_hover();
+            self.request_redraw();
+        }
+        if ended_slider {
+            if commit_slider {
+                self.save_config();
             }
             self.refresh_pointer_hover();
             self.request_redraw();

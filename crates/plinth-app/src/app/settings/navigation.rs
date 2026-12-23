@@ -345,13 +345,17 @@ impl App {
         match setting.control() {
             SettingControl::Stepper => self.settings_adjust(setting, forward),
             SettingControl::Slider => {
-                let value = i16::from(self.sidebar_transparency());
-                let next = if forward {
-                    (value + 5).min(100)
+                if setting == Setting::SidebarTransparency {
+                    let step = self.sidebar_transparency_step();
+                    let next = if forward {
+                        (step + 1).min(super::SIDEBAR_TRANSPARENCY_STOPS.len() - 1)
+                    } else {
+                        step.saturating_sub(1)
+                    };
+                    self.set_sidebar_transparency(Some(super::SIDEBAR_TRANSPARENCY_STOPS[next]));
                 } else {
-                    (value - 5).max(0)
-                } as u8;
-                self.set_sidebar_transparency(Some(next));
+                    self.settings_adjust(setting, forward);
+                }
             }
             SettingControl::Segmented => {
                 let Some(labels) = setting.segmented_labels() else {

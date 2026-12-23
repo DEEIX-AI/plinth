@@ -629,6 +629,9 @@ impl App {
                     return;
                 }
                 self.config.ui_sidebar_vibrancy = Some(on);
+                if !on && self.settings.selected == Setting::SidebarTransparency {
+                    self.settings.selected = Setting::SidebarVibrancy;
+                }
             }
             Setting::AppMenuButton => self.config.ui_menu_button = Some(on),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar = Some(on),

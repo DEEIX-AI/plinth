@@ -34,10 +34,16 @@ impl App {
     pub(in crate::app) fn window_cursor_moved(&mut self, x: f32, y: f32, under_cursor: bool) {
         if !under_cursor {
             self.pointer.mouse = (x, y);
-            if self.settings.standalone
-                && let Drag::SidebarTransparency { track, .. } = self.pointer.drag
-            {
-                self.drag_sidebar_transparency(track, x);
+            if self.settings.standalone {
+                match self.pointer.drag {
+                    Drag::SidebarTransparency { track, .. } => {
+                        self.drag_sidebar_transparency(track, x);
+                    }
+                    Drag::SettingSlider { setting, track, .. } => {
+                        self.drag_setting_slider(setting, track, x);
+                    }
+                    _ => {}
+                }
             }
             self.cursor_left();
             return;
