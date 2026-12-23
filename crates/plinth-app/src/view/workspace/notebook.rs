@@ -21,7 +21,7 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
 
 /// 工作区切换、统一搜索和新建菜单位于侧栏首行。
 pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
-    let Some(root) = app.editor.root() else {
+    let Some(root) = app.sidebar_root() else {
         return;
     };
     let p = &app.palette;
@@ -38,7 +38,7 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
             .find_by_path(root)
             .map(|w| w.name.clone())
             .unwrap_or_else(|| plinth_editor::display_name(root).into_owned());
-        let raw_name = match app.editor.workspace.as_ref() {
+        let raw_name = match app.sidebar_tree() {
             Some(ws) if !ws.extra_folders().is_empty() => {
                 ws.alias().map(str::to_owned).unwrap_or_else(|| {
                     t!(
@@ -210,9 +210,7 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
         .and_then(|d| d.path.as_deref());
     let selected_tree_dir = (app.focus == crate::app::Focus::Tree)
         .then(|| {
-            app.editor
-                .workspace
-                .as_ref()
+            app.sidebar_tree()
                 .and_then(|ws| ws.selected_entry())
                 .filter(|e| e.kind == plinth_editor::EntryKind::Dir)
                 .map(|e| e.path.as_path())
@@ -524,10 +522,7 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
     );
     let label = ellipsize(
         frame,
-        app.panels.sidebar.parent_tree.as_ref().map_or_else(
-            || t!("workspace-notebook-open-folder"),
-            |tree| tree.name.as_str(),
-        ),
+        t!("workspace-notebook-open-folder"),
         app.fonts.ui,
         (open.w - 40.0).max(0.0),
     );

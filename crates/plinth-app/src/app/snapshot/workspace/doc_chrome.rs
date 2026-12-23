@@ -384,6 +384,14 @@ fn writing_window_browses_siblings_without_registering_a_workspace() {
     press(&mut app, button);
     app.wait_for_markdown();
     shoot(&mut app, "file-parent");
+    assert!(app.notebook_sidebar());
+    assert!(app.panels.sidebar.navigation.folder_menu.w > 0.0);
+    assert!(app.panels.sidebar.navigation.search.w > 0.0);
+    assert!(app.panels.sidebar.navigation.new_menu.w > 0.0);
+    assert!(app.panels.sidebar.navigation.explorer_bar.h > 0.0);
+    assert!(app.panels.sidebar.navigation.view_mode.w > 0.0);
+    assert!(app.panels.sidebar.navigation.settings.w > 0.0);
+    assert_eq!(app.panels.sidebar.navigation.open_folder.w, 0.0);
     assert!(app.layout.tree.h > 0.0);
     assert_eq!(app.sidebar_tree().unwrap().root, dir);
     assert_eq!(
@@ -412,6 +420,57 @@ fn writing_window_browses_siblings_without_registering_a_workspace() {
     );
     select(&mut app, "周末计划.md");
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&other));
+    // 独立窗口文件树右键菜单：隐藏会写会话的置顶项，禁用依赖工作区状态的条目，保留改名等可用项。
+    fn find_item(
+        entries: &[crate::app::input::context_menu::MenuEntry],
+        target: MenuCommand,
+    ) -> Option<bool> {
+        use crate::app::input::context_menu::MenuEntry;
+        for entry in entries {
+            match entry {
+                MenuEntry::Item(cmd, enabled) if *cmd == target => return Some(*enabled),
+                MenuEntry::Submenu(_, _, children) => {
+                    if let Some(enabled) = find_item(children, target) {
+                        return Some(enabled);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    let entries = app.tree_menu_entries(Some(&other));
+    assert_eq!(find_item(&entries, MenuCommand::Rename), Some(true));
+    assert_eq!(find_item(&entries, MenuCommand::TreePinNote(true)), None);
+    assert_eq!(find_item(&entries, MenuCommand::TreePinNote(false)), None);
+    for disabled in [
+        MenuCommand::Delete,
+        MenuCommand::Cut,
+        MenuCommand::TreeMoveTo,
+        MenuCommand::TreeDuplicateNote,
+    ] {
+        assert_eq!(
+            find_item(&entries, disabled),
+            Some(false),
+            "{disabled:?} should be disabled in standalone sidebar"
+        );
+    }
+    // 切换平铺列表 / 文件树与默认工作区侧栏一致。
+    let view_mode = app.panels.sidebar.navigation.view_mode;
+    press(&mut app, view_mode);
+    paint(&mut app);
+    assert_eq!(
+        app.panels.sidebar.file_mode,
+        crate::app::workspace::SidebarFileMode::FlatList
+    );
+    assert!(!app.panels.sidebar.flat_notes.items.is_empty());
+    let view_mode = app.panels.sidebar.navigation.view_mode;
+    press(&mut app, view_mode);
+    paint(&mut app);
+    assert_eq!(
+        app.panels.sidebar.file_mode,
+        crate::app::workspace::SidebarFileMode::Tree
+    );
     app.save_session();
     assert!(app.state.session_for(&dir).is_none());
     assert!(app.state.last.is_none());

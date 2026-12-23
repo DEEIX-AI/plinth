@@ -46,12 +46,9 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     if app.writing_workspace() {
-        if app.editor.root().is_none() {
+        if !app.notebook_sidebar() {
             super::notebook::draw_top_tools(app, frame);
             super::notebook::draw_empty_sidebar(app, frame);
-            if app.panels.sidebar.parent_tree.is_some() && app.layout.tree.h > 0.0 {
-                draw_tree(app, frame);
-            }
             return;
         }
         super::notebook::draw_top_tools(app, frame);

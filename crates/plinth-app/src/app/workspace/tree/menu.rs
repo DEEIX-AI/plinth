@@ -22,13 +22,16 @@ impl App {
 
     /// 返回右键点中文件树时的菜单项；`path` 为 `None` 时作用于根目录。
     pub(in crate::app) fn tree_menu_entries(&mut self, path: Option<&Path>) -> Vec<MenuEntry> {
-        if path.is_some()
-            && self
-                .editor
-                .workspace
-                .as_ref()
-                .is_some_and(|w| w.multi_selected())
-        {
+        let has_workspace = self.editor.workspace.is_some();
+        let mut menu = self.raw_tree_menu_entries(path);
+        if !has_workspace {
+            disable_workspace_only_tree_entries(&mut menu);
+        }
+        menu
+    }
+
+    fn raw_tree_menu_entries(&mut self, path: Option<&Path>) -> Vec<MenuEntry> {
+        if path.is_some() && self.sidebar_tree().is_some_and(|w| w.multi_selected()) {
             let mut menu = tree_selection_menu(self.tree_selected_files().len());
             if !cfg!(target_arch = "wasm32") && self.tree_selected_markdown_files().len() >= 2 {
                 let insert_at = menu
@@ -44,10 +47,9 @@ impl App {
         }
 
         // 目录自己的一行和空白处一样：不能改名、剪切、删除。
-        let folder =
-            path.filter(|p| (self.editor.workspace.as_ref()).is_some_and(|ws| ws.is_folder_row(p)));
+        let folder = path.filter(|p| self.sidebar_tree().is_some_and(|ws| ws.is_folder_row(p)));
         let kind = path.filter(|_| folder.is_none()).and_then(|p| {
-            let ws = self.editor.workspace.as_ref()?;
+            let ws = self.sidebar_tree()?;
             ws.row_of(p).map(|i| ws.rows()[i].kind).or_else(|| {
                 ws.folder_of(p)
                     .is_some_and(|f| f != p)
@@ -63,7 +65,13 @@ impl App {
             })
         });
         let can_paste = self.can_paste_into_tree();
-        let pinned = kind.map(|_| path.is_some_and(|p| self.is_note_pinned(p)));
+        // 独立文档窗口的父目录树不注册为工作区，不提供会写入会话的置顶项。
+        let pinned = kind.and_then(|_| {
+            self.editor
+                .workspace
+                .as_ref()
+                .map(|_| path.is_some_and(|p| self.is_note_pinned(p)))
+        });
         if self.notebook_sidebar()
             && self.effective_tree_menu_style() == plinth_config::TreeMenuStyle::NoteFirst
             && kind == Some(EntryKind::File)
@@ -74,12 +82,7 @@ impl App {
             let can_export = !cfg!(target_arch = "wasm32")
                 && !is_image_or_svg
                 && path.is_some_and(plinth_preview::markdown::is_markdown);
-            return notebook_note_first_file_menu(
-                can_paste,
-                is_image_or_svg,
-                can_export,
-                pinned.unwrap_or(false),
-            );
+            return notebook_note_first_file_menu(can_paste, is_image_or_svg, can_export, pinned);
         }
         let mut menu = if self.notebook_sidebar() {
             notebook_tree_menu(kind, can_paste, pinned)
@@ -137,20 +140,14 @@ impl App {
 
     /// 执行文件树菜单中的命令 `command`；`path` 为右键点中的项，`None` 表示根目录。
     pub(in crate::app) fn run_tree_command(&mut self, command: MenuCommand, path: Option<PathBuf>) {
-        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+        let Some(root) = self.sidebar_root().map(Path::to_path_buf) else {
             return;
         };
         let target = path.clone().unwrap_or_else(|| root.clone());
 
         // 选中了多项时（菜单只有这几项）作用于选中的各项。
-        if path.is_some()
-            && self
-                .editor
-                .workspace
-                .as_ref()
-                .is_some_and(|w| w.multi_selected())
-        {
-            let selection = self.editor.workspace.as_ref().map(|w| w.selection());
+        if path.is_some() && self.sidebar_tree().is_some_and(|w| w.multi_selected()) {
+            let selection = self.sidebar_tree().map(|w| w.selection());
             let selection = selection.unwrap_or_default();
             match command {
                 MenuCommand::OpenFiles => self.open_tree_selection(),
@@ -244,11 +241,9 @@ impl App {
             MenuCommand::NewFile | MenuCommand::NewFolder => {
                 if path.is_some()
                     && self
-                        .editor
-                        .workspace
-                        .as_ref()
+                        .sidebar_tree()
                         .is_some_and(|ws| ws.row_of(&target).is_none())
-                    && let Some(ws) = &mut self.editor.workspace
+                    && let Some(ws) = self.sidebar_tree_mut()
                 {
                     ws.reveal(&target);
                 }
@@ -297,11 +292,9 @@ impl App {
             MenuCommand::Rename => {
                 if path.is_some()
                     && self
-                        .editor
-                        .workspace
-                        .as_ref()
+                        .sidebar_tree()
                         .is_some_and(|ws| ws.row_of(&target).is_none())
-                    && let Some(ws) = &mut self.editor.workspace
+                    && let Some(ws) = self.sidebar_tree_mut()
                 {
                     ws.reveal(&target);
                 }
@@ -542,7 +535,7 @@ fn notebook_note_first_file_menu(
     can_paste: bool,
     is_image_or_svg: bool,
     can_export: bool,
-    pinned: bool,
+    pinned: Option<bool>,
 ) -> Vec<MenuEntry> {
     use crate::app::export::ExportFormat;
     use MenuCommand::*;
@@ -593,7 +586,10 @@ fn notebook_note_first_file_menu(
         file_ops.push(Item(CopyImagePixels, true));
     }
 
-    let mut menu = vec![Item(TreePinNote(!pinned), true)];
+    let mut menu = Vec::new();
+    if let Some(is_pinned) = pinned {
+        menu.push(Item(TreePinNote(!is_pinned), true));
+    }
     if !cfg!(target_arch = "wasm32") {
         menu.push(Item(OpenInStandaloneWindow, true));
     }
@@ -618,4 +614,23 @@ fn notebook_note_first_file_menu(
         Submenu(t!("menu-tree-file-ops-group").to_owned(), None, file_ops),
     ]);
     menu
+}
+
+/// 独立文档窗口的父目录树不注册为工作区；禁用仍依赖 `editor.workspace` 的文件树操作，
+/// 避免用户点击到静默无效的菜单项。
+fn disable_workspace_only_tree_entries(entries: &mut [MenuEntry]) {
+    use MenuCommand::*;
+    for entry in entries {
+        match entry {
+            MenuEntry::Item(
+                Delete | Cut | Paste | TreeDuplicateNote | TreeMoveTo | NewBase | TreeMergeNotes
+                | FindInFolder,
+                enabled,
+            ) => {
+                *enabled = false;
+            }
+            MenuEntry::Submenu(_, _, children) => disable_workspace_only_tree_entries(children),
+            _ => {}
+        }
+    }
 }

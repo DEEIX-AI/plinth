@@ -582,7 +582,7 @@ impl App {
     pub(crate) fn moved_elsewhere(&mut self, from: &Path, to: &Path) {
         // 发起移动的窗口已搬迁过历史，广播只刷新各窗口状态。
         self.refresh_moved_paths(from, to);
-        if let Some(ws) = self.editor.workspace.as_mut()
+        if let Some(ws) = self.sidebar_tree_mut()
             && ws.refresh_paths(&[from.to_path_buf(), to.to_path_buf()])
         {
             self.relayout();

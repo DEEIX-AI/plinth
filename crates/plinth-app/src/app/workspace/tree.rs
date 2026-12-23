@@ -558,12 +558,7 @@ impl App {
     /// 递归展开或收起文件树里第 `index` 行的目录（`⌥` 单击），带动画：收起的目录展开到底，展开
     /// 的目录连同各级子目录一起收起。目录太多只展开了一部分时提示。
     pub(in crate::app) fn toggle_dir_recursively(&mut self, index: usize) {
-        let Some(entry) = self
-            .editor
-            .workspace
-            .as_ref()
-            .and_then(|w| w.rows().get(index))
-        else {
+        let Some(entry) = self.sidebar_tree().and_then(|w| w.rows().get(index)) else {
             return;
         };
         if entry.kind != EntryKind::Dir {
@@ -711,9 +706,7 @@ impl App {
 
         // 展开、收起的动画中其他行在移动；正在展开、收起的这一行不动，继续显示完整名称。
         let row = self.tree_row_at(y)?;
-        if self.notebook_sidebar()
-            && self.editor.workspace.as_ref()?.rows()[row].kind == EntryKind::Dir
-        {
+        if self.notebook_sidebar() && self.sidebar_tree()?.rows()[row].kind == EntryKind::Dir {
             return None;
         }
         match &self.panels.tree.motion {
@@ -973,15 +966,30 @@ impl App {
             .or(self.panels.sidebar.parent_tree.as_ref())
     }
 
-    pub(super) fn sidebar_tree_mut(&mut self) -> Option<&mut Workspace> {
+    pub(in crate::app) fn sidebar_tree_mut(&mut self) -> Option<&mut Workspace> {
         self.editor
             .workspace
             .as_mut()
             .or(self.panels.sidebar.parent_tree.as_mut())
     }
 
+    pub(crate) fn sidebar_root(&self) -> Option<&Path> {
+        self.sidebar_tree().map(|ws| ws.root.as_path())
+    }
+
+    pub(in crate::app) fn sidebar_folder_of(&self, path: &Path) -> Option<PathBuf> {
+        if let Some(root) = self.workspace_folder_of(path) {
+            return Some(root);
+        }
+        let tree = self.panels.sidebar.parent_tree.as_ref()?;
+        tree.folder_of(path).map(Path::to_path_buf).or_else(|| {
+            let canon = plinth_config::files::canonicalize(path).ok()?;
+            tree.folder_of(&canon).map(Path::to_path_buf)
+        })
+    }
+
     pub(crate) fn writing_tree(&self) -> bool {
-        self.notebook_sidebar() || self.panels.sidebar.parent_tree.is_some()
+        self.notebook_sidebar()
     }
 
     /// 在文件树里展开并选中当前文件。
@@ -1070,7 +1078,7 @@ impl App {
             Focus::Tree
         };
         self.bars.dismiss_prompt();
-        if self.editor.workspace.is_none() {
+        if self.sidebar_tree().is_none() {
             self.flash(plinth_i18n::t!("workspace-open-folder-first"));
             return;
         }
@@ -1086,7 +1094,12 @@ impl App {
         self.ensure_sidebar_open();
         let notebook = self.notebook_sidebar();
         let default_ext = self.default_file_extension().dot_ext();
-        let Some(ws) = self.editor.workspace.as_mut() else {
+        let Some(ws) = self
+            .editor
+            .workspace
+            .as_mut()
+            .or(self.panels.sidebar.parent_tree.as_mut())
+        else {
             return;
         };
 
@@ -1217,7 +1230,7 @@ impl App {
                 return;
             }
             self.wait_for_saves();
-            let Some(root) = self.workspace_folder_of(&old_path) else {
+            let Some(root) = self.sidebar_folder_of(&old_path) else {
                 self.finish_close_name_input(return_focus);
                 return;
             };
@@ -1226,14 +1239,14 @@ impl App {
             }) {
                 Ok(target) => {
                     if target != old_path
-                        && let Some(ws) = &mut self.editor.workspace
+                        && let Some(ws) = self.sidebar_tree_mut()
                     {
                         ws.relocated(&old_path, &target);
                     }
                     self.paths_moved(&old_path, &target);
                     self.ime.field_preedit.clear();
                     self.focus = return_focus;
-                    if let Some(index) = self.editor.workspace.as_ref().and_then(|w| w.selected) {
+                    if let Some(index) = self.sidebar_tree().and_then(|w| w.selected) {
                         self.scroll_tree_to(index, false);
                     }
                     self.relayout();
@@ -1255,7 +1268,7 @@ impl App {
             return;
         }
 
-        let Some(root) = self.workspace_folder_of(&entry.dir) else {
+        let Some(root) = self.sidebar_folder_of(&entry.dir) else {
             self.flash(plinth_i18n::t!("workspace-open-folder-first"));
             self.finish_close_name_input(entry.return_focus);
             return;
@@ -1288,7 +1301,7 @@ impl App {
     fn entry_created(&mut self, mut entry: NameInput, created: std::io::Result<PathBuf>) {
         match created {
             Ok(path) => {
-                if let Some(ws) = &mut self.editor.workspace {
+                if let Some(ws) = self.sidebar_tree_mut() {
                     ws.created(&path);
                     if let Some(index) = ws.selected {
                         self.scroll_tree_to(index, false);
@@ -1346,7 +1359,7 @@ impl App {
 
     /// 工作区文件树当前是否存在已展开的目录行。
     pub(crate) fn tree_has_expanded_folders(&self) -> bool {
-        self.editor.workspace.as_ref().is_some_and(|ws| {
+        self.sidebar_tree().is_some_and(|ws| {
             ws.rows()
                 .iter()
                 .any(|e| e.kind == EntryKind::Dir && e.expanded)
@@ -1359,7 +1372,7 @@ impl App {
             self.run_tree_tool(TreeTool::CollapseAll);
             return;
         }
-        let Some(ws) = &mut self.editor.workspace else {
+        let Some(ws) = self.sidebar_tree_mut() else {
             return;
         };
         let limited = ws.expand_all();
@@ -1377,7 +1390,7 @@ impl App {
             TreeTool::NewFile => self.start_new_entry(false),
             TreeTool::NewFolder => self.start_new_entry(true),
             TreeTool::Refresh => {
-                if let Some(ws) = &mut self.editor.workspace {
+                if let Some(ws) = self.sidebar_tree_mut() {
                     ws.refresh();
                     self.panels.tree.motion = None;
                     self.clamp_tree_scroll();
@@ -1386,7 +1399,7 @@ impl App {
                 self.picker_invalidate();
             }
             TreeTool::CollapseAll => {
-                if let Some(ws) = &mut self.editor.workspace {
+                if let Some(ws) = self.sidebar_tree_mut() {
                     ws.collapse_all();
                     self.panels.tree.motion = None;
                     self.panels.tree.scroll = 0.0;

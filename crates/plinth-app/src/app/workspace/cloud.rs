@@ -41,6 +41,7 @@ impl App {
             && (self.sidebar_open() || self.panels.sidebar.peek)
             && self.panels.sidebar.view == crate::layout::SidebarView::Files
             && self.notebook_sidebar()
+            && self.editor.root().is_some()
             && !self.sidebar_flat_list()
     }
 
