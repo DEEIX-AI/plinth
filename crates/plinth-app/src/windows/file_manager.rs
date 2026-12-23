@@ -11,11 +11,6 @@
 //!   仅在默认处理器确实是系统资源管理器时调用 `explorer /select,`，对已知第三方管理器使用
 //!   其定位参数，对其他第三方管理器改为通过 `ShellExecuteExW` 打开父目录，避免跳回系统资源管理器。
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "只访问本机：调用本机默认文件管理器"
-)]
-
 use std::ffi::OsString;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -126,6 +121,10 @@ enum DefaultFileManager {
 /// # Errors
 ///
 /// 后台并发线程已满或无法创建后台线程时返回 `io::Error`。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：判断本地路径是否存在或为目录"
+)]
 pub fn open_path_in_default_app(path: &Path) -> io::Result<()> {
     let path = path.to_path_buf();
     spawn_worker(move || {
@@ -235,6 +234,10 @@ fn open_folder_blocking(dir: &Path) {
     }
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：判断本地路径是否存在或为目录"
+)]
 fn reveal_blocking(normalized: &Path) {
     if !normalized.exists() {
         let folder = normalized.parent().unwrap_or(normalized);

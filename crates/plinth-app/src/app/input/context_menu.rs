@@ -349,9 +349,6 @@ pub enum MenuCommand {
     Font(usize),
     /// 外观页推荐字体菜单项，携带稳定字族名与所在分组（用于试排示例与下载状态）。
     QuickFont(&'static str, FontFilter),
-    /// 设置中字体菜单「后备字体」中的一项，参数同 [`MenuCommand::Font`]：加入或移出字体列表。
-    #[allow(dead_code)]
-    FallbackFont(usize),
     IndentUsingSpaces,
     IndentUsingTabs,
     /// 缩进宽度：空格缩进时为空格数，制表符缩进时为一个 Tab 占的列数。
@@ -756,7 +753,7 @@ impl MenuCommand {
             | MenuCommand::ContentWidthFull
             | MenuCommand::ParagraphSpacing(Some(_))
             | MenuCommand::FirstLineIndent(_) => "",
-            MenuCommand::Font(_) | MenuCommand::FallbackFont(_) => "",
+            MenuCommand::Font(_) => "",
             MenuCommand::NewWindow => t!("cmd-new-window"),
             MenuCommand::PastePlain => t!("menu-paste-plain"),
             MenuCommand::CopyMarkdown => t!("cmd-markdown-copy"),

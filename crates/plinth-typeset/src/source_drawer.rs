@@ -504,7 +504,9 @@ impl Cx<'_, '_> {
         if preview.is_none() && !fallback {
             return 0.0;
         }
-        let drawer = self.drawer.take().unwrap();
+        let Some(drawer) = self.drawer.take() else {
+            return 0.0;
+        };
         let gap = (self.base * 0.75).round();
         let (mut target, _) = self.drawer_box(&drawer, None, (x, bottom + gap, width), out);
         target.preview_rect = preview;

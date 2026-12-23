@@ -400,15 +400,15 @@ pub(super) fn tick_slider(
     let dragging = app.slider_dragging(setting);
     paint_macos_slider_thumb(frame, knob_x, track_cy, dragging, p.dark, clip);
 
-    let editing = matches!(&app.settings.editing, Some((s, _)) if *s == setting);
-    if editing {
+    if let Some((editing_setting, mut field)) = app.settings.editing.take_if(|(s, _)| *s == setting)
+    {
         let box_h = 22.0_f32.min(rect.h);
         let box_y = (track_cy - box_h / 2.0).clamp(rect.y, rect.bottom() - box_h);
         let box_rect = Rect::new(parts.value.x, box_y, parts.value.w, box_h);
-        frame.rect_clipped(box_rect, p.accent, 6.0, clip);
-        frame.rect_clipped(box_rect.inset(1.0, 1.0), p.editor_bg, 5.0, clip);
+        let (accent, editor_bg) = (app.palette.accent, app.palette.editor_bg);
+        frame.rect_clipped(box_rect, accent, 6.0, clip);
+        frame.rect_clipped(box_rect.inset(1.0, 1.0), editor_bg, 5.0, clip);
         let focused = app.focus == Focus::Setting;
-        let (editing_setting, mut field) = app.settings.editing.take().expect("刚刚判断过在编辑");
         let caret = frame.within(clip, |frame| {
             draw_bar_field_sized(
                 app,

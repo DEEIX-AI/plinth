@@ -185,7 +185,6 @@ pub fn dmg(signed: Option<&Path>, output: Option<&Path>) -> Result<(), String> {
 
     let release = root().join("target/release");
     let io = |e: std::io::Error| e.to_string();
-    let bundle = release.join("bundle");
 
     let (app, version) = match signed {
         Some(app) => {
@@ -205,7 +204,9 @@ pub fn dmg(signed: Option<&Path>, output: Option<&Path>) -> Result<(), String> {
     // dmg：先做一个可写的空白镜像，挂载后放入内容、写好窗口布局；卸载后压到最小，
     // 再转成压缩的只读镜像。窗口布局里的背景图要按挂载着的卷上的文件编号来指，所以不能事先像
     // 普通文件那样放好再整个做成镜像。
-    let work = bundle.join("dmg-work");
+    // 在系统临时目录挂载与校验，避免外接卷缺少 diskimagesiod 访问权限导致 hdiutil 失败。
+    let work = std::env::temp_dir().join(format!("plinth-dmg-work-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).map_err(io)?;
     let background = work.join("background.tiff");
     dmg_background(&work, &background)?;
@@ -255,16 +256,18 @@ pub fn dmg(signed: Option<&Path>, output: Option<&Path>) -> Result<(), String> {
     if let Some(parent) = image.parent() {
         std::fs::create_dir_all(parent).map_err(io)?;
     }
-    let _ = std::fs::remove_file(&image);
+    let staged = work.join("final.dmg");
     // LZFSE 压缩：macOS 10.11 起支持（plinth 要求 11），比 zlib 解压快、压缩率也更高。
     run(Command::new("hdiutil")
         .args(["convert", "-quiet", "-format", "ULFO", "-o"])
-        .arg(&image)
+        .arg(&staged)
         .arg(&writable))?;
-    std::fs::remove_dir_all(&work).map_err(io)?;
     run(Command::new("hdiutil")
         .args(["verify", "-quiet"])
-        .arg(&image))?;
+        .arg(&staged))?;
+    let _ = std::fs::remove_file(&image);
+    std::fs::copy(&staged, &image).map_err(io)?;
+    std::fs::remove_dir_all(&work).map_err(io)?;
 
     let size = std::fs::metadata(&image).map_err(io)?.len() as f64 / 1_048_576.0;
     println!("{}", app.display());

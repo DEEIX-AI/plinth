@@ -621,11 +621,6 @@ impl App {
                         }
                     }
                 }
-                MenuCommand::FallbackFont(i) => {
-                    if let Some(family) = plinth_render::installed_fonts().get(i) {
-                        self.settings_toggle_fallback_font(setting, &family.name);
-                    }
-                }
                 _ => {}
             },
             MenuTarget::Shortcut(action) => match command {
