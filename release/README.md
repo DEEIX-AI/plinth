@@ -105,13 +105,15 @@ Keep `main` protected against deletion and force pushes. Require the push CI che
 
 [Release](../.github/workflows/release.yml) queues [Sync website](../.github/workflows/release-sync-website.yml) on protected `main` with the verified tag and commit. A new stable release from `release/*` waits for promotion. Eligible prereleases can refresh the editor without moving `main`. Artifact builds, drafts, GitHub-only releases, existing-tag runs and failed verification never trigger this dispatch.
 
-The separate run checks the `website` deployment policy before building the browser editor from the tagged commit without website credentials. The write job uses tooling from protected `main`. It rechecks the tag, source archive, active releases and public download routes before staging files. Each route must serve the expected size or redirect to the exact GitHub release asset.
+The separate run verifies the tag, source archive and active releases with tooling from protected `main`, then sends a `plinth-release` event with the tag and commit to the website repository. This repository holds no write access to the website. Without a dispatch token the run only verifies the release and the website picks it up on its daily sync.
 
-The newest eligible release supplies `public/wasm`, including `LICENSE`, `NOTICE` and `SOURCE.txt`. Only the latest stable updates the fallback version, publication time and asset sizes in `src/lib/releases.ts`. It also supplies `content/changelog.en.md` and `content/changelog.zh-CN.md` from the same tagged commit so an offline build can still show the correct release notes. A stable hotfix can refresh downloads while a newer Beta keeps its editor.
+The website repository does the rest in its own **Sync Plinth release** workflow. It loads the same verification code from Plinth's protected `main`, rechecks the release and the public download routes, builds the browser editor from the release's source archive together with its site changes in `public/wasm/site-demo/`, and commits the result to its `main`. Each route must serve the expected size or redirect to the exact GitHub release asset.
 
-A push to the website's `main` triggers its separate Cloudflare deployment. Check the sync run, website commit and deployment result. Verify `/downloads`, `/zh/downloads` and `/wasm/SOURCE.txt` on the deployed site. The download pages are generated at build time. If a retry has no file changes, it makes no commit and triggers no deployment.
+The newest eligible release supplies `public/wasm`, including `LICENSE`, `NOTICE` and `SOURCE.txt`. The site's description of its own changes below the source link is kept. Only the latest stable updates the fallback version, publication time and asset sizes in `src/lib/releases.ts`. It also supplies `content/changelog.en.md` and `content/changelog.zh-CN.md` from the same tagged commit, so keep every published version in `docs/changelog/`. A stable hotfix can refresh downloads while a newer Beta keeps its editor.
 
-For a sync retry, dispatch **Sync website** on protected `main` with `release_tag` and the approved `expected_sha`. If only deployment failed, retry the website deployment for the synced commit. Leave the publisher alone.
+Deploy the website after the sync commit lands, then verify `/downloads`, `/zh/downloads` and `/wasm/SOURCE.txt`. The download pages are generated at build time. If a sync has no file changes, it makes no commit.
+
+To retry, run **Sync Plinth release** in the website repository with the tag, or dispatch **Sync website** here on protected `main` with `release_tag` and the approved `expected_sha`. Leave the publisher alone.
 
 - For the latest stable release, verify the published checksums and run `node release/windows/scoop.mjs --version "$version" --checksums /path/to/SHA256SUMS`. The manifest requires both CPU architectures from 0.0.11 onward. Verify both hashes and the license for the exact version, then run `node release/windows/scoop.mjs --check`. Submit the updated [manifest](../bucket/plinth.json) through the normal contribution process.
 
@@ -150,7 +152,7 @@ New builds sign only with C. A and B clients need one manual installation. Prese
 | `release/CHECKLIST.md` | Ordered steps for a stable release |
 | `.github/workflows/release.yml` | Entry point (`v*` tag push or manual dispatch): prepare, platform builds, and publication from the same repository |
 | `.github/workflows/release-{prepare,macos,linux,windows}.yml` | Reusable jobs called by `release.yml` |
-| `.github/workflows/release-sync-website.yml` | Verified website sync, automatically dispatched with manual retries |
+| `.github/workflows/release-sync-website.yml` | Verifies a release and notifies the website repository, automatically dispatched with manual retries |
 | `.github/workflows/ci.yml` | Read-only PR checks and full push, nightly or manual CI |
 | `.github/workflows/rerun-shortage.yml` | Reruns CI and Release jobs cancelled for lack of a hosted runner |
 | `.github/actions/build-setup/` | Shared source check and Rust toolchain setup |
@@ -158,7 +160,7 @@ New builds sign only with C. A and B clients need one manual installation. Prese
 | `release/linux/` | `baseline.{env,sh}`, `verify-baseline.sh` (`glibc >= 2.28`), `target.sh`, `package.sh` (AppImage, deb), `rpm/`, `arch/`, desktop entry, AppRun |
 | `release/windows/` | `package.ps1` (NSIS, MSI, portable zip), `sign.ps1`, `verify.ps1`, installer templates, `scoop.mjs` |
 | `release/build.sh` | Shared release build with compiler path remapping for native and web targets |
-| `release/web/` | Browser editor build and website sync. A website retry for the historical `v0.1.0` tag uses that tag’s original build script. |
+| `release/web/` | Browser editor build and the website sync code that the website repository runs |
 | `release/common/` | Shared release planning, signing and publication |
 | `release/distribution/` | Public GitHub downloads, active feed verification and R2 mirroring |
 | `release/common/legacy-stable/` | Six signed responses copied byte for byte into stable releases |
@@ -166,7 +168,7 @@ New builds sign only with C. A and B clients need one manual installation. Prese
 
 ## Release environments
 
-Use protected GitHub Actions environments with branch and tag restrictions. Keep production credentials out of repository-level CI. The caller must pass the named signing secret to each reusable workflow. Its value comes from the job’s signing environment. Keep the early signer check even for artifact-only builds because a required input can still resolve to an empty string. The publisher writes release assets. The promotion job uses the repository token to report statuses and advance the branch without checking out code or reading signing credentials. Configure the website token only in the website environment.
+Use protected GitHub Actions environments with branch and tag restrictions. Keep production credentials out of repository-level CI. The caller must pass the named signing secret to each reusable workflow. Its value comes from the job’s signing environment. Keep the early signer check even for artifact-only builds because a required input can still resolve to an empty string. The publisher writes release assets. The promotion job uses the repository token to report statuses and advance the branch without checking out code or reading signing credentials. Configure the website dispatch token only in the website environment.
 
 | Environment | Setting | Purpose |
 | --- | --- | --- |
@@ -174,14 +176,14 @@ Use protected GitHub Actions environments with branch and tag restrictions. Keep
 | `signing` | `SIGN_AND_NOTARIZE_*` or `APPLE_*` | Optional macOS signing and notarization. Without a configured provider the bundle is ad hoc signed. |
 | `signing` | `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | Optional PFX and password for Authenticode. |
 | `release` | Secret `CLOUDFLARE_API_TOKEN` and variables `CLOUDFLARE_ACCOUNT_ID`, `R2_BUCKET` | Optional mirror. With a token configured, both variables must be set. Use the same destination for recovery. |
-| `website` | Variable `PLINTH_SITE_REPO` | Set `owner/name` for the separate website repository. Omit `PLINTH_SITE_BRANCH` or set it to `main`, the deployment branch. |
-| `website` | Secret `PLINTH_WEBSITE_PUSH_TOKEN` | Grant Contents read/write only on the website repository. The identity must be allowed to push to its `main`. |
+| `website` | Variable `PLINTH_SITE_REPO` | Set `owner/name` for the separate website repository. |
+| `website` | Secret `PLINTH_SITE_DISPATCH_TOKEN` | Optional. A fine-grained token for the website repository alone with **Contents: read and write**, which GitHub requires to send a repository dispatch. Without it the website syncs daily. |
 
 ### Enable website sync
 
-1. Create the `website` environment in the public Plinth repository. Under **Selected branches and tags**, allow exactly the branch `main` and no tags. The workflow checks this before requesting the environment.
-2. Set the destination and a new scoped credential in that environment only. Remove and revoke the previous repository-level `PLINTH_SITE_SYNC_TOKEN` after checking its consumers. Keep the new name out of repository and organization secrets.
-3. Confirm the reviewed workflow is on the default branch and on protected `main` through normal stable promotion. The old workflow does not accept `expected_sha`. Wait for promotion before syncing a prerelease or retrying a sync. Never advance `main` solely to deploy the website.
+1. In the website repository, keep `.github/workflows/sync-plinth-release.yml` on `main` and allow Actions to push to `main`. It needs no secrets: it reads public Plinth data with its own token and pushes with `GITHUB_TOKEN`.
+2. In this repository, open the `website` environment (a release run creates it if missing). Under **Selected branches and tags**, allow exactly the branch `main` and no tags.
+3. Set `PLINTH_SITE_REPO` and, for immediate syncs, `PLINTH_SITE_DISPATCH_TOKEN` in that environment only. Remove the retired `PLINTH_WEBSITE_PUSH_TOKEN` and `PLINTH_SITE_SYNC_TOKEN` and revoke the tokens behind them.
 
 Do **not** change shipped platform identifiers (`io.github.loosand.plinth`, `iCloud.io.github.loosand.plinth`, Windows MSI `UpgradeCode` `613AD7CC-CBDD-5750-8C4F-4BEA3E98D506`) or the pinned update keys without a coordinated migration plan.
 

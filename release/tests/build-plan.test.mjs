@@ -258,37 +258,6 @@ test("PR checks cover licensing, embedded Markdown and all native update paths",
   }
 });
 
-test("website sync can rebuild both v0.1.0 and current tags", { skip: process.platform === "win32" }, t => {
-  const jobs = workflows(t)?.["sync-website"];
-  if (!jobs) return;
-  const tools = jobs.build.steps.find(s => s.id === "wasm-tools");
-  const build = jobs.build.steps.find(s => s.name === "Build plinth-web WASM bundle");
-  assert.equal(tools.env.RELEASE_TAG, "${{ inputs.release_tag }}");
-  assert.equal(build.env.BUILDER, "${{ steps.wasm-tools.outputs.builder }}");
-  const cwd = mkdtempSync(join(tmpdir(), "plinth web build-"));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const output = join(cwd, "outputs");
-  function run(tag) {
-    const env = { PATH: process.env.PATH, RELEASE_TAG: tag, RUNNER_TEMP: cwd, GITHUB_OUTPUT: output, GITHUB_WORKSPACE: cwd };
-    writeFileSync(output, "");
-    execFileSync("/bin/bash", ["-eo", "pipefail", "-c", tools.run], { cwd, env, stdio: "pipe" });
-    const values = Object.fromEntries(readFileSync(output, "utf8").trim().split("\n").map(row => row.split("=")));
-    assert.equal(values.version, "0.2.130");
-    return execFileSync("/bin/bash", ["-eo", "pipefail", "-c", build.run],
-      { cwd, env: { ...env, BUILDER: values.builder }, encoding: "utf8" }).trim();
-  }
-  function layout(reader, builder) {
-    for (const file of [reader, builder]) mkdirSync(dirname(join(cwd, file)), { recursive: true });
-    writeFileSync(join(cwd, reader), 'console.log("0.2.130");');
-    writeFileSync(join(cwd, builder), 'test "$1" = "$RUNNER_TEMP/plinth-wasm" || exit 2\necho "$0"\n');
-  }
-  layout("release/common/sync-website.mjs", "scripts/build-web.sh");
-  assert.equal(run("v0.1.0"), "scripts/build-web.sh");
-  assert.throws(() => run("v0.1.1"));
-  layout("release/web/sync.mjs", "release/web/build.sh");
-  assert.equal(run("v0.1.1"), "release/web/build.sh");
-});
-
 test("public pull requests run read-only CI and releases use protected jobs", t => {
   const flows = workflows(t, true);
   if (!flows) return;
@@ -357,65 +326,49 @@ test("public pull requests run read-only CI and releases use protected jobs", t 
   assert.match(website.steps[0].run, /-f "expected_sha=\$SOURCE_SHA"/);
   const site = flows["sync-website"];
   assert.deepEqual(Object.keys(events(site)), ["workflow_dispatch"]);
-  const { build, sync } = site.jobs;
-  assert.ok(build, "Tagged source must build outside the website environment");
-  assert.equal(build.environment, undefined);
-  assert.doesNotMatch(JSON.stringify(site), /secrets\.PLINTH_SITE_SYNC_TOKEN/);
-  assert.ok(JSON.stringify(site).includes("secrets.PLINTH_WEBSITE_PUSH_TOKEN"));
-  assert.match(build.steps.find(s => s.id === "resolve").run, /checkWebsiteEnvironment/);
-  assert.doesNotMatch(JSON.stringify(build), /PLINTH_SITE_SYNC_TOKEN|PLINTH_SITE_REPO/);
-  assert.equal(sync.environment, "website");
-  assert.equal(sync.needs, "build");
-  assert.equal(build.steps.find(s => s.id === "tagged").with.ref, "${{ steps.resolve.outputs.sha }}");
-  assert.equal(sync.steps.find(s => s.id === "guard").env.SOURCE_SHA, "${{ needs.build.outputs.sha }}");
-  assert.equal(build.steps.find(s => s.id === "resolve").env.EXPECTED_SHA, "${{ inputs.expected_sha }}");
-  for (const job of [build, sync]) {
-    assert.match(job.if, /github.ref_protected && github.ref == 'refs\/heads\/main'/);
-  }
-  const afterCheckout = sync.steps.findIndex(s => s.with?.token === "${{ secrets.PLINTH_WEBSITE_PUSH_TOKEN }}");
-  assert.ok(afterCheckout >= 0 && afterCheckout < sync.steps.findIndex(s => s.id === "guard"));
-  const archives = build.steps.find(step => step.run?.includes("changelog.en.md"));
-  assert.equal(archives.env.RELEASE_TAG, "${{ inputs.release_tag }}");
-  assert.equal(archives.env.SOURCE_SHA, "${{ steps.resolve.outputs.sha }}");
-  for (const path of ["docs/changelog/en.md", "docs/changelog/zh-CN.md", "CHANGELOG.md", "CHANGELOG.zh-CN.md"]) {
-    assert.ok(archives.run.includes(`=${path}\n`));
-  }
-  for (const name of ["LICENSE", "NOTICE", "$en", "$zh"]) {
-    assert.ok(archives.run.includes(`git show "$SOURCE_SHA:${name}"`));
-  }
-  assert.match(sync.steps.find(s => s.id === "guard").run, /prepareWebsite/);
-  assert.match(sync.steps.at(-1).run, /git add --pathspec-from-file="\$RUNNER_TEMP\/website-files"/);
-  const artifact = build.steps.find(s => s.uses?.startsWith("actions/upload-artifact@"));
-  const input = sync.steps.find(s => s.uses?.startsWith("actions/download-artifact@"));
-  assert.equal(artifact.with.name, input.with.name);
-  assert.doesNotMatch(JSON.stringify(sync.steps), /build-web|release\/web\/build|cargo install|refs\/tags/);
-  assert.deepEqual(sync.concurrency, { group: "release-sync-website", "cancel-in-progress": false });
-  assert.match(site.jobs.sync.if, /github.repository == 'DEEIX-AI\/plinth'/);
+  assert.deepEqual(site.permissions, { contents: "read" });
+  assert.deepEqual(Object.keys(site.jobs), ["notify"]);
+  const notify = site.jobs.notify;
+  assert.match(notify.if, /github.repository == 'DEEIX-AI\/plinth'/);
+  assert.match(notify.if, /github.ref_protected && github.ref == 'refs\/heads\/main'/);
+  assert.equal(notify.environment, "website");
+  assert.equal(notify.steps[0].with["persist-credentials"], false);
+  const resolve = notify.steps.find(s => s.id === "resolve");
+  assert.match(resolve.run, /websiteRelease/);
+  assert.equal(resolve.env.EXPECTED_SHA, "${{ inputs.expected_sha }}");
+  // The website repository builds and writes its own files; this repository only sends the event.
+  const serialized = JSON.stringify(site);
+  assert.doesNotMatch(serialized, /PLINTH_WEBSITE_PUSH_TOKEN|PLINTH_SITE_SYNC_TOKEN|cargo|build\.sh|git push/);
+  const dispatch = notify.steps.at(-1);
+  assert.equal(dispatch.env.GH_TOKEN, "${{ secrets.PLINTH_SITE_DISPATCH_TOKEN }}");
+  assert.equal(dispatch.env.SOURCE_SHA, "${{ steps.resolve.outputs.sha }}");
 });
 
-test("website checkout requires a separate repository, main branch and environment token", t => {
+test("website dispatch needs a separate repository and skips without a token", t => {
   const flows = workflows(t);
   if (!flows) return;
-  const step = flows["sync-website"].sync.steps.find(s => s.id === "destination");
-  const dir = mkdtempSync(join(tmpdir(), "plinth-website-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const output = join(dir, "outputs");
-  const run = overrides => spawnSync("/bin/bash", ["-eo", "pipefail", "-c", step.run], {
+  const step = flows["sync-website"].notify.steps.at(-1);
+  const run = overrides => spawnSync("/bin/bash", ["-eo", "pipefail", "-c", `gh() { echo "gh $*"; }\n${step.run}`], {
     encoding: "utf8", env: {
-      PATH: process.env.PATH, GITHUB_REPOSITORY: "org/source", GITHUB_OUTPUT: output,
-      HAS_TOKEN: "true", SITE_REPO: "org/site", ...overrides,
+      PATH: process.env.PATH, GITHUB_REPOSITORY: "org/source", GITHUB_STEP_SUMMARY: "/dev/null",
+      GH_TOKEN: "token", SITE_REPO: "org/site", RELEASE_TAG: "v0.1.0", SOURCE_SHA: "a".repeat(40), ...overrides,
     },
   });
-  for (const invalid of [
-    { HAS_TOKEN: "false" }, { SITE_REPO: "" }, { SITE_REPO: "ORG/Source" }, { SITE_REPO: "org/site/extra" },
-    { SITE_BRANCH: "dev" }, { SITE_REPO: "org/site\nsite_branch=dev" },
-  ]) {
-    assert.notEqual(run(invalid).status, 0);
-    assert.ok(!existsSync(output));
+  for (const unset of [{ GH_TOKEN: "" }, { SITE_REPO: "" }]) {
+    const skipped = run(unset);
+    assert.equal(skipped.status, 0, skipped.stderr);
+    assert.doesNotMatch(skipped.stdout, /gh api/);
+    assert.match(skipped.stdout, /daily sync/);
   }
-  const valid = run({});
-  assert.equal(valid.status, 0, valid.stderr);
-  assert.equal(readFileSync(output, "utf8"), "site_repo=org/site\nsite_branch=main\n");
+  for (const invalid of [{ SITE_REPO: "ORG/Source" }, { SITE_REPO: "org/site/extra" }, { SITE_REPO: "org/site\nx=y" }]) {
+    const rejected = run(invalid);
+    assert.notEqual(rejected.status, 0);
+    assert.doesNotMatch(rejected.stdout, /gh api/);
+  }
+  const sent = run({});
+  assert.equal(sent.status, 0, sent.stderr);
+  assert.match(sent.stdout, /gh api --method POST repos\/org\/site\/dispatches -f event_type=plinth-release/);
+  assert.match(sent.stdout, /client_payload\[tag\]=v0.1.0 -f client_payload\[sha\]=a{40}/);
 });
 
 test("publication follows the source distribution policy and required PR checks have producers", t => {

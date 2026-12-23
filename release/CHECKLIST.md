@@ -104,7 +104,7 @@ Open the release page and check that the source link resolves to `$sha`.
 
 ## 6. Website, Scoop and cleanup
 
-1. **Website.** Check the **Release · Sync website** run that the release queued. It currently fails at **Resolve published source** because the `website` environment does not exist. Until it is set up as described in [enable website sync](README.md#enable-website-sync), update the website by hand and check `/downloads`, `/zh/downloads` and `/wasm/SOURCE.txt`.
+1. **Website.** The release queues **Release · Sync website**, which notifies the website repository. Check its **Sync Plinth release** run and the commit it pushed, deploy the website, then check `/downloads`, `/zh/downloads` and `/wasm/SOURCE.txt`. Without a dispatch token the website syncs at 01:30 UTC; run **Sync Plinth release** by hand to sync sooner.
 2. **Scoop.** Download `SHA256SUMS` from the release, then:
 
    ```sh
