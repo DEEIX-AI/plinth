@@ -87,6 +87,7 @@ enum HitEntry<A> {
 ///
 /// 条目按绘制顺序追加：同一点同时落在父节点与子节点、或底层与带遮挡（`occlude`）的浮层上时，
 /// [`HitMap::at`] 逆序查找，因此后绘制的顶层区域优先命中，并在遮挡边界截断穿透。
+#[must_use = "命中表应交由输入判定消费，不要丢弃"]
 #[derive(Debug, Clone)]
 pub struct HitMap<A> {
     entries: Vec<HitEntry<A>>,
@@ -201,6 +202,14 @@ impl<A> HitMap<A> {
                 HitEntry::Occlude(_) => None,
             })
             .collect()
+    }
+
+    /// 返回全部交互动作条目对应的矩形迭代器（不含遮挡层）。
+    pub fn rects(&self) -> impl Iterator<Item = Rect> + '_ {
+        self.entries.iter().filter_map(|entry| match entry {
+            HitEntry::Action(rect, _) => Some(*rect),
+            HitEntry::Occlude(_) => None,
+        })
     }
 
     /// 命中表是否不包含任何交互动作条目。

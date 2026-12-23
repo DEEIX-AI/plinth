@@ -290,7 +290,7 @@ pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
             );
         }
         let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
-        ui::render(frame, basis, bar, row);
+        let _ = ui::render(frame, basis, bar, row);
         caret
     };
 

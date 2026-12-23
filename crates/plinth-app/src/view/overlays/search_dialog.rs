@@ -677,7 +677,7 @@ fn draw_footer(
             );
         row = row.child(pair);
     }
-    crate::ui::render(frame, ctx.basis, footer, row);
+    let _ = crate::ui::render(frame, ctx.basis, footer, row);
     let path = picker
         .quick_file(picker.selected)
         .and_then(|i| picker.index.file(i))
