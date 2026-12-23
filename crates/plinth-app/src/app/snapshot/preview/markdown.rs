@@ -553,13 +553,22 @@ fn edge_pull_never_changes_the_saved_reading_position() {
     paint(&mut app);
     assert_eq!(app.preview.markdown.scroll(), 0.0);
     let moved = y + app.edge_offset(ScrollTarget::Markdown);
-    assert_eq!(app.preview.markdown.offset_at(x, moved), Some(1));
+    assert_eq!(
+        app.preview.markdown.offset_at(x, moved),
+        Some(plinth_richtext::VisualOffset(1))
+    );
     app.on_wheel_event(pixel(-280.0), TouchPhase::Moved);
     assert!(app.preview.markdown.scroll() > 0.0);
     // 新输入已经改变逻辑位置，下一帧提交前仍应命中屏幕上看到的字。
-    assert_eq!(app.preview.markdown.offset_at(x, moved), Some(1));
+    assert_eq!(
+        app.preview.markdown.offset_at(x, moved),
+        Some(plinth_richtext::VisualOffset(1))
+    );
     paint(&mut app);
-    assert_ne!(app.preview.markdown.offset_at(x, moved), Some(1));
+    assert_ne!(
+        app.preview.markdown.offset_at(x, moved),
+        Some(plinth_richtext::VisualOffset(1))
+    );
     assert_eq!(app.edge_offset(ScrollTarget::Markdown), 0.0);
     app.config.ui_animations = Some(false);
     app.on_wheel_event(pixel(500.0), TouchPhase::Started);
@@ -679,4 +688,49 @@ fn sidebar_thumb_drag_and_elastic_rows_keep_distinct_hit_targets() {
     click(&mut app, (x, y));
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&first));
     assert_eq!(app.edge_offset(ScrollTarget::Tree), 0.0);
+}
+
+#[test]
+fn live_markdown_reserves_bottom_whitespace_when_nearly_filling_page() {
+    // 极短文档：即使加上底部留白区也不足一屏，不出现滚动空间。
+    let (short_app, short_dir) = live_doc("overscroll-short", "只有一行\n");
+    assert_eq!(short_app.preview.markdown.max_scroll(), 0.0);
+    let _ = std::fs::remove_dir_all(&short_dir);
+
+    // 逐步增加段落直到原始内容落在 60%~100% 屏高区间。
+    let make_body = |n: usize| {
+        (0..n)
+            .map(|i| format!("第 {i} 行内容\n\n"))
+            .collect::<String>()
+    };
+    let (mut app, dir) = live_doc("overscroll-near-full", &make_body(1));
+    let area_h = app.preview.markdown.area.h;
+    let overscroll = area_h * crate::layout::OVERSCROLL;
+    let mut found = None;
+    for n in 2..80 {
+        let doc = app.editor.active_mut().unwrap();
+        let end = doc.text().end_pos();
+        doc.selection = plinth_core::Selection::new(0, end);
+        app.run(Command::Insert(make_body(n)));
+        settle(&mut app);
+        let raw_h = app.preview.markdown.height - overscroll;
+        if raw_h > area_h * 0.7 && raw_h < area_h * 0.98 {
+            found = Some(raw_h);
+            break;
+        }
+    }
+    let raw_h = found.expect("should reach nearly-full single page");
+    let max_live = app.preview.markdown.max_scroll();
+    assert!(max_live > 0.0, "raw_h={raw_h}, area_h={area_h}");
+    assert!((max_live - (raw_h + overscroll - area_h)).abs() < 1.0);
+    app.scroll_markdown_to(max_live);
+    assert!((app.preview.markdown.scroll() - max_live).abs() < 0.5);
+
+    // 只读分栏预览不追加留白区。
+    app.set_preview_mode(PreviewMode::Split);
+    settle(&mut app);
+    assert!(!app.markdown_live());
+    assert_eq!(app.preview.markdown.max_scroll(), 0.0);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

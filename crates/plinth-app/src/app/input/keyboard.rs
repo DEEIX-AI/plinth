@@ -82,6 +82,17 @@ impl App {
         } else {
             m.control_key()
         };
+        let review_input = self.focus == Focus::Editor
+            && match event.logical_key {
+                Key::Named(NamedKey::Tab) => {
+                    m.is_empty() || m == winit::keyboard::ModifiersState::SHIFT
+                }
+                Key::Named(NamedKey::Enter) => m.is_empty(),
+                _ => false,
+            };
+        if !review_input && event.logical_key != Key::Named(NamedKey::Shift) {
+            self.diff.review_focus = None;
+        }
         // 非英文输入法下按住主修饰键时，把空/控制字符/全角或 CJK 标点归一化回键帽字符，
         // 让设置/弹窗/输入框里的 `cmd && base == ...` 分支与键位表保持一致。
         let normalized_base = cmd
@@ -191,6 +202,10 @@ impl App {
             if self.focus != Focus::BaseFilterValue {
                 self.commit_base_filter_value();
             }
+            return;
+        }
+
+        if review_input && self.review_key(&event.logical_key, event.repeat) {
             return;
         }
 
@@ -854,7 +869,7 @@ impl App {
             return;
         }
 
-        if self.settings.selected.has_preview() && self.settings.subpage.is_none() {
+        if self.settings.selected.has_preview() {
             match &event.logical_key {
                 Key::Named(NamedKey::Enter | NamedKey::Space) if self.settings.preview_focus => {
                     self.open_writing_preview(self.settings.selected);
@@ -1284,7 +1299,7 @@ impl App {
     /// 开头的行（见 [`TYPE_RESET`]）；`Esc` 先将多选收回为当前行，再次按下时回到编辑区。
     /// 打开、重命名、删除在键位表中定义。
     pub(in crate::app) fn on_key_tree(&mut self, key: &Key) {
-        let shift = self.pointer.modifiers.shift_key();
+        let shift = self.pointer.modifiers.shift_key() && self.editor.workspace.is_some();
         let plain = !(self.pointer.modifiers.super_key()
             || self.pointer.modifiers.control_key()
             || self.pointer.modifiers.alt_key());
@@ -1292,7 +1307,12 @@ impl App {
         let page = ((self.layout.tree.h / crate::theme::TREE_ROW).floor() as usize)
             .saturating_sub(1)
             .max(1);
-        let Some(ws) = &mut self.editor.workspace else {
+        let Some(ws) = self
+            .editor
+            .workspace
+            .as_mut()
+            .or(self.panels.sidebar.parent_tree.as_mut())
+        else {
             self.focus = Focus::Editor;
             return;
         };
@@ -1420,7 +1440,7 @@ impl App {
             self.set_dir_expanded(selected, Some(expand));
         }
 
-        if let Some(index) = self.editor.workspace.as_ref().and_then(|ws| ws.selected) {
+        if let Some(index) = self.sidebar_tree().and_then(|ws| ws.selected) {
             self.scroll_tree_to(index, false);
         }
         self.request_redraw();

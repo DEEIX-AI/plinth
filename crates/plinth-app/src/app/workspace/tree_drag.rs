@@ -168,7 +168,6 @@ impl App {
 
         if !on_tree
             && !self.terminal_takes_drop(x, y)
-            && !self.window.standalone_doc
             && paths.iter().any(|p| !self.is_folder(p))
             && let Some((pane, raw_edge)) = self.pane_drop_at((x, y))
         {
@@ -266,14 +265,14 @@ impl App {
                 self.open_sidebar_note(drag.from, drag.keep);
                 return;
             }
-            if let Some(ws) = &mut self.editor.workspace
+            if let Some(ws) = self.sidebar_tree_mut()
                 && ws.multi_selected()
             {
                 let index = ws.rows().iter().position(|e| e.path == drag.from);
                 ws.select(index);
             }
             if let Some(level) = drag.sticky
-                && let Some(ws) = &self.editor.workspace
+                && let Some(ws) = self.sidebar_tree()
                 && let Some(index) = ws.rows().iter().position(|e| e.path == drag.from)
             {
                 self.settle_sticky(index, level);
@@ -325,8 +324,7 @@ impl App {
                 self.focus_pane(pane);
                 for (k, path) in files.iter().enumerate() {
                     let force_new = at.is_some() || k > 0;
-                    self.open_file_with(path, false, force_new);
-                    self.preview_dropped_markdown();
+                    self.open_external_file(path, force_new);
                     if let Some(slot) = at
                         && let Some(index) = self.editor.active
                     {
@@ -397,7 +395,7 @@ impl App {
     /// 启用预览标签时文件在预览标签中打开（见 [`App::preview_path`]），`keep`（双击）时在普通
     /// 标签中打开。
     fn open_tree_entry(&mut self, path: &Path, keep: bool) {
-        let Some(ws) = &self.editor.workspace else {
+        let Some(ws) = self.sidebar_tree() else {
             return;
         };
         let Some(index) = ws.rows().iter().position(|e| e.path == path) else {
@@ -412,6 +410,11 @@ impl App {
                 self.set_dir_expanded(index, None);
             }
         } else {
+            // 临时目录没有监听。过期的文件行即使变成了目录，也不能据此切换工作区。
+            if self.window.standalone_doc && !self.may_be_file(path) {
+                self.refresh_parent_tree();
+                return;
+            }
             let already_active = self.notebook_sidebar()
                 && self.editor.active().and_then(|d| d.path.as_deref()) == Some(path);
             if keep || !self.preview_on_click() {
@@ -426,6 +429,9 @@ impl App {
                 }
             } else {
                 self.preview_path(path);
+            }
+            if self.window.standalone_doc && !keep {
+                self.close_sidebar_sheet();
             }
             // 鼠标直接点选文件时让高亮落在目标行，避免扫过中间的文件。
             if self.notebook_sidebar() && !already_active {

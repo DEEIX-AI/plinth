@@ -174,12 +174,12 @@ impl App {
         } else if sidebar_shown
             && self.panels.sidebar.view == SidebarView::Files
             && (self.layout.tree.contains(x, y) || self.in_tree_overflow(x, y))
-            && self.editor.workspace.is_some()
+            && self.sidebar_tree().is_some()
         {
             let row = self.tree_row_at(y);
             let segment = row.and_then(|i| self.tree_segment_at(i, x));
             let notebook = self.notebook_sidebar();
-            let Some(ws) = &mut self.editor.workspace else {
+            let Some(ws) = self.sidebar_tree_mut() else {
                 return;
             };
             // 点在选区里的一行上时菜单作用于选中的各项，否则只选这一行。
@@ -192,8 +192,9 @@ impl App {
             if let Some(i) = row.filter(|_| !ws.multi_selected()) {
                 ws.select_segment(i, segment.as_deref());
             }
+            let target = row.map(|i| segment.unwrap_or_else(|| ws.rows()[i].path.clone()));
             self.focus = Focus::Tree;
-            MenuTarget::Tree(row.map(|i| segment.unwrap_or_else(|| ws.rows()[i].path.clone())))
+            MenuTarget::Tree(target)
         } else if let Some((path, m)) = self.search_context_target(x, y) {
             let global = &self.panels.global;
             MenuTarget::SearchResult(
@@ -395,7 +396,9 @@ impl App {
         }
         let markdown_control = matches!(
             target,
-            MenuTarget::NoteProperty(_) | MenuTarget::TableHandle { .. }
+            MenuTarget::NoteProperty(_)
+                | MenuTarget::TableHandle { .. }
+                | MenuTarget::CalloutKind { .. }
         );
         let entries = match &target {
             #[cfg(not(target_arch = "wasm32"))]
@@ -575,10 +578,10 @@ impl App {
                 menu
             }
             MenuTarget::NotebookWorkspaces { roots } => {
-                notebook_workspace_entries(roots, self.editor.root().is_some())
+                notebook_workspace_entries(roots, self.sidebar_root().is_some())
             }
             MenuTarget::NotebookWorkspaceItem(path) => {
-                let not_active = self.editor.root() != Some(path.as_path());
+                let not_active = self.sidebar_root() != Some(path.as_path());
                 vec![
                     MenuEntry::Item(MenuCommand::WorkspacePinToggle, true),
                     MenuEntry::Item(MenuCommand::OpenInNewWindow, true),
@@ -768,6 +771,10 @@ impl App {
                 }
                 entries
             }
+            MenuTarget::CalloutKind { .. } => plinth_preview::markdown::Alert::ALL
+                .into_iter()
+                .map(|alert| MenuEntry::Item(MenuCommand::CalloutKind(alert), true))
+                .collect(),
             MenuTarget::TerminalTab(id) => vec![
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),
                 MenuEntry::Item(MenuCommand::SplitTerminal, self.terminal_splittable(*id)),
@@ -975,7 +982,8 @@ impl App {
             | MenuTarget::Diff(..)
             | MenuTarget::Markdown
             | MenuTarget::DocumentMore
-            | MenuTarget::TableHandle { .. } => Context::Editor,
+            | MenuTarget::TableHandle { .. }
+            | MenuTarget::CalloutKind { .. } => Context::Editor,
             MenuTarget::Terminal(_) | MenuTarget::TerminalTab(_) => Context::Terminal,
             MenuTarget::SearchResult(..) => Context::Panel,
             _ => Context::Other,
@@ -1166,10 +1174,7 @@ impl App {
                 MenuEntry::Item(command, enabled) | MenuEntry::Alternate(command, enabled) => {
                     let icon = self.menu_icon(*command);
                     let sf_symbol = (allow_anchors && icon.is_none())
-                        .then(|| {
-                            super::anchors::command_anchor_icon(*command)
-                                .map(MenuAnchorIcon::sf_symbol)
-                        })
+                        .then(|| super::anchors::command_sf_symbol(*command))
                         .flatten();
                     Some(Prepared {
                         tag: {
@@ -1289,6 +1294,15 @@ impl App {
                     icon,
                     (x + 7.0, y + 7.0),
                     14.0,
+                    self.palette.text_muted,
+                    clip,
+                );
+            }
+            MenuIcon::Callout(alert) => {
+                super::popup::draw_callout_menu_icon(
+                    frame,
+                    alert,
+                    (x + 7.0, y + 7.0),
                     self.palette.text_muted,
                     clip,
                 );

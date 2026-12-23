@@ -97,6 +97,8 @@ pub struct Config {
     pub ui_word_count_unit: Option<WordCountUnit>,
     /// 在桌面编辑区显示本地性能面板，默认关闭。
     pub ui_developer_mode: Option<bool>,
+    /// 开发者模式下，在 Markdown 预览中显示实际排版尺寸。
+    pub ui_markdown_layout_guides: Option<bool>,
     /// 状态栏是否显示字数统计，默认为是。
     pub status_bar_show_words: Option<bool>,
     /// 状态栏是否显示行数，默认为否。
@@ -137,8 +139,10 @@ pub struct Config {
     ///
     /// 可用范围见 [`Config::TAB_WIDTH_RANGE`]。
     pub tab_width: Option<usize>,
-    /// 什么时候自动保存修改，默认不保存。
+    /// 未设置时，所有有路径的文档均在停止输入后保存。
     pub auto_save: Option<AutoSave>,
+    /// 独立控制切换文档时的保存；旧版失焦模式仍包含切换文档。
+    pub save_on_switch: Option<bool>,
     /// 热退出：退出时不逐个询问是否保存，未保存的内容在下次启动时恢复，默认为开。
     pub hot_exit: Option<bool>,
     /// 关闭窗口或退出前是否先确认，默认为否。
@@ -198,7 +202,7 @@ pub struct Config {
     pub theme_rhythms: BTreeMap<String, String>,
     /// 界面语言：`auto` 跟随系统的首选语言，或语言标签（如 `en-US`）指定一种语言。
     pub language: Option<LocaleChoice>,
-    /// Markdown 预览是否联网加载网址的图片（README 里的徽章、截图），默认为是。
+    /// Markdown 预览是否联网加载网址的图片（README 里的徽章、截图），默认关闭。
     pub markdown_remote_images: Option<bool>,
     /// Markdown 预览正文的最大宽度，默认为 [`TextWidth::Standard`]。
     pub markdown_text_width: Option<TextWidth>,
@@ -321,8 +325,7 @@ pub struct Config {
     pub markdown_text_replacements: Option<bool>,
     /// Whether common English spelling typos are automatically corrected on word boundaries, default off.
     pub markdown_spell_auto_correct: Option<bool>,
-    /// 粘贴、拖入 Markdown 的图片的目录，相对文档所在的目录，`${filename}` 表示文档主名；未设置
-    /// 时为文档所在的目录。
+    /// Image destination relative to the document or the workspace. A project value overrides the global setting.
     pub markdown_image_folder: Option<String>,
     /// 粘贴图片的文件名（不含扩展名），`${filename}` 表示文档主名，`${date}` 表示粘贴时刻，
     /// 未设置时为 `image`。
@@ -331,6 +334,12 @@ pub struct Config {
     pub markdown_image_insert_action: Option<ImageInsertAction>,
     /// 插入图片链接时使用的路径风格（相对路径 / `./` 前缀 / 绝对路径），默认为紧凑相对路径。
     pub markdown_image_path_style: Option<ImagePathStyle>,
+    /// Ask for a filename before saving a clipboard image. 粘贴剪贴板图片时询问文件名。
+    pub markdown_ask_image_name: Option<bool>,
+    /// Insert new images as HTML img elements. 插入图片时使用 HTML。
+    pub markdown_image_html: Option<bool>,
+    /// Leave alternative text empty for inserted images. 新插入图片的替代文本留空。
+    pub markdown_image_empty_alt: Option<bool>,
     /// 插入图片或附件链接时，是否对空格、`%`、`#`、`()` 等 URL 敏感字符进行百分号编码，默认为否。
     pub markdown_escape_image_url: Option<bool>,
     /// 粘贴含网络图片的网页或 Markdown 时是否自动下载到附件目录并改写为本地链接，默认为否。
@@ -416,6 +425,8 @@ pub struct Config {
     pub default_line_ending: Option<DefaultEol>,
     /// 保存时是否在文件末尾补充换行（`.editorconfig` 优先级更高）。
     pub insert_final_newline: Option<bool>,
+    /// 保存时清除行尾空白，优先遵循 .editorconfig。
+    pub trim_trailing_whitespace: Option<bool>,
     /// 删除文件或目录前是否弹出确认提示，默认为是。
     pub confirm_delete: Option<bool>,
     /// 删除文件时的处理去向（系统废纸篓 / 工作区 `.trash` / 永久删除），默认为系统废纸篓。
@@ -467,6 +478,27 @@ pub struct Config {
 }
 
 impl Config {
+    /// Save a named document after the user stops typing.
+    pub fn save_after_idle(&self) -> bool {
+        self.auto_save.unwrap_or(AutoSave::AfterDelay) == AutoSave::AfterDelay
+    }
+
+    /// Save the previous document when navigating to a different one.
+    pub fn save_on_switch(&self) -> bool {
+        self.save_on_switch
+            .unwrap_or(self.auto_save == Some(AutoSave::OnFocusChange))
+    }
+
+    /// Retain the legacy focus trigger until the user chooses the independent switches.
+    pub fn legacy_focus_save(&self) -> bool {
+        self.auto_save == Some(AutoSave::OnFocusChange) && self.save_on_switch.is_none()
+    }
+
+    /// Remote Markdown images require an explicit user opt-in.
+    pub fn remote_images_enabled(&self) -> bool {
+        self.markdown_remote_images == Some(true)
+    }
+
     /// 编辑区字号的合法范围（点）。
     ///
     /// 超出范围的值在读入时忽略并报告；上下限为经验值。
@@ -706,6 +738,28 @@ impl Config {
         folder: Option<&str>,
         history: Option<&Path>,
     ) -> std::io::Result<()> {
+        Self::save_project_image_value(root, "imageFolder", folder, history)
+    }
+
+    /// Update an existing workspace filename override without rewriting unrelated settings.
+    ///
+    /// # Errors
+    /// Returns the read, backup or write error if the project config could not be safely updated.
+    pub fn save_project_image_name(root: &Path, name: Option<&str>) -> std::io::Result<()> {
+        Self::save_project_image_value(
+            root,
+            "imageName",
+            name,
+            crate::files::local_history_dir().as_deref(),
+        )
+    }
+
+    fn save_project_image_value(
+        root: &Path,
+        key: &str,
+        value: Option<&str>,
+        history: Option<&Path>,
+    ) -> std::io::Result<()> {
         let layout = crate::WorkspaceLayout::new(root);
         layout.ensure_initialized()?;
         let path = layout.config_path();
@@ -727,6 +781,12 @@ impl Config {
         let Some((Json::Object(mut root_map), comments)) = parsed else {
             return Err(std::io::ErrorKind::InvalidData.into());
         };
+        // An unknown section must survive edits made by this version of Plinth.
+        let mut markdown_map = match root_map.remove("markdown") {
+            None => BTreeMap::new(),
+            Some(Json::Object(map)) => map,
+            Some(_) => return Err(std::io::ErrorKind::InvalidData.into()),
+        };
         // JSON 序列化会丢失注释，保留旧版备份行为，但备份只留在本机。
         if comments {
             let history = history.ok_or(std::io::ErrorKind::NotFound)?;
@@ -734,23 +794,16 @@ impl Config {
             crate::files::write_atomic_bytes(&backup, &old)?;
         }
 
-        let clean = folder.map(str::trim).filter(|s| !s.is_empty());
-        let mut markdown_map = root_map
-            .get("markdown")
-            .and_then(Json::as_object)
-            .cloned()
-            .unwrap_or_default();
+        let clean = value.map(str::trim).filter(|s| !s.is_empty());
         match clean {
             Some(value) => {
-                markdown_map.insert("imageFolder".to_owned(), Json::String(value.to_owned()));
+                markdown_map.insert(key.to_owned(), Json::String(value.to_owned()));
             }
             None => {
-                markdown_map.remove("imageFolder");
+                markdown_map.remove(key);
             }
         }
-        if markdown_map.is_empty() {
-            root_map.remove("markdown");
-        } else {
+        if !markdown_map.is_empty() {
             root_map.insert("markdown".to_owned(), Json::Object(markdown_map));
         }
 

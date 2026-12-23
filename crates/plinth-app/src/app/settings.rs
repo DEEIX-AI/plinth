@@ -10,6 +10,9 @@ mod colors;
 pub(crate) mod export_subpage;
 pub(crate) mod extensions;
 mod fields;
+mod images;
+#[cfg(target_os = "macos")]
+mod quick_look;
 pub(crate) use fields::ZOOM_STEPS;
 pub(crate) mod font_subpage;
 mod language;
@@ -70,7 +73,13 @@ pub struct SettingsState {
     pub(crate) test_theme_tools: bool,
     /// This App hosts the separate settings window rather than an editor.
     pub(crate) standalone: bool,
+    /// Scope changes stay in settings until Apply, including confirmed text edits.
+    pub(crate) image_draft: Option<images::ImageFolderDraft>,
+    #[cfg(not(target_arch = "wasm32"))]
+    image_picker: Option<Box<images::ImagePicker>>,
+    pub(crate) image_location_edit: Option<plinth_editor::paste::ImageLocation>,
     /// Workspace context synced from the active window; the settings window owns no documents.
+    pub(crate) image_preview_root: Option<PathBuf>,
     pub(crate) project: (Option<PathBuf>, Option<PathBuf>),
     /// 浮层是否打开。
     ///
@@ -138,6 +147,8 @@ pub struct SettingsState {
     pub offset: (f32, f32),
     /// macOS 默认 Markdown 文档打开方式的当前状态。
     pub default_markdown_status: DefaultMarkdownStatus,
+    #[cfg(target_os = "macos")]
+    quick_look_request: u64,
     /// 当前活跃的设置二级详情页（字体、导出预设或同步配置，互斥）。
     pub subpage: Option<ActiveSubpage>,
 }
@@ -238,6 +249,10 @@ impl App {
 
         self.preview_colorway(None);
         self.settings_cancel_field();
+        self.settings.image_draft = None;
+        if self.settings.selected == Setting::ImageWorkspaceOverride {
+            self.settings.selected = Setting::ImageLocation;
+        }
         self.cancel_key_edit();
         self.clear_theme_preview();
         if self.settings_dragging() || matches!(self.pointer.drag, Drag::SidebarTransparency { .. })
@@ -245,6 +260,10 @@ impl App {
             self.pointer.drag = Drag::None;
         }
         self.settings.open = false;
+        #[cfg(target_os = "macos")]
+        {
+            self.settings.quick_look_request = self.settings.quick_look_request.wrapping_add(1);
+        }
         self.settings.motion = (!self.settings.standalone)
             .then(|| self.clock(super::animation::DIALOG_OUT))
             .flatten()
@@ -378,13 +397,14 @@ impl App {
                 let area = self.settings_value_area(layout, setting)?;
                 area.contains(x, y).then_some(part)
             }
+            SettingsPart::Action(Setting::ImageBase(_)) if self.restoring_image_location() => None,
             SettingsPart::Action(Setting::WorkspaceConfig)
                 if self.settings_workspace_config().is_none() =>
             {
                 None
             }
-            SettingsPart::Field(Setting::WorkspaceImageFolder)
-                if self.workspace_config_root().is_none() =>
+            SettingsPart::Switch(s) | SettingsPart::Segment(s, _) | SettingsPart::Action(s)
+                if self.workspace_controls_attachment(s) =>
             {
                 None
             }
@@ -449,6 +469,12 @@ impl App {
     /// 返回 `SettingControl::CopyValue` 行右侧展示的动态摘要文本。
     pub(crate) fn settings_copy_text(&self, setting: Setting) -> Option<String> {
         match setting {
+            Setting::ImageSavePreview
+                if matches!(self.settings.error, Some((Setting::ImageLocation, _))) =>
+            {
+                None
+            }
+            Setting::ImageSavePreview | Setting::ImageLinkPreview => self.image_example(setting),
             Setting::SyncStatusOverview => Some(self.sync_status_summary_label()),
             Setting::SyncFormWorkspace => Some(self.sync_form_workspace_label()),
             _ => crate::layout::about_value(setting),
@@ -529,6 +555,11 @@ impl App {
                 .terminal
                 .share(self.terminal_enabled()),
             modules: self.settings_modules(),
+            show_image_folder: self.show_image_folder(),
+            image_location: self.image_location(),
+            image_override: self.image_workspace_override(),
+            image_draft: self.settings.image_draft.is_some(),
+            image_workspace: self.workspace_config_root().is_some(),
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             scroll: self.settings.scroll,
             offset: self.settings.offset,
@@ -625,7 +656,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 标准桌面构建的开发者模式只控制性能面板，不开放主题编辑。
+    /// 标准桌面构建的开发者模式控制性能面板和排版标尺，不开放主题编辑。
     fn theme_tools_enabled(&self) -> bool {
         #[cfg(test)]
         if self.settings.test_theme_tools {
@@ -820,8 +851,8 @@ impl App {
 
     pub(crate) fn settings_update_action(&self) -> Option<&'static str> {
         use crate::plinth::UpdateState;
-        // Sparkle 自己处理下载和安装，不会进入 Ready。
         match &*self.link.shared.update_state.borrow() {
+            UpdateState::Ready(_) if self.link.shared.restart_after_update.get() => None,
             UpdateState::Ready(_) => Some(t!("workspace-status-update-restart")),
             #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
             UpdateState::Found(_) => Some(t!("workspace-status-update")),
@@ -834,6 +865,10 @@ impl App {
     /// 是否可以检查更新：当前版本启用了更新检查，且没有正在检查、下载或已下载完成的更新。
     pub(crate) fn can_check_updates(&self) -> bool {
         use crate::plinth::UpdateState;
+        #[cfg(target_os = "macos")]
+        if !crate::macos::can_check_for_updates() {
+            return false;
+        }
         !matches!(
             *self.link.shared.update_state.borrow(),
             UpdateState::Off
@@ -846,28 +881,52 @@ impl App {
 
     /// 返回当前生效的更新通道：优先使用 `config.update_channel`，未配置时按构建版本推断。
     pub(crate) fn effective_update_channel(&self) -> plinth_config::UpdateChannel {
+        #[cfg(target_os = "macos")]
+        if let Some(channel) = crate::macos::locked_update_channel() {
+            return channel;
+        }
         self.config
             .effective_update_channel(plinth_version::VERSION)
     }
 
-    /// 将当前更新通道同步到后台更新器（macOS Sparkle / 非 macOS 更新器）。
-    pub(crate) fn sync_update_channel(&self) {
-        let channel = self.effective_update_channel();
+    /// 检查期间也可能关闭自动检查或切换通道，设置页和配置文件使用相同的撤销规则。
+    pub(crate) fn sync_update_settings(&self) {
+        let channel = self
+            .config
+            .effective_update_channel(plinth_version::VERSION);
+        let automatic = self.config.update_auto_check != Some(false);
         #[cfg(target_os = "macos")]
-        {
-            crate::macos::set_update_channel(channel);
-        }
+        crate::macos::configure_updates(channel, automatic);
         #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-        {
-            crate::updates::set_channel(channel);
-        }
+        crate::updates::configure(channel, automatic);
         #[cfg(target_arch = "wasm32")]
-        let _ = channel;
+        let _ = (channel, automatic);
+    }
+
+    fn can_change_update_channel(&mut self, choice: plinth_config::UpdateChannel) -> bool {
+        if self.effective_update_channel() == choice {
+            return false;
+        }
+        if self.link.shared.restart_after_update.get()
+            || matches!(
+                *self.link.shared.update_state.borrow(),
+                crate::plinth::UpdateState::Ready(_)
+            ) && cfg!(target_os = "macos")
+        {
+            self.flash(t!("settings-update-channel-ready"));
+            return false;
+        }
+        #[cfg(target_os = "macos")]
+        if crate::macos::locked_update_channel().is_some() {
+            self.flash(t!("settings-update-channel-busy"));
+            return false;
+        }
+        true
     }
 
     /// 切换应用内更新通道（稳定版 / 测试版）：从测试版切回稳定版且有窗口时先明确提示本地笔记与设置将完整保留。
     pub(crate) fn set_update_channel(&mut self, choice: plinth_config::UpdateChannel) {
-        if self.config.update_channel == Some(choice) {
+        if !self.can_change_update_channel(choice) {
             return;
         }
         if let Some((title, detail, button)) =
@@ -884,12 +943,12 @@ impl App {
 
     /// 实际应用更新通道变更并写回配置。
     pub(in crate::app) fn apply_update_channel(&mut self, choice: plinth_config::UpdateChannel) {
-        if self.config.update_channel == Some(choice) {
+        if !self.can_change_update_channel(choice) {
             return;
         }
         self.config.update_channel = Some(choice);
         *self.link.shared.update.borrow_mut() = None;
-        self.sync_update_channel();
+        self.sync_update_settings();
         self.save_config();
         self.request_redraw();
     }
@@ -897,10 +956,15 @@ impl App {
     /// 将值 `setting`（版本号或当前同步状态概览）复制到剪贴板，并在状态栏提示。
     pub(in crate::app) fn settings_copy_value(&mut self, setting: Setting) {
         self.settings.selected = setting;
-        if setting == Setting::SyncFormWorkspace {
-            let text = self.sync_form_workspace_label();
-            self.set_clipboard(text, false);
-            self.flash_done(t!("settings-copied"));
+        if matches!(
+            setting,
+            Setting::ImageSavePreview | Setting::ImageLinkPreview | Setting::SyncFormWorkspace
+        ) {
+            if let Some(text) = self.settings_copy_text(setting)
+                && self.set_clipboard(text, false)
+            {
+                self.flash_done(t!("settings-copied"));
+            }
             return;
         }
         if setting == Setting::SyncStatusOverview {
@@ -993,6 +1057,24 @@ mod update_channel_tests {
             update_channel_switch_confirmation(UpdateChannel::Beta, UpdateChannel::Beta),
             None
         );
+    }
+
+    #[test]
+    fn a_channel_confirmation_cannot_replace_an_update_during_restart() {
+        let mut app = App::new(
+            plinth_editor::Editor::default(),
+            None,
+            crate::bench::Bench::off(),
+            plinth_config::Config::default(),
+        );
+        app.config.update_channel = Some(UpdateChannel::Beta);
+        *app.link.shared.update_state.borrow_mut() =
+            crate::plinth::UpdateState::Ready("0.1.1".into());
+        *app.link.shared.update.borrow_mut() = Some("0.1.1".into());
+        app.link.shared.restart_after_update.set(true);
+        app.apply_update_channel(UpdateChannel::Stable);
+        assert_eq!(app.config.update_channel, Some(UpdateChannel::Beta));
+        assert_eq!(app.link.shared.update.borrow().as_deref(), Some("0.1.1"));
     }
 
     #[test]

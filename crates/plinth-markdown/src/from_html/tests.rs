@@ -52,3 +52,64 @@ fn html_table_tsv_extracts_structured_tables_and_ignores_single_cell() {
     );
     assert_eq!(html_table_tsv("<p>普通段落</p>"), None);
 }
+
+#[test]
+fn mathml_prefers_tex_to_visual_text_once() {
+    let math = r#"<math><semantics><msup><mi>x</mi><mn>2</mn></msup><annotation encoding="application/x-tex">x^2</annotation></semantics></math>"#;
+    assert_eq!(
+        md(&format!("<p><strong>公式</strong> {math}</p>")),
+        "**公式** $x^2$\n"
+    );
+    let katex = format!(
+        "<span class='katex'><span class='katex-mathml'>{math}</span><span class='katex-html' aria-hidden='true'>x2</span></span>"
+    );
+    assert_eq!(md(&format!("左{katex}右")), "左$x^2$右\n");
+    assert_eq!(
+        md(&format!("<span class='katex-display'>{katex}</span>")),
+        "$$\nx^2\n$$\n"
+    );
+    assert_eq!(
+        md(
+            "<math display='block'><annotation encoding='application/x-tex'>a &lt; b</annotation></math>"
+        ),
+        "$$\na < b\n$$\n"
+    );
+    assert_eq!(
+        md("<math><mi>y</mi><annotation encoding='application/x-tex'> </annotation></math>"),
+        "y\n"
+    );
+}
+
+#[test]
+fn mathjax_reads_only_explicit_tex_as_raw_text() {
+    assert_eq!(
+        md(r#"<p><strong>面积</strong> <script type="math/tex">S=\pi r^2</script>。</p>"#),
+        "**面积** $S=\\pi r^2$。\n"
+    );
+    let display = from_html("<script type='math/tex; mode=display'>a<b</script>");
+    assert!(display.rich);
+    assert_eq!(display.text, "$$\na<b\n$$\n");
+    assert_eq!(
+        md(
+            "<head><script type='math/tex'>x</script></head><script type='math/tex-js'>y</script><script>z</script>余文"
+        ),
+        "余文\n"
+    );
+}
+
+#[test]
+fn pasted_math_keeps_plain_fallback_and_does_not_import_nested_images() {
+    let plain = from_html("<math><mi>y</mi></math>");
+    assert_eq!(plain.text, "y\n");
+    assert!(!plain.rich);
+    let html = r#"<script type="math/tex">x$ ![unexpected](path) $z</script>"#;
+    let out = from_html_with_images(html, |_| panic!("image import"));
+    assert!(!out.rich);
+    assert!(!out.text.contains("!["));
+    let html = r#"<script type="math/tex">\text{\$5}</script>"#;
+    assert_eq!(md(html), "$\\text{\\$5}$\n");
+    assert_eq!(
+        md("<span class='katex'>可读文字</span>后文"),
+        "可读文字后文\n"
+    );
+}

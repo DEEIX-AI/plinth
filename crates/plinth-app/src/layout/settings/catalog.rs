@@ -266,6 +266,7 @@ pub enum Setting {
     Language,
     RestoreWindow,
     DeveloperMode,
+    MarkdownLayoutGuides,
     RemoteImages,
     UiZoom,
     /// 界面与动效 → 状态栏：状态栏显示模式（隐藏 / 底部通栏 / 悬浮胶囊）。
@@ -305,7 +306,17 @@ pub enum Setting {
     MarkdownTabEscape,
     OpenFolder,
     DropFolder,
-    WorkspaceImageFolder,
+    ImageDetails,
+    ImageBase(plinth_editor::paste::ImageLocation),
+    ImageScope,
+    ImageBrowse,
+    ImageWorkspaceOverride,
+    ImageLocation,
+    ImageSavePreview,
+    ImageLinkPreview,
+    ImageAskName,
+    ImageSyntax,
+    ImageAlt,
     ImageFolder,
     ImageName,
     MarkdownDropFileAction,
@@ -393,11 +404,22 @@ pub enum Setting {
     TabWidth,
     /// 自动保存。
     AutoSave,
+    /// 切换文件时保存上一份文档。
+    SaveOnSwitch,
     /// 只读写单个布尔配置的文件开关。带额外副作用的选项单独处理。
     FileSwitch(FileSwitch),
     /// 打开放弃（不保存）草稿的临时恢复目录。
     #[cfg(not(target_arch = "wasm32"))]
     DiscardedDraftsFolder,
+    /// 打开本机文件恢复目录。
+    #[cfg(not(target_arch = "wasm32"))]
+    FileRecoveryFolder,
+    /// 打开本机同步恢复目录。
+    #[cfg(not(target_arch = "wasm32"))]
+    SyncRecoveryFolder,
+    /// 预览并清理有较新副本的旧版本。
+    #[cfg(not(target_arch = "wasm32"))]
+    CleanRecoveryCopies,
     /// 新建文档默认使用的换行符风格。
     DefaultLineEnding,
     /// 启动行为（打开新文件、恢复文件夹、恢复文件和文件夹）。
@@ -422,6 +444,8 @@ pub enum Setting {
     CompactFolders,
     /// macOS 上将 Plinth 设为 `.md` / `.markdown` 的系统默认打开方式。
     DefaultMarkdownApp,
+    /// Inspect Finder's Markdown preview extensions without changing file associations.
+    QuickLook,
     /// Markdown 预览显示行号（`markdown.lineNumbers`）。
     MarkdownLineNumbers,
     /// Markdown 代码块显示行号和分隔线（`markdown.codeLineNumbers`）。
@@ -605,8 +629,6 @@ pub enum Setting {
     ImageEscapeUrl,
     /// 图像与附件页：粘贴含网络图片的网页或 Markdown 时自动下载并本地化。
     ImageLocalizeRemote,
-    /// 图像与附件页：扫描工作区并安全清理未被任何笔记引用的本地图片。
-    CleanUnusedImages,
     /// 同步页：打开「同步通道配置」表单二级页面。
     SyncProfileForm,
     /// 同步页：当前工作区云盘托管、常用目录数量与同步安全状态只读概览。
@@ -691,6 +713,7 @@ impl Setting {
             Self::BodyFont => &["正文字体", "body font"],
             Self::MarkdownFontSize => &["字体大小", "font size"],
             Self::FirstLineIndent => &["首行空两格", "first line indent"],
+            Self::SaveOnSwitch => &["切换时保存", "save on switch"],
             Self::AutoSave => &["自动保存", "自动存储", "auto save", "autosave"],
             Self::MarkdownTypewriter => &["打字机模式", "typewriter"],
             Self::WordWrap => &["自动换行", "word wrap"],
@@ -745,6 +768,8 @@ impl Setting {
                 }
             }
             let subpages: &[(Setting, SettingsPage)] = &[
+                (Setting::ImageLocation, SettingsPage::Images),
+                (Setting::ImageDetails, SettingsPage::Images),
                 (Setting::ExportPresetsManager, SettingsPage::ImportExport),
                 #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
                 (Setting::SyncProfileForm, SettingsPage::Workspaces),
@@ -849,12 +874,6 @@ const DEFAULT_LINE_ENDING_LABELS: [Label; 2] = [
     || t!("settings-default-eol-crlf"),
 ];
 
-const AUTO_SAVE_LABELS: [Label; 3] = [
-    || t!("settings-auto-save-off"),
-    || t!("settings-auto-save-focus"),
-    || t!("settings-auto-save-delay"),
-];
-
 const TRASH_DESTINATION_LABELS: [Label; 3] = [
     || t!("settings-trash-dest-system"),
     || t!("settings-trash-dest-workspace"),
@@ -876,6 +895,12 @@ const LINK_UPDATE_POLICY_LABELS: [Label; 3] = [
     || t!("settings-auto-update-links-always"),
     || t!("settings-auto-update-links-ask"),
     || t!("settings-auto-update-links-never"),
+];
+
+const IMAGE_SYNTAX_LABELS: [Label; 2] = [|| "Markdown", || "HTML"];
+const IMAGE_ALT_LABELS: [Label; 2] = [
+    || t!("settings-image-alt-name"),
+    || t!("settings-image-alt-empty"),
 ];
 
 const IMAGE_INSERT_ACTION_LABELS: [Label; 3] = [
@@ -1019,11 +1044,12 @@ impl Setting {
             Setting::FilesVisibility => Some(&FILE_VISIBILITY_LABELS),
             Setting::StatusBarMode => Some(&STATUS_BAR_MODE_LABELS),
             Setting::TextDirection => Some(&TEXT_DIRECTION_LABELS),
-            Setting::AutoSave => Some(&AUTO_SAVE_LABELS),
             Setting::TrashDestination => Some(&TRASH_DESTINATION_LABELS),
             Setting::DefaultFileExtension => Some(&DEFAULT_FILE_EXT_LABELS),
             Setting::DefaultFileName => Some(&DEFAULT_FILE_NAME_LABELS),
             Setting::AutoUpdateLinksOnRename => Some(&LINK_UPDATE_POLICY_LABELS),
+            Setting::ImageSyntax => Some(&IMAGE_SYNTAX_LABELS),
+            Setting::ImageAlt => Some(&IMAGE_ALT_LABELS),
             Setting::ImageInsertAction => Some(&IMAGE_INSERT_ACTION_LABELS),
             Setting::ImageRelativePath => Some(&IMAGE_PATH_STYLE_LABELS),
             Setting::DefaultLineEnding => Some(&DEFAULT_LINE_ENDING_LABELS),
@@ -1084,5 +1110,6 @@ file_switches! {
     ConfirmClose => confirm_close, false, t!("settings-confirm-close"), t!("settings-confirm-close-desc");
     ConfirmDragAndDrop => confirm_drag_and_drop, true, t!("settings-confirm-drag"), t!("settings-confirm-drag-desc");
     RememberRecentFiles => remember_recent_files, true, t!("settings-remember-recent-files"), t!("settings-remember-recent-files-desc");
+    TrimTrailingWhitespace => trim_trailing_whitespace, false, t!("settings-trim-trailing"), t!("settings-trim-trailing-desc");
     InsertFinalNewline => insert_final_newline, false, t!("settings-insert-final-newline"), t!("settings-insert-final-newline-desc");
 }

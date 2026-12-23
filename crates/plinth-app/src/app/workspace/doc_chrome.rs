@@ -118,25 +118,33 @@ impl App {
             MenuEntry::Item(MenuCommand::DesktopAction(Action::ExportPdf), can_export),
         ];
         let mut items = Vec::new();
-        if !self.window.standalone_doc {
-            items.push(MenuEntry::Submenu(
-                t!("menu-layout-preset-group").to_owned(),
-                None,
-                presets,
+        if self.layout.app_menu_button.w <= 0.0
+            && !self.sidebar_footer_present()
+            && let Some(update) = self.window_update()
+        {
+            items.push(MenuEntry::Item(
+                MenuCommand::ApplyUpdate(update),
+                update.enabled(),
             ));
-            if self.editor.panes.is_split() {
-                items.push(MenuEntry::Item(
-                    MenuCommand::DesktopAction(Action::Unsplit),
-                    true,
-                ));
-            } else {
-                items.push(MenuEntry::Item(
-                    MenuCommand::DesktopAction(Action::SplitRight),
-                    has_doc,
-                ));
-            }
             items.push(MenuEntry::Separator);
         }
+        items.push(MenuEntry::Submenu(
+            t!("menu-layout-preset-group").to_owned(),
+            None,
+            presets,
+        ));
+        if self.editor.panes.is_split() {
+            items.push(MenuEntry::Item(
+                MenuCommand::DesktopAction(Action::Unsplit),
+                true,
+            ));
+        } else {
+            items.push(MenuEntry::Item(
+                MenuCommand::DesktopAction(Action::SplitRight),
+                has_doc,
+            ));
+        }
+        items.push(MenuEntry::Separator);
         items.extend([
             MenuEntry::Submenu(t!("menu-text-width").to_owned(), None, text_width_menu()),
             MenuEntry::Item(

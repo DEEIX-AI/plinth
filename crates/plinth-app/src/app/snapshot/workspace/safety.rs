@@ -1,4 +1,4 @@
-//! 附加工作区的文件写入、引用与清理边界。
+//! 附加工作区的文件写入与引用边界。
 
 use super::*;
 
@@ -50,14 +50,14 @@ fn attached_base_property_respects_lock_encoding_and_history() {
         plinth_editor::encoding::decode_unknown(&std::fs::read(&path).unwrap());
     assert_eq!(actual_encoding, encoding);
     assert!(updated.contains("ready") && updated.ends_with("正文\r\n"));
-    let bucket = plinth_config::local_history::snapshot_dir(&history, &path);
-    let saved = std::fs::read_dir(bucket)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    assert_eq!(std::fs::read_to_string(saved).unwrap(), before);
+    // 历史面板只展示文本，同时间戳的原始副本保留 UTF-16 字节和 BOM。
+    let snapshots = crate::app::workspace::local_history::list_snapshots(&history, &path);
+    assert_eq!(snapshots.len(), 1);
+    let saved = &snapshots[0];
+    assert_eq!(std::fs::read_to_string(&saved.path).unwrap(), before);
+    let digest = plinth_editor::FileRevision::of(&bytes).hex();
+    let original = saved.path.with_extension(format!("{digest}.original"));
+    assert_eq!(std::fs::read(original).unwrap(), bytes);
 }
 
 #[test]
@@ -96,31 +96,25 @@ fn attached_relocation_scans_and_locks_only_its_owner() {
 }
 
 #[test]
-fn attached_cleanup_scans_cross_folder_references_and_rechecks_scope() {
-    let (mut app, a, b) = attached_workspace("cleanup-owner");
+fn removing_the_last_image_link_leaves_workspace_files_in_place() {
+    use plinth_editor::Command;
+
+    let (mut app, a, b) = attached_workspace("keep-images");
     let image = a.join("kept.png");
-    std::fs::write(&image, b"img").unwrap();
-    std::fs::write(b.join("note.md"), "![img](../A/kept.png)").unwrap();
-    assert!(app.find_unused_images().unwrap().1.is_empty());
-    std::fs::write(b.join("note.md"), "").unwrap();
-    assert_eq!(
-        app.find_unused_images().unwrap().1,
-        std::slice::from_ref(&image)
-    );
-    let plan = app.image_cleanup_plan().unwrap();
-    app.editor.workspace.as_mut().unwrap().remove_folder(&b);
-    app.confirm_unused_images(plan);
-    assert!(image.exists());
-    app.add_folder(&b);
-    let huge = b.join("huge.md");
-    std::fs::File::create(&huge)
-        .unwrap()
-        .set_len((4 << 20) + 1)
-        .unwrap();
-    assert!(app.find_unused_images().is_err());
-    std::fs::remove_file(huge).unwrap();
-    app.open_path(&b.join("note.md"));
-    assert_eq!(app.find_unused_images().unwrap().0, b);
+    let photo = b.join("photo.jpg");
+    std::fs::write(&image, b"linked").unwrap();
+    std::fs::write(&photo, b"never linked").unwrap();
+    let note = b.join("note.md");
+    std::fs::write(&note, "![img](../A/kept.png)").unwrap();
+    app.trash = |_| panic!("editing a link must not trash files");
+    app.open_path(&note);
+    let id = app.editor.active().unwrap().id;
+    app.run(Command::SelectAll);
+    app.run(Command::Backspace { word: false });
+    assert!(app.save_document(id, None));
+    assert!(std::fs::read(note).unwrap().is_empty());
+    assert_eq!(std::fs::read(image).unwrap(), b"linked");
+    assert_eq!(std::fs::read(photo).unwrap(), b"never linked");
 }
 
 #[test]

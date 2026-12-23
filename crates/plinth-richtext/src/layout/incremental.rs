@@ -14,7 +14,7 @@ use super::types::{
     LayoutInput, Near, SHED_BLOCKS, block_has_toggle, build_cx, build_cx_mut, build_live_raw,
     prepare_memo,
 };
-use super::{Laid, block_table_hash};
+use super::{Laid, block_layout_hash};
 
 impl Laid {
     /// 收集 `near` 覆盖到的所有顶层块索引区间（按 `tops` 二分，O(log N)）。
@@ -86,14 +86,7 @@ impl Laid {
         let mut deltas: Vec<(usize, f32, isize)> = Vec::new();
         if needs_layout {
             let key = self.key;
-            let raw = build_live_raw(
-                input.rope,
-                input.preedit,
-                live,
-                parsed.len,
-                parsed.parse_options,
-                key.hide_syntax,
-            );
+            let raw = build_live_raw(input.rope, input.preedit, live, parsed, key.hide_syntax);
             let table_widths = input.table_widths;
             let rope = input.rope;
             prepare_memo(input.memo, key);
@@ -111,6 +104,10 @@ impl Laid {
                     {
                         continue;
                     }
+                    let env = Env {
+                        allow_first_line_indent: !self.blanks.continuations.connects(i),
+                        ..env
+                    };
                     let old_h = self.blocks[i].1.height;
                     let old_chars = self.blocks[i].1.chars;
                     let block = if let (0, Some(panel)) = (i, &properties) {
@@ -131,7 +128,7 @@ impl Laid {
                         .map(|(_, r)| r);
                     cx.table_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
                     cx.drawer = if !(i == 0 && properties.is_some())
-                        && let Some((dr, kind)) = &source_drawer
+                        && let Some((dr, kind, layout)) = &source_drawer
                         && let Some(br) = self.ranges.get(i)
                         && let Some(rope) = rope
                         && dr.start >= br.start
@@ -146,18 +143,21 @@ impl Laid {
                                 block_text: rope.byte_slice(s..e).to_string().into(),
                                 rel_range: (dr.start - s)..(dr.end - s),
                                 kind: *kind,
+                                layout: *layout,
                                 parse_options: parsed.parse_options,
                             }
                         })
                     } else {
                         None
                     };
-                    let laid = cx.layout_block_with_options(
+                    // 滚动后只恢复绘制数据，保留离开视口前同一份空段几何。
+                    let laid = cx.layout_block_with_gaps(
                         block,
                         key.width,
                         env,
                         raw_i,
                         key.block_options(),
+                        self.blocks[i].1.blank_slots().to_vec(),
                     );
                     cx.drawer = None;
                     cx.table_widths = None;
@@ -251,7 +251,9 @@ impl Laid {
             || input.properties.is_some()
             || (self.key.hide_front_matter && parsed.properties.is_some())
             || parsed.blank_rows.before_len() != n
-            || !self.blanks.matches_layout(&parsed.blank_rows)
+            || !self
+                .blanks
+                .matches_layout(parsed, input.rope, input.paragraph_starts)
         {
             return None;
         }
@@ -259,8 +261,8 @@ impl Laid {
         if live.is_some_and(|l| l.blank) {
             return None;
         }
-        let checked = input.editable && input.checked;
-        if live_on_blank_gap(parsed, live, checked) {
+        if input.editable && (!input.has_current_source(parsed) || live_on_blank_gap(parsed, live))
+        {
             return None;
         }
 
@@ -281,7 +283,13 @@ impl Laid {
                 .table_widths
                 .and_then(|m| m.get(&i))
                 .map(Vec::as_slice);
-            let expected_hash = block_table_hash(parsed.hashes[i], custom_widths);
+            let expected_hash = block_layout_hash(
+                parsed.hashes[i],
+                custom_widths,
+                self.blanks.continuations.connects(i),
+            );
+            let expected_hash =
+                plinth_typeset::BlockGap::layout_key(expected_hash, self.blocks[i].1.blank_slots());
             if self.blocks[i].0 != expected_hash && !dirty.contains(&i) {
                 dirty.push(i);
                 if dirty.len() > 4 {
@@ -296,7 +304,7 @@ impl Laid {
         for &i in &dirty {
             if block_has_toggle(&parsed.blocks[i])
                 || self.blocks[i].1.editing_blank_height() > 0.0
-                || !self.blocks[i].1.list_blank_slots().is_empty()
+                || !self.blocks[i].1.blank_slots().is_empty()
                 || parsed.blank_rows.in_block(i).next().is_some()
             {
                 return None;
@@ -305,14 +313,7 @@ impl Laid {
 
         let key = self.key;
         let live_key = live.map(|l| l.key(input.preedit));
-        let raw = build_live_raw(
-            input.rope,
-            input.preedit,
-            live,
-            parsed.len,
-            parsed.parse_options,
-            key.hide_syntax,
-        );
+        let raw = build_live_raw(input.rope, input.preedit, live, parsed, key.hide_syntax);
         prepare_memo(input.memo, key);
 
         let mut new_blocks: Vec<(usize, u64, LaidBlock)> = Vec::with_capacity(dirty.len());
@@ -334,7 +335,12 @@ impl Laid {
                 let block = &parsed.blocks[i];
                 let base_hash = parsed.hashes[i];
                 let custom_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
-                let effective_hash = block_table_hash(base_hash, custom_widths);
+                let continued = self.blanks.continuations.connects(i);
+                let env = Env {
+                    allow_first_line_indent: !continued,
+                    ..env
+                };
+                let effective_hash = block_layout_hash(base_hash, custom_widths, continued);
                 let raw_i = raw.as_ref().filter(|r| r.0 == i).map(|(_, r)| r);
                 if raw_i.is_some()
                     && let Some(laid_mut) = Arc::get_mut(&mut self.blocks[i].1)
@@ -367,7 +373,12 @@ impl Laid {
                     let block = &parsed.blocks[i];
                     let base_hash = parsed.hashes[i];
                     let custom_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
-                    let effective_hash = block_table_hash(base_hash, custom_widths);
+                    let continued = self.blanks.continuations.connects(i);
+                    let env = Env {
+                        allow_first_line_indent: !continued,
+                        ..env
+                    };
+                    let effective_hash = block_layout_hash(base_hash, custom_widths, continued);
                     let raw_i = raw.as_ref().filter(|r| r.0 == i).map(|(_, r)| r);
                     let hash = match (raw_i, &live_key) {
                         (Some(_), Some(lk)) => plinth_typeset::memo_key(|h| {
@@ -379,12 +390,14 @@ impl Laid {
                     cx.repeat = 0;
                     cx.toggles.clear();
                     cx.table_widths = custom_widths;
-                    let laid = cx.layout_block_with_options(
+                    // 滚动后只恢复绘制数据，保留离开视口前同一份空段几何。
+                    let laid = cx.layout_block_with_gaps(
                         block,
                         key.width,
                         env,
                         raw_i,
                         key.block_options(),
+                        self.blocks[i].1.blank_slots().to_vec(),
                     );
                     cx.table_widths = None;
                     // 若编辑产生额外空行高度（如段尾按回车），交给完整 `Laid::build` 精确处理块间距。
@@ -425,6 +438,7 @@ impl Laid {
         // 就地更新原文范围、行号与空行偏移表。
         self.ranges.clone_from(&parsed.ranges);
         shift_ranges_for_live(&mut self.ranges, parsed.len, input.rope, live);
+        self.ordered_ranges = Self::ordered_prefix(&self.ranges);
         self.lines.clone_from(&parsed.lines);
         self.blanks.commit_edit(
             &blank_shifts,

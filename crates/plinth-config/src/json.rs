@@ -28,6 +28,13 @@ impl Json {
         Parser::new(text, false).document()
     }
 
+    /// 解析需要唯一字段的清单，禁止后一个同名字段静默替换先前的内容。
+    pub(crate) fn parse_unique(text: &str) -> Option<Json> {
+        let mut parser = Parser::new(text, false);
+        parser.unique_keys = true;
+        parser.document()
+    }
+
     /// 解析 JSONC 文本，返回值和其中是否有注释；无法解析时返回 `None`。
     ///
     /// JSONC 在 JSON 之外允许开头的 BOM、`//` 行注释和块注释，以及对象和数组最后一项后面的逗号。
@@ -410,6 +417,7 @@ struct Parser<'a> {
     depth: usize,
     /// 是否按 JSONC 解析：允许注释和末尾的逗号（见 [`Json::parse_jsonc`]）。
     jsonc: bool,
+    unique_keys: bool,
     /// 是否读到过注释。
     comments: bool,
     /// 不为空时记录顶层对象的位置。
@@ -425,6 +433,7 @@ impl<'a> Parser<'a> {
             pos: 0,
             depth: 0,
             jsonc,
+            unique_keys: false,
             comments: false,
             layout: None,
             error: None,
@@ -562,7 +571,9 @@ impl<'a> Parser<'a> {
             }
             self.pos += 1;
             let value = self.value()?;
-            map.insert(key, value);
+            if map.insert(key, value).is_some() && self.unique_keys {
+                return None;
+            }
             if top && let Some(layout) = &mut self.layout {
                 layout.end = self.pos;
             }

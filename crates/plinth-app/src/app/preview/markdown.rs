@@ -3,7 +3,7 @@
 //! 同一时刻只在后台解析一个版本，输入快于解析时跳过中间的版本；可编辑的预览在解析足够快时
 //! 改为绘制之前直接解析（见 `INLINE_PARSE`）。排版在绘制时进行（需要测量字宽），
 //! 按块缓存，见 `view::preview::markdown`。图片读取本地文件（相对文档所在目录）；网址的图片
-//! （README 中的徽章、截图）在后台用系统的 `curl` 下载到临时目录缓存，关闭联网后显示替代文字。
+//! （README 中的徽章、截图）仅在用户开启后下载到缓存，关闭时显示设置入口，失败时可单独重试。
 
 use crate::app::ScrollTarget;
 use crate::app::scroll::set_scroll_line;
@@ -17,6 +17,7 @@ use plinth_i18n::t;
 use plinth_preview::epub::TocEntry;
 use plinth_preview::image::{self, Picture, Pixels};
 use plinth_preview::markdown::{self, Markdown};
+use plinth_richtext::VisualOffset;
 
 use super::system_glyphs;
 use winit::keyboard::{Key, NamedKey};
@@ -40,7 +41,7 @@ use links::local_target;
 pub(crate) use links::percent_decode;
 mod live;
 mod live_caret;
-mod live_fenced;
+mod live_edit;
 mod live_prose;
 mod live_selection;
 mod live_structure;
@@ -95,17 +96,10 @@ pub(crate) struct MarkdownPreview {
     pub area: plinth_render::Rect,
     /// 上次绘制正文时的视口。命中测试跟随已显示的内容，不能混入下一帧的位置。
     pub(crate) drawn: crate::ui::ScrollViewport,
-    /// 预览的文档；当前标签改变时重新开始。
-    pub doc: Option<DocumentId>,
     /// 当前预览文档对应的路径（用于写作模式切回同一笔记时恢复滚动、属性折叠与排版缓存）。
     doc_path: Option<PathBuf>,
     /// 无窗口的解析、排版及交互状态。
     pub(crate) session: DocumentSession<DocumentId>,
-    /// 解析结果的单调递增版本号（支持就地增量更新后仍唯一标识不同解析版本）。
-    pub(crate) parse_serial: usize,
-    /// 最新解析过的文档版本号（`revision`）。
-    checked: Option<u64>,
-    parse_options: markdown::ParseOptions,
     /// 正在后台解析的版本号（`revision`）。
     pub(crate) pending: Option<u64>,
     /// 时序回放用真实后台队列，直到测试主动轮询才接收结果。
@@ -175,6 +169,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) image_hover: Option<plinth_render::Rect>,
     /// 当前打开的源码抽屉（锚定到文档 UTF-8 字节范围）。
     pub(crate) source_drawer: Option<source_drawer::OpenSourceDrawer>,
+    /// 源码抽屉与实时预览的排布模式（上下分栏或左右分栏）。
+    pub(crate) source_drawer_layout: plinth_typeset::SourceDrawerLayout,
     /// 鼠标所在源码抽屉 / 悬停目标的字节范围（变化时触发重绘）。
     pub(crate) source_hover: Option<std::ops::Range<usize>>,
     /// 开关源码抽屉后跳过一帧旧光标锚定，下方源码只在插入点出界时滚动。
@@ -192,7 +188,7 @@ pub(crate) struct MarkdownPreview {
     /// 上一帧排版的总高度（逻辑像素），滚动时据此限制范围。
     pub height: f32,
     /// 选中的文字：起点和终点（整份文字里的字符偏移，见 `laid::Laid::text`）。
-    pub selection: Option<(usize, usize)>,
+    pub selection: Option<(VisualOffset, VisualOffset)>,
     /// 最近一次点击是否在预览上：为真时分栏中的 ⌘C、⌘A、⌘F 作用于预览；点击左侧文字后
     /// 恢复为作用于文字。
     pub focused: bool,
@@ -329,11 +325,7 @@ impl Default for MarkdownPreview {
         let (sender, receiver) = mpsc::channel();
         Self {
             session: DocumentSession::default(),
-            doc: None,
             doc_path: None,
-            parse_serial: 0,
-            checked: None,
-            parse_options: markdown::ParseOptions::default(),
             pending: None,
             #[cfg(test)]
             background_only: false,
@@ -369,6 +361,7 @@ impl Default for MarkdownPreview {
             copied_code: None,
             image_hover: None,
             source_drawer: None,
+            source_drawer_layout: plinth_typeset::SourceDrawerLayout::Stacked,
             source_hover: None,
             suppress_caret_scroll_once: false,
             table_hover: None,
@@ -421,11 +414,16 @@ impl Default for MarkdownPreview {
 }
 
 impl MarkdownPreview {
+    /// 复制、查找与绘制都按可见文字的顺序读取，保留原选区的拖拽方向。
+    pub(crate) fn selected_offsets(&self) -> Option<(usize, usize)> {
+        self.selection.map(|(a, b)| (a.min(b).0, a.max(b).0))
+    }
+
     pub(crate) fn parsed_version(&self) -> Option<MarkdownVersion> {
         Some(MarkdownVersion {
-            doc: self.doc?,
-            revision: self.checked?,
-            parse_serial: self.parse_serial,
+            doc: self.session.doc_id?,
+            revision: self.session.checked_revision?,
+            parse_serial: self.session.parse_serial,
         })
     }
 
@@ -500,7 +498,7 @@ impl MarkdownPreview {
         if self.table_col_widths.remove(&id).is_some() {
             self.table_widths_rev = self.table_widths_rev.wrapping_add(1);
         }
-        if self.doc == Some(id) {
+        if self.session.doc_id == Some(id) {
             self.first_paint_pending = true;
             self.preprobed_key = None;
             self.table_hover = None;
@@ -538,7 +536,8 @@ impl MarkdownPreview {
 
     /// 返回当前文档预览的滚动位置（逻辑像素）。
     pub fn scroll(&self) -> f32 {
-        self.doc
+        self.session
+            .doc_id
             .and_then(|id| self.scrolls.get(&id))
             .copied()
             .unwrap_or(0.0)
@@ -558,7 +557,7 @@ impl MarkdownPreview {
     ///
     /// 供绘制前后换入、恢复过渡中的位置使用；其他情况用 [`Self::scroll_to`]。
     pub(crate) fn set_scroll(&mut self, y: f32) {
-        if let Some(id) = self.doc {
+        if let Some(id) = self.session.doc_id {
             self.scrolls.insert(id, y);
         }
         if let Some(path) = self.doc_path.as_ref() {
@@ -585,16 +584,14 @@ impl MarkdownPreview {
         self.memo = Default::default();
         self.recent_memos.clear();
         self.session.invalidate_parsed();
-        self.checked = self.session.checked_revision;
         self.pending = None;
-        self.parse_serial = self.session.parse_serial;
         self.base_embeds_cache = None;
     }
 
     /// 按 `(doc, parse_serial)` 缓存当前已解析文档是否包含 Base 嵌入块，避免每帧遍历整棵 AST。
     pub(crate) fn has_base_embeds_cached(&mut self, parsed: &Markdown) -> bool {
-        let doc = self.doc;
-        let serial = self.parse_serial;
+        let doc = self.session.doc_id;
+        let serial = self.session.parse_serial;
         if let Some((cached_doc, cached_serial, has)) = self.base_embeds_cache
             && cached_doc == doc
             && cached_serial == serial
@@ -619,8 +616,6 @@ impl MarkdownPreview {
         self.pending = None;
         self.first_parse_since = None;
         self.session.commit_parsed(revision, parsed);
-        self.checked = self.session.checked_revision;
-        self.parse_serial = self.session.parse_serial;
     }
 
     /// 统一提交原位增量重解析结果并同步版本与代数。
@@ -628,13 +623,25 @@ impl MarkdownPreview {
         self.pending = None;
         self.first_parse_since = None;
         self.session.commit_reparse(revision);
-        self.checked = self.session.checked_revision;
-        self.parse_serial = self.session.parse_serial;
     }
 
-    /// 解析结果是否与文档版本 `revision` 一致。
-    pub(crate) fn is_checked(&self, revision: u64) -> bool {
-        self.checked == Some(revision)
+    /// 同一文档较早的解析仍可用于映射，其他文档的修订号则不可比较。
+    fn checked_revision_for(&self, id: DocumentId) -> Option<u64> {
+        self.session
+            .checked_revision
+            .filter(|_| self.session.doc_id == Some(id))
+    }
+
+    pub(crate) fn is_checked(&self, doc: &plinth_editor::Document) -> bool {
+        self.checked_revision_for(doc.id) == Some(doc.revision)
+    }
+
+    /// 只供允许解析落后于原文的调用方使用。
+    fn parsed_for(&self, id: DocumentId) -> Option<&Markdown> {
+        self.session
+            .parsed
+            .as_deref()
+            .filter(|_| self.session.doc_id == Some(id))
     }
 
     /// 将预览切换为文档 `doc`（不再显示预览时为 `None`）。
@@ -644,7 +651,7 @@ impl MarkdownPreview {
     pub(super) fn reset(&mut self, doc: Option<DocumentId>, path: Option<PathBuf>) {
         self.leave_book();
         if let Some(old_path) = self.doc_path.take() {
-            if let Some(old_id) = self.doc
+            if let Some(old_id) = self.session.doc_id
                 && let Some(&y) = self.scrolls.get(&old_id)
             {
                 if y > 0.0 {
@@ -666,7 +673,6 @@ impl MarkdownPreview {
             self.memo = Default::default();
         }
         self.drawn = Default::default();
-        self.doc = doc;
         if self
             .pending_source_jump
             .is_some_and(|(id, _, _, _)| Some(id) != doc)
@@ -692,9 +698,7 @@ impl MarkdownPreview {
             }
         }
         self.session.reset(doc);
-        self.parse_serial = self.session.parse_serial;
         self.base_embeds_cache = None;
-        self.checked = self.session.checked_revision;
         self.pending = None;
         self.first_parse_since = None;
         self.cost = None;

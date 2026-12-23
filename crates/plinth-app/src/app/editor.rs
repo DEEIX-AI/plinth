@@ -54,6 +54,14 @@ pub(crate) struct InputBars {
     pub prompt_kind: PromptKind,
 }
 
+impl InputBars {
+    /// Drop the pending clipboard bytes on every dismissal, including focus and tab changes.
+    pub(super) fn dismiss_prompt(&mut self) -> bool {
+        self.prompt_kind = PromptKind::GoTo;
+        self.goto_input.take().is_some()
+    }
+}
+
 /// 跳转：位置历史。
 pub(crate) struct Jumps {
     /// 「后退」「前进」使用的位置历史。

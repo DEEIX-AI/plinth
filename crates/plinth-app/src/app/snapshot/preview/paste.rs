@@ -276,7 +276,8 @@ fn cross_doc_copy_paste_recalculates_relative_links_and_copies_per_doc_assets() 
         "![截屏](../a/sub/img/shot.png) [指南](../shared.md)\n"
     );
 
-    // Per-document `${filename}.assets` setting copies the referenced image into dst.assets.
+    // CopyAlways uses the resolved per-note folder. A template alone never grants a copy.
+    app.config.markdown_image_insert_action = Some(plinth_config::ImageInsertAction::CopyAlways);
     std::fs::create_dir_all(root.join("b/other")).unwrap();
     std::fs::write(root.join("b/other/target.md"), "").unwrap();
     app.config.markdown_image_folder = Some("${filename}.assets".into());
@@ -349,7 +350,9 @@ fn table_menu_copy_keeps_the_source_image_despite_a_namesake() {
         app.paste();
         settle(app);
     };
+    app.config.markdown_image_folder = Some("${filename}.assets".into());
     paste_table(&mut app, "copy.md");
+    assert!(!target.join("copy.assets").exists());
     assert!(
         doc_text(&app).contains("![图](../map.png)"),
         "{}",
@@ -358,7 +361,7 @@ fn table_menu_copy_keeps_the_source_image_despite_a_namesake() {
     assert_eq!(std::fs::read(target.join("map.png")).unwrap(), b"namesake");
 
     std::fs::write(target.join("note.md"), "").unwrap();
-    app.config.markdown_image_folder = Some("${filename}.assets".into());
+    app.config.markdown_image_insert_action = Some(plinth_config::ImageInsertAction::CopyAlways);
     app.open_path(&source);
     settle(&mut app);
     paste_table(&mut app, "note.md");
@@ -368,4 +371,18 @@ fn table_menu_copy_keeps_the_source_image_despite_a_namesake() {
         b"original"
     );
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn pasting_web_math_prefers_editable_tex_and_undo_restores_the_note() {
+    let source = "前文\n";
+    let (mut app, dir) = live_doc("md-paste-math", source);
+    put_caret(&mut app, "前文", true);
+    app.clipboard.copied = Some("x2".into());
+    app.clipboard.copied_html = Some("<math><semantics><mi>x2</mi><annotation encoding='application/x-tex'>x^2</annotation></semantics></math>".into());
+    app.paste();
+    assert_eq!(doc_text(&app), "前文$x^2$\n");
+    app.run(plinth_editor::Command::Undo);
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(dir);
 }

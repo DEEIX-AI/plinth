@@ -96,3 +96,30 @@ fn image_span_accepts_html_with_multibyte_text_at_the_prefix_boundary() {
     let picture = "<PICTURE><img alt='中文'></PICTURE>";
     assert_eq!(image_span(picture), Some(0..picture.len()));
 }
+
+#[test]
+fn html_image_edits_keep_the_closing_marker_on_utf8_boundaries() {
+    for close in ["/　>", "/\u{a0}>", "/ >", "/>", ">"] {
+        let tag = format!(r#"<img src="a.png" alt="示例" class="图"{close}"#);
+        let source = format!("{tag}后文");
+        let (range, sized) = resize(&source, Some(Width::Px(180)), false).unwrap();
+        assert_eq!(range, 0..tag.len());
+        assert_eq!(
+            sized,
+            format!(r#"<img src="a.png" alt="示例" class="图" width="180"{close}"#)
+        );
+        assert_eq!(resize(&sized, None, false).unwrap().1, tag);
+        let (range, changed) = replace_src(&source, "b.png").unwrap();
+        assert_eq!(range, 0..tag.len());
+        assert_eq!(changed, tag.replace("a.png", "b.png"));
+    }
+}
+
+#[test]
+fn html_image_source_edit_preserves_space_after_slash() {
+    let src = "<img src='a' alt='示例' /　>";
+    assert_eq!(
+        replace_src(src, "b").unwrap().1,
+        "<img src=\"b\" alt='示例' /　>"
+    );
+}

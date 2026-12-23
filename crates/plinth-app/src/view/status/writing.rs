@@ -199,19 +199,8 @@ fn collect_writing_groups(
                         t!("workspace-status-readonly").to_owned(),
                         false,
                     )
-                } else if app.saving(doc.id) {
-                    (
-                        Some(StatusIcon::Dot),
-                        t!("workspace-status-saving").to_owned(),
-                        true,
-                    )
-                } else if doc.is_dirty() {
-                    let text = if app.effective_auto_save() == plinth_config::AutoSave::Off {
-                        t!("workspace-status-unsaved")
-                    } else {
-                        t!("workspace-status-editing")
-                    };
-                    (Some(StatusIcon::Dot), text.to_owned(), true)
+                } else if let Some(text) = pending_save_state(app, doc) {
+                    (Some(StatusIcon::Dot), text, true)
                 } else if doc.path.is_none() {
                     (
                         Some(StatusIcon::Dot),
@@ -519,7 +508,9 @@ fn collect_writing_groups(
         );
     }
 
-    if let Some(button) = update_button(app) {
+    if !app.sidebar_footer_present()
+        && let Some(button) = update_button(app)
+    {
         push_item(
             &mut right,
             frame,

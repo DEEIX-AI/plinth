@@ -153,6 +153,24 @@ pub(super) fn control_rect(
                 return popup_rect(row, value_w, label_w);
             }
         }
+        SettingControl::CopyValue
+            if matches!(
+                setting,
+                Setting::ImageSavePreview | Setting::ImageLinkPreview
+            ) =>
+        {
+            let title = measure(SettingsMeasure::Title(setting.label()));
+            (
+                (row.w - title - 2.0 * SETTINGS_INSET - 18.0).max(0.0),
+                SETTINGS_CONTROL_H,
+            )
+        }
+        SettingControl::CopyValue if setting == Setting::Version => {
+            let version = about_value(setting).unwrap_or_default();
+            let text = measure(SettingsMeasure::UiText(&version));
+            let width = (text + LINK_ICON_W + VALUE_PADDING).ceil();
+            (width.max(SETTINGS_FIELD_W), SETTINGS_CONTROL_H)
+        }
         SettingControl::Font
         | SettingControl::Text
         | SettingControl::Link

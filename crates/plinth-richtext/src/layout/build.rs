@@ -4,55 +4,35 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use plinth_markdown::Block;
 use plinth_render::Frame;
-use plinth_typeset::{Env, LaidBlock, Raw, themed_margins};
+use plinth_typeset::{Env, LaidBlock, ParagraphGap, Raw, themed_margins};
 
 use crate::mapping::LiveLeaf;
 
-use super::blanks::{BlankGaps, GapOwner};
+use super::blanks::{BlankGaps, Continuations, FirstLine, GapOwner, ParagraphRows};
 use super::types::{
     Key, Later, LayoutInput, Near, SHED_BLOCKS, block_has_toggle, build_cx, build_live_raw,
     prepare_memo,
 };
 use super::widgets::{WidgetBuckets, WidgetPosition, WidgetSlots};
-use super::{Laid, LaidWidget, block_table_hash};
+use super::{Laid, LaidWidget, block_layout_hash};
 
 /// 判断实时光标是否落在块间、段内或文末的可编辑空行槽位中。
 pub(super) fn live_on_blank_gap(
     parsed: &plinth_markdown::Markdown,
     live: Option<&LiveLeaf>,
-    checked: bool,
 ) -> bool {
     let blank = &parsed.blank_rows;
-    let blank_before = |i: usize, offsets: std::ops::Range<usize>| {
-        (checked && !offsets.is_empty() && parsed.collapsed_separator_before(i).is_none())
-            .then_some(offsets)
-    };
-    let after = blank.after();
-    // A single conventional final newline need not add a permanent row.
-    let blank_after = checked && after.len() > 2;
     live.is_some_and(|live| {
-        [
-            blank_before(live.block, blank.before(live.block)).map(|r| (false, r)),
-            blank_before(live.block + 1, blank.before(live.block + 1)).map(|r| (false, r)),
-            blank_after.then(|| (false, after.clone())),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(
-            checked
-                .then(|| blank.in_block(live.block).map(|r| (true, r)))
-                .into_iter()
-                .flatten(),
-        )
-        .any(|(in_blk, r)| {
-            let slice = if in_blk {
-                blank.in_offsets()
-            } else {
-                blank.offsets()
-            };
-            (slice[r.start]..slice[r.end - 1]).contains(&live.at)
-        })
+        let contains = |range: std::ops::Range<usize>| {
+            let offsets = &blank.offsets()[range];
+            offsets.len() > 1 && (offsets[0]..offsets[offsets.len() - 1]).contains(&live.at)
+        };
+        contains(blank.before(live.block))
+            || contains(blank.before(live.block + 1))
+            || contains(blank.after())
+            || blank.contains_in_block(live.at)
     })
 }
 
@@ -79,6 +59,13 @@ pub(super) fn shift_ranges_for_live(
 }
 
 impl Laid {
+    pub(super) fn ordered_prefix(ranges: &[std::ops::Range<usize>]) -> usize {
+        ranges
+            .windows(2)
+            .position(|p| p[0].start > p[1].start || p[0].end > p[1].end)
+            .map_or(ranges.len(), |i| i + 1)
+    }
+
     /// 编辑器核心 · 排版入口：把解析块变成带屏幕坐标的绘制项，由 `plinth-typeset` 排字、折行。
     /// `reuse` 里有同样内容的块直接沿用；长文只在需要的范围保留绘制项。
     ///
@@ -99,18 +86,29 @@ impl Laid {
         let reuse: HashMap<u64, Arc<LaidBlock>> = reuse.into_iter().collect();
         let rope = input.rope;
         let preedit = input.preedit;
+        let paragraphs = input.paragraph_starts;
         let editable = input.editable;
-        let input_checked = input.checked;
+        let checked = input.has_current_source(parsed);
         let decorations = input.decorations;
         let table_widths = input.table_widths;
         let table_widths_rev = input.table_widths_rev;
         let source_drawer = input.source_drawer.clone();
+        let continuations = Continuations::collect(parsed, rope.filter(|_| checked), paragraphs);
+        let on_gap = checked
+            && (live_on_blank_gap(parsed, live)
+                || live.is_some_and(|leaf| continuations.contains(leaf.at)));
+        // 已有段间几何时无需为光标复制整段原文。围栏需要先确认末行的归属。
         let raw = build_live_raw(
             rope,
             preedit,
-            live,
-            parsed.len,
-            parsed.parse_options,
+            live.filter(|l| {
+                !on_gap
+                    || matches!(
+                        parsed.blocks.get(l.block),
+                        Some(Block::Code { fence: Some(_), .. })
+                    )
+            }),
+            parsed,
             key.hide_syntax,
         );
         prepare_memo(input.memo, key);
@@ -146,28 +144,82 @@ impl Laid {
             shift_ranges_for_live(&mut ranges, parsed.len, rope, live);
             ranges
         };
-        let widget_buckets = WidgetBuckets::collect(decorations, parsed.blocks.len(), &ranges);
+        let ordered_ranges = Self::ordered_prefix(&ranges);
+        let widget_buckets = WidgetBuckets::collect(
+            decorations,
+            &ranges[..parsed.blocks.len().min(ranges.len())],
+            ordered_ranges,
+        );
         let mut widgets: Vec<LaidWidget> = Vec::new();
         let (mut y, mut below, mut chars) = (0.0, None, 0);
-        let blank_row =
-            plinth_typeset::blank_row_height_with(key.base, key.line_height, key.paragraph_gap);
-        // During an asynchronous reparse, keep the raw editing fallback rather than attaching
-        // old source offsets to the newly edited note.
-        let checked = editable && input_checked;
+        let body_margin = key.base * key.paragraph_gap;
+        let body_line = cx.body_line();
+        let (offset, height) = super::types::line_box(body_line.above, key.base);
+        let indent = (key.base * cx.first_line_indent).min((key.width - key.base).max(0.0));
+        let center = offset + height * 0.5;
         let blank = &parsed.blank_rows;
         let mut blanks = BlankGaps::new(
             Arc::clone(blank.offsets()),
             Arc::clone(blank.in_offsets()),
             space_width,
         );
-        let blank_before = |i: usize, offsets: std::ops::Range<usize>| {
-            (checked && !offsets.is_empty() && parsed.collapsed_separator_before(i).is_none())
-                .then_some(offsets)
+        let mut raw = raw;
+        if !checked
+            && let Some((_, raw)) = raw.as_mut()
+            && let Some(live) = live
+        {
+            // 后台解析期间只让实时叶子持有新增的空段，不能再套用旧文档的空行偏移。
+            let first = live.leaf.start.min(live.at);
+            raw.empty_paragraphs = paragraphs
+                .partition_point(|&p| p < live.at)
+                .saturating_sub(paragraphs.partition_point(|&p| p <= first));
+        }
+        let mut code_row = None;
+        if on_gap {
+            // 未闭合围栏的第一处换行仍由等宽代码行排版，不能再把同一行交给正文。
+            if let (Some(leaf), Some((_, raw)), Some(rope)) = (live, raw.as_mut(), rope)
+                && let Some(range) = [blank.before(leaf.block + 1), blank.after()]
+                    .into_iter()
+                    .find(|r| {
+                        let s = &blank.offsets()[r.clone()];
+                        s.len() > 1 && (s[0]..s[s.len() - 1]).contains(&leaf.at)
+                    })
+                && crate::mapping::fenced_lines(rope, leaf.range.clone()).is_some_and(|f| !f.closed)
+            {
+                if leaf.at < blank.offsets()[range.start + 1] {
+                    raw.kind = raw.guess();
+                    code_row = Some(range.start);
+                } else {
+                    let start = blank.offsets()[range.start].saturating_sub(leaf.range.start);
+                    if let Some(prefix) = raw.block.get(..start) {
+                        raw.leaf.end = prefix.trim_end_matches(['\r', '\n']).len();
+                    }
+                }
+            } else {
+                raw = None;
+            }
+        }
+        let prose_rows = |mut range: std::ops::Range<usize>| {
+            if !range.is_empty() && code_row == Some(range.start) {
+                range.start += 1;
+            }
+            continuations.remaining(blank.offsets(), range)
         };
-        let after = blank.after();
-        // A single conventional final newline need not add a permanent row.
-        let blank_after = checked && after.len() > 2;
-        let mapped = live_on_blank_gap(parsed, live, checked);
+        let after = prose_rows(blank.after());
+        let paragraph_gap =
+            |prev, next| ParagraphGap::between(prev, next, body_margin, body_line.height());
+        let rows = ParagraphRows {
+            rope,
+            paragraphs,
+            indent,
+            center,
+        };
+        let mut block_rows = rows.block_rows(
+            parsed,
+            paragraph_gap(body_margin, body_margin),
+            checked && editable,
+            &continuations,
+        );
         let mut stale = Vec::new();
         let near = near.filter(|_| parsed.blocks.len() > SHED_BLOCKS);
         let mut fresh = 0usize;
@@ -182,13 +234,18 @@ impl Laid {
                 continue;
             }
             let custom_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
+            let continued = continuations.connects(i);
+            let env = Env {
+                allow_first_line_indent: !continued,
+                ..env
+            };
             let (block, hash) = if let (0, Some(panel)) = (i, &properties) {
                 (
                     panel,
                     plinth_typeset::memo_key(|h| std::hash::Hash::hash(&(hash, panel), h)),
                 )
             } else {
-                (block, block_table_hash(hash, custom_widths))
+                (block, block_layout_hash(hash, custom_widths, continued))
             };
             let repeat = if block_has_toggle(block) {
                 *repeats.entry(hash).and_modify(|n| *n += 1).or_insert(0)
@@ -203,9 +260,9 @@ impl Laid {
             cx.toggles.clear();
             let raw = raw
                 .as_ref()
-                .filter(|r| !mapped && r.0 == i && !(i == 0 && properties.is_some()));
+                .filter(|r| r.0 == i && !(i == 0 && properties.is_some()));
             let drawer_i = if !(i == 0 && properties.is_some())
-                && let Some((dr, kind)) = &source_drawer
+                && let Some((dr, kind, layout)) = &source_drawer
                 && let Some(br) = ranges.get(i)
                 && let Some(rope) = rope
                 && dr.start >= br.start
@@ -221,6 +278,7 @@ impl Laid {
                         block_text: text,
                         rel_range: (dr.start - s)..(dr.end - s),
                         kind: *kind,
+                        layout: *layout,
                         parse_options: parsed.parse_options,
                     }
                 })
@@ -238,10 +296,21 @@ impl Laid {
             let hash = match &drawer_i {
                 Some(d) => plinth_typeset::memo_key(|h| {
                     use std::hash::Hash;
-                    ("source_drawer", hash, &d.rel_range, d.kind, &*d.block_text).hash(h);
+                    (
+                        "source_drawer",
+                        hash,
+                        &d.rel_range,
+                        d.kind,
+                        d.layout,
+                        &*d.block_text,
+                    )
+                        .hash(h);
                 }),
                 None => hash,
             };
+            let (slots, projected) =
+                block_rows(i, parsed.ranges.get(i).map_or(0, |range| range.start));
+            let hash = plinth_typeset::BlockGap::layout_key(hash, &slots);
             let kept = later.as_ref().and_then(|later| {
                 let (old, block) = later.old.get(i)?;
                 let keep = *old == hash
@@ -257,29 +326,44 @@ impl Laid {
             // 沿用的结果已经释放了要画的项，而这一块在需要保留的范围内：重新排版。
             let (margin, margin_bottom) =
                 themed_margins(block, key.base, key.paragraph_gap, false, cx.style);
-            let already = blocks.last().map_or(0.0, |(_, b)| b.editing_blank_height());
-            let offsets = blank.before(i);
-            let extra_rows = offsets.len().saturating_sub(1 + usize::from(i != 0));
-            let has_blank_gap =
-                editable && !offsets.is_empty() && parsed.collapsed_separator_before(i).is_none();
-            let mapped_gap = blank_before(i, offsets.clone());
-            let gap = if editable {
-                (extra_rows as f32 * blank_row - already).max(0.0)
+            let offsets = prose_rows(blank.before(i));
+            let collapsed = if continued {
+                0.
             } else {
-                0.0
+                below.map_or(0.0, |prev: f32| prev.max(margin))
             };
-            let mut space = below.map_or(0.0, |below: f32| below.max(margin)) + gap;
-            if already == 0.0 && has_blank_gap {
-                // 无论后台解析是否追上当前版本，保证每一条可编辑空行至少拥有完整行高，
-                // 既避免异步解析完成时高度跳变，也杜绝多空行均分导致的「半截行」。
-                let count = offsets.len().saturating_sub(1).max(1);
-                space = space.max(count as f32 * blank_row);
-            }
-            if already == 0.0
-                && let Some(offsets) = mapped_gap
+            // 同一行既可能是普通分隔符，也可能是清空结构前缀后保留的段首。
+            let starts_row = offsets.len() > 1
+                && (i == 0
+                    || paragraphs
+                        .binary_search(&blank.offsets()[offsets.start])
+                        .is_ok());
+            let space = if !editable
+                || !checked
+                || offsets.len() <= 1
+                || (!starts_row && offsets.len() == 2)
             {
-                blanks.push(offsets, rope, y, space, 0.0, GapOwner::BeforeBlock(i));
-            }
+                collapsed
+            } else {
+                let first = FirstLine::for_gap(
+                    parsed,
+                    GapOwner::BeforeBlock(i),
+                    rope,
+                    &blank.offsets()[offsets.clone()],
+                    starts_row,
+                );
+                let gap = paragraph_gap(below.unwrap_or_default(), margin);
+                blanks.place(
+                    rows.measure(
+                        offsets,
+                        blank.offsets(),
+                        GapOwner::BeforeBlock(i),
+                        gap,
+                        first,
+                    ),
+                    y,
+                )
+            };
             let top = widget_buckets.place(
                 WidgetPosition::Before(i),
                 key.width,
@@ -302,12 +386,13 @@ impl Laid {
                 }
                 cx.table_widths = custom_widths;
                 cx.drawer = drawer_i.clone();
-                let laid = Arc::new(cx.layout_block_with_options(
+                let laid = Arc::new(cx.layout_block_with_gaps(
                     block,
                     key.width,
                     env,
                     raw.map(|(_, r)| r),
                     key.block_options(),
+                    slots,
                 ));
                 cx.drawer = None;
                 cx.table_widths = None;
@@ -325,20 +410,10 @@ impl Laid {
             starts.push(chars);
             chars += laid.chars;
             tops.push(top);
-            if checked {
-                let slots = laid.list_blank_slots();
-                let in_gaps: Vec<_> = blank.in_block(i).collect();
-                if slots.len() == in_gaps.len() {
-                    for (offsets, &(slot_top, slot_h, indent_x)) in in_gaps.into_iter().zip(slots) {
-                        blanks.push(
-                            offsets,
-                            rope,
-                            top + slot_top,
-                            slot_h,
-                            indent_x,
-                            GapOwner::InBlock(i),
-                        );
-                    }
+            for (mut gap, slot) in projected.into_iter().zip(laid.blank_slots()) {
+                if let Some((x, relative)) = slot.origin() {
+                    gap.set_origin(x);
+                    blanks.place(gap, top + relative);
                 }
             }
             y = widget_buckets.place(
@@ -350,44 +425,53 @@ impl Laid {
             below = Some(margin_bottom);
             blocks.push((hash, laid));
         }
-        if editable && !blocks.is_empty() {
-            let last_block = ranges
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| !r.is_empty())
-                .max_by_key(|(_, r)| r.end)
-                .map_or(blocks.len() - 1, |(i, _)| i);
-            let already = blocks[last_block].1.editing_blank_height();
-            let extra = if blank_after {
-                let count = after.len().saturating_sub(1).max(1);
-                (below.unwrap_or(0.0) + after.len().saturating_sub(2) as f32 * blank_row)
-                    .max(count as f32 * blank_row)
-            } else {
-                0.0
-            };
-            if already == 0.0 && blank_after {
-                blanks.push(after, rope, y, extra, 0.0, GapOwner::Trailing);
-                y += extra;
-            } else {
-                y += (extra - already).max(0.0);
+        if checked && after.len() > 1 && !blocks.is_empty() {
+            let start = blank.offsets()[after.start];
+            let marked = paragraphs.binary_search(&start).is_ok();
+            let first = FirstLine::for_gap(
+                parsed,
+                GapOwner::Trailing,
+                rope,
+                &blank.offsets()[after.clone()],
+                marked,
+            );
+            // 单个常规文件结束符没有常驻空行。显式进入该位置时，按续行或新段定位。
+            if marked || after.len() > 2 || live.is_some_and(|l| l.at >= start) {
+                let gap = paragraph_gap(below.unwrap_or_default(), 0.0);
+                y += blanks.place(
+                    rows.measure(after, blank.offsets(), GapOwner::Trailing, gap, first),
+                    y,
+                );
             }
         }
-        // A note with only blank lines has no Markdown blocks, but those rows still
-        // need real source positions in the editable view.
-        if let (Some(range), Some(rope)) = (&empty, rope) {
-            let raw = Raw::new(
-                rope.to_string().into(),
-                range.clone(),
-                range.end,
-                0,
-                true,
-                None,
-            )
-            .with_parse_options(parsed.parse_options)
-            .with_hide_syntax(key.hide_syntax);
-            let laid = cx.layout_raw(raw, key.width, key.block_options());
+        drop(block_rows);
+        blanks.continuations = continuations;
+        // 全空文档没有解析块，首行仍是一个可编辑的正文位置。
+        if let (Some(_), Some(rope)) = (&empty, rope) {
+            let first = rope.line(0).to_string();
+            let first = first.trim_end_matches(['\r', '\n']);
+            let raw = Raw::new(first.into(), 0..first.len(), first.len(), 0, true, None)
+                .with_parse_options(parsed.parse_options)
+                .with_hide_syntax(key.hide_syntax);
+            let mut laid = cx.layout_raw(raw, key.width, key.block_options());
             starts.push(0);
             tops.push(0.0);
+            // 空文件也要用正文基线。否则第一次回车会从等宽占位行跳到正文行。
+            let offsets: Arc<[usize]> = (0..rope.len_lines())
+                .map(|i| rope.line_to_byte(i))
+                .chain(std::iter::once(rope.len_bytes() + 1))
+                .collect();
+            blanks = BlankGaps::new(Arc::clone(&offsets), Arc::from([]), space_width);
+            laid.height = blanks.place(
+                rows.measure(
+                    0..offsets.len(),
+                    &offsets,
+                    GapOwner::Trailing,
+                    paragraph_gap(0.0, 0.0),
+                    FirstLine::Paragraph,
+                ),
+                0.0,
+            );
             y = laid.height;
             blocks.push((0, Arc::new(laid)));
         }
@@ -406,8 +490,11 @@ impl Laid {
             } else {
                 parsed.lines.clone()
             },
+            ordered_ranges,
             ranges,
             blanks,
+            body_line,
+            next_paragraph: (indent, below.unwrap_or_default() + offset),
             live: live.map(|l| l.key(preedit)),
             caret: std::cell::Cell::new(None),
             drawn_upstream: None,

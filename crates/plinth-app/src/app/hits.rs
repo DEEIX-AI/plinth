@@ -81,6 +81,8 @@ pub struct Hits {
     pub(crate) markdown_links: Vec<(plinth_render::Rect, String)>,
     /// Indices in [`Self::markdown_links`] generated from `[TOC]` that jump directly on plain click.
     pub(crate) markdown_direct_links: Vec<usize>,
+    /// Visible network placeholders. Their actions are separate from document links.
+    pub(crate) markdown_remote_images: Vec<(Rect, plinth_typeset::RemoteImage)>,
     /// 上一帧在可编辑的预览中绘制的、原文可以改写的图片。
     pub(crate) markdown_images: Vec<crate::app::preview::markdown::resize::ImageAt>,
     /// 上一帧绘制的本地图片及其文件。
@@ -198,6 +200,7 @@ impl Hits {
             markdown_source_buttons,
             markdown_property_rows,
             markdown_images,
+            markdown_remote_images,
             markdown_pictures,
             markdown_codes,
             markdown_widget_actions,
@@ -253,6 +256,7 @@ impl Hits {
         markdown_source_buttons.clear();
         markdown_property_rows.clear();
         markdown_images.clear();
+        markdown_remote_images.clear();
         markdown_pictures.clear();
         markdown_codes.clear();
         markdown_widget_actions.clear();
@@ -288,6 +292,7 @@ pub(crate) struct SourceTargetHit {
 pub(crate) enum SourceButtonKind {
     Zoom,
     ToggleSource,
+    ToggleSplit,
     Copy,
     Close,
 }

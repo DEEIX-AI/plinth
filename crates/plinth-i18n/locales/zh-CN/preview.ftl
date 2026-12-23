@@ -13,6 +13,7 @@ preview-mode-preview = 预览
 
 ## 图片无法打开或解码的原因
 
+preview-quick-look-missing-images = 部分本地图片无法读取。访达可能只允许访问当前笔记。可在 Plinth 中打开原文查看图片。
 preview-image-format-unsupported = 不支持的图片格式
 preview-image-not-regular-file = 不是普通文件
 preview-image-too-large = 图片过大
@@ -74,9 +75,13 @@ preview-markdown-link-open-failed = 无法打开链接：{ $error }
 preview-markdown-cache-folder-invalid = 缓存目录无效
 preview-markdown-download-failed = 下载失败
 preview-image-preview = 预览图片
+preview-mermaid-preview = 预览图表
 preview-source-show = 源码
 preview-source-hide = 隐藏源码
 preview-source-copy = 复制源码
+preview-source-split-side = 左右分栏
+preview-source-split-stack = 上下分栏
+preview-code-copy = 复制代码
 
 ## Markdown 表格工具栏
 
@@ -247,3 +252,8 @@ popover-math-latex = 公式
 popover-math-placeholder = 输入 LaTeX 公式…
 popover-math-apply = 确定
 popover-cancel = 取消
+preview-remote-image-off = 网络图片已关闭
+preview-remote-image-loading = 正在加载图片…
+preview-remote-image-failed = 图片加载失败
+preview-remote-image-settings = 设置
+preview-remote-image-retry = 重试

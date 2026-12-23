@@ -13,6 +13,9 @@ LIBS = {
             mod interleaving {
                 #[test] fn edit() { std::fs::File::create_new("ran-edit").unwrap(); }
             }
+            mod line_boundaries {
+                #[test] fn hard_break() { std::fs::File::create_new("ran-boundary").unwrap(); }
+            }
             mod replay { #[test] fn replay_one() {} }
             mod writing_latency {
                 #[test] fn ime_caret_matches_the_settled_frame() {}
@@ -59,7 +62,7 @@ class MarkdownCheckTests(unittest.TestCase):
 
     def check_script(self, source, mode="--quick"):
         (self.app / "src/lib.rs").write_text(source)
-        for marker in ("ran-edit", "ran-latency", "ran-new"):
+        for marker in ("ran-edit", "ran-boundary", "ran-latency", "ran-new"):
             (self.app / marker).unlink(missing_ok=True)
         return subprocess.run(
             ["bash", str(self.script), mode], cwd=self.app, env=self.env,
@@ -100,6 +103,7 @@ class MarkdownCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue((self.app / "ran-new").exists())
         self.assertTrue((self.app / "ran-edit").exists())
+        self.assertTrue((self.app / "ran-boundary").exists())
         self.assertFalse((self.app / "ran-latency").exists())
 
     def test_actual_failure_is_not_masked(self):

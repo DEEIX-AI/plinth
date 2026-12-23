@@ -189,6 +189,8 @@ impl Key {
 /// [`super::Laid::build`] 所需的外部上下文：只传入排版真正依赖的原文、配色、图片池与缓存，
 /// 不依赖顶层 `App`。
 pub struct LayoutInput<'a> {
+    /// 当前文档会话里由回车创建的可写行首，按原文 UTF-8 字节偏移升序。
+    pub paragraph_starts: &'a [usize],
     /// 当前主题的排版参数。
     pub style: &'a plinth_theme::TypesetStyle,
     /// 当前文档原文（用于光标所在叶子块的即时排版）。
@@ -229,8 +231,19 @@ pub struct LayoutInput<'a> {
     pub base_embeds: Option<&'a dyn plinth_typeset::BaseEmbedResolver>,
     /// Revision for embedded Base data (`0` when absent).
     pub base_embeds_rev: u64,
-    /// 当前打开的顶部源码抽屉（文档字节范围 + 块类型）；为空时无抽屉展开。
-    pub source_drawer: Option<(std::ops::Range<usize>, plinth_typeset::SourceBlockKind)>,
+    /// 当前打开的顶部源码抽屉（文档字节范围 + 块类型 + 排布模式）；为空时无抽屉展开。
+    pub source_drawer: Option<(
+        std::ops::Range<usize>,
+        plinth_typeset::SourceBlockKind,
+        plinth_typeset::SourceDrawerLayout,
+    )>,
+}
+
+impl LayoutInput<'_> {
+    /// 宿主核对文档和版本后，再确认空行索引对应当前原文的字节范围。
+    pub(super) fn has_current_source(&self, parsed: &plinth_markdown::Markdown) -> bool {
+        self.editable && self.checked && self.rope.is_none_or(|r| r.len_bytes() == parsed.len)
+    }
 }
 
 /// 基线为 `baseline`、字号为 `size` 的一行文字铺底色时的上边缘和高度（逻辑像素）。
@@ -282,12 +295,32 @@ pub(super) fn build_live_raw(
     rope: Option<&ropey::Rope>,
     preedit: &str,
     live: Option<&LiveLeaf>,
-    parsed_len: usize,
-    parse_options: plinth_markdown::ParseOptions,
+    parsed: &plinth_markdown::Markdown,
     hide_syntax: bool,
 ) -> Option<(usize, Raw)> {
     let live = live?;
     let rope = rope?;
+    // 图片边缘没有要展开的语法。直接使用完整解析结果，避免只解析当前段落时
+    // 把定义在其他段落的引用式图片变回源码。输入法组字仍需即时排版。
+    if live.fresh
+        && preedit.is_empty()
+        && let Some(block) = parsed.blocks.get(live.block)
+    {
+        let at = live.at.saturating_sub(live.range.start);
+        let end = live.leaf.end.saturating_sub(live.range.start);
+        if matches!(rope.get_byte(live.at), Some(b'!' | b'<'))
+            && block
+                .image_source_window(at, end)
+                .is_some_and(|r| r.start == at)
+            || at > 0
+                && matches!(rope.get_byte(live.at - 1), Some(b')' | b']' | b'>'))
+                && block
+                    .image_source_window(at - 1, end)
+                    .is_some_and(|r| r.end == at)
+        {
+            return None;
+        }
+    }
     let snap = |b: usize| rope.char_to_byte(rope.byte_to_char(b.min(rope.len_bytes())));
     let (start, end) = (snap(live.range.start), snap(live.range.end));
     let text: Arc<str> = rope.byte_slice(start..end).to_string().into();
@@ -299,8 +332,8 @@ pub(super) fn build_live_raw(
     Some((
         live.block,
         Raw::new(text, leaf, parsed_end, caret, live.prose, preedit)
-            .with_source_delta(rope.len_bytes() as isize - parsed_len as isize)
-            .with_parse_options(parse_options)
+            .with_source_delta(rope.len_bytes() as isize - parsed.len as isize)
+            .with_parse_options(parsed.parse_options)
             .with_hide_syntax(hide_syntax),
     ))
 }

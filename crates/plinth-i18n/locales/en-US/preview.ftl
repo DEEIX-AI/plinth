@@ -13,6 +13,7 @@ preview-mode-preview = Preview
 
 ## Reasons an image can’t be opened or decoded
 
+preview-quick-look-missing-images = Some local images are unavailable. Finder may only allow access to this note. Open it in Plinth to view the original.
 preview-image-format-unsupported = Unsupported image format
 preview-image-not-regular-file = Not a regular file
 preview-image-too-large = Image is too large
@@ -74,9 +75,13 @@ preview-markdown-link-open-failed = Couldn’t open the link: { $error }
 preview-markdown-cache-folder-invalid = Invalid cache folder
 preview-markdown-download-failed = Download failed
 preview-image-preview = Preview image
+preview-mermaid-preview = Preview diagram
 preview-source-show = Source
 preview-source-hide = Hide source
 preview-source-copy = Copy source
+preview-source-split-side = Side-by-side
+preview-source-split-stack = Top & bottom
+preview-code-copy = Copy code
 
 ## Markdown table toolbar
 
@@ -247,3 +252,8 @@ popover-math-latex = LaTeX
 popover-math-placeholder = Enter LaTeX expression…
 popover-math-apply = Apply
 popover-cancel = Cancel
+preview-remote-image-off = Remote images off
+preview-remote-image-loading = Loading image…
+preview-remote-image-failed = Image unavailable
+preview-remote-image-settings = Settings
+preview-remote-image-retry = Retry

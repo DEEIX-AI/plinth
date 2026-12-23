@@ -138,8 +138,7 @@ impl App {
         {
             return false;
         }
-        let fresh = self.preview.markdown.doc == Some(doc.id)
-            && self.preview.markdown.checked == Some(doc.revision);
+        let fresh = self.preview.markdown.is_checked(doc);
         let operation = self.markdown_operation_range();
         let Some(payload) = clipboard::plan_copy(
             rope,
@@ -202,8 +201,7 @@ impl App {
             return None;
         }
         let rope = doc.text().rope()?;
-        let fresh = self.preview.markdown.doc == Some(doc.id)
-            && self.preview.markdown.checked == Some(doc.revision);
+        let fresh = self.preview.markdown.is_checked(doc);
         clipboard::prose_spot(
             rope,
             doc.selection,

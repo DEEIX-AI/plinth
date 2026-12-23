@@ -24,3 +24,4 @@ plinth-app crates/plinth-render/testdata/fonts/Inter-Regular.ttf
 plinth-theme crates/plinth-render/testdata/fonts/Inter-Regular.ttf
 plinth-app crates/plinth-markdown/testdata/epidemic-modeling/index.md
 xtask crates/plinth-markdown/testdata/epidemic-modeling/index.md
+plinth-app crates/plinth-quicklook/Info.plist

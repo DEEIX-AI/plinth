@@ -20,6 +20,7 @@ impl Setting {
             Setting::Language => t!("settings-language"),
             Setting::RestoreWindow => t!("settings-restore-window"),
             Setting::DeveloperMode => t!("settings-developer-mode"),
+            Setting::MarkdownLayoutGuides => t!("settings-markdown-layout-guides"),
             Setting::RemoteImages => t!("settings-remote-images"),
             Setting::UiZoom => t!("settings-ui-zoom"),
             Setting::StatusBarMode => t!("settings-status-bar-mode"),
@@ -43,7 +44,26 @@ impl Setting {
             Setting::MarkdownTabEscape => t!("settings-markdown-tab-escape"),
             Setting::OpenFolder => t!("settings-open-folder"),
             Setting::DropFolder => t!("settings-drop-folder"),
-            Setting::WorkspaceImageFolder => t!("settings-workspace-image-folder"),
+            Setting::ImageWorkspaceOverride => t!("settings-workspace-image-folder"),
+            Setting::ImageLocation => t!("settings-image-location"),
+            Setting::ImageBase(location) => match location {
+                plinth_editor::paste::ImageLocation::Document => t!("settings-image-document"),
+                plinth_editor::paste::ImageLocation::DocumentFolder => {
+                    t!("settings-image-document-folder")
+                }
+                plinth_editor::paste::ImageLocation::Workspace => t!("settings-image-workspace"),
+                plinth_editor::paste::ImageLocation::WorkspaceFolder => {
+                    t!("settings-image-workspace-folder")
+                }
+                plinth_editor::paste::ImageLocation::Custom => t!("settings-image-custom"),
+            },
+            Setting::ImageBrowse => t!("settings-default-file-location-choose"),
+            Setting::ImageScope => t!("settings-image-scope"),
+            Setting::ImageLinkPreview => t!("settings-image-link-preview"),
+            Setting::ImageSavePreview => t!("settings-image-save-preview"),
+            Setting::ImageAskName => t!("settings-image-ask-name"),
+            Setting::ImageSyntax => t!("settings-image-syntax"),
+            Setting::ImageAlt => t!("settings-image-alt"),
             Setting::ImageFolder => t!("settings-image-folder"),
             Setting::ImageName => t!("settings-image-name"),
             Setting::MarkdownDropFileAction => t!("settings-drop-file-action"),
@@ -59,6 +79,12 @@ impl Setting {
             Setting::SyncProfilesFile => t!("settings-sync-profiles-file"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::DiscardedDraftsFolder => t!("settings-discarded-drafts-folder"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::FileRecoveryFolder => t!("settings-file-recovery-folder"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::SyncRecoveryFolder => t!("settings-sync-recovery-folder"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::CleanRecoveryCopies => t!("settings-clean-recovery"),
             Setting::SyncConflictPolicy => t!("settings-sync-conflict-policy"),
             Setting::WorkspaceConfig => t!("settings-workspace-config"),
             Setting::ImportLocalizeImages => t!("settings-import-localize-images"),
@@ -99,6 +125,7 @@ impl Setting {
             Setting::TabWidth => t!("settings-tab-width"),
             Setting::DefaultLineEnding => t!("settings-default-eol"),
             Setting::AutoSave => t!("settings-auto-save"),
+            Setting::SaveOnSwitch => t!("settings-save-on-switch"),
             Setting::FileSwitch(item) => item.label(),
             Setting::StartupBehavior => t!("settings-startup-behavior"),
             Setting::DefaultFileLocation => t!("settings-default-file-location"),
@@ -141,6 +168,7 @@ impl Setting {
             Setting::ResetWarnings => t!("settings-reset-warnings"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ShellCommand => t!("settings-shell-command"),
+            Setting::QuickLook => t!("settings-quick-look"),
             Setting::FinderService => t!("settings-finder-service"),
             Setting::TerminalModule => t!("settings-enable-terminal-module"),
             Setting::KeySearch => t!("settings-key-search"),
@@ -219,7 +247,7 @@ impl Setting {
             Setting::ImageRelativePath => t!("settings-image-path-style"),
             Setting::ImageEscapeUrl => t!("settings-image-escape-url"),
             Setting::ImageLocalizeRemote => t!("settings-image-localize-remote"),
-            Setting::CleanUnusedImages => t!("settings-clean-unused-images"),
+            Setting::ImageDetails => t!("settings-image-details"),
             Setting::SyncProfileForm => t!("settings-sync-profile-form"),
             Setting::SyncStatusOverview => t!("settings-sync-status-overview"),
             Setting::ExportAfterAction => t!("settings-export-after-action"),
@@ -279,7 +307,8 @@ impl Setting {
             Setting::OpenFolder => Some(t!("settings-open-folder-desc")),
             Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
             Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
-            Setting::WorkspaceImageFolder => Some(t!("settings-workspace-image-folder-desc")),
+            Setting::ImageWorkspaceOverride => Some(t!("settings-workspace-image-folder-desc")),
+
             Setting::ImageName => Some(t!("settings-image-name-desc")),
             Setting::MarkdownDropFileAction if cfg!(target_os = "macos") => {
                 Some(t!("settings-drop-file-action-desc-macos"))
@@ -334,9 +363,16 @@ impl Setting {
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
+            Setting::SaveOnSwitch => Some(t!("settings-save-on-switch-desc")),
             Setting::FileSwitch(item) => Some(item.description()),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::DiscardedDraftsFolder => Some(t!("settings-discarded-drafts-folder-desc")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::FileRecoveryFolder => Some(t!("settings-file-recovery-folder-desc")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::SyncRecoveryFolder => Some(t!("settings-sync-recovery-folder-desc")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::CleanRecoveryCopies => Some(t!("settings-clean-recovery-desc")),
             Setting::TabWidth => Some(t!("settings-tab-width-desc")),
             Setting::MarkdownLineNumbers => Some(t!("settings-markdown-line-numbers-desc")),
             Setting::DefaultLineEnding => Some(t!("settings-default-eol-desc")),
@@ -362,10 +398,12 @@ impl Setting {
             Setting::ExtensionsReload => Some(t!("settings-extensions-reload-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
             Setting::Updates => Some(t!("settings-updates-off")),
+            Setting::CheckUpdates => Some(t!("settings-check-updates-desc")),
             Setting::NetworkProxy => Some(t!("settings-network-proxy-desc")),
             Setting::ResetWarnings => Some(t!("settings-reset-warnings-desc")),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ShellCommand => Some(t!("settings-shell-command-desc")),
+            Setting::QuickLook => Some(t!("settings-quick-look-desc")),
             Setting::FinderService => Some(t!("settings-finder-service-desc")),
             Setting::TerminalShell => Some(t!("settings-terminal-shell-desc")),
             Setting::TerminalCopyOnSelect => Some(t!("settings-terminal-copy-on-select-desc")),
@@ -440,6 +478,7 @@ impl Setting {
             Setting::SidebarVibrancy => Some(t!("settings-sidebar-vibrancy-desc")),
             Setting::ConfirmDelete => Some(t!("settings-confirm-delete-desc")),
             Setting::DeveloperMode => Some(t!("settings-developer-mode-desc")),
+            Setting::MarkdownLayoutGuides => Some(t!("settings-markdown-layout-guides-desc")),
             Setting::TrashDestination => Some(t!("settings-trash-destination-desc")),
             Setting::DefaultFileExtension => Some(t!("settings-default-file-extension-desc")),
             Setting::DefaultFileName => Some(t!("settings-default-file-name-desc")),
@@ -450,7 +489,6 @@ impl Setting {
             Setting::ImageRelativePath => Some(t!("settings-image-path-style-desc")),
             Setting::ImageEscapeUrl => Some(t!("settings-image-escape-url-desc")),
             Setting::ImageLocalizeRemote => Some(t!("settings-image-localize-remote-desc")),
-            Setting::CleanUnusedImages => Some(t!("settings-clean-unused-images-desc")),
             Setting::SyncProfileForm => Some(t!("settings-sync-profile-form-desc")),
             Setting::SyncStatusOverview => Some(t!("settings-sync-status-overview-desc")),
             Setting::ExportAfterAction => Some(t!("settings-export-after-action-desc")),
@@ -536,8 +574,7 @@ impl Setting {
             | Setting::ParagraphSpacing
             | Setting::LetterSpacing => SettingControl::Stepper,
             Setting::SidebarTransparency => SettingControl::Slider,
-            Setting::WorkspaceImageFolder
-            | Setting::ImageFolder
+            Setting::ImageFolder
             | Setting::ImageName
             | Setting::FilesExclude
             | Setting::SpellCheckDictionary
@@ -565,11 +602,12 @@ impl Setting {
             | Setting::MarkdownFrontMatterView
             | Setting::MarkdownBulletMarker
             | Setting::MarkdownMathAlign
-            | Setting::AutoSave
             | Setting::TrashDestination
             | Setting::DefaultFileExtension
             | Setting::DefaultFileName
             | Setting::AutoUpdateLinksOnRename
+            | Setting::ImageSyntax
+            | Setting::ImageAlt
             | Setting::ImageInsertAction
             | Setting::ImageRelativePath
             | Setting::SyncConflictPolicy
@@ -594,6 +632,7 @@ impl Setting {
             Setting::RestoreWindow
             | Setting::RemoteImages
             | Setting::DeveloperMode
+            | Setting::MarkdownLayoutGuides
             | Setting::StatusBarReadTime
             | Setting::StatusBarAutoFade
             | Setting::AppMenuButton
@@ -604,6 +643,8 @@ impl Setting {
             | Setting::MarkdownAutoPair
             | Setting::MarkdownShortcuts
             | Setting::MarkdownTabEscape
+            | Setting::AutoSave
+            | Setting::SaveOnSwitch
             | Setting::FileSwitch(_)
             | Setting::ConfirmDelete
             | Setting::CompactFolders
@@ -662,6 +703,7 @@ impl Setting {
             | Setting::TerminalShellIntegration
             | Setting::TerminalApplicationPriority
             | Setting::ImportLocalizeImages
+            | Setting::ImageAskName
             | Setting::ImageLocalizeRemote
             | Setting::ImageEscapeUrl
             | Setting::ImportOpenAfter
@@ -684,6 +726,9 @@ impl Setting {
             | Setting::FirstLineIndent
             | Setting::TerminalOptionAsMeta
             | Setting::StartupBehavior
+            | Setting::ImageBase(_)
+            | Setting::ImageDetails
+            | Setting::ImageLocation
             | Setting::DefaultFileLocation
             | Setting::MarkdownDropFileAction
             | Setting::FileIconThemes
@@ -695,9 +740,11 @@ impl Setting {
             | Setting::ExportPreset
             | Setting::ExportSubpagePreset => SettingControl::Choice,
             Setting::KeySearch => SettingControl::Search,
-            Setting::Version | Setting::SyncStatusOverview | Setting::SyncFormWorkspace => {
-                SettingControl::CopyValue
-            }
+            Setting::ImageSavePreview
+            | Setting::ImageLinkPreview
+            | Setting::Version
+            | Setting::SyncStatusOverview
+            | Setting::SyncFormWorkspace => SettingControl::CopyValue,
             Setting::ReleaseNotes | Setting::Website | Setting::Documentation => {
                 SettingControl::Link
             }
@@ -710,15 +757,21 @@ impl Setting {
             | Setting::SyncNow
             | Setting::SyncProfilesFile
             | Setting::DiscardedDraftsFolder
+            | Setting::FileRecoveryFolder
+            | Setting::SyncRecoveryFolder
+            | Setting::CleanRecoveryCopies
             | Setting::ExportPresetsFile => SettingControl::Button,
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ShellCommand => SettingControl::Button,
             Setting::Updates
             | Setting::DefaultMarkdownApp
             | Setting::ResetWarnings
+            | Setting::QuickLook
             | Setting::FinderService
             | Setting::WorkspaceConfig
-            | Setting::CleanUnusedImages
+            | Setting::ImageScope
+            | Setting::ImageBrowse
+            | Setting::ImageWorkspaceOverride
             | Setting::ClearRecentFiles
             | Setting::CopyDiagnostics
             | Setting::OpenLogsDirectory
@@ -900,5 +953,29 @@ pub fn update_channel_label(choice: plinth_config::UpdateChannel) -> &'static st
     match choice {
         Stable => t!("settings-update-channel-stable"),
         Beta => t!("settings-update-channel-beta"),
+    }
+}
+
+impl Setting {
+    pub(crate) fn opens_image_subpage(self) -> bool {
+        matches!(self, Self::ImageLocation | Self::ImageDetails)
+    }
+
+    pub(crate) fn image_parent(self) -> Option<Self> {
+        match self {
+            Self::ImageBase(_)
+            | Self::ImageFolder
+            | Self::ImageBrowse
+            | Self::ImageScope
+            | Self::ImageSavePreview
+            | Self::ImageWorkspaceOverride => Some(Self::ImageLocation),
+            Self::ImageName
+            | Self::ImageSyntax
+            | Self::ImageAlt
+            | Self::ImageRelativePath
+            | Self::ImageEscapeUrl
+            | Self::ImageLinkPreview => Some(Self::ImageDetails),
+            _ => None,
+        }
     }
 }

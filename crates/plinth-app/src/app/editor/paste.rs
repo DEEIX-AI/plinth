@@ -5,9 +5,6 @@
 //! 文档所在的目录；其他文档中文件写成路径。文件树：文件复制到选中的目录，文本和图片粘贴为
 //! 新文件，先在文件树中给出建议的名字，按 `↩` 确认。
 
-use std::sync::mpsc;
-
-use plinth_core::{Change, EditKind, Selection, Transaction};
 use plinth_editor::paste::{self, CopyError, Snippet};
 use plinth_editor::{DocumentId, Workspace, display_name};
 use plinth_i18n::t;
@@ -19,17 +16,8 @@ use super::*;
 use crate::app::UserEvent;
 use crate::app::workspace::copying::copy_outcome;
 use crate::app::workspace::note_io;
-#[cfg(all(not(target_arch = "wasm32"), not(test)))]
-use localize::localize_remote_markdown_with_options;
-
-pub(crate) struct PasteLocalizeResult {
-    doc_id: DocumentId,
-    start: usize,
-    original: String,
-    rewritten: String,
-    created: Vec<PathBuf>,
-    folder: Option<PathBuf>,
-}
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use localize::PasteLocalizeResult;
 
 impl App {
     /// 返回剪贴板中的文件（从系统文件管理器或文件树中复制的）；没有时为空。
@@ -67,16 +55,13 @@ impl App {
     /// Markdown 中网址、图片网址和表格单元格按 [`App::markdown_paste`] 改写。
     fn apply_paste_plan(&mut self, plan: plinth_richtext::clipboard::PastePlan) {
         if plan.replace_before > 0 {
-            if let Some(doc) = self.editor.active_mut()
+            if let Some(doc) = self.editor.active()
                 && let Some(rope) = doc.text().rope()
             {
-                let from_byte = rope.char_to_byte(doc.selection.from().min(rope.len_chars()));
-                let start_char = rope.byte_to_char(from_byte.saturating_sub(plan.replace_before));
-                let end_char = doc.selection.to();
-                doc.collapse_selections();
-                doc.selection = plinth_core::Selection::new(start_char, end_char);
+                let from = rope.char_to_byte(doc.selection.from().min(rope.len_chars()));
+                let start = rope.byte_to_char(from.saturating_sub(plan.replace_before));
+                self.paste_markdown_range(start..doc.selection.to(), plan.text);
             }
-            self.run_source_edit(Command::Paste(plan.text));
         } else {
             self.run(Command::Paste(plan.text));
         }
@@ -263,9 +248,7 @@ impl App {
             }
             let before = adjusted_start(self, plan.replace_before);
             self.apply_paste_plan(plan);
-            if self.effective_image_localize_remote() {
-                self.maybe_schedule_remote_image_localization(before);
-            }
+            self.maybe_schedule_remote_image_localization(before);
         } else if let Some(mut text) = text.filter(|text| !text.is_empty()) {
             if let Some(src) = copy_src.as_deref() {
                 text = self.rewrite_cross_doc_paste(src, text);
@@ -278,9 +261,7 @@ impl App {
                 } else {
                     self.run(Command::Paste(text));
                 }
-                if self.effective_image_localize_remote() {
-                    self.maybe_schedule_remote_image_localization(before);
-                }
+                self.maybe_schedule_remote_image_localization(before);
             } else if prefer_plain {
                 self.run(Command::Paste(text));
             } else {
@@ -340,28 +321,26 @@ impl App {
 
         let root = self.active_folder().map(Path::to_path_buf);
         let folder = self.markdown_image_folder();
-        let insert_action = self.effective_image_insert_action();
-        let path_style = self.effective_image_path_style();
-        let escape_url = self.effective_image_escape_url();
-        let targets = match (&doc_dir, &folder) {
-            (Some(dir), Some(folder)) => {
-                let copying = insert_action != plinth_config::ImageInsertAction::KeepPath
-                    && files.iter().any(|p| paste::is_markdown_image(p));
-                let owner = self.workspace_folder_of(folder).filter(|_| copying);
-                let _lock = match note_io::acquire_workspace_write_lock(owner.as_deref()) {
+        let policy = doc_dir
+            .as_deref()
+            .zip(folder.as_deref())
+            .map(|(dir, into)| self.image_copy_policy(dir, into))
+            .filter(|policy| {
+                files
+                    .iter()
+                    .any(|p| paste::is_markdown_image(p) && policy.needs_copy(p))
+            });
+        let targets = match policy {
+            Some(policy) => {
+                let folder = policy.into;
+                let _lock = match self.lock_image_folder(folder) {
                     Ok(lock) => lock,
                     Err(error) => {
                         self.notify(NoticeKind::Warning, error);
                         return;
                     }
                 };
-                match paste::bring_images_with_policy(
-                    dir,
-                    folder,
-                    root.as_deref(),
-                    files,
-                    insert_action,
-                ) {
+                match policy.bring_files(files) {
                     Ok(targets) => targets,
                     Err(CopyError { path, error, done }) => {
                         self.notify(
@@ -389,18 +368,26 @@ impl App {
             .collect();
         // 图片目录可能是新建的，一并刷新。
         copied.extend(folder.filter(|f| !copied.is_empty() && doc_dir.as_ref() != Some(f)));
-        let snippet = paste::markdown_links_with_options(
+        let snippet = paste::inserted_links(
             doc_dir.as_deref(),
             root.as_deref(),
             &targets,
-            path_style,
-            escape_url,
+            self.image_link_options(),
         );
         self.insert_snippet(snippet);
         self.files_created(copied);
     }
 
-    /// 把剪贴板中的图片 `png` 存入图片目录，在当前文档中插入 `![主名](…)` 并选中替代文字。
+    pub(in crate::app) fn image_link_options(&self) -> paste::ImageLinkOptions {
+        paste::ImageLinkOptions {
+            style: self.effective_image_path_style(),
+            escape_url: self.effective_image_escape_url(),
+            html: self.config.markdown_image_html == Some(true),
+            empty_alt: self.config.markdown_image_empty_alt == Some(true),
+        }
+    }
+
+    /// Hold clipboard pixels in memory until the user confirms the name.
     ///
     /// 其他文档、尚未保存的 Markdown 文档中不能粘贴图片，提示原因。
     pub(in crate::app) fn paste_image(&mut self, png: &[u8]) {
@@ -419,61 +406,153 @@ impl App {
             return;
         }
 
-        let Some(doc) = self.editor.active().and_then(|d| d.path.clone()) else {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let Some(document) = doc.path.as_ref() else {
             return;
         };
         let Some(folder) = self.markdown_image_folder() else {
             return;
         };
-        let setting = self.effective_image_name();
-        let name = paste::image_name(&doc, setting, local_stamp);
-        let owner = self.workspace_folder_of(&folder);
-        match note_io::with_write_locks(owner.as_deref(), || paste::save_image(&folder, &name, png))
+        let name = paste::image_name(document, self.effective_image_name(), local_stamp);
+        if self.config.markdown_ask_image_name == Some(true) {
+            let mut field = TextField::default();
+            field.set_text(name.strip_suffix(".png").unwrap_or(&name));
+            field.select_all();
+            self.open_prompt(
+                PromptKind::ImageName {
+                    png: png.into(),
+                    doc_id: doc.id,
+                    revision: doc.revision,
+                    selection: doc.selection,
+                    document: document.clone(),
+                    folder,
+                },
+                field,
+            );
+            return;
+        }
+        self.insert_clipboard_image(dir, folder, &name, png);
+    }
+
+    pub(super) fn confirm_image_name(&mut self, kind: PromptKind, mut field: TextField) {
+        let PromptKind::ImageName {
+            ref png,
+            doc_id,
+            revision,
+            selection,
+            ref document,
+            ref folder,
+        } = kind
+        else {
+            return;
+        };
+        let input = field.text().trim();
+        let stem = input
+            .strip_suffix(".png")
+            .or_else(|| input.strip_suffix(".PNG"))
+            .unwrap_or(input)
+            .trim();
+        if stem.is_empty()
+            || stem.ends_with('.')
+            || stem.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+            || stem.contains(char::is_control)
         {
+            self.flash(t!("editor-image-prompt-invalid"));
+            field.select_all();
+            self.open_prompt(kind, field);
+            return;
+        }
+        if !self.editor.active().is_some_and(|doc| {
+            doc.id == doc_id
+                && doc.path.as_ref() == Some(document)
+                && doc.revision == revision
+                && doc.selection == selection
+        }) || self.markdown_image_folder().as_ref() != Some(folder)
+        {
+            self.flash(t!("editor-image-prompt-stale"));
+            return;
+        }
+        if self.can_paste_into_document()
+            && let Some(Some(dir)) = self.markdown_dir()
+        {
+            self.insert_clipboard_image(dir, folder.clone(), &format!("{stem}.png"), png);
+        }
+    }
+
+    fn insert_clipboard_image(&mut self, dir: PathBuf, folder: PathBuf, name: &str, png: &[u8]) {
+        let result = self.lock_image_folder(&folder).and_then(|_lock| {
+            paste::save_image(&folder, name, png)
+                .map_err(|e| t!("editor-paste-image-save-failed", error = e.to_string()))
+        });
+        match result {
             Ok(path) => {
-                let root = self.active_folder().map(Path::to_path_buf);
-                let path_style = self.effective_image_path_style();
-                let escape_url = self.effective_image_escape_url();
-                let snippet = paste::markdown_links_with_options(
+                let snippet = paste::inserted_links(
                     Some(&dir),
-                    root.as_deref(),
+                    self.active_folder(),
                     std::slice::from_ref(&path),
-                    path_style,
-                    escape_url,
+                    self.image_link_options(),
                 );
                 self.insert_snippet(snippet);
                 let mut created = vec![path];
                 created.extend((folder != dir).then_some(folder));
                 self.files_created(created);
             }
-            Err(e) => self.notify(
-                NoticeKind::Error,
-                t!("editor-paste-image-save-failed", error = e.to_string()),
-            ),
+            Err(message) => self.notify(NoticeKind::Error, message),
         }
-    }
-
-    /// 返回当前生效的图片目录原始配置：工作区设置优先于全局设置。
-    pub(crate) fn effective_image_folder_setting(&self) -> Option<&str> {
-        self.panels
-            .project_image_folder
-            .as_deref()
-            .or(self.config.markdown_image_folder.as_deref())
     }
 
     /// 返回当前文档的图片目录（优先工作区 `.plinth/config.json`，其次全局 `markdown.imageFolder`）；
     /// 文档尚未保存时为 `None`。
     pub(in crate::app) fn markdown_image_folder(&self) -> Option<PathBuf> {
         let doc = self.editor.active()?.path.as_deref()?;
-        if let Some(folder) = self.panels.project_image_folder.as_deref() {
-            return Some(paste::workspace_image_folder(
-                self.active_folder(),
-                doc,
-                folder,
-            ));
+        let (location, path) = self.image_destination();
+        Some(location.resolve(self.active_folder(), doc, path))
+    }
+
+    fn image_copy_policy<'a>(
+        &'a self,
+        dir: &'a Path,
+        into: &'a Path,
+    ) -> paste::ImageCopyPolicy<'a> {
+        paste::ImageCopyPolicy {
+            home: self.active_folder().unwrap_or(dir),
+            into,
+            action: self.effective_image_insert_action(),
         }
-        let setting = self.config.markdown_image_folder.as_deref();
-        Some(paste::image_folder(doc, setting))
+    }
+
+    fn image_boundary(&self) -> Option<&Path> {
+        if !self.image_workspace_override()
+            && self.image_destination().0 == paste::ImageLocation::Custom
+        {
+            return None;
+        }
+        let dir = self.editor.active()?.path.as_deref()?.parent()?;
+        self.active_folder()
+            .filter(|root| self.image_workspace_override() || dir.starts_with(root))
+            .or(Some(dir))
+    }
+
+    fn image_folder_allowed(&self, folder: &Path) -> bool {
+        self.image_boundary()
+            .is_none_or(|root| image_folder_inside(root, folder))
+    }
+
+    fn lock_image_folder(
+        &self,
+        folder: &Path,
+    ) -> Result<Option<plinth_config::WorkspaceLock>, String> {
+        if !self.image_folder_allowed(folder) {
+            return Err(t!("editor-image-folder-unsafe").to_owned());
+        }
+        let owner = self.workspace_folder_of(folder);
+        let lock = note_io::acquire_workspace_write_lock(owner.as_deref())?;
+        if !self.image_folder_allowed(folder) || self.workspace_folder_of(folder) != owner {
+            return Err(t!("editor-image-folder-unsafe").to_owned());
+        }
+        Ok(lock)
     }
 
     /// 在光标处插入 `snippet`，并选中其中的占位文字（有时）。
@@ -506,162 +585,32 @@ impl App {
         }) else {
             return text;
         };
-        let setting = self.effective_image_folder_setting().unwrap_or("");
-        let copy_images_to_folder = setting.contains("${filename}")
-            || setting.starts_with("./")
-            || setting.starts_with(".\\");
-        let dst_image_folder = self.markdown_image_folder();
-        let owner = dst_image_folder
-            .as_deref()
-            .filter(|_| copy_images_to_folder)
-            .and_then(|folder| self.workspace_folder_of(folder));
-        let lock = note_io::acquire_workspace_write_lock(owner.as_deref());
-        if let Err(error) = &lock {
-            self.notify(NoticeKind::Warning, error.clone());
+        let folder = self.markdown_image_folder();
+        let policy = dst_doc
+            .parent()
+            .zip(folder.as_deref())
+            .map(|(dir, into)| self.image_copy_policy(dir, into));
+        // A paste containing only references must not need a writable attachment folder.
+        let mut lock = None;
+        let (rewritten, created) =
+            paste::rewrite_cross_doc_markdown(&text, src, &dst_doc, policy, |folder| {
+                lock.get_or_insert_with(|| self.lock_image_folder(folder))
+                    .is_ok()
+            });
+        if let Some(Err(error)) = lock.take() {
+            self.notify(NoticeKind::Warning, error);
         }
-        let (rewritten, created) = paste::rewrite_cross_doc_markdown(
-            &text,
-            src,
-            &dst_doc,
-            dst_image_folder.as_deref(),
-            copy_images_to_folder && lock.is_ok(),
-            self.active_folder(),
-        );
         if !created.is_empty() {
             self.files_created(created);
         }
         rewritten
     }
 
-    fn maybe_schedule_remote_image_localization(&mut self, before: Option<(DocumentId, usize)>) {
-        #[cfg(any(target_arch = "wasm32", test))]
-        {
-            let _ = before;
-        }
-        #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-        {
-            let Some((doc_id, start)) = before else {
-                return;
-            };
-            let Some(Some(doc_dir)) = self.markdown_dir() else {
-                return;
-            };
-            let Some(folder) = self.markdown_image_folder() else {
-                return;
-            };
-            let Some(doc) = self.editor.active() else {
-                return;
-            };
-            if doc.id != doc_id {
-                return;
-            }
-            let end = doc.selection.from();
-            if end <= start {
-                return;
-            }
-            let original = doc.text().substring(start, end);
-            if !original
-                .as_bytes()
-                .windows(7)
-                .any(|w| w.eq_ignore_ascii_case(b"http://"))
-                && !original
-                    .as_bytes()
-                    .windows(8)
-                    .any(|w| w.eq_ignore_ascii_case(b"https://"))
-            {
-                return;
-            }
-            let root = self.active_folder().map(Path::to_path_buf);
-            let style = self.effective_image_path_style();
-            let escape_url = self.effective_image_escape_url();
-            let (tx, rx) = mpsc::channel();
-            let owner = self.workspace_folder_of(&folder);
-            self.tasks.paste_localize_rxs.push(rx);
-            self.spawn_blocking_then(UserEvent::PasteImagesLocalized, move || {
-                let (rewritten, created) = localize_remote_markdown_with_options(
-                    &original,
-                    &doc_dir,
-                    root.as_deref(),
-                    (&folder, owner.as_deref()),
-                    style,
-                    escape_url,
-                    &crate::app::import::curl_fetch_image,
-                );
-                let extra_dir = (!created.is_empty() && folder != doc_dir).then_some(folder);
-                let _ = tx.send(PasteLocalizeResult {
-                    doc_id,
-                    start,
-                    original,
-                    rewritten,
-                    created,
-                    folder: extra_dir,
-                });
-            });
-        }
-    }
+    #[cfg(any(test, target_arch = "wasm32"))]
+    fn maybe_schedule_remote_image_localization(&mut self, _: Option<(DocumentId, usize)>) {}
 
-    pub(in crate::app) fn poll_paste_localized(&mut self) {
-        let mut finished = Vec::new();
-        let mut remaining = Vec::new();
-        for rx in self.tasks.paste_localize_rxs.drain(..) {
-            match rx.try_recv() {
-                Ok(res) => finished.push(res),
-                Err(mpsc::TryRecvError::Empty) => remaining.push(rx),
-                Err(mpsc::TryRecvError::Disconnected) => {}
-            }
-        }
-        self.tasks.paste_localize_rxs = remaining;
-        if finished.is_empty() {
-            return;
-        }
-        let mut changed_any = false;
-        for mut res in finished {
-            if res.rewritten != res.original
-                && let Some(doc) = self.editor.document_mut(res.doc_id)
-                && doc.edits_text()
-            {
-                let end = res.start + res.original.chars().count();
-                if end <= doc.text().end_pos()
-                    && doc.text().substring(res.start, end) == res.original
-                {
-                    let inserted_chars = res.rewritten.chars().count();
-                    let span = end - res.start;
-                    let map = |pos: usize| {
-                        if pos >= end {
-                            pos + inserted_chars - span
-                        } else if pos >= res.start {
-                            res.start + inserted_chars
-                        } else {
-                            pos
-                        }
-                    };
-                    let before_sel = doc.selection;
-                    let after_sel = Selection::new(map(before_sel.anchor), map(before_sel.head));
-                    doc.collapse_selections();
-                    doc.apply(Transaction::new(
-                        vec![Change {
-                            start: res.start,
-                            removed: res.original,
-                            inserted: res.rewritten,
-                        }],
-                        before_sel,
-                        after_sel,
-                        EditKind::Other,
-                    ));
-                    changed_any = true;
-                }
-            }
-            if !res.created.is_empty() {
-                if let Some(dir) = res.folder {
-                    res.created.push(dir);
-                }
-                self.files_created(res.created);
-            }
-        }
-        if changed_any {
-            self.request_redraw();
-        }
-    }
+    #[cfg(target_arch = "wasm32")]
+    pub(in crate::app) fn poll_paste_localized(&mut self) {}
 
     /// 粘贴到文件树中选中的目录（选中文件时为其所在的目录，没有选中时为根目录）。
     ///
@@ -748,8 +697,88 @@ impl App {
     }
 }
 
+/// Resolve the deepest existing ancestor before creating any missing subdirectories.
+pub(in crate::app) fn image_folder_inside(root: &Path, folder: &Path) -> bool {
+    let Ok(root) = plinth_config::files::canonicalize(root) else {
+        return false;
+    };
+    let mut ancestor = folder;
+    loop {
+        match plinth_backend::fs::symlink_metadata(ancestor) {
+            Ok(_) => {
+                return plinth_config::files::canonicalize(ancestor)
+                    .is_ok_and(|real| real.starts_with(&root));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if ancestor.file_name().is_none() {
+                    return false;
+                }
+                let Some(parent) = ancestor.parent() else {
+                    return false;
+                };
+                ancestor = parent;
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
 /// 返回当前本地时间，格式为 `20261119-153012`，用于图片名中的 `${date}`。
-fn local_stamp() -> String {
+pub(in crate::app) fn local_stamp() -> String {
     let (y, mo, d, h, mi, sec) = crate::system::local_time();
     format!("{y:04}{mo:02}{d:02}-{h:02}{mi:02}{sec:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::snapshot::{blank_app, sample_folder};
+    use plinth_config::ImageInsertAction;
+    use std::fs;
+
+    #[test]
+    fn cross_note_copy_follows_policy_for_both_global_and_workspace_subfolders() {
+        let root = sample_folder("cross-note-policy");
+        let src = root.join("inbox/post.md");
+        let dst = root.join("notes/Trip.md");
+        fs::create_dir_all(src.parent().unwrap()).unwrap();
+        fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        fs::write(&src, "").unwrap();
+        fs::write(&dst, "").unwrap();
+        let image = src.with_file_name("existing.png");
+        fs::write(&image, b"original").unwrap();
+        let mut app = blank_app(false);
+        app.open_path(&root);
+        app.open_path(&dst);
+        let input = "![img](existing.png)";
+        for name in ["assets", "${filename}.assets"] {
+            for project in [false, true] {
+                let loc = paste::ImageLocation::DocumentFolder;
+                app.config.markdown_image_folder = loc.setting(name, false);
+                app.panels.project_image_folder = project.then(|| loc.setting(name, true).unwrap());
+                let folder = app.markdown_image_folder().unwrap();
+                for action in [ImageInsertAction::CopyExternal, ImageInsertAction::KeepPath] {
+                    app.config.markdown_image_insert_action = Some(action);
+                    assert_eq!(
+                        app.rewrite_cross_doc_paste(&src, input.into()),
+                        "![img](../inbox/existing.png)"
+                    );
+                    assert!(!folder.join("existing.png").exists());
+                }
+                app.config.markdown_image_insert_action = Some(ImageInsertAction::CopyAlways);
+                let rewritten = app.rewrite_cross_doc_paste(&src, input.into());
+                assert_eq!(
+                    rewritten,
+                    format!(
+                        "![img]({}/existing.png)",
+                        name.replace("${filename}", "Trip")
+                    )
+                );
+                let copy = folder.join("existing.png");
+                assert_eq!(fs::read(&copy).unwrap(), b"original");
+                fs::remove_file(copy).unwrap();
+            }
+        }
+        assert_eq!(fs::read(image).unwrap(), b"original");
+    }
 }

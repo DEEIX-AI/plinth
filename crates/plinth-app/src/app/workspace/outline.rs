@@ -709,26 +709,18 @@ impl App {
                 scroll + 24.0
             };
             let line_count = doc.text().line_count();
-            let mut active = None;
-            for (idx, sym) in items.iter().enumerate() {
-                let line = sym.line.min(line_count.saturating_sub(1));
-                let char_pos = rope.line_to_char(line);
-                let byte = rope.char_to_byte(char_pos);
+            return Some(heading_at_probe(items, |item| {
+                let line = item.line.min(line_count.saturating_sub(1));
+                let byte = rope.line_to_byte(line);
                 let raw = laid
                     .source_top(byte)
                     .unwrap_or_else(|| laid.y_of_line(line as f32, line_count));
-                let y = laid.content_y(raw).max(0.0);
-                if y <= probe {
-                    active = Some(idx);
-                } else {
-                    break;
-                }
-            }
-            return active.or(Some(0));
+                laid.content_y(raw).max(0.0) <= probe
+            }));
         }
 
         let line = doc.text().pos_to_line_col(doc.selection.head).0;
-        items.iter().rposition(|s| s.line <= line).or(Some(0))
+        Some(heading_at_probe(items, |item| item.line <= line))
     }
 
     /// 当前高亮行：键盘选中优先，否则为当前阅读/光标标题。
@@ -742,8 +734,8 @@ impl App {
     }
 
     /// 自动将当前活跃标题滚动到列表可见范围内。
-    pub(crate) fn reveal_outline_current(&mut self) {
-        let Some(current) = self.outline_current() else {
+    pub(crate) fn reveal_outline_current(&mut self, active: Option<usize>) {
+        let Some(current) = active else {
             return;
         };
         if self.panels.outline.revealed == Some(current) || self.panels.outline.selected.is_some() {
@@ -852,5 +844,25 @@ impl App {
             self.scroll_outline_to(target);
             self.request_redraw();
         }
+    }
+}
+
+// 标题按原文行号排列。首个标题之前仍高亮第一项，相同位置取最后一项。
+fn heading_at_probe<T>(items: &[T], reached: impl FnMut(&T) -> bool) -> usize {
+    items.partition_point(reached).saturating_sub(1)
+}
+
+#[test]
+fn scroll_pacing_outline_work_is_bounded_even_at_document_end() {
+    let count: usize = 100_000;
+    let items: Vec<_> = (0..count).collect();
+    for reached in [0, 1, 2, 50_000, count - 1, count] {
+        let mut probes = 0;
+        let current = heading_at_probe(&items, |&idx| {
+            probes += 1;
+            idx < reached
+        });
+        assert_eq!(current, reached.saturating_sub(1));
+        assert!(probes <= 18, "visited {probes} of {count} headings");
     }
 }

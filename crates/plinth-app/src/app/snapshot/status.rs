@@ -494,3 +494,389 @@ fn active_heading_summary_caches_by_doc_revision_and_tracks_caret() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn update_restart_respects_discard_while_other_windows_are_deciding() {
+    use crate::plinth::{Plinth, UpdateState};
+    let dir = sample_folder("restart-discard");
+    let file = dir.join("short.rs");
+    let original = std::fs::read(&file).unwrap();
+    let mut windows = Plinth::new(None, None);
+    let active = windows.add_detached(blank_app(false));
+    let other = windows.add_detached(app_with(&file, false));
+    let app = windows.app(active);
+    app.new_file();
+    app.run(Command::Insert("pending".into()));
+    let app = windows.app(other);
+    app.run(Command::Insert("unsaved ".into()));
+    let doc = app.editor.active().unwrap().id;
+    windows.apply_update_state(UpdateState::Ready("0.1.1".into()));
+    windows.app(active).click_update();
+    assert!(!windows.settle_for_test().1);
+    windows.app(other).answer_save_prompt(SaveChoice::Discard);
+    assert!(!windows.settle_for_test().1);
+    assert!(windows.app(active).quit_pending());
+    windows.app(other).auto_save(&[doc]);
+    windows.app(other).wait_for_saves();
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    windows.app(active).answer_save_prompt(SaveChoice::Cancel);
+    assert!(!windows.settle_for_test().1);
+    let app = windows.app(other);
+    assert!(app.editor.active().unwrap().is_dirty());
+    app.auto_save(&[doc]);
+    app.wait_for_saves();
+    assert!(std::fs::read(&file).unwrap().starts_with(b"unsaved "));
+}
+
+#[test]
+fn update_restart_does_not_recreate_a_file_deleted_during_confirmation() {
+    use crate::plinth::{Plinth, UpdateState};
+    let dir = sample_folder("restart-moved");
+    let file = dir.join("short.rs");
+    let moved = dir.join("moved.rs");
+    let original = std::fs::read(&file).unwrap();
+    let mut windows = Plinth::new(None, None);
+    let key = windows.add_detached(app_with(&file, false));
+    let app = windows.app(key);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.run(Command::Insert("unsaved".into()));
+    windows.apply_update_state(UpdateState::Ready("0.1.1".into()));
+    windows.app(key).click_update();
+    assert!(!windows.settle_for_test().1);
+    assert!(windows.app(key).quit_pending());
+    std::fs::rename(&file, &moved).unwrap();
+    windows.app(key).answer_save_prompt(SaveChoice::Save);
+    assert!(!windows.settle_for_test().1);
+    assert!(!file.exists());
+    assert_eq!(std::fs::read(&moved).unwrap(), original);
+    assert!(windows.app(key).editor.active().unwrap().is_dirty());
+}
+
+#[test]
+fn update_restart_never_discards_edits_made_after_the_prompt_opened() {
+    use crate::plinth::{Plinth, UpdateState};
+    let mut windows = Plinth::new(None, None);
+    let key = windows.add_detached(blank_app(false));
+    let app = windows.app(key);
+    app.new_file();
+    app.run(Command::Insert("before".into()));
+    windows.apply_update_state(UpdateState::Ready("0.1.1".into()));
+    windows.app(key).click_update();
+    assert!(!windows.settle_for_test().1);
+    let app = windows.app(key);
+    assert!(app.quit_pending());
+    app.run(Command::Insert(" later".into()));
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(!windows.settle_for_test().1);
+    assert!(windows.app(key).editor.active().unwrap().is_dirty());
+    assert!(!windows.restart_after_update());
+}
+
+#[test]
+fn update_restart_ignores_a_late_save_choice_after_the_package_is_withdrawn() {
+    use crate::plinth::{Plinth, UpdateState};
+    let mut windows = Plinth::new(None, None);
+    let key = windows.add_detached(blank_app(false));
+    let app = windows.app(key);
+    app.new_file();
+    app.run(Command::Insert("keep this".into()));
+    windows.apply_update_state(UpdateState::Ready("0.1.1".into()));
+    windows.app(key).click_update();
+    assert!(!windows.settle_for_test().1);
+    assert!(windows.app(key).quit_pending());
+    windows.apply_update_state(UpdateState::Idle);
+    windows.app(key).answer_save_prompt(SaveChoice::Discard);
+    assert!(!windows.settle_for_test().1);
+    assert!(windows.app(key).window_update().is_none());
+    assert!(windows.app(key).editor.active().unwrap().is_dirty());
+}
+
+#[test]
+fn update_restart_ignores_a_late_save_as_after_the_channel_changes() {
+    use crate::plinth::{Plinth, UpdateState};
+    let mut windows = Plinth::new(None, None);
+    let key = windows.add_detached(blank_app(false));
+    let app = windows.app(key);
+    app.new_file();
+    app.run(Command::Insert("draft".into()));
+    let id = app.editor.active().unwrap().id;
+    windows.apply_update_state(UpdateState::Ready("0.1.1".into()));
+    windows.app(key).click_update();
+    assert!(!windows.settle_for_test().1);
+    windows.app(key).answer_save_prompt(SaveChoice::Save);
+    assert!(!windows.settle_for_test().1);
+    assert!(windows.app(key).closing.continuation.is_some());
+    windows.apply_update_state(UpdateState::Idle);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("draft.md");
+    windows
+        .app(key)
+        .on_picked(Pick::SaveAs(id), Some(path.clone()));
+    assert!(!windows.settle_for_test().1);
+    assert_eq!(std::fs::read_to_string(path).unwrap().trim_end(), "draft");
+    assert!(!windows.app(key).closing.quit_requested);
+}
+
+#[test]
+fn update_restart_refuses_an_external_edit_even_before_the_watcher_runs() {
+    use crate::plinth::{Plinth, UpdateState};
+    let dir = sample_folder("restart-conflict");
+    let path = dir.join("note.md");
+    std::fs::write(&path, "original").unwrap();
+    let mut windows = Plinth::new(None, None);
+    let key = windows.add_detached(app_with(&path, false));
+    let app = windows.app(key);
+    app.config.hot_exit = Some(true);
+    app.run(Command::Insert("my edit ".into()));
+    std::fs::write(&path, "external edit").unwrap();
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Ready("0.1.1".into());
+    app.click_update();
+    assert!(!windows.settle_for_test().1);
+    let app = windows.app(key);
+    assert!(!app.link.shared.restart_after_update.get());
+    let doc = app.editor.active().unwrap();
+    assert!(doc.in_conflict());
+    assert!(doc.is_dirty());
+    assert_eq!(std::fs::read(&path).unwrap(), b"external edit");
+}
+
+#[test]
+fn update_restart_waits_for_a_successful_save_after_a_workspace_lock_failure() {
+    use crate::plinth::{Plinth, UpdateState};
+    let dir = sample_folder("restart-locked");
+    let path = dir.join("note.md");
+    std::fs::write(&path, "original\n").unwrap();
+    let mut windows = Plinth::new(None, None);
+    let key = windows.add_detached(app_with(&path, false));
+    let app = windows.app(key);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.run(Command::Insert("my edit ".into()));
+    windows.apply_update_state(UpdateState::Ready("0.1.1".into()));
+    let writer = plinth_config::WorkspaceLayout::new(&dir)
+        .acquire_lock()
+        .unwrap();
+    windows.app(key).click_update();
+    assert!(!windows.settle_for_test().1);
+    windows.app(key).answer_save_prompt(SaveChoice::Save);
+    assert!(!windows.settle_for_test().1);
+    assert!(windows.app(key).editor.active().unwrap().is_dirty());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "original\n");
+    drop(writer);
+    windows.app(key).click_update();
+    assert!(!windows.settle_for_test().1);
+    windows.app(key).answer_save_prompt(SaveChoice::Save);
+    assert!(windows.settle_for_test().1);
+    assert!(windows.restart_after_update());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "my edit original\n");
+}
+
+#[test]
+fn update_restart_does_not_restore_an_explicitly_discarded_hot_exit_draft() {
+    use crate::plinth::{Plinth, UpdateState};
+    let dir = sample_folder("restart-hot-exit");
+    let root = tempfile::tempdir().unwrap();
+    let file = dir.join("short.rs");
+    let original = std::fs::read(&file).unwrap();
+    let mut windows = Plinth::new(None, None);
+    let key = windows.add_detached(app_with(&file, false));
+    let app = windows.app(key);
+    app.backup.root = Some(root.path().to_owned());
+    app.config.hot_exit = Some(true);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.run(Command::Insert("unsaved".into()));
+    super::workspace::session::back_up_now(app);
+    let folder = app.editor.workspace.as_ref().unwrap().root.clone();
+    let backups = plinth_editor::backup::Backups::new(root.path(), Some(&folder));
+    assert_eq!(backups.read_all().len(), 1);
+    windows.apply_update_state(UpdateState::Ready("0.1.1".into()));
+    let app = windows.app(key);
+    assert_eq!(app.window_update(), Some(WindowUpdate::Restart));
+    app.click_update();
+    assert!(!windows.settle_for_test().1);
+    windows.app(key).answer_save_prompt(SaveChoice::Cancel);
+    assert!(!windows.settle_for_test().1);
+    assert_eq!(backups.read_all().len(), 1);
+    windows.app(key).click_update();
+    assert!(!windows.settle_for_test().1);
+    windows.app(key).answer_save_prompt(SaveChoice::Discard);
+    assert!(windows.settle_for_test().1);
+    windows.app(key).prepare_exit();
+    assert!(backups.read_all().is_empty());
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+}
+
+#[test]
+fn update_restart_rechecks_a_window_edited_during_another_save_prompt() {
+    use crate::plinth::{Plinth, UpdateState};
+    let mut windows = Plinth::new(None, None);
+    let active = windows.add_detached(blank_app(false));
+    let other = windows.add_detached(blank_app(false));
+    for key in [active, other] {
+        let app = windows.app(key);
+        app.new_file();
+        app.run(Command::Insert("before".into()));
+    }
+    let app = windows.app(active);
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Ready("0.1.1".into());
+    app.click_update();
+    assert!(!windows.settle_for_test().1);
+    assert!(windows.app(other).quit_pending());
+    windows.app(other).answer_save_prompt(SaveChoice::Discard);
+    assert!(!windows.settle_for_test().1);
+    assert!(windows.app(active).quit_pending());
+    windows.app(other).run(Command::Insert(" later".into()));
+    windows.app(active).answer_save_prompt(SaveChoice::Discard);
+    assert!(!windows.settle_for_test().1);
+    assert!(!windows.restart_after_update());
+    assert!(!windows.app(other).closing.quit_requested);
+    assert!(windows.app(other).editor.active().unwrap().is_dirty());
+}
+
+#[test]
+fn writing_window_update_entry_works_with_the_status_bar_hidden() {
+    use crate::plinth::{Plinth, UpdateState};
+    let dir = sample_folder("update-entry");
+    let mut windows = Plinth::new(None, None);
+    let key = windows.add_detached(blank_app(false));
+    let app = windows.app(key);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.hot_exit = Some(false);
+    app.open_path(&dir);
+    app.open_path(&dir.join("short.rs"));
+    app.show_files();
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.focus = Focus::Editor;
+    app.run(Command::Insert("unsaved".into()));
+    paint(app);
+    assert!(!app.status_bar_shown());
+    let settings = app.panels.sidebar.navigation.settings;
+    let at = (settings.right() - 16.0, settings.y + settings.h / 2.0);
+    *app.link.shared.update.borrow_mut() = Some("0.1.1".into());
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Ready("0.1.1".into());
+    paint(app);
+    click(app, at);
+    assert!(!windows.settle_for_test().1);
+    assert!(windows.app(key).quit_pending());
+    assert!(!windows.restart_after_update());
+}
+
+#[test]
+fn writing_window_update_moves_to_the_menu_and_clears_when_current() {
+    use crate::app::workspace::notebook::SidebarTarget;
+    use crate::plinth::UpdateState;
+    let base = sample_folder("update-preview");
+    let dir = base.join("旅行手记");
+    std::fs::create_dir_all(dir.join("影像")).unwrap();
+    let path = dir.join("京都的清晨.md");
+    std::fs::write(&path, "# 京都的清晨\n\n沿着鸭川往北走，第一班电车刚刚经过桥头。面包店的灯已经亮了，街上还有一点薄雾。\n\n## 今天的路线\n\n- 出町柳的河岸\n- 糺之森的小路\n- 一家藏在巷子里的咖啡店\n\n## 随身清单\n\n- [x] 相机和备用电池\n- [ ] 手帐和铅笔\n").unwrap();
+    std::fs::write(dir.join("出发前.md"), "# 出发前").unwrap();
+    std::fs::write(dir.join("行程安排.md"), "# 行程安排").unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(940.0, 610.0, SCALE);
+    app.open_path(&dir);
+    app.open_path(&path);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    app.wait_for_markdown();
+    app.set_sidebar(true);
+    paint(&mut app);
+    let settings = app.panels.sidebar.navigation.settings;
+    assert!(settings.w > 0.0);
+    assert_eq!(app.panels.sidebar.navigation.update.w, 0.0);
+    let found = Some("0.1.1".to_owned());
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Found("0.1.1".into());
+    assert!(app.window_update().is_none());
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Downloading("0.1.1".into(), 100);
+    assert!(app.window_update().is_none());
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Verifying("0.1.1".into());
+    assert!(app.window_update().is_none());
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Ready("0.1.1".into());
+    *app.link.shared.update.borrow_mut() = found;
+    shoot(&mut app, "update-sidebar");
+    let button = app.panels.sidebar.navigation.update;
+    assert!(button.w > 26.0);
+    assert!(app.panels.sidebar.navigation.settings.right() < button.x);
+    let at = (button.x + button.w * 0.5, button.y + button.h * 0.5);
+    app.on_mouse_move(at.0, at.1);
+    assert!(app.pointer.hover.has_tooltip());
+    app.overlays.tooltip.since = Some(Instant::now() - Duration::from_secs(1));
+    shoot(&mut app, "update-hover");
+    let update = app.window_update().unwrap();
+    assert_eq!(update.title(), plinth_i18n::t!("workspace-status-update"));
+    app.return_to_new_tab();
+    paint(&mut app);
+    assert!(
+        !app.hits
+            .start
+            .iter()
+            .any(|(_, a)| matches!(a, StartAction::Update(_)))
+    );
+    app.open_path(&path);
+    paint(&mut app);
+    app.on_mouse_move(at.0, at.1);
+    assert_eq!(
+        app.pointer.hover,
+        Hover::NotebookNav(SidebarTarget::Update(update))
+    );
+    app.set_sidebar(false);
+    app.on_mouse_move(490.0, 52.0);
+    app.track_modules();
+    app.wait_for_markdown();
+    shoot(&mut app, "update-collapsed");
+    assert!(app.update_in_menu());
+    let more = app.layout.doc_actions;
+    click(&mut app, (more.right() - 14.0, more.y + 14.0));
+    assert!(menu_commands(&app).contains(&(MenuCommand::ApplyUpdate(update), true)));
+    shoot(&mut app, "update-menu");
+    // 菜单展开后版本已失效，旧命令不能触发任何更新或重启。
+    *app.link.shared.update.borrow_mut() = None;
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Latest;
+    app.run_menu_command(MenuCommand::ApplyUpdate(update));
+    assert!(!app.update_in_menu());
+    app.set_sidebar(true);
+    paint(&mut app);
+    assert_eq!(app.panels.sidebar.navigation.settings, settings);
+    assert_eq!(app.panels.sidebar.navigation.update.w, 0.0);
+}
+
+#[test]
+fn writing_window_update_on_start_page_and_app_menu_follows_progress() {
+    use crate::plinth::UpdateState;
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    *app.link.shared.update.borrow_mut() = Some("0.1.1".into());
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Found("0.1.1".into());
+    shoot(&mut app, "update-start");
+    let action = app.window_update().unwrap();
+    let rect = app
+        .hits
+        .start
+        .iter()
+        .find(|(_, entry)| *entry == StartAction::Update(action))
+        .unwrap()
+        .0;
+    app.on_mouse_move(rect.x + 10.0, rect.y + 10.0);
+    assert_eq!(app.pointer.hover, Hover::Start(StartAction::Update(action)));
+    assert!(app.pointer.hover.has_tooltip());
+    click(&mut app, (rect.x + 10.0, rect.y + 10.0));
+    assert!(!app.settings.open);
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Downloading("0.1.1".into(), 57);
+    let busy = app.window_update().unwrap();
+    assert!(!busy.enabled());
+    assert!(app.app_menu_entries().iter().any(
+        |entry| matches!(entry, MenuEntry::Item(MenuCommand::ApplyUpdate(u),false) if *u == busy)
+    ));
+    *app.link.shared.update_state.borrow_mut() = UpdateState::Ready("0.1.1".into());
+    app.activate_window_update(action);
+    assert!(!app.link.shared.restart_after_update.get());
+    app.init_standalone_doc();
+    app.open_path(&sample_folder("update-single").join("short.rs"));
+    assert!(app.window_update().is_none());
+    app.close_tab(app.editor.active.unwrap());
+    assert!(app.is_start_home());
+    assert_eq!(app.window_update(), Some(WindowUpdate::Restart));
+}

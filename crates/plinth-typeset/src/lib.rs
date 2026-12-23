@@ -14,7 +14,7 @@ use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 use plinth_syntax::TokenKind;
 
 mod out;
-pub use out::{BlockLayoutOptions, Out};
+pub use out::{BlockGap, BlockLayoutOptions, Out};
 
 /// 排版阶段所需的单张图片加载状态与尺寸元数据，不携带像素或解码对象。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,10 +50,45 @@ pub enum NoteEmbed {
     Found(PathBuf),
 }
 
+/// A network image that cannot be painted as pixels yet. Only an interactive
+/// host supplies these states. Exporters keep their normal alt text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteImage {
+    /// The user has not enabled network images.
+    Blocked,
+    /// The cache key also identifies which blocks need reflow on completion.
+    Loading(PathBuf),
+    /// The host can retry this particular cache entry on demand.
+    Failed(PathBuf),
+}
+
+impl RemoteImage {
+    /// Status and optional action, shared by measurement and painting.
+    pub fn labels(&self) -> (&'static str, &'static str) {
+        use plinth_i18n::t;
+        match self {
+            Self::Blocked => (
+                t!("preview-remote-image-off"),
+                t!("preview-remote-image-settings"),
+            ),
+            Self::Loading(_) => (t!("preview-remote-image-loading"), ""),
+            Self::Failed(_) => (
+                t!("preview-remote-image-failed"),
+                t!("preview-remote-image-retry"),
+            ),
+        }
+    }
+}
+
 /// 向排版器提供图片加载状态与尺寸的只读查询接口。
 pub trait ImageMetrics {
     /// 查询规范化本地路径 `path` 对应的图片状态；尚未请求加载时返回 `None`。
     fn image_status(&self, path: &Path) -> Option<ImageStatus>;
+
+    /// Interactive previews may replace the normal fallback with an action.
+    fn remote_placeholder(&self, _url: &str, _path: Option<&Path>) -> Option<RemoteImage> {
+        None
+    }
 
     /// 仅非图片的 Wiki 笔记嵌入返回索引结果。
     fn note_embed(&self, _url: &str) -> Option<&NoteEmbed> {
@@ -80,7 +115,8 @@ impl ImageMetrics for HashMap<PathBuf, ImageStatus> {
 
 mod source_drawer;
 pub use source_drawer::{
-    DRAWER_TOOLS_H, DRAWER_TOOLS_W, SourceBlockKind, SourceDrawerInput, SourceTarget,
+    DRAWER_TOOLS_H, DRAWER_TOOLS_W, DRAWER_TOOLS_W_THREE, SourceBlockKind, SourceDrawerInput,
+    SourceDrawerLayout, SourceTarget,
 };
 mod base_embed;
 mod block;
@@ -106,7 +142,7 @@ pub use colors::Colors;
 pub use math::{MathBox, layout_inline_math};
 pub use memo::Memo;
 pub use memo::key as memo_key;
-use raw::{LiveCell, RawState, blanks};
+use raw::{LiveCell, RawState, trailing_blank};
 pub use raw::{Raw, RawKind};
 pub use table::MIN_TABLE_COL_WIDTH;
 
@@ -162,6 +198,7 @@ impl Item {
             Item::Fill { rect, .. }
             | Item::Corners { rect, .. }
             | Item::Image { rect, .. }
+            | Item::RemoteImage { rect, .. }
             | Item::Control { rect, .. }
             | Item::Link { rect, .. }
             | Item::Spot { rect, .. }
@@ -183,6 +220,7 @@ impl Item {
             Item::Fill { rect, .. }
             | Item::Corners { rect, .. }
             | Item::Image { rect, .. }
+            | Item::RemoteImage { rect, .. }
             | Item::Control { rect, .. }
             | Item::Link { rect, .. }
             | Item::Spot { rect, .. }
@@ -238,6 +276,7 @@ impl Item {
             }
             Item::Fill { rect, .. }
             | Item::Corners { rect, .. }
+            | Item::RemoteImage { rect, .. }
             | Item::Control { rect, .. }
             | Item::Link { rect, .. }
             | Item::Code { rect, .. }
@@ -295,6 +334,7 @@ impl Item {
             Item::Fill { rect, .. }
             | Item::Corners { rect, .. }
             | Item::Image { rect, .. }
+            | Item::RemoteImage { rect, .. }
             | Item::Control { rect, .. }
             | Item::Link { rect, .. }
             | Item::Spot { rect, .. }
@@ -334,6 +374,7 @@ impl Item {
                 size: *size,
                 color: *color,
                 span: span.as_ref().map(|s| Span {
+                    line: s.line,
                     start: s.start + dc,
                     advances: Arc::clone(&s.advances),
                     lead_shift: s.lead_shift,
@@ -361,10 +402,25 @@ impl Item {
                 color: *color,
                 radii: *radii,
             },
-            Item::Image { rect: r, path, at } => Item::Image {
+            Item::Image {
+                rect: r,
+                path,
+                at,
+                source_len,
+            } => Item::Image {
                 rect: rect(r),
                 path: path.clone(),
                 at: at.map(|(c, s)| (c + dc, s)),
+                source_len: *source_len,
+            },
+            Item::RemoteImage {
+                rect: r,
+                state,
+                alt,
+            } => Item::RemoteImage {
+                rect: rect(r),
+                state: state.clone(),
+                alt: Arc::clone(alt),
             },
             Item::Control { rect: r, handle } => Item::Control {
                 rect: rect(r),
@@ -411,12 +467,18 @@ impl Item {
                 lang,
                 fence,
                 diagram,
+                editing,
+                label_width,
+                slot_cy,
             } => Item::Code {
                 rect: rect(r),
                 text: Arc::clone(text),
                 lang: Arc::clone(lang),
                 fence: *fence,
                 diagram: *diagram,
+                editing: *editing,
+                label_width: *label_width,
+                slot_cy: *slot_cy,
             },
             Item::Path {
                 rect: r,
@@ -455,6 +517,8 @@ pub fn shift(s: Stroke, dx: f32, dy: f32) -> Stroke {
 /// 原文中的位置。
 #[derive(Clone)]
 pub struct Span {
+    /// 此段所在完整行框，以自身基线为原点，移动块或单元格时无需平移。
+    pub line: TextLine,
     /// 这一段在块文字里的起点（字符偏移）。
     pub start: usize,
     /// 每个字的宽度（逻辑像素）。
@@ -471,7 +535,8 @@ pub struct Span {
     /// 原文不连续之处：（第几个字，该字相对 `source` 的字节偏移），按字的先后排列。
     ///
     /// 其余的字在原文中紧接前一个字。
-    pub jumps: Option<Arc<[(u32, u32)]>>,
+    /// 不连续时才分配。共享原来的 Vec，避免每个行内片段都携带切片长度。
+    pub jumps: Option<Arc<Vec<(u32, u32)>>>,
 }
 
 impl Span {
@@ -528,9 +593,11 @@ impl Span {
         if at > source {
             return None;
         }
-        let jumps = self.jumps.as_deref().unwrap_or_default();
+        let jumps = self.jumps.as_deref().map(Vec::as_slice).unwrap_or_default();
         let (mut next, mut pos) = (0, at);
         for (k, c) in text.chars().enumerate() {
+            // 被折叠的软换行和行内标记不占字宽。跳过它们前的字尾仍是同一个插入点。
+            let previous_end = pos;
             while let Some(&(i, d)) = jumps.get(next)
                 && i as usize <= k
             {
@@ -539,7 +606,11 @@ impl Span {
             }
             // 第一个字的位置就是 `at`，不超过 `source`，所以这里的 `k` 至少是 1。
             if pos > source {
-                return Some(k - 1);
+                return Some(if previous_end <= source {
+                    k
+                } else {
+                    k.saturating_sub(1)
+                });
             }
             pos += c.len_utf8();
         }
@@ -730,6 +801,16 @@ struct Row {
     descent: f32,
 }
 
+impl Row {
+    fn line(self) -> TextLine {
+        let above = (self.line_h - self.ascent - self.descent) * 0.5 + self.ascent;
+        TextLine {
+            above,
+            below: self.line_h - above,
+        }
+    }
+}
+
 /// 排一段行内文字的结果。
 #[derive(Default, Clone, Copy)]
 pub struct Flow {
@@ -741,6 +822,37 @@ pub struct Flow {
     first_marker_baseline: Option<f32>,
 }
 
+#[derive(Clone, Copy)]
+enum BlockMode {
+    Normal,
+    Checked,
+    Revealed,
+}
+
+/// 正文行框的上下沿由字体度量和行距共同决定，基线相对行顶。
+#[derive(Clone, Copy)]
+pub struct TextLine {
+    /// 基线上方的空间。
+    pub above: f32,
+    /// 基线下方的空间。
+    pub below: f32,
+}
+
+impl TextLine {
+    fn new(ascent: f32, descent: f32, line_height: f32) -> Self {
+        let leading = ((line_height - ascent - descent) * 0.5).max(0.0);
+        Self {
+            above: ascent + leading,
+            below: descent + leading,
+        }
+    }
+
+    /// 含上下行距的完整行高。
+    pub fn height(self) -> f32 {
+        self.above + self.below
+    }
+}
+
 impl Flow {
     /// Baseline for aligning list markers (`first_marker_baseline.or(first_baseline)`).
     pub(crate) fn marker_baseline(self) -> Option<f32> {
@@ -749,8 +861,6 @@ impl Flow {
 }
 
 impl Cx<'_, '_> {
-    /// 排一串块，相邻两块的间距取两者外边距的较大值（上下外边距合并），第一块上面、最后
-    /// 一块下面不留空。
     fn blocks(
         &mut self,
         blocks: &[Block],
@@ -760,34 +870,7 @@ impl Cx<'_, '_> {
         env: Env,
         out: &mut Out,
     ) -> Flow {
-        let mut top = y;
-        let mut first_baseline = None;
-        let mut first_marker_baseline = None;
-        let mut below: Option<f32> = None;
-        for block in blocks {
-            let (margin_top, margin_bottom) = themed_margins(
-                block,
-                self.base,
-                self.paragraph_gap,
-                env.depth > 0,
-                self.style,
-            );
-            if let Some(below) = below {
-                top += below.max(margin_top);
-            }
-            let laid = self.block(block, x, top, width, env, out);
-            if first_baseline.is_none() {
-                first_baseline = laid.first_baseline;
-                first_marker_baseline = laid.first_marker_baseline;
-            }
-            top += laid.height;
-            below = Some(margin_bottom);
-        }
-        Flow {
-            height: top - y,
-            first_baseline,
-            first_marker_baseline,
-        }
+        self.block_sequence(blocks, x, y, width, env, out, BlockMode::Normal)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -801,49 +884,17 @@ impl Cx<'_, '_> {
         env: Env,
         out: &mut Out,
     ) -> Flow {
-        if !checked || !matches!(blocks.first(), Some(Block::Paragraph(_))) {
-            return self.blocks(blocks, x, y, width, env, out);
-        }
-        let strike = out.options.task_strikethrough;
-        let own_env = Env {
-            color: if strike { self.colors.muted } else { env.color },
-            strike,
-            ..env
+        let mode = if checked && out.options.task_strikethrough {
+            BlockMode::Checked
+        } else {
+            BlockMode::Normal
         };
-        if blocks.len() == 1 {
-            return self.blocks(blocks, x, y, width, own_env, out);
-        }
-        let first = self.blocks(&blocks[..1], x, y, width, own_env, out);
-        let (_, below) = themed_margins(
-            &blocks[0],
-            self.base,
-            self.paragraph_gap,
-            env.depth > 0,
-            self.style,
-        );
-        let (next_top, _) = themed_margins(
-            &blocks[1],
-            self.base,
-            self.paragraph_gap,
-            env.depth > 0,
-            self.style,
-        );
-        let gap = below.max(next_top);
-        let rest_y = y + first.height + gap;
-        let rest = self.blocks(&blocks[1..], x, rest_y, width, env, out);
-        Flow {
-            height: first.height + gap + rest.height,
-            first_baseline: first.first_baseline.or(rest.first_baseline),
-            first_marker_baseline: if first.first_baseline.is_some() {
-                first.first_marker_baseline
-            } else {
-                rest.first_marker_baseline
-            },
-        }
+        self.block_sequence(blocks, x, y, width, env, out, mode)
     }
 
-    /// 排实时编辑状态下的显露块列表：段落与标题启用 `keep_spaces`，使纯空格段也能定位光标。
-    fn revealed_blocks(
+    /// 标记显露与任务完成态只影响文字。子块的边界、首基线与高度沿用同一套计算。
+    #[allow(clippy::too_many_arguments)]
+    fn block_sequence(
         &mut self,
         blocks: &[Block],
         x: f32,
@@ -851,48 +902,65 @@ impl Cx<'_, '_> {
         width: f32,
         env: Env,
         out: &mut Out,
+        mode: BlockMode,
     ) -> Flow {
         let mut top = y;
-        let mut first_baseline = None;
-        let mut first_marker_baseline = None;
+        let mut result = Flow::default();
         let mut below: Option<f32> = None;
-        for block in blocks {
-            let (margin_top, margin_bottom) = themed_margins(
+        let has_rows = !out.blank_slots.is_empty() && !matches!(mode, BlockMode::Revealed);
+        let line = if has_rows {
+            self.body_line().height()
+        } else {
+            0.
+        };
+        for (index, block) in blocks.iter().enumerate() {
+            let (before, after) = themed_margins(
                 block,
                 self.base,
                 self.paragraph_gap,
                 env.depth > 0,
                 self.style,
             );
-            if let Some(below) = below {
-                top += below.max(margin_top);
+            if let Some(prev) = below {
+                top += prev.max(before);
             }
-            let laid = match block {
-                Block::Paragraph(inline) => {
+            let laid = match (mode, block) {
+                (BlockMode::Revealed, Block::Paragraph(inline)) => {
                     out.anchors
                         .extend(inline.ids.iter().map(|id| (id.clone(), top)));
                     let para = self.paragraph_para(inline, env, true);
                     self.flow(inline, x, top, width, para, &mut out.items)
                 }
-                Block::Heading(level, inline) => {
+                (BlockMode::Revealed, Block::Heading(level, inline)) => {
                     out.anchors
                         .extend(inline.ids.iter().map(|id| (id.clone(), top)));
                     self.heading_live(*level, inline, x, top, width, env, out)
                 }
-                other => self.block(other, x, top, width, env, out),
+                (BlockMode::Checked, Block::Paragraph(_)) if index == 0 => {
+                    let checked = Env {
+                        color: self.colors.muted,
+                        strike: true,
+                        ..env
+                    };
+                    self.block(block, x, top, width, checked, out)
+                }
+                _ => self.block(block, x, top, width, env, out),
             };
-            if first_baseline.is_none() {
-                first_baseline = laid.first_baseline;
-                first_marker_baseline = laid.first_marker_baseline;
+            if result.first_baseline.is_none() {
+                result.first_baseline = laid.first_baseline;
+                result.first_marker_baseline = laid.first_marker_baseline;
             }
             top += laid.height;
-            below = Some(margin_bottom);
+            let (extra, adjacent) = if has_rows {
+                out.continuation(block, blocks.get(index + 1), x, top, line)
+            } else {
+                (0., false)
+            };
+            top += extra;
+            below = (!adjacent).then_some(after);
         }
-        Flow {
-            height: top - y,
-            first_baseline,
-            first_marker_baseline,
-        }
+        result.height = top - y;
+        result
     }
 
     /// 排一个块，左上角在 `(x, y)`、宽 `width`（逻辑像素），要画的项追加到 `out`。
@@ -914,15 +982,23 @@ impl Cx<'_, '_> {
             RawState::Reveal {
                 leading_blanks,
                 blocks,
-                blanks,
+                trailing,
             } => {
                 let lead = self.leading_quote_blanks(&leading_blanks, x, y, env, out);
                 let raw = self.raw.take();
-                let mut body = self.revealed_blocks(&blocks, x, y + lead.height, width, env, out);
+                let mut body = self.block_sequence(
+                    &blocks,
+                    x,
+                    y + lead.height,
+                    width,
+                    env,
+                    out,
+                    BlockMode::Revealed,
+                );
                 self.raw = raw;
                 body.height += lead.height;
                 body.first_baseline = lead.first_baseline.or(body.first_baseline);
-                let extra = self.blank_lines(&blanks, x, y + body.height, width, out);
+                let extra = self.blank_line(trailing, x, y + body.height, width, out);
                 out.editing_blank_height += extra;
                 body.height += extra;
                 return body;
@@ -953,7 +1029,7 @@ impl Cx<'_, '_> {
             out.anchors
                 .extend(inline.ids.iter().map(|id| (id.clone(), y)));
         }
-        let flow = match block {
+        let mut flow = match block {
             Block::Paragraph(inline) => {
                 if self.base_embeds.is_some()
                     && inline.images.len() == 1
@@ -1060,6 +1136,10 @@ impl Cx<'_, '_> {
                 item.shift_source(delta);
             }
         }
+        if self.drawer.is_some() {
+            flow.height +=
+                self.place_image_drawer(out, first_item, (x, y + flow.height, width), false);
+        }
         flow
     }
 
@@ -1082,10 +1162,7 @@ impl Cx<'_, '_> {
         color: Color,
     ) -> Item {
         let size = self.base;
-        let baseline = baseline.unwrap_or_else(|| {
-            let m = self.frame.metrics(FontKind::Body, size);
-            y + (size * self.line_height - m.ascent - m.descent) / 2.0 + m.ascent
-        });
+        let baseline = baseline.unwrap_or_else(|| y + self.body_line().above);
         let gap = size * 0.35;
         let width = self.frame.measure(FontKind::Body, size, marker);
         Item::Text {
@@ -1114,7 +1191,7 @@ impl Cx<'_, '_> {
         let base = self.base;
         let rtl = self.text_direction == TextDirection::Rtl;
         let indent = base * self.style.list_indent.unwrap_or(1.5);
-        let list_gap = self.style.list_gap.unwrap_or(LIST_GAP);
+        let list_gap = self.style.list_gap.unwrap_or(self.paragraph_gap);
         let marker_color = self.colors.elements.list_marker.unwrap_or(env.color);
         let content_x = if rtl { x } else { x + indent };
         let marker_edge = if rtl { x + width - indent } else { content_x };
@@ -1141,17 +1218,7 @@ impl Cx<'_, '_> {
         let mut first_marker_baseline = None;
         for (i, item) in items.iter().enumerate() {
             if i > 0 {
-                let list_gap_px = base * list_gap;
-                if item.blank_lines_before > 0 {
-                    let blank_row_h =
-                        blank_row_height_with(base, self.line_height, self.paragraph_gap);
-                    let blank_h = f32::from(item.blank_lines_before) * blank_row_h;
-                    let pad_y = list_gap_px;
-                    out.list_blanks.push((top + pad_y, blank_h, content_x));
-                    top += blank_h + pad_y * 2.0;
-                } else {
-                    top += list_gap_px;
-                }
+                top += out.item_gap(item, top).unwrap_or(base * list_gap);
             }
             let item_top = top;
             let item_start = out.items.len() as u32;
@@ -1218,11 +1285,7 @@ impl Cx<'_, '_> {
                 (None, None) => self.bullet(marker_edge, rtl, top, baseline, env, &mut out.items),
             }
             // 空的一项也占一行。
-            let item_h = flow.height.max(if item.blocks.is_empty() {
-                (base * self.line_height).round()
-            } else {
-                0.0
-            });
+            let item_h = self.item_height(item, flow.height);
             top += item_h;
             if record {
                 let fallback_src = entries
@@ -1266,25 +1329,48 @@ impl Cx<'_, '_> {
         }
     }
 
-    /// 为光标所在的空行排一行，返回排出的总高度；`blanks` 是段落之后直到光标所在行的各空行
-    /// （原文起点，相对顶层块）。
-    ///
-    /// 只将第一行计入正常段落间距；再按回车要给每个额外空行留下实际高度。
-    fn blank_lines(&mut self, blanks: &[usize], x: f32, y: f32, width: f32, out: &mut Out) -> f32 {
-        let size = self.base;
-        let line_h = (size * self.line_height).round();
-        let m = self.frame.metrics(FontKind::Body, size);
-        let room = width.max(size);
-        let Some((&source, before)) = blanks.split_last() else {
+    /// 空段、列表标记和普通正文共享同一行框，不逐行取整。
+    pub fn body_line(&mut self) -> TextLine {
+        let m = self.frame.metrics(FontKind::Body, self.base);
+        TextLine::new(m.ascent, m.descent, self.base * self.line_height)
+    }
+
+    fn item_height(&mut self, item: &ListItem, height: f32) -> f32 {
+        if item.blocks.is_empty() {
+            height.max(self.body_line().height())
+        } else {
+            height
+        }
+    }
+
+    /// 仅绘制当前输入行。顶部间距包含已经登记的空段。
+    fn blank_line(
+        &mut self,
+        trailing: Option<usize>,
+        x: f32,
+        y: f32,
+        width: f32,
+        out: &mut Out,
+    ) -> f32 {
+        let Some(source) = trailing else {
             return 0.0;
         };
-        let gap = if before.is_empty() {
-            (size * self.paragraph_gap)
-                .round()
-                .max((size * 0.5).round())
-        } else {
-            before.len() as f32 * blank_row_height_with(size, self.line_height, self.paragraph_gap)
-        };
+        let size = self.base;
+        let line = self.body_line();
+        let line_h = line.height();
+        let room = width.max(size);
+        let margin = size * self.paragraph_gap;
+        let mut gap = ParagraphGap::between(margin, 0.0, margin, line_h);
+        if self
+            .raw
+            .as_ref()
+            .and_then(|raw| raw.block.get(..source))
+            .is_some_and(|before| plinth_markdown::enter::follows_hard_break(before.bytes().rev()))
+        {
+            gap = gap.continuing();
+        }
+        let gap = gap.row_top(self.raw.as_ref().map_or(0, |r| r.empty_paragraphs));
+        let body_baseline = line.above;
         let line_text = self
             .raw
             .as_ref()
@@ -1306,7 +1392,7 @@ impl Cx<'_, '_> {
             .map(|c| if c == '\t' { ' ' } else { c })
             .collect();
         let source = u32::try_from(source + prefix).unwrap_or(0);
-        let baseline = |top: f32| top + (line_h - m.ascent - m.descent) / 2.0 + m.ascent;
+        let baseline = |top: f32| top + body_baseline;
         let base_top = y + gap;
         if chars.is_empty() {
             out.items.push(Item::Text {
@@ -1318,6 +1404,7 @@ impl Cx<'_, '_> {
                 size,
                 color: self.colors.text,
                 span: Some(Span {
+                    line,
                     preedit: false,
                     start: self.chars,
                     advances: Arc::new([]),
@@ -1353,6 +1440,7 @@ impl Cx<'_, '_> {
                     size,
                     color: self.colors.text,
                     span: Some(Span {
+                        line,
                         preedit: false,
                         start: run_start,
                         advances: std::mem::take(&mut run_adv).into(),
@@ -1388,6 +1476,7 @@ impl Cx<'_, '_> {
                 size,
                 color: self.colors.text,
                 span: Some(Span {
+                    line,
                     preedit: false,
                     start: run_start,
                     advances: run_adv.into(),
@@ -1408,16 +1497,59 @@ impl Cx<'_, '_> {
 pub const BODY_LINE: f32 = plinth_theme::TypesetStyle::BUILTIN.line_height;
 /// 默认段落间距（em）。
 pub const PARAGRAPH_GAP: f32 = plinth_theme::TypesetStyle::BUILTIN.paragraph_gap;
-const LIST_GAP: f32 = 0.5;
 
-/// Editable Markdown 视图中额外源码空行的高度，确保至少容纳完整正文行高与光标上下间隙。
-pub fn blank_row_height_with(base: f32, line_height: f32, _paragraph_gap: f32) -> f32 {
-    (base * line_height).round().max((base * 1.4).ceil() + 2.0)
+/// 两块之间的自然段距和编辑会话中保留的空段。源码分隔行不占正文行高。
+#[derive(Clone, Copy)]
+pub struct ParagraphGap {
+    prev: f32,
+    next: f32,
+    body: f32,
+    line: f32,
+}
+
+impl ParagraphGap {
+    /// 前块下边距、后块上边距、正文段距及正文行高。
+    pub fn between(prev: f32, next: f32, body: f32, line: f32) -> Self {
+        Self {
+            prev,
+            next,
+            body,
+            line,
+        }
+    }
+
+    /// 段内续行贴着上一行，只有末行结束后才折叠与下一块的间距。
+    pub fn continuing(self) -> Self {
+        Self { prev: 0.0, ..self }
+    }
+
+    /// 一段之内的两个断点之间只有行框。
+    pub fn within_paragraph(self) -> Self {
+        Self::between(0., 0., 0., self.line)
+    }
+
+    /// 每个空段都按一行正文参与外边距折叠。
+    pub fn height(self, paragraphs: usize) -> f32 {
+        match paragraphs.checked_sub(1) {
+            None => self.prev.max(self.next),
+            Some(last) => self.row_bottom(last) + self.body.max(self.next),
+        }
+    }
+
+    /// 文末不需要为下一块添加段距。
+    pub fn row_bottom(self, index: usize) -> f32 {
+        self.row_top(index) + self.line
+    }
+
+    /// 第 index 个可编辑段首（从 0 开始）相对于前块底部的位置。
+    pub fn row_top(self, index: usize) -> f32 {
+        self.prev + index as f32 * (self.line + self.body)
+    }
 }
 
 /// 块上下的外边距（逻辑像素）。
 ///
-/// `tight` 为真时在列表项里：段落之间不额外留空，嵌套的列表之前只留出列表项之间的间距。
+/// 列表项内由后一个子块提供间距，续行仍由段落本身排版。
 pub fn margins(block: &Block, base: f32, tight: bool) -> (f32, f32) {
     margins_with(block, base, PARAGRAPH_GAP, tight)
 }
@@ -1441,10 +1573,9 @@ pub fn themed_margins(
     tight: bool,
     style: &plinth_theme::TypesetStyle,
 ) -> (f32, f32) {
-    let list_gap = style.list_gap.unwrap_or(LIST_GAP);
+    let list_gap = style.list_gap.unwrap_or(paragraph_gap);
     match block {
-        // 项里的文字之后接嵌套的容器或列表时，间距与相邻两项之间相同（见 [`LIST_GAP`]）。
-        Block::Paragraph(_) => (0.0, if tight { 0.0 } else { base * paragraph_gap }),
+        Block::Paragraph(_) if tight => (base * paragraph_gap, 0.0),
         Block::List(..) if tight => (base * list_gap, 0.0),
         Block::Heading(level, ..) => {
             let level = usize::from(*level).clamp(1, 6);
@@ -1465,7 +1596,7 @@ pub fn themed_margins(
             (margin, margin)
         }
         Block::Footnote(..) => (0.0, base * paragraph_gap),
-        _ if tight => (base * list_gap, 0.0),
+        _ if tight => (base * paragraph_gap, 0.0),
         _ => (0.0, base * paragraph_gap),
     }
 }

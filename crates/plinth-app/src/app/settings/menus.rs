@@ -49,8 +49,35 @@ impl App {
     }
 
     pub(crate) fn set_settings_project(&mut self, project: (Option<PathBuf>, Option<PathBuf>)) {
+        // This window can be reused by a different editor. Never commit a draft to its workspace.
+        if self.settings.project != project {
+            self.cancel_image_picker();
+        }
+        if self.settings.project.0 != project.0
+            && matches!(
+                self.settings.editing,
+                Some((Setting::ImageFolder | Setting::ImageName, _))
+            )
+        {
+            self.settings_cancel_field();
+        }
+        if self.settings.project.0 != project.0 {
+            self.settings.image_draft = None;
+            if self.settings.selected == Setting::ImageWorkspaceOverride {
+                self.settings.selected = self.image_location_row();
+            }
+        }
         self.settings.project = project;
         self.refresh_project_markdown();
+        if (matches!(
+            self.settings.selected,
+            Setting::ImageFolder | Setting::ImageBrowse
+        ) && !self.show_image_folder())
+            || (self.settings.selected == Setting::ImageScope
+                && self.workspace_config_root().is_none())
+        {
+            self.settings.selected = self.image_location_row();
+        }
         self.request_redraw();
     }
 
@@ -177,6 +204,27 @@ impl App {
             Setting::StartupBehavior => {
                 startup_behavior_label(self.config.effective_startup_behavior())
             }
+            Setting::ImageLocation => {
+                let label = Setting::ImageBase(self.image_location()).label();
+                let path = self.image_folder_input();
+                if self.image_location().has_path() && !path.is_empty() {
+                    return Cow::Owned(format!("{label} · {path}"));
+                }
+                label
+            }
+            Setting::ImageDetails => {
+                let syntax = if self.config.markdown_image_html == Some(true) {
+                    "HTML"
+                } else {
+                    "Markdown"
+                };
+                let path = match self.effective_image_path_style() {
+                    plinth_config::ImagePathStyle::Relative => t!("settings-image-path-relative"),
+                    plinth_config::ImagePathStyle::DotSlash => t!("settings-image-path-dot-slash"),
+                    plinth_config::ImagePathStyle::Absolute => t!("settings-image-path-absolute"),
+                };
+                return Cow::Owned(format!("{syntax} · {path}"));
+            }
             Setting::DefaultFileLocation => {
                 if let Some(path) = self
                     .config
@@ -190,9 +238,9 @@ impl App {
                 }
                 t!("settings-default-file-location-none")
             }
-            Setting::MarkdownDropFileAction => crate::layout::drop_file_action_label(
-                self.config.markdown_drop_file_action.unwrap_or_default(),
-            ),
+            Setting::MarkdownDropFileAction => {
+                crate::layout::drop_file_action_label(self.effective_drop_file_action())
+            }
             Setting::ExportPreset => {
                 let idx = self
                     .export_presets

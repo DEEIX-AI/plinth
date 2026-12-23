@@ -9,6 +9,7 @@ pub(crate) mod appearance;
 pub(super) mod backup;
 pub(super) mod closing;
 pub(super) mod corners;
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) mod discarded;
 pub(super) mod events;
 #[cfg(target_os = "macos")]
@@ -16,6 +17,8 @@ mod install;
 pub(super) mod notice;
 pub(super) mod one_off;
 pub(in crate::app) mod placement;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) mod recovery;
 pub(super) mod redraw;
 pub(super) mod relayout;
 pub(super) mod shell_command;
@@ -107,6 +110,8 @@ pub(crate) struct FrameState {
     pub(in crate::app) system_icons: super::file_icons::SystemIcons,
     /// 渲染器；尚未创建时为 `None`。
     pub(in crate::app) renderer: Option<Renderer>,
+    /// 系统窗口连续变宽或变窄时暂缓长文档的全量断行。
+    pub(in crate::app) resize_wrap: Option<relayout::ResizeWrap>,
     /// 动画下一帧的绘制时刻（没有显示链接时按计时器安排）。
     pub(in crate::app) next_frame: Option<Instant>,
     /// 显示器每刷新一次触发一次回调；有动画时据此绘制下一帧（macOS 14 起、Windows）。
@@ -191,13 +196,17 @@ pub(crate) struct BackgroundTasks {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) syncing: bool,
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) sync_guard: Option<std::sync::Arc<super::sync::SyncGuard>>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) importing: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) exporting: bool,
     pub(crate) last_export_format: Option<crate::app::export::ExportFormat>,
     pub(crate) preparing_delete: bool,
     pub(crate) deleting: bool,
-    pub(crate) scanning_images: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) cleaning_recovery: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) paste_localize_rxs:
         Vec<std::sync::mpsc::Receiver<crate::app::editor::paste::PasteLocalizeResult>>,
 }

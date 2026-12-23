@@ -92,6 +92,7 @@ impl App {
         self.config.markdown_selection_toolbar != Some(false)
             && self.markdown_live()
             && self.preview.markdown.session.overlays.is_none()
+            && !self.single_image_selected()
             && self.live_leaf().is_none_or(|leaf| leaf.prose)
             && self.inline_format_available()
     }
@@ -108,12 +109,7 @@ impl App {
             return Vec::new();
         };
         let leaf = self.markdown_live().then(|| self.live_leaf()).flatten();
-        let parsed = self
-            .preview
-            .markdown
-            .doc
-            .filter(|&id| id == doc.id)
-            .and(self.preview.markdown.session.parsed.as_deref());
+        let parsed = self.preview.markdown.parsed_for(doc.id);
         let Some(segments) = plinth_richtext::commands::inline_format_segments(
             rope,
             selection,

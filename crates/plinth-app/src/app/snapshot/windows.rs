@@ -325,8 +325,11 @@ fn unsaved_files_already_backed_up_do_not_need_asking_at_quit() {
         !app.asks_before_quit(),
         "已写进备份，退出时再按当前内容写一次"
     );
-    // 退出时按当前内容再写一次：备份之后又输入的内容也在里面。
+    // 补写成功前需拦截直接退出。正常退出流程仍可在补写后免问。
     app.run(Command::Insert("// 又改了\n".into()));
+    assert!(app.asks_before_quit());
+    app.request_quit();
+    assert!(app.closing.quit_requested && app.closing.prompt.is_none());
     assert!(!app.asks_before_quit());
     app.prepare_exit();
     let folder = app.editor.workspace.as_ref().unwrap().root.clone();

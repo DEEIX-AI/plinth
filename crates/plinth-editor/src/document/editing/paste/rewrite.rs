@@ -2,7 +2,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use super::{Copying, Naming, copy_one, escape_link_path, inside, same};
+use super::{ImageCopyPolicy, escape_link_path, same};
 use plinth_preview::note_links::{DestinationSyntax, ReferenceKind, RewriteScope, rewrite_targets};
 
 fn normalize_lexical(path: &Path) -> PathBuf {
@@ -86,9 +86,8 @@ fn has_url_scheme_or_non_relative(dest: &str) -> bool {
 struct RewriteCtx<'a> {
     src_dir: &'a Path,
     dst_dir: &'a Path,
-    dst_image_folder: Option<&'a Path>,
-    copy_images_to_folder: bool,
-    root: Option<&'a Path>,
+    policy: Option<ImageCopyPolicy<'a>>,
+    authorize: &'a mut dyn FnMut(&Path) -> bool,
     created: Vec<PathBuf>,
 }
 
@@ -101,17 +100,12 @@ impl RewriteCtx<'_> {
         let src_base = canonical_dir(self.src_dir);
         let resolved = normalize_lexical(&src_base.join(decoded.as_ref()));
 
-        let should_copy = is_image_ctx
-            && (self.copy_images_to_folder || self.root.is_some_and(|r| !inside(&resolved, r)))
-            && self
-                .dst_image_folder
-                .is_some_and(|folder| !inside(&resolved, folder))
-            && plinth_backend::fs::is_file(&resolved);
-
-        let target_path = if should_copy
-            && let Some(folder) = self.dst_image_folder
-            && plinth_backend::fs::create_dir_all(folder).is_ok()
-            && let Ok(copied) = copy_one(&resolved, folder, Naming::Numbered, &Copying::default())
+        let target_path = if is_image_ctx
+            && let Some(policy) = self.policy
+            && policy.needs_copy(&resolved)
+            && plinth_backend::fs::is_file(&resolved)
+            && (self.authorize)(policy.into)
+            && let Ok(copied) = policy.copy(&resolved)
         {
             self.created.push(copied.clone());
             copied
@@ -127,28 +121,26 @@ impl RewriteCtx<'_> {
 }
 
 /// 将从 `src_doc` 复制的 Markdown 片段按目标文档 `dst_doc` 的目录重算相对链接与图片路径；
-/// 当启用了按文档分目录存放图片或源图在工作区外时拷贝图片到 `dst_image_folder` 并返回新建文件列表。
+/// 仅在确实需要复制图片时请求目录写权限。无法复制时保留指向原件的链接。
 pub fn rewrite_cross_doc_markdown(
     text: &str,
     src_doc: &Path,
     dst_doc: &Path,
-    dst_image_folder: Option<&Path>,
-    copy_images_to_folder: bool,
-    root: Option<&Path>,
+    policy: Option<ImageCopyPolicy<'_>>,
+    mut authorize: impl FnMut(&Path) -> bool,
 ) -> (String, Vec<PathBuf>) {
     let (Some(src_dir), Some(dst_dir)) = (src_doc.parent(), dst_doc.parent()) else {
         return (text.to_owned(), Vec::new());
     };
-    if same(src_doc, dst_doc) || (same(src_dir, dst_dir) && !copy_images_to_folder) {
+    if same(src_doc, dst_doc) || (same(src_dir, dst_dir) && policy.is_none()) {
         return (text.to_owned(), Vec::new());
     }
 
     let mut ctx = RewriteCtx {
         src_dir,
         dst_dir,
-        dst_image_folder,
-        copy_images_to_folder,
-        root,
+        policy,
+        authorize: &mut authorize,
         created: Vec::new(),
     };
     let mut out = String::with_capacity(text.len());

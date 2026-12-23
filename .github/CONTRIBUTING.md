@@ -130,6 +130,8 @@ node release/common/check-release.mjs
 node --test release/tests/*.test.mjs
 ```
 
+For macOS Quick Look changes, run `bash xtask/scripts/check-quick-look.sh` to exercise the Swift controller with the Rust renderer. Run it with `x86_64` under Rosetta for Intel coverage. With a bundled build, open **Settings → General → Finder Quick Look → Manage → Show Sample in Finder**. Press Space and check for “Plinth” above the title. Try switching between `.md` and `.markdown` files with the arrow keys. Record which provider Finder actually used and leave third-party settings unchanged.
+
 On Windows, use `cargo test --locked --workspace --no-fail-fast` for the test step. In PowerShell set `$env:RUSTDOCFLAGS = "-D warnings"` before running Cargo doc. For changes to native macOS APIs, record which of Apple silicon and Intel you exercised. For experimental modules also run `cargo test --locked -p plinth-app --features experimental-modules --lib`.
 
 <a id="pull-request-review"></a>
@@ -141,6 +143,10 @@ Use an imperative English title in printable ASCII, for example `fix(markdown): 
 Use the [pull request template](pull_request_template.md) to explain the observed behavior, expected result and verification. Include before and after images for visible changes. For changes that touch user files, explain where each file ends up if the operation stops halfway. Distinguish tested platforms from skipped or blocked checks.
 
 After a merge, review `git status` and `git worktree list` before removing the task branch. Keep any worktree with uncommitted files until the work is accounted for.
+
+Each push to `dev` records the build number and full commit ID in [Development build](workflows/dev-build.yml). The number is `git rev-list --first-parent --count HEAD`. A merge commit or squash adds one. Direct commits count too. Reruns keep the same number.
+
+In debug builds, About shows the number and a short commit ID. Copy the version or run `plinth --version` for the full ID. Shallow clones omit the number. Source archives and release builds use the product version alone.
 
 Keep version changes in [VERSION](../VERSION) for release work. Changes to public formats or behavior should update the corresponding behavior test, [schema](../docs/schemas) or [privacy notes](../docs/privacy.md). Keep third-party attributions in [NOTICE](../NOTICE). See the [project license](../LICENSE).
 

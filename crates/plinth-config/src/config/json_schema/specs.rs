@@ -145,7 +145,12 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "autoSave",
                     Some(AutoSave::AfterDelay.name()),
                     enum_names(&AutoSave::ALL, AutoSave::name),
-                    "Auto-save timing: off, onFocusChange, or afterDelay. 自动保存时机：关闭、失焦保存、延时保存。",
+                    "Save after 15 seconds of inactivity. The legacy onFocusChange mode also saves on focus loss. 停止输入 15 秒后保存，旧版失焦模式仍然生效。",
+                ),
+                b(
+                    "saveOnSwitch",
+                    false,
+                    "Save when switching documents, independently of the idle timer. 切换文件时保存，独立于停笔计时。",
                 ),
                 b(
                     "hotExit",
@@ -419,6 +424,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     false,
                     "Show the developer performance overlay in the desktop editor. 在桌面编辑器中显示开发者性能面板。",
                 ),
+                b(
+                    "markdownLayoutGuides",
+                    false,
+                    "Show Markdown layout guides in desktop developer mode. 桌面开发者模式下显示 Markdown 排版标尺。",
+                ),
                 deprecated(
                     "perfHud",
                     ConfigValueKind::Boolean,
@@ -565,6 +575,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "Default line ending for new files: lf or crlf. 新建文件默认换行符。",
                 ),
                 b(
+                    "trimTrailingWhitespace",
+                    false,
+                    "Trim trailing whitespace on save unless overridden by .editorconfig. 保存时清除行尾空白，优先遵循 .editorconfig。",
+                ),
+                b(
                     "insertFinalNewline",
                     false,
                     "Ensure files end with a trailing newline on save. 保存时确保文件末尾有换行符。",
@@ -669,7 +684,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "remoteImages",
-                    true,
+                    false,
                     "Load remote HTTP/HTTPS images in Markdown view. 联网加载 Markdown 远程图片。",
                 ),
                 b(
@@ -927,15 +942,30 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     false,
                     "Use Typora-style Cmd/Ctrl+1..6 heading shortcuts. 启用 Typora 风格 Cmd/Ctrl+1..6 标题快捷键。",
                 ),
+                b(
+                    "askImageName",
+                    false,
+                    "Ask for a filename before saving a clipboard image. 粘贴剪贴板图片时询问文件名。",
+                ),
+                b(
+                    "imageHtml",
+                    false,
+                    "Insert new images as HTML img elements. 插入图片时使用 HTML。",
+                ),
+                b(
+                    "imageEmptyAlt",
+                    false,
+                    "Leave alternative text empty for inserted images. 新插入图片的替代文本留空。",
+                ),
                 s(
                     "imageFolder",
                     None,
-                    "Folder where pasted/dropped images are saved (e.g. assets or ${filename}.assets). 图片与附件保存目录。",
+                    "Image destination. Use ./ for the document or ${workspace}/ for the workspace. 工作区保存位置覆盖全局设置，支持 ${filename}。",
                 ),
                 s(
                     "imageName",
                     None,
-                    "Template for pasted image filenames (e.g. ${date}-${uuid}). 粘贴图片自动命名规则。",
+                    "Filename template for clipboard images and downloads. 支持 ${date} 和 ${filename}，无需扩展名。",
                 ),
                 e(
                     "imageInsertAction",

@@ -1,0 +1,33 @@
+name: Development build
+run-name: "dev · ${{ github.sha }}"
+
+# Keep this read-only record separate from CI, which cancels superseded runs.
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    name: Record development build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: VERSION
+          sparse-checkout-cone-mode: false
+      - name: Record first-parent count and commit
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          number=$(git rev-list --first-parent --count "$GITHUB_SHA")
+          version=$(cat VERSION)
+          [[ "$version" =~ ^[A-Za-z0-9.+-]+$ ]] || exit 1
+          printf '### Plinth %s (%s)\n\nCommit `%s`\n' "$version" "$number" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"

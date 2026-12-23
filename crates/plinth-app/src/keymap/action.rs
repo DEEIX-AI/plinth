@@ -81,8 +81,6 @@ pub enum Action {
     PageSetup,
     /// Render the active document to PDF and open it in the system print/viewer flow.
     Print,
-    /// Clean up local images unreferenced by any Markdown note in the workspace.
-    CleanUnusedImages,
     CloseTab,
     CloseOtherTabs,
     CloseAllTabs,
@@ -477,7 +475,6 @@ impl Action {
             SyncWorkspace => t!("cmd-sync-workspace"),
             PageSetup => t!("menu-page-setup"),
             Print => t!("menu-print"),
-            CleanUnusedImages => t!("cmd-clean-unused-images"),
             CloseTab => t!("cmd-close-tab"),
             CloseOtherTabs => t!("cmd-close-other-tabs"),
             CloseAllTabs => t!("cmd-close-all-tabs"),
@@ -1241,7 +1238,6 @@ pub const ACTIONS: &[Action] = {
         SyncWorkspace,
         PageSetup,
         Print,
-        CleanUnusedImages,
         RenameFile,
         DeleteFile,
         DeleteFilePermanently,

@@ -66,7 +66,7 @@ fn plinth_bundle_id() -> Option<String> {
 }
 
 /// 按扩展名查询系统首选 UTI（例如 `"md"` -> `"net.daringfireball.markdown"`）。
-fn preferred_uti_for_extension(ext: &str) -> Option<String> {
+pub(crate) fn preferred_uti_for_extension(ext: &str) -> Option<String> {
     let tag_class = ns_string(TAG_CLASS_EXTENSION)?;
     let tag = ns_string(ext)?;
     // SAFETY: `UTTypeCreatePreferredIdentifierForTag` 接收有效的 `CFStringRef`（与 `NSString`

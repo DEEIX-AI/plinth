@@ -3,11 +3,11 @@
 
 use super::*;
 
-pub(super) fn assert_parsed_matches_full(app: &App) {
+pub(super) fn assert_parsed_matches_full(app: &App) -> plinth_preview::markdown::Markdown {
     assert!(
         app.preview
             .markdown
-            .is_checked(app.editor.active().unwrap().revision),
+            .is_checked(app.editor.active().unwrap()),
         "尚未追平当前原文"
     );
     let text = doc_text(app);
@@ -23,6 +23,7 @@ pub(super) fn assert_parsed_matches_full(app: &App) {
         parsed, &full,
         "incremental AST drifted from full parse for {text:?}"
     );
+    full
 }
 
 #[test]

@@ -51,8 +51,9 @@ pub use plinth_search::LARGE_FILE;
 pub use document::bookmarks::{self, BookmarkMap, Bookmarks};
 pub use document::content::Content;
 pub use document::disk::{
-    AutoMergeOutcome, DiskProbe, DiskRead, DiskSync, DiskTake, DiskTaken, EncodingRead,
-    EncodingReread, FileRevision, HandedSave, Opened, Reread, SaveJob, Saved,
+    AutoMergeOutcome, DiskCheck, DiskProbe, DiskRead, DiskSync, DiskTake, DiskTaken, EncodingRead,
+    EncodingReread, FileRevision, HandedSave, Opened, Reread, SaveConfirmation, SaveJob, Saved,
+    SavedCopy,
 };
 pub use document::editing::command::{AutoPairOptions, Command};
 pub use document::editing::cursors::MAX_CURSORS;
@@ -83,7 +84,7 @@ pub use workspace::picker::{
 };
 pub use workspace::project_search::{
     FileResult, LineMatch, MAX_RESULTS, MAX_THREADS as MAX_SEARCH_THREADS, ProjectSearch, Query,
-    ReplacePreview, replace_in_document,
+    ReplacePreview, SearchVersion, replace_in_document,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use workspace::prompt::{FolderPrompt, folder_prompt};
@@ -334,7 +335,7 @@ impl Editor {
     ///
     /// 已存在标题相同且没有对应文件的标签时，替换其内容而不新开标签。返回标签序号（从 0 起）。
     pub fn show_output(&mut self, title: &str, text: &str) -> usize {
-        self.show_readonly(title, |id| Document::output(id, title, text))
+        self.show_readonly(title, None, |id| Document::output(id, title, text))
     }
 
     /// 更新标题为 `title` 的输出标签，不切换标签：`more` 有值时接在末尾（光标和滚动位置不动），
@@ -361,7 +362,7 @@ impl Editor {
     ///
     /// 已存在标题相同且没有对应文件的标签时，替换其内容而不新开标签。返回标签序号（从 0 起）。
     pub fn show_reading(&mut self, title: &str, reading: Reading) -> usize {
-        self.show_readonly(title, |id| Document::reading(id, title, reading))
+        self.show_readonly(title, None, |id| Document::reading(id, title, reading))
     }
 
     /// Open a distinct reading tab even if another tab has the same title.
@@ -447,20 +448,35 @@ impl Editor {
 
     /// 在只读标签中显示并排差异，标签标题为 `title`，并切换到该标签。
     ///
-    /// 已存在标题相同、没有对应文件的标签时，替换为新的差异而不新开标签。返回标签序号（从 0 起）。
+    /// 冲突比较按原文档标识复用，普通比较按无路径标签的标题复用。返回标签序号（从 0 起）。
     pub fn show_diff(&mut self, title: &str, mut view: diff_view::DiffView) -> usize {
         view.set_unified(self.diff_unified);
-        self.show_readonly(title, |id| Document::diff(id, title, view))
+        let source = view.conflict.as_ref().map(|review| review.source.id);
+        self.show_readonly(title, source, |id| Document::diff(id, title, view))
     }
 
     /// 在没有对应文件、标题为 `title` 的标签中显示 `make` 创建的文档并切换到该标签。
     ///
     /// 已有这样的标签时替换内容、保留文档标识，没有时新建。返回标签序号（从 0 起）。
-    fn show_readonly(&mut self, title: &str, make: impl FnOnce(DocumentId) -> Document) -> usize {
-        let existing = self
-            .documents
-            .iter()
-            .position(|d| d.path.is_none() && d.title.as_deref() == Some(title));
+    fn show_readonly(
+        &mut self,
+        title: &str,
+        conflict: Option<DocumentId>,
+        make: impl FnOnce(DocumentId) -> Document,
+    ) -> usize {
+        let existing = self.documents.iter().position(|d| {
+            // 不同目录中可能有同名笔记，冲突比较只能按原文档身份复用。
+            let source = d
+                .diff
+                .as_ref()
+                .and_then(|v| v.conflict.as_ref())
+                .map(|r| r.source.id);
+            if conflict.is_some() || source.is_some() {
+                source == conflict
+            } else {
+                d.path.is_none() && d.title.as_deref() == Some(title)
+            }
+        });
         let index = match existing {
             Some(index) => {
                 let slot = &mut self.documents[index];
@@ -695,10 +711,15 @@ impl Editor {
     ///
     /// 目录不存在或没有读权限时返回 `std::io::Error`。
     pub fn open_folder(&mut self, path: &Path) -> std::io::Result<()> {
-        self.workspace = Some(Workspace::open(path)?);
+        self.install_workspace(Workspace::open(path)?);
+        Ok(())
+    }
+
+    /// 接管已成功读取的目录，让调用方可以在关闭旧标签之前确认能打开新目录。
+    pub fn install_workspace(&mut self, workspace: Workspace) {
+        self.workspace = Some(workspace);
         self.bookmarks.clear();
         self.folds.clear();
-        Ok(())
     }
 
     fn allocate_id(&mut self) -> DocumentId {

@@ -42,8 +42,11 @@ fn backup_delay(bytes: usize) -> Duration {
     (BACKUP_DELAY + extra).min(BACKUP_MAX_DELAY)
 }
 
-/// 把这批预先登记的文档和结果通道放在一起，通道中断时只重试本批。
-type BackupJob = (mpsc::Receiver<Vec<(DocumentId, String)>>, Vec<DocumentId>);
+/// 写完才接受新位置。通道中断或写入失败时，旧副本及其归属仍然有效。
+pub(crate) struct BackupJob {
+    results: mpsc::Receiver<Vec<(DocumentId, String)>>,
+    pending: Vec<(DocumentId, Written)>,
+}
 
 /// 热退出备份的运行状态。
 #[derive(Default)]
@@ -71,14 +74,14 @@ pub struct BackupState {
     /// 锁为 `None` 表示该目录已被另一个 plinth 进程打开：本进程不读、不写、不删那里的备份，
     /// 退出时仍然询问。
     lock: Option<(PathBuf, Option<backup::Lock>)>,
+    /// 恢复来的其他单文件窗口的槽位，汇入当前槽位或确认放弃之前仍需独占。
+    orphan_locks: Vec<backup::Lock>,
 }
 
-/// [`App::backup_plan`] 的结果：要写的备份（文档、版本号、快照）、要删除的备份文件（所属的
-/// 文档、文件），以及无需重写、原样保留的备份所属的文档。
+/// 待写入的快照与仅在写入成功后才能删除的旧副本。
 type BackupPlan = (
-    Vec<(DocumentId, u64, Snapshot)>,
+    Vec<(DocumentId, Written, Snapshot)>,
     Vec<(DocumentId, PathBuf)>,
-    Vec<DocumentId>,
 );
 
 /// 一个文档已写入的备份。
@@ -89,8 +92,8 @@ struct Written {
     ///
     /// 备份文件名由该路径算出，路径变了（另存为、改名）时就要换到新的备份文件。
     source: Option<PathBuf>,
-    /// 写入时的文档版本号（`revision`）。
-    revision: u64,
+    /// 保存编码可以独立于正文修订号变化。
+    version: Option<(u64, plinth_editor::Encoding)>,
     /// 写入的头（光标位置、标签序号等，见 [`Snapshot::header`]）；启动时恢复的备份为 `None`。
     header: Option<String>,
 }
@@ -100,7 +103,11 @@ impl Written {
     ///
     /// 只比较已有的值，不计算备份文件名的哈希，也不分配内存，每次事件之后都可以调用。
     fn current(&self, doc: &Document, dir: &Path) -> bool {
-        self.revision == doc.revision && self.source == doc.path && self.file.parent() == Some(dir)
+        self.version == Some((doc.revision, doc.encoding)) && self.owns(doc, dir)
+    }
+
+    fn owns(&self, doc: &Document, dir: &Path) -> bool {
+        self.source == doc.path && self.file.parent() == Some(dir)
     }
 }
 
@@ -116,6 +123,8 @@ pub(crate) struct Restored {
     unreadable: Vec<PathBuf>,
     /// 占用的备份目录及其锁（见 `BackupState::lock`）。
     lock: Option<(PathBuf, Option<backup::Lock>)>,
+    /// 恢复来的其他单文件窗口的槽位，汇入当前槽位或确认放弃之前仍需独占。
+    orphan_locks: Vec<backup::Lock>,
 }
 
 /// 按现场恢复窗格：`opened` 是现场中各标签打开成的文档。
@@ -178,11 +187,12 @@ pub(crate) fn restore_tabs_with(
         .as_ref()
         .map(|b| (b.dir().to_owned(), b.lock_within(remaining())));
     // 目录被另一个 plinth 进程打开时，那里的备份仍由该进程使用，不恢复。
+    let mut unreadable = Vec::new();
     let mut saved = match (&backups, &lock) {
-        (Some(backups), Some((_, Some(_)))) => backups.read_all(),
+        (Some(backups), Some((_, Some(_)))) => backups.read_for_restore(&mut unreadable),
         _ => Vec::new(),
     };
-    // 恢复结束前仍可能需要隔离损坏的正文，期间必须独占这些槽位。
+    // 写回当前槽位前，旧备份仍可能被清理，不能让其他窗口先复用相同文件名。
     let mut orphan_locks = Vec::new();
     // 没打开目录时，其他无目录窗口槽位里没有人占用的备份（上次异常中止时留下的）一并恢复。
     if editor.root().is_none()
@@ -193,13 +203,18 @@ pub(crate) fn restore_tabs_with(
             if plinth_backend::fs::is_dir(orphan.dir())
                 && let Some(held) = orphan.lock_within(remaining())
             {
-                orphan_locks.push(held);
-                saved.extend(orphan.read_all());
+                let drafts = orphan.read_for_restore(&mut unreadable);
+                if !drafts.is_empty() {
+                    orphan_locks.push(held);
+                    saved.extend(drafts);
+                }
             }
         }
     }
     let mut restored = Restored {
         lock,
+        orphan_locks,
+        unreadable,
         ..Default::default()
     };
     // 指定文件启动时，后台恢复的其他草稿不能抢走已打开文件的焦点。
@@ -231,7 +246,7 @@ pub(crate) fn restore_tabs_with(
         let written = Written {
             file: backup.file,
             source: backup.path,
-            revision: doc.revision,
+            version: Some((doc.revision, doc.encoding)),
             header: None,
         };
         restored.backups.push((doc.id, written));
@@ -449,6 +464,7 @@ impl App {
         );
         if let Some(lock) = restored.lock {
             self.adopt_lock(lock);
+            self.backup.orphan_locks = restored.orphan_locks;
         }
         for (id, written) in restored.backups {
             let Some(doc) = self.editor.document(id) else {
@@ -492,12 +508,8 @@ impl App {
         }
     }
 
-    /// 返回第 `index` 个文档的备份文件路径；未命名文档在第一次调用时分配备份文件名。
-    ///
-    /// # Panics
-    ///
-    /// `index` 超出 `documents` 的范围时 panic。
-    fn backup_file(&mut self, backups: &Backups, index: usize) -> PathBuf {
+    /// 一份文档的备份只能覆盖当前窗口已接管的文件。新获得锁时，原窗口的草稿可能仍在。
+    fn plan_snapshot(&mut self, backups: &Backups, index: usize) -> Option<(Written, Snapshot)> {
         let doc = &self.editor.documents[index];
         let name = if doc.path.is_none() {
             self.backup
@@ -508,38 +520,32 @@ impl App {
         } else {
             ""
         };
-        backups.file_for(doc, name)
-    }
-
-    /// 记下文档 `id` 已按版本号 `revision` 备份到 `file`，同时记下文档此刻的路径（见
-    /// [`Written`]）。
-    fn mark_written(
-        &mut self,
-        id: DocumentId,
-        file: PathBuf,
-        revision: u64,
-        header: Option<String>,
-    ) {
-        let source = self.editor.document(id).and_then(|d| d.path.clone());
-        let written = Written {
-            file,
-            source,
-            revision,
-            header,
+        let mut snapshot = backups.snapshot(doc, name, index)?;
+        if let Some(old) = self
+            .backup
+            .written
+            .get(&doc.id)
+            .filter(|w| w.owns(doc, backups.dir()))
+        {
+            snapshot.file.clone_from(&old.file);
+        } else {
+            snapshot.reserve_new();
+        }
+        let planned = Written {
+            file: snapshot.file.clone(),
+            source: doc.path.clone(),
+            version: Some((doc.revision, doc.encoding)),
+            header: Some(snapshot.header().to_owned()),
         };
-        self.backup.written.insert(id, written);
+        Some((planned, snapshot))
     }
 
-    /// 返回要写的备份、要删除的备份文件，以及无需重写、原样保留的备份所属的文档。
-    ///
-    /// `force` 为 `true` 时（退出、关闭窗口），内容没有修改的文档在光标位置、标签顺序等头部信息
-    /// 变化时也重写；头部也相同时原样保留，不重写正文（正文可能很大，写入耗时与大小成正比）。
+    /// 后台仅处理变化的文档，退出前则逐一验证当前稿。
     fn backup_plan(&mut self, force: bool) -> BackupPlan {
         let mut writes = Vec::new();
         let mut removes = Vec::new();
-        let mut unchanged = Vec::new();
         let Some(backups) = self.backups() else {
-            return (writes, removes, unchanged);
+            return (writes, removes);
         };
 
         for index in 0..self.editor.documents.len() {
@@ -551,33 +557,27 @@ impl App {
                 }
                 continue;
             }
-            let current =
-                (self.backup.written.get(&id)).is_some_and(|w| w.current(doc, backups.dir()));
-            if !force && current {
+            if self.closing.quit_requested && self.closing.discarded(doc) {
                 continue;
             }
-            let file = self.backup_file(&backups, index);
-            let doc = &self.editor.documents[index];
-            // 路径变化（另存为、改名、切换目录）时，删除旧路径下的备份。
+            if !force
+                && self
+                    .backup
+                    .written
+                    .get(&id)
+                    .is_some_and(|w| w.current(doc, backups.dir()))
+            {
+                continue;
+            }
+            let Some((planned, snapshot)) = self.plan_snapshot(&backups, index) else {
+                continue;
+            };
             if let Some(old) = self.backup.written.get(&id)
-                && old.file != file
+                && old.file != planned.file
             {
                 removes.push((id, old.file.clone()));
             }
-            let name = self.backup.names.get(&id).map_or("", String::as_str);
-            let Some(snapshot) = backups.snapshot(doc, name, index) else {
-                continue;
-            };
-            let header = self
-                .backup
-                .written
-                .get(&id)
-                .and_then(|w| w.header.as_deref());
-            if current && header == Some(snapshot.header()) {
-                unchanged.push(id);
-            } else {
-                writes.push((id, doc.revision, snapshot));
-            }
+            writes.push((id, planned, snapshot));
         }
 
         // 已关闭的标签：删除其备份，并清除名称记录。
@@ -595,7 +595,7 @@ impl App {
             }
             self.backup.names.remove(&id);
         }
-        (writes, removes, unchanged)
+        (writes, removes)
     }
 
     /// 是否有待写或待删的备份。
@@ -633,7 +633,7 @@ impl App {
                 self.backup
                     .written
                     .get(&doc.id)
-                    .is_none_or(|written| written.revision != doc.revision)
+                    .is_none_or(|written| written.version != Some((doc.revision, doc.encoding)))
             })
             .filter_map(|doc| doc.text().rope().map(|rope| rope.len_bytes()))
             .max()
@@ -665,17 +665,16 @@ impl App {
         }
         self.backup.due = None;
 
-        let (writes, removes, _) = self.backup_plan(false);
+        let (writes, removes) = self.backup_plan(false);
         if writes.is_empty() && removes.is_empty() {
             return None;
         }
-        for (id, revision, snapshot) in &writes {
-            let header = Some(snapshot.header().to_owned());
-            self.mark_written(*id, snapshot.file.clone(), *revision, header);
-        }
-        let (send, receive) = mpsc::channel();
-        let pending = writes.iter().map(|(id, _, _)| *id).collect();
-        self.backup.job = Some((receive, pending));
+        let (send, results) = mpsc::channel();
+        let (pending, writes): (Vec<_>, Vec<_>) = writes
+            .into_iter()
+            .map(|(id, planned, snapshot)| ((id, planned), (id, snapshot)))
+            .unzip();
+        self.backup.job = Some(BackupJob { results, pending });
         self.spawn_then(UserEvent::BackedUp, move || {
             let _ = send.send(write_backups(writes, removes));
         });
@@ -686,22 +685,25 @@ impl App {
     ///
     /// 写入失败的文档下次重写，并在第一次失败时提示用户。
     pub(crate) fn collect_backups(&mut self, wait: bool) {
-        let Some((job, pending)) = &self.backup.job else {
+        let Some(job) = self.backup.job.take() else {
             return;
         };
         let failed = if wait {
-            job.recv().ok()
+            job.results.recv().ok()
         } else {
-            match job.try_recv() {
+            match job.results.try_recv() {
                 Ok(failed) => Some(failed),
-                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.backup.job = Some(job);
+                    return;
+                }
                 Err(mpsc::TryRecvError::Disconnected) => None,
             }
         };
         let failed = failed.unwrap_or_else(|| {
-            pending
+            job.pending
                 .iter()
-                .map(|id| {
+                .map(|(id, _)| {
                     (
                         *id,
                         plinth_i18n::t!("workspace-backup-interrupted").to_string(),
@@ -709,18 +711,24 @@ impl App {
                 })
                 .collect()
         });
-        self.backup.job = None;
-        self.backup_failed(failed);
+        for (id, planned) in job.pending {
+            if !failed.iter().any(|(failed, _)| *failed == id) {
+                self.backup.written.insert(id, planned);
+            }
+        }
+        self.finish_backup_batch(failed);
     }
 
-    /// 处理写入失败的备份 `failed`：清除这些文档的已写记录以便下次重写，并只在第一次失败时
-    /// 提示用户。
-    fn backup_failed(&mut self, failed: Vec<(DocumentId, String)>) {
+    /// 整批写回并清理完毕后释放旧槽位。失败的文档留待下次重写，只在第一次失败时提示。
+    fn finish_backup_batch(&mut self, failed: Vec<(DocumentId, String)>) {
         let Some((_, reason)) = failed.first().cloned() else {
+            self.backup.orphan_locks.clear();
             return;
         };
         for (id, _) in &failed {
-            self.backup.written.remove(id);
+            if let Some(old) = self.backup.written.get_mut(id) {
+                old.version = None;
+            }
         }
         if !self.backup.warned {
             self.backup.warned = true;
@@ -731,15 +739,46 @@ impl App {
         }
     }
 
-    /// 文档 `doc` 退出时是否会写进备份、不必询问：开着热退出，文档可以备份，且之前已为它写过
-    /// 备份（备份目录可用，写入没有失败）。
+    /// 保存原件失败时，尽可能在返回用户前保住最新稿，不等下一次定时器。
+    /// 此时只处理这篇文档，其他标签的备份和确认状态不变。
+    pub(in crate::app) fn back_up_after_save_error(&mut self, id: DocumentId) -> Option<String> {
+        if self.backup.root.is_none() || !self.editor.document(id).is_some_and(Backups::wanted) {
+            return None;
+        }
+        self.collect_backups(true);
+        let Some(backups) = self.backups() else {
+            return Some(plinth_i18n::t!("workspace-backup-unavailable").to_string());
+        };
+        let (planned, snapshot) = self.plan_snapshot(&backups, self.editor.index_of(id)?)?;
+        if let Err(error) = snapshot.write() {
+            return Some(plinth_i18n::t!(
+                "workspace-backup-failed",
+                error = error.to_string()
+            ));
+        }
+        if let Some(old) = self.backup.written.insert(id, planned)
+            && old.file != snapshot.file
+        {
+            let _ = backup::remove(&old.file);
+        }
+        None
+    }
+
+    /// 仅持锁且当前版本已确认写入时，系统退出才可跳过询问。
     ///
     /// 只看内存里的状态，不碰磁盘；每处理完一批事件都调用。
     pub(crate) fn kept_on_quit(&self, doc: &plinth_editor::Document) -> bool {
         self.config.hot_exit != Some(false)
             && self.backup.job.is_none()
             && Backups::wanted(doc)
-            && self.backup.written.contains_key(&doc.id)
+            && self.backup.lock.as_ref().is_some_and(|(dir, lock)| {
+                lock.is_some()
+                    && self
+                        .backup
+                        .written
+                        .get(&doc.id)
+                        .is_some_and(|w| w.current(doc, dir))
+            })
     }
 
     /// 退出前备份全部未保存的内容：等待后台正在写的一批完成，再同步写入内容或头部有变化的文档
@@ -753,15 +792,28 @@ impl App {
             self.backup.kept = Some(HashSet::new());
             return HashSet::new();
         }
-        let (writes, removes, unchanged) = self.backup_plan(true);
-        let mut done: HashSet<DocumentId> = unchanged.into_iter().collect();
+        let (writes, removes) = self.backup_plan(true);
+        let mut done = HashSet::new();
         let mut failed = Vec::new();
-        for (id, revision, snapshot) in writes {
+        for (id, mut planned, mut snapshot) in writes {
+            let current = self.backup.written.get(&id).is_some_and(|old| {
+                old.file == planned.file
+                    && old.version == planned.version
+                    && old.header == planned.header
+            });
+            if current {
+                if snapshot.verify().is_ok() {
+                    done.insert(id);
+                    continue;
+                }
+                // 系统退出可能已无法再弹框。旧文件保留供恢复，另写一份完整稿。
+                snapshot.reserve_new();
+                planned.file.clone_from(&snapshot.file);
+            }
             match snapshot.write() {
                 Ok(()) => {
                     done.insert(id);
-                    let header = Some(snapshot.header().to_owned());
-                    self.mark_written(id, snapshot.file, revision, header);
+                    self.backup.written.insert(id, planned);
                 }
                 Err(e) => failed.push((id, e.to_string())),
             }
@@ -773,7 +825,7 @@ impl App {
             .map(|w| w.file.as_path())
             .collect();
         remove_stale(removes, &wrote, &failed);
-        self.backup_failed(failed);
+        self.finish_backup_batch(failed);
         self.backup.kept = Some(done.clone());
         done
     }
@@ -782,7 +834,16 @@ impl App {
     ///
     /// `kept` 中的备份留到下次启动时恢复。
     pub(super) fn quit_backups(&mut self) {
-        let kept = self.backup.kept.take().unwrap_or_default();
+        let mut kept = self.backup.kept.take().unwrap_or_default();
+        for choice in &self.closing.quit_discard {
+            if self
+                .editor
+                .document(choice.id)
+                .is_some_and(|doc| choice.matches(doc))
+            {
+                kept.remove(&choice.id);
+            }
+        }
         let gone: Vec<DocumentId> = self
             .backup
             .written
@@ -830,6 +891,7 @@ impl App {
     /// 不恢复。
     pub(in crate::app) fn release_folder_lock(&mut self) {
         self.backup.lock = None;
+        self.backup.orphan_locks.clear();
     }
 
     /// 返回 `doc` 在现场中的记录方式；不需要记录时返回 `None`。
@@ -837,14 +899,15 @@ impl App {
     /// 有路径的文档记录路径（文件已不在磁盘上但仍有未保存内容的也记录）；从未保存过的新文档
     /// 只有存在备份时才记录为未命名标签。
     pub(in crate::app) fn session_tab(&self, doc: &plinth_editor::Document) -> Option<Tab> {
-        let backed_up = self.backup.written.contains_key(&doc.id);
+        let written = self.backup.written.get(&doc.id);
         match &doc.path {
-            Some(path) if backed_up || plinth_backend::fs::is_file(path) => {
+            Some(path) if written.is_some() || plinth_backend::fs::is_file(path) => {
                 Some(Tab::File(path.clone()))
             }
             Some(_) => None,
-            None if backed_up => self.backup.names.get(&doc.id).cloned().map(Tab::Untitled),
-            None => None,
+            None => Some(Tab::Untitled(
+                written?.file.file_name()?.to_str()?.to_owned(),
+            )),
         }
     }
 }
@@ -855,14 +918,14 @@ impl App {
 /// 先写后删：路径变化（另存为、改名）的文档在两步之间中止时，新旧两份备份都保留在磁盘上。
 /// 在后台线程中调用。
 fn write_backups(
-    writes: Vec<(DocumentId, u64, Snapshot)>,
+    writes: Vec<(DocumentId, Snapshot)>,
     removes: Vec<(DocumentId, PathBuf)>,
 ) -> Vec<(DocumentId, String)> {
     let failed: Vec<(DocumentId, String)> = writes
         .iter()
-        .filter_map(|(id, _, snapshot)| snapshot.write().err().map(|e| (*id, e.to_string())))
+        .filter_map(|(id, snapshot)| snapshot.write().err().map(|e| (*id, e.to_string())))
         .collect();
-    let wrote: Vec<&Path> = writes.iter().map(|(_, _, s)| s.file.as_path()).collect();
+    let wrote: Vec<&Path> = writes.iter().map(|(_, s)| s.file.as_path()).collect();
     remove_stale(removes, &wrote, &failed);
     failed
 }

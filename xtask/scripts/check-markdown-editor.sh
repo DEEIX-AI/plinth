@@ -32,7 +32,7 @@ require_quick_groups() {
 if [[ $# == 1 && $1 == --quick ]]; then
     quick=(cargo test --locked --quiet --lib -p plinth-app -p plinth-editor -p plinth-markdown -p plinth-richtext)
     filters=(
-        preview::interleaving:: preview::replay:: ime_caret_matches_the_settled_frame
+        preview::interleaving:: preview::line_boundaries:: preview::replay:: ime_caret_matches_the_settled_frame
         source_drawer:: combination_matrix:: invariant_16_ markdown_byte_
         navigation_window_ image_source_window_ ordinary_typing_without_parse
     )

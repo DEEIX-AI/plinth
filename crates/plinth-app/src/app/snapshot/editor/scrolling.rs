@@ -70,3 +70,23 @@ fn find_centres_far_matches_and_keeps_near_ones_still() {
     assert!(scroll(&app) < found as f64 - 1.0);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn editor_max_scroll_reserves_bottom_whitespace_smoothly_before_page_fills() {
+    use crate::layout::{OVERSCROLL, editor_max_scroll};
+    let lh = 20.0_f32;
+    let view_h = 500.0_f32; // 25 lines per viewport; 60% = 15 lines
+    assert_eq!(editor_max_scroll(0, view_h, lh), 0.0);
+    assert_eq!(editor_max_scroll(10, view_h, lh), 0.0);
+    assert_eq!(editor_max_scroll(15, view_h, lh), 0.0);
+
+    // 将近写满一页（21 行 = 84% 屏高）：可上滚到末行位于 60% 处。
+    let nearly_full = editor_max_scroll(21, view_h, lh);
+    assert!((nearly_full - 6.0).abs() < 1e-6);
+
+    // 跨越 100% 屏高边界时连续变化，不发生 0 -> 0.4 * view 的跳变。
+    let full = editor_max_scroll(25, view_h, lh);
+    let just_over = editor_max_scroll(26, view_h, lh);
+    assert!((full - (25.0 * f64::from(OVERSCROLL))).abs() < 1e-6);
+    assert!((just_over - full - 1.0).abs() < 1e-6);
+}

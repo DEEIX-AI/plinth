@@ -29,6 +29,10 @@ impl App {
             self.invoke_plugin_menu(i, &menu.target);
             return;
         }
+        if let MenuCommand::ApplyUpdate(update) = command {
+            self.activate_window_update(update);
+            return;
+        }
         match menu.target {
             MenuTarget::AppMenu => match command {
                 MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
@@ -110,7 +114,7 @@ impl App {
                         }
                     }
                 }
-                MenuCommand::Reveal if self.editor.root().is_some() => {
+                MenuCommand::Reveal if self.sidebar_root().is_some() => {
                     self.run_tree_command(command, None);
                 }
                 _ => {}
@@ -252,6 +256,16 @@ impl App {
                 _ => {}
             },
             MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
+            MenuTarget::CalloutKind {
+                doc,
+                revision,
+                start_char,
+                current,
+            } => {
+                if let MenuCommand::CalloutKind(alert) = command {
+                    self.apply_callout_kind_menu(doc, revision, start_char, current, alert);
+                }
+            }
             MenuTarget::TableHandle {
                 version,
                 block,
@@ -355,7 +369,8 @@ impl App {
                 _ => {}
             },
             MenuTarget::MarkdownDropFileAction => {
-                if let MenuCommand::MarkdownDropFileAction(i) = command
+                if self.panels.project_markdown.drop_file_action.is_none()
+                    && let MenuCommand::MarkdownDropFileAction(i) = command
                     && let Some(&choice) = plinth_config::DropFileAction::ALL.get(i)
                 {
                     self.config.markdown_drop_file_action = Some(choice);
@@ -880,7 +895,7 @@ impl App {
     /// 返回 `path` 相对于它所在的目录（打开的目录或附加的目录）的路径；不在这些目录内或就是
     /// 目录本身时返回 `None`。
     pub(in crate::app) fn relative_path(&self, path: &Path) -> Option<String> {
-        let folder = self.editor.workspace.as_ref()?.folder_of(path)?;
+        let folder = self.sidebar_tree()?.folder_of(path)?;
         let relative = path
             .strip_prefix(folder)
             .ok()?
@@ -981,8 +996,8 @@ impl App {
         } else {
             Focus::Tree
         };
-        self.bars.goto_input = None;
-        let Some(ws) = &mut self.editor.workspace else {
+        self.bars.dismiss_prompt();
+        let Some(ws) = self.sidebar_tree_mut() else {
             return;
         };
         // 目录自己的一行不能改名。
@@ -1028,9 +1043,7 @@ impl App {
             && !self.sidebar_flat_list()
             && !docs_collapsed
             && let Some((index, depth)) = row_index.and_then(|i| {
-                self.editor
-                    .workspace
-                    .as_ref()
+                self.sidebar_tree()
                     .and_then(|ws| ws.rows().get(i))
                     .filter(|e| e.path == path)
                     .map(|e| (i, e.depth))
@@ -1076,7 +1089,7 @@ impl App {
         // 在此之前改名会使旧路径上重新出现该文件。
         self.wait_for_saves();
 
-        let Some(root) = self.workspace_folder_of(path) else {
+        let Some(root) = self.sidebar_folder_of(path) else {
             self.close_form_dialog();
             return;
         };
@@ -1092,12 +1105,12 @@ impl App {
             Ok(target) => {
                 self.close_form_dialog();
                 if target != path
-                    && let Some(ws) = &mut self.editor.workspace
+                    && let Some(ws) = self.sidebar_tree_mut()
                 {
                     ws.relocated(path, &target);
                 }
                 self.paths_moved(path, &target);
-                if let Some(index) = self.editor.workspace.as_ref().and_then(|w| w.selected) {
+                if let Some(index) = self.sidebar_tree().and_then(|w| w.selected) {
                     self.scroll_tree_to(index, false);
                 }
                 self.relayout();

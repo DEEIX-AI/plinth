@@ -83,7 +83,15 @@ impl Builder<'_> {
             .collect::<String>()
             .to_ascii_lowercase();
         match (name.as_str(), closing) {
-            ("br", _) => self.text("\n", 0),
+            ("br", _) => {
+                self.text("\n", 0);
+                // 标签不占显示字符，末尾没有后续文字可提供下一行的原文落点。
+                if !block && self.in_cell() {
+                    let end = self.end;
+                    let inline = self.inline();
+                    inline.map.push(inline.text.len(), end, 0);
+                }
+            }
             ("img", false) => {
                 let attr = |key: &str| attribute(tag, key);
                 let size =
@@ -93,6 +101,7 @@ impl Builder<'_> {
                 // `style` 中写明的宽高优先于属性。
                 let style = attr("style").map(|s| css_size(&s)).unwrap_or_default();
                 let image = Image {
+                    source_len: u32::try_from(tag.len() + 2).unwrap_or_default(),
                     wiki: false,
                     url: light.take().or_else(|| attr("src")).unwrap_or_default(),
                     alt: attr("alt").unwrap_or_default(),
@@ -413,6 +422,23 @@ pub(super) fn tag_end(tag: &str) -> Option<usize> {
         }
     }
     None
+}
+
+/// Read only the source and alternative text of a single image tag, including
+/// the markup produced by the editor when resizing a Markdown image. Callers
+/// must validate the source separately and escape the text for their output.
+pub fn single_html_image(raw: &str) -> Option<(String, String)> {
+    let tag = raw.trim().strip_prefix('<')?;
+    if !tag.get(..3)?.eq_ignore_ascii_case("img")
+        || !tag[3..].starts_with(char::is_whitespace)
+        || tag_end(tag)? != tag.len() - 1
+    {
+        return None;
+    }
+    Some((
+        attribute(tag, "src")?,
+        attribute(tag, "alt").unwrap_or_default(),
+    ))
 }
 
 /// 取 HTML 标签 `tag`（尖括号里的内容）中属性 `key` 的值；引号可有可无。

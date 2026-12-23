@@ -34,6 +34,7 @@ plinth-version.workspace = true
 hashlink.workspace = true
 winit.workspace = true
 ropey.workspace = true
+memchr.workspace = true
 unicode-segmentation.workspace = true
 serde_json.workspace = true
 roxmltree.workspace = true

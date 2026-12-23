@@ -113,10 +113,7 @@ impl App {
     /// 写作工作区收起侧栏时，左上角的侧栏按钮（单文档模式下连同后退/前进按钮）默认隐藏，
     /// 仅当鼠标移到顶栏左上角热区时平滑浮现。
     pub(crate) fn closed_header_tools_auto_hide(&self) -> bool {
-        self.writing_workspace()
-            && !self.window.standalone_doc
-            && !self.sidebar_open()
-            && !self.panels.sidebar.peek
+        self.writing_workspace() && !self.sidebar_open() && !self.panels.sidebar.peek
     }
 
     /// 自动隐藏模式下当前是否应显现左上角侧栏工具按钮（仅响应左上角热区与按钮自身悬停）。
@@ -182,12 +179,11 @@ impl App {
         }
     }
 
-    /// 写作工作区中采用卡片内顶栏（胶囊标签或单文档模式，非分屏且非独立文档窗口）时，
+    /// 写作工作区中采用卡片内顶栏（胶囊标签或单文档模式，非分屏）时，
     /// 顶栏右端的终端按钮默认收起，仅在悬停右上角或终端打开/有未读提示时显示；
     /// 连体标签模式保持常显。
     pub(crate) fn terminal_button_auto_hide(&self) -> bool {
         self.writing_workspace()
-            && !self.window.standalone_doc
             && !self.editor.panes.is_split()
             && (!self.tab_strip_shown()
                 || self.effective_tab_style() == plinth_config::TabStyle::Pill)

@@ -56,8 +56,8 @@ impl<'a> WidgetBuckets<'a> {
     /// 根据装饰层与顶层块字节范围表预先将全部块级挂件分桶。
     pub(super) fn collect(
         decorations: Option<&'a DecorationSet>,
-        block_count: usize,
         ranges: &[Range<usize>],
+        ordered: usize,
     ) -> Self {
         let hash = decorations.map_or(0, DecorationSet::block_widget_fingerprint);
         let mut before: HashMap<usize, Vec<&'a Decoration>> = HashMap::new();
@@ -66,16 +66,12 @@ impl<'a> WidgetBuckets<'a> {
         if hash != 0
             && let Some(decorations) = decorations
         {
-            let ranges = &ranges[..ranges.len().min(block_count)];
-            let ordered = ranges
-                .windows(2)
-                .all(|pair| pair[0].start <= pair[1].start && pair[0].end <= pair[1].end);
             for dec in decorations.block_widgets() {
                 if let DecorationKind::BlockWidget {
                     after: is_after, ..
                 } = &dec.kind
                 {
-                    if block_count == 0 {
+                    if ranges.is_empty() {
                         orphan.push(dec);
                     } else {
                         let source = dec.range.start.0;
@@ -155,27 +151,24 @@ impl<'a> WidgetBuckets<'a> {
     }
 }
 
-/// 正文顺序可二分查找。脚注等重排范围优先选择最后一个实际包含原文位置的显示块。
-fn block_index_for_source(ranges: &[Range<usize>], source: usize, ordered: bool) -> usize {
-    if !ordered {
-        return ranges
-            .iter()
-            .rposition(|range| range.contains(&source))
-            .or_else(|| ranges.iter().rposition(|range| range.end == source))
-            .or_else(|| {
-                ranges
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, range)| range.start <= source)
-                    .max_by_key(|(_, range)| range.start)
-                    .map(|(i, _)| i)
-            })
-            .unwrap_or(0);
-    }
-    // 终点也单调递增，之前的块不会比该候选块覆盖更靠后的字节。
-    ranges
+/// 有序正文只需检查起点不晚于 source 的最后一块，再查重排到文末的脚注。
+fn block_index_for_source(ranges: &[Range<usize>], source: usize, ordered: usize) -> usize {
+    let prev = ranges[..ordered]
         .partition_point(|range| range.start <= source)
-        .saturating_sub(1)
+        .checked_sub(1);
+    if ordered == ranges.len() {
+        return prev.unwrap_or(0);
+    }
+    // 优先取最后一个包含该位置的块，再取恰好在此结束的块，最后取最近的前置块。
+    prev.into_iter()
+        .chain(ordered..ranges.len())
+        .filter(|&i| ranges[i].start <= source)
+        .max_by_key(|&i| match ranges[i].end.cmp(&source) {
+            std::cmp::Ordering::Greater => (2, 0),
+            std::cmp::Ordering::Equal => (1, 0),
+            std::cmp::Ordering::Less => (0, ranges[i].start),
+        })
+        .unwrap_or(0)
 }
 
 /// 排版结果持有的块级挂件槽位集合与查询接口。
@@ -278,6 +271,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scroll_pacing_widget_anchors_match_full_scan_with_footnotes() {
+        let ranges = [10..18, 20..24, 24..24, 37..54, 80..80, 3..8, 28..35, 13..16];
+        let ordered = super::super::Laid::ordered_prefix(&ranges);
+        assert_eq!(ordered, 5);
+        for source in 0..=81 {
+            let expected = ranges
+                .iter()
+                .rposition(|r| r.contains(&source))
+                .or_else(|| ranges.iter().rposition(|r| r.end == source))
+                .or_else(|| {
+                    (0..ranges.len())
+                        .filter(|&i| ranges[i].start <= source)
+                        .max_by_key(|&i| ranges[i].start)
+                })
+                .unwrap_or(0);
+            assert_eq!(
+                block_index_for_source(&ranges, source, ordered),
+                expected,
+                "byte {source}"
+            );
+        }
+    }
+
+    #[test]
     fn places_widgets_in_source_reordered_blocks_and_empty_documents() {
         let mut decorations = DecorationSet::new();
         for (id, source, after) in [(1, 25, false), (2, 5, true)] {
@@ -291,7 +308,7 @@ mod tests {
             ));
         }
         let ranges = [20..30, 40..50, 100..100, 0..10];
-        let buckets = WidgetBuckets::collect(Some(&decorations), ranges.len(), &ranges);
+        let buckets = WidgetBuckets::collect(Some(&decorations), &ranges, 3);
         let mut items = Vec::new();
         let end = buckets.place(WidgetPosition::Before(0), 100.0, 12.0, &mut items);
         assert_eq!(
@@ -304,7 +321,7 @@ mod tests {
             (DecorationId(2), 58.0, 74.0)
         );
 
-        let buckets = WidgetBuckets::collect(Some(&decorations), 0, &[]);
+        let buckets = WidgetBuckets::collect(Some(&decorations), &[], 0);
         items.clear();
         let end = buckets.place(WidgetPosition::Orphan, 100.0, 0.0, &mut items);
         assert_eq!(

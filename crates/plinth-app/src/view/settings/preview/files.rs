@@ -11,6 +11,8 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, card: Rect, sample: &FileSa
     let clip = card.inset(20.0, 12.0);
     frame.with_opacity(m.opacity, |frame| match sample {
         FileSample::Compact(name) => compact(app, frame, clip, name, m),
+        FileSample::Location { saved, link } => image::location(app, frame, clip, saved, link, m),
+        FileSample::NamePrompt { link } => image::name_prompt(app, frame, clip, link, m),
         FileSample::Image { source, target } => image::draw(app, frame, clip, *source, target, m),
         FileSample::Rename { .. } => rename(app, frame, clip, sample, m),
         FileSample::Drop { action, link } => dropped(app, frame, clip, *action, link, m),
@@ -363,6 +365,10 @@ fn transform(
     let p = &app.palette;
     frame.rounded(code, p.text.alpha(0.045), 6.0);
     let size = app.fonts.ui + 0.5;
+    let width = frame
+        .measure(FontKind::Mono, size, input)
+        .max(frame.measure(FontKind::Mono, size, output));
+    let size = size * ((code.w - 20.0) / width.max(1.0)).clamp(0.75, 1.0);
     let metrics = frame.metrics(FontKind::Mono, size);
     let baseline = baseline_in(code, metrics.ascent, metrics.descent);
     for (value, alpha, dy, highlight) in [

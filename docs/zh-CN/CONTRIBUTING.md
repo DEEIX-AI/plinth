@@ -132,11 +132,17 @@ node release/common/check-release.mjs
 node --test release/tests/*.test.mjs
 ```
 
+修改 macOS 快速查看功能时，运行 `bash xtask/scripts/check-quick-look.sh` 联测 Swift 控制器和 Rust 渲染器。有 Rosetta 时加上参数 `x86_64` 验证 Intel 架构。在打包版中打开「设置 → 通用 → 访达快速查看 → 管理 → 在访达中显示示例」。按空格确认标题上方是否显示「Plinth」，用方向键在 `.md` 和 `.markdown` 之间切换。记录访达实际使用的扩展，保留第三方扩展设置。
+
 Windows 测试使用 `cargo test --locked --workspace --no-fail-fast`。PowerShell 下先单独设置 `$env:RUSTDOCFLAGS = "-D warnings"`，再运行 Cargo 文档命令。修改 macOS 原生接口时，说明 Apple 芯片与 Intel 两种架构各自的验证情况。实验模块另跑 `cargo test --locked -p plinth-app --features experimental-modules --lib`。
 
 <a id="pull-request-review"></a>
 
 ## 提交与评审
+
+每次推送到 `dev`，[Development build](../../.github/workflows/dev-build.yml) 都会记录构建号和完整提交标识。构建号按 `git rev-list --first-parent --count HEAD` 计算。合并提交和压缩合并各增加一次，直接提交也计数。同一提交重跑时编号不变。
+
+开发版可在「设置 → 关于」查看构建号和短提交标识。复制版本信息或运行 `plinth --version` 可获取完整提交标识。浅克隆不显示构建号，源码归档和发布构建只显示产品版本号。
 
 标题遵循 Conventional Commits，使用可打印 ASCII 和英文祈使句，例如 `fix(markdown): preserve blank lines when splitting a paragraph`。PR 以 `dev` 为目标，在 **Change** 一栏链接讨论过范围的 Issue。小修复和文档改动如已有相关 Issue，也请附上链接。
 

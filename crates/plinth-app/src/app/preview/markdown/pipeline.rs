@@ -21,7 +21,11 @@ pub(super) enum Done {
     /// docx、EPUB 文档、所依据的文档版本、转换并解析的结果或失败的原因。
     Converted(DocumentId, u64, Result<Converted, String>),
     /// 图片（解析后的本地路径）、探测或读取结果。
-    Loaded(PathBuf, Result<images::LoadedImage, String>),
+    Loaded(
+        PathBuf,
+        std::sync::Weak<()>,
+        Result<images::LoadedImage, String>,
+    ),
     /// 图片、按显示大小（物理像素）绘制的像素。
     Drawn(PathBuf, Arc<ImageTarget>, Option<(Arc<Picture>, Pixels)>),
     /// 全屏查看器读取原图完成。
@@ -112,7 +116,7 @@ impl App {
         }
         let md = &self.preview.markdown;
         let needs_first =
-            md.doc != Some(id) || (md.session.parsed.is_none() && md.failed.is_none());
+            md.session.doc_id != Some(id) || (md.session.parsed.is_none() && md.failed.is_none());
         if needs_first {
             self.advance_markdown_with_since(hold_since);
         }
@@ -131,7 +135,7 @@ impl App {
         let md = &self.preview.markdown;
         let (doc, since) = md.first_parse_since?;
         (doc == id
-            && md.doc == Some(id)
+            && md.session.doc_id == Some(id)
             && md.session.parsed.is_none()
             && md.failed.is_none()
             && md.pending.is_some())
@@ -292,7 +296,7 @@ impl App {
     fn advance_markdown_with_since(&mut self, hold_since: Option<web_time::Instant>) {
         let shown = self.markdown_shown_area().is_some();
         let Some(doc) = self.editor.active().filter(|_| shown) else {
-            if self.preview.markdown.doc.is_some() {
+            if self.preview.markdown.session.doc_id.is_some() {
                 self.preview.markdown.reset(None, None);
                 self.hits.suggest_card = None;
                 self.hits.suggest_token = None;
@@ -303,9 +307,8 @@ impl App {
         let html = doc.preview_kind() == Some(PreviewKind::Html);
         let opts = self.markdown_parse_options();
         let md = &mut self.preview.markdown;
-        if md.doc != Some(id) {
+        if md.session.doc_id != Some(id) {
             md.reset(Some(id), path);
-            md.parse_options = opts;
             md.session.set_parse_options(opts);
             self.hits.suggest_card = None;
             self.hits.suggest_token = None;
@@ -318,21 +321,14 @@ impl App {
                 }
                 md.doc_path = path;
             }
-            if md.parse_options != opts {
-                md.parse_options = opts;
+            if md.session.set_parse_options(opts) {
                 // 同一修订按新选项解析，旧块下标也可能指向另一张表。
                 md.table_drag = None;
                 md.table_drag_fx.clear();
                 md.table_col_resize = None;
-                md.session.set_parse_options(opts);
-                md.session.parsed = None;
-                md.session.invalidate_parsed();
-                md.session.unmount_view();
-                md.checked = None;
                 md.pending = None;
                 md.first_parse_since = None;
                 md.cost = None;
-                md.parse_serial = md.session.parse_serial;
                 md.preprobed_key = None;
                 md.base_embeds_cache = None;
                 md.find_doc = None;
@@ -340,8 +336,7 @@ impl App {
                 md.diag_deco_key = None;
             }
         }
-        let md = &mut self.preview.markdown;
-        if md.checked == Some(revision) {
+        if md.is_checked(doc) {
             return;
         }
         if self.parse_markdown_inline() || self.preview.markdown.pending.is_some() {
@@ -459,10 +454,10 @@ impl App {
         };
         let (id, revision) = (doc.id, doc.revision);
         let md = &mut self.preview.markdown;
-        if md.doc != Some(id) {
+        if md.session.doc_id != Some(id) {
             return false;
         }
-        if md.checked == Some(revision) {
+        if md.is_checked(doc) {
             return true;
         }
         #[cfg(test)]
@@ -474,7 +469,7 @@ impl App {
         };
         let bytes = rope.len_bytes();
         let incremental_ok = crate::frame_log::time_parse(|| {
-            if let Some(prev_rev) = md.checked
+            if let Some(prev_rev) = md.session.checked_revision
                 && let Some((old_edit, new_edit)) = doc.byte_edit_since(prev_rev)
             {
                 let allow_clone = md
@@ -500,7 +495,7 @@ impl App {
         }
         let started = web_time::Instant::now();
         let parsed = crate::frame_log::time_parse(|| {
-            markdown::parse_with_options(&rope.to_string(), md.parse_options)
+            markdown::parse_with_options(&rope.to_string(), md.session.parse_options())
         });
         md.commit_parsed(revision, Some(parsed), Some(started.elapsed()));
         true
@@ -515,15 +510,17 @@ impl App {
         while let Ok(done) = self.preview.markdown.receiver.try_recv() {
             let md = &mut self.preview.markdown;
             match done {
-                Done::Parsed(id, revision, opts, parsed, cost) if opts == md.parse_options => {
-                    if md.doc != Some(id) || md.pending != Some(revision) {
+                Done::Parsed(id, revision, opts, parsed, cost)
+                    if opts == md.session.parse_options() =>
+                {
+                    if md.session.doc_id != Some(id) || md.pending != Some(revision) {
                         continue;
                     }
                     md.commit_parsed(revision, Some(parsed), Some(cost));
                 }
                 Done::Parsed(..) => {}
                 Done::Converted(id, revision, result) => {
-                    if md.doc != Some(id) || md.pending != Some(revision) {
+                    if md.session.doc_id != Some(id) || md.pending != Some(revision) {
                         continue;
                     }
                     converted = true;
@@ -554,9 +551,9 @@ impl App {
                         }
                     }
                 }
-                Done::Loaded(path, result) => {
+                Done::Loaded(path, scope, result) => {
                     // 读取期间图片已作废（切换了文档或联网设置变化），丢弃结果。
-                    if !md.images.finish_load(path, result, now) {
+                    if scope.strong_count() == 0 || !md.images.finish_load(path, result, now) {
                         continue;
                     }
                     if !md.images.ready_to_relayout(now) {

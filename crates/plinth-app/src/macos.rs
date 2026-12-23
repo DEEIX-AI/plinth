@@ -38,6 +38,7 @@ pub use app_menu::{
     on_reopen, suspend_menu_shortcuts,
 };
 pub use default_app::DefaultMarkdownStatus;
+pub(crate) use default_app::preferred_uti_for_extension;
 #[cfg_attr(test, allow(unused_imports))]
 pub use default_app::{default_markdown_status, set_default_markdown_app};
 pub(crate) use desktop_menu::{install as install_desktop_menu, refresh as refresh_desktop_menu};
@@ -54,7 +55,7 @@ pub use files::{default_browser, move_to_trash};
 pub use folder_menu::{FolderItem, on_folder_menu, popup_folder_menu};
 #[cfg_attr(test, allow(unused_imports))]
 pub(crate) use icloud::ubiquity_documents_dir;
-pub(crate) use icloud::{icloud_file_status, is_icloud_item};
+pub(crate) use icloud::{ICloudFile, icloud_file_status, is_icloud_item};
 pub use mouse::{capture_left_click_count, take_left_click_count};
 // 测试中由 `App` 上的字段代替剪贴板，不使用这两个函数。
 #[cfg(not(test))]
@@ -68,8 +69,9 @@ pub(crate) use spell::{
 };
 pub use text_input::{capture_inserted_text, with_inserted_text};
 pub use updates::{
-    check as check_for_updates, has_both_channels as has_both_update_channels,
-    set_channel as set_update_channel, start as start_updates,
+    can_check as can_check_for_updates, check as check_for_updates, configure as configure_updates,
+    has_both_channels as has_both_update_channels, locked_channel as locked_update_channel,
+    restart_for_update, start as start_updates,
 };
 pub(crate) use vibrancy::SidebarVibrancy;
 pub(crate) use window::WindowObserver;

@@ -100,7 +100,7 @@ pub enum Request {
     ///
     /// 带的是文件时，在开着它所属目录的窗口或新窗口里打开该文件，不当作目录打开。
     NewWindow(Option<PathBuf>),
-    /// 在无侧栏、无标签栏的纯净独立窗口中打开单个文件（双击文件时触发）。
+    /// 在默认收起侧栏的单文件窗口中打开文件（双击文件时触发）。
     OpenStandaloneFile(PathBuf),
     /// Move a document into an empty window, with its undo history.
     MoveTabToWindow(WindowKey, DocumentId),
@@ -175,8 +175,7 @@ pub enum UpdateState {
     /// 下载已结束，正在核对更新包的长度和签名，还不能重启。
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Verifying(String),
-    /// 更新包（版本号）已下载并通过校验。重启或退出时才替换 AppImage 或运行 Windows 安装程序。
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    /// 更新包已通过校验，已安排在退出时安装，可以主动重启。
     Ready(String),
     /// 下载、校验或暂存更新包失败；状态栏和设置页允许重试。
     #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -238,7 +237,7 @@ pub struct Shared {
     /// `AppKit` 的 `⌘Q` 回调读取该值，决定直接退出还是回到事件
     /// 循环询问。
     pub ask_on_quit: Arc<AtomicBool>,
-    /// 后台检查更新找到的新版本号；各窗口的状态栏都提示该版本号，点击提示后打开更新窗口。
+    /// 主窗口可以提示的版本号。静默下载期间只更新设置页，准备完成才显示入口。
     pub update: RefCell<Option<String>>,
     /// 应用内更新的状态。
     pub update_state: RefCell<UpdateState>,
@@ -260,15 +259,6 @@ pub struct WindowBounds {
 }
 
 impl Shared {
-    /// 返回当前所有已打开窗口的工作区根目录列表。
-    pub fn open_folders(&self) -> Vec<PathBuf> {
-        self.roots
-            .borrow()
-            .iter()
-            .map(|(_, path)| path.clone())
-            .collect()
-    }
-
     /// 除 `except` 以外开着目录 `folder`（规范化过的路径）的窗口。
     ///
     /// 窗口记着的是打开时给的路径，比较时也规范化（经过符号链接打开的、macOS 上 `/var` 和
@@ -377,6 +367,8 @@ struct Slot {
 struct Quitting {
     asking: Option<Asking>,
     rest: Vec<WindowKey>,
+    #[cfg(target_os = "macos")]
+    waiting_for_sparkle: Option<Instant>,
 }
 
 /// 正在请其退出的窗口。
@@ -711,12 +703,21 @@ impl Plinth {
                 .map(|slot| slot.key)
                 .collect();
             rest.sort_by_key(|key| Some(*key) != active);
-            self.quitting = Some(Quitting { asking: None, rest });
+            self.quitting = Some(Quitting {
+                asking: None,
+                rest,
+                #[cfg(target_os = "macos")]
+                waiting_for_sparkle: None,
+            });
         }
         loop {
             let Some(quitting) = &mut self.quitting else {
                 return false;
             };
+            #[cfg(target_os = "macos")]
+            if quitting.waiting_for_sparkle.is_some() {
+                return false;
+            }
             if let Some(asking) = quitting.asking {
                 let Some(app) = self.windows.iter().find(|s| s.key == asking.key) else {
                     quitting.asking = None;
@@ -739,7 +740,7 @@ impl Plinth {
                 continue;
             }
             let Some(key) = quitting.rest.pop() else {
-                return true;
+                return !self.shared.restart_after_update.get() || self.restart_approved();
             };
             self.ask_to_quit(key);
         }
@@ -763,8 +764,20 @@ impl Plinth {
         }
     }
 
+    fn restart_approved(&mut self) -> bool {
+        if self
+            .windows
+            .iter_mut()
+            .all(|s| s.app.still_ready_to_restart())
+        {
+            return true;
+        }
+        self.cancel_quit();
+        false
+    }
+
     /// 只有用户要求重启且所有文档窗口都已同意退出，才让安装程序启动新版本。
-    #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn restart_after_update(&self) -> bool {
         self.shared.restart_after_update.get()
             && self
@@ -776,10 +789,29 @@ impl Plinth {
     /// 终止退出流程：已经同意退出的窗口保持打开，标签不关闭，备份继续写入。
     fn cancel_quit(&mut self) {
         self.quitting = None;
-        self.shared.restart_after_update.set(false);
+        let restarting = self.shared.restart_after_update.replace(false);
         for slot in &mut self.windows {
             slot.app.closing.quit_requested = false;
+            if restarting {
+                slot.app.closing.cancel_restart();
+            } else {
+                slot.app.closing.quit_discard.clear();
+            }
+            slot.app.request_redraw();
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn restart_failed(&mut self) {
+        self.cancel_quit();
+        if let Some(app) = self.active_key().and_then(|key| self.by_key(key)) {
+            app.flash(plinth_i18n::t!("workspace-update-restart-failed"));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn sparkle_deadline(&self) -> Option<Instant> {
+        self.quitting.as_ref()?.waiting_for_sparkle
     }
 
     /// 刷新共用的状态里各窗口的目录和窗口个数。
@@ -820,6 +852,34 @@ impl Plinth {
         loop {
             let (requests, exit) = self.settle();
             if exit {
+                #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+                if self.restart_after_update()
+                    && !matches!(
+                        &*self.shared.update_state.borrow(),
+                        UpdateState::Ready(version) if crate::updates::ready_for(version)
+                    )
+                {
+                    self.cancel_quit();
+                    return;
+                }
+                #[cfg(target_os = "macos")]
+                if self.restart_after_update() {
+                    // 安装回调异步通知辅助进程。等它通过 AppKit 请求退出，不能提前结束事件循环。
+                    let started = match &*self.shared.update_state.borrow() {
+                        UpdateState::Ready(version) => crate::macos::restart_for_update(version),
+                        _ => false,
+                    };
+                    if started {
+                        self.shared.ask_on_quit.store(true, Ordering::Relaxed);
+                        if let Some(q) = &mut self.quitting {
+                            q.waiting_for_sparkle =
+                                Some(Instant::now() + std::time::Duration::from_secs(30));
+                        }
+                    } else {
+                        self.restart_failed();
+                    }
+                    return;
+                }
                 event_loop.exit();
                 return;
             }
@@ -1008,7 +1068,7 @@ impl Plinth {
         self.open_targets(event_loop, &targets.collect::<Vec<_>>(), None);
     }
 
-    /// 把 `targets` 按 [`Self::external_open_plan`] 分发到合适窗口或纯净独立窗口并切到前台。
+    /// 把 `targets` 按 [`Self::external_open_plan`] 分发到工作区或单文件窗口并切到前台。
     ///
     /// `token` 是新启动的 plinth 交来的激活令牌（见 [`App::set_activation`]）。
     fn open_targets(
@@ -1030,8 +1090,13 @@ impl Plinth {
         let key = match self.external_open_plan(targets) {
             standalone::ExternalOpenPlan::ExistingWindow(key) => key,
             standalone::ExternalOpenPlan::NewWindow(folder) => {
-                self.new_window(event_loop, folder, token.take(), true);
-                let Some(key) = self.active_key() else {
+                // 单文件带出待恢复的工作区时，和冷启动一样只恢复草稿。
+                let restore_files = self.active_external_file_open()
+                    != plinth_config::ExternalFileOpen::Standalone
+                    || targets.iter().any(|t| plinth_backend::fs::is_dir(&t.path));
+                let Some(key) =
+                    self.new_window_with(event_loop, folder, token.take(), true, restore_files)
+                else {
                     return;
                 };
                 key
@@ -1179,11 +1244,8 @@ impl Plinth {
     /// 停在开始页上、什么都没开（没有目录也没有标签）的窗口，当前窗口优先；没有时返回 `None`。
     fn blank_window(&self) -> Option<WindowKey> {
         let active = self.active_key();
-        let blank = |slot: &&Slot| {
-            !slot.app.window.standalone_doc
-                && slot.app.editor.root().is_none()
-                && slot.app.editor.documents.is_empty()
-        };
+        let blank =
+            |slot: &&Slot| slot.app.editor.root().is_none() && slot.app.editor.documents.is_empty();
         let blanks = self.windows.iter().filter(blank);
         blanks
             .min_by_key(|slot| Some(slot.key) != active)
@@ -1471,12 +1533,9 @@ impl Plinth {
         let source = &self.windows.iter().find(|s| s.key == from)?.app;
         let project = (
             source.editor.root().map(Path::to_path_buf),
-            source
-                .editor
-                .active()
-                .and_then(|d| d.path.as_deref()?.parent())
-                .map(Path::to_path_buf),
+            source.editor.active().and_then(|d| d.path.clone()),
         );
+        let image_root = source.active_folder().map(Path::to_path_buf);
         let initial = self.settings.is_none().then(|| {
             (
                 source.config.clone(),
@@ -1508,6 +1567,7 @@ impl Plinth {
         self.settings_owner = Some(from);
         let slot = self.settings.as_mut()?;
         self.menu_window = Some(slot.key);
+        slot.app.settings.image_preview_root = image_root;
         slot.app.set_settings_project(project);
         slot.app.open_settings_target(target);
         Some(&mut slot.app)

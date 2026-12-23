@@ -180,13 +180,6 @@ impl App {
         }
     }
 
-    /// 设定自动保存策略（关闭 / 延迟后自动保存 / 失焦时保存）。
-    pub(in crate::app) fn set_auto_save_mode(&mut self, mode: plinth_config::AutoSave) {
-        self.config.auto_save = Some(mode);
-        self.save_config();
-        self.request_redraw();
-    }
-
     /// 设定删除后移入位置。
     pub(in crate::app) fn set_trash_destination(&mut self, dest: plinth_config::TrashDestination) {
         self.config.trash_destination = Some(dest);
@@ -226,19 +219,17 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回拖入/粘贴本地图片时的默认复制策略。
-    pub(crate) fn image_insert_action(&self) -> plinth_config::ImageInsertAction {
-        self.config.markdown_image_insert_action.unwrap_or_default()
-    }
-
-    /// 返回插入图片链接时的路径格式风格（相对路径 / `./` 前缀 / 绝对路径）。
-    pub(crate) fn image_path_style(&self) -> plinth_config::ImagePathStyle {
-        self.config.markdown_image_path_style.unwrap_or_default()
-    }
-
-    /// 返回粘贴含网络图片的 Markdown/HTML 时是否自动下载并本地化。
-    pub(crate) fn image_localize_remote_on(&self) -> bool {
-        self.config.markdown_image_localize_remote == Some(true)
+    /// A workspace can restrict network access, never grant it.
+    pub(crate) fn workspace_controls_attachment(&self, setting: Setting) -> bool {
+        let project = &self.panels.project_markdown;
+        match setting {
+            Setting::ImageInsertAction => project.image_insert_action.is_some(),
+            Setting::ImageRelativePath => project.image_path_style.is_some(),
+            Setting::ImageEscapeUrl => project.escape_image_url.is_some(),
+            Setting::ImageLocalizeRemote => project.localize_remote_images == Some(false),
+            Setting::MarkdownDropFileAction => project.drop_file_action.is_some(),
+            _ => false,
+        }
     }
 
     /// 返回当前生效的粘贴图片命名规则（工作区 `.plinth/config.json` 优先于全局配置）。
@@ -270,11 +261,9 @@ impl App {
 
     /// 返回当前生效的网络图片本地化开关（工作区 `.plinth/config.json` 优先于全局配置）。
     pub(crate) fn effective_image_localize_remote(&self) -> bool {
-        self.panels
-            .project_markdown
-            .localize_remote_images
-            .or(self.config.markdown_image_localize_remote)
-            == Some(true)
+        // A shared workspace can opt out, but cannot authorize downloads for the user.
+        self.config.markdown_image_localize_remote == Some(true)
+            && !self.workspace_controls_attachment(Setting::ImageLocalizeRemote)
     }
 
     /// 返回当前生效的图片链接百分号编码开关（工作区 `.plinth/config.json` 优先于全局配置）。
@@ -284,11 +273,6 @@ impl App {
             .escape_image_url
             .or(self.config.markdown_escape_image_url)
             == Some(true)
-    }
-
-    /// 返回用户配置中的「图片链接百分号编码」开关。
-    pub(crate) fn image_escape_url(&self) -> bool {
-        self.config.markdown_escape_image_url == Some(true)
     }
 
     /// 返回当前生效的拖入普通文件动作（工作区 `.plinth/config.json` 优先于全局配置）。
@@ -431,6 +415,10 @@ impl App {
         match setting {
             #[cfg(target_os = "macos")]
             Setting::SidebarVibrancy => self.window.reduce_transparency,
+            setting if self.workspace_controls_attachment(setting) => true,
+            Setting::ImageBase(_) => self.restoring_image_location(),
+            Setting::ImageWorkspaceOverride => self.workspace_config_root().is_none(),
+            Setting::MarkdownLayoutGuides => self.config.ui_developer_mode != Some(true),
             Setting::Motion(_) => !self.animations_on(),
             Setting::SidebarTransparency => !self.sidebar_vibrancy_on(),
             Setting::MarkdownExtHighlight
@@ -456,8 +444,10 @@ impl App {
         match setting {
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::DeveloperMode => self.config.ui_developer_mode == Some(true),
-            Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
-            Setting::ImageLocalizeRemote => self.image_localize_remote_on(),
+            Setting::MarkdownLayoutGuides => self.config.ui_markdown_layout_guides == Some(true),
+            Setting::ImageAskName => self.config.markdown_ask_image_name == Some(true),
+            Setting::RemoteImages => self.config.remote_images_enabled(),
+            Setting::ImageLocalizeRemote => self.effective_image_localize_remote(),
             Setting::StatusBarReadTime => self.status_bar_show_read_time(),
             Setting::StatusBarAutoFade => self.status_bar_auto_fade(),
             Setting::HideMarkdownExt => self.config.ui_hide_markdown_extension != Some(false),
@@ -488,6 +478,8 @@ impl App {
             }
             Setting::SpellCheck => self.config.markdown_spell_check == Some(true),
             Setting::SpellAutoCorrect => self.spell_auto_correct(),
+            Setting::AutoSave => self.config.save_after_idle(),
+            Setting::SaveOnSwitch => self.config.save_on_switch(),
             Setting::FileSwitch(item) => item.enabled(&self.config),
             Setting::ConfirmDelete => self.confirm_delete_on(),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close == Some(true),
@@ -536,7 +528,7 @@ impl App {
                 self.config.terminal_shell_integration != Some(false)
             }
             Setting::ImportLocalizeImages => self.config.import_localize_images != Some(false),
-            Setting::ImageEscapeUrl => self.image_escape_url(),
+            Setting::ImageEscapeUrl => self.effective_image_escape_url(),
             Setting::ImportOpenAfter => self.config.import_open_after != Some(false),
             Setting::ExportHtmlInlineAssets => self.config.export_html_inline_assets != Some(false),
             Setting::ExportPdfOutline => self.export_pdf_outline_on(),
@@ -568,7 +560,7 @@ impl App {
     }
 
     pub(super) fn settings_set_switch(&mut self, setting: Setting, on: bool) {
-        if self.switch_on(setting) == on {
+        if self.workspace_controls_attachment(setting) || self.switch_on(setting) == on {
             return;
         }
         match setting {
@@ -598,10 +590,17 @@ impl App {
             }
             Setting::RestoreWindow => self.config.restore_window = Some(on),
             Setting::DeveloperMode => self.config.ui_developer_mode = Some(on),
+            Setting::MarkdownLayoutGuides => {
+                if self.setting_dimmed(setting) {
+                    return;
+                }
+                self.config.ui_markdown_layout_guides = Some(on);
+            }
             Setting::RemoteImages => {
                 self.config.markdown_remote_images = Some(on);
                 self.preview.markdown.forget_images();
             }
+            Setting::ImageAskName => self.config.markdown_ask_image_name = Some(on),
             Setting::ImageLocalizeRemote => {
                 self.config.markdown_image_localize_remote = Some(on);
             }
@@ -640,6 +639,29 @@ impl App {
             Setting::AutoPairCjk => self.config.markdown_auto_pair_cjk = Some(on),
             Setting::CornerQuotes => self.config.markdown_corner_quotes = Some(on),
             Setting::CjkShortcuts => self.config.markdown_cjk_shortcuts = Some(on),
+            Setting::AutoSave | Setting::SaveOnSwitch => {
+                use plinth_config::AutoSave;
+                // Resolve both before changing either: legacy onFocusChange implies switching.
+                let idle = if setting == Setting::AutoSave {
+                    on
+                } else {
+                    self.config.save_after_idle()
+                };
+                let switch = if setting == Setting::SaveOnSwitch {
+                    on
+                } else {
+                    self.config.save_on_switch()
+                };
+                self.config.auto_save = Some(if idle {
+                    AutoSave::AfterDelay
+                } else if switch {
+                    AutoSave::OnFocusChange
+                } else {
+                    AutoSave::Off
+                });
+                self.config.save_on_switch = Some(switch);
+                self.reset_auto_save();
+            }
             Setting::FileSwitch(item) => item.set(&mut self.config, on),
             Setting::ConfirmDelete => self.config.confirm_delete = Some(on),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),
@@ -787,7 +809,10 @@ impl App {
             Setting::MarkdownTextReplacements => {
                 self.config.markdown_text_replacements = Some(on);
             }
-            Setting::CheckUpdates => self.config.update_auto_check = Some(on),
+            Setting::CheckUpdates => {
+                self.config.update_auto_check = Some(on);
+                self.sync_update_settings();
+            }
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select = Some(on),
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close = Some(on),

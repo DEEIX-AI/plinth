@@ -60,7 +60,11 @@ impl App {
             return None;
         }
         let doc = self.editor.active()?;
-        let of = Some((doc.id, doc.revision, self.preview.markdown.checked));
+        let of = Some((
+            doc.id,
+            doc.revision,
+            self.preview.markdown.checked_revision_for(doc.id),
+        ));
         if self.preview.markdown.links.of != of {
             let generation = self.preview.markdown.links.generation;
             self.preview.markdown.links = LinkChecks {
@@ -80,6 +84,7 @@ impl App {
         let broken = match heading.as_deref().or_else(|| url.strip_prefix('#')) {
             Some(anchor) if anchor.starts_with("fn-") || anchor.starts_with("fnref-") => None,
             // 收起的一节中的块没有排版，同时按解析结果中的标题查找。
+            Some(_) if self.preview.markdown.session.doc_id != Some(doc.id) => return None,
             Some(anchor) => {
                 let key = percent_decode(anchor).to_lowercase();
                 let parsed = self.preview.markdown.session.parsed.as_ref();
@@ -522,8 +527,7 @@ impl App {
     pub(in crate::app) fn markdown_link_at_caret(&self) -> Option<String> {
         let doc = self.editor.active()?;
         let caret = self.live_caret_source()?;
-        if self.preview.markdown.doc == Some(doc.id)
-            && self.preview.markdown.checked == Some(doc.revision)
+        if self.preview.markdown.is_checked(doc)
             && let Some(parsed) = self.preview.markdown.session.parsed.as_ref()
         {
             return parsed

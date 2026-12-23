@@ -99,10 +99,6 @@ impl App {
                     !cfg!(target_arch = "wasm32")
                 }
                 SyncWorkspace => !cfg!(target_arch = "wasm32") && self.editor.root().is_some(),
-                CleanUnusedImages => {
-                    !cfg!(target_arch = "wasm32")
-                        && (self.editor.root().is_some() || doc.is_some_and(|d| d.path.is_some()))
-                }
                 Save | SaveAs | SaveAll | ExportPdf | ExportHtml | ExportImage | ExportMarkdown
                 | ExportDocx | ExportEpub | ExportLatex | ExportRtf | MarkdownCopyPlain
                 | MarkdownCopyHtml | MarkdownCopyRich | CloseTab => doc.is_some(),
@@ -256,12 +252,13 @@ impl App {
                 self.desktop_menu_state(action).enabled,
             ));
         }
+        let update = self.window_update();
         let updates_enabled = self.overlays.alert.is_none()
             && !self.settings.open
             && self.overlays.form_dialog.is_none();
         entries.push(MenuEntry::Item(
-            MenuCommand::CheckForUpdates,
-            updates_enabled,
+            update.map_or(MenuCommand::CheckForUpdates, MenuCommand::ApplyUpdate),
+            updates_enabled && update.is_none_or(|update| update.enabled()),
         ));
         entries.push(MenuEntry::Separator);
         entries.push(MenuEntry::Item(

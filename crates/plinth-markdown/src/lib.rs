@@ -825,6 +825,7 @@ impl Builder<'_> {
                 ..
             } => {
                 self.image = Some(Image {
+                    source_len: u32::try_from(self.end - self.start).unwrap_or_default(),
                     wiki: matches!(link_type, pulldown_cmark::LinkType::WikiLink { .. }),
                     url: dest_url.to_string(),
                     ..Image::default()
@@ -1116,7 +1117,6 @@ impl Builder<'_> {
             ranges: self.ranges,
             leaves,
             len: source.len(),
-            preserve_line_breaks: self.options.preserve_line_breaks,
             parse_options: self.options,
             has_link_defs: !link_def_ranges.is_empty(),
             link_def_ranges,
@@ -1437,7 +1437,7 @@ pub mod properties;
 mod scripts;
 mod shrink;
 mod transient;
-pub use html::named_entity;
+pub use html::{named_entity, single_html_image};
 #[cfg(test)]
 mod corpus;
 pub mod math;

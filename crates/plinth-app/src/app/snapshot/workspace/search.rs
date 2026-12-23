@@ -23,6 +23,7 @@ fn grabbing_a_variable_height_search_thumb_keeps_the_visible_result_still() {
                 format!("{i}.md")
             };
             plinth_editor::FileResult {
+                source: plinth_editor::SearchVersion::Unversioned,
                 path: relative.clone().into(),
                 relative,
                 matches: vec![],
@@ -513,4 +514,52 @@ fn replace_preview_context_menu_cannot_retarget_the_same_match_index() {
     app.run_menu_command(MenuCommand::ReplaceResult(false));
     app.poll_replace_all();
     assert_eq!(std::fs::read_to_string(path).unwrap(), "moved\np1needle\n");
+}
+
+#[test]
+fn consistency_replace_binds_the_whole_file_even_when_the_preview_line_is_unchanged() {
+    let (mut app, a, b) = attached_workspace("batch-same-hit");
+    let path = b.join("note.md");
+    std::fs::write(&path, "p1needle\nbase\n").unwrap();
+    let stamp = path.metadata().unwrap().modified().unwrap();
+    start_replacement(&mut app);
+    app.ask_replace_all();
+    std::fs::write(&path, "p1needle\nlate\n").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    accept_replacement(&mut app);
+    assert_eq!(std::fs::read(&path).unwrap(), b"p1needle\nlate\n");
+    assert_eq!(std::fs::read(a.join("note.md")).unwrap(), b"changed\n");
+}
+
+#[test]
+fn consistency_row_replacement_cannot_apply_to_a_new_format_with_the_same_preview() {
+    let (mut app, _, b) = attached_workspace("row-same-hit");
+    let path = b.join("note.md");
+    start_replacement(&mut app);
+    let file = app
+        .panels
+        .global
+        .engine
+        .results
+        .iter()
+        .position(|file| file.path == path)
+        .unwrap();
+    let row = app
+        .panels
+        .global
+        .rows()
+        .iter()
+        .position(|r| *r == ResultRow::File(file))
+        .unwrap();
+    let external = b"\xef\xbb\xbfp1needle\n";
+    std::fs::write(&path, external).unwrap();
+    app.press_row_action(row, RowAction::Replace);
+    app.poll_replace_all();
+    finish_search(&mut app);
+    assert_eq!(std::fs::read(path).unwrap(), external);
 }

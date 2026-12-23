@@ -56,6 +56,9 @@ impl App {
     pub(crate) fn cursor_left(&mut self) {
         let prev_header_tools = self.closed_header_tools_present();
         let prev_terminal_hover = self.terminal_button_present();
+        if self.markdown_layout_guides() {
+            self.request_redraw();
+        }
         self.pointer.cursor_inside = false;
         self.pointer.header_hit = None;
         self.pointer.hover_tools = None;
@@ -130,13 +133,14 @@ impl App {
     /// 标签和未保存的内容都恢复；目录已不存在或开在别的窗口里时只显示开始页。
     pub(in crate::app) fn reopen_window(&mut self) {
         let folder = self.window.reopen_folder.take();
-        self.show_window();
         if let Some(folder) = folder
             && self.editor.root().is_none()
             && plinth_backend::fs::is_dir(&folder)
         {
             self.switch_folder(&folder);
+            self.panels.sidebar.motion = None;
         }
+        self.show_window();
     }
 
     /// 隐藏窗口（macOS 上关闭窗口时）：应用留在程序坞中，点击图标时由 [`App::show_window`]
@@ -146,22 +150,31 @@ impl App {
             window.set_visible(false);
         }
         self.window.hidden = true;
+        self.panels.sidebar.motion = None;
+        self.tabs.known = None;
+        self.tabs.opening.clear();
+        // 最后一个窗口可能留在程序坞等待重开，隐藏时就释放屏幕监听和刷新线程。
+        #[cfg(target_os = "macos")]
+        {
+            self.frame.display_link = None;
+        }
         self.update_foreground(false);
         self.set_occluded(true);
     }
 
     /// 外部再次打开已经恢复的标签时应回到原文档，保留尚未落盘的内容。
-    pub(crate) fn has_open_document(&self, canonical: &Path) -> bool {
+    pub(crate) fn open_document(&self, canonical: &Path) -> Option<&plinth_editor::Document> {
         self.editor
             .documents
             .iter()
-            .any(|doc| doc.path.as_deref() == Some(canonical))
+            .find(|doc| doc.path.as_deref() == Some(canonical))
     }
 
     /// 打开 `targets` 里的文件（目录跳过：已经是本窗口的目录），`文件:行:列` 跳到该位置，再把
     /// 窗口切到前台。
     pub(crate) fn open_files(&mut self, targets: &[crate::cli::Target]) {
-        if !targets.iter().any(|t| self.is_folder(&t.path))
+        if !self.window.standalone_doc
+            && !targets.iter().any(|t| self.is_folder(&t.path))
             && let Some(first_file) = targets.first().map(|t| t.path.as_path())
         {
             let canon = plinth_config::files::canonicalize(first_file)
@@ -170,7 +183,7 @@ impl App {
                 .editor
                 .root()
                 .is_none_or(|root| !canon.starts_with(root))
-                && !self.has_open_document(&canon)
+                && self.open_document(&canon).is_none()
                 && let Some(ws_root) = self.state.recorded_workspace_for(first_file)
                 && self.writing_workspace()
                 && self
@@ -191,20 +204,11 @@ impl App {
             }
             opened_file = true;
             // 从窗口外打开的文件总在新标签里打开，不替换正在看的文件。
-            if self.writing_workspace() {
-                self.open_file_with(&target.path, false, true);
+            let new_tab = self.writing_workspace();
+            if target.line.is_none() {
+                self.open_external_file(&target.path, new_tab);
             } else {
-                self.open_path(&target.path);
-            }
-            if self.writing_workspace() && target.line.is_none() {
-                self.when_loaded(|app| {
-                    if app.editor.active().is_some_and(|doc| {
-                        doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
-                            && doc.preview_mode() != plinth_editor::PreviewMode::Preview
-                    }) {
-                        app.set_preview_mode(plinth_editor::PreviewMode::Preview);
-                    }
-                });
+                self.open_file_with(&target.path, false, new_tab);
             }
             self.note_opened_file(&target.path);
             if let Some(line) = target.line {
@@ -317,6 +321,10 @@ impl App {
         if self.opening.glyphs_from.is_none() {
             self.opening.glyphs_from = self.shared_glyphs();
         }
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            self.frame.display_link = None;
+        }
         self.window.handle = None;
         self.frame.renderer = None;
         self.window.focused = false;
@@ -389,7 +397,7 @@ impl App {
     ///
     /// 写作工作区收起侧栏且仅余单个未固定文档时，即使设为「始终显示」也收敛为单行极简顶栏。
     pub(crate) fn tab_strip_shown(&self) -> bool {
-        if self.window.standalone_doc || self.editor.tabs().is_empty() {
+        if self.editor.tabs().is_empty() {
             return false;
         }
         let multi_needed = self.editor.tab_count() > 1
@@ -441,13 +449,6 @@ impl App {
 
     /// 当前生效的状态栏显示模式（隐藏 / 底部通栏 / 悬浮胶囊）。
     pub(crate) fn status_bar_mode(&self) -> plinth_config::StatusBarMode {
-        if self.window.standalone_doc {
-            return if self.window.standalone_status_bar {
-                plinth_config::StatusBarMode::Floating
-            } else {
-                plinth_config::StatusBarMode::Hidden
-            };
-        }
         #[cfg(test)]
         if self.panels.sidebar.legacy_chrome && self.config.status_bar_mode.is_none() {
             return if self.config.status_bar != Some(false) {
@@ -641,6 +642,8 @@ impl App {
             self.load_active_in_background();
         }
         self.restore_hidden_frame();
+        #[cfg(target_os = "macos")]
+        self.refresh_display_link();
         // 关着时系统当它看不见；显示之前先画好一帧，不等 `Occluded(false)`。
         self.set_occluded(false);
         self.relayout();
@@ -649,6 +652,21 @@ impl App {
         if let Some(window) = &self.window.handle {
             window.set_visible(true);
             window.focus_window();
+        }
+    }
+
+    /// 创建、重开、换屏时用同一次查询同步刷新回调和绘制失败后的重试间隔。
+    #[cfg(target_os = "macos")]
+    pub(super) fn refresh_display_link(&mut self) {
+        let Some(window) = &self.window.handle else {
+            return;
+        };
+        let rate = refresh_rate(window);
+        self.frame.frame_interval = timer_interval(rate);
+        if let Some(link) = &mut self.frame.display_link {
+            link.refresh_display(window, rate);
+        } else {
+            self.frame.display_link = crate::macos::DisplayLink::new(window, rate);
         }
     }
 
@@ -673,12 +691,32 @@ impl App {
 ///
 /// 查询不到刷新率，或刷新率低于 30 Hz 时按 60 Hz 计算。
 pub(in crate::app) fn frame_interval(window: &Window) -> Duration {
-    let millihertz = window
+    timer_interval(refresh_rate(window))
+}
+
+fn refresh_rate(window: &Window) -> Option<u32> {
+    window
         .current_monitor()
         .and_then(|m| m.refresh_rate_millihertz())
-        .filter(|&mhz| mhz >= 30_000)
-        .unwrap_or(60_000);
+}
+
+fn timer_interval(rate: Option<u32>) -> Duration {
+    let millihertz = rate.filter(|&mhz| mhz >= 30_000).unwrap_or(60_000);
     Duration::from_micros(1_000_000_000 / u64::from(millihertz))
+}
+
+#[test]
+fn scroll_pacing_timer_tracks_display_and_keeps_the_unknown_rate_fallback() {
+    for (rate, micros) in [
+        (Some(144_000), 6944),
+        (Some(120_000), 8333),
+        (Some(59_940), 16683),
+        (Some(48_000), 20833),
+        (Some(0), 16666),
+        (None, 16666),
+    ] {
+        assert_eq!(timer_interval(rate), Duration::from_micros(micros));
+    }
 }
 
 /// 系统窗口及其状态：窗口句柄、是否有焦点、是否隐藏、是否由应用绘制窗口按钮、保存的位置。
@@ -691,10 +729,8 @@ pub struct WindowState {
     #[cfg(target_os = "macos")]
     pub(in crate::app) vibrancy: crate::macos::SidebarVibrancy,
     pub(in crate::app) always_on_top: bool,
-    /// 是否为双击单篇文档打开的纯净独立文档窗口（默认隐藏侧栏、标签栏与状态栏）。
+    /// 外部文件使用普通编辑界面，窗口位置和工作区现场分开保存。
     pub(crate) standalone_doc: bool,
-    /// 纯净独立文档窗口内按当前窗口临时开关底部状态栏（不写入全局配置）。
-    pub(crate) standalone_status_bar: bool,
     /// 是否由应用绘制标题栏和窗口按钮（见 `lifecycle::title_bar`）。
     pub(crate) controls: bool,
     /// 非 macOS 桌面端是否显示左上角主菜单按钮并响应单按 `Alt` 呼出。
@@ -732,7 +768,6 @@ impl Default for WindowState {
             vibrancy: Default::default(),
             always_on_top: false,
             standalone_doc: false,
-            standalone_status_bar: false,
             controls: false,
             app_menu: false,
             focused: true,

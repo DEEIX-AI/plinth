@@ -62,17 +62,17 @@ fn oversized_markdown_edit_defers_full_parse_even_if_the_last_parse_was_fast() {
     let text = "- 一段常见的 Markdown 列表内容\n".repeat(4_000);
     let (mut app, dir) = live_doc("md-inline-budget", &text);
     put_caret(&mut app, "列表", true);
-    let revision = app.preview.markdown.parsed_revision();
+    let revision = app.preview.markdown.session.checked_revision;
     app.preview.markdown.cost = Some(std::time::Duration::ZERO);
 
     app.run(plinth_editor::Command::Insert("字".into()));
     let edited = app.editor.active().unwrap().revision;
     assert_ne!(revision, Some(edited));
     assert!(!app.parse_markdown_inline());
-    assert_eq!(app.preview.markdown.parsed_revision(), revision);
+    assert_eq!(app.preview.markdown.session.checked_revision, revision);
 
     app.wait_for_markdown();
-    assert_eq!(app.preview.markdown.parsed_revision(), Some(edited));
+    assert_eq!(app.preview.markdown.session.checked_revision, Some(edited));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

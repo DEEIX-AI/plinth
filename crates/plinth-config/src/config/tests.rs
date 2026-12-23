@@ -110,6 +110,7 @@ fn round_trips_through_json() {
         ui_accent_color: Some("#285E50".to_string()),
         ui_word_count_unit: Some(WordCountUnit::Characters),
         ui_developer_mode: Some(true),
+        ui_markdown_layout_guides: Some(true),
         status_bar_show_words: Some(false),
         status_bar_show_lines: Some(false),
         status_bar_show_read_time: Some(false),
@@ -130,6 +131,7 @@ fn round_trips_through_json() {
         smooth_scrolling: Some(false),
         tab_width: Some(8),
         auto_save: Some(AutoSave::AfterDelay),
+        save_on_switch: Some(true),
         hot_exit: Some(false),
         confirm_close: Some(true),
         restore_folder: Some(false),
@@ -216,6 +218,9 @@ fn round_trips_through_json() {
         markdown_hide_syntax: Some(true),
         markdown_auto_pair: Some(false),
         markdown_tab_escape: Some(false),
+        markdown_ask_image_name: Some(true),
+        markdown_image_html: Some(true),
+        markdown_image_empty_alt: Some(true),
         markdown_image_folder: Some("${filename}.assets".to_string()),
         markdown_image_name: Some("${date}".to_string()),
         markdown_image_insert_action: Some(ImageInsertAction::CopyAlways),
@@ -260,6 +265,7 @@ fn round_trips_through_json() {
         files_show_hidden: Some(true),
         default_line_ending: Some(DefaultEol::CrLf),
         insert_final_newline: Some(true),
+        trim_trailing_whitespace: Some(true),
         confirm_delete: Some(false),
         trash_destination: Some(TrashDestination::WorkspaceTrash),
         default_file_extension: Some(DefaultNoteExt::Markdown),
@@ -527,8 +533,29 @@ fn generated_json_schema_covers_all_config_fields_and_matches_committed_file() {
         .expect("editor.autoSave schema entry");
     assert_eq!(
         auto_save_entry.default_value,
-        Some(Json::String(AutoSave::AfterDelay.name().to_owned()))
+        Some(Json::String("afterDelay".into()))
     );
+}
+
+#[test]
+fn auto_save_preserves_legacy_choices_and_omits_implicit_defaults() {
+    assert!(!Config::default().to_json().contains("autoSave"));
+    for (value, mode) in [
+        ("false", AutoSave::Off),
+        ("true", AutoSave::OnFocusChange),
+        (r#""off""#, AutoSave::Off),
+        (r#""onFocusChange""#, AutoSave::OnFocusChange),
+        (r#""afterDelay""#, AutoSave::AfterDelay),
+    ] {
+        let raw = format!(r#"{{"editor":{{"autoSave":{value}}}}}"#);
+        let (config, problems) = Config::parse(&raw);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config.auto_save, Some(mode));
+        assert_eq!(config.save_after_idle(), mode == AutoSave::AfterDelay);
+        assert_eq!(config.save_on_switch(), mode == AutoSave::OnFocusChange);
+        assert_eq!(config.legacy_focus_save(), mode == AutoSave::OnFocusChange);
+        assert_eq!(Config::parse(&config.to_json()).0.auto_save, Some(mode));
+    }
 }
 
 #[test]
@@ -577,5 +604,21 @@ fn project_edits_keep_legacy_keys_and_back_up_comments_only_locally() {
     std::fs::write(&path, "broken").unwrap();
     assert!(Config::save_project_image_folder_at(&root, None, Some(&history)).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "broken");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn image_settings_preserve_unrecognized_workspace_sections() {
+    let dir = std::env::temp_dir().join(format!("plinth-project-section-{}", std::process::id()));
+    let layout = crate::WorkspaceLayout::new(&dir);
+    layout.ensure_initialized().unwrap();
+    let path = layout.config_path();
+    for old in [r#"{"markdown":"legacy"}"#, r#"{"markdown":["unknown"]}"#] {
+        std::fs::write(&path, old).unwrap();
+        assert!(Config::save_project_image_folder_at(&dir, Some("assets"), None).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        assert!(Config::save_project_image_name(&dir, Some("shot")).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }

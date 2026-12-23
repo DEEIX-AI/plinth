@@ -1,7 +1,7 @@
 //! 文件操作只在示例字符串中执行。路径均为虚拟路径，不访问当前工作区。
 use super::Setting;
 use plinth_config::{Config, DropFileAction, ImageInsertAction, ImagePathStyle, LinkUpdatePolicy};
-use plinth_editor::paste;
+use plinth_editor::paste::{self, ImageLinkOptions, ImageLocation};
 use plinth_i18n::t;
 use std::path::Path;
 
@@ -51,13 +51,26 @@ impl ImageSource {
             Self::SAVED
         }
     }
+}
 
-    fn saved_target(style: ImagePathStyle) -> String {
-        // 虚拟绝对路径不能交给文件系统做规范化。
-        if style == ImagePathStyle::Absolute {
-            Self::SAVED.to_owned()
-        } else {
-            paste::format_link_path(None, None, Path::new("img/bay.png"), style)
+/// Only preferences are carried into the demo. All paths and names are fictitious.
+pub(super) struct ImageDemo {
+    pub location: ImageLocation,
+    pub links: ImageLinkOptions,
+    pub action: ImageInsertAction,
+    pub drop_action: DropFileAction,
+    pub workspace_controlled: bool,
+}
+
+#[cfg(test)]
+impl Default for ImageDemo {
+    fn default() -> Self {
+        Self {
+            location: ImageLocation::Document,
+            links: ImageLinkOptions::default(),
+            action: ImageInsertAction::default(),
+            drop_action: DropFileAction::default(),
+            workspace_controlled: false,
         }
     }
 }
@@ -65,6 +78,13 @@ impl ImageSource {
 #[derive(Debug)]
 pub(crate) enum FileSample {
     Compact(String),
+    Location {
+        saved: String,
+        link: String,
+    },
+    NamePrompt {
+        link: String,
+    },
     Image {
         source: ImageSource,
         target: String,
@@ -109,6 +129,8 @@ impl FileSample {
         match self {
             // 询问模式会自动按下主按钮，再展示确认后的结果。
             _ if self.asks() => &[0, 580, 1200, 1800, 2450, 2640],
+            Self::Location { .. } => &[0, 580, 1440],
+            Self::NamePrompt { .. } => &[0, 500, 1260, 2100, 2390],
             Self::Rename { .. } => &[0, 580, 1200, 1800],
             Self::Compact(_) | Self::Drop { .. } => &[0, 580, 1200],
             Self::Image {
@@ -123,19 +145,62 @@ impl FileSample {
         }
     }
 
-    pub fn new(setting: Setting, config: &Config) -> Self {
+    pub(super) fn new(setting: Setting, config: &Config, images: ImageDemo) -> Self {
+        let ImageDemo {
+            location,
+            links,
+            action,
+            drop_action,
+            workspace_controlled,
+        } = images;
+        let doc = Path::new(ImageSource::NOTE);
+        let link =
+            |file: &Path, options| paste::preview_image_link(doc.parent(), None, file, options);
         match setting {
+            Setting::ImageLocation => {
+                let root = doc.parent().unwrap();
+                let note = root.join("day/Trip.md");
+                let folder = if location == ImageLocation::Custom {
+                    if cfg!(windows) { "C:/Pics" } else { "/Pics" }
+                } else {
+                    "img"
+                };
+                let file = location.resolve(Some(root), &note, folder).join("bay.png");
+                let saved = file
+                    .strip_prefix(root)
+                    .unwrap_or(&file)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let link = paste::preview_image_link(note.parent(), Some(root), &file, links);
+                Self::Location { saved, link }
+            }
+            Setting::ImageAskName => Self::NamePrompt {
+                link: link(&doc.with_file_name("bay.png"), links),
+            },
+            // A disabled workspace control cannot offer the usual opt-in demo.
+            Setting::ImageLocalizeRemote if workspace_controlled => Self::Attachment {
+                context: "Trip.md",
+                input: ImageSource::Remote.path(),
+                output: format!("![bay]({})", ImageSource::Remote.path()),
+                folder: None,
+                setting,
+            },
             Setting::ImageInsertAction | Setting::ImageLocalizeRemote => {
                 let source = if setting == Setting::ImageLocalizeRemote {
                     ImageSource::Remote
                 } else {
-                    ImageSource::Local(config.markdown_image_insert_action.unwrap_or_default())
+                    ImageSource::Local(action)
                 };
-                let target = if source == ImageSource::Local(ImageInsertAction::KeepPath) {
-                    // 工作区外的原图即使选择相对路径，也需要保留完整路径。
-                    source.path().to_owned()
+                let target = if source == ImageSource::Remote {
+                    // Downloading preserves the original Markdown and only rewrites its target.
+                    let path = if links.style == ImagePathStyle::Absolute {
+                        ImageSource::SAVED.to_owned()
+                    } else {
+                        paste::format_link_path(None, None, Path::new("img/bay.png"), links.style)
+                    };
+                    format!("![bay]({path})")
                 } else {
-                    ImageSource::saved_target(config.markdown_image_path_style.unwrap_or_default())
+                    link(Path::new(source.destination()), links)
                 };
                 Self::Image { source, target }
             }
@@ -166,7 +231,7 @@ impl FileSample {
                 }
             }
             Setting::MarkdownDropFileAction => Self::Drop {
-                action: config.markdown_drop_file_action.unwrap_or_default(),
+                action: drop_action,
                 link: paste::markdown_links(None, None, &["list.md".into()]).text,
             },
             _ => {
@@ -178,26 +243,21 @@ impl FileSample {
                             paste::image_name(doc, Some(template), || "20260501-080000".into());
                         ("Trip.md", template, name)
                     }
-                    Setting::ImageRelativePath => {
-                        let target = ImageSource::saved_target(
-                            config.markdown_image_path_style.unwrap_or_default(),
-                        );
-                        (
-                            ImageSource::NOTE,
-                            ImageSource::SAVED,
-                            format!("![bay]({target})"),
-                        )
-                    }
+                    Setting::ImageRelativePath => (
+                        ImageSource::NOTE,
+                        ImageSource::SAVED,
+                        link(Path::new(ImageSource::SAVED), links),
+                    ),
                     Setting::ImageEscapeUrl => {
                         let file = "bay 1#2.png";
-                        let link = paste::markdown_links_with_options(
-                            None,
-                            None,
-                            &[file.into()],
-                            ImagePathStyle::Relative,
-                            true,
+                        let output = link(
+                            &Path::new(ImageSource::NOTE).with_file_name(file),
+                            ImageLinkOptions {
+                                escape_url: !workspace_controlled || links.escape_url,
+                                ..links
+                            },
                         );
-                        ("Trip.md", file, link.text)
+                        ("Trip.md", file, output)
                     }
                     _ => unreachable!("unknown file preview"),
                 };
@@ -225,14 +285,19 @@ mod tests {
     #[test]
     fn writing_preview_resolves_only_sample_names_and_links() {
         let mut config = Config::default();
-        let FileSample::Rename { after, updated, .. } =
-            FileSample::new(Setting::AutoUpdateLinksOnRename, &config)
-        else {
+        let FileSample::Rename { after, updated, .. } = FileSample::new(
+            Setting::AutoUpdateLinksOnRename,
+            &config,
+            ImageDemo::default(),
+        ) else {
             unreachable!()
         };
         assert_eq!(updated, format!("[[{}]]", strip_markdown_ext(&after)));
         let output = |setting, config: &Config| {
-            let FileSample::Attachment { output, .. } = FileSample::new(setting, config) else {
+            let mut images = ImageDemo::default();
+            images.links.style = config.markdown_image_path_style.unwrap_or_default();
+            let FileSample::Attachment { output, .. } = FileSample::new(setting, config, images)
+            else {
                 unreachable!()
             };
             output

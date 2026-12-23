@@ -9,8 +9,8 @@ include them in a feedback report.
 
 ## When Plinth connects to the network
 
-- Installed builds with an update source check it for releases. You can turn automatic checks off in Settings, or set `"update": {"autoCheck": false}` in your user configuration.
-- Markdown previews load remote images by default. The image host receives a request when the image is downloaded. Set `"markdown": {"remoteImages": false}` in your user configuration to disable these downloads.
+- Installed builds with an update source check it for releases. Where silent installation is supported, Plinth downloads and verifies updates in the background for installation on quit. Select Update to restart Plinth sooner. System-wide Windows MSI installations require you to start the update. To prevent future automatic checks and downloads, turn off automatic checks in Settings or set `"update": {"autoCheck": false}` in your user configuration. Downloads already in progress and scheduled installations will continue.
+- Markdown previews leave remote images off by default. Select the placeholder to open **Load Remote Images** in Settings. Enabling it sends requests to image hosts across all notes. To opt in from your user configuration, set `"markdown": {"remoteImages": true}`.
 - Browsing the extension catalog or downloading extensions or fonts contacts the catalog or download host. The built-in language packs work offline.
 - In builds that support workspace sync, syncing a folder sends files to the service you configure.
 - Opening an external link, importing an article, or choosing a remote Git or SSH operation can contact the relevant service. In-app release notes are bundled with the app and can be read offline.
@@ -18,6 +18,14 @@ include them in a feedback report.
 Merge these keys into your existing `config.json` so your other settings are preserved. Its usual
 location is `~/Library/Application Support/Plinth` on macOS, `%APPDATA%\Plinth` on Windows, or
 `~/.config/plinth` on Linux (`$XDG_CONFIG_HOME/plinth` if set). On a case-sensitive Mac, Plinth continues to use the old lowercase folder if it is the only one present.
+
+## Finder previews on macOS
+
+Finder can preview Markdown without starting Plinth. The sandboxed Quick Look extension reads the selected file (up to 2 MiB) without opening a workspace. WebKit requires the network client entitlement to start in the sandbox. The preview disables scripts and navigation and does not fetch network resources. It rebuilds standalone `<img>` tags from the image source and description, discarding other HTML.
+
+The preview supports embedded PNG, JPEG, GIF and WebP images. A relative path must stay within the note’s folder, without symlinks. Finder may grant access only to the note. When a local image is unavailable, the preview shows its description or filename. Open the note in Plinth to view the original. To share a self-contained copy, enable **Settings → Export → Inline HTML Assets** and export to HTML.
+
+In **Settings → General → Operating System → Finder Quick Look**, choose **Manage** to check registered previews locally. Finder chooses the provider independently of the default editor. Plinth never changes other apps’ extensions.
 
 ## Local storage
 

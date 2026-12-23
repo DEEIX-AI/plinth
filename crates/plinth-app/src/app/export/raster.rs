@@ -254,6 +254,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         };
         let token = |kind| p.token(kind);
         let input = LayoutInput {
+            paragraph_starts: &[],
             rope: None,
             preedit: "",
             surface: p.editor_bg,
@@ -328,6 +329,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         };
         let token = |kind| p.token(kind);
         let input = LayoutInput {
+            paragraph_starts: &[],
             rope: None,
             preedit: "",
             surface: p.editor_bg,
@@ -609,6 +611,7 @@ fn draw_slice(
                     frame.polygon(&moved, *color, clip);
                 }
                 Item::Link { .. }
+                | Item::RemoteImage { .. }
                 | Item::Control { .. }
                 | Item::Spot { .. }
                 | Item::Table { .. }

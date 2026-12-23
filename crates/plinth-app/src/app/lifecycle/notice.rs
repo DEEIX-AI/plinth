@@ -14,6 +14,10 @@ pub enum NoticeAction {
     ReleaseNotes(Option<String>),
     /// 「另存为…」：只读或无写入权限导致保存失败时引导另存到新位置。
     SaveAs(DocumentId),
+    /// 重新检查刚才读不到的文件，不放弃本地编辑。
+    RetryDisk(Vec<DocumentId>),
+    /// 打开刚才写成的冲突副本，打开前再次核对。
+    OpenCopy(plinth_editor::SavedCopy),
 }
 
 /// 提示的种类，决定提示条左侧的图标和颜色。
@@ -54,6 +58,8 @@ impl NoticeAction {
             NoticeAction::CancelCopy => t!("workspace-notice-cancel"),
             NoticeAction::ReleaseNotes(_) => t!("workspace-notice-release-notes"),
             NoticeAction::SaveAs(_) => t!("workspace-notice-save-as"),
+            NoticeAction::RetryDisk(_) => t!("editor-retry"),
+            NoticeAction::OpenCopy(_) => t!("editor-disk-open-copy"),
         }
     }
 }
@@ -192,6 +198,18 @@ impl App {
                 self.open_release_notes(crate::release_notes::Scope::Since(previous));
             }
             NoticeAction::SaveAs(id) => self.pick(crate::app::Pick::SaveAs(id)),
+            NoticeAction::OpenCopy(copy) => {
+                if self.verify_conflict_copy(&copy) {
+                    self.open_path(copy.path());
+                }
+            }
+            NoticeAction::RetryDisk(ids) => {
+                let paths: Vec<_> = ids
+                    .into_iter()
+                    .filter_map(|id| self.editor.document(id)?.path.clone())
+                    .collect();
+                self.sync_documents(Some(&paths));
+            }
         }
         self.request_redraw();
     }

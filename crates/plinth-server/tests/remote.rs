@@ -1232,3 +1232,212 @@ fn over_ssh() {
         "{error}"
     );
 }
+
+// 在客户端已经核对过内容、还没发出 SAVE_END 时改变真实主机上的文件。
+fn remote_race(name: &str, in_place: bool, change: impl Fn(&Path)) {
+    let target = connect(name);
+    let dir = scratch(name);
+    let local = dir.join("note.md");
+    let file = through(&target, &local);
+    std::fs::write(&local, b"original").unwrap();
+    if in_place {
+        std::fs::hard_link(&local, dir.join("alias")).unwrap();
+    }
+    let stamp = local.metadata().unwrap().modified().unwrap();
+    let validate = |path: &Path| {
+        assert_eq!(fs::read(path)?, b"original");
+        change(&local);
+        std::fs::File::options()
+            .write(true)
+            .open(&local)?
+            .set_modified(stamp)
+    };
+    let result = fs::save(
+        &file,
+        &fs::SaveOptions {
+            in_memory: true,
+            before_publish: Some(&validate),
+            ..Default::default()
+        },
+        |out| out.write_all(b"mine"),
+    );
+    let expected = if dir.join("moved").exists() {
+        b"original"
+    } else {
+        b"external"
+    };
+    assert_eq!(std::fs::read(&local).unwrap(), expected);
+    if in_place {
+        assert_eq!(std::fs::read(dir.join("alias")).unwrap(), expected);
+    }
+    assert!(matches!(result, Err(fs::SaveError::Changed)), "{result:?}");
+    assert_eq!(fs::read(&file).unwrap(), expected);
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        if in_place || dir.join("moved").exists() {
+            2
+        } else {
+            1
+        }
+    );
+    remote::disconnect(&target);
+}
+
+#[test]
+fn remote_commit_rechecks_same_size_bytes_with_restored_mtime() {
+    remote_race("late-bytes", false, |path| {
+        std::fs::write(path, b"external").unwrap()
+    });
+}
+
+#[test]
+fn remote_commit_rechecks_hard_link_before_in_place_write() {
+    remote_race("late-hard-link", true, |path| {
+        std::fs::write(path, b"external").unwrap()
+    });
+}
+
+#[test]
+fn remote_commit_refuses_a_different_file_with_the_same_bytes() {
+    remote_race("late-identity", false, |path| {
+        std::fs::rename(path, path.with_file_name("moved")).unwrap();
+        std::fs::write(path, b"original").unwrap();
+    });
+}
+
+#[test]
+fn remote_commit_refuses_a_late_creator_when_ordinary_save_observed_absence() {
+    let target = connect("late-creation");
+    let dir = scratch("late-creation");
+    let local = dir.join("note.md");
+    let file = through(&target, &local);
+    let validate = |path: &Path| {
+        assert_eq!(
+            fs::symlink_metadata(path).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        std::fs::write(&local, b"external")
+    };
+    let result = fs::save(
+        &file,
+        &fs::SaveOptions {
+            before_publish: Some(&validate),
+            ..Default::default()
+        },
+        |out| out.write_all(b"mine"),
+    );
+    assert_eq!(std::fs::read(&local).unwrap(), b"external");
+    assert!(result.is_err());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    remote::disconnect(&target);
+}
+
+#[test]
+fn remote_commit_does_not_recreate_a_deleted_original_or_its_parent() {
+    let target = connect("late-delete");
+    let dir = scratch("late-delete");
+    let parent = dir.join("sub");
+    std::fs::create_dir(&parent).unwrap();
+    let local = parent.join("note.md");
+    std::fs::write(&local, b"original").unwrap();
+    let file = through(&target, &local);
+    let validate = |path: &Path| {
+        assert_eq!(fs::read(path)?, b"original");
+        std::fs::rename(&parent, dir.join("moved"))
+    };
+    let result = fs::save(
+        &file,
+        &fs::SaveOptions {
+            before_publish: Some(&validate),
+            ..Default::default()
+        },
+        |out| out.write_all(b"mine"),
+    );
+    assert!(!parent.exists());
+    assert_eq!(
+        std::fs::read(dir.join("moved/note.md")).unwrap(),
+        b"original"
+    );
+    assert!(result.is_err());
+    remote::disconnect(&target);
+}
+
+#[test]
+fn remote_commit_rechecks_symlink_destination_even_with_identical_bytes() {
+    use std::os::unix::fs::symlink;
+    let target = connect("late-link");
+    let dir = scratch("late-link");
+    let link = dir.join("current");
+    for name in ["active", "other"] {
+        std::fs::write(dir.join(name), b"original").unwrap();
+    }
+    symlink("active", &link).unwrap();
+    let file = through(&target, &link);
+    let result = fs::save(
+        &file,
+        &fs::SaveOptions {
+            before_publish: Some(&|path| {
+                assert_eq!(fs::read(path)?, b"original");
+                std::fs::remove_file(&link)?;
+                symlink("other", &link)
+            }),
+            ..Default::default()
+        },
+        |out| out.write_all(b"mine"),
+    );
+    for name in ["active", "other"] {
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"original");
+    }
+    assert!(link.is_symlink() && result.is_err());
+    remote::disconnect(&target);
+}
+
+#[test]
+fn remote_commit_second_writer_wins_without_a_stale_retry() {
+    let target = connect("overlapping-saves");
+    let dir = scratch("overlapping-saves");
+    let local = dir.join("note.md");
+    let file = through(&target, &local);
+    std::fs::write(&local, b"original").unwrap();
+    let result = fs::save(
+        &file,
+        &fs::SaveOptions {
+            before_publish: Some(&|path| {
+                fs::save(path, &Default::default(), |out| out.write_all(b"newer")).unwrap();
+                Ok(())
+            }),
+            ..Default::default()
+        },
+        |out| out.write_all(b"stale"),
+    );
+    assert!(matches!(result, Err(fs::SaveError::Changed)));
+    assert_eq!(std::fs::read(&local).unwrap(), b"newer");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    remote::disconnect(&target);
+}
+
+#[test]
+fn remote_commit_refuses_a_busy_publisher_and_rechecks_after_release() {
+    let target = connect("publisher-lock");
+    let dir = scratch("publisher-lock");
+    let local = dir.join("note.md");
+    let file = through(&target, &local);
+    std::fs::write(&local, b"original").unwrap();
+    let other = std::fs::File::open(&local).unwrap();
+    let result = fs::save(
+        &file,
+        &fs::SaveOptions {
+            // 另一进程先进入提交区。不能在这个时刻也按同一个基线提交。
+            before_publish: Some(&|_| other.try_lock().map_err(io::Error::from)),
+            ..Default::default()
+        },
+        |out| out.write_all(b"stale"),
+    );
+    assert_eq!(std::fs::read(&local).unwrap(), b"original");
+    assert!(result.is_err());
+    drop(other);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    fs::save(&file, &Default::default(), |out| out.write_all(b"new")).unwrap();
+    assert_eq!(std::fs::read(&local).unwrap(), b"new");
+    remote::disconnect(&target);
+}

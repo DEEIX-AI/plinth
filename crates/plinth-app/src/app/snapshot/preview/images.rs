@@ -17,6 +17,7 @@ fn remote_images_come_from_the_cache_and_can_be_turned_off() {
     let path = dir.join("README.md");
     std::fs::write(&path, format!("![徽章]({url})\n")).unwrap();
     let mut app = app_with(&path, false);
+    app.config.markdown_remote_images = Some(true);
     paint(&mut app);
     app.set_preview_mode(PreviewMode::Preview);
     settle(&mut app);
@@ -74,4 +75,155 @@ fn the_image_cache_drops_old_and_partial_files() {
     assert!(!dir.join("old.png").exists());
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn remote_images_require_explicit_consent() {
+    let app = blank_app(false);
+    assert!(!app.switch_on(crate::layout::Setting::RemoteImages));
+}
+
+#[test]
+fn remote_images_can_be_enabled_after_the_first_layout() {
+    use crate::app::preview::markdown::{ImageSlot, image_path};
+    let url = format!("https://example.invalid/{}/enabled", std::process::id());
+    let cached = image_path(None, &url, true).unwrap();
+    std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+    std::fs::write(&cached, LOGO).unwrap();
+    let (mut app, dir) = live_doc("md-remote-enable", &format!("![]({url})\n"));
+    let config_path = dir.join("config.json");
+    app.store.config_path = Some(config_path.clone());
+    assert!(app.preview.markdown.images.is_empty());
+
+    // The desktop settings window owns a separate App and propagates the
+    // saved preference to the already laid-out document.
+    let mut plinth = crate::plinth::Plinth::new(None, None);
+    let main = plinth.add_detached(app);
+    let settings = plinth.settings_for_test(main, SettingsPage::Images);
+    let side = crate::theme::SETTINGS_W;
+    settings.frame.renderer = Some(Renderer::offscreen_with_glyphs(
+        side,
+        side,
+        SCALE,
+        settings.palette.frame_bg,
+        shared_default_glyphs(),
+    ));
+    settings.measure_fonts();
+    settings.settings_scroll_setting_into_view(Setting::RemoteImages);
+    paint(settings);
+    click_part(settings, SettingsPart::Switch(Setting::RemoteImages));
+    assert!(settings.switch_on(Setting::RemoteImages));
+    plinth.settle_for_test();
+
+    let editor = plinth.app(main);
+    assert!(editor.config.remote_images_enabled());
+    assert!(Config::load_from(&config_path).0.remote_images_enabled());
+    paint(editor);
+    assert!(matches!(
+        editor.hits.markdown_remote_images.as_slice(),
+        [(_, plinth_typeset::RemoteImage::Loading(_))]
+    ));
+    settle(editor);
+    assert!(editor.hits.markdown_remote_images.is_empty());
+    assert!(matches!(editor.preview.markdown.images.get(&cached),
+        Some(ImageSlot::Ready { pixels, .. }) if !pixels.is_empty()
+    ));
+    assert!(editor.hits.markdown_images.iter().any(|i| i.rect.w > 0.0));
+    let _ = std::fs::remove_file(&cached);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn remote_images_open_settings_without_consent_or_source_edits() {
+    use crate::layout::Setting;
+    let source = "Before\n\n![](https://example.invalid/lake.webp)\n\nAfter";
+    let (mut app, dir) = live_doc("md-blocked-image", source);
+    shoot(&mut app, "remote-blocked");
+    let [(rect, plinth_typeset::RemoteImage::Blocked)] = app.hits.markdown_remote_images[..] else {
+        panic!("Expected one disabled remote image");
+    };
+    assert!(rect.w > 120. && rect.h >= 30.);
+    let point = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+    app.on_mouse_move(point.0, point.1);
+    settle_hover(&mut app);
+    shoot(&mut app, "remote-hover");
+    assert!(matches!(app.pointer.hover, Hover::RemoteImage(_)));
+    assert!(
+        app.hits
+            .markdown_source_buttons
+            .iter()
+            .all(|b| !b.rect.contains(point.0, point.1))
+    );
+    click(&mut app, point);
+    shoot(&mut app, "remote-settings");
+    assert!(app.settings.open && app.settings.keyboard);
+    assert_eq!(app.settings.selected, Setting::RemoteImages);
+    assert!(!app.switch_on(Setting::RemoteImages));
+    assert!(app.preview.markdown.images.is_empty());
+    assert!(app.preview.markdown.source_drawer.is_none());
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn remote_images_retry_only_the_failed_entry() {
+    use crate::app::preview::markdown::{ImageSlot, image_path};
+    let url = format!("https://example.invalid/{}/retry", std::process::id());
+    let path = image_path(None, &url, true).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, LOGO).unwrap();
+    let source = format!("before ![sample]({url}) after");
+    let (mut app, dir) = live_doc("md-retry-image", &source);
+    let mut config = app.config.clone();
+    config.markdown_remote_images = Some(true);
+    app.adopt_config(config);
+    app.preview
+        .markdown
+        .images
+        .insert_for_test(path.clone(), ImageSlot::Failed);
+    settle(&mut app);
+    shoot(&mut app, "remote-retry");
+    let [(rect, plinth_typeset::RemoteImage::Failed(ref key))] =
+        app.hits.markdown_remote_images[..]
+    else {
+        panic!("Expected retry");
+    };
+    assert_eq!(key, &path);
+    let other = dir.join("elsewhere.png");
+    app.preview
+        .markdown
+        .images
+        .insert_for_test(other.clone(), ImageSlot::Failed);
+    click(&mut app, (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5));
+    settle(&mut app);
+    assert!(app.hits.markdown_remote_images.is_empty());
+    assert!(app.hits.markdown_images.iter().any(|i| i.rect.w > 0.));
+    assert!(matches!(
+        app.preview.markdown.images.get(&other),
+        Some(ImageSlot::Failed)
+    ));
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn remote_images_block_linked_and_html_images_in_split_preview() {
+    let source = "[![Link](https://example.invalid/link.png)](https://example.invalid/)\n\n<img alt=\"Example\" src=\"https://example.invalid/inline.png\">\n";
+    let (mut app, dir) = live_doc("md-remote-split", source);
+    app.set_preview_mode(PreviewMode::Split);
+    settle(&mut app);
+    assert_eq!(app.hits.markdown_remote_images.len(), 2);
+    let rect = app.hits.markdown_remote_images[0].0;
+    let point = (rect.x + rect.w / 2., rect.y + 12.);
+    app.pointer.modifiers = command_modifiers();
+    app.on_mouse_move(point.0, point.1);
+    assert!(matches!(app.pointer.hover, Hover::MarkdownLink(_)));
+    app.pointer.modifiers = Default::default();
+    click(&mut app, point);
+    assert!(app.settings.open);
+    assert_eq!(app.settings.selected, Setting::RemoteImages);
+    assert!(app.preview.markdown.images.is_empty());
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(dir);
 }

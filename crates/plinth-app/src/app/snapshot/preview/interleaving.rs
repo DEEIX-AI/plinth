@@ -68,6 +68,86 @@ fn character_key(app: &mut App, text: &str, code: winit::keyboard::KeyCode, comm
 }
 
 #[test]
+fn live_input_waits_for_ime_and_preserves_a_concurrent_disk_edit() {
+    let (mut app, dir) = live_doc("live-save-concurrent-edit", "起");
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.auto_save = Some(plinth_config::AutoSave::AfterDelay);
+    app.config.insert_final_newline = Some(true);
+    app.focus = Focus::Editor;
+    put_caret(&mut app, "起", true);
+    let path = dir.join("LIVE.md");
+    let now = web_time::Instant::now();
+    app.on_ime(Ime::Commit("风".into()));
+    let due = app.auto_save_tick(now).unwrap();
+    app.on_ime(Ime::Preedit("le".into(), Some((2, 2))));
+    app.auto_save_tick(due);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "起");
+    app.on_ime(Ime::Commit("了".into()));
+    let next = app.auto_save_tick(due).unwrap();
+    assert!(next > due);
+    app.auto_save_tick(next);
+    app.wait_for_saves();
+    settle(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "起风了\n");
+    assert_eq!(with_caret(&app), "起风了|\n");
+    combination_matrix::assert_parsed_matches_full(&app);
+
+    app.on_ime(Ime::Commit("。".into()));
+    let due = app.auto_save_tick(next).unwrap();
+    std::fs::write(&path, "external change\n").unwrap();
+    app.auto_save_tick(due);
+    app.wait_for_saves();
+    app.save_active();
+    app.wait_for_saves();
+    assert!(app.active_conflict().is_some());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "external change\n");
+    assert_eq!(with_caret(&app), "起风了。|\n");
+}
+
+#[test]
+fn save_tidy_keeps_live_typing_on_the_same_line_during_ime_composition() {
+    use web_time::Instant;
+    use winit::keyboard::KeyCode;
+
+    let (mut app, dir) = live_doc("live-save-ime", "按");
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.insert_final_newline = Some(true);
+    app.config.auto_save = Some(plinth_config::AutoSave::AfterDelay);
+    app.focus = Focus::Editor;
+    put_caret(&mut app, "按", true);
+    let read = || std::fs::read_to_string(dir.join("LIVE.md")).unwrap();
+
+    app.on_ime(Ime::Commit("键".into()));
+    app.on_ime(Ime::Preedit("hui".into(), Some((3, 3))));
+    // Force a save during composition independently of the automatic save policy.
+    app.save_active();
+    app.wait_for_saves();
+    settle(&mut app);
+    assert_eq!(read(), "按键\n");
+    assert_eq!(app.ime.preedit, "hui");
+    assert_eq!(with_caret(&app), "按键|\n");
+
+    app.on_ime(Ime::Preedit(String::new(), None));
+    app.on_ime(Ime::Commit("会".into()));
+    character_key(&mut app, "a", KeyCode::KeyA, false);
+    let due = app.auto_save_tick(Instant::now()).unwrap();
+    app.auto_save_tick(due);
+    app.wait_for_saves();
+    assert_eq!(read(), "按键会a\n");
+    assert_eq!(with_caret(&app), "按键会a|\n");
+
+    // 删除末尾换行后再保存，取消的组字不能写入正文，后续按键仍落在上一行。
+    app.run(Command::Delete { word: false });
+    assert_eq!(doc_text(&app), "按键会a");
+    app.on_ime(Ime::Preedit("qu".into(), Some((2, 2))));
+    app.save_active();
+    app.on_ime(Ime::Preedit(String::new(), None));
+    character_key(&mut app, "b", KeyCode::KeyB, false);
+    assert_eq!(read(), "按键会a\n");
+    assert_eq!(with_caret(&app), "按键会ab|\n");
+}
+
+#[test]
 fn task_click_and_history_keep_the_real_caret_and_scroll() {
     let prefix = format!("开头\n\n{}", "上方正文\n\n".repeat(50));
     for mark in [" ", "x", "X"] {
@@ -583,6 +663,50 @@ fn burst_editing_roundtrips_history_and_matches_full_parse() {
 }
 
 #[test]
+fn matching_revisions_do_not_make_a_previous_tabs_preview_current() {
+    let dir = sample_folder("md-preview-identity");
+    let mut app = app_with(&dir, false);
+    app.editor.new_untitled_note();
+    settle(&mut app);
+    let first = app.editor.active().unwrap();
+    let (id, revision) = (first.id, first.revision);
+    assert!(app.markdown_caret_source().is_some());
+
+    // 只切换编辑器标签，保留上一帧的预览，覆盖调度器尚未运行的间隙。
+    app.editor.new_untitled_note();
+    let other = app.editor.active().unwrap();
+    assert_ne!(other.id, id);
+    assert_eq!(other.revision, revision);
+    assert_eq!(app.markdown_caret_source(), None);
+
+    settle(&mut app);
+    assert_eq!(app.markdown_caret_source(), Some(0));
+    combination_matrix::assert_parsed_matches_full(&app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn changing_line_breaks_replaces_the_preview_without_editing_the_document() {
+    let (mut app, dir) = live_doc("md-preview-options", "甲\n乙");
+    let before = app.preview.markdown.parsed_version().unwrap();
+    let revision = app.editor.active().unwrap().revision;
+    let keep = app.markdown_preserve_line_breaks();
+    app.config.markdown_preserve_line_breaks = Some(!keep);
+    settle(&mut app);
+    assert_eq!(app.editor.active().unwrap().revision, revision);
+    assert_ne!(app.preview.markdown.parsed_version(), Some(before));
+    combination_matrix::assert_parsed_matches_full(&app);
+
+    let version = app.preview.markdown.parsed_version().unwrap();
+    app.preview.markdown.invalidate_math_caches();
+    assert!(app.preview.markdown.parsed_version().is_none());
+    settle(&mut app);
+    assert_ne!(app.preview.markdown.parsed_version(), Some(version));
+    combination_matrix::assert_parsed_matches_full(&app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn delayed_parses_cannot_replace_a_newer_result_or_consume_its_request() {
     let (mut app, dir) = live_doc("md-parse-order", "旧版\n");
     let old = app.editor.active().unwrap().revision;
@@ -594,20 +718,20 @@ fn delayed_parses_cannot_replace_a_newer_result_or_consume_its_request() {
     other.strict_mode = !opts.strict_mode;
     let md = &mut app.preview.markdown;
     md.pending = Some(rev);
-    let serial = md.parse_serial;
+    let serial = md.session.parse_serial;
     md.queue_parse_result(plinth_editor::DocumentId(id.0 + 1), rev, opts, "其他文档");
     md.queue_parse_result(id, rev, other, "不同选项");
     md.queue_parse_result(id, old, opts, "旧版\n");
     app.poll_markdown();
     assert_eq!(app.preview.markdown.pending, Some(rev));
-    assert_eq!(app.preview.markdown.parse_serial, serial);
+    assert_eq!(app.preview.markdown.session.parse_serial, serial);
 
     let md = &app.preview.markdown;
     md.queue_parse_result(id, rev, opts, &doc_text(&app));
     md.queue_parse_result(id, old, opts, "旧版\n");
     app.poll_markdown();
     assert_eq!(app.preview.markdown.pending, None);
-    assert_eq!(app.preview.markdown.parse_serial, serial + 1);
+    assert_eq!(app.preview.markdown.session.parse_serial, serial + 1);
     combination_matrix::assert_parsed_matches_full(&app);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -1081,5 +1205,234 @@ fn table_source_does_not_cover_scrolled_headers_and_uses_the_menu_in_narrow_wind
         }
     }
     assert_eq!(doc_text(&app), src);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn inline_format_history_restores_the_original_selection_and_planned_landing() {
+    use plinth_core::Selection;
+    for eol in ["\n", "\r\n"] {
+        for before in [Selection::point(1), Selection::new(2, 0)] {
+            let original = format!("甲乙{eol}");
+            let (mut app, dir) = live_doc("format-selection-history", &original);
+            app.editor.active_mut().unwrap().selection = before;
+            app.live_format_pair("<u>", "</u>");
+            let formatted = doc_text(&app);
+            let after = app.editor.active().unwrap().selection;
+            assert!(
+                formatted.contains("<u>") && formatted.contains("</u>"),
+                "{formatted}"
+            );
+            app.run(Command::Undo);
+            assert_eq!(doc_text(&app), original);
+            assert_eq!(app.editor.active().unwrap().selection, before);
+            app.run(Command::Redo);
+            assert_eq!(doc_text(&app), formatted);
+            assert_eq!(app.editor.active().unwrap().selection, after);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn entering_over_a_reversed_selection_restores_its_direction_on_undo() {
+    use plinth_core::Selection;
+    for eol in ["\n", "\r\n"] {
+        let source = format!("甲乙丙丁{eol}");
+        let (mut app, dir) = live_doc("enter-direction-history", &source);
+        let before = Selection::new(3, 1);
+        app.editor.active_mut().unwrap().selection = before;
+        named_key(&mut app, NamedKey::Enter);
+        let entered = doc_text(&app);
+        let doc = app.editor.active().unwrap();
+        let after = (doc.selection, doc.paragraph_starts().to_vec());
+        assert_ne!(entered, source);
+        app.run(Command::Undo);
+        assert_eq!(doc_text(&app), source);
+        assert_eq!(app.editor.active().unwrap().selection, before);
+        app.run(Command::Redo);
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc_text(&app), entered);
+        assert_eq!(
+            (doc.selection, doc.paragraph_starts()),
+            (after.0, after.1.as_slice())
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn inline_snippet_replaces_trigger_and_restores_the_placeholder_in_one_step() {
+    use plinth_core::Selection;
+    for eol in ["\r\n", "\n"] {
+        let original = format!("首段{eol}甲/kw乙");
+        let (mut app, dir) = live_doc("snippet-history", &original);
+        put_caret(&mut app, "/kw", true);
+        let before = app.editor.active().unwrap().selection;
+        let revision = app.editor.active().unwrap().revision;
+        assert!(app.apply_snippet("上\n下$0尾", true, before.head - 3));
+        let expected = format!("首段{eol}甲上{eol}下尾乙");
+        let after = Selection::point(expected.chars().count() - 2);
+        assert_eq!(doc_text(&app), expected);
+        assert_eq!(app.editor.active().unwrap().selection, after);
+        assert_eq!(app.editor.active().unwrap().revision, revision + 1);
+        app.run(Command::Undo);
+        assert_eq!(doc_text(&app), original);
+        assert_eq!(app.editor.active().unwrap().selection, before);
+        app.run(Command::Redo);
+        assert_eq!(doc_text(&app), expected);
+        assert_eq!(app.editor.active().unwrap().selection, after);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn automatic_separator_owns_only_its_second_undo_step() {
+    use plinth_core::Selection;
+    for eol in ["\n", "\r\n"] {
+        let source = format!("正文{eol}{eol}***");
+        let raw = format!("{source}{eol}");
+        let transformed = format!("{raw}{eol}");
+        let (mut app, dir) = live_doc("rule-paragraph-history", &source);
+        put_caret(&mut app, "***", true);
+        app.start_live_editing();
+        named_key(&mut app, NamedKey::Enter);
+        let check = |app: &App, text: &str, starts: &[usize]| {
+            let doc = app.editor.active().unwrap();
+            assert_eq!(doc_text(app), text);
+            assert_eq!(doc.selection, Selection::point(text.chars().count()));
+            assert_eq!(doc.paragraph_starts(), starts);
+        };
+        check(&app, &transformed, &[transformed.len()]);
+        for (command, text) in [
+            (Command::Undo, &raw),
+            (Command::Undo, &source),
+            (Command::Redo, &raw),
+        ] {
+            app.run(command);
+            check(&app, text, &[]);
+        }
+        app.run(Command::Redo);
+        check(&app, &transformed, &[transformed.len()]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn ordinary_typing_undo_stops_at_the_paragraph_break() {
+    for eol in ["\n", "\r\n"] {
+        let source = format!("甲{eol}{eol}乙");
+        let (mut app, dir) = live_doc("typing-after-enter", &source);
+        put_caret(&mut app, "甲", true);
+        named_key(&mut app, NamedKey::Enter);
+        let entered = doc_text(&app);
+        let doc = app.editor.active().unwrap();
+        let caret = doc.selection;
+        let starts = doc.paragraph_starts().to_vec();
+        assert!(!starts.is_empty());
+        for text in ["a", "b"] {
+            app.run(Command::Insert(text.into()));
+        }
+        let typed = doc_text(&app);
+        assert!(typed.contains("ab"));
+        app.run(Command::Undo);
+        assert_eq!(doc_text(&app), entered);
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.selection, caret);
+        assert_eq!(doc.paragraph_starts(), starts);
+        app.run(Command::Undo);
+        assert_eq!(doc_text(&app), source);
+        app.run(Command::Redo);
+        app.run(Command::Redo);
+        assert_eq!(doc_text(&app), typed);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn structural_keys_defer_to_multiple_cursors() {
+    use plinth_core::Selection;
+    use winit::keyboard::Key;
+
+    let source = "甲\n乙";
+    let (mut app, dir) = live_doc("multi-structural-keys", source);
+    let cursors = vec![Selection::point(1), Selection::point(3)];
+    app.editor
+        .active_mut()
+        .unwrap()
+        .set_selections(cursors.clone(), 0);
+    for key in [
+        NamedKey::Enter,
+        NamedKey::Tab,
+        NamedKey::Backspace,
+        NamedKey::Delete,
+    ] {
+        assert!(!app.markdown_key(&Key::Named(key), false), "{key:?}");
+        assert_eq!(doc_text(&app), source);
+        assert_eq!(
+            app.editor.active().unwrap().selections(),
+            (cursors.clone(), 0)
+        );
+    }
+    named_key(&mut app, NamedKey::Enter);
+    assert_eq!(doc_text(&app), "甲\n\n乙\n");
+    assert!(app.editor.active().unwrap().has_cursors());
+    app.run(Command::Undo);
+    assert_eq!(doc_text(&app), source);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn structural_keys_leave_the_source_intact_until_ime_commit() {
+    let source = "前文\n\n```rust\n\n后文\n";
+    let (mut app, dir) = live_doc("ime-fence-enter", source);
+    put_caret(&mut app, "```rust", true);
+    let before = app.editor.active().unwrap().selection;
+    app.on_ime(Ime::Preedit("kong".into(), Some((4, 4))));
+    for key in [
+        NamedKey::Enter,
+        NamedKey::Tab,
+        NamedKey::Backspace,
+        NamedKey::Delete,
+    ] {
+        named_key(&mut app, key);
+        assert_eq!(doc_text(&app), source, "{key:?}");
+        assert_eq!(app.editor.active().unwrap().selection, before);
+    }
+    app.on_ime(Ime::Commit("空".into()));
+    assert_eq!(doc_text(&app), source.replace("rust", "rust空"));
+    app.run(Command::Undo);
+    assert_eq!(doc_text(&app), source);
+
+    // 取消组字后下一个真实回车仍应触发围栏补全。
+    app.on_ime(Ime::Preedit("qu".into(), Some((2, 2))));
+    app.on_ime(Ime::Preedit(String::new(), None));
+    named_key(&mut app, NamedKey::Enter);
+    assert_eq!(with_caret(&app), "前文\n\n```rust\n|\n```\n\n后文\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn html_image_resize_preserves_unicode_spacing_and_undo_restores_the_caret() {
+    let dir = sample_folder("md-resize-unicode");
+    let path = dir.join("images.md");
+    let png = plinth_editor::paste::encode_png(48, 40, &[100; 48 * 40 * 4]).unwrap();
+    std::fs::write(dir.join("a.png"), png).unwrap();
+    // A standalone malformed tag is literal Markdown. An HTML block exposes it to the menu.
+    let source = "前文\n\n<p><img src=\"a.png\" alt=\"示例\" /　></p>\n\n后文\n";
+    std::fs::write(&path, source).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    put_caret(&mut app, "后文", true);
+    app.preview.markdown.menu_image = Some(app.hits.markdown_images[0]);
+    app.resize_image_to(50);
+    assert_eq!(
+        doc_text(&app),
+        source.replace(" /　>", " width=\"50%\" /　>")
+    );
+    app.run(Command::Undo);
+    assert_eq!(with_caret(&app), source.replace("后文", "后文|"));
     std::fs::remove_dir_all(dir).unwrap();
 }

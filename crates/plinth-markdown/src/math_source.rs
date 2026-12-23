@@ -107,6 +107,22 @@ pub(super) fn filter_math_event<'a>(
     }
 }
 
+// A single-dollar pair can join a prefix price to a suffix price across
+// cells. Prefer the column boundary for numeric amounts only. Code, escaped
+// pipes, absolute values and expressions such as $a | b$ stay protected.
+fn price_columns(source: &str) -> bool {
+    let Some((left, right)) = source.split_once('|') else {
+        return false;
+    };
+    let amount = |s: &str| {
+        let s = s.trim();
+        s.starts_with(|c: char| c.is_ascii_digit())
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b','))
+    };
+    left.strip_prefix('$').is_some_and(amount) && right.strip_suffix('$').is_some_and(amount)
+}
+
 fn line_table_spans(line: &str, options: Options, single_dollar: bool) -> Vec<Range<usize>> {
     if !line.contains('|') || !line.contains(['$', '`']) {
         return Vec::new();
@@ -115,11 +131,13 @@ fn line_table_spans(line: &str, options: Options, single_dollar: bool) -> Vec<Ra
         .into_offset_iter()
         .filter_map(|(event, range)| {
             let event = filter_math_event(event, &range, line, single_dollar);
-            (matches!(
-                event,
-                Event::InlineMath(_) | Event::DisplayMath(_) | Event::Code(_)
-            ) && line[range.clone()].contains('|'))
-            .then_some(range)
+            let source = &line[range.clone()];
+            let protect = match event {
+                Event::InlineMath(_) => !price_columns(source),
+                Event::DisplayMath(_) | Event::Code(_) => true,
+                _ => false,
+            };
+            (protect && source.contains('|')).then_some(range)
         })
         .collect()
 }

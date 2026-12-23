@@ -272,3 +272,106 @@ fn cut_and_paste_in_the_tree_moves_the_selection_once() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn consistency_delete_rechecks_same_stamp_bytes_and_still_finishes_stable_siblings() {
+    use winit::keyboard::{Key, NamedKey};
+    for permanent in [true, false] {
+        let (mut app, a, b) = attached_workspace(if permanent {
+            "delete-bytes"
+        } else {
+            "trash-bytes"
+        });
+        app.config.confirm_delete = Some(true);
+        app.config.trash_destination = Some(plinth_config::TrashDestination::WorkspaceTrash);
+        let changed = b.join("note.md");
+        let stable = a.join("note.md");
+        let stamp = changed.metadata().unwrap().modified().unwrap();
+        app.ask_delete_all(vec![stable.clone(), changed.clone()], permanent);
+        assert!(app.overlays.alert.is_some());
+        std::fs::write(&changed, "p2needle\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&changed)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+        assert!(!stable.exists());
+        assert_eq!(
+            std::fs::read(&changed).ok().as_deref(),
+            Some(b"p2needle\n".as_slice())
+        );
+        assert!(!b.join(".trash/note.md").exists());
+        assert!(
+            app.notice
+                .text
+                .as_deref()
+                .is_some_and(|s| s.contains("note.md"))
+        );
+    }
+}
+
+#[test]
+fn consistency_workspace_trash_does_not_move_a_later_replacement() {
+    use winit::keyboard::{Key, NamedKey};
+    let (mut app, a, _) = attached_workspace("trash-replace");
+    app.config.confirm_delete = Some(true);
+    app.config.trash_destination = Some(plinth_config::TrashDestination::WorkspaceTrash);
+    let target = a.join("note.md");
+    app.ask_delete(&target);
+    std::fs::rename(&target, a.join("prior.md")).unwrap();
+    std::fs::write(&target, "replacement").unwrap();
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert_eq!(
+        std::fs::read(&target).ok().as_deref(),
+        Some(b"replacement".as_slice())
+    );
+    assert!(!a.join(".trash/note.md").exists());
+}
+
+#[test]
+fn consistency_permanent_folder_delete_rechecks_nested_changes() {
+    use winit::keyboard::{Key, NamedKey};
+    let (mut app, a, _) = attached_workspace("delete-changed-child");
+    let folder = a.join("folder");
+    let file = folder.join("sub/note.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "previous").unwrap();
+    app.ask_delete_all(vec![folder], true);
+    std::fs::write(&file, "new data").unwrap();
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert_eq!(
+        std::fs::read(&file).ok().as_deref(),
+        Some(b"new data".as_slice())
+    );
+}
+
+#[test]
+fn consistency_delete_skips_the_folder_containing_a_new_draft() {
+    use winit::keyboard::{Key, NamedKey};
+    let (mut app, a, _) = attached_workspace("delete-dirty-child");
+    let folder = a.join("drafts");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("note.md");
+    std::fs::write(&path, "prior").unwrap();
+    app.open_path(&path);
+    app.ask_delete_all(vec![folder], true);
+    app.run(plinth_editor::Command::Insert("draft ".into()));
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert_eq!(
+        std::fs::read(&path).ok().as_deref(),
+        Some(b"prior".as_slice())
+    );
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        "draft prior"
+    );
+}

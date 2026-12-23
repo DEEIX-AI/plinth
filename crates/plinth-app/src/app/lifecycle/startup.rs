@@ -226,6 +226,8 @@ impl App {
             disk: crate::app::workspace::DiskState {
                 watcher: None,
                 extra_watchers: Vec::new(),
+                #[cfg(not(target_arch = "wasm32"))]
+                single_watch: None,
                 solo: false,
                 open_alone: None,
                 changes_due: None,
@@ -241,6 +243,7 @@ impl App {
                 commands: Vec::new(),
                 closed: Vec::new(),
                 local_history_root: None,
+                recent_snapshots: Default::default(),
             },
             pending_chord: None,
             taps: Default::default(),
@@ -256,6 +259,7 @@ impl App {
                 system_icons: crate::app::file_icons::SystemIcons::new(),
                 renderer: None,
                 next_frame: None,
+                resize_wrap: None,
                 #[cfg(any(target_os = "macos", windows))]
                 display_link: None,
                 frame_interval: Duration::from_micros(16_667),
@@ -305,7 +309,7 @@ impl App {
     pub(super) fn install_system_hooks(&mut self) {
         // 其他平台：以 AppImage 运行或由安装包安装时由应用自行更新（`updates.rs`），
         // 结果同样交给应用层。
-        self.sync_update_channel();
+        self.sync_update_settings();
         #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
         if let Some(proxy) = self
             .link

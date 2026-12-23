@@ -1,6 +1,7 @@
 //! 各区域的点击：全局搜索面板、设置浮层、快速打开、输入框、文件树、编辑区。
 
 use super::*;
+use crate::layout::Setting;
 
 impl App {
     /// 处理设置浮层打开时的点击。
@@ -69,7 +70,23 @@ impl App {
             self.cancel_key_edit();
         }
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
-        if editing.is_some() && part != editing.map(SettingsPart::Field) {
+        if editing == Some(Setting::ImageFolder)
+            && matches!(part, Some(SettingsPart::Action(Setting::ImageBrowse)))
+        {
+            // Opening or cancelling the native dialog must not commit the field on blur.
+            self.settings_open_menu(Setting::ImageBrowse);
+            return;
+        }
+        if editing == Some(Setting::ImageFolder)
+            && matches!(
+                part,
+                Some(SettingsPart::Action(
+                    Setting::ImageBase(_) | Setting::ImageScope
+                ))
+            )
+        {
+            self.settings_cancel_field();
+        } else if editing.is_some() && part != editing.map(SettingsPart::Field) {
             self.settings_leave_field();
         }
         let studio_editing = self
@@ -585,7 +602,12 @@ impl App {
             if command || shift {
                 return;
             }
-            if self.notebook_sidebar() {
+            if self.window.standalone_doc {
+                if let Some(ws) = self.sidebar_tree_mut() {
+                    ws.select(None);
+                }
+                self.request_redraw();
+            } else if self.notebook_sidebar() {
                 self.return_to_new_tab();
             } else if let Some(ws) = &mut self.editor.workspace {
                 ws.select(None);
@@ -602,7 +624,7 @@ impl App {
         let count = self.click_count(x, y);
         let sticky = self.tree_sticky_at(y).map(|s| s.level);
         let segment = self.tree_segment_at(index, x);
-        let Some(ws) = &mut self.editor.workspace else {
+        let Some(ws) = self.sidebar_tree_mut() else {
             return;
         };
         if command {

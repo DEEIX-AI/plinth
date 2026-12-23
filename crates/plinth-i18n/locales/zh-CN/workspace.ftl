@@ -143,8 +143,7 @@ workspace-hide-from-list = 从列表中移除
 workspace-hidden-toast = 已从工作区列表移除「{ $name }」（本地文件未受影响）
 workspace-icloud-online-only = 仅存于 iCloud，打开时下载
 workspace-icloud-downloading = 正在从 iCloud 下载
-workspace-icloud-uploading = 正在上传到 iCloud
-workspace-icloud-error = iCloud 同步遇到问题
+workspace-icloud-upload-issue = iCloud 未能上传「{ $name }」，请在访达中查看。
 workspace-library-create-failed = 无法新建笔记：{ $error }
 workspace-start-open-folder = 打开…
 workspace-start-empty = 暂无最近项目
@@ -299,7 +298,12 @@ workspace-tip-all-tabs = 全部标签
 ## 状态栏
 
 workspace-status-spaces = 空格：{ $size }
+workspace-update-downloading = 下载中
 workspace-status-update = 更新
+workspace-update-restart-tip = 重启以完成更新 · v{ $version }
+workspace-update-restarting = 正在准备重启…
+workspace-update-save-first = 无法重启，请先处理「{ $name }」的未保存更改或文件冲突。
+workspace-update-restart-failed = 未能重启。请稍后重试，或退出 Plinth 完成更新。
 workspace-status-update-verifying = 验证中
 workspace-status-update-restart = 重新启动
 workspace-status-update-retry = 重试
@@ -426,6 +430,7 @@ workspace-saved = 已保存 { $name }
 workspace-drop-to-open = 将文件或目录拖到窗口中即可打开
 workspace-picker-unavailable = 系统中无可用的选择面板。请安装 xdg-desktop-portal，或将文件、目录拖到窗口中打开
 workspace-picker-failed = 无法打开选择面板：{ $error }
+workspace-switch-folder-changed = 目标文件夹已更改，已取消切换。
 workspace-open-folder-failed = 无法打开目录「{ $name }」：{ $error }
 workspace-recent-missing = 未找到「{ $path }」，已从最近列表中移除
 workspace-folder-missing = 未找到「{ $path }」
@@ -438,7 +443,6 @@ workspace-disk-conflicts = { $names } 已被其他程序修改，与未保存的
 
 ## 关闭
 
-workspace-notebook-switch-unsaved = 无法切换文档，请先保存「{ $name }」。
 workspace-close-save-one = 要保存对「{ $name }」的修改吗？
 workspace-close-save-detail = 不保存将丢失所做的修改。
 workspace-close-save = 保存
@@ -460,6 +464,7 @@ workspace-stdin-truncated = 仅读取了标准输入的前 { $size } MB
 workspace-backup-locked = 此目录已在另一个 Plinth 窗口中打开，此窗口未保存的修改不会自动备份
 workspace-backup-unreadable = 部分草稿无法恢复，请检查以下备份文件 { $paths }。
 workspace-backup-interrupted = 备份任务中断，写入结果未确认。
+workspace-backup-unavailable = 无法备份最新草稿。请保留当前标签，尝试另存一份。
 workspace-backup-failed = 无法备份未保存的修改：{ $error }
 workspace-notebook-more-folders = 更多文件夹…
 workspace-search-scope-name = 文件名
@@ -489,7 +494,7 @@ properties-conversion-resets = 需要重置值
 
 workspace-reload-all-detail = 有 { $count } 个文件包含未保存的修改。重新加载会放弃这些修改。
 workspace-reload-all-discard = 放弃修改并重新加载
-workspace-save-all-conflicts = 有 { $count } 个文件存在磁盘冲突，请处理冲突后再保存。
+workspace-save-all-conflicts = 已跳过 { $count } 个磁盘内容有冲突或原件已移走的文件，请确认后再保存。
 
 workspace-picker-path-not-found = 该路径下没有文件
 
@@ -534,21 +539,6 @@ workspace-drop-file-ask = 要将「{ $name }」作为相对链接插入还是直
 workspace-drop-file-ask-detail = 可在「设置 → 工作区 → 向正文拖入普通文件」中修改默认行为。
 workspace-drop-file-insert-link = 插入相对链接
 workspace-drop-file-open = 直接打开
-
-workspace-unused-images-no-scope = 请先打开工作区文件夹或已保存的 Markdown 笔记
-workspace-unused-images-incomplete = 无法完整读取笔记、目录或图片，已停止清理。请检查文件权限、云端文件下载状态和笔记编码后重试。
-workspace-unused-image-changed = 图片已变化，已保留该文件。
-workspace-unused-images-changed = 图片引用或清理范围已变化，本次未清理。请重新扫描。
-workspace-unused-images-none = 未发现未被引用的本地图片
-workspace-unused-images-none-skipped-shared = 未发现可安全清理的图片（已跳过共用附件目录中的 { $count } 张图片以避免误删）
-workspace-unused-images-skipped-shared-note = 已跳过共用附件目录中的 { $count } 张图片以避免误删。
-workspace-unused-images-confirm = 要将 { $count } 张未使用的本地图片移到废纸篓吗？
-workspace-unused-images-workspace-confirm = 要将 { $count } 张未使用的本地图片移到工作区 .trash/ 吗？
-workspace-unused-images-detail = 仅清理扫描目录内的图片。若其他目录的笔记也在用这些图片，请取消清理。
-    共计 { $size }
-
-    { $list }
-workspace-unused-images-more = 另有 { $count } 张
 
 workspace-picker-themes = { $count } 个主题
 workspace-picker-themes-placeholder = 输入主题名称…

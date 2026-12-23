@@ -149,8 +149,7 @@ workspace-hide-from-list = Remove from List
 workspace-hidden-toast = Removed “{ $name }” from the workspace list (local files untouched)
 workspace-icloud-online-only = In iCloud only. Downloads when opened.
 workspace-icloud-downloading = Downloading from iCloud
-workspace-icloud-uploading = Uploading to iCloud
-workspace-icloud-error = iCloud sync needs attention
+workspace-icloud-upload-issue = iCloud couldn’t upload “{ $name }”. Check its status in Finder.
 workspace-library-create-failed = Could not create the note: { $error }
 workspace-start-open-folder = Open…
 workspace-start-empty = No recent items
@@ -371,7 +370,12 @@ workspace-tip-all-tabs = All Tabs
 ## Status bar
 
 workspace-status-spaces = Spaces: { $size }
+workspace-update-downloading = Downloading
 workspace-status-update = Update
+workspace-update-restart-tip = Restart to finish updating · v{ $version }
+workspace-update-restarting = Preparing to restart…
+workspace-update-save-first = Resolve unsaved changes or file conflicts in “{ $name }” before restarting.
+workspace-update-restart-failed = Couldn’t restart. Try again later or quit Plinth to finish updating.
 workspace-status-update-verifying = Verifying
 workspace-status-update-restart = Restart
 workspace-status-update-retry = Retry
@@ -523,6 +527,7 @@ workspace-saved = Saved { $name }
 workspace-drop-to-open = Drag a file or folder into the window to open it
 workspace-picker-unavailable = No file chooser is available. Install xdg-desktop-portal, or drag files and folders into the window to open them
 workspace-picker-failed = Couldn’t open the file chooser: { $error }
+workspace-switch-folder-changed = The destination folder changed. The current window was kept open.
 workspace-open-folder-failed = Couldn’t open folder “{ $name }”: { $error }
 workspace-recent-missing = Couldn’t find “{ $path }”; removed it from the recent list
 workspace-folder-missing = Couldn’t find “{ $path }”
@@ -535,7 +540,6 @@ workspace-disk-conflicts = { $names } changed on disk and conflict with unsaved 
 
 ## Closing
 
-workspace-notebook-switch-unsaved = Could not switch documents. Save “{ $name }” first.
 workspace-close-save-one = Do you want to save the changes you made to “{ $name }”?
 workspace-close-save-detail = Your changes will be lost if you don’t save them.
 workspace-close-save = Save
@@ -563,6 +567,7 @@ workspace-stdin-truncated = Only the first { $size } MB of standard input was re
 workspace-backup-locked = This folder is open in another Plinth window; unsaved changes in this window won’t be backed up automatically
 workspace-backup-unreadable = Some drafts could not be restored. Check the backup files at { $paths }.
 workspace-backup-interrupted = The backup task stopped before confirming the write.
+workspace-backup-unavailable = The draft backup is unavailable. Keep the tab open and try saving a copy.
 workspace-backup-failed = Couldn’t back up unsaved changes: { $error }
 workspace-notebook-more-folders = More Folders…
 workspace-search-scope-name = File name
@@ -596,7 +601,7 @@ properties-conversion-resets = Requires resetting the value
 
 workspace-reload-all-detail = { $count } open files have unsaved changes. Reloading will discard those changes.
 workspace-reload-all-discard = Discard Changes and Reload
-workspace-save-all-conflicts = { $count } files have conflicts. Resolve them before saving.
+workspace-save-all-conflicts = Skipped { $count } files because they changed or are missing on disk. Review them before saving.
 
 workspace-picker-path-not-found = The file does not exist at that path
 
@@ -645,33 +650,6 @@ workspace-drop-file-ask = Insert “{ $name }” as a link or open it?
 workspace-drop-file-ask-detail = You can change the default behavior in Settings → Workspace → Dropping Files Into Prose.
 workspace-drop-file-insert-link = Insert Relative Link
 workspace-drop-file-open = Open File
-
-workspace-unused-images-no-scope = Open a workspace folder or saved Markdown note first
-workspace-unused-images-incomplete = Some notes, folders or images could not be read. Cleanup stopped. Check permissions, offline files and text encoding, then try again.
-workspace-unused-image-changed = The image changed. It was left in place.
-workspace-unused-images-changed = The list of unused images or the workspace changed. No images were removed. Scan again.
-workspace-unused-images-none = No unused local images found
-workspace-unused-images-none-skipped-shared = No safely removable images found ({ $count ->
-        [one] { $count } image
-       *[other] { $count } images
-    } in shared attachment folders skipped to prevent accidental deletion)
-workspace-unused-images-skipped-shared-note = Skipped { $count ->
-        [one] { $count } image
-       *[other] { $count } images
-    } in shared attachment folders to prevent accidental deletion.
-workspace-unused-images-confirm = Move { $count ->
-        [one] { $count } unused image
-       *[other] { $count } unused images
-    } to Trash?
-workspace-unused-images-workspace-confirm = Move { $count ->
-        [one] { $count } unused image
-       *[other] { $count } unused images
-    } to the workspace .trash/ folder?
-workspace-unused-images-detail = Only images in the scanned folder will be moved. Cancel if notes elsewhere also use these images.
-    Total size: { $size }
-
-    { $list }
-workspace-unused-images-more = and { $count } more
 
 workspace-picker-themes = { $count ->
         [one] { $count } theme

@@ -7,6 +7,55 @@ use super::*;
 use crate::plinth::{ExternalOpenPlan, Plinth};
 
 #[test]
+fn auto_save_settings_round_trip_as_independent_switches() {
+    use plinth_config::Config;
+    let root = sample_folder("save-mode");
+    let path = root.join("config.json");
+    let mut app = app_with(&root, false);
+    app.store.config_path = Some(path.clone());
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(520.0, 825.0, SCALE);
+    app.open_settings_page(Some(SettingsPage::Files));
+    shoot(&mut app, "autosave-settings-narrow");
+    let layout = app.settings_layout();
+    for option in [Setting::AutoSave, Setting::SaveOnSwitch] {
+        let row = layout.row(option).unwrap();
+        assert!(row.text.right() <= row.control.x || row.text.bottom() <= row.control.y);
+        assert!(row.control.right() <= row.row.right());
+    }
+    assert!(t!("settings-auto-save-desc").contains("15"));
+    assert_ne!(t!("settings-save-on-switch"), "settings-save-on-switch");
+    assert!(app.switch_on(Setting::AutoSave));
+    assert!(!app.switch_on(Setting::SaveOnSwitch));
+    for (switch, idle, on_change) in [
+        (Setting::SaveOnSwitch, true, true),
+        (Setting::AutoSave, false, true),
+        (Setting::SaveOnSwitch, false, false),
+        (Setting::AutoSave, true, false),
+    ] {
+        click_part(&mut app, SettingsPart::Switch(switch));
+        assert_eq!(app.switch_on(Setting::AutoSave), idle);
+        assert_eq!(app.switch_on(Setting::SaveOnSwitch), on_change);
+        let (config, problems) = Config::load_from(&path);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config.save_after_idle(), idle);
+        assert_eq!(config.save_on_switch(), on_change);
+        assert!(!config.legacy_focus_save());
+    }
+}
+
+#[test]
+#[ignore = "Uses the process-wide UI locale for a separate snapshot run"]
+fn english_narrow_save_policy() {
+    plinth_i18n::set_locale(plinth_i18n::Locale::EnUs);
+    auto_save_settings_round_trip_as_independent_switches();
+}
+
+#[test]
 fn about_shows_build_and_product_links_and_keeps_diagnostics_searchable() {
     for dark in [false, true] {
         let mut app = blank_app(dark);
@@ -50,6 +99,15 @@ fn about_shows_build_and_product_links_and_keeps_diagnostics_searchable() {
                 .starts_with("https://docs.plinthwrite.com/")
         );
         shoot(&mut app, if dark { "about-dark" } else { "about-light" });
+        let area = app.settings_value_area(&layout, Setting::Version).unwrap();
+        let version = app.settings_copy_text(Setting::Version).unwrap();
+        let renderer = app.frame.renderer.as_ref().unwrap();
+        let width = renderer.measure(plinth_render::FontKind::Ui, app.fonts.ui, &version);
+        assert!(area.w >= width + crate::layout::LINK_ICON_W + crate::layout::VALUE_PADDING);
+        if dark {
+            click(&mut app, (area.x + 1.0, area.y + area.h / 2.0));
+            assert_eq!(app.clipboard.text(), Some(crate::layout::version_label()));
+        }
         if !dark {
             for (page, name) in [
                 (SettingsPage::Interface, "interface"),
@@ -274,6 +332,9 @@ fn developer_mode_switch_is_searchable_and_updates_the_editor() {
     ));
     settings.measure_fonts();
     let item = Setting::DeveloperMode;
+    let guides = Setting::MarkdownLayoutGuides;
+    assert!(settings.setting_dimmed(guides));
+    assert!(Setting::found("Markdown", settings.settings_modules()).contains(&guides));
     assert!(Setting::found("FPS", settings.settings_modules()).contains(&item));
     assert!(!settings.switch_on(item));
     for enabled in [true, false] {
@@ -282,11 +343,23 @@ fn developer_mode_switch_is_searchable_and_updates_the_editor() {
         paint(settings);
         click_part(settings, SettingsPart::Switch(item));
         assert_eq!(settings.switch_on(item), enabled);
+        assert_eq!(settings.setting_dimmed(guides), !enabled);
+        if enabled {
+            settings.settings_scroll_setting_into_view(guides);
+            paint(settings);
+            click_part(settings, SettingsPart::Switch(guides));
+            assert!(settings.switch_on(guides));
+        }
         assert!(settings.performance_bounds().is_none());
         plinth.settle_for_test();
         let editor = plinth.app(main);
         editor.redraw();
         assert_eq!(editor.frame.monitor.is_some(), enabled);
+        assert_eq!(editor.config.ui_markdown_layout_guides, Some(true));
+        assert_eq!(
+            Config::load_from(&path).0.ui_markdown_layout_guides,
+            Some(true)
+        );
         assert_eq!(Config::load_from(&path).0.ui_developer_mode, Some(enabled));
         if enabled {
             shoot(editor, "developer-mode-editor");
@@ -307,6 +380,7 @@ fn export_preset_navigation_stays_in_the_detail_page_and_returns_to_its_button()
             SettingsPart::Action(Setting::ExportPresetsManager),
         );
         assert_eq!(app.settings.selected, Setting::ExportSubpagePreset);
+        assert!(app.settings_layout().header_is_beta());
         press(&mut app, key);
         assert_eq!(app.settings.selected, Setting::ExportSubpageName);
         for _ in 0..15 {

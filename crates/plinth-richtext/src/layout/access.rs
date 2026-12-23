@@ -269,33 +269,42 @@ impl Laid {
         self.chars
     }
 
-    /// 原文的行和预览滚动位置的对应点：文首、各块的开头、文末（原文共 `total` 行），行号和
-    /// 位置都递增。
-    ///
-    /// 两点之间按比例算。
-    fn sync_points(&self, total: usize) -> Vec<(f32, f32)> {
-        let mut points = vec![(0.0, 0.0)];
-        for (line, top) in self.lines.iter().zip(&self.tops) {
-            let (line, y) = (*line as f32, self.pad + top);
-            if points.last().is_some_and(|&(l, py)| line > l && y >= py) {
-                points.push((line, y));
-            }
-        }
-        let end = (total.max(1) as f32, self.height + self.pad * 2.0);
-        if points.last().is_some_and(|&(l, y)| end.0 > l && end.1 >= y) {
-            points.push(end);
-        }
-        points
+    /// 行号与块顶位置均单调不减。只取夹住目标的两个同步点，避免滚动时
+    /// 逐帧分配整篇坐标表。多个块对应同一行时使用第一个块，首行固定为原点。
+    fn sync_position(&self, at: f32, total: usize, inverse: bool) -> f32 {
+        let n = self.lines.len().min(self.tops.len());
+        let lines = &self.lines[..n];
+        let split = if inverse {
+            self.tops[..n].partition_point(|&top| self.pad + top <= at)
+        } else {
+            lines.partition_point(|&line| line as f32 <= at)
+        };
+        let line = lines[..split].last().map_or(0.0, |&l| l as f32);
+        let prev = if line == 0.0 {
+            (0.0, 0.0)
+        } else {
+            let first = lines[..split].partition_point(|&l| (l as f32) < line);
+            (line, self.pad + self.tops[first])
+        };
+        let next = lines.partition_point(|&l| l as f32 <= line);
+        let end = if next < n {
+            (lines[next] as f32, self.pad + self.tops[next])
+        } else if total.max(1) as f32 > line {
+            (total.max(1) as f32, self.height())
+        } else {
+            prev
+        };
+        interpolate(&[prev, end], at, inverse)
     }
 
     /// 原文第 `line` 行（可以是小数）对应的预览滚动位置。
     pub fn y_of_line(&self, line: f32, total: usize) -> f32 {
-        interpolate(&self.sync_points(total), line, false)
+        self.sync_position(line, total, false)
     }
 
     /// 预览滚到 `y` 时对应原文的第几行（小数）。
     pub fn line_of_y(&self, y: f32, total: usize) -> f32 {
-        interpolate(&self.sync_points(total), y, true)
+        self.sync_position(y, total, true)
     }
 
     /// 正文一栏的宽度（逻辑像素）。

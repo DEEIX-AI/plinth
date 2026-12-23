@@ -39,6 +39,7 @@ use animation::{
     TREE_ANIMATION,
 };
 pub(crate) use diff::{DIFF_TEXT_PAD, DiffParts, DiffTarget, HunkKind, diff_parts};
+pub(crate) use editor::conflict::ReviewState;
 pub use editor::conflict::{ConflictAction, DeletedAction, OverwriteChoice};
 pub use editor::editing::BraceKey;
 pub use editor::folding::FoldMotion;
@@ -49,7 +50,7 @@ pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
 pub use hits::TreeRowAction;
 pub(crate) use input::context_menu::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
-    PopupRow, WorkspaceMenuIcon, folder_rows,
+    PopupRow, WorkspaceMenuIcon, draw_callout_menu_icon, folder_rows,
 };
 pub use input::context_menu::{
     ContextMenu, MenuButton, MenuCommand, MenuEntry, MenuTarget, TableMenuKind,
@@ -78,7 +79,7 @@ pub(crate) use settings::shortcuts::KeyEdit;
 pub use settings::{DefaultMarkdownStatus, DialogCache, SettingsState};
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
-pub use status::status_bar::{StatusItem, indent_label};
+pub use status::status_bar::{StatusItem, WindowUpdate, indent_label};
 #[allow(unused_imports)]
 pub use workspace::file_drop::DropZone;
 pub use workspace::files::{Pick, PlaceholderAction, TabBar, TabHit};
@@ -139,6 +140,10 @@ use crate::view;
 /// 后台线程和系统回调（面板、菜单、提示框）送回事件循环的事件。
 #[derive(Debug)]
 pub enum UserEvent {
+    #[cfg(target_os = "macos")]
+    QuickLookReport(u64, String),
+    #[cfg(target_os = "macos")]
+    QuickLookChoice(u64, usize),
     #[cfg(not(target_arch = "wasm32"))]
     FontTransfer(crate::font_library::Change),
     /// 用户主题目录有变化。
@@ -234,14 +239,19 @@ pub enum UserEvent {
     /// An action chosen from the macOS menu bar.
     #[cfg(target_os = "macos")]
     DesktopMenuAction(crate::keymap::Action),
-    /// 已读取待永久删除条目的身份，可以请求确认。
-    PermanentDeleteReady(Result<input::context_menu::DeletePlan, (PathBuf, std::io::Error)>),
+    /// 已读取待删除条目的版本，可以请求确认。
+    DeletePlanReady(Result<input::context_menu::DeletePlan, (PathBuf, std::io::Error)>),
     /// 已确认的删除计划，以及是否勾选了「不再询问」。
     Delete(input::context_menu::DeletePlan, bool),
-    /// 用户确认清理后，按原扫描范围重新核对候选。
-    ConfirmUnusedImages(std::sync::Arc<workspace::unused_images::CleanupPlan>),
-    /// 后台扫描完成，回到界面线程核对草稿版本。
-    UnusedImagesScanned(Box<workspace::unused_images::ScanResult>),
+    /// 完成恢复目录扫描，等待用户确认。
+    #[cfg(not(target_arch = "wasm32"))]
+    RecoveryScanned(Box<std::io::Result<lifecycle::recovery::Plan>>),
+    /// 用户确认本次预览中的副本。
+    #[cfg(not(target_arch = "wasm32"))]
+    ConfirmRecoveryCleanup(std::sync::Arc<lifecycle::recovery::Plan>),
+    /// 系统废纸篓处理结果。
+    #[cfg(not(target_arch = "wasm32"))]
+    RecoveryCleaned(lifecycle::recovery::Report),
     /// 用户确认切换更新通道（如从测试版切回稳定版）。
     ConfirmUpdateChannel(plinth_config::UpdateChannel),
     /// macOS 检测到需要手动覆盖安装的正式版退回目标。
@@ -286,9 +296,9 @@ pub enum UserEvent {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     NewWindow,
     /// 保存磁盘上已被修改的文档时，提示框上选择了是否覆盖。
-    Overwrite(DocumentId, OverwriteChoice),
+    Overwrite(Arc<plinth_editor::SaveConfirmation>, OverwriteChoice),
     /// 确认重建已从磁盘删除的文件。
-    RecreateDeleted(DocumentId),
+    RecreateDeleted(Arc<plinth_editor::SaveConfirmation>),
     /// 用户确认放弃未保存的修改，按指定编码重新打开文档。
     ReopenEncoding(DocumentId, plinth_editor::Encoding),
     /// 后台完成了一张图片的解码，或一个 SVG 的绘制。
@@ -375,7 +385,7 @@ pub enum UserEvent {
     BaseCoverDecoded,
     /// Markdown 英文拼写候选扫描已在后台完成。
     SpellScanned,
-    /// 粘贴内容中的网络图片已在后台完成本地化。
+    /// 一张粘贴的网络图片已结束下载，等待复核文档和保存位置。
     #[cfg_attr(any(target_arch = "wasm32", test), allow(dead_code))]
     PasteImagesLocalized,
     /// 后台已保存一个大文件。
@@ -399,6 +409,15 @@ pub enum UserEvent {
 pub enum PromptKind {
     /// 跳转到行（`⌃G`）。
     GoTo,
+    /// A clipboard image held until the name is confirmed.
+    ImageName {
+        png: std::sync::Arc<[u8]>,
+        doc_id: plinth_editor::DocumentId,
+        revision: u64,
+        selection: plinth_core::Selection,
+        document: PathBuf,
+        folder: PathBuf,
+    },
 }
 
 impl App {
@@ -537,6 +556,8 @@ pub enum Hover {
     DocAction(workspace::doc_chrome::DocActionButton),
     /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
     MarkdownLink(usize),
+    /// A settings or retry action for an unavailable remote image.
+    RemoteImage(usize),
     /// 链接地址补全列表的第几行。
     Suggest(usize),
     /// 格式工具栏中的按钮。
@@ -633,6 +654,7 @@ impl Hover {
                         | StatusItem::Zoom
                         | StatusItem::Backlinks,
                 )
+                | Hover::Start(StartAction::Update(_))
                 | Hover::TreeMore
                 | Hover::TreeRowAction(..)
                 | Hover::CloudBadge(_)
@@ -655,11 +677,14 @@ impl Hover {
                         | workspace::notebook::SidebarTarget::TreeMenu
                         | workspace::notebook::SidebarTarget::ViewModeToggle
                         | workspace::notebook::SidebarTarget::MoreFolders
+                        | workspace::notebook::SidebarTarget::OpenFolder
+                        | workspace::notebook::SidebarTarget::Update(_)
                         | workspace::notebook::SidebarTarget::Settings
                 )
                 | Hover::Outline(OutlineTarget::Pin)
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownLinkText(_)
+                | Hover::RemoteImage(_)
                 | Hover::SourceButton(_)
                 | Hover::Search(_)
                 | Hover::Panel(
@@ -678,6 +703,12 @@ impl Hover {
                         | DiffTarget::Next
                         | DiffTarget::Layout
                         | DiffTarget::Collapse
+                        | DiffTarget::Resolve(
+                            _,
+                            ConflictAction::TakeDisk
+                                | ConflictAction::KeepBoth
+                                | ConflictAction::KeepMine
+                        )
                 )
         )
     }
@@ -1039,6 +1070,10 @@ impl App {
     /// 文件树的可见行变化后都会请求重绘：其中尚未读取的目录在此交给后台（[`App::fetch_tree`]）。
     /// 标记画面为脏，下一帧完整重绘，并使底层静态快照失效。
     pub(crate) fn request_redraw(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tasks.sync_guard.is_some() {
+            self.refresh_sync_guard();
+        }
         self.frame.dirty = true;
         self.frame.damage = lifecycle::FrameDamage::Full;
         self.frame.backdrop.invalidate();
@@ -1246,21 +1281,26 @@ impl App {
 
     /// 主编辑区当前是否满足使用 macOS 硬件光标层的条件（窗口聚焦、位于编辑区、无输入法组字且无浮层遮挡）。
     pub(crate) fn hardware_caret_eligible(&self) -> bool {
+        self.focus == Focus::Editor
+            && self.bars.goto_input.is_none()
+            && self.layout.search.h == 0.0
+            && self.overlays.form_dialog.is_none()
+            && self.caret_unobscured()
+    }
+
+    /// 编辑区与输入框光标共用的遮挡和动画检查。
+    fn caret_unobscured(&self) -> bool {
         self.window.focused
-            && self.focus == Focus::Editor
             && self.ime.preedit.is_empty()
             && !self.settings.standalone
             && !self.settings.open
             && self.settings.motion.is_none()
-            && self.overlays.form_dialog.is_none()
             && self.overlays.alert.is_none()
             && self.popup().is_none()
             && !self.overlays.picker.open
             && self.overlays.picker.property.is_none()
             && self.overlays.picker.places_out.is_none()
             && !self.overlays.tooltip.shown
-            && self.bars.goto_input.is_none()
-            && self.layout.search.h == 0.0
             && self.notice.text.is_none()
             && self.notice.leaving.is_none()
             && self.terminal.grow.is_none()

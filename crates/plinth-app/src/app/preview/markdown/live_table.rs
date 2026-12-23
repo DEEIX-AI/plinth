@@ -1,6 +1,6 @@
 //! 可编辑 Markdown 预览中的表格实时编辑、选区操作、TSV 粘贴与右键菜单适配器。
 
-use plinth_richtext::{TableStep, commands, copy_table_column, copy_table_row, table_cell_at};
+use plinth_richtext::{commands, copy_table_column, copy_table_row, table_cell_at};
 
 use super::*;
 
@@ -18,6 +18,14 @@ fn is_table_col_mutation(op: &str) -> bool {
 }
 
 impl App {
+    pub(super) fn apply_table_plan(&mut self, plan: plinth_richtext::EditPlan) -> bool {
+        if !self.apply_edit_plan(plan, true) {
+            return false;
+        }
+        self.finish_live_edit();
+        true
+    }
+
     // Reuse the revision-bound selection overlay for visual cells that have no
     // source text yet. A regular single-cell selection still uses normal editing.
     pub(in crate::app) fn selected_missing_cell(&self) -> Option<commands::MissingCell> {
@@ -47,9 +55,9 @@ impl App {
             return false;
         };
         let plan = cell.insert(rope, text);
-        self.clear_table_selection_overlay();
-        self.apply_edit_plan(plan, true);
-        self.finish_live_edit();
+        if self.apply_table_plan(plan) {
+            self.clear_table_selection_overlay();
+        }
         true
     }
 
@@ -76,8 +84,9 @@ impl App {
         let Some(plan) = plan else {
             return false;
         };
-        self.apply_edit_plan(plan, true);
-        self.finish_live_edit();
+        if !self.apply_table_plan(plan) {
+            return false;
+        }
         if op == "delete" {
             self.clear_or_shift_table_widths_on_delete(live.block);
         } else if is_table_col_mutation(op) {
@@ -100,9 +109,9 @@ impl App {
             return false;
         };
         self.focus = Focus::Editor;
-        self.apply_edit_plan(plan, true);
-        self.start_live_editing();
-        self.finish_live_edit();
+        if !self.apply_table_plan(plan) {
+            return false;
+        }
         self.reset_blink();
         true
     }
@@ -178,8 +187,9 @@ impl App {
                         commands::plan_table_op(opts, rope, range, row, col, "delete-row")
                 {
                     self.focus = Focus::Editor;
-                    self.apply_edit_plan(plan, true);
-                    self.finish_live_edit();
+                    if !self.apply_table_plan(plan) {
+                        return false;
+                    }
                     self.reset_blink();
                     self.set_clipboard(row_text, false);
                     self.flash(t!("preview-table-row-cut"));
@@ -196,8 +206,9 @@ impl App {
                         commands::plan_table_op(opts, rope, range, row, col, "delete-column")
                 {
                     self.focus = Focus::Editor;
-                    self.apply_edit_plan(plan, true);
-                    self.finish_live_edit();
+                    if !self.apply_table_plan(plan) {
+                        return false;
+                    }
                     if let Some(block) = table_block {
                         self.reset_table_col_widths(block);
                     }
@@ -254,8 +265,9 @@ impl App {
             return false;
         };
         self.focus = Focus::Editor;
-        self.apply_edit_plan(plan, true);
-        self.finish_live_edit();
+        if !self.apply_table_plan(plan) {
+            return false;
+        }
         if let Some(block) = table_block {
             if op == "delete" {
                 self.clear_or_shift_table_widths_on_delete(block);
@@ -301,54 +313,32 @@ impl App {
         ])
     }
 
-    /// 光标在表格的单元格中时，按 Tab、⇧Tab、回车切换单元格；若末行全空且按回车则删去空尾行并退出表格。
-    pub(super) fn live_table_step(&mut self, step: TableStep) -> bool {
-        let Some(live) = self.live_leaf().filter(|l| l.table) else {
-            return false;
-        };
-        let Some(caret) = self.live_caret_source() else {
-            return false;
-        };
+    /// 应用步进及省略格选区，绑定到产生计划的文档版本。
+    pub(super) fn apply_table_step(
+        &mut self,
+        plan: commands::TableStepPlan,
+        block: usize,
+        range: std::ops::Range<usize>,
+    ) {
         let Some(doc) = self.editor.active() else {
-            return false;
+            return;
         };
         let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        if step == TableStep::Down
-            && let Some(plan) = commands::plan_table_empty_last_row_exit(
-                rope,
-                &live,
-                caret,
-                doc.line_ending == plinth_core::LineEnding::CrLf,
-            )
-        {
-            self.apply_edit_plan(plan, true);
-            self.finish_live_edit();
-            self.reset_blink();
-            self.request_redraw();
-            return true;
-        }
-        let missing_col = self.selected_missing_cell().map(|cell| cell.position.1);
-        let Some(plan) = commands::plan_table_step_from(rope, &live, caret, step, missing_col)
-        else {
-            return false;
+            return;
         };
         let overlay = plan.missing_cell.map(|cell| super::TableSelection {
             doc: doc.id,
             revision: doc.revision,
-            block: live.block,
-            range: live.leaf.clone(),
+            block,
+            range,
             anchor: cell,
             focus: cell,
         });
         let (tx, target_selection) = plan.into_transaction(rope, doc.selection, doc.line_ending);
         if let Some(tx) = tx {
-            let start = tx.changes.first().map_or(0, |c| c.start);
-            if !doc.fits_edit(start, start) {
-                return true;
+            if !self.commit_live_transaction(tx, true) {
+                return;
             }
-            self.commit_live_transaction(tx, true);
         } else if let Some(doc) = self.editor.active_mut() {
             doc.goal_cell = None;
             doc.collapse_selections();
@@ -361,7 +351,6 @@ impl App {
         self.finish_live_edit();
         self.reset_blink();
         self.request_redraw();
-        true
     }
 
     /// 将多格或单值 TSV 文本写入表格矩形选区，按需自动扩充行列并保留更新后的表格选区。
@@ -390,9 +379,9 @@ impl App {
         let old_range = sel.range;
         self.clear_table_selection_overlay();
         self.focus = Focus::Editor;
-        self.apply_edit_plan(plan, true);
-        self.start_live_editing();
-        self.finish_live_edit();
+        if !self.apply_table_plan(plan) {
+            return false;
+        }
         if let Some(doc) = self.editor.active()
             && let Some(rope) = doc.text().rope()
         {
@@ -462,52 +451,6 @@ impl App {
         else {
             return false;
         };
-        self.apply_edit_plan(plan, true);
-        self.finish_live_edit();
-        self.reset_blink();
-        self.request_redraw();
-        true
-    }
-
-    /// 表格单元格中按 ⇧↩ 插入 `<br>` 软换行。
-    pub(super) fn live_table_line_break(&mut self) -> bool {
-        let leaf = self.live_leaf();
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        if !doc.extra_selections().is_empty() {
-            return false;
-        }
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        let Some(plan) = commands::plan_table_line_break(rope, leaf.as_ref(), doc.selection) else {
-            return false;
-        };
-        self.apply_edit_plan(plan, true);
-        self.finish_live_edit();
-        self.reset_blink();
-        self.request_redraw();
-        true
-    }
-
-    /// 在光标所在的表格之后另起一段（⌘⇧↩）。
-    pub(super) fn live_leave_table(&mut self) -> bool {
-        let Some(leaf) = self.live_leaf().filter(|l| l.table) else {
-            return false;
-        };
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
-        let Some(plan) = commands::plan_leave_table(rope, &leaf, crlf) else {
-            return false;
-        };
-        self.apply_edit_plan(plan, false);
-        self.finish_live_edit();
-        true
+        self.apply_table_plan(plan)
     }
 }

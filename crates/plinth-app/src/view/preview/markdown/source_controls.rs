@@ -15,13 +15,6 @@ const BTN_INSET: f32 = 8.0;
 const MIN_IMG_W: f32 = 32.0;
 const MIN_IMG_H: f32 = 28.0;
 
-fn safe_byte_slice(rope: &ropey::Rope, range: std::ops::Range<usize>) -> Option<String> {
-    if range.is_empty() {
-        return None;
-    }
-    rope.get_byte_slice(range).map(|s| s.to_string())
-}
-
 /// 收集当前帧可见的所有悬停/抽屉目标（排版块目标 + 图片 + 原始 HTML 块）。
 pub(super) fn collect_source_targets(
     md: &MarkdownPreview,
@@ -36,11 +29,8 @@ pub(super) fn collect_source_targets(
     let open_range = md.source_drawer.as_ref().map(|d| d.range.clone());
     let parsed = md.session.parsed.as_ref();
     let mut covered_blocks: Vec<usize> = Vec::new();
-    for (i, top_rel, block) in laid.iter_blocks() {
+    for (i, top_rel, block) in laid.visible_blocks(origin_y, area.y, area.bottom()) {
         let top = origin_y + top_rel;
-        if top > area.bottom() || top + block.height < area.y {
-            continue;
-        }
         let Some(br) = laid.block_range(i) else {
             continue;
         };
@@ -137,15 +127,12 @@ pub(super) fn collect_source_targets(
         }
     }
 
-    // 补充图片目标（复用已排版的 `ImageAt` 矩形，用 `image_span` 精确定位单张图片源码）。
+    // 补充图片目标，复用已排版图片的矩形和原文范围。
     for &img in images {
         if img.rect.w <= 0.0 || img.rect.h <= 0.0 {
             continue;
         }
-        let Some(source) = img.source else {
-            continue;
-        };
-        let Some(range) = rope.and_then(|r| laid.image_range_from(r, img.block, source)) else {
+        let Some(range) = rope.and_then(|r| laid.image_item_range(r, img.block, img.item)) else {
             continue;
         };
         if open_range
@@ -169,14 +156,11 @@ pub(super) fn collect_source_targets(
 
     // 补充原始 HTML 块（排除 `<details>`、YAML 属性面板和已有整块目标）。
     if let (Some(parsed), Some(rope)) = (md.session.parsed.as_ref(), rope) {
-        for (i, top_rel, block) in laid.iter_blocks() {
+        for (i, top_rel, block) in laid.visible_blocks(origin_y, area.y, area.bottom()) {
             if covered_blocks.contains(&i) {
                 continue;
             }
-            if matches!(
-                block,
-                _ if i == 0 && parsed.properties.is_some()
-            ) {
+            if i == 0 && parsed.properties.is_some() {
                 continue;
             }
             if matches!(
@@ -191,19 +175,17 @@ pub(super) fn collect_source_targets(
                 continue;
             }
             let top = origin_y + top_rel;
-            if top > area.bottom() || top + block.height < area.y {
-                continue;
-            }
             let Some(br) = laid.block_range(i) else {
                 continue;
             };
-            let Some(text) = safe_byte_slice(rope, br.clone()) else {
+            let Some(slice) = rope.get_byte_slice(br.clone()) else {
                 continue;
             };
-            let trimmed = text.trim_start();
-            if !trimmed.starts_with('<') {
+            if slice.chars().find(|c| !c.is_whitespace()) != Some('<') {
                 continue;
             }
+            let text = slice.to_string();
+            let trimmed = text.trim_start();
             if trimmed
                 .get(..8)
                 .is_some_and(|p| p.eq_ignore_ascii_case("<details"))
@@ -212,9 +194,9 @@ pub(super) fn collect_source_targets(
             }
             // 仅将解析为非正文、非表格叶子的真正 HTML 块视为 Html，排除以 `<kbd>`/`<u>`/`<https://...>` 开头的普通段落。
             let html_start = br.start + (text.len() - trimmed.len());
-            if !parsed.leaves.iter().any(|l| {
-                !l.prose && !l.table && l.range.start <= html_start && html_start < l.range.end
-            }) {
+            if !plinth_richtext::leaf_at_or_before(parsed, html_start)
+                .is_some_and(|l| !l.prose && !l.table && l.range.contains(&html_start))
+            {
                 continue;
             }
             // 纯 `<img>` / `<picture>` 单图段落交给 Image 目标，不重复添加 Html `[</>]`。
@@ -259,10 +241,8 @@ fn resolve_range(
         return s..e;
     }
     if let Some(md) = parsed
-        && let Some(leaf) = md
-            .leaves
-            .iter()
-            .find(|l| l.range.start <= s && s < l.range.end && l.range.end <= block_range.end)
+        && let Some(leaf) = plinth_richtext::leaf_at_or_before(md, s)
+            .filter(|l| l.range.contains(&s) && l.range.end <= block_range.end)
     {
         return leaf.range.clone();
     }
@@ -332,6 +312,7 @@ fn hover_outline_for(kind: SourceBlockKind, rect: Rect) -> (Rect, f32, f32) {
 /// 先登记命中区，最后按同一份命中区绘制，按钮始终位于表格控件之上。
 pub(super) fn prepare_source_controls(
     targets: &[SourceTargetHit],
+    remote_images: &[(Rect, plinth_typeset::RemoteImage)],
     editable: bool,
     image_hover: Option<Rect>,
     (area, mouse): (Rect, (f32, f32)),
@@ -341,8 +322,16 @@ pub(super) fn prepare_source_controls(
         if target.rect.y >= area.bottom() || target.rect.bottom() <= area.y {
             continue;
         }
-        let tools = [SourceButtonKind::Copy, SourceButtonKind::Close];
-        for (rect, button) in top_right_buttons(target.rect, tools.len(), area)
+        let tools: &[SourceButtonKind] = if target.kind == SourceBlockKind::Mermaid {
+            &[
+                SourceButtonKind::ToggleSplit,
+                SourceButtonKind::Copy,
+                SourceButtonKind::Close,
+            ]
+        } else {
+            &[SourceButtonKind::Copy, SourceButtonKind::Close]
+        };
+        for (rect, &button) in top_right_buttons(target.rect, tools.len(), area)
             .into_iter()
             .zip(tools)
         {
@@ -385,9 +374,17 @@ pub(super) fn prepare_source_controls(
     {
         return None;
     }
-    let outline = target
-        .kind
-        .has_hover_outline()
+    // The placeholder paints its own hover border. In a narrow table cell
+    // leave the icon clickable instead of centering the source button on it.
+    let remote = target.kind == SourceBlockKind::Image
+        && target.image.is_none()
+        && remote_images
+            .iter()
+            .any(|(r, _)| *r == preview.intersect(area));
+    if remote && preview.w < BTN_SIZE + BTN_INSET + 36. {
+        return None;
+    }
+    let outline = (!remote && target.kind.has_hover_outline())
         .then(|| hover_outline_for(target.kind, preview));
     let zoom = target.kind.has_preview_zoom()
         && (target.kind != SourceBlockKind::Image
@@ -397,6 +394,28 @@ pub(super) fn prepare_source_controls(
     } else {
         SourceButtonKind::ToggleSource
     };
+    if target.kind == SourceBlockKind::Mermaid {
+        let first = if target.drawer_open {
+            editable.then_some(SourceButtonKind::ToggleSplit)
+        } else {
+            editable.then_some(SourceButtonKind::ToggleSource)
+        };
+        let buttons = [
+            first,
+            Some(SourceButtonKind::Copy),
+            Some(SourceButtonKind::Zoom),
+        ];
+        let count = buttons.iter().flatten().count();
+        let rects = top_right_buttons(preview, count, area);
+        for (rect, button) in rects.into_iter().zip(buttons.into_iter().flatten()) {
+            buttons_out.push(SourceButtonHit {
+                rect,
+                button,
+                target: target.clone(),
+            });
+        }
+        return outline;
+    }
     let count = usize::from(zoom) + usize::from(editable);
     if count == 0 {
         return outline;
@@ -450,6 +469,13 @@ pub(super) fn paint_source_controls(
             |f, c, col, clip| match hit.button {
                 SourceButtonKind::Zoom => icons::diagonal_expand(f, c, col, clip),
                 SourceButtonKind::ToggleSource => icons::code_scaled(f, c, 0.85, col, clip),
+                SourceButtonKind::ToggleSplit => {
+                    let icon = match md.source_drawer_layout {
+                        plinth_typeset::SourceDrawerLayout::Stacked => icons::UiIcon::Columns2,
+                        plinth_typeset::SourceDrawerLayout::SideBySide => icons::UiIcon::Rows2,
+                    };
+                    icons::ui(f, icon, c, 14.0, col, clip);
+                }
                 SourceButtonKind::Copy
                     if md
                         .copied_code

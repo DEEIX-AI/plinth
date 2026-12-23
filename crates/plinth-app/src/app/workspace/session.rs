@@ -1,12 +1,14 @@
 //! 目录的打开、切换和关闭，最近打开的目录，以及每个目录的现场（标签和当前标签）。
 
 use super::*;
+use plinth_editor::Workspace;
 
 /// 开始页上可以点击的项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartAction {
     /// 打开应用设置（`⌘,`）。
     Settings,
+    Update(crate::app::WindowUpdate),
     /// 新建文稿（`⌘N`）。
     NewFile,
     QuickOpen,
@@ -137,20 +139,35 @@ impl App {
 
     /// 立即打开目录 `path`，并按 `restore_saved_files` 决定是否重新打开上次已保存的标签。
     pub(crate) fn open_folder_now_with(&mut self, path: &Path, restore_saved_files: bool) {
-        self.window.reopen_folder = None;
-        if let Err(e) = self.editor.open_folder(path) {
-            let name = plinth_editor::display_name(path);
-            self.notify(
-                NoticeKind::Error,
-                plinth_i18n::t!(
-                    "workspace-open-folder-failed",
-                    name = name,
-                    error = e.to_string()
-                ),
-            );
-            return;
+        if let Some(workspace) = self.prepare_folder(path) {
+            self.open_prepared_folder(workspace, restore_saved_files);
         }
+    }
 
+    pub(in crate::app) fn prepare_folder(&mut self, path: &Path) -> Option<Workspace> {
+        match Workspace::open(path) {
+            Ok(workspace) => Some(workspace),
+            Err(e) => {
+                self.notify(
+                    NoticeKind::Error,
+                    plinth_i18n::t!(
+                        "workspace-open-folder-failed",
+                        name = plinth_editor::display_name(path),
+                        error = e.to_string()
+                    ),
+                );
+                None
+            }
+        }
+    }
+
+    pub(in crate::app) fn open_prepared_folder(
+        &mut self,
+        workspace: Workspace,
+        restore_saved_files: bool,
+    ) {
+        self.window.reopen_folder = None;
+        self.editor.install_workspace(workspace);
         self.apply_compact_folders();
         self.folder_opened();
         if self.state.sidebar_outline {
@@ -320,7 +337,7 @@ impl App {
         self.note_links = Default::default();
         // 输入框和浮层中保存的行号、路径属于旧目录，在新目录中无效。
         self.panels.name_input = None;
-        self.bars.goto_input = None;
+        self.bars.dismiss_prompt();
         self.panels.tree.drag = None;
         self.panels.global.engine.clear();
         if !self.notebook_sidebar() {
@@ -676,6 +693,7 @@ impl App {
     pub(in crate::app) fn run_start_action(&mut self, action: StartAction) {
         match action {
             StartAction::Settings => self.open_settings(),
+            StartAction::Update(update) => self.activate_window_update(update),
             StartAction::NewFile => self.new_file(),
             StartAction::QuickOpen => {
                 self.run_action(crate::keymap::Action::QuickOpen);
@@ -822,13 +840,22 @@ impl App {
     fn activate_managed_workspace(&mut self, entry: plinth_config::WorkspaceEntry) {
         let path = entry.path.clone();
         self.workspaces.upsert_managed(entry);
-        self.workspaces.mark_active(&path);
         self.save_workspaces();
-        self.open_folder_now_with(&path, false);
+        // 成功切换后由 register_opened_workspace 标记为当前工作区。取消时保留原窗口。
         let welcome = path.join("Welcome.md");
-        if plinth_backend::fs::is_file(&welcome) && self.editor.documents.is_empty() {
-            self.open_path(&welcome);
+        if !plinth_backend::fs::is_file(&welcome) {
+            self.switch_folder(&path);
+            return;
         }
-        self.remember_workspace();
+        let target = crate::cli::Target {
+            path: welcome,
+            line: None,
+            col: None,
+        };
+        if !self.switch_folder_for(&path, std::slice::from_ref(&target))
+            && self.editor.root() == Some(path.as_path())
+        {
+            self.open_path(&target.path);
+        }
     }
 }

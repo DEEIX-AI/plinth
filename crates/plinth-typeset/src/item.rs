@@ -53,8 +53,19 @@ pub enum Item {
         path: PathBuf,
         /// 图片在块文字中的字符序号及其在原文中的位置（相对顶层块）。
         ///
-        /// 点击图片时光标移到该位置；图片在块文字中不占字符。
+        /// 图片在块文字中不占字符。没有原文位置的封面和抽屉预览不参与编辑。
         at: Option<(usize, u32)>,
+        /// 图片原文的字节长度，和起点一起确定图片两侧的插入位置。
+        source_len: u32,
+    },
+    /// A non-text remote image placeholder. Its action is never a document URL.
+    RemoteImage {
+        /// Bounds within the block.
+        rect: Rect,
+        /// Loading status or available interaction.
+        state: RemoteImage,
+        /// Author-provided alternative text.
+        alt: Arc<str>,
     },
     /// 预览属性控件的排版命中区。
     Control {
@@ -104,6 +115,12 @@ pub enum Item {
         fence: Option<u32>,
         /// 是否为 mermaid 图。
         diagram: bool,
+        /// 是否处于实时编辑态（展开了围栏源码，隐藏右上角静态语言标签）。
+        editing: bool,
+        /// 右上角静态语言标签的宽度（未显示时为 0），用于将悬停复制按钮排在标签左侧。
+        label_width: f32,
+        /// 顶部围栏槽位中心相对 `rect.y` 的纵向偏移，用于与语言标签和开围栏行对齐复制按钮。
+        slot_cy: f32,
     },
     /// 表格的范围和单元格。
     ///

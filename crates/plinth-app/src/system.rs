@@ -41,6 +41,10 @@ pub fn open_with_default_app(path: &Path) -> io::Result<()> {
         if cfg!(target_os = "macos") {
             spawn(Command::new("open").arg(path))
         } else if cfg!(windows) {
+            #[cfg(windows)]
+            if !openable_url(&path.to_string_lossy()) {
+                return crate::windows::open_path_in_default_app(path);
+            }
             // 不经过 `cmd /C start`：`cmd` 会解释参数中的 `&`、`|`、`%`，网址或文件名中的这些
             // 字符可以拼出另一条命令。`url.dll` 的 `FileProtocolHandler` 按默认应用打开网址和文件，
             // 参数原样交给它，不再经过任何解释。
@@ -319,6 +323,7 @@ pub fn move_to_trash(path: &Path) -> io::Result<()> {
 
 /// 在文件管理器中显示并选中 `path`。
 ///
+/// Windows 上尊重系统当前设置的默认文件管理器（含第三方文件管理器，见 `crate::windows::reveal_in_file_manager`）。
 /// macOS 以外的 Unix 平台上经 D-Bus 的 `org.freedesktop.FileManager1` 接口请桌面的文件管理器
 /// 选中它；没有该服务时只打开所在的目录。`path` 不存在时打开其父目录。
 ///
@@ -333,50 +338,38 @@ pub fn reveal_in_file_manager(path: &Path) -> io::Result<()> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        if !path.exists() {
-            let folder = path.parent().unwrap_or(path);
-            return open_with_default_app(folder);
+        #[cfg(windows)]
+        {
+            crate::windows::reveal_in_file_manager(path)
         }
+        #[cfg(not(windows))]
+        {
+            if !path.exists() {
+                let folder = path.parent().unwrap_or(path);
+                return open_with_default_app(folder);
+            }
 
-        if cfg!(target_os = "macos") {
-            spawn(Command::new("open").arg("-R").arg(path))
-        } else if cfg!(windows) {
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                spawn(Command::new("explorer").raw_arg(explorer_select(path)))
-            }
-            #[cfg(not(windows))]
-            Ok(())
-        } else {
-            #[cfg(all(unix, not(target_os = "macos")))]
-            if !cfg!(test) {
-                let path = std::path::absolute(path)?;
-                std::thread::spawn(move || {
-                    if show_items(&path).is_err() {
-                        let folder = path.parent().unwrap_or(&path);
-                        if let Err(e) = spawn(Command::new("xdg-open").arg(folder)) {
-                            eprintln!("plinth: 无法打开文件管理器：{e}");
+            if cfg!(target_os = "macos") {
+                spawn(Command::new("open").arg("-R").arg(path))
+            } else {
+                #[cfg(all(unix, not(target_os = "macos")))]
+                if !cfg!(test) {
+                    let path = std::path::absolute(path)?;
+                    std::thread::spawn(move || {
+                        if show_items(&path).is_err() {
+                            let folder = path.parent().unwrap_or(&path);
+                            if let Err(e) = spawn(Command::new("xdg-open").arg(folder)) {
+                                eprintln!("plinth: 无法打开文件管理器：{e}");
+                            }
                         }
-                    }
-                });
-                return Ok(());
+                    });
+                    return Ok(());
+                }
+                let folder = path.parent().unwrap_or(path);
+                spawn(Command::new("xdg-open").arg(folder))
             }
-            let folder = path.parent().unwrap_or(path);
-            spawn(Command::new("xdg-open").arg(folder))
         }
     }
-}
-
-/// 返回让资源管理器选中 `path` 的命令行参数，原样传给 `explorer`。
-///
-/// 引号只包含路径：整个参数加引号时 `explorer` 无法解析，会改为打开默认的目录。
-#[cfg_attr(not(windows), allow(dead_code))]
-fn explorer_select(path: &Path) -> std::ffi::OsString {
-    let mut select = std::ffi::OsString::from("/select,\"");
-    select.push(path);
-    select.push("\"");
-    select
 }
 
 /// 请桌面的文件管理器打开 `path` 所在的目录并选中 `path`（接口方法 `ShowItems`）。

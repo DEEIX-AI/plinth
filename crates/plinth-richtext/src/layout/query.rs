@@ -142,33 +142,68 @@ pub(super) fn hit_content(
                 pen += w;
                 ci = end;
             }
+            let shared = (at == 0 && dy == 0.0)
+                .then(|| blanks.shared_start(ix, base_y))
+                .flatten();
             let hit = Hit {
                 offset: Some(start + at),
-                source: ranges.get(block).map(|r| {
-                    r.start
-                        + span
-                            .source_of(text, at)
-                            .or(span.source.map(|s| s as usize))
-                            .unwrap_or(0)
+                source: shared.or_else(|| {
+                    ranges.get(block).map(|r| {
+                        r.start
+                            + span
+                                .source_of(text, at)
+                                .or(span.source.map(|s| s as usize))
+                                .unwrap_or(0)
+                    })
                 }),
             };
             *slot = Some(((dy, dx), hit));
         }
     }
-    if inside.is_some() {
-        return inside.map(|(_, hit)| hit);
-    }
     for block in visible {
         let top = tops[block];
-        for (k, rect, (start, source)) in blocks[block].1.source_spots() {
-            let off = shift(block, k).0;
-            if rect.contains(x + off, y - top) {
+        let laid = &blocks[block].1;
+        for (k, rect, (start, source)) in laid.source_spots() {
+            let (off, clip) = shift(block, k);
+            let (x, y) = (x + off, y - top);
+            if let Item::Image { source_len, .. } = &laid.items()[k] {
+                // 图片行两侧的空白也能落光标。与同行文字按距离竞争，不能跨表格单元格。
+                if rect.w <= 0.0
+                    || y < rect.y
+                    || y >= rect.bottom()
+                    || clip.is_some_and(|r| !r.contains(x - off, y))
+                {
+                    continue;
+                }
+                let slot = match &table {
+                    Some((b, cell)) if *b == block && cell.contains(rect.x - off, rect.y) => {
+                        &mut inside
+                    }
+                    Some(_) => continue,
+                    None => &mut best,
+                };
+                let dx = (rect.x - x).max(x - rect.right()).max(0.0);
+                if slot.as_ref().is_none_or(|(d, _)| (0.0, dx) < *d) {
+                    let right = x >= rect.x + rect.w * 0.5;
+                    let edge = source as usize + if right { *source_len as usize } else { 0 };
+                    *slot = Some((
+                        (0.0, dx),
+                        Hit {
+                            offset: Some(starts[block] + start),
+                            source: ranges.get(block).map(|r| r.start + edge),
+                        },
+                    ));
+                }
+            } else if inside.is_none() && rect.contains(x, y) {
                 return Some(Hit {
                     offset: Some(starts[block] + start),
                     source: ranges.get(block).map(|r| r.start + source as usize),
                 });
             }
         }
+    }
+    if inside.is_some() {
+        return inside.map(|(_, hit)| hit);
     }
     if best.as_ref().is_none_or(|((dy, _), _)| *dy > 0.0)
         && let Some(source) = blanks.hit(x, y)
@@ -182,22 +217,20 @@ pub(super) fn hit_content(
 }
 
 /// 将任意原文区间 `range` 投影为内容坐标系下的正文高亮矩形列表，并追加到 `rects`。
-pub(super) fn append_mark_rects(
-    blocks: &[(u64, Arc<LaidBlock>)],
-    tops: &[f32],
-    ranges: &[Range<usize>],
-    range: Range<usize>,
-    shift: &impl Fn(usize, usize) -> (f32, Option<Rect>),
-    rects: &mut Vec<Rect>,
-) {
-    for (block_idx, block_range) in ranges.iter().enumerate() {
+fn append_mark_rects(layout: &Laid, range: Range<usize>, rects: &mut Vec<Rect>) {
+    for block_idx in crate::mapping::source_candidates(
+        &layout.ranges,
+        layout.ordered_ranges,
+        range.start..=range.end,
+    ) {
+        let block_range = &layout.ranges[block_idx];
         if block_range.end <= range.start || block_range.start >= range.end {
             continue;
         }
-        let Some((_, laid)) = blocks.get(block_idx) else {
+        let Some((_, laid)) = layout.blocks.get(block_idx) else {
             continue;
         };
-        let top = tops[block_idx];
+        let top = layout.tops[block_idx];
         for (k, item) in laid.items().iter().enumerate() {
             let Item::Text {
                 x: ix_raw,
@@ -218,7 +251,7 @@ pub(super) fn append_mark_rects(
             if a >= b {
                 continue;
             }
-            let ix = *ix_raw - shift(block_idx, k).0;
+            let ix = *ix_raw - layout.shift(block_idx, k).0;
             let (left, right) = span.visual_range(a, b);
             let x = ix + left;
             let w = right - left;
@@ -245,6 +278,8 @@ pub(super) fn point_in_items(
 ) -> Option<Point> {
     let end = items_range.end.min(laid.items().len());
     let start = items_range.start.min(end);
+    // 行内图片的右边界与后文起点共享同一字节。编辑源码时，光标留在框内。
+    let drawer = laid.source_drawer_at(source).map(|t| t.rect);
     let spans_iter = laid.items()[start..end]
         .iter()
         .enumerate()
@@ -256,7 +291,7 @@ pub(super) fn point_in_items(
                 text,
                 span: Some(span),
                 ..
-            } => Some((
+            } if drawer.is_none_or(|r| (r.y..r.bottom()).contains(baseline)) => Some((
                 top,
                 *x - shift(block, start + off).0,
                 *baseline,
@@ -276,6 +311,29 @@ pub(super) fn point_in_items(
         let x = x + span.x_at(span.advances.len());
         let (y, h) = line_box(top + baseline, size);
         return Some((x, pad + y, h));
+    }
+    // 文字折行的行尾归属优先。其余情况下光标贴着图片边缘，贯穿整张图片。
+    for (off, item) in laid.items()[start..end].iter().enumerate() {
+        let Item::Image {
+            at: Some((_, at)),
+            source_len,
+            rect,
+            ..
+        } = item
+        else {
+            continue;
+        };
+        if rect.w <= 0.0 || rect.h <= 0.0 {
+            continue;
+        }
+        let x = if source == *at as usize {
+            rect.x - 2.0
+        } else if source == *at as usize + *source_len as usize {
+            rect.right() + 2.0
+        } else {
+            continue;
+        };
+        return Some((x - shift(block, start + off).0, pad + top + rect.y, rect.h));
     }
     if let Some((top, x, baseline, size, span, text)) = spans_iter
         .clone()
@@ -350,7 +408,32 @@ pub(super) fn source_lines_in_view(
 }
 
 impl Laid {
-    /// 从排版项给出的块内偏移取出单张图片的原文字节范围。
+    /// 已排版图片使用整篇文档解析时的范围，也支持定义在其他块里的引用式图片。
+    pub fn image_item_range(
+        &self,
+        rope: &ropey::Rope,
+        block: usize,
+        item: usize,
+    ) -> Option<Range<usize>> {
+        let Item::Image {
+            at: Some((_, source)),
+            source_len,
+            ..
+        } = self.block_at(block)?.items().get(item)?
+        else {
+            return None;
+        };
+        let range = self.block_range(block)?;
+        let start = range.start + *source as usize;
+        let end = start + *source_len as usize;
+        if end > range.end {
+            return None;
+        }
+        let text = rope.get_byte_slice(start..end)?;
+        matches!(text.get_byte(0), Some(b'!' | b'<')).then_some(start..end)
+    }
+
+    /// 只有起点的占位符仍从原文中解析图片范围。
     pub fn image_range_from(
         &self,
         rope: &ropey::Rope,
@@ -369,15 +452,34 @@ impl Laid {
 
     /// 查找原文字节所属的显示块。脚注的显示顺序与原文不同。
     pub fn block_at_source(&self, source: usize) -> Option<usize> {
-        self.ranges
-            .iter()
-            .rposition(|range| range.contains(&source))
-            .or_else(|| {
-                self.ranges
-                    .iter()
-                    .rposition(|range| !range.is_empty() && range.end == source)
-            })
-            .or_else(|| self.ranges.iter().rposition(|range| range.end == source))
+        let mut end = None;
+        let mut empty = None;
+        for i in
+            crate::mapping::source_candidates(&self.ranges, self.ordered_ranges, source..=source)
+                .rev()
+        {
+            let r = &self.ranges[i];
+            if r.contains(&source) {
+                return Some(i);
+            }
+            if r.end == source {
+                if r.is_empty() {
+                    empty.get_or_insert(i);
+                } else {
+                    end.get_or_insert(i);
+                }
+            }
+        }
+        end.or(empty)
+    }
+
+    /// 可见空段行框的顶边，包含列表内空段，相对于内容原点。
+    pub fn blank_row_tops(&self, band: std::ops::Range<f32>) -> impl Iterator<Item = f32> + '_ {
+        let (y, h) = line_box(self.body_line.above, self.key.base);
+        let center = y + h * 0.5;
+        self.blanks
+            .visible_centers(band.start + center - self.body_line.height()..band.end + center)
+            .map(move |c| c - center)
     }
 
     /// Position and hit height of an explicit blank row.
@@ -403,14 +505,7 @@ impl Laid {
             return Vec::new();
         }
         let mut rects = self.blank_selection_rects(range.start, range.end);
-        append_mark_rects(
-            &self.blocks,
-            &self.tops,
-            &self.ranges,
-            range,
-            &|block, item| self.shift(block, item),
-            &mut rects,
-        );
+        append_mark_rects(self, range, &mut rects);
         rects
     }
 
@@ -422,9 +517,8 @@ impl Laid {
     /// Whether a byte begins an actual glyph in the visible source mapping.
     pub(crate) fn shows_source(&self, source: usize) -> bool {
         let Some(block) = self
-            .ranges
-            .iter()
-            .rposition(|range| range.contains(&source))
+            .block_at_source(source)
+            .filter(|&i| self.ranges[i].contains(&source))
         else {
             return false;
         };
@@ -503,7 +597,10 @@ impl Laid {
         if let Some(point) = self.blank_point(source) {
             return Some(point);
         }
-        let block = self.block_at_source(source)?;
+        self.point_in_block(self.block_at_source(source)?, source, upstream)
+    }
+
+    fn point_in_block(&self, block: usize, source: usize, upstream: bool) -> Option<Point> {
         let source = source - self.ranges[block].start;
         // 超大块通过原位修补索引先查局部项窗口（O(log N)），未命中时再回退全块扫描。
         if let Some(win) = self.blocks[block].1.source_item_window(source)
@@ -557,12 +654,17 @@ impl Laid {
 
     /// 原文第 `byte` 个字节所在行或块的上边缘（含留白），用于定位跳转。
     pub fn source_top(&self, byte: usize) -> Option<f32> {
-        let block_top = self
-            .ranges
-            .partition_point(|range| range.start <= byte)
-            .checked_sub(1)
+        // 大纲每帧会查询多个标题。复用块位置，避免二次查找或覆盖编辑光标缓存。
+        let block = self.block_at_source(byte);
+        let block_top = block
+            .or_else(|| {
+                self.ranges[..self.ordered_ranges]
+                    .partition_point(|range| range.start <= byte)
+                    .checked_sub(1)
+            })
             .map(|i| self.tops[i] + self.pad);
-        self.caret_point(byte)
+        self.blank_point(byte)
+            .or_else(|| self.point_in_block(block?, byte, self.drawn_upstream == Some(byte)))
             .map(|(_, top, height)| match block_top {
                 Some(bt) if top - bt <= height * 0.35 => bt,
                 _ => top,

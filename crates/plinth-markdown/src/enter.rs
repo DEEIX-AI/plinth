@@ -79,9 +79,9 @@ impl Marker<'_> {
         self.bullet[..self.bullet.len() - 1].parse().ok()
     }
 
-    /// 记号（连同空格、任务框）占的宽度（字节）：同一项的续行缩进到这里。
+    /// 任务框属于项内正文，计入它会把空行后的续文多缩进四格，变成代码块。
     fn width(&self) -> usize {
-        self.bullet.len() + self.gap.len() + if self.task { 4 } else { 0 }
+        self.bullet.len() + self.gap.len()
     }
 }
 
@@ -249,19 +249,83 @@ fn active_above_items<'a>(
         .collect()
 }
 
-/// 返回在正文里按回车要做的修改，以及要追加在新光标后的换行符。
-///
-/// `before` 是光标所在的行从行首到光标的文字，`after` 是光标到行尾（不含换行符）的文字，
-/// `next` 由语法结构决定，`above` 从上一行起往上的各行。
+/// 回车后所在的结构。退出到正文和继续输入可以产生相同的换行文本。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// 新增同级列表项。
+    ListItem,
+    /// 空列表项退回父级。
+    Outdent,
+    /// 仍在引用或缩进容器内。
+    ContinueBlock,
+    /// 退出最外层列表或引用，光标所在行成为正文。
+    ExitBlock,
+    /// 在光标处另起一个空段。
+    NewParagraph,
+    /// 行首回车，空段留在插入点左侧。
+    ParagraphBefore,
+    /// 光标落在分拆后的已有正文上。
+    SplitParagraph,
+    /// 段内换行或列表内部的空行。
+    LineBreak,
+}
+
+/// 主编辑决定光标位置；右侧的分隔符只用于保持下一个块的边界。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    /// 光标两侧的主编辑。
+    pub edit: Edit,
+    /// 插入在光标右侧的分隔符。
+    pub trailing: &'static str,
+    /// 主编辑完成后的结构变化。
+    pub action: Action,
+}
+
+impl Plan {
+    /// 构造无尾随分隔符的回车操作。
+    pub fn new(edit: Edit, action: Action) -> Self {
+        Self {
+            edit,
+            trailing: "",
+            action,
+        }
+    }
+
+    /// 为正文新段生成完整的 Markdown 分隔符。
+    pub fn paragraph() -> Self {
+        Self::new(Edit::insert("\n\n".into()), Action::NewParagraph)
+    }
+}
+
+/// 只需要文本替换的调用方仍可单独取得编辑和尾随分隔符。
 pub fn enter<'a>(
     before: &str,
     after: &str,
     next: NextLine,
-    mut above: impl Iterator<Item = &'a str>,
+    above: impl Iterator<Item = &'a str>,
 ) -> (Edit, &'static str) {
+    let plan = plan(before, after, next, above);
+    (plan.edit, plan.trailing)
+}
+
+/// 返回在正文里按回车要做的修改，以及要追加在新光标后的换行符。
+///
+/// `before` 是光标所在的行从行首到光标的文字，`after` 是光标到行尾（不含换行符）的文字，
+/// `next` 由语法结构决定，`above` 从上一行起往上的各行。
+pub fn plan<'a>(
+    before: &str,
+    after: &str,
+    next: NextLine,
+    mut above: impl Iterator<Item = &'a str>,
+) -> Plan {
     let p = parse(before);
     let empty = p.rest.trim().is_empty() && after.trim().is_empty();
-    let edit = match &p.marker {
+    let replace_line = |text| Edit {
+        before: before.len(),
+        after: after.len(),
+        text,
+    };
+    let (edit, action) = match &p.marker {
         // 空的嵌套项：退到上一层，记号延续上一层的编号。
         Some(m) if empty && !p.indent.is_empty() => {
             let p_cols = indent_columns(p.indent);
@@ -279,14 +343,10 @@ pub fn enter<'a>(
                 ),
                 None => format!("{}{}", p.quote, m.next()),
             };
-            Edit {
-                before: before.len(),
-                after: after.len(),
-                text,
-            }
+            (replace_line(text), Action::Outdent)
         }
         // 空的顶层项且位于列表中间（下方紧跟另一个块/列表项）：上下各留 1 个分隔空行，
-        // 光标落在中间独立空段上，直接打字即可干净拆开两段列表（对标 Typora）；
+        // 光标落在中间独立空段上，直接打字即可干净拆开两段列表；
         // 若位于文首（上方无非空行），不额外插入无意义的文首空行。
         Some(_) if empty && p.quote.is_empty() && matches!(next, NextLine::Block) => {
             let lead = if above.next().is_some_and(|l| !l.trim().is_empty()) {
@@ -294,49 +354,54 @@ pub fn enter<'a>(
             } else {
                 ""
             };
-            return (
-                Edit {
-                    before: before.len(),
-                    after: after.len(),
-                    text: lead.to_owned(),
-                },
-                "\n",
-            );
+            return Plan {
+                edit: replace_line(lead.to_owned()),
+                trailing: "\n",
+                action: Action::ExitBlock,
+            };
         }
         // 空的项：结束列表，另起一段。
-        Some(_) if empty => Edit {
-            before: before.len(),
-            after: after.len(),
-            text: format!("{}\n{}", p.quote.trim_end(), p.quote),
-        },
-        Some(m) => Edit::insert(format!("\n{}{}{}", p.quote, p.indent, m.next())),
+        Some(_) if empty => (
+            replace_line(format!("{}\n{}", p.quote.trim_end(), p.quote)),
+            if p.quote.is_empty() {
+                Action::ExitBlock
+            } else {
+                Action::ContinueBlock
+            },
+        ),
+        Some(m) => (
+            Edit::insert(format!("\n{}{}{}", p.quote, p.indent, m.next())),
+            Action::ListItem,
+        ),
         // 空的引用段落：退出一层引用；若外层仍有列表缩进（`\t` 或 >= 4 列），保留该缩进继续同一列表项。
         None if !p.quote.is_empty() && empty => {
             let outer = outer(p.quote);
-            let text = if outer.is_empty() {
+            let (text, action) = if outer.is_empty() {
                 let lead = p.quote.find('>').map_or("", |i| &p.quote[..i]);
                 if indent_columns(lead) >= 4 {
-                    format!("{lead}\n{lead}")
+                    (format!("{lead}\n{lead}"), Action::ContinueBlock)
                 } else {
-                    "\n".to_owned()
+                    ("\n".to_owned(), Action::ExitBlock)
                 }
             } else {
-                format!("{outer}\n{outer} ")
+                (format!("{outer}\n{outer} "), Action::ContinueBlock)
             };
-            Edit {
-                before: before.len(),
-                after: after.len(),
-                text,
-            }
+            (replace_line(text), action)
         }
-        None if !p.quote.is_empty() => {
-            Edit::insert(format!("\n{}\n{}", p.quote.trim_end(), p.quote))
-        }
+        None if !p.quote.is_empty() => (
+            Edit::insert(format!("\n{}\n{}", p.quote.trim_end(), p.quote)),
+            Action::ContinueBlock,
+        ),
         // 空行上：只多一行。
-        None if empty => Edit::insert("\n".to_owned()),
+        None if empty => (Edit::insert("\n".to_owned()), Action::LineBreak),
         // 非空行行首且上方已有空行：只多一个换行（M-1.11）。
         None if before.trim().is_empty() && above.next().is_some_and(|l| l.trim().is_empty()) => {
-            Edit::insert("\n".to_owned())
+            let action = if before.is_empty() {
+                Action::ParagraphBefore
+            } else {
+                Action::SplitParagraph
+            };
+            (Edit::insert("\n".to_owned()), action)
         }
         // 段落、标题：另起一段。光标在行尾、下一行仍属于同一段时，把这一行和下一行之间的换行
         // 也替换掉，下一行成为新的一段，光标落在它的开头。
@@ -351,10 +416,19 @@ pub fn enter<'a>(
                 after: usize::from(joined),
                 text: "\n\n".to_owned(),
             };
-            return (edit, trailing);
+            let action = if joined || !after.is_empty() {
+                Action::SplitParagraph
+            } else {
+                Action::NewParagraph
+            };
+            return Plan {
+                edit,
+                trailing,
+                action,
+            };
         }
     };
-    (edit, "")
+    Plan::new(edit, action)
 }
 
 mod numbering;
@@ -688,6 +762,20 @@ pub fn shift<'a>(
             Some((start..end + digits, format!("{indent}{n}")))
         }
         _ => Some((start..end, indent)),
+    }
+}
+
+/// 判断紧挨可写行的上一个行尾。调用方从行首倒序读取，避免复制长行。
+pub fn follows_hard_break(mut before: impl Iterator<Item = u8>) -> bool {
+    if before.next() != Some(b'\n') {
+        return false;
+    }
+    let mut bytes = before.peekable();
+    bytes.next_if_eq(&b'\r');
+    match bytes.next() {
+        Some(b' ') => bytes.next() == Some(b' '),
+        Some(b'\\') => bytes.take_while(|&b| b == b'\\').count().is_multiple_of(2),
+        _ => false,
     }
 }
 

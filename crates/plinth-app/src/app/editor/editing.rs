@@ -12,7 +12,6 @@ use crate::app::scroll::editor::TopRow;
 enum EditTarget {
     Selection,
     SourceRange,
-    PropertyPatch,
 }
 
 /// 括号配对缓存的键：文档、版本号和光标位置都不变时，配对结果不变。
@@ -103,6 +102,12 @@ impl App {
         let before = doc.wrap_width();
         // 整篇断行的耗时与行数成正比（20 万行约 115 ms），不能在宽度逐帧变化时每帧执行。此时沿用
         // 已有的断行宽度，动画结束或松开分隔条后按最终宽度重新断行一次。
+        let resizing = resizing
+            || self
+                .frame
+                .resize_wrap
+                .as_ref()
+                .is_some_and(|r| r.holds(doc));
         let width = match (width, before) {
             (Some(_), Some((cells, _))) if resizing => Some(cells),
             _ => width,
@@ -301,14 +306,8 @@ impl App {
     /// 差异标签让出顶部的标题栏，滑块、概览标尺和点击范围都不延伸到标题栏中的按钮旁边。
     pub(crate) fn scroll_track(&self) -> Rect {
         let editor = self.layout.editor;
-        if self.editor.active().is_some_and(|d| d.diff.is_some()) {
-            let header = crate::app::diff::DIFF_HEADER;
-            Rect::new(
-                editor.x,
-                editor.y + header,
-                editor.w,
-                (editor.h - header).max(0.0),
-            )
+        if let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) {
+            crate::app::diff::diff_body(editor, view)
         } else {
             editor
         }
@@ -625,6 +624,12 @@ impl App {
             self.parse_markdown_inline();
         }
         let leaf = live.then(|| self.live_leaf()).flatten();
+        // 上一行末尾和折到下一行的图片左侧共享一个原文位置。继续键入（含 IME 提交）
+        // 后文档版本已变，保留点击时选择的文字行归属。
+        let before_wrapped_image = live
+            && self
+                .live_upstream()
+                .is_some_and(|at| self.live_image_starting_at(at).is_some());
         let property_start = self.property_body_start();
         let smart_quotes = self.smart_quotes();
         let auto_pair_brackets = self.markdown_auto_pair();
@@ -741,6 +746,16 @@ impl App {
             TypedOutcome::Rule(plan) => self.apply_typing_input_rule(*plan, live),
             TypedOutcome::Fallback => self.run(Command::Insert(text)),
         }
+        if before_wrapped_image
+            && let Some(doc) = self.editor.active()
+            && doc.selection.is_empty()
+        {
+            self.preview
+                .markdown
+                .session
+                .live
+                .set_line_end(true, doc.selection.head, doc.revision);
+        }
     }
 
     fn apply_typing_input_rule(&mut self, rule: plinth_richtext::InputRulePlan, live: bool) {
@@ -778,19 +793,19 @@ impl App {
         self.execute_text_command(command, EditTarget::Selection);
     }
 
-    /// 已按原文计算出范围的编辑，例如列表续行和补全链接。
+    /// 工作区命令直接作用于源码选区，跳过 Markdown 输入规则。
     pub(in crate::app) fn run_source_edit(&mut self, command: Command) {
         self.execute_text_command(command, EditTarget::SourceRange);
     }
 
-    /// A validated property patch targets YAML rather than the visible body.
-    pub(in crate::app) fn run_note_property_patch(&mut self, command: Command) {
-        debug_assert!(matches!(command, Command::Paste(_)));
-        self.execute_text_command(command, EditTarget::PropertyPatch);
+    pub(in crate::app) fn auto_pair_options(&self) -> plinth_editor::AutoPairOptions {
+        plinth_editor::AutoPairOptions {
+            brackets: self.markdown_auto_pair(),
+            smart_quotes: self.smart_quotes(),
+        }
     }
 
     fn execute_text_command(&mut self, mut command: Command, target: EditTarget) {
-        let property_patch = target == EditTarget::PropertyPatch;
         if target == EditTarget::Selection
             && self.focus == Focus::Editor
             && let Command::Insert(text) | Command::Paste(text) = &command
@@ -816,7 +831,7 @@ impl App {
             .active()
             .is_some_and(|doc| doc.history_keeps_selection(&command));
         if !keep_selection && self.virtual_tail_active() {
-            let materialize = if !property_patch && self.focus == Focus::Editor {
+            let materialize = if self.focus == Focus::Editor {
                 match &command {
                     Command::Insert(_) | Command::Paste(_) => {
                         self.editor.active().and_then(|doc| {
@@ -853,19 +868,28 @@ impl App {
             self.clear_markdown_trigger();
         }
         let lines_before = self.line_count();
-        let property_start = (!property_patch
-            && self.focus == Focus::Editor
+        let property_start = (self.focus == Focus::Editor
             && command.is_edit()
             && !matches!(command, Command::Undo | Command::Redo))
         .then(|| self.property_body_start())
         .flatten();
-        let repair = (target == EditTarget::Selection && self.focus == Focus::Editor)
-            .then(|| self.markdown_selection_replacement(&command, tab_width))
-            .flatten();
-        let auto_pair = plinth_editor::AutoPairOptions {
-            brackets: self.markdown_auto_pair(),
-            smart_quotes: self.smart_quotes(),
+        let mut consume_image_delete = false;
+        let repair = if target == EditTarget::Selection && self.focus == Focus::Editor {
+            use crate::app::preview::markdown::source_drawer::ImageSourceDelete;
+            match self.image_source_delete(&command, tab_width) {
+                ImageSourceDelete::Apply(tx) => Some(tx),
+                ImageSourceDelete::Consume => {
+                    consume_image_delete = true;
+                    None
+                }
+                ImageSourceDelete::PassThrough => {
+                    self.markdown_selection_replacement(&command, tab_width)
+                }
+            }
+        } else {
+            None
         };
+        let auto_pair = self.auto_pair_options();
 
         let Some(doc) = self.editor.active_mut() else {
             return;
@@ -898,6 +922,9 @@ impl App {
             self.flash(reason);
             return;
         }
+        if consume_image_delete {
+            return;
+        }
 
         let Some(doc) = self.editor.active_mut() else {
             return;
@@ -922,7 +949,7 @@ impl App {
             self.relayout();
         }
 
-        if !property_patch && !keep_selection {
+        if !keep_selection {
             self.ensure_caret_visible();
         }
         self.reset_blink();

@@ -258,7 +258,6 @@ pub(crate) fn action_requires_confirm(action: Action) -> bool {
     matches!(
         action,
         Action::ClearRecent
-            | Action::CleanUnusedImages
             | Action::CloseAllTabs
             | Action::CloseOtherTabs
             | Action::CloseFolder

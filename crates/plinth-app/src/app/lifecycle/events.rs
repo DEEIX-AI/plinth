@@ -28,7 +28,7 @@ impl ApplicationHandler<UserEvent> for App {
             let settings = self.settings.standalone;
             let standalone_doc = self.window.standalone_doc;
             let (default_w, default_h) = if standalone_doc {
-                (660.0, 880.0)
+                (900.0, 880.0)
             } else {
                 (DEFAULT_WIDTH, DEFAULT_HEIGHT)
             };
@@ -370,11 +370,7 @@ impl ApplicationHandler<UserEvent> for App {
 
             // 显示链接绑定窗口所在的屏幕，因此在窗口显示之后才创建。
             #[cfg(target_os = "macos")]
-            {
-                let redraw = window.clone();
-                self.frame.display_link =
-                    crate::macos::DisplayLink::new(&window, move || redraw.request_redraw());
-            }
+            self.refresh_display_link();
             #[cfg(windows)]
             {
                 let redraw = window.clone();
@@ -395,6 +391,15 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        #[cfg(target_os = "macos")]
+        if self
+            .frame
+            .display_link
+            .as_ref()
+            .is_some_and(|link| link.needs_refresh(&event))
+        {
+            self.refresh_display_link();
+        }
         match event {
             WindowEvent::CloseRequested if self.settings.standalone => self.close_settings(),
             WindowEvent::CloseRequested => self.request_close_window(),
@@ -462,8 +467,11 @@ impl ApplicationHandler<UserEvent> for App {
                     self.sync_cursor_on_focus();
                 } else {
                     self.pointer.cursor_icon_dirty = true;
-                    let ids: Vec<DocumentId> = self.editor.documents.iter().map(|d| d.id).collect();
-                    self.auto_save(&ids);
+                    if self.config.legacy_focus_save() {
+                        let ids: Vec<DocumentId> =
+                            self.editor.documents.iter().map(|d| d.id).collect();
+                        self.auto_save(&ids);
+                    }
                     self.hand_tree_drag_out();
                     self.drop_drags();
                 }
@@ -481,6 +489,11 @@ impl ApplicationHandler<UserEvent> for App {
                 self.set_occluded(occluded);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
+                if self.pointer.modifiers.alt_key() != modifiers.state().alt_key()
+                    && self.markdown_layout_guides()
+                {
+                    self.request_redraw();
+                }
                 self.pointer.modifiers = modifiers.state();
                 let pressed = winit::keyboard::ModifiersKeyState::Pressed;
                 self.pointer.option_side = (
@@ -652,6 +665,10 @@ impl App {
             UserEvent::PythonEnvironment(venv, load) => {
                 self.answered_python_environment(venv, load)
             }
+            #[cfg(target_os = "macos")]
+            UserEvent::QuickLookReport(request, report) => self.quick_look_report(request, &report),
+            #[cfg(target_os = "macos")]
+            UserEvent::QuickLookChoice(request, choice) => self.quick_look_choice(request, choice),
             UserEvent::ShellCommandDone(done) => self.shell_command_done(done),
             UserEvent::TerminalShells(shells) => {
                 self.terminal.shells = shells;
@@ -671,9 +688,26 @@ impl App {
             UserEvent::Indexed => self.picker_indexed(),
             UserEvent::QuitRequested => self.ask_quit(),
             UserEvent::SaveChoice(choice) => self.answer_save_prompt(choice),
-            UserEvent::Overwrite(id, choice) => self.answer_overwrite(id, choice),
-            UserEvent::RecreateDeleted(id) => {
-                self.save_by_id(id);
+            UserEvent::Overwrite(confirmation, choice) => {
+                let id = confirmation.id;
+                if self
+                    .editor
+                    .document(id)
+                    .is_some_and(|doc| confirmation.matches(doc))
+                {
+                    self.answer_overwrite(id, choice);
+                } else if matches!(choice, OverwriteChoice::Overwrite) {
+                    self.notify(NoticeKind::Warning, t!("editor-disk-conflict-review-again"));
+                }
+            }
+            UserEvent::RecreateDeleted(confirmation) => {
+                if self
+                    .editor
+                    .document(confirmation.id)
+                    .is_some_and(|doc| doc.is_deleted_on_disk() && confirmation.matches(doc))
+                {
+                    self.recreate_deleted(confirmation.id);
+                }
             }
             UserEvent::FolderItem(path) => self.open_path(&path),
             UserEvent::NewWindow => self.new_window(None),
@@ -731,8 +765,12 @@ impl App {
                     self.run_menu_command(command);
                 }
             }
-            UserEvent::ConfirmUnusedImages(plan) => self.confirm_unused_images(plan),
-            UserEvent::UnusedImagesScanned(result) => self.finish_image_scan(*result),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::RecoveryScanned(result) => self.preview_recovery(*result),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::ConfirmRecoveryCleanup(plan) => self.clean_recovery(plan),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::RecoveryCleaned(report) => self.finish_recovery(report),
             UserEvent::ConfirmUpdateChannel(channel) => self.apply_update_channel(channel),
             UserEvent::ManualUpdatePrompt(version) => {
                 self.show_action_confirm(
@@ -752,7 +790,7 @@ impl App {
             }
             #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
             UserEvent::ConfirmExportPdf(pick) => self.pick(pick),
-            UserEvent::PermanentDeleteReady(result) => self.permanent_delete_ready(result),
+            UserEvent::DeletePlanReady(result) => self.delete_plan_ready(result),
             UserEvent::Delete(plan, never_ask) => {
                 self.confirm_delete(plan, never_ask);
             }
@@ -824,6 +862,7 @@ impl App {
             self.notice.until,
             self.preview.markdown.copied_code.map(|(_, until)| until),
             self.touch_tick(now),
+            self.resize_wrap_tick(now),
         ]
         .into_iter()
         .flatten()
@@ -946,6 +985,8 @@ impl App {
         {
             if now >= at {
                 renderer.make_idle_purgeable();
+                // 合成器可能还在读上一帧。即使之后没有重绘，也要唤醒重试。
+                earliest(&mut wake, renderer.purgeable_at());
             } else {
                 earliest(&mut wake, Some(at));
             }
@@ -1022,13 +1063,16 @@ impl App {
     pub(crate) fn prepare_exit(&mut self) {
         // 等待后台保存的大文件写完，避免留下写入不完整的临时文件。
         self.wait_for_saves();
-        // 先等待后台正在写入的备份落盘并回收失败记录，防止乐观记入 `backup.written` 的文档在退出时丢数据。
+        // 等待后台写入完成，只接受已确认的快照。
         self.collect_backups(true);
         // 同意退出后不再定时写备份，但其他窗口仍在询问期间本窗口的文档可能再被修改，因此按当前
         // 内容再写一次备份，使下次启动恢复最新内容。未经询问直接退出时（未保存的内容均已有
         // 备份，或系统注销、关机）同样按当前内容写一次，不丢失最近的修改。
-        if self.backup_pending() {
+        if self.backup_pending() || !self.closing.quit_requested {
             self.back_up_for_quit();
+        }
+        if self.link.shared.restart_after_update.get() && self.closing.quit_requested {
+            self.quit_backups();
         }
         self.remember_window();
         self.save_session();
@@ -1045,34 +1089,72 @@ impl App {
             || (self.editor.documents.iter()).any(|d| d.is_dirty() && !self.kept_on_quit(d))
     }
 
-    /// 光标闪烁状态变化时同步画面：主编辑区已启用硬件光标层且无浮层遮挡时只切换 `CALayer.hidden`，
-    /// 否则回退到局部浮层或整窗重绘。
-    fn sync_blink_redraw(&mut self) {
-        let visible = self.blink.visible;
-        if self.hardware_caret_eligible()
+    /// 只在静止画面上复用上一帧的光标位置。输入、滚动或布局变化已有自己的绘制请求。
+    fn blink_damage(&mut self, editor: bool) -> Option<Rect> {
+        if self.frame.dirty
+            || self.motion.caret_glide.is_some()
+            || !self.ime.field_preedit.is_empty()
+        {
+            return None;
+        }
+        let cursor = self.ime.cursor?;
+        let damage = if editor {
+            let doc = self.editor.active()?;
+            if !doc.extra_selections().is_empty() {
+                return None;
+            }
+            let clip = match doc.tab_surface() {
+                plinth_editor::TabSurface::Text => self.layout.text,
+                plinth_editor::TabSurface::MarkdownPreview
+                    if self.markdown_live() && self.live_caret_shown() =>
+                {
+                    self.layout.editor
+                }
+                _ => return None,
+            };
+            cursor.inset(-2.0, -2.0).intersect(clip)
+        } else {
+            let field_open = match self.focus {
+                Focus::Search | Focus::Replace => {
+                    self.layout.search.h > 0.0
+                        && self.bars.goto_input.is_none()
+                        && self.overlays.form_dialog.is_none()
+                }
+                Focus::Prompt => {
+                    self.bars.goto_input.is_some()
+                        && self.panels.name_input.is_none()
+                        && self.overlays.form_dialog.is_none()
+                }
+                Focus::Dialog => {
+                    self.overlays.form_dialog.is_some() && self.motion.dialog_card.motion.is_none()
+                }
+                _ => false,
+            };
+            if !field_open
+                || !self.caret_unobscured()
+                || self.focused_field()?.view.wheeled.is_some()
+            {
+                return None;
+            }
+            // 空输入框的插入线位于候选框锚点左侧 3 个逻辑像素，另留抗锯齿边缘。
+            cursor.inset(-4.0, -2.0).intersect(self.layout.window)
+        };
+        (damage.w > 0.0 && damage.h > 0.0).then_some(damage)
+    }
+
+    /// 主编辑区优先切换硬件光标层，软件光标在静止时只刷新插入线周围。
+    pub(in crate::app) fn sync_blink_redraw(&mut self) {
+        let editor = self.hardware_caret_eligible();
+        if editor
             && let Some(renderer) = &mut self.frame.renderer
             && renderer.has_hardware_carets()
         {
-            renderer.set_hardware_caret_visible(visible);
+            renderer.set_hardware_caret_visible(self.blink.visible);
             return;
         }
-        if self.hardware_caret_eligible()
-            && let Some(doc) = self.editor.active()
-            && matches!(doc.tab_surface(), plinth_editor::TabSurface::Text)
-            && doc.extra_selections().is_empty()
-            && let Some(cursor) = self.ime.cursor
-        {
-            let band = Rect::new(
-                self.layout.text.x,
-                cursor.y - 2.0,
-                self.layout.text.w,
-                cursor.h + 4.0,
-            )
-            .intersect(self.layout.text);
-            if band.w > 0.0 && band.h > 0.0 {
-                self.request_damage_redraw(band);
-                return;
-            }
+        if let Some(damage) = self.blink_damage(editor) {
+            self.request_damage_redraw(damage);
+            return;
         }
         if (self.focus == Focus::Dialog && self.overlays.form_dialog.is_some())
             || (self.focus == Focus::Picker && self.picker_backdrop_eligible())

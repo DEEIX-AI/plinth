@@ -735,6 +735,7 @@ impl Document {
         }
 
         if matches!(command, Command::Undo | Command::Redo) {
+            let before = self.history.version();
             let keep_selection = self.history_keeps_selection(&command);
             self.goal_cell = None;
             let mut byte_steps = Vec::new();
@@ -759,6 +760,8 @@ impl Document {
                 first,
             }) = result
             {
+                let undo = command == Command::Undo;
+                self.crossed_disk_edit(if undo { before } else { self.history.version() }, undo);
                 // 仅让这次原位改动前仍有效的副光标跟随新版本，不能复活已取消的多选。
                 let keep_extra = keep_selection && self.extra_valid();
                 self.after_change(first);

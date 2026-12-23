@@ -189,6 +189,7 @@ impl Config {
             t!("config-eol-invalid", name = name)
         }),
         bool_field!("insertFinalNewline", insert_final_newline),
+        bool_field!("trimTrailingWhitespace", trim_trailing_whitespace),
         bool_field!("confirmDelete", confirm_delete),
         enum_field!(
             "trashDestination",
@@ -309,6 +310,7 @@ impl Config {
                     .map(|mode| Json::String(mode.name().into()))
             },
         },
+        bool_field!("saveOnSwitch", save_on_switch),
         bool_field!("hotExit", hot_exit),
         bool_field!("confirmClose", confirm_close),
         bool_field!("restoreFolder", restore_folder),
@@ -463,6 +465,7 @@ impl Config {
             |name| t!("config-word-count-unit-invalid", name = name)
         ),
         bool_field!("developerMode", ui_developer_mode),
+        bool_field!("markdownLayoutGuides", ui_markdown_layout_guides),
         bool_field!("statusBarShowWords", status_bar_show_words),
         bool_field!("statusBarShowLines", status_bar_show_lines),
         bool_field!("statusBarShowReadTime", status_bar_show_read_time),
@@ -758,6 +761,9 @@ impl Config {
         bool_field!("newDocumentDefaultH1", markdown_new_doc_default_h1),
         bool_field!("collapseTallBlocks", markdown_collapse_tall_blocks),
         bool_field!("typoraHeadingShortcuts", markdown_heading_shortcuts_typora),
+        bool_field!("askImageName", markdown_ask_image_name),
+        bool_field!("imageHtml", markdown_image_html),
+        bool_field!("imageEmptyAlt", markdown_image_empty_alt),
         IMAGE_FOLDER_FIELD,
         IMAGE_NAME_FIELD,
         IMAGE_INSERT_ACTION_FIELD,

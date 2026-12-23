@@ -5,7 +5,7 @@ use plinth_markdown::{self as markdown, cells};
 use plinth_richtext::{commands, mapping::SourceBridge};
 use ropey::Rope;
 
-use super::apply_edit_plan;
+use super::{apply_edit_plan, apply_enter_plan};
 
 fn bs_text(text: &str, needle: &str, advance_bytes: usize) -> String {
     let rope = Rope::from_str(text);
@@ -46,7 +46,9 @@ fn table_move_to_paste_tsv_and_empty_last_row_enter_exit() {
         .unwrap();
     let exit_plan =
         commands::plan_table_empty_last_row_exit(&rope, &leaf, last_row_byte, false).unwrap();
-    let (after_exit, sel) = apply_edit_plan(tbl, &exit_plan);
+    assert_eq!(exit_plan.paragraph_starts, [exit_plan.caret]);
+    assert!(exit_plan.retract.is_none());
+    let (after_exit, _, sel) = apply_enter_plan(tbl, rope.byte_to_char(last_row_byte), exit_plan);
     assert_eq!(
         after_exit.to_string(),
         "| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n\n\n"

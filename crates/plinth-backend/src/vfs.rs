@@ -415,6 +415,9 @@ pub(crate) fn save(
     let path = normalize_path(path);
     let now = now_stamp();
     let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
+    if options.create_new && guard.entries.contains_key(&path) {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
+    }
     if matches!(guard.entries.get(&path), Some(Entry::Dir { .. })) {
         return Err(SaveError::Io(io::Error::from(io::ErrorKind::IsADirectory)));
     }

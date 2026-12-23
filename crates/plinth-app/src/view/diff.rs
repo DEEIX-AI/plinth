@@ -6,6 +6,7 @@
 //! 一层。并排时「»」和改动勾选框位于带子上，「»」用左侧的一段替换右侧；行勾选框位于行号栏靠近
 //! 文字的一侧。折叠的一段同样用带子连接。
 
+mod conflict;
 mod sticky;
 
 use std::fmt::Write as _;
@@ -136,11 +137,18 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         });
     let scroll = (scroll, shift.as_ref());
 
+    let tab = crate::app::diff::ReviewTab {
+        id: doc.id,
+        revision: doc.revision,
+    };
     draw_body(app, frame, &mut view, &parts, scroll, pos, &edit, &mut hits);
     let (scroll, _) = scroll;
     sticky::draw(app, frame, &mut view, &parts, scroll, pos, &mut hits);
-    draw_header(app, frame, &view, &parts, pos, &mut hits);
+    draw_header(app, frame, &view, &parts, pos, &mut hits, tab);
     draw_overview(app, frame, &view, &parts, index);
+    if let Some(review) = &view.conflict {
+        conflict::draw(app, frame, review, parts.body.bottom(), tab, &mut hits);
+    }
 
     app.hits.diff = hits;
     app.editor.documents[index].diff = Some(view);
@@ -154,6 +162,7 @@ fn draw_header(
     parts: &DiffParts,
     scroll: f64,
     hits: &mut Vec<(Rect, DiffTarget)>,
+    tab: crate::app::diff::ReviewTab,
 ) {
     let p = &app.palette;
     let header = parts.header;
@@ -166,6 +175,23 @@ fn draw_header(
     // 右端从右往左依次为：布局切换、折叠开关、下一处、上一处。
     let y = header.y + (header.h - BUTTON) / 2.0;
     let mut right = header.right() - 10.0;
+    if view.conflict.is_some() && header.w >= 480.0 {
+        let target = DiffTarget::Later(tab);
+        let text = t!("editor-disk-review-later");
+        let width = frame.measure(FontKind::Ui, app.fonts.ui_small, text) + 18.0;
+        let rect = Rect::new(right - width, y, width, BUTTON);
+        draw_button(
+            frame,
+            p,
+            rect,
+            header,
+            app.pointer.hover == Hover::Diff(target),
+            false,
+        );
+        ui_text_small(frame, app, rect.x + 9.0, rect, text, p.text_muted, rect);
+        hits.push((rect, target));
+        right = rect.x - 6.0;
+    }
     for target in [
         DiffTarget::Layout,
         DiffTarget::Collapse,
@@ -199,13 +225,32 @@ fn draw_header(
         hits.push((rect, target));
     }
 
-    // 按钮左侧为增删行数，再往左为当前处序号和总处数。
+    // 冲突选择依赖两侧来源。窄窗先收起统计，再把来源并排写在左边，不能截掉右侧标题。
     right -= 10.0;
+    let mut joined = view.is_unified();
+    let title_end = if view.conflict.is_some() {
+        let width =
+            frame.measure(FontKind::Ui, app.fonts.ui, &view.new.title) + DIFF_TEXT_PAD + 24.0;
+        joined |= parts.panes[RIGHT].text.x + width > right;
+        if joined {
+            header.x
+                + DIFF_TEXT_PAD
+                + frame.measure(FontKind::Ui, app.fonts.ui, &view.old.title)
+                + 24.0
+                + width
+        } else {
+            parts.panes[RIGHT].text.x + width
+        }
+    } else {
+        f32::NEG_INFINITY
+    };
     if view.is_identical() {
         let text = t!("editor-diff-identical");
         let w = frame.measure(FontKind::Ui, app.fonts.ui_small, text);
-        right -= w;
-        ui_text_small(frame, app, right, header, text, p.text_muted, header);
+        if right - w >= title_end {
+            right -= w;
+            ui_text_small(frame, app, right, header, text, p.text_muted, header);
+        }
     } else {
         let (added, removed) = view.stats();
         let at = view.current_hunk(scroll).unwrap_or(0);
@@ -214,11 +259,15 @@ fn draw_header(
             (format!("+{added}"), p.git_added),
             (format!("{} / {}", at + 1, view.hunks.len()), p.text_muted),
         ];
-        for (text, color) in &parts_text {
-            let w = frame.measure(FontKind::Ui, app.fonts.ui_small, text);
-            right -= w;
-            ui_text_small(frame, app, right, header, text, *color, header);
-            right -= 8.0;
+        let widths = parts_text
+            .each_ref()
+            .map(|(text, _)| frame.measure(FontKind::Ui, app.fonts.ui_small, text));
+        if right - widths.iter().sum::<f32>() - 24.0 >= title_end {
+            for ((text, color), w) in parts_text.iter().zip(widths) {
+                right -= w;
+                ui_text_small(frame, app, right, header, text, *color, header);
+                right -= 8.0;
+            }
         }
     }
     let stats_left = right - 8.0;
@@ -228,16 +277,15 @@ fn draw_header(
     let mut after = None;
     for (side, pane) in parts.panes.iter().enumerate() {
         let title = if side == LEFT { &view.old } else { &view.new };
-        let end = pane.text.right().min(stats_left);
-        let clip = Rect::new(
-            pane.text.x,
-            header.y,
-            (end - pane.text.x).max(0.0),
-            header.h,
-        );
+        let (left, end) = if joined && view.conflict.is_some() {
+            (header.x, stats_left)
+        } else {
+            (pane.text.x, pane.text.right().min(stats_left))
+        };
+        let clip = Rect::new(left, header.y, (end - left).max(0.0), header.h);
         let mut x = match after {
             Some(end) => ui_text(frame, app, end + 8.0, header, "→", p.text_dim, clip) + 8.0,
-            None => pane.text.x + DIFF_TEXT_PAD,
+            None => left + DIFF_TEXT_PAD,
         };
         if title.path.is_none() {
             icons::with_emphasized(true, || {
@@ -252,9 +300,18 @@ fn draw_header(
         }
         // 「HEAD · 7ca683c」「工作区 · 未保存」：前半部分表示版本，用正常字色；
         // 后半部分为补充说明，用淡色。
-        let (main, rest) = match title.title.split_once(" · ") {
+        let name = if view.conflict.is_some() && joined && title_end > stats_left {
+            if side == LEFT {
+                t!("editor-disk-review-disk-short")
+            } else {
+                t!("editor-disk-review-draft-short")
+            }
+        } else {
+            title.title.as_str()
+        };
+        let (main, rest) = match name.split_once(" · ") {
             Some((main, rest)) => (main, Some(rest)),
-            None => (title.title.as_str(), None),
+            None => (name, None),
         };
         let mut end = ui_text(frame, app, x, header, main, p.text, clip);
         if let Some(rest) = rest {
@@ -275,7 +332,7 @@ fn draw_header(
             );
             ui_text_small(frame, app, x, header, &path, p.text_dim, clip);
         }
-        after = view.is_unified().then_some(end);
+        after = joined.then_some(end);
     }
 }
 

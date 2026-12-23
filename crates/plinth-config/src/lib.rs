@@ -12,6 +12,7 @@ mod history;
 mod json;
 mod lsp_command;
 pub mod plugin;
+pub mod recovery;
 mod run;
 pub use run::{RunConfig, split_tool_command};
 pub mod local_history;

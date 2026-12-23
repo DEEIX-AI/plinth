@@ -99,6 +99,24 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
         Some(&plinth_editor::Reading::NewTab)
     );
 
+    // 半写入的临时文件不是可恢复草稿，也不应改变单文件打开方式。
+    let store = plinth_editor::backup::Backups::new(&backup, Some(&canon_ws));
+    std::fs::create_dir_all(store.dir()).unwrap();
+    let partial = store.dir().join("draft.tmp");
+    std::fs::write(&partial, "incomplete").unwrap();
+    std::fs::write(store.dir().join(".DS_Store"), "metadata").unwrap();
+    let direct_args = crate::cli::parse([canon_note.clone().into_os_string()]).unwrap();
+    let mut single = Editor::default();
+    crate::open_launch_targets(
+        &mut single,
+        &direct_args,
+        &Config::default(),
+        &state,
+        Some(&backup),
+    );
+    assert!(single.root().is_none());
+    assert!(partial.exists());
+
     // RestoreFolders still restores hot-exit untitled backups when present.
     let mut dirty_app = app_with(&canon_note, false);
     dirty_app.config.auto_save = Some(plinth_config::AutoSave::Off);
@@ -110,6 +128,23 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
     dirty_app.save_session();
     let dirty_state = dirty_app.state.clone();
     drop(dirty_app);
+
+    // 指定单篇文件也不能绕过工作区中尚未恢复的草稿。
+    let mut direct = Editor::default();
+    crate::open_launch_targets(
+        &mut direct,
+        &direct_args,
+        &Config::default(),
+        &dirty_state,
+        Some(&backup),
+    );
+    assert_eq!(direct.root(), Some(canon_ws.as_path()));
+    assert!(
+        direct
+            .documents
+            .iter()
+            .any(|doc| doc.is_dirty() && doc.path.is_none())
+    );
 
     let mut restored_hot_exit = Editor::default();
     let (_, _) = crate::open_launch_targets(
@@ -132,6 +167,30 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
             .documents
             .iter()
             .any(|doc| doc.path.as_deref() == Some(canon_note.as_path()))
+    );
+
+    // 单文件自身也有草稿时，无关的工作区草稿不能让用户看到旧的磁盘内容。
+    drop(super::session::folderless_draft(
+        &backup,
+        &canon_note,
+        "local draft ",
+    ));
+    let mut recovered = Editor::default();
+    crate::open_launch_targets(
+        &mut recovered,
+        &direct_args,
+        &Config::default(),
+        &dirty_state,
+        Some(&backup),
+    );
+    assert!(recovered.active().unwrap().is_dirty());
+    assert_eq!(
+        recovered
+            .active()
+            .unwrap()
+            .text_range(0, usize::MAX)
+            .unwrap(),
+        "local draft # Saved Note\n"
     );
 
     // 4. Show the start page without creating a draft or opening a workspace.
@@ -179,7 +238,14 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
     let cli_args = crate::cli::parse([canon_note.clone().into_os_string()]).unwrap();
     let mut cli_editor = Editor::default();
     crate::open_launch_targets(&mut cli_editor, &cli_args, &start_cfg, &state, None);
-    assert_eq!(cli_editor.root(), Some(canon_ws.as_path()));
+    assert!(cli_editor.root().is_none());
+    let mut workspace_editor = Editor::default();
+    let config = Config {
+        external_file_open: Some(plinth_config::ExternalFileOpen::NewWindow),
+        ..start_cfg.clone()
+    };
+    crate::open_launch_targets(&mut workspace_editor, &cli_args, &config, &state, None);
+    assert_eq!(workspace_editor.root(), Some(canon_ws.as_path()));
     assert!(
         cli_editor
             .documents

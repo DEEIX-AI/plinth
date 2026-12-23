@@ -390,7 +390,7 @@ impl<'a> Worker<'a> {
 
     fn search_file(&mut self, path: &Path) -> Option<FileResult> {
         let limit = self.remaining()?;
-        let (matches, lossy) = search_local_file(
+        let file = search_local_versioned(
             &self.matcher,
             &mut self.buffer,
             path,
@@ -403,13 +403,25 @@ impl<'a> Worker<'a> {
             }
             None
         })?;
-        file_result((&self.walk.root, &self.walk.extra), path, matches, lossy)
+        file_result(
+            (&self.walk.root, &self.walk.extra),
+            path,
+            file.matches,
+            file.lossy,
+            SearchVersion::disk(file.revision),
+        )
     }
 
     fn search_rope(&mut self, path: &Path, rope: &Rope) -> Option<FileResult> {
         let limit = self.remaining()?;
         let matches = search_lines(&self.matcher, rope, limit);
-        file_result((&self.walk.root, &self.walk.extra), path, matches, false)
+        file_result(
+            (&self.walk.root, &self.walk.extra),
+            path,
+            matches,
+            false,
+            SearchVersion::buffer(rope),
+        )
     }
 
     /// 多查一处，用来区分恰好达到上限和真正截断。

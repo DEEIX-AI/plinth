@@ -388,6 +388,88 @@ fn code_tools_keep_the_document_still_and_scroll_by_pixels() {
 }
 
 #[test]
+fn code_block_copy_button_shows_on_hover_and_in_edit_mode() {
+    use crate::app::preview::markdown::laid::COPY;
+    use plinth_typeset::Item;
+
+    let source = "```json\n{\"ok\": true}\n```\n\n后文\n";
+    let (mut app, dir) = live_doc("md-code-copy-ux", source);
+    let block = app.hits.markdown_codes[0];
+
+    // 1. 未聚焦且未悬停：不注册复制按钮。
+    app.on_mouse_move(block.x, block.bottom() + 40.0);
+    paint(&mut app);
+    assert!(!app.hits.markdown_links.iter().any(|(_, url)| url == COPY));
+
+    // 2. 未聚焦但悬停代码块：复制按钮出现在右上角语言标签左侧，点击复制代码正文。
+    app.on_mouse_move(block.x + 24.0, block.y + block.h * 0.5);
+    paint(&mut app);
+    let copy_idx = app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url)| url == COPY)
+        .expect("hovered code block must show copy button");
+    let copy_rect = app.hits.markdown_links[copy_idx].0;
+    let label_x = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .block_at(0)
+        .unwrap()
+        .items()
+        .iter()
+        .find_map(|it| match it {
+            Item::Text {
+                x,
+                text,
+                span: None,
+                ..
+            } if &**text == "json" => Some(
+                *x + app
+                    .preview
+                    .markdown
+                    .session
+                    .layout
+                    .as_ref()
+                    .unwrap()
+                    .column_bounds()
+                    .0,
+            ),
+            _ => None,
+        })
+        .expect("static json label present");
+    assert!(
+        copy_rect.right() <= label_x,
+        "copy button {copy_rect:?} must sit left of label_x={label_x}"
+    );
+    app.open_markdown_link(copy_idx);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("{\"ok\": true}"));
+
+    // 3. 进入编辑模式后即使鼠标移出代码块，右上角仍保持复制按钮且可复制正文。
+    super::click(&mut app, (block.x + 24.0, block.y + block.h * 0.5));
+    settle(&mut app);
+    app.on_mouse_move(block.x, block.bottom() + 60.0);
+    paint(&mut app);
+    let edit_copy_idx = app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url)| url == COPY)
+        .expect("editing code block must keep top-right copy button");
+    let edit_copy_rect = app.hits.markdown_links[edit_copy_idx].0;
+    assert!(edit_copy_rect.right() > label_x);
+    app.clipboard.copied = None;
+    app.open_markdown_link(edit_copy_idx);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("{\"ok\": true}"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn code_language_badge_keeps_attributes_on_an_empty_code_block() {
     let (mut app, dir) = live_doc("md-code-lang-empty-badge", "```rust {1}\n```\n");
     let block = app.hits.markdown_codes[0];
@@ -654,4 +736,36 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     assert_eq!(split_btns, vec![SourceButtonKind::Zoom]);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn image_paste_prompt_cancel_invalid_stale_and_colliding_names() {
+    let (mut app, dir) = source_doc("paste-image-ask", "");
+    app.config.markdown_ask_image_name = Some(true);
+    app.config.markdown_image_folder = Some("pics".into());
+    app.paste_image(b"cancelled");
+    assert_eq!(app.bars.goto_input.as_ref().unwrap().text(), "image");
+    shoot(&mut app, "image-name-prompt");
+    app.close_prompt();
+    assert!(!dir.join("pics").exists());
+    app.paste_image(b"stale");
+    app.config.markdown_image_folder = Some("assets".into());
+    app.submit_prompt();
+    assert!(!dir.join("pics").exists() && !dir.join("assets").exists());
+    app.paste_image(b"new");
+    app.edit_field(|f| f.insert("../oops"));
+    app.submit_prompt();
+    assert!(app.bars.goto_input.is_some());
+    assert!(!dir.join("oops.png").exists());
+    assert!(!dir.join("assets").exists());
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::write(dir.join("assets/cat.png"), b"old").unwrap();
+    app.config.markdown_image_html = Some(true);
+    app.config.markdown_image_empty_alt = Some(true);
+    app.edit_field(|f| f.insert("cat.png"));
+    app.submit_prompt();
+    assert_eq!(std::fs::read(dir.join("assets/cat.png")).unwrap(), b"old");
+    assert_eq!(std::fs::read(dir.join("assets/cat-1.png")).unwrap(), b"new");
+    assert_eq!(marked(&app), r#"<img src="assets/cat-1.png" alt="|">"#);
+    let _ = std::fs::remove_dir_all(dir);
 }

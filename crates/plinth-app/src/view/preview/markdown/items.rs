@@ -103,6 +103,7 @@ pub(super) fn draw_blocks(
     frame: &mut Frame<'_>,
     ctx: &BlockDrawCtx<'_>,
     hits: &mut Hits,
+    mut guides: Option<&mut super::guides::Guides>,
 ) -> DrawnBlocks {
     let p = ctx.palette;
     let laid = ctx.laid;
@@ -182,6 +183,9 @@ pub(super) fn draw_blocks(
             }
             _ => area,
         };
+        let mut guide = guides
+            .as_deref_mut()
+            .and_then(|g| g.block(i, Rect::new(left, top, ctx.key_width, block.height), area));
         let fading = motion.map_or(&[][..], |m| m.fading(i));
         let fade = motion.map_or(1.0, |m| m.clock.progress());
         let fixed = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
@@ -307,6 +311,9 @@ pub(super) fn draw_blocks(
                 let (off, strip) = laid.shift(i, k);
                 let area = strip.map_or(area, |s| area.intersect(fixed(&s)));
                 let left = left - off + drag_shift.0;
+                if let Some(g) = guide.as_deref_mut() {
+                    g.item(item, left, top, area);
+                }
                 let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
                 match item {
                     Item::Text {
@@ -380,10 +387,29 @@ pub(super) fn draw_blocks(
                             frame.rect_corners(r, *color, *radii, area);
                         }
                     }
+                    Item::RemoteImage { rect, state, alt } => {
+                        let r = at(rect);
+                        let visible = r.intersect(area);
+                        if visible.w > 0. && visible.h > 0. {
+                            hits.markdown_remote_images.push((visible, state.clone()));
+                            if block_in_damage && frame.intersects_damage(visible) {
+                                super::remote_image::draw(
+                                    frame,
+                                    p,
+                                    r,
+                                    visible,
+                                    state,
+                                    alt,
+                                    visible.contains(mouse.0, mouse.1),
+                                );
+                            }
+                        }
+                    }
                     Item::Image {
                         rect,
                         path,
                         at: spot,
+                        source_len,
                     } => {
                         let r = at(rect);
                         let image = ImageAt {
@@ -410,6 +436,17 @@ pub(super) fn draw_blocks(
                                 6.0_f32.min(r.w * 0.5).min(r.h * 0.5),
                                 area,
                             );
+                        }
+                        if paint
+                            && let Some((_, source)) = spot
+                            && let Some((from, to)) = ctx.live_selection
+                            && from <= block_start + *source as usize
+                            && block_start + *source as usize + *source_len as usize <= to
+                        {
+                            let tint = p.accent.mix(ctx.selection_color, 0.55);
+                            frame.rect_clipped(r, tint.alpha(0.35), 0.0, area);
+                            let outline = crate::icons::rounded_outline(r.x, r.y, r.w, r.h, 2.0);
+                            frame.stroke(&outline, 1.5, tint, area);
                         }
                         images.push(path.clone());
                         // 本地图片可从右键菜单在新标签中打开。
@@ -572,20 +609,30 @@ pub(super) fn draw_blocks(
                         lang,
                         fence,
                         diagram,
+                        editing,
+                        label_width,
+                        slot_cy,
                     } => {
                         let r = at(rect);
-                        if block_in_damage && frame.intersects_damage(r) {
-                            draw_code_item(
-                                frame,
-                                ctx,
-                                i,
-                                (r, text, lang, *fence, *diagram),
-                                area,
-                                hits,
-                            );
-                        } else {
-                            hits.markdown_codes.push(r);
-                        }
+                        let paint = block_in_damage && frame.intersects_damage(r);
+                        draw_code_item(
+                            frame,
+                            ctx,
+                            i,
+                            (
+                                r,
+                                text,
+                                lang,
+                                *fence,
+                                *diagram,
+                                *editing,
+                                *label_width,
+                                *slot_cy,
+                            ),
+                            area,
+                            paint,
+                            hits,
+                        );
                     }
                 }
             }
@@ -874,15 +921,76 @@ fn draw_control_item(
 }
 
 fn draw_code_item(
-    _frame: &mut Frame<'_>,
-    _ctx: &BlockDrawCtx<'_>,
-    _block_idx: usize,
-    code: (Rect, &std::sync::Arc<str>, &str, Option<u32>, bool),
-    _area: Rect,
+    frame: &mut Frame<'_>,
+    ctx: &BlockDrawCtx<'_>,
+    block_idx: usize,
+    code: (
+        Rect,
+        &std::sync::Arc<str>,
+        &str,
+        Option<u32>,
+        bool,
+        bool,
+        f32,
+        f32,
+    ),
+    area: Rect,
+    paint: bool,
     hits: &mut Hits,
 ) {
-    let (r, ..) = code;
+    let (r, text, _lang, fence, diagram, editing, label_width, slot_cy) = code;
     hits.markdown_codes.push(r);
+    if diagram {
+        return;
+    }
+    let source_key = ctx
+        .laid
+        .block_range(block_idx)
+        .map_or(0, |br| br.start)
+        .saturating_add(fence.unwrap_or(0) as usize);
+    let copied = ctx.md.copied_code.is_some_and(|(k, _)| k == source_key);
+    let hovered = r.contains(ctx.mouse.0, ctx.mouse.1);
+    if !editing && !hovered && !copied {
+        return;
+    }
+    const BTN: f32 = 24.0;
+    let pad = ctx.laid.key.base;
+    let btn_y = (r.y + slot_cy - BTN * 0.5)
+        .round()
+        .clamp(r.y + 4.0, (r.bottom() - BTN - 4.0).max(r.y + 4.0));
+    let btn_x = if !editing && label_width > 0.0 {
+        (r.right() - pad - label_width - 6.0 - BTN).round()
+    } else {
+        (r.right() - (pad - 4.0).max(8.0) - BTN).round()
+    }
+    .max(r.x + 6.0);
+    let btn = Rect::new(btn_x, btn_y, BTN, BTN);
+    if btn.bottom() <= area.y || btn.y >= area.bottom() {
+        return;
+    }
+    let hit = btn.intersect(area);
+    if hit.w <= 0.0 || hit.h <= 0.0 {
+        return;
+    }
+    let idx = hits.markdown_links.len();
+    hits.markdown_links.push((hit, COPY.to_owned()));
+    hits.markdown_copy
+        .insert(idx, (source_key, std::sync::Arc::clone(text)));
+    if !paint {
+        return;
+    }
+    let p = ctx.palette;
+    let btn_hover = hit.contains(ctx.mouse.0, ctx.mouse.1);
+    if btn_hover {
+        frame.rect_clipped(btn, p.hover_fill(), 5.0, area);
+    }
+    let center = (btn.x + BTN * 0.5, btn.y + BTN * 0.5);
+    if copied {
+        crate::icons::check(frame, center, 12.0, p.accent, area);
+    } else {
+        let color = if btn_hover { p.text } else { p.text_muted };
+        crate::icons::copy(frame, center, color, area);
+    }
 }
 
 fn draw_property_delete(frame: &mut Frame<'_>, rect: Rect, color: Color, clip: Rect) {

@@ -1,0 +1,28 @@
+[package]
+name = "plinth-quicklook"
+description = "Read-only Markdown rendering for the macOS Finder preview extension"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[target.'cfg(unix)'.dependencies]
+plinth-backend.workspace = true
+plinth-core.workspace = true
+plinth-i18n.workspace = true
+plinth-preview.workspace = true
+plinth-search.workspace = true
+pulldown-cmark = { workspace = true, features = ["html"] }
+rustix.workspace = true
+base64ct = { version = "1.8", features = ["alloc"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

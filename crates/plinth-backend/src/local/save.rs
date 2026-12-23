@@ -26,6 +26,11 @@ pub type BeforePublish<'a> = &'a dyn Fn(&Path) -> io::Result<()>;
 /// 保存文件的选项。
 #[derive(Clone, Copy, Default)]
 pub struct SaveOptions<'a> {
+    /// 仅创建新文件，最终发布时仍须拒绝所有已有目录项，包括链接。
+    pub create_new: bool,
+    /// 远端覆盖所依据的元数据和原始字节 SHA-256。未指定时由服务端在上传前采集。
+    /// 本机仍使用发布前的回调复核版本，排他新建不接受已有版本。
+    pub remote_version: Option<(Metadata, [u8; 32])>,
     /// 是否先写入 UTF-8 的字节序标记。
     pub bom: bool,
     /// 是否全部内容都在内存中：为真时，改名替换不可行或会改变文件属性的情况改为原地写入；
@@ -48,7 +53,7 @@ pub enum SaveError {
     IdentityWouldChange,
     /// 无法创建临时文件：重试后名字仍被占用。
     TemporaryFile,
-    /// 准备原地写入期间，目标已被修改或替换。
+    /// 准备写入期间，目标已被修改、移除或替换。
     Changed,
     /// 原地写入和回滚都失败，保留含有旧正文的独立文件。
     Recovery {
@@ -57,6 +62,8 @@ pub enum SaveError {
         /// 首次写入错误。
         error: io::Error,
     },
+    /// 已尝试提交远端写入，但没有得到可确认结果的回执。不能据此认定原件未变。
+    Unconfirmed(io::Error),
     /// 输入输出错误。
     Io(io::Error),
 }
@@ -73,6 +80,10 @@ impl fmt::Display for SaveError {
             Self::Recovery { path, error } => {
                 write!(f, "{error}. Original saved at {}", path.display())
             }
+            Self::Unconfirmed(error) => write!(
+                f,
+                "Remote save unconfirmed. Recheck the file before retrying: {error}"
+            ),
             Self::Io(error) => error.fmt(f),
         }
     }
@@ -81,7 +92,9 @@ impl fmt::Display for SaveError {
 impl std::error::Error for SaveError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Io(error) | Self::Recovery { error, .. } => Some(error),
+            Self::Io(error) | Self::Unconfirmed(error) | Self::Recovery { error, .. } => {
+                Some(error)
+            }
             _ => None,
         }
     }
@@ -113,8 +126,21 @@ pub(crate) fn save_local(
         .map_or(Cow::Borrowed("file"), |n| n.to_string_lossy());
     // 文件所在的目录可能已被删除（例如在文件树中删除了整个目录，而该文件的标签仍保留）：
     // 重新创建后再保存。
-    std::fs::create_dir_all(dir)?;
-    let existing = std::fs::metadata(path).ok();
+    let existing = if options.create_new {
+        // 不跟随同名链接，也不能退回原地写入。最终仍由 rename_no_replace 排他发布。
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => return Err(io::Error::from(io::ErrorKind::AlreadyExists).into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        }
+    } else {
+        std::fs::create_dir_all(dir)?;
+        match std::fs::metadata(path) {
+            Ok(metadata) => Some(metadata),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        }
+    };
     // `rename` 只检查目录的写权限，不检查目标文件的权限；目标文件只读时必须在此拒绝，
     // 否则该文件会被替换。
     if existing
@@ -123,15 +149,14 @@ pub(crate) fn save_local(
     {
         return Err(SaveError::ReadOnly);
     }
-    let in_place = options.in_memory && existing.is_some();
-    if in_place && options.prefer_in_place {
-        return write_in_place(path, options, write);
-    }
-    if existing.as_ref().is_some_and(rename_changes_identity) {
-        if options.in_memory {
-            return write_in_place(path, options, write);
+    if let Some(initial) = &existing {
+        let keep_identity = rename_changes_identity(initial);
+        if options.in_memory && (options.prefer_in_place || keep_identity) {
+            return write_in_place(path, initial, options, write);
         }
-        return Err(SaveError::IdentityWouldChange);
+        if keep_identity {
+            return Err(SaveError::IdentityWouldChange);
+        }
     }
     // 临时文件名带随机后缀且只新建、不跟随符号链接（`create_new`）：目录其他用户也能写时，
     // 对方预先放一个同名的符号链接就能让保存写进链接指向的文件。
@@ -140,7 +165,7 @@ pub(crate) fn save_local(
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(SaveError::TemporaryFile),
         Err(e) => return Err(e.into()),
     };
-    let result = (|| {
+    let result = (|| -> Result<Metadata, SaveError> {
         let file = write_content(file, options.bom, write)?;
         if let Some(metadata) = &existing {
             // 临时文件新建时只给自己读写，写完再换成原文件的权限，写的过程中其他用户读不到内容。
@@ -165,14 +190,36 @@ pub(crate) fn save_local(
         if let Some(before_publish) = options.before_publish {
             before_publish(path)?;
         }
-        replace_file(&tmp, path)?;
+        if let Some(initial) = &existing {
+            // 属性复制和调用方的字节校验都可能耗时。最后复核原件和链接数。
+            if !same_target(initial, &std::fs::metadata(path)?) {
+                return Err(SaveError::Changed);
+            }
+            replace_file(&tmp, path)?;
+        } else {
+            // 名称在最后一次检查之后仍可能被占用。
+            crate::fs::rename_no_replace(&tmp, path)?;
+        }
         sync_dir(dir);
         Ok(written)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
-    result.map_err(SaveError::Io)
+    result
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn same_target(initial: &std::fs::Metadata, current: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // 修改时间可被恢复，状态变更时间也要一致。
+        if (initial.ctime(), initial.ctime_nsec()) != (current.ctime(), current.ctime_nsec()) {
+            return false;
+        }
+    }
+    Metadata::from(initial) == Metadata::from(current)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -206,11 +253,12 @@ fn write_content(
 #[cfg(not(target_arch = "wasm32"))]
 fn write_in_place(
     path: &Path,
+    expected: &std::fs::Metadata,
     options: &SaveOptions<'_>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> Result<Metadata, SaveError> {
     use std::fs::{self, OpenOptions};
-    use std::io::{Read, Seek};
+    use std::io::Read;
 
     let mut staged = Vec::new();
     if options.bom {
@@ -223,6 +271,9 @@ fn write_in_place(
     #[cfg(unix)]
     target.try_lock().map_err(io::Error::from)?;
     let initial = target.metadata()?;
+    if !same_target(expected, &initial) {
+        return Err(SaveError::Changed);
+    }
     if !initial.is_file() {
         return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
     }
@@ -246,13 +297,17 @@ fn write_in_place(
         }
         copy.sync_all()?;
         sync_dir(dir);
-        target.rewind()?;
-        copy.rewind()?;
+        let recovery = copy.metadata()?;
         if let Some(validate) = options.before_publish {
             validate(path)?;
         }
+        // 文件名必须仍然指向可读回的旧正文。只持有已被移走的句柄不能保证崩溃后可恢复。
+        verify_copy(&mut target, &mut copy, copied)?;
+        if !same_target(&recovery, &fs::symlink_metadata(&copy_path)?) {
+            return Err(SaveError::Changed);
+        }
         let current = fs::metadata(path)?;
-        if Metadata::from(&initial) != Metadata::from(&current) {
+        if !same_target(&initial, &current) {
             return Err(SaveError::Changed);
         }
 
@@ -262,7 +317,9 @@ fn write_in_place(
             .and_then(|()| target.set_len(staged.len() as u64))
             .and_then(|()| sync_file(&target));
         if let Err(error) = write_result {
-            if restore_original(&mut target, &mut copy, copied).is_err() {
+            if !copy.metadata().is_ok_and(|m| same_target(&recovery, &m))
+                || restore_original(&mut target, &mut copy, copied).is_err()
+            {
                 return Err(SaveError::Recovery {
                     path: copy_path.clone(),
                     error,
@@ -272,11 +329,39 @@ fn write_in_place(
         }
         Ok(Metadata::from(&target.metadata()?))
     })();
-    drop(copy);
-    if !matches!(result, Err(SaveError::Recovery { .. })) {
+    // 清理只处理本次独占创建的副本，不能删掉后来占用同一名字的文件。
+    if !matches!(result, Err(SaveError::Recovery { .. }))
+        && let (Ok(held), Ok(found)) = (copy.metadata(), fs::symlink_metadata(&copy_path))
+        && same_target(&held, &found)
+    {
+        drop(copy);
         let _ = fs::remove_file(copy_path);
     }
     result
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn verify_copy(target: &mut std::fs::File, copy: &mut std::fs::File, len: u64) -> io::Result<()> {
+    use std::io::{Read, Seek};
+    if target.metadata()?.len() != len || copy.metadata()?.len() != len {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    target.rewind()?;
+    copy.rewind()?;
+    let mut bytes = vec![0; 128 << 10];
+    let (a, b) = bytes.split_at_mut(64 << 10);
+    let mut left = len;
+    while left > 0 {
+        let n = left.min(a.len() as u64) as usize;
+        target.read_exact(&mut a[..n])?;
+        copy.read_exact(&mut b[..n])?;
+        if a[..n] != b[..n] {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        left -= n as u64;
+    }
+    target.rewind()?;
+    copy.rewind()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -291,7 +376,8 @@ fn restore_original(
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
     file.set_len(len)?;
-    sync_file(file)
+    sync_file(file)?;
+    verify_copy(file, copy, len)
 }
 
 /// 改名替换是否会改变已有文件 `metadata` 的身份：有多个硬链接（改名只替换一个名字，其他名字

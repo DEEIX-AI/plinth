@@ -384,7 +384,11 @@ impl App {
                     .search
                     .update_for(doc, plinth_editor::SearchPass::Input);
             }
-            let from = self.preview.markdown.selection.map_or(0, |(a, b)| a.min(b));
+            let from = self
+                .preview
+                .markdown
+                .selected_offsets()
+                .map_or(0, |(from, _)| from);
             self.jump_to_match(from, false);
             self.request_redraw();
             return;
@@ -513,11 +517,7 @@ impl App {
             {
                 self.bars.search.update(doc);
             }
-            let (from, to) = self
-                .preview
-                .markdown
-                .selection
-                .map_or((0, 0), |(a, b)| (a.min(b), a.max(b)));
+            let (from, to) = self.preview.markdown.selected_offsets().unwrap_or_default();
             self.jump_to_match(if backwards { from } else { to }, backwards);
             return;
         }
@@ -550,7 +550,7 @@ impl App {
 
     /// 关闭跳转条以及文件树中的名称输入行。
     pub(in crate::app) fn close_prompt(&mut self) {
-        self.bars.goto_input = None;
+        self.bars.dismiss_prompt();
         self.panels.name_input = None;
         self.ime.field_preedit.clear();
         self.relayout();
@@ -571,6 +571,7 @@ impl App {
         self.focus = Focus::Editor;
         match std::mem::replace(&mut self.bars.prompt_kind, PromptKind::GoTo) {
             PromptKind::GoTo => self.goto_line(&input),
+            kind @ PromptKind::ImageName { .. } => self.confirm_image_name(kind, field),
         }
         self.relayout();
         self.request_redraw();

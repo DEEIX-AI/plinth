@@ -46,13 +46,9 @@ const SURFACE_WAIT: Duration = Duration::from_millis(4);
 
 /// 停止绘制多久后把不在屏幕上的 surface 标成可清除（毫秒，经验值）。
 ///
-/// 可清除（purgeable volatile）的 surface 不计入进程内存，系统内存紧张时可以直接收回；内容被收回
-/// 也没关系，每帧先铺满底色、整个重画。该值取 100 ms：长于 60 Hz 下的帧间隔（16.7 ms），动画
-/// 中途不会来回切换；短于光标闪烁的间隔（530 ms）。
+/// 100 ms 长于动画帧间隔，短于光标闪烁的间隔（530 ms）。备用缓冲也在这时标记，避免
+/// 间歇重绘一直保留两份整窗像素。复用时只有系统已收回内容才需要放弃局部重绘。
 const PURGEABLE_IDLE: Duration = Duration::from_millis(100);
-
-/// 停止绘制多久后把备用的 surface 标成可清除（2 s）：长于光标闪烁的间隔（530 ms）。
-const SPARE_IDLE: Duration = Duration::from_secs(2);
 
 /// 一块 `IOSurface` 及其行距。
 struct Surface {
@@ -202,7 +198,14 @@ impl Presenter {
         layer.setZPosition(1.0);
         root.addSublayer(&layer);
 
-        let mut presenter = Self {
+        let mut presenter = Self::with_layer(layer);
+        let size = window.inner_size();
+        presenter.resize(size.width, size.height, window.scale_factor());
+        Ok(presenter)
+    }
+
+    fn with_layer(layer: Retained<CALayer>) -> Self {
+        Self {
             layer,
             surfaces: Vec::new(),
             next: 0,
@@ -218,10 +221,7 @@ impl Presenter {
             caret_color: None,
             caret_visible: true,
             opaque: true,
-        };
-        let size = window.inner_size();
-        presenter.resize(size.width, size.height, window.scale_factor());
-        Ok(presenter)
+        }
     }
 
     /// 更新窗口尺寸 `width` × `height`（物理像素）和缩放系数 `scale`。
@@ -526,46 +526,33 @@ impl Presenter {
     /// 动画结束后可能不再绘制新的一帧，所以由调用方按该时刻安排唤醒，到时调用
     /// [`Self::make_idle_purgeable`]，不必等到下一次绘制。
     pub(crate) fn purgeable_at(&self) -> Option<Instant> {
-        let pending = |k: usize| Some(k) != self.shown && !self.surfaces[k].purgeable;
-        let spare = self
-            .spare
-            .filter(|&k| k < self.surfaces.len() && pending(k));
-        let others = (0..self.surfaces.len()).any(|k| Some(k) != spare && pending(k));
-        let wait = match (others, spare) {
-            (true, _) => PURGEABLE_IDLE,
-            (false, Some(_)) => SPARE_IDLE,
-            (false, None) => return None,
-        };
-        Some(self.idle_since.map_or_else(Instant::now, |t| t + wait))
+        let since = self.idle_since?;
+        self.surfaces
+            .iter()
+            .enumerate()
+            .any(|(k, surface)| Some(k) != self.shown && !surface.purgeable)
+            .then_some(since + PURGEABLE_IDLE)
     }
 
-    /// 把空闲的 surface 标成可清除：备用的一块在停止绘制 [`SPARE_IDLE`] 后，其余的在
-    /// [`PURGEABLE_IDLE`] 后；没有记录停止绘制的时刻时全部立即标。
-    ///
-    /// 合成器尚未释放上一帧的那块先跳过，再过 [`PURGEABLE_IDLE`] 重试。
+    /// 标记所有未显示的空闲缓冲。合成器还在使用的缓冲等下一次唤醒再试。
     pub(crate) fn make_idle_purgeable(&mut self) {
         let now = Instant::now();
-        let idle = self.idle_since.map(|t| now.duration_since(t));
-        if idle.is_some_and(|idle| idle < PURGEABLE_IDLE) {
+        if self
+            .idle_since
+            .is_some_and(|t| now.duration_since(t) < PURGEABLE_IDLE)
+        {
             return;
         }
-        let (mut retry, mut kept) = (false, false);
+        self.idle_since = None;
         for (k, surface) in self.surfaces.iter_mut().enumerate() {
             if Some(k) == self.shown || surface.purgeable {
                 continue;
             }
-            if Some(k) == self.spare && idle.is_some_and(|idle| idle < SPARE_IDLE) {
-                kept = true;
-            } else if surface.in_use() {
-                retry = true;
+            if surface.in_use() {
+                self.idle_since = Some(now);
             } else {
                 surface.set_purgeable(true);
             }
-        }
-        if retry {
-            self.idle_since = Some(now);
-        } else if !kept {
-            self.idle_since = None;
         }
     }
 }
@@ -606,6 +593,73 @@ fn caret_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn double_buffered() -> Presenter {
+        let mut presenter = Presenter::with_layer(CALayer::new());
+        presenter.resize(64, 64, 1.0);
+        presenter.surfaces = vec![Surface::new(64, 64), Surface::new(64, 64)];
+        presenter.shown = Some(0);
+        presenter.spare = Some(1);
+        presenter
+    }
+
+    #[test]
+    fn idle_spare_becomes_purgeable_before_the_next_blink() {
+        let mut presenter = double_buffered();
+        let last_frame = Instant::now() - Duration::from_millis(100);
+        presenter.idle_since = Some(last_frame);
+        assert_eq!(
+            presenter.purgeable_at(),
+            Some(last_frame + Duration::from_millis(100))
+        );
+
+        presenter.make_idle_purgeable();
+        assert!(!presenter.surfaces[0].purgeable);
+        assert!(presenter.surfaces[1].purgeable);
+        assert_eq!(presenter.purgeable_at(), None);
+        assert_eq!(presenter.acquire(), Some(1));
+    }
+
+    #[test]
+    fn busy_spare_is_retried_after_the_compositor_releases_it() {
+        let mut presenter = double_buffered();
+        presenter.surfaces.push(Surface::new(64, 64));
+        let busy = presenter.surfaces[1].surface.clone();
+        busy.increment_use_count();
+        presenter.set_foreground(false);
+        assert!(!presenter.surfaces[1].purgeable);
+        assert!(presenter.surfaces[2].purgeable);
+        assert!(presenter.purgeable_at().is_some());
+
+        busy.decrement_use_count();
+        presenter.idle_since = Some(Instant::now() - PURGEABLE_IDLE);
+        presenter.make_idle_purgeable();
+        assert!(presenter.surfaces[1].purgeable);
+        assert!(!presenter.surfaces[0].purgeable);
+    }
+
+    #[test]
+    fn discarded_spare_forces_a_full_repaint_on_reuse() {
+        let mut presenter = double_buffered();
+        presenter.serial = 2;
+        presenter.surfaces[1].drawn = 1;
+        presenter.set_foreground(false);
+        let spare = &presenter.surfaces[1];
+        // SAFETY: 测试独占这块未上锁的备用缓冲，无需读取旧状态。
+        let result = unsafe {
+            spare.surface.set_purgeable(
+                IOSurfacePurgeabilityState::PurgeableEmpty.0,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(result, 0);
+        let submitted = presenter.frame(false, &mut Vec::new(), 1.0, true, |_, age, _| {
+            assert_eq!(age, None);
+            None
+        });
+        assert!(submitted.is_some());
+        assert_eq!(presenter.take_reclaimed(), 1);
+    }
 
     #[test]
     fn caret_frame_handles_flipped_and_unflipped_layers_with_pixel_snap() {

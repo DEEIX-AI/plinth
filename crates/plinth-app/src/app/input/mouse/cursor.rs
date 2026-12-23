@@ -73,6 +73,7 @@ impl App {
             Target::Suggest(row) => Hover::Suggest(row),
             Target::SelectionTool(tool) => Hover::SelectionTool(tool),
             Target::MarkdownText(Some(link)) => Hover::MarkdownLinkText(link),
+            Target::RemoteImage(index) => Hover::RemoteImage(index),
             Target::SourceButton(button) => Hover::SourceButton(button),
             Target::MarkdownImage(_) => Hover::MarkdownImage,
             Target::TableColResize(block, col) => Hover::TableColResize(block, col),
@@ -514,8 +515,13 @@ impl App {
         } else if matches!(
             self.pointer.hover,
             Hover::TerminalBlock(_)
-                | Hover::Diff(crate::app::DiffTarget::Sticky(..))
+                | Hover::Diff(
+                    crate::app::DiffTarget::Sticky(..)
+                        | crate::app::DiffTarget::Resolve(..)
+                        | crate::app::DiffTarget::Later(_)
+                )
                 | Hover::MarkdownLink(_)
+                | Hover::RemoteImage(_)
                 | Hover::SourceButton(_)
                 | Hover::PickerPart(_)
                 | Hover::Start(_)
@@ -541,6 +547,10 @@ impl App {
         } else if self.picture_pannable() && matches!(self.target_at(x, y), Target::Picture) {
             // 图片超出预览区域时可以按住拖动。
             CursorIcon::Grab
+        } else if self.over_mermaid_preview(x, y)
+            && !matches!(self.pointer.drag, Drag::MarkdownText)
+        {
+            CursorIcon::Pointer
         } else if in_text || in_field {
             CursorIcon::Text
         } else {

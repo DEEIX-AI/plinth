@@ -94,7 +94,7 @@ pub fn run() {
         return;
     }
     if args.version {
-        println!("plinth {}", plinth_version::VERSION);
+        println!("plinth {}", plinth_version::diagnostic_version());
         return;
     }
 
@@ -106,6 +106,18 @@ pub fn run() {
         plinth_config::files::import_into_portable();
         #[cfg(not(target_arch = "wasm32"))]
         plinth_config::files::maintain_storage();
+        #[cfg(not(target_arch = "wasm32"))]
+        if !args.one_off()
+            && let (Some(config), Some(state), Some(workspaces)) = (
+                plinth_config::config_path(),
+                plinth_config::state_path(),
+                plinth_config::workspaces_path(),
+            )
+            && let Err(e) = seed_image_folder(&config, &state, &workspaces)
+            && e.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            eprintln!("plinth: {}: {e}", config.display());
+        }
     }
 
     // 配置必须在加载字体之前读出，第一帧即使用用户指定的字体和字号。读入配置时的问题按系统语言
@@ -205,6 +217,39 @@ pub fn run() {
     updates::after_exit(plinth.restart_after_update());
 }
 
+/// A missing imageFolder already means "beside the document" in existing profiles.
+/// Seed an explicit value once, without changing the meaning of a missing key.
+#[cfg(not(target_arch = "wasm32"))]
+fn seed_image_folder(config: &Path, state: &Path, workspaces: &Path) -> std::io::Result<()> {
+    use plinth_backend::fs;
+    use plinth_config::files;
+    use std::io::Write;
+
+    for path in [config, state, workspaces] {
+        match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Ok(()),
+        }
+    }
+    let Some(dir) = config.parent() else {
+        return Ok(());
+    };
+    if !fs::is_dir(dir) {
+        files::ensure_private_dir(dir)?;
+    }
+    let (temp, mut file) = files::create_temporary(dir, "config.json", true)?;
+    let result = (|| {
+        file.write_all(br#"{"markdown":{"imageFolder":"assets"}}"#)?;
+        files::sync_file(&file)?;
+        drop(file);
+        files::rename_no_replace(&temp, config)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
+}
+
 fn open_initial_window(
     plinth: &mut Plinth,
     args: cli::Args,
@@ -253,7 +298,7 @@ fn open_initial_window(
         app.config.system_proxy,
         app.config.network_proxy.as_deref(),
     ));
-    app.sync_update_channel();
+    app.sync_update_settings();
     app.store.config_path = config_path;
     #[cfg(not(target_arch = "wasm32"))]
     app.ensure_config_watcher();
@@ -285,7 +330,7 @@ fn open_initial_window(
         && args.targets.len() == 1
         && !plinth_backend::fs::is_dir(&args.targets[0].path)
         && app.editor.root().is_none()
-        && app.editor.documents.len() == 1
+        && !app.editor.documents.is_empty()
         && app.config.external_file_open.unwrap_or_default()
             == plinth_config::ExternalFileOpen::Standalone;
     if standalone_cold_launch {
@@ -301,6 +346,36 @@ fn open_initial_window(
     if !args.new_instance {
         plinth.listen_for_launches();
     }
+}
+
+/// 双击已登记目录里的文件，仅在有待恢复的工作区草稿时一并打开目录。
+/// 不读取备份正文，也不碰半写入的临时文件。恢复时仍由 `restore_tabs_with` 加锁处理。
+fn workspace_needs_recovery(backup_root: Option<&Path>, folder: &Path, file: &Path) -> bool {
+    use plinth_editor::backup::{Backups, FOLDERLESS_SLOTS};
+    let Some(root) = backup_root else {
+        return false;
+    };
+    let backups = Backups::new(root, Some(folder));
+    let pending = match plinth_backend::fs::read_dir(backups.dir()) {
+        Ok(mut entries) => entries.any(|e| {
+            let Ok(entry) = e else {
+                return true;
+            };
+            !entry.kind.is_dir()
+                && !entry.name.as_encoded_bytes().starts_with(b".")
+                && entry.path().extension().is_none_or(|ext| ext != "tmp")
+        }),
+        Err(err) => err.kind() != std::io::ErrorKind::NotFound,
+    };
+    if !pending {
+        return false;
+    }
+    // 目标自己的单文件草稿优先于同目录其他文件的备份。
+    let path = plinth_editor::canonical_path(file);
+    plinth_backend::fs::is_file(backups.file_for_path(&path))
+        || !(0..FOLDERLESS_SLOTS).any(|slot| {
+            plinth_backend::fs::is_file(Backups::folderless(root, slot).file_for_path(&path))
+        })
 }
 
 pub(crate) fn open_launch_targets(
@@ -323,6 +398,10 @@ pub(crate) fn open_launch_targets(
             .targets
             .iter()
             .find_map(|t| state.recorded_workspace_for(&t.path))
+        && (args.targets.len() != 1
+            || config.external_file_open.unwrap_or_default()
+                != plinth_config::ExternalFileOpen::Standalone
+            || workspace_needs_recovery(backup_root, &ws_root, &args.targets[0].path))
     {
         let session = state.session_for(&ws_root);
         let opened_ws = if let Some(session) = session {

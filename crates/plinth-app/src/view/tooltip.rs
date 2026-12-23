@@ -83,9 +83,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 t!("workspace-tip-menu").to_owned(),
             ),
             Hover::SidebarButton => {
-                let label = if app.window.standalone_doc {
-                    t!("cmd-show-outline")
-                } else if app.sidebar_open() {
+                let label = if app.sidebar_open() || app.panels.sidebar.peek {
                     t!("workspace-tip-collapse")
                 } else {
                     t!("workspace-tip-expand")
@@ -187,6 +185,16 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                     }
                     _ => (*rect, text),
                 }
+            }
+            Hover::MarkdownLink(i)
+                if app
+                    .hits
+                    .markdown_links
+                    .get(i)
+                    .is_some_and(|(_, url)| url == crate::app::preview::markdown::laid::COPY) =>
+            {
+                let (rect, _) = &app.hits.markdown_links[i];
+                (*rect, t!("preview-code-copy").to_owned())
             }
             Hover::MarkdownLink(i) => {
                 use plinth_preview::markdown::properties::control::{
@@ -419,6 +427,10 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::app::{DiffTarget, OutlineTarget, ResultRow};
     use crate::layout::{PanelButton, PanelTool, RowAction, SearchButton};
     match app.pointer.hover {
+        Hover::Start(action @ crate::app::StartAction::Update(_)) => {
+            let (rect, _) = app.hits.start.iter().find(|(_, entry)| *entry == action)?;
+            Some((*rect, super::status::update_tooltip(app)?))
+        }
         Hover::NotebookNav(target) => {
             use crate::app::workspace::notebook::SidebarTarget::*;
             let nav = &app.panels.sidebar.navigation;
@@ -457,12 +469,21 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
                     Some((nav.view_mode, label.to_owned()))
                 }
                 FolderMenu => app.editor.root().map(|root| {
-                    (
-                        nav.folder_menu,
-                        plinth_editor::display_name(root).into_owned(),
-                    )
+                    let tip = match app.cloud_upload_issue() {
+                        Some(path) => t!(
+                            "workspace-icloud-upload-issue",
+                            name = plinth_editor::display_name(path).into_owned()
+                        ),
+                        None => plinth_editor::display_name(root).into_owned(),
+                    };
+                    (nav.folder_menu, tip)
                 }),
+                OpenFolder => Some((
+                    nav.open_folder,
+                    t!("workspace-notebook-open-folder").to_owned(),
+                )),
                 MoreFolders => Some((nav.more, t!("workspace-notebook-more-folders").to_owned())),
+                Update(_) => super::status::update_tooltip(app).map(|text| (nav.update, text)),
                 Settings => Some((nav.settings, t!("workspace-tip-settings").to_owned())),
                 _ => None,
             }
@@ -590,6 +611,7 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::Diff(target) => {
             let rect = app.hits.diff.iter().find(|(_, t)| *t == target)?.0;
             let label = match target {
+                DiffTarget::Later(_) | DiffTarget::Resolve(..) => return None,
                 DiffTarget::Previous => t!("workspace-tip-previous-change"),
                 DiffTarget::Next => t!("workspace-tip-next-change"),
                 DiffTarget::Layout if app.editor.diff_unified => {

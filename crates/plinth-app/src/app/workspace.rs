@@ -41,7 +41,6 @@ pub(super) mod tool_fold;
 pub(super) mod tree;
 pub(crate) mod tree_drag;
 pub(super) mod tree_label;
-pub(crate) mod unused_images;
 pub(super) mod watch;
 
 /// 侧栏文件区域的展示模式：层级目录树或按时间排序的平铺笔记列表。
@@ -70,6 +69,8 @@ pub struct Sidebar {
     pub(crate) file_mode: SidebarFileMode,
     /// 切换侧栏视图时，视图切换器中选中的一段从上一个视图滑入：记录上一个视图和动画时钟。
     pub(crate) view_slide: Option<(SidebarView, crate::app::animation::Clock)>,
+    /// 单文件窗口中按需浏览的目录。与 Editor.workspace 分离，不能注册、加载项目配置或接管保存。
+    pub(crate) parent_tree: Option<plinth_editor::Workspace>,
     pub(crate) navigation: notebook::Navigation,
     pub(crate) flat_notes: flat_list::FlatNotes,
     pub(in crate::app) reverse_name_order: bool,
@@ -96,6 +97,7 @@ impl Default for Sidebar {
             view: SidebarView::Files,
             file_mode: SidebarFileMode::Tree,
             view_slide: None,
+            parent_tree: None,
             navigation: notebook::Navigation::default(),
             flat_notes: flat_list::FlatNotes::default(),
             reverse_name_order: false,
@@ -116,6 +118,9 @@ pub(crate) struct DiskState {
     pub(in crate::app) watcher: Option<plinth_editor::Watcher>,
     /// 各个附加目录的文件监视器。
     pub(in crate::app) extra_watchers: Vec<plinth_editor::Watcher>,
+    /// 工作区之外当前关注的文件。记录启动失败的路径，避免每帧重试。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) single_watch: Option<(PathBuf, Option<plinth_editor::Watcher>)>,
     /// 打开的目录属于一组目录，但这个窗口单独打开了它，没有恢复附加的目录。
     pub(in crate::app) solo: bool,
     /// 下一次打开这个目录时单独打开，不恢复它那一组附加的目录。
@@ -165,6 +170,8 @@ pub(crate) struct History {
     pub(in crate::app) closed: Vec<ClosedTab>,
     /// 测试覆盖本地版本历史目录时使用的临时根目录；运行时为 `None`。
     pub(crate) local_history_root: Option<PathBuf>,
+    /// Successful checkpoints in this window, keyed by file even across tab switches.
+    pub(in crate::app) recent_snapshots: HashMap<PathBuf, web_time::Instant>,
 }
 
 /// 当前工作区 `.plinth/config.json` 中的 Markdown 局部覆盖项（除已在 `Panels::project_image_folder` 中维护的目录配置外）。
@@ -218,7 +225,9 @@ impl App {
             return;
         };
         if let Some((project, _)) = Config::load_project(root) {
-            self.panels.project_image_folder = project.markdown_image_folder;
+            self.panels.project_image_folder = project
+                .markdown_image_folder
+                .filter(|s| !s.trim().is_empty());
             self.panels.project_markdown = crate::app::workspace::ProjectMarkdownOverrides {
                 image_name: project.markdown_image_name,
                 image_insert_action: project.markdown_image_insert_action,

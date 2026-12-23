@@ -10,7 +10,10 @@ impl App {
     pub(crate) fn adopt_config(&mut self, config: Config) {
         let old = std::mem::replace(&mut self.config, config);
         let new = &self.config;
-        if old.shortcuts != new.shortcuts {
+        if old.auto_save != new.auto_save || old.save_on_switch != new.save_on_switch {
+            self.reset_auto_save();
+        }
+        if old.shortcuts != self.config.shortcuts {
             self.reinstall_keymap();
         }
         let new = &self.config;
@@ -40,7 +43,7 @@ impl App {
             old.word_wrap != new.word_wrap,
             old.sticky_scroll != new.sticky_scroll,
         );
-        let images = old.markdown_remote_images != new.markdown_remote_images;
+        let images = old.remote_images_enabled() != new.remote_images_enabled();
         let writing_focus = old.markdown_focus != new.markdown_focus;
         let minimap = old.minimap != new.minimap
             || old.line_numbers != new.line_numbers
@@ -160,7 +163,7 @@ impl App {
             self.config.system_proxy,
             self.config.network_proxy.as_deref(),
         ));
-        self.sync_update_channel();
+        self.sync_update_settings();
         if images {
             self.preview.markdown.forget_images();
         }

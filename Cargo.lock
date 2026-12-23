@@ -2307,6 +2307,7 @@ dependencies = [
  "ed25519-dalek",
  "hashlink",
  "libc",
+ "memchr",
  "notify",
  "objc2 0.6.5",
  "objc2-core-foundation",
@@ -2356,6 +2357,7 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "rustix 1.1.6",
+ "sha2",
  "web-time",
  "windows-sys 0.59.0",
 ]
@@ -2371,6 +2373,7 @@ dependencies = [
  "plinth-syntax",
  "regex",
  "rustix 1.1.6",
+ "sha2",
  "tempfile",
  "unicode-normalization",
 ]
@@ -2520,6 +2523,21 @@ dependencies = [
  "vte",
  "web-time",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "plinth-quicklook"
+version = "0.0.0"
+dependencies = [
+ "base64ct",
+ "plinth-backend",
+ "plinth-core",
+ "plinth-i18n",
+ "plinth-preview",
+ "plinth-search",
+ "pulldown-cmark",
+ "rustix 1.1.6",
+ "tempfile",
 ]
 
 [[package]]

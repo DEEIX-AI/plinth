@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use memchr::{memchr_iter, memchr2_iter};
+use sha2::{Digest, Sha256};
 
 use crate::file::{BINARY_SNIFF, LARGE_FILE, LINE_CAP, OPEN_LIMIT, looks_binary, visible_len};
 use crate::lines::{LineMatch, collect, for_each_line, joined_matches, joined_text};
@@ -35,7 +36,15 @@ pub fn search_file(
     limit: usize,
     cancel: &AtomicBool,
 ) -> Option<(Vec<LineMatch>, bool)> {
-    scan(matcher, buffer, path, limit, cancel, LargeFile::Host)
+    scan(
+        matcher,
+        buffer,
+        path,
+        limit,
+        cancel,
+        LargeFile::Host,
+        &mut None,
+    )
 }
 
 /// 本机工作区仅在无法完整读取时返回 `None`，包括仅在线的云盘占位文件。
@@ -47,16 +56,53 @@ pub fn search_local_file(
     limit: usize,
     cancel: &AtomicBool,
 ) -> Option<(Vec<LineMatch>, bool)> {
+    let file = search_local_versioned(matcher, buffer, path, limit, cancel)?;
+    Some((file.matches, file.lossy))
+}
+
+/// 本机搜索的命中和产生它们的同一份原始字节的版本。
+#[derive(Default)]
+pub struct LocalMatches {
+    /// 按位置排序的匹配。
+    pub matches: Vec<LineMatch>,
+    /// 搜索时是否发生了有损解码。
+    pub lossy: bool,
+    /// 未完整读取的文件、无命中项或不可编辑的大文件不提供替换依据。
+    pub revision: Option<[u8; 32]>,
+}
+
+/// 搜索时记录原始字节版本，避免命中后重新打开路径读到另一个版本。
+pub fn search_local_versioned(
+    matcher: &Matcher,
+    buffer: &mut Vec<u8>,
+    path: &Path,
+    limit: usize,
+    cancel: &AtomicBool,
+) -> Option<LocalMatches> {
     match plinth_backend::fs::symlink_metadata(path) {
         Ok(meta) if meta.cloud_placeholder => return None,
-        Ok(meta) if meta.is_dir() => return Some((Vec::new(), false)),
+        Ok(meta) if meta.is_dir() => return Some(LocalMatches::default()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Some((Vec::new(), false));
+            return Some(LocalMatches::default());
         }
         Err(_) => return None,
         Ok(_) => {}
     }
-    scan(matcher, buffer, path, limit, cancel, LargeFile::Editor)
+    let mut revision = None;
+    let (matches, lossy) = scan(
+        matcher,
+        buffer,
+        path,
+        limit,
+        cancel,
+        LargeFile::Editor,
+        &mut revision,
+    )?;
+    Some(LocalMatches {
+        matches,
+        lossy,
+        revision,
+    })
 }
 
 #[derive(PartialEq, Eq)]
@@ -74,6 +120,7 @@ fn scan(
     limit: usize,
     cancel: &AtomicBool,
     large_file: LargeFile,
+    revision: &mut Option<[u8; 32]>,
 ) -> Option<(Vec<LineMatch>, bool)> {
     let mut opened = plinth_backend::fs::open(path, 0).ok()?;
     let size = opened.metadata.len;
@@ -109,6 +156,9 @@ fn scan(
             joined_matches(matcher, &text, &starts, limit),
             decoded.lossy(),
         );
+        if !result.0.is_empty() && bytes.len() as u64 == size && large_file == LargeFile::Editor {
+            *revision = Some(Sha256::digest(&bytes).into());
+        }
         drop(decoded);
         *buffer = bytes;
         buffer.clear();
@@ -119,6 +169,7 @@ fn scan(
     }
 
     let mut search = Stream {
+        digest: None,
         matcher,
         limit,
         matches: Vec::new(),
@@ -126,6 +177,10 @@ fn scan(
         saw_non_ascii: false,
         index: 0,
     };
+    // 单块文件只对有命中的内容取摘要。多块文件在丢弃已搜行之前累计原始字节。
+    if !large && left > 0 && large_file == LargeFile::Editor {
+        search.digest = Some((Sha256::new_with_prefix(&*buffer), buffer.len()));
+    }
     let streamed = if wide {
         None
     } else {
@@ -146,7 +201,16 @@ fn scan(
             let first = (!wide).then_some((search.matches, search.lossy));
             search_decoded(matcher, buffer, opened, large_file, limit, cancel, first)
         }
-        Some(()) => Some((search.matches, search.lossy)),
+        Some(()) => {
+            if !large && !search.matches.is_empty() && large_file == LargeFile::Editor {
+                *revision = match search.digest {
+                    Some((hash, n)) if n as u64 == size => Some(hash.finalize().into()),
+                    None if buffer.len() as u64 == size => Some(Sha256::digest(&*buffer).into()),
+                    _ => None,
+                };
+            }
+            Some((search.matches, search.lossy))
+        }
         // 不是 UTF-8：整个读入内存并识别编码，从头重新搜索（文件不超过 `LARGE_FILE`）。
         None if !large => {
             let mut bytes = Vec::new();
@@ -158,6 +222,10 @@ fn scan(
             let _ = for_each_line(&decoded.text, 0, true, |index, line| {
                 collect(matcher, index, line, &mut matches, limit)
             });
+            if !matches.is_empty() && bytes.len() as u64 == size && large_file == LargeFile::Editor
+            {
+                *revision = Some(Sha256::digest(&bytes).into());
+            }
             Some((matches, decoded.lossy()))
         }
         None => None,
@@ -202,6 +270,7 @@ fn search_decoded(
         return first.map(|(matches, lossy)| (matches, lossy || found.encoding == Encoding::Lossy));
     };
     let mut search = Stream {
+        digest: None,
         matcher,
         limit,
         matches: Vec::new(),
@@ -225,6 +294,7 @@ fn search_decoded(
 
 /// 按块读取并搜索一个文件的状态。
 struct Stream<'a> {
+    digest: Option<(Sha256, usize)>,
     matcher: &'a Matcher,
     limit: usize,
     matches: Vec<LineMatch>,
@@ -237,6 +307,21 @@ struct Stream<'a> {
 }
 
 impl Stream<'_> {
+    fn next_chunk(
+        &mut self,
+        file: &mut dyn Read,
+        buffer: &mut Vec<u8>,
+        left: &mut u64,
+    ) -> Option<()> {
+        let start = buffer.len();
+        read_chunk(file, buffer, left, CHUNK).ok()?;
+        if let Some((hash, n)) = &mut self.digest {
+            hash.update(&buffer[start..]);
+            *n += buffer.len() - start;
+        }
+        Some(())
+    }
+
     /// 搜索整个文件；调用前 `buffer` 已含文件开头的一段，文件还有 `left` 字节没读。
     ///
     /// 按 rope 分行的文件遇到非 UTF-8 的内容时返回 `None`，由调用方整个读入后重新搜索。
@@ -285,12 +370,12 @@ impl Stream<'_> {
                         }
                         buffer.clear();
                         (start, scanned) = (0, 0);
-                        read_chunk(file, buffer, &mut left, CHUNK).ok()?;
+                        self.next_chunk(file, buffer, &mut left)?;
                         continue;
                     }
                     None => {
                         scanned = buffer.len();
-                        read_chunk(file, buffer, &mut left, CHUNK).ok()?;
+                        self.next_chunk(file, buffer, &mut left)?;
                         continue;
                     }
                 }
@@ -334,7 +419,7 @@ impl Stream<'_> {
             // 丢弃已搜索的部分，把剩下的半行移到缓冲开头，再读下一块。
             buffer.drain(..start + end);
             (start, scanned) = (0, buffer.len());
-            read_chunk(file, buffer, &mut left, CHUNK).ok()?;
+            self.next_chunk(file, buffer, &mut left)?;
         }
     }
 

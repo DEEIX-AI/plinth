@@ -23,11 +23,13 @@ use crate::theme::Palette;
 mod block_handles;
 mod caret;
 mod decorations;
+mod guides;
 mod items;
 mod layout_pass;
 mod line_numbers;
 mod math_preview;
 mod post_pass;
+mod remote_image;
 mod seamless_popover;
 mod selection;
 mod source_controls;
@@ -243,12 +245,17 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             && app.layout.picker.contains(mouse.0, mouse.1));
     let active_property = app.overlays.picker.property.as_ref().and_then(|p| p.row());
 
+    let live_point = caret::resolve_live_caret_point(
+        &laid,
+        &parsed,
+        motion.as_ref(),
+        live_caret,
+        (key.base, pad, blank, virtual_tail),
+        preedit_cursor,
+    );
     let drawn = {
         let md = &app.preview.markdown;
-        let selection = md
-            .selection
-            .map(|(a, b)| (a.min(b), a.max(b)))
-            .filter(|(a, b)| a < b);
+        let selection = md.selected_offsets().filter(|(a, b)| a < b);
         // 查找条在查预览的文字时，标出匹配（可编辑预览的查找匹配已统一走 `DecorationLayer::Search`）。
         let search_bar = &app.bars.search;
         let search = (app.layout.search.h > 0.0
@@ -280,17 +287,23 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             active_property,
         };
         app.hits.markdown_version = md.parsed_version();
-        items::draw_blocks(frame, &ctx, &mut app.hits)
+        let mut guides = if app.markdown_layout_guides() && !app.dragging() && !app.settings.open {
+            guides::Guides::new(
+                &ctx,
+                app.ui_input::<()>(),
+                live_point.map(|(point, _)| point),
+                app.pointer.modifiers.alt_key(),
+            )
+        } else {
+            None
+        };
+        let drawn = items::draw_blocks(frame, &ctx, &mut app.hits, guides.as_mut());
+        if let Some(guides) = guides {
+            guides.paint(frame, &ctx, &parsed, &app.theme_variant().style);
+        }
+        drawn
     };
 
-    let live_point = caret::resolve_live_caret_point(
-        &laid,
-        &parsed,
-        motion.as_ref(),
-        live_caret,
-        (key.base, pad, blank, virtual_tail),
-        preedit_cursor,
-    );
     let visible_missing: std::collections::HashSet<_> =
         drawn.wanted.iter().map(|(path, _)| path.clone()).collect();
     let prefetch_targets = collect_image_targets_in_band(

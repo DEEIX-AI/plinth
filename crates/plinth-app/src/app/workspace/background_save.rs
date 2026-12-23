@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
 
 use plinth_config::WorkspaceLock;
-use plinth_editor::{SaveJob, Saved};
+use plinth_editor::{SaveConfirmation, SaveJob, Saved};
 
 use super::*;
 
@@ -24,8 +24,8 @@ struct Done {
 pub(crate) struct BackgroundSaves {
     /// 正在后台保存的文档：同一个文档同一时刻只保存一次。
     pub(in crate::app) running: HashSet<DocumentId>,
-    /// 保存期间又请求保存的文档，以及那次请求是否不提示：本次保存完成后再保存一次。
-    pub(in crate::app) again: HashMap<DocumentId, bool>,
+    /// 自动保存仅适用于排队时的稿件、目标和编码。None 为显式保存。
+    pub(in crate::app) again: HashMap<DocumentId, Option<SaveConfirmation>>,
     results: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
 }
 
@@ -40,12 +40,11 @@ impl Default for BackgroundSaves {
 }
 
 impl BackgroundSaves {
-    /// Queues a follow-up background save while preserving any non-quiet manual save feedback.
-    pub(in crate::app) fn queue(&mut self, id: DocumentId, quiet: bool) {
-        self.again
-            .entry(id)
-            .and_modify(|prev| *prev &= quiet)
-            .or_insert(quiet);
+    pub(in crate::app) fn queue(&mut self, id: DocumentId, draft: Option<SaveConfirmation>) {
+        // An automatic request must never supersede a manual one.
+        if !matches!(self.again.get(&id), Some(None)) {
+            self.again.insert(id, draft);
+        }
     }
 }
 
@@ -137,11 +136,26 @@ impl App {
         if let Some(path) = path {
             self.sync_documents(Some(std::slice::from_ref(&path)));
         }
-        if let Some(quiet) = self.disk.saves.again.remove(&id)
+        self.resume_queued_save(id, ok);
+    }
+
+    pub(in crate::app) fn resume_queued_save(&mut self, id: DocumentId, ok: bool) {
+        if let Some(request) = self.disk.saves.again.remove(&id)
             && ok
             && self.editor.document(id).is_some_and(|d| d.is_dirty())
         {
-            self.write_document_with(id, None, quiet, true);
+            if let Some(draft) = request {
+                // A later edit gets its own idle interval, even if the previous write was slow.
+                if self
+                    .editor
+                    .document(id)
+                    .is_some_and(|doc| draft.matches(doc))
+                {
+                    self.auto_save(&[id]);
+                }
+            } else if !self.save_target_missing(id) {
+                self.save_by_id(id);
+            }
         }
     }
 
@@ -152,20 +166,84 @@ impl App {
         name: &str,
         error: &std::io::Error,
     ) {
-        let message = plinth_i18n::t!(
+        self.report_save_error(id, name, error, true);
+    }
+
+    pub(super) fn report_save_error(
+        &mut self,
+        id: DocumentId,
+        name: &str,
+        error: &std::io::Error,
+        offer_save_as: bool,
+    ) {
+        let mut message = plinth_i18n::t!(
             "workspace-save-failed",
             name = name,
             error = error.to_string()
         );
-        let can_save_as = error.kind() == std::io::ErrorKind::PermissionDenied
-            && self
-                .editor
-                .document(id)
-                .is_some_and(|doc| doc.unwritable_reason().is_none());
+        if let Some(reason) = self.back_up_after_save_error(id) {
+            message.push(' ');
+            message.push_str(&reason);
+        }
+        use std::io::ErrorKind;
+        let can_save_as = offer_save_as
+            && self.editor.document(id).is_some_and(|doc| {
+                let remote_failure = doc.path.as_deref().is_some_and(plinth_backend::is_remote)
+                    && matches!(
+                        error.kind(),
+                        ErrorKind::Unsupported | ErrorKind::BrokenPipe | ErrorKind::NotConnected
+                    );
+                (error.kind() == ErrorKind::PermissionDenied || remote_failure)
+                    && doc.unwritable_reason().is_none()
+            });
         if can_save_as {
             self.notify_with(NoticeKind::Error, message, NoticeAction::SaveAs(id));
         } else {
             self.notify(NoticeKind::Error, message);
         }
     }
+}
+
+#[test]
+fn io_policy_queued_format_change_is_written_before_close() {
+    use crate::app::snapshot::blank_app;
+    use plinth_editor::Encoding;
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let note = dir.path().join("large.txt");
+    let original = b"line of text\n".repeat(1_350_000);
+    fs::write(&note, &original).unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&note);
+    let id = app.editor.active().unwrap().id;
+    assert!(app.editor.active().unwrap().is_large());
+    // 测试的事件循环会立即收取结果，手动延迟同一份回执到连续请求排队后。
+    let job = app
+        .editor
+        .active_mut()
+        .unwrap()
+        .begin_save()
+        .unwrap()
+        .unwrap();
+    app.disk.saves.running.insert(id);
+    for encoding in [Encoding::Utf8Bom, Encoding::Utf8, Encoding::Utf8Bom] {
+        assert!(app.editor.active_mut().unwrap().set_save_encoding(encoding));
+        app.save_by_id(id);
+    }
+    assert!(app.disk.saves.again.contains_key(&id));
+    app.saved_in_background(Done {
+        id,
+        quiet: false,
+        edited: false,
+        saved: job.run(),
+    });
+    app.wait_for_saves();
+    let bytes = fs::read(&note).unwrap();
+    assert!(bytes.starts_with(b"\xef\xbb\xbf"));
+    assert!(bytes[3..] == original);
+    assert!(!app.editor.active().unwrap().is_dirty());
+    assert_eq!(
+        plinth_editor::Document::open(id, note).unwrap().encoding,
+        Encoding::Utf8Bom
+    );
 }

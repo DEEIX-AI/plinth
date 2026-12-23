@@ -23,7 +23,12 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     let p = &app.palette.clone();
     let tree = app.layout.tree;
 
-    let Some(ws) = app.editor.workspace.as_ref() else {
+    let Some(ws) = app
+        .editor
+        .workspace
+        .as_ref()
+        .or(app.panels.sidebar.parent_tree.as_ref())
+    else {
         // 顶部已经显示「未打开目录」，这里只提示打开方式，并与该文本左对齐。
         let row = Rect::new(tree.x, tree.y + 4.0, tree.w, TREE_ROW);
         let x = app.layout.sidebar_header.x + 14.0;
@@ -52,8 +57,12 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     let creating = app.panels.name_input.is_some();
     if rows.is_empty() && !creating {
         let span = (tree, sidebar_span(app));
-        let (title, hint) = (t!("workspace-tree-empty"), t!("workspace-tree-empty-hint"));
-        draw_empty_state(app, frame, span, title, Some(hint));
+        let hint = app
+            .editor
+            .workspace
+            .as_ref()
+            .map(|_| t!("workspace-tree-empty-hint"));
+        draw_empty_state(app, frame, span, t!("workspace-tree-empty"), hint);
     }
 
     // 新建文件、目录时在目标目录子树中插入一行输入名称的输入行；输入框先从 `app` 中取出，
@@ -118,7 +127,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         }
     }
 
-    let notebook = app.notebook_sidebar();
+    let notebook = app.writing_tree();
     // 按下只准备拖动。文稿实际切换前，原行继续使用同一套选中样式。
     let active_file_path = app.editor.active().and_then(|d| d.path.as_deref());
     if notebook {
@@ -241,7 +250,7 @@ fn draw_tree_entry(
 ) {
     let p = &app.palette;
     let tree = app.layout.tree;
-    let ws = app.editor.workspace.as_ref();
+    let ws = app.sidebar_tree();
     let selected = index.is_some_and(|i| ws.is_some_and(|w| w.is_selected(i)));
     let primary_selected = index.is_some_and(|i| ws.is_some_and(|w| w.selected == Some(i)));
     let hovered = index.is_some_and(|i| {
@@ -251,8 +260,8 @@ fn draw_tree_entry(
                 if row == i
         ) || app.panels.tree.overflow.is_some_and(|(_, o)| o == i)
     });
-    let notebook = app.notebook_sidebar();
-    let show_actions = notebook
+    let notebook = app.writing_tree();
+    let show_actions = app.notebook_sidebar()
         && hovered
         && entry.kind == EntryKind::Dir
         && index.is_some_and(|row| app.folder_actions_visible(row))
@@ -621,7 +630,7 @@ fn draw_cloud_badge(
     let (x, y) = center(badge);
     match status {
         CloudStatus::OnlineOnly => icons::cloud_outline(frame, (x, y), p.text_muted, clip),
-        CloudStatus::Downloading | CloudStatus::Uploading => {
+        CloudStatus::Downloading => {
             let radius = 4.5;
             frame.stroke(&[Stroke::Circle(x, y, radius)], 1.3, p.separator, clip);
             let start = if app.animations_on() {
@@ -635,14 +644,6 @@ fn draw_cloud_badge(
                 p.text_muted,
                 clip,
             );
-        }
-        CloudStatus::Failed => {
-            let warning = [
-                Stroke::Circle(x, y, 5.0),
-                Stroke::Line(x, y - 2.5, x, y + 0.4),
-                Stroke::Line(x, y + 2.6, x, y + 2.7),
-            ];
-            frame.stroke(&warning, 1.1, p.error, clip);
         }
     }
 }

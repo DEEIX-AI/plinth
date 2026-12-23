@@ -299,9 +299,7 @@ pub(crate) fn preview_rect(card: Rect, parts: PickerParts) -> Rect {
 
 impl App {
     fn notebook_search_folders(&self) -> Vec<PathBuf> {
-        self.editor
-            .workspace
-            .as_ref()
+        self.sidebar_tree()
             .map(|ws| ws.folders().map(Path::to_path_buf).collect())
             .unwrap_or_default()
     }

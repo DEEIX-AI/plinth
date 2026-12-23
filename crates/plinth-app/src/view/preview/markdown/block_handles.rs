@@ -138,6 +138,7 @@ fn item_local_center_y(item: &Item) -> Option<f32> {
         Item::Fill { rect, .. }
         | Item::Corners { rect, .. }
         | Item::Image { rect, .. }
+        | Item::RemoteImage { rect, .. }
         | Item::Control { rect, .. }
         | Item::Link { rect, .. }
         | Item::Check { rect, .. }
@@ -199,7 +200,7 @@ pub(super) fn prepare(
         return None;
     };
     let rope = doc.text().rope()?;
-    if !app.preview.markdown.is_checked(doc.revision) || parsed.len != rope.len_bytes() {
+    if !app.preview.markdown.is_checked(doc) || parsed.len != rope.len_bytes() {
         // 解析与原文版本追平前先保持已有命中框或等待下一帧，防止偏移错乱。
         return None;
     }
@@ -781,6 +782,10 @@ fn draw_floating_drag_card(
                             .map(|&(x, y)| (x + draw_left, y + draw_top))
                             .collect();
                         frame.polygon(&moved, *color, content_clip);
+                    }
+                    Item::RemoteImage { rect, state, alt } => {
+                        let r = Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
+                        super::remote_image::draw(frame, p, r, content_clip, state, alt, false);
                     }
                     Item::Image { rect, path, .. } => {
                         let r = Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);

@@ -13,12 +13,10 @@ impl App {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
         let preview = &self.preview.markdown;
-        if preview.doc != Some(doc.id) {
-            return None;
-        }
-        let parsed = preview.session.parsed.as_ref()?;
-        let checked = preview.checked;
-        let mut bridge = SourceBridge::new(rope, parsed, doc.revision, checked);
+        let parsed = preview.parsed_for(doc.id)?;
+        let checked = preview.session.checked_revision;
+        let mut bridge = SourceBridge::new(rope, parsed, doc.revision, checked)
+            .with_paragraph_starts(doc.paragraph_starts());
         if let Some(revision) = checked.filter(|&v| v != doc.revision)
             && let Some(steps) = doc.byte_changes_since(revision)
         {
@@ -62,10 +60,10 @@ impl App {
         source: usize,
     ) -> Option<Selection> {
         let preview = &self.preview.markdown;
-        let checked = preview.checked.filter(|_| preview.doc == Some(doc.id))?;
+        let checked = preview.checked_revision_for(doc.id)?;
         let parsed = preview.session.parsed.as_ref()?;
         // 命中位置来自上一帧，新解析可能还没画出来。
-        if preview.session.layout.as_ref()?.source != preview.parse_serial {
+        if preview.session.layout.as_ref()?.source != preview.session.parse_serial {
             return None;
         }
         let bridge = SourceBridge::new(rope, parsed, doc.revision, Some(checked));

@@ -7,11 +7,16 @@ use super::*;
 fn retired_shortcuts_are_inert_even_with_experimental_modules() {
     let (custom, problems) = Custom::from_config(
         &[
+            (
+                "cleanUnusedImages".to_owned(),
+                vec!["ctrl+shift+i".to_owned()],
+            ),
             ("pasteAsAi".to_owned(), vec!["ctrl+v".to_owned()]),
             ("toggleAttribution".to_owned(), vec![]),
         ]
         .into(),
     );
+    assert!(Action::from_id("cleanUnusedImages").is_none());
     assert!(problems.is_empty());
     assert!(custom.is_empty());
 }

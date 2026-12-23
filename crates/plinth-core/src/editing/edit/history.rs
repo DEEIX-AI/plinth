@@ -90,6 +90,11 @@ impl History {
         self.undo.last().map_or(self.base_version, |t| t.version)
     }
 
+    /// 撤销能到达的最早版本。文档可据此丢弃已不可恢复的临时位置。
+    pub fn base_version(&self) -> u64 {
+        self.base_version
+    }
+
     /// 是否有过修改：存在可撤销或可重做的事务。撤销至原始内容后仍为真，清空（[`History::clear`]）
     /// 后为假。
     pub fn has_changes(&self) -> bool {
@@ -104,6 +109,13 @@ impl History {
     /// 把当前版本记为已保存，并封口，使下一次键入另起一个撤销单元。
     pub fn mark_saved(&mut self) {
         self.saved_version = self.version();
+        self.sealed = true;
+    }
+
+    /// 已保存的内容被外部版本替代，当前撤销栈中没有对应的保存位置。
+    /// 保留所有事务，直到下一次保存前，回到旧位置也算未保存。
+    pub fn invalidate_saved(&mut self) {
+        self.saved_version = u64::MAX;
         self.sealed = true;
     }
 

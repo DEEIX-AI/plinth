@@ -288,7 +288,12 @@ impl Moment {
 }
 
 impl WritingPreview {
-    fn new(setting: Setting, config: &plinth_config::Config, started: Instant) -> Self {
+    fn new(
+        setting: Setting,
+        config: &plinth_config::Config,
+        images: files::ImageDemo,
+        started: Instant,
+    ) -> Self {
         let scene = match setting
             .preview_example()
             .expect("preview entry must have a scene")
@@ -297,7 +302,7 @@ impl WritingPreview {
                 paragraph: config.markdown_focus_mode() == plinth_config::FocusMode::Paragraph,
             },
             PreviewExample::Bullets(second) => Scene::Bullets(second),
-            PreviewExample::Files => Scene::Files(FileSample::new(setting, config)),
+            PreviewExample::Files => Scene::Files(FileSample::new(setting, config, images)),
             PreviewExample::Diff => Scene::Diff(DiffSample::new()),
             PreviewExample::Motion(effect) => Scene::Motion(effect),
             PreviewExample::Workspace => Scene::Workspace(WorkspaceSample::new(setting, config)),
@@ -364,6 +369,7 @@ impl WritingPreview {
                 Setting::MarkdownDiagramCollapseTall => 700,
                 Setting::MarkdownTableHorizontalScroll => 1400,
                 Setting::TabBarMode => 1850,
+                Setting::ImageAskName => 1740,
                 _ if matches!(&self.scene, Scene::Files(file) if file.asks()) => 2100,
                 _ => self.duration() - FADE_OUT - 1,
             }
@@ -580,7 +586,14 @@ impl App {
     }
 
     fn new_writing_preview(&mut self, setting: Setting) -> WritingPreview {
-        let mut preview = WritingPreview::new(setting, &self.config, Instant::now());
+        let images = files::ImageDemo {
+            location: self.image_location(),
+            links: self.image_link_options(),
+            action: self.effective_image_insert_action(),
+            drop_action: self.effective_drop_file_action(),
+            workspace_controlled: self.workspace_controls_attachment(setting),
+        };
+        let mut preview = WritingPreview::new(setting, &self.config, images, Instant::now());
         preview.transition = self.clock(PANEL_IN).map(|c| (true, c));
         preview
     }
@@ -593,7 +606,6 @@ impl App {
 
     pub(in crate::app) fn can_preview_setting(&self, setting: Setting) -> bool {
         setting.has_preview()
-            && self.settings.subpage.is_none()
             && self
                 .settings_layout()
                 .row(setting)
@@ -847,7 +859,12 @@ mod tests {
     use super::*;
 
     fn script(setting: Setting) -> Vec<Stroke> {
-        let preview = WritingPreview::new(setting, &Default::default(), Instant::now());
+        let preview = WritingPreview::new(
+            setting,
+            &Default::default(),
+            Default::default(),
+            Instant::now(),
+        );
         let Scene::Typing(keys) = preview.scene else {
             panic!("expected typing preview")
         };
@@ -949,7 +966,12 @@ mod tests {
             MarkdownMathSingleDollar,
             MarkdownMathLatexDelimiters,
         ] {
-            let p = WritingPreview::new(setting, &Default::default(), Instant::now());
+            let p = WritingPreview::new(
+                setting,
+                &Default::default(),
+                Default::default(),
+                Instant::now(),
+            );
             let Scene::Markdown(page) = &p.scene else {
                 panic!("{setting:?}")
             };
@@ -1011,6 +1033,7 @@ mod tests {
         let p = WritingPreview::new(
             Setting::MarkdownTabEscape,
             &Default::default(),
+            Default::default(),
             Instant::now(),
         );
         assert_eq!(p.sample(0).delay, 760);

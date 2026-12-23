@@ -24,7 +24,14 @@ pub(super) fn draw(
     let remote = source == ImageSource::Remote;
     if remote {
         // 只在链接改写时替换目标，保留图片的替代文字。
-        link(app, frame, field, source.path(), target, result);
+        link(
+            app,
+            frame,
+            field,
+            "![bay](https://a.test/bay.png)",
+            target,
+            result,
+        );
         if m.index != 0 && leaving > 0.0 {
             let track = Rect::new(
                 footer.x + 26.0,
@@ -119,21 +126,110 @@ fn link(app: &App, frame: &mut Frame<'_>, field: Rect, before: &str, after: &str
     let p = &app.palette;
     let size = app.fonts.ui;
     let font = FontKind::Mono;
-    let width = frame.measure(font, size, "![bay]()")
-        + frame
-            .measure(font, size, before)
-            .max(frame.measure(font, size, after));
+    let width = frame
+        .measure(font, size, before)
+        .max(frame.measure(font, size, after));
     let size = size * ((field.w - 18.0) / width).min(1.0);
     let metrics = frame.metrics(font, size);
     let base = baseline_in(field, metrics.ascent, metrics.descent);
-    let x = frame.text(font, size, field.x + 9.0, base, "![bay](", p.text, field);
+    let x = field.x + 9.0;
     let (value, dy) = if t < 0.5 {
         (before, -8.0 * t)
     } else {
         (after, 8.0 * (1.0 - t))
     };
     frame.with_opacity((2.0 * t - 1.0).abs(), |frame| {
-        let end = frame.text(font, size, x, base + dy, value, p.accent, field);
-        frame.text(font, size, end, base + dy, ")", p.text, field);
+        frame.text(font, size, x, base + dy, value, p.accent, field);
+    });
+}
+
+/// Show the file in the workspace first, then its reference from the nested note.
+pub(super) fn location(
+    app: &App,
+    frame: &mut Frame<'_>,
+    clip: Rect,
+    saved: &str,
+    target: &str,
+    m: &Moment,
+) {
+    icon_text(
+        app,
+        frame,
+        row(clip, -41.0),
+        UiIcon::FileText,
+        "day/Trip.md",
+    );
+    let progress = m.stage(1);
+    frame.with_opacity(progress, |frame| {
+        icon_text(
+            app,
+            frame,
+            row(clip, -5.0 + 6.0 * (1.0 - progress)),
+            UiIcon::Image,
+            saved,
+        );
+    });
+    let code = row(clip, 36.0);
+    frame.rounded(code, app.palette.text.alpha(0.045), 6.0);
+    link(app, frame, code, "", target, m.stage(2));
+}
+
+/// Simulate the selected stem, its replacement and the confirmed insertion without opening a prompt.
+pub(super) fn name_prompt(app: &App, frame: &mut Frame<'_>, clip: Rect, target: &str, m: &Moment) {
+    let p = &app.palette;
+    let heading = row(clip, -41.0);
+    icon_text(app, frame, heading, UiIcon::FileText, "Trip.md");
+    let status = match m.index {
+        0 => t!("settings-demo-image-paste"),
+        1..=3 => t!("settings-demo-image-confirm"),
+        _ => t!("settings-demo-image-inserted"),
+    };
+    let width = frame.measure(FontKind::Ui, app.fonts.ui_small, status);
+    ui_text_small(
+        frame,
+        app,
+        heading.right() - width,
+        heading,
+        status,
+        p.text_muted,
+        heading,
+    );
+    let field = row(clip, -5.0);
+    let done = m.stage(4);
+    let shown = m.stage(1) * (1.0 - done);
+    frame.with_opacity(shown, |frame| {
+        frame.rounded(field, p.text.alpha(0.055), 5.0);
+        frame.stroke_rounded(field, 5.0, StrokeStyle::new(1.0), p.accent, clip);
+        let x = field.x + 10.0;
+        let selected = m.index == 1;
+        let stem = if selected { "image" } else { "bay" };
+        if selected {
+            let w = frame.measure(FontKind::Ui, app.fonts.ui, stem);
+            frame.rect_clipped(
+                Rect::new(x, field.y + 4.0, w, field.h - 8.0),
+                p.selection,
+                2.0,
+                field,
+            );
+        }
+        let end = ui_text(frame, app, x, field, stem, p.text, field);
+        if !selected {
+            caret(app, frame, end, center(field).1, app.fonts.ui + 3.0, field);
+        }
+        let action = Rect::new(field.right() - 46.0, field.y + 3.0, 42.0, field.h - 6.0);
+        button(
+            app,
+            frame,
+            action,
+            "↵",
+            ButtonVariant::Primary,
+            m.index == 3,
+        );
+    });
+    let code = row(clip, 36.0 - done * 36.0);
+    frame.with_opacity(done, |frame| {
+        frame.rounded(code, p.text.alpha(0.045), 6.0);
+        link(app, frame, code, "", target, 1.0);
+        icon_text(app, frame, row(clip, 36.0), UiIcon::Image, "bay.png");
     });
 }

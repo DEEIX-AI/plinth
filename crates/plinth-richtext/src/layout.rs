@@ -25,6 +25,7 @@ mod types;
 mod widgets;
 
 use blanks::BlankGaps;
+pub(crate) use blanks::blank_separator_at;
 pub use motion::{Before, Fading, Leaving, Moves};
 pub use plinth_typeset::{CALLOUT, DETAILS, Memo, TextDirection};
 pub use types::{
@@ -39,6 +40,8 @@ pub use widgets::{LaidWidget, WIDGET_GAP};
 pub struct Laid {
     /// 本次排版使用的外部条件键。
     pub key: Key,
+    /// 正文排版所用的实际行框，含字体度量撑高的部分。
+    pub body_line: plinth_typeset::TextLine,
     /// 排版依据的解析结果（`Arc` 的地址），换了说明文字改了。
     pub source: usize,
     /// 各顶层块：内容哈希和排版结果。
@@ -53,8 +56,12 @@ pub struct Laid {
     lines: Vec<usize>,
     /// 各顶层块在原文中的字节范围（见 `Markdown::ranges`），预览与原文互相定位用。
     ranges: Vec<std::ops::Range<usize>>,
+    /// 可二分查找的有序前缀长度，实时编辑替换区间后也要重新确定。
+    ordered_ranges: usize,
     /// 块间与文末可编辑空行槽位集合。
     blanks: BlankGaps,
+    /// 文末虚拟段落的缩进和相对正文底部的光标上边距。
+    pub(crate) next_paragraph: (f32, f32),
     /// 排版时光标所在的叶子块，见 [`LiveKey`]。
     ///
     /// 不能编辑时为 `None`；光标换了叶子块（表格里换了一格）、或者打了字，这一块要重排。
@@ -87,13 +94,14 @@ pub struct Laid {
     table_widths_rev: u64,
 }
 
-pub(super) fn block_table_hash(hash: u64, widths: Option<&[f32]>) -> u64 {
-    let Some(widths) = widths else {
+/// 表格列宽和上一段的续行归属都可能在当前块原文不变时改变排版。
+fn block_layout_hash(hash: u64, widths: Option<&[f32]>, continued: bool) -> u64 {
+    if widths.is_none() && !continued {
         return hash;
-    };
+    }
     plinth_typeset::memo_key(|h| {
-        std::hash::Hash::hash(&hash, h);
-        for &w in widths {
+        std::hash::Hash::hash(&(hash, continued), h);
+        for &w in widths.unwrap_or_default() {
             std::hash::Hash::hash(&w.to_bits(), h);
         }
     })
@@ -138,7 +146,12 @@ impl Laid {
     ) -> bool {
         self.key == key
             && self.source == source
-            && self.live.as_ref() == live
+            && (self.live.as_ref() == live
+                || matches!((&self.live, live),
+                    (Some((block, _, rev, Some(from), preedit)), Some((next, _, new_rev, Some(to), new_preedit)))
+                        if block == next && rev == new_rev && preedit.is_empty() && new_preedit.is_empty()
+                            && self.blanks.same_prose_gap(*from, *to)
+                ))
             && self.widgets.fingerprint() == widgets_hash
             && self.table_widths_rev == table_widths_rev
             && !self.pending()
@@ -262,6 +275,23 @@ impl Laid {
             .zip(&self.tops)
             .enumerate()
             .map(|(i, ((_, block), &top))| (i, top, block.as_ref()))
+    }
+
+    /// 枚举与视口相交的块，包含恰好接触上、下边缘的块，供悬停控件命中测试。
+    pub fn visible_blocks(
+        &self,
+        origin: f32,
+        top: f32,
+        bottom: f32,
+    ) -> impl Iterator<Item = (usize, f32, &LaidBlock)> {
+        let first = self
+            .tops
+            .partition_point(|&y| origin + y < top)
+            .saturating_sub(1);
+        self.iter_blocks()
+            .skip(first)
+            .take_while(move |&(_, y, _)| origin + y <= bottom)
+            .filter(move |&(_, y, block)| origin + y + block.height >= top)
     }
 
     /// 返回第 `index` 个顶层块的排版结果。

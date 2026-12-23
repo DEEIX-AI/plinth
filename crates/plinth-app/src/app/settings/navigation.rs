@@ -35,6 +35,10 @@ impl App {
         self.clear_writing_preview();
         self.settings_leave_field();
         self.set_recording(false);
+        if self.settings.image_draft.is_some() {
+            self.change_image_scope();
+        }
+        self.cancel_image_picker();
         self.settings.search.select_all();
         self.focus = Focus::SettingsSearch;
         self.reset_blink();
@@ -112,6 +116,18 @@ impl App {
     pub(in crate::app) fn settings_open_result(&mut self, setting: Setting) {
         let Some(page) = setting.page() else { return };
         self.settings_show_page(page);
+        if let Some(entry) = setting
+            .image_parent()
+            .or_else(|| setting.opens_image_subpage().then_some(setting))
+        {
+            self.open_image_subpage(entry);
+            if self.settings_layout().row(setting).is_some() {
+                self.settings.selected = setting;
+            }
+            self.settings.keyboard = true;
+            self.settings_scroll_into_view();
+            return;
+        }
         self.settings.selected = if setting.visible_in_status_mode(self.status_bar_mode()) {
             setting
         } else {
@@ -134,11 +150,18 @@ impl App {
             return;
         }
         self.settings_leave_field();
+        if page != SettingsPage::Images {
+            self.settings.image_draft = None;
+        }
         self.clear_settings_subpages();
         // 换页即离开搜索结果；选中的结果在该页时仍选中它。
         if self.settings_searching() {
             self.settings.search.set_text("");
             self.settings.scroll = 0.0;
+        }
+        if let Some(entry) = self.settings.selected.image_parent() {
+            self.settings.selected = entry;
+            self.settings.scroll = 0.;
         }
         if self.settings.selected.page() != Some(page) {
             self.settings.selected = page.first();
@@ -180,6 +203,7 @@ impl App {
         // 搜索结果在同一列中，跨页移动不回到顶部。
         if all[next].page() != self.settings.selected.page() && !self.settings_searching() {
             self.settings.scroll = 0.0;
+            self.settings.image_draft = None;
             self.settings.error = all[next].page().and_then(|page| self.broken_font(page));
         }
         self.settings.selected = all[next];
@@ -194,7 +218,7 @@ impl App {
     }
 
     /// 滚动设置页，使选中的设置项进入可见范围。
-    fn settings_scroll_into_view(&mut self) {
+    pub(super) fn settings_scroll_into_view(&mut self) {
         self.settings_scroll_setting_into_view(self.settings.selected);
     }
 
@@ -278,6 +302,12 @@ impl App {
             self.step_colorway(dark, forward);
             return;
         }
+        if self.settings_searching() && setting.image_parent().is_some() {
+            if forward {
+                self.settings_open_result(setting);
+            }
+            return;
+        }
         match setting.control() {
             SettingControl::Stepper => self.settings_adjust(setting, forward),
             SettingControl::Slider => {
@@ -304,6 +334,9 @@ impl App {
             }
             SettingControl::Switch => self.settings_set_switch(setting, forward),
             SettingControl::Font if forward => self.settings_open_menu(setting),
+            SettingControl::Choice if forward && setting.opens_image_subpage() => {
+                self.settings_open_menu(setting)
+            }
             SettingControl::Choice if forward && setting.opens_font_subpage() => {
                 self.open_font_subpage(setting);
             }
@@ -324,7 +357,11 @@ impl App {
     pub(in crate::app) fn settings_activate(&mut self) {
         self.settings.keyboard = true;
         let setting = self.settings.selected;
-        if self.settings_searching() && !setting.visible_in_status_mode(self.status_bar_mode()) {
+        if self.settings_searching()
+            && (setting.image_parent().is_some()
+                || setting.opens_image_subpage()
+                || !setting.visible_in_status_mode(self.status_bar_mode()))
+        {
             self.settings_open_result(setting);
             return;
         }

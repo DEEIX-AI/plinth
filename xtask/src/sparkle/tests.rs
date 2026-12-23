@@ -52,6 +52,9 @@ fn info_plist_gets_update_keys_only_when_configured() {
         "<string>https://dl.example.cn/plinth/appcast-macos-arm64.xml</string>",
         "<key>SUPublicEDKey</key>\n\t<string>abc+/=</string>",
         "<key>SURequireSignedFeed</key>\n\t<true/>",
+        "<key>SUVerifyUpdateBeforeExtraction</key>\n\t<true/>",
+        "<key>SUAllowsAutomaticUpdates</key>\n\t<true/>",
+        "<key>SUAutomaticallyUpdate</key>\n\t<true/>",
         "<key>SUEnableAutomaticChecks</key>\n\t<false/>",
     ] {
         assert!(entries.contains(want), "{want}\n{entries}");

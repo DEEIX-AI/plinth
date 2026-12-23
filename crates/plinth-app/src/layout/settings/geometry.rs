@@ -177,6 +177,11 @@ pub struct SettingsView<'a> {
     pub terminal: f32,
     pub modules: Modules,
     /// 正在输入的设置项。
+    pub show_image_folder: bool,
+    pub image_location: plinth_editor::paste::ImageLocation,
+    pub image_override: bool,
+    pub image_draft: bool,
+    pub image_workspace: bool,
     pub editing: Option<Setting>,
     /// 正文的滚动量（像素）。
     pub scroll: f32,
@@ -203,6 +208,13 @@ pub struct SettingsView<'a> {
     pub font_catalog_indices: &'a [usize],
     /// 当前状态栏显示模式（决定条件行是否显示）。
     pub status_bar_mode: plinth_config::StatusBarMode,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsHeading {
+    pub rect: Rect,
+    pub title: String,
+    pub beta: bool,
 }
 
 /// 设置浮层的整套几何。
@@ -240,7 +252,9 @@ pub struct SettingsLayout {
     /// 每组的底色区域。
     pub groups: Vec<Rect>,
     /// 组上方的标题：标题所在行的位置和标题文字。
-    pub headings: Vec<(Rect, String)>,
+    pub headings: Vec<SettingsHeading>,
+    /// 徽标宽度和标题右侧的间隔，侧栏和分组标题共用。
+    pub beta_space: f32,
     /// 组内行与行之间的细线。
     pub separators: Vec<Rect>,
     /// 各设置行。
@@ -304,7 +318,56 @@ pub(crate) enum SettingsMeasure<'a> {
     Button(Setting),
 }
 
+/// Keep the field and native picker on one line with separate keyboard stops.
+/// The hint spans both controls so longer validation errors have room.
+fn image_folder_controls(
+    mut row: Rect,
+    rows: &mut Vec<SettingRow>,
+    measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
+) -> f32 {
+    let left = row.x + SETTINGS_INSET + 23.;
+    let width = (row.right() - SETTINGS_INSET - left).max(0.);
+    let height = SETTINGS_CONTROL_H + 34.;
+    row.h = height;
+    let mut button = control_rect(Setting::ImageBrowse, row, false, measure);
+    let mut field = Rect::new(left, row.y + 2., width, SETTINGS_CONTROL_H);
+    let hint = Rect::new(left, field.bottom() + 3., width, 22.);
+    if !cfg!(target_arch = "wasm32") {
+        button.w = button.w.min(width * 0.54);
+        button.x = left + width - button.w;
+        button.y = field.y;
+        field.w = (button.x - left - 8.).max(0.);
+        row.w = (button.x - row.x - 4.).max(0.);
+    }
+    rows.push(SettingRow {
+        setting: Setting::ImageFolder,
+        row,
+        text: hint,
+        control: field,
+        preview: None,
+        prefer_preview_below: false,
+    });
+    if !cfg!(target_arch = "wasm32") {
+        rows.push(SettingRow {
+            setting: Setting::ImageBrowse,
+            row: button,
+            text: button,
+            control: button,
+            preview: None,
+            prefer_preview_below: false,
+        });
+    }
+    height
+}
+
 impl SettingsLayout {
+    pub(crate) fn header_is_beta(&self) -> bool {
+        !self.searching
+            && (self.page.is_beta()
+                || self.font_subpage.is_some()
+                || self.detail_subpage == Some(Setting::ExportPresetsManager))
+    }
+
     /// 计算设置浮层的几何。
     ///
     /// `window` 是窗口矩形，`view` 是当前的界面状态，`measure` 返回文字的宽度（逻辑像素）。
@@ -339,6 +402,11 @@ impl SettingsLayout {
             has_custom_shortcuts,
             terminal,
             modules,
+            show_image_folder,
+            image_location,
+            image_override,
+            image_draft,
+            image_workspace,
             editing,
             scroll,
             offset: _,
@@ -356,8 +424,13 @@ impl SettingsLayout {
         let standalone = chrome.is_some();
 
         // 按选中态字重预留图标、内边距和标题位置，换页时保持左右栏稳定。
+        let beta_space =
+            measure(SettingsMeasure::SmallText(t!("settings-badge-beta"))).ceil() + 20.0;
         let nav_w = SettingsPage::listed(modules)
-            .map(|p| measure(SettingsMeasure::Title(p.title())).ceil() + 16.0 + 38.0)
+            .map(|p| {
+                let badge = if p.is_beta() { beta_space } else { 0.0 };
+                measure(SettingsMeasure::Title(p.title())).ceil() + 16.0 + 38.0 + badge
+            })
             .fold(SETTINGS_NAV_W, f32::max);
         let nav = Rect::new(card.x, card.y, nav_w.min(card.w * 0.38), card.h);
         let top = card.y + chrome.unwrap_or_default().min(card.h);
@@ -458,7 +531,8 @@ impl SettingsLayout {
         .then_some(detail_subpage)
         .flatten()
         .filter(|s| {
-            (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
+            (s.opens_image_subpage() && page == SettingsPage::Images)
+                || (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
                 || (cfg!(all(
                     not(target_arch = "wasm32"),
                     feature = "experimental-modules"
@@ -556,11 +630,36 @@ impl SettingsLayout {
                 } else {
                     (group_w - SETTINGS_INSET).max(0.0)
                 };
-                let line = Rect::new(x + SETTINGS_INSET, y, title_w, SETTINGS_TITLE);
-                headings.push((line, title));
+                // 搜索结果没有单独的页标题，徽标随来源分组显示。
+                let beta = section.beta || (searching && source.is_beta());
+                let text_w = if beta {
+                    (title_w - beta_space).max(0.0)
+                } else {
+                    title_w
+                };
+                headings.push(SettingsHeading {
+                    rect: Rect::new(x + SETTINGS_INSET, y, text_w, SETTINGS_TITLE),
+                    title,
+                    beta,
+                });
                 y += SETTINGS_TITLE;
             }
-            let items = section.items;
+            let mut items = section.items;
+            if active_detail_subpage == Some(Setting::ImageLocation) {
+                items.retain(|s| match s {
+                    Setting::ImageScope => image_workspace,
+                    Setting::ImageWorkspaceOverride => image_draft,
+                    Setting::ImageFolder | Setting::ImageBrowse => false,
+                    _ => true,
+                });
+                if show_image_folder
+                    && let Some(index) = items
+                        .iter()
+                        .position(|s| *s == Setting::ImageBase(image_location))
+                {
+                    items.insert(index + 1, Setting::ImageFolder);
+                }
+            }
             let has_theme_bar = !searching && items.contains(&Setting::ThemeStudio);
             #[cfg(not(target_arch = "wasm32"))]
             let has_sync_folders = !searching && items.contains(&Setting::SyncAddFolder);
@@ -591,12 +690,41 @@ impl SettingsLayout {
                 if !searching && !setting.visible_in_status_mode(status_bar_mode) {
                     continue;
                 }
-                if rows.len() > group_start {
+                if rows.len() > group_start && setting != Setting::ImageFolder {
                     let inner = group_w - SETTINGS_INSET * 2.0;
                     separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
                 }
                 let editing = editing == Some(setting);
                 let mut row = Rect::new(x, y, group_w, SETTINGS_ROW);
+                if searching && setting.image_parent().is_some() {
+                    let text = row.inset(SETTINGS_INSET, 0.);
+                    rows.push(SettingRow {
+                        setting,
+                        row,
+                        text,
+                        control: row,
+                        preview: None,
+                        prefer_preview_below: false,
+                    });
+                    y += row.h;
+                    continue;
+                }
+                if matches!(setting, Setting::ImageBase(_)) {
+                    rows.push(SettingRow {
+                        setting,
+                        row,
+                        text: row,
+                        control: row,
+                        preview: None,
+                        prefer_preview_below: false,
+                    });
+                    y += row.h;
+                    continue;
+                }
+                if setting == Setting::ImageFolder {
+                    y += image_folder_controls(row, &mut rows, measure);
+                    continue;
+                }
                 if setting == Setting::StatusBarMode && !searching {
                     // 样式图与标题共用一个点击区域。沿用分段控件的键盘导航和命中逻辑。
                     row.h = 122.0;
@@ -676,12 +804,13 @@ impl SettingsLayout {
                 } else {
                     room
                 };
-                let text_h = if setting == Setting::Version && !searching {
-                    88.0
-                } else {
-                    row_height(setting, text_w, modules.extensions, &mut |text| {
+                let text_h = match setting {
+                    Setting::Version if !searching => 88.0,
+                    Setting::ImageLocation if !searching && image_override => SETTINGS_ROW_TALL,
+                    Setting::ImageLocation => SETTINGS_ROW,
+                    _ => row_height(setting, text_w, modules.extensions, &mut |text| {
                         measure(SettingsMeasure::SmallText(text))
-                    })
+                    }),
                 };
                 let text = Rect::new(row.x + SETTINGS_INSET, row.y, text_w, text_h);
                 let dy = if stacked {
@@ -732,6 +861,7 @@ impl SettingsLayout {
             keys_header,
             groups,
             headings,
+            beta_space,
             separators,
             rows,
             segments,
@@ -852,10 +982,14 @@ impl SettingsLayout {
         if row.preview.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::Preview(row.setting));
         }
-        if self.searching && (!row.control.contains(x, y) || row.setting == Setting::KeySearch) {
+        if self.searching
+            && (row.setting.image_parent().is_some()
+                || !row.control.contains(x, y)
+                || row.setting == Setting::KeySearch)
+        {
             return Some(SettingsPart::Result(row.setting));
         }
-        if !row.control.contains(x, y) {
+        if !row.control.contains(x, y) && !row.setting.opens_image_subpage() {
             return None;
         }
 

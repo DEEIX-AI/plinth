@@ -18,9 +18,79 @@ fn listed(app: &App) -> (Vec<Setting>, Vec<String>) {
     let titles = layout
         .headings
         .iter()
-        .map(|(_, title)| title.clone())
+        .map(|heading| heading.title.clone())
         .collect();
     (rows, titles)
+}
+
+#[test]
+fn beta_badges_follow_pages_and_sections_in_search() {
+    use SettingsPage::*;
+    use plinth_i18n::t;
+
+    let mut app = blank_app(false);
+    app.config.terminal_enabled = Some(true);
+    app.open_settings();
+    for page in SettingsPage::ALL {
+        let whole_page = matches!(page, Workspaces | Extensions | Terminal)
+            || (page == ImportExport && !cfg!(feature = "experimental-modules"));
+        assert_eq!(page.is_beta(), whole_page, "{page:?}");
+    }
+
+    for (page, expected) in [
+        (
+            Appearance,
+            vec![
+                t!("settings-section-fonts"),
+                t!("settings-section-theme-files"),
+            ],
+        ),
+        (
+            Files,
+            vec![
+                t!("settings-section-save-restore"),
+                t!("settings-section-new-files"),
+                t!("settings-section-workspace-startup"),
+            ],
+        ),
+        (Images, vec![]),
+        (Workspaces, vec![]),
+    ] {
+        app.settings_show_page(page);
+        let layout = app.settings_layout();
+        assert_eq!(layout.header_is_beta(), page.is_beta());
+        let badges: Vec<_> = layout
+            .headings
+            .iter()
+            .filter(|h| h.beta)
+            .map(|h| h.title.as_str())
+            .collect();
+        assert_eq!(badges, expected, "{page:?}");
+    }
+
+    for (setting, beta) in [
+        (Setting::BodyFont, true),
+        (Setting::MarkdownFontSize, false),
+        (Setting::DefaultLineEnding, true),
+        (Setting::ConfirmDelete, false),
+        (Setting::ExportPreset, true),
+        (Setting::TerminalSize, true),
+        (Setting::ImageLocation, false),
+        #[cfg(feature = "experimental-modules")]
+        (Setting::ImportOpenAfter, false),
+    ] {
+        search(&mut app, setting.label());
+        let layout = app.settings_layout();
+        assert!(layout.searching && !layout.header_is_beta());
+        let row = layout.row(setting).unwrap();
+        let heading = layout
+            .headings
+            .iter()
+            .rev()
+            .find(|h| h.rect.y < row.row.y)
+            .unwrap();
+        assert_eq!(heading.beta, beta, "{setting:?}");
+    }
 }
 
 #[test]

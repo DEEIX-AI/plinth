@@ -434,7 +434,10 @@ impl Document {
         tab_width: usize,
         range: std::ops::Range<usize>,
     ) -> Option<Transaction> {
-        if !self.fits_edit(range.start, range.end) {
+        if range.start > range.end
+            || range.end > self.text.end_pos()
+            || !self.fits_edit(range.start, range.end)
+        {
             return None;
         }
         let selection = if self.selection.anchor <= self.selection.head {

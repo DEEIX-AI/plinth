@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::layout::hscrollbar_thumb;
+use memchr::memmem::Finder;
 
 /// 绘制编辑区的滚动条，同时是概览标尺。
 ///
@@ -11,15 +12,15 @@ use crate::layout::hscrollbar_thumb;
 ///
 /// `index` 超出 `documents` 的范围时 panic。
 pub(super) fn draw_editor_scrollbar(app: &mut App, frame: &mut Frame<'_>, index: usize) {
+    let doc = &app.editor.documents[index];
     let show_matches = app.layout.search.h > 0.0;
     let occurrences = if show_matches {
         None
     } else {
-        occurrence_lines(app, index)
+        occurrence_lines(doc, &mut app.caches.ruler_cache)
     };
 
     let (p, layout) = (&app.palette.clone(), app.layout);
-    let doc = &app.editor.documents[index];
     let scroll = (doc.scroll_line * f64::from(app.fonts.line_height)) as f32;
     let owner = doc.id.0;
     let total = doc.row_count();
@@ -73,12 +74,14 @@ pub(super) fn draw_editor_scrollbar(app: &mut App, frame: &mut Frame<'_>, index:
     }
 }
 
-/// 滚动条标注的缓存：键为（文档、版本号、查找的词、是否整词），值为该词出现的行号（从 0 起）；
-/// 没有可标注的结果时为 `None`。
-pub(crate) type RulerCache = (
-    (plinth_editor::DocumentId, u64, Vec<char>, bool),
-    Option<Arc<[usize]>>,
-);
+/// 同一选区滚动时直接复用行号。选中另一个相同的词时也不必重扫。
+pub(crate) struct RulerCache {
+    doc: plinth_editor::DocumentId,
+    revision: u64,
+    selection: (usize, usize),
+    needle: String,
+    lines: Option<Arc<[usize]>>,
+}
 
 /// 返回选中的文本在整个文件中出现的行号（从 0 起）；没有选区、只出现一次时返回 `None`。
 ///
@@ -87,8 +90,10 @@ pub(crate) type RulerCache = (
 ///
 /// 结果按（文档、版本号、查找内容）缓存，选区不变时滚动不重新计算。每次修改都需要重新搜索
 /// 整个文件，因此文件超过 [`RULER_SCAN_MAX`] 时不查找。
-fn occurrence_lines(app: &mut App, index: usize) -> Option<Arc<[usize]>> {
-    let doc = &app.editor.documents[index];
+fn occurrence_lines(
+    doc: &plinth_editor::Document,
+    cache: &mut Option<RulerCache>,
+) -> Option<Arc<[usize]>> {
     if doc
         .text()
         .rope()
@@ -99,27 +104,30 @@ fn occurrence_lines(app: &mut App, index: usize) -> Option<Arc<[usize]>> {
     if doc.selection.is_empty() {
         return None;
     }
-    let occurrences = Occurrences::of(doc)?;
-    let key = (
-        doc.id,
-        doc.revision,
-        occurrences.needle.clone(),
-        occurrences.whole_word,
-    );
-    if let Some((cached, lines)) = &app.caches.ruler_cache
-        && *cached == key
+    let selection = (doc.selection.from(), doc.selection.to());
+    let cached = cache
+        .as_mut()
+        .filter(|c| c.doc == doc.id && c.revision == doc.revision);
+    if let Some(cache) = &cached
+        && cache.selection == selection
     {
-        return lines.clone();
+        return cache.lines.clone();
+    }
+    let occurrences = Occurrences::of(doc)?;
+    if let Some(cache) = cached
+        && cache.needle == occurrences.needle
+    {
+        cache.selection = selection;
+        return cache.lines.clone();
     }
 
     let mut lines = Vec::new();
     let mut count = 0;
-    let mut chars = Vec::new();
+    let finder = Finder::new(&occurrences.needle);
     doc.text()
         .visit_lines(0, MAX_LINE_BYTES, |line, _, content| {
-            chars.clear();
-            chars.extend(content.chars().take(MAX_LINE_CHARS));
-            let found = occurrences.find(&chars).count();
+            // 首个命中行可能已有两处。之后只关心这一行有没有命中。
+            let found = occurrences.count_in(&finder, content, if count == 0 { 2 } else { 1 });
             if found > 0 {
                 count += found;
                 lines.push(line);
@@ -127,7 +135,13 @@ fn occurrence_lines(app: &mut App, index: usize) -> Option<Arc<[usize]>> {
             ControlFlow::Continue(())
         });
     let lines: Option<Arc<[usize]>> = (count >= 2).then(|| lines.into());
-    app.caches.ruler_cache = Some((key, lines.clone()));
+    *cache = Some(RulerCache {
+        doc: doc.id,
+        revision: doc.revision,
+        selection,
+        needle: occurrences.needle,
+        lines: lines.clone(),
+    });
     lines
 }
 
@@ -139,7 +153,9 @@ fn occurrence_lines(app: &mut App, index: usize) -> Option<Arc<[usize]>> {
 /// 避免大量 `0`、`1` 的标记造成干扰。
 pub(super) struct Occurrences {
     /// 要查找的字符序列。
-    needle: Vec<char>,
+    needle: String,
+    /// 只有绘制时才需要字符列，纯计数直接在 UTF-8 文本中查找。
+    chars: std::cell::OnceCell<Vec<char>>,
     /// 是否按整词匹配（匹配处前后不能紧邻词内字符）。
     whole_word: bool,
     /// 选区本身的范围（字符偏移，起止）；该处已有选区底色，不再标注。
@@ -168,13 +184,14 @@ impl Occurrences {
             if to - from > OCCURRENCE_MAX || text.line_of(from) != text.line_of(to) {
                 return None;
             }
-            let needle: Vec<char> = text.substring(from, to).chars().collect();
+            let needle = text.substring(from, to);
             // 单个字符的出现过于普遍，标注不提供有效信息。
-            if needle.len() < 2 || needle.iter().all(|c| c.is_whitespace()) {
+            if to - from < 2 || needle.trim().is_empty() {
                 return None;
             }
             return Some(Occurrences {
                 needle,
+                chars: Default::default(),
                 whole_word: false,
                 skip: Some((from, to)),
             });
@@ -201,13 +218,14 @@ impl Occurrences {
         if before + after > OCCURRENCE_MAX {
             return None;
         }
-        let needle: Vec<char> = slice.slice(col - before..col + after).chars().collect();
+        let needle = slice.slice(col - before..col + after).to_string();
 
-        if needle.is_empty() || needle.iter().all(char::is_ascii_digit) {
+        if needle.is_empty() || needle.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
         Some(Occurrences {
             needle,
+            chars: Default::default(),
             whole_word: true,
             skip: None,
         })
@@ -218,28 +236,117 @@ impl Occurrences {
         &'a self,
         chars: &'a [char],
     ) -> impl Iterator<Item = (usize, usize)> + 'a {
-        line_occurrences(chars, &self.needle, self.whole_word)
+        let needle = self.chars.get_or_init(|| self.needle.chars().collect());
+        line_occurrences(chars, needle, self.whole_word)
+    }
+
+    /// 字节位置只用于检查相邻字符，不传给绘制。整词来自连续的词内字符，
+    /// 因而与被拒绝的候选重叠的下一处也必然没有左边界。
+    fn count_in(&self, finder: &Finder<'_>, mut line: &str, limit: usize) -> usize {
+        if line.len() > MAX_LINE_CHARS
+            && let Some((end, _)) = line.char_indices().nth(MAX_LINE_CHARS)
+        {
+            line = &line[..end];
+        }
+        finder
+            .find_iter(line.as_bytes())
+            .filter(|&at| {
+                !self.whole_word
+                    || (!line[..at].ends_with(is_word_char)
+                        && !line[at + self.needle.len()..].starts_with(is_word_char))
+            })
+            .take(limit)
+            .count()
     }
 
     /// 返回 `segments` 所指的屏幕行范围内的出现次数；计数到 2 即停止，因此结果最大为 2。
     pub(super) fn count(&self, text: &impl Lines, segments: &[Range<usize>]) -> usize {
         let mut count = 0;
-        let mut chars = Vec::new();
+        let finder = Finder::new(&self.needle);
         for range in segments {
             text.visit_lines(range.start, MAX_LINE_BYTES, |line, _, content| {
                 if line >= range.end {
                     return ControlFlow::Break(());
                 }
-                chars.clear();
-                chars.extend(content.chars().take(MAX_LINE_CHARS));
-                count += self.find(&chars).take(2).count();
+                count += self.count_in(&finder, content, 2 - count);
                 if count >= 2 {
                     ControlFlow::Break(())
                 } else {
                     ControlFlow::Continue(())
                 }
             });
+            if count == 2 {
+                break;
+            }
         }
         count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use plinth_editor::{Document, DocumentId};
+
+    #[test]
+    fn counts_match_character_highlights_at_word_and_line_boundaries() {
+        let long = format!("{}id中 id", "🙂".repeat(MAX_LINE_CHARS - 2));
+        for needle in ["id", "width", "中文id", "aa", "aaaa", "🙂id", "a🙂"] {
+            for selected in [false, true] {
+                if !selected && !needle.chars().all(is_word_char) {
+                    continue;
+                }
+                let mut doc = Document::from_text(DocumentId(1), needle);
+                if selected {
+                    doc.selection.head = needle.chars().count();
+                }
+                let query = Occurrences::of(&doc).unwrap();
+                assert_eq!(query.skip, selected.then_some((0, needle.chars().count())));
+                for line in [
+                    "width id _id id1 id 中文id 🙂id🙂",
+                    "aaaa aaaaaaaa aaa aa",
+                    "🙂id🙂id a🙂a🙂 中文id 中文id",
+                    &long,
+                ] {
+                    let chars: Vec<_> = line.chars().take(MAX_LINE_CHARS).collect();
+                    let expected = query.find(&chars).take(2).count();
+                    let text = ropey::Rope::from_str(line);
+                    assert_eq!(
+                        query.count(&text, std::slice::from_ref(&(0..1))),
+                        expected,
+                        "{needle} {selected}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ruler_reuses_equal_selections_but_respects_revisions_and_the_size_limit() {
+        let mut cache = None;
+        let mut doc = Document::from_text(DocumentId(1), "id id\n中文id");
+        doc.selection = plinth_core::Selection::new(0, 2);
+        let first = occurrence_lines(&doc, &mut cache).unwrap();
+        assert_eq!(&*first, &[0, 1]);
+        doc.selection = plinth_core::Selection::new(5, 3);
+        let next = occurrence_lines(&doc, &mut cache).unwrap();
+        assert!(Arc::ptr_eq(&first, &next));
+        let mut changed = Document::from_text(doc.id, "id id");
+        changed.revision = doc.revision + 1;
+        changed.selection = doc.selection;
+        assert_eq!(
+            occurrence_lines(&changed, &mut cache).as_deref(),
+            Some(&[0][..])
+        );
+        let mut large = Document::from_text(DocumentId(2), &"id ".repeat(RULER_SCAN_MAX / 3 + 1));
+        large.selection = plinth_core::Selection::new(0, 2);
+        assert!(occurrence_lines(&large, &mut cache).is_none());
+    }
+
+    #[test]
+    fn visible_count_stops_at_two_across_folded_segments() {
+        let doc = Document::from_text(DocumentId(1), "id id\nhidden\nid id\n");
+        let query = Occurrences::of(&doc).unwrap();
+        assert_eq!(query.count(doc.text(), &[0..1, 2..3]), 2);
     }
 }

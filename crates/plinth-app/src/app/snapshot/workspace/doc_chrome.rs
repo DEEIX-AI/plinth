@@ -7,7 +7,7 @@ use crate::plinth::Request;
 use super::*;
 
 #[test]
-fn double_clicking_file_requests_standalone_window_with_minimal_chrome() {
+fn double_clicking_file_uses_writing_chrome_with_sidebar_initially_closed() {
     let dir = plinth_config::files::canonicalize(sample_folder("doc-chrome-standalone")).unwrap();
     let first = dir.join("first.md");
     let second = dir.join("second.md");
@@ -47,8 +47,7 @@ fn double_clicking_file_requests_standalone_window_with_minimal_chrome() {
     let (requests, _) = plinth.settle_for_test();
     assert_eq!(requests, [Request::OpenStandaloneFile(second.clone())]);
 
-    // 验证独立文档窗口（`window.standalone_doc = true`）默认保持纯净：隐藏侧栏、标签栏、终端按钮与状态栏，
-    // 保留右上角 `⋮`，单标题文档不显示页内大纲刻度条。
+    // 使用普通顶栏和状态栏偏好，侧栏默认收起。
     let mut solo = blank_app(false);
     solo.panels.sidebar.legacy_chrome = false;
     solo.init_standalone_doc();
@@ -60,25 +59,19 @@ fn double_clicking_file_requests_standalone_window_with_minimal_chrome() {
     paint(&mut solo);
 
     assert!(!solo.sidebar_open());
-    assert!(!solo.sidebar_button_shown());
-    assert!(!solo.status_bar_shown());
-    assert_eq!(solo.layout.terminal_button, Rect::default());
+    assert!(solo.sidebar_button_shown());
+    assert!(solo.status_bar_shown());
     assert_eq!(solo.layout.sidebar.right(), 0.0);
-    assert!(solo.hits.tabs.is_empty());
-    assert_eq!(solo.tabs.new_tab, Rect::default());
+    assert!(solo.tabs.new_tab.w > 0.0);
     assert!(solo.layout.doc_actions.w > 0.0);
     assert_eq!(solo.panels.outline.items.len(), 1);
     assert_eq!(solo.layout.outline_rail, Rect::default());
-    assert!(!solo.run_action(Action::ShowFiles));
-
-    // `ToggleStatusBar` 在独立窗口内独立生效，不改写全局 `config.status_bar`。
-    let saved_global_status = solo.config.status_bar;
-    assert!(solo.run_action(Action::ToggleStatusBar));
+    assert!(solo.run_action(Action::ShowFiles));
     paint(&mut solo);
-    assert!(solo.status_bar_shown());
-    assert_eq!(solo.config.status_bar, saved_global_status);
-    assert!(!solo.hits.status_capsules.is_empty());
-    assert!(!solo.hits.status.is_empty());
+    assert!(solo.sidebar_open());
+    assert!(solo.layout.tree.h > 0.0);
+    assert!(solo.run_action(Action::ToggleStatusBar));
+    assert!(!solo.status_bar_shown());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -188,7 +181,7 @@ fn standalone_window_regains_sidebar_when_opening_a_workspace() {
     app.open_path(&note);
     paint(&mut app);
     assert_eq!(app.layout.sidebar.right(), 0.0);
-    assert!(!app.sidebar_button_shown());
+    assert!(app.sidebar_button_shown());
 
     // 从独立文档窗口切换到目录，再打开其中的笔记并切回前台。
     app.switch_folder(&root);
@@ -209,28 +202,33 @@ fn standalone_window_regains_sidebar_when_opening_a_workspace() {
 }
 
 #[test]
-fn standalone_window_stays_minimal_until_reused() {
-    let dir = sample_folder("standalone-reuse");
+fn single_file_navigation_survives_a_failed_workspace_open_until_reused() {
+    let dir = plinth_config::files::canonicalize(sample_folder("standalone-reuse")).unwrap();
     let note = dir.join("note.md");
     std::fs::write(&note, "# Note\n").unwrap();
     let mut app = blank_app(false);
     app.panels.sidebar.legacy_chrome = false;
     app.init_standalone_doc();
     app.open_path(&note);
-    app.open_folder_now(&dir.join("missing"));
+    app.switch_folder(&dir.join("missing"));
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(note.as_path())
+    );
     app.set_sidebar(true);
     app.hide_window();
     app.show_window();
     paint(&mut app);
     assert!(app.window.standalone_doc);
-    assert!(!app.sidebar_open());
-    assert_eq!(app.layout.sidebar.right(), 0.0);
+    assert!(app.sidebar_open());
+    assert!(app.panels.sidebar.parent_tree.is_some());
 
     // 关闭最后一个独立窗口后，从程序坞重新打开，开始页应能作为普通窗口使用。
     app.request_close(CloseRequest::CloseWindow);
     assert!(app.window.hidden);
     app.reopen_window();
     assert!(!app.window.standalone_doc);
+    assert!(app.panels.sidebar.parent_tree.is_none());
     assert!(app.is_start_home());
     app.open_path(&note);
     assert!(app.run_action(Action::ShowFiles));
@@ -267,6 +265,76 @@ fn reused_standalone_window_honors_hidden_workspace_sidebar() {
     paint(&mut app);
     assert!(app.layout.tree.h > 0.0);
     assert!(app.panels.sidebar.navigation.settings.w > 0.0);
+}
+
+#[test]
+fn reopening_a_closed_workspace_window_restores_sidebar_without_animation() {
+    use std::time::Duration;
+
+    let dir = plinth_config::files::canonicalize(sample_folder("reopen-sidebar-motion")).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+    let other_dir =
+        plinth_config::files::canonicalize(sample_folder("reopen-sidebar-folderless")).unwrap();
+    let stray = other_dir.join("stray.md");
+    std::fs::write(&stray, "# Stray\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
+    app.config.startup_behavior = Some(plinth_config::StartupBehavior::RestoreFilesAndFolders);
+    app.open_folder_now(&dir);
+    app.open_path(&note);
+    assert!(app.sidebar_open());
+    paint(&mut app);
+    assert!(app.tabs.known.is_some());
+
+    // 若 show_window 先于目录恢复执行，folderless_session 会抢占编辑器文档并打断工作区恢复。
+    app.state.folderless_session = Some(plinth_config::Session {
+        tabs: vec![plinth_config::Tab::File(stray)],
+        active: Some(0),
+        ..Default::default()
+    });
+    app.panels.sidebar.motion = Some(SidebarMotion {
+        from: 0.0,
+        clock: Clock::frozen(Duration::from_millis(100), SIDEBAR_ANIMATION),
+    });
+
+    app.request_close(CloseRequest::CloseWindow);
+    assert!(app.window.hidden);
+    assert!(!app.animation_clock_allowed());
+    assert!(app.panels.sidebar.motion.is_none());
+    assert!(app.tabs.known.is_none());
+
+    app.reopen_window();
+    paint(&mut app);
+    assert!(!app.window.hidden);
+    assert!(app.animation_clock_allowed());
+    assert_eq!(app.editor.root(), Some(dir.as_path()));
+    assert!(app.sidebar_open());
+    assert!(app.panels.sidebar.motion.is_none());
+    assert_eq!(app.sidebar_shown(), 1.0);
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(note.as_path())
+    );
+
+    // 侧边栏处于收起状态时关窗重开，同样直接保持收起且不播放动画。
+    app.set_sidebar(false);
+    paint(&mut app);
+    assert!(!app.sidebar_open());
+    app.request_close(CloseRequest::CloseWindow);
+    assert!(app.window.hidden);
+
+    app.reopen_window();
+    paint(&mut app);
+    assert!(!app.window.hidden);
+    assert!(!app.sidebar_open());
+    assert!(app.panels.sidebar.motion.is_none());
+    assert_eq!(app.sidebar_shown(), 0.0);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&other_dir);
 }
 
 #[test]
@@ -346,4 +414,582 @@ fn doc_more_text_width_submenu_matches_settings_content_width_segments() {
     assert_eq!(app.segmented_index(Setting::ContentWidth), 3);
     assert!(app.menu_checked(MenuCommand::TextWidth(TextWidth::Full)));
     assert_eq!(app.markdown_content_width(), f32::MAX);
+}
+
+#[test]
+fn writing_window_browses_siblings_without_registering_a_workspace() {
+    let base = sample_folder("file-neighbors");
+    let dir = base.join("城市散步");
+    std::fs::create_dir_all(dir.join("照片")).unwrap();
+    let dir = plinth_config::files::canonicalize(dir).unwrap();
+    let file = dir.join("沿河散步.md");
+    let other = dir.join("周末计划.md");
+    std::fs::write(&file, "# 沿河散步\n\n周末从老桥出发，沿河慢慢走到图书馆。\n\n## 途中的风景\n\n- 桥下的白鹭\n- 河边的新柳\n- 街角的旧书店\n\n## 出发前\n\n- [x] 看天气预报\n- [ ] 带好相机和水\n").unwrap();
+    std::fs::write(&other, "# 周末计划\n").unwrap();
+    std::fs::write(dir.join("照片/清单.md"), "# 清单").unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(900.0, 610.0, SCALE);
+    app.init_standalone_doc();
+    app.open_path(&file);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    app.wait_for_markdown();
+    app.pointer.cursor_inside = false;
+    app.track_modules();
+    shoot(&mut app, "file-closed");
+    assert!(!app.sidebar_open());
+    assert!(app.sidebar_button_shown());
+    assert!(app.panels.sidebar.parent_tree.is_none());
+    assert_eq!(app.layout.sidebar_button.w, 0.0);
+    let x = app.layout.sidebar_button.x;
+    app.on_mouse_move(x + 4.0, 20.0);
+    app.track_modules();
+    shoot(&mut app, "file-hover");
+    let button = app.layout.sidebar_button;
+    assert!(button.w > 0.0);
+    press(&mut app, button);
+    app.wait_for_markdown();
+    shoot(&mut app, "file-parent");
+    assert!(app.notebook_sidebar());
+    assert!(app.panels.sidebar.navigation.folder_menu.w > 0.0);
+    assert!(app.panels.sidebar.navigation.search.w > 0.0);
+    assert!(app.panels.sidebar.navigation.new_menu.w > 0.0);
+    assert!(app.panels.sidebar.navigation.explorer_bar.h > 0.0);
+    assert!(app.panels.sidebar.navigation.view_mode.w > 0.0);
+    assert!(app.panels.sidebar.navigation.settings.w > 0.0);
+    assert_eq!(app.panels.sidebar.navigation.open_folder.w, 0.0);
+    assert!(app.layout.tree.h > 0.0);
+    assert_eq!(app.sidebar_tree().unwrap().root, dir);
+    assert_eq!(
+        app.sidebar_tree().unwrap().current_path(),
+        Some(file.as_path())
+    );
+    let select = |app: &mut App, name: &str| {
+        let index = app
+            .sidebar_tree()
+            .unwrap()
+            .rows()
+            .iter()
+            .position(|e| e.name == name)
+            .unwrap();
+        let at = tree_row_center(app, index);
+        click(app, at);
+        paint(app);
+    };
+    select(&mut app, "照片");
+    assert!(
+        app.sidebar_tree()
+            .unwrap()
+            .rows()
+            .iter()
+            .any(|e| e.name == "清单.md")
+    );
+    select(&mut app, "周末计划.md");
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&other));
+    // 独立窗口文件树右键菜单：隐藏会写会话的置顶项，禁用依赖工作区状态的条目，保留改名等可用项。
+    fn find_item(
+        entries: &[crate::app::input::context_menu::MenuEntry],
+        target: MenuCommand,
+    ) -> Option<bool> {
+        use crate::app::input::context_menu::MenuEntry;
+        for entry in entries {
+            match entry {
+                MenuEntry::Item(cmd, enabled) if *cmd == target => return Some(*enabled),
+                MenuEntry::Submenu(_, _, children) => {
+                    if let Some(enabled) = find_item(children, target) {
+                        return Some(enabled);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    let entries = app.tree_menu_entries(Some(&other));
+    assert_eq!(find_item(&entries, MenuCommand::Rename), Some(true));
+    assert_eq!(find_item(&entries, MenuCommand::TreePinNote(true)), None);
+    assert_eq!(find_item(&entries, MenuCommand::TreePinNote(false)), None);
+    for disabled in [
+        MenuCommand::Delete,
+        MenuCommand::Cut,
+        MenuCommand::TreeMoveTo,
+        MenuCommand::TreeDuplicateNote,
+    ] {
+        assert_eq!(
+            find_item(&entries, disabled),
+            Some(false),
+            "{disabled:?} should be disabled in standalone sidebar"
+        );
+    }
+    // 切换平铺列表 / 文件树与默认工作区侧栏一致。
+    let view_mode = app.panels.sidebar.navigation.view_mode;
+    press(&mut app, view_mode);
+    paint(&mut app);
+    assert_eq!(
+        app.panels.sidebar.file_mode,
+        crate::app::workspace::SidebarFileMode::FlatList
+    );
+    assert!(!app.panels.sidebar.flat_notes.items.is_empty());
+    let view_mode = app.panels.sidebar.navigation.view_mode;
+    press(&mut app, view_mode);
+    paint(&mut app);
+    assert_eq!(
+        app.panels.sidebar.file_mode,
+        crate::app::workspace::SidebarFileMode::Tree
+    );
+    app.save_session();
+    assert!(app.state.session_for(&dir).is_none());
+    assert!(app.state.last.is_none());
+    assert!(app.state.draft_sidebar_open.is_none());
+    assert!(!dir.join(".plinth").exists());
+    assert!(app.editor.root().is_none());
+    assert!(app.state.recent.is_empty());
+    assert!(app.state.notebook_workspaces.is_empty());
+}
+
+#[test]
+fn writing_window_sheet_refreshes_and_reuses_unsaved_background_tab() {
+    use crate::plinth::{ExternalOpenPlan, Plinth};
+    let dir = plinth_config::files::canonicalize(sample_folder("narrow-single")).unwrap();
+    let file = dir.join("first.md");
+    let other = dir.join("second.md");
+    std::fs::write(&file, "first").unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(560.0, 580.0, SCALE);
+    app.init_standalone_doc();
+    app.open_path(&file);
+    app.focus = Focus::Editor;
+    app.run(Command::Insert("unsaved".into()));
+    let id = app.editor.active().unwrap().id;
+    assert!(app.editor.active().unwrap().is_dirty());
+    paint(&mut app);
+    app.show_files();
+    paint(&mut app);
+    assert!(app.panels.sidebar.peek);
+    assert!(!app.panels.sidebar.visible);
+    app.close_sidebar_sheet();
+    std::fs::write(&other, "second").unwrap();
+    app.show_files();
+    paint(&mut app);
+    let index = app
+        .sidebar_tree()
+        .unwrap()
+        .rows()
+        .iter()
+        .position(|e| e.path == other)
+        .unwrap();
+    let at = tree_row_center(&app, index);
+    click(&mut app, at);
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&other));
+    assert!(!app.panels.sidebar.peek);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "first");
+    let mut windows = Plinth::new(None, None);
+    let key = windows.add_detached(app);
+    let targets = [crate::cli::Target {
+        path: file,
+        line: None,
+        col: None,
+    }];
+    assert_eq!(
+        windows.external_open_plan_for_test(&targets),
+        ExternalOpenPlan::ExistingWindow(key)
+    );
+    let app = windows.app(key);
+    app.open_files(&targets);
+    assert_eq!(app.editor.active().unwrap().id, id);
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(app.editor.documents.len(), 2);
+    assert!(app.editor.root().is_none());
+    assert!(app.state.notebook_workspaces.is_empty());
+}
+
+fn single_file_app(name: &str) -> (App, PathBuf) {
+    let root = plinth_config::files::canonicalize(sample_folder(name)).unwrap();
+    let path = root.join("first.md");
+    std::fs::write(&path, "first").unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.init_standalone_doc();
+    app.open_path(&path);
+    app.show_files();
+    app.focus = Focus::Editor;
+    (app, root)
+}
+
+#[test]
+fn standalone_autosave_uses_the_same_idle_timer_and_honors_explicit_choices() {
+    use plinth_config::AutoSave;
+    use web_time::Instant;
+
+    let (mut app, root) = single_file_app("single-file-save-default");
+    app.config.auto_save = None;
+    let note = root.join("first.md");
+    app.run(Command::Insert("改".into()));
+    let id = app.editor.active().unwrap().id;
+    let now = Instant::now();
+    assert_eq!(
+        app.auto_save_tick(now),
+        Some(now + web_time::Duration::from_secs(15))
+    );
+    app.config.auto_save = Some(AutoSave::Off);
+    assert_eq!(app.auto_save_tick(Instant::now()), None);
+    app.auto_save(&[id]);
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "first");
+    assert!(app.editor.active().unwrap().is_dirty());
+    app.config.auto_save = Some(AutoSave::OnFocusChange);
+    app.auto_save(&[id]);
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "改first");
+    app.config.auto_save = Some(AutoSave::AfterDelay);
+    app.run(Command::Insert("好".into()));
+    let due = app.auto_save_tick(Instant::now()).unwrap();
+    app.auto_save_tick(due);
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "改好first");
+}
+
+#[test]
+fn single_file_failed_switch_after_prompt_preserves_document_and_backup() {
+    use plinth_editor::backup::Backups;
+    let (mut app, root) = single_file_app("single-file-switch-prompt");
+    let target = root.join("destination");
+    let backups = root.join("backups");
+    std::fs::create_dir(&target).unwrap();
+    app.backup.root = Some(backups.clone());
+    app.run(Command::Insert("draft ".into()));
+    super::session::back_up_now(&mut app);
+    let id = app.editor.active().unwrap().id;
+    let store = Backups::new(&backups, None);
+    let backup_file = store.file_for(app.editor.active().unwrap(), "");
+    let bytes = std::fs::read(&backup_file).unwrap();
+    app.switch_folder(&target);
+    assert!(app.closing.prompt.is_some());
+    std::fs::rename(&target, root.join("moved")).unwrap();
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(app.editor.root().is_none());
+    assert_eq!(app.editor.active().map(|d| d.id), Some(id));
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(std::fs::read(&backup_file).unwrap(), bytes);
+    assert!(store.lock().is_none());
+    assert_eq!(
+        std::fs::read_to_string(root.join("first.md")).unwrap(),
+        "first"
+    );
+    app.run(Command::Undo);
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text_range(0, usize::MAX)
+            .as_deref(),
+        Some("first")
+    );
+    app.show_files();
+    assert_eq!(app.sidebar_tree().unwrap().root, root);
+}
+
+#[test]
+fn single_file_switch_retires_only_its_own_confirmed_backups() {
+    use plinth_editor::backup::Backups;
+    let (mut app, root) = single_file_app("single-file-clean-lock");
+    let target = root.join("destination");
+    let backups = root.join("backups");
+    std::fs::create_dir(&target).unwrap();
+    app.backup.root = Some(backups.clone());
+    app.run(Command::Insert("draft ".into()));
+    super::session::back_up_now(&mut app);
+    let store = Backups::new(&backups, None);
+    let backup_file = store.file_for(app.editor.active().unwrap(), "");
+    assert!(backup_file.is_file());
+    app.switch_folder(&target);
+    app.answer_save_prompt(SaveChoice::Cancel);
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert!(backup_file.is_file());
+    app.switch_folder(&target);
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert_eq!(app.editor.root(), Some(target.as_path()));
+    assert!(store.lock().is_some());
+    assert!(!backup_file.exists());
+    assert!(app.panels.sidebar.parent_tree.is_none());
+    assert_eq!(
+        std::fs::read_to_string(root.join("first.md")).unwrap(),
+        "first"
+    );
+}
+
+#[test]
+fn single_file_tree_follows_save_as_and_close_across_directories() {
+    let (mut app, root) = single_file_app("single-file-move-tab");
+    let other = plinth_config::files::canonicalize(sample_folder("single-file-other")).unwrap();
+    let id = app.editor.active().unwrap().id;
+    let saved = other.join("saved.md");
+    assert!(app.save_document(id, Some(saved.clone())));
+    assert_eq!(
+        app.sidebar_tree().unwrap().current_path(),
+        Some(saved.as_path())
+    );
+    app.open_file_with(&root.join("first.md"), false, true);
+    assert_eq!(app.sidebar_tree().unwrap().root, root);
+    app.close_tab(app.editor.active.unwrap());
+    assert_eq!(app.editor.active().unwrap().id, id);
+    assert_eq!(
+        app.sidebar_tree().unwrap().current_path(),
+        Some(saved.as_path())
+    );
+    assert!(app.state.notebook_workspaces.is_empty());
+}
+
+#[test]
+fn single_file_closing_last_tab_leaves_a_normal_start_page() {
+    let (mut app, root) = single_file_app("single-file-close-last");
+    app.state.last = Some(root.clone());
+    app.close_tab(app.editor.active.unwrap());
+    assert!(app.is_start_home());
+    assert!(app.panels.sidebar.parent_tree.is_none());
+    app.save_session();
+    assert_eq!(app.state.last, Some(root));
+    assert!(!app.sidebar_open());
+}
+
+#[test]
+fn single_file_dropping_a_known_file_does_not_promote_the_folder() {
+    let (mut app, root) = single_file_app("single-file-drag");
+    app.state.register_notebook(&root);
+    let note = root.join("second.md");
+    std::fs::write(&note, "second").unwrap();
+    app.drop_plain(&note, None);
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&note));
+    assert!(app.editor.root().is_none());
+    assert!(app.sidebar_open());
+    assert_eq!(
+        app.sidebar_tree().unwrap().current_path(),
+        Some(note.as_path())
+    );
+}
+
+#[test]
+fn single_file_cannot_switch_into_a_file() {
+    let (mut app, root) = single_file_app("single-file-not-dir");
+    let doc = app.editor.active().unwrap().id;
+    app.switch_folder(&root.join("first.md"));
+    assert!(app.editor.root().is_none());
+    assert_eq!(app.editor.active().map(|d| d.id), Some(doc));
+}
+
+#[test]
+fn single_file_reopening_preserves_source_mode_and_parent() {
+    let (mut app, root) = single_file_app("single-file-reopen-source");
+    app.set_preview_mode(plinth_editor::PreviewMode::Source);
+    app.run(Command::Insert("draft ".into()));
+    app.open_files(&[crate::cli::Target {
+        path: root.join("first.md"),
+        line: None,
+        col: None,
+    }]);
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        plinth_editor::PreviewMode::Source
+    );
+    app.drop_plain(&root.join("first.md"), None);
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        plinth_editor::PreviewMode::Source
+    );
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(app.editor.documents.len(), 1);
+    app.state.register_notebook(&root);
+    std::fs::write(root.join("second.md"), "second").unwrap();
+    app.open_files(&[crate::cli::Target {
+        path: root.join("second.md"),
+        line: None,
+        col: None,
+    }]);
+    assert!(app.closing.prompt.is_none());
+    assert_eq!(app.editor.documents.len(), 2);
+    assert!(app.editor.root().is_none());
+}
+
+#[test]
+fn single_file_new_workspace_prompts_before_replacing_dirty_tabs() {
+    let (mut app, root) = single_file_app("single-file-create");
+    app.run(Command::Insert("draft ".into()));
+    let dest = root.join("managed");
+    app.create_managed_workspace_in(&dest, "New");
+    assert!(app.closing.prompt.is_some());
+    app.answer_save_prompt(SaveChoice::Cancel);
+    assert!(app.editor.root().is_none());
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert!(app.state.last.is_none());
+    app.create_managed_workspace_in(&dest, "New");
+    app.answer_save_prompt(SaveChoice::Save);
+    assert_eq!(app.editor.root(), Some(dest.as_path()));
+    assert_eq!(
+        std::fs::read_to_string(root.join("first.md")).unwrap(),
+        "draft first"
+    );
+    assert_eq!(
+        app.editor.active().unwrap().path,
+        Some(dest.join("Welcome.md"))
+    );
+}
+
+#[test]
+fn single_file_auto_restored_sidebar_follows_active_tab() {
+    let (mut app, root) = single_file_app("single-file-resize");
+    app.sync_sidebar_for_width(1150.0, 450.0);
+    assert!(!app.sidebar_open());
+    let other = plinth_config::files::canonicalize(sample_folder("single-file-sibling"))
+        .unwrap()
+        .join("new.md");
+    std::fs::write(&other, "other").unwrap();
+    app.open_file_with(&other, false, true);
+    app.sync_sidebar_for_width(450.0, 1150.0);
+    assert!(app.sidebar_open());
+    assert_eq!(
+        app.sidebar_tree().unwrap().current_path(),
+        Some(other.as_path())
+    );
+    let sibling = other.with_file_name("added.md");
+    std::fs::write(&sibling, "another").unwrap();
+    app.check_disk();
+    app.poll_tree_scans();
+    assert!(app.sidebar_tree().unwrap().row_of(&sibling).is_some());
+    assert_eq!(
+        std::fs::read_to_string(root.join("first.md")).unwrap(),
+        "first"
+    );
+}
+
+#[test]
+fn single_file_reopen_prefers_dirty_tab_over_a_clean_copy() {
+    use crate::plinth::{ExternalOpenPlan, Plinth};
+    let (mut draft, root) = single_file_app("single-file-two-windows");
+    draft.run(Command::Insert("draft ".into()));
+    let path = root.join("first.md");
+    let clean = app_with(&path, false);
+    let mut windows = Plinth::new(None, None);
+    let main = windows.add_detached(clean);
+    let edited = windows.add_detached(draft);
+    windows.set_active(main);
+    let targets = [crate::cli::Target {
+        path,
+        line: None,
+        col: None,
+    }];
+    assert_eq!(
+        windows.external_open_plan_for_test(&targets),
+        ExternalOpenPlan::ExistingWindow(edited)
+    );
+}
+
+#[test]
+fn single_file_a_stale_file_row_cannot_open_a_workspace() {
+    let (mut app, root) = single_file_app("single-stale-row");
+    let path = root.join("short.rs");
+    let index = app.sidebar_tree().unwrap().row_of(&path).unwrap();
+    std::fs::rename(&path, root.join("moved.rs")).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    paint(&mut app);
+    let at = tree_row_center(&app, index);
+    click(&mut app, at);
+    assert_eq!(
+        app.editor.active().unwrap().path,
+        Some(root.join("first.md"))
+    );
+    assert!(app.editor.root().is_none());
+    assert!(app.state.notebook_workspaces.is_empty());
+}
+
+#[test]
+fn single_file_last_discard_then_immediate_switch_releases_clean_slot() {
+    use plinth_editor::backup::Backups;
+    let (mut app, root) = single_file_app("single-file-discard-last");
+    let backups = root.join("backups");
+    app.backup.root = Some(backups.clone());
+    app.run(Command::Insert("draft ".into()));
+    super::session::back_up_now(&mut app);
+    let store = Backups::new(&backups, None);
+    let file = store.file_for(app.editor.active().unwrap(), "");
+    assert!(file.exists());
+    app.close_tab(app.editor.active.unwrap());
+    app.answer_save_prompt(SaveChoice::Discard);
+    app.switch_folder(&root);
+    assert_eq!(app.editor.root(), Some(root.as_path()));
+    assert!(!file.exists());
+    let _writer =
+        super::session::folderless_draft(&backups, &root.join("first.md"), "other writer ");
+    let newer = std::fs::read(&file).unwrap();
+    app.request_quit();
+    assert_eq!(std::fs::read(&file).unwrap(), newer);
+}
+
+#[test]
+fn single_file_moving_a_tab_updates_the_source_tree() {
+    let (mut app, root) = single_file_app("single-file-transfer");
+    let other = sample_folder("single-file-transfer-target").join("short.rs");
+    app.open_file_with(&other, false, true);
+    let id = app.editor.active().unwrap().id;
+    app.take_tab_for_window(id).unwrap();
+    assert_eq!(app.sidebar_tree().unwrap().root, root);
+    let last = app.editor.active().unwrap().id;
+    app.take_tab_for_window(last).unwrap();
+    assert!(app.panels.sidebar.parent_tree.is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn single_file_does_not_follow_changed_folder_while_prompting() {
+    let (mut app, root) = single_file_app("single-file-switch-retarget");
+    let target = root.join("old");
+    std::fs::create_dir(&target).unwrap();
+    app.run(Command::Insert("draft ".into()));
+    app.switch_folder(&target);
+    std::fs::rename(&target, root.join("moved")).unwrap();
+    std::os::unix::fs::symlink(&root, &target).unwrap();
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(app.editor.root().is_none());
+    assert!(app.editor.active().unwrap().is_dirty());
+}
+
+#[test]
+fn single_file_running_app_recovers_a_closed_workspace_draft() {
+    use crate::plinth::{ExternalOpenPlan, Plinth, Template};
+    let (mut original, root) = single_file_app("single-file-hot-open");
+    let path = root.join("first.md");
+    let backup = root.join("backups");
+    original.backup.root = Some(backup.clone());
+    original.switch_folder(&root);
+    original.open_path(&path);
+    original.run(Command::Insert("draft ".into()));
+    super::session::back_up_now(&mut original);
+    let mut other = blank_app(false);
+    other.state = original.state.clone();
+    drop(original);
+    let mut windows = Plinth::new(
+        None,
+        Some(Template {
+            backup_root: Some(backup),
+            config_path: None,
+            state_path: None,
+        }),
+    );
+    windows.add_detached(other);
+    let targets = [crate::cli::Target {
+        path,
+        line: None,
+        col: None,
+    }];
+    assert_eq!(
+        windows.external_open_plan_for_test(&targets),
+        ExternalOpenPlan::NewWindow(Some(root))
+    );
 }

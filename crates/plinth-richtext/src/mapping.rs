@@ -12,6 +12,19 @@ use plinth_core::Selection;
 use plinth_markdown::{self as markdown, LeafRange, Markdown};
 use ropey::{Rope, RopeSlice};
 
+/// 正文区间的起点和终点均递增。保留边界上相邻的候选块，调用方分别处理
+/// 半开区间、行末与空块。重排到文末的脚注仍按显示顺序参与查找。
+pub(crate) fn source_candidates(
+    ranges: &[Range<usize>],
+    ordered: usize,
+    query: std::ops::RangeInclusive<usize>,
+) -> impl DoubleEndedIterator<Item = usize> {
+    let body = &ranges[..ordered];
+    let start = body.partition_point(|r| r.end < *query.start());
+    let end = body.partition_point(|r| r.start <= *query.end());
+    (start..end).chain(ordered..ranges.len())
+}
+
 /// 可编辑的预览中显示原文的块的缓存键；各字段均不变时沿用上一次的排版。
 pub type LiveKey = (usize, Range<usize>, u64, Option<usize>, String);
 
@@ -45,6 +58,14 @@ pub struct LiveLeaf {
 }
 
 impl LiveLeaf {
+    /// 按键规划已定位叶子，避免再次查询或重映射同一位置。
+    pub(crate) fn fenced(&self, rope: &Rope) -> Option<Fenced> {
+        if self.prose || self.table {
+            return None;
+        }
+        fenced_lines(rope, self.leaf.clone())
+    }
+
     /// 构造本叶子块的缓存键；`preedit` 是输入法正在组合的文字，在正文中排入光标所在的行，
     /// 因此其变化同样需要重排。
     pub fn key(&self, preedit: &str) -> LiveKey {
@@ -250,6 +271,7 @@ pub struct Fenced {
 /// 统一处理字符偏移 ↔ UTF-8 字节偏移 ↔ 上一版解析范围的位移对齐，以及叶子块定位、
 /// 正文判定、隐藏块前缀长度与围栏边界查询。
 pub struct SourceBridge<'a> {
+    pub(crate) paragraph_starts: &'a [usize],
     pub(crate) rope: &'a Rope,
     pub(crate) parsed: &'a Markdown,
     revision: u64,
@@ -261,6 +283,7 @@ impl<'a> SourceBridge<'a> {
     /// 基于当前原文 `rope`、最新解析结果 `parsed` 及对应版本号构造坐标桥。
     pub fn new(rope: &'a Rope, parsed: &'a Markdown, revision: u64, checked: Option<u64>) -> Self {
         Self {
+            paragraph_starts: &[],
             rope,
             parsed,
             revision,
@@ -274,6 +297,12 @@ impl<'a> SourceBridge<'a> {
         Self::new(rope, parsed, 0, Some(0))
     }
 
+    /// 按键导航和排版共用当前文档的可编辑段首。
+    pub fn with_paragraph_starts(mut self, starts: &'a [usize]) -> Self {
+        self.paragraph_starts = starts;
+        self
+    }
+
     /// 编辑日志可用时，按各次替换实际发生的位置映射解析边界。
     /// 例如刚在围栏下方的段首插入中文又向左移动，不能把光标映回上一块。
     pub fn with_byte_changes(mut self, steps: Vec<(usize, usize, usize)>) -> Self {
@@ -285,6 +314,11 @@ impl<'a> SourceBridge<'a> {
         self.changes.as_ref().map_or(start, |changes| {
             changes.map_pos(ByteOffset(start), Assoc::Before).0
         })
+    }
+
+    /// 供现有结构命令核对原文与解析版本。
+    pub(crate) fn revisions(&self) -> (u64, Option<u64>) {
+        (self.revision, self.checked)
     }
 
     /// 解析结果是否与当前文档版本一致。
@@ -360,9 +394,10 @@ impl<'a> SourceBridge<'a> {
         if !leaf.leaf.contains(&start) {
             return None;
         }
-        let tail = self.rope.get_byte_slice(start..base + candidate.end)?;
-        let image = markdown::resize::image_span(&Cow::<str>::from(tail))?;
-        (byte < start + image.end).then_some(start..start + image.end)
+        // 引用式图片的定义可能在文档另一端，单独重解析这一小段会丢失引用。
+        let range = start..base + candidate.end;
+        let text = self.rope.get_byte_slice(range.clone())?;
+        matches!(text.get_byte(0), Some(b'!' | b'<')).then_some(range)
     }
 
     /// 将字符偏移安全转换为 UTF-8 字节偏移（超出文档长度时钳制到末尾）。
@@ -438,16 +473,19 @@ impl<'a> SourceBridge<'a> {
             quote > 0 && text[quote..].trim().is_empty()
         };
         let block_of = |at: usize| {
-            self.parsed
-                .ranges
-                .iter()
-                .rposition(|r| r.contains(&at))
-                .or_else(|| {
-                    self.parsed
-                        .ranges
-                        .iter()
-                        .rposition(|r| r.start == at && r.end == at)
-                })
+            let ranges = &self.parsed.ranges;
+            let ordered = self.parsed.blank_rows.before_len().min(ranges.len());
+            let mut empty = None;
+            for i in source_candidates(ranges, ordered, at..=at).rev() {
+                let r = &ranges[i];
+                if r.contains(&at) {
+                    return Some(i);
+                }
+                if r.is_empty() && r.start == at {
+                    empty.get_or_insert(i);
+                }
+            }
+            empty
         };
         let prev = i.checked_sub(1).map(|k| &self.parsed.leaves[k]);
         let next = self.parsed.leaves.get(i);
@@ -589,8 +627,7 @@ impl<'a> SourceBridge<'a> {
 
     /// 返回 `caret` 所在的围栏代码块或 `$$` 公式各行的位置；不在围栏块中时为 `None`。
     pub fn fenced_at(&self, caret: usize) -> Option<Fenced> {
-        let live = self.leaf_at(caret).filter(|l| !l.prose && !l.table)?;
-        fenced_lines(self.rope, live.leaf)
+        self.leaf_at(caret)?.fenced(self.rope)
     }
 
     /// 在解析结果与原文保持一致的范围内，返回 `source` 所在段落（或回退到单行）的选区。
@@ -931,6 +968,27 @@ pub fn sentence_char_range(rope: &Rope, caret_char: usize) -> Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scroll_pacing_source_lookup_only_visits_neighbors_and_reordered_tail() {
+        let count = 200_000;
+        let mut ranges: Vec<_> = (0..count).map(|i| 4 * i..4 * i + 4).collect();
+        ranges.extend([5..8, 0..3]);
+        for at in [0, 1, 4, 8, 400_000, 799_999, 800_000, 800_001] {
+            let candidates: Vec<_> = source_candidates(&ranges, count, at..=at).collect();
+            assert!(candidates.len() <= 4, "{at}");
+            let expected: Vec<_> = (0..ranges.len())
+                .filter(|&i| ranges[i].contains(&at) || ranges[i].end == at)
+                .collect();
+            assert_eq!(
+                candidates
+                    .into_iter()
+                    .filter(|&i| ranges[i].contains(&at) || ranges[i].end == at)
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn change_map_tracks_insert_delete_and_replace_positions() {
