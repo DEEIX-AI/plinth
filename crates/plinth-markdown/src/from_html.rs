@@ -1,7 +1,9 @@
 //! 把剪贴板中的 HTML 转换为 Markdown：按元素语义转换，不应用样式表。
 //!
 //! 容忍不配对的标签、不关闭的 `<br>`、`<img>` 和不加引号的属性；未识别的元素只保留文字，
-//! `script`、`style`、`head` 等元素的内容不输出。
+//! 仅提取明确标注的 TeX 源码，跳过普通脚本、样式和文档头。
+
+mod math;
 
 use crate::convert::destination;
 
@@ -10,7 +12,7 @@ use crate::convert::destination;
 pub struct Converted {
     /// Markdown 原文。
     pub text: String,
-    /// 是否含有文字以外的结构（标题、列表、链接、强调、表格、代码、图片、引用）。
+    /// 是否含有文字以外的结构（标题、列表、链接、强调、表格、代码、图片、引用、公式）。
     pub rich: bool,
 }
 
@@ -29,9 +31,19 @@ fn convert(html: &str, mut allow_image: impl FnMut(&str) -> bool, collect_tables
         collect_tables,
         ..Writer::default()
     };
-    for token in Tokens(html) {
+    let mut tokens = Tokens(html);
+    while let Some(token) = tokens.next() {
         match token {
-            Token::Open(name, attrs) => w.open(&name, attrs, &mut allow_image),
+            Token::Open(name, attrs) => {
+                if w.skip == 0
+                    && let Some((tex, display)) = math::read(&mut tokens, &name, attrs)
+                {
+                    w.math(&tex, display);
+                } else {
+                    w.open(&name, attrs, &mut allow_image);
+                }
+            }
+            Token::Tex(tex, display) => w.math(tex, display),
             Token::Close(name) => w.close(&name),
             Token::Text(text) => w.text(&super::html::decode_entities(text)),
         }
@@ -79,6 +91,7 @@ enum Token<'a> {
     Open(String, &'a str),
     Close(String),
     Text(&'a str),
+    Tex(&'a str, bool),
 }
 
 /// 依次读出 HTML 中的各项；跳过注释、文档类型声明和处理指令，不构成标签的 `<` 作为文字。
@@ -122,7 +135,13 @@ impl<'a> Iterator for Tokens<'a> {
             self.0 = body.get(end + 1..).unwrap_or("");
             let name = body[..name_len].to_ascii_lowercase();
             if !close && matches!(name.as_str(), "script" | "style" | "title") {
-                self.0 = after_raw_text(self.0, &name);
+                let (raw, rest) = raw_text(self.0, &name).unwrap_or_default();
+                self.0 = rest;
+                if name == "script"
+                    && let Some(display) = math::script_display(&body[name_len..end])
+                {
+                    return Some(Token::Tex(raw, display));
+                }
                 continue;
             }
             return Some(match close {
@@ -134,7 +153,7 @@ impl<'a> Iterator for Tokens<'a> {
 }
 
 /// Raw text may itself contain strings that look like opening tags.
-fn after_raw_text<'a>(text: &'a str, name: &str) -> &'a str {
+fn raw_text<'a>(text: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
     for (at, _) in text.match_indices("</") {
         let tail = &text[at + 2..];
         if tail
@@ -145,10 +164,10 @@ fn after_raw_text<'a>(text: &'a str, name: &str) -> &'a str {
                 .get(name.len())
                 .is_some_and(|ch| ch.is_ascii_whitespace() || matches!(ch, b'>' | b'/'))
         {
-            return tag_end(tail).map_or("", |end| &tail[end + 1..]);
+            return Some((&text[..at], &tail[tag_end(tail)? + 1..]));
         }
     }
-    ""
+    None
 }
 
 /// 标签里引号之外的第一个 `>` 的位置。

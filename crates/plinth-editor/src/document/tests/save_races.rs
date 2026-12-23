@@ -511,3 +511,31 @@ fn io_closeout_watcher_cannot_revert_a_completed_format_save() {
     assert_eq!(doc.text_range(0, 5).unwrap(), "mine ");
     assert!(!doc.is_dirty());
 }
+
+#[test]
+fn editing_after_an_in_place_line_change_keeps_local_text_and_blocks_save() {
+    let path = scratch("large-line-change").join("note.txt");
+    let bytes = b"abcdefghij\n".repeat(SIZE / 11);
+    fs::write(&path, &bytes).unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    assert!(doc.is_large());
+    let mut file = fs::File::options().write(true).open(&path).unwrap();
+    let stamp = file.metadata().unwrap().modified().unwrap();
+    // Near EOF the remaining piece has one indexed newline. Split it off
+    // before changing the file, then continue typing inside the same piece.
+    let end = bytes.len() - 11;
+    doc.selection = Selection::point(end);
+    doc.execute(Command::Insert("mine ".into()), 10, 4);
+    file.seek(SeekFrom::Start(end as u64)).unwrap();
+    file.write_all(b"0\n2\n4\n6789").unwrap();
+    file.set_modified(stamp).unwrap();
+    drop(file);
+    doc.selection = Selection::point(end + 5 + 6);
+    doc.execute(Command::Insert("Z".into()), 10, 4);
+    let external = fs::read(&path).unwrap();
+    assert!(doc.save().is_err());
+    assert!(doc.is_dirty() && doc.in_conflict() && !doc.can_save_quietly());
+    assert_eq!(doc.text_range(end, end + 5).unwrap(), "mine ");
+    assert_eq!(doc.text_range(end + 11, end + 12).unwrap(), "Z");
+    assert!(fs::read(path).unwrap() == external);
+}

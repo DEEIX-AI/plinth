@@ -172,7 +172,7 @@ pub fn step(opts: ParseOptions, text: &str, caret: usize, step: Step) -> Option<
             *start += line.len() + 1;
             Some((offset, line))
         });
-    let width = cells(opts, text.lines().nth(1)?).len();
+    let layout = TableLayout::new(opts, text.lines().nth(1)?);
     step_in_rows(
         opts,
         caret,
@@ -180,11 +180,45 @@ pub fn step(opts: ParseOptions, text: &str, caret: usize, step: Step) -> Option<
         (start, &text[start..end]),
         before,
         after,
-        (width, None),
+        (layout, None),
     )
 }
 
-/// 在当前行与惰性相邻行中走一步，最后一项为分隔行声明的列数和当前省略列。
+/// The leaf starts after the header's quote markers. Only the separator
+/// reliably tells us how many markers belong to the surrounding block.
+#[derive(Clone, Copy)]
+pub struct TableLayout<'a> {
+    prefix: &'a str,
+    depth: usize,
+    /// Number of columns declared by the separator.
+    pub width: usize,
+}
+
+impl<'a> TableLayout<'a> {
+    /// Read just the separator, including its container prefix.
+    pub fn new(opts: ParseOptions, separator: &'a str) -> Self {
+        let end = crate::enter::quote_prefix_bytes(separator, usize::MAX);
+        let (prefix, body) = separator.split_at(end);
+        Self {
+            prefix,
+            depth: prefix.matches('>').count(),
+            width: cells(opts, body).len(),
+        }
+    }
+
+    /// Return the source offset and content without the outer quote or line ending.
+    pub fn row<'r>(&self, at: usize, line: &'r str) -> (usize, &'r str) {
+        let line = line.trim_end_matches(['\r', '\n']);
+        let skip = if at == 0 {
+            0
+        } else {
+            crate::enter::quote_prefix_bytes(line, self.depth)
+        };
+        (at + skip, &line[skip..])
+    }
+}
+
+/// 在当前行与惰性相邻行中走一步，最后一项为分隔行声明的布局和当前省略列。
 /// 针对同一行尾的多个省略格，`missing_col` 提供当前的视觉列号。
 pub fn step_in_rows<S: AsRef<str>>(
     opts: ParseOptions,
@@ -193,9 +227,10 @@ pub fn step_in_rows<S: AsRef<str>>(
     (start, line): (usize, S),
     before: impl Iterator<Item = (usize, S)>,
     after: impl Iterator<Item = (usize, S)>,
-    (width, missing_col): (usize, Option<usize>),
+    (layout, missing_col): (TableLayout<'_>, Option<usize>),
 ) -> Option<Target> {
-    let line = line.as_ref().trim_end_matches(['\r', '\n']);
+    let width = layout.width;
+    let (start, line) = layout.row(start, line.as_ref());
     let offset = caret.checked_sub(start)?;
     if width == 0 || offset > line.len() || line.trim().is_empty() || is_delimiter(line) {
         return None;
@@ -210,7 +245,7 @@ pub fn step_in_rows<S: AsRef<str>>(
         Step::Previous if col > 0 => Some(target(&current, start, end, col - 1)),
         Step::Previous => {
             for (at, row) in before {
-                let line = row.as_ref().trim_end_matches(['\r', '\n']);
+                let (at, line) = layout.row(at, row.as_ref());
                 if !line.trim().is_empty() && !is_delimiter(line) {
                     return Some(target(&cells(opts, line), at, at + line.len(), width - 1));
                 }
@@ -225,7 +260,7 @@ pub fn step_in_rows<S: AsRef<str>>(
             };
             let mut append_at = end;
             for (at, row) in after {
-                let line = row.as_ref().trim_end_matches(['\r', '\n']);
+                let (at, line) = layout.row(at, row.as_ref());
                 if line.trim().is_empty() {
                     break;
                 }
@@ -236,7 +271,7 @@ pub fn step_in_rows<S: AsRef<str>>(
                 }
                 return Some(target(&cells(opts, line), at, at + line.len(), col));
             }
-            Some(append(append_at, width, col))
+            Some(append(append_at, layout, col))
         }
     }
 }
@@ -258,11 +293,9 @@ fn target(row: &[Cell], start: usize, end: usize, col: usize) -> Target {
 }
 
 /// 在最后一行的换行符前插入同样多格的新行，光标移到第 `col` 格。
-fn append(end: usize, cols: usize, col: usize) -> Target {
-    // 新行以 `\n|` 开头，之后每格是两个空格加一个 `|`：第 `col` 格的内容从 `\n` 起第
-    // `3 + 3 * col` 个字节处开始。
-    let row = format!("\n|{}", "  |".repeat(cols));
-    let caret = end + 3 + 3 * col;
+fn append(end: usize, layout: TableLayout<'_>, col: usize) -> Target {
+    let row = format!("\n{}|{}", layout.prefix, "  |".repeat(layout.width));
+    let caret = end + layout.prefix.len() + 3 + 3 * col;
     Target {
         insert: Some((end, row)),
         select: caret..caret,

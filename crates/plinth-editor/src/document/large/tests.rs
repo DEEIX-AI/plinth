@@ -276,3 +276,43 @@ fn writing_out_fails_when_the_original_changed_meanwhile() {
     assert_eq!(error.to_string(), t!("editor-original-changed"));
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn in_place_rewrites_cannot_break_piece_counts_or_publish_stale_edits() {
+    for (name, original, replacement) in [
+        ("more-lf", b"abcdefghij", b"0\n2\n4\n6789"),
+        ("less-lf", b"\n\n\n\n\n\n\n\n89", b"abcdefghij"),
+    ] {
+        let (mut doc, path) = open(name, original);
+        let file = File::options().write(true).open(&path).unwrap();
+        let stamp = file.metadata().unwrap().modified().unwrap();
+        (&file).write_all(replacement).unwrap();
+        file.set_modified(stamp).unwrap();
+        doc.replace(6, 0, "Z");
+        assert_eq!(doc.substring(6, 7), "Z");
+        doc.replace_each(&[(1, 0, "A"), (9, 0, "B")]);
+        assert!(doc.lines_before.is_sorted());
+        assert!(doc.pieces.iter().all(|p| p.newlines <= p.chars));
+        assert_eq!(doc.lines_before.len(), doc.pieces.len() + 1);
+        for (i, piece) in doc.pieces.iter().enumerate() {
+            assert_eq!(
+                doc.lines_before[i + 1] - doc.lines_before[i],
+                piece.newlines
+            );
+        }
+        for pos in 0..=doc.end_pos() {
+            assert!(doc.line_of(pos) < doc.line_count());
+        }
+        for line in 0..doc.line_count() {
+            assert!(doc.line_start(line) <= doc.end_pos());
+        }
+        assert!(doc.original_changed());
+        let snapshot = doc.try_clone().unwrap();
+        assert!(snapshot.original_changed());
+        let mut output = Vec::new();
+        let error = snapshot.write_to(&mut output).unwrap_err();
+        assert!(output.is_empty());
+        assert_eq!(error.to_string(), t!("editor-original-changed"));
+        assert_eq!(std::fs::read(&path).unwrap(), replacement);
+    }
+}
