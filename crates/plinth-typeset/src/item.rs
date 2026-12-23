@@ -53,8 +53,10 @@ pub enum Item {
         path: PathBuf,
         /// 图片在块文字中的字符序号及其在原文中的位置（相对顶层块）。
         ///
-        /// 点击图片时光标移到该位置；图片在块文字中不占字符。
+        /// 图片在块文字中不占字符。没有原文位置的封面和抽屉预览不参与编辑。
         at: Option<(usize, u32)>,
+        /// 图片原文的字节长度，和起点一起确定图片两侧的插入位置。
+        source_len: u32,
     },
     /// A non-text remote image placeholder. Its action is never a document URL.
     RemoteImage {

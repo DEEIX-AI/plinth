@@ -409,6 +409,7 @@ pub(super) fn draw_blocks(
                         rect,
                         path,
                         at: spot,
+                        source_len,
                     } => {
                         let r = at(rect);
                         let image = ImageAt {
@@ -435,6 +436,17 @@ pub(super) fn draw_blocks(
                                 6.0_f32.min(r.w * 0.5).min(r.h * 0.5),
                                 area,
                             );
+                        }
+                        if paint
+                            && let Some((_, source)) = spot
+                            && let Some((from, to)) = ctx.live_selection
+                            && from <= block_start + *source as usize
+                            && block_start + *source as usize + *source_len as usize <= to
+                        {
+                            let tint = p.accent.mix(ctx.selection_color, 0.55);
+                            frame.rect_clipped(r, tint.alpha(0.35), 0.0, area);
+                            let outline = crate::icons::rounded_outline(r.x, r.y, r.w, r.h, 2.0);
+                            frame.stroke(&outline, 1.5, tint, area);
                         }
                         images.push(path.clone());
                         // 本地图片可从右键菜单在新标签中打开。

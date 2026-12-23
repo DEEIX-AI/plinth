@@ -249,15 +249,15 @@ impl Block {
         }
     }
 
-    /// 包含指定字节的候选图片原文，位置相对顶层块。止于下一个原文锚点或叶子末尾，
-    /// 避免光标在图片后的正文里移动时反复解析整段文字。
+    /// 包含指定字节的候选图片原文，位置相对顶层块。HTML 块中后续空格可能
+    /// 映射到标签内部，所以以解析图片时记录的长度为准。
     pub fn image_source_window(&self, byte: usize, leaf_end: usize) -> Option<Range<usize>> {
         let mut found = None;
         self.visit_inlines(&mut |inline| {
             if inline.images.is_empty() || inline.source > byte {
                 return;
             }
-            for (at, _) in inline.text.match_indices(IMAGE_MARK) {
+            for ((at, _), image) in inline.text.match_indices(IMAGE_MARK).zip(&inline.images) {
                 // 紧邻正文的零长度图片锚点可能合并到上一段的终点。
                 let Some(start) = inline.source_of(at) else {
                     continue;
@@ -265,12 +265,8 @@ impl Block {
                 if start > byte {
                     break;
                 }
-                let end = inline
-                    .source_of(at + IMAGE_MARK.len_utf8())
-                    .filter(|&end| end > start)
-                    .unwrap_or(leaf_end)
-                    .min(leaf_end);
-                if byte < end {
+                let end = start + image.source_len as usize;
+                if byte < end && end <= leaf_end {
                     found = Some(start..end);
                 }
             }
@@ -487,6 +483,8 @@ impl Style {
 /// 一张图片。
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
 pub struct Image {
+    /// 图片标记在原文中的字节长度。不包括前后的文字和容器标记。
+    pub source_len: u32,
     /// Wiki 嵌入的竖线后可直接写尺寸，只有这种嵌入允许按文件名回退查找。
     pub wiki: bool,
     /// 地址：相对路径、绝对路径或网址，不解析、不转义。

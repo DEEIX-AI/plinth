@@ -77,6 +77,7 @@ enum AtomKind {
     Image {
         /// 图片文件的路径。
         path: PathBuf,
+        source_len: u32,
         /// 显示高度（逻辑像素），宽度记在同名的 `width` 字段。
         h: f32,
     },
@@ -438,7 +439,11 @@ impl Cx<'_, '_> {
                         Some((path, w, h)) => {
                             let brk = !atoms.is_empty() && !prev_forbids_break_after(&atoms);
                             atoms.push(Atom {
-                                kind: AtomKind::Image { path, h },
+                                kind: AtomKind::Image {
+                                    path,
+                                    h,
+                                    source_len: image.source_len,
+                                },
                                 width: w,
                                 trailing_gap: 0.0,
                                 lead_shift: 0.0,
@@ -1157,12 +1162,17 @@ impl Cx<'_, '_> {
                         self.text.push_str(alt);
                         self.chars += alt.chars().count();
                     }
-                    AtomKind::Image { path, h } => {
+                    AtomKind::Image {
+                        path,
+                        h,
+                        source_len,
+                    } => {
                         flush_text(out, &mut text, at, line, st, keep_spaces);
                         out.push(Item::Image {
                             rect: Rect::new(*pen, baseline - h, atom.width, *h),
                             path: path.clone(),
                             at: atom.source.map(|s| (self.chars, s)),
+                            source_len: *source_len,
                         });
                     }
                     AtomKind::Math { b, tex } => {

@@ -108,8 +108,7 @@ impl Laid {
                         Some(Block::Code { fence: Some(_), .. })
                     )
             }),
-            parsed.len,
-            parsed.parse_options,
+            parsed,
             key.hide_syntax,
         );
         prepare_memo(input.memo, key);

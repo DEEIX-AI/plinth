@@ -796,7 +796,12 @@ impl Lines {
                         .at(gap_start)
                         .filter(|e| e.kind == ElementKind::Image)
                         .map_or(gap_start, |e| e.range.start);
-                    out.map.push(out.text.len(), self.to_text(img_src), 0);
+                    let source = self.to_text(img_src);
+                    // 图片是生成字符，copy 不会像正文那样在它前面写入待排版的组字。
+                    if out.insert.is_some_and(|(at, _)| at <= source) {
+                        out.flush();
+                    }
+                    out.map.push(out.text.len(), source, 0);
                 }
                 let break_end =
                     generated.ends_with('\n') && inline.map.char_source(made.end).is_some();

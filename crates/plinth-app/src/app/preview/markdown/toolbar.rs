@@ -92,6 +92,7 @@ impl App {
         self.config.markdown_selection_toolbar != Some(false)
             && self.markdown_live()
             && self.preview.markdown.session.overlays.is_none()
+            && !self.single_image_selected()
             && self.live_leaf().is_none_or(|leaf| leaf.prose)
             && self.inline_format_available()
     }

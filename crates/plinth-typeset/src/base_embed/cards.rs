@@ -94,6 +94,7 @@ impl Cx<'_, '_> {
                                         rect: cover_rect,
                                         path: path.clone(),
                                         at: None,
+                                        source_len: 0,
                                     });
                                 }
                                 Some(ImageStatus::Loading) => {
@@ -101,6 +102,7 @@ impl Cx<'_, '_> {
                                         rect: Rect::new(cover_rect.x, cover_rect.y, 0.0, 0.0),
                                         path: path.clone(),
                                         at: None,
+                                        source_len: 0,
                                     });
                                 }
                                 None => {
@@ -109,6 +111,7 @@ impl Cx<'_, '_> {
                                         rect: Rect::new(cover_rect.x, cover_rect.y, 0.0, 0.0),
                                         path: path.clone(),
                                         at: None,
+                                        source_len: 0,
                                     });
                                 }
                                 Some(ImageStatus::Failed) => {}
