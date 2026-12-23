@@ -21,6 +21,8 @@ The distribution policy in [config.mjs](common/config.mjs) keeps `v0.1.0-rc.1` o
 
 ## Prepare a release
 
+For a step-by-step run of a stable release, including known failures and cleanup, use the [stable release checklist](CHECKLIST.md). This section explains the requirements behind it.
+
 ### 1. Prepare `VERSION` and bilingual changelogs
 
 1. Land changes on `dev` (or a `release/*` branch for hotfixes) after local verification.
@@ -145,6 +147,7 @@ New builds sign only with C. A and B clients need one manual installation. Prese
 
 | Path | Contents |
 | --- | --- |
+| `release/CHECKLIST.md` | Ordered steps for a stable release |
 | `.github/workflows/release.yml` | Entry point (`v*` tag push or manual dispatch): prepare, platform builds, and publication from the same repository |
 | `.github/workflows/release-{prepare,macos,linux,windows}.yml` | Reusable jobs called by `release.yml` |
 | `.github/workflows/release-sync-website.yml` | Verified website sync, automatically dispatched with manual retries |
