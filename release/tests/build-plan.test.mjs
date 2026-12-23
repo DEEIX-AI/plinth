@@ -49,7 +49,7 @@ test("the plan rejects unknown targets, staging options", () => {
 // Parse the real workflow steps, not comments or occurrences of a template in the file.
 // Ruby's standard library is available on the hosted Linux runner. No npm install is needed.
 function workflows(t, full = false) {
-  const files = ["release", "release-prepare", "release-macos", "release-linux", "release-windows", "ci", "release-sync-website", "dev-build"];
+  const files = ["release", "release-prepare", "release-macos", "release-linux", "release-windows", "ci", "release-sync-website", "dev-build", "rerun-shortage"];
   const result = spawnSync("ruby", ["--disable-gems", "-rjson", "-ryaml", "-e",
     'puts JSON.generate(ARGV.map { |file| YAML.safe_load(File.read(file)) })',
     ...files.map(file => join(root, ".github/workflows", file + ".yml"))], { encoding: "utf8" });
@@ -294,7 +294,7 @@ test("public pull requests run read-only CI and releases use protected jobs", t 
   if (!flows) return;
   assert.equal(existsSync(join(root, ".github/workflows/auto-close-pr.yml")), false);
   const events = workflow => workflow.on ?? workflow.true; // Psych may parse 'on' as a boolean.
-  assert.deepEqual(Object.keys(events(flows.ci)).sort(), ["pull_request", "push", "workflow_dispatch"]);
+  assert.deepEqual(Object.keys(events(flows.ci)).sort(), ["pull_request", "push", "schedule", "workflow_dispatch"]);
   assert.deepEqual(flows.ci.permissions, { contents: "read" });
   assert.ok(events(flows.ci).pull_request.types.includes("ready_for_review"));
   assert.doesNotMatch(JSON.stringify(flows.ci.jobs), /secrets[.\[]|pull_request_target/);
@@ -435,6 +435,23 @@ test("publication follows the source distribution policy and required PR checks 
   assert.match(flows.ci.jobs.commits.steps.at(-1).run, /\.githooks\/check-commits\.sh/);
 });
 
+test("runner shortage reruns stay limited to trusted CI and Release runs", t => {
+  const flows = workflows(t, true);
+  if (!flows) return;
+  const flow = flows["rerun-shortage"];
+  const trigger = (flow.on ?? flow.true).workflow_run;
+  assert.deepEqual(trigger, { workflows: ["CI", "Release"], types: ["completed"] });
+  assert.deepEqual(flow.permissions, { contents: "read" });
+  const job = flow.jobs.rerun;
+  assert.deepEqual(job.permissions, { actions: "write", checks: "read", contents: "read" });
+  for (const guard of ["github.repository == 'DEEIX-AI/plinth'", "head_repository.full_name == github.repository",
+    '"push", "workflow_dispatch", "schedule"', "run_attempt < 3"]) assert.ok(job.if.includes(guard), guard);
+  assert.doesNotMatch(job.if, /pull_request/);
+  assert.equal(job.steps[0].with["persist-credentials"], false);
+  assert.doesNotMatch(JSON.stringify(job), /secrets\.(?!GITHUB_TOKEN)/);
+  assert.equal(job.steps.at(-1).run, "node release/common/rerun-shortage.mjs");
+});
+
 test("main advances only after verification of the latest stable on dev", { skip: process.platform === "win32" }, t => {
   const jobs = workflows(t);
   if (!jobs) return;
@@ -455,13 +472,17 @@ test("main advances only after verification of the latest stable on dev", { skip
         */commits/v0.1.0) echo "$TAG_SHA" ;;
         */compare/*...dev) echo "$BASE" ;;
         */statuses/*) echo "$*"; [[ "$REPORT" == ok ]] ;;
-        */git/refs/heads/main) echo "$*"; [[ "$FF" == ok ]] ;;
+        */git/refs/heads/main)
+          echo "$*"
+          tries=$(( $(cat "$TRIES" 2>/dev/null || echo 0) + 1 )); echo "$tries" > "$TRIES"
+          [[ "$FF" == ok || ( "$FF" == late && $tries -ge 3 ) ]] ;;
         *) exit 2 ;;
       esac
     }
     ${step.run}`], {
     env: { PATH: "/usr/bin:/bin", GITHUB_REPOSITORY: "example/test", GITHUB_SHA: "abc", TAG: "v0.1.0",
-      LATEST: "v0.1.0", TAG_SHA: "abc", BASE: "abc", REPORT: "ok", FF: "ok", ...overrides },
+      LATEST: "v0.1.0", TAG_SHA: "abc", BASE: "abc", REPORT: "ok", FF: "ok", PROMOTE_RETRY_SECONDS: "0",
+      TRIES: join(mkdtempSync(join(tmpdir(), "plinth-promote-")), "tries"), ...overrides },
     encoding: "utf8",
   });
   for (const conflict of [{ LATEST: "v0.2.0" }, { TAG_SHA: "def" }, { BASE: "def" }, { REPORT: "failed" }]) {
@@ -469,7 +490,13 @@ test("main advances only after verification of the latest stable on dev", { skip
     assert.notEqual(blocked.status, 0);
     assert.doesNotMatch(blocked.stdout, /git\/refs/);
   }
-  assert.notEqual(run({ FF: "rejected" }).status, 0);
+  const rejected = run({ FF: "rejected" });
+  assert.notEqual(rejected.status, 0);
+  assert.equal(rejected.stdout.match(/git\/refs\/heads\/main -X PATCH/g).length, 6);
+  // A status written a moment ago can be missing from the first branch rule checks.
+  const late = run({ FF: "late" });
+  assert.equal(late.status, 0, late.stderr);
+  assert.equal(late.stdout.match(/git\/refs\/heads\/main -X PATCH/g).length, 3);
   const synced = run({});
   assert.equal(synced.status, 0, synced.stderr);
   assert.match(synced.stdout, /statuses\/abc .*context=release\/published.*\n.*statuses\/abc .*context=release\/verified/);

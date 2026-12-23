@@ -38,7 +38,13 @@ From here until publication, accept only fixes into this release. Hold new featu
    git fetch origin dev && sha=$(git rev-parse origin/dev)
    ```
 
-2. Start a manual CI run on `dev` while its head is still `$sha`. The release check only accepts a manual run.
+2. Check whether `$sha` already has a complete CI run. A successful push or nightly run counts; pull request and cancelled runs do not.
+
+   ```sh
+   SOURCE_SHA="$sha" node release/common/main-release.mjs
+   ```
+
+   If it reports that no run exists, start one on `dev` while its head is still `$sha`, wait, and run the check again:
 
    ```sh
    gh workflow run ci.yml --ref dev
@@ -46,14 +52,11 @@ From here until publication, accept only fixes into this release. Hold new featu
    gh run watch <run-id>
    ```
 
-3. Confirm the release check and the reporting route:
+3. Confirm the reporting route, and record the Intel Mac line from the check above:
 
    ```sh
-   SOURCE_SHA="$sha" node release/common/main-release.mjs
    gh api repos/DEEIX-AI/plinth/private-vulnerability-reporting --jq .enabled
    ```
-
-   Record the Intel Mac line from the output.
 
 ## 3. Cut the release branch and grant signing access
 
@@ -84,8 +87,8 @@ A normal run takes about 25 minutes. Handle known failures as follows:
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
-| A macOS job is cancelled with "The job was not acquired by Runner of type hosted" | GitHub's macOS arm64 runners are at capacity | `gh run rerun <run-id> --failed`. Repeat until the job starts. |
-| **Advance main** fails with HTTP 422 "Required status check \"release/verified\" is expected" | `main` was updated before the new statuses became visible | Wait a minute, then `gh run rerun <run-id> --failed`. |
+| A macOS job is cancelled with "The job was not acquired by Runner of type hosted" | GitHub's macOS arm64 runners are at capacity | **Rerun runner shortages** reruns the failed jobs automatically, up to two times. After that, `gh run rerun <run-id> --failed`. |
+| **Advance main** fails with HTTP 422 "Required status check \"release/verified\" is expected" after six attempts | The statuses are still not visible to the branch rules | Check the two statuses on `$sha`, then `gh run rerun <run-id> --failed`. |
 | A build or verification fails because of the source | Code or packaging bug | Fix it on `dev` and restart from step 2. The release branch is locked, so cut `release/$version-<short-sha>` from the new commit. If the tag already exists, use a new version instead. |
 | Anything else after publication | — | Stop. Follow [recover one channel after publication](README.md#recover-one-channel-after-publication). Never rerun publication on a public release. |
 

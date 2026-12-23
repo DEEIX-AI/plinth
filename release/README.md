@@ -50,7 +50,7 @@ For a step-by-step run of a stable release, including known failures and cleanup
 
 ### 2. Verify the candidate and choose a release mode
 
-The release workflow runs in `DEEIX-AI/plinth`. Protect `main`, maintenance branches and version tags before enabling release credentials. Run [CI](../.github/workflows/ci.yml) manually for the exact stable source SHA. Automatic PR and push checks provide feedback, but the stable-release check requires a successful manual run of Changes, both lint jobs, the three platform tests and the CI summary on that commit.
+The release workflow runs in `DEEIX-AI/plinth`. Protect `main`, maintenance branches and version tags before enabling release credentials. Run [CI](../.github/workflows/ci.yml) for the exact stable source SHA. The stable-release check accepts a successful push, nightly or manual run of Changes, both lint jobs, the three platform tests and the CI summary on that commit. Pull request runs and cancelled runs do not count. Pushes to `dev` cancel each other, so when the head of `dev` has no complete run yet, start one manually.
 
 ```sh
 sha="$(git rev-parse HEAD)"
@@ -97,7 +97,7 @@ node release/distribution/verify-published.mjs --tag v0.1.0-beta.7 --skip-r2
 
 Save the source SHA, CI and build run links, asset digests, verification output and any skipped checks in the release record. Separately test upgrading from stable and Beta on real devices. Record the version after restart, note and draft contents, and results for cancellation, failed installation and channel switching.
 
-For a new stable release on a protected `release/*` branch, the promotion job checks Latest, the tag and the commit's ancestry on `dev`. It reports the completed publication and verification jobs as commit statuses because [GitHub branch rules filter manually triggered checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks). It then fast-forwards `main` to the verified commit. Drafts, prereleases, artifact builds and tag reruns do not advance `main`.
+For a new stable release on a protected `release/*` branch, the promotion job checks Latest, the tag and the commit's ancestry on `dev`. It reports the completed publication and verification jobs as commit statuses because [GitHub branch rules filter manually triggered checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks). It then fast-forwards `main` to the verified commit, retrying for about a minute because branch rules can miss a status written a moment earlier. Drafts, prereleases, artifact builds and tag reruns do not advance `main`.
 
 Keep `main` protected against deletion and force pushes. Require the push CI check, `release/published`, `release/verified` and a successful deployment to `release`. Check the resulting SHA against the peeled tag and revoke temporary environment access. If promotion fails, inspect the checks and retry only the failed job. Never republish a public version or force the branch.
 
@@ -151,7 +151,8 @@ New builds sign only with C. A and B clients need one manual installation. Prese
 | `.github/workflows/release.yml` | Entry point (`v*` tag push or manual dispatch): prepare, platform builds, and publication from the same repository |
 | `.github/workflows/release-{prepare,macos,linux,windows}.yml` | Reusable jobs called by `release.yml` |
 | `.github/workflows/release-sync-website.yml` | Verified website sync, automatically dispatched with manual retries |
-| `.github/workflows/ci.yml` | Read-only PR checks and full push or manual CI |
+| `.github/workflows/ci.yml` | Read-only PR checks and full push, nightly or manual CI |
+| `.github/workflows/rerun-shortage.yml` | Reruns CI and Release jobs cancelled for lack of a hosted runner |
 | `.github/actions/build-setup/` | Shared source check and Rust toolchain setup |
 | `release/macos/` | `package.sh` (app, dmg, appcast), `verify.sh`, Apple signing setup |
 | `release/linux/` | `baseline.{env,sh}`, `verify-baseline.sh` (`glibc >= 2.28`), `target.sh`, `package.sh` (AppImage, deb), `rpm/`, `arch/`, desktop entry, AppRun |
@@ -213,7 +214,7 @@ The old family `00FDC6A5-D527-59AE-B4A5-E051B25222F3` is Winc's. Plinth now uses
 ## Artifacts & Failure Recovery
 
 - **Built assets (`Plinth-<version>-`)**: `macos-arm64.dmg`, `macos-x64.dmg`, `linux-x64.{AppImage,deb,rpm}`, `linux-arm64.{AppImage,deb,rpm}`, `windows-x64{-setup.exe,.msi,-portable.zip}`, `windows-arm64{-setup.exe,.msi,-portable.zip}`, stable Arch packages (`plinth-<version>-1-{x86_64,aarch64}.pkg.tar.zst`), six C feeds, six frozen A feeds for stable releases and `SHA256SUMS`. Expect 29 stable GitHub files and 17 non-feed files on R2. Prereleases have 21 files. GitHub-only releases never update R2.
-- For a transient runner or upload failure, rerun failed jobs only while the release is absent or still a draft. Once public, preserve the installation assets and use the scoped recovery steps below.
+- For a transient runner or upload failure, rerun failed jobs only while the release is absent or still a draft. Once public, preserve the installation assets and use the scoped recovery steps below. [Rerun runner shortages](../.github/workflows/rerun-shortage.yml) already reruns CI and Release jobs that GitHub cancelled because no hosted runner picked them up, at most twice per run, and leaves every other failure alone.
 - **Existing tag without release**: verify the public tag points to the intended commit, then run `gh workflow run release.yml -R DEEIX-AI/plinth --ref "refs/tags/$tag" -f "release_tag=$tag"`.
 - **Source bug found after tagging**: bump `VERSION`, fix on `dev`, and request a fresh version rather than moving an already-built tag.
 

@@ -38,9 +38,13 @@ export function mainReleaseTag({ ref, event, sha, version, expectedSha, expected
 }
 
 // Tags and source branches may point at the same commit. A newer pending or failed
-// run takes precedence over an older successful run for that SHA.
+// run takes precedence over an older successful run for that SHA. Pull request runs
+// may skip platforms, and a cancelled run (for example a superseded push) proves nothing.
+const fullCIEvents = new Set(["push", "workflow_dispatch", "schedule"]);
+
 export function mainCIRun(runs, sha, repository) {
-  return runs.find((run) => run.head_sha === sha && run.event === "workflow_dispatch"
+  return runs.find((run) => run.head_sha === sha && fullCIEvents.has(run.event)
+    && run.conclusion !== "cancelled"
     && run.path === ".github/workflows/ci.yml"
     && run.head_repository?.full_name === repository && run.repository?.full_name === repository);
 }
@@ -59,7 +63,7 @@ export function requireReleaseCI({ repository, sha, version, draft = false, read
   if (draft || isPrerelease(version)) return;
   if (!repository || !/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("missing repository or release SHA");
   const actions = `repos/${repository}/actions`;
-  const runs = read(`${actions}/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=${sha}&per_page=100`);
+  const runs = read(`${actions}/workflows/ci.yml/runs?head_sha=${sha}&per_page=100`);
   const run = mainCIRun(runs.flatMap((page) => page.workflow_runs), sha, repository);
   if (!run) throw new Error(`Run full ci.yml in ${repository} on ${sha} before publishing`);
   const passed = (item) => item.status === "completed" && item.conclusion === "success";
