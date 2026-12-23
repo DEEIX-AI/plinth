@@ -102,9 +102,13 @@ pub fn plan_table_step_from(
             .map_or_else(|| Cow::Owned(row.to_string()), Cow::Borrowed);
         (table.line_to_byte(i), text)
     };
+    if table.len_lines() < 2 {
+        return None;
+    }
     let before = (0..line).rev().map(row);
     let after = (line + 1..table.len_lines()).map(row);
-    let width = cells::cells(leaf.parse_options, &table.get_line(1)?.to_string()).len();
+    let (_, separator) = row(1);
+    let layout = cells::TableLayout::new(leaf.parse_options, &separator);
     let target = cells::step_in_rows(
         leaf.parse_options,
         caret,
@@ -112,7 +116,7 @@ pub fn plan_table_step_from(
         row(line),
         before,
         after,
-        (width, missing_col),
+        (layout, missing_col),
     )?;
     let missing_cell = target.missing_col.map(|col| {
         (
@@ -176,12 +180,11 @@ pub fn missing_table_cell(
     let table = rope.get_byte_slice(range.clone())?;
     let index = row.checked_add(1)?;
     let line = table.get_line(index)?.to_string();
-    let line = line.trim_end_matches(['\r', '\n']);
+    let separator = table.get_line(1)?.to_string();
+    let layout = cells::TableLayout::new(opts, &separator);
+    let (start, line) = layout.row(table.line_to_byte(index), &line);
     let actual = cells::cells(opts, line);
-    if col < actual.len()
-        || line.trim().is_empty()
-        || col >= cells::cells(opts, &table.get_line(1)?.to_string()).len()
-    {
+    if col < actual.len() || line.trim().is_empty() || col >= layout.width {
         return None;
     }
     let mut padding = String::new();
@@ -196,7 +199,7 @@ pub fn missing_table_cell(
     padding.push_str(&"  |".repeat(col - actual.len()));
     Some(MissingCell {
         position: (row, col),
-        anchor: range.start + table.line_to_byte(index) + line.len(),
+        anchor: range.start + start + line.len(),
         padding,
     })
 }

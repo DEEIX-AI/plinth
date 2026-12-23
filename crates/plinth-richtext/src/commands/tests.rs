@@ -955,3 +955,38 @@ fn setext_detection_never_skips_unrelated_text_or_a_rule() {
         });
     }
 }
+
+#[test]
+fn quoted_table_steps_preserve_missing_cells_line_endings_and_undo() {
+    for ending in [LineEnding::Lf, LineEnding::CrLf] {
+        let eol = ending.as_str();
+        let source = format!(
+            "前文{eol}{eol}> > | A | B |{eol}> > |---|---|{eol}> > | 甲 |{eol}> > | x | 乙 |{eol}"
+        );
+        let mut rope = Rope::from_str(&source);
+        let parsed = markdown::parse(&source);
+        let at = source.find('乙').unwrap();
+        let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1))
+            .leaf_at(at)
+            .unwrap();
+        let short =
+            plan_table_step(&rope, &leaf, source.find('甲').unwrap(), cells::Step::Next).unwrap();
+        assert_eq!(short.missing_cell, Some((1, 1)));
+        let missing = missing_table_cell(leaf.parse_options, &rope, &leaf.leaf, (1, 1)).unwrap();
+        assert_eq!(
+            apply_plan(&source, &missing.insert(&rope, "z")),
+            source.replace("甲 |", "甲 | z |")
+        );
+        let next = plan_table_step(&rope, &leaf, at, cells::Step::Next).unwrap();
+        let before = Selection::point(rope.byte_to_char(at));
+        let (tx, after) = next.into_transaction(&rope, before, ending);
+        let mut history = plinth_core::History::default();
+        let tx = tx.unwrap();
+        tx.apply(&mut rope);
+        history.push(tx);
+        assert_eq!(rope.to_string(), format!("{}> > |  |  |{eol}", source));
+        assert_eq!(after, Selection::point(source.chars().count() + 6));
+        assert_eq!(history.undo(&mut rope).unwrap().selection, before);
+        assert_eq!(rope.to_string(), source);
+    }
+}

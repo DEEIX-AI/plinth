@@ -303,3 +303,55 @@ fn strict_and_disabled_math_keep_rendered_columns_in_sync_with_edits() {
         assert!(pasted.ends_with("| 新值 | 原图 |"), "{pasted}");
     }
 }
+
+#[test]
+fn prices_in_separate_cells_survive_preview_navigation_and_deletion() {
+    for (left, right) in [("$10", "20$"), ("$10", "$20"), ("$1,200.50", "2.50$")] {
+        let source = format!("| A | B |\n| --- | --- |\n| {left} | {right} |");
+        let doc = crate::parse(&source);
+        let crate::Block::Table(_, rows, _) = &doc.blocks[0] else {
+            panic!("{source}")
+        };
+        assert_eq!(rows[1][0].text, left);
+        assert_eq!(rows[1][1].text, right);
+        let next = step(DEFAULT, &source, source.find(left).unwrap(), Step::Next).unwrap();
+        assert_eq!(&source[next.select], right);
+        assert_eq!(
+            copy_row(DEFAULT, &source, 1).unwrap(),
+            format!("{left}\t{right}")
+        );
+        let (cleared, _) = clear_cells(DEFAULT, &source, 1..=1, 0..=0).unwrap();
+        assert_eq!(cleared, source.replace(left, ""));
+        let (deleted, _) = change_at(DEFAULT, &source, 1, 0, Change::DeleteColumn).unwrap();
+        assert_eq!(copy_row(DEFAULT, &deleted, 1).unwrap(), right);
+    }
+    for formula in ["$|x|$", "$a | b$", "$2|x|3$", r"$10\|20$"] {
+        let source = format!("| A | B |\n| --- | --- |\n| {formula} |");
+        assert_eq!(copy_row(DEFAULT, &source, 1).unwrap(), formula);
+    }
+}
+
+#[test]
+fn quoted_table_steps_skip_only_container_markers() {
+    for prefix in ["> ", "> > ", ">>"] {
+        let text = format!("| A | B |\n{prefix}|---|---|\n{prefix}| >x | y |");
+        let go =
+            |from, direction| step(DEFAULT, &text, text.find(from).unwrap(), direction).unwrap();
+        assert_eq!(&text[go("B", Step::Next).select], ">x");
+        assert_eq!(&text[go(">x", Step::Previous).select], "B");
+        let next = go("y", Step::Next);
+        assert_eq!(
+            next.insert,
+            Some((text.len(), format!("\n{prefix}|  |  |")))
+        );
+        let at = text.len() + prefix.len() + 3;
+        assert_eq!(next.select, at..at);
+        let header = text.lines().take(2).collect::<Vec<_>>().join("\n");
+        assert_eq!(
+            step(DEFAULT, &header, header.find('B').unwrap(), Step::Next)
+                .unwrap()
+                .insert,
+            Some((header.len(), format!("\n{prefix}|  |  |")))
+        );
+    }
+}

@@ -46,6 +46,8 @@ pub(crate) enum MenuIcon {
     File(icons::FileGlyph, [u32; 2]),
     /// Windows / Linux 窗口内菜单的单色矢量锚点图标。
     Anchor(crate::icons::UiIcon),
+    /// Callout 提示块类别切换菜单中的单色矢量图标（非 macOS 与无窗口测试使用）。
+    Callout(plinth_preview::markdown::Alert),
 }
 
 impl MenuIcon {
@@ -55,9 +57,53 @@ impl MenuIcon {
             MenuIcon::Tab(_) | MenuIcon::File(..) => (TAB_LIST_ICON, TAB_LIST_ICON),
             MenuIcon::Folder | MenuIcon::Folders => MENU_ICON,
             MenuIcon::Workspace { .. } => (15.0, 14.0),
-            MenuIcon::Anchor(_) => (14.0, 14.0),
+            MenuIcon::Anchor(_) | MenuIcon::Callout(_) => (14.0, 14.0),
         }
     }
+}
+
+/// 在 `center` 处绘制 Callout 类别切换菜单的单色矢量图标，对应 macOS 的五枚 SF Symbol。
+pub(crate) fn draw_callout_menu_icon(
+    frame: &mut plinth_render::Frame<'_>,
+    alert: plinth_preview::markdown::Alert,
+    (cx, cy): (f32, f32),
+    color: plinth_render::Color,
+    clip: Rect,
+) {
+    use plinth_preview::markdown::Alert;
+    use plinth_render::Stroke;
+
+    let r = 5.6;
+    let strokes: &[Stroke] = match alert {
+        Alert::Note => &[
+            Stroke::Circle(cx, cy, r),
+            Stroke::Line(cx, cy - 2.35, cx, cy - 2.25),
+            Stroke::Line(cx, cy - 0.3, cx, cy + 2.65),
+        ],
+        Alert::Tip => &[
+            Stroke::Circle(cx, cy - 0.9, 3.6),
+            Stroke::Line(cx - 1.9, cy + 3.6, cx + 1.9, cy + 3.6),
+            Stroke::Line(cx - 1.25, cy + 5.1, cx + 1.25, cy + 5.1),
+        ],
+        Alert::Important => &[
+            Stroke::Circle(cx, cy, r),
+            Stroke::Line(cx, cy - 2.75, cx, cy + 0.7),
+            Stroke::Line(cx, cy + 2.4, cx, cy + 2.55),
+        ],
+        Alert::Warning => &[
+            Stroke::Line(cx, cy - 5.1, cx + 5.3, cy + 4.3),
+            Stroke::Line(cx + 5.3, cy + 4.3, cx - 5.3, cy + 4.3),
+            Stroke::Line(cx - 5.3, cy + 4.3, cx, cy - 5.1),
+            Stroke::Line(cx, cy - 1.7, cx, cy + 1.2),
+            Stroke::Line(cx, cy + 2.6, cx, cy + 2.75),
+        ],
+        Alert::Caution => &[
+            Stroke::Circle(cx, cy, r),
+            Stroke::Line(cx - 2.2, cy - 2.2, cx + 2.2, cy + 2.2),
+            Stroke::Line(cx + 2.2, cy - 2.2, cx - 2.2, cy + 2.2),
+        ],
+    };
+    frame.stroke(strokes, 1.2, color, clip);
 }
 
 /// 窗口内菜单何时为命令/子菜单附加克制锚点图标。
@@ -604,9 +650,12 @@ impl App {
                     } else {
                         self.menu_icon_kind(*command).or_else(|| {
                             (anchor_mode != PopupAnchorMode::None)
-                                .then(|| {
-                                    super::anchors::command_anchor_icon(*command)
-                                        .map(|a| MenuIcon::Anchor(a.icon()))
+                                .then(|| match *command {
+                                    MenuCommand::CalloutKind(alert) => {
+                                        Some(MenuIcon::Callout(alert))
+                                    }
+                                    _ => super::anchors::command_anchor_icon(*command)
+                                        .map(|a| MenuIcon::Anchor(a.icon())),
                                 })
                                 .flatten()
                         })
@@ -1179,6 +1228,12 @@ impl App {
                 }
                 _ => {}
             }
+        }
+        if let (Some(MenuTarget::CalloutKind { current, .. }), MenuCommand::CalloutKind(alert)) = (
+            self.overlays.context_menu.as_ref().map(|m| &m.target),
+            command,
+        ) {
+            return *current == alert;
         }
         if let MenuCommand::ShowTab(i) = command {
             return self.editor.active == Some(i);

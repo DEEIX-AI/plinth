@@ -627,7 +627,15 @@ pub fn follow_caret_scroll(
         let to = (y + h / 2.0 - view / 2.0).max(0.0);
         return ((to - scroll).abs() >= 1.0).then_some(ScrollFollow::Glide(to));
     }
-    let margin = if keyed { h.min(view / 4.0) } else { 0.0 };
+    // 图片可能高过视口。两边的光标都已可见时，左右移动不要在图顶、图底间来回跳。
+    if h >= view && y < scroll + view && y + h > scroll {
+        return None;
+    }
+    let margin = if keyed {
+        h.min(view / 4.0).min(((view - h) * 0.5).max(0.0))
+    } else {
+        0.0
+    };
     if y - margin < scroll {
         Some(ScrollFollow::Jump(y - margin))
     } else if y + h + margin > scroll + view {
@@ -690,9 +698,10 @@ pub fn visible_position(
     );
     if !bridge.is_fresh() {
         if let Some(leaf) = bridge.leaf_at(rope.char_to_byte(pos))
-            && !laid
-                .and_then(|l| l.block_at(leaf.block))
-                .is_some_and(|b| b.source_targets().iter().any(|t| t.drawer_open))
+            && !laid.and_then(|l| l.block_at(leaf.block)).is_some_and(|b| {
+                b.source_drawer_at(rope.char_to_byte(pos).saturating_sub(leaf.range.start))
+                    .is_some()
+            })
             && let Some((start, local, parsed)) = bridge.navigation_window(&leaf)
         {
             let base = rope.byte_to_char(start);
@@ -734,13 +743,28 @@ pub fn visible_position(
     let leaf = bridge.leaf_at(byte);
     if let Some(leaf) = &leaf {
         let block = laid.and_then(|laid| laid.block_at(leaf.block));
-        if block.is_some_and(|b| b.source_targets().iter().any(|t| t.drawer_open)) {
+        if block.is_some_and(|b| {
+            b.source_drawer_at(byte.saturating_sub(leaf.range.start))
+                .is_some()
+        }) {
             return pos;
         }
-        if let Some(image) = bridge.image_range_at(leaf, byte)
-            && image.start < byte
-        {
+        if let Some(image) = bridge.image_range_at(leaf, byte) {
+            if image.start == byte {
+                return pos;
+            }
             return rope.byte_to_char(if forward { image.end } else { image.start });
+        }
+        // 单独成块的 <img> 也有可编辑的右边界，不应被下方的 HTML 跳过逻辑吞掉。
+        if !leaf.prose
+            && !leaf.table
+            && byte > 0
+            && rope.get_byte(byte - 1) == Some(b'>')
+            && bridge
+                .image_range_at(leaf, byte - 1)
+                .is_some_and(|image| image.end == byte)
+        {
+            return pos;
         }
         // 换行处没有字形，不能据此判定普通代码行被隐藏。只有闭合的嵌入块需要跨越。
         if !leaf.prose
@@ -851,6 +875,13 @@ pub fn row_affinity(laid: &Laid, source: usize, content_y: f32) -> bool {
     let far = |p: Option<(f32, f32, f32)>| p.map(|(_, top, h)| (top + h / 2.0 - content_y).abs());
     let below = laid.caret_point_with_affinity(source, false);
     let above = laid.caret_point_with_affinity(source, true);
+    // 图片上沿可能比图片中心更靠近上一行的文字，仍应落在图片一侧。
+    if let Some((_, top, h)) = below
+        && h > laid.body_line.height()
+        && (top..top + h).contains(&content_y)
+    {
+        return false;
+    }
     match (far(above), far(below)) {
         (Some(a), Some(b)) => a + 0.5 < b,
         _ => false,
@@ -871,7 +902,9 @@ pub fn vertical_move_target(
     down: bool,
     by: Option<f32>,
 ) -> Option<(usize, bool)> {
-    let step = by.unwrap_or(h);
+    // 从高图边缘向外试探半行，而非从中心跨过一整张图的高度。
+    let probe_height = h.min(laid.body_line.height()).max(1.0);
+    let step = by.unwrap_or((h + probe_height) * 0.5);
     let sign = if down { 1.0 } else { -1.0 };
     let height = laid.height();
     let screen_x = laid.column_bounds().0 + goal_x;
@@ -909,7 +942,7 @@ pub fn vertical_move_target(
             return None;
         }
         prev = target;
-        target += sign * h / 2.0;
+        target += sign * probe_height / 2.0;
     }
 }
 

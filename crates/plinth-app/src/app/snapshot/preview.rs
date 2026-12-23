@@ -12,6 +12,7 @@ mod combination_matrix;
 mod editor_writing;
 mod epub;
 mod guides;
+mod image_selection;
 mod images;
 mod interleaving;
 mod invariants;

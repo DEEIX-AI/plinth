@@ -571,7 +571,7 @@ impl App {
 
         self.focus = Focus::Picker;
 
-        let scroll = if self.overlays.picker.notebook.is_some() {
+        let scroll = if self.overlays.picker.notebook.is_some() || self.product_search_dialog() {
             crate::layout::drawn_scroll(self.overlays.picker.scroll)
         } else {
             self.overlays.picker.scroll
@@ -704,7 +704,12 @@ impl App {
             if command || shift {
                 return;
             }
-            if self.notebook_sidebar() {
+            if self.window.standalone_doc {
+                if let Some(ws) = self.sidebar_tree_mut() {
+                    ws.select(None);
+                }
+                self.request_redraw();
+            } else if self.notebook_sidebar() {
                 self.return_to_new_tab();
             } else if let Some(ws) = &mut self.editor.workspace {
                 ws.select(None);
@@ -718,15 +723,10 @@ impl App {
         let Some(index) = self.tree_row_at(y) else {
             return;
         };
-        if let Some(tree) = &mut self.panels.sidebar.parent_tree {
-            tree.select(Some(index));
-            self.open_selected(false);
-            return;
-        }
         let count = self.click_count(x, y);
         let sticky = self.tree_sticky_at(y).map(|s| s.level);
         let segment = self.tree_segment_at(index, x);
-        let Some(ws) = &mut self.editor.workspace else {
+        let Some(ws) = self.sidebar_tree_mut() else {
             return;
         };
         if command {

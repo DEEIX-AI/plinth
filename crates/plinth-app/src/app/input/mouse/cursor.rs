@@ -128,7 +128,7 @@ impl App {
         if !parts.list.contains(x, y) {
             return Hover::None;
         }
-        let scroll = if picker.notebook.is_some() {
+        let scroll = if picker.notebook.is_some() || self.product_search_dialog() {
             crate::layout::drawn_scroll(picker.scroll)
         } else {
             picker.scroll
@@ -573,6 +573,10 @@ impl App {
         } else if self.picture_pannable() && matches!(self.target_at(x, y), Target::Picture) {
             // 图片超出预览区域时可以按住拖动。
             CursorIcon::Grab
+        } else if self.over_mermaid_preview(x, y)
+            && !matches!(self.pointer.drag, Drag::MarkdownText)
+        {
+            CursorIcon::Pointer
         } else if in_text || in_field {
             CursorIcon::Text
         } else {

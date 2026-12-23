@@ -71,8 +71,9 @@ impl TopRow {
 }
 
 impl App {
-    /// 返回 `scroll_line` 的最大值（显示行）：内容能完整显示时不滚动；否则滚动到底时，
-    /// 最后一行下方留出四成屏高的空白（[`OVERSCROLL`](crate::layout::OVERSCROLL)）。
+    /// 返回 `scroll_line` 的最大值（显示行）：末行尚未进入底部留白区时不滚动；
+    /// 进入后即可向上滚动，滚到底时最后一行下方留出四成屏高的空白
+    /// （[`OVERSCROLL`](crate::layout::OVERSCROLL)）。
     pub(in crate::app) fn max_scroll_line(&self) -> f64 {
         crate::layout::editor_max_scroll(
             self.row_count(),

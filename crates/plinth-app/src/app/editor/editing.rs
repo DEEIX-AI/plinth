@@ -102,6 +102,12 @@ impl App {
         let before = doc.wrap_width();
         // 整篇断行的耗时与行数成正比（20 万行约 115 ms），不能在宽度逐帧变化时每帧执行。此时沿用
         // 已有的断行宽度，动画结束或松开分隔条后按最终宽度重新断行一次。
+        let resizing = resizing
+            || self
+                .frame
+                .resize_wrap
+                .as_ref()
+                .is_some_and(|r| r.holds(doc));
         let width = match (width, before) {
             (Some(_), Some((cells, _))) if resizing => Some(cells),
             _ => width,
@@ -618,6 +624,12 @@ impl App {
             self.parse_markdown_inline();
         }
         let leaf = live.then(|| self.live_leaf()).flatten();
+        // 上一行末尾和折到下一行的图片左侧共享一个原文位置。继续键入（含 IME 提交）
+        // 后文档版本已变，保留点击时选择的文字行归属。
+        let before_wrapped_image = live
+            && self
+                .live_upstream()
+                .is_some_and(|at| self.live_image_starting_at(at).is_some());
         let property_start = self.property_body_start();
         let smart_quotes = self.smart_quotes();
         let auto_pair_brackets = self.markdown_auto_pair();
@@ -733,6 +745,16 @@ impl App {
             }
             TypedOutcome::Rule(plan) => self.apply_typing_input_rule(*plan, live),
             TypedOutcome::Fallback => self.run(Command::Insert(text)),
+        }
+        if before_wrapped_image
+            && let Some(doc) = self.editor.active()
+            && doc.selection.is_empty()
+        {
+            self.preview
+                .markdown
+                .session
+                .live
+                .set_line_end(true, doc.selection.head, doc.revision);
         }
     }
 
@@ -851,9 +873,22 @@ impl App {
             && !matches!(command, Command::Undo | Command::Redo))
         .then(|| self.property_body_start())
         .flatten();
-        let repair = (target == EditTarget::Selection && self.focus == Focus::Editor)
-            .then(|| self.markdown_selection_replacement(&command, tab_width))
-            .flatten();
+        let mut consume_image_delete = false;
+        let repair = if target == EditTarget::Selection && self.focus == Focus::Editor {
+            use crate::app::preview::markdown::source_drawer::ImageSourceDelete;
+            match self.image_source_delete(&command, tab_width) {
+                ImageSourceDelete::Apply(tx) => Some(tx),
+                ImageSourceDelete::Consume => {
+                    consume_image_delete = true;
+                    None
+                }
+                ImageSourceDelete::PassThrough => {
+                    self.markdown_selection_replacement(&command, tab_width)
+                }
+            }
+        } else {
+            None
+        };
         let auto_pair = self.auto_pair_options();
 
         let Some(doc) = self.editor.active_mut() else {
@@ -885,6 +920,9 @@ impl App {
 
         if let Some(reason) = doc.edit_blocked(&command) {
             self.flash(reason);
+            return;
+        }
+        if consume_image_delete {
             return;
         }
 

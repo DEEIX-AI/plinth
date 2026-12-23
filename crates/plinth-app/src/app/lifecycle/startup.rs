@@ -259,6 +259,7 @@ impl App {
                 system_icons: crate::app::file_icons::SystemIcons::new(),
                 renderer: None,
                 next_frame: None,
+                resize_wrap: None,
                 #[cfg(any(target_os = "macos", windows))]
                 display_link: None,
                 frame_interval: Duration::from_micros(16_667),

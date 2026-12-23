@@ -394,9 +394,10 @@ impl<'a> SourceBridge<'a> {
         if !leaf.leaf.contains(&start) {
             return None;
         }
-        let tail = self.rope.get_byte_slice(start..base + candidate.end)?;
-        let image = markdown::resize::image_span(&Cow::<str>::from(tail))?;
-        (byte < start + image.end).then_some(start..start + image.end)
+        // 引用式图片的定义可能在文档另一端，单独重解析这一小段会丢失引用。
+        let range = start..base + candidate.end;
+        let text = self.rope.get_byte_slice(range.clone())?;
+        matches!(text.get_byte(0), Some(b'!' | b'<')).then_some(range)
     }
 
     /// 将字符偏移安全转换为 UTF-8 字节偏移（超出文档长度时钳制到末尾）。

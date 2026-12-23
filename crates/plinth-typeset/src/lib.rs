@@ -115,7 +115,8 @@ impl ImageMetrics for HashMap<PathBuf, ImageStatus> {
 
 mod source_drawer;
 pub use source_drawer::{
-    DRAWER_TOOLS_H, DRAWER_TOOLS_W, SourceBlockKind, SourceDrawerInput, SourceTarget,
+    DRAWER_TOOLS_H, DRAWER_TOOLS_W, DRAWER_TOOLS_W_THREE, SourceBlockKind, SourceDrawerInput,
+    SourceDrawerLayout, SourceTarget,
 };
 mod base_embed;
 mod block;
@@ -401,10 +402,16 @@ impl Item {
                 color: *color,
                 radii: *radii,
             },
-            Item::Image { rect: r, path, at } => Item::Image {
+            Item::Image {
+                rect: r,
+                path,
+                at,
+                source_len,
+            } => Item::Image {
                 rect: rect(r),
                 path: path.clone(),
                 at: at.map(|(c, s)| (c + dc, s)),
+                source_len: *source_len,
             },
             Item::RemoteImage {
                 rect: r,
@@ -460,12 +467,18 @@ impl Item {
                 lang,
                 fence,
                 diagram,
+                editing,
+                label_width,
+                slot_cy,
             } => Item::Code {
                 rect: rect(r),
                 text: Arc::clone(text),
                 lang: Arc::clone(lang),
                 fence: *fence,
                 diagram: *diagram,
+                editing: *editing,
+                label_width: *label_width,
+                slot_cy: *slot_cy,
             },
             Item::Path {
                 rect: r,
@@ -1035,7 +1048,7 @@ impl Cx<'_, '_> {
             out.anchors
                 .extend(inline.ids.iter().map(|id| (id.clone(), y)));
         }
-        let flow = match block {
+        let mut flow = match block {
             Block::Paragraph(inline) => {
                 if self.base_embeds.is_some()
                     && inline.images.len() == 1
@@ -1141,6 +1154,10 @@ impl Cx<'_, '_> {
             for item in &mut out.items[first_item..] {
                 item.shift_source(delta);
             }
+        }
+        if self.drawer.is_some() {
+            flow.height +=
+                self.place_image_drawer(out, first_item, (x, y + flow.height, width), false);
         }
         flow
     }

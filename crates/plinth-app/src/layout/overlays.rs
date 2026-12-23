@@ -74,8 +74,12 @@ pub struct PickerParts {
     pub actions: Rect,
     /// 结果列表区域，不含上下留白。
     pub list: Rect,
+    /// 写作搜索可展开的正文区域，不参与结果行命中和滚动。
+    pub(crate) preview: Option<Rect>,
     /// Height of each result row.
     pub row_height: f32,
+    /// Up to three section headers, identified by the first result under each.
+    pub(crate) sections: [usize; 3],
     /// 位置浮窗底部显示完整路径的一栏；快速打开面板没有，高度为 0。
     pub footer: Rect,
 }
@@ -101,6 +105,8 @@ impl PickerParts {
         let footer = footer.min((card.h - top).max(0.0));
         let list = (card.h - top - MENU_PICKER_PAD - footer).max(0.0);
         PickerParts {
+            sections: [usize::MAX; 3],
+            preview: None,
             bar: Rect::new(card.x, card.y, card.w, bar),
             actions: Rect::new(card.x, card.y + bar, card.w, actions),
             list: Rect::new(card.x, card.y + top, card.w, list),
@@ -127,7 +133,12 @@ impl PickerParts {
     pub fn search_dialog(card: Rect, show_filters: bool, recent: Option<usize>) -> PickerParts {
         let bar_h = SEARCH_DIALOG_BAR_H.min(card.h);
         let filters_h = if show_filters {
-            SEARCH_DIALOG_FILTERS_H.min((card.h - bar_h).max(0.0))
+            let h = if card.w < 460.0 {
+                72.0
+            } else {
+                SEARCH_DIALOG_FILTERS_H
+            };
+            h.min((card.h - bar_h).max(0.0))
         } else {
             0.0
         };
@@ -141,6 +152,8 @@ impl PickerParts {
         let footer_y = card.bottom() - footer_h;
         let list_h = (footer_y - SEARCH_DIALOG_PAD - list_y).max(0.0);
         PickerParts {
+            sections: [usize::MAX; 3],
+            preview: None,
             bar: Rect::new(card.x, card.y, card.w, bar_h),
             actions: Rect::new(card.x, card.y + bar_h, card.w, filters_h),
             list: Rect::new(card.x, list_y, card.w, list_h),
@@ -153,9 +166,32 @@ impl PickerParts {
         }
     }
 
+    /// Keep at least one header and one complete result even in short windows.
+    pub(crate) fn search_preview_area(&self) -> Option<Rect> {
+        if self.preview.is_some() {
+            return self.preview;
+        }
+        // Leave space for the filename and a readable excerpt. On compact
+        // cards the preview stays below the rows instead.
+        if self.list.w >= 704.0 && self.list.h >= 84.0 {
+            let left = (self.list.w * 0.52).round();
+            return Some(Rect::new(
+                self.list.x + left,
+                self.list.y,
+                self.list.w - left,
+                self.list.h,
+            ));
+        }
+        let space = self.footer.y - self.list.y - SEARCH_DIALOG_PAD;
+        let h = (space - Self::HEADER_H - self.row_height).min(144.0);
+        (h >= 84.0).then(|| Rect::new(self.list.x, self.footer.y - h, self.list.w, h))
+    }
+
     fn with_footer(card: Rect, footer: f32) -> PickerParts {
         let footer = footer.min((card.h - BAR_HEIGHT).max(0.0));
         PickerParts {
+            sections: [usize::MAX; 3],
+            preview: None,
             bar: Rect::new(card.x, card.y, card.w, BAR_HEIGHT.min(card.h)),
             actions: Rect::new(card.x, card.y + BAR_HEIGHT.min(card.h), card.w, 0.0),
             row_height: PICKER_ROW,
@@ -169,11 +205,19 @@ impl PickerParts {
         }
     }
 
+    pub(crate) const HEADER_H: f32 = 25.0;
+
+    /// Vertical extent of the first n selectable rows, including their headers.
+    pub(crate) fn extent(&self, n: usize) -> f32 {
+        let count = self.sections.iter().take_while(|&&at| at < n).count();
+        n as f32 * self.row_height + count as f32 * Self::HEADER_H
+    }
+
     /// 返回第 `index` 条结果（从 0 起）所在行的矩形，`scroll` 是列表的滚动量（像素）。
     ///
     /// 矩形可能只有一部分在列表内，或完全在列表之外；绘制时需要裁剪到 `list`。
     pub fn row(&self, index: usize, scroll: f32) -> Rect {
-        let y = self.list.y + index as f32 * self.row_height - scroll;
+        let y = self.list.y + self.extent(index + 1) - self.row_height - scroll;
         Rect::new(self.list.x, y, self.list.w, self.row_height)
     }
 
@@ -181,14 +225,32 @@ impl PickerParts {
     /// 时返回 `None`。
     pub fn row_at(&self, y: f32, scroll: f32) -> Option<usize> {
         let list = self.list;
-        (y >= list.y && y < list.bottom())
-            .then(|| ((y - list.y + scroll) / self.row_height).floor() as usize)
+        if y < list.y || y >= list.bottom() {
+            return None;
+        }
+        let mut offset = y - list.y + scroll;
+        for at in self.sections {
+            let header = at as f32 * self.row_height;
+            if offset < header {
+                break;
+            }
+            if offset < header + Self::HEADER_H {
+                return None;
+            }
+            offset -= Self::HEADER_H;
+        }
+        Some((offset / self.row_height).floor() as usize)
     }
 
     /// 返回滚动量为 `scroll`、共 `count` 条结果时，列表中可见（包括只露出一部分）的结果序号范围，
     /// 不含末尾。
     pub fn visible(&self, scroll: f32, count: usize) -> std::ops::Range<usize> {
-        let first = ((scroll / self.row_height).floor().max(0.0) as usize).min(count);
+        // A writing search has at most three short non-selectable headers.
+        let headers = self.sections.iter().take_while(|&&i| i < count).count() as f32;
+        let first = (((scroll - headers * Self::HEADER_H) / self.row_height)
+            .floor()
+            .max(0.0) as usize)
+            .min(count);
         let last = (((scroll + self.list.h) / self.row_height).ceil() as usize).min(count);
         first..last.max(first)
     }

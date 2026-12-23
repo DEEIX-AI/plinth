@@ -84,27 +84,38 @@ impl Term {
         }
     }
 
-    pub(super) fn score(&self, original: &str, scratch: &mut Scratch) -> Option<MatchRank> {
-        use MatchKind::*;
-        let Scratch { lower, marks, .. } = scratch;
-        let range = if let Some(at) = lower.find(&self.text) {
-            let kind = if lower == &self.text {
-                Exact
-            } else if at == 0 {
-                Prefix
+    fn contiguous(&self, lower: &str) -> Option<(MatchKind, std::ops::Range<usize>)> {
+        let len = self.text.len();
+        if lower.starts_with(&self.text) {
+            let kind = if len == lower.len() {
+                MatchKind::Exact
             } else {
-                Contains
+                MatchKind::Prefix
             };
-            Some((kind, at..at + self.text.len()))
-        } else if !lower.is_ascii() {
-            self.pinyin
-                .as_ref()
-                .and_then(|p| p.find(lower.as_str()))
-                .map(|m| (Pinyin, m.range()))
-        } else {
-            None
-        };
-        if let Some((kind, bytes)) = range {
+            return Some((kind, 0..len));
+        }
+        let mut hits = lower.match_indices(self.text.as_str());
+        if let Some((first, _)) = hits.next() {
+            // The winning range also drives the highlight in "Lexicon icons".
+            if self.latin && len >= 3 {
+                for at in std::iter::once(first).chain(hits.map(|(at, _)| at)) {
+                    if super::QuickQuery::starts_latin_word(&lower[..at]) {
+                        return Some((MatchKind::WordPrefix, at..at + len));
+                    }
+                }
+            }
+            return Some((MatchKind::Contains, first..first + len));
+        }
+        if lower.is_ascii() {
+            return None;
+        }
+        let found = self.pinyin.as_ref()?.find(lower)?;
+        Some((MatchKind::Pinyin, found.range()))
+    }
+
+    pub(super) fn score(&self, original: &str, scratch: &mut Scratch) -> Option<MatchRank> {
+        let Scratch { lower, marks, .. } = scratch;
+        if let Some((kind, bytes)) = self.contiguous(lower) {
             let at = lower[..bytes.start].chars().count();
             let len = lower[bytes].chars().count();
             marks.extend(at..at + len);
@@ -116,11 +127,37 @@ impl Term {
 
         if self.latin {
             return self
-                .acronym(original, scratch)
+                .hyphenated(lower, marks)
+                .or_else(|| self.acronym(original, scratch))
                 .or_else(|| self.english_typo(scratch));
         }
         if self.allows_typo() && !scratch.lower.is_ascii() {
             return self.chinese_typo(scratch);
+        }
+        None
+    }
+
+    // Require two whole words around a single hyphen. Positions refer to the
+    // original label, so the hyphen is skipped without building an alternate key.
+    fn hyphenated(&self, lower: &str, marks: &mut Vec<usize>) -> Option<MatchRank> {
+        if self.text.len() < 4 || lower.len() <= self.text.len() {
+            return None;
+        }
+        let boundary = |c: char| !c.is_ascii_alphabetic();
+        for dash in memchr::memchr_iter(b'-', lower.as_bytes()) {
+            let left = lower[..dash].rsplit(boundary).next()?;
+            let right = lower[dash + 1..].split(boundary).next()?;
+            if !left.is_empty() && !right.is_empty() && self.text.strip_prefix(left) == Some(right)
+            {
+                let at = lower[..dash - left.len()].chars().count();
+                let split = at + left.len();
+                marks.extend(at..split);
+                marks.extend(split + 1..split + 1 + right.len());
+                return Some(MatchRank {
+                    kind: MatchKind::Words,
+                    cost: (at * 4 + lower.chars().count() - self.text.len()) as u32,
+                });
+            }
         }
         None
     }

@@ -139,7 +139,7 @@ impl App {
     }
 
     pub(crate) fn notebook_sidebar(&self) -> bool {
-        self.writing_workspace() && !self.window.standalone_doc && self.editor.root().is_some()
+        self.writing_workspace() && self.sidebar_tree().is_some()
     }
 
     /// 固定文件侧栏的绘制与点按共用同一块内收区域。浮层沿用原来的边界。
@@ -184,7 +184,7 @@ impl App {
         self.panels.tree.motion = None;
         self.relayout();
         self.clamp_tree_scroll();
-        if let Some(row) = self.editor.workspace.as_ref().and_then(|ws| ws.selected) {
+        if let Some(row) = self.sidebar_tree().and_then(|ws| ws.selected) {
             self.scroll_tree_to(row, false);
         }
     }
@@ -334,16 +334,6 @@ impl App {
                 nav.open_folder =
                     Rect::new(x, top, (width - more_w - 4.0).max(0.0), ROW).intersect(side);
                 nav.more = Rect::new(x + width - more_w, top, more_w, ROW).intersect(side);
-                if self.panels.sidebar.parent_tree.is_some() {
-                    let tree_top = top + ROW + 8.0;
-                    self.layout.tree = Rect::new(
-                        side.x,
-                        tree_top,
-                        side.w,
-                        (side.bottom() - tree_top - 8.0).max(0.0),
-                    );
-                    return;
-                }
                 let mut y = top + ROW + 16.0 + SECTION_H;
                 let tabs = self.editor.tabs();
                 const FILE_ROW: f32 = 44.0;
@@ -465,7 +455,7 @@ impl App {
 
     pub(in crate::app) fn open_notebook_workspaces(&mut self, at: (f32, f32)) {
         use crate::app::input::context_menu::MenuTarget;
-        let Some(root) = self.editor.root() else {
+        let Some(root) = self.sidebar_root() else {
             return;
         };
         let mut unique = Vec::new();
@@ -516,7 +506,7 @@ impl App {
     }
 
     pub(crate) fn sync_flat_notes(&mut self) {
-        let Some(ws) = self.editor.workspace.as_ref() else {
+        let Some(ws) = self.sidebar_tree() else {
             return;
         };
         let folders: Vec<PathBuf> = ws.folders().map(Path::to_path_buf).collect();
@@ -691,7 +681,14 @@ impl App {
             }
             SidebarTarget::Background => {
                 if !self.command_held() && !self.pointer.modifiers.shift_key() {
-                    self.return_to_new_tab();
+                    if self.window.standalone_doc {
+                        if let Some(ws) = self.sidebar_tree_mut() {
+                            ws.select(None);
+                        }
+                        self.request_redraw();
+                    } else {
+                        self.return_to_new_tab();
+                    }
                 }
             }
             SidebarTarget::FlatRow(index) => {

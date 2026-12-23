@@ -8,6 +8,13 @@ use crate::app::hits::{SourceButtonKind, SourceTargetHit};
 use crate::app::preview::markdown::viewer::DiagramView;
 use crate::app::{App, Focus, NoticeKind};
 
+/// 图片源码框内的删除命令裁剪结果。
+pub(in crate::app) enum ImageSourceDelete {
+    PassThrough,
+    Consume,
+    Apply(plinth_core::Transaction),
+}
+
 /// 当前打开的源码抽屉（锚定在文档 UTF-8 字节范围）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OpenSourceDrawer {
@@ -92,49 +99,10 @@ impl App {
                 _ => {}
             },
             SourceButtonKind::ToggleSource => {
-                let active_doc_id = self.editor.active().map(|doc| doc.id);
-                let block_range = self
-                    .preview
-                    .markdown
-                    .session
-                    .layout
-                    .as_ref()
-                    .and_then(|l| l.block_range(btn.target.block).cloned());
-                let rope = self.editor.active().and_then(|d| d.text().rope());
-                let drawer_range = match (block_range, rope) {
-                    (Some(br), Some(rope)) if br.start < br.end && br.end <= rope.len_bytes() => {
-                        let s = rope.char_to_byte(rope.byte_to_char(br.start));
-                        let e = rope.char_to_byte(rope.byte_to_char(br.end));
-                        let trimmed_end = if s < e {
-                            let text = rope.byte_slice(s..e).to_string();
-                            s + text.trim_end_matches(['\r', '\n']).len()
-                        } else {
-                            e
-                        };
-                        if btn.target.range.start > s || btn.target.range.end < trimmed_end {
-                            s..e
-                        } else {
-                            btn.target.range.clone()
-                        }
-                    }
-                    _ => btn.target.range.clone(),
-                };
-                let already_open = self
-                    .preview
-                    .markdown
-                    .source_drawer
-                    .as_ref()
-                    .is_some_and(|d| {
-                        active_doc_id == Some(d.doc)
-                            && (d.range == drawer_range
-                                || (d.range.start <= btn.target.range.start
-                                    && btn.target.range.end <= d.range.end))
-                    });
-                if already_open {
-                    self.close_source_drawer();
-                } else {
-                    self.open_source_drawer(drawer_range, btn.target.kind, Some(btn.target.range));
-                }
+                self.toggle_source_drawer_for_target(&btn.target);
+            }
+            SourceButtonKind::ToggleSplit => {
+                self.toggle_source_drawer_layout();
             }
             SourceButtonKind::Copy => {
                 let source = btn.target.range.start;
@@ -281,6 +249,18 @@ impl App {
                     .as_ref()
                     .zip(session.parsed.as_deref())
                     .and_then(|(laid, parsed)| {
+                        // 段内和容器中的图片关闭后回到图后，不能跳到另一项或文末虚拟行。
+                        if drawer.kind == SourceBlockKind::Image
+                            && let Some(br) = laid
+                                .block_at_source(drawer.range.start)
+                                .and_then(|i| laid.block_range(i))
+                            && (drawer.range.start > br.start
+                                || rope
+                                    .get_byte_slice(drawer.range.end..br.end)
+                                    .is_some_and(|s| s.chars().any(|c| !c.is_whitespace())))
+                        {
+                            return rope.try_byte_to_char(drawer.range.end).ok();
+                        }
                         let bridge = plinth_richtext::SourceBridge::current(rope, parsed)
                             .with_paragraph_starts(doc.paragraph_starts());
                         plinth_richtext::session::caret_outside_block(
@@ -302,14 +282,92 @@ impl App {
         self.request_redraw();
     }
 
-    /// 下方源码不沿用正文的光标居中策略，以免预览上下漂移。
-    pub(crate) fn editing_below_preview(&self) -> bool {
-        self.preview
+    /// 打开或收起目标块对应的源码抽屉（供 `[</>]` 按钮与单击 Mermaid 预览共用）。
+    pub(in crate::app) fn toggle_source_drawer_for_target(&mut self, target: &SourceTargetHit) {
+        let active_doc_id = self.editor.active().map(|doc| doc.id);
+        let block_range = self
+            .preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .and_then(|l| l.block_range(target.block).cloned());
+        let rope = self.editor.active().and_then(|d| d.text().rope());
+        let drawer_range = match (block_range, rope) {
+            // 图片的命中范围已经是单张图片的完整原文。即使是列表或表格的一部分，
+            // 也只编辑、复制这一段，保留容器和相邻内容的正常排版。
+            _ if target.kind == SourceBlockKind::Image => target.range.clone(),
+            (Some(br), Some(rope)) if br.start < br.end && br.end <= rope.len_bytes() => {
+                let s = rope.char_to_byte(rope.byte_to_char(br.start));
+                let e = rope.char_to_byte(rope.byte_to_char(br.end));
+                let trimmed_end = if s < e {
+                    let text = rope.byte_slice(s..e).to_string();
+                    s + text.trim_end_matches(['\r', '\n']).len()
+                } else {
+                    e
+                };
+                if target.range.start > s || target.range.end < trimmed_end {
+                    s..e
+                } else {
+                    target.range.clone()
+                }
+            }
+            _ => target.range.clone(),
+        };
+        let already_open = self
+            .preview
             .markdown
             .source_drawer
             .as_ref()
-            .is_some_and(|drawer| drawer.kind.preview_first())
-            && self.caret_in_source_drawer()
+            .is_some_and(|d| {
+                active_doc_id == Some(d.doc)
+                    && (d.range == drawer_range
+                        || (d.range.start <= target.range.start && target.range.end <= d.range.end))
+            });
+        if already_open {
+            self.close_source_drawer();
+        } else {
+            self.open_source_drawer(drawer_range, target.kind, Some(target.range.clone()));
+        }
+    }
+
+    /// 切换源码抽屉的排布模式（上下分栏 / 左右分栏）。
+    pub(in crate::app) fn toggle_source_drawer_layout(&mut self) {
+        use plinth_typeset::SourceDrawerLayout;
+        self.preview.markdown.source_drawer_layout =
+            match self.preview.markdown.source_drawer_layout {
+                SourceDrawerLayout::Stacked => SourceDrawerLayout::SideBySide,
+                SourceDrawerLayout::SideBySide => SourceDrawerLayout::Stacked,
+            };
+        self.preview.markdown.property_layout_dirty = true;
+        self.preview.markdown.slide = false;
+        self.preview.markdown.suppress_caret_scroll_once = true;
+        self.request_redraw();
+    }
+
+    /// 窗口坐标 `(x, y)` 是否位于 Mermaid 图表预览区域（闭合态整块或展开态预览侧）。
+    pub(in crate::app) fn over_mermaid_preview(&self, x: f32, y: f32) -> bool {
+        if !self.preview.markdown.area.contains(x, y) {
+            return false;
+        }
+        self.hits.markdown_source_targets.iter().any(|t| {
+            t.kind == SourceBlockKind::Mermaid
+                && if t.drawer_open {
+                    t.preview_rect.is_some_and(|pr| pr.contains(x, y)) && !t.rect.contains(x, y)
+                } else {
+                    t.rect.contains(x, y)
+                }
+        })
+    }
+
+    /// 下方源码不沿用正文的光标居中策略，以免预览上下漂移。
+    pub(crate) fn editing_below_preview(&self) -> bool {
+        let md = &self.preview.markdown;
+        md.source_drawer.as_ref().is_some_and(|drawer| {
+            drawer.kind == SourceBlockKind::Image
+                || (drawer.kind.preview_first()
+                    && md.source_drawer_layout == plinth_typeset::SourceDrawerLayout::Stacked)
+        }) && self.caret_in_source_drawer()
     }
 
     pub(in crate::app) fn caret_in_source_drawer(&self) -> bool {
@@ -337,7 +395,11 @@ impl App {
     /// 计算供 `LayoutInput::source_drawer` 使用的活动抽屉信息（仅实时可编辑模式且非纯净模式生效）。
     pub(crate) fn active_source_drawer_input(
         &self,
-    ) -> Option<(std::ops::Range<usize>, SourceBlockKind)> {
+    ) -> Option<(
+        std::ops::Range<usize>,
+        SourceBlockKind,
+        plinth_typeset::SourceDrawerLayout,
+    )> {
         if !self.markdown_live() || self.markdown_hide_syntax() {
             return None;
         }
@@ -346,7 +408,11 @@ impl App {
         if doc.id != drawer.doc || drawer.range.is_empty() {
             return None;
         }
-        Some((drawer.range.clone(), drawer.kind))
+        Some((
+            drawer.range.clone(),
+            drawer.kind,
+            self.preview.markdown.source_drawer_layout,
+        ))
     }
 
     /// 根据当前按钮矩形供 tooltip 查询。
@@ -362,8 +428,19 @@ impl App {
             .rev()
             .find(|b| b.button == button && b.rect.contains(mx, my))?;
         let label = match button {
+            SourceButtonKind::Zoom if hit.target.kind == SourceBlockKind::Mermaid => {
+                plinth_i18n::t!("preview-mermaid-preview")
+            }
             SourceButtonKind::Zoom => plinth_i18n::t!("preview-image-preview"),
             SourceButtonKind::ToggleSource => plinth_i18n::t!("preview-source-show"),
+            SourceButtonKind::ToggleSplit => match self.preview.markdown.source_drawer_layout {
+                plinth_typeset::SourceDrawerLayout::Stacked => {
+                    plinth_i18n::t!("preview-source-split-side")
+                }
+                plinth_typeset::SourceDrawerLayout::SideBySide => {
+                    plinth_i18n::t!("preview-source-split-stack")
+                }
+            },
             SourceButtonKind::Copy => plinth_i18n::t!("preview-source-copy"),
             SourceButtonKind::Close => plinth_i18n::t!("preview-source-hide"),
         };

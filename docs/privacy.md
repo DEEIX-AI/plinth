@@ -29,13 +29,17 @@ In **Settings → General → Operating System → Finder Quick Look**, choose *
 
 ## Local storage
 
-| Platform | Recovery copies and local history | Image cache | Crash logs |
+| Platform | Recovery copies and local history | Cache | Crash logs |
 | --- | --- | --- | --- |
 | macOS | `~/Library/Application Support/Plinth` | `~/Library/Caches/io.github.loosand.plinth` | `~/Library/Logs/Plinth` |
 | Windows | `%LOCALAPPDATA%\Plinth` | `%LOCALAPPDATA%\Plinth\Cache` | `%LOCALAPPDATA%\Plinth\Logs` |
 | Linux | `$XDG_STATE_HOME/plinth` | `$XDG_CACHE_HOME/plinth` | `$XDG_STATE_HOME/plinth/logs` |
 
 Linux defaults to `~/.local/state` and `~/.cache`. The Windows portable ZIP keeps these files beside the executable under `data`. New portable settings go in `data\config`. Existing flat installations keep their settings and recovery copies directly under `data`.
+
+When you search note contents, Plinth can store a local SQLite cache under `quick-search-v2` in the cache directory above. It includes hashes of file paths, headings, aliases, excerpts and searchable text extracted from Markdown. The text is readable without opening the original files. Plinth skips this disk cache for workspaces with remote folders.
+
+To clear the search cache, quit all Plinth instances and remove only the `quick-search-v2` subdirectory. This clears the search index for all local workspaces and leaves your notes and recovery copies intact. The next content search rebuilds the index and may take longer.
 
 On Linux, downloaded and imported fonts and custom tags live in `$XDG_DATA_HOME/plinth/fonts` (by default `~/.local/share/plinth/fonts`). If only the older `$XDG_STATE_HOME/plinth/fonts` directory exists, Plinth continues to use it.
 

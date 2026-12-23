@@ -372,3 +372,17 @@ fn table_menu_copy_keeps_the_source_image_despite_a_namesake() {
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn pasting_web_math_prefers_editable_tex_and_undo_restores_the_note() {
+    let source = "前文\n";
+    let (mut app, dir) = live_doc("md-paste-math", source);
+    put_caret(&mut app, "前文", true);
+    app.clipboard.copied = Some("x2".into());
+    app.clipboard.copied_html = Some("<math><semantics><mi>x2</mi><annotation encoding='application/x-tex'>x^2</annotation></semantics></math>".into());
+    app.paste();
+    assert_eq!(doc_text(&app), "前文$x^2$\n");
+    app.run(plinth_editor::Command::Undo);
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(dir);
+}

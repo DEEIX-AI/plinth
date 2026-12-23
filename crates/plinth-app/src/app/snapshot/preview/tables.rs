@@ -394,3 +394,45 @@ fn soft_break_in_an_omitted_cell_never_selects_the_next_rows_value() {
     settle(&mut app);
     assert_eq!(doc_text(&app), table);
 }
+
+#[test]
+fn clearing_prices_leaves_the_next_column_intact_and_undo_restores_both() {
+    use winit::{
+        event::MouseButton,
+        keyboard::{Key, NamedKey},
+    };
+    let source = "| A | B |\n| --- | --- |\n| $10 | 20$ |\n| $30 | 40$ |\n";
+    let (mut app, dir) = live_doc("md-table-prices", source);
+    let h = &app.hits.markdown_tables[0];
+    let x = h.rect.x + h.cols[0] / 2.0;
+    let y = h.rect.y + h.rows[0] + h.rows[1] / 2.0;
+    let end = y + (h.rows[1] + h.rows[2]) / 2.0;
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x, end);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.run_action(crate::keymap::Action::Copy));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("$10\n$30"));
+    assert!(app.markdown_key(&Key::Named(NamedKey::Backspace), false));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source.replace("$10", "").replace("$30", ""));
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn tab_appends_a_quoted_row_and_undo_keeps_the_following_paragraph() {
+    use winit::keyboard::{Key, NamedKey};
+    let source = "> | A | B |\n> | --- | --- |\n> | 甲 | 乙 |\n\n后文\n";
+    let (mut app, dir) = live_doc("md-table-quote-tab", source);
+    put_caret(&mut app, "乙", true);
+    assert!(app.markdown_key(&Key::Named(NamedKey::Tab), false));
+    settle(&mut app);
+    assert_eq!(with_caret(&app), source.replace("乙 |", "乙 |\n> | | |  |"));
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(dir);
+}

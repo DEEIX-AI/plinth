@@ -50,7 +50,7 @@ pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
 pub use hits::TreeRowAction;
 pub(crate) use input::context_menu::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
-    PopupRow, WorkspaceMenuIcon, folder_rows,
+    PopupRow, WorkspaceMenuIcon, draw_callout_menu_icon, folder_rows,
 };
 pub use input::context_menu::{
     ContextMenu, MenuButton, MenuCommand, MenuEntry, MenuTarget, TableMenuKind,
@@ -374,6 +374,9 @@ pub enum UserEvent {
     #[cfg(target_os = "macos")]
     CloudRows,
     NotebookSearchScanned,
+    QuickBodySearched,
+    QuickPassageLocated,
+    NotebookQueryDone,
     /// 笔记链接索引已在后台更新。
     NoteLinksScanned,
     /// Bases 工作区笔记索引已在后台扫描完成。
@@ -1145,6 +1148,9 @@ impl App {
             #[cfg(target_os = "macos")]
             UserEvent::CloudRows => self.poll_cloud_rows(),
             UserEvent::NotebookSearchScanned => self.poll_notebook_search(),
+            UserEvent::QuickBodySearched => self.poll_quick_body(),
+            UserEvent::QuickPassageLocated => self.poll_passage_jump(),
+            UserEvent::NotebookQueryDone => self.poll_notebook_query(),
             UserEvent::NoteLinksScanned => self.poll_note_links(),
             UserEvent::BaseScanned => self.poll_base_scans(),
             UserEvent::BaseCoverDecoded => self.poll_base_covers(),
@@ -1281,21 +1287,26 @@ impl App {
 
     /// 主编辑区当前是否满足使用 macOS 硬件光标层的条件（窗口聚焦、位于编辑区、无输入法组字且无浮层遮挡）。
     pub(crate) fn hardware_caret_eligible(&self) -> bool {
+        self.focus == Focus::Editor
+            && self.bars.goto_input.is_none()
+            && self.layout.search.h == 0.0
+            && self.overlays.form_dialog.is_none()
+            && self.caret_unobscured()
+    }
+
+    /// 编辑区与输入框光标共用的遮挡和动画检查。
+    fn caret_unobscured(&self) -> bool {
         self.window.focused
-            && self.focus == Focus::Editor
             && self.ime.preedit.is_empty()
             && !self.settings.standalone
             && !self.settings.open
             && self.settings.motion.is_none()
-            && self.overlays.form_dialog.is_none()
             && self.overlays.alert.is_none()
             && self.popup().is_none()
             && !self.overlays.picker.open
             && self.overlays.picker.property.is_none()
             && self.overlays.picker.places_out.is_none()
             && !self.overlays.tooltip.shown
-            && self.bars.goto_input.is_none()
-            && self.layout.search.h == 0.0
             && self.notice.text.is_none()
             && self.notice.leaving.is_none()
             && self.terminal.grow.is_none()

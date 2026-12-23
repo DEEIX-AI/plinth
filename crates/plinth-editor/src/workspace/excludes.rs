@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Excludes {
     pub(super) patterns: Vec<String>,
     #[cfg(not(target_arch = "wasm32"))]

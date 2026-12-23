@@ -108,8 +108,7 @@ impl Laid {
                         Some(Block::Code { fence: Some(_), .. })
                     )
             }),
-            parsed.len,
-            parsed.parse_options,
+            parsed,
             key.hide_syntax,
         );
         prepare_memo(input.memo, key);
@@ -264,7 +263,7 @@ impl Laid {
                 .as_ref()
                 .filter(|r| r.0 == i && !(i == 0 && properties.is_some()));
             let drawer_i = if !(i == 0 && properties.is_some())
-                && let Some((dr, kind)) = &source_drawer
+                && let Some((dr, kind, layout)) = &source_drawer
                 && let Some(br) = ranges.get(i)
                 && let Some(rope) = rope
                 && dr.start >= br.start
@@ -280,6 +279,7 @@ impl Laid {
                         block_text: text,
                         rel_range: (dr.start - s)..(dr.end - s),
                         kind: *kind,
+                        layout: *layout,
                         parse_options: parsed.parse_options,
                     }
                 })
@@ -297,7 +297,15 @@ impl Laid {
             let hash = match &drawer_i {
                 Some(d) => plinth_typeset::memo_key(|h| {
                     use std::hash::Hash;
-                    ("source_drawer", hash, &d.rel_range, d.kind, &*d.block_text).hash(h);
+                    (
+                        "source_drawer",
+                        hash,
+                        &d.rel_range,
+                        d.kind,
+                        d.layout,
+                        &*d.block_text,
+                    )
+                        .hash(h);
                 }),
                 None => hash,
             };

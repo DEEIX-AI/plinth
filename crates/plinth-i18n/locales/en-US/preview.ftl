@@ -75,9 +75,13 @@ preview-markdown-link-open-failed = Couldn’t open the link: { $error }
 preview-markdown-cache-folder-invalid = Invalid cache folder
 preview-markdown-download-failed = Download failed
 preview-image-preview = Preview image
+preview-mermaid-preview = Preview diagram
 preview-source-show = Source
 preview-source-hide = Hide source
 preview-source-copy = Copy source
+preview-source-split-side = Side-by-side
+preview-source-split-stack = Top & bottom
+preview-code-copy = Copy code
 
 ## Markdown table toolbar
 

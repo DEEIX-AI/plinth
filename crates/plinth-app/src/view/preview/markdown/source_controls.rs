@@ -127,15 +127,12 @@ pub(super) fn collect_source_targets(
         }
     }
 
-    // 补充图片目标（复用已排版的 `ImageAt` 矩形，用 `image_span` 精确定位单张图片源码）。
+    // 补充图片目标，复用已排版图片的矩形和原文范围。
     for &img in images {
         if img.rect.w <= 0.0 || img.rect.h <= 0.0 {
             continue;
         }
-        let Some(source) = img.source else {
-            continue;
-        };
-        let Some(range) = rope.and_then(|r| laid.image_range_from(r, img.block, source)) else {
+        let Some(range) = rope.and_then(|r| laid.image_item_range(r, img.block, img.item)) else {
             continue;
         };
         if open_range
@@ -325,8 +322,16 @@ pub(super) fn prepare_source_controls(
         if target.rect.y >= area.bottom() || target.rect.bottom() <= area.y {
             continue;
         }
-        let tools = [SourceButtonKind::Copy, SourceButtonKind::Close];
-        for (rect, button) in top_right_buttons(target.rect, tools.len(), area)
+        let tools: &[SourceButtonKind] = if target.kind == SourceBlockKind::Mermaid {
+            &[
+                SourceButtonKind::ToggleSplit,
+                SourceButtonKind::Copy,
+                SourceButtonKind::Close,
+            ]
+        } else {
+            &[SourceButtonKind::Copy, SourceButtonKind::Close]
+        };
+        for (rect, &button) in top_right_buttons(target.rect, tools.len(), area)
             .into_iter()
             .zip(tools)
         {
@@ -389,6 +394,28 @@ pub(super) fn prepare_source_controls(
     } else {
         SourceButtonKind::ToggleSource
     };
+    if target.kind == SourceBlockKind::Mermaid {
+        let first = if target.drawer_open {
+            editable.then_some(SourceButtonKind::ToggleSplit)
+        } else {
+            editable.then_some(SourceButtonKind::ToggleSource)
+        };
+        let buttons = [
+            first,
+            Some(SourceButtonKind::Copy),
+            Some(SourceButtonKind::Zoom),
+        ];
+        let count = buttons.iter().flatten().count();
+        let rects = top_right_buttons(preview, count, area);
+        for (rect, button) in rects.into_iter().zip(buttons.into_iter().flatten()) {
+            buttons_out.push(SourceButtonHit {
+                rect,
+                button,
+                target: target.clone(),
+            });
+        }
+        return outline;
+    }
     let count = usize::from(zoom) + usize::from(editable);
     if count == 0 {
         return outline;
@@ -442,6 +469,13 @@ pub(super) fn paint_source_controls(
             |f, c, col, clip| match hit.button {
                 SourceButtonKind::Zoom => icons::diagonal_expand(f, c, col, clip),
                 SourceButtonKind::ToggleSource => icons::code_scaled(f, c, 0.85, col, clip),
+                SourceButtonKind::ToggleSplit => {
+                    let icon = match md.source_drawer_layout {
+                        plinth_typeset::SourceDrawerLayout::Stacked => icons::UiIcon::Columns2,
+                        plinth_typeset::SourceDrawerLayout::SideBySide => icons::UiIcon::Rows2,
+                    };
+                    icons::ui(f, icon, c, 14.0, col, clip);
+                }
                 SourceButtonKind::Copy
                     if md
                         .copied_code

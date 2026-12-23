@@ -86,14 +86,7 @@ impl Laid {
         let mut deltas: Vec<(usize, f32, isize)> = Vec::new();
         if needs_layout {
             let key = self.key;
-            let raw = build_live_raw(
-                input.rope,
-                input.preedit,
-                live,
-                parsed.len,
-                parsed.parse_options,
-                key.hide_syntax,
-            );
+            let raw = build_live_raw(input.rope, input.preedit, live, parsed, key.hide_syntax);
             let table_widths = input.table_widths;
             let rope = input.rope;
             prepare_memo(input.memo, key);
@@ -136,7 +129,7 @@ impl Laid {
                         .map(|(_, r)| r);
                     cx.table_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
                     cx.drawer = if !(i == 0 && properties.is_some())
-                        && let Some((dr, kind)) = &source_drawer
+                        && let Some((dr, kind, layout)) = &source_drawer
                         && let Some(br) = self.ranges.get(i)
                         && let Some(rope) = rope
                         && dr.start >= br.start
@@ -151,6 +144,7 @@ impl Laid {
                                 block_text: rope.byte_slice(s..e).to_string().into(),
                                 rel_range: (dr.start - s)..(dr.end - s),
                                 kind: *kind,
+                                layout: *layout,
                                 parse_options: parsed.parse_options,
                             }
                         })
@@ -320,14 +314,7 @@ impl Laid {
 
         let key = self.key;
         let live_key = live.map(|l| l.key(input.preedit));
-        let raw = build_live_raw(
-            input.rope,
-            input.preedit,
-            live,
-            parsed.len,
-            parsed.parse_options,
-            key.hide_syntax,
-        );
+        let raw = build_live_raw(input.rope, input.preedit, live, parsed, key.hide_syntax);
         prepare_memo(input.memo, key);
 
         let mut new_blocks: Vec<(usize, u64, LaidBlock)> = Vec::with_capacity(dirty.len());

@@ -21,6 +21,27 @@ pub enum PickerFilter {
     Folders,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchField {
+    #[default]
+    All,
+    Name,
+    Body,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchGroup {
+    Documents,
+    Attachments,
+    Other,
+}
+
+pub(crate) struct SearchSection {
+    pub row: usize,
+    pub group: SearchGroup,
+    pub more: bool,
+}
+
 /// 结果列表中一行的高度（逻辑像素）。
 ///
 /// 取 24：容纳一行正文文字并留出上下留白，与文件树的行高相同。
@@ -58,8 +79,10 @@ pub enum PickerPart {
     PropertyCalendar(crate::app::preview::markdown::properties::popup::CalendarPart),
     /// 产品化搜索弹框：清空搜索词按钮。
     ClearSearchInput,
-    /// 产品化搜索弹框：切换「仅搜索标题」开关胶囊。
-    ToggleTitleOnly,
+    SearchField(SearchField),
+    ToggleSearchTypes,
+    ToggleQuickPreview,
+    SearchType(Option<SearchGroup>),
     /// 产品化搜索弹框：展开/收起文件夹范围下拉菜单。
     ToggleFolderDropdown,
     /// 产品化搜索弹框：清除当前限定的子文件夹范围。
@@ -248,6 +271,9 @@ impl App {
         picker.input = TextField::default();
         picker.hits.clear();
         picker.quick.clear();
+        picker.quick_pin = None;
+        picker.cancel_body_search();
+        picker.passage_jump = None;
         picker.default = None;
         picker.goto = None;
         picker.filter = PickerFilter::All;
@@ -255,7 +281,10 @@ impl App {
         picker.folder_hits.clear();
         picker.locations.clear();
         picker.armed_confirm = None;
-        picker.title_only = false;
+        picker.search_field = SearchField::All;
+        picker.search_type = None;
+        picker.type_menu = None;
+        picker.sections.clear();
         picker.scope_folder = None;
         picker.folder_dropdown_open = false;
         picker.folder_query.set_text("");
@@ -290,7 +319,6 @@ impl App {
         if is_plain_picker && self.writing_workspace() {
             self.overlays.picker.height = None;
             self.overlays.picker.motion = None;
-            self.ensure_notebook_search_cache();
         }
         if let Some(popup) = &property {
             use crate::app::preview::markdown::properties::popup::PropertyInput;
@@ -451,9 +479,39 @@ impl App {
                 self.overlays.picker.input.set_text("");
                 self.picker_refresh();
             }
-            PickerPart::ToggleTitleOnly => {
-                self.overlays.picker.title_only = !self.overlays.picker.title_only;
-                self.overlays.picker.folder_dropdown_open = false;
+            PickerPart::SearchField(field) => {
+                self.overlays.picker.search_field = field;
+                self.picker_refresh();
+            }
+            PickerPart::ToggleQuickPreview => {
+                let card = self.picker_rect();
+                if self
+                    .search_preview_area(&picker_parts(self, card))
+                    .is_none()
+                {
+                    return;
+                }
+                let enabled = !self.state.quick_search_preview;
+                self.update_preference(|state| state.quick_search_preview = enabled);
+                self.relayout();
+                let parts = picker_parts(self, self.picker_rect());
+                let picker = &mut self.overlays.picker;
+                let max = (parts.extent(picker.hits.len()) - parts.list.h).max(0.0);
+                picker.scroll = picker.scroll.min(max);
+                self.picker_reveal();
+                self.request_redraw();
+            }
+            PickerPart::ToggleSearchTypes => {
+                let p = &mut self.overlays.picker;
+                p.type_menu = if p.type_menu.is_some() {
+                    None
+                } else {
+                    Picker::TYPES.iter().position(|kind| *kind == p.search_type)
+                };
+            }
+            PickerPart::SearchType(kind) => {
+                self.overlays.picker.search_type = kind;
+                self.overlays.picker.type_menu = None;
                 self.picker_refresh();
             }
             PickerPart::ToggleFolderDropdown => {
@@ -511,6 +569,7 @@ impl App {
             && !self.picker_lists_commands()
             && !self.picker_lists_symbols()
             && !text.trim_start().starts_with(':')
+            && !p.literal_body()
             && text.contains('#')
     }
 
@@ -539,6 +598,7 @@ impl App {
             || picker.places.is_some()
             || !picker.is_search()
             || picker.folder_dropdown_open
+            || picker.type_menu.is_some()
             || self.picker_lists_symbols()
         {
             return None;
@@ -546,7 +606,7 @@ impl App {
         let parts = picker_parts(self, self.picker_rect());
         let list = parts.list;
         let len = picker.hits.len();
-        let content = len as f32 * parts.row_height;
+        let content = parts.extent(len);
         (content > list.h).then_some((list, content))
     }
 
@@ -563,11 +623,20 @@ impl App {
 
     /// 按输入框中的文字重新生成结果列表，每次键入都调用。
     pub(in crate::app) fn picker_refresh(&mut self) {
+        self.reset_body_delay();
+        self.refresh_with_pin(None);
+    }
+
+    fn refresh_with_pin(&mut self, pin: Option<QuickHit>) {
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
         self.overlays.picker.recent = 0;
         self.overlays.picker.armed_confirm = None;
         self.overlays.picker.quick.clear();
+        self.overlays.picker.quick_pin = pin;
+        self.overlays.picker.body_search = None;
+        self.overlays.picker.waiting_for_index = None;
+        self.overlays.picker.sections.clear();
         if self.overlays.picker.property.is_some() {
             self.refresh_property_picker();
             return;
@@ -633,7 +702,7 @@ impl App {
         }
 
         let input_text = self.overlays.picker.input.text().to_owned();
-        let (query, goto) = split_goto(&input_text);
+        let (query, goto) = self.overlays.picker.search_query(&input_text);
         self.overlays.picker.goto = goto.map(str::to_owned);
 
         // 只写了 `:行` 时在当前文件内跳转，不列出结果。
@@ -656,6 +725,14 @@ impl App {
         }
 
         self.refresh_quick_open(query);
+    }
+
+    pub(crate) fn search_preview_area(&self, parts: &PickerParts) -> Option<Rect> {
+        let picker = &self.overlays.picker;
+        if !self.product_search_shows_filters() || picker.quick.is_empty() {
+            return None;
+        }
+        parts.search_preview_area()
     }
 
     /// 是否应显示「正在索引文件…」：首次建立文件表且还没有可列出的文件时为 `true`。
@@ -708,8 +785,10 @@ impl App {
     pub(in crate::app) fn picker_indexed(&mut self) {
         // 结果下标只对旧表有效，换表之前先按旧表取出选中项的路径。
         let p = &self.overlays.picker;
-        let selected = p.quick_hit(p.selected);
-        let file = p.quick_file(p.selected).and_then(|i| p.index.absolute(i));
+        let selected = p.pinned_hit();
+        let file = selected
+            .and_then(QuickHit::file)
+            .and_then(|i| p.index.absolute(i));
         if !self.overlays.picker.index.poll() {
             return;
         }
@@ -733,20 +812,14 @@ impl App {
     /// 后台索引到达时，已移到的行跟随目标，默认首行则跟随新的排序。
     pub(super) fn refresh_indexed_hits(&mut self, wanted: Option<QuickHit>) {
         let picker = &self.overlays.picker;
-        let moved = picker.selected > 0;
         let scroll = picker.scroll;
-        self.picker_refresh();
-        if moved
-            && let Some(at) = wanted.and_then(|target| {
-                self.overlays
-                    .picker
-                    .quick_hits()
-                    .position(|hit| hit == target)
-            })
-        {
-            self.overlays.picker.selected = at;
-            self.overlays.picker.scroll = scroll;
+        self.refresh_with_pin(wanted);
+        let picker = &mut self.overlays.picker;
+        if wanted.is_some() && !picker.pin_missing() {
+            picker.scroll = scroll;
             self.picker_reveal();
+        } else if !picker.body_search_pending() && picker.notebook_cache.response.is_none() {
+            picker.quick_pin = None;
         }
     }
 
@@ -781,7 +854,7 @@ impl App {
             false,
             |_| false,
         ) {
-            self.overlays.picker.selected = next;
+            self.overlays.picker.select_quick_row(next);
         }
 
         self.picker_reveal();
@@ -803,11 +876,12 @@ impl App {
             return;
         }
 
-        let top = self.overlays.picker.selected as f32 * parts.row_height;
+        let row = self.overlays.picker.selected;
+        let top = parts.extent(row);
         self.overlays.picker.scroll = scroll_to_show(
             self.overlays.picker.scroll,
             top,
-            top + parts.row_height,
+            parts.extent(row + 1),
             height,
         );
     }
@@ -819,6 +893,66 @@ impl App {
                 app.goto_line(&goto);
             }
         });
+    }
+
+    fn open_search_result(
+        &mut self,
+        file: &Path,
+        goto: Option<String>,
+        passage: Option<plinth_preview::markdown::SearchPassage>,
+    ) {
+        let Some(passage) = passage.filter(|_| goto.is_none()) else {
+            self.open_file_at(file, goto);
+            return;
+        };
+        self.open_path_then(file, move |app| {
+            let Some(doc) = app.editor.active() else {
+                return;
+            };
+            let Some(rope) = doc.text().rope().cloned() else {
+                return;
+            };
+            let (send, reply) = std::sync::mpsc::channel();
+            app.overlays.picker.passage_jump = Some(PassageJump {
+                id: doc.id,
+                revision: doc.revision,
+                selection: doc.selection,
+                path: doc.path.clone(),
+                reply,
+            });
+            // A rope snapshot is cheap to clone. Re-parse visible Markdown off the UI
+            // thread so front matter, image paths and earlier hidden links cannot steal the jump.
+            app.spawn_then(UserEvent::QuickPassageLocated, move || {
+                let end = rope.byte_to_char(
+                    rope.len_bytes()
+                        .min(super::note_search::PER_NOTE as usize * 3),
+                );
+                let source = rope.slice(..end).to_string();
+                let _ = send.send(passage.source_line(&source));
+            });
+        });
+    }
+
+    pub(in crate::app) fn poll_passage_jump(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(jump) = self.overlays.picker.passage_jump.take() else {
+            return;
+        };
+        match jump.reply.try_recv() {
+            Err(TryRecvError::Empty) => self.overlays.picker.passage_jump = Some(jump),
+            Ok(Some(line))
+                if self.editor.active().is_some_and(|doc| {
+                    doc.id == jump.id
+                        && doc.revision == jump.revision
+                        && doc.selection == jump.selection
+                        && doc.path == jump.path
+                }) && !self.overlays.picker.open =>
+            {
+                self.jump_to_with_pulse(line, 0, 0);
+                self.request_redraw();
+            }
+            _ => {}
+        }
     }
 
     /// 确认选中项。
@@ -887,7 +1021,9 @@ impl App {
             return;
         }
         let input = self.overlays.picker.input.text().trim();
-        if self.overlays.picker.filter != PickerFilter::Recent {
+        if self.overlays.picker.filter != PickerFilter::Recent
+            && !self.overlays.picker.literal_body()
+        {
             let (path, goto) = split_goto(input);
             let direct = absolute_picker_path(input)
                 .filter(|p| self.may_be_file(p))
@@ -997,7 +1133,23 @@ pub(crate) fn picker_parts(app: &App, card: Rect) -> PickerParts {
         let recent = app
             .quick_open_recents()
             .then_some(app.overlays.picker.hits.len());
-        PickerParts::search_dialog(card, app.product_search_shows_filters(), recent)
+        let mut parts =
+            PickerParts::search_dialog(card, app.product_search_shows_filters(), recent);
+        let picker = &app.overlays.picker;
+        if app.state.quick_search_preview
+            && let Some(preview) = app.search_preview_area(&parts)
+        {
+            if preview.x > parts.list.x {
+                parts.list.w = preview.x - parts.list.x;
+            } else {
+                parts.list.h -= preview.h;
+            }
+            parts.preview = Some(preview);
+        }
+        for (at, section) in parts.sections.iter_mut().zip(&picker.sections) {
+            *at = section.row;
+        }
+        parts
     } else {
         PickerParts {
             row_height: app.compact_picker_row_height(),
@@ -1031,6 +1183,47 @@ pub(in crate::app) enum PickerMode {
 }
 
 impl Picker {
+    // An intermediate filename-only page may lack the selected body hit.
+    // Never promote its temporary first row to a user selection.
+    pub(super) fn pinned_hit(&self) -> Option<QuickHit> {
+        self.quick_pin.or_else(|| {
+            (self.selected > 0)
+                .then(|| self.quick_hit(self.selected))
+                .flatten()
+        })
+    }
+
+    fn pin_missing(&self) -> bool {
+        self.quick_pin.is_some() && self.quick_pin != self.quick_hit(self.selected)
+    }
+
+    pub(in crate::app) fn select_quick_row(&mut self, row: usize) {
+        self.selected = row;
+        self.quick_pin = self.quick_hit(row);
+    }
+
+    pub(crate) fn literal_body(&self) -> bool {
+        self.search_field == SearchField::Body
+    }
+
+    fn search_query<'a>(&self, input: &'a str) -> (&'a str, Option<&'a str>) {
+        if self.literal_body() {
+            (input, None)
+        } else {
+            split_goto(input)
+        }
+    }
+
+    pub(super) fn cancel_body_search(&mut self) {
+        self.body_due = None;
+        self.body_search = None;
+        self.waiting_for_index = None;
+    }
+
+    pub(crate) fn body_search_pending(&self) -> bool {
+        self.body_due.is_some() || self.body_search.is_some()
+    }
+
     pub(crate) fn is_search(&self) -> bool {
         matches!(self.mode, PickerMode::Search)
     }
@@ -1064,6 +1257,7 @@ impl Picker {
 
 /// 快速打开面板与位置浮窗的状态：文件索引、查询、结果列表，以及符号、位置、分支等列表模式。
 pub struct Picker {
+    passage_jump: Option<PassageJump>,
     /// 工作区中各文件的路径与匹配用的索引。
     pub(crate) index: FileIndex,
     /// 快速打开面板是否打开。
@@ -1078,12 +1272,18 @@ pub struct Picker {
     /// 当前列表的行下标。普通快速搜索指向 quick，其他专用列表仍使用各自的索引。
     pub(crate) hits: Vec<usize>,
     quick: Vec<quick::QuickRow>,
+    quick_pin: Option<QuickHit>,
+    body_due: Option<Instant>,
+    body_search: Option<quick::PendingBody>,
+    waiting_for_index: Option<quick::WaitingForIndex>,
     /// 本次搜索的最近项目快照。
     pub(crate) locations: Vec<Recent<PathBuf>>,
     /// 危险操作二次回车确认已解锁的行号。
     pub(crate) armed_confirm: Option<usize>,
-    /// 产品化搜索对话框：是否仅搜索文档标题/文件名。
-    pub(crate) title_only: bool,
+    pub(crate) search_field: SearchField,
+    pub(crate) search_type: Option<SearchGroup>,
+    pub(crate) type_menu: Option<usize>,
+    pub(crate) sections: Vec<SearchSection>,
     /// 产品化搜索对话框：选定的子文件夹范围（相对路径，正斜杠分隔）。
     pub(crate) scope_folder: Option<String>,
     /// 产品化搜索对话框：子文件夹筛选气泡是否处于展开状态。
@@ -1150,9 +1350,17 @@ impl Default for Picker {
             property: None,
             hits: Vec::new(),
             quick: Vec::new(),
+            quick_pin: None,
+            body_due: None,
+            body_search: None,
+            waiting_for_index: None,
+            passage_jump: None,
             locations: Vec::new(),
             armed_confirm: None,
-            title_only: false,
+            search_field: SearchField::All,
+            search_type: None,
+            type_menu: None,
+            sections: Vec::new(),
             scope_folder: None,
             folder_dropdown_open: false,
             folder_query: TextField::default(),
@@ -1180,4 +1388,12 @@ impl Default for Picker {
             places_out: None,
         }
     }
+}
+
+struct PassageJump {
+    id: DocumentId,
+    revision: u64,
+    selection: plinth_core::Selection,
+    path: Option<PathBuf>,
+    reply: std::sync::mpsc::Receiver<Option<usize>>,
 }

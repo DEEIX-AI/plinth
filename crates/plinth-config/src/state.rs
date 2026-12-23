@@ -111,6 +111,8 @@ pub struct State {
     /// `"split"`（分栏）或 `"preview"`（只看预览），没有记录的种类显示源代码。记录用户最近一次
     /// 在标签栏右端为该类文件选择的方式，下次启动沿用。
     pub preview_modes: BTreeMap<String, String>,
+    /// 快速搜索是否展开正文预览。只由用户切换，窗口过窄不改偏好。
+    pub quick_search_preview: bool,
     /// 上次关闭的普通窗口的大小和位置；没有记录时为 `None`。
     pub window: Option<WindowFrame>,
     /// 由外部文件打开的独立文档窗口，单独记住它的大小和位置。
@@ -697,6 +699,10 @@ impl State {
             .filter(|v| !v.is_empty())
             .map(str::to_owned);
         state.preview_modes = preview_modes(root.get("previewMode"));
+        state.quick_search_preview = root
+            .get("quickSearchPreview")
+            .and_then(Json::as_bool)
+            .unwrap_or(false);
         for path in paths(root.get("otherWindows")) {
             if !state.others.contains(&path) && state.others.len() < MAX_SESSIONS {
                 state.others.push(path);
@@ -928,6 +934,9 @@ impl State {
         }
         if let Some(width) = self.panel_width {
             fields.push(("panelWidth", Json::Number(f64::from(width))));
+        }
+        if self.quick_search_preview {
+            fields.push(("quickSearchPreview", Json::Bool(true)));
         }
         if !self.preview_modes.is_empty() {
             let modes = self.preview_modes.iter();

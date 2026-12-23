@@ -116,18 +116,14 @@ fn folding_from_keys_the_gutter_and_the_dots() {
     app.run(Command::Undo);
     assert_eq!(folded(&app), [(3, 63)]);
 
-    // 滚动位置按显示行计算：滚动到底时，最后一行位于编辑区高度的 60% 处，下方留出 40% 空白；
-    // 折叠后内容能在一屏内显示时不滚动。
+    // 滚动位置按显示行计算：末行进入底部 40% 留白区后即可向上滚动，滚到底时最后一行位于
+    // 编辑区高度的 60% 处，下方留出 40% 空白；折叠后尚未进入留白区时不滚动。
     app.editor.active_mut().unwrap().scroll_line = 1000.0;
     app.clamp_scroll();
     let doc = app.editor.active().unwrap();
     let view = f64::from(app.scroll_track().h / app.fonts.line_height);
     let rows = doc.row_count() as f64;
-    let expected = if rows <= view {
-        0.0
-    } else {
-        rows - view * (1.0 - f64::from(crate::layout::OVERSCROLL))
-    };
+    let expected = (rows - view * (1.0 - f64::from(crate::layout::OVERSCROLL))).max(0.0);
     assert!((doc.scroll_line - expected).abs() < 1e-3);
 
     crate::app::snapshot::restore_default_keys();

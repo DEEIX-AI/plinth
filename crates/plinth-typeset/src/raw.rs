@@ -934,7 +934,16 @@ impl Cx<'_, '_> {
                 continue;
             }
             let (line_height, line_first_baseline) = if fence {
-                let flow = self.layout_fence_line(line, source, row, code_x, top, &mut out.items);
+                let fence_row = if i == 0 && has_tools {
+                    Row {
+                        room: (row.room - 34.0).max(row.size),
+                        ..row
+                    }
+                } else {
+                    row
+                };
+                let flow =
+                    self.layout_fence_line(line, source, fence_row, code_x, top, &mut out.items);
                 first_baseline.get_or_insert(top + flow.first_baseline.unwrap_or(0.0));
                 (flow.height, flow.first_baseline)
             } else {
@@ -1025,6 +1034,9 @@ impl Cx<'_, '_> {
                 lang: lang.into(),
                 fence: Some(u32::try_from(leaf.start).unwrap_or(0)),
                 diagram: false,
+                editing: true,
+                label_width: 0.0,
+                slot_cy: outer_pad_y + line_h * 0.5,
             });
         }
         self.code_border(Rect::new(x, y, width, height), &mut out.items);

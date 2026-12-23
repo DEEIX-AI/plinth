@@ -517,11 +517,7 @@ impl App {
         if self.notebook_sidebar()
             && l.tree.contains(x, y)
             && let Some(row) = row
-            && let Some(entry) = self
-                .editor
-                .workspace
-                .as_ref()
-                .and_then(|ws| ws.rows().get(row))
+            && let Some(entry) = self.sidebar_tree().and_then(|ws| ws.rows().get(row))
             && entry.kind == plinth_editor::EntryKind::Dir
         {
             let columns = self.tree_columns(l.tree.x, entry.depth + self.tree_depth_offset());

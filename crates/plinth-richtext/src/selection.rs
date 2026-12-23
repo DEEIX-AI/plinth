@@ -59,6 +59,13 @@ impl<D: Copy + Eq> LiveDrag<D> {
 
     /// 按当前拖动落点 `target` 与起始 `origin` 合成向前后扩展的新选区。
     pub fn extend_to(&self, target: SelectionTarget) -> Selection {
+        // 从图片起拖时原点已覆盖整张图片。反向拖动也保留图片，轻微抖动不取消选区。
+        if self.unit == SelectionUnit::Character && !self.origin.is_empty() {
+            if target.position < self.origin.anchor {
+                return Selection::new(self.origin.head, target.position);
+            }
+            return Selection::new(self.origin.anchor, self.origin.head.max(target.position));
+        }
         if self.unit != SelectionUnit::Character && target.position < self.origin.anchor {
             Selection::new(self.origin.head, target.selection.anchor)
         } else {

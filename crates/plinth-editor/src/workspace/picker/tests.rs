@@ -436,6 +436,9 @@ fn character_index_keeps_all_brute_force_matches_including_typos_and_polyphones(
         "xyz/女儿.md",
         "图文/Meeting Notes.md",
         "z/README",
+        "归档/ＩＣＯＮ 设计.md",
+        "归档/Wi-Fi 设置.md",
+        "归档/It’s hard.md",
     ];
     let files: Vec<_> = sample.into_iter().cycle().take(137).collect();
     let mut idx = index(&files);
@@ -457,6 +460,10 @@ fn character_index_keeps_all_brute_force_matches_including_typos_and_polyphones(
         "md",
         "src",
         "meetingnotes",
+        "icon",
+        "ＩＣＯ",
+        "wifi",
+        "it's hard",
         "归档 cs",
         "hyjy.md",
         "plinth.md",
@@ -469,5 +476,174 @@ fn character_index_keeps_all_brute_force_matches_including_typos_and_polyphones(
         let mut fast = idx.search(query);
         fast.sort_unstable();
         assert_eq!(fast, slow, "{query}");
+    }
+}
+
+#[test]
+fn label_filter_preserves_fuzzy_pinyin_and_typo_matches() {
+    for (query, label) in [
+        ("tb", "Tahoe 的图标令人难评"),
+        ("tubiao", "图标设计"),
+        ("Orchrad", "Orchard"),
+        ("applex", "apple"),
+        ("pgcdsj", "苹果菜单设计"),
+        ("Vue.js", "Vue.js"),
+        ("菜单 Tahoe", "Tahoe 菜单"),
+        ("icon", "界面 ＩＣＯＮ"),
+        ("ＩＣＯ", "Application icons"),
+        ("It’s", "It's hard"),
+        ("wifi", "关于 Wi-Fi 设置"),
+    ] {
+        let mut q = QuickQuery::new(query);
+        assert!(q.score(label).is_some(), "{query}");
+        assert!(q.may_match(QuickLetters::new(label)), "{query}");
+        let mut other = q.fork();
+        assert_eq!(other.score(label), q.score(label));
+        assert_eq!(other.positions(), q.positions());
+    }
+    assert!(!QuickQuery::new("tb").may_match(QuickLetters::new("苹果")));
+}
+
+// Keep the library independent of H1, aliases and body ranking.
+#[test]
+fn quick_search_recovers_names_from_remembered_words() {
+    let mut files = index(&[
+        "It's hard to justify Tahoe icons.md",
+        "Apple Silicon.md",
+        "Silicon Valley.md",
+        "Lexicon.md",
+        "Emoticons.md",
+        "Icon notes.md",
+        "Application icons.md",
+        "Tahoe 的图标令人难评.md",
+        "Wi-Fi 设置.md",
+        "Vue.js.md",
+        "v1.2 记录.md",
+        "Orchard.md",
+    ]);
+    let cases = [
+        ("icon", "Tahoe icons", 0, 3),
+        ("ico", "Tahoe icons", 0, 3),
+        ("ＩＣＯ", "Tahoe icons", 0, 3),
+        ("It’s hard", "It's hard", 0, 1),
+        ("wifi", "Wi-Fi", 8, 1),
+        ("tb", "图标", 7, 1),
+        ("tubiao", "图标", 7, 1),
+        ("Orchrad", "Orchard", 11, 1),
+        ("Tahoe 图标", "图标令人", 7, 1),
+        ("Vue.js", "Vue.js", 9, 1),
+        ("v1.2", "v1.2 记录", 10, 1),
+        ("silicon", "Silicon Valley", 2, 1),
+        ("lexic", "Lexicon", 3, 1),
+        ("EMOTICONS", "Emoticons", 4, 1),
+        ("icon notes", "Icon notes", 5, 1),
+        ("icons", "Application icons", 6, 3),
+    ];
+    let mut failures = Vec::new();
+    for (text, control, target, limit) in cases {
+        let hits = files.search(control);
+        assert_eq!(hits.first(), Some(&target), "control: {control}");
+        let hits = files.search(text);
+        if !hits.iter().take(limit).any(|&i| i == target) {
+            failures.push((text, hits.iter().position(|&i| i == target).map(|i| i + 1)));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn quick_search_prefers_word_starts_without_losing_infix_matches() {
+    let mut files = index(&[
+        "Lexicon.md",
+        "icon.md",
+        "Icon notes.md",
+        "Lexicon icons.md",
+        "icons/very_long-title-icon.md",
+        "Apple Silicon.md",
+    ]);
+    assert_eq!(files.search("icon"), [1, 2, 3, 4, 0, 5]);
+    assert_eq!(files.matched("icon", 3), [8, 9, 10, 11]);
+    assert_eq!(files.matched("ic", 3), [3, 4]);
+    let mut paths: Vec<_> = (0..=MAX_RESULTS)
+        .map(|i| format!("Lexicon {i}.md"))
+        .collect();
+    paths.push("A long title with icons.md".to_owned());
+    let mut many = index(&paths.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(many.search("icon")[0], MAX_RESULTS + 1);
+}
+
+#[test]
+fn quick_search_preserves_original_offsets_and_literal_punctuation() {
+    let mut files = index(&[
+        "归档/ＩＣＯＮ 笔记.md",
+        "归档/It’s hard.md",
+        "归档/Wi-Fi 设置.md",
+        "WiFi setup.md",
+        "C.md",
+        "C#.md",
+        "C++.md",
+        "Vuejs.md",
+        "Vue.js.md",
+        "v12.md",
+        "v1.2.md",
+        "archive/Wi-Fiction.md",
+        "about Wi--Fi.md",
+        "wireless Wi.Fi.md",
+    ]);
+    assert_eq!(files.search("icon"), [0]);
+    assert_eq!(files.matched("icon", 0), [3, 4, 5, 6]);
+    assert_eq!(files.matched("it's", 1), [3, 4, 5, 6]);
+    assert_eq!(files.search("wifi"), [3, 2]);
+    assert_eq!(files.matched("wifi", 2), [3, 4, 6, 7]);
+    assert_eq!(files.matched("Wi-Fi", 2), [3, 4, 5, 6, 7]);
+    for (text, expected) in [("C#", 5), ("C++", 6), ("Vue.js", 8), ("v1.2", 10)] {
+        assert_eq!(files.search(text), [expected], "{text}");
+    }
+}
+
+#[test]
+fn quick_search_garden_holdouts() {
+    for (query, names, k) in [
+        (
+            "port",
+            &[
+                "A guide to Port forwarding.md",
+                "Airport.md",
+                "Teleport.md",
+                "Report.md",
+            ][..],
+            1,
+        ),
+        (
+            "ＭＡＣ",
+            &["Mac tips.md", "Machine.md", "Macaron.md", "Emacs.md"],
+            3,
+        ),
+        (
+            "We’re",
+            &["We're writing.md", "Werewolves.md", "Where.md"],
+            1,
+        ),
+        ("email", &["E-mail 写作.md", "mail.md", "emulate.md"], 1),
+        (
+            "zsk",
+            &["知识库.md", "知识.md", "资料库.md", "知识卡片.md"],
+            3,
+        ),
+        (
+            "v2.0",
+            &["API v2.0.md", "API v20.md", "API v2.md", "API v1.0.md"],
+            1,
+        ),
+    ] {
+        let mut files = index(names);
+        assert_eq!(
+            files.search(names[0].trim_end_matches(".md")).first(),
+            Some(&0)
+        );
+        assert!(
+            files.search(query).iter().take(k).any(|&i| i == 0),
+            "{query}"
+        );
     }
 }

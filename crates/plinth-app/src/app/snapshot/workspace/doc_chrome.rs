@@ -268,6 +268,76 @@ fn reused_standalone_window_honors_hidden_workspace_sidebar() {
 }
 
 #[test]
+fn reopening_a_closed_workspace_window_restores_sidebar_without_animation() {
+    use std::time::Duration;
+
+    let dir = plinth_config::files::canonicalize(sample_folder("reopen-sidebar-motion")).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+    let other_dir =
+        plinth_config::files::canonicalize(sample_folder("reopen-sidebar-folderless")).unwrap();
+    let stray = other_dir.join("stray.md");
+    std::fs::write(&stray, "# Stray\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
+    app.config.startup_behavior = Some(plinth_config::StartupBehavior::RestoreFilesAndFolders);
+    app.open_folder_now(&dir);
+    app.open_path(&note);
+    assert!(app.sidebar_open());
+    paint(&mut app);
+    assert!(app.tabs.known.is_some());
+
+    // 若 show_window 先于目录恢复执行，folderless_session 会抢占编辑器文档并打断工作区恢复。
+    app.state.folderless_session = Some(plinth_config::Session {
+        tabs: vec![plinth_config::Tab::File(stray)],
+        active: Some(0),
+        ..Default::default()
+    });
+    app.panels.sidebar.motion = Some(SidebarMotion {
+        from: 0.0,
+        clock: Clock::frozen(Duration::from_millis(100), SIDEBAR_ANIMATION),
+    });
+
+    app.request_close(CloseRequest::CloseWindow);
+    assert!(app.window.hidden);
+    assert!(!app.animation_clock_allowed());
+    assert!(app.panels.sidebar.motion.is_none());
+    assert!(app.tabs.known.is_none());
+
+    app.reopen_window();
+    paint(&mut app);
+    assert!(!app.window.hidden);
+    assert!(app.animation_clock_allowed());
+    assert_eq!(app.editor.root(), Some(dir.as_path()));
+    assert!(app.sidebar_open());
+    assert!(app.panels.sidebar.motion.is_none());
+    assert_eq!(app.sidebar_shown(), 1.0);
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(note.as_path())
+    );
+
+    // 侧边栏处于收起状态时关窗重开，同样直接保持收起且不播放动画。
+    app.set_sidebar(false);
+    paint(&mut app);
+    assert!(!app.sidebar_open());
+    app.request_close(CloseRequest::CloseWindow);
+    assert!(app.window.hidden);
+
+    app.reopen_window();
+    paint(&mut app);
+    assert!(!app.window.hidden);
+    assert!(!app.sidebar_open());
+    assert!(app.panels.sidebar.motion.is_none());
+    assert_eq!(app.sidebar_shown(), 0.0);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&other_dir);
+}
+
+#[test]
 fn doc_more_text_width_submenu_matches_settings_content_width_segments() {
     use crate::app::input::context_menu::{MenuEntry, MenuTarget};
     use crate::layout::Setting;
@@ -384,6 +454,14 @@ fn writing_window_browses_siblings_without_registering_a_workspace() {
     press(&mut app, button);
     app.wait_for_markdown();
     shoot(&mut app, "file-parent");
+    assert!(app.notebook_sidebar());
+    assert!(app.panels.sidebar.navigation.folder_menu.w > 0.0);
+    assert!(app.panels.sidebar.navigation.search.w > 0.0);
+    assert!(app.panels.sidebar.navigation.new_menu.w > 0.0);
+    assert!(app.panels.sidebar.navigation.explorer_bar.h > 0.0);
+    assert!(app.panels.sidebar.navigation.view_mode.w > 0.0);
+    assert!(app.panels.sidebar.navigation.settings.w > 0.0);
+    assert_eq!(app.panels.sidebar.navigation.open_folder.w, 0.0);
     assert!(app.layout.tree.h > 0.0);
     assert_eq!(app.sidebar_tree().unwrap().root, dir);
     assert_eq!(
@@ -412,6 +490,57 @@ fn writing_window_browses_siblings_without_registering_a_workspace() {
     );
     select(&mut app, "周末计划.md");
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&other));
+    // 独立窗口文件树右键菜单：隐藏会写会话的置顶项，禁用依赖工作区状态的条目，保留改名等可用项。
+    fn find_item(
+        entries: &[crate::app::input::context_menu::MenuEntry],
+        target: MenuCommand,
+    ) -> Option<bool> {
+        use crate::app::input::context_menu::MenuEntry;
+        for entry in entries {
+            match entry {
+                MenuEntry::Item(cmd, enabled) if *cmd == target => return Some(*enabled),
+                MenuEntry::Submenu(_, _, children) => {
+                    if let Some(enabled) = find_item(children, target) {
+                        return Some(enabled);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    let entries = app.tree_menu_entries(Some(&other));
+    assert_eq!(find_item(&entries, MenuCommand::Rename), Some(true));
+    assert_eq!(find_item(&entries, MenuCommand::TreePinNote(true)), None);
+    assert_eq!(find_item(&entries, MenuCommand::TreePinNote(false)), None);
+    for disabled in [
+        MenuCommand::Delete,
+        MenuCommand::Cut,
+        MenuCommand::TreeMoveTo,
+        MenuCommand::TreeDuplicateNote,
+    ] {
+        assert_eq!(
+            find_item(&entries, disabled),
+            Some(false),
+            "{disabled:?} should be disabled in standalone sidebar"
+        );
+    }
+    // 切换平铺列表 / 文件树与默认工作区侧栏一致。
+    let view_mode = app.panels.sidebar.navigation.view_mode;
+    press(&mut app, view_mode);
+    paint(&mut app);
+    assert_eq!(
+        app.panels.sidebar.file_mode,
+        crate::app::workspace::SidebarFileMode::FlatList
+    );
+    assert!(!app.panels.sidebar.flat_notes.items.is_empty());
+    let view_mode = app.panels.sidebar.navigation.view_mode;
+    press(&mut app, view_mode);
+    paint(&mut app);
+    assert_eq!(
+        app.panels.sidebar.file_mode,
+        crate::app::workspace::SidebarFileMode::Tree
+    );
     app.save_session();
     assert!(app.state.session_for(&dir).is_none());
     assert!(app.state.last.is_none());

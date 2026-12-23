@@ -9,6 +9,8 @@ use plinth_richtext::{
 
 use super::*;
 
+use super::source_drawer::ImageSourceDelete;
+
 /// 将 `winit` 按键转换为内核平台无关按键表示。
 pub(super) fn to_live_key(key: &Key) -> Option<LiveKey> {
     match key {
@@ -68,7 +70,112 @@ impl App {
         }
     }
 
-    /// 实时 Markdown 模式下的两段式全选：首次选中当前块（段落、单元格或代码块正文），
+    /// 光标在图片源码框中时，局部编辑范围只包含这张图的标记。
+    fn focused_image_source(&self) -> Option<plinth_core::Selection> {
+        let drawer = self.preview.markdown.source_drawer.as_ref()?;
+        if drawer.kind != plinth_typeset::SourceBlockKind::Image || !self.caret_in_source_drawer() {
+            return None;
+        }
+        let rope = self.editor.active()?.text().rope()?;
+        Some(plinth_core::Selection::new(
+            rope.try_byte_to_char(drawer.range.start).ok()?,
+            rope.try_byte_to_char(drawer.range.end).ok()?,
+        ))
+    }
+
+    /// 光标在图片源码框中时，将单字符、按词和删至行首等删除命令限制在当前图片标记内，
+    /// 避免越界删掉列表前缀或紧邻正文。
+    pub(in crate::app) fn image_source_delete(
+        &self,
+        command: &plinth_editor::Command,
+        tab_width: usize,
+    ) -> ImageSourceDelete {
+        use plinth_core::Lines as _;
+        use plinth_editor::Command;
+        if !matches!(
+            command,
+            Command::Backspace { .. } | Command::Delete { .. } | Command::DeleteToLineStart
+        ) {
+            return ImageSourceDelete::PassThrough;
+        }
+        let Some(image) = self.focused_image_source() else {
+            return ImageSourceDelete::PassThrough;
+        };
+        let Some(doc) = self.editor.active() else {
+            return ImageSourceDelete::PassThrough;
+        };
+        if doc.has_cursors() || !doc.selection.is_empty() {
+            return ImageSourceDelete::PassThrough;
+        }
+        let head = doc.selection.head;
+        let text = doc.text();
+        let clamped_range = match *command {
+            Command::Backspace { word: false } => {
+                if head <= image.from() {
+                    return ImageSourceDelete::Consume;
+                }
+                if head == image.to() {
+                    // 避免 `delete_pair` 在右边界越过图片源码删到后续正文。
+                    let from = plinth_core::movement::prev_grapheme(text, head).max(image.from());
+                    if from >= head {
+                        return ImageSourceDelete::Consume;
+                    }
+                    from..head
+                } else {
+                    return ImageSourceDelete::PassThrough;
+                }
+            }
+            Command::Backspace { word: true } => {
+                if head <= image.from() {
+                    return ImageSourceDelete::Consume;
+                }
+                let from = plinth_core::movement::prev_word(text, head).max(image.from());
+                if from >= head {
+                    return ImageSourceDelete::Consume;
+                }
+                from..head
+            }
+            Command::Delete { word: false } => {
+                if head >= image.to() {
+                    return ImageSourceDelete::Consume;
+                }
+                return ImageSourceDelete::PassThrough;
+            }
+            Command::Delete { word: true } => {
+                if head >= image.to() {
+                    return ImageSourceDelete::Consume;
+                }
+                let to = plinth_core::movement::next_word(text, head).min(image.to());
+                if to <= head {
+                    return ImageSourceDelete::Consume;
+                }
+                head..to
+            }
+            Command::DeleteToLineStart => {
+                if head <= image.from() {
+                    return ImageSourceDelete::Consume;
+                }
+                let line_start = text.line_start(text.line_of(head));
+                let from = if head == line_start {
+                    plinth_core::movement::prev_grapheme(text, head)
+                } else {
+                    line_start
+                }
+                .max(image.from());
+                if from >= head {
+                    return ImageSourceDelete::Consume;
+                }
+                from..head
+            }
+            _ => return ImageSourceDelete::PassThrough,
+        };
+        match doc.transaction_with_range(command, tab_width, clamped_range) {
+            Some(tx) => ImageSourceDelete::Apply(tx),
+            None => ImageSourceDelete::Consume,
+        }
+    }
+
+    /// 实时 Markdown 模式下的两段式全选：首次选中当前块（图片源码、段落、单元格或代码块正文），
     /// 再次触发或无局部选区时选中整篇正文（跳过隐藏的属性头）。
     pub(crate) fn live_select_all(&mut self) -> bool {
         if !self.markdown_live() {
@@ -76,6 +183,7 @@ impl App {
         }
         self.parse_markdown_inline();
         let body_start_char = self.property_body_start().unwrap_or(0);
+        let image = self.focused_image_source();
         let leaf = self.live_leaf();
         let Some(doc) = self.editor.active_mut() else {
             return false;
@@ -83,8 +191,16 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        let next =
-            plinth_richtext::plan_select_all(rope, leaf.as_ref(), doc.selection, body_start_char);
+        let next = match image {
+            Some(range) if doc.selection.range() != range.range() => range,
+            Some(_) => plinth_richtext::plan_select_all(rope, None, doc.selection, body_start_char),
+            None => plinth_richtext::plan_select_all(
+                rope,
+                leaf.as_ref(),
+                doc.selection,
+                body_start_char,
+            ),
+        };
         doc.goal_cell = None;
         doc.collapse_selections();
         doc.selection = next;

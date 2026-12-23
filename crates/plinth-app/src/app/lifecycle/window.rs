@@ -139,13 +139,14 @@ impl App {
     /// 标签和未保存的内容都恢复；目录已不存在或开在别的窗口里时只显示开始页。
     pub(in crate::app) fn reopen_window(&mut self) {
         let folder = self.window.reopen_folder.take();
-        self.show_window();
         if let Some(folder) = folder
             && self.editor.root().is_none()
             && plinth_backend::fs::is_dir(&folder)
         {
             self.switch_folder(&folder);
+            self.panels.sidebar.motion = None;
         }
+        self.show_window();
     }
 
     /// 隐藏窗口（macOS 上关闭窗口时）：应用留在程序坞中，点击图标时由 [`App::show_window`]
@@ -155,6 +156,9 @@ impl App {
             window.set_visible(false);
         }
         self.window.hidden = true;
+        self.panels.sidebar.motion = None;
+        self.tabs.known = None;
+        self.tabs.opening.clear();
         // 最后一个窗口可能留在程序坞等待重开，隐藏时就释放屏幕监听和刷新线程。
         #[cfg(target_os = "macos")]
         {

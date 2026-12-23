@@ -6,7 +6,7 @@
 mod fuzzy;
 mod scan;
 
-pub use fuzzy::{MatchKind, MatchRank, QuickQuery};
+pub use fuzzy::{MatchKind, MatchRank, QuickLetters, QuickQuery};
 use scan::*;
 
 use std::collections::{HashMap, HashSet};
@@ -20,6 +20,9 @@ use crate::background;
 use crate::workspace::tree::walker;
 use crate::workspace::tree::{HIDDEN, folder_prefixes, is_listed_file};
 use crate::workspace::watch::Changes;
+
+/// 按匹配质量排序的文件表下标。
+pub type RankedFiles = Vec<(MatchRank, usize)>;
 
 /// 索引收录的最大文件数（个，经验值）。
 ///
@@ -497,6 +500,26 @@ impl FileIndex {
         self.receiver.is_none()
     }
 
+    /// Share immutable file data with a search worker without copying the live
+    /// watcher, its queue or the cancellation guard.
+    pub fn search_snapshot(&self) -> Self {
+        Self {
+            root: self.root.clone(),
+            extra: Arc::clone(&self.extra),
+            files: Arc::clone(&self.files),
+            excludes: self.excludes.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// A search result contains file indices valid only for this exact table and scope.
+    pub fn same_search_snapshot(&self, snapshot: &Self) -> bool {
+        Arc::ptr_eq(&self.files, &snapshot.files)
+            && self.root == snapshot.root
+            && self.extra == snapshot.extra
+            && self.excludes.patterns == snapshot.excludes.patterns
+    }
+
     /// 停止后台任务（换了工作区或关闭窗口时调用）。
     pub fn cancel(&self) {
         if let Some(cancel) = &self.cancel {
@@ -567,7 +590,7 @@ impl FileIndex {
         query: &QuickQuery,
         title_only: bool,
         scope: Option<&str>,
-    ) -> Vec<(MatchRank, usize)> {
+    ) -> RankedFiles {
         self.ranked_with_recent(query, title_only, scope, &[])
     }
 
@@ -578,14 +601,27 @@ impl FileIndex {
         title_only: bool,
         scope: Option<&str>,
         recent: &[usize],
-    ) -> Vec<(MatchRank, usize)> {
+    ) -> RankedFiles {
+        self.ranked_partitions(query, title_only, scope, recent, |_| false)
+            .0
+    }
+
+    /// Rank two file classes independently so one class cannot displace all
+    /// candidates of the other before the caller merges in content matches.
+    pub fn ranked_partitions(
+        &mut self,
+        query: &QuickQuery,
+        title_only: bool,
+        scope: Option<&str>,
+        recent: &[usize],
+        secondary: impl Fn(IndexedFile<'_>) -> bool,
+    ) -> (RankedFiles, RankedFiles) {
         // 简拼和错字容错不保证追加字符后命中集递减，不能用上次的命中集过滤。
         let mut scored = fuzzy::score_all(&self.files, query, title_only, scope);
         if !self.excludes.patterns.is_empty() {
             scored.retain(|&(_, i)| self.is_allowed(i));
         }
         self.match_count = Some(scored.len());
-        let path = |i| self.files.get(i).map_or("", |f| f.path);
         let priority: HashMap<_, _> = recent
             .iter()
             .enumerate()
@@ -593,17 +629,31 @@ impl FileIndex {
             .collect();
         let recency = |i| priority.get(&i).copied().unwrap_or(usize::MAX);
         let order = |a: &(MatchRank, usize), b: &(MatchRank, usize)| {
-            a.0.cmp(&b.0)
-                .then_with(|| recency(a.1).cmp(&recency(b.1)))
-                .then_with(|| path(a.1).len().cmp(&path(b.1).len()))
-                .then_with(|| path(a.1).cmp(path(b.1)))
+            a.0.kind
+                .cmp(&b.0.kind)
+                .then_with(|| {
+                    a.0.tie_break(recency(a.1))
+                        .cmp(&b.0.tie_break(recency(b.1)))
+                })
+                .then_with(|| a.1.cmp(&b.1))
         };
-        if scored.len() > MAX_RESULTS {
-            scored.select_nth_unstable_by(MAX_RESULTS - 1, order);
-            scored.truncate(MAX_RESULTS);
+        let mut other = Vec::new();
+        scored.retain(|&hit| {
+            if self.files.get(hit.1).is_some_and(&secondary) {
+                other.push(hit);
+                false
+            } else {
+                true
+            }
+        });
+        for group in [&mut scored, &mut other] {
+            if group.len() > MAX_RESULTS {
+                group.select_nth_unstable_by(MAX_RESULTS - 1, order);
+                group.truncate(MAX_RESULTS);
+            }
+            group.sort_by(order);
         }
-        scored.sort_by(order);
-        scored
+        (scored, other)
     }
 
     /// 返回相对路径中需要高亮的字符位置，拼音匹配标出原汉字。
@@ -611,6 +661,19 @@ impl FileIndex {
         self.files
             .get(index)
             .map_or_else(Vec::new, |file| fuzzy::matched(query, file))
+    }
+
+    /// 目录下可能存在的文件下标范围。路径按忽略大小写的顺序排列，
+    /// 调用方仍需核对大小写、目录边界和当前排除规则。
+    pub fn folder_range(&self, folder: &str) -> std::ops::Range<usize> {
+        let lower_bound = |key: &str| {
+            self.files
+                .paths
+                .binary_search_by(|p| path_order(p, key))
+                .unwrap_or_else(|i| i)
+        };
+        // '/' 后的第一个字符是 '0'，两条边界包住所有带目录分隔符的路径。
+        lower_bound(&format!("{folder}/"))..lower_bound(&format!("{folder}0"))
     }
 
     /// 返回绝对路径 `path` 在文件表中的下标；不在打开的目录里或不在表中时返回 `None`。

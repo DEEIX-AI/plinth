@@ -303,9 +303,9 @@ impl App {
     pub(crate) fn pane_max(&self, target: ScrollTarget) -> f32 {
         let max = match target {
             ScrollTarget::Picker => {
-                let rows = self.overlays.picker.hits.len() as f32;
+                let rows = self.overlays.picker.hits.len();
                 let parts = picker_parts(self, self.picker_rect());
-                rows * parts.row_height - parts.list.h
+                parts.extent(rows) - parts.list.h
             }
             ScrollTarget::Tabs => self.tabs.max_scroll(),
             ScrollTarget::Outline => self.outline_max_scroll(),

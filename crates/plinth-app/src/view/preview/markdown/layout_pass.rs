@@ -508,8 +508,11 @@ pub(super) fn resolve_layout(
         let (_, tail_y, tail_h) = App::virtual_tail_caret_point(&laid);
         app.preview.markdown.height = app.preview.markdown.height.max(tail_y + tail_h + pad);
     }
-    // 可编辑的预览与编辑区相同：内容高于一屏时，最后一行下方可以滚出一段空白。
-    if app.markdown_live() && app.preview.markdown.height > area.h {
+    // 可编辑的预览与编辑区相同：末行进入下方留白区后即可向上滚出至多 OVERSCROLL 屏高的空白，
+    // 让用户在将近写满一页时也能把末行停在舒适的阅读位置，且不会在刚满一屏时发生高度跳变。
+    if app.markdown_live()
+        && app.preview.markdown.height > area.h * (1.0 - crate::layout::OVERSCROLL)
+    {
         app.preview.markdown.height += area.h * crate::layout::OVERSCROLL;
     }
     LayoutOutcome {

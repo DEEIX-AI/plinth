@@ -29,6 +29,10 @@ impl ScanReport {
         self.truncated_at.is_none() && self.omissions.is_empty()
     }
 
+    pub(super) fn omitted_under(&self, path: &Path) -> bool {
+        self.omissions.keys().any(|item| item.starts_with(path))
+    }
+
     pub(crate) fn forget(&mut self, path: &Path) {
         self.omissions.retain(|item, _| !item.starts_with(path));
     }

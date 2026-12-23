@@ -32,7 +32,7 @@ pub(crate) use delete::{DeletePlan, TrashOutcome};
 pub use menus::*;
 pub(crate) use popup::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
-    PopupRow, WorkspaceMenuIcon, folder_rows,
+    PopupRow, WorkspaceMenuIcon, draw_callout_menu_icon, folder_rows,
 };
 
 const NOTEBOOK_MENU_WIDTH: f32 = 236.0;
@@ -510,6 +510,8 @@ pub enum MenuCommand {
     BaseFilterPickProp(usize),
     /// `.base` 数据库筛选器选择比较操作符。
     BaseFilterPickOp(plinth_preview::base::FilterOp),
+    /// 切换 Callout 提示块类别（点击提示块标题徽标弹出的菜单）。
+    CalloutKind(plinth_preview::markdown::Alert),
 }
 
 /// 行尾菜单中可列出的行尾；CR 只在文件本来就是 CR 时才列出。
@@ -809,6 +811,13 @@ impl MenuCommand {
             MenuCommand::CopyImagePixels => t!("menu-copy-image-pixels"),
             MenuCommand::CopyLinkText => t!("menu-copy-link-text"),
             MenuCommand::CopyLinkAddress => t!("menu-copy-link-address"),
+            MenuCommand::CalloutKind(alert) => match alert {
+                plinth_preview::markdown::Alert::Note => t!("menu-callout-note"),
+                plinth_preview::markdown::Alert::Tip => t!("menu-callout-tip"),
+                plinth_preview::markdown::Alert::Important => t!("menu-callout-important"),
+                plinth_preview::markdown::Alert::Warning => t!("menu-callout-warning"),
+                plinth_preview::markdown::Alert::Caution => t!("menu-callout-caution"),
+            },
             MenuCommand::ImageWidth(percent) => match percent {
                 25 => "25%",
                 50 => "50%",
@@ -1007,6 +1016,13 @@ pub enum MenuTarget {
     },
     /// The document and revision the property menu belongs to, plus the row (if any).
     NoteProperty(crate::app::preview::markdown::properties::PropertyMenu),
+    /// 点击 Callout 提示块标题徽标弹出的类别切换菜单，绑定打开时的文档与版本号。
+    CalloutKind {
+        doc: DocumentId,
+        revision: u64,
+        start_char: usize,
+        current: plinth_preview::markdown::Alert,
+    },
     /// 差异标签里的文字：`true` 是右侧（工作区，可以编辑），`false` 是左侧。
     Diff(DocumentId, bool),
     /// 侧栏顶部的项目名。

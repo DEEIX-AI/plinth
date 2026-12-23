@@ -5,6 +5,7 @@ use super::*;
 pub(super) mod cursors;
 pub(super) mod editing;
 pub(super) mod folding;
+mod frames;
 pub(super) mod navigation;
 pub(super) mod paste;
 pub(super) mod scrollbar;
