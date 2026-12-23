@@ -650,7 +650,7 @@ mod tests {
     fn cold_page(field: SearchField) {
         use super::super::search::FILE_PASSES;
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = plinth_config::files::canonicalize(dir.path()).unwrap();
         let early = root.join("early.md");
         let late = root.join("more/end/late.md");
         let large = root.join("large.md");
@@ -717,7 +717,7 @@ mod tests {
     #[allow(clippy::disallowed_methods, reason = "isolated fixture")]
     fn late_heading_can_win_before_the_full_body_scan() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = plinth_config::files::canonicalize(dir.path()).unwrap();
         std::fs::create_dir(root.join("deep")).unwrap();
         std::fs::write(root.join("deep/first.md"), "unrelated").unwrap();
         let path = root.join("deep/wanted.md");
@@ -778,7 +778,7 @@ mod tests {
     #[allow(clippy::disallowed_methods, reason = "isolated search fixtures")]
     fn cold_page_adds_an_intro_for_a_late_filename_only_hit() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = plinth_config::files::canonicalize(dir.path()).unwrap();
         std::fs::create_dir(root.join("deep")).unwrap();
         std::fs::write(root.join("deep/first.md"), "unrelated").unwrap();
         let path = root.join("deep/needle.md");
@@ -823,7 +823,7 @@ mod tests {
     #[allow(clippy::disallowed_methods, reason = "isolated search fixtures")]
     fn changes_during_a_cold_scan_invalidate_the_page_and_final_results() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = plinth_config::files::canonicalize(dir.path()).unwrap();
         for i in 0..65 {
             std::fs::write(root.join(format!("{i}.md")), "needle").unwrap();
         }
@@ -870,7 +870,7 @@ mod tests {
     #[allow(clippy::disallowed_methods, reason = "isolated picker fixtures")]
     fn a_body_pin_survives_both_index_refreshes() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = plinth_config::files::canonicalize(dir.path()).unwrap();
         std::fs::write(root.join("a-needle.md"), "irrelevant").unwrap();
         let target = root.join("target.md");
         std::fs::write(&target, "# A story\n\nneedle").unwrap();

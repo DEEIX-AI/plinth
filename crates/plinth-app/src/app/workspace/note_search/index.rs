@@ -800,7 +800,7 @@ mod tests {
     #[test]
     fn first_page_reaches_nested_folders_with_long_markdown_links() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = plinth_config::files::canonicalize(dir.path()).unwrap();
         for i in 0..120 {
             fs::write(root.join(format!("{i}.md")), "generic").unwrap();
         }
@@ -835,7 +835,7 @@ mod tests {
     #[test]
     fn first_page_fills_the_selected_folder_before_the_workspace() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = plinth_config::files::canonicalize(dir.path()).unwrap();
         let archive = root.join("archive");
         fs::create_dir_all(archive.join("nested")).unwrap();
         for i in 0..100 {
@@ -879,7 +879,7 @@ mod tests {
     #[test]
     fn first_page_rechecks_hints_and_limits_them_to_the_requested_folder() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = plinth_config::files::canonicalize(dir.path()).unwrap();
         for i in 0..70 {
             fs::write(root.join(format!("{i}.md")), "other").unwrap();
         }
@@ -933,7 +933,7 @@ mod tests {
     #[test]
     fn inline_article_page_never_reopens_source_files() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = plinth_config::files::canonicalize(dir.path()).unwrap();
         for i in 0..65 {
             fs::write(
                 root.join(format!("{i}.md")),
