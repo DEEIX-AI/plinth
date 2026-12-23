@@ -766,8 +766,8 @@ impl App {
                     ));
                 }
             }
-            #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-            UserEvent::ConfirmExportPdf(pick) => self.pick(pick),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::Export(event) => self.handle_export_event(event),
             UserEvent::DeletePlanReady(result) => self.delete_plan_ready(result),
             UserEvent::Delete { plan, ask } => {
                 self.confirm_delete(plan, ask.suppress_future());
@@ -788,10 +788,6 @@ impl App {
             UserEvent::FontTransfer(_) => {}
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ImportDone(outcome) => self.finish_import_done(*outcome),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ExportDone(outcome) => self.finish_export_done(*outcome),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PrintDone(outcome) => self.finish_print_done(*outcome),
             UserEvent::TrashDone(outcome) => self.finish_delete_entries(*outcome),
             UserEvent::ImageReady => self.poll_images(),
         }

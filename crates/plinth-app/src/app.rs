@@ -48,6 +48,8 @@ pub(crate) use editor::navigation::HistoryStep;
 pub(crate) use editor::scrollbar::{ScrollArea, Scrollbars, ThumbLook};
 pub use editor::sticky::StickyRow;
 pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
+#[cfg(not(target_arch = "wasm32"))]
+pub use export::ExportEvent;
 pub use hits::TreeRowAction;
 pub(crate) use input::context_menu::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
@@ -360,9 +362,9 @@ pub enum UserEvent {
         allow(dead_code, reason = "仅 macOS 平台路径调用")
     )]
     OpenUpdateReleases,
-    /// 非 macOS 平台在弹出系统保存面板前确认光栅 PDF 导出提示。
-    #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-    ConfirmExportPdf(workspace::files::Pick),
+    /// 导出与打印子系统事件。
+    #[cfg(not(target_arch = "wasm32"))]
+    Export(ExportEvent),
     /// 重命名确认框中确认了跨笔记内部链接改写计划。
     ApplyLinkRewrites(Box<crate::app::workspace::link_rewrite::LinkRewritePlan>),
     /// 「要保存修改吗」提示框中的一个按钮被点击。
@@ -494,12 +496,6 @@ pub enum UserEvent {
     /// 后台批量导入完成。
     #[cfg(not(target_arch = "wasm32"))]
     ImportDone(Box<crate::app::import::ImportOutcome>),
-    /// 后台文档导出完成。
-    #[cfg(not(target_arch = "wasm32"))]
-    ExportDone(Box<crate::app::export::ExportOutcome>),
-    /// 后台打印 PDF 生成完成。
-    #[cfg(not(target_arch = "wasm32"))]
-    PrintDone(Box<crate::app::export::ExportOutcome>),
     /// 后台删除或移入废纸篓完成。
     TrashDone(Box<crate::app::input::context_menu::TrashOutcome>),
     #[cfg(target_os = "macos")]

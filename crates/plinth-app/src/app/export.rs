@@ -16,7 +16,7 @@ use plinth_preview::export::rich_html::{RichStyle, render_rich_html_with_options
 use plinth_theme::Rgba;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use desktop::ExportOutcome;
+pub use desktop::ExportEvent;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(in crate::app) use desktop::run_export_job;
 #[cfg(not(target_arch = "wasm32"))]

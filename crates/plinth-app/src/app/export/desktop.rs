@@ -60,6 +60,24 @@ pub(crate) struct ExportOutcome {
     pub(in crate::app) result: Result<(), String>,
 }
 
+/// 导出与打印相关的领域事件。
+#[derive(Debug)]
+pub enum ExportEvent {
+    /// 非 macOS 平台在弹出系统保存面板前确认光栅 PDF 导出提示。
+    #[cfg(not(target_os = "macos"))]
+    ConfirmPdf(Pick),
+    /// 后台文档导出完成。
+    Done(Box<ExportOutcome>),
+    /// 后台打印 PDF 生成完成。
+    PrintDone(Box<ExportOutcome>),
+}
+
+impl From<ExportEvent> for UserEvent {
+    fn from(event: ExportEvent) -> Self {
+        Self::Export(event)
+    }
+}
+
 /// 界面线程为后台导出采集的纯数据快照（不含任何 `!Send` 的渲染器句柄）。
 pub(in crate::app) struct ExportSnapshot {
     pub(super) format: ExportFormat,
@@ -147,6 +165,15 @@ pub(in crate::app) fn run_export_job(snapshot: ExportSnapshot) -> ExportOutcome 
 }
 
 impl App {
+    pub(in crate::app) fn handle_export_event(&mut self, event: ExportEvent) {
+        match event {
+            #[cfg(not(target_os = "macos"))]
+            ExportEvent::ConfirmPdf(pick) => self.pick(pick),
+            ExportEvent::Done(outcome) => self.finish_export_done(*outcome),
+            ExportEvent::PrintDone(outcome) => self.finish_print_done(*outcome),
+        }
+    }
+
     pub(super) fn save_export_presets_file(&mut self) {
         if let Some(path) = plinth_config::export_presets_path()
             && let Err(error) = self.export_presets.save_to(&path)
@@ -242,7 +269,7 @@ impl App {
             let title = t!("export-pdf-raster-title");
             let button = t!("export-pdf-raster-continue");
             self.show_confirm(title, detail, button, move |ok| {
-                ok.then(|| UserEvent::ConfirmExportPdf(pick.clone()))
+                ok.then(|| ExportEvent::ConfirmPdf(pick.clone()).into())
             });
             return;
         }
@@ -354,7 +381,7 @@ impl App {
             self.flash(t!("export-started", name = name));
             plinth_editor::background::spawn_blocking(move || {
                 let outcome = run_export_job(snapshot);
-                let _ = proxy.send_event(UserEvent::ExportDone(Box::new(outcome)));
+                let _ = proxy.send_event(ExportEvent::Done(Box::new(outcome)).into());
             });
         } else {
             self.finish_export_done(run_export_job(snapshot));
@@ -476,7 +503,7 @@ impl App {
             self.flash(t!("print-preparing"));
             plinth_editor::background::spawn_blocking(move || {
                 let outcome = run_export_job(snapshot);
-                let _ = proxy.send_event(UserEvent::PrintDone(Box::new(outcome)));
+                let _ = proxy.send_event(ExportEvent::PrintDone(Box::new(outcome)).into());
             });
         } else {
             self.finish_print_done(run_export_job(snapshot));
