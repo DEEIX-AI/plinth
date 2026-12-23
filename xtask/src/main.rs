@@ -21,6 +21,8 @@
 //!     [--all] [--base 提交] [-- 测试名过滤等 cargo test 参数]
 //! cargo xtask tidy             删除 target/debug/deps 中没有程序引用的 .rcgu.o
 //! cargo xtask debt [--check | --update] 统计并校验 plinth-app 的结构性债务基线
+//! cargo xtask snapshot-diff [--base 提交] [--filter 模式] [--include-ignored]
+//!                              逐字节比对基线与当前工作树的离屏快照 PNG
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -39,6 +41,7 @@ mod import;
 mod plugin;
 mod samples;
 mod server;
+mod snapshot_diff;
 mod sparkle;
 mod theme;
 mod theme_preview;
@@ -89,10 +92,11 @@ fn main() -> ExitCode {
         #[cfg(unix)]
         Some("tidy") => dev::tidy().map(|()| true),
         Some("debt") => debt::run(&args[1..]),
+        Some("snapshot-diff") => snapshot_diff::run(&args[1..]),
         Some("bench") => bench_options(&args[1..]).and_then(bench::bench),
         _ => {
             eprintln!(
-                "用法：cargo xtask dev [--once] | markdown [--quick | --latency] | check-save-failures | check-data-compat [--staged] [--from 标签…] | server [目标] | samples | bench [次数] [--record 路径] [--compare 路径] [--terminal] [--binary 文件] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme | plugin | import | theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] | test [--all] [--base 提交] [-- 参数] | tidy | debt [--check | --update]"
+                "用法：cargo xtask dev [--once] | markdown [--quick | --latency] | check-save-failures | check-data-compat [--staged] [--from 标签…] | server [目标] | samples | bench [次数] [--record 路径] [--compare 路径] [--terminal] [--binary 文件] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme | plugin | import | theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] | test [--all] [--base 提交] [-- 参数] | tidy | debt [--check | --update] | snapshot-diff [--base 提交] [--filter 模式] [--include-ignored]"
             );
             return ExitCode::from(2);
         }

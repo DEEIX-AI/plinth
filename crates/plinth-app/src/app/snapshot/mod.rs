@@ -725,3 +725,55 @@ fn direct_app_tests_isolate_all_storage_layers_and_clean_up() {
 fn settle_hover(app: &mut App) {
     app.hover_tools_tick(web_time::Instant::now() + web_time::Duration::from_secs(1));
 }
+
+/// 在矩形 `area` 内按 `step` 逻辑像素网格采样，逐点比对声明式 `HitMap` 与旧命中判定函数的输出。
+pub(super) fn assert_same_hits<T>(
+    area: Rect,
+    step: f32,
+    new_hits: &plinth_cpui::HitMap<T>,
+    old_at: impl Fn(f32, f32) -> Option<T>,
+) where
+    T: Copy + PartialEq + std::fmt::Debug,
+{
+    assert!(step > 0.0, "step 必须为正数，实际为 {step}");
+    let mut y = area.y;
+    while y <= area.bottom() {
+        let mut x = area.x;
+        while x <= area.right() {
+            assert_eq!(new_hits.at(x, y).copied(), old_at(x, y), "({x}, {y})");
+            x += step;
+        }
+        y += step;
+    }
+}
+
+#[test]
+fn assert_same_hits_matches_entries_and_occluders() {
+    let mut hits = plinth_cpui::HitMap::new();
+    let back = Rect::new(0.0, 0.0, 40.0, 20.0);
+    let occ = Rect::new(10.0, 0.0, 10.0, 20.0);
+    let front = Rect::new(15.0, 5.0, 10.0, 10.0);
+    hits.push(back, 1u8);
+    hits.push_occlude(occ);
+    hits.push(front, 2u8);
+
+    assert_same_hits(Rect::new(0.0, 0.0, 40.0, 20.0), 2.5, &hits, |x, y| {
+        if front.contains(x, y) {
+            Some(2)
+        } else if occ.contains(x, y) {
+            None
+        } else if back.contains(x, y) {
+            Some(1)
+        } else {
+            None
+        }
+    });
+}
+
+#[test]
+#[should_panic(expected = "assertion `left == right` failed")]
+fn assert_same_hits_panics_on_mismatch() {
+    let mut hits = plinth_cpui::HitMap::new();
+    hits.push(Rect::new(0.0, 0.0, 10.0, 10.0), 1u8);
+    assert_same_hits(Rect::new(0.0, 0.0, 10.0, 10.0), 5.0, &hits, |_, _| None);
+}
