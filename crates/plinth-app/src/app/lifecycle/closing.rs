@@ -162,7 +162,17 @@ impl App {
             AlertButton::cancel(t!("common-cancel")),
         ];
         let asked = Some((t!("common-dont-ask"), false));
-        let done = |i, never| Some(UserEvent::CloseConfirmed(i == 0, never));
+        let done = |i, never| {
+            let decision = if i == 0 {
+                ConfirmDecision::Confirm
+            } else {
+                ConfirmDecision::Cancel
+            };
+            Some(UserEvent::CloseConfirmed {
+                decision,
+                ask: AskAgain::from_dont_ask(never),
+            })
+        };
         if self.show_alert(message, "", buttons, asked, done) {
             self.closing.confirming = Some(request);
         }

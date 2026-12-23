@@ -64,7 +64,16 @@ impl App {
             ];
             let asked = Some((t!("workspace-tree-dont-ask"), false));
             self.show_alert(&message, &detail, buttons, asked, move |index, never| {
-                (index < 2).then(|| UserEvent::OpenFolderIn(target.clone(), index == 1, never))
+                let open_in = match index {
+                    0 => OpenIn::CurrentWindow,
+                    1 => OpenIn::NewWindow,
+                    _ => return None,
+                };
+                Some(UserEvent::OpenFolderIn {
+                    path: target.clone(),
+                    open_in,
+                    ask: AskAgain::from_dont_ask(never),
+                })
             });
             return;
         }

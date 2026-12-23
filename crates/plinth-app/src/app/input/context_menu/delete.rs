@@ -239,7 +239,12 @@ impl App {
             &detail,
             &button,
             plan.destination != Permanent,
-            move |ok, never| ok.then(|| UserEvent::Delete(plan.clone(), never)),
+            move |ok, never| {
+                ok.then(|| UserEvent::Delete {
+                    plan: plan.clone(),
+                    ask: AskAgain::from_dont_ask(never),
+                })
+            },
         );
     }
 

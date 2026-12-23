@@ -138,6 +138,101 @@ use crate::layout::{
 use crate::theme::*;
 use crate::view;
 
+/// 确认框上是否继续询问（对应「不再询问」复选框）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskAgain {
+    /// 下次仍询问。
+    Yes,
+    /// 不再询问。
+    No,
+}
+
+impl AskAgain {
+    /// 从「不再询问」勾选状态转换。
+    pub(crate) const fn from_dont_ask(dont_ask: bool) -> Self {
+        if dont_ask { Self::No } else { Self::Yes }
+    }
+
+    /// 是否勾选了「不再询问」。
+    pub(crate) const fn suppress_future(self) -> bool {
+        matches!(self, Self::No)
+    }
+}
+
+/// 确认框中的用户决定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmDecision {
+    /// 用户确认。
+    Confirm,
+    /// 用户取消或拒绝。
+    Cancel,
+}
+
+impl ConfirmDecision {
+    /// 是否为用户确认。
+    pub(crate) const fn confirmed(self) -> bool {
+        matches!(self, Self::Confirm)
+    }
+}
+
+/// 主题安装来源选择。
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "仅桌面端 ThemeSource 事件使用")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeInstallSource {
+    /// 打开主题目录浏览更多主题。
+    Catalog,
+    /// 选择本机主题文件安装。
+    LocalFile,
+}
+
+/// 打开目录的目标窗口。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenIn {
+    /// 在当前窗口打开。
+    CurrentWindow,
+    /// 在新窗口打开。
+    NewWindow,
+}
+
+/// 向正文拖入普通文件时的处理方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DroppedFileAction {
+    /// 插入相对链接。
+    InsertLink,
+    /// 直接打开该文件。
+    Open,
+}
+
+/// 关闭运行中终端时的作用范围。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalCloseScope {
+    /// 仅关闭当前终端窗格。
+    PaneOnly,
+    /// 关闭整个终端标签。
+    WholeTab,
+}
+
+/// 是否为终端加载检测到的 Python 环境。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PythonEnvChoice {
+    /// 加载该环境。
+    Load,
+    /// 不加载。
+    Decline,
+}
+
+/// 拖入目录时的处理方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DroppedFolderAction {
+    /// 作为附加根目录加入工作区。
+    AttachRoot,
+    /// 按落点处理。
+    HandleAtTarget,
+}
+
 /// 后台线程和系统回调（面板、菜单、提示框）送回事件循环的事件。
 #[derive(Debug)]
 pub enum UserEvent {
@@ -164,7 +259,7 @@ pub enum UserEvent {
     #[cfg(not(target_arch = "wasm32"))]
     PluginSource(Option<String>, usize),
     #[cfg(not(target_arch = "wasm32"))]
-    ThemeSource(bool),
+    ThemeSource(ThemeInstallSource),
     /// 已验证的公共扩展索引。
     #[cfg(not(target_arch = "wasm32"))]
     ExtensionCatalog(Result<Vec<plinth_plugin::catalog::Release>, String>),
@@ -185,7 +280,12 @@ pub enum UserEvent {
     PluginGrant(String, String),
     /// 授权只适用于这个编号对应的单次调用。
     #[cfg(not(target_arch = "wasm32"))]
-    PluginDecision(u64, bool),
+    PluginDecision {
+        /// 本次授权调用的编号。
+        number: u64,
+        /// 用户是否允许本次调用。
+        decision: ConfirmDecision,
+    },
     /// 插件表单的原生弹窗回传当前步骤所选的选项。
     #[cfg(not(target_arch = "wasm32"))]
     PluginChoice(u64, usize),
@@ -240,7 +340,12 @@ pub enum UserEvent {
         not(target_os = "macos"),
         allow(dead_code, reason = "仅 macOS 平台路径调用")
     )]
-    MoveToApplications(bool, bool),
+    MoveToApplications {
+        /// 是否移到「应用程序」文件夹。
+        decision: ConfirmDecision,
+        /// 是否继续询问。
+        ask: AskAgain,
+    },
     /// 选择面板无法打开：参数为对应的选择与原因（没有桌面门户时原因为 `None`）。
     ///
     /// 仅出现在通过桌面门户选择文件的平台上。
@@ -276,7 +381,12 @@ pub enum UserEvent {
     /// 已读取待删除条目的版本，可以请求确认。
     DeletePlanReady(Result<input::context_menu::DeletePlan, (PathBuf, std::io::Error)>),
     /// 已确认的删除计划，以及是否勾选了「不再询问」。
-    Delete(input::context_menu::DeletePlan, bool),
+    Delete {
+        /// 已确认的删除计划。
+        plan: input::context_menu::DeletePlan,
+        /// 是否继续询问。
+        ask: AskAgain,
+    },
     /// 完成恢复目录扫描，等待用户确认。
     #[cfg(not(target_arch = "wasm32"))]
     RecoveryScanned(Box<std::io::Result<lifecycle::recovery::Plan>>),
@@ -315,11 +425,32 @@ pub enum UserEvent {
     FolderItem(PathBuf),
     /// 文件树拖动后确认了「移动」：第一个参数中的各个路径移入第二个参数指定的目录；
     /// 勾选「不再询问」时第三个参数为 `true`。
-    Move(Vec<PathBuf>, PathBuf, bool),
-    /// 「要在哪里打开」提示框中做了选择：目录、是否在新窗口打开、是否勾选了「不再询问」。
-    OpenFolderIn(PathBuf, bool, bool),
-    /// 向正文拖入普通文件询问框中做了选择：文件、`true` 插入相对链接 / `false` 直接打开、是否勾选「不再询问」。
-    DropFileChoice(PathBuf, bool, bool),
+    Move {
+        /// 待移动的路径列表。
+        paths: Vec<PathBuf>,
+        /// 目标目录。
+        dir: PathBuf,
+        /// 是否继续询问。
+        ask: AskAgain,
+    },
+    /// 「要在哪里打开」提示框中做了选择。
+    OpenFolderIn {
+        /// 目标目录。
+        path: PathBuf,
+        /// 打开所在窗口。
+        open_in: OpenIn,
+        /// 是否继续询问。
+        ask: AskAgain,
+    },
+    /// 向正文拖入普通文件询问框中做了选择。
+    DropFileChoice {
+        /// 拖入的文件路径。
+        path: PathBuf,
+        /// 处理方式。
+        action: DroppedFileAction,
+        /// 是否继续询问。
+        ask: AskAgain,
+    },
     /// 已打开目录中有文件被外部修改。
     FilesChanged,
     /// 后台读到一段标准输入（`plinth -`）。
@@ -374,11 +505,23 @@ pub enum UserEvent {
     Terminal,
     /// 确认框中确认关闭参数所指的终端（其中仍有程序在运行）：第二个参数为真时关掉它所在的
     /// 整个标签；勾选「不再询问」时第三个参数为 `true`。
-    TerminalClose(u16, bool, bool),
+    TerminalClose {
+        /// 目标终端编号。
+        id: u16,
+        /// 关闭范围。
+        scope: TerminalCloseScope,
+        /// 是否继续询问。
+        ask: AskAgain,
+    },
     /// 确认框中确认重新启动参数所指的终端标签（伪终端已断开，其中的程序可能仍在运行）。
     TerminalRestart(u16),
-    /// 提示框中回答了是否为终端加载第一个参数所指的 Python 环境。
-    PythonEnvironment(PathBuf, bool),
+    /// 提示框中回答了是否为终端加载指定的 Python 环境。
+    PythonEnvironment {
+        /// Python 虚拟环境路径。
+        venv: PathBuf,
+        /// 是否加载。
+        choice: PythonEnvChoice,
+    },
     /// 需要授权的 `plinth` 命令安装或卸载已结束。
     #[cfg_attr(
         not(target_os = "macos"),
@@ -393,10 +536,19 @@ pub enum UserEvent {
     TerminalShells(Vec<terminal::shells::ShellChoice>),
     /// 退出或关闭窗口前的确认结果（终端中有程序在运行）：用户确认时第一个参数为真，
     /// 勾选「不再询问」时第二个参数为真。
-    TerminalQuit(bool, bool),
-    /// 关闭前确认（`confirm_close`）的结果：用户确认时第一个参数为真，勾选「不再询问」时
-    /// 第二个参数为真。
-    CloseConfirmed(bool, bool),
+    TerminalQuit {
+        /// 用户是否确认退出或关闭。
+        decision: ConfirmDecision,
+        /// 是否继续询问。
+        ask: AskAgain,
+    },
+    /// 关闭前确认（`confirm_close`）的结果。
+    CloseConfirmed {
+        /// 用户是否确认关闭。
+        decision: ConfirmDecision,
+        /// 是否继续询问。
+        ask: AskAgain,
+    },
     /// 确认框中确认用选中的本地主题包替换同 ID 的已安装主题。
     #[cfg(not(target_arch = "wasm32"))]
     ReplaceTheme(PathBuf),
@@ -409,7 +561,16 @@ pub enum UserEvent {
     FolderDropAsk(PathBuf, Option<PathBuf>),
     /// 对拖入目录的询问的答复：目录、文件树上的目标目录、是否加为附加目录（否则按落点处理）、
     /// 是否记住这个选择。
-    FolderDropped(PathBuf, Option<PathBuf>, bool, bool),
+    FolderDropped {
+        /// 拖入的目录。
+        path: PathBuf,
+        /// 文件树上的目标目录。
+        into: Option<PathBuf>,
+        /// 处理方式。
+        action: DroppedFolderAction,
+        /// 是否继续询问。
+        ask: AskAgain,
+    },
     /// 后台已检查或重读被其他程序修改的文件。
     Reread,
     ReloadFiles(Vec<(DocumentId, u64)>),

@@ -625,7 +625,11 @@ impl App {
             ];
             let asked = Some((t!("workspace-tree-dont-ask"), false));
             self.show_alert(&message, "", buttons, asked, move |index, never| {
-                (index == 0).then(|| UserEvent::Move(paths.clone(), dir.clone(), never))
+                (index == 0).then(|| UserEvent::Move {
+                    paths: paths.clone(),
+                    dir: dir.clone(),
+                    ask: AskAgain::from_dont_ask(never),
+                })
             });
             return;
         }

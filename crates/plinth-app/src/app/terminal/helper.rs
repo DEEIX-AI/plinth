@@ -394,7 +394,15 @@ impl App {
         ];
         let asked = venv.clone();
         let shown = self.show_alert(message, &detail, buttons, None, move |index, _| {
-            Some(UserEvent::PythonEnvironment(asked.clone(), index == 0))
+            let choice = if index == 0 {
+                crate::app::PythonEnvChoice::Load
+            } else {
+                crate::app::PythonEnvChoice::Decline
+            };
+            Some(UserEvent::PythonEnvironment {
+                venv: asked.clone(),
+                choice,
+            })
         });
         // 提示框暂时无法弹出（已有别的提示框）时不记录，下一次排版再问。
         if shown {

@@ -388,7 +388,14 @@ impl App {
                 AlertButton::destructive(plinth_i18n::trusted!("plugin-run-once")),
             ],
             None,
-            move |i, _| Some(UserEvent::PluginDecision(number, i == 1)),
+            move |i, _| {
+                let decision = if i == 1 {
+                    crate::app::ConfirmDecision::Confirm
+                } else {
+                    crate::app::ConfirmDecision::Cancel
+                };
+                Some(UserEvent::PluginDecision { number, decision })
+            },
         ) {
             self.plugin_runs.number = number;
             self.plugin_runs.task = Some(Task {

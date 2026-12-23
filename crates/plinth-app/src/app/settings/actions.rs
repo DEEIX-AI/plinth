@@ -176,7 +176,11 @@ impl App {
                             AlertButton::cancel(t!("common-cancel")),
                         ],
                         None,
-                        |i, _| (i < 2).then_some(UserEvent::ThemeSource(i == 0)),
+                        |i, _| match i {
+                            0 => Some(UserEvent::ThemeSource(ThemeInstallSource::Catalog)),
+                            1 => Some(UserEvent::ThemeSource(ThemeInstallSource::LocalFile)),
+                            _ => None,
+                        },
                     );
                 } else {
                     self.pick(Pick::InstallTheme);

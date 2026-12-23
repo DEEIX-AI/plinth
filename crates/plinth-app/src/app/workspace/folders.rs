@@ -400,7 +400,17 @@ impl App {
         let target = path.to_path_buf();
         self.present_alert(&message, detail, buttons, remember, move |i, kept| {
             let (path, into) = (target.clone(), into.clone());
-            (i < 2).then(|| crate::app::UserEvent::FolderDropped(path, into, i == 0, kept))
+            let action = match i {
+                0 => crate::app::DroppedFolderAction::AttachRoot,
+                1 => crate::app::DroppedFolderAction::HandleAtTarget,
+                _ => return None,
+            };
+            Some(crate::app::UserEvent::FolderDropped {
+                path,
+                into,
+                action,
+                ask: crate::app::AskAgain::from_dont_ask(kept),
+            })
         });
     }
 

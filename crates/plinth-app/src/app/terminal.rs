@@ -665,7 +665,17 @@ impl App {
                 detail,
                 button,
                 true,
-                move |ok, never| Some(UserEvent::TerminalQuit(ok, never)),
+                move |ok, never| {
+                    let decision = if ok {
+                        crate::app::ConfirmDecision::Confirm
+                    } else {
+                        crate::app::ConfirmDecision::Cancel
+                    };
+                    Some(UserEvent::TerminalQuit {
+                        decision,
+                        ask: crate::app::AskAgain::from_dont_ask(never),
+                    })
+                },
             );
             // 没有弹出时不记「正在确认」：否则退出、关窗口一直等一个不会来的回答。这次关闭
             // 不进行，与取消相同。
@@ -934,7 +944,18 @@ impl App {
                 detail,
                 t!("common-close"),
                 true,
-                move |ok, never| ok.then_some(UserEvent::TerminalClose(id, whole, never)),
+                move |ok, never| {
+                    let scope = if whole {
+                        crate::app::TerminalCloseScope::WholeTab
+                    } else {
+                        crate::app::TerminalCloseScope::PaneOnly
+                    };
+                    ok.then_some(UserEvent::TerminalClose {
+                        id,
+                        scope,
+                        ask: crate::app::AskAgain::from_dont_ask(never),
+                    })
+                },
             );
             return;
         }

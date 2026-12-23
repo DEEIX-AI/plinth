@@ -39,7 +39,17 @@ impl App {
             &detail,
             buttons,
             asked,
-            |index, never| Some(UserEvent::MoveToApplications(index == 0, never)),
+            |index, never| {
+                let decision = if index == 0 {
+                    ConfirmDecision::Confirm
+                } else {
+                    ConfirmDecision::Cancel
+                };
+                Some(UserEvent::MoveToApplications {
+                    decision,
+                    ask: AskAgain::from_dont_ask(never),
+                })
+            },
         );
     }
 

@@ -615,13 +615,14 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ExtensionFilesChanged => self.reload_extensions(),
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ThemeSource(discover) => {
-                if discover {
+            UserEvent::ThemeSource(source) => match source {
+                ThemeInstallSource::Catalog => {
                     self.open_catalog_category(crate::app::CatalogView::Themes);
-                } else {
+                }
+                ThemeInstallSource::LocalFile => {
                     self.pick(crate::app::Pick::InstallTheme);
                 }
-            }
+            },
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::PluginSource(target, index) => self.plugin_source(target, index),
             #[cfg(not(target_arch = "wasm32"))]
@@ -637,7 +638,9 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::PluginGrant(id, hash) => self.set_plugin_grant(&id, Some(&hash)),
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginDecision(n, yes) => self.plugin_decision(n, yes),
+            UserEvent::PluginDecision { number, decision } => {
+                self.plugin_decision(number, decision.confirmed());
+            }
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::PluginChoice(n, i) => self.plugin_choice(n, i),
             #[cfg(not(target_arch = "wasm32"))]
@@ -668,16 +671,16 @@ impl App {
             UserEvent::CopiedFolderPrompt(prompt) => self.finish_folder_prompt(prompt),
             UserEvent::Outline => self.poll_outline(),
             UserEvent::ReplaceAllConfirmed(plan) => self.replace_all_confirmed(&plan),
-            UserEvent::TerminalClose(id, whole, never_ask) => {
-                if never_ask {
+            UserEvent::TerminalClose { id, scope, ask } => {
+                if ask.suppress_future() {
                     self.config.terminal_confirm_close = Some(false);
                     self.save_config();
                 }
-                self.confirmed_terminal_close(id, whole);
+                self.confirmed_terminal_close(id, scope == TerminalCloseScope::WholeTab);
             }
             UserEvent::TerminalRestart(id) => self.confirmed_terminal_restart(id),
-            UserEvent::PythonEnvironment(venv, load) => {
-                self.answered_python_environment(venv, load)
+            UserEvent::PythonEnvironment { venv, choice } => {
+                self.answered_python_environment(venv, choice == PythonEnvChoice::Load);
             }
             #[cfg(target_os = "macos")]
             UserEvent::QuickLookReport(request, report) => self.quick_look_report(request, &report),
@@ -689,15 +692,29 @@ impl App {
                 self.request_redraw();
             }
             UserEvent::TerminalPaste(id, text) => self.confirmed_terminal_paste(id, text),
-            UserEvent::TerminalQuit(ok, never_ask) => self.terminal_quit_confirmed(ok, never_ask),
-            UserEvent::CloseConfirmed(ok, never_ask) => self.close_confirmed(ok, never_ask),
+            UserEvent::TerminalQuit { decision, ask } => {
+                self.terminal_quit_confirmed(decision.confirmed(), ask.suppress_future());
+            }
+            UserEvent::CloseConfirmed { decision, ask } => {
+                self.close_confirmed(decision.confirmed(), ask.suppress_future());
+            }
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ReplaceTheme(path) => self.replace_theme_file(&path),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::RemoveTheme(index, expected) => self.remove_custom_theme(index, &expected),
             UserEvent::FolderDropAsk(path, into) => self.ask_folder_drop(&path, into),
-            UserEvent::FolderDropped(path, into, add, remember) => {
-                self.folder_drop_chosen(&path, into, add, remember);
+            UserEvent::FolderDropped {
+                path,
+                into,
+                action,
+                ask,
+            } => {
+                self.folder_drop_chosen(
+                    &path,
+                    into,
+                    action == DroppedFolderAction::AttachRoot,
+                    ask.suppress_future(),
+                );
             }
             UserEvent::Indexed => self.picker_indexed(),
             UserEvent::QuitRequested => self.ask_quit(),
@@ -733,9 +750,11 @@ impl App {
             | UserEvent::UpdateFound(_)
             | UserEvent::UpdateTick
             | UserEvent::UpdateState(_) => {}
-            UserEvent::Move(paths, dir, never_ask) => self.confirm_move(&paths, &dir, never_ask),
-            UserEvent::OpenFolderIn(path, new_window, never_ask) => {
-                self.open_folder_in(&path, new_window, never_ask);
+            UserEvent::Move { paths, dir, ask } => {
+                self.confirm_move(&paths, &dir, ask.suppress_future());
+            }
+            UserEvent::OpenFolderIn { path, open_in, ask } => {
+                self.open_folder_in(&path, open_in == OpenIn::NewWindow, ask.suppress_future());
             }
             UserEvent::Pasted(done, failure, copying) => {
                 self.copy_finished(&copying);
@@ -749,12 +768,12 @@ impl App {
             #[cfg(target_os = "macos")]
             UserEvent::OfferMoveToApplications => self.offer_move_to_applications(),
             #[cfg(target_os = "macos")]
-            UserEvent::MoveToApplications(accept, never) => {
-                self.answer_move_to_applications(accept, never);
+            UserEvent::MoveToApplications { decision, ask } => {
+                self.answer_move_to_applications(decision.confirmed(), ask.suppress_future());
             }
             // 只有 macOS 发出这两个事件。
             #[cfg(not(target_os = "macos"))]
-            UserEvent::OfferMoveToApplications | UserEvent::MoveToApplications(..) => {}
+            UserEvent::OfferMoveToApplications | UserEvent::MoveToApplications { .. } => {}
             UserEvent::TrafficLightsMoved => {
                 self.place_traffic_lights();
                 self.relayout();
@@ -805,12 +824,16 @@ impl App {
             #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
             UserEvent::ConfirmExportPdf(pick) => self.pick(pick),
             UserEvent::DeletePlanReady(result) => self.delete_plan_ready(result),
-            UserEvent::Delete(plan, never_ask) => {
-                self.confirm_delete(plan, never_ask);
+            UserEvent::Delete { plan, ask } => {
+                self.confirm_delete(plan, ask.suppress_future());
             }
             UserEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
-            UserEvent::DropFileChoice(path, insert_link, remember) => {
-                self.finish_drop_file_choice(&path, insert_link, remember);
+            UserEvent::DropFileChoice { path, action, ask } => {
+                self.finish_drop_file_choice(
+                    &path,
+                    action == DroppedFileAction::InsertLink,
+                    ask.suppress_future(),
+                );
             }
             UserEvent::StdinRead => self.poll_stdin(),
             UserEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),
