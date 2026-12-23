@@ -49,7 +49,7 @@ test("the plan rejects unknown targets, staging options", () => {
 // Parse the real workflow steps, not comments or occurrences of a template in the file.
 // Ruby's standard library is available on the hosted Linux runner. No npm install is needed.
 function workflows(t, full = false) {
-  const files = ["release", "release-prepare", "release-macos", "release-linux", "release-windows", "ci", "release-sync-website", "dev-build", "rerun-shortage"];
+  const files = ["release", "release-prepare", "release-macos", "release-linux", "release-windows", "ci", "release-sync-website", "dev-build", "rerun-shortage", "release-start"];
   const result = spawnSync("ruby", ["--disable-gems", "-rjson", "-ryaml", "-e",
     'puts JSON.generate(ARGV.map { |file| YAML.safe_load(File.read(file)) })',
     ...files.map(file => join(root, ".github/workflows", file + ".yml"))], { encoding: "utf8" });
@@ -386,6 +386,28 @@ test("publication follows the source distribution policy and required PR checks 
   for (const job of [jobs.prepare, jobs.dispatch]) assert.match(job.if, /github.ref_protected/);
   assert.equal(flows.ci.jobs.commits.name, "Commit messages");
   assert.match(flows.ci.jobs.commits.steps.at(-1).run, /\.githooks\/check-commits\.sh/);
+});
+
+test("advancing main dispatches the approved release on main with the pushed commit", t => {
+  const flows = workflows(t, true);
+  if (!flows) return;
+  const flow = flows.start;
+  assert.deepEqual(flow.on ?? flow.true, { push: { branches: ["main"] }, workflow_dispatch: null });
+  assert.deepEqual(flow.permissions, { contents: "read" });
+  assert.deepEqual(flow.concurrency, { group: "release-start", "cancel-in-progress": false });
+  const job = flow.jobs.start;
+  for (const guard of ["github.repository == 'DEEIX-AI/plinth'", "github.ref == 'refs/heads/main'", "github.ref_protected"]) {
+    assert.ok(job.if.includes(guard), guard);
+  }
+  assert.deepEqual(job.permissions, { actions: "write", contents: "read" });
+  assert.equal(job.steps[0].with["persist-credentials"], false);
+  assert.equal(job.steps.find(s => s.id === "plan").run, "node release/common/start-release.mjs");
+  const dispatch = job.steps.at(-1);
+  assert.equal(dispatch.if, "steps.plan.outputs.version != ''");
+  assert.match(dispatch.run, /gh workflow run release\.yml --ref main -f expected_sha="\$GITHUB_SHA" -f expected_version="\$VERSION"/);
+  assert.doesNotMatch(JSON.stringify(flow), /secrets\.(?!GITHUB_TOKEN)|draft/);
+  // Publication still waits in the release environment, where the approval rule lives.
+  assert.equal(flows.release.jobs.publish.environment, "release");
 });
 
 test("runner shortage reruns stay limited to trusted CI and Release runs", t => {

@@ -1,0 +1,58 @@
+name: Release · Start from main
+
+# Advancing main to a commit with a new VERSION starts its release. main only moves forward to
+# commits already on dev, and the Release workflow still creates the tag after every platform
+# builds, so a failed build never burns a version number. Publication then waits for approval in
+# the release environment. A push whose VERSION is already tagged fails, because the version was
+# not raised. A manual run retries the dispatch for the current head of main.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-start
+  cancel-in-progress: false
+
+jobs:
+  start:
+    name: Start the release
+    if: github.repository == 'DEEIX-AI/plinth' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            VERSION
+            release
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26.12.1"
+          package-manager-cache: false
+
+      - name: Check the version and the commit
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: node release/common/start-release.mjs
+
+      - name: Dispatch the release on main
+        if: steps.plan.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          gh workflow run release.yml --ref main -f expected_sha="$GITHUB_SHA" -f expected_version="$VERSION"
+          echo "Release v$VERSION dispatched for \`$GITHUB_SHA\`. Approve **Publish release** in the release environment after the builds pass." >> "$GITHUB_STEP_SUMMARY"
