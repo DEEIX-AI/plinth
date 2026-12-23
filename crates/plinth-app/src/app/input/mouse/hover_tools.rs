@@ -49,9 +49,7 @@ impl App {
             .filter(|_| self.preview.markdown.diagram.is_none());
         let owner = match hover {
             Hover::TreeRow(row) | Hover::TreeRowAction(row, _) | Hover::CloudBadge(row) => self
-                .editor
-                .workspace
-                .as_ref()
+                .sidebar_tree()
                 .and_then(|ws| ws.rows().get(row))
                 .filter(|e| e.kind == EntryKind::Dir && self.notebook_sidebar())
                 .map(|_| Owner::Folder(row)),

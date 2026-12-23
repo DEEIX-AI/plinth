@@ -174,12 +174,12 @@ impl App {
         } else if sidebar_shown
             && self.panels.sidebar.view == SidebarView::Files
             && (self.layout.tree.contains(x, y) || self.in_tree_overflow(x, y))
-            && self.editor.workspace.is_some()
+            && self.sidebar_tree().is_some()
         {
             let row = self.tree_row_at(y);
             let segment = row.and_then(|i| self.tree_segment_at(i, x));
             let notebook = self.notebook_sidebar();
-            let Some(ws) = &mut self.editor.workspace else {
+            let Some(ws) = self.sidebar_tree_mut() else {
                 return;
             };
             // 点在选区里的一行上时菜单作用于选中的各项，否则只选这一行。
@@ -192,8 +192,9 @@ impl App {
             if let Some(i) = row.filter(|_| !ws.multi_selected()) {
                 ws.select_segment(i, segment.as_deref());
             }
+            let target = row.map(|i| segment.unwrap_or_else(|| ws.rows()[i].path.clone()));
             self.focus = Focus::Tree;
-            MenuTarget::Tree(row.map(|i| segment.unwrap_or_else(|| ws.rows()[i].path.clone())))
+            MenuTarget::Tree(target)
         } else if let Some((path, m)) = self.search_context_target(x, y) {
             let global = &self.panels.global;
             MenuTarget::SearchResult(
@@ -577,10 +578,10 @@ impl App {
                 menu
             }
             MenuTarget::NotebookWorkspaces { roots } => {
-                notebook_workspace_entries(roots, self.editor.root().is_some())
+                notebook_workspace_entries(roots, self.sidebar_root().is_some())
             }
             MenuTarget::NotebookWorkspaceItem(path) => {
-                let not_active = self.editor.root() != Some(path.as_path());
+                let not_active = self.sidebar_root() != Some(path.as_path());
                 vec![
                     MenuEntry::Item(MenuCommand::WorkspacePinToggle, true),
                     MenuEntry::Item(MenuCommand::OpenInNewWindow, true),

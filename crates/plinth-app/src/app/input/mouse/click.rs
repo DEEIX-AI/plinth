@@ -449,12 +449,10 @@ impl App {
             Target::ResizeEdge(direction) => self.start_resize(direction),
             Target::TreeRowAction(row, action) => {
                 let path = self
-                    .editor
-                    .workspace
-                    .as_ref()
+                    .sidebar_tree()
                     .and_then(|ws| ws.rows().get(row))
                     .map(|e| e.path.clone());
-                if let Some(ws) = &mut self.editor.workspace
+                if let Some(ws) = self.sidebar_tree_mut()
                     && let Some(p) = path.as_deref()
                 {
                     ws.select_segment(row, Some(p));
