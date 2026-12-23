@@ -1,7 +1,148 @@
 //! 磁盘上的原文：分段并行扫描以建立检查点索引，按行号或字符位置定位并读取字节。
 
 use super::*;
+use plinth_backend::fs::Metadata;
 use sha2::{Digest, Sha256};
+use std::sync::Condvar;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RevisionPoll {
+    Pending,
+    Ready(FileRevision),
+    Failed,
+}
+
+#[derive(Clone, Copy)]
+enum RevisionState {
+    Pending,
+    Ready(FileRevision),
+    Failed,
+}
+
+struct RevisionInner {
+    cancel: AtomicBool,
+    state: Mutex<RevisionState>,
+    ready: Condvar,
+}
+
+struct RevisionOwner(Arc<RevisionInner>);
+
+impl Drop for RevisionOwner {
+    fn drop(&mut self) {
+        self.0.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// 共享、可取消的大文件原始字节摘要槽位；最后一个所有者释放时自动请求后台线程退出。
+#[derive(Clone)]
+pub(crate) struct RevisionSlot(Arc<RevisionOwner>);
+
+impl std::fmt::Debug for RevisionSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("RevisionSlot")
+            .field(&self.try_get())
+            .finish()
+    }
+}
+
+#[cfg(test)]
+pub(super) type HashHook = Box<dyn FnOnce() + Send>;
+
+impl RevisionSlot {
+    pub(crate) fn ready(revision: FileRevision) -> Self {
+        Self(Arc::new(RevisionOwner(Arc::new(RevisionInner {
+            cancel: AtomicBool::new(false),
+            state: Mutex::new(RevisionState::Ready(revision)),
+            ready: Condvar::new(),
+        }))))
+    }
+
+    fn spawn(
+        file: Handle,
+        metadata: Metadata,
+        #[cfg(test)] hook: Option<HashHook>,
+    ) -> io::Result<Self> {
+        let inner = Arc::new(RevisionInner {
+            cancel: AtomicBool::new(false),
+            state: Mutex::new(RevisionState::Pending),
+            ready: Condvar::new(),
+        });
+        let worker_inner = Arc::clone(&inner);
+        std::thread::Builder::new()
+            .name("plinth-large-hash".into())
+            .spawn(move || {
+                #[cfg(test)]
+                if let Some(hook) = hook {
+                    hook();
+                }
+                let result = FileRevision::extend_prefix_cancellable(
+                    &file,
+                    metadata.len,
+                    None,
+                    Some(&worker_inner.cancel),
+                );
+                let next = match result {
+                    Ok(rev)
+                        if !worker_inner.cancel.load(Ordering::Relaxed)
+                            && file.metadata().is_ok_and(|now| now == metadata) =>
+                    {
+                        RevisionState::Ready(rev)
+                    }
+                    _ => RevisionState::Failed,
+                };
+                let mut guard = worker_inner
+                    .state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                *guard = next;
+                worker_inner.ready.notify_all();
+            })?;
+        Ok(Self(Arc::new(RevisionOwner(inner))))
+    }
+
+    pub(crate) fn try_get(&self) -> RevisionPoll {
+        match *self
+            .0
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
+            RevisionState::Pending => RevisionPoll::Pending,
+            RevisionState::Ready(rev) => RevisionPoll::Ready(rev),
+            RevisionState::Failed => RevisionPoll::Failed,
+        }
+    }
+
+    pub(crate) fn wait(&self) -> io::Result<FileRevision> {
+        let mut guard = self
+            .0
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        while matches!(*guard, RevisionState::Pending) {
+            guard = self
+                .0
+                .0
+                .ready
+                .wait(guard)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        match *guard {
+            RevisionState::Ready(rev) => Ok(rev),
+            RevisionState::Failed | RevisionState::Pending => {
+                Err(io::Error::other(t!("editor-original-changed")))
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.0.0.cancel.load(Ordering::Relaxed)
+    }
+}
 
 /// 原文件中某一行行首的位置记录。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,7 +158,7 @@ pub(super) struct Checkpoint {
 /// 磁盘上的原文件及其行索引。
 pub(super) struct Original {
     pub(super) file: Handle,
-    pub(super) revision: FileRevision,
+    pub(super) revision: RevisionSlot,
     /// 文件开头是否有 UTF-8 BOM。
     pub(super) bom: bool,
     /// 内容在文件中的起点（字节偏移）：有 BOM 时跳过它。
@@ -80,6 +221,7 @@ impl Original {
     pub(super) fn try_clone(&self) -> io::Result<Self> {
         Ok(Self {
             file: self.file.try_clone()?,
+            revision: self.revision.clone(),
             checkpoints: self.checkpoints.clone(),
             marks: self.marks.clone(),
             tail: self.tail.clone(),
@@ -104,6 +246,21 @@ impl Original {
         workers: u64,
         progress: Option<&ReadProgress>,
     ) -> io::Result<Self> {
+        Self::open_inner(
+            file,
+            workers,
+            progress,
+            #[cfg(test)]
+            None,
+        )
+    }
+
+    pub(super) fn open_inner(
+        file: Handle,
+        workers: u64,
+        progress: Option<&ReadProgress>,
+        #[cfg(test)] hash_hook: Option<HashHook>,
+    ) -> io::Result<Self> {
         let metadata = file.metadata()?;
         let mut head = [0u8; 3];
         let bom = file.read_full(0, &mut head)? == 3 && head == UTF8_BOM;
@@ -119,10 +276,19 @@ impl Original {
                 hash.update(UTF8_BOM);
             }
             let part = scan_segment(&file, base, 0, len, progress, Some(&mut hash))?;
-            (vec![part], FileRevision::from_digest(hash))
+            (
+                vec![part],
+                RevisionSlot::ready(FileRevision::from_digest(hash)),
+            )
         } else {
-            // 多段并行索引需要独立顺序读取，保证版本与普通文件使用相同的摘要。
-            let revision = FileRevision::prefix(&file, metadata.len)?;
+            // 多段大文件后台异步计算全文摘要，索引完成后立刻返回首屏。
+            let hash_file = file.try_clone()?;
+            let revision = RevisionSlot::spawn(
+                hash_file,
+                metadata,
+                #[cfg(test)]
+                hash_hook,
+            )?;
             let shared = Arc::new(file.try_clone()?);
             let progress = progress.cloned();
             let segments = crate::background::split(parts, parts, move |i| {

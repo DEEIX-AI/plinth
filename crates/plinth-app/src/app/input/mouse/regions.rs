@@ -420,36 +420,35 @@ impl App {
                 self.click_field(x, y);
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Some(SettingsPart::Plugin(
-                action @ (crate::layout::PluginAction::PageMenu
-                | crate::layout::PluginAction::ItemMenu(_)),
-            )) => {
-                if self.extensions_enabled() && !self.plugin_transfer_active() {
-                    let at = if action == crate::layout::PluginAction::PageMenu
-                        && let Some(r) = self.settings_layout().ext_menu
-                    {
-                        (r.x, r.bottom() + 4.0)
-                    } else {
-                        self.hits
-                            .extensions_parts
-                            .iter()
-                            .find(|(_, p)| *p == SettingsPart::Plugin(action))
-                            .map_or((x, y), |(r, _)| (r.x, r.bottom() + 4.0))
-                    };
-                    let target = match action {
-                        crate::layout::PluginAction::PageMenu => {
-                            crate::app::MenuTarget::ExtensionsPage
-                        }
-                        crate::layout::PluginAction::ItemMenu(i) => {
-                            crate::app::MenuTarget::ExtensionItem(i)
-                        }
-                        _ => unreachable!(),
-                    };
-                    self.open_context_menu(target, at);
+            Some(SettingsPart::Plugin(action)) => {
+                let menu_target = match action {
+                    crate::layout::PluginAction::PageMenu => {
+                        Some(crate::app::MenuTarget::ExtensionsPage)
+                    }
+                    crate::layout::PluginAction::ItemMenu(i) => {
+                        Some(crate::app::MenuTarget::ExtensionItem(i))
+                    }
+                    _ => None,
+                };
+                if let Some(target) = menu_target {
+                    if self.extensions_enabled() && !self.plugin_transfer_active() {
+                        let at = if action == crate::layout::PluginAction::PageMenu
+                            && let Some(r) = self.settings_layout().ext_menu
+                        {
+                            (r.x, r.bottom() + 4.0)
+                        } else {
+                            self.hits
+                                .extensions_parts
+                                .iter()
+                                .find(|(_, p)| *p == SettingsPart::Plugin(action))
+                                .map_or((x, y), |(r, _)| (r.x, r.bottom() + 4.0))
+                        };
+                        self.open_context_menu(target, at);
+                    }
+                } else {
+                    self.manage_plugin(action);
                 }
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            Some(SettingsPart::Plugin(action)) => self.manage_plugin(action),
             Some(SettingsPart::Switch(setting)) => {
                 self.settings.selected = setting;
                 self.settings_toggle(setting);

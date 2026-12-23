@@ -68,8 +68,6 @@ pub(crate) struct LoadedLocalizationEntry {
     pub(crate) name: String,
     #[cfg(not(target_arch = "wasm32"))]
     sources: Vec<(String, String)>,
-    #[allow(dead_code)]
-    pub(crate) partial: bool,
 }
 
 /// 来自已启用扩展的片段。
@@ -320,9 +318,8 @@ impl ExtensionRegistry {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn collect_language(&mut self, id: &str, loc: plinth_ext::LoadedLocalization, partial: bool) {
+    fn collect_language(&mut self, id: &str, loc: plinth_ext::LoadedLocalization) {
         self.localizations.push(LoadedLocalizationEntry {
-            partial,
             key: format!("{id}:{}", loc.locale),
             locale: loc.locale,
             name: loc.name,

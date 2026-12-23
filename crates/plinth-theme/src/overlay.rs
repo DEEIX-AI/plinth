@@ -113,11 +113,22 @@ impl StyleOverlay {
     pub fn apply_to_theme(&self, theme: &mut Theme) {
         merge_layout(&mut theme.layout, &self.layout);
         merge_fonts(&mut theme.fonts, &self.fonts);
-        if let Some(light) = &mut theme.light {
-            let _ = self.apply_to_variant(light, &self.light);
+        // `StyleOverlay` 已在 `build_style_overlay` 中完成明暗变体预演校验，此处不应失败。
+        if let Some(light) = &mut theme.light
+            && let Err(err) = self.apply_to_variant(light, &self.light)
+        {
+            debug_assert!(
+                false,
+                "validated style overlay failed on light variant: {err}"
+            );
         }
-        if let Some(dark) = &mut theme.dark {
-            let _ = self.apply_to_variant(dark, &self.dark);
+        if let Some(dark) = &mut theme.dark
+            && let Err(err) = self.apply_to_variant(dark, &self.dark)
+        {
+            debug_assert!(
+                false,
+                "validated style overlay failed on dark variant: {err}"
+            );
         }
     }
 

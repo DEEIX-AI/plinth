@@ -441,20 +441,6 @@ impl App {
         self.settings_choose_font(setting, Some(list.join(", ")));
     }
 
-    /// 「后备字体」中点击字体 `name`：不在列表中时加到末尾，已在其中时移去。第一个字体不变。
-    pub(in crate::app) fn settings_toggle_fallback_font(&mut self, setting: Setting, name: &str) {
-        let current = self.font_value(setting).clone();
-        let mut list = plinth_config::font_list(current.as_deref());
-        if list.first().is_none_or(|&first| first == name) {
-            return;
-        }
-        match list.iter().position(|&n| n == name) {
-            Some(at) => _ = list.remove(at),
-            None => list.push(name),
-        }
-        self.settings_choose_font(setting, Some(list.join(", ")));
-    }
-
     /// 放大或缩小字号（`⌘+` `⌘−`），`⌘0` 还原（`up` 为 `None`）。
     ///
     /// 焦点在终端时调整终端字号，否则调整编辑区字号，两者互不影响；还原即回到默认字号。改动

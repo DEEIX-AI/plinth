@@ -16,7 +16,7 @@ mod legacy_large;
 mod save_job;
 mod version;
 pub use save_job::{HandedSave, SaveJob, Saved};
-pub(crate) use version::DiskVersion;
+pub(crate) use version::{DiskBaseline, DiskVersion, ExpectedRevision, LoadedRevision};
 pub use version::{FileRevision, SaveConfirmation};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -123,7 +123,7 @@ struct ReadOrigin {
     revision: u64,
     encoding: Encoding,
     chosen: Option<Encoding>,
-    baseline: Option<DiskVersion>,
+    baseline_id: u64,
     reviewed: Option<DiskVersion>,
 }
 
@@ -135,7 +135,7 @@ impl ReadOrigin {
             revision: doc.revision,
             encoding: doc.encoding,
             chosen: doc.chosen,
-            baseline: doc.disk_version,
+            baseline_id: doc.disk_baseline_id,
             reviewed: doc.reviewed,
         })
     }
@@ -146,7 +146,7 @@ impl ReadOrigin {
             && self.revision == doc.revision
             && self.encoding == doc.encoding
             && self.chosen == doc.chosen
-            && self.baseline == doc.disk_version
+            && self.baseline_id == doc.disk_baseline_id
             && self.reviewed == doc.reviewed
     }
 
@@ -200,8 +200,12 @@ pub struct EncodingReread {
 impl EncodingReread {
     /// 读取文件并按指定编码解码（耗时与文件大小成正比，在后台线程上调用）。
     pub fn read(self) -> EncodingRead {
+        let loaded = load_as(&self.origin.path, self.encoding).and_then(|mut loaded| {
+            loaded.disk_revision.resolve_in_place()?;
+            Ok(loaded)
+        });
         EncodingRead {
-            loaded: load_as(&self.origin.path, self.encoding),
+            loaded,
             encoding: self.encoding,
             origin: self.origin,
         }
@@ -233,7 +237,10 @@ pub struct DiskTake {
 impl DiskTake {
     /// 读取文件，可以逐行比较时算出改动（耗时与文件大小成正比，在后台线程上调用）。
     pub fn read(self) -> DiskTaken {
-        let loaded = self.origin.load();
+        let loaded = self.origin.load().and_then(|mut loaded| {
+            loaded.disk_revision.resolve_in_place()?;
+            Ok(loaded)
+        });
         let changes = match (&loaded, &self.current) {
             (Ok(fresh), Some(current))
                 if !matches!(fresh.encoding, Encoding::Lossy | Encoding::Binary) =>
@@ -323,7 +330,10 @@ impl Document {
 
     /// 当前磁盘基线的原始字节版本，编辑内存稿件不会改变它。
     pub fn disk_revision(&self) -> Option<FileRevision> {
-        self.disk_version.map(|v| v.revision)
+        self.disk_version
+            .as_ref()
+            .and_then(DiskBaseline::resolved_verified)
+            .map(|v| v.revision)
     }
 
     /// 使用常规保存流程，发布之前额外复核调用方持有的恢复材料。
@@ -482,6 +492,10 @@ impl Document {
     pub fn can_attempt_auto_save(&self) -> bool {
         !self.disk_deleted
             && !self.in_conflict()
+            && self
+                .disk_version
+                .as_ref()
+                .is_none_or(|b| b.resolved_verified().is_some())
             && self.auto_save_path().is_some_and(|path| {
                 matches!(SaveDestination::metadata(path), Ok(Some(metadata))
                     if !metadata.readonly && !self.disk_differs(&metadata))
@@ -526,15 +540,17 @@ impl Document {
         metadata.modified != self.disk_mtime
             || metadata.len != self.disk_len
             || (!self.conflict
-                && self
-                    .disk_version
-                    .is_some_and(|version| !version.same_file(metadata)))
+                && self.disk_version.as_ref().is_some_and(|version| {
+                    version.is_invalidated() || !version.same_file(metadata)
+                }))
     }
 
     fn same_saved_content(&self, info: &Metadata, revision: Option<FileRevision>) -> bool {
         self.disk_len == info.len
             && self
                 .disk_version
+                .as_ref()
+                .and_then(DiskBaseline::resolved_verified)
                 .is_some_and(|base| base.same_file(info) && Some(base.revision) == revision)
     }
 
@@ -678,7 +694,8 @@ impl Document {
             return Ok(None);
         }
         let loaded = taken.loaded?;
-        let read = DiskVersion::new(&loaded.metadata, loaded.disk_revision);
+        let revision = loaded.disk_revision.clone().into_verified()?;
+        let read = DiskVersion::new(&loaded.metadata, revision);
         let conflicts = self.conflict || self.reverted_disk_edit();
         if conflicts && self.reviewed.is_some_and(|reviewed| reviewed != read) {
             return Err(version::changed().into());
@@ -705,7 +722,7 @@ impl Document {
         self.apply_disk_changes(changes);
         self.encoding = loaded.encoding;
         self.line_ending = loaded.line_ending;
-        self.mark_current_saved(loaded.metadata, loaded.disk_revision);
+        self.mark_current_saved(loaded.metadata, revision);
         Ok(Some(true))
     }
 
@@ -823,9 +840,12 @@ impl Document {
         }
     }
 
-    /// 尚未读入、已处于冲突中的文件没有可供本次核对的基线。
+    /// 尚未读入、已处于冲突中或后台摘要尚未完成的文件没有可供本次核对的基线。
     pub fn disk_probe(&self) -> Option<DiskProbe> {
-        let base = self.disk_version?;
+        let base = self
+            .disk_version
+            .as_ref()
+            .and_then(DiskBaseline::resolved_verified)?;
         (!self.pending && !self.conflict && self.unsupported.is_none()).then_some(DiskProbe {
             base,
             modified: self.disk_mtime,
@@ -856,6 +876,7 @@ impl Document {
         metadata: Option<&Metadata>,
         revision: Option<FileRevision>,
     ) -> DiskSync {
+        self.try_promote_baseline();
         let Some(path) = self.path.clone() else {
             return DiskSync::Done(DiskChange::Unchanged);
         };
@@ -912,7 +933,11 @@ impl Document {
         }
         let rewritten = !self.conflict
             && revision
-                .zip(self.disk_version)
+                .zip(
+                    self.disk_version
+                        .as_ref()
+                        .and_then(DiskBaseline::resolved_verified),
+                )
                 .is_some_and(|(now, saved)| now != saved.revision);
         if !self.disk_differs(metadata) && !rewritten {
             return DiskSync::Done(DiskChange::Unchanged);
@@ -1021,7 +1046,12 @@ impl Document {
             return Ok(false);
         }
         let loaded = read.loaded.map_err(|e| e.to_string())?;
-        DiskVersion::new(&loaded.metadata, loaded.disk_revision)
+        let revision = loaded
+            .disk_revision
+            .clone()
+            .into_verified()
+            .map_err(|e| e.to_string())?;
+        DiskVersion::new(&loaded.metadata, revision)
             .verify(&read.origin.path, loaded.metadata.len)
             .map_err(|e| e.to_string())?;
         self.replace_content(loaded);
@@ -1268,7 +1298,7 @@ impl Document {
         self.encoding = loaded.encoding;
         self.line_ending = loaded.line_ending;
         self.disk_edit = None;
-        self.mark_current_saved(loaded.metadata, loaded.disk_revision);
+        self.mark_current_saved_loaded(loaded.metadata, loaded.disk_revision);
         self.detected_indent = indent::detect(&self.text);
         // 尚不含换行符的文件（例如新建的空文件）使用 `.editorconfig` 指定的换行风格。
         if let Some(eol) = self.editorconfig.end_of_line
@@ -1332,7 +1362,7 @@ fn load_as(path: &Path, encoding: Encoding) -> Result<Loaded, OpenError> {
             len: bytes.len() as u64,
             ..metadata
         },
-        disk_revision: FileRevision::of(&bytes),
+        disk_revision: LoadedRevision::Verified(FileRevision::of(&bytes)),
     })
 }
 
@@ -1480,7 +1510,7 @@ fn load_with(
         encoding,
         line_ending,
         metadata,
-        disk_revision,
+        disk_revision: LoadedRevision::Verified(disk_revision),
     })
 }
 
@@ -1573,7 +1603,10 @@ fn loaded_large(
         LineEnding::Lf
     };
     Loaded {
-        disk_revision: source.unwrap_or_else(|| large.original_revision()),
+        disk_revision: source.map_or_else(
+            || LoadedRevision::Pending(large.original_revision_slot()),
+            LoadedRevision::Verified,
+        ),
         text: Content::Large(Box::new(large)),
         encoding,
         line_ending,
@@ -1584,19 +1617,27 @@ fn loaded_large(
 type PublishCheck<'a> = &'a (dyn Fn(&Path) -> io::Result<()> + Sync);
 
 /// 目标身份取自准备保存时。覆盖所依据的字节必须来自打开、上次保存或明确确认。
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct SaveDestination<'a> {
     extra_check: Option<PublishCheck<'a>>,
     create_new: bool,
     preserve: bool,
     metadata: Option<Metadata>,
-    revision: Option<FileRevision>,
+    revision: ExpectedRevision,
 }
 
-impl SaveDestination<'_> {
-    fn remote_version(self) -> Option<(Metadata, [u8; 32])> {
+impl<'a> SaveDestination<'a> {
+    fn resolve(self) -> io::Result<SaveDestination<'a>> {
+        let revision = match self.revision.resolve()? {
+            Some(rev) => ExpectedRevision::Verified(rev),
+            None => ExpectedRevision::None,
+        };
+        Ok(SaveDestination { revision, ..self })
+    }
+
+    fn remote_version(&self) -> Option<(Metadata, [u8; 32])> {
         self.metadata
-            .zip(self.revision)
+            .zip(self.revision.verified())
             .map(|(meta, rev)| (meta, rev.sha256()))
     }
 
@@ -1604,7 +1645,7 @@ impl SaveDestination<'_> {
         checked_metadata(plinth_backend::fs::symlink_metadata(path))
     }
 
-    fn check(self, path: &Path) -> io::Result<()> {
+    fn check(&self, path: &Path) -> io::Result<()> {
         // 独占新建由最终发布操作保证，在客户端检查无法消除远端写入竞争。
         if self.create_new {
             return Ok(());
@@ -1612,9 +1653,11 @@ impl SaveDestination<'_> {
         if Self::metadata(path)? != self.metadata {
             return Err(version::changed());
         }
-        match (self.revision, self.metadata) {
-            (Some(revision), Some(metadata)) => revision.verify_at(path, metadata),
-            (None, None) => Ok(()),
+        match (&self.revision, self.metadata) {
+            (ExpectedRevision::Verified(revision), Some(metadata)) => {
+                revision.verify_at(path, metadata)
+            }
+            (ExpectedRevision::None, None) => Ok(()),
             _ => Err(version::changed()),
         }
     }
@@ -1654,6 +1697,7 @@ fn write_large(
             self.writer.flush()
         }
     }
+    let destination = destination.resolve()?;
     let mut hash = Sha256::new();
     let recovery = destination.protect(target)?;
     let validate = |path: &Path| destination.before_publish(path, recovery.as_ref());
@@ -1693,6 +1737,7 @@ fn write_rope(
     } else {
         Some(encoding.encode_for_save(&rope.to_string())?)
     };
+    let destination = destination.resolve()?;
     let recovery = destination.protect(target)?;
     let validate = |path: &Path| destination.before_publish(path, recovery.as_ref());
     let options = SaveOptions {

@@ -392,22 +392,35 @@ impl BlankGaps {
         height
     }
 
-    /// 判断新解析的 `blank` 空行索引结构是否与当前空行槽完全一致，以决定能否走单块就地平移快路径。
-    pub(super) fn matches_layout(
+    /// 当前排版是否包含任意段内空续行。
+    pub(super) fn has_continuations(&self) -> bool {
+        !self.continuations.runs.is_empty()
+    }
+
+    /// 先校验空行偏移表长度与段内空续行集合是否一致，避免快路径在确认脏块前重复收集续行。
+    pub(super) fn matches_continuations(
         &self,
         md: &Markdown,
         rope: Option<&ropey::Rope>,
         paragraphs: &[usize],
     ) -> bool {
         let blank = &md.blank_rows;
-        if blank.offsets().len() != self.offsets.len()
-            || blank.in_offsets().len() != self.in_offsets.len()
-        {
-            return false;
-        }
-        if self.continuations != Continuations::collect(md, rope, paragraphs) {
-            return false;
-        }
+        blank.offsets().len() == self.offsets.len()
+            && blank.in_offsets().len() == self.in_offsets.len()
+            && self.continuations == Continuations::collect(md, rope, paragraphs)
+    }
+
+    /// 判断新解析的 `blank` 空行索引结构是否与当前空行槽完全一致，以决定能否走单块就地平移快路径。
+    /// 调用前须先通过 [`Self::matches_continuations`]。
+    pub(super) fn matches_layout(
+        &self,
+        md: &Markdown,
+        rope: Option<&ropey::Rope>,
+        paragraphs: &[usize],
+        old_ranges: &[Range<usize>],
+        dirty: &[usize],
+    ) -> bool {
+        let blank = &md.blank_rows;
         let mut marked = marked_gaps(blank, paragraphs, &self.continuations);
         for gap in &self.gaps {
             let (all, expected) = match gap.owner {
@@ -438,14 +451,34 @@ impl BlankGaps {
             let offsets = &all[expected];
             let first = paragraphs.partition_point(|&p| p < offsets[0]);
             let end = paragraphs.partition_point(|&p| p < offsets[offsets.len() - 1]);
-            // 修改前一行末尾的空格就可能切换续行与段首，空行数量不一定改变。
-            if FirstLine::for_gap(
-                md,
-                gap.owner,
-                rope,
-                offsets,
-                paragraphs.get(first) == Some(&offsets[0]),
-            ) != gap.first
+            // 修改前一行末尾的空格就可能切换续行与段首，空行数量不一定改变；仅前一块可能变化时重查原文。
+            let check_first_line = match gap.owner {
+                GapOwner::BeforeBlock(b) if b > 0 => {
+                    let prev = b - 1;
+                    dirty.contains(&prev)
+                        || match (
+                            old_ranges.get(prev),
+                            md.ranges.get(prev),
+                            self.offsets.get(gap.offsets.start),
+                        ) {
+                            (Some(old_r), Some(new_r), Some(&old_off)) => {
+                                old_r.len() != new_r.len()
+                                    || offsets[0].saturating_sub(new_r.start)
+                                        != old_off.saturating_sub(old_r.start)
+                            }
+                            _ => true,
+                        }
+                }
+                _ => true,
+            };
+            if check_first_line
+                && FirstLine::for_gap(
+                    md,
+                    gap.owner,
+                    rope,
+                    offsets,
+                    paragraphs.get(first) == Some(&offsets[0]),
+                ) != gap.first
             {
                 return false;
             }

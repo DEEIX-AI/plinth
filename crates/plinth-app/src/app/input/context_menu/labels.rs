@@ -327,7 +327,7 @@ impl App {
                     tooltip: None,
                 }
             }
-            MenuCommand::Font(i) | MenuCommand::FallbackFont(i) => {
+            MenuCommand::Font(i) => {
                 let fonts = plinth_render::installed_fonts();
                 match fonts.get(i) {
                     Some(family) => MenuLabel {

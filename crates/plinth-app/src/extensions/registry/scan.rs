@@ -44,12 +44,8 @@ impl ExtensionRegistry {
                 if let Ok(p) = &scanned
                     && self.enabled_resource(&folder_id)
                 {
-                    for (loc, coverage) in p.localizations_for(&folder_id) {
-                        self.collect_language(
-                            &folder_id,
-                            loc.clone(),
-                            coverage.translated < coverage.total,
-                        );
+                    for (loc, _coverage) in p.localizations_for(&folder_id) {
+                        self.collect_language(&folder_id, loc.clone());
                     }
                 }
                 pending.push(PendingPlugin {
@@ -191,7 +187,7 @@ impl ExtensionRegistry {
                 .map(|(name, text)| (name.as_str(), text.as_str()))
                 .collect::<Vec<_>>();
             match plinth_i18n::check_language_pack(&loc.locale, &refs) {
-                Ok(coverage) => languages.push((loc, coverage.translated < coverage.total)),
+                Ok(_) => languages.push(loc),
                 Err(error) => return (vec![error], Vec::new()),
             }
         }
@@ -200,8 +196,8 @@ impl ExtensionRegistry {
         }
         self.themes.extend(staged_themes);
         self.style_overlays.extend(staged_overlays);
-        for (loc, partial) in languages {
-            self.collect_language(&ext_id, loc, partial);
+        for loc in languages {
+            self.collect_language(&ext_id, loc);
         }
 
         for snip in loaded.snippets {

@@ -1,3 +1,29 @@
+## 0.1.2 · 2026-12-23
+
+On Plinth 0.1.0 or 0.1.1 stable, check for updates on the Stable channel. If you use 0.0.x or a 0.1.0 beta, save your work, quit Plinth and manually install the matching package once. Keep your settings and workspaces.
+
+### ✨ Feature
+
+- Search across a workspace to match note titles first, preview matching Markdown passages inline, and jump straight to the matching passage.
+- Browse redesigned Settings with tree navigation, dedicated Appearance, Layout and Extensions views, category filters, quick theme apply, manifest editing, and clearer beta labels.
+- Configure separate Latin and CJK font overrides, pick quick fonts, and apply expanded theme manifests and style overlays in the editor and HTML export.
+- Compare conflicting external edits side by side and resolve them directly in the comparison view.
+- Reserve bottom whitespace before a page fills, choose callout kinds from an updated menu, copy code blocks cleanly, and click rendered images to select them or open their source drawer.
+
+### ⚡ Optimization
+
+- Lower macOS idle memory by roughly 20% by making spare graphics surfaces purgeable while idle, and stop unnecessary idle file-watcher wakeups.
+- Open large files over 64 MiB faster by computing full-file integrity hashes in the background without blocking the first frame.
+- Reduce reflow, highlight scans, and incremental layout work when typing in long Markdown notes with many broken links.
+- Download additional languages from the online catalog instead of bundling offline packs, and align the standalone-window sidebar with the workspace sidebar.
+
+### 🐛 Fixed
+
+- Protect drafts and carets across saves and sync: defer autosave during IME composition, preserve original bytes and external changes on conflict or recovery, and keep carets steady when saving or appending a final newline.
+- Keep currency cells, quoted rows, pasted formulas, hard breaks, and writable lines intact across block exits and undo in Markdown.
+- Reopen windows without an unintended sidebar slide animation, and honor third-party default file managers when revealing paths on Windows.
+- Remove the unused local image cleanup command to simplify attachment management.
+
 ## 0.1.1 · 2026-12-22
 
 On Plinth 0.1.0 stable, check for updates on the Stable channel. If you use 0.0.x or a 0.1.0 beta, save your work, quit Plinth and manually install the matching package once. Keep your settings and workspaces.

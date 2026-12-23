@@ -53,6 +53,18 @@ Mozilla Public License, version 2.0. Its source code and license are
 available at https://crates.io/crates/nucleo-matcher/0.3.1 and
 https://www.mozilla.org/MPL/2.0/.
 
+Quick search index caching uses rusqlite from
+https://github.com/rusqlite/rusqlite under the MIT License (its bundled feature
+compiles SQLite, which is in the public domain):
+
+Copyright (c) 2014 The rusqlite developers
+
+Quick search uses hashlink from https://github.com/kyren/hashlink under the
+MIT License or Apache License, Version 2.0 (derived in part from
+linked-hash-map):
+
+Copyright (c) 2015 The Rust Project Developers
+
 The note-library folder hover animation and paper layout are adapted from Quiet MD
 (https://github.com/s1dashu/quiet-md), used under the MIT License:
 

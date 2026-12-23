@@ -1600,7 +1600,7 @@ impl App {
                 plinth_config::font_list(self.font_value(*setting).as_deref()).first()
                     == Some(&family)
             }
-            MenuCommand::FontDefault | MenuCommand::Font(_) | MenuCommand::FallbackFont(_) => {
+            MenuCommand::FontDefault | MenuCommand::Font(_) => {
                 let Some(ContextMenu {
                     target: MenuTarget::Font(setting),
                     ..
@@ -1608,15 +1608,12 @@ impl App {
                 else {
                     return false;
                 };
-                // 字体菜单只看列表中的第一个字体，「后备字体」看其余的字体。
+                // 字体菜单只看列表中的第一个字体。
                 let list = plinth_config::font_list(self.font_value(*setting).as_deref());
                 let fonts = plinth_render::installed_fonts();
                 let name = |i: usize| fonts.get(i).map(|f| f.name.as_str());
                 match command {
                     MenuCommand::Font(i) => name(i).is_some_and(|n| list.first() == Some(&n)),
-                    MenuCommand::FallbackFont(i) => {
-                        name(i).is_some_and(|n| list.iter().skip(1).any(|&m| m == n))
-                    }
                     _ => list.is_empty(),
                 }
             }

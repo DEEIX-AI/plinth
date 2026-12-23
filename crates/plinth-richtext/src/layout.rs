@@ -92,6 +92,8 @@ pub struct Laid {
     widgets: WidgetSlots,
     /// 本次排版使用的自定义表格列宽版本号。
     table_widths_rev: u64,
+    /// 当前排版中是否任意块处于源码抽屉打开态，供快路径跳过全篇块扫描。
+    has_open_drawer: bool,
 }
 
 /// 表格列宽和上一段的续行归属都可能在当前块原文不变时改变排版。
