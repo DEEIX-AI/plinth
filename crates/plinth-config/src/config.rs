@@ -32,6 +32,20 @@ pub struct Config {
     ///
     /// 可用范围见 [`Config::EDITOR_SIZE_RANGE`]。
     pub editor_size: Option<f32>,
+    /// 显示高级字体链，暂停通用模式的单字体覆盖。缺省为通用模式。
+    pub ui_advanced_fonts: Option<bool>,
+    /// 通用模式的界面西文字体。
+    pub ui_latin_font: Option<String>,
+    /// 通用模式的界面中日韩字体。
+    pub ui_cjk_font: Option<String>,
+    /// 通用模式的代码西文字体（拉丁、希腊、西里尔）。
+    pub editor_latin_font: Option<String>,
+    /// 通用模式的代码中日韩字体。
+    pub editor_cjk_font: Option<String>,
+    /// 通用模式的正文与标题西文字体（拉丁、希腊、西里尔）。
+    pub markdown_latin_font: Option<String>,
+    /// 通用模式的正文与标题中日韩字体。
+    pub markdown_cjk_font: Option<String>,
     /// 界面字体（文件树、标签、状态栏）。
     pub ui_font: Option<String>,
     /// 界面字号（点）。

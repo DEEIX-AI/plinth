@@ -43,6 +43,10 @@
           ],
           "type": "string"
         },
+        "cjkFont": {
+          "description": "General mode CJK code font. 通用模式的代码中日韩字体。",
+          "type": "string"
+        },
         "confirmClose": {
           "default": false,
           "description": "Prompt for confirmation before closing a window or quitting. 关闭窗口或退出前是否确认。",
@@ -85,6 +89,10 @@
           "default": true,
           "description": "Preserve unsaved buffers across exit without prompting. 热退出：退出时保留未保存内容并在下次启动恢复。",
           "type": "boolean"
+        },
+        "latinFont": {
+          "description": "General mode code font for Latin, Greek and Cyrillic. 通用模式的代码西文字体。",
+          "type": "string"
         },
         "lineNumbers": {
           "default": true,
@@ -507,7 +515,7 @@
           "type": "boolean"
         },
         "bodyFont": {
-          "description": "Markdown body font family; follows active theme if unset. Markdown 正文字体。",
+          "description": "Font list for Markdown text and headings. Defaults to the theme. Markdown 正文与标题字体列表，默认跟随主题。",
           "type": "string"
         },
         "bulletMarker": {
@@ -524,6 +532,10 @@
           "default": true,
           "description": "Enable > [!NOTE] callout blocks. 启用 Callout 提示块。",
           "type": "boolean"
+        },
+        "cjkFont": {
+          "description": "General mode CJK font for Markdown text and headings. 通用模式的正文与标题中日韩字体。",
+          "type": "string"
         },
         "cjkShortcuts": {
           "default": true,
@@ -636,7 +648,7 @@
           "type": "string"
         },
         "headingFont": {
-          "description": "Markdown heading font family; follows theme/body font if unset. Markdown 标题字体。",
+          "description": "Legacy heading override. Cleared when the advanced body list changes. 兼容旧版的标题字体，修改高级正文字体列表后清除。",
           "type": "string"
         },
         "hideEmptyFrontMatter": {
@@ -690,6 +702,10 @@
             "dot-slash",
             "absolute"
           ],
+          "type": "string"
+        },
+        "latinFont": {
+          "description": "General mode font for Latin, Greek and Cyrillic in Markdown text and headings. 通用模式的正文与标题西文字体。",
           "type": "string"
         },
         "letterSpacing": {
@@ -1160,6 +1176,11 @@
           "description": "Custom UI accent hex color (#RRGGBB); follows active theme if unset. 自定义界面强调色（#RRGGBB）。",
           "type": "string"
         },
+        "advancedFonts": {
+          "default": false,
+          "description": "Use advanced font lists without the general mode overrides. 使用高级字体列表，暂停通用模式的分语种字体设置。",
+          "type": "boolean"
+        },
         "animations": {
           "default": true,
           "description": "Enable UI transition animations (follows OS reduce-motion if unset). 界面过渡动画开关。",
@@ -1169,6 +1190,10 @@
           "default": false,
           "description": "Glide to click. 点击时光标滑动。",
           "type": "boolean"
+        },
+        "cjkFont": {
+          "description": "General mode CJK interface font. 通用模式的界面中日韩字体。",
+          "type": "string"
         },
         "developerMode": {
           "default": false,
@@ -1230,6 +1255,10 @@
             "regular",
             "filled"
           ],
+          "type": "string"
+        },
+        "latinFont": {
+          "description": "General mode interface font for Latin, Greek and Cyrillic. 通用模式的界面西文字体。",
           "type": "string"
         },
         "layoutPreset": {

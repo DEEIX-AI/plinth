@@ -262,6 +262,8 @@ impl Config {
     /// `editor` 一节。
     const EDITOR: &[Field<Self>] = &[
         string_field!("font", editor_font),
+        string_field!("latinFont", editor_latin_font),
+        string_field!("cjkFont", editor_cjk_font),
         Field {
             key: "size",
             read: |config, value, name, problems| {
@@ -354,6 +356,9 @@ impl Config {
     /// `ui` 一节。
     const UI: &[Field<Self>] = &[
         string_field!("font", ui_font),
+        bool_field!("advancedFonts", ui_advanced_fonts),
+        string_field!("latinFont", ui_latin_font),
+        string_field!("cjkFont", ui_cjk_font),
         bool_field!("animations", ui_animations),
         motion_field!(ScrollBounce),
         motion_field!(SmoothScroll),
@@ -534,6 +539,8 @@ impl Config {
     /// `markdown` 一节。
     const MARKDOWN: &[Field<Self>] = &[
         string_field!("bodyFont", markdown_body_font),
+        string_field!("latinFont", markdown_latin_font),
+        string_field!("cjkFont", markdown_cjk_font),
         string_field!("headingFont", markdown_heading_font),
         bool_field!("customFontSize", markdown_custom_font_size),
         Field {

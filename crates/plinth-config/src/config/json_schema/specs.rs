@@ -127,6 +127,16 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     None,
                     "Editor monospace font family name or font file path. 编辑区等宽字体名称或字体文件路径。",
                 ),
+                s(
+                    "latinFont",
+                    None,
+                    "General mode code font for Latin, Greek and Cyrillic. 通用模式的代码西文字体。",
+                ),
+                s(
+                    "cjkFont",
+                    None,
+                    "General mode CJK code font. 通用模式的代码中日韩字体。",
+                ),
                 n(
                     "size",
                     ConfigValueKind::Number,
@@ -266,6 +276,21 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "font",
                     None,
                     "UI font family for sidebar, tabs, and status bar. 界面字体（侧栏、标签、状态栏）。",
+                ),
+                s(
+                    "latinFont",
+                    None,
+                    "General mode interface font for Latin, Greek and Cyrillic. 通用模式的界面西文字体。",
+                ),
+                s(
+                    "cjkFont",
+                    None,
+                    "General mode CJK interface font. 通用模式的界面中日韩字体。",
+                ),
+                b(
+                    "advancedFonts",
+                    false,
+                    "Use advanced font lists without the general mode overrides. 使用高级字体列表，暂停通用模式的分语种字体设置。",
                 ),
                 b(
                     "animations",
@@ -628,12 +653,22 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 s(
                     "bodyFont",
                     None,
-                    "Markdown body font family; follows active theme if unset. Markdown 正文字体。",
+                    "Font list for Markdown text and headings. Defaults to the theme. Markdown 正文与标题字体列表，默认跟随主题。",
+                ),
+                s(
+                    "latinFont",
+                    None,
+                    "General mode font for Latin, Greek and Cyrillic in Markdown text and headings. 通用模式的正文与标题西文字体。",
+                ),
+                s(
+                    "cjkFont",
+                    None,
+                    "General mode CJK font for Markdown text and headings. 通用模式的正文与标题中日韩字体。",
                 ),
                 s(
                     "headingFont",
                     None,
-                    "Markdown heading font family; follows theme/body font if unset. Markdown 标题字体。",
+                    "Legacy heading override. Cleared when the advanced body list changes. 兼容旧版的标题字体，修改高级正文字体列表后清除。",
                 ),
                 b(
                     "customFontSize",
