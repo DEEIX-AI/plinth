@@ -677,6 +677,7 @@ fn draw_footer(
             );
         row = row.child(pair);
     }
+    #[expect(clippy::let_underscore_must_use, reason = "纯展示节点，无交互命中")]
     let _ = crate::ui::render(frame, ctx.basis, footer, row);
     let path = picker
         .quick_file(picker.selected)

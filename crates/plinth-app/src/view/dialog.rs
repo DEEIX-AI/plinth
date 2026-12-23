@@ -111,6 +111,10 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 fn render_dialog_header(app: &App, frame: &mut Frame<'_>, header: Rect, title: &str) {
     let theme = app.palette.cpui_theme();
     let node = widgets::dialog_header(theme, app.fonts.ui, title, DialogPart::Close);
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "命中由 DialogLayout::part_at 判定，待迁移"
+    )]
     let _ = ui::render_with_input(
         frame,
         ui::text_basis(app.fonts.ui, app.metrics.ui),
@@ -137,6 +141,7 @@ fn render_right_labels<'a>(
             .line_height(rect.h)
             .color(p.text_muted)
             .text_align(TextAlign::End);
+        #[expect(clippy::let_underscore_must_use, reason = "纯展示节点，无交互命中")]
         let _ = ui::render(frame, basis, rect, node);
     }
 }
@@ -175,6 +180,10 @@ fn render_dialog_footer(
             action: DialogPart::Confirm,
         },
     );
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "命中由 DialogLayout::part_at 判定，待迁移"
+    )]
     let _ = ui::render_with_input(
         frame,
         ui::text_basis(app.fonts.ui, app.metrics.ui),

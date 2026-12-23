@@ -579,6 +579,10 @@ fn draw_content(
                     .build(ctx);
                 let input = widgets::ui_input_excluding(app, clip, occluder);
                 frame.within(clip, |frame| {
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "命中由 SettingsLayout::part_at 判定，待迁移"
+                    )]
                     let _ = render_with_input(frame, ctx.basis, *track, node, input);
                 });
             }

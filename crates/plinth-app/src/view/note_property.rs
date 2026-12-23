@@ -264,6 +264,10 @@ fn render_choices_card(
         .child(caption_bar)
         .child(list_node);
 
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "命中由 PickerParts 与 target.rs 判定，待迁移"
+    )]
     let _ = ui::render_with_input(frame, basis, rect, tree, frame_input);
     app.overlays.picker.input = input;
     app.ime.cursor = ime_cursor;

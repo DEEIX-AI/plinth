@@ -36,6 +36,10 @@ fn draw_cpui_icon_button<F>(
     .rounded(radius)
     .when_some(hover, |n, pair| n.hit(()).hover(|s| s.colors(pair)));
     frame.within(clip, |frame| {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "命中由 Hits 字段与 target.rs 判定，待迁移"
+        )]
         let _ = render_with_input(frame, basis, rect, btn, input);
     });
 }

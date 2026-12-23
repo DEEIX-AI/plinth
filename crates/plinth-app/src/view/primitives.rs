@@ -239,6 +239,10 @@ pub(in crate::view) fn draw_cpui_close_button(
         .w(rect.w)
         .h(rect.h);
     frame.within(clip, |frame| {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "命中由调用方记录的矩形判定，待迁移"
+        )]
         let _ = plinth_cpui::render_with_input(frame, ctx.basis, rect, node, input);
     });
 }

@@ -224,6 +224,10 @@ pub(super) fn close_button(
         .h(rect.h);
     let input = ui_input_excluding(app, clip, occluder);
     frame.within(clip, |frame| {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "命中由 SettingsLayout::part_at 判定，待迁移"
+        )]
         let _ = render_with_input(frame, ctx.basis, rect, node, input);
     });
 }
@@ -611,6 +615,10 @@ fn button_sized_with_focus(
             .with_modality(plinth_cpui::InputModality::Keyboard);
     }
     frame.within(clip, |frame| {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "命中由 SettingsLayout::part_at 判定，待迁移"
+        )]
         let _ = render_with_input(frame, ctx.basis, rect, node, input);
     });
 }
@@ -644,6 +652,10 @@ pub(super) fn switch(
         .build(ctx);
     let input = app.settings_ui_input_in(clip);
     frame.within(clip, |frame| {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "命中由 SettingsLayout::part_at 判定，待迁移"
+        )]
         let _ = render_with_input(frame, ctx.basis, track, node, input);
     });
 }
@@ -793,6 +805,10 @@ fn picker_trigger(
     let node = builder.build(ctx);
     let input = app.settings_ui_input_in(clip);
     frame.within(clip, |frame| {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "命中由 SettingsLayout::part_at 判定，待迁移"
+        )]
         let _ = render_with_input(frame, ctx.basis, rect, node, input);
     });
 }
@@ -984,6 +1000,10 @@ pub(super) fn stepper(
         .build(ctx);
     let input = app.settings_ui_input_in(clip);
     frame.within(clip, |frame| {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "命中由 SettingsLayout::part_at 判定，待迁移"
+        )]
         let _ = render_with_input(frame, ctx.basis, rect, node, input);
     });
     if editing {

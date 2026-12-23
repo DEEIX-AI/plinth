@@ -5,6 +5,8 @@
 //! 几何量一律以逻辑像素为单位（缩放倍数由 [`Frame`] 换算到物理像素），原点在窗口左上角，
 //! x 向右、y 向下；各区域的位置由 `crate::layout` 计算。
 
+#![warn(clippy::let_underscore_must_use)]
+
 use std::borrow::Cow;
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::ops::Range;

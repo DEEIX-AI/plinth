@@ -13,6 +13,7 @@ impl Screen<'_> {
         let (p, gutter, line) = (&self.app.palette, self.gutter, row.line);
         number.clear();
         let shown = line + 1;
+        #[expect(clippy::let_underscore_must_use, reason = "写入 String 不会失败")]
         let _ = write!(number, "{shown}");
         let number_x = gutter.right() - GUTTER_PADDING - number.len() as f32 * self.cell;
         let number_color =

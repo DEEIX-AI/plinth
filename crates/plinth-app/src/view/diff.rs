@@ -549,6 +549,7 @@ fn draw_line_number(
     number: &mut String,
 ) {
     number.clear();
+    #[expect(clippy::let_underscore_must_use, reason = "写入 String 不会失败")]
     let _ = write!(number, "{}", line + 1);
     let x = pane.number_end - number.chars().count() as f32 * app.metrics.cell;
     let p = &app.palette;
