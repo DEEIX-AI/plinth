@@ -275,7 +275,11 @@ impl Backups {
             ];
             fields.push(("mtime".to_owned(), Json::Array(mtime)));
         }
-        if let Some(base) = doc.disk_version {
+        if let Some(base) = doc
+            .disk_version
+            .as_ref()
+            .and_then(crate::document::disk::DiskBaseline::resolved_verified)
+        {
             fields.push(("baseSha256".to_owned(), Json::String(base.revision.hex())));
         }
         if doc.in_conflict() || doc.overwrite_approved() {
@@ -621,12 +625,16 @@ impl Editor {
             restore_format(doc, backup);
             // Reopening has already adopted the current disk file. Only the backup
             // can tell us if it was the version from which the draft was edited.
-            let unverified = doc.disk_version.is_some_and(|base| {
-                backup
-                    .base_sha256
-                    .as_ref()
-                    .is_none_or(|saved| *saved != base.revision.hex())
-            });
+            let unverified = doc
+                .disk_version
+                .as_ref()
+                .and_then(crate::document::disk::DiskBaseline::resolved_verified)
+                .is_some_and(|base| {
+                    backup
+                        .base_sha256
+                        .as_ref()
+                        .is_none_or(|saved| *saved != base.revision.hex())
+                });
             if let Some(conflict) = doc.restore_unsaved(
                 &text,
                 backup.mtime,

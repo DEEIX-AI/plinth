@@ -1,7 +1,9 @@
 //! Version of the original bytes, independent of modification time and display encoding.
 
 use super::*;
+use crate::document::large::{RevisionPoll, RevisionSlot};
 use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// SHA-256 of a file's exact bytes, including any BOM and original line endings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,11 +38,24 @@ impl FileRevision {
         len: u64,
         previous: Option<(u64, Self)>,
     ) -> io::Result<Self> {
+        Self::extend_prefix_cancellable(file, len, previous, None)
+    }
+
+    /// 可取消的顺序摘要读取：每读一块前检查 `cancel`，取消时立即返回 `Interrupted`。
+    pub(in crate::document) fn extend_prefix_cancellable(
+        file: &plinth_backend::fs::Handle,
+        len: u64,
+        previous: Option<(u64, Self)>,
+        cancel: Option<&AtomicBool>,
+    ) -> io::Result<Self> {
         let mut hash = Sha256::new();
         let mut offset = 0;
-        let mut buf = vec![0; 128 << 10];
+        let mut buf = vec![0; len.clamp(1, 1 << 20) as usize];
         let mut read_to = |hash: &mut Sha256, end: u64| -> io::Result<()> {
             while offset < end {
+                if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                    return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+                }
                 let n = (end - offset).min(buf.len() as u64) as usize;
                 if file.read_full(offset, &mut buf[..n])? != n {
                     return Err(changed());
@@ -150,6 +165,174 @@ impl DiskVersion {
             return Err(changed());
         }
         self.revision.verify_at(path, info)
+    }
+}
+
+/// 打开阶段读取到的磁盘摘要：多段大文件先以 `Pending` 立刻返回首屏，后台完成后按需晋升。
+#[derive(Clone, Debug)]
+pub(crate) enum LoadedRevision {
+    Verified(FileRevision),
+    Pending(RevisionSlot),
+}
+
+impl LoadedRevision {
+    pub(super) fn into_verified(self) -> io::Result<FileRevision> {
+        match self {
+            Self::Verified(rev) => Ok(rev),
+            Self::Pending(slot) => slot.wait(),
+        }
+    }
+
+    pub(super) fn resolve_in_place(&mut self) -> io::Result<FileRevision> {
+        match self {
+            Self::Verified(rev) => Ok(*rev),
+            Self::Pending(slot) => {
+                let rev = slot.wait()?;
+                *self = Self::Verified(rev);
+                Ok(rev)
+            }
+        }
+    }
+}
+
+/// 保存目标期望的原始内容摘要；多段大文件在后台哈希未完成时携带 `Pending(slot)`。
+#[derive(Clone)]
+pub(crate) enum ExpectedRevision {
+    None,
+    Verified(FileRevision),
+    Pending(RevisionSlot),
+}
+
+impl ExpectedRevision {
+    pub(super) fn verified(&self) -> Option<FileRevision> {
+        match self {
+            Self::Verified(rev) => Some(*rev),
+            Self::None | Self::Pending(_) => None,
+        }
+    }
+
+    pub(super) fn resolve(self) -> io::Result<Option<FileRevision>> {
+        match self {
+            Self::None => Ok(None),
+            Self::Verified(rev) => Ok(Some(rev)),
+            Self::Pending(slot) => slot.wait().map(Some),
+        }
+    }
+}
+
+pub(super) enum BaselinePromotion {
+    Unchanged,
+    Promoted,
+    Failed,
+}
+
+/// 文档持有的磁盘基线：始终保留文件身份 `(dev, ino)` 与单调 `id`，禁止在后台哈希期间退回 `None`。
+#[derive(Clone, Debug)]
+pub(crate) enum DiskBaseline {
+    Verified {
+        id: u64,
+        version: DiskVersion,
+    },
+    Pending {
+        id: u64,
+        identity: Option<(u64, u64)>,
+        slot: RevisionSlot,
+    },
+    Invalidated {
+        id: u64,
+        identity: Option<(u64, u64)>,
+    },
+}
+
+impl PartialEq for DiskBaseline {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Verified { id: a, version: va }, Self::Verified { id: b, version: vb }) => {
+                a == b && va == vb
+            }
+            (
+                Self::Pending {
+                    id: a,
+                    identity: ia,
+                    ..
+                },
+                Self::Pending {
+                    id: b,
+                    identity: ib,
+                    ..
+                },
+            )
+            | (
+                Self::Invalidated {
+                    id: a,
+                    identity: ia,
+                },
+                Self::Invalidated {
+                    id: b,
+                    identity: ib,
+                },
+            ) => a == b && ia == ib,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for DiskBaseline {}
+
+impl DiskBaseline {
+    pub(crate) fn resolved_verified(&self) -> Option<DiskVersion> {
+        match self {
+            Self::Verified { version, .. } => Some(*version),
+            Self::Pending { identity, slot, .. } => match slot.try_get() {
+                RevisionPoll::Ready(revision) => Some(DiskVersion {
+                    revision,
+                    identity: *identity,
+                }),
+                RevisionPoll::Pending | RevisionPoll::Failed => None,
+            },
+            Self::Invalidated { .. } => None,
+        }
+    }
+
+    pub(super) fn identity(&self) -> Option<(u64, u64)> {
+        match self {
+            Self::Verified { version, .. } => version.identity,
+            Self::Pending { identity, .. } | Self::Invalidated { identity, .. } => *identity,
+        }
+    }
+
+    pub(super) fn same_file(&self, metadata: &Metadata) -> bool {
+        self.identity() == metadata.unix.map(|unix| (unix.dev, unix.ino))
+    }
+
+    pub(super) fn is_invalidated(&self) -> bool {
+        matches!(self, Self::Invalidated { .. })
+    }
+
+    pub(super) fn try_promote(&mut self) -> BaselinePromotion {
+        let Self::Pending { id, identity, slot } = self else {
+            return BaselinePromotion::Unchanged;
+        };
+        match slot.try_get() {
+            RevisionPoll::Pending => BaselinePromotion::Unchanged,
+            RevisionPoll::Ready(revision) => {
+                *self = Self::Verified {
+                    id: *id,
+                    version: DiskVersion {
+                        revision,
+                        identity: *identity,
+                    },
+                };
+                BaselinePromotion::Promoted
+            }
+            RevisionPoll::Failed => {
+                *self = Self::Invalidated {
+                    id: *id,
+                    identity: *identity,
+                };
+                BaselinePromotion::Failed
+            }
+        }
     }
 }
 
@@ -270,10 +453,55 @@ impl Document {
         self.disk_deleted = false;
     }
 
+    /// 非阻塞轮询大文件后台摘要是否已完成；完成后晋升基线，失败则作废基线。
+    pub fn poll_disk_revision(&mut self) -> bool {
+        self.try_promote_baseline()
+    }
+
+    pub(super) fn try_promote_baseline(&mut self) -> bool {
+        let Some(base) = &mut self.disk_version else {
+            return false;
+        };
+        match base.try_promote() {
+            BaselinePromotion::Unchanged => false,
+            BaselinePromotion::Promoted => true,
+            BaselinePromotion::Failed => {
+                if self.is_dirty() {
+                    self.conflict = true;
+                }
+                true
+            }
+        }
+    }
+
     /// 当前稿就是已读入或已写出的版本。普通保存保留撤销栈里的外部编辑。
     pub(super) fn mark_current_saved(&mut self, metadata: Metadata, revision: FileRevision) {
+        self.mark_current_saved_loaded(metadata, LoadedRevision::Verified(revision));
+    }
+
+    pub(super) fn mark_current_saved_loaded(
+        &mut self,
+        metadata: Metadata,
+        revision: LoadedRevision,
+    ) {
+        self.disk_baseline_id = self.disk_baseline_id.wrapping_add(1);
+        let id = self.disk_baseline_id;
+        let identity = metadata.unix.map(|unix| (unix.dev, unix.ino));
         self.disk_encoding = self.encoding;
-        self.disk_version = Some(DiskVersion::new(&metadata, revision));
+        self.disk_version = Some(match revision {
+            LoadedRevision::Verified(rev) => DiskBaseline::Verified {
+                id,
+                version: DiskVersion::new(&metadata, rev),
+            },
+            LoadedRevision::Pending(slot) => match slot.try_get() {
+                RevisionPoll::Ready(rev) => DiskBaseline::Verified {
+                    id,
+                    version: DiskVersion::new(&metadata, rev),
+                },
+                RevisionPoll::Pending => DiskBaseline::Pending { id, identity, slot },
+                RevisionPoll::Failed => DiskBaseline::Invalidated { id, identity },
+            },
+        });
         self.disk_base = self
             .text
             .rope()
@@ -286,16 +514,26 @@ impl Document {
     /// 接受外部原文不代表当前稿已保存。仅元数据变动时保留原保存位置。
     pub(super) fn accept_disk_base(&mut self, disk: DiskSnapshot) {
         self.disk_encoding = disk.encoding;
+        let same_rev = self
+            .disk_version
+            .as_ref()
+            .and_then(DiskBaseline::resolved_verified)
+            .map(|v| v.revision)
+            == Some(disk.version.revision);
         if self
             .text
             .rope()
             .is_some_and(|text| *text == disk.text.as_str())
         {
             self.history.mark_saved();
-        } else if self.disk_version.map(|v| v.revision) != Some(disk.version.revision) {
+        } else if !same_rev {
             self.history.invalidate_saved();
         }
-        self.disk_version = Some(disk.version);
+        self.disk_baseline_id = self.disk_baseline_id.wrapping_add(1);
+        self.disk_version = Some(DiskBaseline::Verified {
+            id: self.disk_baseline_id,
+            version: disk.version,
+        });
         // 明确选择保留本地稿也不能让有损预览成为下次三方合并的共同原文。
         self.disk_base = disk.encoding.writable().then_some(disk.text);
         self.finish_disk_sync(disk.metadata.modified, disk.metadata.len);
@@ -352,11 +590,12 @@ impl Document {
         let Some(rope) = loaded.text.rope() else {
             return Err(too_large());
         };
+        let revision = loaded.disk_revision.into_verified()?;
         Ok(DiskSnapshot {
             text: rope.to_string(),
             encoding: loaded.encoding,
             line_ending: loaded.line_ending,
-            version: DiskVersion::new(&loaded.metadata, loaded.disk_revision),
+            version: DiskVersion::new(&loaded.metadata, revision),
             metadata: loaded.metadata,
         })
     }
@@ -364,8 +603,12 @@ impl Document {
     /// 仅因撤销而暂停写回时，在首次确认时绑定基线。已比较过的版本优先，
     /// 即使后续又收到文件变化通知，也不能改变本次确认的对象。
     pub(super) fn begin_conflict_review(&mut self) -> bool {
+        self.try_promote_baseline();
         if !self.conflict && self.reverted_disk_edit() && self.reviewed.is_none() {
-            self.reviewed = self.disk_version;
+            self.reviewed = self
+                .disk_version
+                .as_ref()
+                .and_then(DiskBaseline::resolved_verified);
         }
         self.in_conflict()
     }
@@ -443,7 +686,11 @@ impl Document {
     }
 
     pub(super) fn saved_bytes_differ(&self, path: &Path) -> io::Result<bool> {
-        let Some(version) = self.disk_version else {
+        let Some(version) = self
+            .disk_version
+            .as_ref()
+            .and_then(DiskBaseline::resolved_verified)
+        else {
             return Ok(true);
         };
         Ok(FileRevision::read(path, self.disk_len)? != version.revision)
@@ -485,21 +732,31 @@ impl Document {
             (SaveTarget::Overwrite(version), Some(info))
                 if version.same_file(&info) && info.len == self.disk_len =>
             {
-                Some(version.revision)
+                ExpectedRevision::Verified(version.revision)
             }
             (SaveTarget::Original, Some(found)) if !self.disk_differs(&found) => {
-                Some(self.disk_version.ok_or_else(changed)?.revision)
+                match self.disk_version.as_ref().ok_or_else(changed)? {
+                    DiskBaseline::Verified { version, .. } => {
+                        ExpectedRevision::Verified(version.revision)
+                    }
+                    DiskBaseline::Pending { slot, .. } => match slot.try_get() {
+                        RevisionPoll::Ready(rev) => ExpectedRevision::Verified(rev),
+                        RevisionPoll::Pending => ExpectedRevision::Pending(slot.clone()),
+                        RevisionPoll::Failed => return Err(changed()),
+                    },
+                    DiskBaseline::Invalidated { .. } => return Err(changed()),
+                }
             }
             (SaveTarget::Original, None)
                 if !self.disk_deleted
                     && self.disk_version.is_none()
                     && self.disk_mtime.is_none() =>
             {
-                None
+                ExpectedRevision::None
             }
-            (SaveTarget::Recreate | SaveTarget::Other, None) => None,
+            (SaveTarget::Recreate | SaveTarget::Other, None) => ExpectedRevision::None,
             (SaveTarget::Other, Some(info)) if info.len <= OPEN_LIMIT => {
-                Some(FileRevision::read_at(path, info)?)
+                ExpectedRevision::Verified(FileRevision::read_at(path, info)?)
             }
             _ => return Err(changed()),
         };

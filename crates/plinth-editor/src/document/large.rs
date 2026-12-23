@@ -9,6 +9,7 @@ mod original;
 mod utf8;
 
 use original::*;
+pub(crate) use original::{RevisionPoll, RevisionSlot};
 pub(crate) use utf8::*;
 
 use plinth_backend::fs::{Handle, Stamp};
@@ -199,14 +200,56 @@ impl LargeText {
         self.original.longest_line > self.line_cap as u64
     }
 
-    /// 建立索引所对应的文件字节，可能是转码用的私有文件。
-    pub(super) fn original_revision(&self) -> FileRevision {
-        self.original.revision
+    #[cfg(test)]
+    pub(super) fn open_async_for_test(
+        file: impl Into<Handle>,
+        workers: u64,
+        hash_hook: Option<Box<dyn FnOnce() + Send>>,
+    ) -> io::Result<Self> {
+        let original = Original::open_inner(file.into(), workers.max(2), None, hash_hook)?;
+        let pieces = if original.len > 0 {
+            vec![Piece {
+                source: Source::Original,
+                start: 0,
+                bytes: original.len,
+                chars: original.chars,
+                newlines: original.newlines,
+                orig_char: 0,
+                orig_line: 0,
+            }]
+        } else {
+            Vec::new()
+        };
+        let mut text = LargeText {
+            original,
+            invalid_split: false,
+            added: String::new(),
+            pieces,
+            chars_before: Vec::new(),
+            lines_before: Vec::new(),
+            line_cap: LINE_CAP,
+            last_line: Mutex::new(None),
+        };
+        text.rebuild();
+        Ok(text)
+    }
+
+    /// 建立索引所对应的文件字节槽位（多段大文件可能仍在后台计算摘要）。
+    pub(super) fn original_revision_slot(&self) -> RevisionSlot {
+        self.original.revision.clone()
+    }
+
+    /// 等待并取得建立索引所对应的文件字节摘要（仅限后台线程或显式同步路径调用）。
+    pub(super) fn original_revision_blocking(&self) -> io::Result<FileRevision> {
+        self.original.revision.wait()
     }
 
     fn original_intact(&self) -> bool {
         let o = &self.original;
-        FileRevision::prefix(&o.file, o.size).is_ok_and(|revision| revision == o.revision)
+        let Ok(expected) = o.revision.wait() else {
+            return false;
+        };
+        FileRevision::prefix(&o.file, o.size).is_ok_and(|revision| revision == expected)
     }
 
     /// 原文件在打开之后是否被其他程序原地修改过，且不只是在末尾追加内容。
@@ -280,8 +323,9 @@ impl LargeText {
             return None;
         }
 
+        let prev = o.revision.wait().ok()?;
         let revision =
-            FileRevision::extend_prefix(&o.file, o.base + segment.end, Some((o.size, o.revision)))
+            FileRevision::extend_prefix(&o.file, o.base + segment.end, Some((o.size, prev)))
                 .ok()?;
         let added_chars = line_char + segment.chars - o.chars;
         let original = &mut self.original;
@@ -321,7 +365,7 @@ impl LargeText {
         }
         // 记录的大小只到已接入的位置：尚未写完的字符留到下一次接入。
         original.size = original.base + segment.end;
-        original.revision = revision;
+        original.revision = RevisionSlot::ready(revision);
         original.mtime = metadata.modified;
 
         self.pieces = vec![Piece {

@@ -140,7 +140,12 @@ impl SearchVersion {
     pub fn matches(self, doc: &Document) -> bool {
         match self {
             Self::Disk(expected) => {
-                !doc.is_dirty() && doc.disk_version.is_some_and(|v| v.revision == expected)
+                !doc.is_dirty()
+                    && doc
+                        .disk_version
+                        .as_ref()
+                        .and_then(crate::document::disk::DiskBaseline::resolved_verified)
+                        .is_some_and(|v| v.revision == expected)
             }
             Self::Buffer(_) => doc
                 .text()

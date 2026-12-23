@@ -164,6 +164,11 @@ impl Laid {
                     cx.table_widths = None;
                     let dy = laid.height - old_h;
                     let dc = laid.chars as isize - old_chars as isize;
+                    if source_drawer.is_some()
+                        && laid.source_targets().iter().any(|t| t.drawer_open)
+                    {
+                        self.has_open_drawer = true;
+                    }
                     self.blocks[i].1 = Arc::new(laid);
                     if dy.abs() > 0.0 || dc != 0 {
                         deltas.push((i, dy, dc));
@@ -245,24 +250,16 @@ impl Laid {
                 .map_or(0, DecorationSet::block_widget_fingerprint)
                 != 0
             || input.source_drawer.is_some()
-            || self
-                .blocks
-                .iter()
-                .any(|(_, b)| b.source_targets().iter().any(|t| t.drawer_open))
+            || self.has_open_drawer
             || input.properties.is_some()
             || (self.key.hide_front_matter && parsed.properties.is_some())
             || parsed.blank_rows.before_len() != n
+            || live.is_some_and(|l| l.blank)
+            || (input.editable
+                && (!input.has_current_source(parsed) || live_on_blank_gap(parsed, live)))
             || !self
                 .blanks
-                .matches_layout(parsed, input.rope, input.paragraph_starts)
-        {
-            return None;
-        }
-        // 若光标落在空行上或任意已有块处于尾空行编辑态，回退完整排版以保持空行高度完全一致。
-        if live.is_some_and(|l| l.blank) {
-            return None;
-        }
-        if input.editable && (!input.has_current_source(parsed) || live_on_blank_gap(parsed, live))
+                .matches_continuations(parsed, input.rope, input.paragraph_starts)
         {
             return None;
         }
@@ -279,26 +276,44 @@ impl Laid {
         {
             dirty.push(b);
         }
+        let has_table_widths = input.table_widths.is_some_and(|m| !m.is_empty());
+        let has_continuations = self.blanks.has_continuations();
         for i in 0..n {
-            let custom_widths = input
-                .table_widths
-                .and_then(|m| m.get(&i))
-                .map(Vec::as_slice);
-            let expected_hash = block_layout_hash(
-                parsed.hashes[i],
-                custom_widths,
-                self.blanks.continuations.connects(i),
-            );
-            let expected_hash =
-                plinth_typeset::BlockGap::layout_key(expected_hash, self.blocks[i].1.blank_slots());
-            if self.blocks[i].0 != expected_hash && !dirty.contains(&i) {
+            let custom_widths = if has_table_widths {
+                input
+                    .table_widths
+                    .and_then(|m| m.get(&i))
+                    .map(Vec::as_slice)
+            } else {
+                None
+            };
+            let continued = has_continuations && self.blanks.continuations.connects(i);
+            let expected_hash = block_layout_hash(parsed.hashes[i], custom_widths, continued);
+            let matches = if self.blocks[i].0 == expected_hash {
+                true
+            } else {
+                let expected_hash = plinth_typeset::BlockGap::layout_key(
+                    expected_hash,
+                    self.blocks[i].1.blank_slots(),
+                );
+                self.blocks[i].0 == expected_hash
+            };
+            if !matches && !dirty.contains(&i) {
                 dirty.push(i);
                 if dirty.len() > 4 {
                     return None;
                 }
             }
         }
-        if dirty.is_empty() {
+        if dirty.is_empty()
+            || !self.blanks.matches_layout(
+                parsed,
+                input.rope,
+                input.paragraph_starts,
+                &self.ranges,
+                &dirty,
+            )
+        {
             return None;
         }
         dirty.sort_unstable();

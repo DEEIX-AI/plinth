@@ -576,7 +576,9 @@ pub struct Document {
     /// 与磁盘基线对应的编码。用户可在正文不变或后台写入期间另选保存编码。
     disk_encoding: Encoding,
     /// 最近接受的磁盘原始字节和文件身份。
-    pub(crate) disk_version: Option<disk::DiskVersion>,
+    pub(crate) disk_version: Option<disk::DiskBaseline>,
+    /// 磁盘基线单调代号：后台哈希从 Pending 晋升为 Verified 时保持不变，避免误拒进行中的保存回执。
+    disk_baseline_id: u64,
     /// 当前冲突提示或比较所依据的版本，尚未获准覆盖。
     reviewed: Option<disk::DiskVersion>,
     /// 只授权已审阅的一次写入，不能随草稿恢复。
@@ -611,7 +613,7 @@ struct DiskEdit {
 /// 从磁盘读出的内容。
 struct Loaded {
     text: Content,
-    disk_revision: disk::FileRevision,
+    disk_revision: disk::LoadedRevision,
     /// 检测到的编码。
     encoding: Encoding,
     /// 检测到的换行风格。
@@ -691,6 +693,7 @@ impl Document {
             disk_base: None,
             disk_encoding: Encoding::Utf8,
             disk_version: None,
+            disk_baseline_id: 0,
             reviewed: None,
             approved_overwrite: None,
             last_recovery: None,
@@ -1232,7 +1235,10 @@ impl Document {
         }
         let changed = conflict || (self.disk_mtime.is_some() && mtime != self.disk_mtime);
         if changed && self.is_dirty() {
-            self.reviewed = self.disk_version;
+            self.reviewed = self
+                .disk_version
+                .as_ref()
+                .and_then(disk::DiskBaseline::resolved_verified);
             // A restored draft did not start from the file just opened.
             self.disk_base = None;
             self.conflict = true;

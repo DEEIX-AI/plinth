@@ -23,7 +23,7 @@ pub struct SaveJob {
 struct SaveOrigin {
     id: DocumentId,
     path: PathBuf,
-    baseline: Option<DiskVersion>,
+    baseline_id: u64,
     /// 只确认这次实际写出的编码，不覆盖排队中的新选择。
     encoding: Encoding,
     version: u64,
@@ -35,7 +35,7 @@ impl SaveOrigin {
         Self {
             id: doc.id,
             path,
-            baseline: doc.disk_version,
+            baseline_id: doc.disk_baseline_id,
             encoding: doc.encoding,
             version: doc.history.seal(),
             revision: doc.revision,
@@ -45,7 +45,7 @@ impl SaveOrigin {
     fn accepts(&self, doc: &Document) -> bool {
         self.id == doc.id
             && doc.path.as_ref() == Some(&self.path)
-            && self.baseline == doc.disk_version
+            && self.baseline_id == doc.disk_baseline_id
     }
 }
 
@@ -120,10 +120,14 @@ impl SaveJob {
     /// 写出并改名替换原文件（在后台线程上调用）。大文件随后打开写好的文件并建好行索引，耗时
     /// 和文件大小成正比。
     pub fn run(self) -> Saved {
+        let dest_meta = self.destination.metadata;
+        let resolved = self.destination.resolve();
+        let expected_rev = resolved.as_ref().ok().and_then(|d| d.revision.verified());
         // 片段引用原文件的字节范围，不用原地写入（会先截断原文件）。
-        let result = match &self.text {
-            Snapshot::Large(large) => {
-                write_large(&self.target, large, self.origin.encoding, self.destination).map(
+        let result = match (resolved, &self.text) {
+            (Err(err), _) => Err(err),
+            (Ok(destination), Snapshot::Large(large)) => {
+                write_large(&self.target, large, self.origin.encoding, destination).map(
                     |(written, revision, recovery)| Written {
                         recovery,
                         base: None,
@@ -133,7 +137,9 @@ impl SaveJob {
                                 plinth_backend::fs::open(&self.target, 0)
                                     .and_then(|opened| open_large(&self.target, opened, None))
                                     .ok()
-                                    .filter(|fresh| fresh.original_revision() == revision)
+                                    .filter(|fresh| {
+                                        fresh.original_revision_blocking().ok() == Some(revision)
+                                    })
                             })
                             .flatten(),
                         metadata: written,
@@ -141,8 +147,8 @@ impl SaveJob {
                 )
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Snapshot::Remote(rope) => {
-                write_rope(&self.target, rope, self.origin.encoding, self.destination).map(
+            (Ok(destination), Snapshot::Remote(rope)) => {
+                write_rope(&self.target, rope, self.origin.encoding, destination).map(
                     |(meta, revision, recovery)| Written {
                         recovery,
                         fresh: None,
@@ -159,8 +165,7 @@ impl SaveJob {
                 .flatten()
                 .and_then(|found| {
                     let revision = FileRevision::read(&self.target, OPEN_LIMIT).ok();
-                    (Some(found) != self.destination.metadata
-                        || revision != self.destination.revision)
+                    (Some(found) != dest_meta || revision != expected_rev)
                         .then_some((found, revision))
                 })
         } else {
@@ -193,6 +198,7 @@ impl Document {
     }
 
     pub(super) fn prepare_save(&mut self, intent: SaveTarget) -> io::Result<Option<SaveJob>> {
+        self.try_promote_baseline();
         let Some(path) = &self.path else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -303,7 +309,11 @@ impl Document {
             self.history.mark_saved_version(saved.origin.version);
         }
         self.disk_encoding = saved.origin.encoding;
-        self.disk_version = Some(DiskVersion::new(&written.metadata, written.disk_revision));
+        self.disk_baseline_id = self.disk_baseline_id.wrapping_add(1);
+        self.disk_version = Some(DiskBaseline::Verified {
+            id: self.disk_baseline_id,
+            version: DiskVersion::new(&written.metadata, written.disk_revision),
+        });
         self.disk_base = written.base.map(|rope| rope.to_string());
         self.finish_disk_sync(written.metadata.modified, written.metadata.len);
         Ok(())

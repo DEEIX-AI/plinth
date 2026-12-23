@@ -56,7 +56,7 @@ fn create(
         create_new: true,
         preserve: false,
         metadata: None,
-        revision: None,
+        revision: ExpectedRevision::None,
     };
     let (metadata, revision, _) = Document::write_snapshot(text, encoding, path, destination)?;
     Ok(SavedCopy {
@@ -126,7 +126,7 @@ fn recover(
 
 impl SaveDestination<'_> {
     /// 保留用户确认覆盖的原始字节，包括 BOM、旧编码和无法解码的内容。
-    pub(super) fn protect(self, source: &Path) -> io::Result<Option<SavedCopy>> {
+    pub(super) fn protect(&self, source: &Path) -> io::Result<Option<SavedCopy>> {
         if !self.preserve {
             return Ok(None);
         }
@@ -137,7 +137,7 @@ impl SaveDestination<'_> {
                 t!("editor-file-read-only"),
             ));
         }
-        let revision = self.revision.ok_or_else(version::changed)?;
+        let revision = self.revision.verified().ok_or_else(version::changed)?;
         self.check(source)?;
         let copy = recover(source, FileCopyKind::Disk, revision, |path| {
             let options = SaveOptions {
@@ -157,7 +157,7 @@ impl SaveDestination<'_> {
         Ok(Some(copy))
     }
 
-    pub(super) fn before_publish(self, path: &Path, copy: Option<&SavedCopy>) -> io::Result<()> {
+    pub(super) fn before_publish(&self, path: &Path, copy: Option<&SavedCopy>) -> io::Result<()> {
         if let Some(check) = self.extra_check {
             check(path)?;
         }

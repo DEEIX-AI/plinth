@@ -277,7 +277,7 @@ fn review_batch_export_and_handoff_cannot_stage_over_their_source() {
 #[test]
 fn review_batch_confirmation_does_not_advance_the_saved_baseline() {
     let (mut doc, path) = edited("pending-base", 32);
-    let base = doc.disk_version;
+    let base = doc.disk_version.clone();
     fs::write(&path, "external").unwrap();
     assert!(doc.check_overwrite() && doc.keep_mine());
     assert_eq!(doc.disk_version, base);

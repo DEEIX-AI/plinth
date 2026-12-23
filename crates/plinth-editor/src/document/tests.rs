@@ -10,6 +10,7 @@ use std::fs;
 use web_time::SystemTime;
 
 mod external_changes;
+mod large_async_revision;
 mod save_races;
 
 #[cfg(unix)]

@@ -129,6 +129,7 @@ impl Laid {
             in_list: false,
         };
         let mut blocks: Vec<(u64, Arc<LaidBlock>)> = Vec::with_capacity(parsed.blocks.len());
+        let mut has_open_drawer = false;
         let mut tops = Vec::with_capacity(parsed.blocks.len());
         let mut starts = Vec::with_capacity(parsed.blocks.len());
         // 预先算出当前文档下各顶层块的字节范围，便于在排版流中准确锚定块级虚拟挂件。
@@ -424,6 +425,9 @@ impl Laid {
                 &mut widgets,
             );
             below = Some(margin_bottom);
+            if !has_open_drawer && laid.source_targets().iter().any(|t| t.drawer_open) {
+                has_open_drawer = true;
+            }
             blocks.push((hash, laid));
         }
         if checked && after.len() > 1 && !blocks.is_empty() {
@@ -510,6 +514,7 @@ impl Laid {
             near,
             widgets: WidgetSlots::new(widgets, widget_buckets.hash()),
             table_widths_rev,
+            has_open_drawer,
         };
         (laid, wanted)
     }

@@ -120,9 +120,9 @@ impl App {
         self.index_folder();
     }
 
-    /// 单文件窗口没有工作区监视器。进入比较页后，继续监视原稿对应的路径。
+    /// 返回当前单文件窗口或冲突比较页需要额外监视的原稿路径；已被工作区监视器覆盖时返回 `None`。
     #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn watch_single_file(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+    fn single_watch_path(&self) -> Option<&PathBuf> {
         let path = self.editor.active().and_then(|tab| {
             let source = match tab.diff.as_ref().and_then(|diff| diff.conflict.as_ref()) {
                 Some(review) => self.editor.document(review.source.id)?,
@@ -131,7 +131,7 @@ impl App {
             };
             source.path.as_ref()
         });
-        let path = path.filter(|p| {
+        path.filter(|p| {
             !plinth_backend::is_remote(p)
                 && !self
                     .disk
@@ -139,7 +139,13 @@ impl App {
                     .iter()
                     .chain(&self.disk.extra_watchers)
                     .any(|watcher| p.starts_with(watcher.root()))
-        });
+        })
+    }
+
+    /// 单文件窗口没有工作区监视器。进入比较页后，继续监视原稿对应的路径。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn watch_single_file(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        let path = self.single_watch_path();
         if self.disk.single_watch.as_ref().map(|(p, _)| p) != path {
             self.disk.single_watch = path.map(|p| (p.clone(), Watcher::start_file(p, wake).ok()));
         }
@@ -157,10 +163,14 @@ impl App {
     /// 到达处理时间后处理已累积的变化，返回下一次需要检查的时刻；没有待处理的批次时返回 `None`。
     pub(in crate::app) fn changes_tick(&mut self, now: Instant) -> Option<Instant> {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(proxy) = self.link.proxy.clone() {
-            self.watch_single_file(move || {
-                let _ = proxy.send_event(UserEvent::FilesChanged);
-            });
+        if self.disk.single_watch.as_ref().map(|(p, _)| p) != self.single_watch_path() {
+            if self.single_watch_path().is_none() {
+                self.disk.single_watch = None;
+            } else if let Some(proxy) = self.link.proxy.clone() {
+                self.watch_single_file(move || {
+                    let _ = proxy.send_event(UserEvent::FilesChanged);
+                });
+            }
         }
         let due = self.disk.changes_due?;
         if now < due {

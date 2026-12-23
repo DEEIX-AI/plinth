@@ -14,8 +14,8 @@ pub(super) enum Append {
         disk_len: u64,
         base: DiskVersion,
     },
-    /// 大文件：在副本上把行索引向后扩展。
-    Large(Box<LargeText>, DiskVersion),
+    /// 大文件：在副本上把行索引向后扩展；仅记录文件身份，后台扩展前会等待摘要槽位就绪。
+    Large(Box<LargeText>, Option<(u64, u64)>),
 }
 
 impl std::fmt::Debug for Append {
@@ -52,12 +52,14 @@ impl Append {
                 disk_len,
                 base,
             } => read_rope(path, rope, disk_len, base),
-            Append::Large(mut text, base) => {
+            Append::Large(mut text, identity) => {
                 if text.grow().is_none() || text.has_overlong_lines() {
                     return None;
                 }
                 let metadata = plinth_backend::fs::symlink_metadata(path).ok()?;
-                if !base.same_file(&metadata) || regular_file(&metadata).is_err() {
+                if identity != metadata.unix.map(|u| (u.dev, u.ino))
+                    || regular_file(&metadata).is_err()
+                {
                     return None;
                 }
                 Some(Appended::Large { text, metadata })
@@ -122,17 +124,21 @@ impl Document {
         if !matches!(self.encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
             return None;
         }
-        let base = self.disk_version?;
+        let base = self.disk_version.as_ref()?;
         match &self.text {
             Content::Rope(rope) => Some(Append::Rope {
                 rope: rope.clone(),
                 disk_len: self.disk_len,
-                base,
+                base: base.resolved_verified()?,
             }),
-            Content::Large(large) => large
-                .try_clone()
-                .ok()
-                .map(|l| Append::Large(Box::new(l), base)),
+            Content::Large(large) => (!base.is_invalidated())
+                .then(|| {
+                    large
+                        .try_clone()
+                        .ok()
+                        .map(|l| Append::Large(Box::new(l), base.identity()))
+                })
+                .flatten(),
         }
     }
 
@@ -152,7 +158,9 @@ impl Document {
             }
             // 大文件：原文留在磁盘上，换上行索引向后扩展过的那份。
             Appended::Large { text, metadata } => {
-                let revision = text.original_revision();
+                let revision = text
+                    .original_revision_blocking()
+                    .expect("grow produces ready revision");
                 self.text = Content::Large(text);
                 self.mark_current_saved(metadata, revision);
                 self.highlighter.invalidate_from(line);
