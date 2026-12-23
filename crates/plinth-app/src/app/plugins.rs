@@ -38,6 +38,7 @@ mod tests;
 #[derive(Default)]
 pub(super) struct Runs {
     transferring: bool,
+    auto_enable_id: Option<String>,
     #[cfg(test)]
     defer_completion: Option<mpsc::Sender<UserEvent>>,
     browser: catalog::Browser,

@@ -113,8 +113,7 @@ impl CatalogView {
 #[derive(Default)]
 pub(crate) struct Browser {
     pub(crate) view: CatalogView,
-    pub(crate) installed_collapsed: bool,
-    pub(crate) expanded: std::collections::HashSet<String>,
+    pub(crate) installed_filter: Option<CatalogView>,
     pub(crate) releases: Vec<Release>,
     loaded: Option<Instant>,
 }
@@ -155,7 +154,6 @@ impl App {
         if self.extensions_enabled() && !self.plugin_transfer_active() {
             self.settings_show_page(SettingsPage::Extensions);
             self.settings.extension_query.set_text("");
-            self.plugin_runs.browser.installed_collapsed = !self.extensions.entries.is_empty();
             self.settings.scroll = 0.;
             self.browse_extensions(view);
         }
@@ -167,6 +165,64 @@ impl App {
         if view != CatalogView::Installed && self.extension_browser().stale() {
             self.refresh_catalog();
         }
+    }
+
+    pub(super) fn filter_installed_extensions(&mut self, view: CatalogView) {
+        self.plugin_runs.browser.installed_filter = (view != CatalogView::All).then_some(view);
+        self.catalog_layout_changed();
+    }
+
+    /// Infer display/filter categories for an installed extension from local contributions
+    /// and (when available) catalog metadata.
+    pub(crate) fn entry_categories(
+        &self,
+        e: &crate::extensions::registry::ExtensionEntry,
+    ) -> Vec<CatalogView> {
+        let mut cats = Vec::new();
+        let mut push = |cat: CatalogView| {
+            if !cats.contains(&cat) {
+                cats.push(cat);
+            }
+        };
+        if !e.contributed_themes.is_empty() {
+            push(CatalogView::Themes);
+        }
+        if !e.contributed_icons.is_empty() {
+            push(CatalogView::Icons);
+        }
+        let loc_prefix = format!("{}:", e.id);
+        if self
+            .extensions
+            .localizations
+            .iter()
+            .any(|l| l.key.starts_with(&loc_prefix))
+        {
+            push(CatalogView::Languages);
+        }
+        if self
+            .extensions
+            .snippets
+            .iter()
+            .any(|s| s.extension_id == e.id)
+        {
+            push(CatalogView::Writing);
+        }
+        if e.tier == crate::extensions::Tier::L1
+            || self.extensions.commands.iter().any(|c| c.id == e.id)
+        {
+            push(CatalogView::Tools);
+        }
+        if let Some(release) = self
+            .extension_browser()
+            .releases
+            .iter()
+            .find(|r| r.id == e.id)
+        {
+            for cat in CatalogView::categories(release) {
+                push(cat);
+            }
+        }
+        cats
     }
 
     pub(super) fn catalog_layout_changed(&mut self) {

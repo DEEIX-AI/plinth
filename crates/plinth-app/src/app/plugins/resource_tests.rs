@@ -322,3 +322,95 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
     assert!(!root.join("plinth.locale-fr-fr").exists());
     assert!(app.overlays.alert.is_none());
 }
+
+#[test]
+fn edit_manifest_and_resource_open_plugin_files_in_editor() {
+    use crate::layout::PluginAction::*;
+
+    let mut app = blank_app(false);
+    let root = extensions_dir().unwrap();
+
+    let good = root.join("paper.styled");
+    fs::create_dir_all(&good).unwrap();
+    fs::write(
+        good.join("plugin.json"),
+        r#"{
+            "id":"paper.styled","name":"Styled","version":"1.0.0","winc":">=0.3.0",
+            "contributes":{"themes":["theme.toml"]}
+        }"#,
+    )
+    .unwrap();
+    fs::write(
+        good.join("theme.toml"),
+        r##"
+schema_version = 1
+id = "paper.styled"
+name = "Styled"
+version = "1.0.0"
+color_scheme = "light"
+
+[palette]
+frame = "#f5f5f5"
+card = "#ffffff"
+text = "#1f2328"
+text_muted = "#59636e"
+accent = "#0969da"
+"##,
+    )
+    .unwrap();
+
+    let broken = root.join("paper.broken");
+    fs::create_dir_all(&broken).unwrap();
+    fs::write(broken.join("plugin.json"), "{ invalid json").unwrap();
+
+    app.set_experimental_extensions(true);
+    app.open_settings_page(Some(SettingsPage::Extensions));
+    let broken_idx = app
+        .extensions
+        .entries
+        .iter()
+        .position(|e| e.id == "paper.broken")
+        .unwrap();
+    let good_idx = app
+        .extensions
+        .entries
+        .iter()
+        .position(|e| e.id == "paper.styled")
+        .unwrap();
+    assert!(!app.extensions.entries[broken_idx].is_valid());
+    assert!(app.extensions.entries[good_idx].is_valid());
+    assert_eq!(
+        app.extensions.entries[good_idx].primary_resource.as_deref(),
+        Some("theme.toml")
+    );
+
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+    let has_action = |app: &crate::app::App, idx: usize, action| {
+        app.extension_item_menu_entries(idx).into_iter().any(|entry| {
+            matches!(entry, MenuEntry::Item(MenuCommand::ExtensionItemAction(a), true) if a == action)
+        })
+    };
+    assert!(has_action(&app, broken_idx, EditManifest(broken_idx)));
+    assert!(!has_action(&app, broken_idx, EditResource(broken_idx)));
+    assert!(has_action(&app, good_idx, EditManifest(good_idx)));
+    assert!(has_action(&app, good_idx, EditResource(good_idx)));
+
+    app.manage_plugin(EditManifest(broken_idx));
+    assert!(!app.settings.open);
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        plinth_config::files::canonicalize(broken.join("plugin.json"))
+            .ok()
+            .as_deref()
+    );
+
+    app.open_settings_page(Some(SettingsPage::Extensions));
+    app.manage_plugin(EditResource(good_idx));
+    assert!(!app.settings.open);
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        plinth_config::files::canonicalize(good.join("theme.toml"))
+            .ok()
+            .as_deref()
+    );
+}

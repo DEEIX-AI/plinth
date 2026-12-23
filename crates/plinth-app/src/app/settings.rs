@@ -163,6 +163,17 @@ pub struct DialogCache {
 }
 
 impl App {
+    pub(in crate::app) fn open_file_from_settings(&mut self, path: std::path::PathBuf) {
+        if self.settings.standalone {
+            self.link
+                .shared
+                .request(crate::plinth::Request::SettingsOpenFile(path));
+        } else {
+            self.close_settings();
+            self.open_path(&path);
+        }
+    }
+
     /// 打开设置浮层；已经打开时不处理。
     ///
     /// 每次打开都从第一页的顶部开始。

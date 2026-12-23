@@ -475,6 +475,22 @@ impl App {
                 MenuCommand::RemoveTheme => self.confirm_remove_theme(index),
                 _ => {}
             },
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuTarget::ExtensionsPage => match command {
+                MenuCommand::ExtensionPageRefresh => {
+                    self.manage_plugin(crate::layout::PluginAction::Refresh);
+                }
+                MenuCommand::ExtensionPageReload => self.reload_extensions(),
+                MenuCommand::ExtensionPageOpenDir => self.open_extensions_dir(),
+                MenuCommand::ExtensionPageDisable => self.set_experimental_extensions(false),
+                _ => {}
+            },
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuTarget::ExtensionItem(_) => {
+                if let MenuCommand::ExtensionItemAction(action) = command {
+                    self.manage_plugin(action);
+                }
+            }
             MenuTarget::LightTheme | MenuTarget::DarkTheme => {
                 let dark = matches!(menu.target, MenuTarget::DarkTheme);
                 match command {

@@ -238,6 +238,16 @@ pub enum MenuCommand {
     FileIconTheme(usize),
     #[cfg(not(target_arch = "wasm32"))]
     Plugin(usize),
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionPageRefresh,
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionPageReload,
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionPageOpenDir,
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionPageDisable,
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionItemAction(crate::layout::PluginAction),
     /// Active export preset index into `App::export_presets.presets`.
     ExportPreset(usize),
     /// Preset selected for editing in the Export Presets Manager subpage.
@@ -667,6 +677,31 @@ impl MenuCommand {
             MenuCommand::Plugin(_)
             | MenuCommand::InstallLanguage(_)
             | MenuCommand::MoreExtensions(_) => "",
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::ExtensionPageRefresh => t!("catalog-refresh"),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::ExtensionPageReload => t!("settings-extensions-reload"),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::ExtensionPageOpenDir => t!("settings-extensions-open-dir"),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::ExtensionPageDisable => t!("catalog-disable-extensions"),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::ExtensionItemAction(action) => {
+                use crate::layout::PluginAction::*;
+                match action {
+                    Options(_) => t!("catalog-options"),
+                    ApplyTheme(_) => t!("plugin-use-theme"),
+                    ApplyIcons(_) => t!("plugin-use-icons"),
+                    EditManifest(_) => t!("plugin-edit-manifest"),
+                    EditResource(_) => t!("plugin-edit-resource"),
+                    Reveal(_) => t!("catalog-reveal"),
+                    Permissions(_) => t!("plugin-permissions"),
+                    Update(_) => t!("plugin-choose-update"),
+                    Restore(_) => t!("plugin-restore"),
+                    Remove(_) => t!("plugin-remove"),
+                    _ => "",
+                }
+            }
             MenuCommand::SettingsExternalLocale(_) | MenuCommand::FileIconTheme(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
             MenuCommand::DropFolder(i) => plinth_config::FolderDrop::ALL
@@ -998,6 +1033,12 @@ pub enum MenuTarget {
     /// 外观设置中右键自定义主题弹出操作菜单（索引指向 `ThemeRegistry::custom`）。
     #[cfg(not(target_arch = "wasm32"))]
     CustomTheme(usize),
+    /// 扩展页右上角「…」操作菜单。
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionsPage,
+    /// 扩展页单条已安装扩展的「…」操作菜单。
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionItem(usize),
     /// 设置外观页中的「浅色主题」。
     LightTheme,
     /// 设置外观页中的「深色主题」。

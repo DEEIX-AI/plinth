@@ -26,13 +26,22 @@ pub fn settings_thumb(area: Rect, scroll: f32, max: f32) -> Option<Rect> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginAction {
     Browse(crate::app::CatalogView),
+    FilterInstalled(crate::app::CatalogView),
+    PageMenu,
+    ItemMenu(usize),
     Refresh,
     Search,
     ClearSearch,
-    ToggleInstalled,
-    Details(usize),
     Preview(usize),
     Options(usize),
+    /// 在编辑器中打开插件清单（`plugin.json` 或 `plinth-extension.toml`）。
+    EditManifest(usize),
+    /// 在编辑器中打开插件的主要样式或配置资源（主题、图标主题或样式覆盖层）。
+    EditResource(usize),
+    /// 一键应用该扩展提供的主题（双模式主题同时更新浅色与深色槽位）。
+    ApplyTheme(usize),
+    /// 一键应用该扩展提供的文件图标主题。
+    ApplyIcons(usize),
     Reveal(usize),
     Download(usize),
     /// 选择新插件。

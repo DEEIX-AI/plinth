@@ -31,6 +31,9 @@ impl ExtensionRegistry {
             platform_supported: true,
             errors: Vec::new(),
             dir,
+            primary_resource: None,
+            contributed_themes: Vec::new(),
+            contributed_icons: Vec::new(),
         };
         match scanned.map(plinth_plugin::ScannedPackage::resolve_current) {
             Err(reason) => entry.errors.push(reason),
@@ -43,6 +46,27 @@ impl ExtensionRegistry {
                     .map(|p| p.label())
                     .collect();
                 entry.platform_supported = package.supported();
+                entry.primary_resource = package
+                    .manifest
+                    .themes
+                    .iter()
+                    .filter_map(|p| p.to_str())
+                    .chain(
+                        package
+                            .manifest
+                            .icon_themes
+                            .iter()
+                            .filter_map(|t| t.path.to_str()),
+                    )
+                    .chain(
+                        package
+                            .manifest
+                            .style_overlays
+                            .iter()
+                            .filter_map(|p| p.to_str()),
+                    )
+                    .find(|rel| plinth_ext::validate::resolve_safe_file(&entry.dir, rel).is_ok())
+                    .map(str::to_owned);
                 let has_assets = package.has_assets();
                 let enabled = package.enabled(&self.state)
                     && (package.tier() == Tier::L1 || self.enabled_resource(&entry.id));
@@ -67,6 +91,10 @@ impl ExtensionRegistry {
                         self.register_commands(&entry, &package, hash, enabled);
                     }
                     if enabled {
+                        entry.contributed_themes =
+                            package.themes.iter().map(|t| t.meta.id.clone()).collect();
+                        entry.contributed_icons =
+                            package.icons.iter().map(|ic| ic.key.clone()).collect();
                         self.register_assets(&entry, package);
                         entry.enabled = true;
                     }
@@ -114,6 +142,7 @@ impl ExtensionRegistry {
     fn register_assets(&mut self, entry: &ExtensionEntry, package: Package) {
         self.items
             .extend(package.snippet_items(self.snippets.len()));
+        self.theme_sources.extend(package.theme_sources);
         self.themes.extend(package.themes.into_iter().map(Arc::new));
         self.style_overlays.extend(package.style_overlays);
         self.icon_packs.extend(package.icons);

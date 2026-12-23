@@ -41,6 +41,15 @@ pub(crate) struct ExtensionEntry {
     pub(crate) platform_supported: bool,
     pub(crate) errors: Vec<String>,
     pub(crate) dir: PathBuf,
+    /// 插件主要样式或配置文件的包内相对路径（用于从设置页直接打开编辑）。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) primary_resource: Option<String>,
+    /// 该插件贡献的主题 ID 列表（`theme.meta.id`）。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) contributed_themes: Vec<String>,
+    /// 该插件贡献的图标主题键列表（`IconPack::key`）。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) contributed_icons: Vec<String>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -59,6 +68,7 @@ pub(crate) struct LoadedLocalizationEntry {
     pub(crate) name: String,
     #[cfg(not(target_arch = "wasm32"))]
     sources: Vec<(String, String)>,
+    #[allow(dead_code)]
     pub(crate) partial: bool,
 }
 
@@ -156,6 +166,8 @@ pub(crate) struct ExtensionRegistry {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) backups: Vec<plinth_plugin::Backup>,
     pub(crate) themes: Vec<Arc<Theme>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) theme_sources: BTreeMap<String, PathBuf>,
     pub(crate) style_overlays: Vec<plinth_theme::StyleOverlay>,
     pub(crate) localizations: Vec<LoadedLocalizationEntry>,
     automatic_locale: Option<usize>,
@@ -188,7 +200,9 @@ impl ExtensionRegistry {
         self.toolbar.clear();
         self.themes.clear();
         #[cfg(not(target_arch = "wasm32"))]
+        self.theme_sources.clear();
         self.style_overlays.clear();
+        #[cfg(not(target_arch = "wasm32"))]
         self.icon_packs.clear();
         self.localizations.clear();
         self.automatic_locale = None;

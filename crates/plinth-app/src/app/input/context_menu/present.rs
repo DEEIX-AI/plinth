@@ -407,6 +407,18 @@ impl App {
                 ),
             ],
             #[cfg(not(target_arch = "wasm32"))]
+            MenuTarget::ExtensionsPage => vec![
+                MenuEntry::Item(
+                    MenuCommand::ExtensionPageRefresh,
+                    !self.plugin_transfer_active(),
+                ),
+                MenuEntry::Item(MenuCommand::ExtensionPageReload, true),
+                MenuEntry::Item(MenuCommand::ExtensionPageOpenDir, true),
+                MenuEntry::Separator,
+                MenuEntry::Item(MenuCommand::ExtensionPageDisable, true),
+            ],
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuTarget::ExtensionItem(index) => self.extension_item_menu_entries(*index),
             MenuTarget::LightTheme | MenuTarget::DarkTheme => {
                 let dark = matches!(target, MenuTarget::DarkTheme);
                 let mut entries: Vec<MenuEntry> = (0
@@ -1382,6 +1394,92 @@ impl App {
             renderer.draw(|frame| view::draw(self, frame));
             self.frame.renderer = Some(renderer);
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn extension_item_menu_entries(&self, index: usize) -> Vec<MenuEntry> {
+        use crate::layout::PluginAction::*;
+        let Some(e) = self.extensions.entries.get(index) else {
+            return Vec::new();
+        };
+        let mut entries = Vec::new();
+        let mut primary = Vec::new();
+        if e.managed
+            && e.enabled
+            && self
+                .extensions
+                .commands
+                .iter()
+                .any(|c| c.id == e.id && !c.schema.settings.is_empty())
+        {
+            primary.push(MenuEntry::Item(
+                MenuCommand::ExtensionItemAction(Options(index)),
+                true,
+            ));
+        }
+        if e.enabled {
+            if let Some(tid) = e.contributed_themes.first() {
+                let active = self.configured_theme(false) == Some(tid.as_str())
+                    || self.configured_theme(true) == Some(tid.as_str());
+                if !active {
+                    primary.push(MenuEntry::Item(
+                        MenuCommand::ExtensionItemAction(ApplyTheme(index)),
+                        true,
+                    ));
+                }
+            }
+            if let Some(icon_key) = e.contributed_icons.first()
+                && self.config.ui_file_icon_theme.as_deref() != Some(icon_key.as_str())
+            {
+                primary.push(MenuEntry::Item(
+                    MenuCommand::ExtensionItemAction(ApplyIcons(index)),
+                    true,
+                ));
+            }
+        }
+        if !primary.is_empty() {
+            entries.extend(primary);
+            entries.push(MenuEntry::Separator);
+        }
+        entries.push(MenuEntry::Item(
+            MenuCommand::ExtensionItemAction(EditManifest(index)),
+            true,
+        ));
+        if e.primary_resource.is_some() {
+            entries.push(MenuEntry::Item(
+                MenuCommand::ExtensionItemAction(EditResource(index)),
+                true,
+            ));
+        }
+        entries.push(MenuEntry::Item(
+            MenuCommand::ExtensionItemAction(Reveal(index)),
+            true,
+        ));
+        if e.managed {
+            entries.push(MenuEntry::Separator);
+            if !e.permissions.is_empty() {
+                entries.push(MenuEntry::Item(
+                    MenuCommand::ExtensionItemAction(Permissions(index)),
+                    true,
+                ));
+            }
+            entries.push(MenuEntry::Item(
+                MenuCommand::ExtensionItemAction(Update(index)),
+                true,
+            ));
+            if let Some(j) = self.extensions.backups.iter().position(|b| b.id == e.id) {
+                entries.push(MenuEntry::Item(
+                    MenuCommand::ExtensionItemAction(Restore(j)),
+                    true,
+                ));
+            }
+            entries.push(MenuEntry::Separator);
+            entries.push(MenuEntry::Item(
+                MenuCommand::ExtensionItemAction(Remove(index)),
+                true,
+            ));
+        }
+        entries
     }
 }
 
