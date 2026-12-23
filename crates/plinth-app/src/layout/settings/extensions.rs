@@ -66,6 +66,7 @@ pub(crate) struct ExtActionButton {
     #[cfg_attr(
         not(all(
             test,
+            unix,
             any(feature = "resource-extensions", feature = "experimental-modules")
         )),
         allow(dead_code)
