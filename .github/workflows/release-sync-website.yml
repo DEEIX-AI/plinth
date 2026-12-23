@@ -1,6 +1,9 @@
 name: Release · Sync website
 
-# Release dispatches this on main after verification. Manual retries use the same checks.
+# Release dispatches this on main after verification. Manual retries use the same checks. The
+# website repository builds the browser editor and updates its own files when it receives the
+# event, so this repository holds no write access to the website. Without a dispatch token the
+# run only verifies the release; the website repository also syncs the latest release daily.
 on:
   workflow_dispatch:
     inputs:
@@ -16,21 +19,25 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build published browser editor
+  notify:
+    name: Notify the website
     if: github.repository == 'DEEIX-AI/plinth' && github.ref_protected && github.ref == 'refs/heads/main'
+    # The dispatch token lives only in this environment, which allows the main branch alone.
+    environment: website
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      CARGO_INCREMENTAL: 0
-    outputs:
-      sha: ${{ steps.resolve.outputs.sha }}
+    timeout-minutes: 10
     steps:
+      # Only trusted main-branch tooling verifies the release.
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           sparse-checkout: release
           persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26.12.1"
+          package-manager-cache: false
 
       - name: Resolve published source
         id: resolve
@@ -40,199 +47,25 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import { appendFileSync } from 'node:fs';
-          import { checkWebsiteEnvironment, websiteRelease } from './release/web/sync.mjs';
-          await checkWebsiteEnvironment();
+          import { websiteRelease } from './release/web/sync.mjs';
           const { sourceSha } = await websiteRelease(process.env.RELEASE_TAG, { expectedSha: process.env.EXPECTED_SHA || undefined });
           appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sourceSha}\n`);
           JS
 
-      - uses: actions/checkout@v7
-        id: tagged
-        with:
-          ref: ${{ steps.resolve.outputs.sha }}
-          persist-credentials: false
-
-      - name: Check tagged version
+      - name: Dispatch the website sync
         env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          SOURCE_SHA: ${{ steps.resolve.outputs.sha }}
-        run: |
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          test "v$(cat VERSION)" = "$RELEASE_TAG"
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "26.12.1"
-          package-manager-cache: false
-
-      - name: Install Rust
-        run: |
-          rustup toolchain install
-          rustup target add wasm32-unknown-unknown
-
-      # Never write caches from release-tag jobs into branch scopes.
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: release-web-wasm
-          save-if: false
-
-      - name: Resolve wasm-bindgen version
-        id: wasm-tools
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-        run: |
-          # Only the original v0.1.0 tree uses the old pair of entry points.
-          reader=release/web/sync.mjs
-          builder=release/web/build.sh
-          if [[ "$RELEASE_TAG" == v0.1.0 && ! -f "$reader" ]]; then
-            reader=release/common/sync-website.mjs
-            builder=scripts/build-web.sh
-          fi
-          test -f "$builder"
-          version=$(node "$reader" --wasm-bindgen-version --lockfile "$GITHUB_WORKSPACE/Cargo.lock")
-          echo "builder=$builder" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Restore web build tools cache
-        id: wasm-bindgen-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/wasm-tools
-          key: web-wasm-tools-linux-${{ steps.wasm-tools.outputs.version }}-binaryen-133
-
-      - name: Install web build tools
-        env:
-          WASM_BINDGEN_VERSION: ${{ steps.wasm-tools.outputs.version }}
-          WASM_BINDGEN_CACHE_HIT: ${{ steps.wasm-bindgen-cache.outputs.cache-hit }}
-          BINARYEN_VERSION: version_133
-          BINARYEN_SHA256: 2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489
-        run: |
-          if [ "$WASM_BINDGEN_CACHE_HIT" != "true" ]; then
-            archive="$RUNNER_TEMP/binaryen.tar.gz"
-            curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz" -o "$archive"
-            printf '%s  %s\n' "$BINARYEN_SHA256" "$archive" | sha256sum -c -
-            mkdir -p "$RUNNER_TEMP/wasm-tools/binaryen"
-            tar -xzf "$archive" -C "$RUNNER_TEMP/wasm-tools/binaryen" --strip-components=1
-            rm -f "$archive"
-            cargo install --locked wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --root "$RUNNER_TEMP/wasm-tools"
-          fi
-          echo "$RUNNER_TEMP/wasm-tools/bin" >> "$GITHUB_PATH"
-          echo "$RUNNER_TEMP/wasm-tools/binaryen/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/wasm-tools/bin/wasm-bindgen" --version
-          "$RUNNER_TEMP/wasm-tools/binaryen/bin/wasm-opt" --version
-
-      - name: Build plinth-web WASM bundle
-        env:
-          BUILDER: ${{ steps.wasm-tools.outputs.builder }}
-        run: bash "$BUILDER" "$RUNNER_TEMP/plinth-wasm"
-
-      - name: Bundle source notices and Stable changelogs
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          SOURCE_SHA: ${{ steps.resolve.outputs.sha }}
-        run: |
-          bundle="$RUNNER_TEMP/plinth-wasm"
-          git show "$SOURCE_SHA:LICENSE" > "$bundle/LICENSE"
-          git show "$SOURCE_SHA:NOTICE" > "$bundle/NOTICE"
-          if [[ "$RELEASE_TAG" != *-* ]]; then
-            en=docs/changelog/en.md
-            zh=docs/changelog/zh-CN.md
-            if [[ "$RELEASE_TAG" == v0.1.0 ]] && ! git cat-file -e "$SOURCE_SHA:$en" 2>/dev/null; then
-              en=CHANGELOG.md
-              zh=CHANGELOG.zh-CN.md
-            fi
-            git show "$SOURCE_SHA:$en" > "$bundle/changelog.en.md"
-            git show "$SOURCE_SHA:$zh" > "$bundle/changelog.zh-CN.md"
-          fi
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: website-wasm
-          path: ${{ runner.temp }}/plinth-wasm/
-          if-no-files-found: error
-          retention-days: 7
-
-  sync:
-    name: Sync verified browser editor
-    if: github.repository == 'DEEIX-AI/plinth' && github.ref_protected && github.ref == 'refs/heads/main'
-    needs: build
-    # Serialize only the write. A newer release can build while the previous one is staged.
-    concurrency:
-      group: release-sync-website
-      cancel-in-progress: false
-    environment: website
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      # Only trusted main-branch tooling runs in the job with website credentials.
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          sparse-checkout: release
-          persist-credentials: false
-
-      - name: Check website destination
-        id: destination
-        env:
-          HAS_TOKEN: ${{ secrets.PLINTH_WEBSITE_PUSH_TOKEN != '' }}
+          GH_TOKEN: ${{ secrets.PLINTH_SITE_DISPATCH_TOKEN }}
           SITE_REPO: ${{ vars.PLINTH_SITE_REPO }}
-          SITE_BRANCH: ${{ vars.PLINTH_SITE_BRANCH }}
-        run: |
-          [[ "$HAS_TOKEN" == true ]] || { echo "::error::Set PLINTH_WEBSITE_PUSH_TOKEN in the website environment"; exit 1; }
-          [[ "$SITE_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || { echo "Set PLINTH_SITE_REPO to owner/repo"; exit 1; }
-          branch="${SITE_BRANCH:-main}"
-          [[ "$branch" == main ]] || { echo "::error::The website deploy workflow listens on main"; exit 1; }
-          shopt -s nocasematch
-          [[ "$SITE_REPO" != "$GITHUB_REPOSITORY" ]] || { echo "::error::Expected a separate website repository"; exit 1; }
-          echo "site_repo=$SITE_REPO" >> "$GITHUB_OUTPUT"
-          echo "site_branch=$branch" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: website-wasm
-          path: ${{ runner.temp }}/plinth-wasm
-
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ steps.destination.outputs.site_repo }}
-          ref: ${{ steps.destination.outputs.site_branch }}
-          path: .website-sync
-          token: ${{ secrets.PLINTH_WEBSITE_PUSH_TOKEN }}
-          persist-credentials: true
-
-      - name: Recheck public downloads and prepare website files
-        id: guard
-        env:
           RELEASE_TAG: ${{ inputs.release_tag }}
-          SOURCE_SHA: ${{ needs.build.outputs.sha }}
+          SOURCE_SHA: ${{ steps.resolve.outputs.sha }}
         run: |
-          node --input-type=module <<'JS'
-          import { writeFileSync } from 'node:fs';
-          import { prepareWebsite } from './release/web/sync.mjs';
-          const { RELEASE_TAG, SOURCE_SHA, RUNNER_TEMP } = process.env;
-          const files = await prepareWebsite({
-            tag: RELEASE_TAG, expectedSha: SOURCE_SHA,
-            site: '.website-sync', bundle: `${RUNNER_TEMP}/plinth-wasm`,
-          });
-          writeFileSync(`${RUNNER_TEMP}/website-files`, files.join('\n') + '\n');
-          JS
-
-      - name: Commit and push website sync
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          SOURCE_SHA: ${{ needs.build.outputs.sha }}
-          SITE_REPO: ${{ steps.destination.outputs.site_repo }}
-          SITE_BRANCH: ${{ steps.destination.outputs.site_branch }}
-        run: |
-          cd .website-sync
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add --pathspec-from-file="$RUNNER_TEMP/website-files"
-          if git diff --cached --quiet; then
-            echo "Website already up to date for \`$RELEASE_TAG\` (\`$SITE_REPO@$SITE_BRANCH\`)." >> "$GITHUB_STEP_SUMMARY"
+          if [[ -z "${GH_TOKEN:-}" || -z "${SITE_REPO:-}" ]]; then
+            echo "::notice::PLINTH_SITE_DISPATCH_TOKEN or PLINTH_SITE_REPO is not set; the website picks up $RELEASE_TAG on its daily sync."
             exit 0
           fi
-          git commit -m "chore: sync website for ${RELEASE_TAG}" -m "Built from ${GITHUB_REPOSITORY}@${SOURCE_SHA}."
-          git push origin "HEAD:${SITE_BRANCH}"
-          pushed_sha=$(git rev-parse --short=8 HEAD)
-          echo "Synced \`$SITE_REPO@$SITE_BRANCH\` to \`$pushed_sha\` for \`$RELEASE_TAG\`." >> "$GITHUB_STEP_SUMMARY"
+          [[ "$SITE_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || { echo "::error::Set PLINTH_SITE_REPO to owner/repo"; exit 1; }
+          shopt -s nocasematch
+          [[ "$SITE_REPO" != "$GITHUB_REPOSITORY" ]] || { echo "::error::Expected a separate website repository"; exit 1; }
+          gh api --method POST "repos/$SITE_REPO/dispatches" -f event_type=plinth-release \
+            -f "client_payload[tag]=$RELEASE_TAG" -f "client_payload[sha]=$SOURCE_SHA" --silent
+          echo "Dispatched plinth-release for \`$RELEASE_TAG\` at \`$SOURCE_SHA\` to \`$SITE_REPO\`." >> "$GITHUB_STEP_SUMMARY"

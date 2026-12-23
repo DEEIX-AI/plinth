@@ -10,7 +10,7 @@ import { betaBase, betaBranch, BETA_CHANNEL_BASE, MIRROR_BASE, pinnedKeys, relea
 import { api } from "../distribution/published.mjs";
 import { betaBranchHead, existingDraft, formatChecksums, inspectRelease, shouldSyncBetaChannel, syncBetaChannel } from "../common/publish.mjs";
 import { publicKey, signFeed, signedAppcast, verificationKey, verifyFeed } from "../common/sign-updates.mjs";
-import { checkWebsiteEnvironment, extractAssetSizes, prepareWebsite, websiteRelease } from "../web/sync.mjs";
+import { extractAssetSizes, prepareWebsite, websiteRelease } from "../web/sync.mjs";
 import { createMissing, verifyMirror } from "../distribution/sync-r2.mjs";
 import { verifyPublished } from "../distribution/verify-published.mjs";
 
@@ -444,22 +444,6 @@ test("website metadata cannot advance past a release missing from the website ho
   assert.equal(release.prerelease, false);
 });
 
-test("website deployment requires an existing main-only branch policy", async () => {
-  const policy = { type: "branch", name: "main" };
-  const check = (branches, custom = true) => checkWebsiteEnvironment(async url => {
-    if (url === `${api}/environments/website`) return custom === null ? new Response("", { status: 404 })
-      : Response.json({ deployment_branch_policy: { custom_branch_policies: custom } });
-    assert.equal(url, `${api}/environments/website/deployment-branch-policies`);
-    return Response.json({ total_count: branches.length, branch_policies: branches });
-  });
-  await check([policy]);
-  await assert.rejects(check([], null), /website environment/);
-  await assert.rejects(check([policy], false), /main branch/);
-  for (const branches of [[], [policy, policy], [{ ...policy, name: "*" }], [{ ...policy, type: "tag" }]]) {
-    await assert.rejects(check(branches), /main branch/);
-  }
-});
-
 function siteFixture(t, version) {
   const { request, tag, published, release } = fixture(t, version);
   release.published_at = "2026-12-20T07:31:20Z";
@@ -564,4 +548,20 @@ test("generated website files cannot write through symlinks", { skip: process.pl
   await assert.rejects(run(), /Unexpected website file/);
   assert.equal(readFileSync(metadata, "utf8"), before);
   assert.equal(existsSync(join(browser, "plinth_web.js")), false);
+});
+
+test("a website editor built with site changes keeps their description on the next release", async t => {
+  const { run, browser } = siteFixture(t, "0.1.0");
+  const source = join(browser, "SOURCE.txt");
+  const notes = "\nWebsite changes for v0.0.9, 2026-12-01\nThe website adds a demo workspace.\nSee site-demo/.\n";
+  writeFileSync(source, `Plinth v0.0.9 (GPL-3.0-or-later)\nhttps://example.org/old.tar.gz\n${notes}`);
+  await run();
+  const text = readFileSync(source, "utf8");
+  assert.ok(text.startsWith("Plinth v0.1.0 (GPL-3.0-or-later)\n"));
+  assert.ok(text.includes(commit));
+  assert.ok(text.includes("\nWebsite changes for v0.1.0, 2026-12-20\nThe website adds a demo workspace.\nSee site-demo/.\n"));
+  assert.doesNotMatch(text, /old\.tar\.gz|v0\.0\.9/);
+  writeFileSync(source, "Plinth v0.0.9 (GPL-3.0-or-later)\nhttps://example.org/old.tar.gz\n");
+  await run();
+  assert.equal(readFileSync(source, "utf8").split("\n").filter(Boolean).length, 2);
 });
