@@ -26,13 +26,17 @@ use std::collections::HashMap;
 const CARD_GAP: f32 = 14.;
 const ACTION_H: f32 = 24.;
 const TITLE_H: f32 = 24.;
+#[cfg(not(target_arch = "wasm32"))]
 const ICON_BTN: f32 = 24.;
+#[cfg(not(target_arch = "wasm32"))]
 const CHIP_H: f32 = 24.;
+#[cfg(not(target_arch = "wasm32"))]
 const CHIP_GAP: f32 = 4.;
 const GAP: f32 = 6.;
 const PAD: f32 = 16.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) enum ExtButtonKind {
     Normal,
     Primary,
@@ -175,6 +179,7 @@ struct Row {
     error: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn format_version(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -210,10 +215,12 @@ impl Page<'_> {
         lines
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn button_width(&mut self, label: &str) -> f32 {
         (self.measure)(FontKind::Ui, self.size, label) + 18.
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn push_button(
         &mut self,
         part: SettingsPart,
@@ -331,6 +338,7 @@ impl Page<'_> {
                 self.push_button(spec.part, spec.label, spec.kind, rect);
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
         let preview_hit_right = cursor_r + GAP - 4.;
 
         // 2. Full-width description lines.
@@ -362,7 +370,9 @@ impl Page<'_> {
             } else {
                 SETTINGS_DESC_LINE
             };
+            #[cfg(not(target_arch = "wasm32"))]
             let fcy = fy + fh * 0.5;
+            #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
             let mut fr = left + width;
             #[cfg(not(target_arch = "wasm32"))]
             for (spec, w) in row.footer_actions.into_iter().zip(footer_widths).rev() {

@@ -782,6 +782,7 @@ impl App {
         )
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn export_heading_font_stack(&self) -> String {
         let themed = font_list_prefix(&self.active_theme.fonts.heading);
         if themed.is_empty() {
@@ -827,6 +828,7 @@ impl App {
         stack.join(", ")
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn export_math_font_stack(&self) -> String {
         let themed = font_list_prefix(&self.active_theme.fonts.math);
         format!("{themed}\"Cambria Math\", \"STIX Two Math\", serif")

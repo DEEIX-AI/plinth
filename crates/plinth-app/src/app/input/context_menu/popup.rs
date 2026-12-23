@@ -646,7 +646,9 @@ impl App {
                     #[cfg(target_arch = "wasm32")]
                     let force_download = false;
                     let icon = if force_download {
-                        Some(MenuIcon::Anchor(crate::icons::UiIcon::Download))
+                        Some(MenuIcon::Anchor(
+                            crate::app::desktop_menu::spec::MenuAnchorIcon::Download.icon(),
+                        ))
                     } else {
                         self.menu_icon_kind(*command).or_else(|| {
                             (anchor_mode != PopupAnchorMode::None)

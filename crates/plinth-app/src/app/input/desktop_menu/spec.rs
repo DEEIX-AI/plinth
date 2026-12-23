@@ -72,6 +72,7 @@ pub(crate) enum MenuAnchorIcon {
     SortAsc,
     SortDesc,
     Pin,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Download,
 }
 

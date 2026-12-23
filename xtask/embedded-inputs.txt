@@ -1,7 +1,5 @@
 plinth-app docs/changelog/en.md
 plinth-app docs/changelog/zh-CN.md
-plinth-i18n crates/plinth-app/language-packs
-plinth-plugin crates/plinth-app/language-packs
 xtask crates/plinth-app/assets/icon.svg
 xtask crates/plinth-app/assets/plinth.ico
 plinth-app crates/plinth-preview/testdata/red-8x8.jpg

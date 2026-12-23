@@ -532,6 +532,8 @@ impl App {
                     #[cfg(not(target_arch = "wasm32"))]
                     let ready = !self.plugin_transfer_active();
                     for (ext_idx, loc) in self.extensions.localizations.iter().enumerate() {
+                        #[cfg(target_arch = "wasm32")]
+                        let _ = loc;
                         #[cfg(not(target_arch = "wasm32"))]
                         let update = self
                             .extensions
