@@ -168,7 +168,7 @@ pub fn local_target(doc: Option<&Path>, url: &str) -> Option<PathBuf> {
     if path.is_empty() {
         return None;
     }
-    #[cfg_attr(not(windows), allow(unused_mut))]
+    #[cfg_attr(not(windows), allow(unused_mut, reason = "其他平台分支会修改该变量"))]
     let mut path = plinth_core::percent::decode(path).into_owned();
     #[cfg(windows)]
     if is_file_url

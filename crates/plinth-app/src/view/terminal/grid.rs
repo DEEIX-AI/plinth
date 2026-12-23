@@ -167,7 +167,10 @@ pub(super) fn segments(line: &Line) -> Vec<Segment<'_>> {
 /// 绘制一行。
 ///
 /// `marks` 是要铺的底色（选区、查找的匹配）：（起始格，结束格，颜色）。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 pub(super) fn draw_line(
     app: &App,
     frame: &mut Frame<'_>,

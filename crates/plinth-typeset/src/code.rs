@@ -28,7 +28,10 @@ pub(super) fn code_vertical_pads(base: f32, line_h: f32, fenced: bool) -> (f32, 
 }
 
 impl Cx<'_, '_> {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     pub(super) fn code(
         &mut self,
         lang: &str,

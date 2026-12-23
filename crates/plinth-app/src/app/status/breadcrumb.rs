@@ -24,7 +24,10 @@ const FOLDER_MENU_MAX: usize = 300;
 pub(super) const MENU_TITLE_INSET: f32 = 21.0;
 
 /// 目录菜单里图标的大小（逻辑像素）。
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "仅 macOS 平台路径调用")
+)]
 const FOLDER_ICON: f32 = 16.0;
 
 /// 目录菜单里的图标：和文件树、改动列表同一套（目录、各类文件的记号），不用系统的
@@ -32,7 +35,10 @@ const FOLDER_ICON: f32 = 16.0;
 ///
 /// 子菜单在菜单跟踪期间才读，那时拿不到渲染器，所以弹出菜单前把每种记号用白色画一张，读子菜单
 /// 时按文件类型的颜色染色。图标只有一种颜色加不同的透明度，染色与直接用那个颜色画效果相同。
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "仅 macOS 平台路径调用")
+)]
 struct FolderIcons {
     /// 深色配色：文件类型的颜色按它取。
     dark: bool,
@@ -48,7 +54,10 @@ thread_local! {
 }
 
 /// 把白色画的 `image`（预乘的 ARGB）染成 `color`。
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "仅 macOS 平台路径调用")
+)]
 fn tint(image: &Image, color: Color) -> Image {
     let channel = |c: f32, a: u32| ((c.clamp(0.0, 1.0) * a as f32).round() as u32).min(a);
     let pixels = image
@@ -67,7 +76,10 @@ fn tint(image: &Image, color: Color) -> Image {
 }
 
 /// 目录菜单里 `name` 这一项的图标；菜单没有画好图标时为 `None`。
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "仅 macOS 平台路径调用")
+)]
 fn folder_icon(name: &str, is_dir: bool) -> Option<Image> {
     FOLDER_ICONS.with_borrow(|icons| {
         let icons = icons.as_ref()?;
@@ -296,7 +308,10 @@ impl App {
     }
 
     /// 用白色画好目录菜单要的图标（见 [`FolderIcons`]）；没有渲染器时为 `None`，菜单没有图标。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "仅 macOS 平台路径调用")
+    )]
     fn folder_icons(&mut self) -> Option<FolderIcons> {
         let (dark, folder_color) = (self.palette.dark, self.palette.folder);
         let renderer = self.frame.renderer.as_mut()?;

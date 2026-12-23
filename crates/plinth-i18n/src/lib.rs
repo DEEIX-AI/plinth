@@ -259,7 +259,7 @@ pub struct Slot([OnceLock<&'static str>; Locale::COUNT]);
 
 impl Slot {
     /// 返回尚未查找过的槽位。
-    #[allow(clippy::new_without_default)]
+    #[allow(clippy::new_without_default, reason = "构造需外部参数或保持显式初始化")]
     pub const fn new() -> Self {
         Slot([const { OnceLock::new() }; Locale::COUNT])
     }

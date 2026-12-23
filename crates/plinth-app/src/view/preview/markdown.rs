@@ -6,17 +6,17 @@
 //! 变了才整份重排。换行时不在「，。」这类标点前面、「（“」这类标点后面断。
 
 use plinth_i18n::t;
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "向 Markdown 预览子模块统一重导出共用项")]
 use plinth_render::{Color, FontKind, Frame, Rect};
 use plinth_typeset::Item;
 
 use crate::app::preview::markdown::ImageTarget;
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "向 Markdown 预览子模块统一重导出共用项")]
 use crate::app::preview::markdown::TableBar;
 use crate::app::preview::markdown::properties::popup::PropertyInput;
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "向 Markdown 预览子模块统一重导出共用项")]
 use crate::app::{App, Focus, ScrollArea};
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "向 Markdown 预览子模块统一重导出共用项")]
 use crate::icons;
 use crate::theme::Palette;
 

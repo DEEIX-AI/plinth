@@ -260,7 +260,10 @@ impl Cx<'_, '_> {
     }
 
     /// 按显式原文起点 `source` 排一段行内文字，避免为平移原文偏移而克隆 [`Inline`]。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     pub(crate) fn flow_at_source(
         &mut self,
         inline: &Inline,

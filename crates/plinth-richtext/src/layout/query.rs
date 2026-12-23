@@ -53,7 +53,10 @@ pub(super) fn table_cell(
 }
 
 /// 在内容坐标 `(x, y)` 处命中最近的文字字素、公式/图片锚点或空行槽位。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 pub(super) fn hit_content(
     blocks: &[(u64, Arc<LaidBlock>)],
     tops: &[f32],
@@ -265,7 +268,10 @@ fn append_mark_rects(layout: &Laid, range: Range<usize>, rects: &mut Vec<Rect>) 
 }
 
 /// 在第 `block` 块的项子区间 `items_range` 中查找块内原文偏移 `source` 的光标位置。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 pub(super) fn point_in_items(
     laid: &LaidBlock,
     top: f32,

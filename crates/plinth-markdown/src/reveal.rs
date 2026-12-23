@@ -460,7 +460,10 @@ impl Lines {
     }
 
     /// 逐块保持富文本排版，仅对光标所在块显露接触到的语法标记（`hide_syntax` 为真时仅保留富文本与位置映射）。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn reveal_blocks(
         &self,
         text: &str,
@@ -638,7 +641,10 @@ impl Lines {
     /// 当实时回车/缩进在尚未重解析的段落（或列表项）末尾追加了新的列表标记行（如 `"123\n   2. "`）时，
     /// `CommonMark` 会因列表标记不能打断前段或空项导致其被软换行并入上一行。此处按新列表行边界拆分为多块，
     /// 避免实时输入阶段把下一列表项揉进前一行正文。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn split_new_list_blocks(
         &self,
         text: &str,
@@ -737,7 +743,10 @@ impl Lines {
         Some(blocks)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn reveal_slice(
         &self,
         text: &str,
@@ -996,7 +1005,10 @@ impl Out<'_> {
     /// 光标接触的元素显示其标记，其余标记和换行不显示（软换行生成的空格已在文字中）。`own` 为真时，
     /// 不属于任何元素的标记单独成为一处（emoji 短码）；否则按行拆分，每段单独成为一处
     /// （标题的 `#`、转义的 `\`）。`hide_syntax` 为真时不显露语法符号，仅保留光标接触到的纯空白。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn gap(
         &mut self,
         plain: &str,

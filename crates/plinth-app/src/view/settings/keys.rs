@@ -242,7 +242,10 @@ fn draw_name(
 }
 
 /// 绘制右侧等宽快捷键胶囊（正常已绑定 / 未设置 / 正在录制 / 等待确认）。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn draw_capsule(
     app: &App,
     frame: &mut Frame<'_>,

@@ -174,7 +174,10 @@ pub(in crate::view) fn draw_whitespace_mark(
 }
 
 /// 绘制一行的字符，按 `tokens` 着色，返回本行占用的格数。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 pub(in crate::view) fn draw_glyphs(
     app: &App,
     frame: &mut Frame<'_>,

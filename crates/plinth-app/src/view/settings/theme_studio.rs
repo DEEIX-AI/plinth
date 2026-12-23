@@ -776,7 +776,10 @@ fn draw_two_line_label(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn draw_inline_text_box(
     app: &mut App,
     frame: &mut Frame<'_>,

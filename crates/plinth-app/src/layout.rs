@@ -116,7 +116,10 @@ impl Layout {
     /// - `picker_list_height`：快速打开面板的结果列表高度，0 为关闭。
     /// - `gutter_width`：行号栏的宽度。
     /// - `status_height`：窗口底部留给状态栏的高度。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     pub fn compute(
         width: f32,
         height: f32,

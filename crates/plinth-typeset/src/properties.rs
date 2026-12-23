@@ -304,7 +304,10 @@ impl Cx<'_, '_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn draw_header_controls(
         &mut self,
         header: Rect,
@@ -638,7 +641,10 @@ impl Cx<'_, '_> {
         (y - area.y - 3.0).max(0.0)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn draw_scalar_row(
         &mut self,
         row: &[Inline],
@@ -897,7 +903,10 @@ impl Cx<'_, '_> {
         self.property_text_font_inset(FontKind::Ui, text, rect, pad_x, size, color, items);
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn property_text_font_inset(
         &mut self,
         font: FontKind,

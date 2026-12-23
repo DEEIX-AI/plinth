@@ -597,7 +597,10 @@ impl SettingsLayout {
         let mut typography_reset = None;
         let mut motion_reset = None;
         let mut status_bar_reset = None;
-        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        #[cfg_attr(
+            target_arch = "wasm32",
+            allow(unused_mut, reason = "桌面端分支会修改该变量，wasm32 分支不修改")
+        )]
         let mut sync_folders = SyncFoldersLayout::default();
 
         let active_font_subpage = (!searching && page == SettingsPage::Appearance)

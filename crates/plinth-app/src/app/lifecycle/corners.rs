@@ -4,11 +4,14 @@
 use super::*;
 
 /// Linux Wayland 浮动窗口的外圆角半径（系统逻辑像素，对齐 GNOME / libadwaita）。
-#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+#[cfg_attr(
+    not(all(unix, not(target_os = "macos"))),
+    allow(dead_code, reason = "仅 macOS 或 Windows 平台路径调用")
+)]
 pub(crate) const LINUX_WINDOW_RADIUS: f32 = 12.0;
 
 /// 与窗口圆角同心的卡片圆角，相对窗口圆角半径的下限（比例）。
-#[allow(dead_code)]
+#[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
 const MIN_CONCENTRIC: f32 = 0.5;
 
 impl App {
@@ -48,7 +51,7 @@ impl App {
     /// 卡片的角与窗口的圆角相距（两个方向上都）小于窗口圆角的半径时，与窗口圆角同心：半径为
     /// 窗口圆角减去相距的距离，且不小于 [`MIN_CONCENTRIC`] 倍的窗口圆角。其余的角，以及窗口
     /// 没有圆角（最大化、全屏、未启用透明圆角）时，半径为 `RADIUS_ISLAND`。
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
     pub(crate) fn island_corners(&self, card: Rect) -> [f32; 4] {
         let zoom = self.zoom();
         let window = self.layout.window;

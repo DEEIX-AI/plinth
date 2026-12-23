@@ -17,7 +17,7 @@ mod tests;
 /// One parsed note link citation.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Citation {
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "仅测试构建调用"))]
     pub(crate) label: String,
     pub(crate) syntax: LinkSyntax,
     pub(crate) target: String,
@@ -405,7 +405,7 @@ impl App {
     }
 
     /// Returns the indexed incoming backlinks to the active Markdown note, or `None` while unavailable.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
     pub(crate) fn active_backlinks(&self) -> Option<Vec<BacklinkEntry>> {
         let (root, target) = self.note_links_target_path()?;
         let index = self.note_links.index.as_ref()?;
@@ -450,7 +450,7 @@ impl App {
 }
 
 /// Summary row for one linking note in the sidebar backlinks list.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BacklinkEntry {
     pub(crate) path: PathBuf,

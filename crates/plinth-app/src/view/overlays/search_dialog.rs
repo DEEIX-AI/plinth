@@ -472,7 +472,10 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn draw_file_hit_row(
     app: &App,
     frame: &mut Frame<'_>,

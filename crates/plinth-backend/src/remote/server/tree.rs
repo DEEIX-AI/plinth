@@ -51,7 +51,7 @@ impl Tree {
     /// Unix 上组长被回收后，组内还有进程时它的号码不会再分配；组散了以后号码可以给新的进程。
     /// 这时又有进程用着这个号码，就是别的程序，不发信号。
     // Unix 上只有对 `libc` 的两次调用、Windows 上只有一次系统调用需要 `unsafe`。
-    #[allow(unsafe_code)]
+    #[allow(unsafe_code, reason = "调用平台文件系统原生 FFI 接口")]
     pub(super) fn kill(&self, reaped: bool) {
         #[cfg(unix)]
         {
@@ -80,7 +80,7 @@ impl Tree {
 
 /// 新建一个关闭即结束其中进程的作业对象，把 `child` 放进去。
 #[cfg(windows)]
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "调用平台文件系统原生 FFI 接口")]
 pub(in crate::remote) fn job_for(child: &Child) -> Option<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::JobObjects::{
@@ -117,7 +117,7 @@ pub(in crate::remote) fn job_for(child: &Child) -> Option<std::os::windows::io::
 
 /// 返回 Windows 主机上现有的各个盘符（大写字母），按字母顺序。
 #[cfg(windows)]
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "调用平台文件系统原生 FFI 接口")]
 pub(super) fn drive_letters() -> impl Iterator<Item = char> {
     // SAFETY: 只查询，返回各盘是否存在的位图。
     let mask = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };

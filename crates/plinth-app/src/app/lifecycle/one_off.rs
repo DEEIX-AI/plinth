@@ -39,7 +39,10 @@ pub struct OneOff {
 }
 
 /// 后台线程送回的一段标准输入。
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+)]
 enum Piece {
     Text(String),
     /// 读取结束；带原因时表示出错或达到 [`STDIN_LIMIT`]。

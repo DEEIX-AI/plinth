@@ -155,7 +155,10 @@ fn card_width(frame: &mut Frame<'_>, rows: &[Row]) -> f32 {
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn draw_card(
     frame: &mut Frame<'_>,
     view: &JsonView,

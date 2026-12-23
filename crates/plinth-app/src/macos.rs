@@ -5,16 +5,16 @@
 //! 只能在主线程调用，各处的线程前提由紧贴 `unsafe` 块的 `// SAFETY:` 注释说明。
 
 // 范围：本模块及其全部子模块；每个 `unsafe` 块都有 `// SAFETY:` 说明。
-#![allow(unsafe_code)] // Objective-C 消息发送和运行时
+#![allow(unsafe_code, reason = "调用 macOS 系统原生 FFI 接口")] // Objective-C 消息发送和运行时
 
 mod app_menu;
-#[cfg_attr(test, allow(dead_code))]
+#[cfg_attr(test, allow(dead_code, reason = "仅非测试构建调用"))]
 mod default_app;
 mod desktop_menu;
 mod dialogs;
 mod display_link;
 // 测试中以 `TreeState::dragged_out` 代替系统的拖放。
-#[cfg_attr(test, allow(dead_code))]
+#[cfg_attr(test, allow(dead_code, reason = "仅非测试构建调用"))]
 mod drag;
 mod file_icons;
 mod files;
@@ -39,7 +39,7 @@ pub use app_menu::{
 };
 pub use default_app::DefaultMarkdownStatus;
 pub(crate) use default_app::preferred_uti_for_extension;
-#[cfg_attr(test, allow(unused_imports))]
+#[cfg_attr(test, allow(unused_imports, reason = "仅非测试构建使用的导入"))]
 pub use default_app::{default_markdown_status, set_default_markdown_app};
 pub(crate) use desktop_menu::{install as install_desktop_menu, refresh as refresh_desktop_menu};
 pub use dialogs::{
@@ -47,20 +47,20 @@ pub use dialogs::{
     popup_menu, show_panel,
 };
 pub use display_link::DisplayLink;
-#[cfg_attr(test, allow(unused_imports))]
+#[cfg_attr(test, allow(unused_imports, reason = "仅非测试构建使用的导入"))]
 pub use drag::drag_files;
 pub use drag::dragging_out;
 pub(crate) use file_icons::file_icon;
 pub use files::{default_browser, move_to_trash};
 pub use folder_menu::{FolderItem, on_folder_menu, popup_folder_menu};
-#[cfg_attr(test, allow(unused_imports))]
+#[cfg_attr(test, allow(unused_imports, reason = "仅非测试构建使用的导入"))]
 pub(crate) use icloud::ubiquity_documents_dir;
 pub(crate) use icloud::{ICloudFile, icloud_file_status, is_icloud_item};
 pub use mouse::{capture_left_click_count, take_left_click_count};
 // 测试中由 `App` 上的字段代替剪贴板，不使用这两个函数。
 #[cfg(not(test))]
 pub use pasteboard::{pasteboard_editor_data, set_pasteboard_png};
-#[cfg_attr(test, allow(unused_imports))]
+#[cfg_attr(test, allow(unused_imports, reason = "仅非测试构建使用的导入"))]
 pub use pasteboard::{pasteboard_has_image, pasteboard_png};
 pub use recent_documents::sync_recent_documents;
 #[cfg(not(test))]

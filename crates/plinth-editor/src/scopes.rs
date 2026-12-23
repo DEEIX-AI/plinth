@@ -122,7 +122,10 @@ pub struct Ancestry {
 /// 需要比 `max` 多一行才能判断最内层的块是否即将结束；`tab_width` 是 Tab 的显示宽度
 /// （显示列）。`partial` 表示已滚动到行中间，该行本身是块的开头时也固定显示；`memo`
 /// 复用上一次在同一文档上记录的结果。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 pub fn sticky(
     text: &impl Lines,
     language: &Language,

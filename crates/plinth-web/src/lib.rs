@@ -146,7 +146,10 @@ impl PlinthWasm {
     }
 
     /// 转发键盘按下事件。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     pub fn key_down(
         &mut self,
         key: &str,

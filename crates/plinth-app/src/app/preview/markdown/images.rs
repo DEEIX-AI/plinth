@@ -657,7 +657,7 @@ impl ImagePool {
     }
 
     /// 供全屏图片查看器读取已缓存的尺寸、源图和首份已绘制像素。
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, reason = "复杂泛型返回类型，暂保留原签名")]
     pub(crate) fn snapshot_for_viewer(
         &self,
         path: &Path,

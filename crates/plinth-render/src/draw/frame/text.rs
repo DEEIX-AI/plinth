@@ -41,7 +41,10 @@ impl Frame<'_> {
     }
 
     /// 按完整 `text` 的上下文绘制切片 `text[range]`，返回绘制结束时的横坐标 `x`（逻辑像素）。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     pub fn text_in(
         &mut self,
         kind: FontKind,
@@ -141,7 +144,10 @@ impl Frame<'_> {
         pen
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn draw_sequence_in(
         &mut self,
         kind: FontKind,

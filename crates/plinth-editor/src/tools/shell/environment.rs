@@ -115,7 +115,7 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 ///
 /// 没有 `SHELL` 变量（由不设置它的程序启动）时使用。
 #[cfg(unix)]
-#[allow(unsafe_code)] // 读取用户数据库只能用 libc 的 `getpwuid_r`
+#[allow(unsafe_code, reason = "调用平台环境变量或进程控制 API 需要 unsafe")] // 读取用户数据库只能用 libc 的 `getpwuid_r`
 fn account_shell() -> Option<OsString> {
     use std::os::unix::ffi::OsStrExt;
     let mut entry = std::mem::MaybeUninit::<libc::passwd>::zeroed();

@@ -1,8 +1,8 @@
 //! 应用层对独立 [`plinth_cpui`] 声明式界面层的薄适配与主题注入入口。
 
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "向视图子模块统一重导出声明式原语")]
 pub(crate) use plinth_cpui::headless;
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "向视图子模块统一重导出声明式原语")]
 pub(crate) use plinth_cpui::{
     ButtonVariant, ButtonVariants, CardFrame, Disableable, Elevation, FluentBuilder, FrameInput,
     HitMap, InputModality, LaidOut, Node, PaintRefinement, PointPlacement, PopoverOptions,
@@ -24,7 +24,7 @@ pub(crate) fn text_basis(ui_size: f32, metrics: plinth_render::Metrics) -> TextB
 
 /// 注入主题后的 `plinth-cpui` 通用组件重导出入口。
 pub(crate) mod widgets {
-    #[allow(unused_imports)]
+    #[allow(unused_imports, reason = "向视图子模块统一重导出声明式原语")]
     pub(crate) use plinth_cpui::widgets::{
         Badge, BadgeTone, Button, ButtonKind, ButtonSpec, Card, Checkbox, Dialog, FilterPill,
         IconButton, Keycap, ListItem, Popover, SearchBox, SearchChromeState, Segmented, Select,

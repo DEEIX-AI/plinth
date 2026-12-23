@@ -6,7 +6,10 @@
 //! 控制台，`--help` 和错误信息输出到该控制台（`windows::attach_console`）。
 
 // 测试直接在本机的临时目录中准备和检查文件。
-#![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "测试代码直接操作临时隔离目录")
+)]
 
 mod app;
 mod bench;
@@ -41,7 +44,10 @@ mod ui;
 #[cfg(not(target_arch = "wasm32"))]
 mod update_feed;
 #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(dead_code, reason = "仅非 macOS 平台路径调用")
+)]
 mod updates;
 #[cfg(target_arch = "wasm32")]
 pub use app::wasm_host::WebApp;

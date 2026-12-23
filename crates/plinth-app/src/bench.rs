@@ -589,7 +589,7 @@ impl Bench {
 }
 
 /// 返回进程启动以来消耗的 CPU 时间（用户态加内核态，包含所有线程）。
-#[allow(unsafe_code)] // getrusage
+#[allow(unsafe_code, reason = "调用平台进程或系统 API 需要 unsafe")] // getrusage
 fn cpu_time() -> Duration {
     #[cfg(unix)]
     {

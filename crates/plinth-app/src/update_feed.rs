@@ -24,7 +24,10 @@ pub fn resolve_available_channel(
 /// Sparkle's out-of-process `Autoupdate` helper refuses core-version downgrades with
 /// `SUDowngradeError` (4006), whereas promoting e.g. `0.1.0-beta.7` -> `0.1.0` keeps the same
 /// core version and installs normally.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "仅 macOS 平台路径调用")
+)]
 pub fn is_core_downgrade(candidate: &str, current: &str) -> bool {
     plinth_config::compare_versions(candidate, current).is_lt()
 }

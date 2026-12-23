@@ -696,7 +696,10 @@ impl<'a, 'input> Parser<'a, 'input> {
 
     /// 为嵌套的 `<svg>`、`<use>` 引用的 `<symbol>` 在（`x`、`y`、`w`、`h`）区域内开一个新视口，
     /// 视口外的部分裁掉（`overflow: visible` 时不裁）。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn viewport_children(
         &mut self,
         node: Node<'a, 'input>,

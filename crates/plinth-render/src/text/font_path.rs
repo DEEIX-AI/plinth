@@ -320,7 +320,7 @@ pub(super) fn walk(dir: &std::path::Path, out: &mut Vec<(String, PathBuf)>, dept
 /// 对象当作句柄传递，不复制其内部数据；每个 `unsafe` 块上方的 `// SAFETY:` 注释写明前提。
 #[cfg(target_os = "macos")]
 // 本模块的 `unsafe` 仅用于调用 CoreText，不扩散到其他模块。
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "调用系统字体库原生 FFI 接口")]
 mod macos {
     use objc2_core_foundation::{CFArray, CFRange, CFRetained, CFString, CFURL};
     use objc2_core_text::{

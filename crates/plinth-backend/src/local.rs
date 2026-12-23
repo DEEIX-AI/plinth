@@ -210,7 +210,7 @@ fn temporary_file(
 /// `sync_all` 失败时返回对应的 `io::Error`。
 #[cfg(target_vendor = "apple")]
 // 本函数只有对 `libc::fcntl` 的一次调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "调用平台文件系统原生 FFI 接口")]
 pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
     use std::os::fd::AsRawFd;
     // SAFETY: 参数是 `file` 持有的有效文件描述符和整数命令，不涉及指针；`file` 在调用期间被借用，
@@ -266,7 +266,7 @@ pub fn instance_id(path: &std::path::Path) -> std::io::Result<Option<String>> {
     }
     #[cfg(windows)]
     {
-        #[allow(unsafe_code)]
+        #[allow(unsafe_code, reason = "调用平台文件系统原生 FFI 接口")]
         fn windows_id(path: &std::path::Path) -> std::io::Result<Option<String>> {
             use std::os::windows::fs::OpenOptionsExt;
             use std::os::windows::io::AsRawHandle;

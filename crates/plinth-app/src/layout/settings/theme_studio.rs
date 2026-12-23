@@ -817,7 +817,10 @@ impl SectionBuilder<'_> {
 }
 
 /// 构造悬浮交互式拾色器浮层，优先在锚点下方展开，底部空间不足时自动向上翻转并保持在卡片安全边距内。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn build_floating_picker(
     body: Rect,
     x: f32,

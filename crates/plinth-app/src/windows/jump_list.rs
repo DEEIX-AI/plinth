@@ -8,7 +8,7 @@
 //! 重写列表时先取得被移除的项，从最近列表中一并移除。
 
 // COM 接口调用；每个 `unsafe` 块都有 `// SAFETY:` 说明。
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")]
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

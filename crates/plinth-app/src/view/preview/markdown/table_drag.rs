@@ -592,7 +592,10 @@ pub(super) fn draw_floating_card(
 }
 
 /// 松手归位期间在表格上层绘制带渐消浮影的目标行或目标列。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 pub(super) fn draw_gliding_row_or_col(
     frame: &mut Frame<'_>,
     p: &Palette,

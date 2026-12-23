@@ -305,7 +305,7 @@ mod linux {
             .collect()
     }
 
-    #[allow(unsafe_code)]
+    #[allow(unsafe_code, reason = "调用系统字体库原生 FFI 接口")]
     mod raw {
         use std::ffi::{CStr, CString, c_char, c_int};
         use std::os::unix::ffi::OsStrExt;
@@ -575,7 +575,7 @@ mod linux {
 }
 
 #[cfg(not(target_os = "linux"))]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
 mod stub {
     use std::path::PathBuf;
 
@@ -623,8 +623,8 @@ mod stub {
 }
 
 #[cfg(target_os = "linux")]
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "条件编译下向模块内重导出")]
 pub(crate) use linux::{Match, available, best, files, for_char, lookup, rendering, sorted};
 #[cfg(not(target_os = "linux"))]
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "条件编译下向模块内重导出")]
 pub(crate) use stub::{available, best, files, for_char, lookup, rendering, sorted};

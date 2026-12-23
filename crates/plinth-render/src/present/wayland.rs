@@ -5,7 +5,7 @@
 //! 后复用，从而支持真正的抗锯齿透明外圆角与 1 px 外描边。
 
 // 范围：本模块；每个 `unsafe` 块都有 `// SAFETY:` 说明。
-#![allow(unsafe_code)] // 接入 winit 的 Wayland 裸指针与共享内存页映射
+#![allow(unsafe_code, reason = "调用 Linux 显示服务原生 FFI 接口")] // 接入 winit 的 Wayland 裸指针与共享内存页映射
 
 use std::ffi::{CString, c_void};
 use std::fs::File;

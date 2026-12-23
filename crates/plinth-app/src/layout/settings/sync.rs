@@ -59,7 +59,10 @@ pub struct SyncFoldersLayout {
 }
 
 /// 在 `(x, *y)` 处计算常用文件夹列表卡片并推进 `*y`。
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+)]
 pub(crate) fn compute(
     x: f32,
     y: &mut f32,

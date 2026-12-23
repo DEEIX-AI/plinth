@@ -36,7 +36,10 @@ const GAP: f32 = 6.;
 const PAD: f32 = 16.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+)]
 pub(crate) enum ExtButtonKind {
     Normal,
     Primary,
@@ -69,7 +72,7 @@ pub(crate) struct ExtActionButton {
             unix,
             any(feature = "resource-extensions", feature = "experimental-modules")
         )),
-        allow(dead_code)
+        allow(dead_code, reason = "仅实验性或资源扩展特性启用时调用")
     )]
     pub(crate) part: SettingsPart,
     pub(crate) enabled: bool,
@@ -373,7 +376,10 @@ impl Page<'_> {
             };
             #[cfg(not(target_arch = "wasm32"))]
             let fcy = fy + fh * 0.5;
-            #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+            #[cfg_attr(
+                target_arch = "wasm32",
+                allow(unused_mut, reason = "桌面端分支会修改该变量，wasm32 分支不修改")
+            )]
             let mut fr = left + width;
             #[cfg(not(target_arch = "wasm32"))]
             for (spec, w) in row.footer_actions.into_iter().zip(footer_widths).rev() {

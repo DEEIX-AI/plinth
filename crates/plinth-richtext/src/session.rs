@@ -238,7 +238,10 @@ impl<D: Copy + Eq> LiveState<D> {
 
     /// 解析单/双/三击的落点原文偏移：同文档同版本下在 500ms 与容差半径内的双击
     /// 沿用初次单击的源码字节位置，避免语法标记展开后第二次点击位置发生漂移。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     pub fn resolve_click_source(
         &mut self,
         doc: D,
@@ -264,7 +267,10 @@ impl<D: Copy + Eq> LiveState<D> {
     }
 
     /// 供无头单测显式传入时间戳的 [`Self::resolve_click_source`] 变体。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     pub fn resolve_click_source_at(
         &mut self,
         doc: D,
@@ -891,7 +897,10 @@ pub fn row_affinity(laid: &Laid, source: usize, content_y: f32) -> bool {
 /// 计算竖直方向（↑/↓ 或翻页）移动后的目标原文位置（字节偏移）与折行行尾归属。
 ///
 /// 找不到更远的行（已在第一行或最后一行）时返回 `None`，由调用方回退到文档首尾或追加新段。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 pub fn vertical_move_target(
     laid: &Laid,
     area_y: f32,
@@ -1016,7 +1025,10 @@ pub fn settle_caret_target(
 }
 
 /// 计算将光标跳到当前显示行首/尾（`end`）后的目标字符偏移与折行行尾归属标记。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 pub fn line_edge_target(
     rope: &Rope,
     laid: &Laid,

@@ -27,7 +27,7 @@ pub(crate) struct Placement {
 
 /// 安装或卸载的结果。Windows 上没有要安装的，除 `Failed` 外不会用到。
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(unix), allow(dead_code))]
+#[cfg_attr(not(unix), allow(dead_code, reason = "仅 Unix 平台路径调用"))]
 pub(crate) enum Outcome {
     /// 已创建链接。
     Installed,

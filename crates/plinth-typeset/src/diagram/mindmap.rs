@@ -167,7 +167,10 @@ impl Cx<'_, '_> {
 
 /// 把以 `i` 为根的子树放在 `near`（左侧时为右边缘，右侧时为左边缘）外侧、上边缘为 `top` 的
 /// 一段里，节点在子树的高度范围内垂直居中。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn place(
     i: usize,
     near: f32,

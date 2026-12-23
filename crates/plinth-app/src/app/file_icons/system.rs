@@ -16,7 +16,10 @@ use super::{IconTarget, Provider};
 const FOLDER: &str = "/";
 const CAPACITY: usize = 128;
 
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", test)),
+    allow(dead_code, reason = "仅 macOS 或测试构建调用")
+)]
 fn key(name: Option<&str>) -> Cow<'_, str> {
     let Some(name) = name else {
         return Cow::Borrowed(FOLDER);

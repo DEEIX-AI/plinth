@@ -382,7 +382,7 @@ impl Pool {
 /// 大块的空闲内存，因此不做。
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 // 本函数只有对 `libc::malloc_trim` 的一次调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "调用平台环境变量或进程控制 API 需要 unsafe")]
 fn release_free_memory() {
     // SAFETY: `malloc_trim` 没有前置条件，可在任何线程调用；参数 0 表示堆顶不保留余量。
     unsafe { libc::malloc_trim(0) };

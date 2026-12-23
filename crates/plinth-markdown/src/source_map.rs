@@ -130,7 +130,10 @@ impl BlankRows {
     }
 
     /// 局部增量重解析后，把 `[b0, b1)` 范围内的空行表替换为 `local` 的空行表，并平移后续偏移。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     pub(super) fn splice_local(
         &mut self,
         local: &BlankRows,

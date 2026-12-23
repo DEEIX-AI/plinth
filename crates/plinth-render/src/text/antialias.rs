@@ -74,7 +74,10 @@ impl SubpixelOrder {
 
 /// LCD 亚像素五抽头滤波器强度，用于抑制彩色边缘彩边。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "仅 Linux 平台路径调用")
+)]
 pub(crate) enum LcdFilter {
     Default,
     Light,

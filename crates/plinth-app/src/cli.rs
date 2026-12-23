@@ -128,7 +128,7 @@ pub const LAUNCHER_FLAG: &str = "--launcher";
 /// 返回去掉启动脚本标记后的参数（`--` 之后的同名参数是文件名，保留）。
 ///
 /// 窗口进程转到后台时使用：新进程收到这些参数，不会再次转移。
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "仅 Windows 平台路径调用"))]
 pub fn without_launcher_flag(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     let mut options = true;
     args.into_iter()
@@ -171,7 +171,10 @@ pub fn link(url: &str) -> Option<Target> {
 }
 
 /// 返回把 `target` 交给另一个 plinth 进程时的参数：绝对路径，有行号时加上 `:行[:列]`（从 1 起）。
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "仅 macOS 平台路径调用")
+)]
 pub fn argument(target: &Target) -> OsString {
     let mut arg = OsString::from(absolute(&target.path));
     if let Some(line) = target.line {

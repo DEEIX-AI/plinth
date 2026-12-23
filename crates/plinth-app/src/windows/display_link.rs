@@ -83,7 +83,7 @@ impl Drop for DisplayLink {
 ///
 /// 没有待合成的内容时 `DwmFlush` 可能立即返回；两次唤醒的间隔短于半个刷新间隔时，休眠至满
 /// 一个刷新间隔，避免空转。
-#[allow(unsafe_code)] // DwmFlush
+#[allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")] // DwmFlush
 fn run(shared: &(Mutex<State>, Condvar), refresh: Duration, tick: &dyn Fn()) {
     let (lock, signal) = shared;
     let mut last = Instant::now();

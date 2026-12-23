@@ -130,10 +130,16 @@ pub enum Pick {
     #[cfg(not(target_arch = "wasm32"))]
     ImageFolder(u64),
     /// 在 Markdown 文档中插入图片或媒体文件。
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    )]
     InsertImage(DocumentId),
     /// 在 Markdown 文档中附加任意文件。
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    )]
     AttachFile(DocumentId),
 }
 

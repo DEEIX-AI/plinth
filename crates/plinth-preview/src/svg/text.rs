@@ -257,7 +257,10 @@ impl<'a, 'input> Parser<'a, 'input> {
 
     /// 收集 `node` 内的字符，文本节点按空白规则合并空白；`<tspan>` 和 `<a>` 使用自己的样式和
     /// 位置列表。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn collect(
         &mut self,
         node: Node<'a, 'input>,

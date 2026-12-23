@@ -24,7 +24,10 @@ fn line(line: usize, hunk: Option<usize>) -> SideRow {
 }
 
 #[test]
-#[allow(clippy::single_range_in_vec_init)]
+#[allow(
+    clippy::single_range_in_vec_init,
+    reason = "测试数据使用单元素 Range 数组"
+)]
 fn each_side_lists_its_own_lines_without_padding() {
     let v = view("a\nb\nc\n", "a\nB\nX\nc\n");
     assert_eq!(

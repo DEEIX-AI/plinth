@@ -53,7 +53,10 @@ impl FontKind {
 }
 
 /// macOS 系统自带的苹方所在的文件（macOS 15 起）。
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "仅 macOS 平台路径调用")
+)]
 const PINGFANG: &str =
     "/System/Library/PrivateFrameworks/FontServices.framework/Resources/Reserved/PingFangUI.ttc";
 
@@ -948,7 +951,7 @@ struct Choices {
     /// 交给 fontconfig 的查询，如 `sans-serif:lang=zh-cn`。
     #[cfg_attr(
         any(target_os = "macos", windows, target_arch = "wasm32"),
-        allow(dead_code)
+        allow(dead_code, reason = "仅 Linux 桌面构建调用")
     )]
     query: Option<String>,
     /// 固定的候选字体文件，按优先级排列。

@@ -941,7 +941,10 @@ fn flatten_quad(
 }
 
 /// Converts W3C SVG elliptical arc parameterization into sampled polyline vertices.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn flatten_arc(
     p0: (f32, f32),
     rx_in: f32,

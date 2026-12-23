@@ -2,7 +2,7 @@
 //! 鼠标移动事件。
 
 // Xlib 调用；只读鼠标位置，不保存连接和窗口。
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "调用 Linux 显示服务原生 FFI 接口")]
 
 use std::os::raw::{c_int, c_uint, c_ulong};
 

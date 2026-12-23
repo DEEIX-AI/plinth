@@ -224,7 +224,10 @@ impl SettingsPage {
                 sections
             }
             SettingsPage::Appearance => {
-                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+                #[cfg_attr(
+                    target_arch = "wasm32",
+                    allow(unused_mut, reason = "桌面端分支会修改该变量，wasm32 分支不修改")
+                )]
                 let mut theme = vec![
                     Setting::Theme,
                     Setting::LightTheme,
@@ -238,7 +241,10 @@ impl SettingsPage {
                 if macos {
                     theme.extend([Setting::SidebarVibrancy, Setting::SidebarTransparency]);
                 }
-                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+                #[cfg_attr(
+                    target_arch = "wasm32",
+                    allow(unused_mut, reason = "桌面端分支会修改该变量，wasm32 分支不修改")
+                )]
                 let mut icons = vec![Setting::IconStyle];
                 #[cfg(not(target_arch = "wasm32"))]
                 if macos {
@@ -289,7 +295,10 @@ impl SettingsPage {
                 ]
             }
             SettingsPage::Interface => {
-                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+                #[cfg_attr(
+                    target_arch = "wasm32",
+                    allow(unused_mut, reason = "桌面端分支会修改该变量，wasm32 分支不修改")
+                )]
                 let mut window = vec![
                     Setting::LayoutPreset,
                     Setting::UiZoom,
@@ -520,7 +529,7 @@ impl SettingsPage {
                 folder_items.push(Setting::WorkspaceConfig);
                 #[cfg_attr(
                     not(all(not(target_arch = "wasm32"), feature = "experimental-modules")),
-                    allow(unused_mut)
+                    allow(unused_mut, reason = "experimental-modules 分支会修改该变量")
                 )]
                 let mut sections = vec![
                     group(t!("settings-section-sync-folders"), folder_items),
@@ -564,7 +573,7 @@ impl SettingsPage {
                 let export_group = if self.is_beta() { group } else { beta_group };
                 #[cfg_attr(
                     not(all(not(target_arch = "wasm32"), feature = "experimental-modules")),
-                    allow(unused_mut)
+                    allow(unused_mut, reason = "experimental-modules 分支会修改该变量")
                 )]
                 let mut sections = vec![
                     #[cfg(feature = "experimental-modules")]

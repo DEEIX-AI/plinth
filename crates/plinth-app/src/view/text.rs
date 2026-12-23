@@ -63,7 +63,10 @@ pub(in crate::view) fn label(
 ///
 /// 用于在快速打开和命令面板中标出查询命中的字符。文本按是否命中分成若干段依次绘制；界面
 /// 字体不做字距调整，段与段之间没有可见间隙。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 pub(in crate::view) fn marked_label(
     frame: &mut Frame<'_>,
     app: &App,

@@ -83,7 +83,10 @@ impl WindowProxy {
     }
 
     /// 同一个事件循环、交给当前窗口的代理：菜单栏、⌘Q、程序坞的回调用它。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "仅 macOS 平台路径调用")
+    )]
     pub fn active(&self) -> WindowProxy {
         WindowProxy {
             to: Recipient::Active,
@@ -146,7 +149,10 @@ pub enum Request {
 /// macOS 上由 Sparkle 更新（`macos/updates.rs`），其他平台以 AppImage 运行或由安装包安装时由
 /// 应用自己更新（`updates.rs`），其他安装方式同样检查、只提醒；没有配置更新通道时总是
 /// [`UpdateState::Off`]。
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum UpdateState {
     /// 当前版本不检查更新：没有配置更新通道、应用包中没有 Sparkle（例如 `cargo run`），或者
@@ -170,20 +176,32 @@ pub enum UpdateState {
     },
     /// 正在下载找到的新版本（版本号，已下载的百分比 0 到 100）；macOS 上这一段交给 Sparkle，由它
     /// 显示进度。
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(
+        target_os = "macos",
+        allow(dead_code, reason = "仅非 macOS 平台路径调用")
+    )]
     Downloading(String, u8),
     /// 下载已结束，正在核对更新包的长度和签名，还不能重启。
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(
+        target_os = "macos",
+        allow(dead_code, reason = "仅非 macOS 平台路径调用")
+    )]
     Verifying(String),
     /// 更新包已通过校验，已安排在退出时安装，可以主动重启。
     Ready(String),
     /// 下载、校验或暂存更新包失败；状态栏和设置页允许重试。
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(
+        target_os = "macos",
+        allow(dead_code, reason = "仅非 macOS 平台路径调用")
+    )]
     PrepareFailed(PackageError),
 }
 
 /// 更新器在退出前只准备安装包。保留失败类型，让界面按当前语言显示原因。
-#[cfg_attr(any(target_os = "macos", target_arch = "wasm32"), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "macos", target_arch = "wasm32"),
+    allow(dead_code, reason = "仅 Windows 与 Linux 桌面构建调用")
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageError {
     /// 下载失败，仅保留能安全展示的网络错误。
@@ -193,7 +211,7 @@ pub enum PackageError {
     /// 更新包的签名无效，与检查清单时的验签失败分开提示。
     Signature,
     /// 无法识别 Windows 的安装类型。
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "仅 Windows 平台路径调用"))]
     Installation,
     /// 无法创建、读取或写入暂存文件。
     Storage,

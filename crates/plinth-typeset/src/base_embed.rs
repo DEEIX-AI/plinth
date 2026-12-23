@@ -134,7 +134,10 @@ impl Cx<'_, '_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn layout_embed_error(
         &mut self,
         title: &str,
@@ -383,7 +386,10 @@ impl Cx<'_, '_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn push_embed_cell(
         &mut self,
         cell: Rect,
@@ -529,7 +535,10 @@ impl Cx<'_, '_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn push_embed_compact_val(
         &mut self,
         rect: Rect,
@@ -609,7 +618,10 @@ impl Cx<'_, '_> {
         widths
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn push_embed_text(
         &mut self,
         text: &str,
@@ -623,7 +635,10 @@ impl Cx<'_, '_> {
         self.push_embed_text_font(text, x, rect, FontKind::Ui, size, bold, color, out);
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn push_embed_text_font(
         &mut self,
         text: &str,

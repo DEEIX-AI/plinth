@@ -25,7 +25,7 @@ pub(crate) mod theme_studio;
 pub(crate) mod themes;
 
 pub use about::*;
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "向布局子模块统一重导出共用类型")]
 pub use catalog::{
     CONTENT_WIDTH_OPTIONS, FIRST_LINE_INDENT_OPTIONS, FONT_SIZE_OPTIONS, FileSwitch,
     LETTER_SPACING_OPTIONS, LINE_HEIGHT_OPTIONS, Label, PARAGRAPH_SPACING_OPTIONS, QuickFont,
@@ -42,13 +42,13 @@ pub use fonts::{FontPanel, FontSubpageLayout};
 #[cfg(not(target_arch = "wasm32"))]
 pub use geometry::PluginAction;
 pub(crate) use geometry::SettingsMeasure;
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "向布局子模块统一重导出共用类型")]
 pub use geometry::{
     SettingRow, SettingsLayout, SettingsPart, SettingsView, description_lines, description_room,
     settings_thumb, settings_track,
 };
 pub use keys::*;
 pub use meta::*;
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "向布局子模块统一重导出共用类型")]
 pub use pages::{Modules, Section, SettingsPage, search_sections};
 pub use sync::{SyncFolderItem, SyncFoldersLayout};

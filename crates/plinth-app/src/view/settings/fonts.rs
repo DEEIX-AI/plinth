@@ -679,7 +679,10 @@ fn draw_sample_field(
     caret
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn draw_filter(
     app: &App,
     frame: &mut Frame<'_>,
@@ -725,7 +728,10 @@ fn draw_filter(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn draw_family_label(
     app: &App,
     frame: &mut Frame<'_>,

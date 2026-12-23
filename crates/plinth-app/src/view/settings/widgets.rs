@@ -535,7 +535,10 @@ pub(super) fn button(
     button_with_focus(app, frame, rect, label, role, enabled, false, clip);
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn button_with_focus(
     app: &App,
     frame: &mut Frame<'_>,
@@ -560,7 +563,10 @@ fn button_with_focus(
 }
 
 /// 绘制指定字号的统一操作按钮，按 `clip` 裁剪。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 pub(super) fn button_sized(
     app: &App,
     frame: &mut Frame<'_>,
@@ -576,7 +582,10 @@ pub(super) fn button_sized(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn button_sized_with_focus(
     app: &App,
     frame: &mut Frame<'_>,
@@ -724,7 +733,10 @@ pub(super) fn segmented(
 }
 
 /// 绘制通用的多段胶囊选择器（被 [`segmented`]、字体筛选项与主题工作室分页共用）。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 pub(super) fn segmented_pills(
     app: &App,
     frame: &mut Frame<'_>,
@@ -779,7 +791,10 @@ pub(super) fn subpage_trigger(
     picker_trigger(app, frame, rect, text, enabled, false, true, clip);
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn picker_trigger(
     app: &App,
     frame: &mut Frame<'_>,

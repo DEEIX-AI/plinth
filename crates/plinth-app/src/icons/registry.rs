@@ -43,7 +43,7 @@ fn use_filled_variant(semantic_filled: bool) -> bool {
 }
 
 /// Canonical bundled SVG UI icons (`crates/plinth-app/assets/icons/{regular,filled}/<name>.svg`).
-#[allow(dead_code)]
+#[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UiIcon {
     AlignLeft,

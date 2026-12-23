@@ -24,7 +24,7 @@ const CRUMB_GAP: f32 = 22.0;
 const STATUS_GAP: f32 = 15.0;
 
 /// 写作模式状态栏右侧的入口项与传统多标签间隙（保留兼容）。
-#[allow(dead_code)]
+#[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
 const WRITING_STATUS_GAP: f32 = 11.0;
 
 /// 写作模式悬浮微胶囊高度与内边距（逻辑像素）。
@@ -77,7 +77,7 @@ pub(in crate::view) fn draw_status_pill_alpha(
 }
 
 /// 在 `pill` 区域绘制 Plinth 风格的悬浮微胶囊（全圆角 + 1 px 极细轮廓线）。
-#[allow(dead_code)]
+#[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
 pub(in crate::view) fn draw_status_pill(
     frame: &mut Frame<'_>,
     p: &Palette,
@@ -175,7 +175,10 @@ fn sync_group(
 }
 
 /// 绘制已同步的一组状态栏项（从 `right` 起向左排版）并收集可点击命中区域。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn draw_synced_group(
     frame: &mut Frame<'_>,
     app: &App,
@@ -273,7 +276,10 @@ fn draw_synced_group(
 }
 
 /// 从 `right` 起向左绘制状态栏右侧的一组项，并把可点击项的命中区域追加到 `hits`。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn draw_group(
     frame: &mut Frame<'_>,
     app: &App,
@@ -294,7 +300,10 @@ fn draw_group(
 }
 
 /// 在 `x` 处以字号 `size` 绘制 `key` 一项的内容，不透明度为 `alpha`，超出 `clip` 的部分不绘制。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn draw_content(
     frame: &mut Frame<'_>,
     app: &App,

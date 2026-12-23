@@ -8,7 +8,10 @@ use plinth_render::Stroke;
 use super::*;
 use crate::app::TabHit;
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn draw_cpui_icon_button<F>(
     frame: &mut Frame<'_>,
     basis: TextBasis,
@@ -111,7 +114,10 @@ fn modified_dot_color(app: &App, doc: &plinth_editor::Document) -> Color {
 }
 
 /// 在 `row` 区域绘制路径面包屑与未保存指示圆点，返回绘制结束后的水平坐标。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 pub(super) fn draw_nav_breadcrumbs(
     app: &App,
     frame: &mut Frame<'_>,

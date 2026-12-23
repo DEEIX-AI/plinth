@@ -363,7 +363,10 @@ impl Cx<'_, '_> {
     }
 
     /// 长列表单项实时编辑原位修补（兼容后台重解析完成后的跨版本接续修补）。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn patch_list(
         &mut self,
         laid: &mut LaidBlock,
@@ -573,7 +576,10 @@ impl Cx<'_, '_> {
     }
 
     /// 长表格单单元格实时编辑原位修补（支持后台重解析接续与未折行单列变宽时的 O(N) 平移）。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn patch_table(
         &mut self,
         laid: &mut LaidBlock,

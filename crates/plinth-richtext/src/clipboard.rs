@@ -219,7 +219,10 @@ pub fn preserve_single_line_list_prefix(
 ///
 /// - `markdown` 为真、位于代码块/公式等字面块内或内容超限时，返回 [`CopyPayload::Plain`]；
 /// - 否则同时生成纯文本与 HTML（[`CopyPayload::Formatted`]）。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 pub fn plan_copy(
     rope: &Rope,
     selection: Selection,

@@ -474,13 +474,17 @@ impl Helper {
     }
 
     /// 新建终端并登记标签：解析程序路径、注入 shell 集成、启动伪终端；失败时发 `Failed`。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn spawn(
         &mut self,
         id: u16,
         program: Option<Vec<u8>>,
         mut args: Vec<Vec<u8>>,
-        #[cfg_attr(windows, allow(unused_mut))] mut login: bool,
+        #[cfg_attr(windows, allow(unused_mut, reason = "其他平台分支会修改该变量"))]
+        mut login: bool,
         cwd: &[u8],
         env: Vec<(Vec<u8>, Vec<u8>)>,
         scrollback: u32,

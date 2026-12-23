@@ -79,7 +79,10 @@ impl Cx<'_, '_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn draw_scalar_chip(
         &mut self,
         node: &YamlNode,
@@ -201,7 +204,10 @@ impl Cx<'_, '_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn draw_flow_seq(
         &mut self,
         items_list: &[YamlNode],
@@ -301,7 +307,10 @@ impl Cx<'_, '_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn draw_flow_map(
         &mut self,
         entries: &[(String, YamlNode)],
@@ -490,7 +499,10 @@ impl Cx<'_, '_> {
         (y - cell.y + cur_line_h.max(line_h)).max(row_h)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     fn draw_block_subpanel<F>(
         &mut self,
         sub_x: f32,
@@ -560,7 +572,10 @@ impl Cx<'_, '_> {
 
     /// Render a structured [`YamlNode`] property row starting at `(area.x, y)`,
     /// returning its consumed total vertical height (including nested children and footers).
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     pub(super) fn draw_yaml_node_row(
         &mut self,
         key: &str,

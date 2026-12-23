@@ -241,7 +241,10 @@ impl Canvas<'_> {
 
     /// 把图层 `layer`（`area` 大小的物理像素，按行排列）绕物理坐标锚点 `pivot` 缩放 `scale`、
     /// 平移 `offset` 后，以圆角 `radius`（物理像素）和整体不透明度 `opacity`（0–1）叠加到 `clip` 区域内。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "参数较多，待后续按语义分组或改为方法"
+    )]
     pub fn blend_layer_at(
         &mut self,
         area: IRect,

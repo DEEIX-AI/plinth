@@ -298,7 +298,10 @@ impl QuickFont {
 
 /// 一个设置项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(not(feature = "experimental-modules"), allow(dead_code))]
+#[cfg_attr(
+    not(feature = "experimental-modules"),
+    allow(dead_code, reason = "仅实验性或资源扩展特性启用时调用")
+)]
 pub enum Setting {
     #[default]
     Language,

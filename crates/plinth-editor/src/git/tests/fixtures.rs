@@ -187,7 +187,10 @@ pub(in crate::git) fn remove_repo(root: &Path) -> io::Result<()> {
             } else if kind.is_file() {
                 let mut permissions = entry.metadata()?.permissions();
                 if permissions.readonly() {
-                    #[allow(clippy::permissions_set_readonly_false)]
+                    #[allow(
+                        clippy::permissions_set_readonly_false,
+                        reason = "测试清理只读权限夹具"
+                    )]
                     permissions.set_readonly(false);
                     fs::set_permissions(path, permissions)?;
                 }

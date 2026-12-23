@@ -547,7 +547,10 @@ fn notebook_note_first_file_menu(
         Item(TreeCopyAsHtml, !is_image_or_svg),
         Item(TreeCopyAsPlainText, !is_image_or_svg),
     ];
-    #[cfg_attr(not(feature = "experimental-modules"), allow(unused_mut))]
+    #[cfg_attr(
+        not(feature = "experimental-modules"),
+        allow(unused_mut, reason = "experimental-modules 分支会修改该变量")
+    )]
     let mut export = vec![
         Item(TreeExport(ExportFormat::Markdown), can_export),
         Item(TreeExport(ExportFormat::Html), can_export),

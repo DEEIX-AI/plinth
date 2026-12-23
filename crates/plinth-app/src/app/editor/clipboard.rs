@@ -8,12 +8,15 @@ use std::path::PathBuf;
 /// 剪贴板中的图片。大图编码为 PNG 需要时间，可以留到后台线程上再编码（[`Self::into_png`]）。
 pub(crate) enum ClipImage {
     /// 已经是 PNG。
-    #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(test, target_os = "macos")),
+        allow(dead_code, reason = "仅 macOS 或测试构建调用")
+    )]
     Png(Vec<u8>),
     /// RGBA 像素，每像素 4 字节，逐行排列。
     #[cfg_attr(
         any(test, target_os = "macos", target_arch = "wasm32"),
-        allow(dead_code)
+        allow(dead_code, reason = "仅 Windows 与 Linux 非测试构建调用")
     )]
     Rgba {
         width: usize,

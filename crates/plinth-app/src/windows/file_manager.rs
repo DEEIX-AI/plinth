@@ -67,7 +67,7 @@ struct ComStaGuard {
 }
 
 impl ComStaGuard {
-    #[allow(unsafe_code)] // CoInitializeEx
+    #[allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")] // CoInitializeEx
     fn enter() -> Self {
         use windows::Win32::System::Com::{
             COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
@@ -82,7 +82,7 @@ impl ComStaGuard {
 }
 
 impl Drop for ComStaGuard {
-    #[allow(unsafe_code)] // CoUninitialize
+    #[allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")] // CoUninitialize
     fn drop(&mut self) {
         if self.initialized {
             // SAFETY: 与 `enter` 中成功的 `CoInitializeEx` 配对。
@@ -95,7 +95,7 @@ impl Drop for ComStaGuard {
 struct RegKey(HKEY);
 
 impl Drop for RegKey {
-    #[allow(unsafe_code)] // RegCloseKey
+    #[allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")] // RegCloseKey
     fn drop(&mut self) {
         // SAFETY: `self.0` 由 `RegOpenKeyExW` 成功返回，只在 `Drop` 中关闭一次。
         unsafe { RegCloseKey(self.0) };
@@ -211,7 +211,7 @@ fn strip_shell_path_prefix(raw: &str) -> PathBuf {
 ///   指向系统资源管理器。
 /// - 仅设置 `SEE_MASK_FLAG_NO_UI` 以屏蔽会卡住后台线程并阻断回退的错误弹窗；刻意不设置
 ///   `SEE_MASK_NOASYNC`，以免无消息泵的 STA 线程在 DDE/跨单元等待中死锁。
-#[allow(unsafe_code)] // ShellExecuteExW
+#[allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")] // ShellExecuteExW
 fn shell_open_default(path: &Path) -> bool {
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: `SHELLEXECUTEINFOW` 只含整数与指针字段，全零是有效初值。
@@ -446,7 +446,7 @@ fn expand_env_vars(input: &str) -> String {
     out
 }
 
-#[allow(unsafe_code)] // RegOpenKeyExW、RegQueryValueExW
+#[allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")] // RegOpenKeyExW、RegQueryValueExW
 fn read_hkcr_string(subkey: &str, value_name: Option<&str>) -> Option<String> {
     let subkey_w: Vec<u16> = subkey.encode_utf16().chain([0]).collect();
     let mut hkey: HKEY = std::ptr::null_mut();

@@ -6,7 +6,7 @@
 //! 不按 EXIF 方向旋转，保持图片原来的像素方向；画进 sRGB 的位图，任何色彩空间（Display P3、
 //! Adobe RGB、CMYK、灰度）都由 CoreGraphics 转成 sRGB。
 
-#![allow(unsafe_code)] // ImageIO 没有 objc2 绑定，自己声明两个函数和几个键
+#![allow(unsafe_code, reason = "调用 macOS 系统原生 FFI 接口")] // ImageIO 没有 objc2 绑定，自己声明两个函数和几个键
 
 use std::ptr::NonNull;
 

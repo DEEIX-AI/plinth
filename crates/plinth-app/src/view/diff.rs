@@ -565,7 +565,10 @@ fn draw_line_number(
 }
 
 /// 绘制两侧的代码与行号、改动的底色和带子、查找结果与选区、光标，以及勾选框和「»」按钮。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "参数较多，待后续按语义分组或改为方法"
+)]
 fn draw_body(
     app: &mut App,
     frame: &mut Frame<'_>,

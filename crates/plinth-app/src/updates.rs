@@ -111,10 +111,10 @@ pub(super) struct Prepared {
     /// 已核对的本地路径：AppImage 目标文件或下载完成的安装包。
     pub(super) path: PathBuf,
     /// Unix AppImage 退出前才原子替换的暂存文件路径（切换通道时直接删除）。
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg_attr(windows, allow(dead_code, reason = "仅非 Windows 平台路径调用"))]
     pub(super) staged: Option<PathBuf>,
     /// 校验通过时在内存中计算的 SHA-256 十六进制摘要（提权或替换前复核用）。
-    #[cfg_attr(not(any(windows, unix)), allow(dead_code))]
+    #[cfg_attr(not(any(windows, unix)), allow(dead_code, reason = "仅桌面端平台调用"))]
     pub(super) sha256: String,
 }
 
