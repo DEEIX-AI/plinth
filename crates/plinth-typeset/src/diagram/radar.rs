@@ -6,7 +6,7 @@ use plinth_markdown::mermaid::Radar;
 use plinth_render::{Rect, Stroke};
 
 use super::super::{Cx, Item};
-use super::{Label, Look, bounds, mix, palette};
+use super::{Label, Look, bounds, mix};
 
 impl Cx<'_, '_> {
     /// 排雷达图，返回宽高。
@@ -83,7 +83,7 @@ impl Cx<'_, '_> {
 
         // 各条曲线：扇形三角填充 + 封闭轮廓线 + 顶点圆点。
         for (k, curve) in rd.curves.iter().enumerate() {
-            let color = palette(k);
+            let color = look.palette(k);
             let fill = color.alpha(if look.dark { 0.24 } else { 0.18 });
             let pts: Vec<(f32, f32)> = (0..m)
                 .map(|i| {
@@ -133,7 +133,7 @@ impl Cx<'_, '_> {
             for (k, lbl) in legend {
                 out.push(Item::Fill {
                     rect: Rect::new(lx, ly - sq / 2.0, sq, sq),
-                    color: palette(k),
+                    color: look.palette(k),
                     radius: 2.0,
                 });
                 self.put_label(&lbl, lx + sq + s * 0.4 + lbl.w / 2.0, ly, out);

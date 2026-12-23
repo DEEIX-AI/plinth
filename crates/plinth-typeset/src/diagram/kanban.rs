@@ -4,7 +4,7 @@ use plinth_markdown::mermaid::Kanban;
 use plinth_render::Rect;
 
 use super::super::{Cx, Item};
-use super::{Label, Look, bounds, palette, rounded_outline};
+use super::{Label, Look, bounds, rounded_outline};
 
 impl Cx<'_, '_> {
     /// 排看板图，返回宽高。
@@ -69,7 +69,7 @@ impl Cx<'_, '_> {
             ));
             out.push(Item::Fill {
                 rect: Rect::new(x + 1.0, 0.0, col_w - 2.0, 3.0),
-                color: palette(i),
+                color: look.palette(i),
                 radius: 2.0,
             });
 

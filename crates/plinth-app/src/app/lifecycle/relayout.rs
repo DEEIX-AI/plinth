@@ -68,7 +68,10 @@ impl App {
 
         // 仅在「底部通栏」模式下占固定底栏高度；「悬浮胶囊」与「隐藏」均不压缩正文底边。
         let status_height = if self.status_bar_mode() == plinth_config::StatusBarMode::Bar {
-            STATUS_HEIGHT
+            self.active_theme
+                .layout
+                .status_height
+                .map_or(STATUS_HEIGHT, f32::from)
         } else {
             0.0
         };

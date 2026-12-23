@@ -203,7 +203,7 @@ fn build_card(
         .p(PAD)
         .gap(PAD)
         .bg(p.editor_bg)
-        .rounded(RADIUS_CARD)
+        .rounded(p.popup_radius)
         .card_frame(p.card_frame())
         .occlude()
         .child(text_block)

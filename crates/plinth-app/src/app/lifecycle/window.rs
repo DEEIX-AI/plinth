@@ -366,13 +366,16 @@ impl App {
 
     /// 写作工作区多标签的绘制样式（连体 / 胶囊 / 卡片内），默认连体。
     pub(crate) fn effective_tab_style(&self) -> plinth_config::TabStyle {
-        self.config.ui_tab_style.unwrap_or_else(|| {
-            if self.active_theme.layout.tabs_inside == Some(true) {
-                plinth_config::TabStyle::Pill
-            } else {
-                plinth_config::TabStyle::default()
-            }
-        })
+        self.config
+            .ui_tab_style
+            .unwrap_or_else(|| match self.active_theme.layout.tab_style {
+                Some(plinth_theme::ThemeTabStyle::Joined) => plinth_config::TabStyle::Joined,
+                Some(plinth_theme::ThemeTabStyle::Pill) => plinth_config::TabStyle::Pill,
+                None if self.active_theme.layout.tabs_inside == Some(true) => {
+                    plinth_config::TabStyle::Pill
+                }
+                None => plinth_config::TabStyle::default(),
+            })
     }
 
     /// 仅在 macOS 采用用户的文件图标选择；其余平台固定使用 Plinth 内置图标（或已启用的图标包）。

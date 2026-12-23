@@ -83,7 +83,7 @@ pub(super) fn draw_history_buttons(
             input,
             None,
             enabled.then_some(p.controls().ghost.hover),
-            RADIUS_ROW,
+            p.control_radius,
             idle,
             move |frame, r, color, c| {
                 icons::nav_arrow(frame, center(r), forward, color, c);
@@ -263,7 +263,7 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
             input,
             None,
             Some(hover),
-            RADIUS_ROW,
+            p.control_radius,
             p.text_muted,
             move |frame, r, color, _| {
                 let at = center(r);
@@ -308,9 +308,6 @@ const TAB_DIVIDER: f32 = 15.0;
 
 /// 标签顶边在顶栏内的下沉留白（逻辑像素）；当前标签底边贴齐顶栏下沿以接入编辑区。
 const TAB_TOP_INSET: f32 = 5.0;
-
-/// 连通型标签顶部的圆角半径（逻辑像素）。
-pub(in crate::view) const TAB_TOP_RADIUS: f32 = 8.0;
 
 /// 连通型当前标签底部外翻反圆角半径（与编辑区边框留缝协调一致）。
 pub(in crate::view) const TAB_FLARE_RADIUS: f32 = 7.0;
@@ -615,10 +612,11 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
                             p.chrome_border(),
                             clip,
                             flare_clip,
+                            p.tab_radius,
                         );
                     }
                     plinth_config::TabStyle::Pill => {
-                        frame.rect_clipped(tab, p.tab_fill, PILL_TAB_RADIUS, clip);
+                        frame.rect_clipped(tab, p.tab_fill, p.pill_tab_radius, clip);
                     }
                 }
             }
@@ -774,7 +772,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             app.shell_ui_input_in(area),
             open.then_some(p.sidebar_selected()),
             Some(p.controls().ghost.hover),
-            RADIUS_ROW,
+            p.control_radius,
             idle,
             move |frame, r, color, c| {
                 icons::chevron(frame, center(r), 8.0, icons::Direction::Down, color, c);
@@ -817,7 +815,7 @@ pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {
             input,
             pressed.then_some(p.sidebar_selected()),
             enabled.then_some(p.controls().ghost.hover),
-            RADIUS_ROW,
+            p.control_radius,
             if open { p.text } else { p.text_muted },
             move |frame, r, color, c| {
                 icons::with_emphasized(open, || {
@@ -861,7 +859,7 @@ fn draw_browser_button(app: &App, frame: &mut Frame<'_>) {
             input,
             None,
             present.then_some(p.controls().ghost.hover),
-            RADIUS_ROW,
+            p.control_radius,
             p.text_muted,
             move |frame, r, color, c| {
                 icons::globe(frame, center(r), 0.6 + 0.4 * share, color, c);
@@ -916,7 +914,7 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
                 input,
                 None,
                 (present && !on).then_some(p.controls().ghost.hover),
-                RADIUS_ROW,
+                p.control_radius,
                 p.text_muted,
                 move |frame, r, color, c| {
                     icons::with_emphasized(on, || match mode {
@@ -975,7 +973,11 @@ fn draw_tab(
         tab
     };
 
-    let tab_radius = if joined { RADIUS_TAB } else { PILL_TAB_RADIUS };
+    let tab_radius = if joined {
+        p.tab_radius
+    } else {
+        p.pill_tab_radius
+    };
 
     if active {
         match style {
@@ -985,7 +987,15 @@ fn draw_tab(
                 } else {
                     p.chrome_border()
                 };
-                draw_connected_tab_fill(frame, tab, p.editor_bg, border, view, strip.flare_clip);
+                draw_connected_tab_fill(
+                    frame,
+                    tab,
+                    p.editor_bg,
+                    border,
+                    view,
+                    strip.flare_clip,
+                    p.tab_radius,
+                );
             }
             plinth_config::TabStyle::Pill => {
                 let fill = if behind {
@@ -993,7 +1003,7 @@ fn draw_tab(
                 } else {
                     p.tab_fill
                 };
-                frame.rect_clipped(tab, fill, PILL_TAB_RADIUS, view);
+                frame.rect_clipped(tab, fill, p.pill_tab_radius, view);
             }
         }
     } else if marked {
@@ -1164,8 +1174,9 @@ pub(in crate::view) fn draw_connected_tab_fill(
     border: Color,
     clip: Rect,
     flare_clip: Rect,
+    top_radius: f32,
 ) {
-    frame.rect_corners(tab, fill, [TAB_TOP_RADIUS, TAB_TOP_RADIUS, 0.0, 0.0], clip);
+    frame.rect_corners(tab, fill, [top_radius, top_radius, 0.0, 0.0], clip);
     let r = TAB_FLARE_RADIUS.min(tab.h * 0.5).min(tab.w * 0.5);
     let flush_left = tab.x - flare_clip.x < 1.0;
     if r > 0.5 {
@@ -1223,7 +1234,7 @@ pub(in crate::view) fn draw_connected_tab_fill(
         }
     }
 
-    let top_r = TAB_TOP_RADIUS.min(tab.w * 0.5).min(tab.h * 0.5);
+    let top_r = top_radius.min(tab.w * 0.5).min(tab.h * 0.5);
     let right_side_bottom = (tab.bottom() - r).max(tab.y + top_r);
     let left_side_bottom = if flush_left {
         tab.bottom()
@@ -1272,9 +1283,9 @@ pub(in crate::view) fn draw_tab_fill(
     clip: Rect,
 ) {
     if active {
-        frame.rect_clipped(tab, p.tab_fill, RADIUS_TAB, clip);
+        frame.rect_clipped(tab, p.tab_fill, p.tab_radius, clip);
     } else if hovered {
-        frame.rect_clipped(tab, p.controls().tab.hover.background, RADIUS_TAB, clip);
+        frame.rect_clipped(tab, p.controls().tab.hover.background, p.tab_radius, clip);
     }
 }
 

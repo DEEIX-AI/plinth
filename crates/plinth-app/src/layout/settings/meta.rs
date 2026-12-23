@@ -105,6 +105,7 @@ impl Setting {
                 t!("settings-theme-colorway")
             }
             Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => t!("settings-theme-rhythm"),
+            Setting::ThemeGroup { .. } => t!("settings-theme-option"),
             Setting::ThemeStudio => t!("settings-theme-studio"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory => t!("settings-themes-directory"),
@@ -626,9 +627,11 @@ impl Setting {
             | Setting::UpdateChannel
             | Setting::SidebarDensity => SettingControl::Segmented,
             Setting::ThemePalette { .. } => SettingControl::Choice,
-            Setting::LightTheme | Setting::DarkTheme | Setting::ThemeOption(_) => {
-                SettingControl::Choice
-            }
+            Setting::LightTheme
+            | Setting::DarkTheme
+            | Setting::ThemeOption(_)
+            | Setting::ThemeGroup { toggle: false, .. } => SettingControl::Choice,
+            Setting::ThemeGroup { toggle: true, .. } => SettingControl::Switch,
             Setting::RestoreWindow
             | Setting::RemoteImages
             | Setting::DeveloperMode

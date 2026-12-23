@@ -229,10 +229,12 @@ impl Fonts {
             body_cjk,
             heading_cjk,
             mono_cjk,
+            math,
         } = set;
         let shift = weight.clamp(WEIGHT_MIN, WEIGHT_MAX) as i16 - REGULAR as i16;
         // 指定的字体不可用时退回内置候选而不报错：字体配置有误时程序仍可启动。
         let listed = [mono, ui, body, terminal, heading, emphasis].map(resolve_list);
+        let math_resolved = resolve_list(math);
         let cjk_resolved = [body_cjk, heading_cjk, mono_cjk].map(resolve_list);
         let candidates = Candidates::for_platform(&listed[0], &listed[1]);
         let (mono, mono_file) = first_opened(&candidates.mono, shift).ok_or_else(|| {
@@ -255,7 +257,8 @@ impl Fonts {
 
         let italic = italic_candidates(&mono_file, &mono);
         // 数学字体一开始就映射（只是映射文件，很快）：度量要用到它，`metrics` 不能再去加载。
-        let math = first_opened(&candidates.math, shift)
+        let math = first_opened(&math_resolved, shift)
+            .or_else(|| first_opened(&candidates.math, shift))
             .map_or(Slot::Missing, |(face, file)| Slot::Ready(face, Some(file)));
         // 终端字体同样一开始就映射：度量要用到它。
         let (terminal, terminal_italic, terminal_file) = match first_opened(&listed[3], shift) {

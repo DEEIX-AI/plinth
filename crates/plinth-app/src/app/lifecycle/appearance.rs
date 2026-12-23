@@ -71,12 +71,12 @@ impl App {
 
     /// 返回配置中的代码字体、界面字体、正文/标题字体和终端字体的列表；未配置时使用主题默认或
     /// 渲染层的系统字体路径表。终端字体与代码字体相同时不重复加载。
-    pub(in crate::app) fn font_specs(&self) -> [Vec<FontSpec>; 9] {
+    pub(in crate::app) fn font_specs(&self) -> [Vec<FontSpec>; 10] {
         self.font_specs_for_theme(&self.active_theme)
     }
 
-    /// 由候选主题和用户显式设置取预览或应用所需的字体（含 CJK 优先列表）。
-    pub(crate) fn font_specs_for_theme(&self, theme: &plinth_theme::Theme) -> [Vec<FontSpec>; 9] {
+    /// 由候选主题和用户显式设置取预览或应用所需的字体（含 CJK 优先列表与数学字体）。
+    pub(crate) fn font_specs_for_theme(&self, theme: &plinth_theme::Theme) -> [Vec<FontSpec>; 10] {
         let fonts = &theme.fonts;
         let themed = |names: &[String], emphasis: bool| {
             plinth_render::theme_font_specs(fonts, names, emphasis)
@@ -145,6 +145,7 @@ impl App {
             body_cjk,
             heading_cjk,
             mono_cjk,
+            themed(&fonts.math, false),
         ]
     }
 
@@ -219,9 +220,13 @@ impl App {
             .unwrap_or(self.theme_variant().style.paragraph_gap)
     }
 
-    /// 返回顶层纯文本段落首行缩进（字符 / `em`，0–8，默认 0 关闭）。
+    /// 返回顶层纯文本段落首行缩进（字符 / `em`，0–8，默认 0 关闭；未设置时跟随主题）。
     pub(crate) fn markdown_first_line_indent(&self) -> u8 {
-        self.config.markdown_first_line_indent.unwrap_or(0).min(8)
+        self.config
+            .markdown_first_line_indent
+            .or(self.theme_variant().style.first_line_indent)
+            .unwrap_or(0)
+            .min(8)
     }
 
     /// 返回 Markdown 正文段落方向（`Auto` / `Ltr` / `Rtl`）。
@@ -424,7 +429,7 @@ impl App {
             .as_ref()
             .filter(|preview| preview.variant(dark).is_some())
             .cloned()
-            .unwrap_or_else(|| self.preset_theme(dark));
+            .unwrap_or_else(|| self.themes.with_overlays(self.preset_theme(dark)));
         let Some(variant) = chosen.variant(dark) else {
             return;
         };
@@ -437,7 +442,55 @@ impl App {
             self.active_theme = chosen;
             self.theme_rev = self.theme_rev.wrapping_add(1);
             self.preview.markdown.memo = plinth_typeset::Memo::default();
+            #[cfg(not(target_arch = "wasm32"))]
+            self.sync_backdrop_image(false);
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "theme backdrop images are validated local assets inside the theme directory"
+    )]
+    pub(in crate::app) fn sync_backdrop_image(&mut self, force: bool) {
+        const MAX_BYTES: u64 = 4 * 1024 * 1024;
+        const MAX_EDGE: u32 = 1920;
+        let path = self
+            .active_theme
+            .variant(self.palette.dark)
+            .and_then(|v| v.backdrop_image.as_ref())
+            .and_then(|img| img.path.clone());
+        let Some(path) = path else {
+            self.frame.backdrop_image = None;
+            return;
+        };
+        if !force
+            && self
+                .frame
+                .backdrop_image
+                .as_ref()
+                .is_some_and(|(cached, _)| cached == &path)
+        {
+            return;
+        }
+        let decoded = std::fs::metadata(&path)
+            .ok()
+            .filter(|m| m.is_file() && m.len() <= MAX_BYTES)
+            .and_then(|_| std::fs::read(&path).ok())
+            .filter(|bytes| bytes.len() as u64 <= MAX_BYTES)
+            .and_then(|bytes| plinth_preview::image::decode_bytes(&bytes).ok())
+            .map(|px| {
+                let edge = px.width.max(px.height);
+                if edge > MAX_EDGE {
+                    let scale = MAX_EDGE as f32 / edge as f32;
+                    let w = ((px.width as f32 * scale).round() as u32).max(1);
+                    let h = ((px.height as f32 * scale).round() as u32).max(1);
+                    plinth_preview::image::resize(&px, w, h)
+                } else {
+                    px
+                }
+            });
+        self.frame.backdrop_image = Some((path, decoded));
     }
 
     /// 采用另一窗口传来的随机预览主题并刷新当前外观。
@@ -451,6 +504,8 @@ impl App {
         } else {
             Theme::Light
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        self.sync_backdrop_image(true);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -476,6 +531,7 @@ impl App {
         } else {
             Theme::Light
         });
+        self.sync_backdrop_image(true);
         // 字体文件可能在路径不变的情况下被替换。
         if self.font_rev == old_font_rev
             && !self.active_theme.fonts.assets.is_empty()
@@ -530,6 +586,7 @@ impl App {
             body_cjk,
             heading_cjk,
             mono_cjk,
+            math,
         ] = self.font_specs();
         let set = plinth_render::FontSet {
             mono: &mono,
@@ -541,6 +598,7 @@ impl App {
             body_cjk: &body_cjk,
             heading_cjk: &heading_cjk,
             mono_cjk: &mono_cjk,
+            math: &math,
         };
         let weight = self.font_weight();
 

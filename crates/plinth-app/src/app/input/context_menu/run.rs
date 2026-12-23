@@ -488,6 +488,11 @@ impl App {
                     self.select_theme_option(kind, index, rev);
                 }
             }
+            MenuTarget::ThemeGroup(group, rev) => {
+                if let MenuCommand::ThemeGroup(_, index) = command {
+                    self.select_theme_group_choice(group, index, rev);
+                }
+            }
             MenuTarget::WordCountUnit => {
                 if let MenuCommand::WordCountUnit(i) = command
                     && let Some(&unit) = plinth_config::WordCountUnit::ALL.get(i)

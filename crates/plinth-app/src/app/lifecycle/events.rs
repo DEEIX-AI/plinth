@@ -206,6 +206,7 @@ impl ApplicationHandler<UserEvent> for App {
                 body_cjk,
                 heading_cjk,
                 mono_cjk,
+                math,
             ] = self.font_specs();
 
             // 配置中的字体找不到或无法绘制时仍使用默认字体启动，并提示用户；否则手动修改配置时写错
@@ -257,6 +258,7 @@ impl ApplicationHandler<UserEvent> for App {
                         body_cjk: &body_cjk,
                         heading_cjk: &heading_cjk,
                         mono_cjk: &mono_cjk,
+                        math: &math,
                     },
                     self.font_weight(),
                 ),

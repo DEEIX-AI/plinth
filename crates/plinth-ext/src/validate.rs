@@ -69,6 +69,8 @@ pub struct LoadedExtension {
     pub dir: PathBuf,
     /// L0 子主题目录列表（绝对路径，可直接交给 `plinth-theme` 加载）。
     pub theme_dirs: Vec<PathBuf>,
+    /// L0 样式覆盖层文件列表 `(相对路径, TOML 源码)`。
+    pub style_overlays: Vec<(String, String)>,
     /// L0 语言包集合，每项含语言标签、展示名及 `.ftl` 源码列表 `(文件名, 源码)`。
     pub localizations: Vec<LoadedLocalization>,
     /// L0 `/` 斜杠片段列表。
@@ -378,6 +380,19 @@ pub fn load_dir(dir: &Path) -> (Option<LoadedExtension>, Diagnostics) {
         }
     }
 
+    let mut style_overlays = Vec::with_capacity(c.style_overlays.len());
+    for rel in &c.style_overlays {
+        match resolve_safe_file(dir, rel) {
+            Ok(path) => match read_limited_string(&path, MANIFEST_MAX_BYTES) {
+                Ok(text) => style_overlays.push((rel.clone(), text)),
+                Err(err) => diag.errors.push(format!("{rel}: {err}")),
+            },
+            Err(err) => diag
+                .errors
+                .push(format!("contributes.style_overlays: {err}")),
+        }
+    }
+
     let mut localizations = Vec::with_capacity(c.localizations.len());
     for loc in &c.localizations {
         match load_localization(dir, &loc.locale, &loc.name, &loc.dir) {
@@ -457,6 +472,7 @@ pub fn load_dir(dir: &Path) -> (Option<LoadedExtension>, Diagnostics) {
             permissions_hash: perm_hash,
             dir: dir.to_path_buf(),
             theme_dirs,
+            style_overlays,
             localizations,
             snippets,
             keymaps,

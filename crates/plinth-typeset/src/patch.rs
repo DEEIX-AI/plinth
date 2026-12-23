@@ -432,15 +432,14 @@ impl Cx<'_, '_> {
             return false;
         }
 
-        let base = self.base;
-        let indent = base * self.style.list_indent.unwrap_or(1.5);
-        let marker_color = self.colors.elements.list_marker.unwrap_or(env.color);
+        let indent = self.list_indent(start, list_items.len());
         let content_x = indent;
         let room = (width - indent).max(1.0);
         let inner = Env {
             depth: env.depth + 1,
             strike: false,
             allow_first_line_indent: false,
+            in_list: true,
             ..env
         };
         let item = &list_items[k];
@@ -476,28 +475,21 @@ impl Cx<'_, '_> {
         match (item.task, start) {
             _ if item.bare || raw_shows_marker => {}
             (Some(checked), _) => {
-                let size = (base * 0.85).round();
-                let line_mid = baseline.map_or(item_top + base * 0.75, |b| b - base * 0.35);
+                let rect = self.checkbox_rect(content_x, false, item_top, baseline);
                 item_out.items.push(Item::Check {
-                    rect: Rect::new(
-                        content_x - size - base * 0.55,
-                        line_mid - size / 2.0,
-                        size,
-                        size,
-                    ),
+                    rect,
                     checked,
                     source: u32::try_from(item.task_source).unwrap_or(u32::MAX),
                 });
             }
             (None, Some(start)) => {
-                let marker = format!("{}.", start + k as u64);
-                item_out.items.push(self.marker(
-                    &marker,
+                item_out.items.push(self.ordered_marker_item(
+                    start + k as u64,
                     content_x,
                     false,
                     item_top,
                     baseline,
-                    marker_color,
+                    env.color,
                 ));
             }
             (None, None) => self.bullet(
@@ -647,14 +639,24 @@ impl Cx<'_, '_> {
             return false;
         }
         let direction = self.text_direction;
+        let table_font = match self.style.table_font {
+            plinth_theme::TableFont::Body => plinth_render::FontKind::Body,
+            plinth_theme::TableFont::Mono => plinth_render::FontKind::Mono,
+        };
+        let head_text_color = self.colors.elements.table_head_text.unwrap_or(env.color);
         let para = |header: bool, col: usize| Para {
-            font: plinth_render::FontKind::Body,
-            weight: None,
+            font: table_font,
+            weight: if header {
+                self.style.table_header_weight
+            } else {
+                None
+            },
             size: base,
             bold: header,
             strike: false,
-            color: env.color,
-            line: 1.5,
+            color: if header { head_text_color } else { env.color },
+            line: self.style.table_line_height,
+            letter_spacing: None,
             align: aligns.get(col).copied().unwrap_or(Align::None),
             prose: false,
             keep_spaces: false,

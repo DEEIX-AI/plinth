@@ -366,10 +366,10 @@ impl Screen<'_> {
             let s0 = sent.start.saturating_sub(row.line_start).min(chars.len());
             let s1 = sent.end.saturating_sub(row.line_start).min(chars.len());
             if s0 > 0 {
-                dimmed.push((0, s0, crate::theme::FOCUS_DIM));
+                dimmed.push((0, s0, app.palette.focus_dim));
             }
             if s1 < chars.len() {
-                dimmed.push((s1, chars.len(), crate::theme::FOCUS_DIM));
+                dimmed.push((s1, chars.len(), app.palette.focus_dim));
             }
         }
         if breaks.rows() > 1 {

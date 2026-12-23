@@ -21,6 +21,7 @@ fn sample_theme<'a>() -> HtmlTheme<'a> {
         text_direction: "auto",
         content_width: 760.0,
         page_size_css: "A4",
+        style: super::html::HtmlDocumentStyle::default(),
     }
 }
 
@@ -236,6 +237,7 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
                 text_direction: "auto",
                 content_width: 720.0,
                 page_size_css: "A4; } </style><script>alert(5)</script>",
+                style: super::html::HtmlDocumentStyle::default(),
             },
         },
     );
@@ -564,4 +566,60 @@ fn markdown_bundle_encodes_spaces_in_image_links_and_resolves_cross_dir_wikilink
     );
 
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn html_export_emits_custom_document_style_css() {
+    use super::html::*;
+    let mut style = HtmlDocumentStyle {
+        custom: true,
+        heading_font: Some("\"Georgia\", serif".into()),
+        quote_style: HtmlQuoteStyle::Tinted,
+        table_style: HtmlTableStyle::Horizontal,
+        table_outer_border_width: 2.0,
+        table_header_border_width: 1.0,
+        table_inner_border_width: 0.0,
+        list_bullet: HtmlListBullet::Ring,
+        list_ordered_mono: true,
+        inline_code_border_width: 1.0,
+        inline_code_border: Some("#cbd5e1".into()),
+        mark_bg: Some("#fef08a".into()),
+        mark_color: Some("#1f2328".into()),
+        ..HtmlDocumentStyle::default()
+    };
+    style.headings[0].badge = HtmlHeadingBadge::Prefix;
+    style.headings[0].badge_bg = Some("#dbeafe".into());
+    style.headings[0].letter_spacing = Some(0.05);
+
+    let mut theme = sample_theme();
+    theme.style = style;
+    let rendered = render_html(
+        "# Title\n\n> Quote\n\n| A | B |\n| - | - |\n| 1 | 2 |\n",
+        "styled",
+        &HtmlExportOptions {
+            title: "Styled",
+            source_dir: None,
+            workspace_root: None,
+            inline_assets: true,
+            preserve_line_breaks: false,
+            parse_options: Default::default(),
+            theme,
+        },
+    );
+    let html = rendered.html;
+    assert!(
+        html.contains("--heading-font: \"Georgia\", serif;"),
+        "{html}"
+    );
+    assert!(html.contains("h1::before { content: \"H1\";"), "{html}");
+    assert!(html.contains("letter-spacing: 0.050em;"), "{html}");
+    assert!(html.contains("border-top: 2.0px solid"), "{html}");
+    assert!(html.contains("border-bottom: 1.0px solid"), "{html}");
+    assert!(html.contains("ul { list-style-type: circle; }"), "{html}");
+    assert!(
+        html.contains("ol > li::marker { font-family: var(--code-font); }"),
+        "{html}"
+    );
+    assert!(html.contains("border: 1.0px solid #cbd5e1;"), "{html}");
+    assert!(html.contains("background: #fef08a;"), "{html}");
 }

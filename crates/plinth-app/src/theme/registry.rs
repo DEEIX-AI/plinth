@@ -17,6 +17,8 @@ pub(crate) struct ThemeRegistry {
     custom: Vec<(String, Option<Arc<Theme>>)>,
     /// 来自已启用 L0 扩展的主题包（放在用户主题之后）。
     extension_themes: Vec<Arc<Theme>>,
+    /// 来自已启用 L0 扩展的样式覆盖层（按加载顺序叠加在活动主题上）。
+    style_overlays: Vec<plinth_theme::StyleOverlay>,
     #[cfg(not(target_arch = "wasm32"))]
     _watcher: Option<notify::RecommendedWatcher>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -50,11 +52,41 @@ impl ThemeRegistry {
         self.extension_themes = themes;
     }
 
+    pub(crate) fn set_style_overlays(&mut self, overlays: Vec<plinth_theme::StyleOverlay>) {
+        self.style_overlays = overlays;
+    }
+
+    pub(crate) fn with_overlays(&self, base: Arc<Theme>) -> Arc<Theme> {
+        if self.style_overlays.is_empty() {
+            base
+        } else {
+            Arc::new(plinth_theme::apply_style_overlays(
+                &base,
+                &self.style_overlays,
+            ))
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn is_user_theme_index(&self, index: usize) -> bool {
         self.custom
             .get(index)
             .is_some_and(|(_, theme)| theme.is_some())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn user_theme_toml_path(&self, id: &str) -> Option<std::path::PathBuf> {
+        if !self
+            .custom
+            .iter()
+            .any(|(key, theme)| key == id && theme.is_some())
+        {
+            return None;
+        }
+        let path = self.user_dir.as_ref()?.join(id).join("theme.toml");
+        std::fs::symlink_metadata(&path)
+            .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
+            .then_some(path)
     }
 
     pub(crate) fn custom_entries(&self, dark: bool) -> impl Iterator<Item = (usize, &Arc<Theme>)> {

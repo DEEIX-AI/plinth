@@ -156,6 +156,7 @@ pub(crate) struct ExtensionRegistry {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) backups: Vec<plinth_plugin::Backup>,
     pub(crate) themes: Vec<Arc<Theme>>,
+    pub(crate) style_overlays: Vec<plinth_theme::StyleOverlay>,
     pub(crate) localizations: Vec<LoadedLocalizationEntry>,
     automatic_locale: Option<usize>,
     pub(crate) snippets: Vec<LoadedSnippetEntry>,
@@ -187,6 +188,7 @@ impl ExtensionRegistry {
         self.toolbar.clear();
         self.themes.clear();
         #[cfg(not(target_arch = "wasm32"))]
+        self.style_overlays.clear();
         self.icon_packs.clear();
         self.localizations.clear();
         self.automatic_locale = None;

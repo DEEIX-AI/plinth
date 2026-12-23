@@ -138,7 +138,9 @@ pub(in crate::app) struct ExportSnapshot {
     pub(super) remote_images: bool,
     pub(super) base_resolver: Option<crate::app::preview::base::MarkdownBaseEmbedResolver>,
     pub(super) body_font_stack: String,
+    pub(super) heading_font_stack: String,
     pub(super) code_font_stack: String,
+    pub(super) math_font_stack: String,
 }
 
 /// 返回 PDF 导出保存面板或前置确认框使用的光栅渲染提示；其他导出格式返回 `None`。
@@ -522,7 +524,9 @@ impl App {
             remote_images: self.config.remote_images_enabled(),
             base_resolver: None,
             body_font_stack: self.export_body_font_stack(),
+            heading_font_stack: self.export_heading_font_stack(),
             code_font_stack: self.export_code_font_stack(),
+            math_font_stack: self.export_math_font_stack(),
         }
     }
 
@@ -769,27 +773,43 @@ impl App {
     }
 
     fn export_body_font_stack(&self) -> String {
+        let themed = font_list_prefix(&self.active_theme.fonts.body);
         match self
             .config
             .markdown_body_font
             .as_deref()
             .and_then(sanitize_custom_font_name)
         {
-            Some(custom) => format!("\"{custom}\", {DEFAULT_BODY_FONT_STACK}"),
-            None => DEFAULT_BODY_FONT_STACK.to_owned(),
+            Some(custom) => format!("\"{custom}\", {themed}{DEFAULT_BODY_FONT_STACK}"),
+            None => format!("{themed}{DEFAULT_BODY_FONT_STACK}"),
+        }
+    }
+
+    fn export_heading_font_stack(&self) -> String {
+        let themed = font_list_prefix(&self.active_theme.fonts.heading);
+        if themed.is_empty() {
+            self.export_body_font_stack()
+        } else {
+            format!("{themed}{}", self.export_body_font_stack())
         }
     }
 
     fn export_code_font_stack(&self) -> String {
+        let themed = font_list_prefix(&self.active_theme.fonts.mono);
         match self
             .config
             .editor_font
             .as_deref()
             .and_then(sanitize_custom_font_name)
         {
-            Some(custom) => format!("\"{custom}\", {DEFAULT_CODE_FONT_STACK}"),
-            None => DEFAULT_CODE_FONT_STACK.to_owned(),
+            Some(custom) => format!("\"{custom}\", {themed}{DEFAULT_CODE_FONT_STACK}"),
+            None => format!("{themed}{DEFAULT_CODE_FONT_STACK}"),
         }
+    }
+
+    fn export_math_font_stack(&self) -> String {
+        let themed = font_list_prefix(&self.active_theme.fonts.math);
+        format!("{themed}\"Cambria Math\", \"STIX Two Math\", serif")
     }
 }
 
@@ -832,11 +852,170 @@ fn export_html(snapshot: &ExportSnapshot) -> Result<(), String> {
             text_direction: snapshot.text_direction.name(),
             content_width: snapshot.content_width,
             page_size_css,
+            style: html_document_style(
+                &snapshot.theme_variant,
+                &snapshot.heading_font_stack,
+                &snapshot.math_font_stack,
+                snapshot.task_strikethrough,
+            ),
         },
     };
     write_html_export(&snapshot.source, &snapshot.target, &html_options)
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn html_document_style(
+    variant: &plinth_theme::ThemeVariant,
+    heading_font: &str,
+    math_font: &str,
+    task_strikethrough: bool,
+) -> plinth_preview::export::html::HtmlDocumentStyle {
+    use plinth_preview::export::html::*;
+    use plinth_theme::{
+        HeadingAlign, HeadingBadge, HeadingFont, HeadingRule, LinkUnderline, ListBullet,
+        ListNumberFont, QuoteStyle, TableFont, TableStyle,
+    };
+
+    let s = &variant.style;
+    let c = &variant.colors;
+    let opt = |color: Option<Rgba>| color.map(rgba_hex);
+    let headings = std::array::from_fn(|i| {
+        let hs = &s.headings[i];
+        HtmlHeadingStyle {
+            scale: hs.scale,
+            weight: hs.weight,
+            line_height: hs.line_height,
+            margin_top: hs.margin_top.unwrap_or(1.25),
+            margin_bottom: hs.margin_bottom.unwrap_or(0.6),
+            center: hs.align == HeadingAlign::Center,
+            uppercase: hs.uppercase,
+            font: match hs.font {
+                HeadingFont::Heading => HtmlHeadingFont::Heading,
+                HeadingFont::Body => HtmlHeadingFont::Body,
+                HeadingFont::Mono => HtmlHeadingFont::Mono,
+            },
+            letter_spacing: hs.letter_spacing,
+            rule: match hs.rule {
+                HeadingRule::None => HtmlHeadingRule::None,
+                HeadingRule::Below => HtmlHeadingRule::Below,
+                HeadingRule::Double => HtmlHeadingRule::Double,
+                HeadingRule::LeftBar => HtmlHeadingRule::LeftBar,
+            },
+            rule_width: hs.rule_width.unwrap_or(1.0),
+            color: opt(c.headings[i]),
+            rule_color: opt(c.heading_rules[i]),
+            bg: opt(c.heading_bgs[i]),
+            border: opt(c.heading_borders[i]),
+            border_width: hs.border_width,
+            radius: hs.radius,
+            padding_x: hs.padding_x,
+            padding_y: hs.padding_y,
+            badge: match hs.badge {
+                HeadingBadge::None => HtmlHeadingBadge::None,
+                HeadingBadge::Prefix => HtmlHeadingBadge::Prefix,
+                HeadingBadge::Gutter => HtmlHeadingBadge::Gutter,
+            },
+            badge_color: opt(c.heading_badge_colors[i]),
+            badge_bg: opt(c.heading_badge_bgs[i]),
+            badge_radius: hs.badge_radius,
+        }
+    });
+    HtmlDocumentStyle {
+        heading_font: Some(heading_font.to_owned()),
+        math_font: Some(math_font.to_owned()),
+        paragraph_gap: s.paragraph_gap,
+        headings,
+        quote_style: match s.quote {
+            QuoteStyle::Bar => HtmlQuoteStyle::Bar,
+            QuoteStyle::Plain => HtmlQuoteStyle::Plain,
+            QuoteStyle::Tinted => HtmlQuoteStyle::Tinted,
+        },
+        quote_bar_width: s.quote_bar_width.unwrap_or(3.0),
+        quote_radius: s.quote_radius,
+        quote_padding_x: s.quote_padding_x.unwrap_or(1.0),
+        quote_padding_y: s.quote_padding_y.unwrap_or(0.6),
+        quote_color: opt(c.quote_text),
+        quote_bar_color: opt(c.quote_bar),
+        inline_code_scale: s.inline_code_scale,
+        inline_code_radius: s.inline_code_radius,
+        inline_code_border_width: s.inline_code_border_width,
+        inline_code_color: opt(c.inline_code_text),
+        inline_code_bg: opt(c.inline_code_bg),
+        inline_code_border: opt(c.inline_code_border),
+        code_scale: s.code_scale,
+        code_line_height: s.code_line_height,
+        code_radius: s.code_radius,
+        code_border_width: s.code_border_width,
+        code_letter_spacing: s.code_letter_spacing,
+        code_border: opt(c.code_border),
+        table_style: match s.table {
+            TableStyle::Grid => HtmlTableStyle::Grid,
+            TableStyle::Horizontal => HtmlTableStyle::Horizontal,
+            TableStyle::Striped => HtmlTableStyle::Striped,
+            TableStyle::GridStriped => HtmlTableStyle::GridStriped,
+        },
+        table_mono: s.table_font == TableFont::Mono,
+        table_scale: s.table_scale,
+        table_line_height: s.table_line_height,
+        table_header_weight: s.table_header_weight.unwrap_or(600),
+        table_outer_border_width: s.table_outer_border_width,
+        table_header_border_width: s.table_header_border_width,
+        table_inner_border_width: s.table_inner_border_width,
+        table_head_bg: opt(c.table_head),
+        table_head_color: opt(c.table_head_text),
+        table_stripe_bg: opt(c.table_stripe),
+        table_border_color: opt(c.table_border),
+        table_line_color: opt(c.table_line),
+        list_bullet: match s.list_bullet {
+            ListBullet::Disc => HtmlListBullet::Disc,
+            ListBullet::Dash => HtmlListBullet::Dash,
+            ListBullet::Square => HtmlListBullet::Square,
+            ListBullet::Twin => HtmlListBullet::Twin,
+            ListBullet::Ring => HtmlListBullet::Ring,
+            ListBullet::Diamond => HtmlListBullet::Diamond,
+            ListBullet::None => HtmlListBullet::None,
+        },
+        list_line_height: s.list_line_height,
+        list_letter_spacing: s.list_letter_spacing,
+        list_gap: s.list_gap.unwrap_or(0.25),
+        list_marker_color: opt(c.list_marker),
+        list_ordered_mono: s.list_ordered_font == ListNumberFont::Mono,
+        list_ordered_marker_color: opt(c.list_ordered_marker),
+        checkbox_fill: opt(c.checkbox_fill),
+        checkbox_done_color: opt(c.checkbox_done_text),
+        checkbox_done_strike: s.checkbox.done_strike.unwrap_or(task_strikethrough),
+        link_color: opt(c.link),
+        link_underline: match s.link_underline {
+            LinkUnderline::Default => HtmlLinkUnderline::Default,
+            LinkUnderline::Always => HtmlLinkUnderline::Always,
+            LinkUnderline::Hover => HtmlLinkUnderline::Hover,
+            LinkUnderline::None => HtmlLinkUnderline::None,
+        },
+        strong_weight: s.strong_weight.unwrap_or(700),
+        strong_color: opt(c.strong),
+        em_color: opt(c.em),
+        mark_bg: opt(c.mark_bg),
+        mark_color: opt(c.mark_text),
+        mark_radius: s.mark_radius,
+        hr_height: s.hr_height,
+        hr_margin: s.hr_margin.unwrap_or(1.8),
+        hr_color: opt(c.hr),
+        custom: true,
+    }
+}
+
+fn font_list_prefix(names: &[String]) -> String {
+    let mut out = String::new();
+    for name in names {
+        if let Some(clean) = sanitize_custom_font_name(name) {
+            out.push('"');
+            out.push_str(&clean);
+            out.push_str("\", ");
+        }
+    }
+    out
 }
 
 fn sanitize_custom_font_name(raw: &str) -> Option<String> {

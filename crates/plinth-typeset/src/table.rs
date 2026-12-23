@@ -23,7 +23,9 @@ impl Cx<'_, '_> {
         let base = (self.base * self.style.table_scale).round();
         let first_item = out.items.len();
         let (pad_x, pad_y) = (
-            self.base.round(),
+            self.style
+                .table_padding_x
+                .map_or_else(|| self.base.round(), |em| (base * em).round()),
             (base * self.style.table_padding_y.unwrap_or(0.5)).round(),
         );
         let cols = rows
@@ -37,14 +39,23 @@ impl Cx<'_, '_> {
         }
         let direction = self.text_direction;
         let head_text_color = self.colors.elements.table_head_text.unwrap_or(env.color);
+        let table_font = match self.style.table_font {
+            plinth_theme::TableFont::Body => FontKind::Body,
+            plinth_theme::TableFont::Mono => FontKind::Mono,
+        };
         let para = |header: bool, col: usize| Para {
-            font: FontKind::Body,
-            weight: None,
+            font: table_font,
+            weight: if header {
+                self.style.table_header_weight
+            } else {
+                None
+            },
             size: base,
             bold: header,
             strike: false,
             color: if header { head_text_color } else { env.color },
-            line: 1.5,
+            line: self.style.table_line_height,
+            letter_spacing: None,
             align: aligns.get(col).copied().unwrap_or(Align::None),
             prose: false,
             keep_spaces: false,
@@ -65,10 +76,14 @@ impl Cx<'_, '_> {
         let readable_size = if allow_hscroll { base } else { 0.0 };
         let widths = column_widths(&min, &max, width, readable_size, has_images, custom);
         let total: f32 = widths.iter().sum::<f32>() + 1.0;
+        let default_borders = self.style.table_outer_border_width == 1.0
+            && self.style.table_header_border_width == 1.0
+            && self.style.table_inner_border_width == 1.0;
         let record = record_patch
             && allow_hscroll
             && custom.is_none()
             && self.style.table == plinth_theme::TableStyle::Grid
+            && default_borders
             && rows.len() >= block::HUGE_TABLE_ROWS
             && out.items.is_empty()
             && col_bounds.is_some();
@@ -126,48 +141,59 @@ impl Cx<'_, '_> {
             lines.push(top);
         }
         let lines_start = out.items.len() as u32;
-        // 边框：圆角的外框，行之间一道横线，列之间一道细竖线。
-        for &line_y in &lines[1..lines.len() - 1] {
-            out.items.push(Item::Fill {
-                rect: Rect::new(x + 1.0, line_y, total - 2.0, 1.0),
-                color: self.colors.table_line,
-                radius: 0.0,
-            });
-        }
-        if matches!(
-            self.style.table,
-            plinth_theme::TableStyle::Grid | plinth_theme::TableStyle::GridStriped
-        ) {
-            let mut col_x = x;
-            for w in &widths[..widths.len().saturating_sub(1)] {
-                col_x += w;
+        // 边框：圆角的外框，行之间一道横线，列之间一道细竖线（支持三线表不同线宽）。
+        let outer_w = self.style.table_outer_border_width;
+        let header_w = self.style.table_header_border_width;
+        let inner_w = self.style.table_inner_border_width;
+        for (idx, &line_y) in lines[1..lines.len() - 1].iter().enumerate() {
+            let line_h = if head && idx == 0 { header_w } else { inner_w };
+            if line_h > 0.0 {
                 out.items.push(Item::Fill {
-                    rect: Rect::new(col_x, y + 1.0, 1.0, (top - y - 1.0).max(0.0)),
+                    rect: Rect::new(x + 1.0, line_y, total - 2.0, line_h),
                     color: self.colors.table_line,
                     radius: 0.0,
                 });
             }
         }
-        if matches!(
-            self.style.table,
-            plinth_theme::TableStyle::Grid | plinth_theme::TableStyle::GridStriped
-        ) || (self.style.table == plinth_theme::TableStyle::Horizontal && self.style.table_frame)
+        if inner_w > 0.0
+            && matches!(
+                self.style.table,
+                plinth_theme::TableStyle::Grid | plinth_theme::TableStyle::GridStriped
+            )
         {
-            out.items.push(Item::path(
-                rounded_frame(
-                    Rect::new(x, y, total, top - y + 1.0),
-                    self.style.table_radius,
-                ),
-                1.0,
-                self.colors.table_frame,
-            ));
-        } else if self.style.table == plinth_theme::TableStyle::Horizontal {
-            for line_y in [y, top] {
+            let mut col_x = x;
+            for w in &widths[..widths.len().saturating_sub(1)] {
+                col_x += w;
                 out.items.push(Item::Fill {
-                    rect: Rect::new(x, line_y, total, 1.0),
-                    color: self.colors.table_frame,
+                    rect: Rect::new(col_x, y + 1.0, inner_w, (top - y - 1.0).max(0.0)),
+                    color: self.colors.table_line,
                     radius: 0.0,
                 });
+            }
+        }
+        if outer_w > 0.0 {
+            if matches!(
+                self.style.table,
+                plinth_theme::TableStyle::Grid | plinth_theme::TableStyle::GridStriped
+            ) || (self.style.table == plinth_theme::TableStyle::Horizontal
+                && self.style.table_frame)
+            {
+                out.items.push(Item::path(
+                    rounded_frame(
+                        Rect::new(x, y, total, top - y + 1.0),
+                        self.style.table_radius,
+                    ),
+                    outer_w,
+                    self.colors.table_frame,
+                ));
+            } else if self.style.table == plinth_theme::TableStyle::Horizontal {
+                for line_y in [y, top] {
+                    out.items.push(Item::Fill {
+                        rect: Rect::new(x, line_y, total, outer_w),
+                        color: self.colors.table_frame,
+                        radius: 0.0,
+                    });
+                }
             }
         }
         let col_aligns: Vec<Align> = (0..cols)
@@ -264,14 +290,23 @@ impl Cx<'_, '_> {
     ) -> (f32, Option<f32>) {
         let direction = self.text_direction;
         let head_text_color = self.colors.elements.table_head_text.unwrap_or(env.color);
+        let table_font = match self.style.table_font {
+            plinth_theme::TableFont::Body => FontKind::Body,
+            plinth_theme::TableFont::Mono => FontKind::Mono,
+        };
         let para = |header: bool, col: usize| Para {
-            font: FontKind::Body,
-            weight: None,
+            font: table_font,
+            weight: if header {
+                self.style.table_header_weight
+            } else {
+                None
+            },
             size: base,
             bold: header,
             strike: false,
             color: if header { head_text_color } else { env.color },
-            line: 1.5,
+            line: self.style.table_line_height,
+            letter_spacing: None,
             align: aligns.get(col).copied().unwrap_or(Align::None),
             prose: false,
             keep_spaces: false,

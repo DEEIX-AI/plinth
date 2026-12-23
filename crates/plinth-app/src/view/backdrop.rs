@@ -4,7 +4,7 @@ use super::*;
 use plinth_render::{ColorStop, GradientShape};
 use plinth_theme::Backdrop;
 
-pub(super) fn paint(app: &App, frame: &mut Frame<'_>, bg: Backdrop) {
+pub(super) fn paint(app: &App, frame: &mut Frame<'_>, bg: Option<Backdrop>) {
     let l = &app.layout;
     let w = l.window;
     let c = l.card;
@@ -14,6 +14,11 @@ pub(super) fn paint(app: &App, frame: &mut Frame<'_>, bg: Backdrop) {
     } else {
         1.0
     };
+    let solid = if glass {
+        sidebar_vibrancy_tint(app)
+    } else {
+        workspace_sidebar_bg(app)
+    };
     let paint = |f: &mut Frame<'_>, clip: Rect| {
         if clip.w <= 0.0 || clip.h <= 0.0 {
             return;
@@ -21,7 +26,12 @@ pub(super) fn paint(app: &App, frame: &mut Frame<'_>, bg: Backdrop) {
         if glass {
             f.clear_rect(clip, Color::hex(0).alpha(0.0));
         }
-        fill(f, w, clip, bg, opacity, 0.0);
+        if let Some(bg) = bg {
+            fill(f, w, clip, bg, opacity, 0.0);
+        } else {
+            f.rect(clip, solid);
+        }
+        paint_image(app, f, w, clip, opacity);
     };
     if c.w > 0.0 && c.h > 0.0 {
         paint(frame, Rect::new(w.x, w.y, c.x - w.x, w.h));
@@ -38,6 +48,74 @@ pub(super) fn paint(app: &App, frame: &mut Frame<'_>, bg: Backdrop) {
             paint(frame, l.sidebar.intersect(w));
         }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn paint_image(_app: &App, _frame: &mut Frame<'_>, _window: Rect, _clip: Rect, _opacity: f32) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn paint_image(app: &App, frame: &mut Frame<'_>, window: Rect, clip: Rect, base_opacity: f32) {
+    let Some(spec) = app.theme_variant().backdrop_image.as_ref() else {
+        return;
+    };
+    let Some(spec_path) = spec.path.as_ref() else {
+        return;
+    };
+    let alpha = (spec.opacity * base_opacity).clamp(0.0, 1.0);
+    if alpha <= 0.001 {
+        return;
+    }
+    let Some((cached_path, Some(px))) = app.frame.backdrop_image.as_ref() else {
+        return;
+    };
+    if cached_path != spec_path || px.width == 0 || px.height == 0 {
+        return;
+    }
+    frame.with_opacity(alpha, |f| match spec.fit {
+        plinth_theme::BackdropFit::Stretch => {
+            f.pixels_scaled(window, px.width, px.height, &px.rgba, clip);
+        }
+        plinth_theme::BackdropFit::Cover => {
+            let src_ratio = px.width as f32 / px.height as f32;
+            let dst_ratio = window.w / window.h.max(1.0);
+            let (dw, dh) = if dst_ratio > src_ratio {
+                (window.w, window.w / src_ratio)
+            } else {
+                (window.h * src_ratio, window.h)
+            };
+            let cover = Rect::new(
+                window.x + (window.w - dw) * 0.5,
+                window.y + (window.h - dh) * 0.5,
+                dw,
+                dh,
+            );
+            f.pixels_scaled(cover, px.width, px.height, &px.rgba, clip);
+        }
+        plinth_theme::BackdropFit::Tile => {
+            let tw = (px.width as f32).max(16.0);
+            let th = (px.height as f32).max(16.0);
+            let start_col = ((clip.x - window.x) / tw).floor().max(0.0) as i32;
+            let start_row = ((clip.y - window.y) / th).floor().max(0.0) as i32;
+            let end_col = ((clip.right() - window.x) / tw).ceil().max(0.0) as i32;
+            let end_row = ((clip.bottom() - window.y) / th).ceil().max(0.0) as i32;
+            let mut drawn = 0usize;
+            for row in start_row..end_row {
+                for col in start_col..end_col {
+                    if drawn >= 512 {
+                        return;
+                    }
+                    let tile = Rect::new(
+                        window.x + col as f32 * tw,
+                        window.y + row as f32 * th,
+                        tw,
+                        th,
+                    );
+                    f.pixels_scaled(tile, px.width, px.height, &px.rgba, clip);
+                    drawn += 1;
+                }
+            }
+        }
+    });
 }
 
 /// 同一套渐变用于窗口和主题选择器的缩略色样。

@@ -850,3 +850,288 @@ fn resource_policy_uses_raw_declarations_and_nested_snippet_variables() {
             .is_err()
     );
 }
+
+#[test]
+fn toml_theme_in_plugin_loads_bundled_fonts_and_style_preset() {
+    let root = scratch("plugin-toml-theme");
+    let themes_dir = root.join("themes");
+    let fonts_dir = themes_dir.join("fonts");
+    fs::create_dir_all(&fonts_dir).unwrap();
+    fs::write(fonts_dir.join("Custom.ttf"), b"fake-font-bytes").unwrap();
+    fs::write(
+        themes_dir.join("academic.toml"),
+        r##"
+schema_version = 1
+id = "paper.academic"
+name = "Paper Academic"
+version = "1.0.0"
+color_scheme = "light"
+style_preset = "academic"
+
+[typography]
+body_font = ["PaperFont"]
+
+[[fonts]]
+family = "PaperFont"
+src = "fonts/Custom.ttf"
+license = "OFL-1.1"
+
+[palette]
+frame = "#f5f5f5"
+card = "#ffffff"
+text = "#1f2328"
+text_muted = "#59636e"
+accent = "#0969da"
+"##,
+    )
+    .unwrap();
+    fs::write(
+        root.join("plugin.json"),
+        serde_json::json!({
+            "id": "paper.academic-theme",
+            "name": "Paper Academic Theme",
+            "version": "1.0.0",
+            "winc": ">=0.3.0",
+            "contributes": { "themes": ["themes/academic.toml"] }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let pkg = plugin::inspect(&root).unwrap();
+    pkg.check_resources().unwrap();
+    assert_eq!(pkg.themes.len(), 1);
+    let theme = &pkg.themes[0];
+    assert!(theme.meta.id.starts_with("plugin."));
+    assert_eq!(theme.fonts.assets.len(), 1);
+    assert_eq!(theme.fonts.assets[0].family, "PaperFont");
+    assert_eq!(
+        theme.light.as_ref().unwrap().style.headings[0].rule,
+        plinth_theme::style_preset(plinth_theme::StylePresetId::Academic)
+            .style
+            .headings[0]
+            .rule
+    );
+
+    // 字体路径越界或对比度严重不足均会被拒绝。
+    let bad_traversal = fs::read_to_string(themes_dir.join("academic.toml"))
+        .unwrap()
+        .replace("fonts/Custom.ttf", "../escape.ttf");
+    fs::write(themes_dir.join("academic.toml"), bad_traversal).unwrap();
+    assert!(plugin::inspect(&root).is_err());
+
+    let bad_contrast = r##"
+schema_version = 1
+id = "paper.academic"
+name = "Paper Academic"
+version = "1.0.0"
+color_scheme = "light"
+
+[palette]
+frame = "#ffffff"
+card = "#ffffff"
+text = "#fafafa"
+text_muted = "#fafafa"
+accent = "#fafafa"
+"##;
+    fs::write(themes_dir.join("academic.toml"), bad_contrast).unwrap();
+    assert!(plugin::inspect(&root).is_err());
+
+    let pastel_syntax = r##"
+schema_version = 1
+id = "paper.pastel"
+name = "Paper Pastel"
+version = "1.0.0"
+color_scheme = "light"
+
+[palette]
+frame = "#eff1f5"
+card = "#eff1f5"
+text = "#4c4f69"
+text_muted = "#5c5f77"
+accent = "#1e66f5"
+
+[syntax]
+string = "#40a02b"
+number = "#fe640b"
+decorator = "#df8e1d"
+"##;
+    fs::write(themes_dir.join("academic.toml"), pastel_syntax).unwrap();
+    let pkg = plugin::inspect(&root).expect("pastel syntax should warn, not fail");
+    assert_eq!(pkg.themes.len(), 1);
+    assert!(
+        pkg.warnings
+            .iter()
+            .any(|w| w.contains("syntax.string/editor_bg")),
+        "expected contrast warning, got: {:?}",
+        pkg.warnings
+    );
+}
+
+#[test]
+fn style_overlays_pass_resource_check_and_reject_invalid_toml() {
+    let root = scratch("plugin-style-overlays");
+    let overlays_dir = root.join("overlays");
+    fs::create_dir_all(&overlays_dir).unwrap();
+    fs::write(
+        overlays_dir.join("editorial.toml"),
+        r#"
+schema_version = 1
+id = "paper.editorial-overlay"
+name = "Editorial Overlay"
+style_preset = "editorial"
+
+[elements.blockquote]
+bar_color = "$accent"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("plugin.json"),
+        serde_json::json!({
+            "id": "paper.editorial-overlay",
+            "name": "Editorial Overlay",
+            "version": "1.0.0",
+            "winc": ">=0.3.0",
+            "contributes": { "styleOverlays": ["overlays/editorial.toml"] }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let pkg = plugin::inspect(&root).unwrap();
+    pkg.check_resources().unwrap();
+    assert!(pkg.has_assets());
+    assert_eq!(pkg.style_overlays.len(), 1);
+    assert_eq!(
+        pkg.style_overlays[0].name.as_deref(),
+        Some("Editorial Overlay")
+    );
+
+    fs::write(overlays_dir.join("editorial.toml"), "invalid_field = 1\n").unwrap();
+    assert!(plugin::inspect(&root).is_err());
+}
+
+#[test]
+fn toml_theme_in_plugin_loads_backdrop_image_and_rejects_traversal() {
+    let root = scratch("plugin-backdrop-image");
+    let themes_dir = root.join("themes");
+    let assets_dir = themes_dir.join("assets");
+    fs::create_dir_all(&assets_dir).unwrap();
+    fs::write(assets_dir.join("bg.png"), b"tiny-png").unwrap();
+    fs::write(
+        themes_dir.join("paper.toml"),
+        r##"
+schema_version = 1
+id = "paper.backdrop"
+name = "Paper Backdrop"
+version = "1.0.0"
+color_scheme = "light"
+
+[palette]
+frame = "#f5f5f5"
+card = "#ffffff"
+text = "#1f2328"
+text_muted = "#59636e"
+accent = "#0969da"
+
+[palette.backdrop]
+image = "assets/bg.png"
+image_opacity = 0.35
+image_fit = "cover"
+"##,
+    )
+    .unwrap();
+    fs::write(
+        root.join("plugin.json"),
+        serde_json::json!({
+            "id": "paper.backdrop-plugin",
+            "name": "Paper Backdrop Plugin",
+            "version": "1.0.0",
+            "winc": ">=0.3.0",
+            "contributes": { "themes": ["themes/paper.toml"] }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let pkg = plugin::inspect(&root).unwrap();
+    let img = pkg.themes[0]
+        .light
+        .as_ref()
+        .unwrap()
+        .backdrop_image
+        .as_ref()
+        .expect("backdrop_image loaded");
+    assert_eq!(img.src, "assets/bg.png");
+    assert!(
+        img.path
+            .as_ref()
+            .is_some_and(|p| p.ends_with("assets/bg.png"))
+    );
+
+    let bad = fs::read_to_string(themes_dir.join("paper.toml"))
+        .unwrap()
+        .replace("assets/bg.png", "../outside.png");
+    fs::write(themes_dir.join("paper.toml"), bad).unwrap();
+    assert!(plugin::inspect(&root).is_err());
+}
+
+#[test]
+fn theme_sources_track_only_toml_themes_without_index_skew() {
+    let root = scratch("plugin-theme-sources");
+    let themes_dir = root.join("themes");
+    fs::create_dir_all(&themes_dir).unwrap();
+    fs::write(
+        themes_dir.join("legacy.json"),
+        serde_json::json!({
+            "name": "Legacy JSON",
+            "base": "winc-day",
+            "colors": { "editor.background": "#ffffff" }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        themes_dir.join("modern.toml"),
+        r##"
+schema_version = 1
+id = "paper.modern"
+name = "Paper Modern"
+version = "1.0.0"
+color_scheme = "light"
+
+[palette]
+frame = "#f5f5f5"
+card = "#ffffff"
+text = "#1f2328"
+text_muted = "#59636e"
+accent = "#0969da"
+"##,
+    )
+    .unwrap();
+    fs::write(
+        root.join("plugin.json"),
+        serde_json::json!({
+            "id": "paper.mixed-themes",
+            "name": "Paper Mixed Themes",
+            "version": "1.0.0",
+            "winc": ">=0.3.0",
+            "contributes": { "themes": ["themes/legacy.json", "themes/modern.toml"] }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let pkg = plugin::inspect(&root).unwrap();
+    assert_eq!(pkg.themes.len(), 2);
+    assert_eq!(pkg.theme_sources.len(), 1);
+    let legacy_id = &pkg.themes[0].meta.id;
+    let modern_id = &pkg.themes[1].meta.id;
+    assert!(!pkg.theme_sources.contains_key(legacy_id));
+    assert!(
+        pkg.theme_sources
+            .get(modern_id)
+            .is_some_and(|p| p.ends_with("themes/modern.toml"))
+    );
+}

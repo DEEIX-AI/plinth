@@ -115,6 +115,7 @@ impl ExtensionRegistry {
         self.items
             .extend(package.snippet_items(self.snippets.len()));
         self.themes.extend(package.themes.into_iter().map(Arc::new));
+        self.style_overlays.extend(package.style_overlays);
         self.icon_packs.extend(package.icons);
         self.snippets
             .extend(package.snippets.into_iter().map(|spec| LoadedSnippetEntry {
@@ -140,6 +141,9 @@ fn describe(entry: &mut ExtensionEntry, package: &Package) {
         }
         if !package.themes.is_empty() {
             resources.push(plinth_i18n::t!("plugin-asset-themes"));
+        }
+        if !package.style_overlays.is_empty() {
+            resources.push(plinth_i18n::t!("plugin-asset-style-overlays"));
         }
         if !package.snippets.is_empty() {
             resources.push(plinth_i18n::t!("plugin-asset-snippets"));

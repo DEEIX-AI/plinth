@@ -246,6 +246,7 @@ impl Config {
         theme_options_field!("themeColors", theme_colors),
         theme_options_field!("themeColorways", theme_colorways),
         theme_options_field!("themeRhythms", theme_rhythms),
+        theme_options_field!("themeOptions", theme_options),
         Field {
             key: "language",
             read: |config, value, name, problems| {

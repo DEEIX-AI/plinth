@@ -1325,6 +1325,10 @@ pub(super) fn top_level_specs() -> Vec<Spec> {
             "themeRhythms",
             "Reading rhythm ID by theme ID. 按主题记忆的阅读节奏。",
         ),
+        map(
+            "themeOptions",
+            "Declarative theme option values by theme ID and group ID, e.g. demo.theme.heading-style. 按主题与选项组记忆的自定义主题选项。",
+        ),
         e(
             "language",
             Some("auto"),

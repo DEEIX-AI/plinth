@@ -4,7 +4,7 @@ use plinth_markdown::mermaid::Quadrant;
 use plinth_render::{Rect, Stroke};
 
 use super::super::{Cx, Item};
-use super::{Label, Look, bounds, mix, palette};
+use super::{Label, Look, bounds, mix};
 
 impl Cx<'_, '_> {
     /// 排四象限图，返回宽高。
@@ -52,7 +52,7 @@ impl Cx<'_, '_> {
         for (rect, qi) in quads {
             out.push(Item::Fill {
                 rect,
-                color: mix(look.label_bg, palette(qi), tint_alpha),
+                color: mix(look.label_bg, look.palette(qi), tint_alpha),
                 radius: 0.0,
             });
             if !q.labels[qi].is_empty() {
@@ -138,7 +138,7 @@ impl Cx<'_, '_> {
         for (idx, pt) in q.points.iter().enumerate() {
             let px = plot.x + pt.x as f32 * plot.w;
             let py = plot.bottom() - pt.y as f32 * plot.h;
-            let color = palette(idx);
+            let color = look.palette(idx);
             out.push(Item::Fill {
                 rect: Rect::new(px - dot_r, py - dot_r, dot_r * 2.0, dot_r * 2.0),
                 color,

@@ -368,6 +368,11 @@ pub enum Setting {
     },
     /// 当前主题在清单中提供的可选配色或阅读节奏。
     ThemeOption(plinth_theme::ThemeOption),
+    /// 当前主题声明的泛化选项组（开关或单选）。
+    ThemeGroup {
+        index: u8,
+        toggle: bool,
+    },
     /// 打开全细粒度主题工作室二级页面。
     ThemeStudio,
     /// 打开用户主题目录。

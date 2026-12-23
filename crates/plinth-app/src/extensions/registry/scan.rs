@@ -147,6 +147,16 @@ impl ExtensionRegistry {
         if !errors.is_empty() {
             return errors;
         }
+        let mut staged_overlays = Vec::with_capacity(loaded.style_overlays.len());
+        for (rel, source) in &loaded.style_overlays {
+            match plinth_theme::parse_style_overlay(source) {
+                Ok(overlay) => staged_overlays.push(overlay),
+                Err(err) => errors.push(format!("{rel}: {err}")),
+            }
+        }
+        if !errors.is_empty() {
+            return errors;
+        }
         let mut languages = Vec::new();
         for loc in loaded.localizations {
             let refs = loc
@@ -160,6 +170,7 @@ impl ExtensionRegistry {
             }
         }
         self.themes.extend(staged_themes);
+        self.style_overlays.extend(staged_overlays);
         for (loc, partial) in languages {
             self.collect_language(&ext_id, loc, partial);
         }

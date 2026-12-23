@@ -67,8 +67,165 @@ pub struct ThemeFonts {
     pub mono_cjk: Vec<String>,
     /// 强调字体。
     pub emphasis: Vec<String>,
+    /// 数学公式字体（含西文与通用回退）。
+    pub math: Vec<String>,
     /// 随包提供的字体。
     pub assets: Vec<FontAsset>,
+}
+
+/// 标题使用的字体槽位。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HeadingFont {
+    /// 标题专用字体（默认）。
+    #[default]
+    Heading,
+    /// 正文字体。
+    Body,
+    /// 等宽字体。
+    Mono,
+}
+
+/// 标题级别标签徽章的位置。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HeadingBadge {
+    /// 不显示徽章（默认）。
+    #[default]
+    None,
+    /// 行首内联前置胶囊（如 `H1`）。
+    Prefix,
+    /// 左侧留白区标牌。
+    Gutter,
+}
+
+/// 有序列表序号字体槽位。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListNumberFont {
+    /// 正文字体（默认）。
+    #[default]
+    Body,
+    /// 等宽字体。
+    Mono,
+    /// 标题字体。
+    Heading,
+}
+
+/// 有序列表序号格式。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListNumberFormat {
+    /// 点号后缀，如 `1.`（默认）。
+    #[default]
+    Dot,
+    /// 右括号后缀，如 `1)`。
+    Paren,
+    /// 两位补零加点号，如 `01.`。
+    ZeroPad,
+}
+
+/// 表格单元格字体槽位。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TableFont {
+    /// 正文字体（默认）。
+    #[default]
+    Body,
+    /// 等宽字体。
+    Mono,
+}
+
+/// 代码块头部样式。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CodeHeaderStyle {
+    /// 保留内置默认行为（右上角浮动语言标签）。
+    #[default]
+    Default,
+    /// 不显示语言标签。
+    None,
+    /// 右上角语言标签。
+    Label,
+    /// 顶部浅底标题条。
+    Bar,
+    /// 顶部标题条并在左侧绘制三色圆点。
+    MacDots,
+}
+
+/// Mermaid 图表预设风格。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MermaidPreset {
+    /// 柔底细边（默认）。
+    #[default]
+    Clean,
+    /// 纯描边极简。
+    Outline,
+    /// 高对比实底。
+    Filled,
+}
+
+/// 块级数学公式对齐方式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MathAlign {
+    /// 居中对齐。
+    Center,
+    /// 左对齐。
+    Left,
+}
+
+/// 单个语法 token 的样式覆盖（颜色 + 粗体/斜体）。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SyntaxStyle {
+    /// 显式覆盖的前景色；为空时回退到基础语法色板。
+    pub color: Option<Rgba>,
+    /// 是否加粗。
+    pub bold: bool,
+    /// 是否斜体。
+    pub italic: bool,
+}
+
+/// 全部 21 个语法词法类的样式覆盖，顺序与 `plinth_syntax::TokenKind` 一致。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SyntaxOverrides {
+    /// 21 个词法类的样式数组，下标见 [`SyntaxOverrides::TOKEN_NAMES`]。
+    pub entries: [SyntaxStyle; 21],
+}
+
+impl SyntaxOverrides {
+    /// 21 个词法类在 `theme.toml` 中的键名，顺序与 `entries` 一一对应。
+    pub const TOKEN_NAMES: [&'static str; 21] = [
+        "text",
+        "keyword",
+        "builtin",
+        "type",
+        "string",
+        "escape",
+        "number",
+        "comment",
+        "function",
+        "decorator",
+        "property",
+        "variable",
+        "tag",
+        "attribute",
+        "heading",
+        "emphasis",
+        "strong",
+        "link",
+        "inserted",
+        "deleted",
+        "warning",
+    ];
+
+    /// 按键名返回对应下标。
+    pub fn index_of(name: &str) -> Option<usize> {
+        Self::TOKEN_NAMES.iter().position(|k| *k == name)
+    }
+
+    /// 返回指定下标的样式覆盖；越界时返回空样式。
+    pub fn style(&self, index: usize) -> SyntaxStyle {
+        self.entries.get(index).copied().unwrap_or_default()
+    }
+
+    /// 是否不包含任何显式覆盖。
+    pub fn is_empty(&self) -> bool {
+        self.entries.iter().all(|s| *s == SyntaxStyle::default())
+    }
 }
 
 /// 标题对齐方式。
@@ -130,7 +287,7 @@ pub enum TableStyle {
     GridStriped,
 }
 
-/// 无序列表首层项目符号样式。
+/// 无序列表项目符号样式。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ListBullet {
     /// 实心圆点。
@@ -142,6 +299,12 @@ pub enum ListBullet {
     Square,
     /// 双圆点。
     Twin,
+    /// 空心圆环。
+    Ring,
+    /// 实心菱形。
+    Diamond,
+    /// 不绘制符号。
+    None,
 }
 
 /// 链接下划线的显示时机。
@@ -177,6 +340,152 @@ pub struct HeadingStyle {
     pub align: HeadingAlign,
     /// 仅在排版时将标题内的 ASCII 字母显示为大写。
     pub uppercase: bool,
+    /// 标题使用的字体槽位。
+    pub font: HeadingFont,
+    /// 标题独立字间距（em）；空值继承全局字间距。
+    pub letter_spacing: Option<f32>,
+    /// 装饰线或左竖条粗细（逻辑像素）；空值使用引擎默认值。
+    pub rule_width: Option<f32>,
+    /// 标题盒边框宽度（逻辑像素）。
+    pub border_width: f32,
+    /// 标题盒圆角（逻辑像素）。
+    pub radius: f32,
+    /// 标题盒左右内边距（em）。
+    pub padding_x: f32,
+    /// 标题盒上下内边距（em）。
+    pub padding_y: f32,
+    /// 标题等级徽章位置。
+    pub badge: HeadingBadge,
+    /// 标题徽章高度（em，相对正文字号）；空值使用引擎默认值 `1.1`。
+    pub badge_height: Option<f32>,
+    /// 标题徽章圆角（逻辑像素）。
+    pub badge_radius: f32,
+}
+
+/// 任务列表复选框的几何参数。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CheckboxStyle {
+    /// 边长相对正文字号的比例。
+    pub size: f32,
+    /// 圆角（逻辑像素）。
+    pub radius: f32,
+    /// 已勾选任务项是否默认加删除线；空值跟随用户设置。
+    pub done_strike: Option<bool>,
+}
+
+/// Mermaid 图表的几何与预设风格参数。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MermaidStyle {
+    /// 预设视觉风格。
+    pub preset: MermaidPreset,
+    /// 图中文字字号相对正文的比例。
+    pub font_scale: f32,
+    /// 矩形节点圆角（逻辑像素）。
+    pub node_radius: f32,
+    /// 圆角节点圆角（逻辑像素）。
+    pub round_radius: f32,
+    /// 子图框圆角（逻辑像素）。
+    pub group_radius: f32,
+    /// 普通连线线宽（逻辑像素）。
+    pub edge_width: f32,
+    /// 粗连线线宽（逻辑像素）。
+    pub edge_thick: f32,
+    /// 上外边距（em）；空值取引擎默认值。
+    pub margin_top: Option<f32>,
+    /// 下外边距（em）；空值取引擎默认值。
+    pub margin_bottom: Option<f32>,
+}
+
+/// 数学公式的几何参数。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MathStyle {
+    /// 数学字体相对正文的放大系数。
+    pub scale: f32,
+    /// 分数线和根号相对字号的粗细比例。
+    pub rule_thickness: f32,
+    /// 块级公式默认对齐方式；空值跟随用户设置。
+    pub align: Option<MathAlign>,
+    /// 块级公式框线宽度（逻辑像素）。
+    pub border_width: f32,
+    /// 块级公式背景圆角（逻辑像素）。
+    pub radius: f32,
+    /// 块级公式背景左右内边距（em）。
+    pub padding_x: f32,
+    /// 块级公式上下内边距（em）。
+    pub padding_y: f32,
+    /// 块级公式上外边距（em）；空值取引擎默认值。
+    pub margin_top: Option<f32>,
+    /// 块级公式下外边距（em）；空值取引擎默认值。
+    pub margin_bottom: Option<f32>,
+}
+
+/// Mermaid 图表的颜色覆盖。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MermaidColors {
+    /// 节点填充色。
+    pub node_fill: Option<Rgba>,
+    /// 节点边框色。
+    pub node_border: Option<Rgba>,
+    /// 节点文字色。
+    pub node_text: Option<Rgba>,
+    /// 类图/ER 图标题栏填充色。
+    pub head_fill: Option<Rgba>,
+    /// 连线和箭头色。
+    pub edge_color: Option<Rgba>,
+    /// 连线标签文字色。
+    pub edge_label_color: Option<Rgba>,
+    /// 子图框填充色。
+    pub group_fill: Option<Rgba>,
+    /// 子图框边框色。
+    pub group_border: Option<Rgba>,
+    /// 子图标题色。
+    pub group_title: Option<Rgba>,
+    /// 时序图注释框填充色。
+    pub note_fill: Option<Rgba>,
+    /// 时序图注释框边框色。
+    pub note_border: Option<Rgba>,
+    /// 自定义多系列调色板（最多 12 色）。
+    pub palette: [Rgba; 12],
+    /// `palette` 中有效颜色的数量；为 `0` 时使用内置 10 色板。
+    pub palette_len: u8,
+}
+
+impl Default for MermaidColors {
+    fn default() -> Self {
+        Self {
+            node_fill: None,
+            node_border: None,
+            node_text: None,
+            head_fill: None,
+            edge_color: None,
+            edge_label_color: None,
+            group_fill: None,
+            group_border: None,
+            group_title: None,
+            note_fill: None,
+            note_border: None,
+            palette: [crate::BLACK; 12],
+            palette_len: 0,
+        }
+    }
+}
+
+impl MermaidColors {
+    /// 返回自定义多系列调色板切片（空表示使用内置色板）。
+    pub fn custom_palette(&self) -> &[Rgba] {
+        &self.palette[..usize::from(self.palette_len).min(12)]
+    }
+}
+
+/// 数学公式的颜色覆盖。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MathColors {
+    /// 公式前景色。
+    pub color: Option<Rgba>,
+    /// 块级公式背景色。
+    pub bg: Option<Rgba>,
+    /// 块级公式边框色。
+    pub border: Option<Rgba>,
 }
 
 /// Markdown 元素的配色覆盖。空值使用解析后配色的派生色。
@@ -186,6 +495,14 @@ pub struct DocColors {
     pub headings: [Option<Rgba>; 6],
     /// H1–H6 横线色。
     pub heading_rules: [Option<Rgba>; 6],
+    /// H1–H6 标题盒背景色。
+    pub heading_bgs: [Option<Rgba>; 6],
+    /// H1–H6 标题盒边框色。
+    pub heading_borders: [Option<Rgba>; 6],
+    /// H1–H6 徽章文字色。
+    pub heading_badge_colors: [Option<Rgba>; 6],
+    /// H1–H6 徽章背景色。
+    pub heading_badge_bgs: [Option<Rgba>; 6],
     /// 引用边线色。
     pub quote_bar: Option<Rgba>,
     /// 引用背景。
@@ -202,6 +519,14 @@ pub struct DocColors {
     pub code_bg: Option<Rgba>,
     /// 代码块边框。
     pub code_border: Option<Rgba>,
+    /// 代码块行号颜色。
+    pub code_gutter: Option<Rgba>,
+    /// 代码块行号竖线颜色。
+    pub code_gutter_divider: Option<Rgba>,
+    /// 代码块语言标签颜色。
+    pub code_lang: Option<Rgba>,
+    /// 代码块顶部标题条背景色。
+    pub code_header_bg: Option<Rgba>,
     /// 表头背景。
     pub table_head: Option<Rgba>,
     /// 表头文字。
@@ -214,10 +539,24 @@ pub struct DocColors {
     pub table_line: Option<Rgba>,
     /// 列表项目符号与序号色。
     pub list_marker: Option<Rgba>,
+    /// 有序列表序号专属颜色；空值回退到 `list_marker`。
+    pub list_ordered_marker: Option<Rgba>,
+    /// 任务复选框未勾选边框色。
+    pub checkbox_border: Option<Rgba>,
+    /// 任务复选框勾选填充色。
+    pub checkbox_fill: Option<Rgba>,
+    /// 任务复选框对勾颜色。
+    pub checkbox_check: Option<Rgba>,
+    /// 已完成任务项文本颜色。
+    pub checkbox_done_text: Option<Rgba>,
     /// 分割线。
     pub hr: Option<Rgba>,
     /// 链接文字。
     pub link: Option<Rgba>,
+    /// Wiki 双链文字；空值回退到 `link`。
+    pub wikilink: Option<Rgba>,
+    /// 实时编辑显露的 Markdown 原始标记符号色。
+    pub syntax_marker: Option<Rgba>,
     /// 加粗文字。
     pub strong: Option<Rgba>,
     /// 强调文字。
@@ -228,6 +567,10 @@ pub struct DocColors {
     pub mark_text: Option<Rgba>,
     /// Note、Tip、Important、Warning、Caution。
     pub alerts: [Option<Rgba>; 5],
+    /// Mermaid 图表配色覆盖。
+    pub mermaid: MermaidColors,
+    /// 数学公式配色覆盖。
+    pub math: MathColors,
 }
 
 /// Markdown 排版参数。默认值复现内置主题。
@@ -241,6 +584,10 @@ pub struct TypesetStyle {
     pub letter_spacing: f32,
     /// 段落间距（em）。
     pub paragraph_gap: f32,
+    /// 顶层段落默认首行缩进（字符 / `em`）；空值跟随用户设置。
+    pub first_line_indent: Option<u8>,
+    /// 专注模式下非当前段的不透明度；空值使用引擎默认值 `0.35`。
+    pub focus_dim: Option<f32>,
     /// 正文最大宽度（逻辑像素）。
     pub content_width: Option<u16>,
     /// H1 到 H6 的排版样式。
@@ -253,10 +600,24 @@ pub struct TypesetStyle {
     pub quote_indent: Option<f32>,
     /// 引用背景圆角。
     pub quote_radius: f32,
+    /// 普通引用块左右内边距（em）。
+    pub quote_padding_x: Option<f32>,
+    /// 普通引用块上下内边距（em）。
+    pub quote_padding_y: Option<f32>,
+    /// 引用块上外边距（em）。
+    pub quote_margin_top: Option<f32>,
+    /// 引用块下外边距（em）。
+    pub quote_margin_bottom: Option<f32>,
     /// 行内代码字号比例。
     pub inline_code_scale: f32,
     /// 行内代码圆角。
     pub inline_code_radius: f32,
+    /// 行内代码边框线宽（逻辑像素）。
+    pub inline_code_border_width: f32,
+    /// 行内代码左右内边距（em，相对行内代码字号）。
+    pub inline_code_padding_x: Option<f32>,
+    /// 行内代码上下内边距（em，相对行内代码字号）。
+    pub inline_code_padding_y: Option<f32>,
     /// 代码块种类。
     pub code: CodeStyle,
     /// 代码块字号比例。
@@ -265,24 +626,76 @@ pub struct TypesetStyle {
     pub code_line_height: f32,
     /// 代码块圆角。
     pub code_radius: f32,
+    /// 代码块边框线宽（逻辑像素）。
+    pub code_border_width: f32,
+    /// 代码块独立字间距（em）。
+    pub code_letter_spacing: f32,
+    /// 代码块左右内边距（em）。
+    pub code_padding_x: Option<f32>,
+    /// 代码块上下内边距（em）。
+    pub code_padding_y: Option<f32>,
+    /// 代码块上外边距（em）。
+    pub code_margin_top: Option<f32>,
+    /// 代码块下外边距（em）。
+    pub code_margin_bottom: Option<f32>,
+    /// 代码块头部样式。
+    pub code_header_style: CodeHeaderStyle,
     /// 表格种类。
     pub table: TableStyle,
+    /// 表格字体槽位。
+    pub table_font: TableFont,
     /// 表格字号比例。
     pub table_scale: f32,
+    /// 表格单元格行高倍数。
+    pub table_line_height: f32,
     /// 表格圆角。
     pub table_radius: f32,
     /// 仅横线表格是否也绘制圆角外框。
     pub table_frame: bool,
     /// 表格单元格的上下内边距（em）。
     pub table_padding_y: Option<f32>,
+    /// 表格单元格的左右内边距（em）。
+    pub table_padding_x: Option<f32>,
+    /// 表头字重。
+    pub table_header_weight: Option<u16>,
+    /// 表格外框及顶底线宽度（逻辑像素）。
+    pub table_outer_border_width: f32,
+    /// 表头下分隔线宽度（逻辑像素）。
+    pub table_header_border_width: f32,
+    /// 表格内部行列分隔线宽度（逻辑像素）。
+    pub table_inner_border_width: f32,
+    /// 表格上外边距（em）。
+    pub table_margin_top: Option<f32>,
+    /// 表格下外边距（em）。
+    pub table_margin_bottom: Option<f32>,
     /// 网页链接是否在末尾显示外链图标。
     pub external_icon: bool,
     /// 列表首层项目符号样式。
     pub list_bullet: ListBullet,
-    /// 列表缩进倍数（em）；空值使用引擎默认值 2.0。
+    /// 多级无序列表项目符号覆盖（1、2、3+ 层）。
+    pub list_bullets: Option<[ListBullet; 3]>,
+    /// 无序列表项目符号缩放系数。
+    pub list_bullet_size: f32,
+    /// 列表缩进倍数（em）；空值使用引擎默认值 1.5。
     pub list_indent: Option<f32>,
     /// 列表项间距（em）；空值使用引擎默认值。
     pub list_gap: Option<f32>,
+    /// 列表正文行高倍数；空值继承正文。
+    pub list_line_height: Option<f32>,
+    /// 列表正文独立字间距（em）；空值继承正文。
+    pub list_letter_spacing: Option<f32>,
+    /// 非紧凑列表上外边距（em）。
+    pub list_margin_top: Option<f32>,
+    /// 非紧凑列表下外边距（em）。
+    pub list_margin_bottom: Option<f32>,
+    /// 有序列表序号字体槽位。
+    pub list_ordered_font: ListNumberFont,
+    /// 有序列表序号字重。
+    pub list_ordered_weight: Option<u16>,
+    /// 有序列表序号字号比例。
+    pub list_ordered_scale: f32,
+    /// 有序列表序号格式。
+    pub list_ordered_format: ListNumberFormat,
     /// 分割线厚度。
     pub hr_height: f32,
     /// 分割线上下空白（em）；空值使用引擎默认值。
@@ -293,6 +706,18 @@ pub struct TypesetStyle {
     pub strong_weight: Option<u16>,
     /// 使用专用字体表现强调。
     pub em_font: bool,
+    /// 高亮标记圆角（逻辑像素）。
+    pub mark_radius: f32,
+    /// 高亮标记左右内边距（em）。
+    pub mark_padding_x: Option<f32>,
+    /// 高亮标记上下内边距（em）。
+    pub mark_padding_y: Option<f32>,
+    /// 任务列表复选框参数。
+    pub checkbox: CheckboxStyle,
+    /// Mermaid 图表参数。
+    pub mermaid: MermaidStyle,
+    /// 数学公式参数。
+    pub math: MathStyle,
 }
 
 impl TypesetStyle {
@@ -302,6 +727,8 @@ impl TypesetStyle {
         line_height: 1.5,
         letter_spacing: 0.0,
         paragraph_gap: 0.5,
+        first_line_indent: None,
+        focus_dim: None,
         content_width: None,
         headings: [
             heading(2.0, HeadingRule::None),
@@ -315,26 +742,89 @@ impl TypesetStyle {
         quote_bar_width: None,
         quote_indent: None,
         quote_radius: 4.0,
+        quote_padding_x: None,
+        quote_padding_y: None,
+        quote_margin_top: None,
+        quote_margin_bottom: None,
         inline_code_scale: 0.85,
         inline_code_radius: 4.0,
+        inline_code_border_width: 1.0,
+        inline_code_padding_x: None,
+        inline_code_padding_y: None,
         code: CodeStyle::Flat,
         code_scale: 0.85,
         code_line_height: 1.45,
         code_radius: 6.0,
+        code_border_width: 1.0,
+        code_letter_spacing: 0.0,
+        code_padding_x: None,
+        code_padding_y: None,
+        code_margin_top: None,
+        code_margin_bottom: None,
+        code_header_style: CodeHeaderStyle::Default,
         table: TableStyle::Grid,
+        table_font: TableFont::Body,
         table_scale: 0.875,
+        table_line_height: 1.5,
         table_radius: 6.0,
         table_frame: false,
         table_padding_y: None,
+        table_padding_x: None,
+        table_header_weight: None,
+        table_outer_border_width: 1.0,
+        table_header_border_width: 1.0,
+        table_inner_border_width: 1.0,
+        table_margin_top: None,
+        table_margin_bottom: None,
         external_icon: true,
         list_bullet: ListBullet::Disc,
+        list_bullets: None,
+        list_bullet_size: 1.0,
         list_indent: None,
         list_gap: None,
+        list_line_height: None,
+        list_letter_spacing: None,
+        list_margin_top: None,
+        list_margin_bottom: None,
+        list_ordered_font: ListNumberFont::Body,
+        list_ordered_weight: None,
+        list_ordered_scale: 1.0,
+        list_ordered_format: ListNumberFormat::Dot,
         hr_height: 2.0,
         hr_margin: None,
         link_underline: LinkUnderline::Default,
         strong_weight: None,
         em_font: false,
+        mark_radius: 2.0,
+        mark_padding_x: None,
+        mark_padding_y: None,
+        checkbox: CheckboxStyle {
+            size: 0.85,
+            radius: 3.0,
+            done_strike: None,
+        },
+        mermaid: MermaidStyle {
+            preset: MermaidPreset::Clean,
+            font_scale: 0.875,
+            node_radius: 4.0,
+            round_radius: 10.0,
+            group_radius: 8.0,
+            edge_width: 1.25,
+            edge_thick: 2.5,
+            margin_top: None,
+            margin_bottom: None,
+        },
+        math: MathStyle {
+            scale: 1.1,
+            rule_thickness: 0.045,
+            align: None,
+            border_width: 1.0,
+            radius: 8.0,
+            padding_x: 1.0,
+            padding_y: 0.5,
+            margin_top: None,
+            margin_bottom: None,
+        },
     };
 }
 
@@ -348,6 +838,16 @@ const fn heading(scale: f32, rule: HeadingRule) -> HeadingStyle {
         rule,
         align: HeadingAlign::Left,
         uppercase: false,
+        font: HeadingFont::Heading,
+        letter_spacing: None,
+        rule_width: None,
+        border_width: 1.0,
+        radius: 0.0,
+        padding_x: 0.0,
+        padding_y: 0.0,
+        badge: HeadingBadge::None,
+        badge_height: None,
+        badge_radius: 4.0,
     }
 }
 
@@ -365,6 +865,8 @@ pub struct ThemeVariant {
     pub(crate) overrides: Option<std::sync::Arc<crate::manifest::PaletteOverrides>>,
     /// 侧栏和卡片外缘共享的窗口背景。
     pub backdrop: Option<crate::Backdrop>,
+    /// 可选的随包背景图片或纹理。
+    pub backdrop_image: Option<crate::BackdropImage>,
     /// 写作侧栏是否使用主题显式指定的侧栏底色。
     pub use_sidebar_bg: bool,
     /// 当前文件行专用底色，独立于文本选区和通用控件选中色。
@@ -373,6 +875,8 @@ pub struct ThemeVariant {
     pub tree_selected_text: Option<Rgba>,
     /// 窗口配色。
     pub palette: Palette,
+    /// 全语义 21 词法类语法样式覆盖（颜色 + 粗斜体）。
+    pub syntax_overrides: SyntaxOverrides,
     /// Markdown 配色覆盖。
     pub colors: DocColors,
     /// Markdown 几何参数。
@@ -402,10 +906,12 @@ impl Default for Theme {
             has_inks: false,
             overrides: None,
             backdrop: None,
+            backdrop_image: None,
             use_sidebar_bg: false,
             tree_selected_bg: None,
             tree_selected_text: None,
             palette,
+            syntax_overrides: SyntaxOverrides::default(),
             colors: DocColors::default(),
             style: TypesetStyle::BUILTIN,
         };

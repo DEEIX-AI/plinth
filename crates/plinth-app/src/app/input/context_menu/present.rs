@@ -406,25 +406,25 @@ impl App {
                     self.themes.is_user_theme_index(*index),
                 ),
             ],
+            #[cfg(not(target_arch = "wasm32"))]
             MenuTarget::LightTheme | MenuTarget::DarkTheme => {
                 let dark = matches!(target, MenuTarget::DarkTheme);
                 let mut entries: Vec<MenuEntry> = (0
                     ..crate::theme::registry::ThemeRegistry::builtins().len())
                     .map(|i| MenuEntry::Item(MenuCommand::ThemeBuiltin(i), true))
                     .collect();
-                let custom: Vec<_> = self
-                    .themes
-                    .custom_entries(dark)
-                    .map(|(index, _)| MenuEntry::Item(MenuCommand::ThemeCustom(index), true))
-                    .collect();
-                if !custom.is_empty() {
-                    entries.push(MenuEntry::Separator);
-                    entries.extend(custom);
-                }
+                entries.extend(
+                    self.themes
+                        .custom_entries(dark)
+                        .map(|(index, _)| MenuEntry::Item(MenuCommand::ThemeCustom(index), true)),
+                );
                 entries
             }
             MenuTarget::ThemeOption(kind, _) => (0..=self.active_theme.options.labels(*kind).len())
                 .map(|index| MenuEntry::Item(MenuCommand::ThemeOption(*kind, index), true))
+                .collect(),
+            MenuTarget::ThemeGroup(group, _) => (0..self.theme_group_choice_count(*group))
+                .map(|index| MenuEntry::Item(MenuCommand::ThemeGroup(*group, index), true))
                 .collect(),
             MenuTarget::WordCountUnit => word_count_unit_menu(),
             MenuTarget::Zoom => crate::app::settings::ZOOM_STEPS
@@ -989,6 +989,7 @@ impl App {
                 | MenuTarget::LightTheme
                 | MenuTarget::DarkTheme
                 | MenuTarget::ThemeOption(..)
+                | MenuTarget::ThemeGroup(..)
                 | MenuTarget::WordCountUnit
                 | MenuTarget::MarkdownFontSize
                 | MenuTarget::LineHeight
@@ -1021,6 +1022,10 @@ impl App {
             MenuTarget::LightTheme => Some(Setting::LightTheme),
             MenuTarget::DarkTheme => Some(Setting::DarkTheme),
             MenuTarget::ThemeOption(kind, _) => Some(Setting::ThemeOption(kind)),
+            MenuTarget::ThemeGroup(group, _) => Some(Setting::ThemeGroup {
+                index: group,
+                toggle: false,
+            }),
             MenuTarget::WordCountUnit => Some(Setting::WordCountUnit),
             MenuTarget::MarkdownFontSize => Some(Setting::MarkdownFontSize),
             MenuTarget::LineHeight => Some(Setting::LineHeight),

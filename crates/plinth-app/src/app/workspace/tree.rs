@@ -1437,10 +1437,14 @@ impl App {
             if compact {
                 23.0
             } else {
-                self.active_theme
-                    .layout
-                    .tree_row_height
-                    .map_or(27.0, f32::from)
+                self.active_theme.layout.tree_row_height.map_or_else(
+                    || match self.active_theme.layout.density {
+                        Some(plinth_theme::ChromeDensity::Compact) => 22.0,
+                        Some(plinth_theme::ChromeDensity::Spacious) => 28.0,
+                        Some(plinth_theme::ChromeDensity::Comfortable) | None => 27.0,
+                    },
+                    f32::from,
+                )
             }
         } else if compact {
             21.0

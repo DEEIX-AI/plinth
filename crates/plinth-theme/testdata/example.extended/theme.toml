@@ -1,0 +1,269 @@
+schema_version = 1
+id = "example.extended"
+name = "Extended M1 Fixture"
+version = "1.0.0"
+author = "Plinth"
+description = "Exercises all M1 document and typography theme extension points."
+color_scheme = "auto"
+
+[typography]
+font_size = 16
+line_height = 1.6
+letter_spacing = 0.01
+paragraph_gap = 0.9
+content_width = 760
+math_font = ["STIX Two Math", "Latin Modern Math"]
+
+[elements.paragraph]
+first_line_indent = 2
+focus_dim = 0.42
+
+[elements.h1]
+font = "heading"
+scale = 1.9
+weight = 700
+letter_spacing = -0.02
+rule = "below"
+rule_width = 2.0
+border_width = 1.0
+radius = 8.0
+padding_x = 0.6
+padding_y = 0.3
+badge = "prefix"
+badge_height = 1.15
+badge_radius = 4.0
+
+[elements.h2]
+badge = "gutter"
+badge_height = 1.05
+badge_radius = 3.0
+font = "body"
+letter_spacing = 0.02
+
+[elements.blockquote]
+padding_x = 0.75
+padding_y = 0.5
+margin_top = 1.0
+margin_bottom = 1.0
+
+[elements.inline_code]
+scale = 0.88
+radius = 4.0
+border_width = 1.0
+padding_x = 0.35
+padding_y = 0.22
+
+[elements.code_block]
+style = "outline"
+scale = 0.88
+line_height = 1.5
+radius = 8.0
+border_width = 1.0
+letter_spacing = 0.01
+padding_x = 1.0
+padding_y = 0.8
+margin_top = 0.9
+margin_bottom = 0.9
+header_style = "mac_dots"
+
+[elements.table]
+style = "horizontal"
+font = "mono"
+scale = 0.9
+line_height = 1.4
+padding_x = 0.75
+padding_y = 0.45
+header_weight = 700
+outer_border_width = 2.0
+header_border_width = 1.0
+inner_border_width = 0.0
+margin_top = 1.0
+margin_bottom = 1.0
+
+[elements.list]
+bullets = ["disc", "ring", "diamond"]
+bullet_size = 1.15
+indent = 1.8
+gap = 0.3
+line_height = 1.55
+letter_spacing = 0.01
+margin_top = 0.6
+margin_bottom = 0.6
+ordered_font = "mono"
+ordered_weight = 600
+ordered_scale = 0.92
+ordered_format = "zero_pad"
+
+[elements.checkbox]
+size = 0.9
+radius = 4.0
+done_strike = true
+
+[elements.mark]
+radius = 4.0
+padding_x = 0.2
+padding_y = 0.12
+
+[elements.mermaid]
+style = "outline"
+font_scale = 0.9
+node_radius = 6.0
+round_radius = 12.0
+group_radius = 10.0
+edge_width = 1.5
+edge_thick = 3.0
+margin_top = 1.0
+margin_bottom = 1.0
+
+[elements.math]
+scale = 1.15
+rule_thickness = 0.05
+align = "left"
+border_width = 1.0
+radius = 8.0
+padding_x = 1.0
+padding_y = 0.6
+margin_top = 0.8
+margin_bottom = 0.8
+
+[light.palette]
+frame = "#f4f5f7"
+card = "#ffffff"
+text = "#1f2328"
+text_muted = "#57606a"
+accent = "#0969da"
+
+[light.syntax]
+keyword = { color = "#cf222e", bold = true }
+comment = { color = "#57606a", italic = true }
+type = "#8250df"
+variable = "#0550ae"
+tag = "#116329"
+attribute = "#953800"
+escape = "#0a3069"
+
+[light.elements.h1]
+bg = "#eef2f8"
+border = "#c8d6ea"
+badge_color = "#0969da"
+badge_bg = "#dbeafe"
+
+[light.elements.h2]
+badge_color = "#0969da"
+badge_bg = "#eef2f8"
+
+[light.elements.inline_code]
+color = "#1f2328"
+bg = "#f0f2f5"
+border = "#d0d7de"
+
+[light.elements.code_block]
+bg = "#f6f8fa"
+border = "#d0d7de"
+gutter_color = "#6e7781"
+gutter_divider = "#d0d7de"
+lang_color = "#57606a"
+header_bg = "#eaeef2"
+
+[light.elements.list]
+ordered_color = "#0969da"
+
+[light.elements.checkbox]
+border = "#8c959f"
+fill = "#0969da"
+check_color = "#ffffff"
+done_color = "#57606a"
+
+[light.elements.wikilink]
+color = "#6639ba"
+
+[light.elements.syntax_marker]
+color = "#8c959f"
+
+[light.elements.mermaid]
+node_fill = "#f6f8fa"
+node_border = "#8c959f"
+node_text = "#1f2328"
+edge_color = "#57606a"
+group_fill = "#eef2f8"
+group_border = "#c8d6ea"
+group_title = "#0969da"
+note_fill = "#fff8c5"
+note_border = "#d4a72c"
+palette = ["#0969da", "#1a7f37", "#cf222e", "#8250df", "#9a6700", "#0550ae"]
+
+[light.elements.math]
+color = "#1f2328"
+bg = "#f6f8fa"
+border = "#d0d7de"
+
+[dark.palette]
+frame = "#0d1117"
+card = "#161b22"
+text = "#e6edf3"
+text_muted = "#8b949e"
+accent = "#58a6ff"
+
+[dark.syntax]
+keyword = { color = "#ff7b72", bold = true }
+comment = { color = "#8b949e", italic = true }
+type = "#d2a8ff"
+variable = "#79c0ff"
+tag = "#7ee787"
+attribute = "#ffa657"
+escape = "#a5d6ff"
+
+[dark.elements.h1]
+bg = "#1c2430"
+border = "#30363d"
+badge_color = "#58a6ff"
+badge_bg = "#1f2d42"
+
+[dark.elements.h2]
+badge_color = "#58a6ff"
+badge_bg = "#1c2430"
+
+[dark.elements.inline_code]
+color = "#e6edf3"
+bg = "#21262d"
+border = "#30363d"
+
+[dark.elements.code_block]
+bg = "#0d1117"
+border = "#30363d"
+gutter_color = "#6e7681"
+gutter_divider = "#30363d"
+lang_color = "#8b949e"
+header_bg = "#21262d"
+
+[dark.elements.list]
+ordered_color = "#58a6ff"
+
+[dark.elements.checkbox]
+border = "#6e7681"
+fill = "#1f6feb"
+check_color = "#ffffff"
+done_color = "#8b949e"
+
+[dark.elements.wikilink]
+color = "#d2a8ff"
+
+[dark.elements.syntax_marker]
+color = "#6e7681"
+
+[dark.elements.mermaid]
+node_fill = "#1c2128"
+node_border = "#444c56"
+node_text = "#e6edf3"
+edge_color = "#8b949e"
+group_fill = "#161b22"
+group_border = "#30363d"
+group_title = "#58a6ff"
+note_fill = "#3b2f13"
+note_border = "#9e6a03"
+palette = ["#58a6ff", "#3fb950", "#f85149", "#d2a8ff", "#d29922", "#79c0ff"]
+
+[dark.elements.math]
+color = "#e6edf3"
+bg = "#0d1117"
+border = "#30363d"

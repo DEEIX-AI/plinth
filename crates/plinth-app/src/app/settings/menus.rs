@@ -21,11 +21,19 @@ impl App {
             Setting::ThemeOption(kind) => {
                 matches!(target, MenuTarget::ThemeOption(k, _) if *k == kind)
             }
+            Setting::ThemeGroup {
+                index,
+                toggle: false,
+            } => {
+                matches!(target, MenuTarget::ThemeGroup(i, _) if *i == index)
+            }
             Setting::Language => *target == MenuTarget::SettingsLanguage,
             Setting::OpenFolder => *target == MenuTarget::OpenFolderMode,
             Setting::DropFolder => *target == MenuTarget::DropFolder,
             Setting::ExternalFileOpen => *target == MenuTarget::ExternalFileOpen,
-            Setting::UiFont | Setting::BodyFont | Setting::HeadingFont | Setting::CodeFont => false,
+            Setting::UiFont | Setting::BodyFont | Setting::HeadingFont | Setting::CodeFont => {
+                *target == MenuTarget::Font(setting)
+            }
             Setting::WordCountUnit => *target == MenuTarget::WordCountUnit,
             Setting::EditorFont | Setting::TerminalFont => *target == MenuTarget::Font(setting),
             Setting::MarkdownFontSize => *target == MenuTarget::MarkdownFontSize,
@@ -129,6 +137,10 @@ impl App {
             Setting::ThemeOption(kind) => {
                 self.theme_option_name(kind, self.theme_option_index(kind))
             }
+            Setting::ThemeGroup {
+                index,
+                toggle: false,
+            } => self.theme_group_choice_name(index, self.theme_group_choice_index(index)),
             Setting::Language => {
                 if self.extensions_enabled()
                     && self.extensions.state.active_locale.is_some()

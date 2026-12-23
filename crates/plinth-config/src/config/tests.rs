@@ -156,6 +156,7 @@ fn round_trips_through_json() {
         theme_colors: BTreeMap::from([("plinth.pastel.dark.accent".into(), "#98C6FF".into())]),
         theme_colorways: BTreeMap::from([("plinth.pastel".into(), "rose".into())]),
         theme_rhythms: BTreeMap::from([("demo.reading".into(), "dense".into())]),
+        theme_options: BTreeMap::from([("demo.reading.three-line".into(), "true".into())]),
         language: Some(LocaleChoice::Fixed(plinth_i18n::Locale::EnUs)),
         markdown_remote_images: Some(false),
         markdown_text_width: Some(TextWidth::Wide),

@@ -1173,6 +1173,9 @@ settings-text-direction-auto = Auto
 settings-text-direction-ltr = LTR
 settings-text-direction-rtl = RTL
 settings-studio-bullet-twin = Twin dots
+settings-studio-bullet-ring = Ring
+settings-studio-bullet-diamond = Diamond
+settings-studio-bullet-none = None
 
 settings-quick-look = Finder Quick Look
 settings-quick-look-desc = Press Space in Finder to preview Markdown without opening the editor

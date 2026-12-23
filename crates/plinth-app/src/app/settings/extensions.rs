@@ -40,6 +40,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             self.close_revoked_plugin_tabs();
             self.themes.set_extension_themes(Vec::new());
+            self.themes.set_style_overlays(Vec::new());
             self.apply_theme(self.theme_choice);
             plinth_i18n::clear_external_locale();
             crate::refresh_cjk_language();
@@ -65,6 +66,8 @@ impl App {
 
         self.themes
             .set_extension_themes(self.extensions.themes.clone());
+        self.themes
+            .set_style_overlays(self.extensions.style_overlays.clone());
         self.apply_theme(self.theme_choice);
 
         self.reinstall_keymap();

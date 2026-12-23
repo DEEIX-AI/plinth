@@ -418,6 +418,10 @@ impl App {
                 return;
             }
             Setting::ThemeOption(kind) => MenuTarget::ThemeOption(kind, self.theme_rev),
+            Setting::ThemeGroup {
+                index,
+                toggle: false,
+            } => MenuTarget::ThemeGroup(index, self.theme_rev),
             Setting::Language => MenuTarget::SettingsLanguage,
             Setting::OpenFolder => MenuTarget::OpenFolderMode,
             Setting::DropFolder => MenuTarget::DropFolder,

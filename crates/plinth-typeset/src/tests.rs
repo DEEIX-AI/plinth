@@ -102,6 +102,7 @@ pub(super) fn draw_typeset(
             text_direction: TextDirection::Auto,
             letter_spacing,
             token: &|_| TOKEN,
+            token_style: None,
             surface: Color::hex(0xffffff),
             accent,
             colors: Colors::new(TEXT, Color::hex(0x808080), accent, false),
@@ -135,6 +136,7 @@ pub(super) fn draw_typeset(
                     depth: 0,
                     strike: false,
                     allow_first_line_indent: true,
+                    in_list: false,
                 },
             );
         }
@@ -933,4 +935,220 @@ fn trailing_blank_tracks_only_the_active_line_in_the_leaf() {
             assert_eq!(trailing_blank(&raw), expected, "{eol:?} {caret}");
         }
     }
+}
+
+#[test]
+fn m1_heading_badge_box_and_letter_spacing_preserve_source_offsets() {
+    let mut style = plinth_theme::TypesetStyle::BUILTIN;
+    style.headings[0].badge = plinth_theme::HeadingBadge::Prefix;
+    style.headings[0].badge_height = Some(1.2);
+    style.headings[0].letter_spacing = Some(0.05);
+    style.headings[0].padding_x = 0.5;
+    style.headings[0].padding_y = 0.25;
+    style.headings[0].rule = plinth_theme::HeadingRule::Below;
+    style.headings[0].rule_width = Some(2.5);
+    style.headings[1].badge = plinth_theme::HeadingBadge::Gutter;
+
+    let md = plinth_markdown::parse("# Title\n\n## Sub\n");
+    let mut colors = Colors::new(TEXT, Color::hex(0x666666), Color::hex(0x0969da), false);
+    colors.elements.heading_bgs[0] = Some(Color::hex(0xeef2f8));
+    colors.elements.heading_borders[0] = Some(Color::hex(0xc8d6ea));
+    colors.elements.heading_badge_bgs[0] = Some(Color::hex(0xdbeafe));
+    colors.elements.heading_badge_colors[0] = Some(Color::hex(0x0969da));
+
+    draw_typeset(&(), 0.0, &style, |cx, env| {
+        cx.colors = colors;
+        let mut h1 = Out::default();
+        let f1 = cx.block(&md.blocks[0], 0.0, 0.0, 400.0, env, &mut h1);
+        assert!(f1.height > 0.0);
+        // 含背景框 Fill、H1 徽章 Text（span: None），且原文 "Title" 仍完整保留。
+        assert!(h1.items.iter().any(|it| matches!(
+            it,
+            Item::Text { text, span: None, .. } if text.as_ref() == "H1"
+        )));
+        assert!(h1.items.iter().any(|it| matches!(
+            it,
+            Item::Text { text, span: Some(_), .. } if text.contains("Title")
+        )));
+        assert!(h1.items.iter().any(|it| matches!(
+            it,
+            Item::Fill { color, .. } if *color == Color::hex(0xeef2f8)
+        )));
+
+        let mut h2 = Out::default();
+        cx.block(&md.blocks[1], 100.0, 0.0, 400.0, env, &mut h2);
+        // Gutter 徽章位于正文左缘 x=100 左侧。
+        assert!(h2.items.iter().any(|it| matches!(
+            it,
+            Item::Text { x, text, span: None, .. } if text.as_ref() == "H2" && *x < 100.0
+        )));
+    });
+}
+
+#[test]
+fn m1_list_multilevel_bullets_mono_ordered_and_patch_consistency() {
+    let mut style = plinth_theme::TypesetStyle::BUILTIN;
+    style.list_bullets = Some([
+        plinth_theme::ListBullet::Disc,
+        plinth_theme::ListBullet::Ring,
+        plinth_theme::ListBullet::Diamond,
+    ]);
+    style.list_ordered_font = plinth_theme::ListNumberFont::Mono;
+    style.list_ordered_format = plinth_theme::ListNumberFormat::ZeroPad;
+    style.list_ordered_weight = Some(600);
+    style.list_ordered_scale = 0.9;
+    style.checkbox.size = 0.95;
+
+    let nested = "- a\n  - b\n    - c\n";
+    let md_nested = plinth_markdown::parse(nested);
+    draw_typeset(&(), 0.0, &style, |cx, env| {
+        let mut out = Out::default();
+        cx.block(&md_nested.blocks[0], 0.0, 0.0, 400.0, env, &mut out);
+        assert!(
+            out.items
+                .iter()
+                .any(|it| matches!(it, Item::Polygon { .. }))
+        );
+    });
+
+    // 70 项长有序列表：验证初始排版与 patch_list 原位修补生成一致的等宽零填充序号。
+    let src: String = (1..=70).map(|i| format!("{i}. item {i}\n")).collect();
+    let md_long = plinth_markdown::parse(&src);
+    let mut original = Raw::new(Arc::from(src.as_str()), 3..9, 9, 5, false, None);
+    original.hide_syntax = true;
+    let edited_src = src.replacen("1. item 1\n", "1. edit 1\n", 1);
+    let mut edited = Raw::new(Arc::from(edited_src.as_str()), 3..9, 9, 5, false, None);
+    edited.hide_syntax = true;
+    draw_typeset(&(), 0.0, &style, |cx, env| {
+        let mut laid = cx.layout_block(&md_long.blocks[0], 400.0, env, Some(&original));
+        assert!(laid.items().iter().any(|it| matches!(
+            it,
+            Item::Text { text, font: FontKind::Mono, span: None, x, .. } if text.as_ref() == "01." && *x >= 0.0
+        )));
+        assert!(cx.patch_block(
+            &mut laid,
+            &md_long.blocks[0],
+            true,
+            400.0,
+            env,
+            Some(&edited)
+        ));
+        assert!(laid.items().iter().any(|it| matches!(
+            it,
+            Item::Text { text, font: FontKind::Mono, span: None, x, .. } if text.as_ref() == "01." && *x >= 0.0
+        )));
+        assert!(laid.text.contains("edit 1"));
+    });
+}
+
+#[test]
+fn m1_three_line_table_and_code_mac_dots_with_italic_syntax() {
+    let mut style = plinth_theme::TypesetStyle::BUILTIN;
+    style.table = plinth_theme::TableStyle::Horizontal;
+    style.table_font = plinth_theme::TableFont::Mono;
+    style.table_outer_border_width = 2.0;
+    style.table_header_border_width = 1.0;
+    style.table_inner_border_width = 0.0;
+    style.code_header_style = plinth_theme::CodeHeaderStyle::MacDots;
+    style.code_border_width = 1.5;
+
+    let doc = plinth_markdown::parse(
+        "| A | B |\n| - | - |\n| 1 | 2 |\n| 3 | 4 |\n\n```rs\n// hi\nlet x = 1;\n```\n",
+    );
+    fn tok_style(k: plinth_syntax::TokenKind) -> (Color, Faux) {
+        match k {
+            plinth_syntax::TokenKind::Comment => (
+                Color::hex(0x666666),
+                Faux {
+                    italic: true,
+                    ..Faux::default()
+                },
+            ),
+            plinth_syntax::TokenKind::Keyword => (
+                Color::hex(0xcf222e),
+                Faux {
+                    bold: true,
+                    ..Faux::default()
+                },
+            ),
+            _ => (TEXT, Faux::default()),
+        }
+    }
+    draw_typeset(&(), 0.0, &style, |cx, env| {
+        cx.token_style = Some(&tok_style);
+
+        let mut table_out = Out::default();
+        cx.block(&doc.blocks[0], 0.0, 0.0, 400.0, env, &mut table_out);
+        let fills: Vec<f32> = table_out
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Fill { rect, .. } if rect.w > 10.0 => Some(rect.h),
+                _ => None,
+            })
+            .collect();
+        // 顶线/底线 2.0、表头分隔线 1.0，无内部 1.0 数据行线。
+        assert_eq!(fills.iter().filter(|&&h| (h - 2.0).abs() < 0.01).count(), 2);
+        assert_eq!(fills.iter().filter(|&&h| (h - 1.0).abs() < 0.01).count(), 1);
+        assert!(table_out.items.iter().any(|it| matches!(
+            it,
+            Item::Text { font: FontKind::Mono, text, .. } if text.contains("1")
+        )));
+
+        let mut code_out = Out::default();
+        code_out.options.code_toolbar = true;
+        cx.block(&doc.blocks[1], 0.0, 0.0, 400.0, env, &mut code_out);
+        // MacDots 三色圆点 + 注释斜体槽位 + 关键字粗体。
+        assert!(code_out.items.iter().any(|it| matches!(
+            it,
+            Item::Fill { color, .. } if *color == Color::hex(0xff5f56)
+        )));
+        assert!(code_out.items.iter().any(|it| matches!(
+            it,
+            Item::Text { font: FontKind::MonoItalic, text, .. } if text.contains("// hi")
+        )));
+        assert!(code_out.items.iter().any(|it| matches!(
+            it,
+            Item::Text { faux, text, .. } if faux.bold && text.contains("let")
+        )));
+    });
+}
+
+#[test]
+fn m1_mermaid_custom_palette_and_math_box() {
+    let custom_a = Color::hex(0x112233);
+    let custom_b = Color::hex(0x445566);
+    let custom_math_bg = Color::hex(0xf1f5f9);
+    let mut style = plinth_theme::TypesetStyle::BUILTIN;
+    style.mermaid.node_radius = 11.0;
+    style.math.scale = 1.25;
+
+    let doc = plinth_markdown::parse(
+        "```mermaid\npie\n\"A\" : 60\n\"B\" : 40\n```\n\n$$\nx^2 + y^2 = z^2\n$$\n",
+    );
+    draw_typeset(&(), 0.0, &style, |cx, env| {
+        cx.colors.elements.mermaid.palette[0] = custom_a;
+        cx.colors.elements.mermaid.palette[1] = custom_b;
+        cx.colors.elements.mermaid.palette_len = 2;
+        cx.colors.elements.math.bg = Some(custom_math_bg);
+        cx.colors.elements.math.color = Some(Color::hex(0x0969da));
+
+        let mut pie_out = Out::default();
+        cx.block(&doc.blocks[0], 0.0, 0.0, 480.0, env, &mut pie_out);
+        assert!(pie_out.items.iter().any(|it| match it {
+            Item::Polygon { color, .. } | Item::Fill { color, .. } => *color == custom_a,
+            _ => false,
+        }));
+
+        let mut math_out = Out::default();
+        cx.block(&doc.blocks[1], 0.0, 0.0, 480.0, env, &mut math_out);
+        assert!(math_out.items.iter().any(|it| matches!(
+            it,
+            Item::Fill { color, .. } if *color == custom_math_bg
+        )));
+        assert!(math_out.items.iter().any(|it| matches!(
+            it,
+            Item::Text { color, .. } if *color == Color::hex(0x0969da)
+        )));
+    });
 }

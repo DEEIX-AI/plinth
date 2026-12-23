@@ -237,6 +237,7 @@ plugin-remove = 移除
 plugin-manager = 扩展管理
 plugin-asset-icons = 文件图标
 plugin-asset-themes = 配色主题
+plugin-asset-style-overlays = 样式覆盖
 plugin-asset-snippets = 片段
 plugin-unsupported-resource = 资源模式不支持 { $field }。
 plugin-resource-mode = 可安装主题、文件图标、界面语言和 Markdown 片段。此版本中的扩展不能运行程序。

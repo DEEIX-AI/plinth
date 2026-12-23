@@ -669,12 +669,29 @@ impl App {
     pub(crate) fn settings_modules(&self) -> crate::layout::Modules {
         let has_options =
             |kind| self.theme_preview.is_none() && self.active_theme.options.labels(kind).len() > 0;
+        let mut theme_groups = [None; 8];
+        if self.theme_preview.is_none() {
+            for (i, group) in self
+                .active_theme
+                .options
+                .groups()
+                .iter()
+                .take(8)
+                .enumerate()
+            {
+                theme_groups[i] = Some(matches!(
+                    group.kind,
+                    plinth_theme::ThemeOptionGroupKind::Toggle { .. }
+                ));
+            }
+        }
         crate::layout::Modules {
             terminal: self.terminal_enabled(),
             theme_tools: self.theme_tools_enabled(),
             theme_colorways: self.colorway_strips(),
             icon_packs: self.icon_pack_count() > 0,
             theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
+            theme_groups,
             extensions: self.extensions_enabled(),
             updates: self.updates_supported(),
             update_channels: self.update_channels_switchable(),

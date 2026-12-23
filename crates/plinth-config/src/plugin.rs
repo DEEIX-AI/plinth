@@ -125,6 +125,8 @@ pub struct Plugin {
     pub requires: Vec<Requirement>,
     /// 相对于插件目录的主题文件。
     pub themes: Vec<PathBuf>,
+    /// 相对于插件目录的样式覆盖层 TOML 文件。
+    pub style_overlays: Vec<PathBuf>,
     /// Plinth 文件图标主题。
     pub icon_themes: Vec<IconTheme>,
     /// Plinth 界面语言包。
@@ -305,6 +307,7 @@ impl Plugin {
             platforms,
             requires: Vec::new(),
             themes: Vec::new(),
+            style_overlays: Vec::new(),
             icon_themes: Vec::new(),
             localizations: Vec::new(),
             languages: Vec::new(),
@@ -366,6 +369,7 @@ impl Plugin {
         }
         let path = |item: &Json, _: &mut Vec<Issue>| plugin_path(item);
         self.themes = items(contributes, "themes", report, path);
+        self.style_overlays = items(contributes, "styleOverlays", report, path);
         let mut ids = std::collections::BTreeSet::new();
         self.icon_themes = items(contributes, "iconThemes", report, |item, notes| {
             notes.extend(unknown_keys(item, &["id", "label", "path"]));

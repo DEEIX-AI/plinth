@@ -2156,3 +2156,245 @@ fn colorway_preview_reaches_the_editor_without_writing_config() {
         "mint"
     );
 }
+
+#[test]
+fn m3_chrome_tokens_and_backdrop_image_decode_and_paint() {
+    // 1x1 不透明红色 PNG。
+    const TINY_PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8,
+        0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0xc9, 0xfe, 0x92, 0xef, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let root = sample_folder("m3-chrome-backdrop");
+    let pkg = root.join("example.m3");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(pkg.join("bg.png"), TINY_PNG).unwrap();
+    std::fs::write(
+        pkg.join("theme.toml"),
+        r##"
+schema_version = 1
+id = "example.m3"
+name = "M3 Test"
+version = "1.0.0"
+color_scheme = "light"
+
+[layout]
+control_radius = 3
+tab_radius = 5
+popup_radius = 15
+selection_radius = 1
+density = "spacious"
+status_height = 36
+card_shadow = "elevated"
+card_border_width = 0.0
+tab_style = "pill"
+
+[palette]
+frame = "#f5f5f5"
+card = "#ffffff"
+text = "#1f2328"
+text_muted = "#59636e"
+accent = "#0969da"
+
+[palette.backdrop]
+image = "bg.png"
+image_opacity = 0.35
+image_fit = "tile"
+"##,
+    )
+    .unwrap();
+    let (theme, diag) = plinth_theme::load_dir(&pkg);
+    assert!(diag.passed(), "{:?}", diag.errors);
+    let theme = std::sync::Arc::new(theme.unwrap());
+
+    let mut app = blank_app(false);
+    app.themes.set_extension_themes(vec![theme]);
+    app.config.light_theme = Some("example.m3".to_owned());
+    app.apply_theme(ThemeChoice::Light);
+    app.relayout();
+
+    assert_eq!(app.palette.control_radius, 3.0);
+    assert_eq!(app.palette.tab_radius, 5.0);
+    assert_eq!(app.palette.pill_tab_radius, 5.0);
+    assert_eq!(app.palette.popup_radius, 15.0);
+    assert_eq!(app.palette.bar_radius, 15.0);
+    assert_eq!(app.palette.selection_radius, 1.0);
+    assert_eq!(app.palette.card_shadow, plinth_theme::CardShadow::Elevated);
+    assert_eq!(app.palette.card_border_width, 0.0);
+    assert_eq!(app.effective_tab_style(), plinth_config::TabStyle::Pill);
+    assert_eq!(app.layout.status.h, 36.0);
+    assert!(
+        app.frame
+            .backdrop_image
+            .as_ref()
+            .is_some_and(|(_, px)| px.as_ref().is_some_and(|p| p.width == 1 && p.height == 1))
+    );
+    paint(&mut app);
+}
+
+#[test]
+fn m4_declarative_theme_option_groups_render_toggle_select_and_persist() {
+    let source = r##"
+schema_version = 1
+id = "example.m4"
+name = "M4 Options"
+version = "1.0.0"
+color_scheme = "light"
+
+[palette]
+frame = "#f5f5f5"
+card = "#ffffff"
+text = "#1f2328"
+text_muted = "#59636e"
+accent = "#0969da"
+
+[[option_groups]]
+id = "three-line"
+name = "Three-line tables"
+name_zh = "三线表"
+default_enabled = false
+[option_groups.elements.table]
+style = "horizontal"
+inner_border_width = 0.0
+
+[[option_groups]]
+id = "heading-badge"
+name = "Heading badge"
+name_zh = "标题徽章"
+[[option_groups.choices]]
+id = "prefix"
+name = "Prefix"
+name_zh = "前缀"
+[option_groups.choices.elements.h1]
+badge = "prefix"
+[option_groups.choices.layout]
+card_shadow = "none"
+"##;
+    let theme = std::sync::Arc::new(
+        plinth_theme::parse_manifest(source)
+            .and_then(plinth_theme::resolve_theme)
+            .unwrap(),
+    );
+    let mut app = blank_app(false);
+    app.themes.set_extension_themes(vec![theme]);
+    app.config.light_theme = Some("example.m4".to_owned());
+    app.apply_theme(ThemeChoice::Light);
+
+    let modules = app.settings_modules();
+    assert_eq!(modules.theme_groups[0], Some(true));
+    assert_eq!(modules.theme_groups[1], Some(false));
+    let items: Vec<Setting> = SettingsPage::Appearance
+        .visible_sections(modules)
+        .into_iter()
+        .flat_map(|s| s.items)
+        .collect();
+    assert!(
+        !items
+            .iter()
+            .any(|s| matches!(s, Setting::ThemeGroup { .. }))
+    );
+
+    // 切换开关并验证配置持久化与样式生效。
+    app.toggle_theme_group(0);
+    assert_eq!(
+        app.config.theme_options.get("example.m4.three-line"),
+        Some(&"true".to_owned())
+    );
+    assert_eq!(app.theme_variant().style.table_inner_border_width, 0.0);
+
+    // 选择单选项并验证徽章与卡片阴影生效，再恢复默认并清理配置项。
+    let rev = app.theme_rev;
+    app.select_theme_group_choice(1, 1, rev);
+    assert_eq!(
+        app.config.theme_options.get("example.m4.heading-badge"),
+        Some(&"prefix".to_owned())
+    );
+    assert_eq!(
+        app.theme_variant().style.headings[0].badge,
+        plinth_theme::HeadingBadge::Prefix
+    );
+    assert_eq!(app.palette.card_shadow, plinth_theme::CardShadow::None);
+
+    let rev = app.theme_rev;
+    app.select_theme_group_choice(1, 0, rev);
+    assert!(
+        !app.config
+            .theme_options
+            .contains_key("example.m4.heading-badge")
+    );
+}
+
+#[test]
+fn remove_custom_theme_clears_matching_theme_options_only() {
+    let dir = std::env::temp_dir().join(format!(
+        "plinth-remove-theme-opts-{}-{}",
+        std::process::id(),
+        line!()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let theme_id = "paper.removable";
+    let theme_dir = dir.join(theme_id);
+    std::fs::create_dir_all(&theme_dir).unwrap();
+    std::fs::write(
+        theme_dir.join("theme.toml"),
+        r##"
+schema_version = 1
+id = "paper.removable"
+name = "Paper Removable"
+version = "1.0.0"
+color_scheme = "light"
+
+[palette]
+frame = "#f5f5f5"
+card = "#ffffff"
+text = "#1f2328"
+text_muted = "#59636e"
+accent = "#0969da"
+"##,
+    )
+    .unwrap();
+
+    let mut app = blank_app(false);
+    let errors = app.themes.scan(&dir);
+    assert!(errors.is_empty(), "unexpected scan errors: {errors:?}");
+    let (index, theme) = app
+        .themes
+        .custom_entries(false)
+        .find(|(_, t)| t.meta.id == theme_id)
+        .map(|(i, t)| (i, t.clone()))
+        .expect("removable custom theme loaded");
+    app.config
+        .theme_options
+        .insert(format!("{theme_id}.group-a"), "val-1".to_owned());
+    app.config
+        .theme_options
+        .insert("other.theme.group-a".to_owned(), "val-2".to_owned());
+    app.config
+        .theme_options
+        .insert(format!("{theme_id}2.group-a"), "val-3".to_owned());
+
+    app.remove_custom_theme(index, &theme);
+
+    assert!(
+        !app.config
+            .theme_options
+            .contains_key("paper.removable.group-a")
+    );
+    assert_eq!(
+        app.config
+            .theme_options
+            .get("other.theme.group-a")
+            .map(String::as_str),
+        Some("val-2")
+    );
+    assert_eq!(
+        app.config
+            .theme_options
+            .get("paper.removable2.group-a")
+            .map(String::as_str),
+        Some("val-3")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

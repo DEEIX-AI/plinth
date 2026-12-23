@@ -89,8 +89,28 @@ fn schema_element_contract_matches_resolver() {
                 test(&max.to_string()).unwrap();
                 assert!(test(&(min - 1.0).to_string()).is_err(), "{section}.{key}");
                 assert!(test(&(max + 1.0).to_string()).is_err(), "{section}.{key}");
+            } else if field["type"] == "array" {
+                let min = field["minItems"].as_u64().unwrap_or(1) as usize;
+                let max = field["maxItems"].as_u64().unwrap_or(min as u64) as usize;
+                let item = if let Some(values) = field["items"]["enum"].as_array() {
+                    values[0].to_string()
+                } else {
+                    assert_eq!(field["items"]["$ref"], "#/$defs/color", "{section}.{key}");
+                    "\"$text\"".to_owned()
+                };
+                let array = |n: usize| {
+                    let parts = vec![item.as_str(); n];
+                    format!("[{}]", parts.join(", "))
+                };
+                test(&array(min)).unwrap();
+                test(&array(max)).unwrap();
+                assert!(
+                    test(&array(min.saturating_sub(1))).is_err(),
+                    "{section}.{key}"
+                );
+                assert!(test(&array(max + 1)).is_err(), "{section}.{key}");
             } else {
-                assert_eq!(field["$ref"], "#/$defs/color");
+                assert_eq!(field["$ref"], "#/$defs/color", "{section}.{key}");
                 test("\"$text\"").unwrap();
                 assert!(test("\"$unknown\"").is_err(), "{section}.{key}");
             }
@@ -416,4 +436,361 @@ fn palette_copies_preserve_builtin_variants_and_selected_backdrops() {
             }
         }
     }
+}
+
+#[test]
+fn extended_m1_fixture_parses_validates_and_round_trips_losslessly() {
+    let source = include_str!("../testdata/example.extended/theme.toml");
+    let parsed = parse_manifest(source).and_then(resolve_theme).unwrap();
+    let diag = validate(&parsed);
+    assert!(diag.passed(), "errors: {:?}", diag.errors);
+    assert_eq!(parsed.fonts.math, ["STIX Two Math", "Latin Modern Math"]);
+
+    for dark in [false, true] {
+        let v = parsed.variant(dark).unwrap();
+        assert_eq!(v.style.headings[0].badge, HeadingBadge::Prefix);
+        assert_eq!(v.style.headings[1].badge, HeadingBadge::Gutter);
+        assert_eq!(v.style.headings[0].letter_spacing, Some(-0.02));
+        assert_eq!(v.style.headings[0].rule_width, Some(2.0));
+        assert_eq!(v.style.code_header_style, CodeHeaderStyle::MacDots);
+        assert_eq!(v.style.table_font, TableFont::Mono);
+        assert_eq!(v.style.table_outer_border_width, 2.0);
+        assert_eq!(v.style.table_inner_border_width, 0.0);
+        assert_eq!(
+            v.style.list_bullets,
+            Some([ListBullet::Disc, ListBullet::Ring, ListBullet::Diamond])
+        );
+        assert_eq!(v.style.list_ordered_font, ListNumberFont::Mono);
+        assert_eq!(v.style.list_ordered_format, ListNumberFormat::ZeroPad);
+        assert_eq!(v.style.mermaid.preset, MermaidPreset::Outline);
+        assert_eq!(v.colors.mermaid.custom_palette().len(), 6);
+        assert_eq!(v.style.math.scale, 1.15);
+        assert_eq!(v.style.math.align, Some(MathAlign::Left));
+        assert_eq!(v.style.first_line_indent, Some(2));
+        assert_eq!(v.style.focus_dim, Some(0.42));
+        // keyword = bold, comment = italic
+        assert!(v.syntax_overrides.style(1).bold);
+        assert!(v.syntax_overrides.style(7).italic);
+        assert!(v.syntax_overrides.style(3).color.is_some()); // type
+        assert!(v.syntax_overrides.style(11).color.is_some()); // variable
+    }
+
+    // ThemeDraft 往返序列化后不丢失任何 M1 新增字段。
+    let draft = ThemeDraft::from_toml(source, false).unwrap();
+    let rt_toml = draft.to_toml();
+    let rt = parse_manifest(&rt_toml).and_then(resolve_theme).unwrap();
+    assert_eq!(rt.fonts.math, parsed.fonts.math);
+    for dark in [false, true] {
+        let a = parsed.variant(dark).unwrap();
+        let b = rt.variant(dark).unwrap();
+        assert_eq!(a.style, b.style, "style drift (dark={dark})");
+        assert_eq!(a.colors.mermaid, b.colors.mermaid, "mermaid colors drift");
+        assert_eq!(a.colors.math, b.colors.math, "math colors drift");
+        assert_eq!(a.colors.wikilink, b.colors.wikilink);
+        assert_eq!(a.colors.syntax_marker, b.colors.syntax_marker);
+        assert_eq!(
+            a.syntax_overrides.style(1).bold,
+            b.syntax_overrides.style(1).bold
+        );
+        assert_eq!(
+            a.syntax_overrides.style(7).italic,
+            b.syntax_overrides.style(7).italic
+        );
+    }
+}
+
+#[test]
+fn m1_validation_rejects_bad_variants_and_reports_soft_contrast() {
+    // 变体中禁止设置几何字段。
+    let bad_variant = format!(
+        "{MINIMAL}\n[light]\n[light.palette]\nframe='#fff'\ncard='#fff'\ntext='#000'\ntext_muted='#444'\naccent='#00f'\n[light.elements.math]\nscale=1.2\n"
+    );
+    assert!(
+        parse_manifest(&bad_variant)
+            .and_then(resolve_theme)
+            .is_err()
+    );
+    // bullet 与 bullets 互斥。
+    let bad_list = format!("{MINIMAL}\n[elements.list]\nbullet='disc'\nbullets=['disc','ring']\n");
+    assert!(parse_manifest(&bad_list).and_then(resolve_theme).is_err());
+    // 空语法样式对象拒绝加载。
+    let bad_syntax = format!("{MINIMAL}\n[syntax]\nkeyword={{}}\n");
+    assert!(parse_manifest(&bad_syntax).and_then(resolve_theme).is_err());
+    // 严重低对比度数学公式触发 error。
+    let low_math = format!("{MINIMAL}\n[elements.math]\ncolor='#ffffff'\nbg='#fafafa'\n");
+    let t = parse_manifest(&low_math).and_then(resolve_theme).unwrap();
+    let d = validate(&t);
+    assert!(d.errors.iter().any(|e| e.contains("math.color/bg")));
+}
+
+#[test]
+fn style_preset_inheritance_and_overrides_work() {
+    let source = format!(
+        "style_preset = 'academic'\n{MINIMAL}\n[typography]\nline_height = 1.85\n[elements.blockquote]\ncolor = '#112233'\n"
+    );
+    let theme = parse_manifest(&source).and_then(resolve_theme).unwrap();
+    let variant = theme.light.as_ref().unwrap();
+    let academic = style_preset(StylePresetId::Academic);
+    assert_eq!(
+        variant.style.headings[0].rule,
+        academic.style.headings[0].rule
+    );
+    assert_eq!(variant.style.line_height, 1.85);
+    assert_eq!(variant.style.paragraph_gap, academic.style.paragraph_gap);
+    assert_eq!(variant.colors.quote_text, Some(Rgba::hex(0x112233)));
+    let expected_bar = if academic.accent_quote_bar {
+        variant.palette.accent
+    } else {
+        variant.palette.border
+    };
+    assert_eq!(variant.colors.quote_bar, Some(expected_bar));
+
+    let bad = format!("style_preset = 'unknown'\n{MINIMAL}\n");
+    assert!(parse_manifest(&bad).and_then(resolve_theme).is_err());
+}
+
+#[test]
+fn style_overlay_parses_applies_tokens_and_rejects_invalid() {
+    let base = parse_manifest(&format!("{MINIMAL}\n[light]\n")).and_then(resolve_theme);
+    assert!(base.is_err());
+
+    let theme = parse_manifest(MINIMAL).and_then(resolve_theme).unwrap();
+    let accent = theme.light.as_ref().unwrap().palette.accent;
+
+    let overlay_src = r##"
+schema_version = 1
+id = "example.academic-overlay"
+name = "Academic Overlay"
+style_preset = "academic"
+
+[typography]
+line_height = 1.9
+heading_font = ["Georgia"]
+
+[elements.blockquote]
+bar_color = "$accent"
+style = "tinted"
+
+[syntax]
+keyword = { color = "$accent", bold = true }
+
+[light.elements.h1]
+color = "#112233"
+
+[dark.elements.h1]
+color = "#ddeeff"
+"##;
+    let overlay = parse_style_overlay(overlay_src).unwrap();
+    let overlaid = apply_style_overlays(&theme, &[overlay]);
+    let v = overlaid.light.as_ref().unwrap();
+    assert_eq!(overlaid.fonts.heading, vec!["Georgia".to_owned()]);
+    assert_eq!(v.style.line_height, 1.9);
+    assert_eq!(v.style.quote, QuoteStyle::Tinted);
+    assert_eq!(v.colors.quote_bar, Some(accent));
+    assert_eq!(v.colors.headings[0], Some(Rgba::hex(0x112233)));
+    assert_eq!(v.syntax_overrides.style(1).color, Some(accent));
+    assert!(v.syntax_overrides.style(1).bold);
+
+    // 变体中禁止设置几何字段。
+    let bad_geom = "[light.elements.math]\nscale = 1.2\n";
+    assert!(parse_style_overlay(bad_geom).is_err());
+    // 未知字段必须拒绝。
+    let bad_field = "unknown_key = 1\n";
+    assert!(parse_style_overlay(bad_field).is_err());
+    // 未知语义令牌必须拒绝。
+    let bad_token = "[elements.blockquote]\ncolor = '$does_not_exist'\n";
+    assert!(parse_style_overlay(bad_token).is_err());
+}
+
+#[test]
+fn m3_chrome_layout_tokens_validate_overlay_and_round_trip() {
+    let source = format!(
+        "{MINIMAL}\n[layout]\ncontrol_radius = 4\ntab_radius = 6\npopup_radius = 14\nselection_radius = 2\ndensity = 'spacious'\nstatus_height = 34\ncard_shadow = 'elevated'\ncard_border_width = 0.0\ntab_style = 'pill'\n"
+    );
+    let theme = parse_manifest(&source).and_then(resolve_theme).unwrap();
+    assert_eq!(theme.layout.control_radius, Some(4));
+    assert_eq!(theme.layout.tab_radius, Some(6));
+    assert_eq!(theme.layout.popup_radius, Some(14));
+    assert_eq!(theme.layout.selection_radius, Some(2));
+    assert_eq!(theme.layout.density, Some(ChromeDensity::Spacious));
+    assert_eq!(theme.layout.status_height, Some(34));
+    assert_eq!(theme.layout.card_shadow, Some(CardShadow::Elevated));
+    assert_eq!(theme.layout.card_border_width, Some(0.0));
+    assert_eq!(theme.layout.tab_style, Some(ThemeTabStyle::Pill));
+
+    let draft = ThemeDraft::from_toml(&source, false).unwrap();
+    let rt = parse_manifest(&draft.to_toml())
+        .and_then(resolve_theme)
+        .unwrap();
+    assert_eq!(rt.layout, theme.layout);
+
+    let overlay = parse_style_overlay("[layout]\ndensity = 'compact'\ntab_radius = 3\n").unwrap();
+    let overlaid = apply_style_overlays(&theme, &[overlay]);
+    assert_eq!(overlaid.layout.density, Some(ChromeDensity::Compact));
+    assert_eq!(overlaid.layout.tab_radius, Some(3));
+    assert_eq!(overlaid.layout.popup_radius, Some(14));
+
+    let bad_status = format!("{MINIMAL}\n[layout]\nstatus_height = 80\n");
+    assert!(parse_manifest(&bad_status).and_then(resolve_theme).is_err());
+    let bad_border = format!("{MINIMAL}\n[layout]\ncard_border_width = 9.0\n");
+    assert!(parse_manifest(&bad_border).and_then(resolve_theme).is_err());
+}
+
+#[test]
+fn m3_backdrop_image_validates_paths_and_sizes() {
+    let dir = std::env::temp_dir().join(format!("plinth-m3-backdrop-{}", std::process::id()));
+    let pkg = dir.join("example.paper");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(pkg.join("assets")).unwrap();
+    std::fs::write(pkg.join("assets/bg.png"), b"tiny-png").unwrap();
+
+    let toml_only_img = r##"
+schema_version = 1
+id = "example.paper"
+name = "Paper"
+version = "1.0.0"
+color_scheme = "light"
+
+[palette]
+frame = "#f5f5f5"
+card = "#ffffff"
+text = "#1f2328"
+text_muted = "#59636e"
+accent = "#0969da"
+
+[palette.backdrop]
+image = "assets/bg.png"
+image_opacity = 0.4
+image_fit = "tile"
+"##;
+    std::fs::write(pkg.join("theme.toml"), toml_only_img).unwrap();
+    let (loaded, diag) = load_dir(&pkg);
+    assert!(diag.passed(), "{:?}", diag.errors);
+    let img = loaded
+        .unwrap()
+        .light
+        .unwrap()
+        .backdrop_image
+        .expect("backdrop_image loaded");
+    assert_eq!(img.src, "assets/bg.png");
+    assert_eq!(img.fit, BackdropFit::Tile);
+    assert!((img.opacity - 0.4).abs() < 0.001);
+    assert!(
+        img.path
+            .as_ref()
+            .is_some_and(|p| p.ends_with("assets/bg.png"))
+    );
+
+    let draft = ThemeDraft::from_toml(toml_only_img, false).unwrap();
+    let rt = parse_manifest(&draft.to_toml())
+        .and_then(resolve_theme)
+        .unwrap();
+    assert_eq!(
+        rt.light
+            .as_ref()
+            .unwrap()
+            .backdrop_image
+            .as_ref()
+            .unwrap()
+            .src,
+        "assets/bg.png"
+    );
+
+    // 路径越界、非法扩展名、超限文件与空 backdrop 都必须被拒绝。
+    let bad_empty = toml_only_img.replace(
+        "image = \"assets/bg.png\"\nimage_opacity = 0.4\nimage_fit = \"tile\"",
+        "",
+    );
+    assert!(parse_manifest(&bad_empty).and_then(resolve_theme).is_err());
+
+    let bad_ext = toml_only_img.replace("assets/bg.png", "assets/bg.svg");
+    assert!(parse_manifest(&bad_ext).and_then(resolve_theme).is_err());
+
+    let bad_trav = toml_only_img.replace("assets/bg.png", "../bg.png");
+    assert!(parse_manifest(&bad_trav).and_then(resolve_theme).is_err());
+
+    let big_file = pkg.join("assets/bg.png");
+    std::fs::write(&big_file, vec![0u8; 4 * 1024 * 1024 + 1]).unwrap();
+    assert!(!load_dir(&pkg).1.passed());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn m4_option_groups_toggle_and_select_apply_and_validate() {
+    let source = format!(
+        "{MINIMAL}\n\
+[[option_groups]]\n\
+id = 'three-line'\n\
+name = 'Three-line tables'\n\
+name_zh = '三线表'\n\
+default_enabled = false\n\
+[option_groups.elements.table]\n\
+style = 'horizontal'\n\
+inner_border_width = 0.0\n\
+\n\
+[[option_groups]]\n\
+id = 'heading-style'\n\
+name = 'Heading style'\n\
+name_zh = '标题风格'\n\
+default = 'boxed'\n\
+[[option_groups.choices]]\n\
+id = 'boxed'\n\
+name = 'Boxed'\n\
+[option_groups.choices.elements.h1]\n\
+badge = 'prefix'\n\
+badge_color = '$accent'\n\
+[option_groups.choices.layout]\n\
+card_shadow = 'none'\n\
+[[option_groups.choices]]\n\
+id = 'plain'\n\
+name = 'Plain'\n\
+[option_groups.choices.elements.h1]\n\
+badge = 'none'\n"
+    );
+    let theme = parse_manifest(&source).and_then(resolve_theme).unwrap();
+    assert_eq!(theme.options.groups().len(), 2);
+
+    // 默认值应生效（heading-style 默认为 boxed，three-line 默认为关闭）。
+    let defaulted = theme.customized_with_groups(None, None, None);
+    let dv = defaulted.light.as_ref().unwrap();
+    assert_eq!(dv.style.headings[0].badge, HeadingBadge::Prefix);
+    assert_eq!(dv.colors.heading_badge_colors[0], Some(dv.palette.accent));
+    assert_eq!(defaulted.layout.card_shadow, Some(CardShadow::None));
+    assert_eq!(dv.style.table_inner_border_width, 1.0);
+
+    // 显式覆盖开关和单选项。
+    let values = std::collections::BTreeMap::from([
+        ("three-line".to_owned(), "true".to_owned()),
+        ("heading-style".to_owned(), "plain".to_owned()),
+    ]);
+    let custom = theme.customized_with_groups(None, None, Some(&values));
+    let cv = custom.light.as_ref().unwrap();
+    assert_eq!(cv.style.table, TableStyle::Horizontal);
+    assert_eq!(cv.style.table_inner_border_width, 0.0);
+    assert_eq!(cv.style.headings[0].badge, HeadingBadge::None);
+
+    // 混用 choices 和 toggle 字段必须拒绝。
+    let bad_mix = format!(
+        "{MINIMAL}\n[[option_groups]]\nid = 'bad'\nname = 'Bad'\ndefault_enabled = true\n[[option_groups.choices]]\nid = 'a'\nname = 'A'\n"
+    );
+    assert!(parse_manifest(&bad_mix).and_then(resolve_theme).is_err());
+
+    // default 指向不存在的选项必须拒绝。
+    let bad_def = format!(
+        "{MINIMAL}\n[[option_groups]]\nid = 'bad'\nname = 'Bad'\ndefault = 'missing'\n[[option_groups.choices]]\nid = 'a'\nname = 'A'\n"
+    );
+    assert!(parse_manifest(&bad_def).and_then(resolve_theme).is_err());
+
+    // 超过 8 个选项组必须拒绝。
+    let too_many: String = (0..9)
+        .map(|i| {
+            format!("[[option_groups]]\nid = 'g{i}'\nname = 'G{i}'\ndefault_enabled = false\n")
+        })
+        .collect();
+    assert!(
+        parse_manifest(&format!("{MINIMAL}\n{too_many}"))
+            .and_then(resolve_theme)
+            .is_err()
+    );
 }

@@ -85,8 +85,37 @@ impl ThemeDraft {
                 tree_icons,
                 tree_row_height,
                 tabs_inside,
-                page_padding
+                page_padding,
+                control_radius,
+                tab_radius,
+                popup_radius,
+                selection_radius,
+                status_height,
+                card_border_width
             );
+            if let Some(density) = self.layout.density {
+                let name = match density {
+                    crate::ChromeDensity::Compact => "compact",
+                    crate::ChromeDensity::Comfortable => "comfortable",
+                    crate::ChromeDensity::Spacious => "spacious",
+                };
+                let _ = writeln!(out, "density = \"{name}\"");
+            }
+            if let Some(shadow) = self.layout.card_shadow {
+                let name = match shadow {
+                    crate::CardShadow::None => "none",
+                    crate::CardShadow::Subtle => "subtle",
+                    crate::CardShadow::Elevated => "elevated",
+                };
+                let _ = writeln!(out, "card_shadow = \"{name}\"");
+            }
+            if let Some(tab_style) = self.layout.tab_style {
+                let name = match tab_style {
+                    crate::ThemeTabStyle::Joined => "joined",
+                    crate::ThemeTabStyle::Pill => "pill",
+                };
+                let _ = writeln!(out, "tab_style = \"{name}\"");
+            }
         }
 
         let has_typo = [
@@ -99,6 +128,7 @@ impl ThemeDraft {
             &self.mono_font,
             &self.mono_cjk_font,
             &self.emphasis_font,
+            &self.math_font,
         ]
         .iter()
         .any(|l| !l.is_empty())
@@ -120,6 +150,7 @@ impl ThemeDraft {
                 ("mono_font", &self.mono_font),
                 ("mono_cjk_font", &self.mono_cjk_font),
                 ("emphasis_font", &self.emphasis_font),
+                ("math_font", &self.math_font),
             ] {
                 if list.len() == 1 {
                     let _ = writeln!(out, "{key} = {}", toml_string(&list[0]));
@@ -226,17 +257,29 @@ impl ThemeDraft {
             );
         }
 
-        if let Some(bg) = self.backdrop {
-            let [start, mid, end] = bg.stops.map(super::format_color);
+        if self.backdrop.is_some() || self.backdrop_image.is_some() {
             let _ = writeln!(out, "\n[{prefix}palette.backdrop]");
-            let _ = writeln!(out, "stops = [{start:?}, {mid:?}, {end:?}]");
-            let _ = writeln!(
-                out,
-                "angle = {}\nmiddle = {}\nreach = {}",
-                bg.angle, bg.middle, bg.reach
-            );
-            if let Some(glow) = bg.glow {
-                let _ = writeln!(out, "glow = {:?}", super::format_color(glow));
+            if let Some(bg) = self.backdrop {
+                let [start, mid, end] = bg.stops.map(super::format_color);
+                let _ = writeln!(out, "stops = [{start:?}, {mid:?}, {end:?}]");
+                let _ = writeln!(
+                    out,
+                    "angle = {}\nmiddle = {}\nreach = {}",
+                    bg.angle, bg.middle, bg.reach
+                );
+                if let Some(glow) = bg.glow {
+                    let _ = writeln!(out, "glow = {:?}", super::format_color(glow));
+                }
+            }
+            if let Some(img) = &self.backdrop_image {
+                let fit = match img.fit {
+                    crate::BackdropFit::Cover => "cover",
+                    crate::BackdropFit::Tile => "tile",
+                    crate::BackdropFit::Stretch => "stretch",
+                };
+                let _ = writeln!(out, "image = {}", toml_string(&img.src));
+                let _ = writeln!(out, "image_opacity = {}", img.opacity);
+                let _ = writeln!(out, "image_fit = \"{fit}\"");
             }
         }
         if !self.chrome.is_empty() {
@@ -246,10 +289,40 @@ impl ThemeDraft {
             }
         }
 
-        if !self.syntax.is_empty() {
+        if !self.syntax.is_empty() || !self.syntax_styles.is_empty() {
             let _ = writeln!(out, "\n[{prefix}syntax]");
-            for (k, v) in &self.syntax {
-                let _ = writeln!(out, "{k} = {}", toml_string(v));
+            let mut keys: std::collections::BTreeSet<&str> =
+                self.syntax.keys().map(String::as_str).collect();
+            for (idx, name) in crate::SyntaxOverrides::TOKEN_NAMES.iter().enumerate() {
+                let st = self.syntax_styles.style(idx);
+                if st.color.is_some() || st.bold || st.italic {
+                    keys.insert(name);
+                }
+            }
+            for k in keys {
+                let st = crate::SyntaxOverrides::index_of(k)
+                    .map(|idx| self.syntax_styles.style(idx))
+                    .unwrap_or_default();
+                let color_str = self
+                    .syntax
+                    .get(k)
+                    .cloned()
+                    .or_else(|| st.color.map(super::format_color));
+                if st.bold || st.italic {
+                    let mut parts = Vec::new();
+                    if let Some(c) = color_str {
+                        parts.push(format!("color = {}", toml_string(&c)));
+                    }
+                    if st.bold {
+                        parts.push("bold = true".to_owned());
+                    }
+                    if st.italic {
+                        parts.push("italic = true".to_owned());
+                    }
+                    let _ = writeln!(out, "{k} = {{ {} }}", parts.join(", "));
+                } else if let Some(c) = color_str {
+                    let _ = writeln!(out, "{k} = {}", toml_string(&c));
+                }
             }
         }
 
@@ -279,6 +352,9 @@ impl ThemeDraft {
                     out.truncate(start);
                 }
             };
+        let es = &self.extra_style;
+        let ec = &self.extra_colors;
+        let def = crate::TypesetStyle::BUILTIN;
         section("headings", &[("color", &self.headings_color)], &|out| {
             if let Some(v) = self.headings_weight {
                 let _ = writeln!(out, "weight = {v}");
@@ -297,9 +373,22 @@ impl ThemeDraft {
             }
         });
         for (i, h) in self.headings.iter().enumerate() {
+            let eh = &es.headings[i];
+            let dh = &def.headings[i];
+            let h_bg = ec.heading_bgs[i].map(super::format_color);
+            let h_border = ec.heading_borders[i].map(super::format_color);
+            let h_badge_c = ec.heading_badge_colors[i].map(super::format_color);
+            let h_badge_bg = ec.heading_badge_bgs[i].map(super::format_color);
             section(
                 &format!("h{}", i + 1),
-                &[("color", &h.color), ("rule_color", &h.rule_color)],
+                &[
+                    ("color", &h.color),
+                    ("rule_color", &h.rule_color),
+                    ("bg", &h_bg),
+                    ("border", &h_border),
+                    ("badge_color", &h_badge_c),
+                    ("badge_bg", &h_badge_bg),
+                ],
                 &|out| {
                     if let Some(v) = h.scale {
                         let _ = writeln!(out, "scale = {v:.3}");
@@ -325,9 +414,47 @@ impl ThemeDraft {
                     if let Some(r) = h.rule {
                         let _ = writeln!(out, "rule = {:?}", rule_str(r));
                     }
+                    if eh.font != dh.font {
+                        let _ = writeln!(out, "font = {:?}", heading_font_str(eh.font));
+                    }
+                    if let Some(v) = eh.letter_spacing {
+                        let _ = writeln!(out, "letter_spacing = {v:.3}");
+                    }
+                    if let Some(v) = eh.rule_width {
+                        let _ = writeln!(out, "rule_width = {v:.2}");
+                    }
+                    if eh.border_width != dh.border_width {
+                        let _ = writeln!(out, "border_width = {:.2}", eh.border_width);
+                    }
+                    if eh.radius != dh.radius {
+                        let _ = writeln!(out, "radius = {:.1}", eh.radius);
+                    }
+                    if eh.padding_x != dh.padding_x {
+                        let _ = writeln!(out, "padding_x = {:.2}", eh.padding_x);
+                    }
+                    if eh.padding_y != dh.padding_y {
+                        let _ = writeln!(out, "padding_y = {:.2}", eh.padding_y);
+                    }
+                    if eh.badge != dh.badge {
+                        let _ = writeln!(out, "badge = {:?}", heading_badge_str(eh.badge));
+                    }
+                    if let Some(v) = eh.badge_height {
+                        let _ = writeln!(out, "badge_height = {v:.2}");
+                    }
+                    if eh.badge_radius != dh.badge_radius {
+                        let _ = writeln!(out, "badge_radius = {:.1}", eh.badge_radius);
+                    }
                 },
             );
         }
+        section("paragraph", &[], &|out| {
+            if let Some(v) = es.first_line_indent {
+                let _ = writeln!(out, "first_line_indent = {v}");
+            }
+            if let Some(v) = es.focus_dim {
+                let _ = writeln!(out, "focus_dim = {v:.2}");
+            }
+        });
         section(
             "blockquote",
             &[
@@ -348,6 +475,18 @@ impl ThemeDraft {
                 if let Some(v) = self.blockquote.radius {
                     let _ = writeln!(out, "radius = {v:.1}");
                 }
+                if let Some(v) = es.quote_padding_x {
+                    let _ = writeln!(out, "padding_x = {v:.2}");
+                }
+                if let Some(v) = es.quote_padding_y {
+                    let _ = writeln!(out, "padding_y = {v:.2}");
+                }
+                if let Some(v) = es.quote_margin_top {
+                    let _ = writeln!(out, "margin_top = {v:.2}");
+                }
+                if let Some(v) = es.quote_margin_bottom {
+                    let _ = writeln!(out, "margin_bottom = {v:.2}");
+                }
             },
         );
         section(
@@ -364,13 +503,30 @@ impl ThemeDraft {
                 if let Some(v) = self.inline_code.radius {
                     let _ = writeln!(out, "radius = {v:.1}");
                 }
+                if es.inline_code_border_width != def.inline_code_border_width {
+                    let _ = writeln!(out, "border_width = {:.2}", es.inline_code_border_width);
+                }
+                if let Some(v) = es.inline_code_padding_x {
+                    let _ = writeln!(out, "padding_x = {v:.2}");
+                }
+                if let Some(v) = es.inline_code_padding_y {
+                    let _ = writeln!(out, "padding_y = {v:.2}");
+                }
             },
         );
+        let c_gutter = ec.code_gutter.map(super::format_color);
+        let c_gutter_div = ec.code_gutter_divider.map(super::format_color);
+        let c_lang = ec.code_lang.map(super::format_color);
+        let c_head = ec.code_header_bg.map(super::format_color);
         section(
             "code_block",
             &[
                 ("bg", &self.code_block.bg),
                 ("border", &self.code_block.border),
+                ("gutter_color", &c_gutter),
+                ("gutter_divider", &c_gutter_div),
+                ("lang_color", &c_lang),
+                ("header_bg", &c_head),
             ],
             &|out| {
                 if let Some(v) = self.code_block.style {
@@ -384,6 +540,31 @@ impl ThemeDraft {
                 }
                 if let Some(v) = self.code_block.radius {
                     let _ = writeln!(out, "radius = {v:.1}");
+                }
+                if es.code_border_width != def.code_border_width {
+                    let _ = writeln!(out, "border_width = {:.2}", es.code_border_width);
+                }
+                if es.code_letter_spacing != def.code_letter_spacing {
+                    let _ = writeln!(out, "letter_spacing = {:.3}", es.code_letter_spacing);
+                }
+                if let Some(v) = es.code_padding_x {
+                    let _ = writeln!(out, "padding_x = {v:.2}");
+                }
+                if let Some(v) = es.code_padding_y {
+                    let _ = writeln!(out, "padding_y = {v:.2}");
+                }
+                if let Some(v) = es.code_margin_top {
+                    let _ = writeln!(out, "margin_top = {v:.2}");
+                }
+                if let Some(v) = es.code_margin_bottom {
+                    let _ = writeln!(out, "margin_bottom = {v:.2}");
+                }
+                if es.code_header_style != def.code_header_style {
+                    let _ = writeln!(
+                        out,
+                        "header_style = {:?}",
+                        code_header_str(es.code_header_style)
+                    );
                 }
             },
         );
@@ -412,19 +593,128 @@ impl ThemeDraft {
                 if let Some(v) = self.table.radius {
                     let _ = writeln!(out, "radius = {v:.1}");
                 }
+                if es.table_font != def.table_font {
+                    let _ = writeln!(out, "font = {:?}", table_font_str(es.table_font));
+                }
+                if es.table_line_height != def.table_line_height {
+                    let _ = writeln!(out, "line_height = {:.2}", es.table_line_height);
+                }
+                if let Some(v) = es.table_padding_x {
+                    let _ = writeln!(out, "padding_x = {v:.2}");
+                }
+                if let Some(v) = es.table_header_weight {
+                    let _ = writeln!(out, "header_weight = {v}");
+                }
+                if es.table_outer_border_width != def.table_outer_border_width {
+                    let _ = writeln!(
+                        out,
+                        "outer_border_width = {:.2}",
+                        es.table_outer_border_width
+                    );
+                }
+                if es.table_header_border_width != def.table_header_border_width {
+                    let _ = writeln!(
+                        out,
+                        "header_border_width = {:.2}",
+                        es.table_header_border_width
+                    );
+                }
+                if es.table_inner_border_width != def.table_inner_border_width {
+                    let _ = writeln!(
+                        out,
+                        "inner_border_width = {:.2}",
+                        es.table_inner_border_width
+                    );
+                }
+                if let Some(v) = es.table_margin_top {
+                    let _ = writeln!(out, "margin_top = {v:.2}");
+                }
+                if let Some(v) = es.table_margin_bottom {
+                    let _ = writeln!(out, "margin_bottom = {v:.2}");
+                }
             },
         );
-        section("list", &[("color", &self.list.color)], &|out| {
-            if let Some(v) = self.list.bullet {
-                let _ = writeln!(out, "bullet = {:?}", bullet_str(v));
-            }
-            if let Some(v) = self.list.indent {
-                let _ = writeln!(out, "indent = {v:.2}");
-            }
-            if let Some(v) = self.list.gap {
-                let _ = writeln!(out, "gap = {v:.2}");
-            }
-        });
+        let l_ordered_c = ec.list_ordered_marker.map(super::format_color);
+        section(
+            "list",
+            &[("color", &self.list.color), ("ordered_color", &l_ordered_c)],
+            &|out| {
+                if let Some(bullets) = es.list_bullets {
+                    let items: Vec<_> = bullets
+                        .iter()
+                        .map(|b| format!("{:?}", bullet_str(*b)))
+                        .collect();
+                    let _ = writeln!(out, "bullets = [{}]", items.join(", "));
+                } else if let Some(v) = self.list.bullet {
+                    let _ = writeln!(out, "bullet = {:?}", bullet_str(v));
+                }
+                if let Some(v) = self.list.indent {
+                    let _ = writeln!(out, "indent = {v:.2}");
+                }
+                if let Some(v) = self.list.gap {
+                    let _ = writeln!(out, "gap = {v:.2}");
+                }
+                if es.list_bullet_size != def.list_bullet_size {
+                    let _ = writeln!(out, "bullet_size = {:.2}", es.list_bullet_size);
+                }
+                if let Some(v) = es.list_line_height {
+                    let _ = writeln!(out, "line_height = {v:.2}");
+                }
+                if let Some(v) = es.list_letter_spacing {
+                    let _ = writeln!(out, "letter_spacing = {v:.3}");
+                }
+                if let Some(v) = es.list_margin_top {
+                    let _ = writeln!(out, "margin_top = {v:.2}");
+                }
+                if let Some(v) = es.list_margin_bottom {
+                    let _ = writeln!(out, "margin_bottom = {v:.2}");
+                }
+                if es.list_ordered_font != def.list_ordered_font {
+                    let _ = writeln!(
+                        out,
+                        "ordered_font = {:?}",
+                        list_num_font_str(es.list_ordered_font)
+                    );
+                }
+                if let Some(v) = es.list_ordered_weight {
+                    let _ = writeln!(out, "ordered_weight = {v}");
+                }
+                if es.list_ordered_scale != def.list_ordered_scale {
+                    let _ = writeln!(out, "ordered_scale = {:.2}", es.list_ordered_scale);
+                }
+                if es.list_ordered_format != def.list_ordered_format {
+                    let _ = writeln!(
+                        out,
+                        "ordered_format = {:?}",
+                        list_num_fmt_str(es.list_ordered_format)
+                    );
+                }
+            },
+        );
+        let cb_border = ec.checkbox_border.map(super::format_color);
+        let cb_fill = ec.checkbox_fill.map(super::format_color);
+        let cb_check = ec.checkbox_check.map(super::format_color);
+        let cb_done = ec.checkbox_done_text.map(super::format_color);
+        section(
+            "checkbox",
+            &[
+                ("border", &cb_border),
+                ("fill", &cb_fill),
+                ("check_color", &cb_check),
+                ("done_color", &cb_done),
+            ],
+            &|out| {
+                if es.checkbox.size != def.checkbox.size {
+                    let _ = writeln!(out, "size = {:.2}", es.checkbox.size);
+                }
+                if es.checkbox.radius != def.checkbox.radius {
+                    let _ = writeln!(out, "radius = {:.1}", es.checkbox.radius);
+                }
+                if let Some(v) = es.checkbox.done_strike {
+                    let _ = writeln!(out, "done_strike = {v}");
+                }
+            },
+        );
         section("hr", &[("color", &self.hr.color)], &|out| {
             if let Some(v) = self.hr.height {
                 let _ = writeln!(out, "height = {v:.1}");
@@ -447,6 +737,10 @@ impl ThemeDraft {
                 let _ = writeln!(out, "underline = {label:?}");
             }
         });
+        let wl = ec.wikilink.map(super::format_color);
+        section("wikilink", &[("color", &wl)], &|_| {});
+        let sm = ec.syntax_marker.map(super::format_color);
+        section("syntax_marker", &[("color", &sm)], &|_| {});
         section("strong", &[("color", &self.strong.color)], &|out| {
             if let Some(v) = self.strong.weight {
                 let _ = writeln!(out, "weight = {v}");
@@ -460,8 +754,134 @@ impl ThemeDraft {
         section(
             "mark",
             &[("bg", &self.mark.bg), ("color", &self.mark.color)],
-            &|_| {},
+            &|out| {
+                if es.mark_radius != def.mark_radius {
+                    let _ = writeln!(out, "radius = {:.1}", es.mark_radius);
+                }
+                if let Some(v) = es.mark_padding_x {
+                    let _ = writeln!(out, "padding_x = {v:.2}");
+                }
+                if let Some(v) = es.mark_padding_y {
+                    let _ = writeln!(out, "padding_y = {v:.2}");
+                }
+            },
         );
+        let mc = &ec.mermaid;
+        let mm_colors: Vec<(&str, Option<String>)> = [
+            ("node_fill", mc.node_fill.map(super::format_color)),
+            ("node_border", mc.node_border.map(super::format_color)),
+            ("node_text", mc.node_text.map(super::format_color)),
+            ("head_fill", mc.head_fill.map(super::format_color)),
+            ("edge_color", mc.edge_color.map(super::format_color)),
+            (
+                "edge_label_color",
+                mc.edge_label_color.map(super::format_color),
+            ),
+            ("group_fill", mc.group_fill.map(super::format_color)),
+            ("group_border", mc.group_border.map(super::format_color)),
+            ("group_title", mc.group_title.map(super::format_color)),
+            ("note_fill", mc.note_fill.map(super::format_color)),
+            ("note_border", mc.note_border.map(super::format_color)),
+        ]
+        .into_iter()
+        .collect();
+        let mm_ink_refs: Vec<(&str, &Option<String>)> =
+            mm_colors.iter().map(|(k, v)| (*k, v)).collect();
+        let mt_c = ec.math.color.map(super::format_color);
+        let mt_bg = ec.math.bg.map(super::format_color);
+        let mt_bd = ec.math.border.map(super::format_color);
+        section(
+            "math",
+            &[("color", &mt_c), ("bg", &mt_bg), ("border", &mt_bd)],
+            &|out| {
+                let m = &es.math;
+                let dm = &def.math;
+                if m.scale != dm.scale {
+                    let _ = writeln!(out, "scale = {:.2}", m.scale);
+                }
+                if m.rule_thickness != dm.rule_thickness {
+                    let _ = writeln!(out, "rule_thickness = {:.3}", m.rule_thickness);
+                }
+                if let Some(a) = m.align {
+                    let _ = writeln!(
+                        out,
+                        "align = {:?}",
+                        match a {
+                            crate::MathAlign::Center => "center",
+                            crate::MathAlign::Left => "left",
+                        }
+                    );
+                }
+                if m.border_width != dm.border_width {
+                    let _ = writeln!(out, "border_width = {:.2}", m.border_width);
+                }
+                if m.radius != dm.radius {
+                    let _ = writeln!(out, "radius = {:.1}", m.radius);
+                }
+                if m.padding_x != dm.padding_x {
+                    let _ = writeln!(out, "padding_x = {:.2}", m.padding_x);
+                }
+                if m.padding_y != dm.padding_y {
+                    let _ = writeln!(out, "padding_y = {:.2}", m.padding_y);
+                }
+                if let Some(v) = m.margin_top {
+                    let _ = writeln!(out, "margin_top = {v:.2}");
+                }
+                if let Some(v) = m.margin_bottom {
+                    let _ = writeln!(out, "margin_bottom = {v:.2}");
+                }
+            },
+        );
+        section("mermaid", &mm_ink_refs, &|out| {
+            let m = &es.mermaid;
+            let dm = &def.mermaid;
+            if m.preset != dm.preset {
+                let _ = writeln!(out, "style = {:?}", mermaid_preset_str(m.preset));
+            }
+            if m.font_scale != dm.font_scale {
+                let _ = writeln!(out, "font_scale = {:.3}", m.font_scale);
+            }
+            if m.node_radius != dm.node_radius {
+                let _ = writeln!(out, "node_radius = {:.1}", m.node_radius);
+            }
+            if m.round_radius != dm.round_radius {
+                let _ = writeln!(out, "round_radius = {:.1}", m.round_radius);
+            }
+            if m.group_radius != dm.group_radius {
+                let _ = writeln!(out, "group_radius = {:.1}", m.group_radius);
+            }
+            if m.edge_width != dm.edge_width {
+                let _ = writeln!(out, "edge_width = {:.2}", m.edge_width);
+            }
+            if m.edge_thick != dm.edge_thick {
+                let _ = writeln!(out, "edge_thick = {:.2}", m.edge_thick);
+            }
+            if let Some(v) = m.margin_top {
+                let _ = writeln!(out, "margin_top = {v:.2}");
+            }
+            if let Some(v) = m.margin_bottom {
+                let _ = writeln!(out, "margin_bottom = {v:.2}");
+            }
+        });
+        // `mermaid.palette` 和 `alerts` 在闭包结束后写入，避免与 `section` 争用 `out`。
+        if colors {
+            let pal = mc.custom_palette();
+            if !pal.is_empty() {
+                let items: Vec<_> = pal
+                    .iter()
+                    .map(|c| toml_string(&super::format_color(*c)))
+                    .collect();
+                let header = format!("\n[{prefix}elements.mermaid]\n");
+                if let Some(pos) = out.rfind(&header) {
+                    let line_end = out[pos + header.len()..]
+                        .find("\n[")
+                        .map_or(out.len(), |rel| pos + header.len() + rel);
+                    out.insert_str(line_end, &format!("palette = [{}]\n", items.join(", ")));
+                } else {
+                    let _ = writeln!(out, "{header}palette = [{}]", items.join(", "));
+                }
+            }
+        }
         if colors && self.alerts.iter().any(Option::is_some) {
             let _ = writeln!(out, "\n[{prefix}elements.alerts]");
             for (key, value) in ALERT_KEYS.iter().zip(&self.alerts) {
@@ -532,5 +952,65 @@ fn bullet_str(b: ListBullet) -> &'static str {
         ListBullet::Dash => "dash",
         ListBullet::Square => "square",
         ListBullet::Twin => "twin",
+        ListBullet::Ring => "ring",
+        ListBullet::Diamond => "diamond",
+        ListBullet::None => "none",
+    }
+}
+
+fn heading_font_str(f: crate::HeadingFont) -> &'static str {
+    match f {
+        crate::HeadingFont::Heading => "heading",
+        crate::HeadingFont::Body => "body",
+        crate::HeadingFont::Mono => "mono",
+    }
+}
+
+fn heading_badge_str(b: crate::HeadingBadge) -> &'static str {
+    match b {
+        crate::HeadingBadge::None => "none",
+        crate::HeadingBadge::Prefix => "prefix",
+        crate::HeadingBadge::Gutter => "gutter",
+    }
+}
+
+fn code_header_str(h: crate::CodeHeaderStyle) -> &'static str {
+    match h {
+        crate::CodeHeaderStyle::Default => "default",
+        crate::CodeHeaderStyle::None => "none",
+        crate::CodeHeaderStyle::Label => "label",
+        crate::CodeHeaderStyle::Bar => "bar",
+        crate::CodeHeaderStyle::MacDots => "mac_dots",
+    }
+}
+
+fn table_font_str(f: crate::TableFont) -> &'static str {
+    match f {
+        crate::TableFont::Body => "body",
+        crate::TableFont::Mono => "mono",
+    }
+}
+
+fn list_num_font_str(f: crate::ListNumberFont) -> &'static str {
+    match f {
+        crate::ListNumberFont::Body => "body",
+        crate::ListNumberFont::Mono => "mono",
+        crate::ListNumberFont::Heading => "heading",
+    }
+}
+
+fn list_num_fmt_str(f: crate::ListNumberFormat) -> &'static str {
+    match f {
+        crate::ListNumberFormat::Dot => "dot",
+        crate::ListNumberFormat::Paren => "paren",
+        crate::ListNumberFormat::ZeroPad => "zero_pad",
+    }
+}
+
+fn mermaid_preset_str(p: crate::MermaidPreset) -> &'static str {
+    match p {
+        crate::MermaidPreset::Clean => "clean",
+        crate::MermaidPreset::Outline => "outline",
+        crate::MermaidPreset::Filled => "filled",
     }
 }

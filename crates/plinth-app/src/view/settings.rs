@@ -747,8 +747,11 @@ fn draw_row(
         // 未悬停时也预留按钮宽度，避免鼠标移入后长标题突然重新截断。
         row.preview.map_or(room, |r| r.x - x - 4.0).max(0.0)
     };
-    let label =
-        widgets::truncate_medium_end(frame, row.setting.label(), app.fonts.ui, max_label_width);
+    let title_text = match row.setting {
+        Setting::ThemeGroup { index, .. } => app.theme_group_title(index),
+        other => other.label(),
+    };
+    let label = widgets::truncate_medium_end(frame, title_text, app.fonts.ui, max_label_width);
     // 字体名无法识别时，用红色小字写在输入框左侧。
     let error = match &app.settings.error {
         Some((setting, error)) if *setting == row.setting => Some(error.clone()),

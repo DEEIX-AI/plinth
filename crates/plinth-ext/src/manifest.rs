@@ -108,6 +108,9 @@ pub struct Contributes {
     /// L0：随包提供的子主题目录列表（每个目录下含 `theme.toml`）。
     #[serde(default)]
     pub themes: Vec<String>,
+    /// L0：随包提供的声明式样式覆盖层 TOML 文件列表。
+    #[serde(default)]
+    pub style_overlays: Vec<String>,
     /// L0：界面多语言翻译包（Fluent `.ftl` 目录）。
     #[serde(default)]
     pub localizations: Vec<LocalizationContribution>,

@@ -185,6 +185,7 @@ impl Plan {
             tree_icons: Some(true),
             tabs_inside: Some(true),
             page_padding: Some(padding),
+            ..ThemeLayout::default()
         };
         let dark = draft.dark;
         // 柔光用相邻色相。正文和弹层仍使用不透明的纯色底。

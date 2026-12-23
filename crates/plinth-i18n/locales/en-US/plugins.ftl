@@ -237,6 +237,7 @@ plugin-remove = Remove
 plugin-manager = Manage Extensions
 plugin-asset-icons = File icons
 plugin-asset-themes = Color themes
+plugin-asset-style-overlays = Style overlays
 plugin-asset-snippets = Snippets
 plugin-unsupported-resource = Unsupported in resource mode: { $field }.
 plugin-resource-mode = Install themes, file icons, languages and Markdown snippets. Extensions cannot run programs in this build.

@@ -253,6 +253,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
             )
         };
         let token = |kind| p.token(kind);
+        let token_style = |kind| p.token_style(kind);
         let input = LayoutInput {
             paragraph_starts: &[],
             rope: None,
@@ -263,6 +264,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
             style: &style,
             dark: p.dark,
             token: &token,
+            token_style: Some(&token_style),
             images: &images,
             image_path: &image_path,
             memo: &mut memo,
@@ -328,6 +330,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
             )
         };
         let token = |kind| p.token(kind);
+        let token_style = |kind| p.token_style(kind);
         let input = LayoutInput {
             paragraph_starts: &[],
             rope: None,
@@ -338,6 +341,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
             style: &style,
             dark: p.dark,
             token: &token,
+            token_style: Some(&token_style),
             images: &images,
             image_path: &image_path,
             memo: &mut memo,
@@ -622,24 +626,27 @@ fn draw_slice(
 }
 
 fn draw_check(frame: &mut Frame<'_>, p: &Palette, r: Rect, checked: bool, clip: Rect) {
+    let radius = p.checkbox_style.radius.min(r.w * 0.5);
+    let (border, fill, check) = p.checkbox_colors;
     if checked {
-        frame.rect_clipped(r, p.accent, 3.0, clip);
+        frame.rect_clipped(r, fill.unwrap_or(p.accent), radius, clip);
         let (x, y, w, h) = (r.x, r.y, r.w, r.h);
         let mark = [
             Stroke::Line(x + w * 0.26, y + h * 0.52, x + w * 0.43, y + h * 0.69),
             Stroke::Line(x + w * 0.43, y + h * 0.69, x + w * 0.75, y + h * 0.33),
         ];
-        frame.stroke(&mark, 1.5, p.text_on_accent, clip);
+        frame.stroke(&mark, 1.5, check.unwrap_or(p.text_on_accent), clip);
     } else {
+        let stroke_c = border.unwrap_or(Color {
+            a: 0.6,
+            ..p.text_muted
+        });
+        frame.rect_clipped(r, stroke_c, radius, clip);
         frame.rect_clipped(
-            r,
-            Color {
-                a: 0.6,
-                ..p.text_muted
-            },
-            3.0,
+            r.inset(1.0, 1.0),
+            p.editor_bg,
+            (radius - 1.0).max(0.0),
             clip,
         );
-        frame.rect_clipped(r.inset(1.0, 1.0), p.editor_bg, 2.0, clip);
     }
 }

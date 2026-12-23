@@ -1225,6 +1225,7 @@ impl App {
                 plinth_config::OptionAsMeta::ALL.get(i) == Some(&current)
             }
             MenuCommand::ThemeOption(kind, index) => self.theme_option_index(kind) == index,
+            MenuCommand::ThemeGroup(group, index) => self.theme_group_choice_index(group) == index,
             MenuCommand::ThemeBuiltin(i) => {
                 let dark = matches!(
                     self.overlays.context_menu.as_ref().map(|m| &m.target),

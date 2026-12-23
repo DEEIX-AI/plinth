@@ -33,6 +33,7 @@ impl App {
             || old.theme_colors != new.theme_colors
             || old.theme_colorways != new.theme_colorways
             || old.theme_rhythms != new.theme_rhythms
+            || old.theme_options != new.theme_options
             || old.ui_accent_color != new.ui_accent_color;
         let tab_width = (old.tab_width != new.tab_width)
             .then_some(new.tab_width)

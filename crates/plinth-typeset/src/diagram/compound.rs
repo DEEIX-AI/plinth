@@ -1,8 +1,6 @@
 //! 有独立方向或被连线引用的子图由内向外排。外图只为整个框分配一次空间，
 //! 保留各成员的局部坐标，让指向成员的连线仍能穿过框抵达真实节点。
-use super::{
-    Cx, Dir, Edge, Flow, GROUP_RADIUS, Item, Look, Plan, Point, Rect, Shape, clip, outline,
-};
+use super::{Cx, Dir, Edge, Flow, Item, Look, Plan, Point, Rect, Shape, clip, outline};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -355,9 +353,9 @@ impl Cx<'_, '_> {
                     Item::Fill {
                         rect: r,
                         color: look.group_fill,
-                        radius: GROUP_RADIUS,
+                        radius: look.group_radius,
                     },
-                    Item::path(outline(r, GROUP_RADIUS), 1., look.group_border),
+                    Item::path(outline(r, look.group_radius), 1., look.group_border),
                 ],
             );
             self.put_label(

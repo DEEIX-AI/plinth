@@ -600,6 +600,37 @@ fn notebook_theme_slash_and_palette_selection() {
 }
 
 #[test]
+fn style_overlays_apply_to_active_theme_and_restore_when_cleared() {
+    let mut app = blank_app(false);
+    let original_line_height = app.theme_variant().style.line_height;
+    let overlay = plinth_theme::parse_style_overlay(
+        r#"
+schema_version = 1
+id = "example.wide-leading"
+name = "Wide Leading"
+
+[typography]
+line_height = 2.15
+
+[elements.blockquote]
+bar_color = "$accent"
+"#,
+    )
+    .unwrap();
+    app.themes.set_style_overlays(vec![overlay]);
+    app.apply_theme(plinth_config::ThemeChoice::Light);
+    assert_eq!(app.theme_variant().style.line_height, 2.15);
+    assert_eq!(
+        app.theme_variant().colors.quote_bar,
+        Some(app.theme_variant().palette.accent)
+    );
+
+    app.themes.set_style_overlays(Vec::new());
+    app.apply_theme(plinth_config::ThemeChoice::Light);
+    assert_eq!(app.theme_variant().style.line_height, original_line_height);
+}
+
+#[test]
 #[ignore = "requires prettier on PATH"]
 fn prettier_accepts_file_paths_with_spaces() {
     let (mut app, dir) = setup("plugin-prettier", &example("format-markdown"));

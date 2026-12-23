@@ -673,6 +673,8 @@ pub struct Cx<'a, 'f> {
     pub letter_spacing: f32,
     /// 返回语法标记对应的颜色，用于代码的高亮。
     pub token: &'a dyn Fn(TokenKind) -> Color,
+    /// 可选的完整语法样式回调（颜色 + 粗体/斜体）；为空时回退到 [`Self::token`]。
+    pub token_style: Option<&'a dyn Fn(TokenKind) -> (Color, Faux)>,
     /// 编辑区的底色，图的填充色由它与强调色混合得到。
     pub surface: Color,
     /// 强调色。
@@ -734,6 +736,8 @@ pub struct Env {
     pub strike: bool,
     /// 是否允许顶层纯文本段落使用首行缩进（进入容器或脚注时置 `false`）。
     pub allow_first_line_indent: bool,
+    /// 是否处于列表项内（决定是否应用列表独立行高与字间距）。
+    pub in_list: bool,
 }
 
 /// 一段行内文字的样式。
@@ -750,6 +754,8 @@ struct Para {
     color: Color,
     /// 行高与字号之比。
     line: f32,
+    /// 独立字间距（em）；为空时继承 [`Cx::letter_spacing`]。
+    letter_spacing: Option<f32>,
     align: Align,
     /// 正文段落允许跨行选择断点。其他容器按各自的可用宽度逐行折行。
     prose: bool,
@@ -871,8 +877,17 @@ impl Cx<'_, '_> {
         env: Env,
         out: &mut Out,
     ) -> Flow {
-        let mode = if checked && out.options.task_strikethrough {
-            BlockMode::Checked
+        let done_strike = self
+            .style
+            .checkbox
+            .done_strike
+            .unwrap_or(out.options.task_strikethrough);
+        let mode = if checked {
+            if done_strike {
+                BlockMode::Checked
+            } else {
+                BlockMode::Normal
+            }
         } else {
             BlockMode::Normal
         };
@@ -925,7 +940,11 @@ impl Cx<'_, '_> {
                 }
                 (BlockMode::Checked, Block::Paragraph(_)) if index == 0 => {
                     let checked = Env {
-                        color: self.colors.muted,
+                        color: self
+                            .colors
+                            .elements
+                            .checkbox_done_text
+                            .unwrap_or(self.colors.muted),
                         strike: true,
                         ..env
                     };
@@ -1160,6 +1179,97 @@ impl Cx<'_, '_> {
         }
     }
 
+    /// 格式化有序列表序号文本。
+    pub(crate) fn format_ordered_marker(index: u64, fmt: plinth_theme::ListNumberFormat) -> String {
+        match fmt {
+            plinth_theme::ListNumberFormat::Dot => format!("{index}."),
+            plinth_theme::ListNumberFormat::Paren => format!("{index})"),
+            plinth_theme::ListNumberFormat::ZeroPad => format!("{index:02}."),
+        }
+    }
+
+    /// 按主题配置生成有序列表序号绘制项（供 `Cx::list` 与 `patch_list` 共用）。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn ordered_marker_item(
+        &mut self,
+        index: u64,
+        edge: f32,
+        rtl: bool,
+        y: f32,
+        baseline: Option<f32>,
+        fallback_color: Color,
+    ) -> Item {
+        let marker = Self::format_ordered_marker(index, self.style.list_ordered_format);
+        let font = match self.style.list_ordered_font {
+            plinth_theme::ListNumberFont::Body => FontKind::Body,
+            plinth_theme::ListNumberFont::Mono => FontKind::Mono,
+            plinth_theme::ListNumberFont::Heading => FontKind::Heading,
+        };
+        let size = self.base * self.style.list_ordered_scale;
+        let weight = self.style.list_ordered_weight;
+        let faux = Faux {
+            bold: weight.is_some_and(|w| w >= 600),
+            italic: false,
+            weight,
+        };
+        let color = self
+            .colors
+            .elements
+            .list_ordered_marker
+            .or(self.colors.elements.list_marker)
+            .unwrap_or(fallback_color);
+        let baseline = baseline.unwrap_or_else(|| y + self.body_line().above);
+        let gap = self.base * 0.35;
+        let width = self.frame.measure(font, size, &marker);
+        Item::Text {
+            x: if rtl { edge + gap } else { edge - gap - width },
+            baseline,
+            text: marker.into(),
+            font,
+            faux,
+            size,
+            color,
+            span: None,
+        }
+    }
+
+    /// 按主题配置计算任务列表复选框矩形（供 `Cx::list` 与 `patch_list` 共用）。
+    pub(crate) fn checkbox_rect(
+        &self,
+        marker_edge: f32,
+        rtl: bool,
+        top: f32,
+        baseline: Option<f32>,
+    ) -> Rect {
+        let base = self.base;
+        let size = (base * self.style.checkbox.size).round();
+        let line_mid = baseline.map_or(top + base * 0.75, |b| b - base * 0.35);
+        let check_x = if rtl {
+            marker_edge + base * 0.55
+        } else {
+            marker_edge - size - base * 0.55
+        };
+        Rect::new(check_x, line_mid - size / 2.0, size, size)
+    }
+
+    /// 计算列表内容缩进；有序列表会为最大序号预留足够宽度，避免零填充或等宽序号被左裁剪。
+    pub(crate) fn list_indent(&mut self, start: Option<u64>, len: usize) -> f32 {
+        let base_indent = self.base * self.style.list_indent.unwrap_or(1.5);
+        let Some(first) = start else {
+            return base_indent;
+        };
+        let last = first.saturating_add(len.saturating_sub(1) as u64);
+        let marker = Self::format_ordered_marker(last, self.style.list_ordered_format);
+        let font = match self.style.list_ordered_font {
+            plinth_theme::ListNumberFont::Body => FontKind::Body,
+            plinth_theme::ListNumberFont::Mono => FontKind::Mono,
+            plinth_theme::ListNumberFont::Heading => FontKind::Heading,
+        };
+        let size = self.base * self.style.list_ordered_scale;
+        let width = self.frame.measure(font, size, &marker);
+        base_indent.max(width + self.base * 0.45)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn list(
         &mut self,
@@ -1173,9 +1283,8 @@ impl Cx<'_, '_> {
     ) -> Flow {
         let base = self.base;
         let rtl = self.text_direction == TextDirection::Rtl;
-        let indent = base * self.style.list_indent.unwrap_or(1.5);
+        let indent = self.list_indent(start, items.len());
         let list_gap = self.style.list_gap.unwrap_or(self.paragraph_gap);
-        let marker_color = self.colors.elements.list_marker.unwrap_or(env.color);
         let content_x = if rtl { x } else { x + indent };
         let marker_edge = if rtl { x + width - indent } else { content_x };
         let room = (width - indent).max(1.0);
@@ -1183,6 +1292,7 @@ impl Cx<'_, '_> {
             depth: env.depth + 1,
             strike: false,
             allow_first_line_indent: false,
+            in_list: true,
             ..env
         };
         let record = env.depth == 0
@@ -1241,28 +1351,21 @@ impl Cx<'_, '_> {
             match (item.task, start) {
                 _ if item.bare || raw_shows_marker => {}
                 (Some(checked), _) => {
-                    let size = (base * 0.85).round();
-                    let line_mid = baseline.map_or(top + base * 0.75, |b| b - base * 0.35);
-                    let check_x = if rtl {
-                        marker_edge + base * 0.55
-                    } else {
-                        marker_edge - size - base * 0.55
-                    };
+                    let rect = self.checkbox_rect(marker_edge, rtl, top, baseline);
                     out.items.push(Item::Check {
-                        rect: Rect::new(check_x, line_mid - size / 2.0, size, size),
+                        rect,
                         checked,
                         source: u32::try_from(item.task_source).unwrap_or(u32::MAX),
                     });
                 }
                 (None, Some(start)) => {
-                    let marker = format!("{}.", start + i as u64);
-                    out.items.push(self.marker(
-                        &marker,
+                    out.items.push(self.ordered_marker_item(
+                        start + i as u64,
                         marker_edge,
                         rtl,
                         top,
                         baseline,
-                        marker_color,
+                        env.color,
                     ));
                 }
                 (None, None) => self.bullet(marker_edge, rtl, top, baseline, env, &mut out.items),
@@ -1560,6 +1663,30 @@ pub fn themed_margins(
     match block {
         Block::Paragraph(_) if tight => (base * paragraph_gap, 0.0),
         Block::List(..) if tight => (base * list_gap, 0.0),
+        Block::List(..) => (
+            base * style.list_margin_top.unwrap_or(0.0),
+            base * style.list_margin_bottom.unwrap_or(paragraph_gap),
+        ),
+        Block::Quote(..) if !tight => (
+            base * style.quote_margin_top.unwrap_or(0.0),
+            base * style.quote_margin_bottom.unwrap_or(paragraph_gap),
+        ),
+        Block::Code { lang, .. } if !tight && lang == "mermaid" => (
+            base * style.mermaid.margin_top.unwrap_or(0.0),
+            base * style.mermaid.margin_bottom.unwrap_or(paragraph_gap),
+        ),
+        Block::Code { .. } if !tight => (
+            base * style.code_margin_top.unwrap_or(0.0),
+            base * style.code_margin_bottom.unwrap_or(paragraph_gap),
+        ),
+        Block::Table(..) if !tight => (
+            base * style.table_margin_top.unwrap_or(0.0),
+            base * style.table_margin_bottom.unwrap_or(paragraph_gap),
+        ),
+        Block::Math(..) if !tight => (
+            base * style.math.margin_top.unwrap_or(0.0),
+            base * style.math.margin_bottom.unwrap_or(paragraph_gap),
+        ),
         Block::Heading(level, ..) => {
             let level = usize::from(*level).clamp(1, 6);
             let heading = style.headings[level - 1];

@@ -4,7 +4,7 @@ use plinth_markdown::mermaid::Packet;
 use plinth_render::{Rect, Stroke};
 
 use super::super::{Cx, Item};
-use super::{Look, bounds, mix, palette};
+use super::{Look, bounds, mix};
 
 /// 报文每行固定 32 bit。
 const ROW_BITS: u32 = 32;
@@ -51,7 +51,7 @@ impl Cx<'_, '_> {
                 continue;
             }
             let field_end = field.end.min(MAX_BIT);
-            let color = palette(idx);
+            let color = look.palette(idx);
             let bg = mix(look.fill, color, if look.dark { 0.14 } else { 0.08 });
             let border = mix(look.border, color, 0.35);
 

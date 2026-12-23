@@ -346,8 +346,10 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
     app.hits.clear();
     let layout = app.layout;
-    if let Some(bg) = app.theme_variant().backdrop {
-        backdrop::paint(app, frame, bg);
+    let has_backdrop =
+        app.theme_variant().backdrop.is_some() || app.theme_variant().backdrop_image.is_some();
+    if has_backdrop {
+        backdrop::paint(app, frame, app.theme_variant().backdrop);
     } else if app.sidebar_vibrancy_active() {
         let tint = sidebar_vibrancy_tint(app);
         if layout.card.w > 0.0 && layout.card.h > 0.0 {
@@ -658,20 +660,47 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool) {
 pub(in crate::view) fn floating_card_shadows(
     dark: bool,
     share: f32,
+    preset: plinth_theme::CardShadow,
 ) -> [plinth_render::ShadowLayer; 2] {
     let black = Color::hex(0x000000);
-    [
-        plinth_render::ShadowLayer {
-            blur: 1.5,
-            offset_y: 0.0,
-            color: black.alpha((if dark { 0.18 } else { 0.024 }) * share),
-        },
-        plinth_render::ShadowLayer {
-            blur: 4.5,
-            offset_y: 0.5,
-            color: black.alpha((if dark { 0.14 } else { 0.018 }) * share),
-        },
-    ]
+    match preset {
+        plinth_theme::CardShadow::None => [
+            plinth_render::ShadowLayer {
+                blur: 0.0,
+                offset_y: 0.0,
+                color: black.alpha(0.0),
+            },
+            plinth_render::ShadowLayer {
+                blur: 0.0,
+                offset_y: 0.0,
+                color: black.alpha(0.0),
+            },
+        ],
+        plinth_theme::CardShadow::Subtle => [
+            plinth_render::ShadowLayer {
+                blur: 1.5,
+                offset_y: 0.0,
+                color: black.alpha((if dark { 0.18 } else { 0.024 }) * share),
+            },
+            plinth_render::ShadowLayer {
+                blur: 4.5,
+                offset_y: 0.5,
+                color: black.alpha((if dark { 0.14 } else { 0.018 }) * share),
+            },
+        ],
+        plinth_theme::CardShadow::Elevated => [
+            plinth_render::ShadowLayer {
+                blur: 3.0,
+                offset_y: 1.0,
+                color: black.alpha((if dark { 0.28 } else { 0.06 }) * share),
+            },
+            plinth_render::ShadowLayer {
+                blur: 10.0,
+                offset_y: 3.0,
+                color: black.alpha((if dark { 0.22 } else { 0.05 }) * share),
+            },
+        ],
+    }
 }
 
 /// 修整写作工作区浮起卡片：四角修成圆角，并用外侧柔和投影包裹卡片（连体标签模式下连续
@@ -733,20 +762,21 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
             let x1 = hit.tab.right().min(app.tabs.view.right());
             (x1 - x0 > 4.0).then(|| plinth_render::JoinedTab {
                 rect: Rect::new(x0, hit.tab.y, x1 - x0, (card.y - hit.tab.y).max(hit.tab.h)),
-                top_radius: workspace::top_bar::TAB_TOP_RADIUS,
+                top_radius: app.palette.tab_radius,
                 flare_radius: workspace::top_bar::TAB_FLARE_RADIUS,
             })
         })
     } else {
         None
     };
-    let shadows = floating_card_shadows(app.palette.dark, share);
+    let shadows = floating_card_shadows(app.palette.dark, share, app.palette.card_shadow);
     let border = if joined_tabs {
         app.palette.floating_card_border()
     } else {
         let base = app.palette.floating_card_border();
         base.alpha(base.a * share)
     };
+    let border_width = app.palette.card_border_width;
     frame.within(app.layout.window, |frame| {
         if let Some(gradient) = app.theme_variant().backdrop {
             let win = app.layout.window;
@@ -768,7 +798,15 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
         } else {
             frame.finish_card(card, radius, bg, joined, &shadows);
         }
-        draw_card_outline(frame, app.layout.window, card, radius, joined, border);
+        draw_card_outline(
+            frame,
+            app.layout.window,
+            card,
+            radius,
+            joined,
+            border,
+            border_width,
+        );
     });
 }
 
@@ -779,8 +817,9 @@ fn draw_card_outline(
     radius: f32,
     joined: Option<plinth_render::JoinedTab>,
     border: Color,
+    stroke_w: f32,
 ) {
-    if border.a <= 0.001 || card.w <= 2.0 || card.h <= 2.0 {
+    if border.a <= 0.001 || stroke_w <= 0.01 || card.w <= 2.0 || card.h <= 2.0 {
         return;
     }
     let r = radius.min(card.w * 0.5).min(card.h * 0.5);
@@ -795,7 +834,7 @@ fn draw_card_outline(
         ),
         Stroke::Arc(card.right() - r, card.bottom() - r, r + 0.5, 0.0, FRAC_PI_2),
     ];
-    frame.stroke(&bottom_shapes, 1.0, border, clip);
+    frame.stroke(&bottom_shapes, stroke_w, border, clip);
 
     let Some(jt) = joined else {
         let rest = [
@@ -810,7 +849,7 @@ fn draw_card_outline(
                 card.bottom() - r,
             ),
         ];
-        frame.stroke(&rest, 1.0, border, clip);
+        frame.stroke(&rest, stroke_w, border, clip);
         return;
     };
 
@@ -822,7 +861,7 @@ fn draw_card_outline(
     let side_bottom = (card.y - fr).max(tab.y + tr);
 
     if flush_left {
-        frame.stroke(&[left_edge(tab.y + tr)], 1.0, border, clip);
+        frame.stroke(&[left_edge(tab.y + tr)], stroke_w, border, clip);
     } else {
         let mut left_shapes = vec![
             left_edge(card.y + r),
@@ -850,7 +889,7 @@ fn draw_card_outline(
                 tab.y + tr,
             ));
         }
-        frame.stroke(&left_shapes, 1.0, border, clip);
+        frame.stroke(&left_shapes, stroke_w, border, clip);
     }
 
     if flush_right {
@@ -861,7 +900,7 @@ fn draw_card_outline(
                 card.right() + 0.5,
                 card.bottom() - r,
             )],
-            1.0,
+            stroke_w,
             border,
             clip,
         );
@@ -897,7 +936,7 @@ fn draw_card_outline(
                 side_bottom,
             ));
         }
-        frame.stroke(&right_shapes, 1.0, border, clip);
+        frame.stroke(&right_shapes, stroke_w, border, clip);
     }
 
     let tab_x = if flush_left { card.x } else { tab.x };

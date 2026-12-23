@@ -40,7 +40,11 @@ impl Cx<'_, '_> {
         width: f32,
         out: &mut Out,
     ) -> Flow {
-        let pad = self.base;
+        let pad_x = self
+            .style
+            .code_padding_x
+            .map_or(self.base, |em| (self.base * em).round());
+        let pad_y_override = self.style.code_padding_y.map(|em| (self.base * em).round());
         let size = self.base * self.style.code_scale;
         let line_h = (size * self.style.code_line_height).round();
         let m = self.frame.metrics(FontKind::Mono, size);
@@ -51,14 +55,32 @@ impl Cx<'_, '_> {
             false => 0.0,
         };
         let wrap = out.options.code_word_wrap;
-        let code_x = x + pad + gutter;
-        let room = (width - pad * 2.0 - gutter).max(size);
-        let label_info =
-            (out.options.code_toolbar && fence.is_some() && !lang.is_empty()).then(|| {
-                let label_size = (size * 0.9).round().max(10.0);
-                let label_w = self.frame.measure(FontKind::Mono, label_size, lang);
-                (label_size, label_w)
-            });
+        let code_x = x + pad_x + gutter;
+        let room = (width - pad_x * 2.0 - gutter).max(size);
+        let header_style = self.style.code_header_style;
+        let has_bar_header = matches!(
+            header_style,
+            plinth_theme::CodeHeaderStyle::Bar | plinth_theme::CodeHeaderStyle::MacDots
+        );
+        let header_h = if has_bar_header {
+            (self.base * 1.75).round()
+        } else {
+            0.0
+        };
+        let show_lang = match header_style {
+            plinth_theme::CodeHeaderStyle::None => false,
+            plinth_theme::CodeHeaderStyle::Default | plinth_theme::CodeHeaderStyle::Label => {
+                out.options.code_toolbar && fence.is_some() && !lang.is_empty()
+            }
+            plinth_theme::CodeHeaderStyle::Bar | plinth_theme::CodeHeaderStyle::MacDots => {
+                !lang.is_empty()
+            }
+        };
+        let label_info = show_lang.then(|| {
+            let label_size = (size * 0.9).round().max(10.0);
+            let label_w = self.frame.measure(FontKind::Mono, label_size, lang);
+            (label_size, label_w)
+        });
         let language = plinth_syntax::resolve_fence(lang);
         let mut state = plinth_syntax::LineState::default();
         let bg_at = out.items.len();
@@ -67,8 +89,10 @@ impl Cx<'_, '_> {
             color: self.colors.code_block,
             radius: self.style.code_radius,
         });
-        let (outer_pad_y, fence_slot) = code_vertical_pads(pad, line_h, fence.is_some());
-        let first_row = y + outer_pad_y + fence_slot;
+        let (default_outer_pad_y, fence_slot) =
+            code_vertical_pads(self.base, line_h, fence.is_some());
+        let outer_pad_y = pad_y_override.unwrap_or(default_outer_pad_y);
+        let first_row = y + header_h + outer_pad_y + fence_slot;
         let mut top = first_row;
         let mut first_baseline = None;
         let row = Row {
@@ -114,7 +138,11 @@ impl Cx<'_, '_> {
                     size,
                     // 行号只作定位参考：不透明度取次要色的 60%（取自调参：浅色、深色主题下都能
                     // 看清，又明显淡于代码）。
-                    color: self.colors.muted.alpha(self.colors.muted.a * 0.6),
+                    color: self
+                        .colors
+                        .elements
+                        .code_gutter
+                        .unwrap_or_else(|| self.colors.muted.alpha(self.colors.muted.a * 0.6)),
                     span: None,
                 });
             }
@@ -126,7 +154,10 @@ impl Cx<'_, '_> {
             out.items.push(Item::path(
                 vec![Stroke::Line(divider, first_row, divider, top)],
                 1.0,
-                self.colors.border,
+                self.colors
+                    .elements
+                    .code_gutter_divider
+                    .unwrap_or(self.colors.border),
             ));
         }
         let code_start = out.items.len();
@@ -149,9 +180,49 @@ impl Cx<'_, '_> {
             color: self.colors.code_block,
             radius: self.style.code_radius,
         };
+        if has_bar_header {
+            let head_bg = self
+                .colors
+                .elements
+                .code_header_bg
+                .unwrap_or_else(|| self.colors.text.alpha(if self.dark { 0.05 } else { 0.04 }));
+            out.items.push(Item::Corners {
+                rect: Rect::new(x, y, width, header_h),
+                color: head_bg,
+                radii: [self.style.code_radius, self.style.code_radius, 0.0, 0.0],
+            });
+            out.items.push(Item::Fill {
+                rect: Rect::new(x, y + header_h - 1.0, width, 1.0),
+                color: self.colors.border,
+                radius: 0.0,
+            });
+            if header_style == plinth_theme::CodeHeaderStyle::MacDots {
+                let r = 5.0_f32;
+                let cy = y + header_h * 0.5;
+                let mut cx = x + pad_x.max(12.0) + r;
+                for hex in [0xff5f56_u32, 0xffbd2e, 0x27c93f] {
+                    out.items.push(Item::Fill {
+                        rect: Rect::new(cx - r, cy - r, r * 2.0, r * 2.0),
+                        color: Color::hex(hex),
+                        radius: r,
+                    });
+                    cx += r * 2.0 + 6.0;
+                }
+            }
+        }
         if let Some((label_size, label_w)) = label_info {
-            let label_x = (x + width - pad - label_w).max(x + pad);
-            let label_baseline = y + outer_pad_y + (line_h - m.ascent - m.descent) * 0.5 + m.ascent;
+            let lang_color = self
+                .colors
+                .elements
+                .code_lang
+                .unwrap_or_else(|| (self.token)(TokenKind::Type).alpha(0.85));
+            let label_x = (x + width - pad_x - label_w).max(x + pad_x);
+            let label_baseline = if has_bar_header {
+                let lm = self.frame.metrics(FontKind::Mono, label_size);
+                y + (header_h + lm.ascent - lm.descent) * 0.5
+            } else {
+                y + outer_pad_y + (line_h - m.ascent - m.descent) * 0.5 + m.ascent
+            };
             out.items.push(Item::Text {
                 x: label_x,
                 baseline: label_baseline,
@@ -159,7 +230,7 @@ impl Cx<'_, '_> {
                 font: FontKind::Mono,
                 faux: Faux::default(),
                 size: label_size,
-                color: (self.token)(TokenKind::Type).alpha(0.85),
+                color: lang_color,
                 span: None,
             });
         }
@@ -179,12 +250,13 @@ impl Cx<'_, '_> {
     }
 
     pub(super) fn code_border(&self, rect: Rect, out: &mut Vec<Item>) {
-        if self.style.code == plinth_theme::CodeStyle::Outline
-            || self.colors.elements.code_border.is_some()
+        if self.style.code_border_width > 0.0
+            && (self.style.code == plinth_theme::CodeStyle::Outline
+                || self.colors.elements.code_border.is_some())
         {
             out.push(Item::path(
                 rounded_frame(rect, self.style.code_radius),
-                1.0,
+                self.style.code_border_width,
                 self.colors
                     .elements
                     .code_border
@@ -213,6 +285,7 @@ impl Cx<'_, '_> {
             row.room.to_bits().hash(h);
             row.size.to_bits().hash(h);
             row.line_h.to_bits().hash(h);
+            self.style.code_letter_spacing.to_bits().hash(h);
         });
         if let Some((piece, next)) = self.memo.get_line(key) {
             *state = next;
@@ -242,35 +315,57 @@ impl Cx<'_, '_> {
             .map(|c| if c == '\t' { ' ' } else { c })
             .collect();
         let text_color = self.colors.text;
-        // 每个字的颜色：按语法高亮。
-        let mut colors = vec![text_color; chars.len()];
+        // 每个字的样式：按语法高亮（支持粗体与斜体）。
+        let mut styles = vec![(text_color, FontKind::Mono, Faux::default()); chars.len()];
         if let Some(language) = language {
             let mut tokens = Vec::new();
             *state = plinth_syntax::highlight_line(language, &chars, *state, &mut tokens);
             for token in &tokens {
-                let color = (self.token)(token.kind);
-                for c in &mut colors[token.start.min(chars.len())..token.end.min(chars.len())] {
-                    *c = color;
+                let (color, faux) = match self.token_style {
+                    Some(cb) => cb(token.kind),
+                    None => ((self.token)(token.kind), Faux::default()),
+                };
+                let (font, faux) = if faux.italic {
+                    (
+                        FontKind::MonoItalic,
+                        Faux {
+                            bold: faux.bold,
+                            italic: false,
+                            weight: faux.weight,
+                        },
+                    )
+                } else {
+                    (FontKind::Mono, faux)
+                };
+                for slot in &mut styles[token.start.min(chars.len())..token.end.min(chars.len())] {
+                    *slot = (color, font, faux);
                 }
             }
         }
-        // 同一行同一颜色的字合成一段，`run` 是攒着的一段：文字、每个字的宽度、在块文字里的
-        // 起点、横坐标、颜色、在原文中的位置。代码行与原文逐字节相同（制表符换成的空格也是
-        // 一个字节），没有不连续之处。
+        // 同一行统一样式的字合成一段。
         let size = row.size;
         let baseline = |top: f32| top + row.line().above;
-        let flush = |out: &mut Vec<Item>,
-                     run: &mut (String, Vec<f32>, usize, f32, Option<Color>, Option<u32>),
-                     top: f32| {
+        type CodeRun = (
+            String,
+            Vec<f32>,
+            usize,
+            f32,
+            Option<(Color, FontKind, Faux)>,
+            Option<u32>,
+        );
+        let flush = |out: &mut Vec<Item>, run: &mut CodeRun, top: f32| {
             if !run.0.is_empty() {
+                let (color, font, faux) =
+                    run.4
+                        .unwrap_or((text_color, FontKind::Mono, Faux::default()));
                 out.push(Item::Text {
                     x: run.3,
                     baseline: baseline(top),
                     text: std::mem::take(&mut run.0).into(),
-                    font: FontKind::Mono,
-                    faux: Faux::default(),
+                    font,
+                    faux,
                     size,
-                    color: run.4.unwrap_or(text_color),
+                    color,
                     span: Some(Span {
                         line: row.line(),
                         preedit: false,
@@ -286,12 +381,35 @@ impl Cx<'_, '_> {
             run.4 = None;
         };
         let (mut top, mut pen) = (0.0, 0.0);
-        let mut run = (String::new(), Vec::new(), 0, 0.0, None, None);
+        let mut run: CodeRun = (String::new(), Vec::new(), 0, 0.0, None, None);
         let mut byte = 0;
-        // emoji 序列的宽度记在第一个字符上，其余字符为 0，不会在序列中间折行。
-        let widths = self
-            .frame
-            .advances_faux(FontKind::Mono, Faux::default(), size, &chars);
+        // 仅在存在斜体/粗体差异时逐段测量，默认快路径零额外开销。
+        let uniform = styles
+            .iter()
+            .all(|&(_, font, faux)| font == FontKind::Mono && faux == Faux::default());
+        let mut widths = if uniform {
+            self.frame
+                .advances_faux(FontKind::Mono, Faux::default(), size, &chars)
+        } else {
+            let mut out_w = Vec::with_capacity(chars.len());
+            let mut idx = 0;
+            while idx < chars.len() {
+                let (_, font, faux) = styles[idx];
+                let mut end = idx + 1;
+                while end < chars.len() && styles[end].1 == font && styles[end].2 == faux {
+                    end += 1;
+                }
+                out_w.extend(self.frame.advances_faux(font, faux, size, &chars[idx..end]));
+                idx = end;
+            }
+            out_w
+        };
+        if self.style.code_letter_spacing != 0.0 && chars.len() > 1 {
+            let extra = self.style.code_letter_spacing * size;
+            for w in &mut widths[..chars.len() - 1] {
+                *w = (*w + extra).max(0.5);
+            }
+        }
         for (i, &c) in chars.iter().enumerate() {
             let w = widths[i];
             if pen + w > row.room && pen > 0.0 {
@@ -299,7 +417,7 @@ impl Cx<'_, '_> {
                 top += row.line_h;
                 pen = 0.0;
             }
-            if run.4.is_some_and(|rc| rc != colors[i]) {
+            if run.4.is_some_and(|rc| rc != styles[i]) {
                 flush(out, &mut run, top);
             }
             if run.0.is_empty() {
@@ -308,7 +426,7 @@ impl Cx<'_, '_> {
                 run.5 = source.map(|s| s + byte);
             }
             byte += c.len_utf8() as u32;
-            run.4 = Some(colors[i]);
+            run.4 = Some(styles[i]);
             run.0.push(c);
             run.1.push(w);
             self.text.push(c);

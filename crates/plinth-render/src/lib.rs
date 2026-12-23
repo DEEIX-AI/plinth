@@ -298,6 +298,8 @@ pub struct FontSet<'a> {
     pub heading_cjk: &'a [FontSpec],
     /// 等宽中日韩文字优先字体。
     pub mono_cjk: &'a [FontSpec],
+    /// 数学公式字体（未配置或不可用时回退到系统数学字体）。
+    pub math: &'a [FontSpec],
 }
 
 /// 渲染器：持有字体、字形缓存和呈现目标，负责整帧的绘制与呈现。

@@ -1169,6 +1169,9 @@ settings-text-direction-auto = 自动
 settings-text-direction-ltr = 从左到右
 settings-text-direction-rtl = 从右到左
 settings-studio-bullet-twin = 双圆点
+settings-studio-bullet-ring = 空心圆环
+settings-studio-bullet-diamond = 菱形
+settings-studio-bullet-none = 无
 
 settings-quick-look = 访达快速查看
 settings-quick-look-desc = 在访达中按空格键预览 Markdown，无需打开编辑器

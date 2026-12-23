@@ -108,6 +108,9 @@ impl App {
             MenuCommand::ThemeOption(kind, index) => {
                 MenuLabel::plain(self.theme_option_name(kind, index))
             }
+            MenuCommand::ThemeGroup(group, index) => {
+                MenuLabel::plain(self.theme_group_choice_name(group, index))
+            }
             MenuCommand::ThemeBuiltin(i) => {
                 let title = crate::theme::registry::ThemeRegistry::builtins()
                     .get(i)

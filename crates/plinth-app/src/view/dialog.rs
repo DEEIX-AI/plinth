@@ -25,13 +25,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         }
         // 卡片盖住的地方不用再铺遮罩。
         _ => {
-            let covered = frame.covered(layout.card, RADIUS_CARD);
+            let covered = frame.covered(layout.card, p.popup_radius);
             frame.rect_except(app.layout.window, p.scrim, 0.0, covered);
         }
     }
     let card = layout.card;
     draw_moving_card(app, frame, Card::Dialog, card, |app, frame| {
-        draw_card_frame(frame, &app.palette, card, RADIUS_CARD);
+        draw_card_frame(frame, &app.palette, card, app.palette.popup_radius);
         draw_question(app, frame, &layout);
     });
 }
@@ -56,7 +56,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let (focus, plan) = (dialog.focus, app.form_plan(dialog));
     let error = dialog.error.clone();
     let card = layout.card;
-    frame.rounded(card, p.editor_bg, RADIUS_CARD);
+    frame.rounded(card, p.editor_bg, p.popup_radius);
 
     #[cfg(not(target_arch = "wasm32"))]
     if let crate::app::dialog::FormKind::Extension(preview) = &dialog.kind {
@@ -100,7 +100,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         focus_outline(
             frame,
             rect.inset(-2.0, -2.0),
-            RADIUS_ROW + 2.0,
+            p.control_radius + 2.0,
             p.accent,
             card,
         );

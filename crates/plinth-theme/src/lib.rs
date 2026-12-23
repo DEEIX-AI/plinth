@@ -6,6 +6,7 @@ pub mod generator;
 mod interaction;
 mod manifest;
 mod options;
+mod overlay;
 mod palettes;
 mod plinth;
 mod style;
@@ -19,6 +20,7 @@ pub use generator::{
 pub use interaction::*;
 pub use manifest::*;
 pub use options::*;
+pub use overlay::*;
 pub use palettes::*;
 pub use plinth::*;
 pub use style::*;

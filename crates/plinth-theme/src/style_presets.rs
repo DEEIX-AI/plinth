@@ -82,6 +82,16 @@ const fn h(
         rule,
         align,
         uppercase: false,
+        font: crate::HeadingFont::Heading,
+        letter_spacing: None,
+        rule_width: None,
+        border_width: 1.0,
+        radius: 0.0,
+        padding_x: 0.0,
+        padding_y: 0.0,
+        badge: crate::HeadingBadge::None,
+        badge_height: None,
+        badge_radius: 4.0,
     }
 }
 
@@ -179,6 +189,7 @@ pub static STYLE_PRESETS: [StylePreset; 6] = [
             link_underline: LinkUnderline::Hover,
             strong_weight: Some(700),
             em_font: true,
+            ..TypesetStyle::BUILTIN
         },
         accent_headings: false,
         accent_heading_rules: false,
@@ -279,6 +290,7 @@ pub static STYLE_PRESETS: [StylePreset; 6] = [
             link_underline: LinkUnderline::Always,
             strong_weight: Some(700),
             em_font: false,
+            ..TypesetStyle::BUILTIN
         },
         accent_headings: false,
         accent_heading_rules: false,
@@ -379,6 +391,7 @@ pub static STYLE_PRESETS: [StylePreset; 6] = [
             link_underline: LinkUnderline::Hover,
             strong_weight: Some(700),
             em_font: true,
+            ..TypesetStyle::BUILTIN
         },
         accent_headings: false,
         accent_heading_rules: false,
@@ -479,6 +492,7 @@ pub static STYLE_PRESETS: [StylePreset; 6] = [
             link_underline: LinkUnderline::Hover,
             strong_weight: Some(700),
             em_font: false,
+            ..TypesetStyle::BUILTIN
         },
         accent_headings: false,
         accent_heading_rules: false,
@@ -579,6 +593,7 @@ pub static STYLE_PRESETS: [StylePreset; 6] = [
             link_underline: LinkUnderline::Hover,
             strong_weight: Some(700),
             em_font: false,
+            ..TypesetStyle::BUILTIN
         },
         accent_headings: true,
         accent_heading_rules: true,
@@ -679,6 +694,7 @@ pub static STYLE_PRESETS: [StylePreset; 6] = [
             link_underline: LinkUnderline::None,
             strong_weight: Some(600),
             em_font: false,
+            ..TypesetStyle::BUILTIN
         },
         accent_headings: false,
         accent_heading_rules: false,

@@ -29,6 +29,7 @@ pub const PERMISSION_KINDS: &[&str] = &["process"];
 /// `contributes` 的键，出现其他键时报告问题。
 pub const CONTRIBUTION_FIELDS: &[&str] = &[
     "themes",
+    "styleOverlays",
     "iconThemes",
     "localizations",
     "languages",

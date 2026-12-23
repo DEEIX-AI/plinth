@@ -276,6 +276,11 @@
           "type": "array",
           "items": { "$ref": "#/$defs/relativePath" }
         },
+        "styleOverlays": {
+          "description": "Declarative style overlay TOML files relative to the plugin folder.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/relativePath" }
+        },
         "languages": {
           "description": "File types for existing languages, or new language definitions.",
           "type": "array",

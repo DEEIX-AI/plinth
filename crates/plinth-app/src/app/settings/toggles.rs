@@ -491,6 +491,10 @@ impl App {
             Setting::CompactFolders => self.config.compact_folders != Some(false),
             Setting::NewDocDefaultH1 => self.config.markdown_new_doc_default_h1 == Some(true),
             Setting::CollapseTallBlocks => self.config.markdown_collapse_tall_blocks == Some(true),
+            Setting::ThemeGroup {
+                index,
+                toggle: true,
+            } => self.theme_group_bool(index),
             Setting::HeadingShortcutsTypora => {
                 self.config.markdown_heading_shortcuts_typora == Some(true)
             }
@@ -639,6 +643,13 @@ impl App {
             Setting::AutoPairCjk => self.config.markdown_auto_pair_cjk = Some(on),
             Setting::CornerQuotes => self.config.markdown_corner_quotes = Some(on),
             Setting::CjkShortcuts => self.config.markdown_cjk_shortcuts = Some(on),
+            Setting::ThemeGroup {
+                index,
+                toggle: true,
+            } => {
+                self.toggle_theme_group(index);
+                return;
+            }
             Setting::AutoSave | Setting::SaveOnSwitch => {
                 use plinth_config::AutoSave;
                 // Resolve both before changing either: legacy onFocusChange implies switching.

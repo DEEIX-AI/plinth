@@ -1116,6 +1116,13 @@
       "description": "Colorway ID by theme ID. 按主题记忆的配色。",
       "type": "object"
     },
+    "themeOptions": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Declarative theme option values by theme ID and group ID, e.g. demo.theme.heading-style. 按主题与选项组记忆的自定义主题选项。",
+      "type": "object"
+    },
     "themeRhythms": {
       "additionalProperties": {
         "type": "string"

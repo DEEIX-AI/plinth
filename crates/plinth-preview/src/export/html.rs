@@ -12,6 +12,404 @@ use super::{
     sanitize_link_url, split_front_matter,
 };
 
+/// 标题装饰线样式。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HtmlHeadingRule {
+    /// 无装饰线。
+    #[default]
+    None,
+    /// 底部单线。
+    Below,
+    /// 底部双线。
+    Double,
+    /// 左侧竖条（居中时为底部短条）。
+    LeftBar,
+}
+
+/// 标题等级徽章位置。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HtmlHeadingBadge {
+    /// 不显示徽章。
+    #[default]
+    None,
+    /// 行内前缀徽章。
+    Prefix,
+    /// 左侧槽位徽章。
+    Gutter,
+}
+
+/// 标题字体槽位。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HtmlHeadingFont {
+    /// 标题字体栈。
+    #[default]
+    Heading,
+    /// 正文字体栈。
+    Body,
+    /// 等宽代码字体栈。
+    Mono,
+}
+
+/// 单个标题级别（H1–H6）的导出样式。
+#[derive(Debug, Clone, PartialEq)]
+pub struct HtmlHeadingStyle {
+    /// 字号相对正文的比例。
+    pub scale: f32,
+    /// 字重；`None` 使用浏览器默认粗体。
+    pub weight: Option<u16>,
+    /// 行高倍数。
+    pub line_height: f32,
+    /// 上外边距（em）。
+    pub margin_top: f32,
+    /// 下外边距（em）。
+    pub margin_bottom: f32,
+    /// 是否居中对齐。
+    pub center: bool,
+    /// 是否将 ASCII 字母转为大写。
+    pub uppercase: bool,
+    /// 字体槽位。
+    pub font: HtmlHeadingFont,
+    /// 独立字间距（em）。
+    pub letter_spacing: Option<f32>,
+    /// 装饰线样式。
+    pub rule: HtmlHeadingRule,
+    /// 装饰线粗细（px）。
+    pub rule_width: f32,
+    /// 前景色。
+    pub color: Option<String>,
+    /// 装饰线颜色。
+    pub rule_color: Option<String>,
+    /// 盒背景色。
+    pub bg: Option<String>,
+    /// 盒边框色。
+    pub border: Option<String>,
+    /// 盒边框宽（px）。
+    pub border_width: f32,
+    /// 盒圆角（px）。
+    pub radius: f32,
+    /// 盒水平内边距（em）。
+    pub padding_x: f32,
+    /// 盒垂直内边距（em）。
+    pub padding_y: f32,
+    /// 等级徽章位置。
+    pub badge: HtmlHeadingBadge,
+    /// 徽章文字色。
+    pub badge_color: Option<String>,
+    /// 徽章背景色。
+    pub badge_bg: Option<String>,
+    /// 徽章圆角（px）。
+    pub badge_radius: f32,
+}
+
+impl Default for HtmlHeadingStyle {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            weight: None,
+            line_height: 1.3,
+            margin_top: 1.25,
+            margin_bottom: 0.6,
+            center: false,
+            uppercase: false,
+            font: HtmlHeadingFont::Heading,
+            letter_spacing: None,
+            rule: HtmlHeadingRule::None,
+            rule_width: 1.0,
+            color: None,
+            rule_color: None,
+            bg: None,
+            border: None,
+            border_width: 1.0,
+            radius: 0.0,
+            padding_x: 0.0,
+            padding_y: 0.0,
+            badge: HtmlHeadingBadge::None,
+            badge_color: None,
+            badge_bg: None,
+            badge_radius: 4.0,
+        }
+    }
+}
+
+/// 引用块导出样式。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HtmlQuoteStyle {
+    /// 侧边线。
+    #[default]
+    Bar,
+    /// 仅缩进无边线。
+    Plain,
+    /// 底色加侧边线。
+    Tinted,
+}
+
+/// 表格导出样式。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HtmlTableStyle {
+    /// 完整横竖网格线。
+    #[default]
+    Grid,
+    /// 仅横线（支持三线表外/表头/内线宽）。
+    Horizontal,
+    /// 交替行底色。
+    Striped,
+    /// 网格线叠加斑马纹。
+    GridStriped,
+}
+
+/// 无序列表项目符号导出样式。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HtmlListBullet {
+    /// 实心圆点。
+    #[default]
+    Disc,
+    /// 短横线。
+    Dash,
+    /// 实心方块。
+    Square,
+    /// 双圆点。
+    Twin,
+    /// 空心圆环。
+    Ring,
+    /// 实心菱形。
+    Diamond,
+    /// 无符号。
+    None,
+}
+
+/// 链接下划线策略。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HtmlLinkUnderline {
+    /// 默认：悬停显示。
+    #[default]
+    Default,
+    /// 始终显示。
+    Always,
+    /// 悬停显示。
+    Hover,
+    /// 隐藏下划线。
+    None,
+}
+
+/// 与主题 `TypesetStyle` 和 `DocColors` 对齐的 HTML 导出排版与元素样式。
+#[derive(Debug, Clone, PartialEq)]
+pub struct HtmlDocumentStyle {
+    /// 标题字体族栈（空时回退到 `body_font`）。
+    pub heading_font: Option<String>,
+    /// 数学字体族栈。
+    pub math_font: Option<String>,
+    /// 段落间垂直外边距（em）。
+    pub paragraph_gap: f32,
+    /// H1–H6 标题样式。
+    pub headings: [HtmlHeadingStyle; 6],
+    /// 引用块风格。
+    pub quote_style: HtmlQuoteStyle,
+    /// 引用块边线宽度（px）。
+    pub quote_bar_width: f32,
+    /// 引用块圆角（px）。
+    pub quote_radius: f32,
+    /// 引用块水平内边距（em）。
+    pub quote_padding_x: f32,
+    /// 引用块垂直内边距（em）。
+    pub quote_padding_y: f32,
+    /// 引用块文字色。
+    pub quote_color: Option<String>,
+    /// 引用块边线色。
+    pub quote_bar_color: Option<String>,
+    /// 行内代码字号比例。
+    pub inline_code_scale: f32,
+    /// 行内代码圆角（px）。
+    pub inline_code_radius: f32,
+    /// 行内代码边框宽度（px）。
+    pub inline_code_border_width: f32,
+    /// 行内代码文字色。
+    pub inline_code_color: Option<String>,
+    /// 行内代码背景色。
+    pub inline_code_bg: Option<String>,
+    /// 行内代码边框色。
+    pub inline_code_border: Option<String>,
+    /// 代码块字号比例。
+    pub code_scale: f32,
+    /// 代码块行高倍数。
+    pub code_line_height: f32,
+    /// 代码块圆角（px）。
+    pub code_radius: f32,
+    /// 代码块边框宽度（px）。
+    pub code_border_width: f32,
+    /// 代码块独立字间距（em）。
+    pub code_letter_spacing: f32,
+    /// 代码块边框色。
+    pub code_border: Option<String>,
+    /// 表格风格。
+    pub table_style: HtmlTableStyle,
+    /// 表格是否使用等宽字体。
+    pub table_mono: bool,
+    /// 表格字号比例。
+    pub table_scale: f32,
+    /// 表格单元格行高倍数。
+    pub table_line_height: f32,
+    /// 表头字重。
+    pub table_header_weight: u16,
+    /// 表格外框及顶底线宽度（px）。
+    pub table_outer_border_width: f32,
+    /// 表头分隔线宽度（px）。
+    pub table_header_border_width: f32,
+    /// 表格内部行列分隔线宽度（px）。
+    pub table_inner_border_width: f32,
+    /// 表头背景色。
+    pub table_head_bg: Option<String>,
+    /// 表头文字色。
+    pub table_head_color: Option<String>,
+    /// 斑马纹交替行背景色。
+    pub table_stripe_bg: Option<String>,
+    /// 表格外框颜色。
+    pub table_border_color: Option<String>,
+    /// 表格内部分隔线颜色。
+    pub table_line_color: Option<String>,
+    /// 无序列表项目符号。
+    pub list_bullet: HtmlListBullet,
+    /// 列表行高倍数。
+    pub list_line_height: Option<f32>,
+    /// 列表字间距（em）。
+    pub list_letter_spacing: Option<f32>,
+    /// 列表项间距（em）。
+    pub list_gap: f32,
+    /// 列表符号颜色。
+    pub list_marker_color: Option<String>,
+    /// 有序列表序号是否使用等宽字体。
+    pub list_ordered_mono: bool,
+    /// 有序列表序号颜色。
+    pub list_ordered_marker_color: Option<String>,
+    /// 任务复选框勾选填充色。
+    pub checkbox_fill: Option<String>,
+    /// 已完成任务项文字色。
+    pub checkbox_done_color: Option<String>,
+    /// 已完成任务项是否加删除线。
+    pub checkbox_done_strike: bool,
+    /// 链接颜色。
+    pub link_color: Option<String>,
+    /// 链接下划线策略。
+    pub link_underline: HtmlLinkUnderline,
+    /// 加粗字重。
+    pub strong_weight: u16,
+    /// 加粗文字色。
+    pub strong_color: Option<String>,
+    /// 斜体文字色。
+    pub em_color: Option<String>,
+    /// 高亮背景色。
+    pub mark_bg: Option<String>,
+    /// 高亮文字色。
+    pub mark_color: Option<String>,
+    /// 高亮圆角（px）。
+    pub mark_radius: f32,
+    /// 分割线高度（px）。
+    pub hr_height: f32,
+    /// 分割线上下外边距（em）。
+    pub hr_margin: f32,
+    /// 分割线颜色。
+    pub hr_color: Option<String>,
+    /// 是否使用显式自定义排版规则（为 `false` 时保留内置默认 CSS）。
+    pub custom: bool,
+}
+
+impl Default for HtmlDocumentStyle {
+    fn default() -> Self {
+        Self {
+            heading_font: None,
+            math_font: None,
+            paragraph_gap: 0.9,
+            headings: std::array::from_fn(|i| match i {
+                0 => HtmlHeadingStyle {
+                    scale: 2.0,
+                    margin_top: 2.0,
+                    rule: HtmlHeadingRule::Below,
+                    ..HtmlHeadingStyle::default()
+                },
+                1 => HtmlHeadingStyle {
+                    scale: 1.5,
+                    margin_top: 1.75,
+                    rule: HtmlHeadingRule::Below,
+                    ..HtmlHeadingStyle::default()
+                },
+                2 => HtmlHeadingStyle {
+                    scale: 1.25,
+                    margin_top: 1.5,
+                    ..HtmlHeadingStyle::default()
+                },
+                3 => HtmlHeadingStyle {
+                    scale: 1.0,
+                    margin_top: 1.25,
+                    ..HtmlHeadingStyle::default()
+                },
+                4 => HtmlHeadingStyle {
+                    scale: 0.9,
+                    margin_top: 1.1,
+                    ..HtmlHeadingStyle::default()
+                },
+                _ => HtmlHeadingStyle {
+                    scale: 0.85,
+                    margin_top: 1.0,
+                    ..HtmlHeadingStyle::default()
+                },
+            }),
+            quote_style: HtmlQuoteStyle::Bar,
+            quote_bar_width: 3.0,
+            quote_radius: 6.0,
+            quote_padding_x: 1.0,
+            quote_padding_y: 0.6,
+            quote_color: None,
+            quote_bar_color: None,
+            inline_code_scale: 0.9,
+            inline_code_radius: 4.0,
+            inline_code_border_width: 0.0,
+            inline_code_color: None,
+            inline_code_bg: None,
+            inline_code_border: None,
+            code_scale: 0.88,
+            code_line_height: 1.5,
+            code_radius: 8.0,
+            code_border_width: 0.0,
+            code_letter_spacing: 0.0,
+            code_border: None,
+            table_style: HtmlTableStyle::Grid,
+            table_mono: false,
+            table_scale: 1.0,
+            table_line_height: 1.5,
+            table_header_weight: 600,
+            table_outer_border_width: 1.0,
+            table_header_border_width: 1.0,
+            table_inner_border_width: 1.0,
+            table_head_bg: None,
+            table_head_color: None,
+            table_stripe_bg: None,
+            table_border_color: None,
+            table_line_color: None,
+            list_bullet: HtmlListBullet::Disc,
+            list_line_height: None,
+            list_letter_spacing: None,
+            list_gap: 0.25,
+            list_marker_color: None,
+            list_ordered_mono: false,
+            list_ordered_marker_color: None,
+            checkbox_fill: None,
+            checkbox_done_color: None,
+            checkbox_done_strike: false,
+            link_color: None,
+            link_underline: HtmlLinkUnderline::Default,
+            strong_weight: 700,
+            strong_color: None,
+            em_color: None,
+            mark_bg: None,
+            mark_color: None,
+            mark_radius: 3.0,
+            hr_height: 1.0,
+            hr_margin: 1.8,
+            hr_color: None,
+            custom: false,
+        }
+    }
+}
+
 /// HTML 导出沿用的主题配色与排版指标。
 #[derive(Debug, Clone)]
 pub struct HtmlTheme<'a> {
@@ -47,6 +445,8 @@ pub struct HtmlTheme<'a> {
     pub content_width: f32,
     /// 打印 `@page` 纸张规格（如 `"A4"`、`"Letter"`、`"A5"`）。
     pub page_size_css: &'a str,
+    /// 与当前主题对齐的文档元素排版与配色细节。
+    pub style: HtmlDocumentStyle,
 }
 
 /// HTML 导出选项。
@@ -193,6 +593,11 @@ pub fn render_html(
     } else {
         String::new()
     };
+    let custom_css = if theme.style.custom {
+        build_document_style_css(&theme.style, &accent, &border, &muted, &code_bg, &body_font)
+    } else {
+        String::new()
+    };
     let css = format!(
         r#"@page {{ size: {page_size}; margin: 18mm; }}
 :root {{
@@ -270,7 +675,7 @@ th, td {{
 }}
 th {{ background: var(--code-bg); font-weight: 600; }}
 hr {{ border: none; border-top: 1px solid var(--border); margin: 1.8em 0; }}
-img {{ max-width: 100%; height: auto; border-radius: 6px; break-inside: avoid; }}
+img {{ max-width: 100%; height: auto; border-radius: 6px; break-inside: avoid; }}{custom_css}
 @media print {{
   body {{ padding: 0; background: #ffffff; }}
   main {{ max-width: none; }}
@@ -337,6 +742,431 @@ pub fn write_html_export(
         copied += 1;
     }
     Ok(rendered.inlined_images + copied)
+}
+
+fn sanitize_f32(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(min, max)
+    } else {
+        fallback
+    }
+}
+
+fn opt_color<'a>(raw: &'a Option<String>, fallback: &'a str) -> String {
+    raw.as_deref()
+        .map_or_else(|| fallback.to_owned(), |c| sanitize_css_color(c, fallback))
+}
+
+fn build_document_style_css(
+    s: &HtmlDocumentStyle,
+    accent: &str,
+    border: &str,
+    muted: &str,
+    code_bg: &str,
+    body_font: &str,
+) -> String {
+    let mut css = String::new();
+    let heading_font = s.heading_font.as_deref().map_or_else(
+        || body_font.to_owned(),
+        |f| sanitize_css_font_stack(f, body_font),
+    );
+    let math_font = s
+        .math_font
+        .as_deref()
+        .map(|f| sanitize_css_font_stack(f, "serif"));
+    let _ = write!(css, "\n:root {{ --heading-font: {heading_font};");
+    if let Some(mf) = math_font {
+        let _ = write!(css, " --math-font: {mf};");
+    }
+    css.push_str(" }");
+
+    let pg = sanitize_f32(s.paragraph_gap, 0.9, 0.0, 4.0);
+    let _ = write!(
+        css,
+        "\np, ul, ol, blockquote, table, pre {{ margin: {pg:.2}em 0; }}"
+    );
+
+    for (idx, h) in s.headings.iter().enumerate() {
+        let level = idx + 1;
+        let scale = sanitize_f32(h.scale, 1.0, 0.5, 4.0);
+        let lh = sanitize_f32(h.line_height, 1.3, 0.9, 3.0);
+        let mt = sanitize_f32(h.margin_top, 1.25, 0.0, 6.0);
+        let mb = sanitize_f32(h.margin_bottom, 0.6, 0.0, 4.0);
+        let rw = sanitize_f32(h.rule_width, 1.0, 0.0, 12.0);
+        let bw = sanitize_f32(h.border_width, 1.0, 0.0, 12.0);
+        let rad = sanitize_f32(h.radius, 0.0, 0.0, 32.0);
+        let px = sanitize_f32(h.padding_x, 0.0, 0.0, 4.0);
+        let py = sanitize_f32(h.padding_y, 0.0, 0.0, 4.0);
+        let font = match h.font {
+            HtmlHeadingFont::Heading => "var(--heading-font)",
+            HtmlHeadingFont::Body => "var(--body-font)",
+            HtmlHeadingFont::Mono => "var(--code-font)",
+        };
+        let _ = write!(
+            css,
+            "\nh{level} {{ font-family: {font}; font-size: {scale:.3}em; line-height: {lh:.2}; margin-top: {mt:.2}em; margin-bottom: {mb:.2}em;"
+        );
+        if let Some(w) = h.weight {
+            let _ = write!(css, " font-weight: {};", w.clamp(100, 900));
+        }
+        if h.center {
+            css.push_str(" text-align: center;");
+        }
+        if h.uppercase {
+            css.push_str(" text-transform: uppercase;");
+        }
+        if let Some(ls) = h.letter_spacing {
+            let _ = write!(
+                css,
+                " letter-spacing: {:.3}em;",
+                sanitize_f32(ls, 0.0, -0.2, 0.5)
+            );
+        }
+        if let Some(c) = h.color.as_deref() {
+            let _ = write!(css, " color: {};", sanitize_css_color(c, "inherit"));
+        }
+        if let Some(bg) = h.bg.as_deref() {
+            let _ = write!(
+                css,
+                " background: {};",
+                sanitize_css_color(bg, "transparent")
+            );
+        }
+        if let Some(bc) = h.border.as_deref()
+            && bw > 0.0
+        {
+            let _ = write!(
+                css,
+                " border: {bw:.1}px solid {};",
+                sanitize_css_color(bc, border)
+            );
+        }
+        if rad > 0.0 {
+            let _ = write!(css, " border-radius: {rad:.1}px;");
+        }
+        if px > 0.0 || py > 0.0 {
+            let _ = write!(css, " padding: {py:.2}em {px:.2}em;");
+        }
+        let rule_color = opt_color(&h.rule_color, border);
+        match h.rule {
+            HtmlHeadingRule::None => css.push_str(" border-bottom: none;"),
+            HtmlHeadingRule::Below => {
+                let _ = write!(
+                    css,
+                    " border-bottom: {rw:.1}px solid {rule_color}; padding-bottom: 0.25em;"
+                );
+            }
+            HtmlHeadingRule::Double => {
+                let _ = write!(
+                    css,
+                    " border-bottom: {:.1}px double {rule_color}; padding-bottom: 0.25em;",
+                    (rw * 3.0).max(3.0)
+                );
+            }
+            HtmlHeadingRule::LeftBar => {
+                if h.center {
+                    let _ = write!(
+                        css,
+                        " border-bottom: {rw:.1}px solid {rule_color}; padding-bottom: 0.25em;"
+                    );
+                } else {
+                    let _ = write!(
+                        css,
+                        " border-bottom: none; border-inline-start: {rw:.1}px solid {rule_color}; padding-inline-start: 0.5em;"
+                    );
+                }
+            }
+        }
+        if h.badge == HtmlHeadingBadge::Gutter {
+            css.push_str(" position: relative;");
+        }
+        css.push_str(" }");
+
+        if h.badge != HtmlHeadingBadge::None {
+            let bc = opt_color(&h.badge_color, accent);
+            let bbg = h.badge_bg.as_deref().map_or_else(
+                || "transparent".to_owned(),
+                |c| sanitize_css_color(c, "transparent"),
+            );
+            let brad = sanitize_f32(h.badge_radius, 4.0, 0.0, 24.0);
+            let pos = if h.badge == HtmlHeadingBadge::Gutter {
+                "position: absolute; inset-inline-start: -2.6em; top: 50%; transform: translateY(-50%);"
+            } else {
+                "display: inline-block; margin-inline-end: 0.45em; vertical-align: middle;"
+            };
+            let _ = write!(
+                css,
+                "\nh{level}::before {{ content: \"H{level}\"; {pos} font-size: 0.55em; font-weight: 600; line-height: 1.2; padding: 0.15em 0.4em; border-radius: {brad:.1}px; color: {bc}; background: {bbg}; }}"
+            );
+        }
+    }
+
+    let qbw = sanitize_f32(s.quote_bar_width, 3.0, 0.0, 16.0);
+    let qrad = sanitize_f32(s.quote_radius, 6.0, 0.0, 32.0);
+    let qpx = sanitize_f32(s.quote_padding_x, 1.0, 0.0, 4.0);
+    let qpy = sanitize_f32(s.quote_padding_y, 0.6, 0.0, 4.0);
+    let qbar = opt_color(&s.quote_bar_color, accent);
+    let qtext = opt_color(&s.quote_color, muted);
+    let _ = write!(
+        css,
+        "\nblockquote {{ padding: {qpy:.2}em {qpx:.2}em; color: {qtext}; border-radius: {qrad:.1}px;"
+    );
+    match s.quote_style {
+        HtmlQuoteStyle::Bar => {
+            let _ = write!(
+                css,
+                " background: transparent; border-inline-start: {qbw:.1}px solid {qbar};"
+            );
+        }
+        HtmlQuoteStyle::Plain => {
+            css.push_str(" background: transparent; border-inline-start: none;");
+        }
+        HtmlQuoteStyle::Tinted => {
+            let _ = write!(
+                css,
+                " background: var(--quote-bg); border-inline-start: {qbw:.1}px solid {qbar};"
+            );
+        }
+    }
+    css.push_str(" }");
+
+    let ics = sanitize_f32(s.inline_code_scale, 0.9, 0.5, 1.5);
+    let icrad = sanitize_f32(s.inline_code_radius, 4.0, 0.0, 24.0);
+    let icbw = sanitize_f32(s.inline_code_border_width, 0.0, 0.0, 8.0);
+    let _ = write!(
+        css,
+        "\ncode {{ font-size: {ics:.3}em; border-radius: {icrad:.1}px;"
+    );
+    if let Some(c) = s.inline_code_color.as_deref() {
+        let _ = write!(css, " color: {};", sanitize_css_color(c, "inherit"));
+    }
+    if let Some(bg) = s.inline_code_bg.as_deref() {
+        let _ = write!(css, " background: {};", sanitize_css_color(bg, code_bg));
+    }
+    if let Some(bc) = s.inline_code_border.as_deref()
+        && icbw > 0.0
+    {
+        let _ = write!(
+            css,
+            " border: {icbw:.1}px solid {};",
+            sanitize_css_color(bc, border)
+        );
+    }
+    css.push_str(" }");
+
+    let cs = sanitize_f32(s.code_scale, 0.88, 0.5, 1.5);
+    let clh = sanitize_f32(s.code_line_height, 1.5, 1.0, 3.0);
+    let crad = sanitize_f32(s.code_radius, 8.0, 0.0, 32.0);
+    let cbw = sanitize_f32(s.code_border_width, 0.0, 0.0, 8.0);
+    let cls = sanitize_f32(s.code_letter_spacing, 0.0, -0.1, 0.3);
+    let _ = write!(css, "\npre {{ border-radius: {crad:.1}px;");
+    if let Some(bc) = s.code_border.as_deref()
+        && cbw > 0.0
+    {
+        let _ = write!(
+            css,
+            " border: {cbw:.1}px solid {};",
+            sanitize_css_color(bc, border)
+        );
+    }
+    let _ = write!(
+        css,
+        " }}\npre code {{ border: none; font-size: {cs:.3}em; line-height: {clh:.2};"
+    );
+    if cls.abs() > f32::EPSILON {
+        let _ = write!(css, " letter-spacing: {cls:.3}em;");
+    }
+    css.push_str(" }");
+
+    let ts = sanitize_f32(s.table_scale, 1.0, 0.5, 1.5);
+    let tlh = sanitize_f32(s.table_line_height, 1.5, 1.0, 3.0);
+    let obw = sanitize_f32(s.table_outer_border_width, 1.0, 0.0, 8.0);
+    let hbw = sanitize_f32(s.table_header_border_width, 1.0, 0.0, 8.0);
+    let ibw = sanitize_f32(s.table_inner_border_width, 1.0, 0.0, 8.0);
+    let t_border = opt_color(&s.table_border_color, border);
+    let t_line = opt_color(&s.table_line_color, border);
+    let t_font = if s.table_mono {
+        " font-family: var(--code-font);"
+    } else {
+        ""
+    };
+    let _ = write!(
+        css,
+        "\ntable {{ font-size: {ts:.3}em; line-height: {tlh:.2};{t_font}"
+    );
+    match s.table_style {
+        HtmlTableStyle::Grid | HtmlTableStyle::GridStriped => {
+            if obw > 0.0 {
+                let _ = write!(css, " border: {obw:.1}px solid {t_border};");
+            }
+            css.push_str(" }");
+            let _ = write!(
+                css,
+                "\nth, td {{ border: {} ; }}",
+                if ibw > 0.0 {
+                    format!("{ibw:.1}px solid {t_line}")
+                } else {
+                    "none".to_owned()
+                }
+            );
+            if hbw > 0.0 {
+                let _ = write!(css, "\nth {{ border-bottom: {hbw:.1}px solid {t_line}; }}");
+            }
+        }
+        HtmlTableStyle::Horizontal | HtmlTableStyle::Striped => {
+            if obw > 0.0 {
+                let _ = write!(
+                    css,
+                    " border-top: {obw:.1}px solid {t_border}; border-bottom: {obw:.1}px solid {t_border};"
+                );
+            } else {
+                css.push_str(" border: none;");
+            }
+            css.push_str(" }");
+            let _ = write!(
+                css,
+                "\nth, td {{ border: none;{} }}",
+                if ibw > 0.0 {
+                    format!(" border-bottom: {ibw:.1}px solid {t_line};")
+                } else {
+                    String::new()
+                }
+            );
+            if hbw > 0.0 {
+                let _ = write!(css, "\nth {{ border-bottom: {hbw:.1}px solid {t_line}; }}");
+            }
+            css.push_str("\ntbody tr:last-child td { border-bottom: none; }");
+        }
+    }
+    let th_bg = opt_color(&s.table_head_bg, code_bg);
+    let _ = write!(
+        css,
+        "\nth {{ background: {th_bg}; font-weight: {};",
+        s.table_header_weight.clamp(100, 900)
+    );
+    if let Some(c) = s.table_head_color.as_deref() {
+        let _ = write!(css, " color: {};", sanitize_css_color(c, "inherit"));
+    }
+    css.push_str(" }");
+    if matches!(
+        s.table_style,
+        HtmlTableStyle::Striped | HtmlTableStyle::GridStriped
+    ) {
+        let stripe = opt_color(&s.table_stripe_bg, code_bg);
+        let _ = write!(
+            css,
+            "\ntbody tr:nth-child(even) {{ background: {stripe}; }}"
+        );
+    }
+
+    let list_style = match s.list_bullet {
+        HtmlListBullet::Disc => "disc",
+        HtmlListBullet::Dash => "\"– \"",
+        HtmlListBullet::Square => "square",
+        HtmlListBullet::Twin => "\"‥ \"",
+        HtmlListBullet::Ring => "circle",
+        HtmlListBullet::Diamond => "\"◆ \"",
+        HtmlListBullet::None => "none",
+    };
+    let _ = write!(css, "\nul {{ list-style-type: {list_style}; }}");
+    let lg = sanitize_f32(s.list_gap, 0.25, 0.0, 2.5);
+    let _ = write!(css, "\nli {{ margin: {lg:.2}em 0;");
+    if let Some(lh) = s.list_line_height {
+        let _ = write!(css, " line-height: {:.2};", sanitize_f32(lh, 1.5, 1.0, 3.0));
+    }
+    if let Some(ls) = s.list_letter_spacing {
+        let _ = write!(
+            css,
+            " letter-spacing: {:.3}em;",
+            sanitize_f32(ls, 0.0, -0.2, 0.5)
+        );
+    }
+    css.push_str(" }");
+    if let Some(c) = s.list_marker_color.as_deref() {
+        let _ = write!(
+            css,
+            "\nli::marker {{ color: {}; }}",
+            sanitize_css_color(c, accent)
+        );
+    }
+    if s.list_ordered_mono || s.list_ordered_marker_color.is_some() {
+        css.push_str("\nol > li::marker {");
+        if s.list_ordered_mono {
+            css.push_str(" font-family: var(--code-font);");
+        }
+        if let Some(c) = s.list_ordered_marker_color.as_deref() {
+            let _ = write!(css, " color: {};", sanitize_css_color(c, accent));
+        }
+        css.push_str(" }");
+    }
+    if let Some(c) = s.checkbox_fill.as_deref() {
+        let _ = write!(
+            css,
+            "\ninput[type=\"checkbox\"] {{ accent-color: {}; }}",
+            sanitize_css_color(c, accent)
+        );
+    }
+    if s.checkbox_done_strike || s.checkbox_done_color.is_some() {
+        css.push_str("\nli:has(> input[type=\"checkbox\"]:checked) {");
+        if s.checkbox_done_strike {
+            css.push_str(" text-decoration: line-through;");
+        }
+        if let Some(c) = s.checkbox_done_color.as_deref() {
+            let _ = write!(css, " color: {};", sanitize_css_color(c, muted));
+        }
+        css.push_str(" }");
+    }
+
+    let link_color = opt_color(&s.link_color, accent);
+    let (link_dec, link_hover) = match s.link_underline {
+        HtmlLinkUnderline::Always => ("underline", "underline"),
+        HtmlLinkUnderline::None => ("none", "none"),
+        HtmlLinkUnderline::Default | HtmlLinkUnderline::Hover => ("none", "underline"),
+    };
+    let _ = write!(
+        css,
+        "\na {{ color: {link_color}; text-decoration: {link_dec}; }}\na:hover {{ text-decoration: {link_hover}; }}"
+    );
+    let _ = write!(
+        css,
+        "\nstrong {{ font-weight: {};",
+        s.strong_weight.clamp(100, 900)
+    );
+    if let Some(c) = s.strong_color.as_deref() {
+        let _ = write!(css, " color: {};", sanitize_css_color(c, "inherit"));
+    }
+    css.push_str(" }");
+    if let Some(c) = s.em_color.as_deref() {
+        let _ = write!(
+            css,
+            "\nem {{ color: {}; }}",
+            sanitize_css_color(c, "inherit")
+        );
+    }
+    let mrad = sanitize_f32(s.mark_radius, 3.0, 0.0, 16.0);
+    let _ = write!(
+        css,
+        "\nmark {{ border-radius: {mrad:.1}px; padding: 0 0.2em;"
+    );
+    if let Some(bg) = s.mark_bg.as_deref() {
+        let _ = write!(
+            css,
+            " background: {};",
+            sanitize_css_color(bg, "transparent")
+        );
+    }
+    if let Some(c) = s.mark_color.as_deref() {
+        let _ = write!(css, " color: {};", sanitize_css_color(c, "inherit"));
+    }
+    css.push_str(" }");
+    let hrh = sanitize_f32(s.hr_height, 1.0, 0.5, 16.0);
+    let hrm = sanitize_f32(s.hr_margin, 1.8, 0.0, 6.0);
+    let hrc = opt_color(&s.hr_color, border);
+    let _ = write!(
+        css,
+        "\nhr {{ border-top: {hrh:.1}px solid {hrc}; margin: {hrm:.2}em 0; }}"
+    );
+    css
 }
 
 fn sanitize_stem(stem: &str) -> String {

@@ -118,6 +118,7 @@ impl Harness {
                 colors,
                 dark: false,
                 token: &token,
+                token_style: None,
                 images: &(),
                 image_path: &image_path,
                 memo: &mut self.memo,

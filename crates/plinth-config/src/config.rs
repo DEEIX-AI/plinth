@@ -200,6 +200,8 @@ pub struct Config {
     pub theme_colorways: BTreeMap<String, String>,
     /// 按主题 ID 记忆阅读节奏。
     pub theme_rhythms: BTreeMap<String, String>,
+    /// 按主题与选项组记忆的自定义声明式主题选项（键为 `<theme_id>.<group_id>`）。
+    pub theme_options: BTreeMap<String, String>,
     /// 界面语言：`auto` 跟随系统的首选语言，或语言标签（如 `en-US`）指定一种语言。
     pub language: Option<LocaleChoice>,
     /// Markdown 预览是否联网加载网址的图片（README 里的徽章、截图），默认关闭。

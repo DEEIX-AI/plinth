@@ -148,7 +148,7 @@ pub(super) fn draw_blocks(
             if ctx.focused == Some(i) {
                 1.0
             } else {
-                crate::theme::FOCUS_DIM
+                p.focus_dim
             }
         } else {
             1.0
@@ -754,10 +754,10 @@ fn draw_text_item(
             let a = local(sent.start.clamp(s0, s1)).min(span.advances.len());
             let b = local(sent.end.clamp(s0, s1)).min(span.advances.len());
             if a > 0 {
-                dimmed_ranges.push((0, a, crate::theme::FOCUS_DIM));
+                dimmed_ranges.push((0, a, p.focus_dim));
             }
             if b < span.advances.len() {
-                dimmed_ranges.push((b, span.advances.len(), crate::theme::FOCUS_DIM));
+                dimmed_ranges.push((b, span.advances.len(), p.focus_dim));
             }
         }
         if let Some((a, b)) = ctx.live_selection
@@ -956,16 +956,28 @@ pub(in crate::view) fn draw_check(
     checked: bool,
     clip: Rect,
 ) {
+    let radius = p.checkbox_style.radius.min(r.w * 0.5);
+    let (border, fill, check) = p.checkbox_colors;
     if checked {
-        frame.rect_clipped(r, p.accent, 3.0, clip);
+        frame.rect_clipped(r, fill.unwrap_or(p.accent), radius, clip);
         let (x, y, w, h) = (r.x, r.y, r.w, r.h);
         let mark = [
             Stroke::Line(x + w * 0.26, y + h * 0.52, x + w * 0.43, y + h * 0.69),
             Stroke::Line(x + w * 0.43, y + h * 0.69, x + w * 0.75, y + h * 0.33),
         ];
-        frame.stroke(&mark, 1.5, p.text_on_accent, clip);
+        frame.stroke(&mark, 1.5, check.unwrap_or(p.text_on_accent), clip);
     } else {
-        frame.rect_clipped(r, p.text_muted.alpha(0.6), 3.0, clip);
-        frame.rect_clipped(r.inset(1.0, 1.0), p.editor_bg, 2.0, clip);
+        frame.rect_clipped(
+            r,
+            border.unwrap_or_else(|| p.text_muted.alpha(0.6)),
+            radius,
+            clip,
+        );
+        frame.rect_clipped(
+            r.inset(1.0, 1.0),
+            p.editor_bg,
+            (radius - 1.0).max(0.0),
+            clip,
+        );
     }
 }

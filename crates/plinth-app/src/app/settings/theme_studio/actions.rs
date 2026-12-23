@@ -804,7 +804,10 @@ impl App {
                         ListBullet::Disc => ListBullet::Dash,
                         ListBullet::Dash => ListBullet::Square,
                         ListBullet::Square => ListBullet::Twin,
-                        ListBullet::Twin => ListBullet::Disc,
+                        ListBullet::Twin => ListBullet::Ring,
+                        ListBullet::Ring => ListBullet::Diamond,
+                        ListBullet::Diamond => ListBullet::None,
+                        ListBullet::None => ListBullet::Disc,
                     });
                 }
                 ThemeStudioChoice::LinkUnderline => {
