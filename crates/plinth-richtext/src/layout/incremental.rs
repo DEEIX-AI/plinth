@@ -96,6 +96,7 @@ impl Laid {
                 depth: 0,
                 strike: false,
                 allow_first_line_indent: true,
+                in_list: false,
             };
             for range in &new_ranges {
                 for i in range.clone() {
@@ -327,6 +328,7 @@ impl Laid {
                 depth: 0,
                 strike: false,
                 allow_first_line_indent: true,
+                in_list: false,
             };
             // 超大单块（长代码/长列表/长表格）原位修补快路径：若当前独占该块且仅改动单个子项，
             // 直接原位修补 `LaidBlock`，跳过整块数万项的重建与空间索引排序。

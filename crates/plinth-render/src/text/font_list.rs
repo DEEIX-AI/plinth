@@ -200,6 +200,8 @@ struct Catalog {
     system: Option<Arc<[FontFamily]>>,
     application: Vec<FontFamily>,
     combined: Option<Arc<[FontFamily]>>,
+    /// 推荐菜单一次查询几十个字族。目录变更时建立索引，避免逐项扫描本机全部别名。
+    names: std::collections::HashMap<String, usize>,
 }
 
 impl Catalog {
@@ -212,6 +214,19 @@ impl Catalog {
             all.extend_from_slice(&self.application);
             sorted(all).into()
         });
+        self.names.clear();
+        let Some(fonts) = &self.combined else {
+            return;
+        };
+        // 先收全规范名，再补本地化别名，保持原有「规范名优先、同名取首项」规则。
+        for (i, font) in fonts.iter().enumerate() {
+            self.names.entry(normalize(&font.name)).or_insert(i);
+        }
+        for (i, font) in fonts.iter().enumerate() {
+            for alias in font.localized_name.iter().chain(&font.aliases) {
+                self.names.entry(normalize(alias)).or_insert(i);
+            }
+        }
     }
 }
 
@@ -282,11 +297,13 @@ pub fn find_installed_family(name: &str) -> Option<usize> {
     if target.is_empty() {
         return None;
     }
-    let fonts = installed_fonts();
-    fonts
-        .iter()
-        .position(|family| normalize(&family.name) == target)
-        .or_else(|| fonts.iter().position(|family| family.matches_name(name)))
+    let mut catalog = FONTS.read().unwrap_or_else(PoisonError::into_inner);
+    if catalog.combined.is_none() {
+        drop(catalog);
+        installed_fonts();
+        catalog = FONTS.read().unwrap_or_else(PoisonError::into_inner);
+    }
+    catalog.names.get(&target).copied()
 }
 
 /// 返回规范化后的名字（见 [`normalize`]）与 `name` 相同的字族；没有时返回 `None`。

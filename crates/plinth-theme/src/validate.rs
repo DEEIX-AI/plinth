@@ -52,6 +52,19 @@ pub(crate) fn font_relative(src: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+pub(crate) fn image_relative(src: &str) -> Result<PathBuf, String> {
+    let path = relative(src)?;
+    let valid_ext = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["png", "jpg", "jpeg", "webp"]
+            .iter()
+            .any(|ext| e.eq_ignore_ascii_case(ext))
+    });
+    if !valid_ext {
+        return Err(format!("{src}: expected .png, .jpg, .jpeg or .webp"));
+    }
+    Ok(path)
+}
+
 fn relative(src: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(src);
     if src.is_empty()
@@ -234,6 +247,48 @@ fn validate_variant(
         d.warnings
             .push(format!("{name}.editor_bg: near pure black or white"));
     }
+    let mut check_soft = |pair: &str, fg: Rgba, bg: Rgba| {
+        let r = ratio(fg, bg);
+        if r < 3.0 {
+            d.errors
+                .push(format!("{name}.{pair}: contrast {r:.3}:1 < 3.0:1"));
+        } else if r < 4.5 {
+            d.warnings.push(format!(
+                "{name}.{pair}: contrast {r:.2}:1; aim for at least 4.5:1"
+            ));
+        }
+        d.contrast_ratios.push(ContrastRatio {
+            variant: name,
+            pair: pair.to_owned(),
+            ratio: r,
+            minimum: 3.0,
+        });
+    };
+    let c = &variant.colors;
+    for i in 0..6 {
+        if let Some(bg) = c.heading_bgs[i] {
+            let fg = c.headings[i].unwrap_or(p.text);
+            check_soft(&format!("h{}.color/bg", i + 1), fg, bg.over(editor));
+        }
+    }
+    if c.inline_code_text.is_some() || c.inline_code_bg.is_some() {
+        let fg = c.inline_code_text.unwrap_or(p.text);
+        let bg = c
+            .inline_code_bg
+            .unwrap_or_else(|| p.text.alpha(if p.dark { 0.12 } else { 0.06 }))
+            .over(editor);
+        check_soft("inline_code.color/bg", fg, bg);
+    }
+    if c.math.color.is_some() || c.math.bg.is_some() {
+        let fg = c.math.color.unwrap_or(p.text);
+        let bg = c.math.bg.map_or(editor, |b| b.over(editor));
+        check_soft("math.color/bg", fg, bg);
+    }
+    if c.mermaid.node_text.is_some() || c.mermaid.node_fill.is_some() {
+        let fg = c.mermaid.node_text.unwrap_or(p.text);
+        let bg = c.mermaid.node_fill.map_or(editor, |b| b.over(editor));
+        check_soft("mermaid.node_text/node_fill", fg, bg);
+    }
 }
 
 /// 判断 ID 是否可作为外部主题加载。官方示例是保留命名空间中的可安装主题。
@@ -260,20 +315,118 @@ pub fn load_dir(path: &Path) -> (Option<Theme>, Diagnostics) {
     }
 }
 
+/// 读取并检查插件包内的单个 `theme.toml` 文件及其相对字体资源。
+///
+/// 与 [`load_dir`] 不同，不要求目录名与主题 `id` 一致，也不检查 `installable_id`
+/// 或 `cover.webp`（插件宿主会按包 ID 与相对路径重写主题 ID）。对于对比度检查，
+/// 仅将正文 `text/editor_bg < 3.0:1` 视为阻止加载的严重错误，其余配色对比度
+/// 降级为警告，以兼容已发布的社区与官方主题包。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_file_in_dir(
+    manifest_file: &Path,
+    boundary_root: &Path,
+) -> (Option<Theme>, Diagnostics) {
+    match read_file_in_dir(manifest_file, boundary_root) {
+        Ok((theme, warnings)) => {
+            let mut diagnostics = validate(&theme);
+            let severe_text: std::collections::BTreeSet<String> = diagnostics
+                .contrast_ratios
+                .iter()
+                .filter(|c| c.pair == "text/editor_bg" && c.ratio < 3.0)
+                .map(|c| format!("{}.text/editor_bg: ", c.variant))
+                .collect();
+            let mut kept_errors = Vec::new();
+            for err in diagnostics.errors.drain(..) {
+                let is_severe_text = severe_text.iter().any(|prefix| err.starts_with(prefix));
+                let is_contrast = err.contains(": contrast ");
+                if is_severe_text || !is_contrast {
+                    kept_errors.push(err);
+                } else {
+                    diagnostics.warnings.push(err);
+                }
+            }
+            diagnostics.errors = kept_errors;
+            diagnostics.warnings.extend(warnings);
+            (diagnostics.passed().then_some(theme), diagnostics)
+        }
+        Err(error) => (
+            None,
+            Diagnostics {
+                errors: vec![error],
+                ..Diagnostics::default()
+            },
+        ),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const PACKAGE_MAX: u64 = 20 * 1024 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
+const FONT_MAX: u64 = 8 * 1024 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
+const BACKDROP_IMAGE_MAX: u64 = 4 * 1024 * 1024;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "compare canonical paths without adding a configuration dependency"
+)]
+fn read_file_in_dir(
+    manifest_file: &Path,
+    boundary_root: &Path,
+) -> Result<(Theme, Vec<String>), String> {
+    use crate::{manifest::resolve, parse_manifest};
+
+    let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let root_meta = fs::symlink_metadata(boundary_root).map_err(|e| io(boundary_root, e))?;
+    if !root_meta.is_dir() || root_meta.file_type().is_symlink() {
+        return Err(format!(
+            "{}: expected a directory without symbolic links",
+            boundary_root.display()
+        ));
+    }
+    let root = fs::canonicalize(boundary_root).map_err(|e| io(boundary_root, e))?;
+    let file_meta = fs::symlink_metadata(manifest_file).map_err(|e| io(manifest_file, e))?;
+    if !file_meta.is_file() || file_meta.file_type().is_symlink() {
+        return Err(format!(
+            "{}: expected a regular file without symbolic links",
+            manifest_file.display()
+        ));
+    }
+    let canonical = fs::canonicalize(manifest_file).map_err(|e| io(manifest_file, e))?;
+    if !canonical.starts_with(&root) {
+        return Err(format!(
+            "{}: theme manifest escapes the package directory",
+            manifest_file.display()
+        ));
+    }
+    let file = fs::File::open(&canonical).map_err(|e| io(&canonical, e))?;
+    let mut source = String::new();
+    file.take(PACKAGE_MAX + 1)
+        .read_to_string(&mut source)
+        .map_err(|e| io(&canonical, e))?;
+    if source.len() as u64 > PACKAGE_MAX {
+        return Err("theme manifest exceeds 20 MiB".to_owned());
+    }
+    let (mut theme, fonts) =
+        resolve(parse_manifest(&source).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let theme_dir = canonical
+        .parent()
+        .ok_or_else(|| format!("{}: missing parent directory", canonical.display()))?;
+    let mut warnings = Vec::new();
+    load_font_assets(theme_dir, &root, fonts, &mut theme, &mut warnings)?;
+    load_backdrop_images(theme_dir, &root, &mut theme)?;
+    Ok((theme, warnings))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(
     clippy::disallowed_methods,
     reason = "compare canonical paths without adding a configuration dependency"
 )]
 fn read_package(path: &Path) -> Result<(Theme, Vec<String>), String> {
-    use crate::{
-        FontAsset,
-        manifest::{FontStyle, resolve},
-        parse_manifest,
-    };
+    use crate::{manifest::resolve, parse_manifest};
 
-    const PACKAGE_MAX: u64 = 20 * 1024 * 1024;
-    const FONT_MAX: u64 = 8 * 1024 * 1024;
     const MAX_PACKAGE_ENTRIES: usize = 256;
     const MAX_PACKAGE_DEPTH: usize = 8;
     let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
@@ -362,12 +515,93 @@ fn read_package(path: &Path) -> Result<(Theme, Vec<String>), String> {
     if !root.join("cover.webp").is_file() {
         warnings.push("cover.webp: add a preview image".to_owned());
     }
-    for font in fonts {
-        let relative_font = font_relative(&font.src)?;
-        let file = root.join(relative_font);
+    load_font_assets(&root, &root, fonts, &mut theme, &mut warnings)?;
+    load_backdrop_images(&root, &root, &mut theme)?;
+    Ok((theme, warnings))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "compare canonical paths without adding a configuration dependency"
+)]
+fn load_backdrop_images(
+    theme_root: &Path,
+    boundary_root: &Path,
+    theme: &mut Theme,
+) -> Result<(), String> {
+    let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let resolve_variant = |variant: &mut crate::ThemeVariant| -> Result<(), String> {
+        let Some(img) = variant.backdrop_image.as_mut() else {
+            return Ok(());
+        };
+        let rel = image_relative(&img.src)?;
+        let file = theme_root.join(rel);
         let metadata = fs::symlink_metadata(&file).map_err(|e| io(&file, e))?;
         let canonical = fs::canonicalize(&file).map_err(|e| io(&file, e))?;
-        if !metadata.is_file() || canonical != file || !canonical.starts_with(&root) {
+        if !metadata.is_file()
+            || metadata.file_type().is_symlink()
+            || canonical != file
+            || !canonical.starts_with(theme_root)
+            || !canonical.starts_with(boundary_root)
+        {
+            return Err(format!(
+                "{}: expected a regular backdrop image inside the package",
+                img.src
+            ));
+        }
+        if metadata.len() > BACKDROP_IMAGE_MAX {
+            return Err(format!("{}: backdrop image exceeds 4 MiB", img.src));
+        }
+        img.path = Some(canonical);
+        Ok(())
+    };
+    if let Some(light) = theme.light.as_mut() {
+        resolve_variant(light)?;
+    }
+    if let Some(dark) = theme.dark.as_mut() {
+        resolve_variant(dark)?;
+    }
+    if !theme.options.colorways.is_empty() {
+        let opts = std::sync::Arc::make_mut(&mut theme.options);
+        for colorway in &mut opts.colorways {
+            if let Some(light) = colorway.light.as_mut() {
+                resolve_variant(light)?;
+            }
+            if let Some(dark) = colorway.dark.as_mut() {
+                resolve_variant(dark)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "compare canonical paths without adding a configuration dependency"
+)]
+fn load_font_assets(
+    theme_root: &Path,
+    boundary_root: &Path,
+    fonts: Vec<crate::manifest::Font>,
+    theme: &mut Theme,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
+    use crate::{FontAsset, manifest::FontStyle};
+
+    let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    for font in fonts {
+        let relative_font = font_relative(&font.src)?;
+        let file = theme_root.join(relative_font);
+        let metadata = fs::symlink_metadata(&file).map_err(|e| io(&file, e))?;
+        let canonical = fs::canonicalize(&file).map_err(|e| io(&file, e))?;
+        if !metadata.is_file()
+            || metadata.file_type().is_symlink()
+            || canonical != file
+            || !canonical.starts_with(theme_root)
+            || !canonical.starts_with(boundary_root)
+        {
             return Err(format!(
                 "{}: expected a regular font inside the package",
                 font.src
@@ -386,13 +620,14 @@ fn read_package(path: &Path) -> Result<(Theme, Vec<String>), String> {
                         .any(|ext| ext.eq_ignore_ascii_case(s))
                 });
             if looks_like_path {
-                let license = root.join(relative(&license)?);
+                let license = theme_root.join(relative(&license)?);
                 let license_meta = fs::symlink_metadata(&license).map_err(|e| io(&license, e))?;
                 let license_canonical = fs::canonicalize(&license).map_err(|e| io(&license, e))?;
                 if !license_meta.is_file()
                     || license_meta.file_type().is_symlink()
                     || license_canonical != license
-                    || !license_canonical.starts_with(&root)
+                    || !license_canonical.starts_with(theme_root)
+                    || !license_canonical.starts_with(boundary_root)
                 {
                     return Err(format!(
                         "{}: expected a regular license file inside the package",
@@ -410,5 +645,5 @@ fn read_package(path: &Path) -> Result<(Theme, Vec<String>), String> {
             italic: matches!(font.style, Some(FontStyle::Italic)),
         });
     }
-    Ok((theme, warnings))
+    Ok(())
 }

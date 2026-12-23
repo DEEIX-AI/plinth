@@ -117,9 +117,13 @@ pub(super) fn compute_segments(
 pub(super) fn popup_rect(row: Rect, value_w: f32, label_w: f32) -> Rect {
     let right = row.right() - SETTINGS_INSET;
     let max_w = (right - row.x - SETTINGS_INSET - 16.0 - label_w.max(64.0)).max(0.0);
-    let w = (value_w + SETTINGS_POPUP_INSET + SETTINGS_POPUP_ARROW_W + SETTINGS_GLYPH_PAD)
-        .ceil()
-        .min(max_w);
+    let w = if value_w <= 0.0 {
+        SETTINGS_CONTROL_H.min(max_w)
+    } else {
+        (value_w + SETTINGS_POPUP_INSET + SETTINGS_POPUP_ARROW_W + SETTINGS_GLYPH_PAD)
+            .ceil()
+            .min(max_w)
+    };
     Rect::new(
         right - w,
         row.y + (row.h - SETTINGS_CONTROL_H) / 2.0,
@@ -186,9 +190,29 @@ pub(super) fn control_rect(
         }
         SettingControl::Switch => (SETTINGS_SWITCH_W, SETTINGS_SWITCH_H),
         SettingControl::Slider => {
-            let title = measure(SettingsMeasure::Title(setting.label())).ceil();
-            let room = row.w - 2.0 * SETTINGS_INSET - 16.0 - title;
-            (room.clamp(180.0, 260.0), SETTINGS_CONTROL_H)
+            if setting.is_typography_slider() {
+                const TYPOGRAPHY_SLIDERS: [Setting; 6] = [
+                    Setting::MarkdownFontSize,
+                    Setting::LineHeight,
+                    Setting::ParagraphSpacing,
+                    Setting::FirstLineIndent,
+                    Setting::LetterSpacing,
+                    Setting::ContentWidth,
+                ];
+                let max_title = TYPOGRAPHY_SLIDERS
+                    .into_iter()
+                    .map(|s| {
+                        measure(SettingsMeasure::Title(s.label())).ceil()
+                            + if s.has_preview() { 32.0 } else { 0.0 }
+                    })
+                    .fold(110.0_f32, f32::max);
+                let room = row.w - SETTINGS_INSET * 2.0 - 16.0 - max_title;
+                (room.clamp(180.0, 320.0), SETTINGS_CONTROL_H)
+            } else {
+                let title = measure(SettingsMeasure::Title(setting.label())).ceil();
+                let room = row.w - 2.0 * SETTINGS_INSET - 16.0 - title;
+                (room.clamp(160.0, 248.0), SETTINGS_CONTROL_H)
+            }
         }
         SettingControl::Stepper => (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, SETTINGS_CONTROL_H),
     };
@@ -208,46 +232,85 @@ pub(super) fn control_rect(
     )
 }
 
-/// 百分比滑杆：滑块中心的移动范围、数值和恢复默认按钮。
+/// 纯刻度点滑杆：完整凹槽条与滑块中心的移动范围。
 pub(crate) struct SliderParts {
+    pub bar: Rect,
     pub track: Rect,
-    pub value: Rect,
-    pub reset: Rect,
 }
 
 impl SliderParts {
-    pub const RADIUS: f32 = 8.0;
+    pub const THUMB_W: f32 = 22.0;
 
-    pub fn knob_x(&self, value: u8) -> f32 {
-        self.track.x + self.track.w * f32::from(value) / 100.0
+    pub fn knob_x(&self, fraction: f32) -> f32 {
+        self.track.x + self.track.w * fraction.clamp(0.0, 1.0)
     }
 
     /// 抓住滑块边缘时保留按下点相对圆心的偏移。点在轨道上则直接跳到指针位置。
-    pub fn drag_track(&self, x: f32, value: u8) -> Rect {
-        let grab = x - self.knob_x(value);
+    pub fn drag_track(&self, x: f32, fraction: f32) -> Rect {
+        let grab = x - self.knob_x(fraction);
         let mut track = self.track;
-        if grab.abs() <= Self::RADIUS {
+        if grab.abs() <= Self::THUMB_W / 2.0 {
             track.x += grab;
         }
         track
     }
 
     pub fn new(control: Rect) -> Self {
-        let reset_w = 68.0_f32.min(control.w * 0.35);
-        let value_w = 46.0_f32.min(control.w * 0.25);
-        let reset = Rect::new(control.right() - reset_w, control.y, reset_w, control.h);
-        let value = Rect::new(reset.x - value_w, control.y, value_w, control.h);
+        let bar = control;
+        let half = Self::THUMB_W / 2.0;
         let track = Rect::new(
-            control.x + Self::RADIUS,
+            bar.x + half,
             control.y,
-            (value.x - control.x - 2.0 * Self::RADIUS).max(1.0),
+            (bar.w - Self::THUMB_W).max(1.0),
             control.h,
         );
-        Self {
-            track,
-            value,
-            reset,
+        Self { bar, track }
+    }
+}
+
+/// 带刻度的排版滑杆：完整凹槽条、滑块中心拖动范围与右侧对齐的数值读数（支持点击内联编辑）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TickSliderParts {
+    pub bar: Rect,
+    pub track: Rect,
+    pub value: Rect,
+}
+
+impl TickSliderParts {
+    pub const THUMB_W: f32 = 22.0;
+    pub const THUMB_H: f32 = 14.0;
+
+    pub fn new(control: Rect) -> Self {
+        let value_w = 60.0_f32.min(control.w * 0.34);
+        let value = Rect::new(control.right() - value_w, control.y, value_w, control.h);
+        let bar = Rect::new(
+            control.x,
+            control.y,
+            (value.x - 12.0 - control.x).max(Self::THUMB_W + 2.0),
+            control.h,
+        );
+        let half = Self::THUMB_W / 2.0;
+        let track = Rect::new(
+            bar.x + half,
+            control.y,
+            (bar.w - Self::THUMB_W).max(1.0),
+            control.h,
+        );
+        Self { bar, track, value }
+    }
+
+    pub fn knob_x(&self, fraction: f32) -> f32 {
+        self.track.x + self.track.w * fraction.clamp(0.0, 1.0)
+    }
+
+    /// 抓住滑块边缘时保留按下点相对圆心的偏移。点在轨道其他位置时直接跳到指针位置。
+    pub fn drag_track(&self, x: f32, fraction: f32) -> Rect {
+        let grab = x - self.knob_x(fraction);
+        let mut track = self.track;
+        if grab.abs() <= Self::THUMB_W / 2.0 {
+            track.x += grab;
         }
+        track
     }
 }
 

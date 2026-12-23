@@ -239,38 +239,13 @@ fn draw_chain_icon_btn(
     icon(frame, center(rect), color, clip);
 }
 
-fn size_label(bytes: u64) -> String {
-    if bytes >= 1_000_000 {
-        format!("{:.1} MB", bytes as f64 / 1_000_000.0)
-    } else {
-        format!("{} KB", bytes.div_ceil(1000))
-    }
-}
+use crate::font_library::size_label;
 
 // 离线字样来自同一批已校验文件。只缓存单色覆盖率，按当前主题着色。
 #[cfg(not(target_arch = "wasm32"))]
 fn draw_specimen(frame: &mut Frame<'_>, index: usize, row: Rect, color: Color, clip: Rect) {
-    static SAMPLES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    const WIDTH: usize = 80;
-    const HEIGHT: usize = 48;
-    let samples = SAMPLES.get_or_init(|| {
-        plinth_preview::image::decode_bytes(include_bytes!("../../font_library/specimens.png"))
-            .ok()
-            .filter(|p| {
-                p.width as usize == WIDTH
-                    && p.height as usize == crate::font_library::PACKAGES.len() * HEIGHT
-            })
-            .map(|p| {
-                p.rgba
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|pixel| pixel[0])
-                    .collect()
-            })
-            .unwrap_or_default()
-    });
-    let Some(mask) = samples.get(index * WIDTH * HEIGHT..(index + 1) * WIDTH * HEIGHT) else {
+    use crate::font_library::specimens::{HEIGHT, WIDTH, mask};
+    let Some(mask) = mask(index) else {
         return;
     };
     let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;

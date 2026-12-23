@@ -105,11 +105,17 @@ impl Setting {
                 t!("settings-theme-colorway")
             }
             Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => t!("settings-theme-rhythm"),
+            Setting::ThemeGroup { .. } => t!("settings-theme-option"),
+            Setting::StatusBarSettings => t!("settings-status-bar-entry"),
+            Setting::MotionSettings => t!("settings-motion-entry"),
+            Setting::AdvancedSettings => t!("settings-advanced-entry"),
             Setting::ThemeStudio => t!("settings-theme-studio"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory => t!("settings-themes-directory"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::InstallTheme => t!("settings-theme-package"),
+            Setting::QuickFont(slot) if slot.cjk() => t!("settings-font-cjk"),
+            Setting::QuickFont(_) => t!("settings-font-western"),
             Setting::UiFont => t!("settings-ui-font"),
             Setting::BodyFont => t!("settings-body-font"),
             Setting::HeadingFont => t!("settings-heading-font"),
@@ -339,8 +345,6 @@ impl Setting {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPandocPath => Some(t!("settings-export-pandoc-path-desc")),
             Setting::TerminalModule => Some(t!("settings-terminal-module-desc")),
-            Setting::ContentWidth => Some(t!("settings-content-width-desc")),
-            Setting::FirstLineIndent => Some(t!("settings-first-line-indent-desc")),
             Setting::UiAnimations => Some(t!("settings-ui-animations-desc")),
             Setting::Motion(effect) => Some(match effect {
                 Motion::ScrollBounce => t!("settings-motion-scroll-bounce-desc"),
@@ -361,7 +365,6 @@ impl Setting {
             Setting::FileIcons | Setting::FileIconThemes => Some(t!("settings-file-icons-desc")),
             Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
-            Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::SaveOnSwitch => Some(t!("settings-save-on-switch-desc")),
             Setting::FileSwitch(item) => Some(item.description()),
@@ -374,7 +377,6 @@ impl Setting {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::CleanRecoveryCopies => Some(t!("settings-clean-recovery-desc")),
             Setting::TabWidth => Some(t!("settings-tab-width-desc")),
-            Setting::MarkdownLineNumbers => Some(t!("settings-markdown-line-numbers-desc")),
             Setting::DefaultLineEnding => Some(t!("settings-default-eol-desc")),
             Setting::StartupBehavior => Some(t!("settings-startup-behavior-desc")),
             Setting::DefaultFileLocation => Some(t!("settings-default-file-location-desc")),
@@ -502,7 +504,6 @@ impl Setting {
             Setting::WordCountUnit => Some(t!("settings-status-bar-word-count-display-desc")),
             Setting::StatusBarReadTime => Some(t!("settings-status-bar-read-time-desc")),
             Setting::StatusBarAutoFade => Some(t!("settings-status-bar-auto-fade-desc")),
-            Setting::TextDirection => Some(t!("settings-text-direction-desc")),
             Setting::SyncFormWorkspace => Some(t!("settings-sync-form-workspace-desc")),
             Setting::SyncFormEnabled => Some(t!("settings-sync-form-enabled-desc")),
             Setting::SyncFormChannel => Some(t!("settings-sync-form-channel-desc")),
@@ -520,6 +521,9 @@ impl Setting {
             Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
                 Some(t!("settings-theme-rhythm-desc"))
             }
+            Setting::StatusBarSettings => Some(t!("settings-status-bar-entry-desc")),
+            Setting::MotionSettings => Some(t!("settings-motion-entry-desc")),
+            Setting::AdvancedSettings => Some(t!("settings-advanced-entry-desc")),
             Setting::ThemeStudio => Some(t!("settings-theme-studio-desc")),
             _ => None,
         }
@@ -565,15 +569,16 @@ impl Setting {
     pub fn control(self) -> SettingControl {
         match self {
             Setting::EditorFont | Setting::TerminalFont => SettingControl::Font,
-            Setting::EditorSize
-            | Setting::TerminalSize
-            | Setting::TabWidth
-            | Setting::UiZoom
+            Setting::EditorSize | Setting::TerminalSize | Setting::TabWidth | Setting::UiZoom => {
+                SettingControl::Stepper
+            }
+            Setting::SidebarTransparency
             | Setting::MarkdownFontSize
             | Setting::LineHeight
             | Setting::ParagraphSpacing
-            | Setting::LetterSpacing => SettingControl::Stepper,
-            Setting::SidebarTransparency => SettingControl::Slider,
+            | Setting::FirstLineIndent
+            | Setting::LetterSpacing
+            | Setting::ContentWidth => SettingControl::Slider,
             Setting::ImageFolder
             | Setting::ImageName
             | Setting::FilesExclude
@@ -586,7 +591,6 @@ impl Setting {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPandocPath => SettingControl::Text,
             Setting::Theme
-            | Setting::ContentWidth
             | Setting::LayoutPreset
             | Setting::TabBarMode
             | Setting::EditorSurface
@@ -626,9 +630,11 @@ impl Setting {
             | Setting::UpdateChannel
             | Setting::SidebarDensity => SettingControl::Segmented,
             Setting::ThemePalette { .. } => SettingControl::Choice,
-            Setting::LightTheme | Setting::DarkTheme | Setting::ThemeOption(_) => {
-                SettingControl::Choice
-            }
+            Setting::LightTheme
+            | Setting::DarkTheme
+            | Setting::ThemeOption(_)
+            | Setting::ThemeGroup { toggle: false, .. } => SettingControl::Choice,
+            Setting::ThemeGroup { toggle: true, .. } => SettingControl::Switch,
             Setting::RestoreWindow
             | Setting::RemoteImages
             | Setting::DeveloperMode
@@ -718,17 +724,20 @@ impl Setting {
             | Setting::SyncFormEnabled
             | Setting::SyncFormE2ee => SettingControl::Switch,
             Setting::TerminalShell | Setting::NetworkProxy => SettingControl::Command,
-            Setting::UiFont
+            Setting::QuickFont(_)
+            | Setting::UiFont
             | Setting::BodyFont
             | Setting::HeadingFont
             | Setting::CodeFont
             | Setting::WordCountUnit
-            | Setting::FirstLineIndent
             | Setting::TerminalOptionAsMeta
             | Setting::StartupBehavior
             | Setting::ImageBase(_)
             | Setting::ImageDetails
             | Setting::ImageLocation
+            | Setting::StatusBarSettings
+            | Setting::MotionSettings
+            | Setting::AdvancedSettings
             | Setting::DefaultFileLocation
             | Setting::MarkdownDropFileAction
             | Setting::FileIconThemes
@@ -961,6 +970,35 @@ impl Setting {
         matches!(self, Self::ImageLocation | Self::ImageDetails)
     }
 
+    pub(crate) fn opens_detail_subpage(self) -> bool {
+        self.opens_image_subpage()
+            || matches!(
+                self,
+                Self::StatusBarSettings | Self::MotionSettings | Self::AdvancedSettings
+            )
+    }
+
+    pub(crate) fn detail_parent(self) -> Option<Self> {
+        if let Some(parent) = self.image_parent() {
+            return Some(parent);
+        }
+        match self {
+            Self::StatusBarMode
+            | Self::WordCountUnit
+            | Self::StatusBarReadTime
+            | Self::StatusBarAutoFade => Some(Self::StatusBarSettings),
+            Self::UiAnimations | Self::Motion(_) => Some(Self::MotionSettings),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::TerminalModule | Self::DeveloperMode | Self::MarkdownLayoutGuides => {
+                Some(Self::AdvancedSettings)
+            }
+            Self::ResetWarnings | Self::CopyDiagnostics => Some(Self::AdvancedSettings),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::OpenLogsDirectory => Some(Self::AdvancedSettings),
+            _ => None,
+        }
+    }
+
     pub(crate) fn image_parent(self) -> Option<Self> {
         match self {
             Self::ImageBase(_)
@@ -977,5 +1015,81 @@ impl Setting {
             | Self::ImageLinkPreview => Some(Self::ImageDetails),
             _ => None,
         }
+    }
+
+    pub fn slider_spec(self) -> Option<SliderSpec> {
+        match self {
+            Self::MarkdownFontSize => Some(SliderSpec {
+                min: 12.0,
+                max: 28.0,
+                step: 1.0,
+                ticks: 17,
+                origin_fraction: 0.0,
+            }),
+            Self::LineHeight => Some(SliderSpec {
+                min: 1.0,
+                max: 2.8,
+                step: 0.1,
+                ticks: 19,
+                origin_fraction: 0.0,
+            }),
+            Self::ParagraphSpacing => Some(SliderSpec {
+                min: 0.0,
+                max: 3.0,
+                step: 0.1,
+                ticks: 16,
+                origin_fraction: 0.0,
+            }),
+            Self::FirstLineIndent => Some(SliderSpec {
+                min: 0.0,
+                max: 4.0,
+                step: 1.0,
+                ticks: 5,
+                origin_fraction: 0.0,
+            }),
+            Self::LetterSpacing => Some(SliderSpec {
+                min: -0.05,
+                max: 0.20,
+                step: 0.01,
+                ticks: 11,
+                origin_fraction: 0.2,
+            }),
+            Self::ContentWidth => Some(SliderSpec {
+                min: 0.0,
+                max: 3.0,
+                step: 1.0,
+                ticks: 4,
+                origin_fraction: 0.0,
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn is_typography_slider(self) -> bool {
+        self.slider_spec().is_some()
+    }
+}
+
+/// 离散刻度滑杆的取值区间、步进、刻度点数量与填充起点（`0.0` 从左端起，`> 0.0` 如字间距从 `0 em` 起）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SliderSpec {
+    pub min: f32,
+    pub max: f32,
+    pub step: f32,
+    pub ticks: usize,
+    pub origin_fraction: f32,
+}
+
+impl SliderSpec {
+    pub fn fraction(self, value: f32) -> f32 {
+        ((value - self.min) / (self.max - self.min)).clamp(0.0, 1.0)
+    }
+
+    pub fn snap(self, fraction: f32) -> f32 {
+        let raw = self.min + (self.max - self.min) * fraction.clamp(0.0, 1.0);
+        let steps = ((raw - self.min) / self.step).round();
+        let snapped = self.min + steps * self.step;
+        // 避免 f32 舍入噪声（如 1.20000005）。
+        ((snapped * 1000.0).round() / 1000.0).clamp(self.min, self.max)
     }
 }

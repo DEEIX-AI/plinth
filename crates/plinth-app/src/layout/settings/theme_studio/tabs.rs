@@ -714,6 +714,9 @@ impl SectionBuilder<'_> {
                     ListBullet::Dash => txt("短横", "Dash"),
                     ListBullet::Square => txt("方块", "Square"),
                     ListBullet::Twin => plinth_i18n::t!("settings-studio-bullet-twin"),
+                    ListBullet::Ring => plinth_i18n::t!("settings-studio-bullet-ring"),
+                    ListBullet::Diamond => plinth_i18n::t!("settings-studio-bullet-diamond"),
+                    ListBullet::None => plinth_i18n::t!("settings-studio-bullet-none"),
                 }
                 .to_owned(),
             );

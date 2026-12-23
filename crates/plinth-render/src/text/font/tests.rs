@@ -530,6 +530,38 @@ fn cjk_script_routing_prefers_cjk_slots_without_displacing_latin() {
 }
 
 #[test]
+fn ui_script_overrides_do_not_change_document_fallbacks() {
+    let Some(family) = crate::installed_fonts()
+        .iter()
+        .find(|f| f.covers('A') && f.covers('中'))
+        .map(|f| f.name.clone())
+    else {
+        return;
+    };
+    let both = [FontSpec::Name(family)];
+    let mut fonts = Fonts::load_set(
+        crate::FontSet {
+            ui_latin: &both,
+            ui_cjk: &both,
+            ..Default::default()
+        },
+        400,
+    )
+    .unwrap();
+    let latin = fonts.ui_latin.unwrap();
+    let cjk = fonts.cjk_listed[3].clone();
+    assert_eq!(fonts.resolve(FontKind::Ui, 'A').0, latin);
+    assert!(cjk.contains(&fonts.resolve(FontKind::Ui, '中').0));
+    for kind in [FontKind::Body, FontKind::Heading, FontKind::Mono] {
+        for ch in ['A', '中'] {
+            let (slot, _) = fonts.resolve(kind, ch);
+            assert_ne!(slot, latin);
+            assert!(!cjk.contains(&slot));
+        }
+    }
+}
+
+#[test]
 fn system_fallback_negative_cache_throttles_misses_and_dedups_files() {
     let mut fonts = Fonts::load(&[], &[], &[], &[], 400).unwrap();
     let missing_a = '\u{E000}';

@@ -122,6 +122,189 @@ impl App {
         self.request_redraw();
     }
 
+    pub(crate) fn theme_group_title(&self, index: u8) -> &str {
+        let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
+        self.active_theme
+            .options
+            .group(usize::from(index))
+            .map_or(t!("settings-theme-option"), |g| g.label.display_name(zh))
+    }
+
+    pub(crate) fn theme_group_bool(&self, index: u8) -> bool {
+        let Some(group) = self.active_theme.options.group(usize::from(index)) else {
+            return false;
+        };
+        let plinth_theme::ThemeOptionGroupKind::Toggle { default, .. } = &group.kind else {
+            return false;
+        };
+        let key = format!("{}.{}", self.active_theme.meta.id, group.label.id);
+        match self.config.theme_options.get(&key).map(String::as_str) {
+            Some("true") => true,
+            Some("false") => false,
+            _ => *default,
+        }
+    }
+
+    pub(in crate::app) fn toggle_theme_group(&mut self, index: u8) {
+        if self.theme_preview.is_some() {
+            return;
+        }
+        let Some(group) = self.active_theme.options.group(usize::from(index)) else {
+            return;
+        };
+        let plinth_theme::ThemeOptionGroupKind::Toggle { default, .. } = &group.kind else {
+            return;
+        };
+        let next = !self.theme_group_bool(index);
+        let key = format!("{}.{}", self.active_theme.meta.id, group.label.id);
+        if next == *default {
+            self.config.theme_options.remove(&key);
+        } else {
+            self.config
+                .theme_options
+                .insert(key, if next { "true" } else { "false" }.to_owned());
+        }
+        self.apply_theme(self.theme_choice);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    pub(crate) fn theme_group_choice_count(&self, index: u8) -> usize {
+        let Some(group) = self.active_theme.options.group(usize::from(index)) else {
+            return 0;
+        };
+        match &group.kind {
+            plinth_theme::ThemeOptionGroupKind::Select {
+                default_id,
+                choices,
+            } => usize::from(default_id.is_none()) + choices.len(),
+            plinth_theme::ThemeOptionGroupKind::Toggle { .. } => 0,
+        }
+    }
+
+    pub(crate) fn theme_group_choice_index(&self, index: u8) -> usize {
+        let Some(group) = self.active_theme.options.group(usize::from(index)) else {
+            return 0;
+        };
+        let plinth_theme::ThemeOptionGroupKind::Select {
+            default_id,
+            choices,
+        } = &group.kind
+        else {
+            return 0;
+        };
+        let key = format!("{}.{}", self.active_theme.meta.id, group.label.id);
+        let current = match self.config.theme_options.get(&key).map(String::as_str) {
+            Some("") => None,
+            Some(id) => Some(id),
+            None => default_id.as_deref(),
+        };
+        let offset = usize::from(default_id.is_none());
+        match current.and_then(|id| choices.iter().position(|c| c.label.id == id)) {
+            Some(i) => offset + i,
+            None => 0,
+        }
+    }
+
+    pub(crate) fn theme_group_choice_name(&self, index: u8, choice_index: usize) -> &str {
+        let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
+        let Some(group) = self.active_theme.options.group(usize::from(index)) else {
+            return "";
+        };
+        let plinth_theme::ThemeOptionGroupKind::Select {
+            default_id,
+            choices,
+        } = &group.kind
+        else {
+            return "";
+        };
+        if default_id.is_none() {
+            if choice_index == 0 {
+                return t!("settings-theme-option-default");
+            }
+            choices
+                .get(choice_index - 1)
+                .map_or("", |c| c.label.display_name(zh))
+        } else {
+            choices
+                .get(choice_index)
+                .map_or("", |c| c.label.display_name(zh))
+        }
+    }
+
+    pub(in crate::app) fn select_theme_group_choice(
+        &mut self,
+        index: u8,
+        choice_index: usize,
+        rev: u64,
+    ) {
+        if self.theme_rev != rev || self.theme_preview.is_some() {
+            return;
+        }
+        let Some(group) = self.active_theme.options.group(usize::from(index)) else {
+            return;
+        };
+        let plinth_theme::ThemeOptionGroupKind::Select {
+            default_id,
+            choices,
+        } = &group.kind
+        else {
+            return;
+        };
+        let key = format!("{}.{}", self.active_theme.meta.id, group.label.id);
+        let selected = if default_id.is_none() {
+            if choice_index == 0 {
+                None
+            } else if let Some(c) = choices.get(choice_index - 1) {
+                Some(c.label.id.clone())
+            } else {
+                return;
+            }
+        } else if let Some(c) = choices.get(choice_index) {
+            if Some(c.label.id.as_str()) == default_id.as_deref() {
+                None
+            } else {
+                Some(c.label.id.clone())
+            }
+        } else {
+            return;
+        };
+        if let Some(value) = selected {
+            self.config.theme_options.insert(key, value);
+        } else {
+            self.config.theme_options.remove(&key);
+        }
+        self.apply_theme(self.theme_choice);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 若当前激活主题存在可编辑的 `theme.toml`（用户主题目录或已启用扩展主题），返回其安全路径。
+    pub(crate) fn active_theme_source_path(&self) -> Option<std::path::PathBuf> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.theme_preview.is_some() {
+                return None;
+            }
+            let id = &self.active_theme.meta.id;
+            self.themes
+                .user_theme_toml_path(id)
+                .or_else(|| self.extensions.theme_sources.get(id).cloned())
+        }
+    }
+
+    /// 在 Plinth 编辑器中直接打开当前激活主题的 `theme.toml`。
+    pub(in crate::app) fn edit_active_theme_file(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = self.active_theme_source_path() {
+            self.open_file_from_settings(path);
+        }
+    }
+
     /// 返回「浅色主题 / 深色主题」下拉框当前展示的名称。
     pub(crate) fn theme_dropdown_label(&self, dark: bool) -> String {
         if let Some(recipe) = &self.settings.theme_mixer.recipe
@@ -486,6 +669,10 @@ impl App {
                 self.forget_theme_colors(id);
                 self.config.theme_colorways.remove(id);
                 self.config.theme_rhythms.remove(id);
+                let prefix = format!("{id}.");
+                self.config
+                    .theme_options
+                    .retain(|key, _| !key.starts_with(&prefix));
                 self.apply_theme(self.theme_choice);
                 self.save_config();
                 self.notify(NoticeKind::Done, t!("settings-theme-removed", id = id));

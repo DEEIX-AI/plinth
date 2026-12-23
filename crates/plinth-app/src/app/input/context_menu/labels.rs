@@ -108,6 +108,9 @@ impl App {
             MenuCommand::ThemeOption(kind, index) => {
                 MenuLabel::plain(self.theme_option_name(kind, index))
             }
+            MenuCommand::ThemeGroup(group, index) => {
+                MenuLabel::plain(self.theme_group_choice_name(group, index))
+            }
             MenuCommand::ThemeBuiltin(i) => {
                 let title = crate::theme::registry::ThemeRegistry::builtins()
                     .get(i)
@@ -166,11 +169,24 @@ impl App {
                 _ => t!("catalog-more-themes"),
             }),
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::InstallLanguage(index) => {
-                let name = crate::app::plugins::languages::AVAILABLE
+            MenuCommand::InstallCatalogLanguage(index) => {
+                let name = self
+                    .extension_browser()
+                    .releases
                     .get(index)
-                    .map_or("", |lang| lang.name);
-                MenuLabel::plain(&t!("plugin-install-language", name = name))
+                    .map(|r| {
+                        self.extensions
+                            .localizations
+                            .iter()
+                            .find(|loc| {
+                                loc.key
+                                    .strip_prefix(r.id.as_str())
+                                    .is_some_and(|rest| rest.starts_with(':'))
+                            })
+                            .map_or(r.name.as_str(), |loc| loc.name.as_str())
+                    })
+                    .unwrap_or("");
+                MenuLabel::plain(name)
             }
             MenuCommand::SettingsExternalLocale(index) => {
                 let title = self
@@ -179,16 +195,7 @@ impl App {
                     .get(index)
                     .map(|l| l.name.as_str())
                     .unwrap_or_default();
-                if self
-                    .extensions
-                    .localizations
-                    .get(index)
-                    .is_some_and(|loc| loc.partial)
-                {
-                    MenuLabel::plain(&t!("plugin-preview-language", name = title))
-                } else {
-                    MenuLabel::plain(title)
-                }
+                MenuLabel::plain(title)
             }
             MenuCommand::OpenRecent(i) => self.recent_label(i),
             MenuCommand::OpenFiles
@@ -289,6 +296,33 @@ impl App {
                 MenuLabel {
                     title: t!("settings-terminal-font-default").to_owned(),
                     detail: None,
+                    subtitle: None,
+                    tooltip: None,
+                }
+            }
+            MenuCommand::FontDefault
+                if matches!(
+                    &self.overlays.context_menu,
+                    Some(ContextMenu {
+                        target: MenuTarget::Font(setting),
+                        ..
+                    }) if matches!(setting, Setting::QuickFont(_)) || setting.opens_font_subpage()
+                ) =>
+            {
+                let title = match &self.overlays.context_menu {
+                    Some(ContextMenu {
+                        target: MenuTarget::Font(Setting::QuickFont(slot)),
+                        ..
+                    }) if self.font_value(slot.base()).is_some() => t!("settings-font-inherited"),
+                    _ => t!("settings-font-follow-theme"),
+                };
+                MenuLabel::plain(title)
+            }
+            MenuCommand::QuickFont(family, kind) => {
+                let (title, detail) = self.quick_font_item(family, kind);
+                MenuLabel {
+                    title,
+                    detail,
                     subtitle: None,
                     tooltip: None,
                 }

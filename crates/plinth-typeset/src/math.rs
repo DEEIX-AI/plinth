@@ -107,6 +107,24 @@ impl MathBox {
     }
 }
 
+/// 公式排版参数。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MathParams {
+    /// 公式字号放大系数。
+    pub scale: f32,
+    /// 分数线与根号相对字号的粗细比例。
+    pub rule_thickness: f32,
+}
+
+impl Default for MathParams {
+    fn default() -> Self {
+        Self {
+            scale: SCALE,
+            rule_thickness: 0.045,
+        }
+    }
+}
+
 /// 排公式 `tex`：正文字号 `size`，`display` 为真时是单独成行的（大运算符更大，上下限放在
 /// 正上下方）。
 pub(crate) fn layout(
@@ -117,12 +135,34 @@ pub(crate) fn layout(
     display: bool,
     color: Color,
 ) -> MathBox {
+    layout_with_params(
+        frame,
+        dark,
+        tex,
+        size,
+        display,
+        color,
+        MathParams::default(),
+    )
+}
+
+/// 使用自定义排版参数排公式 `tex`。
+pub(crate) fn layout_with_params(
+    frame: &mut Frame<'_>,
+    dark: bool,
+    tex: &str,
+    size: f32,
+    display: bool,
+    color: Color,
+    params: MathParams,
+) -> MathBox {
     let node = math::parse(tex);
     let level = if display { Level::Display } else { Level::Text };
     let mut m = Math {
         frame,
         dark,
-        size: size * SCALE,
+        size: size * params.scale,
+        rule_thickness: params.rule_thickness,
     };
     m.node(&node, Env { level, color }).b
 }
@@ -143,6 +183,8 @@ struct Math<'c, 'f> {
     dark: bool,
     /// 正文层级的字号（逻辑像素）。
     size: f32,
+    /// 分数线与根号相对字号的粗细比例。
+    rule_thickness: f32,
 }
 
 impl Math<'_, '_> {
@@ -158,9 +200,9 @@ impl Math<'_, '_> {
         self.size(level) * 0.25
     }
 
-    /// 分数线、根号的粗细（逻辑像素）：字号的 0.045 倍，至少 0.8（经验值，再细会发虚）。
+    /// 分数线、根号的粗细（逻辑像素）：字号的 `rule_thickness` 倍，至少 0.8（经验值，再细会发虚）。
     fn rule(&self, level: Level) -> f32 {
-        (self.size(level) * 0.045).max(0.8)
+        (self.size(level) * self.rule_thickness).max(0.8)
     }
 
     /// 排一个节点。

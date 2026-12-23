@@ -215,7 +215,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
                     screen.draw_line(frame, &mut scratch, line, line_start, content, &mut state)
                 };
                 let opacity = match focus {
-                    Some((first, last)) if line < first || line > last => FOCUS_DIM,
+                    Some((first, last)) if line < first || line > last => app.palette.focus_dim,
                     _ => 1.0,
                 };
                 frame.with_opacity(opacity, |frame| {

@@ -51,6 +51,22 @@ fn font_family_matches_localized_aliases_and_normalized_queries() {
     assert!(!family.matches_query("MapleMono"));
     assert!(family.matches_name("思源黑体"));
     assert!(family.matches_name("sourcehansanssc"));
+
+    let mut catalog = Catalog {
+        system: Some(vec![family.clone()].into()),
+        ..Catalog::default()
+    };
+    catalog.rebuild();
+    assert_eq!(catalog.names.get("思源黑体"), Some(&0));
+    assert_eq!(catalog.names.get("sourcehansansscregular"), Some(&0));
+    let mut added = family;
+    added.name = "SourceHanSansSC-Regular".to_owned();
+    catalog.application.push(added);
+    catalog.rebuild();
+    assert_eq!(catalog.names.get("sourcehansansscregular"), Some(&1));
+    catalog.application.clear();
+    catalog.rebuild();
+    assert_eq!(catalog.names.get("sourcehansansscregular"), Some(&0));
 }
 
 #[cfg(target_os = "macos")]

@@ -21,6 +21,7 @@ pub(crate) use language::LanguageInstall;
 mod menus;
 mod navigation;
 pub(crate) mod preview;
+mod quick_fonts;
 mod segmented;
 pub(super) mod shortcuts;
 mod store;
@@ -101,6 +102,10 @@ pub struct SettingsState {
     pub error: Option<(Setting, String)>,
     /// 当前页内容的纵向滚动位置（逻辑像素），换页时回到顶部。
     pub scroll: f32,
+    /// 左侧分类栏展开子分组的独立纵向滚动位置。
+    pub nav_scroll: f32,
+    /// 左侧分类栏中已展开子分组的页面位图（默认 `0`，全部折叠，切页不自动展开/收起）。
+    pub nav_expanded: u32,
     /// 鼠标悬停的部件。
     pub hover: Option<SettingsPart>,
     /// 分类栏顶部的搜索框：按设置项的分类、分组、名称和说明搜索，不为空白时正文换成搜索结果。
@@ -149,8 +154,22 @@ pub struct SettingsState {
     pub default_markdown_status: DefaultMarkdownStatus,
     #[cfg(target_os = "macos")]
     quick_look_request: u64,
+    /// 「关于」页「小隙」徽标的弹跳眨眼动效时钟。
+    pub about_mascot_hop: Option<super::animation::Clock>,
     /// 当前活跃的设置二级详情页（字体、导出预设或同步配置，互斥）。
     pub subpage: Option<ActiveSubpage>,
+}
+
+const _: () = assert!(SettingsPage::ALL.len() <= u32::BITS as usize);
+
+impl SettingsState {
+    pub fn is_nav_expanded(&self, page: SettingsPage) -> bool {
+        (self.nav_expanded & (1u32 << (page as u32))) != 0
+    }
+
+    pub fn toggle_nav_expanded(&mut self, page: SettingsPage) {
+        self.nav_expanded ^= 1u32 << (page as u32);
+    }
 }
 
 /// 设置浮层出现、消失的动画用的两张快照：动画开头画一次，途中每帧直接拿来用。
@@ -162,7 +181,23 @@ pub struct DialogCache {
     pub card: plinth_render::Snapshot,
 }
 
+/// 毛玻璃透明度的 5 档离散刻度（浅色默认 80%，深色默认 60%）。
+pub(crate) const SIDEBAR_TRANSPARENCY_STOPS: [u8; 5] = [20, 40, 60, 80, 100];
+
 impl App {
+    /// 从设置页在编辑器中打开指定文件；独立设置窗口下转发给主窗口。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn open_file_from_settings(&mut self, path: std::path::PathBuf) {
+        if self.settings.standalone {
+            self.link
+                .shared
+                .request(crate::plinth::Request::SettingsOpenFile(path));
+        } else {
+            self.close_settings();
+            self.open_path(&path);
+        }
+    }
+
     /// 打开设置浮层；已经打开时不处理。
     ///
     /// 每次打开都从第一页的顶部开始。
@@ -234,6 +269,14 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         let _ = plinth_render::installed_fonts();
         self.detect_terminal_shells();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.window.handle.is_some()
+            && self.extensions_enabled()
+            && self.extension_browser().stale()
+            && !self.plugin_transfer_active()
+        {
+            self.refresh_catalog();
+        }
         self.focus = Focus::Settings;
         self.set_hover(Hover::None);
         self.request_redraw();
@@ -248,6 +291,7 @@ impl App {
         }
 
         self.preview_colorway(None);
+        self.dismiss_popup();
         self.settings_cancel_field();
         self.settings.image_draft = None;
         if self.settings.selected == Setting::ImageWorkspaceOverride {
@@ -255,7 +299,14 @@ impl App {
         }
         self.cancel_key_edit();
         self.clear_theme_preview();
-        if self.settings_dragging() || matches!(self.pointer.drag, Drag::SidebarTransparency { .. })
+        if matches!(self.pointer.drag, Drag::SettingSlider { dirty: true, .. }) {
+            self.save_config();
+        }
+        if self.settings_dragging()
+            || matches!(
+                self.pointer.drag,
+                Drag::SidebarTransparency { .. } | Drag::SettingSlider { .. }
+            )
         {
             self.pointer.drag = Drag::None;
         }
@@ -316,6 +367,14 @@ impl App {
         }
     }
 
+    pub(crate) fn slider_dragging(&self, setting: Setting) -> bool {
+        match self.pointer.drag {
+            Drag::SidebarTransparency { .. } => setting == Setting::SidebarTransparency,
+            Drag::SettingSlider { setting: s, .. } => s == setting,
+            _ => false,
+        }
+    }
+
     /// 没有手动指定时，深色主题多留一层底色，保持浅色文字的对比度。
     pub(crate) fn sidebar_transparency(&self) -> u8 {
         let preview = if self.settings.open {
@@ -325,13 +384,29 @@ impl App {
         };
         preview
             .or(self.config.ui_sidebar_transparency)
-            .unwrap_or(if self.palette.dark { 60 } else { 76 })
+            .unwrap_or(if self.palette.dark { 60 } else { 80 })
             .min(100)
+    }
+
+    /// 返回与当前毛玻璃透明度最接近的 5 档刻度索引（`0..=4`）。
+    pub(crate) fn sidebar_transparency_step(&self) -> usize {
+        let current = self.sidebar_transparency();
+        SIDEBAR_TRANSPARENCY_STOPS
+            .iter()
+            .enumerate()
+            .min_by_key(|&(_, &stop)| current.abs_diff(stop))
+            .map_or(0, |(idx, _)| idx)
+    }
+
+    /// 返回当前毛玻璃透明度刻度在 `0.0..=1.0` 轨道上的归一化位置。
+    pub(crate) fn sidebar_transparency_fraction(&self) -> f32 {
+        self.sidebar_transparency_step() as f32 / (SIDEBAR_TRANSPARENCY_STOPS.len() - 1) as f32
     }
 
     pub(super) fn drag_sidebar_transparency(&mut self, track: Rect, x: f32) {
         let fraction = ((x - track.x) / track.w).clamp(0.0, 1.0);
-        let value = (fraction * 100.0).round() as u8;
+        let step = (fraction * (SIDEBAR_TRANSPARENCY_STOPS.len() - 1) as f32).round() as usize;
+        let value = SIDEBAR_TRANSPARENCY_STOPS[step];
         let drag = Drag::SidebarTransparency { track, value };
         if self.pointer.drag != drag {
             self.pointer.drag = drag;
@@ -386,6 +461,8 @@ impl App {
             return self.extensions_layout(layout.body).part_at(x, y);
         }
         match layout.part_at(x, y)? {
+            #[cfg(not(target_arch = "wasm32"))]
+            SettingsPart::Plugin(_) if self.plugin_transfer_active() => None,
             // 已折叠的设置仍可搜索。点击结果中的控件也回到样式选择，避免暗中修改配置。
             SettingsPart::Switch(s) | SettingsPart::Action(s)
                 if layout.searching && !s.visible_in_status_mode(self.status_bar_mode()) =>
@@ -430,16 +507,7 @@ impl App {
                 .settings_button_spec(setting)
                 .filter(|spec| spec.enabled)
                 .map(|_| SettingsPart::Action(setting)),
-            SettingsPart::SidebarTransparency | SettingsPart::SidebarTransparencyReset
-                if !self.sidebar_vibrancy_on() =>
-            {
-                None
-            }
-            SettingsPart::SidebarTransparencyReset
-                if self.config.ui_sidebar_transparency.is_none() =>
-            {
-                None
-            }
+            SettingsPart::SidebarTransparency if !self.sidebar_vibrancy_on() => None,
             SettingsPart::Decrease(setting) if self.setting_value(setting).1 => None,
             SettingsPart::Increase(setting) if self.setting_value(setting).2 => None,
             SettingsPart::MotionReset if self.motion_is_default() => None,
@@ -520,6 +588,59 @@ impl App {
         }
     }
 
+    pub(in crate::app) fn settings_about_action(&mut self, action: crate::layout::AboutAction) {
+        use crate::layout::AboutAction;
+        match action {
+            AboutAction::Logo => {
+                self.settings.about_mascot_hop = self.clock(std::time::Duration::from_millis(420));
+                self.request_redraw();
+            }
+            AboutAction::Version => {
+                self.settings.about_mascot_hop = self.clock(std::time::Duration::from_millis(360));
+                self.settings_copy_value(Setting::Version);
+            }
+            AboutAction::CheckUpdates => self.settings_check_updates(),
+            AboutAction::Website => self.settings_open_link(Setting::Website),
+            AboutAction::ReleaseNotes => self.settings_open_link(Setting::ReleaseNotes),
+            AboutAction::Documentation => self.settings_open_link(Setting::Documentation),
+            AboutAction::GitHub => {
+                if let Err(e) = crate::system::open_url(crate::layout::github_url()) {
+                    self.flash(t!("settings-link-open-failed", error = e.to_string()));
+                }
+            }
+            AboutAction::Feedback => {
+                if let Err(e) = crate::system::open_url(crate::layout::feedback_url()) {
+                    self.flash(t!("settings-link-open-failed", error = e.to_string()));
+                }
+            }
+            AboutAction::Privacy => {
+                if let Err(e) = crate::system::open_url(crate::layout::privacy_url()) {
+                    self.flash(t!("settings-link-open-failed", error = e.to_string()));
+                }
+            }
+            AboutAction::License => {
+                if let Err(e) = crate::system::open_url(crate::layout::license_url()) {
+                    self.flash(t!("settings-link-open-failed", error = e.to_string()));
+                }
+            }
+            AboutAction::Contact => {
+                let email = crate::layout::contact_email();
+                self.set_clipboard(email.to_owned(), false);
+                self.flash_done(t!("settings-about-contact-copied", email = email));
+            }
+            AboutAction::Winc => {
+                if let Err(e) = crate::system::open_url(crate::layout::winc_url()) {
+                    self.flash(t!("settings-link-open-failed", error = e.to_string()));
+                }
+            }
+            AboutAction::Diagnostics => {
+                let summary = self.diagnostics_summary();
+                self.set_clipboard(summary, false);
+                self.flash_done(t!("settings-diagnostics-copied"));
+            }
+        }
+    }
+
     /// 返回设置浮层当前帧的几何布局，绘制、悬停和点击共用同一份。
     ///
     /// 说明文字和下拉触发器用渲染器量宽度；绘制期间渲染器不在 `App` 中，绘制时改用
@@ -544,8 +665,13 @@ impl App {
         let font_subpage_title = font_subpage
             .and_then(|sub| sub.studio_slot)
             .map(|slot| theme_studio::font_slot_labels()[slot]);
+        let page = self.settings.selected.page().unwrap_or_default();
+        let about_update_label = self.updates_supported().then(|| {
+            self.settings_update_action()
+                .unwrap_or_else(|| t!("settings-check-now"))
+        });
         let view = SettingsView {
-            page: self.settings.selected.page().unwrap_or_default(),
+            page,
             query: self.settings.search.text(),
             keys_query_non_empty: !self.settings.keys_query.text().is_empty(),
             has_custom_shortcuts: !self.config.shortcuts.is_empty(),
@@ -562,6 +688,8 @@ impl App {
             image_workspace: self.workspace_config_root().is_some(),
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             scroll: self.settings.scroll,
+            nav_scroll: self.settings.nav_scroll,
+            nav_expanded: self.settings.nav_expanded,
             offset: self.settings.offset,
             theme_mixer_active: self.settings.theme_mixer.recipe.is_some(),
             sync_folders: &sync_folders,
@@ -572,6 +700,7 @@ impl App {
             font_chain_len,
             font_catalog_indices: &font_catalog,
             status_bar_mode: self.status_bar_mode(),
+            about_update_label,
         };
         let mut measure = |item: SettingsMeasure<'_>| match item {
             SettingsMeasure::SmallText(text) => {
@@ -669,12 +798,31 @@ impl App {
     pub(crate) fn settings_modules(&self) -> crate::layout::Modules {
         let has_options =
             |kind| self.theme_preview.is_none() && self.active_theme.options.labels(kind).len() > 0;
+        let mut theme_groups = [None; 8];
+        if self.theme_preview.is_none() {
+            for (i, group) in self
+                .active_theme
+                .options
+                .groups()
+                .iter()
+                .take(8)
+                .enumerate()
+            {
+                theme_groups[i] = Some(matches!(
+                    group.kind,
+                    plinth_theme::ThemeOptionGroupKind::Toggle { .. }
+                ));
+            }
+        }
         crate::layout::Modules {
             terminal: self.terminal_enabled(),
             theme_tools: self.theme_tools_enabled(),
             theme_colorways: self.colorway_strips(),
             icon_packs: self.icon_pack_count() > 0,
             theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
+            theme_groups,
+            editable_theme: self.active_theme_source_path().is_some(),
+            sidebar_vibrancy: self.sidebar_vibrancy_on(),
             extensions: self.extensions_enabled(),
             updates: self.updates_supported(),
             update_channels: self.update_channels_switchable(),

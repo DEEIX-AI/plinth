@@ -45,9 +45,6 @@ const EDGE_WIDTH: f32 = 1.25;
 /// 粗连线（`==>`）的线宽（逻辑像素），为普通连线的 2 倍。
 const EDGE_THICK: f32 = 2.5;
 
-/// 图中文字的字号与正文字号之比：正文 16 逻辑像素时为 14 逻辑像素。
-const TEXT_RATIO: f32 = 0.875;
-
 /// 高于上限（`Cx::tall`）的图字号缩小的下限，为默认字号的比例。
 const TALL_MIN_SCALE: f32 = 0.6;
 /// 收起的图底部渐隐的高度（逻辑像素）。
@@ -122,6 +119,20 @@ pub(crate) struct Look {
     head: Color,
     /// 是否为深色主题：图中按色相区分的颜色（分支、任务状态）与背景混合时据此调整比例。
     dark: bool,
+    /// 自定义多系列调色板（最多 12 色）。
+    palette: [Color; 12],
+    /// `palette` 中有效颜色数量；`0` 表示使用内置 10 色板。
+    palette_len: u8,
+    /// 矩形节点圆角（逻辑像素）。
+    node_radius: f32,
+    /// 圆角节点圆角（逻辑像素）。
+    round_radius: f32,
+    /// 子图框圆角（逻辑像素）。
+    group_radius: f32,
+    /// 普通连线线宽（逻辑像素）。
+    edge_width: f32,
+    /// 粗连线线宽（逻辑像素）。
+    edge_thick: f32,
 }
 
 impl Look {
@@ -145,6 +156,22 @@ impl Look {
             note_border: mix(page, NOTE_TINT, 0.55),
             head: ink(if dark { 0.13 } else { 0.09 }),
             dark,
+            palette: [Color::hex(0); 12],
+            palette_len: 0,
+            node_radius: NODE_RADIUS,
+            round_radius: ROUND_RADIUS,
+            group_radius: GROUP_RADIUS,
+            edge_width: EDGE_WIDTH,
+            edge_thick: EDGE_THICK,
+        }
+    }
+
+    /// 返回第 `k` 种多系列配色（优先使用主题自定义调色板）。
+    pub(super) fn palette(&self, k: usize) -> Color {
+        if self.palette_len > 0 {
+            self.palette[k % usize::from(self.palette_len)]
+        } else {
+            palette(k)
         }
     }
 }
@@ -206,7 +233,7 @@ impl Cx<'_, '_> {
         let look = self.look(env);
         let (text_len, chars) = (self.text.len(), self.chars);
         let first_item = out.items.len();
-        let mut size = self.base * TEXT_RATIO;
+        let mut size = self.base * self.style.mermaid.font_scale;
         let floor = size * TALL_MIN_SCALE;
         let mut wrap = 1.0;
         let mut items = Vec::new();
@@ -402,7 +429,7 @@ impl Cx<'_, '_> {
         let diagram = supported(source)?;
         let look = self.look(env);
         let mut items = Vec::new();
-        let size = self.base * TEXT_RATIO * zoom;
+        let size = self.base * self.style.mermaid.font_scale * zoom;
         let wrap = if narrow { NARROW_WRAP } else { 1.0 };
         let ((left, right), h) = self.diagram_pass(&diagram, size, wrap, look, &mut items);
         let items = items.iter().map(|item| item.moved(-left, 0.0, 0)).collect();
@@ -450,9 +477,67 @@ impl Cx<'_, '_> {
         (bounds, laid.1)
     }
 
-    /// 由正文颜色 `env.color` 和当前配色生成图的颜色。
+    /// 由正文颜色 `env.color` 和当前主题配置生成图的颜色与几何。
     fn look(&self, env: Env) -> Look {
-        Look::new(env.color, self.surface, self.accent, self.dark)
+        let mut look = Look::new(env.color, self.surface, self.accent, self.dark);
+        let style = &self.style.mermaid;
+        let colors = &self.colors.elements.mermaid;
+        let ink = |t: f32| mix(self.surface, env.color, t);
+        match style.preset {
+            plinth_theme::MermaidPreset::Clean => {}
+            plinth_theme::MermaidPreset::Outline => {
+                look.fill = self.surface;
+                look.border = ink(0.45);
+                look.group_fill = self.surface;
+                look.group_border = ink(0.28);
+            }
+            plinth_theme::MermaidPreset::Filled => {
+                look.fill = ink(if self.dark { 0.14 } else { 0.10 });
+                look.border = ink(0.12);
+                look.head = ink(if self.dark { 0.22 } else { 0.16 });
+            }
+        }
+        if let Some(c) = colors.node_text {
+            look.text = c;
+        }
+        if let Some(c) = colors.edge_label_color {
+            look.soft_text = c;
+        }
+        if let Some(c) = colors.node_fill {
+            look.fill = c;
+        }
+        if let Some(c) = colors.node_border {
+            look.border = c;
+        }
+        if let Some(c) = colors.edge_color {
+            look.line = c;
+        }
+        if let Some(c) = colors.group_fill {
+            look.group_fill = c;
+        }
+        if let Some(c) = colors.group_border {
+            look.group_border = c;
+        }
+        if let Some(c) = colors.group_title {
+            look.title = c;
+        }
+        if let Some(c) = colors.note_fill {
+            look.note_fill = c;
+        }
+        if let Some(c) = colors.note_border {
+            look.note_border = c;
+        }
+        if let Some(c) = colors.head_fill {
+            look.head = c;
+        }
+        look.palette = colors.palette;
+        look.palette_len = colors.palette_len;
+        look.node_radius = style.node_radius;
+        look.round_radius = style.round_radius;
+        look.group_radius = style.group_radius;
+        look.edge_width = style.edge_width;
+        look.edge_thick = style.edge_thick;
+        look
     }
 
     /// 单独排一段图里的文字（`\n` 分行），字号 `size`，最宽 `max`，各行居中。
@@ -470,6 +555,7 @@ impl Cx<'_, '_> {
             strike: false,
             color,
             line: 1.35,
+            letter_spacing: None,
             align: Align::Center,
             prose: false,
             keep_spaces: false,
@@ -804,8 +890,8 @@ impl Cx<'_, '_> {
             return;
         }
         let width = match edge.line {
-            Line::Thick => EDGE_THICK,
-            _ => EDGE_WIDTH,
+            Line::Thick => look.edge_thick,
+            _ => look.edge_width,
         };
         let mut points = points.to_vec();
         let len = s * 0.6;
@@ -867,10 +953,10 @@ fn group_frames(
         out.push(Item::Fill {
             rect,
             color: look.group_fill,
-            radius: GROUP_RADIUS,
+            radius: look.group_radius,
         });
         out.push(Item::path(
-            outline(rect, GROUP_RADIUS),
+            outline(rect, look.group_radius),
             1.0,
             look.group_border,
         ));
@@ -1047,9 +1133,9 @@ fn draw_shape(shape: Shape, r: Rect, look: Look, out: &mut Vec<Item>) {
     match shape {
         Shape::Rect | Shape::Round | Shape::Subroutine | Shape::Stadium => {
             let radius = match shape {
-                Shape::Round => ROUND_RADIUS.min(r.h / 2.0),
+                Shape::Round => look.round_radius.min(r.h / 2.0),
                 Shape::Stadium => r.h / 2.0,
-                _ => NODE_RADIUS,
+                _ => look.node_radius,
             };
             out.push(Item::Fill {
                 rect: r,

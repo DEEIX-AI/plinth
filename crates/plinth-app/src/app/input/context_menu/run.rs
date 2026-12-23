@@ -402,7 +402,7 @@ impl App {
                 MenuCommand::SettingsLanguage(choice) => self.set_settings_language(choice),
                 MenuCommand::SettingsExternalLocale(i) => self.set_external_locale(i),
                 #[cfg(not(target_arch = "wasm32"))]
-                MenuCommand::InstallLanguage(i) => self.install_language(i),
+                MenuCommand::InstallCatalogLanguage(i) => self.install_catalog_language(i),
                 _ => {}
             },
             MenuTarget::OpenFolderMode => {
@@ -485,6 +485,22 @@ impl App {
                 MenuCommand::RemoveTheme => self.confirm_remove_theme(index),
                 _ => {}
             },
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuTarget::ExtensionsPage => match command {
+                MenuCommand::ExtensionPageRefresh => {
+                    self.manage_plugin(crate::layout::PluginAction::Refresh);
+                }
+                MenuCommand::ExtensionPageReload => self.reload_extensions(),
+                MenuCommand::ExtensionPageOpenDir => self.open_extensions_dir(),
+                MenuCommand::ExtensionPageDisable => self.set_experimental_extensions(false),
+                _ => {}
+            },
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuTarget::ExtensionItem(_) => {
+                if let MenuCommand::ExtensionItemAction(action) = command {
+                    self.manage_plugin(action);
+                }
+            }
             MenuTarget::LightTheme | MenuTarget::DarkTheme => {
                 let dark = matches!(menu.target, MenuTarget::DarkTheme);
                 match command {
@@ -496,6 +512,11 @@ impl App {
             MenuTarget::ThemeOption(kind, rev) => {
                 if let MenuCommand::ThemeOption(_, index) = command {
                     self.select_theme_option(kind, index, rev);
+                }
+            }
+            MenuTarget::ThemeGroup(group, rev) => {
+                if let MenuCommand::ThemeGroup(_, index) = command {
+                    self.select_theme_group_choice(group, index, rev);
                 }
             }
             MenuTarget::WordCountUnit => {
@@ -579,10 +600,25 @@ impl App {
                 }
             }
             MenuTarget::Font(setting) => match command {
-                MenuCommand::FontDefault => self.settings_choose_font(setting, None),
+                MenuCommand::FontDefault => {
+                    if let Setting::QuickFont(slot) = setting {
+                        self.choose_quick_font(slot, None);
+                    } else {
+                        self.settings_choose_font(setting, None);
+                    }
+                }
+                MenuCommand::QuickFont(family, _) => {
+                    if let Setting::QuickFont(slot) = setting {
+                        self.choose_quick_font(slot, Some(family));
+                    }
+                }
                 MenuCommand::Font(i) => {
                     if let Some(family) = plinth_render::installed_fonts().get(i) {
-                        self.settings_choose_primary_font(setting, &family.name);
+                        if let Setting::QuickFont(slot) = setting {
+                            self.choose_quick_font(slot, Some(&family.name));
+                        } else {
+                            self.settings_choose_primary_font(setting, &family.name);
+                        }
                     }
                 }
                 MenuCommand::FallbackFont(i) => {

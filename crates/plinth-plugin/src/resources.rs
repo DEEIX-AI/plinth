@@ -14,7 +14,13 @@ pub(super) fn unsupported(document: &Json, manifest: &Plugin) -> Option<String> 
         "permissions",
         "contributes",
     ];
-    const ASSETS: &[&str] = &["themes", "iconThemes", "localizations", "snippets"];
+    const ASSETS: &[&str] = &[
+        "themes",
+        "styleOverlays",
+        "iconThemes",
+        "localizations",
+        "snippets",
+    ];
     if !manifest.permissions.is_empty() {
         return Some("permissions".into());
     }
@@ -82,7 +88,10 @@ pub fn check_legacy_resources(manifest: &plinth_ext::Manifest) -> Result<(), Str
     } else if c.legacy_templates.is_some() {
         "templates"
     } else if !c.localizations.is_empty()
-        && (c.localizations.len() != 1 || !c.themes.is_empty() || c.snippets.is_some())
+        && (c.localizations.len() != 1
+            || !c.themes.is_empty()
+            || !c.style_overlays.is_empty()
+            || c.snippets.is_some())
     {
         "localizations"
     } else {

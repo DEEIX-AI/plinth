@@ -154,11 +154,6 @@ pub fn link_badge(
     frame.stroke(&shapes, STROKE, color, clip);
 }
 
-/// 绘制小号目录图标（MingCute `folder`）。
-pub fn folder_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::Folder, center, 14.0, color, clip);
-}
-
 /// 绘制「新建文件」图标，占 12×15 的位置（左上角 `(x, y)`）：和文件树工具栏的 [`add_file`] 是
 /// 同一个图标，居中放在这块位置。
 ///

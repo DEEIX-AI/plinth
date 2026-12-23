@@ -15,21 +15,7 @@ pub(super) fn prepare(
 ) -> Option<SampleLayout> {
     let available = card.w - 40.0;
     let t = moment.slide(1);
-    let width = if page.setting == Setting::ContentWidth {
-        // 在同一窗口内缩放正文列。窄栏仍保留足够的可读宽度。
-        let window = Rect::new(0.0, 0.0, 1680.0, 1000.0);
-        let column = app.markdown_column(window);
-        let ratio = column.width / (window.w - 2.0 * column.padding_x);
-        let target = (0.35 + 0.65 * ratio) * available;
-        let from = if target < available * 0.82 {
-            available
-        } else {
-            available * 0.62
-        };
-        (from + (target - from) * t).round()
-    } else {
-        available
-    };
+    let width = available;
     let indent = if page.setting == Setting::FirstLineIndent {
         let chars = app.markdown_first_line_indent();
         t * f32::from(if chars == 0 { 2 } else { chars })
@@ -211,19 +197,11 @@ fn typography(
     app: &App,
     frame: &mut Frame<'_>,
     clip: Rect,
-    setting: Setting,
+    _setting: Setting,
     sheet: &SampleLayout,
     m: &Moment,
 ) {
-    let size = app.fonts.ui + 0.5;
-    let t = m.slide(1);
-    let gap = if setting == Setting::ParagraphSpacing {
-        let target = app.markdown_paragraph_gap();
-        let from = if target < 0.6 { 1.5 } else { 0.0 };
-        size * (from + (target - from) * t)
-    } else {
-        SampleLayout::GAP
-    };
+    let gap = SampleLayout::GAP;
     let x = center(clip).0 - sheet.width / 2.0;
     let title = Rect::new(x, clip.y + 4.0, sheet.width, 26.0);
     let p = &app.palette;
@@ -241,16 +219,6 @@ fn typography(
         for block in &sheet.blocks {
             editor::draw_sample_items(frame, block.items(), (x, y), clip, false);
             y += block.height + gap;
-        }
-        if setting == Setting::ContentWidth {
-            for edge in [x - 7.0, x + sheet.width + 6.0] {
-                frame.rect_clipped(
-                    Rect::new(edge, title.y, 1.0, clip.h - 8.0),
-                    p.accent.alpha(0.24),
-                    0.5,
-                    clip.inset(-9.0, 0.0),
-                );
-            }
         }
     });
 }

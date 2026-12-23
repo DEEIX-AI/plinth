@@ -8,7 +8,6 @@
   "crates/plinth-markdown/testdata/epidemic-modeling/index.md": ["plinth-markdown", "plinth-app", "xtask"],
   "crates/plinth-render/testdata/fonts/Inter-Regular.ttf": ["plinth-render", "plinth-theme", "plinth-app"],
   "crates/plinth-app/testdata/theme-reading.md": ["plinth-app"],
-  "crates/plinth-app/language-packs/ja-JP/ui/main.ftl": ["plinth-app", "plinth-i18n", "plinth-plugin"],
   "crates/plinth-app/assets/icon.svg": ["plinth-app", "xtask"],
   "crates/plinth-app/assets/plinth.ico": ["plinth-app", "xtask"],
   "release/windows/installer.nsi": ["xtask"],

@@ -336,11 +336,15 @@ fn preview_buttons_are_square_and_select_their_own_mode() {
 
 #[test]
 fn preview_segment_edges_keep_terminal_expanded_when_followed() {
-    for (mut app, index, mode) in [
-        (json_source(), 1, PreviewMode::Split),
-        (preview_tabs("data.json"), 0, PreviewMode::Source),
-        (preview_tabs("page.html"), 0, PreviewMode::Source),
+    for (tabs_file, index, mode) in [
+        (None, 1, PreviewMode::Split),
+        (Some("data.json"), 0, PreviewMode::Source),
+        (Some("page.html"), 0, PreviewMode::Source),
     ] {
+        let mut app = match tabs_file {
+            None => json_source(),
+            Some(name) => preview_tabs(name),
+        };
         let segment = |app: &App| crate::layout::preview_segments(app.layout.preview)[index];
         for _ in 0..3 {
             let (x, y) = center(segment(&app));
@@ -423,11 +427,15 @@ fn moving_away_after_pressing_close_cancels_the_click() {
 
 #[test]
 fn both_ends_of_preview_group_keep_their_action_during_reveal() {
-    for (mut app, index, mode) in [
-        (json_source(), 2, PreviewMode::Preview),
-        (preview_tabs("data.json"), 0, PreviewMode::Source),
-        (preview_tabs("data.json"), 2, PreviewMode::Preview),
+    for (tabs_file, index, mode) in [
+        (None, 2, PreviewMode::Preview),
+        (Some("data.json"), 0, PreviewMode::Source),
+        (Some("data.json"), 2, PreviewMode::Preview),
     ] {
+        let mut app = match tabs_file {
+            None => json_source(),
+            Some(name) => preview_tabs(name),
+        };
         if index == 0 {
             app.set_preview_mode(PreviewMode::Preview);
             paint_once(&mut app);

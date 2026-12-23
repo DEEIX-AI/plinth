@@ -224,7 +224,12 @@ impl App {
     }
 
     pub(crate) fn markdown_math_align(&self) -> plinth_config::MathAlign {
-        self.config.markdown_math_align.unwrap_or_default()
+        self.config.markdown_math_align.unwrap_or_else(|| {
+            match self.theme_variant().style.math.align {
+                Some(plinth_theme::MathAlign::Left) => plinth_config::MathAlign::Left,
+                _ => plinth_config::MathAlign::Center,
+            }
+        })
     }
 
     pub(crate) fn markdown_mermaid_enabled_on(&self) -> bool {

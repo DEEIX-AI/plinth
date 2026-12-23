@@ -132,6 +132,7 @@ fn settings_reorganized_pages_toggles_subpage_and_recent_files() {
 
     // 1. WordCountUnit inside Interface > Status Bar opens its Choice menu and updates config.
     app.settings_show_page(SettingsPage::Interface);
+    app.open_detail_subpage(Setting::StatusBarSettings);
     app.settings_scroll_setting_into_view(Setting::WordCountUnit);
     paint(&mut app);
     assert!(app.settings_layout().row(Setting::WordCountUnit).is_some());

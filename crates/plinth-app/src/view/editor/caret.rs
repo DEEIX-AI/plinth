@@ -214,7 +214,13 @@ pub(super) fn draw_wrapped_selection(
         let Some((x0, x1)) = span else { continue };
         let above = i.checked_sub(1).and_then(|j| rows[j].1);
         let below = rows.get(i + 1).and_then(|r| r.1);
-        let radius = |covered: bool| if covered { 0.0 } else { RADIUS_SELECTION };
+        let radius = |covered: bool| {
+            if covered {
+                0.0
+            } else {
+                app.palette.selection_radius
+            }
+        };
         let radii = [
             radius(covers(above, x0 + 1.0)),
             radius(covers(above, x1 - 1.0)),
@@ -342,7 +348,13 @@ pub(super) fn draw_selection(
 
         let above = i.checked_sub(1).and_then(|j| spans[j].1);
         let below = spans.get(i + 1).and_then(|s| s.1);
-        let radius = |covered: bool| if covered { 0.0 } else { RADIUS_SELECTION };
+        let radius = |covered: bool| {
+            if covered {
+                0.0
+            } else {
+                app.palette.selection_radius
+            }
+        };
         let radii = [
             radius(covers(above, x0 + 1.0)),
             radius(covers(above, x1 - 1.0)),

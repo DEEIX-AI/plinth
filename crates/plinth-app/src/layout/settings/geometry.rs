@@ -26,13 +26,22 @@ pub fn settings_thumb(area: Rect, scroll: f32, max: f32) -> Option<Rect> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginAction {
     Browse(crate::app::CatalogView),
+    FilterInstalled(crate::app::CatalogView),
+    PageMenu,
+    ItemMenu(usize),
     Refresh,
     Search,
     ClearSearch,
-    ToggleInstalled,
-    Details(usize),
     Preview(usize),
     Options(usize),
+    /// 在编辑器中打开插件清单（`plugin.json` 或 `plinth-extension.toml`）。
+    EditManifest(usize),
+    /// 在编辑器中打开插件的主要样式或配置资源（主题、图标主题或样式覆盖层）。
+    EditResource(usize),
+    /// 一键应用该扩展提供的主题（双模式主题同时更新浅色与深色槽位）。
+    ApplyTheme(usize),
+    /// 一键应用该扩展提供的文件图标主题。
+    ApplyIcons(usize),
     Reveal(usize),
     Download(usize),
     /// 选择新插件。
@@ -56,12 +65,18 @@ pub enum SettingsPart {
     PreviewBody,
     /// 右上角的关闭按钮。
     Close,
+    /// 右上角「编辑 theme.toml」按钮（仅外观页且当前主题有源文件时显示）。
+    EditActiveTheme,
     /// 分类栏顶部的搜索框。
     SearchField,
     /// 分类栏顶部搜索框中的清除按钮（`×`）。
     SearchClear,
     /// 分类栏中的一项。
     Page(SettingsPage),
+    /// 分类栏项左侧的折叠箭头按钮（独立展开/收起，不切换当前页）。
+    NavToggle(SettingsPage),
+    /// 左侧折叠树中展开的子分组行。
+    NavSection(SettingsPage, usize),
     /// The name on a search result opens its section.
     Result(Setting),
     /// 字体名、格式化命令的输入框。
@@ -98,8 +113,8 @@ pub enum SettingsPart {
     KeyCancel,
     /// 毛玻璃透明度滑杆。
     SidebarTransparency,
-    /// 恢复随主题变化的毛玻璃透明度。
-    SidebarTransparencyReset,
+    /// 排版刻度滑杆的拖动轨道。
+    Slider(Setting),
     /// 数值的减号。
     Decrease(Setting),
     /// 数值的加号。
@@ -159,6 +174,8 @@ pub enum SettingsPart {
     FontCatalogRow(usize),
     /// 主题工作室二级页面内的交互控件。
     ThemeStudio(crate::app::settings::ThemeStudioPart),
+    /// 「关于」页中的按钮或卡片行。
+    About(super::AboutAction),
 }
 
 /// 计算设置浮层布局所需的界面状态。
@@ -185,6 +202,10 @@ pub struct SettingsView<'a> {
     pub editing: Option<Setting>,
     /// 正文的滚动量（像素）。
     pub scroll: f32,
+    /// 左侧分类栏子分组滚动量（像素）。
+    pub nav_scroll: f32,
+    /// 左侧分类栏中已展开子分组的页面位图。
+    pub nav_expanded: u32,
     /// 卡片相对窗口中央的偏移（逻辑像素），见 [`settings_card`]。
     pub offset: (f32, f32),
     /// 随机主题当前是否处于未保存的实时预览状态。
@@ -208,6 +229,8 @@ pub struct SettingsView<'a> {
     pub font_catalog_indices: &'a [usize],
     /// 当前状态栏显示模式（决定条件行是否显示）。
     pub status_bar_mode: plinth_config::StatusBarMode,
+    /// 「关于」页顶部「检查更新」链接文案（不支持应用内更新时为 `None`）。
+    pub about_update_label: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -235,14 +258,32 @@ pub struct SettingsLayout {
     pub search_clear: Option<Rect>,
     /// 分类栏中的每一项及其位置。
     pub pages: Vec<(SettingsPage, Rect)>,
+    /// 左侧折叠树中已展开的子分组行：`(所属页, 分组索引, 标题, 矩形)`。
+    pub nav_sections: Vec<(SettingsPage, usize, String, Rect)>,
+    /// 左侧分类栏列表裁剪区域（搜索框以下）。
+    pub nav_list_clip: Rect,
+    /// 左侧分类栏内容总高度（用于独立滚动）。
+    pub nav_content_h: f32,
+    /// 当前页右侧各带标题分组相对 `body.y` 的未滚动 Y 偏移量。
+    pub heading_offsets: Vec<f32>,
+    /// 哪些页具有可折叠的多分组（用于绘制折叠箭头）。
+    pub collapsible_pages: Vec<SettingsPage>,
     pub nav_row_height: f32,
     /// 正在显示的页。
     pub page: SettingsPage,
     /// 是否在显示搜索结果（搜索框不为空白）：此时正文是 [`search_sections`] 的各组，分类栏中
     /// 不标出当前页。
     pub searching: bool,
-    /// 右侧顶部：「设置 › 主题与排版」和关闭按钮。
+    /// 右侧顶部：「设置 › 外观」和关闭按钮。
     pub header: Rect,
+    /// 右上角「编辑 theme.toml」按钮。
+    pub edit_theme: Option<Rect>,
+    /// 扩展页右上角「手动安装…」按钮。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub ext_install: Option<Rect>,
+    /// 扩展页右上角「…」操作菜单按钮。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub ext_menu: Option<Rect>,
     /// 关闭按钮。
     pub close: Rect,
     /// 标题下方可以滚动的区域。
@@ -286,6 +327,8 @@ pub struct SettingsLayout {
     pub font_subpage_layout: Option<super::fonts::FontSubpageLayout>,
     /// 主题工作室二级页面正文的完整几何。
     pub theme_studio_layout: Option<super::theme_studio::ThemeStudioLayout>,
+    /// 「关于」页双卡片布局的完整几何。
+    pub about_layout: Option<super::AboutLayout>,
     /// 内容的总高度（像素），用于计算最大滚动量。
     pub content_h: f32,
 }
@@ -409,6 +452,8 @@ impl SettingsLayout {
             image_workspace,
             editing,
             scroll,
+            nav_scroll,
+            nav_expanded,
             offset: _,
             theme_mixer_active,
             sync_folders: sync_items,
@@ -419,23 +464,23 @@ impl SettingsLayout {
             font_chain_len,
             font_catalog_indices,
             status_bar_mode,
+            about_update_label,
         } = view;
         let searching = !query.trim().is_empty();
         let standalone = chrome.is_some();
 
-        // 按选中态字重预留图标、内边距和标题位置，换页时保持左右栏稳定。
+        // 按树形箭头、内边距和标题位置预留宽度（仿 Zed 无图标侧栏）。
         let beta_space =
             measure(SettingsMeasure::SmallText(t!("settings-badge-beta"))).ceil() + 20.0;
         let nav_w = SettingsPage::listed(modules)
             .map(|p| {
                 let badge = if p.is_beta() { beta_space } else { 0.0 };
-                measure(SettingsMeasure::Title(p.title())).ceil() + 16.0 + 38.0 + badge
+                measure(SettingsMeasure::Title(p.title())).ceil() + 16.0 + 34.0 + badge
             })
             .fold(SETTINGS_NAV_W, f32::max);
         let nav = Rect::new(card.x, card.y, nav_w.min(card.w * 0.38), card.h);
         let top = card.y + chrome.unwrap_or_default().min(card.h);
-        // 搜索框与右侧标题行垂直居中对齐，各页列在其下。「终端」一项的高度按显示比例收放，
-        // 下方各项随之滑动。
+        // 搜索框与右侧标题行垂直居中对齐，各页列在其下。
         let search = Rect::new(
             nav.x + 8.0,
             top + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0,
@@ -443,28 +488,66 @@ impl SettingsLayout {
             SETTINGS_CONTROL_H,
         );
         let search_clear = (!query.is_empty()).then(|| search_clear_button(search, search.right()));
-        let mut y = search.bottom() + 8.0;
-        let fixed_pages = SettingsPage::ALL
+        let nav_top = search.bottom() + 8.0;
+        let nav_list_clip = Rect::new(
+            nav.x,
+            nav_top,
+            nav.w,
+            (nav.bottom() - nav_top - 6.0).max(0.0),
+        );
+        let nav_row_height = SETTINGS_NAV_ROW;
+        let nav_sub_height = SETTINGS_NAV_ROW;
+        let mut collapsible_pages = Vec::new();
+        let mut nav_sections = Vec::new();
+        let mut pages = Vec::new();
+        let mut ny = nav_top;
+        for p in SettingsPage::ALL
             .into_iter()
-            .filter(|&page| page != SettingsPage::Terminal && page.available_in_build())
-            .count();
-        let nav_items = fixed_pages as f32 + terminal;
-        let nav_row_height =
-            ((nav.bottom() - y - 6.0) / nav_items - 2.0).clamp(0.0, SETTINGS_NAV_ROW);
-        let pages = SettingsPage::ALL
-            .into_iter()
-            .filter(|page| page.available_in_build())
-            .filter_map(|page| {
-                let share = match page {
-                    SettingsPage::Terminal => terminal,
-                    _ => 1.0,
-                };
-                let h = nav_row_height * share;
-                let row = Rect::new(nav.x + 8.0, y, (nav.w - 16.0).max(0.0), h);
-                y += (nav_row_height + 2.0) * share;
-                (h > 0.0).then_some((page, row))
-            })
-            .collect();
+            .filter(|p| p.available_in_build())
+        {
+            let share = match p {
+                SettingsPage::Terminal => terminal,
+                _ => 1.0,
+            };
+            let h = nav_row_height * share;
+            let row = Rect::new(nav.x + 8.0, ny, (nav.w - 16.0).max(0.0), h);
+            ny += (nav_row_height + 1.0) * share;
+            if h <= 0.0 {
+                continue;
+            }
+            let section_titles: Vec<String> = if matches!(
+                p,
+                SettingsPage::Keys | SettingsPage::Extensions | SettingsPage::About
+            ) {
+                Vec::new()
+            } else {
+                p.visible_sections(modules)
+                    .into_iter()
+                    .filter_map(|s| s.title.map(str::to_owned))
+                    .collect()
+            };
+            if section_titles.len() >= 2 {
+                collapsible_pages.push(p);
+            }
+            pages.push((p, row));
+            if !searching && (nav_expanded & (1u32 << (p as u32))) != 0 && section_titles.len() >= 2
+            {
+                for (si, title) in section_titles.into_iter().enumerate() {
+                    let srow = Rect::new(nav.x + 8.0, ny, (nav.w - 16.0).max(0.0), nav_sub_height);
+                    nav_sections.push((p, si, title, srow));
+                    ny += nav_sub_height + 1.0;
+                }
+            }
+        }
+        let nav_content_h = (ny - nav_top + 6.0).max(0.0);
+        let drawn_nav = super::super::drawn_scroll(nav_scroll)
+            .clamp(0.0, (nav_content_h - nav_list_clip.h).max(0.0));
+        for (_, row) in &mut pages {
+            row.y -= drawn_nav;
+        }
+        for (_, _, _, srow) in &mut nav_sections {
+            srow.y -= drawn_nav;
+        }
 
         let right = Rect::new(
             nav.right(),
@@ -505,6 +588,7 @@ impl SettingsLayout {
         let mut y = body.y - drawn;
         let mut groups = Vec::new();
         let mut headings = Vec::new();
+        let mut heading_offsets = Vec::new();
         let mut separators = Vec::new();
         let mut rows = Vec::new();
         let mut segments = Vec::new();
@@ -532,6 +616,9 @@ impl SettingsLayout {
         .flatten()
         .filter(|s| {
             (s.opens_image_subpage() && page == SettingsPage::Images)
+                || (*s == Setting::StatusBarSettings && page == SettingsPage::Interface)
+                || (*s == Setting::MotionSettings && page == SettingsPage::Interface)
+                || (*s == Setting::AdvancedSettings && page == SettingsPage::General)
                 || (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
                 || (cfg!(all(
                     not(target_arch = "wasm32"),
@@ -580,8 +667,16 @@ impl SettingsLayout {
                 measure,
             )
         });
+        let about_layout = (!searching
+            && page == SettingsPage::About
+            && font_subpage_layout.is_none()
+            && theme_studio_layout.is_none())
+        .then(|| super::AboutLayout::compute(body, scroll, about_update_label, measure));
 
-        let sections = if font_subpage_layout.is_some() || theme_studio_layout.is_some() {
+        let sections = if font_subpage_layout.is_some()
+            || theme_studio_layout.is_some()
+            || about_layout.is_some()
+        {
             Vec::new()
         } else if let Some(sub) = active_detail_subpage {
             super::pages::subpage_sections(sub)
@@ -637,6 +732,9 @@ impl SettingsLayout {
                 } else {
                     title_w
                 };
+                if !searching {
+                    heading_offsets.push((y + drawn - body.y).max(0.0));
+                }
                 headings.push(SettingsHeading {
                     rect: Rect::new(x + SETTINGS_INSET, y, text_w, SETTINGS_TITLE),
                     title,
@@ -696,7 +794,7 @@ impl SettingsLayout {
                 }
                 let editing = editing == Some(setting);
                 let mut row = Rect::new(x, y, group_w, SETTINGS_ROW);
-                if searching && setting.image_parent().is_some() {
+                if searching && setting.detail_parent().is_some() {
                     let text = row.inset(SETTINGS_INSET, 0.);
                     rows.push(SettingRow {
                         setting,
@@ -846,16 +944,99 @@ impl SettingsLayout {
             }
         }
 
+        let edit_theme = if cfg!(not(target_arch = "wasm32"))
+            && !searching
+            && subpage_back.is_none()
+            && page == SettingsPage::Appearance
+            && modules.editable_theme
+            && font_subpage_layout.is_none()
+            && theme_studio_layout.is_none()
+        {
+            let right_edge = if standalone {
+                header.right() - SETTINGS_PAD
+            } else {
+                close.x - 10.0
+            };
+            let title_w = measure(SettingsMeasure::Title(page.title())).ceil()
+                + if page.is_beta() { beta_space } else { 0.0 };
+            let min_x = header.x + SETTINGS_PAD + title_w + 18.0;
+            let btn_h = 26.0_f32.min((header.h - 10.0).max(20.0));
+            let btn_y = header.y + (header.h - btn_h) / 2.0;
+            let th_w = (measure(SettingsMeasure::SmallText(t!(
+                "settings-theme-edit-file-btn"
+            ))) + 18.0)
+                .ceil();
+            (right_edge - th_w >= min_x).then(|| Rect::new(right_edge - th_w, btn_y, th_w, btn_h))
+        } else {
+            None
+        };
+
+        #[cfg(not(target_arch = "wasm32"))]
+        let (ext_install, ext_menu) = if !searching
+            && subpage_back.is_none()
+            && page == SettingsPage::Extensions
+            && modules.extensions
+        {
+            let mut right_edge = if standalone {
+                header.right() - SETTINGS_PAD
+            } else {
+                close.x - 10.0
+            };
+            let title_w = measure(SettingsMeasure::Title(page.title())).ceil()
+                + if page.is_beta() { beta_space } else { 0.0 };
+            let min_x = header.x + SETTINGS_PAD + title_w + 18.0;
+            let btn_h = 26.0_f32.min((header.h - 10.0).max(20.0));
+            let btn_y = header.y + (header.h - btn_h) / 2.0;
+            let menu_w = 26.0_f32;
+            let menu_rect = (right_edge - menu_w >= min_x).then(|| {
+                let r = Rect::new(right_edge - menu_w, btn_y, menu_w, btn_h);
+                right_edge = r.x - 6.0;
+                r
+            });
+            let install_w =
+                (measure(SettingsMeasure::SmallText(t!("plugin-choose-install"))) + 18.0).ceil();
+            let install_rect = (right_edge - install_w >= min_x)
+                .then(|| Rect::new(right_edge - install_w, btn_y, install_w, btn_h));
+            (install_rect, menu_rect)
+        } else {
+            (None, None)
+        };
+
+        let natural_content_h = y + drawn - body.y + SETTINGS_BOTTOM;
+        let bottom_spacer = if !searching
+            && active_detail_subpage.is_none()
+            && font_subpage_layout.is_none()
+            && theme_studio_layout.is_none()
+            && heading_offsets.len() >= 2
+        {
+            heading_offsets.last().map_or(0.0, |&last_off| {
+                (last_off + body.h - natural_content_h).max(0.0)
+            })
+        } else {
+            0.0
+        };
+        let content_h = natural_content_h + bottom_spacer;
+
         SettingsLayout {
             card,
             nav,
             search,
             search_clear,
             pages,
+            nav_sections,
+            nav_list_clip,
+            nav_content_h,
+            heading_offsets,
+            collapsible_pages,
             nav_row_height,
             page,
             searching,
             header,
+            edit_theme,
+            #[cfg(not(target_arch = "wasm32"))]
+            ext_install,
+            #[cfg(not(target_arch = "wasm32"))]
+            ext_menu,
             close,
             body,
             keys_header,
@@ -878,8 +1059,28 @@ impl SettingsLayout {
             subpage_title,
             font_subpage_layout,
             theme_studio_layout,
-            content_h: y + drawn - body.y + SETTINGS_BOTTOM,
+            about_layout,
+            content_h,
         }
+    }
+
+    /// 返回当前滚动位置对应的左侧展开子分组索引（与 Zed 一致，标题进入视口顶部 24px 内即高亮）。
+    pub fn active_nav_section(&self, scroll: f32) -> Option<usize> {
+        if self.searching || self.subpage_back.is_some() || self.heading_offsets.is_empty() {
+            return None;
+        }
+        let probe = super::super::drawn_scroll(scroll) + 24.0;
+        let idx = self
+            .heading_offsets
+            .iter()
+            .rposition(|&off| off <= probe)
+            .unwrap_or(0);
+        Some(idx)
+    }
+
+    /// 返回左侧分类栏的最大纵向滚动量（逻辑像素）。
+    pub fn nav_max_scroll(&self) -> f32 {
+        (self.nav_content_h - self.nav_list_clip.h).max(0.0)
     }
 
     /// 返回 `setting` 所在的行；没有时返回 `None`。
@@ -903,6 +1104,9 @@ impl SettingsLayout {
         if let Some(sub) = &self.theme_studio_layout {
             return sub.max_scroll();
         }
+        if let Some(about) = &self.about_layout {
+            return about.max_scroll();
+        }
         (self.content_h - self.body.h).max(0.0)
     }
 
@@ -916,6 +1120,17 @@ impl SettingsLayout {
         if self.close.contains(x, y) {
             return Some(SettingsPart::Close);
         }
+        if self.edit_theme.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::EditActiveTheme);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.ext_menu.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::Plugin(PluginAction::PageMenu));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.ext_install.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::Plugin(PluginAction::Install));
+        }
         if self.subpage_back.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::SubpageBack);
         }
@@ -926,8 +1141,20 @@ impl SettingsLayout {
             return Some(SettingsPart::SearchField);
         }
 
-        if let Some(&(page, _)) = self.pages.iter().find(|(_, r)| r.contains(x, y)) {
-            return Some(SettingsPart::Page(page));
+        if self.nav_list_clip.contains(x, y) {
+            if let Some(&(page, idx, _, _)) = self
+                .nav_sections
+                .iter()
+                .find(|(_, _, _, r)| r.contains(x, y))
+            {
+                return Some(SettingsPart::NavSection(page, idx));
+            }
+            if let Some(&(page, row)) = self.pages.iter().find(|(_, r)| r.contains(x, y)) {
+                if self.collapsible_pages.contains(&page) && x < row.x + 22.0 {
+                    return Some(SettingsPart::NavToggle(page));
+                }
+                return Some(SettingsPart::Page(page));
+            }
         }
 
         if !self.body.contains(x, y) {
@@ -938,6 +1165,9 @@ impl SettingsLayout {
         }
         if let Some(sub) = &self.theme_studio_layout {
             return sub.part_at(x, y);
+        }
+        if let Some(about) = &self.about_layout {
+            return about.part_at(x, y);
         }
 
         if self.motion_reset.is_some_and(|r| r.contains(x, y)) {
@@ -983,13 +1213,13 @@ impl SettingsLayout {
             return Some(SettingsPart::Preview(row.setting));
         }
         if self.searching
-            && (row.setting.image_parent().is_some()
+            && (row.setting.detail_parent().is_some()
                 || !row.control.contains(x, y)
                 || row.setting == Setting::KeySearch)
         {
             return Some(SettingsPart::Result(row.setting));
         }
-        if !row.control.contains(x, y) && !row.setting.opens_image_subpage() {
+        if !row.control.contains(x, y) && !row.setting.opens_detail_subpage() {
             return None;
         }
 
@@ -1010,13 +1240,17 @@ impl SettingsLayout {
                 Some(SettingsPart::Action(row.setting))
             }
             SettingControl::Slider => {
-                let parts = SliderParts::new(row.control);
-                if parts.reset.contains(x, y) {
-                    Some(SettingsPart::SidebarTransparencyReset)
-                } else if x < parts.value.x {
+                if row.setting == Setting::SidebarTransparency {
                     Some(SettingsPart::SidebarTransparency)
                 } else {
-                    None
+                    let parts = TickSliderParts::new(row.control);
+                    if row.setting.stepper_editable() && parts.value.contains(x, y) {
+                        Some(SettingsPart::Field(row.setting))
+                    } else if x < parts.value.x {
+                        Some(SettingsPart::Slider(row.setting))
+                    } else {
+                        None
+                    }
                 }
             }
             SettingControl::Stepper => {

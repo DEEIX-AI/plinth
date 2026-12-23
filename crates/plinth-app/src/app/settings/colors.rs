@@ -223,13 +223,31 @@ impl App {
             _ => self.config.theme_colorways.get(&base.meta.id),
         };
         let rhythm = self.config.theme_rhythms.get(&base.meta.id);
-        if colorway.is_none() && rhythm.is_none() {
+        let group_values = self.theme_group_values(&base.meta.id);
+        if colorway.is_none() && rhythm.is_none() && base.options.groups().is_empty() {
             base
         } else {
-            std::sync::Arc::new(
-                base.customized(colorway.map(String::as_str), rhythm.map(String::as_str)),
-            )
+            std::sync::Arc::new(base.customized_with_groups(
+                colorway.map(String::as_str),
+                rhythm.map(String::as_str),
+                (!group_values.is_empty()).then_some(&group_values),
+            ))
         }
+    }
+
+    pub(crate) fn theme_group_values(
+        &self,
+        theme_id: &str,
+    ) -> std::collections::BTreeMap<String, String> {
+        let prefix = format!("{theme_id}.");
+        self.config
+            .theme_options
+            .iter()
+            .filter_map(|(k, v)| {
+                let group_id = k.strip_prefix(&prefix)?;
+                Some((group_id.to_owned(), v.clone()))
+            })
+            .collect()
     }
 
     pub(crate) fn saved_swatch(&self, id: &str, p: Palette) -> [Rgba; 3] {

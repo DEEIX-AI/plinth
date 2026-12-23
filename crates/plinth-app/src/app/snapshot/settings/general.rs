@@ -69,24 +69,30 @@ fn about_shows_build_and_product_links_and_keeps_diagnostics_searchable() {
         app.relayout();
         app.open_settings_page(Some(SettingsPage::About));
         let layout = app.settings_layout();
+        let about = layout.about_layout.as_ref().unwrap();
+        assert_eq!(layout.max_scroll(), 0.0);
         assert_eq!(
-            layout
-                .rows
+            about
+                .link_buttons
                 .iter()
-                .map(|row| row.setting)
+                .map(|p| p.action)
                 .collect::<Vec<_>>(),
             [
-                Setting::Version,
-                Setting::ReleaseNotes,
-                Setting::Website,
-                Setting::Documentation,
+                crate::layout::AboutAction::Website,
+                crate::layout::AboutAction::Documentation,
+                crate::layout::AboutAction::ReleaseNotes,
+                crate::layout::AboutAction::GitHub,
             ]
         );
-        assert_eq!(layout.max_scroll(), 0.0);
+        let winc = about.winc_row;
+        assert_eq!(
+            about.part_at(winc.x + winc.w / 2.0, winc.y + winc.h / 2.0),
+            Some(SettingsPart::About(crate::layout::AboutAction::Winc))
+        );
         assert_eq!(Setting::CopyDiagnostics.page(), Some(SettingsPage::General));
         assert!(Setting::found("诊断", app.settings_modules()).contains(&Setting::CopyDiagnostics));
         assert!(
-            Setting::found("外观 动效", app.settings_modules()).contains(&Setting::UiAnimations)
+            Setting::found("布局 动效", app.settings_modules()).contains(&Setting::UiAnimations)
         );
         assert!(
             crate::layout::about_link(Setting::Website)
@@ -99,14 +105,41 @@ fn about_shows_build_and_product_links_and_keeps_diagnostics_searchable() {
                 .starts_with("https://docs.plinthwrite.com/")
         );
         shoot(&mut app, if dark { "about-dark" } else { "about-light" });
-        let area = app.settings_value_area(&layout, Setting::Version).unwrap();
-        let version = app.settings_copy_text(Setting::Version).unwrap();
-        let renderer = app.frame.renderer.as_ref().unwrap();
-        let width = renderer.measure(plinth_render::FontKind::Ui, app.fonts.ui, &version);
-        assert!(area.w >= width + crate::layout::LINK_ICON_W + crate::layout::VALUE_PADDING);
+        if !dark {
+            // 触发小隙眨眼 + 弹跳帧，核验四层 SVG 合成与眼神追踪。
+            app.on_mouse_move(680.0, 220.0);
+            app.settings.about_mascot_hop = Some(crate::app::animation::Clock::stopped(
+                std::time::Duration::from_millis(420),
+                std::time::Duration::from_millis(142),
+            ));
+            shoot(&mut app, "about-mascot-blink");
+            app.settings.about_mascot_hop = None;
+            app.on_mouse_move(0.0, 0.0);
+        }
         if dark {
-            click(&mut app, (area.x + 1.0, area.y + area.h / 2.0));
+            click_part(
+                &mut app,
+                SettingsPart::About(crate::layout::AboutAction::Logo),
+            );
+            assert!(app.clipboard.text().is_none());
+            click_part(
+                &mut app,
+                SettingsPart::About(crate::layout::AboutAction::Version),
+            );
             assert_eq!(app.clipboard.text(), Some(crate::layout::version_label()));
+            click_part(
+                &mut app,
+                SettingsPart::About(crate::layout::AboutAction::Diagnostics),
+            );
+            assert_eq!(app.clipboard.text(), Some(app.diagnostics_summary()));
+            click_part(
+                &mut app,
+                SettingsPart::About(crate::layout::AboutAction::Contact),
+            );
+            assert_eq!(
+                app.clipboard.text().as_deref(),
+                Some(crate::layout::contact_email())
+            );
         }
         if !dark {
             for (page, name) in [
@@ -339,6 +372,7 @@ fn developer_mode_switch_is_searchable_and_updates_the_editor() {
     assert!(!settings.switch_on(item));
     for enabled in [true, false] {
         let settings = plinth.app(key);
+        settings.open_detail_subpage(Setting::AdvancedSettings);
         settings.settings_scroll_setting_into_view(item);
         paint(settings);
         click_part(settings, SettingsPart::Switch(item));
@@ -480,4 +514,183 @@ fn deleting_a_preset_leaves_the_next_tab_at_pdf_settings() {
     app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
     press(&mut app, NamedKey::Tab);
     assert_eq!(app.settings.selected, Setting::ExportSubpageDuplicate);
+}
+
+#[test]
+fn settings_nav_reaches_last_section_and_toggles_tree_independently() {
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(720.0, 618.0, SCALE);
+    app.relayout();
+
+    // 默认所有菜单全部折叠（与 Zed build_navbar 一致）。
+    app.open_settings_page(Some(SettingsPage::General));
+    assert_eq!(app.settings.nav_expanded, 0);
+
+    // 单击目录只打开页面，不自动展开子项。
+    click_part(&mut app, SettingsPart::Page(SettingsPage::Appearance));
+    assert_eq!(app.settings.selected.page(), Some(SettingsPage::Appearance));
+    assert_eq!(app.settings.nav_expanded, 0);
+    shoot(&mut app, "zed-style-collapsed");
+
+    // 点击折叠箭头才展开并切换到该页。
+    click_part(&mut app, SettingsPart::NavToggle(SettingsPage::General));
+    assert!(app.settings.is_nav_expanded(SettingsPage::General));
+    assert_eq!(app.settings.selected.page(), Some(SettingsPage::General));
+    let gen_layout = app.settings_layout();
+    let gen_last_idx = gen_layout.heading_offsets.len().checked_sub(1).unwrap();
+    assert!(gen_last_idx >= 1);
+    assert!(gen_layout.max_scroll() >= gen_layout.heading_offsets[gen_last_idx]);
+    click_part(
+        &mut app,
+        SettingsPart::NavSection(SettingsPage::General, gen_last_idx),
+    );
+    let after_gen = app.settings_layout();
+    let gen_last_heading = after_gen.headings.last().unwrap();
+    assert!((gen_last_heading.rect.y - after_gen.body.y).abs() <= 1.0);
+    assert_eq!(
+        after_gen.active_nav_section(app.settings.scroll),
+        Some(gen_last_idx)
+    );
+    if let Some(row) = after_gen.row(Setting::AdvancedSettings) {
+        assert!(row.text.w >= 120.0);
+    }
+    shoot(&mut app, "zed-style-scrolled-no-divider");
+
+    // 同时展开 General、Appearance、Interface 三个菜单。
+    click_part(&mut app, SettingsPart::NavToggle(SettingsPage::Appearance));
+    click_part(&mut app, SettingsPart::NavToggle(SettingsPage::Interface));
+    assert!(app.settings.is_nav_expanded(SettingsPage::General));
+    assert!(app.settings.is_nav_expanded(SettingsPage::Appearance));
+    assert!(app.settings.is_nav_expanded(SettingsPage::Interface));
+    assert_eq!(app.settings.selected.page(), Some(SettingsPage::Interface));
+
+    // 单击 Editor 只切换内容页，不展开 Editor，也不收起已展开的三组。
+    click_part(&mut app, SettingsPart::Page(SettingsPage::Editor));
+    assert_eq!(app.settings.selected.page(), Some(SettingsPage::Editor));
+    assert!(!app.settings.is_nav_expanded(SettingsPage::Editor));
+    assert!(app.settings.is_nav_expanded(SettingsPage::General));
+    assert!(app.settings.is_nav_expanded(SettingsPage::Appearance));
+    assert!(app.settings.is_nav_expanded(SettingsPage::Interface));
+    let multi_layout = app.settings_layout();
+    assert!(multi_layout.nav_max_scroll() > 0.0);
+    shoot(&mut app, "zed-style-multi-expanded");
+
+    // 点击已展开 Interface 的最后一个子节：切到 Interface、保留其余展开并顶格锚定。
+    let iface_last_idx = multi_layout
+        .nav_sections
+        .iter()
+        .filter(|(p, _, _, _)| *p == SettingsPage::Interface)
+        .count()
+        .checked_sub(1)
+        .unwrap();
+    click_part(
+        &mut app,
+        SettingsPart::NavSection(SettingsPage::Interface, iface_last_idx),
+    );
+    assert_eq!(app.settings.selected.page(), Some(SettingsPage::Interface));
+    assert!(app.settings.is_nav_expanded(SettingsPage::General));
+    assert!(app.settings.is_nav_expanded(SettingsPage::Appearance));
+    let after_iface = app.settings_layout();
+    let iface_last_heading = after_iface.headings.last().unwrap();
+    assert!((iface_last_heading.rect.y - after_iface.body.y).abs() <= 1.0);
+    assert_eq!(
+        after_iface.active_nav_section(app.settings.scroll),
+        Some(iface_last_idx)
+    );
+    for entry in [Setting::StatusBarSettings, Setting::MotionSettings] {
+        if let Some(row) = after_iface.row(entry) {
+            assert!(row.text.w >= 120.0);
+        }
+    }
+
+    // 再次点击 Interface 的折叠箭头只折叠 Interface，其余两组保持展开。
+    click_part(&mut app, SettingsPart::NavToggle(SettingsPage::Interface));
+    assert!(!app.settings.is_nav_expanded(SettingsPage::Interface));
+    assert!(app.settings.is_nav_expanded(SettingsPage::General));
+    assert!(app.settings.is_nav_expanded(SettingsPage::Appearance));
+
+    // 二级详情页（动效与动画）右上角不显示「编辑 theme.toml」。
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        app.open_settings_page(Some(SettingsPage::Interface));
+        app.open_detail_subpage(Setting::MotionSettings);
+        assert!(app.settings_layout().edit_theme.is_none());
+    }
+
+    // 通用页「高级与诊断」为纯图标方形按钮，通用/外观下拉菜单均走非原生弹出菜单。
+    app.open_settings_page(Some(SettingsPage::General));
+    let adv_row = app
+        .settings_layout()
+        .row(Setting::AdvancedSettings)
+        .copied()
+        .expect("advanced row");
+    assert_eq!(adv_row.control.w, crate::theme::SETTINGS_CONTROL_H);
+    assert_eq!(adv_row.control.h, crate::theme::SETTINGS_CONTROL_H);
+
+    for (target, expected_setting) in [
+        (
+            crate::app::MenuTarget::ExternalFileOpen,
+            Setting::ExternalFileOpen,
+        ),
+        (crate::app::MenuTarget::NetworkProxy, Setting::NetworkProxy),
+        (
+            crate::app::MenuTarget::FileIconThemes,
+            Setting::FileIconThemes,
+        ),
+    ] {
+        app.open_context_menu(target, (120.0, 120.0));
+        assert!(
+            app.overlays
+                .context_menu
+                .as_ref()
+                .and_then(|m| m.popup.as_ref())
+                .is_some(),
+            "{expected_setting:?} should open non-native popup menu"
+        );
+        app.overlays.context_menu = None;
+    }
+
+    // 仿 Zed 主题选择器：搜索栏显示文本光标、可选项显示手形、菜单外显示箭头且不漏出底层设置控件。
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    let theme_row = app
+        .settings_layout()
+        .row(Setting::LightTheme)
+        .copied()
+        .expect("light theme row");
+    app.open_context_menu(
+        crate::app::MenuTarget::LightTheme,
+        (theme_row.control.right(), theme_row.control.bottom() + 4.0),
+    );
+    paint(&mut app);
+    let (search_pt, item_pt, outside_pt) = {
+        let popup = app.popup().expect("light theme popup");
+        let level = &popup.levels[0];
+        let search = level.row_rects[0];
+        let item = level.row_rects[1];
+        let outside = (
+            (level.rect.x - 40.0).max(4.0),
+            theme_row.control.y + theme_row.control.h * 0.5,
+        );
+        (
+            (search.x + search.w * 0.5, search.y + search.h * 0.5),
+            (item.x + item.w * 0.5, item.y + item.h * 0.5),
+            outside,
+        )
+    };
+    app.on_mouse_move(search_pt.0, search_pt.1);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Text);
+    app.on_mouse_move(item_pt.0, item_pt.1);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Pointer);
+    app.on_mouse_move(outside_pt.0, outside_pt.1);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Default);
+    app.on_mouse_move(search_pt.0, search_pt.1);
+    app.popup_mouse_down(winit::event::MouseButton::Left);
+    assert!(app.popup().is_some());
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Text);
+    app.overlays.context_menu = None;
 }

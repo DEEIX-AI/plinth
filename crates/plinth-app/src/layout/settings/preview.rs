@@ -64,9 +64,7 @@ impl Setting {
             | Self::TreeMenuStyle
             | Self::LayoutPreset
             | Self::TabBarMode => Workspace,
-            Self::FirstLineIndent | Self::ParagraphSpacing | Self::ContentWidth => {
-                Typography(t!("settings-demo-page"))
-            }
+            Self::FirstLineIndent => Typography(t!("settings-demo-page")),
             Self::DiffInline => Diff,
             Self::MarkdownDropFileAction
             | Self::CompactFolders
@@ -185,8 +183,7 @@ impl SettingsLayout {
             Setting::Outline | Setting::LayoutPreset => 168.0,
             Setting::TabBarMode => 144.0,
             Setting::FilesExclude | Setting::TreeMenuStyle => 178.0,
-            Setting::FirstLineIndent | Setting::ParagraphSpacing => 154.0,
-            Setting::ContentWidth => 176.0,
+            Setting::FirstLineIndent => 154.0,
             Setting::ImageLocation
             | Setting::ImageAskName
             | Setting::ImageName

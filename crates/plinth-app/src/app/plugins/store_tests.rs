@@ -84,7 +84,6 @@ fn catalog_filters_locally_and_restores_installed_view_on_error() {
         app.extensions_layout(plinth_render::Rect::new(0., 0., 640., 920.))
             .items
             .len()
-            - 1
     };
     assert_eq!(count(&app), 1);
     app.manage_plugin(Browse(Themes));

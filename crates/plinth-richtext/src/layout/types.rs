@@ -207,6 +207,8 @@ pub struct LayoutInput<'a> {
     pub dark: bool,
     /// 代码块语法高亮配色回调。
     pub token: &'a dyn Fn(TokenKind) -> Color,
+    /// 可选的完整语法样式回调（颜色 + 粗体/斜体）。
+    pub token_style: Option<&'a dyn Fn(TokenKind) -> (Color, plinth_render::Faux)>,
     /// 图片池（只读引用，按规范化路径查询已加载图片）。
     pub images: &'a dyn ImageMetrics,
     /// 将文档中的图片相对/绝对地址解析为本地路径的函数。
@@ -388,6 +390,7 @@ pub(super) fn build_cx_mut<'a, 'b, 'f>(
         text_direction: key.text_direction,
         letter_spacing: key.letter_spacing,
         token: input.token,
+        token_style: input.token_style,
         surface: input.surface,
         accent: input.accent,
         colors: input.colors,
@@ -424,6 +427,7 @@ pub(super) fn build_cx<'a, 'f>(
     let properties = input.properties.take();
     let style = input.style;
     let token = input.token;
+    let token_style = input.token_style;
     let surface = input.surface;
     let accent = input.accent;
     let colors = input.colors;
@@ -442,6 +446,7 @@ pub(super) fn build_cx<'a, 'f>(
         text_direction: key.text_direction,
         letter_spacing: key.letter_spacing,
         token,
+        token_style,
         surface,
         accent,
         colors,

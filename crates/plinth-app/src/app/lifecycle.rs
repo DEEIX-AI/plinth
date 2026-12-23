@@ -140,6 +140,9 @@ pub(crate) struct FrameState {
     pub(in crate::app) scroll_snapshot: Option<ScrollSnapshot>,
     /// 静态底层主区的像素快照缓存：模态对话框/提示框或高频局部浮层刷新时复用，跳过主区重绘。
     pub(crate) backdrop: crate::ui::SurfaceCache<BackdropLayer>,
+    /// 当前主题 `backdrop.image` 的解码缓存 `(规范路径, 可选像素)`。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) backdrop_image: Option<(std::path::PathBuf, Option<plinth_preview::image::Pixels>)>,
 }
 
 /// 各字体的行高、基线等尺寸和字符格的宽度（逻辑像素），随字体设置和缩放比例更新。

@@ -254,13 +254,23 @@ impl Palette {
     }
 
     // 同一涂层放在不同表面上可能完全消失，例如白色纸面上的白色悬停层。
+    fn neutral_tint(&self, surface: Rgba, alpha: f32) -> Rgba {
+        let tint = self.text.alpha(alpha);
+        if pixel(tint.over(surface)) != pixel(surface) {
+            tint
+        } else if surface.luminance() > 0.18 {
+            BLACK.alpha(alpha)
+        } else {
+            WHITE.alpha(alpha)
+        }
+    }
+
     fn hover_layer(&self, surface: Rgba, preferred: Option<Rgba>) -> Rgba {
         let layer = preferred.unwrap_or(self.hover);
         if layer.over(surface).contrast(surface) >= HOVER_DELTA {
             return layer;
         }
-        let ink = self.accent.mix(self.text, 0.30);
-        let tint = ink.alpha(if self.dark { 0.12 } else { 0.075 });
+        let tint = self.text.alpha(if self.dark { 0.095 } else { 0.065 });
         if tint.over(surface).contrast(surface) >= HOVER_DELTA {
             tint
         } else if surface.luminance() > 0.18 {
@@ -360,23 +370,26 @@ impl Palette {
             disabled,
         };
         let hover_ink = self.interaction.hover_text.unwrap_or(self.text);
-        let secondary_bg = self.text.alpha(if self.dark { 0.085 } else { 0.055 });
-        let rest = secondary_bg.over(surface);
-        let hover = self.hover_layer(rest, None).over(rest);
-        let pressed = self
-            .text
-            .alpha(if self.dark { 0.085 } else { 0.06 })
-            .over(hover);
+        let (sec_normal, sec_hover, sec_pressed) = if self.dark {
+            (0.085, 0.135, 0.19)
+        } else {
+            (0.055, 0.095, 0.14)
+        };
         let secondary = InteractionColors {
-            normal: pair(secondary_bg, self.text),
-            hover: pair(hover, hover_ink),
-            pressed: pair(pressed, hover_ink),
+            normal: pair(self.neutral_tint(surface, sec_normal), self.text),
+            hover: pair(self.neutral_tint(surface, sec_hover), hover_ink),
+            pressed: pair(self.neutral_tint(surface, sec_pressed), hover_ink),
             disabled,
+        };
+        let (ghost_hover, ghost_pressed) = if self.dark {
+            (0.085, 0.14)
+        } else {
+            (0.055, 0.10)
         };
         let ghost = InteractionColors {
             normal: pair(self.text.alpha(0.0), self.text),
-            hover: pair(self.hover_layer(surface, None), hover_ink),
-            pressed: pair(self.selected_inactive, self.text),
+            hover: pair(self.neutral_tint(surface, ghost_hover), hover_ink),
+            pressed: pair(self.neutral_tint(surface, ghost_pressed), self.text),
             disabled: ColorPair {
                 background: self.text.alpha(0.0),
                 ..disabled
@@ -639,6 +652,78 @@ sidebar_hover = "#333333""##,
                 ..p
             };
             check_control(palette.control_colors(WHITE).primary, WHITE);
+        }
+    }
+
+    #[test]
+    fn secondary_and_ghost_states_stay_translucent_and_monotonic_across_surfaces() {
+        for theme in builtin_themes() {
+            for index in 0..=theme.options.labels(ThemeOption::Colorway).len() {
+                for dark in [false, true] {
+                    let p = theme.colorway_variant(index, dark).unwrap().palette;
+                    let editor = p.editor_surface();
+                    let ui = p.control_colors(editor);
+                    for bg in [
+                        ui.secondary.normal.background,
+                        ui.secondary.hover.background,
+                        ui.secondary.pressed.background,
+                        ui.ghost.hover.background,
+                        ui.ghost.pressed.background,
+                    ] {
+                        assert!(
+                            bg.a < 1.0,
+                            "{} dark={dark} got opaque {bg:?}",
+                            theme.meta.id
+                        );
+                    }
+                    let alt_surfaces = if dark {
+                        [
+                            editor,
+                            WHITE.mix(editor, 0.06),
+                            BLACK.mix(editor, 0.15),
+                            p.popup_bg.over(editor),
+                        ]
+                    } else {
+                        [
+                            editor,
+                            BLACK.mix(editor, 0.05),
+                            WHITE.mix(editor, 0.5),
+                            p.popup_bg.over(editor),
+                        ]
+                    };
+                    for surface in alt_surfaces {
+                        let s_norm = ui.secondary.normal.background.over(surface).luminance();
+                        let s_hov = ui.secondary.hover.background.over(surface).luminance();
+                        let s_prs = ui.secondary.pressed.background.over(surface).luminance();
+                        let g_norm = surface.luminance();
+                        let g_hov = ui.ghost.hover.background.over(surface).luminance();
+                        let g_prs = ui.ghost.pressed.background.over(surface).luminance();
+                        if dark {
+                            assert!(
+                                s_norm < s_hov && s_hov < s_prs,
+                                "{} secondary non-monotonic on {surface:?}: {s_norm} {s_hov} {s_prs}",
+                                theme.meta.id
+                            );
+                            assert!(
+                                g_norm < g_hov && g_hov < g_prs,
+                                "{} ghost non-monotonic on {surface:?}: {g_norm} {g_hov} {g_prs}",
+                                theme.meta.id
+                            );
+                        } else {
+                            assert!(
+                                s_norm > s_hov && s_hov > s_prs,
+                                "{} secondary non-monotonic on {surface:?}: {s_norm} {s_hov} {s_prs}",
+                                theme.meta.id
+                            );
+                            assert!(
+                                g_norm > g_hov && g_hov > g_prs,
+                                "{} ghost non-monotonic on {surface:?}: {g_norm} {g_hov} {g_prs}",
+                                theme.meta.id
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 }

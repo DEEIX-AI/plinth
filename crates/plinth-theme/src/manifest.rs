@@ -6,9 +6,10 @@ use serde::Deserialize;
 use toml::{Table, Value};
 
 use crate::{
-    CodeStyle, DocColors, HeadingAlign, HeadingRule, LinkUnderline, ListBullet, Palette,
-    QuoteStyle, Rgba, Scheme, TableStyle, Theme, ThemeFonts, ThemeMeta, ThemeVariant, Tokens,
-    TypesetStyle, contrast, mix, readable,
+    CodeHeaderStyle, CodeStyle, DocColors, HeadingAlign, HeadingBadge, HeadingFont, HeadingRule,
+    LinkUnderline, ListBullet, ListNumberFont, ListNumberFormat, MathAlign, MermaidPreset, Palette,
+    QuoteStyle, Rgba, Scheme, SyntaxOverrides, SyntaxStyle, TableFont, TableStyle, Theme,
+    ThemeFonts, ThemeMeta, ThemeVariant, Tokens, TypesetStyle, contrast, mix, readable,
 };
 
 /// 主题清单错误。
@@ -31,6 +32,18 @@ impl std::error::Error for ManifestError {}
 
 type Result<T> = std::result::Result<T, ManifestError>;
 
+/// `[syntax]` 的单条声明：颜色字面量/引用，或带粗斜体的样式对象。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum RawSyntaxEntry {
+    Color(String),
+    Styled {
+        color: Option<String>,
+        bold: Option<bool>,
+        italic: Option<bool>,
+    },
+}
+
 /// 已解码的 TOML 清单。
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,9 +55,11 @@ pub struct Manifest {
     pub(crate) author: Option<String>,
     pub(crate) description: Option<String>,
     pub(crate) color_scheme: Scheme,
+    #[serde(default)]
+    pub(crate) style_preset: Option<crate::StylePresetId>,
     pub(crate) palette: Option<RawPalette>,
     pub(crate) chrome: Option<BTreeMap<String, String>>,
-    pub(crate) syntax: Option<BTreeMap<String, String>>,
+    pub(crate) syntax: Option<BTreeMap<String, RawSyntaxEntry>>,
     pub(crate) ansi: Option<[String; 16]>,
     pub(crate) light: Option<Variant>,
     pub(crate) dark: Option<Variant>,
@@ -62,6 +77,8 @@ pub struct Manifest {
     colorways: Vec<RawColorway>,
     #[serde(default)]
     rhythms: Vec<RawRhythm>,
+    #[serde(default)]
+    option_groups: Vec<RawOptionGroup>,
 }
 
 // 旧版随机主题和色盘副本保存过这个开关。只在导入时丢弃，其他字段仍严格校验。
@@ -98,6 +115,48 @@ struct RawRhythm {
     content_width: Option<u16>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawOptionChoice {
+    id: String,
+    name: String,
+    name_zh: Option<String>,
+    style_preset: Option<crate::StylePresetId>,
+    #[serde(default)]
+    layout: crate::ThemeLayout,
+    #[serde(default)]
+    typography: Typography,
+    #[serde(default)]
+    elements: BTreeMap<String, Table>,
+    #[serde(default)]
+    syntax: BTreeMap<String, RawSyntaxEntry>,
+    #[serde(default)]
+    light: crate::overlay::RawOverlayVariant,
+    #[serde(default)]
+    dark: crate::overlay::RawOverlayVariant,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawOptionGroup {
+    id: String,
+    name: String,
+    name_zh: Option<String>,
+    default: Option<String>,
+    default_enabled: Option<bool>,
+    #[serde(default)]
+    choices: Vec<RawOptionChoice>,
+    style_preset: Option<crate::StylePresetId>,
+    layout: Option<crate::ThemeLayout>,
+    typography: Option<Typography>,
+    #[serde(default)]
+    elements: BTreeMap<String, Table>,
+    #[serde(default)]
+    syntax: BTreeMap<String, RawSyntaxEntry>,
+    light: Option<crate::overlay::RawOverlayVariant>,
+    dark: Option<crate::overlay::RawOverlayVariant>,
+}
+
 fn option_label(
     field: &str,
     id: String,
@@ -128,7 +187,7 @@ fn option_label(
 pub(crate) struct Variant {
     pub(crate) palette: RawPalette,
     pub(crate) chrome: Option<BTreeMap<String, String>>,
-    pub(crate) syntax: Option<BTreeMap<String, String>>,
+    pub(crate) syntax: Option<BTreeMap<String, RawSyntaxEntry>>,
     pub(crate) ansi: Option<[String; 16]>,
     #[serde(default)]
     pub(crate) elements: BTreeMap<String, Table>,
@@ -156,7 +215,7 @@ pub(crate) struct RawPalette {
     pub(crate) git: Option<[String; 4]>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Typography {
     pub(crate) ui_font: Option<Families>,
@@ -172,6 +231,8 @@ pub(crate) struct Typography {
     pub(crate) mono_latin_font: Option<Families>,
     pub(crate) mono_cjk_font: Option<Families>,
     pub(crate) emphasis_font: Option<Families>,
+    pub(crate) math_font: Option<Families>,
+    pub(crate) math_latin_font: Option<Families>,
     pub(crate) font_size: Option<f32>,
     pub(crate) line_height: Option<f32>,
     pub(crate) letter_spacing: Option<f32>,
@@ -179,14 +240,14 @@ pub(crate) struct Typography {
     pub(crate) content_width: Option<u16>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum Families {
     Single(String),
     List(Vec<String>),
 }
 
-const MAX_NAME_CHARS: usize = 128;
+pub(crate) const MAX_NAME_CHARS: usize = 128;
 const MAX_AUTHOR_CHARS: usize = 128;
 const MAX_DESCRIPTION_CHARS: usize = 512;
 const MAX_FONT_NAME_CHARS: usize = 128;
@@ -204,7 +265,12 @@ fn is_unsafe_text_char(c: char) -> bool {
     c.is_control() || is_bidi_control(c)
 }
 
-fn validate_text(value: &str, field: &str, max_chars: usize, required: bool) -> Result<()> {
+pub(crate) fn validate_text(
+    value: &str,
+    field: &str,
+    max_chars: usize,
+    required: bool,
+) -> Result<()> {
     if required && value.trim().is_empty() {
         return Err(invalid(field, "expected a display name"));
     }
@@ -288,7 +354,7 @@ pub(crate) enum FontStyle {
     Italic,
 }
 
-fn invalid(field: &str, reason: &str) -> ManifestError {
+pub(crate) fn invalid(field: &str, reason: &str) -> ManifestError {
     ManifestError(format!("{field}: {reason}"))
 }
 
@@ -320,25 +386,44 @@ pub fn resolve_theme(manifest: Manifest) -> Result<Theme> {
     resolve(manifest).map(|(theme, _)| theme)
 }
 
-pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
-    if m.schema_version != 1 {
-        return Err(invalid("schema_version", "expected 1"));
+pub(crate) fn apply_preset_colors(
+    preset: &crate::StylePreset,
+    palette: &Palette,
+    colors: &mut DocColors,
+) {
+    colors.quote_text = Some(palette.text_muted);
+    colors.quote_bar = Some(if preset.accent_quote_bar {
+        palette.accent
+    } else {
+        palette.border
+    });
+    if preset.accent_headings {
+        colors.headings[0] = Some(palette.accent);
+        colors.headings[1] = Some(palette.accent);
     }
-    if !valid_id(&m.id) {
-        return Err(invalid("id", "expected a lowercase namespaced ID"));
+    if preset.accent_heading_rules {
+        colors.heading_rules[0] = Some(palette.accent);
+        colors.heading_rules[1] = Some(palette.accent);
     }
-    validate_text(&m.name, "name", MAX_NAME_CHARS, true)?;
-    if let Some(author) = &m.author {
-        validate_text(author, "author", MAX_AUTHOR_CHARS, false)?;
+    if preset.inline_code_border {
+        colors.inline_code_border = Some(palette.border);
     }
-    if let Some(description) = &m.description {
-        validate_text(description, "description", MAX_DESCRIPTION_CHARS, false)?;
+    if preset.code_block_border {
+        colors.code_border = Some(palette.border);
     }
-    semver::Version::parse(&m.version).map_err(|e| invalid("version", &e.to_string()))?;
-    let t = m.typography;
-    let defaults = TypesetStyle::BUILTIN;
-    let style = TypesetStyle {
-        font_size: bounded(t.font_size, "typography.font_size", 12.0..=28.0)?.or(Some(16.0)),
+    if preset.accent_list_marker {
+        colors.list_marker = Some(palette.accent);
+    }
+}
+
+pub(crate) fn resolve_typography_style(
+    t: &Typography,
+    defaults: TypesetStyle,
+) -> Result<TypesetStyle> {
+    Ok(TypesetStyle {
+        font_size: bounded(t.font_size, "typography.font_size", 12.0..=28.0)?
+            .or(defaults.font_size)
+            .or(Some(16.0)),
         line_height: bounded(t.line_height, "typography.line_height", 1.1..=2.4)?
             .unwrap_or(defaults.line_height),
         letter_spacing: bounded(t.letter_spacing, "typography.letter_spacing", -0.05..=0.25)?
@@ -346,15 +431,19 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
         paragraph_gap: bounded(t.paragraph_gap, "typography.paragraph_gap", 0.3..=2.5)?
             .unwrap_or(defaults.paragraph_gap),
         content_width: bounded(t.content_width, "typography.content_width", 480..=1600)?
+            .or(defaults.content_width)
             .or(Some(720)),
         ..defaults
-    };
+    })
+}
+
+pub(crate) fn resolve_typography_fonts(t: Typography) -> Result<ThemeFonts> {
     let merge_latin = |latin, generic, field_latin, field_generic| -> Result<Vec<String>> {
         let mut names = Families::names(latin, field_latin)?;
         names.extend(Families::names(generic, field_generic)?);
         Ok(names)
     };
-    let fonts = ThemeFonts {
+    Ok(ThemeFonts {
         ui: merge_latin(
             t.ui_latin_font,
             t.ui_font,
@@ -384,8 +473,35 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
         )?,
         mono_cjk: Families::names(t.mono_cjk_font, "typography.mono_cjk_font")?,
         emphasis: Families::names(t.emphasis_font, "typography.emphasis_font")?,
+        math: merge_latin(
+            t.math_latin_font,
+            t.math_font,
+            "typography.math_latin_font",
+            "typography.math_font",
+        )?,
         assets: Vec::new(),
-    };
+    })
+}
+
+pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
+    if m.schema_version != 1 {
+        return Err(invalid("schema_version", "expected 1"));
+    }
+    if !valid_id(&m.id) {
+        return Err(invalid("id", "expected a lowercase namespaced ID"));
+    }
+    validate_text(&m.name, "name", MAX_NAME_CHARS, true)?;
+    if let Some(author) = &m.author {
+        validate_text(author, "author", MAX_AUTHOR_CHARS, false)?;
+    }
+    if let Some(description) = &m.description {
+        validate_text(description, "description", MAX_DESCRIPTION_CHARS, false)?;
+    }
+    semver::Version::parse(&m.version).map_err(|e| invalid("version", &e.to_string()))?;
+    let preset = m.style_preset.map(crate::style_preset);
+    let defaults = preset.map_or(TypesetStyle::BUILTIN, |p| p.style);
+    let style = resolve_typography_style(&m.typography, defaults)?;
+    let fonts = resolve_typography_fonts(m.typography)?;
     if m.fonts.len() > MAX_FONT_ASSETS {
         return Err(invalid(
             "fonts",
@@ -410,6 +526,7 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
             &fonts.mono,
             &fonts.mono_cjk,
             &fonts.emphasis,
+            &fonts.math,
         ]
         .iter()
         .any(|names| names.contains(&font.family))
@@ -456,27 +573,21 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
     let build = |base: &Option<Variant>, palette: Option<&RawPalette>, dark, field: &str| {
         base.as_ref()
             .map(|v| {
-                v.resolve(palette.unwrap_or(&v.palette), dark, style, &m.elements)
-                    .map_err(|e| invalid(field, &e.0))
+                v.resolve(
+                    palette.unwrap_or(&v.palette),
+                    dark,
+                    preset,
+                    style,
+                    &m.elements,
+                )
+                .map_err(|e| invalid(field, &e.0))
             })
             .transpose()
     };
     if m.colorways.len() > 8 || m.rhythms.len() > 8 {
         return Err(invalid("options", "at most 8 choices per group"));
     }
-    for (field, value, max) in [
-        ("surface_inset", m.layout.surface_inset, 32),
-        ("surface_radius", m.layout.surface_radius, 32),
-        ("surface_gap", m.layout.surface_gap, 32),
-        ("sidebar_inset", m.layout.sidebar_inset, 32),
-        ("sidebar_radius", m.layout.sidebar_radius, 32),
-        ("tree_radius", m.layout.tree_radius, 20),
-        ("tree_selection_inset", m.layout.tree_selection_inset, 32),
-        ("page_padding", m.layout.page_padding, 100),
-    ] {
-        bounded(value, &format!("layout.{field}"), 0..=max)?;
-    }
-    bounded(m.layout.tree_row_height, "layout.tree_row_height", 24..=48)?;
+    validate_layout(&m.layout)?;
     let mut options = crate::ThemeOptions::default();
     if let Some(name) = m.default_colorway_name {
         if m.colorways.is_empty() {
@@ -532,6 +643,99 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
             content_width: bounded(r.content_width, "rhythms.content_width", 480..=1600)?,
         });
     }
+    if m.option_groups.len() > 8 {
+        return Err(invalid("option_groups", "at most 8 option groups"));
+    }
+    seen.clear();
+    for g in m.option_groups {
+        let label = option_label("option_groups", g.id, g.name, g.name_zh, &mut seen)?;
+        let is_select = !g.choices.is_empty() || g.default.is_some();
+        let has_toggle_fields = g.default_enabled.is_some()
+            || g.style_preset.is_some()
+            || g.layout.is_some()
+            || g.typography.is_some()
+            || !g.elements.is_empty()
+            || !g.syntax.is_empty()
+            || g.light.is_some()
+            || g.dark.is_some();
+        if is_select && has_toggle_fields {
+            return Err(invalid(
+                "option_groups",
+                "cannot mix select choices/default with toggle overlay fields",
+            ));
+        }
+        let kind = if is_select {
+            if g.choices.is_empty() || g.choices.len() > 8 {
+                return Err(invalid("option_groups.choices", "expected 1..=8 choices"));
+            }
+            let mut choice_seen = std::collections::BTreeSet::new();
+            let mut choices = Vec::with_capacity(g.choices.len());
+            for c in g.choices {
+                let c_label = option_label(
+                    "option_groups.choices",
+                    c.id,
+                    c.name,
+                    c.name_zh,
+                    &mut choice_seen,
+                )?;
+                let overlay =
+                    crate::overlay::build_style_overlay(crate::overlay::RawStyleOverlay {
+                        style_preset: c.style_preset,
+                        layout: c.layout,
+                        typography: c.typography,
+                        elements: c.elements,
+                        syntax: c.syntax,
+                        light: c.light,
+                        dark: c.dark,
+                        ..Default::default()
+                    })
+                    .map_err(|e| {
+                        invalid(&format!("option_groups.{}.{}", label.id, c_label.id), &e.0)
+                    })?;
+                choices.push(crate::options::ThemeOptionChoice {
+                    label: c_label,
+                    overlay,
+                });
+            }
+            if let Some(def) = &g.default
+                && !choices.iter().any(|c| &c.label.id == def)
+            {
+                return Err(invalid(
+                    "option_groups.default",
+                    "default choice ID not found in choices",
+                ));
+            }
+            crate::options::ThemeOptionGroupKind::Select {
+                default_id: g.default,
+                choices,
+            }
+        } else {
+            if !has_toggle_fields {
+                return Err(invalid(
+                    "option_groups",
+                    "expected choices or toggle overlay fields",
+                ));
+            }
+            let overlay = crate::overlay::build_style_overlay(crate::overlay::RawStyleOverlay {
+                style_preset: g.style_preset,
+                layout: g.layout.unwrap_or_default(),
+                typography: g.typography.unwrap_or_default(),
+                elements: g.elements,
+                syntax: g.syntax,
+                light: g.light.unwrap_or_default(),
+                dark: g.dark.unwrap_or_default(),
+                ..Default::default()
+            })
+            .map_err(|e| invalid(&format!("option_groups.{}", label.id), &e.0))?;
+            crate::options::ThemeOptionGroupKind::Toggle {
+                default: g.default_enabled.unwrap_or(false),
+                overlay: Box::new(overlay),
+            }
+        };
+        options
+            .groups
+            .push(crate::options::ThemeOptionGroup { label, kind });
+    }
     Ok((
         Theme {
             layout: m.layout,
@@ -552,7 +756,7 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
     ))
 }
 
-fn bounded<T: PartialOrd + fmt::Display>(
+pub(crate) fn bounded<T: PartialOrd + fmt::Display>(
     value: Option<T>,
     field: &str,
     range: RangeInclusive<T>,
@@ -634,33 +838,85 @@ fn list<const N: usize>(raw: &[String; N], field: &str) -> Result<[Rgba; N]> {
     Ok(result)
 }
 
+pub(crate) fn validate_layout(layout: &crate::ThemeLayout) -> Result<()> {
+    for (field, value, max) in [
+        ("surface_inset", layout.surface_inset, 32),
+        ("surface_radius", layout.surface_radius, 32),
+        ("surface_gap", layout.surface_gap, 32),
+        ("sidebar_inset", layout.sidebar_inset, 32),
+        ("sidebar_radius", layout.sidebar_radius, 32),
+        ("tree_radius", layout.tree_radius, 20),
+        ("tree_selection_inset", layout.tree_selection_inset, 32),
+        ("page_padding", layout.page_padding, 100),
+        ("control_radius", layout.control_radius, 16),
+        ("tab_radius", layout.tab_radius, 16),
+        ("popup_radius", layout.popup_radius, 24),
+        ("selection_radius", layout.selection_radius, 10),
+    ] {
+        bounded(value, &format!("layout.{field}"), 0..=max)?;
+    }
+    bounded(layout.tree_row_height, "layout.tree_row_height", 24..=48)?;
+    bounded(layout.status_height, "layout.status_height", 20..=40)?;
+    if let Some(w) = layout.card_border_width
+        && (!w.is_finite() || !(0.0..=3.0).contains(&w))
+    {
+        return Err(invalid("layout.card_border_width", "expected 0.0..=3.0"));
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawBackdrop {
-    stops: [String; 3],
+    stops: Option<[String; 3]>,
     angle: Option<f32>,
     middle: Option<f32>,
     glow: Option<String>,
     reach: Option<f32>,
+    image: Option<String>,
+    image_opacity: Option<f32>,
+    image_fit: Option<crate::BackdropFit>,
 }
 
 impl RawBackdrop {
-    fn resolve(&self) -> Result<crate::Backdrop> {
-        let stops = list(&self.stops, "backdrop.stops")?;
-        if stops.iter().any(|c| c.a < 1.0) {
-            return Err(invalid("backdrop.stops", "expected opaque colors"));
+    fn resolve(&self) -> Result<(Option<crate::Backdrop>, Option<crate::BackdropImage>)> {
+        if self.stops.is_none() && self.image.is_none() {
+            return Err(invalid("backdrop", "expected stops or image"));
         }
-        Ok(crate::Backdrop {
-            stops,
-            angle: bounded(self.angle, "backdrop.angle", 0.0..=360.0)?.unwrap_or(180.0),
-            middle: bounded(self.middle, "backdrop.middle", 0.01..=0.99)?.unwrap_or(0.5),
-            glow: self
-                .glow
-                .as_deref()
-                .map(|s| literal(s, "backdrop.glow"))
-                .transpose()?,
-            reach: bounded(self.reach, "backdrop.reach", 0.01..=1.0)?.unwrap_or(1.0),
-        })
+        let gradient = if let Some(raw_stops) = &self.stops {
+            let stops = list(raw_stops, "backdrop.stops")?;
+            if stops.iter().any(|c| c.a < 1.0) {
+                return Err(invalid("backdrop.stops", "expected opaque colors"));
+            }
+            Some(crate::Backdrop {
+                stops,
+                angle: bounded(self.angle, "backdrop.angle", 0.0..=360.0)?.unwrap_or(180.0),
+                middle: bounded(self.middle, "backdrop.middle", 0.01..=0.99)?.unwrap_or(0.5),
+                glow: self
+                    .glow
+                    .as_deref()
+                    .map(|s| literal(s, "backdrop.glow"))
+                    .transpose()?,
+                reach: bounded(self.reach, "backdrop.reach", 0.01..=1.0)?.unwrap_or(1.0),
+            })
+        } else {
+            None
+        };
+        let image = if let Some(src) = &self.image {
+            crate::validate::image_relative(src)
+                .map_err(|reason| invalid("backdrop.image", &reason))?;
+            let opacity =
+                bounded(self.image_opacity, "backdrop.image_opacity", 0.0..=1.0)?.unwrap_or(0.25);
+            Some(crate::BackdropImage {
+                src: src.clone(),
+                path: None,
+                opacity,
+                fit: self.image_fit.unwrap_or_default(),
+            })
+        } else {
+            None
+        };
+        Ok((gradient, image))
     }
 }
 
@@ -747,20 +1003,92 @@ pub(crate) struct PaletteOverrides {
     pub(crate) card: String,
 }
 
+pub(crate) fn semantic_from_palette(value: &str, field: &str, palette: &Palette) -> Result<Rgba> {
+    Ok(match value {
+        "$frame" => palette.frame_bg,
+        "$card" => palette.editor_bg,
+        "$popup" => palette.popup_bg,
+        "$text" => palette.text,
+        "$text_muted" => palette.text_muted,
+        "$text_dim" => palette.text_dim,
+        "$accent" => palette.accent,
+        "$accent_fill" => palette.accent_fill,
+        "$border" => palette.border,
+        unknown if unknown.starts_with('$') => return Err(invalid(field, "unknown color token")),
+        _ => literal(value, field)?,
+    })
+}
+
+pub(crate) fn apply_syntax_entries(
+    syntax: &BTreeMap<String, RawSyntaxEntry>,
+    palette: &mut Palette,
+    syntax_overrides: &mut SyntaxOverrides,
+    resolve: impl Fn(&str, &str, Rgba) -> Result<Rgba>,
+) -> Result<()> {
+    for (key, entry) in syntax {
+        let field = format!("syntax.{key}");
+        let Some(idx) = SyntaxOverrides::index_of(key) else {
+            return Err(invalid(&field, "unknown field"));
+        };
+        let (raw_color, bold, italic) = match entry {
+            RawSyntaxEntry::Color(c) => (Some(c.as_str()), false, false),
+            RawSyntaxEntry::Styled {
+                color,
+                bold,
+                italic,
+            } => {
+                if color.is_none() && bold.is_none() && italic.is_none() {
+                    return Err(invalid(&field, "expected color, bold, or italic"));
+                }
+                (
+                    color.as_deref(),
+                    bold.unwrap_or(false),
+                    italic.unwrap_or(false),
+                )
+            }
+        };
+        let resolved_color = raw_color
+            .map(|v| resolve(v, &field, palette.border))
+            .transpose()?;
+        syntax_overrides.entries[idx] = SyntaxStyle {
+            color: resolved_color,
+            bold,
+            italic,
+        };
+        if let Some(c) = resolved_color {
+            match key.as_str() {
+                "text" => palette.syntax_text = c,
+                "keyword" => palette.syntax_keyword = c,
+                "builtin" => palette.syntax_builtin = c,
+                "string" => palette.syntax_string = c,
+                "number" => palette.syntax_number = c,
+                "comment" => palette.syntax_comment = c,
+                "function" => palette.syntax_function = c,
+                "decorator" => palette.syntax_decorator = c,
+                "property" => palette.syntax_property = c,
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Variant {
     fn resolve(
         &self,
         palette: &RawPalette,
         dark: bool,
+        preset: Option<&crate::StylePreset>,
         mut style: TypesetStyle,
         shared: &BTreeMap<String, Table>,
     ) -> Result<ThemeVariant> {
         let tokens = palette.resolve(dark)?;
-        let backdrop = palette
+        let (backdrop, backdrop_image) = palette
             .backdrop
             .as_ref()
             .map(RawBackdrop::resolve)
-            .transpose()?;
+            .transpose()?
+            .unwrap_or((None, None));
         if palette.inks.len() > 64 {
             return Err(invalid("palette.inks", "at most 64 named colors"));
         }
@@ -869,26 +1197,17 @@ impl Variant {
             };
             *target = resolve(value, &field, derived_border)?;
         }
-        for (key, value) in self.syntax.iter().flatten() {
-            let field = format!("syntax.{key}");
-            let target = match key.as_str() {
-                "text" => &mut palette.syntax_text,
-                "keyword" => &mut palette.syntax_keyword,
-                "builtin" => &mut palette.syntax_builtin,
-                "string" => &mut palette.syntax_string,
-                "number" => &mut palette.syntax_number,
-                "comment" => &mut palette.syntax_comment,
-                "function" => &mut palette.syntax_function,
-                "decorator" => &mut palette.syntax_decorator,
-                "property" => &mut palette.syntax_property,
-                _ => return Err(invalid(&field, "unknown field")),
-            };
-            *target = resolve(value, &field, palette.border)?;
+        let mut syntax_overrides = SyntaxOverrides::default();
+        if let Some(syntax) = &self.syntax {
+            apply_syntax_entries(syntax, &mut palette, &mut syntax_overrides, resolve)?;
         }
         if let Some(ansi) = &self.ansi {
             palette.ansi = list(ansi, "ansi")?;
         }
         let mut colors = DocColors::default();
+        if let Some(preset) = preset {
+            apply_preset_colors(preset, &palette, &mut colors);
+        }
         let parse = |value: &str, field: &str| resolve(value, field, palette.border);
         apply_elements(shared, false, &mut style, &mut colors, parse)?;
         apply_elements(&self.elements, true, &mut style, &mut colors, parse)?;
@@ -899,14 +1218,16 @@ impl Variant {
             tree_selected_bg,
             tree_selected_text,
             backdrop,
+            backdrop_image,
             palette,
+            syntax_overrides,
             colors,
             style,
         })
     }
 }
 
-fn apply_elements(
+pub(crate) fn apply_elements(
     elements: &BTreeMap<String, Table>,
     colors_only: bool,
     style: &mut TypesetStyle,
@@ -928,21 +1249,55 @@ fn apply_elements(
             && !matches!(
                 section.as_str(),
                 "headings"
+                    | "paragraph"
                     | "blockquote"
                     | "inline_code"
                     | "code_block"
                     | "table"
                     | "list"
+                    | "checkbox"
                     | "hr"
                     | "link"
+                    | "wikilink"
+                    | "syntax_marker"
                     | "strong"
                     | "em"
                     | "mark"
                     | "alerts"
+                    | "mermaid"
+                    | "math"
             )
         {
             return Err(invalid(&format!("elements.{section}"), "unknown section"));
         }
+        if section == "list" && table.contains_key("bullet") && table.contains_key("bullets") {
+            return Err(invalid(
+                "elements.list.bullets",
+                "cannot be used together with bullet",
+            ));
+        }
+        let parse_bullet = |s: &str, f: &str| match s {
+            "disc" => Ok(ListBullet::Disc),
+            "dash" => Ok(ListBullet::Dash),
+            "square" => Ok(ListBullet::Square),
+            "twin" => Ok(ListBullet::Twin),
+            "ring" => Ok(ListBullet::Ring),
+            "diamond" => Ok(ListBullet::Diamond),
+            "none" => Ok(ListBullet::None),
+            _ => Err(invalid(f, "invalid value")),
+        };
+        let parse_heading_font = |s: &str, f: &str| match s {
+            "heading" => Ok(HeadingFont::Heading),
+            "body" => Ok(HeadingFont::Body),
+            "mono" => Ok(HeadingFont::Mono),
+            _ => Err(invalid(f, "invalid value")),
+        };
+        let parse_heading_badge = |s: &str, f: &str| match s {
+            "none" => Ok(HeadingBadge::None),
+            "prefix" => Ok(HeadingBadge::Prefix),
+            "gutter" => Ok(HeadingBadge::Gutter),
+            _ => Err(invalid(f, "invalid value")),
+        };
         for (key, v) in table {
             let field = format!("elements.{section}.{key}");
             let bad = || invalid(&field, "invalid value");
@@ -978,6 +1333,70 @@ fn apply_elements(
             };
             match (section.as_str(), key.as_str()) {
                 ("headings", "color") => colors.headings.fill(color()?),
+                ("headings", "bg") => colors.heading_bgs.fill(color()?),
+                ("headings", "border") => colors.heading_borders.fill(color()?),
+                ("headings", "badge_color") => colors.heading_badge_colors.fill(color()?),
+                ("headings", "badge_bg") => colors.heading_badge_bgs.fill(color()?),
+                ("headings", "font") => {
+                    let f = parse_heading_font(mode()?, &field)?;
+                    for h in &mut style.headings {
+                        h.font = f;
+                    }
+                }
+                ("headings", "letter_spacing") => {
+                    let n = number(-0.08..=0.30)?;
+                    for h in &mut style.headings {
+                        h.letter_spacing = Some(n);
+                    }
+                }
+                ("headings", "rule_width") => {
+                    let n = number(0.5..=8.0)?;
+                    for h in &mut style.headings {
+                        h.rule_width = Some(n);
+                    }
+                }
+                ("headings", "border_width") => {
+                    let n = number(0.0..=4.0)?;
+                    for h in &mut style.headings {
+                        h.border_width = n;
+                    }
+                }
+                ("headings", "radius") => {
+                    let n = number(0.0..=32.0)?;
+                    for h in &mut style.headings {
+                        h.radius = n;
+                    }
+                }
+                ("headings", "padding_x") => {
+                    let n = number(0.0..=3.0)?;
+                    for h in &mut style.headings {
+                        h.padding_x = n;
+                    }
+                }
+                ("headings", "padding_y") => {
+                    let n = number(0.0..=3.0)?;
+                    for h in &mut style.headings {
+                        h.padding_y = n;
+                    }
+                }
+                ("headings", "badge") => {
+                    let b = parse_heading_badge(mode()?, &field)?;
+                    for h in &mut style.headings {
+                        h.badge = b;
+                    }
+                }
+                ("headings", "badge_height") => {
+                    let n = number(0.7..=2.0)?;
+                    for h in &mut style.headings {
+                        h.badge_height = Some(n);
+                    }
+                }
+                ("headings", "badge_radius") => {
+                    let n = number(0.0..=16.0)?;
+                    for h in &mut style.headings {
+                        h.badge_radius = n;
+                    }
+                }
                 ("headings", "line_height") => {
                     let n = number(1.0..=2.0)?;
                     for h in &mut style.headings {
@@ -1010,6 +1429,12 @@ fn apply_elements(
                         }
                     }
                 }
+                ("paragraph", "first_line_indent") => {
+                    geom()?;
+                    let n = v.as_integer().ok_or_else(bad)?;
+                    style.first_line_indent = bounded(Some(n), &field, 0..=8)?.map(|n| n as u8);
+                }
+                ("paragraph", "focus_dim") => style.focus_dim = Some(number(0.1..=0.9)?),
                 ("blockquote", "style") => {
                     style.quote = match mode()? {
                         "bar" => QuoteStyle::Bar,
@@ -1021,6 +1446,10 @@ fn apply_elements(
                 ("blockquote", "bar_width") => style.quote_bar_width = Some(dim()?),
                 ("blockquote", "indent") => style.quote_indent = Some(dim()?),
                 ("blockquote", "radius") => style.quote_radius = dim()?,
+                ("blockquote", "padding_x") => style.quote_padding_x = Some(number(0.0..=3.0)?),
+                ("blockquote", "padding_y") => style.quote_padding_y = Some(number(0.0..=3.0)?),
+                ("blockquote", "margin_top") => style.quote_margin_top = margin()?,
+                ("blockquote", "margin_bottom") => style.quote_margin_bottom = margin()?,
                 ("blockquote", "color") => colors.quote_text = color()?,
                 ("blockquote", "bar_color") => colors.quote_bar = color()?,
                 ("blockquote", "bg") => colors.quote_bg = color()?,
@@ -1029,6 +1458,15 @@ fn apply_elements(
                 ("inline_code", "border") => colors.inline_code_border = color()?,
                 ("inline_code", "scale") => style.inline_code_scale = number(0.6..=1.2)?,
                 ("inline_code", "radius") => style.inline_code_radius = dim()?,
+                ("inline_code", "border_width") => {
+                    style.inline_code_border_width = number(0.0..=2.0)?;
+                }
+                ("inline_code", "padding_x") => {
+                    style.inline_code_padding_x = Some(number(0.0..=1.5)?);
+                }
+                ("inline_code", "padding_y") => {
+                    style.inline_code_padding_y = Some(number(0.0..=1.0)?);
+                }
                 ("code_block", "style") => {
                     style.code = match mode()? {
                         "flat" => CodeStyle::Flat,
@@ -1039,8 +1477,30 @@ fn apply_elements(
                 ("code_block", "scale") => style.code_scale = number(0.6..=1.2)?,
                 ("code_block", "line_height") => style.code_line_height = number(1.0..=2.2)?,
                 ("code_block", "radius") => style.code_radius = dim()?,
+                ("code_block", "border_width") => style.code_border_width = number(0.0..=4.0)?,
+                ("code_block", "letter_spacing") => {
+                    style.code_letter_spacing = number(-0.05..=0.25)?;
+                }
+                ("code_block", "padding_x") => style.code_padding_x = Some(number(0.2..=3.0)?),
+                ("code_block", "padding_y") => style.code_padding_y = Some(number(0.2..=3.0)?),
+                ("code_block", "margin_top") => style.code_margin_top = margin()?,
+                ("code_block", "margin_bottom") => style.code_margin_bottom = margin()?,
+                ("code_block", "header_style") => {
+                    style.code_header_style = match mode()? {
+                        "default" => CodeHeaderStyle::Default,
+                        "none" => CodeHeaderStyle::None,
+                        "label" => CodeHeaderStyle::Label,
+                        "bar" => CodeHeaderStyle::Bar,
+                        "mac_dots" => CodeHeaderStyle::MacDots,
+                        _ => return Err(bad()),
+                    }
+                }
                 ("code_block", "bg") => colors.code_bg = color()?,
                 ("code_block", "border") => colors.code_border = color()?,
+                ("code_block", "gutter_color") => colors.code_gutter = color()?,
+                ("code_block", "gutter_divider") => colors.code_gutter_divider = color()?,
+                ("code_block", "lang_color") => colors.code_lang = color()?,
+                ("code_block", "header_bg") => colors.code_header_bg = color()?,
                 ("table", "style") => {
                     style.table = match mode()? {
                         "grid" => TableStyle::Grid,
@@ -1050,12 +1510,33 @@ fn apply_elements(
                         _ => return Err(bad()),
                     }
                 }
+                ("table", "font") => {
+                    style.table_font = match mode()? {
+                        "body" => TableFont::Body,
+                        "mono" => TableFont::Mono,
+                        _ => return Err(bad()),
+                    }
+                }
                 ("table", "scale") => style.table_scale = number(0.6..=1.2)?,
+                ("table", "line_height") => style.table_line_height = number(1.0..=2.4)?,
                 ("table", "frame") => {
                     geom()?;
                     style.table_frame = v.as_bool().ok_or_else(bad)?;
                 }
                 ("table", "padding_y") => style.table_padding_y = Some(number(0.0..=2.0)?),
+                ("table", "padding_x") => style.table_padding_x = Some(number(0.0..=3.0)?),
+                ("table", "header_weight") => style.table_header_weight = weight()?,
+                ("table", "outer_border_width") => {
+                    style.table_outer_border_width = number(0.0..=4.0)?;
+                }
+                ("table", "header_border_width") => {
+                    style.table_header_border_width = number(0.0..=4.0)?;
+                }
+                ("table", "inner_border_width") => {
+                    style.table_inner_border_width = number(0.0..=4.0)?;
+                }
+                ("table", "margin_top") => style.table_margin_top = margin()?,
+                ("table", "margin_bottom") => style.table_margin_bottom = margin()?,
                 ("link", "external_icon") => {
                     geom()?;
                     style.external_icon = v.as_bool().ok_or_else(bad)?;
@@ -1067,17 +1548,65 @@ fn apply_elements(
                 ("table", "border") => colors.table_border = color()?,
                 ("table", "line") => colors.table_line = color()?,
                 ("list", "bullet") => {
-                    style.list_bullet = match mode()? {
-                        "disc" => ListBullet::Disc,
-                        "dash" => ListBullet::Dash,
-                        "square" => ListBullet::Square,
-                        "twin" => ListBullet::Twin,
+                    style.list_bullet = parse_bullet(mode()?, &field)?;
+                }
+                ("list", "bullets") => {
+                    geom()?;
+                    let arr = v.as_array().ok_or_else(bad)?;
+                    if arr.is_empty() || arr.len() > 3 {
+                        return Err(invalid(&field, "expected 1..=3 bullet entries"));
+                    }
+                    let mut parsed = Vec::with_capacity(arr.len());
+                    for item in arr {
+                        let s = item.as_str().ok_or_else(bad)?;
+                        parsed.push(parse_bullet(s, &field)?);
+                    }
+                    let last = *parsed.last().unwrap_or(&ListBullet::Disc);
+                    style.list_bullets = Some([
+                        parsed.first().copied().unwrap_or(last),
+                        parsed.get(1).copied().unwrap_or(last),
+                        parsed.get(2).copied().unwrap_or(last),
+                    ]);
+                }
+                ("list", "bullet_size") => style.list_bullet_size = number(0.5..=2.0)?,
+                ("list", "line_height") => style.list_line_height = Some(number(1.0..=2.4)?),
+                ("list", "letter_spacing") => {
+                    style.list_letter_spacing = Some(number(-0.05..=0.25)?);
+                }
+                ("list", "margin_top") => style.list_margin_top = margin()?,
+                ("list", "margin_bottom") => style.list_margin_bottom = margin()?,
+                ("list", "ordered_font") => {
+                    style.list_ordered_font = match mode()? {
+                        "body" => ListNumberFont::Body,
+                        "mono" => ListNumberFont::Mono,
+                        "heading" => ListNumberFont::Heading,
                         _ => return Err(bad()),
                     }
                 }
+                ("list", "ordered_weight") => style.list_ordered_weight = weight()?,
+                ("list", "ordered_scale") => style.list_ordered_scale = number(0.7..=1.2)?,
+                ("list", "ordered_format") => {
+                    style.list_ordered_format = match mode()? {
+                        "dot" => ListNumberFormat::Dot,
+                        "paren" => ListNumberFormat::Paren,
+                        "zero_pad" => ListNumberFormat::ZeroPad,
+                        _ => return Err(bad()),
+                    }
+                }
+                ("list", "ordered_color") => colors.list_ordered_marker = color()?,
                 ("list", "color") => colors.list_marker = color()?,
                 ("list", "indent") => style.list_indent = Some(number(1.0..=4.0)?),
                 ("list", "gap") => style.list_gap = Some(number(0.0..=1.5)?),
+                ("checkbox", "size") => style.checkbox.size = number(0.6..=1.2)?,
+                ("checkbox", "radius") => style.checkbox.radius = number(0.0..=12.0)?,
+                ("checkbox", "done_strike") => {
+                    geom()?;
+                    style.checkbox.done_strike = Some(v.as_bool().ok_or_else(bad)?);
+                }
+                ("checkbox", "border") => colors.checkbox_border = color()?,
+                ("checkbox", "fill") => colors.checkbox_fill = color()?,
+                ("checkbox", "check_color") => colors.checkbox_check = color()?,
+                ("checkbox", "done_color") => colors.checkbox_done_text = color()?,
                 ("hr", "height") => style.hr_height = dim()?,
                 ("hr", "margin") => style.hr_margin = margin()?,
                 ("hr", "color") => colors.hr = color()?,
@@ -1090,6 +1619,8 @@ fn apply_elements(
                         _ => return Err(bad()),
                     }
                 }
+                ("wikilink", "color") => colors.wikilink = color()?,
+                ("syntax_marker", "color") => colors.syntax_marker = color()?,
                 ("strong", "color") => colors.strong = color()?,
                 ("strong", "weight") => style.strong_weight = weight()?,
                 ("em", "style") => {
@@ -1102,6 +1633,9 @@ fn apply_elements(
                 ("em", "color") => colors.em = color()?,
                 ("mark", "bg") => colors.mark_bg = color()?,
                 ("mark", "color") => colors.mark_text = color()?,
+                ("mark", "radius") => style.mark_radius = number(0.0..=12.0)?,
+                ("mark", "padding_x") => style.mark_padding_x = Some(number(0.0..=1.5)?),
+                ("mark", "padding_y") => style.mark_padding_y = Some(number(0.0..=1.0)?),
                 ("alerts", name) => {
                     let i = ["note", "tip", "important", "warning", "caution"]
                         .iter()
@@ -1109,12 +1643,86 @@ fn apply_elements(
                         .ok_or_else(|| invalid(&field, "unknown field"))?;
                     colors.alerts[i] = color()?;
                 }
+                ("mermaid", "style") => {
+                    style.mermaid.preset = match mode()? {
+                        "clean" => MermaidPreset::Clean,
+                        "outline" => MermaidPreset::Outline,
+                        "filled" => MermaidPreset::Filled,
+                        _ => return Err(bad()),
+                    }
+                }
+                ("mermaid", "font_scale") => style.mermaid.font_scale = number(0.6..=1.2)?,
+                ("mermaid", "node_radius") => style.mermaid.node_radius = number(0.0..=20.0)?,
+                ("mermaid", "round_radius") => style.mermaid.round_radius = number(0.0..=24.0)?,
+                ("mermaid", "group_radius") => style.mermaid.group_radius = number(0.0..=24.0)?,
+                ("mermaid", "edge_width") => style.mermaid.edge_width = number(0.5..=3.0)?,
+                ("mermaid", "edge_thick") => style.mermaid.edge_thick = number(1.0..=5.0)?,
+                ("mermaid", "margin_top") => style.mermaid.margin_top = margin()?,
+                ("mermaid", "margin_bottom") => style.mermaid.margin_bottom = margin()?,
+                ("mermaid", "node_fill") => colors.mermaid.node_fill = color()?,
+                ("mermaid", "node_border") => colors.mermaid.node_border = color()?,
+                ("mermaid", "node_text") => colors.mermaid.node_text = color()?,
+                ("mermaid", "head_fill") => colors.mermaid.head_fill = color()?,
+                ("mermaid", "edge_color") => colors.mermaid.edge_color = color()?,
+                ("mermaid", "edge_label_color") => colors.mermaid.edge_label_color = color()?,
+                ("mermaid", "group_fill") => colors.mermaid.group_fill = color()?,
+                ("mermaid", "group_border") => colors.mermaid.group_border = color()?,
+                ("mermaid", "group_title") => colors.mermaid.group_title = color()?,
+                ("mermaid", "note_fill") => colors.mermaid.note_fill = color()?,
+                ("mermaid", "note_border") => colors.mermaid.note_border = color()?,
+                ("mermaid", "palette") => {
+                    let arr = v.as_array().ok_or_else(bad)?;
+                    if arr.len() < 4 || arr.len() > 12 {
+                        return Err(invalid(&field, "expected 4..=12 color entries"));
+                    }
+                    let mut pal = [crate::BLACK; 12];
+                    for (idx, item) in arr.iter().enumerate() {
+                        let s = item.as_str().ok_or_else(bad)?;
+                        pal[idx] = parse(s, &format!("{field}[{idx}]"))?;
+                    }
+                    colors.mermaid.palette = pal;
+                    colors.mermaid.palette_len = arr.len() as u8;
+                }
+                ("math", "color") => colors.math.color = color()?,
+                ("math", "bg") => colors.math.bg = color()?,
+                ("math", "border") => colors.math.border = color()?,
+                ("math", "scale") => style.math.scale = number(0.8..=1.5)?,
+                ("math", "rule_thickness") => style.math.rule_thickness = number(0.02..=0.10)?,
+                ("math", "align") => {
+                    style.math.align = Some(match mode()? {
+                        "center" => MathAlign::Center,
+                        "left" => MathAlign::Left,
+                        _ => return Err(bad()),
+                    })
+                }
+                ("math", "border_width") => style.math.border_width = number(0.0..=4.0)?,
+                ("math", "radius") => style.math.radius = number(0.0..=32.0)?,
+                ("math", "padding_x") => style.math.padding_x = number(0.0..=3.0)?,
+                ("math", "padding_y") => style.math.padding_y = number(0.0..=3.0)?,
+                ("math", "margin_top") => style.math.margin_top = margin()?,
+                ("math", "margin_bottom") => style.math.margin_bottom = margin()?,
                 (_, name) if let Some(i) = heading => match name {
                     "scale" => style.headings[i].scale = number(0.7..=4.0)?,
                     "weight" => style.headings[i].weight = weight()?,
                     "line_height" => style.headings[i].line_height = number(1.0..=2.0)?,
                     "color" => colors.headings[i] = color()?,
                     "rule_color" => colors.heading_rules[i] = color()?,
+                    "bg" => colors.heading_bgs[i] = color()?,
+                    "border" => colors.heading_borders[i] = color()?,
+                    "badge_color" => colors.heading_badge_colors[i] = color()?,
+                    "badge_bg" => colors.heading_badge_bgs[i] = color()?,
+                    "font" => style.headings[i].font = parse_heading_font(mode()?, &field)?,
+                    "letter_spacing" => {
+                        style.headings[i].letter_spacing = Some(number(-0.08..=0.30)?)
+                    }
+                    "rule_width" => style.headings[i].rule_width = Some(number(0.5..=8.0)?),
+                    "border_width" => style.headings[i].border_width = number(0.0..=4.0)?,
+                    "radius" => style.headings[i].radius = number(0.0..=32.0)?,
+                    "padding_x" => style.headings[i].padding_x = number(0.0..=3.0)?,
+                    "padding_y" => style.headings[i].padding_y = number(0.0..=3.0)?,
+                    "badge" => style.headings[i].badge = parse_heading_badge(mode()?, &field)?,
+                    "badge_height" => style.headings[i].badge_height = Some(number(0.7..=2.0)?),
+                    "badge_radius" => style.headings[i].badge_radius = number(0.0..=16.0)?,
                     "margin_top" => style.headings[i].margin_top = margin()?,
                     "margin_bottom" => style.headings[i].margin_bottom = margin()?,
                     "uppercase" => {

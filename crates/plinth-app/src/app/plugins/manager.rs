@@ -21,6 +21,8 @@ impl App {
         let entry = |i: usize| self.extensions.entries.get(i).filter(|e| e.managed);
         match action {
             PluginAction::Browse(view) => self.browse_extensions(view),
+            PluginAction::FilterInstalled(view) => self.filter_installed_extensions(view),
+            PluginAction::PageMenu | PluginAction::ItemMenu(_) => {}
             PluginAction::Refresh => self.refresh_catalog(),
             PluginAction::Preview(index) => {
                 if let Some(release) = self.extension_browser().releases.get(index) {
@@ -46,19 +48,93 @@ impl App {
                 self.reset_blink();
                 self.request_redraw();
             }
-            PluginAction::ToggleInstalled => {
-                let collapsed = &mut self.plugin_runs.browser.installed_collapsed;
-                *collapsed = !*collapsed;
-                self.catalog_layout_changed();
-            }
-            PluginAction::Details(i) => {
-                if let Some(e) = self.extensions.entries.get(i) {
-                    let expanded = &mut self.plugin_runs.browser.expanded;
-                    if !expanded.remove(&e.id) {
-                        expanded.insert(e.id.clone());
-                    }
-                    self.catalog_layout_changed();
+            PluginAction::EditManifest(i) => {
+                let Some(e) = self.extensions.entries.get(i) else {
+                    return;
+                };
+                let resolved = plinth_ext::validate::resolve_safe_file(&e.dir, "plugin.json")
+                    .or_else(|_| {
+                        plinth_ext::validate::resolve_safe_file(&e.dir, "plinth-extension.toml")
+                    });
+                match resolved {
+                    Ok(path) => self.open_file_from_settings(path),
+                    Err(err) => self.package_error(&err),
                 }
+            }
+            PluginAction::EditResource(i) => {
+                let Some(e) = self.extensions.entries.get(i) else {
+                    return;
+                };
+                let Some(rel) = e.primary_resource.as_deref() else {
+                    return;
+                };
+                match plinth_ext::validate::resolve_safe_file(&e.dir, rel) {
+                    Ok(path) => self.open_file_from_settings(path),
+                    Err(err) => self.package_error(&err),
+                }
+            }
+            PluginAction::ApplyTheme(i) => {
+                let Some(tid) = self
+                    .extensions
+                    .entries
+                    .get(i)
+                    .and_then(|e| e.contributed_themes.first())
+                    .cloned()
+                else {
+                    return;
+                };
+                let Some(theme) = self.themes.find_custom(&tid).cloned() else {
+                    return;
+                };
+                self.clear_theme_preview();
+                let has_light = theme.light.is_some();
+                let has_dark = theme.dark.is_some();
+                if has_light {
+                    self.config.light_theme = Some(tid.clone());
+                }
+                if has_dark {
+                    self.config.dark_theme = Some(tid);
+                }
+                let next_choice = match (has_light, has_dark, self.theme_choice) {
+                    (false, true, plinth_config::ThemeChoice::Light) => {
+                        plinth_config::ThemeChoice::Dark
+                    }
+                    (true, false, plinth_config::ThemeChoice::Dark) => {
+                        plinth_config::ThemeChoice::Light
+                    }
+                    (_, _, c) => c,
+                };
+                self.apply_theme(next_choice);
+                self.save_config();
+                self.settings.cache = None;
+                self.flash_done(t!("plugin-theme-applied", name = theme.meta.name.as_str()));
+                self.request_redraw();
+            }
+            PluginAction::ApplyIcons(i) => {
+                let Some(key) = self
+                    .extensions
+                    .entries
+                    .get(i)
+                    .and_then(|e| e.contributed_icons.first())
+                    .cloned()
+                else {
+                    return;
+                };
+                let Some(label) = self
+                    .extensions
+                    .icon_packs
+                    .iter()
+                    .find(|p| p.key == key)
+                    .map(|p| p.label.clone())
+                else {
+                    return;
+                };
+                self.config.ui_file_icons = Some(plinth_config::FileIcons::Plinth);
+                self.config.ui_file_icon_theme = Some(key);
+                self.settings.cache = None;
+                self.save_config();
+                self.flash_done(t!("plugin-icons-applied", name = label));
+                self.request_redraw();
             }
             PluginAction::Reveal(i) => {
                 if let Some(e) = self.extensions.entries.get(i)
@@ -391,10 +467,15 @@ impl App {
         if !self.accept_plugin_change(&change) {
             return;
         }
-        let id = change.preview().id.clone();
-        let message = if change.preview().to.is_none() {
+        let preview = change.preview();
+        let id = preview.id.clone();
+        // 仅全新安装的零权限 L0 资源插件自动启用并展开；L1 有权限插件仍需手动授权。
+        let auto_enable =
+            preview.from.is_none() && preview.to.is_some() && preview.permissions.is_empty();
+        self.plugin_runs.auto_enable_id = auto_enable.then(|| id.clone());
+        let message = if preview.to.is_none() {
             t!("plugin-removed", id = id.as_str())
-        } else if !change.preview().permissions.is_empty() {
+        } else if !preview.permissions.is_empty() {
             t!("plugin-awaits-grant", id = id.as_str())
         } else {
             t!("plugin-installed", id = id.as_str())
@@ -404,9 +485,18 @@ impl App {
 
     pub(in crate::app) fn finish_plugin_change(&mut self, result: Result<String, String>) {
         self.plugin_runs.transferring = false;
+        let auto_enable_id = self.plugin_runs.auto_enable_id.take();
         self.sync_extensions();
         match result {
-            Ok(message) => self.flash_done(message),
+            Ok(message) => {
+                if let Some(id) = auto_enable_id
+                    && self.edit_extension_state(|state| state.set_enabled(&id, true))
+                {
+                    self.sync_extensions();
+                    self.catalog_layout_changed();
+                }
+                self.flash_done(message);
+            }
             Err(e) => self.package_error(&e),
         }
     }

@@ -43,6 +43,10 @@ pub struct Package {
     pub manifest: Plugin,
     /// 可由宿主加载的配色主题。
     pub themes: Vec<plinth_theme::Theme>,
+    /// 插件内 TOML 主题 ID 到规范源文件路径的映射（不含 JSONC 主题）。
+    pub theme_sources: std::collections::BTreeMap<String, std::path::PathBuf>,
+    /// 可叠加在任意主题之上的声明式样式覆盖层。
+    pub style_overlays: Vec<plinth_theme::StyleOverlay>,
     /// 按文件语言和单项 scope 合并适用范围的片段。空范围表示任意语言。
     pub snippets: Vec<SnippetSpec>,
     /// 经过路径和解码检查的图标资源。
@@ -88,6 +92,7 @@ impl Package {
             || !self.icons.is_empty()
             || !self.snippets.is_empty()
             || !self.themes.is_empty()
+            || !self.style_overlays.is_empty()
     }
 }
 
@@ -267,7 +272,8 @@ pub fn scan(root: &Path) -> Result<ScannedPackage, String> {
         localizations.push((lang, coverage));
     }
     let icons = icons::load(root, &manifest)?;
-    let themes = themes::load(root, &manifest, &mut warnings)?;
+    let (themes, theme_sources) = themes::load(root, &manifest, &mut warnings)?;
+    let style_overlays = themes::load_overlays(root, &manifest)?;
     let mut snippets = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for file in &manifest.snippets {
@@ -317,6 +323,8 @@ pub fn scan(root: &Path) -> Result<ScannedPackage, String> {
         manifest,
         localizations,
         themes,
+        theme_sources,
+        style_overlays,
         snippets,
         icons,
         warnings,

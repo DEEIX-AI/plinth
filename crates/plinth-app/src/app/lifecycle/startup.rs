@@ -272,6 +272,8 @@ impl App {
                 damage: crate::app::lifecycle::FrameDamage::Full,
                 scroll_snapshot: None,
                 backdrop: crate::ui::SurfaceCache::default(),
+                #[cfg(not(target_arch = "wasm32"))]
+                backdrop_image: None,
             },
             link: crate::app::lifecycle::AppLink {
                 proxy,

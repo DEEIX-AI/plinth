@@ -9,7 +9,7 @@ use plinth_markdown::mermaid::Pie;
 use plinth_render::{Color, Rect, Stroke};
 
 use super::super::{Cx, Item};
-use super::{Look, bounds, ellipse, palette};
+use super::{Look, bounds, ellipse};
 
 impl Cx<'_, '_> {
     /// 排饼图，返回宽高。
@@ -34,7 +34,7 @@ impl Cx<'_, '_> {
             }
             let share = (value.max(0.0) / total) as f32;
             let sweep = share * TAU;
-            let color = palette(k);
+            let color = look.palette(k);
             // 多边形要凸：每块切成不超过四分之一圈的小扇形。
             let chunks = (sweep / FRAC_PI_2).ceil().max(1.0) as usize;
             for c in 0..chunks {
@@ -87,7 +87,7 @@ impl Cx<'_, '_> {
             let sq = s * 0.9;
             out.push(Item::Fill {
                 rect: Rect::new(left, y + (row_h - sq) / 2.0, sq, sq),
-                color: palette(k),
+                color: look.palette(k),
                 radius: 2.0,
             });
             self.put_label(

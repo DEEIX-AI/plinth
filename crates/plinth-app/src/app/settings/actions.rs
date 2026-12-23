@@ -407,7 +407,17 @@ impl App {
             return;
         };
         if setting.opens_font_subpage() {
+            if self.window.handle.is_some() {
+                self.settings.selected = setting;
+                let (_, y) = menu_below(row.control);
+                self.open_context_menu(MenuTarget::Font(setting), (row.control.right(), y));
+                return;
+            }
             self.open_font_subpage(setting);
+            return;
+        }
+        if setting.opens_detail_subpage() {
+            self.open_detail_subpage(setting);
             return;
         }
         let target = match setting {
@@ -418,6 +428,10 @@ impl App {
                 return;
             }
             Setting::ThemeOption(kind) => MenuTarget::ThemeOption(kind, self.theme_rev),
+            Setting::ThemeGroup {
+                index,
+                toggle: false,
+            } => MenuTarget::ThemeGroup(index, self.theme_rev),
             Setting::Language => MenuTarget::SettingsLanguage,
             Setting::OpenFolder => MenuTarget::OpenFolderMode,
             Setting::DropFolder => MenuTarget::DropFolder,
@@ -437,7 +451,9 @@ impl App {
             Setting::ExportPreset => MenuTarget::ExportPreset,
             Setting::ExportSubpagePreset => MenuTarget::ExportSubpagePreset,
             Setting::TerminalOptionAsMeta => MenuTarget::OptionAsMeta,
-            Setting::EditorFont | Setting::TerminalFont => MenuTarget::Font(setting),
+            Setting::QuickFont(_) | Setting::EditorFont | Setting::TerminalFont => {
+                MenuTarget::Font(setting)
+            }
             Setting::TerminalShell => MenuTarget::DefaultShell,
             Setting::NetworkProxy => MenuTarget::NetworkProxy,
             Setting::Updates => return self.settings_check_updates(),

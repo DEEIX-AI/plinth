@@ -132,7 +132,7 @@ fn same_code_capsule_run(a: RunStyle, b: RunStyle) -> bool {
 }
 
 impl Cx<'_, '_> {
-    fn style_of(&self, style: Style, para: Para) -> RunStyle {
+    fn style_of(&self, style: Style, para: Para, link_url: Option<&str>) -> RunStyle {
         let code = style.has(Style::CODE);
         let note = style.has(Style::NOTE);
         let (sup, sub) = (style.has(Style::SUP), style.has(Style::SUB));
@@ -172,9 +172,17 @@ impl Cx<'_, '_> {
             },
             size,
             color: if style.has(Style::SYNTAX) {
-                self.colors.muted
+                self.colors
+                    .elements
+                    .syntax_marker
+                    .unwrap_or(self.colors.muted)
             } else if style.link != 0 || note {
-                self.colors.link
+                if link_url.is_some_and(|u| u.starts_with(plinth_markdown::note_links::WIKI_TARGET))
+                {
+                    self.colors.elements.wikilink.unwrap_or(self.colors.link)
+                } else {
+                    self.colors.link
+                }
             } else {
                 let mut color = para.color;
                 for override_color in [
@@ -275,7 +283,15 @@ impl Cx<'_, '_> {
         for (ri, (range, style)) in runs_list.iter().enumerate() {
             let range = range.clone();
             let style = *style;
-            let st = self.style_of(style, para);
+            let link_url = (style.link != 0)
+                .then(|| {
+                    inline
+                        .links
+                        .get(style.link as usize - 1)
+                        .map(String::as_str)
+                })
+                .flatten();
+            let st = self.style_of(style, para, link_url);
             if self.style.external_icon {
                 end_web_link(&mut atoms, &mut runs, inline, st.link);
             }
@@ -283,7 +299,14 @@ impl Cx<'_, '_> {
             runs.push(st);
             if style.has(Style::MATH) {
                 let tex = &inline.text[range.clone()];
-                let b = crate::math::layout(self.frame, self.dark, tex, st.size, false, st.color);
+                let math_color = self.colors.elements.math.color.unwrap_or(st.color);
+                let params = crate::math::MathParams {
+                    scale: self.style.math.scale,
+                    rule_thickness: self.style.math.rule_thickness,
+                };
+                let b = crate::math::layout_with_params(
+                    self.frame, self.dark, tex, st.size, false, math_color, params,
+                );
                 let width = b.w;
                 let brk = !atoms.is_empty() && !prev_forbids_break_after(&atoms);
                 atoms.push(Atom {
@@ -312,7 +335,10 @@ impl Cx<'_, '_> {
             } else {
                 0.0
             };
-            let inner_pad = (st.size * 0.28).round().max(3.0);
+            let inner_pad = self.style.inline_code_padding_x.map_or_else(
+                || (st.size * 0.28).round().max(3.0),
+                |em| (st.size * em).round(),
+            );
             let margin_st = RunStyle {
                 flags: st.flags & !(Style::CODE | Style::MARK | Style::STRIKE),
                 link: 0,
@@ -608,8 +634,9 @@ impl Cx<'_, '_> {
         }
         let directions = self.apply_unicode_layout(&mut atoms, &runs, para.direction);
         self.apply_typography(&mut atoms, &runs);
-        if self.letter_spacing != 0.0 {
-            apply_letter_spacing(&mut atoms, &runs, self.letter_spacing);
+        let spacing = para.letter_spacing.unwrap_or(self.letter_spacing);
+        if spacing != 0.0 {
+            apply_letter_spacing(&mut atoms, &runs, spacing);
         }
         (atoms, runs, directions)
     }
@@ -1277,7 +1304,10 @@ impl Cx<'_, '_> {
                     && ce > cs
                 {
                     let m = self.frame.metrics(cf, csz);
-                    let pad = csz * 0.2;
+                    let pad = self
+                        .style
+                        .inline_code_padding_y
+                        .map_or(csz * 0.2, |em| csz * em);
                     let rect = Rect::new(
                         cs,
                         baseline - m.ascent - pad,
@@ -1291,12 +1321,14 @@ impl Cx<'_, '_> {
                         radius: self.style.inline_code_radius,
                     };
                     out.insert(g, fill);
-                    if let Some(border) = self.colors.elements.inline_code_border {
+                    if let Some(border) = self.colors.elements.inline_code_border
+                        && self.style.inline_code_border_width > 0.0
+                    {
                         out.insert(
                             g + 1,
                             Item::path(
                                 super::rounded_frame(rect, self.style.inline_code_radius),
-                                1.0,
+                                self.style.inline_code_border_width,
                                 border,
                             ),
                         );
@@ -1305,12 +1337,16 @@ impl Cx<'_, '_> {
             }
             if st.flags & Style::MARK != 0 && end > start {
                 let m = self.frame.metrics(st.font, st.size);
-                let pad = st.size * 0.1;
+                let pad_y = self
+                    .style
+                    .mark_padding_y
+                    .map_or(st.size * 0.1, |em| st.size * em);
+                let pad_x = self.style.mark_padding_x.map_or(0.0, |em| st.size * em);
                 let rect = Rect::new(
-                    start,
-                    baseline - m.ascent - pad,
-                    end - start,
-                    m.ascent + m.descent + pad * 2.0,
+                    start - pad_x,
+                    baseline - m.ascent - pad_y,
+                    end - start + pad_x * 2.0,
+                    m.ascent + m.descent + pad_y * 2.0,
                 );
                 // 高亮底色（经验值）：深色主题用 30% 不透明的暗黄，浅色主题用浅黄。
                 let color = self.colors.elements.mark_bg.unwrap_or_else(|| {
@@ -1325,7 +1361,7 @@ impl Cx<'_, '_> {
                     Item::Fill {
                         rect,
                         color,
-                        radius: 2.0,
+                        radius: self.style.mark_radius,
                     },
                 );
             }

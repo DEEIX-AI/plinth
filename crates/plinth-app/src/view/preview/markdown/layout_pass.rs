@@ -80,6 +80,7 @@ fn with_layout_input<R>(
         crate::app::preview::markdown::image_path(doc_path.as_deref(), url, remote_images)
     };
     let token = |kind| p.token(kind);
+    let token_style = |kind| p.token_style(kind);
     let source_drawer = app.active_source_drawer_input();
     let rope = app.editor.active().and_then(|d| d.text().rope());
     let md = &mut app.preview.markdown;
@@ -96,6 +97,7 @@ fn with_layout_input<R>(
         style,
         dark: p.dark,
         token: &token,
+        token_style: Some(&token_style),
         images: &md.images,
         image_path: &image_path,
         memo: &mut md.memo,

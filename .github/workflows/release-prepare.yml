@@ -44,8 +44,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Verify bundled language packs
-        run: python3 xtask/scripts/language-packs.py check
       - name: Verify source
         id: source
         env:

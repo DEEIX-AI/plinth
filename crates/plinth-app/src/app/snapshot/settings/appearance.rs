@@ -1,6 +1,7 @@
 //! 外观设置的测试：窗口毛玻璃、字体校验与字号切换异常回归。
 
 use super::*;
+use crate::layout::TickSliderParts;
 use plinth_theme::font_catalog::FontTag;
 
 #[cfg(target_os = "macos")]
@@ -33,6 +34,7 @@ fn motion_preferences_survive_the_master_switch_and_sync_to_the_editor() {
     use plinth_config::Motion;
     let (mut plinth, main, key, path) = interface_windows("motion-settings");
     let settings = plinth.app(key);
+    settings.open_detail_subpage(Setting::MotionSettings);
     let layout = settings.settings_layout();
     let top = layout.row(Setting::UiAnimations).unwrap().row.y;
     settings.settings.scroll = (top - layout.body.y - 44.0).clamp(0.0, layout.max_scroll());
@@ -82,6 +84,7 @@ fn settings_file_icons_are_searchable_persistent_and_synced() {
     use plinth_config::FileIcons;
     let (mut plinth, main, key, path) = interface_windows("settings-file-icons");
     let settings = plinth.app(key);
+    settings.settings_show_page(SettingsPage::Appearance);
     let item = Setting::FileIcons;
     let layout = settings.settings_layout();
     assert!(Setting::found("文件图标", settings.settings_modules()).contains(&item));
@@ -124,16 +127,35 @@ fn settings_file_icons_are_hidden_and_ignored_outside_macos() {
 fn settings_vibrancy_switch_is_searchable_persistent_and_synced() {
     let (mut plinth, main, key, path) = interface_windows("settings-vibrancy");
     let settings = plinth.app(key);
+    settings.settings_show_page(SettingsPage::Appearance);
     let item = Setting::SidebarVibrancy;
     let layout = settings.settings_layout();
     assert!(layout.row(item).unwrap().row.bottom() <= layout.body.bottom());
+    assert!(layout.row(Setting::SidebarTransparency).is_none());
     assert!(Setting::found("毛玻璃", settings.settings_modules()).contains(&item));
-    assert!(settings.wants_sidebar_vibrancy());
+    assert!(
+        !Setting::found("透明度", settings.settings_modules())
+            .contains(&Setting::SidebarTransparency)
+    );
+    assert!(!settings.sidebar_vibrancy_on());
+    assert!(!settings.wants_sidebar_vibrancy());
 
-    for on in [false, true] {
+    for on in [true, false] {
         let settings = plinth.app(key);
         click_part(settings, SettingsPart::Switch(item));
         assert_eq!(settings.wants_sidebar_vibrancy(), on);
+        assert_eq!(
+            settings
+                .settings_layout()
+                .row(Setting::SidebarTransparency)
+                .is_some(),
+            on
+        );
+        assert_eq!(
+            Setting::found("透明度", settings.settings_modules())
+                .contains(&Setting::SidebarTransparency),
+            on
+        );
         plinth.settle_for_test();
         assert_eq!(plinth.app(main).sidebar_vibrancy_on(), on);
         assert_eq!(Config::load_from(&path).0.ui_sidebar_vibrancy, Some(on));
@@ -145,7 +167,10 @@ fn settings_vibrancy_switch_is_searchable_persistent_and_synced() {
 fn settings_vibrancy_slider_previews_across_windows_then_saves_once() {
     let (mut plinth, main, key, path) = interface_windows("glass-slider");
     let settings = plinth.app(key);
+    settings.settings_show_page(SettingsPage::Appearance);
     let item = Setting::SidebarTransparency;
+    assert!(settings.settings_layout().row(item).is_none());
+    click_part(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
     assert!(Setting::found("透明度", settings.settings_modules()).contains(&item));
     let layout = settings.settings_layout();
     let row = layout.row(item).unwrap();
@@ -154,54 +179,55 @@ fn settings_vibrancy_slider_previews_across_windows_then_saves_once() {
     let track = slider.track;
     let (x, y) = settings_point(settings, SettingsPart::SidebarTransparency);
     let rev = settings.store.config_rev;
-    let knob = slider.knob_x(settings.sidebar_transparency());
+    let knob = slider.knob_x(settings.sidebar_transparency_fraction());
     click(settings, (knob + 5.0, y));
     assert_eq!(settings.config.ui_sidebar_transparency, None);
     settings.on_mouse_move(x, y);
     settings.on_mouse_down(MouseButton::Left);
-    assert_eq!(settings.sidebar_transparency(), 50);
+    assert_eq!(settings.sidebar_transparency(), 60);
 
     for (x, expected) in [
-        (track.x - 30.0, 0),
+        (track.x - 30.0, 20),
         (track.right() + 45.0, 100),
-        (track.x + track.w * 0.35, 35),
+        (track.x + track.w * 0.75, 80),
+        (track.x + track.w * 0.5, 60),
+        (track.x + track.w * 0.25, 40),
     ] {
         let settings = plinth.app(key);
         settings.on_mouse_move(x, y);
         assert_eq!(settings.sidebar_transparency(), expected);
-        assert_eq!(settings.wants_sidebar_vibrancy(), expected != 0);
+        assert!(settings.wants_sidebar_vibrancy());
         assert_eq!(settings.store.config_rev, rev);
         plinth.settle_for_test();
         assert_eq!(plinth.app(main).sidebar_transparency(), expected);
         assert_eq!(plinth.app(main).config.ui_sidebar_transparency, None);
-        assert!(!path.exists());
     }
 
     let settings = plinth.app(key);
     settings.on_mouse_up(MouseButton::Left);
     assert_eq!(settings.store.config_rev, rev + 1);
     plinth.settle_for_test();
-    assert_eq!(plinth.app(main).config.ui_sidebar_transparency, Some(35));
-    assert_eq!(Config::load_from(&path).0.ui_sidebar_transparency, Some(35));
+    assert_eq!(plinth.app(main).config.ui_sidebar_transparency, Some(40));
+    assert_eq!(Config::load_from(&path).0.ui_sidebar_transparency, Some(40));
 
     let settings = plinth.app(key);
     settings.settings_step(true);
-    assert_eq!(settings.sidebar_transparency(), 36);
-    settings.window.reduce_transparency = true;
-    assert!(settings.setting_dimmed(item));
+    assert_eq!(settings.sidebar_transparency(), 60);
     settings.settings_step(false);
-    assert_eq!(settings.sidebar_transparency(), 36);
-    settings.window.reduce_transparency = false;
-    click_part(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
-    assert!(settings.setting_dimmed(item));
-    click_part(settings, SettingsPart::SidebarTransparency);
-    click_part(settings, SettingsPart::SidebarTransparencyReset);
-    assert_eq!(settings.config.ui_sidebar_transparency, Some(36));
-    click_part(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
-    click_part(settings, SettingsPart::SidebarTransparencyReset);
+    assert_eq!(settings.sidebar_transparency(), 40);
+    settings.settings_activate();
     assert_eq!(Config::load_from(&path).0.ui_sidebar_transparency, None);
     plinth.settle_for_test();
-    assert_eq!(plinth.app(main).sidebar_transparency(), 76);
+    assert_eq!(plinth.app(main).sidebar_transparency(), 80);
+
+    let settings = plinth.app(key);
+    settings.window.reduce_transparency = true;
+    assert!(settings.settings_layout().row(item).is_none());
+    settings.window.reduce_transparency = false;
+    assert!(settings.settings_layout().row(item).is_some());
+    click_part(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
+    assert!(settings.settings_layout().row(item).is_none());
+    assert_eq!(settings.settings.selected, Setting::SidebarVibrancy);
 }
 
 #[cfg(target_os = "macos")]
@@ -209,14 +235,16 @@ fn settings_vibrancy_slider_previews_across_windows_then_saves_once() {
 fn settings_vibrancy_uses_event_position_when_global_cursor_has_moved_away() {
     let (mut plinth, _, key, _) = interface_windows("glass-pointer");
     let settings = plinth.app(key);
+    settings.settings_show_page(SettingsPage::Appearance);
+    click_part(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
     let (sx, sy) = settings_point(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
     settings.window_cursor_moved(sx, sy, true);
     let (x, y) = settings_point(settings, SettingsPart::SidebarTransparency);
     settings.window_cursor_moved(x, y, false);
     assert!(!settings.cursor_inside());
     settings.on_mouse_down(MouseButton::Left);
-    assert_eq!(settings.dragged_sidebar_transparency(), Some(50));
-    settings.window_cursor_moved(x + 110.0, y, false);
+    assert_eq!(settings.dragged_sidebar_transparency(), Some(60));
+    settings.window_cursor_moved(x + 160.0, y, false);
     settings.on_mouse_up(MouseButton::Left);
     assert!(settings.sidebar_vibrancy_on());
     assert_eq!(settings.config.ui_sidebar_transparency, Some(100));
@@ -227,15 +255,19 @@ fn settings_vibrancy_uses_event_position_when_global_cursor_has_moved_away() {
 fn settings_vibrancy_cancelled_drag_discards_preview() {
     let (mut plinth, main, key, path) = interface_windows("glass-cancel");
     let settings = plinth.app(key);
+    settings.settings_show_page(SettingsPage::Appearance);
+    click_part(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
+    plinth.settle_for_test();
+    let settings = plinth.app(key);
     let (x, y) = settings_point(settings, SettingsPart::SidebarTransparency);
     settings.on_mouse_move(x, y);
     settings.on_mouse_down(MouseButton::Left);
     plinth.settle_for_test();
-    assert_eq!(plinth.app(main).sidebar_transparency(), 50);
+    assert_eq!(plinth.app(main).sidebar_transparency(), 60);
     plinth.app(key).close_settings();
     plinth.settle_for_test();
-    assert_eq!(plinth.app(main).sidebar_transparency(), 76);
-    assert!(!path.exists());
+    assert_eq!(plinth.app(main).sidebar_transparency(), 80);
+    assert_eq!(Config::load_from(&path).0.ui_sidebar_transparency, None);
 }
 
 #[cfg(target_os = "macos")]
@@ -246,7 +278,8 @@ fn settings_vibrancy_only_affects_the_navigation_column() {
     for dark in [false, true] {
         let mut app = blank_app(dark);
         app.settings.standalone = true;
-        app.open_settings_page(Some(SettingsPage::Interface));
+        app.config.ui_sidebar_vibrancy = Some(true);
+        app.open_settings_page(Some(SettingsPage::Appearance));
         let side = crate::theme::SETTINGS_W;
         app.frame
             .renderer
@@ -257,7 +290,7 @@ fn settings_vibrancy_only_affects_the_navigation_column() {
         base.editor_bg.a = 0.5;
         app.palette =
             crate::theme::Palette::resolve(base, app.theme_variant(), &app.active_theme.layout);
-        assert_eq!(app.sidebar_transparency(), if dark { 60 } else { 76 });
+        assert_eq!(app.sidebar_transparency(), if dark { 60 } else { 80 });
         for (active, value) in [
             (true, None),
             (true, Some(20)),
@@ -350,19 +383,19 @@ fn settings_font_name_is_checked_and_can_be_abandoned() {
         ))
     );
 
-    // 配置中原本就是用不了的字体（例如手动改了配置文件）：打开设置时外观页的「代码字体」立即写明原因，
-    // 换到编辑器页时同样在「字体」行写明原因。
+    // 配置中原本就是用不了的字体（例如手动改了配置文件）：打开设置时外观页的「代码字体 · 英文」
+    // 立即写明原因；编辑器页已移除重复的源码字体项，不再报错。
     app.settings_cancel_field();
     app.close_settings();
     app.config.editor_font = Some(path.clone());
     app.open_settings();
     app.settings_show_page(SettingsPage::Appearance);
-    assert!(matches!(&app.settings.error, Some((Setting::CodeFont, _))));
-    app.settings_show_page(SettingsPage::Editor);
     assert!(matches!(
         &app.settings.error,
-        Some((Setting::EditorFont, _))
+        Some((Setting::QuickFont(crate::layout::QuickFont::CodeLatin), _))
     ));
+    app.settings_show_page(SettingsPage::Editor);
+    assert_eq!(app.settings.error, None);
     app.close_settings();
     app.config.editor_font = None;
     app.open_settings();
@@ -927,10 +960,9 @@ fn appearance_typography_accent_and_font_picker_ux() {
     maybe_shoot(&mut app, "v2_01b_appearance_typography");
     {
         let layout = app.settings_layout();
-        let segs = layout.segment_rects(Setting::ContentWidth).unwrap();
-        assert_eq!(segs.len(), 4);
-        let narrow = segs[0];
-        click(&mut app, mid(narrow));
+        let parts = TickSliderParts::new(layout.row(Setting::ContentWidth).unwrap().control);
+        let y = parts.track.y + parts.track.h / 2.0;
+        click(&mut app, (parts.track.x, y));
         assert_eq!(
             app.config.markdown_text_width,
             Some(plinth_config::TextWidth::Narrow)
@@ -939,7 +971,7 @@ fn appearance_typography_accent_and_font_picker_ux() {
             app.markdown_content_width(),
             crate::app::preview::markdown::laid::NARROW_WIDTH
         );
-        click_part(&mut app, SettingsPart::Segment(Setting::ContentWidth, 1));
+        click(&mut app, (parts.track.x + parts.track.w / 3.0, y));
         assert_eq!(
             app.config.markdown_text_width,
             Some(plinth_config::TextWidth::Standard)
@@ -951,7 +983,7 @@ fn appearance_typography_accent_and_font_picker_ux() {
     assert_eq!(app.setting_value(Setting::LineHeight).0, "1.5");
     assert_eq!(app.setting_value(Setting::ParagraphSpacing).0, "0.5 em");
     assert_eq!(app.setting_value(Setting::LetterSpacing).0, "0 em");
-    let value_rect = StepperParts::new(
+    let value_rect = TickSliderParts::new(
         app.settings_layout()
             .row(Setting::MarkdownFontSize)
             .unwrap()
@@ -1797,9 +1829,28 @@ fn font_library_online_is_browsable_offline() {
     }
     shoot(&mut app, "font-online-progress");
     app.font_subpage_set_filter(FontFilter::Tag(FontTag::Pixel));
-    assert_eq!(app.filtered_catalog_indices().len(), 2);
+    let (expected_pixel, expected_pixel_mono) = {
+        let sub = app.settings.font_subpage().unwrap();
+        let mut total = 0;
+        let mut mono = 0;
+        for (i, pkg) in PACKAGES.iter().enumerate() {
+            if sub
+                .online_tags(i)
+                .any(|t| t == FontFilter::Tag(FontTag::Pixel))
+            {
+                total += 1;
+                if pkg.tags.contains(&FontFilter::Monospace) {
+                    mono += 1;
+                }
+            }
+        }
+        (total, mono)
+    };
+    assert!(expected_pixel >= 2);
+    assert!(expected_pixel_mono >= 1);
+    assert_eq!(app.filtered_catalog_indices().len(), expected_pixel);
     app.font_subpage_set_filter(FontFilter::Monospace);
-    assert_eq!(app.filtered_catalog_indices().len(), 1);
+    assert_eq!(app.filtered_catalog_indices().len(), expected_pixel_mono);
     app.font_subpage_set_filter(FontFilter::All);
     assert_eq!(app.settings.font_subpage().unwrap().tab, FontTab::Local);
     app.font_switch_tab(FontTab::Online);
@@ -1917,6 +1968,7 @@ templates = "templates"
     std::fs::write(bad.join("plugin.json"), "{").unwrap();
     settings.config.experimental_extensions = Some(true);
     settings.extensions.scan_dir(&root);
+    settings.settings_show_page(SettingsPage::Appearance);
     assert_eq!(settings.extensions.entries.len(), 3);
     assert!(
         settings
@@ -2155,4 +2207,633 @@ fn colorway_preview_reaches_the_editor_without_writing_config() {
         Config::load_from(&path).0.theme_colorways["plinth.pastel"],
         "mint"
     );
+}
+
+#[test]
+fn m3_chrome_tokens_and_backdrop_image_decode_and_paint() {
+    // 1x1 不透明红色 PNG。
+    const TINY_PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8,
+        0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0xc9, 0xfe, 0x92, 0xef, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let root = sample_folder("m3-chrome-backdrop");
+    let pkg = root.join("example.m3");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(pkg.join("bg.png"), TINY_PNG).unwrap();
+    std::fs::write(
+        pkg.join("theme.toml"),
+        r##"
+schema_version = 1
+id = "example.m3"
+name = "M3 Test"
+version = "1.0.0"
+color_scheme = "light"
+
+[layout]
+control_radius = 3
+tab_radius = 5
+popup_radius = 15
+selection_radius = 1
+density = "spacious"
+status_height = 36
+card_shadow = "elevated"
+card_border_width = 0.0
+tab_style = "pill"
+
+[palette]
+frame = "#f5f5f5"
+card = "#ffffff"
+text = "#1f2328"
+text_muted = "#59636e"
+accent = "#0969da"
+
+[palette.backdrop]
+image = "bg.png"
+image_opacity = 0.35
+image_fit = "tile"
+"##,
+    )
+    .unwrap();
+    let (theme, diag) = plinth_theme::load_dir(&pkg);
+    assert!(diag.passed(), "{:?}", diag.errors);
+    let theme = std::sync::Arc::new(theme.unwrap());
+
+    let mut app = blank_app(false);
+    app.themes.set_extension_themes(vec![theme]);
+    app.config.light_theme = Some("example.m3".to_owned());
+    app.apply_theme(ThemeChoice::Light);
+    app.relayout();
+
+    assert_eq!(app.palette.control_radius, 3.0);
+    assert_eq!(app.palette.tab_radius, 5.0);
+    assert_eq!(app.palette.pill_tab_radius, 5.0);
+    assert_eq!(app.palette.popup_radius, 15.0);
+    assert_eq!(app.palette.bar_radius, 15.0);
+    assert_eq!(app.palette.selection_radius, 1.0);
+    assert_eq!(app.palette.card_shadow, plinth_theme::CardShadow::Elevated);
+    assert_eq!(app.palette.card_border_width, 0.0);
+    assert_eq!(app.effective_tab_style(), plinth_config::TabStyle::Pill);
+    assert_eq!(app.layout.status.h, 36.0);
+    assert!(
+        app.frame
+            .backdrop_image
+            .as_ref()
+            .is_some_and(|(_, px)| px.as_ref().is_some_and(|p| p.width == 1 && p.height == 1))
+    );
+    paint(&mut app);
+}
+
+#[test]
+fn m4_declarative_theme_option_groups_render_toggle_select_and_persist() {
+    let source = r##"
+schema_version = 1
+id = "example.m4"
+name = "M4 Options"
+version = "1.0.0"
+color_scheme = "light"
+
+[palette]
+frame = "#f5f5f5"
+card = "#ffffff"
+text = "#1f2328"
+text_muted = "#59636e"
+accent = "#0969da"
+
+[[option_groups]]
+id = "three-line"
+name = "Three-line tables"
+name_zh = "三线表"
+default_enabled = false
+[option_groups.elements.table]
+style = "horizontal"
+inner_border_width = 0.0
+
+[[option_groups]]
+id = "heading-badge"
+name = "Heading badge"
+name_zh = "标题徽章"
+[[option_groups.choices]]
+id = "prefix"
+name = "Prefix"
+name_zh = "前缀"
+[option_groups.choices.elements.h1]
+badge = "prefix"
+[option_groups.choices.layout]
+card_shadow = "none"
+"##;
+    let theme = std::sync::Arc::new(
+        plinth_theme::parse_manifest(source)
+            .and_then(plinth_theme::resolve_theme)
+            .unwrap(),
+    );
+    let mut app = blank_app(false);
+    app.themes.set_extension_themes(vec![theme]);
+    app.config.light_theme = Some("example.m4".to_owned());
+    app.apply_theme(ThemeChoice::Light);
+
+    let modules = app.settings_modules();
+    assert_eq!(modules.theme_groups[0], Some(true));
+    assert_eq!(modules.theme_groups[1], Some(false));
+    let items: Vec<Setting> = SettingsPage::Appearance
+        .visible_sections(modules)
+        .into_iter()
+        .flat_map(|s| s.items)
+        .collect();
+    assert!(
+        !items
+            .iter()
+            .any(|s| matches!(s, Setting::ThemeGroup { .. }))
+    );
+
+    // 切换开关并验证配置持久化与样式生效。
+    app.toggle_theme_group(0);
+    assert_eq!(
+        app.config.theme_options.get("example.m4.three-line"),
+        Some(&"true".to_owned())
+    );
+    assert_eq!(app.theme_variant().style.table_inner_border_width, 0.0);
+
+    // 选择单选项并验证徽章与卡片阴影生效，再恢复默认并清理配置项。
+    let rev = app.theme_rev;
+    app.select_theme_group_choice(1, 1, rev);
+    assert_eq!(
+        app.config.theme_options.get("example.m4.heading-badge"),
+        Some(&"prefix".to_owned())
+    );
+    assert_eq!(
+        app.theme_variant().style.headings[0].badge,
+        plinth_theme::HeadingBadge::Prefix
+    );
+    assert_eq!(app.palette.card_shadow, plinth_theme::CardShadow::None);
+
+    let rev = app.theme_rev;
+    app.select_theme_group_choice(1, 0, rev);
+    assert!(
+        !app.config
+            .theme_options
+            .contains_key("example.m4.heading-badge")
+    );
+}
+
+#[test]
+fn typography_tick_sliders_drag_snap_and_render() {
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(720.0, 618.0, SCALE);
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    app.settings.toggle_nav_expanded(SettingsPage::Appearance);
+
+    let layout = app.settings_layout();
+    let typ_idx = layout
+        .nav_sections
+        .iter()
+        .position(|(p, _, title, _)| *p == SettingsPage::Appearance && title.contains("排版"))
+        .unwrap();
+    click_part(
+        &mut app,
+        SettingsPart::NavSection(SettingsPage::Appearance, typ_idx),
+    );
+
+    // 所有 6 个排版刻度滑杆应具有统一加长控件宽度（>= 300px）与对齐轨道，且无描述文字。
+    let sliders = [
+        Setting::MarkdownFontSize,
+        Setting::LineHeight,
+        Setting::ParagraphSpacing,
+        Setting::FirstLineIndent,
+        Setting::LetterSpacing,
+        Setting::ContentWidth,
+    ];
+    let after = app.settings_layout();
+    let first_control = after.row(sliders[0]).unwrap().control;
+    assert!(
+        first_control.w >= 300.0,
+        "expected longer slider control width, got {}",
+        first_control.w
+    );
+    for &setting in &sliders {
+        assert_eq!(setting.control(), SettingControl::Slider);
+        assert_eq!(
+            setting.description(false),
+            None,
+            "{setting:?} should have no description"
+        );
+        let c = after.row(setting).unwrap().control;
+        assert_eq!(c.w, first_control.w);
+        assert_eq!(c.x, first_control.x);
+    }
+    assert_eq!(Setting::TextDirection.description(false), None);
+    assert_eq!(Setting::MarkdownLineNumbers.description(false), None);
+    assert!(
+        after
+            .row(Setting::ParagraphSpacing)
+            .unwrap()
+            .preview
+            .is_none()
+    );
+    assert!(after.row(Setting::ContentWidth).unwrap().preview.is_none());
+    assert!(
+        after
+            .row(Setting::FirstLineIndent)
+            .unwrap()
+            .preview
+            .is_some()
+    );
+
+    // 拖动「正文字号」到约 50% 位置：拖拽中实时递增 config_rev，吸附整数刻度，松手后持久化。
+    let rev_before = app.store.config_rev;
+    let font_parts = TickSliderParts::new(after.row(Setting::MarkdownFontSize).unwrap().control);
+    let mid_x = font_parts.track.x + font_parts.track.w * 0.5;
+    let mid_y = font_parts.track.y + font_parts.track.h * 0.5;
+    app.on_mouse_move(mid_x, mid_y);
+    app.on_mouse_down(winit::event::MouseButton::Left);
+    assert!(app.store.config_rev > rev_before);
+    assert_eq!(app.config.markdown_font_size, Some(20.0));
+    assert!(matches!(
+        app.pointer.drag,
+        crate::app::Drag::SettingSlider {
+            setting: Setting::MarkdownFontSize,
+            dirty: true,
+            ..
+        }
+    ));
+    // 在同一刻度内微移不应再次递增 config_rev。
+    let rev_mid = app.store.config_rev;
+    app.on_mouse_move(mid_x + 1.0, mid_y);
+    assert_eq!(app.store.config_rev, rev_mid);
+    app.on_mouse_up(winit::event::MouseButton::Left);
+    assert_eq!(app.pointer.drag, crate::app::Drag::None);
+
+    // 拖动「字间距」到最左端（负值区间），验证负向填充与边界吸附。
+    let ls_parts = TickSliderParts::new(after.row(Setting::LetterSpacing).unwrap().control);
+    let ls_y = ls_parts.track.y + ls_parts.track.h * 0.5;
+    app.on_mouse_move(ls_parts.track.x, ls_y);
+    app.on_mouse_down(winit::event::MouseButton::Left);
+    assert_eq!(app.config.markdown_letter_spacing, Some(-0.05));
+    app.on_mouse_up(winit::event::MouseButton::Left);
+
+    // 「段落首行缩进」默认 0 显示「关闭」，键盘步进 +1 字符。
+    assert_eq!(app.markdown_first_line_indent(), 0);
+    app.settings_adjust(Setting::FirstLineIndent, true);
+    assert_eq!(app.config.markdown_first_line_indent, Some(1));
+    assert_eq!(
+        app.slider_label(Setting::FirstLineIndent),
+        crate::layout::first_line_indent_label(1)
+    );
+
+    // 拖动「内容宽度」到「宽」（第 2 档）和「全宽」（第 3 档）。
+    let cw_parts = TickSliderParts::new(after.row(Setting::ContentWidth).unwrap().control);
+    let cw_y = cw_parts.track.y + cw_parts.track.h * 0.5;
+    app.on_mouse_move(cw_parts.track.x + cw_parts.track.w * (2.0 / 3.0), cw_y);
+    app.on_mouse_down(winit::event::MouseButton::Left);
+    assert_eq!(
+        app.config.markdown_text_width,
+        Some(plinth_config::TextWidth::Wide)
+    );
+    app.on_mouse_up(winit::event::MouseButton::Left);
+    app.on_mouse_move(cw_parts.track.right(), cw_y);
+    app.on_mouse_down(winit::event::MouseButton::Left);
+    assert_eq!(
+        app.config.markdown_text_width,
+        Some(plinth_config::TextWidth::Full)
+    );
+    app.on_mouse_up(winit::event::MouseButton::Left);
+
+    // 设置一组贴近 Bear 示例观感的值后输出亮暗双模式截图。
+    app.config.markdown_font_size = Some(18.0);
+    app.config.markdown_line_height = Some(1.6);
+    app.config.markdown_paragraph_spacing = Some(0.6);
+    app.config.markdown_first_line_indent = Some(2);
+    app.config.markdown_letter_spacing = Some(0.06);
+    app.config.markdown_text_width = Some(plinth_config::TextWidth::Wide);
+    shoot(&mut app, "bear-typography-light");
+
+    app.set_theme_choice(ThemeChoice::Dark);
+    app.config.markdown_first_line_indent = None;
+    app.config.markdown_letter_spacing = Some(-0.03);
+    app.config.markdown_text_width = Some(plinth_config::TextWidth::Standard);
+    shoot(&mut app, "bear-typography-dark");
+}
+
+#[test]
+fn typography_slider_drag_handles_right_click_standalone_bounds_and_spacing_step() {
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    if let Some(row) = app.settings_layout().row(Setting::MarkdownFontSize) {
+        let body = app.settings_layout().body;
+        app.settings.scroll = (row.row.y - body.y - 40.0).max(0.0);
+    }
+    let layout = app.settings_layout();
+    let font_parts = TickSliderParts::new(layout.row(Setting::MarkdownFontSize).unwrap().control);
+    let mid_x = font_parts.track.x + font_parts.track.w * 0.5;
+    let mid_y = font_parts.track.y + font_parts.track.h * 0.5;
+
+    // 左键开始拖拽后，右键抬起不应清除拖拽状态或提前丢失待提交标记。
+    app.on_mouse_move(mid_x, mid_y);
+    app.on_mouse_down(winit::event::MouseButton::Left);
+    assert_eq!(app.config.markdown_font_size, Some(20.0));
+    app.on_mouse_up(winit::event::MouseButton::Right);
+    assert!(matches!(
+        app.pointer.drag,
+        crate::app::Drag::SettingSlider {
+            setting: Setting::MarkdownFontSize,
+            dirty: true,
+            ..
+        }
+    ));
+
+    // 独立设置窗口移出窗口边界（!under_cursor）仍应持续更新滑杆到最大值。
+    app.window_cursor_moved(font_parts.track.right() + 120.0, mid_y, false);
+    assert_eq!(app.config.markdown_font_size, Some(28.0));
+
+    // 左键抬起正常提交并清空拖拽状态。
+    app.on_mouse_up(winit::event::MouseButton::Left);
+    assert_eq!(app.pointer.drag, crate::app::Drag::None);
+
+    // 段落间距滑杆步长与键盘步进统一为 0.1 em，可精确吸附 0.5 em。
+    let ps_spec = Setting::ParagraphSpacing.slider_spec().unwrap();
+    assert!((ps_spec.step - 0.1).abs() < 1e-6);
+    assert!((ps_spec.snap(0.5 / 3.0) - 0.5).abs() < 1e-4);
+    app.config.markdown_paragraph_spacing = Some(0.4);
+    app.settings_adjust(Setting::ParagraphSpacing, true);
+    assert_eq!(app.config.markdown_paragraph_spacing, Some(0.5));
+}
+
+#[test]
+#[ignore = "Uses the process-wide UI locale for a separate snapshot run"]
+fn english_typography_slider_reserves_full_label_and_preview_width() {
+    plinth_i18n::set_locale(plinth_i18n::Locale::EnUs);
+    let mut app = blank_app(false);
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    let layout = app.settings_layout();
+    let row = layout.row(Setting::FirstLineIndent).unwrap();
+    let preview = row.preview.expect("FirstLineIndent keeps its preview icon");
+    let label_w = app.frame.renderer.as_ref().unwrap().measure_faux(
+        plinth_render::FontKind::Ui,
+        crate::layout::settings::MEDIUM,
+        app.fonts.ui,
+        Setting::FirstLineIndent.label(),
+    );
+    assert!(
+        row.text.w >= label_w + preview.w + 8.0,
+        "expected text width ({}) >= label ({}) + preview ({}) + gap",
+        row.text.w,
+        label_w,
+        preview.w
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn remove_custom_theme_clears_matching_theme_options_only() {
+    let dir = std::env::temp_dir().join(format!(
+        "plinth-remove-theme-opts-{}-{}",
+        std::process::id(),
+        line!()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let theme_id = "paper.removable";
+    let theme_dir = dir.join(theme_id);
+    std::fs::create_dir_all(&theme_dir).unwrap();
+    std::fs::write(
+        theme_dir.join("theme.toml"),
+        r##"
+schema_version = 1
+id = "paper.removable"
+name = "Paper Removable"
+version = "1.0.0"
+color_scheme = "light"
+
+[palette]
+frame = "#f5f5f5"
+card = "#ffffff"
+text = "#1f2328"
+text_muted = "#59636e"
+accent = "#0969da"
+"##,
+    )
+    .unwrap();
+
+    let mut app = blank_app(false);
+    let errors = app.themes.scan(&dir);
+    assert!(errors.is_empty(), "unexpected scan errors: {errors:?}");
+    let (index, theme) = app
+        .themes
+        .custom_entries(false)
+        .find(|(_, t)| t.meta.id == theme_id)
+        .map(|(i, t)| (i, t.clone()))
+        .expect("removable custom theme loaded");
+    app.config
+        .theme_options
+        .insert(format!("{theme_id}.group-a"), "val-1".to_owned());
+    app.config
+        .theme_options
+        .insert("other.theme.group-a".to_owned(), "val-2".to_owned());
+    app.config
+        .theme_options
+        .insert(format!("{theme_id}2.group-a"), "val-3".to_owned());
+
+    app.remove_custom_theme(index, &theme);
+
+    assert!(
+        !app.config
+            .theme_options
+            .contains_key("paper.removable.group-a")
+    );
+    assert_eq!(
+        app.config
+            .theme_options
+            .get("other.theme.group-a")
+            .map(String::as_str),
+        Some("val-2")
+    );
+    assert_eq!(
+        app.config
+            .theme_options
+            .get("paper.removable2.group-a")
+            .map(String::as_str),
+        Some("val-3")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn appearance_quick_font_groups_and_hidden_legacy_rows() {
+    use crate::layout::QuickFont;
+    use plinth_i18n::t;
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    let layout = app.settings_layout();
+    for slot in QuickFont::ALL {
+        assert!(
+            layout.row(Setting::QuickFont(slot)).is_some(),
+            "missing QuickFont row: {slot:?}"
+        );
+    }
+    assert!(layout.row(Setting::HeadingFont).is_none());
+    assert!(layout.row(Setting::UiFont).is_none());
+    assert!(layout.row(Setting::BodyFont).is_none());
+    assert!(layout.row(Setting::CodeFont).is_none());
+    for title in [
+        t!("settings-ui-font"),
+        t!("settings-body-font"),
+        t!("settings-code-font"),
+    ] {
+        assert!(
+            layout.headings.iter().any(|h| h.title == title),
+            "missing font group heading: {title}"
+        );
+    }
+    // 截图供人工检查外观页三组字体布局。
+    if let Some(row) = layout.row(Setting::QuickFont(QuickFont::UiLatin)) {
+        app.settings.scroll = (row.row.y - 110.0).max(0.0);
+    }
+    shoot(&mut app, "appearance-fonts-light");
+
+    app.settings_show_page(SettingsPage::Editor);
+    assert!(app.settings_layout().row(Setting::EditorFont).is_none());
+}
+
+#[test]
+fn quick_font_picker_lists_recommendations_filters_and_opens_subpage() {
+    use crate::app::{MenuTarget, PopupHit, PopupRow};
+    use crate::layout::QuickFont;
+    use plinth_i18n::t;
+
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    let body_latin = Setting::QuickFont(QuickFont::BodyLatin);
+    if let Some(row) = app.settings_layout().row(body_latin) {
+        app.settings.scroll = (row.row.y - 110.0).max(0.0);
+    }
+    let anchor = app
+        .settings_layout()
+        .row(body_latin)
+        .map(|r| (r.control.right(), r.control.bottom() + 4.0))
+        .unwrap_or((500.0, 260.0));
+    app.open_context_menu(MenuTarget::Font(body_latin), anchor);
+
+    {
+        let popup = app.popup().expect("quick font popup open");
+        assert!(popup.picker_style);
+        assert!(popup.footer_action.is_some());
+        let rows = &popup.levels[0].rows;
+        assert!(rows.iter().any(|r| matches!(r, PopupRow::Heading(_))));
+        assert!(
+            rows.iter().any(|r| matches!(
+                r,
+                PopupRow::Item { label, .. }
+                    if label.detail.as_deref().is_some_and(|d| d.starts_with('↓'))
+            )),
+            "expected at least one downloadable recommendation with size detail"
+        );
+        assert!(
+            rows.iter().any(
+                |r| matches!(r, PopupRow::Heading(h) if h == t!("settings-font-installed-other"))
+            ),
+            "expected other installed fonts group heading"
+        );
+    }
+    shoot(&mut app, "appearance-fonts-picker");
+
+    // 搜索时应跨推荐与本机字体过滤，且不残留分组标题。
+    if let Some(popup) = app
+        .overlays
+        .context_menu
+        .as_mut()
+        .and_then(|m| m.popup.as_mut())
+    {
+        popup.set_query("Inter".to_owned());
+    }
+    {
+        let rows = &app.popup().unwrap().levels[0].rows;
+        assert!(
+            !rows.iter().any(|r| matches!(r, PopupRow::Heading(_))),
+            "search results must not leave orphan headings"
+        );
+        assert!(
+            rows.iter().any(|r| matches!(
+                r,
+                PopupRow::Item { label, .. } if label.title.to_lowercase().contains("inter")
+            )),
+            "expected Inter in search results"
+        );
+    }
+    if let Some(popup) = app
+        .overlays
+        .context_menu
+        .as_mut()
+        .and_then(|m| m.popup.as_mut())
+    {
+        popup.set_query(String::new());
+    }
+    shoot(&mut app, "appearance-fonts-picker");
+    let footer = app
+        .popup()
+        .and_then(|p| p.levels[0].hits.rect_of(&PopupHit::FooterAction))
+        .expect("footer action hit rect");
+    app.pointer.mouse = (footer.x + 8.0, footer.y + 8.0);
+    app.popup_mouse_down(winit::event::MouseButton::Left);
+    assert!(app.popup().is_none());
+    assert!(
+        app.settings
+            .font_subpage()
+            .is_some_and(|s| s.setting == Setting::BodyFont)
+    );
+    assert_eq!(app.settings_layout().page, SettingsPage::Appearance);
+}
+
+#[test]
+fn body_font_override_falls_back_heading_and_base_chain_clears_overrides() {
+    let mut app = blank_app(false);
+    let mut theme = (*app.active_theme).clone();
+    theme.fonts.heading = vec!["Georgia".to_owned()];
+    theme.fonts.heading_cjk = vec!["Songti SC".to_owned()];
+    app.active_theme = std::sync::Arc::new(theme);
+
+    let baseline = app.font_specs();
+    assert!(!baseline[4].is_empty(), "theme heading should stay active");
+    assert!(
+        !baseline[7].is_empty(),
+        "theme heading_cjk should stay active"
+    );
+
+    let Some(family) = plinth_render::installed_fonts()
+        .first()
+        .map(|f| f.name.clone())
+    else {
+        return;
+    };
+    app.config.markdown_latin_font = Some(family.clone());
+    app.config.markdown_cjk_font = Some(family.clone());
+    let overridden = app.font_specs();
+    assert!(
+        overridden[4].is_empty(),
+        "heading should fall back to body when body latin font is overridden"
+    );
+    assert!(
+        overridden[7].is_empty(),
+        "heading_cjk should clear when body cjk font is overridden"
+    );
+
+    // 单独在主题/配置层设置 markdown.headingFont 时仍保留标题覆盖粒度。
+    app.config.markdown_heading_font = Some(family.clone());
+    let explicit_heading = app.font_specs();
+    assert!(!explicit_heading[4].is_empty());
+
+    // 在字体子页应用主链时应清空对应的 latin/cjk 快捷覆盖。
+    app.apply_font_chain(Setting::BodyFont, vec![family])
+        .expect("apply body font chain");
+    assert_eq!(app.config.markdown_latin_font, None);
+    assert_eq!(app.config.markdown_cjk_font, None);
 }

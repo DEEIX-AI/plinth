@@ -179,8 +179,10 @@ pub(crate) struct Fonts {
     emoji: u8,
     /// 等宽字体、界面字体、正文字体和终端字体的列表中写在主字体之后的字体所在的槽位范围，依次尝试。
     listed: [Range<u8>; 6],
-    /// 正文、标题和等宽的中日韩文字优先字体槽位范围。
-    cjk_listed: [Range<u8>; 3],
+    /// 正文、标题、等宽和界面的中日韩文字优先字体槽位范围。
+    cjk_listed: [Range<u8>; 4],
+    /// 通用模式下界面专用西文字体，保留 UI 槽位给其他文字作原有回退。
+    ui_latin: Option<u8>,
     emphasis_slots: Range<u8>,
     weighted: FastMap<(u8, u16), u8>,
 }
@@ -229,11 +231,15 @@ impl Fonts {
             body_cjk,
             heading_cjk,
             mono_cjk,
+            math,
+            ui_latin,
+            ui_cjk,
         } = set;
         let shift = weight.clamp(WEIGHT_MIN, WEIGHT_MAX) as i16 - REGULAR as i16;
         // 指定的字体不可用时退回内置候选而不报错：字体配置有误时程序仍可启动。
         let listed = [mono, ui, body, terminal, heading, emphasis].map(resolve_list);
-        let cjk_resolved = [body_cjk, heading_cjk, mono_cjk].map(resolve_list);
+        let math_resolved = resolve_list(math);
+        let cjk_resolved = [body_cjk, heading_cjk, mono_cjk, ui_cjk].map(resolve_list);
         let candidates = Candidates::for_platform(&listed[0], &listed[1]);
         let (mono, mono_file) = first_opened(&candidates.mono, shift).ok_or_else(|| {
             format!(
@@ -255,7 +261,8 @@ impl Fonts {
 
         let italic = italic_candidates(&mono_file, &mono);
         // 数学字体一开始就映射（只是映射文件，很快）：度量要用到它，`metrics` 不能再去加载。
-        let math = first_opened(&candidates.math, shift)
+        let math = first_opened(&math_resolved, shift)
+            .or_else(|| first_opened(&candidates.math, shift))
             .map_or(Slot::Missing, |(face, file)| Slot::Ready(face, Some(file)));
         // 终端字体同样一开始就映射：度量要用到它。
         let (terminal, terminal_italic, terminal_file) = match first_opened(&listed[3], shift) {
@@ -305,6 +312,11 @@ impl Fonts {
             }
             start..slots.len() as u8
         });
+        let ui_latin = first_opened(&resolve_list(ui_latin), shift).and_then(|(face, file)| {
+            let slot = u8::try_from(slots.len()).ok().filter(|&s| s < u8::MAX)?;
+            slots.push(Slot::Ready(face, Some(file)));
+            Some(slot)
+        });
         let cjk_listed = std::array::from_fn(|i| {
             let start = slots.len();
             let room = usize::from(u8::MAX).saturating_sub(start);
@@ -334,12 +346,13 @@ impl Fonts {
             weighted: FastMap::default(),
             listed,
             cjk_listed,
+            ui_latin,
         };
 
         for kind in [FontKind::Mono, FontKind::Ui, FontKind::Math] {
             fonts.fill_ascii(kind);
         }
-        if fonts.face(BODY).is_some() {
+        if fonts.effective(FontKind::Body) == FontKind::Body {
             fonts.fill_ascii(FontKind::Body);
         }
         if fonts.face(TERMINAL).is_some() {
@@ -356,7 +369,11 @@ impl Fonts {
     /// 没有单独的正文字体时，正文即界面字体。
     fn effective(&self, kind: FontKind) -> FontKind {
         let separate_terminal = self.face(TERMINAL).is_some();
-        let separate_body = self.face(BODY).is_some() || !self.cjk_listed[0].is_empty();
+        // 界面单独换字时，正文仍然走原来的 UI 回退链。
+        let separate_body = self.face(BODY).is_some()
+            || !self.cjk_listed[0].is_empty()
+            || self.ui_latin.is_some()
+            || !self.cjk_listed[3].is_empty();
         let separate_heading = !matches!(self.slots[HEADING as usize], Slot::Missing)
             || !self.cjk_listed[1].is_empty();
         match kind {
@@ -403,7 +420,8 @@ impl Fonts {
     pub(crate) fn primary(&self, kind: FontKind) -> u8 {
         match self.effective(kind) {
             FontKind::Mono => MONO,
-            FontKind::Ui => UI,
+            FontKind::Ui => self.ui_latin.unwrap_or(UI),
+            FontKind::Body if self.face(BODY).is_none() => UI,
             FontKind::Body => BODY,
             FontKind::Heading => HEADING,
             FontKind::BodyEmphasis => EMPHASIS,
@@ -497,7 +515,7 @@ impl Fonts {
         // 先找主字体及其列表中的字体，再找其他主字体及其列表（斜体没有的字符用正体，终端字体
         // 没有的用等宽字体，正文没有的用界面字体），最后是后备字体。斜体、终端字体不作为其他字体的后备。
         let [mono, ui, body, terminal, heading, emphasis] = self.listed.clone();
-        let [body_cjk, heading_cjk, mono_cjk] = self.cjk_listed.clone();
+        let [body_cjk, heading_cjk, mono_cjk, ui_cjk] = self.cjk_listed.clone();
         let heading_cjk = if heading_cjk.is_empty() {
             body_cjk.clone()
         } else {
@@ -519,7 +537,14 @@ impl Fonts {
                 mono_chain.iter().copied().chain(ui_chain.clone()).collect(),
                 mono_cjk,
             ),
-            FontKind::Ui => ui_chain.into_iter().chain(mono_chain).collect(),
+            FontKind::Ui => with_cjk(
+                self.ui_latin
+                    .into_iter()
+                    .chain(ui_chain)
+                    .chain(mono_chain)
+                    .collect(),
+                ui_cjk,
+            ),
             FontKind::Body => with_cjk(
                 with(BODY, body.clone())
                     .chain(ui_chain.clone())

@@ -513,6 +513,7 @@ pub(crate) const COMMON_FONTS: &[&str] = &[
 ///
 /// 直接列出已安装的常用编程字体（[`COMMON_FONTS`]）和当前的字体（`current` 中的第一个）。
 /// 「其他字体」中先列其余的等宽字体，再列非等宽字体。
+#[allow(dead_code)]
 pub fn font_menu(_setting: Setting, current: Option<&str>) -> Vec<MenuEntry> {
     use MenuEntry::{Item, Separator, Submenu};
 
@@ -546,11 +547,48 @@ pub fn font_menu(_setting: Setting, current: Option<&str>) -> Vec<MenuEntry> {
     menu
 }
 
+/// 返回扁平可搜索的字体浮层条目（供非原生字体选择器使用）。
+pub(super) fn font_popover_entries(setting: Setting, current: Option<&str>) -> Vec<MenuEntry> {
+    use MenuEntry::{Item, Separator};
+
+    let item = |(i, _)| Item(MenuCommand::Font(i), true);
+    let installed = plinth_render::installed_fonts();
+    let mut entries = vec![Item(MenuCommand::FontDefault, true)];
+    if installed.is_empty() {
+        return entries;
+    }
+    entries.push(Separator);
+
+    let prefer_mono = matches!(
+        setting,
+        Setting::CodeFont | Setting::EditorFont | Setting::TerminalFont
+    );
+    if prefer_mono {
+        let primary = plinth_config::font_list(current).first().copied();
+        let (common, rest): (Vec<_>, Vec<_>) = installed.iter().enumerate().partition(|(_, f)| {
+            COMMON_FONTS.contains(&f.name.as_str()) || primary == Some(f.name.as_str())
+        });
+        let (mono, other): (Vec<_>, Vec<_>) = rest.into_iter().partition(|(_, f)| f.monospace);
+        entries.extend(common.into_iter().map(item));
+        if !mono.is_empty() {
+            entries.extend(mono.into_iter().map(item));
+        }
+        if !other.is_empty() {
+            entries.push(Separator);
+            entries.extend(other.into_iter().map(item));
+        }
+    } else {
+        entries.extend(installed.iter().enumerate().map(item));
+    }
+    entries
+}
+
 /// 返回「后备字体」子菜单的菜单项：第一个字体缺字时依次使用的字体，点击一项即加入或移出字体
 /// 列表。
 ///
 /// 已在列表中的字体按列表的顺序排在前面并打勾，其后是其余已安装的字族；第一个字体本身不列出。
 /// 没有设置字体时各项不可用：此时用的是平台默认字体，后备字体由系统决定，要先选择字体。
+#[allow(dead_code)]
 pub fn fallback_font_menu(current: Option<&str>) -> Vec<MenuEntry> {
     use MenuEntry::{Item, Separator};
 

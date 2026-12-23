@@ -19,6 +19,51 @@ pub(crate) use self::catalog::PACKAGES;
 #[cfg(target_arch = "wasm32")]
 pub(crate) static PACKAGES: &[Package] = &[];
 
+/// 内置字样是每个字族一行的灰度蒙版，必须原样取出，不能经过照片预览的等比缩小。
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod specimens {
+    use std::sync::OnceLock;
+    pub const WIDTH: usize = 80;
+    pub const HEIGHT: usize = 48;
+    const LENGTH: usize = WIDTH * HEIGHT;
+
+    fn decode() -> Option<Vec<u8>> {
+        let bytes = include_bytes!("font_library/specimens.png");
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .ok()?;
+        let info = reader.info();
+        if info.width as usize != WIDTH
+            || info.height as usize != super::PACKAGES.len() * HEIGHT
+            || reader.output_color_type() != (png::ColorType::Grayscale, png::BitDepth::Eight)
+        {
+            return None;
+        }
+        let mut masks = vec![0; LENGTH * super::PACKAGES.len()];
+        reader.next_frame(&mut masks).ok()?;
+        Some(masks)
+    }
+
+    pub fn mask(index: usize) -> Option<&'static [u8]> {
+        static MASKS: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+        MASKS
+            .get_or_init(decode)
+            .as_ref()?
+            .as_chunks::<LENGTH>()
+            .0
+            .get(index)
+            .map(<[_; LENGTH]>::as_slice)
+    }
+}
+
+pub(crate) fn size_label(bytes: u64) -> String {
+    if bytes >= 1_000_000 {
+        format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+    } else {
+        format!("{} KB", bytes.div_ceil(1000))
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Asset {
     pub url: &'static str,
@@ -85,6 +130,9 @@ pub(crate) struct Library {
     pub importing: bool,
     pub installed: BTreeMap<usize, FontFamily>,
     pub transfers: BTreeMap<usize, Status>,
+    /// 关闭设置窗口后也能完成应用。改选只取消对应位置的意图，不终止共享下载。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub pending: std::collections::HashMap<crate::layout::QuickFont, usize>,
 }
 
 impl Library {
@@ -198,14 +246,25 @@ pub(crate) fn import(path: std::path::PathBuf, proxy: crate::plinth::WindowProxy
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn download(index: usize, proxy: crate::plinth::WindowProxy) {
-    use crate::app::UserEvent;
-    plinth_editor::background::spawn_blocking(move || {
-        let send = |change| {
-            let _ = proxy.send_event(UserEvent::FontTransfer(change));
-        };
-        let outcome = storage::directory().ok_or(Failure::Disk).and_then(|dir| {
-            storage::install(&dir, &PACKAGES[index], |percent| {
+pub(crate) enum Download {
+    Single(usize),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Download {
+    /// 单个后台任务验证并安装字体包。
+    pub fn start(self, proxy: crate::plinth::WindowProxy) {
+        plinth_editor::background::spawn_blocking(move || {
+            self.run(storage::directory().as_deref(), |change| {
+                let _ = proxy.send_event(crate::app::UserEvent::FontTransfer(change));
+            });
+        });
+    }
+
+    fn run(self, root: Option<&std::path::Path>, mut send: impl FnMut(Change)) {
+        let Self::Single(index) = self;
+        let outcome = root.ok_or(Failure::Disk).and_then(|dir| {
+            storage::install(dir, &PACKAGES[index], |percent| {
                 send(Change::Progress(index, percent))
             })
         });
@@ -213,5 +272,5 @@ pub(crate) fn download(index: usize, proxy: crate::plinth::WindowProxy) {
             Ok(font) => Change::Installed(index, Box::new(font)),
             Err(reason) => Change::Failed(index, reason),
         });
-    });
+    }
 }

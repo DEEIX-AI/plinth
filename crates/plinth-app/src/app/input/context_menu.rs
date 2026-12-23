@@ -15,7 +15,8 @@ use plinth_render::Image;
 
 use super::*;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::app::settings::{FontFacet, FontFilter};
+use crate::app::settings::FontFacet;
+use crate::app::settings::FontFilter;
 use crate::icons;
 use crate::keymap::{self, Action, Context, Stroke};
 
@@ -238,6 +239,16 @@ pub enum MenuCommand {
     FileIconTheme(usize),
     #[cfg(not(target_arch = "wasm32"))]
     Plugin(usize),
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionPageRefresh,
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionPageReload,
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionPageOpenDir,
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionPageDisable,
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionItemAction(crate::layout::PluginAction),
     /// Active export preset index into `App::export_presets.presets`.
     ExportPreset(usize),
     /// Preset selected for editing in the Export Presets Manager subpage.
@@ -250,7 +261,7 @@ pub enum MenuCommand {
     /// 设置通用页中「界面语言」菜单的扩展语言包（下标指向 `ExtensionRegistry::localizations`）。
     SettingsExternalLocale(usize),
     #[cfg(not(target_arch = "wasm32"))]
-    InstallLanguage(usize),
+    InstallCatalogLanguage(usize),
     #[cfg(not(target_arch = "wasm32"))]
     MoreExtensions(crate::app::CatalogView),
     OpenFolderMode(Option<bool>),
@@ -280,6 +291,8 @@ pub enum MenuCommand {
     ThemeCustom(usize),
     /// 当前主题选项，0 表示清单默认值。
     ThemeOption(plinth_theme::ThemeOption, usize),
+    /// 当前主题泛化选项组中的一项。
+    ThemeGroup(u8, usize),
     /// 设置外观页中「字数统计单位」菜单的一项，参数为
     /// [`WordCountUnit::ALL`](plinth_config::WordCountUnit::ALL) 中的序号。
     WordCountUnit(usize),
@@ -334,7 +347,10 @@ pub enum MenuCommand {
     FontDefault,
     /// 设置中字体菜单的一项，参数为 [`plinth_render::installed_fonts`] 中的序号（从 0 起）。
     Font(usize),
+    /// 外观页推荐字体菜单项，携带稳定字族名与所在分组（用于试排示例与下载状态）。
+    QuickFont(&'static str, FontFilter),
     /// 设置中字体菜单「后备字体」中的一项，参数同 [`MenuCommand::Font`]：加入或移出字体列表。
+    #[allow(dead_code)]
     FallbackFont(usize),
     IndentUsingSpaces,
     IndentUsingTabs,
@@ -665,8 +681,33 @@ impl MenuCommand {
             MenuCommand::SettingsLanguage(choice) => crate::layout::language_label(choice),
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::Plugin(_)
-            | MenuCommand::InstallLanguage(_)
+            | MenuCommand::InstallCatalogLanguage(_)
             | MenuCommand::MoreExtensions(_) => "",
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::ExtensionPageRefresh => t!("catalog-refresh"),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::ExtensionPageReload => t!("settings-extensions-reload"),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::ExtensionPageOpenDir => t!("settings-extensions-open-dir"),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::ExtensionPageDisable => t!("catalog-disable-extensions"),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::ExtensionItemAction(action) => {
+                use crate::layout::PluginAction::*;
+                match action {
+                    Options(_) => t!("catalog-options"),
+                    ApplyTheme(_) => t!("plugin-use-theme"),
+                    ApplyIcons(_) => t!("plugin-use-icons"),
+                    EditManifest(_) => t!("plugin-edit-manifest"),
+                    EditResource(_) => t!("plugin-edit-resource"),
+                    Reveal(_) => t!("catalog-reveal"),
+                    Permissions(_) => t!("plugin-permissions"),
+                    Update(_) => t!("plugin-choose-update"),
+                    Restore(_) => t!("plugin-restore"),
+                    Remove(_) => t!("plugin-remove"),
+                    _ => "",
+                }
+            }
             MenuCommand::SettingsExternalLocale(_) | MenuCommand::FileIconTheme(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
             MenuCommand::DropFolder(i) => plinth_config::FolderDrop::ALL
@@ -677,6 +718,7 @@ impl MenuCommand {
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::ResetFontTags => t!("settings-font-tags-reset"),
             MenuCommand::FontDefault => t!("settings-font-default"),
+            MenuCommand::QuickFont(family, _) => family,
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::RevealTheme => t!("settings-theme-reveal"),
             #[cfg(not(target_arch = "wasm32"))]
@@ -684,6 +726,7 @@ impl MenuCommand {
             MenuCommand::ThemeBuiltin(_)
             | MenuCommand::ThemeCustom(_)
             | MenuCommand::ThemeOption(..)
+            | MenuCommand::ThemeGroup(..)
             | MenuCommand::ExportPreset(_)
             | MenuCommand::ExportSubpagePreset(_) => "",
             MenuCommand::MarkdownFontSize(None)
@@ -1011,12 +1054,20 @@ pub enum MenuTarget {
     /// 外观设置中右键自定义主题弹出操作菜单（索引指向 `ThemeRegistry::custom`）。
     #[cfg(not(target_arch = "wasm32"))]
     CustomTheme(usize),
+    /// 扩展页右上角「…」操作菜单。
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionsPage,
+    /// 扩展页单条已安装扩展的「…」操作菜单。
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionItem(usize),
     /// 设置外观页中的「浅色主题」。
     LightTheme,
     /// 设置外观页中的「深色主题」。
     DarkTheme,
     /// 主题选项菜单绑定打开时的主题版本。
     ThemeOption(plinth_theme::ThemeOption, u64),
+    /// 主题泛化选项组菜单绑定打开时的主题版本。
+    ThemeGroup(u8, u64),
     /// 设置外观页中的「字数统计单位」。
     WordCountUnit,
     /// 状态栏点击字数打开完整统计弹窗（含口径切换）。

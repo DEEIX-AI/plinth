@@ -193,6 +193,7 @@ impl Para {
         self.prose.hash(h);
         self.keep_spaces.hash(h);
         self.direction.hash(h);
+        self.letter_spacing.map(f32::to_bits).hash(h);
     }
 }
 

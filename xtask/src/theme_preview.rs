@@ -153,6 +153,7 @@ fn render(
             text_direction: plinth_typeset::TextDirection::Auto,
             letter_spacing: style.letter_spacing,
             token: &|kind| token(p, kind),
+            token_style: None,
             surface: p.editor_bg,
             accent: p.accent,
             colors: Colors::from_theme(variant),
@@ -190,6 +191,7 @@ fn render(
                     depth: 0,
                     strike: false,
                     allow_first_line_indent: true,
+                    in_list: false,
                 },
                 None,
             );
@@ -209,7 +211,7 @@ fn render(
     renderer.draw(|frame| {
         let clip = Rect::new(PAD, 0.0, width, height + PAD);
         for (y, block) in &blocks {
-            paint_block(frame, block, *y, clip);
+            paint_block(frame, block, *y, clip, style, &variant.colors, p);
         }
     });
     renderer
@@ -222,10 +224,54 @@ fn render(
         .ok_or_else(|| "offscreen renderer returned no image".to_owned())
 }
 
-fn paint_block(frame: &mut Frame<'_>, block: &LaidBlock, top: f32, clip: Rect) {
+fn paint_block(
+    frame: &mut Frame<'_>,
+    block: &LaidBlock,
+    top: f32,
+    clip: Rect,
+    style: &plinth_theme::TypesetStyle,
+    colors: &plinth_theme::DocColors,
+    p: &Palette,
+) {
     let shift = |r: &Rect| Rect::new(PAD + r.x, top + r.y, r.w, r.h);
     for item in block.items() {
         match item {
+            Item::Check { rect, checked, .. } => {
+                let r = shift(rect);
+                let radius = style.checkbox.radius;
+                if *checked {
+                    let fill = colors.checkbox_fill.unwrap_or(p.accent);
+                    let mark = colors.checkbox_check.unwrap_or(p.text_on_accent);
+                    frame.rect_clipped(r, fill, radius, clip);
+                    let s = r.w;
+                    let strokes = [
+                        plinth_render::Stroke::Line(
+                            r.x + s * 0.24,
+                            r.y + s * 0.52,
+                            r.x + s * 0.43,
+                            r.y + s * 0.72,
+                        ),
+                        plinth_render::Stroke::Line(
+                            r.x + s * 0.43,
+                            r.y + s * 0.72,
+                            r.x + s * 0.76,
+                            r.y + s * 0.30,
+                        ),
+                    ];
+                    frame.stroke(&strokes, (s * 0.13).max(1.2), mark, clip);
+                } else {
+                    let border = colors.checkbox_border.unwrap_or(p.text_muted);
+                    frame.rect_clipped(r, border, radius, clip);
+                    let inset = 1.25;
+                    let inner = Rect::new(
+                        r.x + inset,
+                        r.y + inset,
+                        (r.w - inset * 2.0).max(0.0),
+                        (r.h - inset * 2.0).max(0.0),
+                    );
+                    frame.rect_clipped(inner, p.editor_bg, (radius - inset).max(0.0), clip);
+                }
+            }
             Item::Text {
                 x,
                 baseline,

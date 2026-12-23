@@ -19,16 +19,6 @@ pub fn status_lock(
     ui(frame, icon, center, 13.5, color, clip);
 }
 
-/// 绘制「外观」的明暗对分圆。
-pub fn appearance(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::Contrast, center, 15.0, color, clip);
-}
-
-/// 绘制「扩展」拼图图标（MingCute `plugin_2`），用于设置的分类栏。
-pub fn puzzle(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::Puzzle, center, 14.5, color, clip);
-}
-
 /// 按比例 `k` 缩放绘制编辑器代码图标（MingCute `brackets_angle`）。
 pub fn code_scaled(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Color, clip: Rect) {
     ui(frame, UiIcon::CodeXml, center, 15.0 * k, color, clip);
@@ -44,11 +34,6 @@ pub fn globe(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Color, cl
     ui(frame, UiIcon::Globe, center, 14.0 * k, color, clip);
 }
 
-/// 绘制「终端」图标（MingCute `terminal_box`）。
-pub fn console(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::SquareTerminal, center, 15.0, color, clip);
-}
-
 /// 绘制「快捷键」图标（MingCute `keyboard`）。
 pub fn keyboard(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Keyboard, center, 15.5, color, clip);
@@ -57,19 +42,4 @@ pub fn keyboard(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: R
 /// 绘制「设置」齿轮图标。
 pub fn gear(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Settings, center, 15.0, color, clip);
-}
-
-/// 绘制「导入与导出」图标（MingCute `transfer`），用于设置的分类栏。
-pub fn import_export(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::ArrowLeftRight, center, 14.5, color, clip);
-}
-
-/// 绘制「Markdown」专属领域标志（MingCute `markdown`），用于设置的分类栏。
-pub fn markdown(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::Markdown, center, 15.5, color, clip);
-}
-
-/// 绘制「图像与附件」图标（MingCute `pic`），用于设置的分类栏。
-pub fn image(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::Image, center, 14.5, color, clip);
 }

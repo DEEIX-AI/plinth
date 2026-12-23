@@ -138,6 +138,7 @@ pub(super) fn window(
                                 p.chrome_border(),
                                 bar,
                                 bar,
+                                p.tab_radius,
                             );
                         }
                     }

@@ -54,14 +54,20 @@ impl Cx<'_, '_> {
         } else {
             env.color
         };
+        let heading_font = match heading.font {
+            plinth_theme::HeadingFont::Heading => FontKind::Heading,
+            plinth_theme::HeadingFont::Body => FontKind::Body,
+            plinth_theme::HeadingFont::Mono => FontKind::Mono,
+        };
         let para = Para {
-            font: FontKind::Heading,
+            font: heading_font,
             weight: heading.weight,
             size,
             bold: true,
             strike: false,
             color: self.colors.elements.headings[index].unwrap_or(color),
             line: heading.line_height,
+            letter_spacing: heading.letter_spacing,
             align: match heading.align {
                 plinth_theme::HeadingAlign::Left => Align::None,
                 plinth_theme::HeadingAlign::Center => Align::Center,
@@ -82,62 +88,196 @@ impl Cx<'_, '_> {
             inline
         };
         let bar_color = self.colors.elements.heading_rules[index].unwrap_or(self.colors.link);
-        if heading.rule == plinth_theme::HeadingRule::LeftBar {
+        let box_bg = self.colors.elements.heading_bgs[index];
+        let box_border = self.colors.elements.heading_borders[index];
+        let has_box = box_bg.is_some() || box_border.is_some();
+        let pad_x = if has_box {
+            base * heading.padding_x
+        } else {
+            0.0
+        };
+        let pad_y = if has_box {
+            base * heading.padding_y
+        } else {
+            0.0
+        };
+        let box_start = out.items.len();
+        let bg_slot = has_box.then(|| {
+            let idx = out.items.len();
+            out.items.push(Item::Fill {
+                rect: Rect::default(),
+                color: box_bg.unwrap_or(Color::hex(0x000000).alpha(0.0)),
+                radius: heading.radius,
+            });
+            idx
+        });
+        let rtl = self.text_direction == TextDirection::Rtl;
+        let inner_x = x + pad_x;
+        let inner_y = y + pad_y;
+        let inner_w = (width - pad_x * 2.0).max(1.0);
+
+        // 预计算标题徽章尺寸（不改动 `inline.text`，保持选区与源码偏移完全准确）。
+        let badge_info = (heading.badge != plinth_theme::HeadingBadge::None).then(|| {
+            let label = ["H1", "H2", "H3", "H4", "H5", "H6"][index];
+            let bh = base * heading.badge_height.unwrap_or(1.1);
+            let bsize = (bh * 0.68).max(9.0);
+            let tw = self.frame.measure(FontKind::Mono, bsize, label);
+            let bw = tw + bh * 0.7;
+            let b_bg = self.colors.elements.heading_badge_bgs[index]
+                .unwrap_or_else(|| bar_color.alpha(0.14));
+            let b_fg = self.colors.elements.heading_badge_colors[index].unwrap_or(bar_color);
+            (label, bh, bsize, tw, bw, b_bg, b_fg)
+        });
+        let prefix_shift = match (heading.badge, &badge_info) {
+            (plinth_theme::HeadingBadge::Prefix, Some((_, _, _, _, bw, _, _))) => *bw + base * 0.45,
+            _ => 0.0,
+        };
+        let content_x = if rtl { inner_x } else { inner_x + prefix_shift };
+        let content_w = (inner_w - prefix_shift).max(1.0);
+
+        let mut flow = if heading.rule == plinth_theme::HeadingRule::LeftBar {
             match heading.align {
                 plinth_theme::HeadingAlign::Left => {
-                    let bar_w = (size * 0.18).clamp(3.0, 5.0);
+                    let bar_w = heading
+                        .rule_width
+                        .unwrap_or_else(|| (size * 0.18).clamp(3.0, 5.0));
                     let gap = (size * 0.42).round();
-                    let rtl = self.text_direction == TextDirection::Rtl;
-                    let text_x = if rtl { x } else { x + bar_w + gap };
+                    let text_x = if rtl {
+                        content_x
+                    } else {
+                        content_x + bar_w + gap
+                    };
                     let flow = self.flow(
                         inline,
                         text_x,
-                        y,
-                        (width - bar_w - gap).max(1.0),
+                        inner_y,
+                        (content_w - bar_w - gap).max(1.0),
                         para,
                         &mut out.items,
                     );
-                    let bar_top = y + size * 0.14;
+                    let bar_top = inner_y + size * 0.14;
                     let bar_h = (flow.height - size * 0.24).max(size * 0.7);
-                    let bar_x = if rtl { x + width - bar_w } else { x };
+                    let bar_x = if rtl {
+                        inner_x + inner_w - bar_w
+                    } else {
+                        inner_x
+                    };
                     out.items.push(Item::Fill {
                         rect: Rect::new(bar_x, bar_top, bar_w, bar_h),
                         color: bar_color,
                         radius: 1.5,
                     });
-                    return flow;
+                    flow
                 }
                 plinth_theme::HeadingAlign::Center => {
-                    let mut flow = self.flow(inline, x, y, width, para, &mut out.items);
-                    let bar_w = 48.0_f32.min(width);
-                    let bar_h = 2.5;
-                    let bar_x = x + (width - bar_w) / 2.0;
+                    let mut flow =
+                        self.flow(inline, content_x, inner_y, content_w, para, &mut out.items);
+                    let bar_w = 48.0_f32.min(inner_w);
+                    let bar_h = heading.rule_width.unwrap_or(2.5);
+                    let bar_x = inner_x + (inner_w - bar_w) / 2.0;
                     let gap = size * 0.28;
                     out.items.push(Item::Fill {
-                        rect: Rect::new(bar_x, y + flow.height + gap, bar_w, bar_h),
+                        rect: Rect::new(bar_x, inner_y + flow.height + gap, bar_w, bar_h),
                         color: bar_color,
-                        radius: 1.25,
+                        radius: bar_h * 0.5,
                     });
                     flow.height += gap + bar_h;
-                    return flow;
+                    flow
                 }
             }
-        }
-        let mut flow = self.flow(inline, x, y, width, para, &mut out.items);
-        let rules = match heading.rule {
-            plinth_theme::HeadingRule::None | plinth_theme::HeadingRule::LeftBar => 0,
-            plinth_theme::HeadingRule::Below => 1,
-            plinth_theme::HeadingRule::Double => 2,
+        } else {
+            let mut flow = self.flow(inline, content_x, inner_y, content_w, para, &mut out.items);
+            let rules = match heading.rule {
+                plinth_theme::HeadingRule::None | plinth_theme::HeadingRule::LeftBar => 0,
+                plinth_theme::HeadingRule::Below => 1,
+                plinth_theme::HeadingRule::Double => 2,
+            };
+            let rule_h = heading.rule_width.unwrap_or(1.0);
+            for rule in 0..rules {
+                let gap = if rule == 0 { size * 0.3 } else { 2.0 };
+                let line_y = inner_y + flow.height + gap;
+                out.items.push(Item::Fill {
+                    rect: Rect::new(inner_x, line_y, inner_w, rule_h),
+                    color: self.colors.elements.heading_rules[index].unwrap_or(self.colors.border),
+                    radius: 0.0,
+                });
+                flow.height += gap + rule_h;
+            }
+            flow
         };
-        for rule in 0..rules {
-            let gap = if rule == 0 { size * 0.3 } else { 2.0 };
-            let line_y = y + flow.height + gap;
+
+        if let Some((label, bh, bsize, tw, bw, b_bg, b_fg)) = badge_info {
+            let first_base = flow.first_baseline.unwrap_or(inner_y + size * 0.9);
+            let m = self.frame.metrics(FontKind::Mono, bsize);
+            let pill_y = first_base - size * 0.34 - bh * 0.5;
+            let pill_x = match heading.badge {
+                plinth_theme::HeadingBadge::Prefix => {
+                    let bar_off = if heading.rule == plinth_theme::HeadingRule::LeftBar
+                        && heading.align == plinth_theme::HeadingAlign::Left
+                    {
+                        let bar_w = heading
+                            .rule_width
+                            .unwrap_or_else(|| (size * 0.18).clamp(3.0, 5.0));
+                        bar_w + (size * 0.42).round()
+                    } else {
+                        0.0
+                    };
+                    if rtl {
+                        inner_x + inner_w - bw - bar_off
+                    } else {
+                        inner_x + bar_off
+                    }
+                }
+                plinth_theme::HeadingBadge::Gutter => {
+                    if rtl {
+                        x + width + base * 0.45
+                    } else {
+                        x - bw - base * 0.45
+                    }
+                }
+                plinth_theme::HeadingBadge::None => 0.0,
+            };
             out.items.push(Item::Fill {
-                rect: Rect::new(x, line_y, width, 1.0),
-                color: self.colors.elements.heading_rules[index].unwrap_or(self.colors.border),
-                radius: 0.0,
+                rect: Rect::new(pill_x, pill_y, bw, bh),
+                color: b_bg,
+                radius: heading.badge_radius,
             });
-            flow.height += gap + 1.0;
+            out.items.push(Item::Text {
+                x: pill_x + (bw - tw) * 0.5,
+                baseline: pill_y + (bh + m.ascent - m.descent) * 0.5,
+                text: label.into(),
+                font: FontKind::Mono,
+                faux: Faux::default(),
+                size: bsize,
+                color: b_fg,
+                span: None,
+            });
+        }
+
+        if has_box {
+            let total_h = flow.height + pad_y * 2.0;
+            let rect = Rect::new(x, y, width, total_h);
+            if let Some(idx) = bg_slot {
+                if let Some(bg) = box_bg {
+                    out.items[idx] = Item::Fill {
+                        rect,
+                        color: bg,
+                        radius: heading.radius,
+                    };
+                } else {
+                    out.items.remove(box_start);
+                }
+            }
+            if let Some(border) = box_border
+                && heading.border_width > 0.0
+            {
+                out.items.push(Item::path(
+                    rounded_frame(rect, heading.radius),
+                    heading.border_width,
+                    border,
+                ));
+            }
+            flow.height = total_h;
         }
         flow
     }
@@ -184,8 +324,8 @@ impl Cx<'_, '_> {
                     allow_first_line_indent: false,
                     ..env
                 },
-                0.0,
-                0.0,
+                self.style.quote_padding_x.map_or(0.0, |em| base * em),
+                self.style.quote_padding_y.map_or(0.0, |em| base * em),
             ),
         };
         let rtl = self.text_direction == TextDirection::Rtl;
@@ -355,36 +495,65 @@ impl Cx<'_, '_> {
         out: &mut Out,
     ) -> Flow {
         let base = self.base;
-        let mut b = crate::math::layout(self.frame, self.dark, tex, base, true, env.color);
-        // 比一行宽的缩小（最多缩到一半），还宽就让它超出去。
-        if b.w > width {
-            let size = base * (width / b.w).max(0.5);
-            b = crate::math::layout(self.frame, self.dark, tex, size, true, env.color);
-        }
-        let pad = base * 0.5;
-        let dx = if out.options.math_left_align {
-            x
-        } else {
-            x + ((width - b.w) / 2.0).max(0.0)
+        let math_color = self.colors.elements.math.color.unwrap_or(env.color);
+        let params = crate::math::MathParams {
+            scale: self.style.math.scale,
+            rule_thickness: self.style.math.rule_thickness,
         };
-        let baseline = y + pad + b.asc;
+        let math_bg = self.colors.elements.math.bg;
+        let math_border = self.colors.elements.math.border;
+        let has_box = math_bg.is_some() || math_border.is_some();
+        let pad_x = if has_box {
+            base * self.style.math.padding_x
+        } else {
+            0.0
+        };
+        let pad_y = base * self.style.math.padding_y;
+        let inner_w = (width - pad_x * 2.0).max(1.0);
+        let mut b = crate::math::layout_with_params(
+            self.frame, self.dark, tex, base, true, math_color, params,
+        );
+        // 比一行宽的缩小（最多缩到一半），还宽就让它超出去。
+        if b.w > inner_w {
+            let size = base * (inner_w / b.w).max(0.5);
+            b = crate::math::layout_with_params(
+                self.frame, self.dark, tex, size, true, math_color, params,
+            );
+        }
+        let height = pad_y * 2.0 + b.asc + b.desc;
+        let rect = Rect::new(x, y, width, height);
+        if let Some(bg) = math_bg {
+            out.items.push(Item::Fill {
+                rect,
+                color: bg,
+                radius: self.style.math.radius,
+            });
+        }
+        if let Some(border) = math_border
+            && self.style.math.border_width > 0.0
+        {
+            out.items.push(Item::path(
+                rounded_frame(rect, self.style.math.radius),
+                self.style.math.border_width,
+                border,
+            ));
+        }
+        let dx = if out.options.math_left_align {
+            x + pad_x
+        } else {
+            x + pad_x + ((inner_w - b.w) / 2.0).max(0.0)
+        };
+        let baseline = y + pad_y + b.asc;
         out.items
             .extend(b.items.iter().map(|item| item.moved(dx, baseline, 0)));
         // 独立数学公式不再放置点击落点 Item::Spot；改由悬停 [</>] 打开下方源码抽屉。
-        let height = pad * 2.0 + b.asc + b.desc;
         let rel_range = if env.depth == 0 && source == 0 {
             0..u32::MAX
         } else {
             let s = u32::try_from(source).unwrap_or(0);
             s..s
         };
-        self.push_source_target(
-            out,
-            Rect::new(x, y, width, height),
-            rel_range,
-            SourceBlockKind::Math,
-            Arc::from(tex),
-        );
+        self.push_source_target(out, rect, rel_range, SourceBlockKind::Math, Arc::from(tex));
         // 复制、查找时是公式的原文。
         self.text.push_str(tex);
         self.chars += tex.chars().count();
@@ -505,6 +674,14 @@ impl Cx<'_, '_> {
 
     /// 返回正文段落的样式：正文字号、不加粗、颜色取自 `env`。
     pub(super) fn body_para(&self, env: Env) -> Para {
+        let (line, letter_spacing) = if env.in_list {
+            (
+                self.style.list_line_height.unwrap_or(self.line_height),
+                self.style.list_letter_spacing,
+            )
+        } else {
+            (self.line_height, None)
+        };
         Para {
             font: FontKind::Body,
             weight: None,
@@ -512,7 +689,8 @@ impl Cx<'_, '_> {
             bold: false,
             strike: env.strike,
             color: env.color,
-            line: self.line_height,
+            line,
+            letter_spacing,
             align: Align::None,
             prose: false,
             keep_spaces: false,
@@ -552,6 +730,7 @@ impl Cx<'_, '_> {
         out: &mut Vec<Item>,
     ) {
         let base = self.base;
+        let bscale = self.style.list_bullet_size;
         let mid = baseline.map_or(top + base * 0.75, |b| b - base * 0.35);
         let cx = if rtl {
             edge + base * 0.95
@@ -567,48 +746,77 @@ impl Cx<'_, '_> {
             });
         };
         let draw_ring = |out: &mut Vec<Item>| {
-            let r = base * 0.16;
+            let r = base * 0.16 * bscale;
             out.push(Item::path(
                 vec![Stroke::Circle(cx, mid, r)],
-                (base * 0.08).max(1.0),
+                (base * 0.08 * bscale).max(1.0),
                 color,
             ));
         };
         let draw_square = |out: &mut Vec<Item>, side: f32, radius: f32| {
+            let s = side * bscale;
             out.push(Item::Fill {
-                rect: Rect::new(cx - side / 2.0, mid - side / 2.0, side, side),
+                rect: Rect::new(cx - s / 2.0, mid - s / 2.0, s, s),
                 color,
-                radius,
+                radius: radius * bscale,
             });
         };
-        match (self.style.list_bullet, env.depth) {
-            (plinth_theme::ListBullet::Twin, _) => {
-                for (offset, size, opacity) in [(-0.13, 0.23, 1.0), (0.18, 0.17, 0.65)] {
-                    let r = base * size;
-                    out.push(Item::Fill {
-                        rect: Rect::new(cx + base * offset - r, mid - r, r * 2.0, r * 2.0),
-                        color: color.alpha(color.a * opacity),
-                        radius: r,
-                    });
-                }
-            }
-            (plinth_theme::ListBullet::Disc, 0) => draw_dot(out, base * 0.17),
-            (plinth_theme::ListBullet::Disc, 1) => draw_ring(out),
-            (plinth_theme::ListBullet::Disc, _) => draw_square(out, base * 0.3, 1.0),
-            (plinth_theme::ListBullet::Dash, 0) => {
-                let w = base * 0.45;
-                let h = (base * 0.09).max(1.25);
+        let draw_dash = |out: &mut Vec<Item>| {
+            let w = base * 0.45 * bscale;
+            let h = (base * 0.09 * bscale).max(1.25);
+            out.push(Item::Fill {
+                rect: Rect::new(cx - w / 2.0, mid - h / 2.0, w, h),
+                color,
+                radius: 0.5,
+            });
+        };
+        let draw_twin = |out: &mut Vec<Item>| {
+            for (offset, size, opacity) in [(-0.13, 0.23, 1.0), (0.18, 0.17, 0.65)] {
+                let r = base * size * bscale;
                 out.push(Item::Fill {
-                    rect: Rect::new(cx - w / 2.0, mid - h / 2.0, w, h),
-                    color,
-                    radius: 0.5,
+                    rect: Rect::new(cx + base * offset * bscale - r, mid - r, r * 2.0, r * 2.0),
+                    color: color.alpha(color.a * opacity),
+                    radius: r,
                 });
             }
+        };
+        let draw_diamond = |out: &mut Vec<Item>| {
+            let r = base * 0.2 * bscale;
+            out.push(Item::polygon(
+                vec![(cx, mid - r), (cx + r, mid), (cx, mid + r), (cx - r, mid)],
+                color,
+            ));
+        };
+        let resolved = self
+            .style
+            .list_bullets
+            .map(|levels| levels[env.depth.min(2)]);
+        if let Some(kind) = resolved {
+            match kind {
+                plinth_theme::ListBullet::Disc => draw_dot(out, base * 0.17 * bscale),
+                plinth_theme::ListBullet::Ring => draw_ring(out),
+                plinth_theme::ListBullet::Square => draw_square(out, base * 0.28, 0.75),
+                plinth_theme::ListBullet::Dash => draw_dash(out),
+                plinth_theme::ListBullet::Twin => draw_twin(out),
+                plinth_theme::ListBullet::Diamond => draw_diamond(out),
+                plinth_theme::ListBullet::None => {}
+            }
+            return;
+        }
+        match (self.style.list_bullet, env.depth) {
+            (plinth_theme::ListBullet::None, _) => {}
+            (plinth_theme::ListBullet::Twin, _) => draw_twin(out),
+            (plinth_theme::ListBullet::Ring, _) => draw_ring(out),
+            (plinth_theme::ListBullet::Diamond, _) => draw_diamond(out),
+            (plinth_theme::ListBullet::Disc, 0) => draw_dot(out, base * 0.17 * bscale),
+            (plinth_theme::ListBullet::Disc, 1) => draw_ring(out),
+            (plinth_theme::ListBullet::Disc, _) => draw_square(out, base * 0.3, 1.0),
+            (plinth_theme::ListBullet::Dash, 0) => draw_dash(out),
             (plinth_theme::ListBullet::Dash, 1) => draw_ring(out),
-            (plinth_theme::ListBullet::Dash, _) => draw_dot(out, base * 0.14),
+            (plinth_theme::ListBullet::Dash, _) => draw_dot(out, base * 0.14 * bscale),
             (plinth_theme::ListBullet::Square, 0) => draw_square(out, base * 0.28, 0.75),
             (plinth_theme::ListBullet::Square, 1) => draw_ring(out),
-            (plinth_theme::ListBullet::Square, _) => draw_dot(out, base * 0.14),
+            (plinth_theme::ListBullet::Square, _) => draw_dot(out, base * 0.14 * bscale),
         }
     }
 }

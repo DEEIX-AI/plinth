@@ -38,13 +38,7 @@ fn beta_badges_follow_pages_and_sections_in_search() {
     }
 
     for (page, expected) in [
-        (
-            Appearance,
-            vec![
-                t!("settings-section-fonts"),
-                t!("settings-section-theme-files"),
-            ],
-        ),
+        (Appearance, vec![t!("settings-section-theme-files")]),
         (
             Files,
             vec![
@@ -69,7 +63,11 @@ fn beta_badges_follow_pages_and_sections_in_search() {
     }
 
     for (setting, beta) in [
-        (Setting::BodyFont, true),
+        (
+            Setting::QuickFont(crate::layout::QuickFont::BodyLatin),
+            false,
+        ),
+        (Setting::InstallTheme, true),
         (Setting::MarkdownFontSize, false),
         (Setting::DefaultLineEnding, true),
         (Setting::ConfirmDelete, false),
@@ -115,7 +113,7 @@ fn search_finds_settings_on_every_page() {
     assert_eq!(
         titles,
         [
-            "主题与排版 › 排版",
+            "外观 › 排版",
             "编辑与写作 › 源码与差异对比",
             "终端 › 布局与字体"
         ]
@@ -128,9 +126,9 @@ fn search_finds_settings_on_every_page() {
     search(&mut app, "自动存储");
     assert_eq!(app.settings.selected, Setting::AutoSave);
 
-    // 说明也参与匹配，不区分大小写：「导出」出现在主题与排版页「内容宽度」的说明中。
-    search(&mut app, "导出");
-    assert!(listed(&app).0.contains(&Setting::ContentWidth));
+    // 说明也参与匹配，不区分大小写：「目录」出现在「默认打开方式」的说明中。
+    search(&mut app, "目录");
+    assert!(listed(&app).0.contains(&Setting::ExternalFileOpen));
 
     // 有标题的组保留原标题：主题项仍在「主题」分组之下。
     search(&mut app, "主题");
@@ -140,7 +138,7 @@ fn search_finds_settings_on_every_page() {
             && rows.contains(&Setting::InstallTheme)
             && rows.contains(&Setting::ThemesDirectory)
     );
-    assert!(titles.iter().any(|title| title == "主题与排版 › 主题"));
+    assert!(titles.iter().any(|title| title == "外观 › 主题"));
 
     // 「严格模式」已作为 Markdown 页正式设置回归；已撤下的旧页文案仍不参与搜索。
     search(&mut app, "严格模式");
@@ -358,7 +356,7 @@ fn result_buttons_show_their_detail_page_and_release_keyboard_on_return() {
     app.settings.test_theme_tools = true;
     app.open_settings();
     for entry in [
-        Setting::BodyFont,
+        Setting::StatusBarSettings,
         Setting::ThemeStudio,
         Setting::ExportPresetsManager,
     ] {

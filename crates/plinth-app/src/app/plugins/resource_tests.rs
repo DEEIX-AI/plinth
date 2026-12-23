@@ -54,12 +54,12 @@ fn offline_language_switch_uses_trusted_confirmations_and_restores_the_builtin()
     app.open_path(&root);
     let draft = app.editor.workspace.as_ref().unwrap().root.join("draft.md");
     app.set_experimental_extensions(true);
-    for (index, tag) in ["ja-JP", "ko-KR", "de-DE", "fr-FR"].iter().enumerate() {
-        let language = &super::languages::AVAILABLE[index];
-        app.install_language(index);
+    for (index, &(tag, _id, name, _messages)) in super::language_tests::FIXTURES.iter().enumerate()
+    {
+        super::language_tests::install_fixture(&mut app, index);
         let (_, active) = app.extensions.active_localization().unwrap();
-        assert_eq!(active.name, language.name);
-        assert_eq!(plinth_i18n::external_locale().as_deref(), Some(*tag));
+        assert_eq!(active.name, name);
+        assert_eq!(plinth_i18n::external_locale().as_deref(), Some(tag));
         assert_eq!(plinth_i18n::trusted!("common-cancel"), "Cancel");
         assert_eq!(plinth_i18n::trusted!("plugin-install"), "Install");
         assert_ne!(plinth_i18n::t!("common-cancel"), "Cancel");
@@ -272,7 +272,7 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
         panic!("expected preview")
     };
     assert_eq!(preview.release.name, "Français");
-    assert!(preview.sample.is_some());
+    assert!(preview.sample.is_none());
     assert!(app.form_plan(dialog).enabled);
     assert!(!root.join("plinth.locale-fr-fr").exists());
     assert_eq!(plinth_i18n::external_locale(), locale);
@@ -321,4 +321,96 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
     assert_eq!(app.settings.extension_query.text(), "fran");
     assert!(!root.join("plinth.locale-fr-fr").exists());
     assert!(app.overlays.alert.is_none());
+}
+
+#[test]
+fn edit_manifest_and_resource_open_plugin_files_in_editor() {
+    use crate::layout::PluginAction::*;
+
+    let mut app = blank_app(false);
+    let root = extensions_dir().unwrap();
+
+    let good = root.join("paper.styled");
+    fs::create_dir_all(&good).unwrap();
+    fs::write(
+        good.join("plugin.json"),
+        r#"{
+            "id":"paper.styled","name":"Styled","version":"1.0.0","winc":">=0.3.0",
+            "contributes":{"themes":["theme.toml"]}
+        }"#,
+    )
+    .unwrap();
+    fs::write(
+        good.join("theme.toml"),
+        r##"
+schema_version = 1
+id = "paper.styled"
+name = "Styled"
+version = "1.0.0"
+color_scheme = "light"
+
+[palette]
+frame = "#f5f5f5"
+card = "#ffffff"
+text = "#1f2328"
+text_muted = "#59636e"
+accent = "#0969da"
+"##,
+    )
+    .unwrap();
+
+    let broken = root.join("paper.broken");
+    fs::create_dir_all(&broken).unwrap();
+    fs::write(broken.join("plugin.json"), "{ invalid json").unwrap();
+
+    app.set_experimental_extensions(true);
+    app.open_settings_page(Some(SettingsPage::Extensions));
+    let broken_idx = app
+        .extensions
+        .entries
+        .iter()
+        .position(|e| e.id == "paper.broken")
+        .unwrap();
+    let good_idx = app
+        .extensions
+        .entries
+        .iter()
+        .position(|e| e.id == "paper.styled")
+        .unwrap();
+    assert!(!app.extensions.entries[broken_idx].is_valid());
+    assert!(app.extensions.entries[good_idx].is_valid());
+    assert_eq!(
+        app.extensions.entries[good_idx].primary_resource.as_deref(),
+        Some("theme.toml")
+    );
+
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+    let has_action = |app: &crate::app::App, idx: usize, action| {
+        app.extension_item_menu_entries(idx).into_iter().any(|entry| {
+            matches!(entry, MenuEntry::Item(MenuCommand::ExtensionItemAction(a), true) if a == action)
+        })
+    };
+    assert!(has_action(&app, broken_idx, EditManifest(broken_idx)));
+    assert!(!has_action(&app, broken_idx, EditResource(broken_idx)));
+    assert!(has_action(&app, good_idx, EditManifest(good_idx)));
+    assert!(has_action(&app, good_idx, EditResource(good_idx)));
+
+    app.manage_plugin(EditManifest(broken_idx));
+    assert!(!app.settings.open);
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        plinth_config::files::canonicalize(broken.join("plugin.json"))
+            .ok()
+            .as_deref()
+    );
+
+    app.open_settings_page(Some(SettingsPage::Extensions));
+    app.manage_plugin(EditResource(good_idx));
+    assert!(!app.settings.open);
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        plinth_config::files::canonicalize(good.join("theme.toml"))
+            .ok()
+            .as_deref()
+    );
 }

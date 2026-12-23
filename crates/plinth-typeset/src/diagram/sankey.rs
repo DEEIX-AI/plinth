@@ -4,7 +4,7 @@ use plinth_markdown::mermaid::Sankey;
 use plinth_render::{Color, Rect, Stroke};
 
 use super::super::{Cx, Item};
-use super::{Label, Look, bounds, mix, palette};
+use super::{Label, Look, bounds, mix};
 
 /// 桑基图每一条流向曲线切成多少段凸四边形（梯形）。
 const RIBBON_STEPS: usize = 20;
@@ -98,7 +98,7 @@ impl Cx<'_, '_> {
             let (y1_top, y1_bot) = dst_slots[idx];
             let x0 = node_rect[link.source].right();
             let x1 = node_rect[link.target].x;
-            let base = palette(link.source);
+            let base = look.palette(link.source);
             let ribbon = mix(look.label_bg, base, if look.dark { 0.42 } else { 0.34 });
             draw_sankey_ribbon(x0, (y0_top, y0_bot), x1, (y1_top, y1_bot), ribbon, out);
         }
@@ -114,7 +114,7 @@ impl Cx<'_, '_> {
             .collect();
 
         for (i, rect) in node_rect.iter().enumerate() {
-            let color = palette(i);
+            let color = look.palette(i);
             out.push(Item::Fill {
                 rect: *rect,
                 color,

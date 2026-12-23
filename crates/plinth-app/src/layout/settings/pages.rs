@@ -37,6 +37,9 @@ pub struct Modules {
     pub theme_tools: bool,
     pub(crate) theme_colorways: [Option<themes::ColorwayStrip>; 2],
     pub theme_rhythms: bool,
+    pub theme_groups: [Option<bool>; 8],
+    pub editable_theme: bool,
+    pub sidebar_vibrancy: bool,
     pub icon_packs: bool,
     pub extensions: bool,
     pub updates: bool,
@@ -151,7 +154,7 @@ impl SettingsPage {
         }
         if matches!(self, Self::Appearance | Self::Interface) {
             for section in &mut sections {
-                if modules.icon_packs {
+                if modules.icon_packs || (modules.extensions && cfg!(not(target_arch = "wasm32"))) {
                     if let Some(setting) =
                         section.items.iter_mut().find(|s| **s == Setting::FileIcons)
                     {
@@ -164,12 +167,14 @@ impl SettingsPage {
                 }
                 section.items.retain(|setting| match setting {
                     Setting::ThemeStudio => modules.theme_tools,
+                    Setting::HeadingFont => false,
                     Setting::ThemePalette { dark } => {
                         modules.theme_colorways[*dark as usize].is_some()
                     }
                     Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
                         modules.theme_rhythms
                     }
+                    Setting::SidebarTransparency => modules.sidebar_vibrancy,
                     _ => true,
                 });
             }
@@ -215,64 +220,74 @@ impl SettingsPage {
                     sections.push(group(t!("settings-section-os"), os));
                 }
 
-                sections.push(group(
-                    t!("settings-section-advanced"),
-                    vec![
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::TerminalModule,
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::DeveloperMode,
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::MarkdownLayoutGuides,
-                        Setting::ResetWarnings,
-                        Setting::CopyDiagnostics,
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::OpenLogsDirectory,
-                    ],
-                ));
+                sections.push(group(None, vec![Setting::AdvancedSettings]));
                 sections
             }
-            SettingsPage::Appearance => vec![
-                group(
-                    t!("settings-section-theme"),
-                    vec![
-                        Setting::Theme,
-                        Setting::LightTheme,
-                        Setting::ThemePalette { dark: false },
-                        Setting::DarkTheme,
-                        Setting::ThemePalette { dark: true },
-                        Setting::ThemeStudio,
-                    ],
-                ),
-                beta_group(
-                    t!("settings-section-fonts"),
-                    vec![
-                        Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm),
-                        Setting::UiFont,
-                        Setting::BodyFont,
-                        Setting::HeadingFont,
-                        Setting::CodeFont,
-                    ],
-                ),
-                group(
-                    t!("settings-section-typography"),
-                    vec![
-                        Setting::MarkdownFontSize,
-                        Setting::LineHeight,
-                        Setting::ParagraphSpacing,
-                        Setting::FirstLineIndent,
-                        Setting::LetterSpacing,
-                        Setting::ContentWidth,
-                        Setting::TextDirection,
-                        Setting::MarkdownLineNumbers,
-                    ],
-                ),
+            SettingsPage::Appearance => {
+                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+                let mut theme = vec![
+                    Setting::Theme,
+                    Setting::LightTheme,
+                    Setting::ThemePalette { dark: false },
+                    Setting::DarkTheme,
+                    Setting::ThemePalette { dark: true },
+                    Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm),
+                    Setting::ThemeStudio,
+                ];
                 #[cfg(not(target_arch = "wasm32"))]
-                beta_group(
-                    t!("settings-section-theme-files"),
-                    vec![Setting::InstallTheme, Setting::ThemesDirectory],
-                ),
-            ],
+                if macos {
+                    theme.extend([Setting::SidebarVibrancy, Setting::SidebarTransparency]);
+                }
+                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+                let mut icons = vec![Setting::IconStyle];
+                #[cfg(not(target_arch = "wasm32"))]
+                if macos {
+                    icons.push(Setting::FileIcons);
+                }
+                vec![
+                    group(t!("settings-section-theme"), theme),
+                    group(t!("settings-section-icons"), icons),
+                    group(
+                        t!("settings-ui-font"),
+                        vec![
+                            Setting::QuickFont(QuickFont::UiLatin),
+                            Setting::QuickFont(QuickFont::UiCjk),
+                        ],
+                    ),
+                    group(
+                        t!("settings-body-font"),
+                        vec![
+                            Setting::QuickFont(QuickFont::BodyLatin),
+                            Setting::QuickFont(QuickFont::BodyCjk),
+                        ],
+                    ),
+                    group(
+                        t!("settings-code-font"),
+                        vec![
+                            Setting::QuickFont(QuickFont::CodeLatin),
+                            Setting::QuickFont(QuickFont::CodeCjk),
+                        ],
+                    ),
+                    group(
+                        t!("settings-section-typography"),
+                        vec![
+                            Setting::MarkdownFontSize,
+                            Setting::LineHeight,
+                            Setting::ParagraphSpacing,
+                            Setting::FirstLineIndent,
+                            Setting::LetterSpacing,
+                            Setting::ContentWidth,
+                            Setting::TextDirection,
+                            Setting::MarkdownLineNumbers,
+                        ],
+                    ),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    beta_group(
+                        t!("settings-section-theme-files"),
+                        vec![Setting::InstallTheme, Setting::ThemesDirectory],
+                    ),
+                ]
+            }
             SettingsPage::Interface => {
                 #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
                 let mut window = vec![
@@ -282,35 +297,19 @@ impl SettingsPage {
                     Setting::SidebarSurface,
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
-                if macos {
-                    window.extend([Setting::SidebarVibrancy, Setting::SidebarTransparency]);
-                } else {
+                if !macos {
                     window.push(Setting::AppMenuButton);
-                }
-                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-                let mut tabs_icons =
-                    vec![Setting::TabBarMode, Setting::TabStyle, Setting::IconStyle];
-                #[cfg(not(target_arch = "wasm32"))]
-                if macos {
-                    tabs_icons.push(Setting::FileIcons);
                 }
                 vec![
                     group(t!("settings-section-interface"), window),
-                    group(t!("settings-section-tabs-icons"), tabs_icons),
                     group(
-                        t!("settings-section-status-bar"),
+                        t!("settings-section-tabs"),
                         vec![
-                            Setting::StatusBarMode,
-                            Setting::WordCountUnit,
-                            Setting::StatusBarReadTime,
-                            Setting::StatusBarAutoFade,
+                            Setting::TabBarMode,
+                            Setting::TabStyle,
+                            Setting::StatusBarSettings,
+                            Setting::MotionSettings,
                         ],
-                    ),
-                    group(
-                        t!("settings-section-motion"),
-                        std::iter::once(Setting::UiAnimations)
-                            .chain(plinth_config::Motion::ALL.map(Setting::Motion))
-                            .collect(),
                     ),
                 ]
             }
@@ -371,7 +370,6 @@ impl SettingsPage {
                 group(
                     t!("settings-section-source-diff"),
                     vec![
-                        Setting::EditorFont,
                         Setting::EditorSize,
                         Setting::TabWidth,
                         Setting::LineNumbers,
@@ -666,6 +664,36 @@ impl SettingsPage {
 /// 返回下钻二级设置页的分组布局；非二级入口时返回空列表。
 pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
     match entry {
+        Setting::StatusBarSettings => vec![group(
+            t!("settings-section-status-bar"),
+            vec![
+                Setting::StatusBarMode,
+                Setting::WordCountUnit,
+                Setting::StatusBarReadTime,
+                Setting::StatusBarAutoFade,
+            ],
+        )],
+        Setting::MotionSettings => vec![group(
+            t!("settings-section-motion"),
+            std::iter::once(Setting::UiAnimations)
+                .chain(plinth_config::Motion::ALL.map(Setting::Motion))
+                .collect(),
+        )],
+        Setting::AdvancedSettings => vec![group(
+            t!("settings-section-advanced"),
+            vec![
+                #[cfg(not(target_arch = "wasm32"))]
+                Setting::TerminalModule,
+                #[cfg(not(target_arch = "wasm32"))]
+                Setting::DeveloperMode,
+                #[cfg(not(target_arch = "wasm32"))]
+                Setting::MarkdownLayoutGuides,
+                Setting::ResetWarnings,
+                Setting::CopyDiagnostics,
+                #[cfg(not(target_arch = "wasm32"))]
+                Setting::OpenLogsDirectory,
+            ],
+        )],
         Setting::ImageLocation => {
             let mut items: Vec<_> = plinth_editor::paste::ImageLocation::ALL
                 .into_iter()
@@ -815,6 +843,18 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
         } else {
             page.visible_sections(modules)
         };
+        if page == SettingsPage::General {
+            for section in subpage_sections(Setting::AdvancedSettings) {
+                sections.push(section);
+            }
+        }
+        if page == SettingsPage::Interface {
+            for entry in [Setting::StatusBarSettings, Setting::MotionSettings] {
+                for section in subpage_sections(entry) {
+                    sections.push(section);
+                }
+            }
+        }
         if page == SettingsPage::Images {
             for entry in [Setting::ImageLocation, Setting::ImageDetails] {
                 let items = subpage_sections(entry)
@@ -900,12 +940,12 @@ mod tests {
 
     #[test]
     fn file_icons_setting_is_only_shown_on_macos() {
-        let macos_items: Vec<Setting> = SettingsPage::Interface
+        let macos_items: Vec<Setting> = SettingsPage::Appearance
             .sections_for_platform(true)
             .into_iter()
             .flat_map(|s| s.items)
             .collect();
-        let other_items: Vec<Setting> = SettingsPage::Interface
+        let other_items: Vec<Setting> = SettingsPage::Appearance
             .sections_for_platform(false)
             .into_iter()
             .flat_map(|s| s.items)
@@ -924,6 +964,9 @@ mod tests {
             theme_tools: false,
             theme_colorways: [None, None],
             theme_rhythms: false,
+            theme_groups: [None; 8],
+            editable_theme: false,
+            sidebar_vibrancy: false,
             icon_packs: false,
             extensions: false,
             updates: true,

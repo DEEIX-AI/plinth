@@ -247,6 +247,28 @@ impl App {
             self.set_cursor_icon(icon);
             return;
         }
+        // 窗口内的弹出菜单位于最上层：搜索栏显示文本光标，可选项与按钮显示手形，其余位置显示箭头，
+        // 避免底层设置控件或编辑器漏出指针样式。
+        if let Some(popup) = self.popup() {
+            let icon = match popup.hit(x, y) {
+                Some((level, row)) => {
+                    if popup.levels[level].hits.at(x, y).is_some() {
+                        CursorIcon::Pointer
+                    } else if let Some(row) = row {
+                        match popup.levels[level].rows.get(row) {
+                            Some(crate::app::PopupRow::Query(_)) => CursorIcon::Text,
+                            Some(r) if r.selectable() => CursorIcon::Pointer,
+                            _ => CursorIcon::Default,
+                        }
+                    } else {
+                        CursorIcon::Default
+                    }
+                }
+                None => CursorIcon::Default,
+            };
+            self.set_cursor_icon(icon);
+            return;
+        }
         // 位于全屏查看的图片上时，工具栏按钮处显示手形指针，其余位置显示表示可拖动的抓手指针；
         // 正在拖动外部部件（如侧栏分隔条）跨越查看区域时保留原拖动光标。
         if let Some(view) = &self.preview.markdown.diagram
@@ -332,11 +354,15 @@ impl App {
                 }
                 Some(
                     SettingsPart::Close
+                    | SettingsPart::EditActiveTheme
                     | SettingsPart::Preview(_)
                     | SettingsPart::SubpageBack
                     | SettingsPart::SearchClear
                     | SettingsPart::KeySearchClear
                     | SettingsPart::Page(_)
+                    | SettingsPart::NavToggle(_)
+                    | SettingsPart::NavSection(..)
+                    | SettingsPart::About(_)
                     | SettingsPart::Result(_)
                     | SettingsPart::Switch(_)
                     | SettingsPart::StatusBarReset
@@ -346,7 +372,7 @@ impl App {
                     | SettingsPart::Field(_)
                     | SettingsPart::Segment(..)
                     | SettingsPart::SidebarTransparency
-                    | SettingsPart::SidebarTransparencyReset
+                    | SettingsPart::Slider(_)
                     | SettingsPart::Decrease(_)
                     | SettingsPart::Increase(_)
                     | SettingsPart::Copy(_)

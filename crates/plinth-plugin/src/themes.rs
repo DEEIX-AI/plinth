@@ -2,7 +2,10 @@
 use plinth_config::{Json, plugin::Plugin};
 use plinth_theme::{Palette, Rgba, Scheme, Theme};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 fn parse_color(text: &str) -> Option<Rgba> {
     let digits = text.strip_prefix('#')?;
     if !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
@@ -30,20 +33,29 @@ pub(super) fn load(
     root: &Path,
     manifest: &Plugin,
     warnings: &mut Vec<String>,
-) -> Result<Vec<Theme>, String> {
+) -> Result<(Vec<Theme>, BTreeMap<String, PathBuf>), String> {
     let mut themes = Vec::new();
+    let mut theme_sources = BTreeMap::new();
     let mut seen = std::collections::BTreeSet::new();
     for relative in &manifest.themes {
         let path = relative.to_str().ok_or("invalid theme path")?;
         if !seen.insert(relative) {
             continue;
         }
-        let source = super::text(root, path, super::MANIFEST_MAX_BYTES)?;
+        let mut toml_source = None;
         let mut theme = if relative.extension().is_some_and(|ext| ext == "toml") {
-            plinth_theme::parse_manifest(&source)
-                .and_then(plinth_theme::resolve_theme)
-                .map_err(|e| format!("{path}: {e}"))?
+            let file_path = plinth_ext::validate::resolve_safe_file(root, path)?;
+            let (loaded, diagnostics) = plinth_theme::load_file_in_dir(&file_path, root);
+            warnings.extend(
+                diagnostics
+                    .warnings
+                    .into_iter()
+                    .map(|warning| format!("{path}: {warning}")),
+            );
+            toml_source = Some(file_path);
+            loaded.ok_or_else(|| format!("{path}: {}", diagnostics.errors.join("; ")))?
         } else {
+            let source = super::text(root, path, super::MANIFEST_MAX_BYTES)?;
             let (json, _) = Json::parse_jsonc(&source)
                 .filter(|(j, _)| j.as_object().is_some())
                 .ok_or_else(|| format!("{path}: expected theme object"))?;
@@ -114,7 +126,29 @@ pub(super) fn load(
         // 主题标识仅随插件 ID 与清单相对路径变化，改名、换色和移动安装目录不影响选择。
         let hash = Sha256::digest(format!("{}\0{}", manifest.id, path.replace('\\', "/")));
         theme.meta.id = format!("plugin.{}", &format!("{hash:x}")[..32]);
+        if let Some(file_path) = toml_source {
+            theme_sources.insert(theme.meta.id.clone(), file_path);
+        }
         themes.push(theme);
     }
-    Ok(themes)
+    Ok((themes, theme_sources))
+}
+
+pub(super) fn load_overlays(
+    root: &Path,
+    manifest: &Plugin,
+) -> Result<Vec<plinth_theme::StyleOverlay>, String> {
+    let mut overlays = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for relative in &manifest.style_overlays {
+        let path = relative.to_str().ok_or("invalid style overlay path")?;
+        if !seen.insert(relative) {
+            continue;
+        }
+        let source = super::text(root, path, super::MANIFEST_MAX_BYTES)?;
+        let overlay =
+            plinth_theme::parse_style_overlay(&source).map_err(|e| format!("{path}: {e}"))?;
+        overlays.push(overlay);
+    }
+    Ok(overlays)
 }

@@ -52,7 +52,7 @@ fn draw_search_bar(
     let hovered = |button| app.shell_hovered(parts.rect(button), bar);
     let expanded = parts.replace_field.w > 0.0;
     let can_replace = app.can_replace();
-    draw_text_toolbar(frame, p, bar, RADIUS_BAR);
+    draw_text_toolbar(frame, p, bar, p.bar_radius);
 
     draw_toolbar_button(
         frame,
@@ -398,7 +398,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         let app_mut = &mut *app;
         let p = &app_mut.palette;
 
-        draw_card(frame, p, rect, RADIUS_BAR, p.popup_bg);
+        draw_card(frame, p, rect, p.bar_radius, p.popup_bg);
 
         // 输入框一行：左侧是放大镜，中间是输入区，右侧显示条目总数。放大镜与下方各行的文件
         // 图标处于同一条竖直轴线上。

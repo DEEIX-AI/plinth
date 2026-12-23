@@ -216,10 +216,8 @@ fn script_commands_find_the_checkout_and_preserve_arguments_and_status() {
     let help = run(&["check-data-compat", "--help"]);
     assert!(help.status.success(), "{help:?}");
     assert!(String::from_utf8_lossy(&help.stdout).contains("--staged"));
-    let checked = run(&["language-packs", "check"]);
-    assert!(checked.status.success(), "{checked:?}");
-    let missing = run(&["language-packs", "check", "--dist", "missing catalog"]);
-    assert_eq!(missing.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("missing catalog"));
+    let invalid = run(&["check-data-compat", "--from", "missing tag"]);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("missing tag"));
     assert_eq!(run(&["markdown", "--unknown"]).status.code(), Some(2));
 }

@@ -8,7 +8,7 @@ use plinth_render::{Rect, Stroke};
 
 use super::super::math::polyline;
 use super::super::{Cx, Item};
-use super::{EDGE_WIDTH, Label, Look, NODE_RADIUS, bounds, closed, dashed, outline};
+use super::{Label, Look, bounds, closed, dashed, outline};
 
 /// 方框内文字左右的边距与字号之比。
 const PAD_X: f32 = 0.8;
@@ -91,7 +91,7 @@ impl Cx<'_, '_> {
             } else {
                 polyline(&line)
             };
-            out.push(Item::path(strokes, EDGE_WIDTH, look.line));
+            out.push(Item::path(strokes, look.edge_width, look.line));
             out.append(&mut marks);
             let [from, to] = &cards[k];
             cx.near_end(from, points[0], points[1], s, out);
@@ -200,7 +200,7 @@ impl Cx<'_, '_> {
             } else {
                 dashed(points, s * 0.3, s * 0.25)
             };
-            out.push(Item::path(strokes, EDGE_WIDTH, look.line));
+            out.push(Item::path(strokes, look.edge_width, look.line));
             let n = points.len();
             let len = s * 1.1;
             er_end(link.from_card, points[0], points[1], len, look, out);
@@ -275,16 +275,16 @@ fn frame(r: Rect, head: f32, cuts: &[f32], look: Look, out: &mut Vec<Item>) {
     out.push(Item::Fill {
         rect: r,
         color: look.fill,
-        radius: NODE_RADIUS,
+        radius: look.node_radius,
     });
     let head_rect = Rect::new(r.x, r.y, r.w, head.min(r.h));
-    let bottom = if head >= r.h { NODE_RADIUS } else { 0.0 };
+    let bottom = if head >= r.h { look.node_radius } else { 0.0 };
     out.push(Item::Corners {
         rect: head_rect,
         color: look.head,
-        radii: [NODE_RADIUS, NODE_RADIUS, bottom, bottom],
+        radii: [look.node_radius, look.node_radius, bottom, bottom],
     });
-    let mut strokes = outline(r, NODE_RADIUS);
+    let mut strokes = outline(r, look.node_radius);
     for &y in cuts {
         strokes.push(Stroke::Line(r.x, r.y + y, r.right(), r.y + y));
     }
@@ -341,7 +341,7 @@ fn uml_end(
     };
     let hollow = |points: Vec<(f32, f32)>, out: &mut Vec<Item>| {
         out.push(Item::polygon(points.clone(), look.label_bg));
-        out.push(Item::path(closed(&points), EDGE_WIDTH, look.line));
+        out.push(Item::path(closed(&points), look.edge_width, look.line));
     };
     match end {
         End::None => tip,
@@ -365,7 +365,7 @@ fn uml_end(
                     Stroke::Line(a.0, a.1, tip.0, tip.1),
                     Stroke::Line(tip.0, tip.1, b.0, b.1),
                 ],
-                EDGE_WIDTH,
+                look.edge_width,
                 look.line,
             ));
             tip
@@ -380,7 +380,7 @@ fn uml_end(
             });
             out.push(Item::path(
                 vec![Stroke::Circle(c.0, c.1, r)],
-                EDGE_WIDTH,
+                look.edge_width,
                 look.line,
             ));
             at(0.6, 0.0)
@@ -431,7 +431,7 @@ fn er_end(
         }
         Card::ZeroOrOne | Card::ZeroOrMore => Some(at(far + 0.2, 0.0)),
     };
-    out.push(Item::path(strokes, EDGE_WIDTH, look.line));
+    out.push(Item::path(strokes, look.edge_width, look.line));
     if let Some(c) = ring {
         let r = len * 0.2;
         out.push(Item::Fill {
@@ -441,7 +441,7 @@ fn er_end(
         });
         out.push(Item::path(
             vec![Stroke::Circle(c.0, c.1, r)],
-            EDGE_WIDTH,
+            look.edge_width,
             look.line,
         ));
     }

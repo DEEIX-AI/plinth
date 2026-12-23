@@ -267,6 +267,8 @@ pub struct ThemeDraft {
     pub layout: crate::ThemeLayout,
     /// 当前外观的渐变底板。
     pub backdrop: Option<crate::Backdrop>,
+    /// 当前外观的背景图片或纹理。
+    pub backdrop_image: Option<crate::BackdropImage>,
     // 最多一层。只交换两套色值，排版、布局和元数据始终取当前草稿。
     alternate: Option<Box<Self>>,
 
@@ -324,6 +326,8 @@ pub struct ThemeDraft {
     pub mono_cjk_font: Vec<String>,
     /// 强调字体链。
     pub emphasis_font: Vec<String>,
+    /// 数学公式字体链。
+    pub math_font: Vec<String>,
     /// 正文基准字号（逻辑像素）。
     pub font_size: Option<f32>,
     /// 正文行高倍数。
@@ -374,6 +378,12 @@ pub struct ThemeDraft {
     pub alerts: [Option<String>; 5],
     /// 随包分发的字体文件声明。
     pub bundled_fonts: Vec<BundledFontDraft>,
+    /// 扩展语法条目（粗体、斜体及额外 12 个词法类），不干扰工作室基础 9 色表。
+    syntax_styles: crate::SyntaxOverrides,
+    /// M1 新增排版几何参数的无损透传。
+    extra_style: TypesetStyle,
+    /// M1 新增元素颜色的无损透传。
+    extra_colors: crate::DocColors,
 }
 
 /// 将颜色格式化为 `#RRGGBB`（不透明）或 `#RRGGBBAA`（半透明）。
@@ -540,6 +550,7 @@ impl ThemeDraft {
             dark: actual_dark,
             layout: Default::default(),
             backdrop: None,
+            backdrop_image: None,
             alternate: None,
             frame: format_color(p.frame_bg),
             card: format_color(p.editor_bg),
@@ -575,6 +586,7 @@ impl ThemeDraft {
             mono_font: theme.fonts.mono.clone(),
             mono_cjk_font: theme.fonts.mono_cjk.clone(),
             emphasis_font: theme.fonts.emphasis.clone(),
+            math_font: theme.fonts.math.clone(),
             font_size: s.font_size,
             line_height: Some(s.line_height),
             letter_spacing: Some(s.letter_spacing),
@@ -653,6 +665,9 @@ impl ThemeDraft {
             },
             alerts: c.alerts.map(opt_color),
             bundled_fonts: Vec::new(),
+            syntax_styles: variant.syntax_overrides,
+            extra_style: *s,
+            extra_colors: *c,
         }
     }
 
@@ -667,6 +682,7 @@ impl ThemeDraft {
             draft.layout = theme.layout;
             if let Some(v) = theme.variant(draft.dark) {
                 draft.backdrop = v.backdrop;
+                draft.backdrop_image.clone_from(&v.backdrop_image);
                 if let Some(source) = &v.overrides {
                     draft.chrome.clone_from(&source.chrome);
                     draft.tinted_tab = source.tinted_tab;
@@ -707,7 +723,13 @@ impl ThemeDraft {
         let read = |dark| -> Result<Self, ManifestError> {
             let mut draft = Self::from_manifest(parse_manifest(source)?, dark)?;
             draft.layout = resolved.layout;
-            draft.backdrop = resolved.variant(draft.dark).and_then(|v| v.backdrop);
+            if let Some(v) = resolved.variant(draft.dark) {
+                draft.backdrop = v.backdrop;
+                draft.backdrop_image.clone_from(&v.backdrop_image);
+                draft.syntax_styles = v.syntax_overrides;
+                draft.extra_style = v.style;
+                draft.extra_colors = v.colors;
+            }
             Ok(draft)
         };
         let mut draft = read(dark)?;
@@ -738,6 +760,7 @@ impl ThemeDraft {
         swap_colors!(
             dark,
             backdrop,
+            backdrop_image,
             frame,
             card,
             text,
@@ -776,6 +799,8 @@ impl ThemeDraft {
             em.color,
             mark,
             alerts,
+            syntax_styles,
+            extra_colors,
         );
         for (active, inactive) in self.headings.iter_mut().zip(&mut other.headings) {
             std::mem::swap(&mut active.color, &mut inactive.color);
@@ -794,7 +819,7 @@ impl ThemeDraft {
             bool,
             RawPalette,
             Option<BTreeMap<String, String>>,
-            Option<BTreeMap<String, String>>,
+            Option<BTreeMap<String, crate::manifest::RawSyntaxEntry>>,
             Option<[String; 16]>,
             BTreeMap<String, Table>,
         );
@@ -816,6 +841,15 @@ impl ThemeDraft {
                     ));
                 }
             };
+        let raw_syntax = syntax.unwrap_or_default();
+        let mut syntax_plain = BTreeMap::new();
+        for (k, entry) in &raw_syntax {
+            if let crate::manifest::RawSyntaxEntry::Color(c) = entry {
+                syntax_plain.insert(k.clone(), c.clone());
+            } else if let crate::manifest::RawSyntaxEntry::Styled { color: Some(c), .. } = entry {
+                syntax_plain.insert(k.clone(), c.clone());
+            }
+        }
 
         let mut merged_elements = m.elements;
         for (section, table) in variant_elements {
@@ -841,6 +875,7 @@ impl ThemeDraft {
             dark: actual_dark,
             layout: Default::default(),
             backdrop: None,
+            backdrop_image: None,
             alternate: None,
             frame: palette.frame,
             card: palette.card,
@@ -857,7 +892,7 @@ impl ThemeDraft {
             gutter: palette.gutter,
             git: palette.git,
             chrome: chrome.unwrap_or_default(),
-            syntax: syntax.unwrap_or_default(),
+            syntax: syntax_plain,
             ansi,
             ui_font: merge_list(
                 t.ui_latin_font,
@@ -900,6 +935,12 @@ impl ThemeDraft {
                 t.emphasis_font,
                 "typography.emphasis_font",
             )?,
+            math_font: merge_list(
+                t.math_latin_font,
+                t.math_font,
+                "typography.math_latin_font",
+                "typography.math_font",
+            )?,
             font_size: t.font_size,
             line_height: t.line_height,
             letter_spacing: t.letter_spacing,
@@ -936,6 +977,9 @@ impl ThemeDraft {
                     license: f.license,
                 })
                 .collect(),
+            syntax_styles: crate::SyntaxOverrides::default(),
+            extra_style: TypesetStyle::BUILTIN,
+            extra_colors: crate::DocColors::default(),
         };
 
         draft.read_elements(&merged_elements);

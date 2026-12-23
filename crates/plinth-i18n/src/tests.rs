@@ -206,44 +206,7 @@ mod calls;
 fn source_calls_match_the_catalog() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let catalog: Messages = messages(Locale::SOURCE).into_values().flatten().collect();
-    let (used, translatable) = calls::check(crates, &catalog);
-    let dir = crates.join("plinth-app/language-packs");
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let folder = entry.unwrap().path();
-        let path = folder.join("ui/main.ftl");
-        if !path.is_file() {
-            continue;
-        }
-        let source = std::fs::read_to_string(&path).unwrap();
-        let tag = folder.file_name().unwrap().to_str().unwrap();
-        let (bundle, coverage) =
-            language_pack::checked_bundle(tag, &[("ui/main.ftl", &source)]).unwrap();
-        assert!(coverage.unknown.is_empty(), "{tag}: {:?}", coverage.unknown);
-        let resource = fluent_syntax::parser::parse(source.as_str()).unwrap();
-        let mut referenced = BTreeSet::new();
-        for entry in &resource.body {
-            if let ast::Entry::Message(msg) = entry
-                && let Some(value) = &msg.value
-            {
-                pattern_references(value, &mut referenced);
-            }
-        }
-        for entry in resource.body {
-            if let ast::Entry::Message(msg) = entry {
-                let id = msg.id.name;
-                if language_pack::RETIRED_MESSAGES.contains(&id) {
-                    assert!(!catalog.contains_key(id));
-                    continue;
-                }
-                assert_formats(&bundle, tag, id, &catalog[id]);
-                assert!(
-                    translatable.contains(id) || referenced.contains(id),
-                    "{}: unused external message {id}",
-                    path.display()
-                );
-            }
-        }
-    }
+    let (used, _translatable) = calls::check(crates, &catalog);
     // 只在其他消息中引用的（如各系统叫法不同的 `common-trash`）也算用到。
     let referenced = referenced_messages();
     let unused: Vec<_> = catalog

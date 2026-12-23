@@ -394,7 +394,22 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             .preview(app.settings.preview.as_ref().unwrap().setting)
             .unwrap(),
         SettingsPart::Close => layout.close,
+        SettingsPart::EditActiveTheme => layout.edit_theme.unwrap(),
         SettingsPart::SubpageBack => layout.subpage_back.unwrap(),
+        SettingsPart::About(action) => layout
+            .about_layout
+            .as_ref()
+            .unwrap()
+            .action_rect(action)
+            .unwrap(),
+        SettingsPart::NavSection(page, idx) => {
+            layout
+                .nav_sections
+                .iter()
+                .find(|(p, i, _, _)| *p == page && *i == idx)
+                .unwrap()
+                .3
+        }
         SettingsPart::FontChainReset => layout.font_subpage_layout.as_ref().unwrap().reset_button,
         SettingsPart::TypographyReset => layout.typography_reset.unwrap(),
         SettingsPart::MotionReset => layout.motion_reset.unwrap(),
@@ -465,6 +480,10 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         }
         SettingsPart::SearchField => layout.search,
         SettingsPart::Page(page) => layout.pages.iter().find(|(p, _)| *p == page).unwrap().1,
+        SettingsPart::NavToggle(page) => {
+            let r = layout.pages.iter().find(|(p, _)| *p == page).unwrap().1;
+            Rect::new(r.x, r.y, 22.0, r.h)
+        }
         SettingsPart::Result(setting) => {
             let row = layout.row(setting).unwrap().row;
             Rect::new(row.x, row.y, crate::theme::SETTINGS_INSET, row.h)
@@ -478,6 +497,8 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
                     .find(|(_, p)| *p == part)
                     .unwrap()
                     .0
+            } else if matches!(part, SettingsPart::Field(_)) && s.is_typography_slider() {
+                crate::layout::TickSliderParts::new(layout.row(s).unwrap().control).value
             } else {
                 layout.row(s).unwrap().control
             }
@@ -498,15 +519,14 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             crate::layout::font_menu_button(layout.row(s).unwrap().control)
         }
         SettingsPart::SearchClear => layout.search_clear.unwrap(),
-        SettingsPart::SidebarTransparency | SettingsPart::SidebarTransparencyReset => {
-            let slider = crate::layout::SliderParts::new(
+        SettingsPart::SidebarTransparency => {
+            crate::layout::SliderParts::new(
                 layout.row(Setting::SidebarTransparency).unwrap().control,
-            );
-            if part == SettingsPart::SidebarTransparency {
-                slider.track
-            } else {
-                slider.reset
-            }
+            )
+            .track
+        }
+        SettingsPart::Slider(s) => {
+            crate::layout::TickSliderParts::new(layout.row(s).unwrap().control).track
         }
         SettingsPart::Decrease(s) => StepperParts::new(layout.row(s).unwrap().control).minus,
         SettingsPart::Increase(s) => StepperParts::new(layout.row(s).unwrap().control).plus,
@@ -595,7 +615,7 @@ pub(super) fn click(app: &mut App, (x, y): (f32, f32)) {
 ///
 /// zlib 流只使用存储块（stored block，每块最多 `0xffff` 字节），无需压缩库；截图文件体积因此较大，
 /// 但测试场景可以接受。
-fn write_png(path: &Path, image: &Image) -> std::io::Result<()> {
+pub(crate) fn write_png(path: &Path, image: &Image) -> std::io::Result<()> {
     let (w, h) = (image.width as usize, image.height as usize);
     let mut raw = Vec::with_capacity((w * 4 + 1) * h);
 

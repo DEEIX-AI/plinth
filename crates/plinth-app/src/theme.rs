@@ -31,6 +31,18 @@ pub struct Palette(Arc<ResolvedPalette>);
 /// 依赖当前主题、用户强调色和承载表面的配色缓存。
 pub struct ResolvedPalette {
     pub(crate) base: plinth_theme::Palette,
+    pub(crate) syntax_overrides: plinth_theme::SyntaxOverrides,
+    pub(crate) checkbox_style: plinth_theme::CheckboxStyle,
+    pub(crate) checkbox_colors: (Option<Color>, Option<Color>, Option<Color>),
+    pub(crate) focus_dim: f32,
+    pub(crate) control_radius: f32,
+    pub(crate) tab_radius: f32,
+    pub(crate) pill_tab_radius: f32,
+    pub(crate) popup_radius: f32,
+    pub(crate) bar_radius: f32,
+    pub(crate) selection_radius: f32,
+    pub(crate) card_shadow: plinth_theme::CardShadow,
+    pub(crate) card_border_width: f32,
     ui: plinth_cpui::Theme,
     pub(crate) sidebar: plinth_theme::SidebarColors,
     pub(crate) sidebar_tabs: plinth_theme::ItemColors,
@@ -60,13 +72,26 @@ impl Palette {
         variant: &plinth_theme::ThemeVariant,
         layout: &plinth_theme::ThemeLayout,
     ) -> Self {
+        let control_radius = layout.control_radius.map_or(RADIUS_ROW, f32::from);
+        let tab_radius = layout.tab_radius.map_or(8.0, f32::from);
+        let pill_tab_radius = layout.tab_radius.map_or(7.0, f32::from);
+        let popup_radius = layout.popup_radius.map_or(RADIUS_CARD, f32::from);
+        let bar_radius = layout.popup_radius.map_or(RADIUS_BAR, f32::from);
+        let selection_radius = layout.selection_radius.map_or(RADIUS_SELECTION, f32::from);
+        let (control_height, panel_pad) = match layout.density {
+            Some(plinth_theme::ChromeDensity::Compact) => (26.0, 12.0),
+            Some(plinth_theme::ChromeDensity::Spacious) => (32.0, 20.0),
+            Some(plinth_theme::ChromeDensity::Comfortable) | None => {
+                (SETTINGS_CONTROL_H, SETTINGS_PAD)
+            }
+        };
         let ui = plinth_cpui::Theme {
-            control_height: SETTINGS_CONTROL_H,
+            control_height,
             icon_button_size: BUTTON,
             dialog_button_width: DIALOG_BUTTON_W,
-            row_radius: RADIUS_ROW,
-            card_radius: SETTINGS_CARD_RADIUS,
-            panel_pad: SETTINGS_PAD,
+            row_radius: control_radius,
+            card_radius: layout.popup_radius.map_or(SETTINGS_CARD_RADIUS, f32::from),
+            panel_pad,
             ..plinth_cpui::Theme::from_palette(&base)
         };
         Self(Arc::new(ResolvedPalette {
@@ -78,6 +103,22 @@ impl Palette {
                 ..ui
             },
             base,
+            syntax_overrides: variant.syntax_overrides,
+            checkbox_style: variant.style.checkbox,
+            checkbox_colors: (
+                variant.colors.checkbox_border,
+                variant.colors.checkbox_fill,
+                variant.colors.checkbox_check,
+            ),
+            focus_dim: variant.style.focus_dim.unwrap_or(FOCUS_DIM),
+            control_radius,
+            tab_radius,
+            pill_tab_radius,
+            popup_radius,
+            bar_radius,
+            selection_radius,
+            card_shadow: layout.card_shadow.unwrap_or_default(),
+            card_border_width: layout.card_border_width.unwrap_or(1.0),
             ui,
         }))
     }
@@ -288,30 +329,43 @@ impl Palette {
 
     /// 返回语法标记 `kind` 对应的颜色。
     pub fn token(&self, kind: TokenKind) -> Color {
-        match kind {
-            TokenKind::Text => self.syntax_text,
-            TokenKind::Keyword => self.syntax_keyword,
-            TokenKind::Builtin => self.syntax_builtin,
-            TokenKind::String => self.syntax_string,
-            TokenKind::Number => self.syntax_number,
-            TokenKind::Comment => self.syntax_comment,
-            TokenKind::Function => self.syntax_function,
-            TokenKind::Decorator => self.syntax_decorator,
-            TokenKind::Property => self.syntax_property,
-            // 以下类别还没有单独的主题色，借用词法上最接近的一类。
-            TokenKind::Variable => self.syntax_property,
-            TokenKind::Type => self.syntax_builtin,
-            TokenKind::Escape => self.syntax_number,
-            TokenKind::Tag => self.syntax_keyword,
-            TokenKind::Attribute => self.syntax_property,
-            TokenKind::Heading => self.syntax_decorator,
-            TokenKind::Emphasis => self.syntax_builtin,
-            TokenKind::Strong => self.syntax_keyword,
-            TokenKind::Link => self.syntax_function,
-            TokenKind::Inserted => self.syntax_string,
-            TokenKind::Deleted => self.error,
-            TokenKind::Warning => self.warning,
-        }
+        self.token_style(kind).0
+    }
+
+    /// 返回语法标记 `kind` 对应的颜色和粗斜体样式。
+    pub fn token_style(&self, kind: TokenKind) -> (Color, plinth_render::Faux) {
+        let (index, fallback) = match kind {
+            TokenKind::Text => (0, self.syntax_text),
+            TokenKind::Keyword => (1, self.syntax_keyword),
+            TokenKind::Builtin => (2, self.syntax_builtin),
+            TokenKind::Type => (3, self.syntax_builtin),
+            TokenKind::String => (4, self.syntax_string),
+            TokenKind::Escape => (5, self.syntax_number),
+            TokenKind::Number => (6, self.syntax_number),
+            TokenKind::Comment => (7, self.syntax_comment),
+            TokenKind::Function => (8, self.syntax_function),
+            TokenKind::Decorator => (9, self.syntax_decorator),
+            TokenKind::Property => (10, self.syntax_property),
+            TokenKind::Variable => (11, self.syntax_property),
+            TokenKind::Tag => (12, self.syntax_keyword),
+            TokenKind::Attribute => (13, self.syntax_property),
+            TokenKind::Heading => (14, self.syntax_decorator),
+            TokenKind::Emphasis => (15, self.syntax_builtin),
+            TokenKind::Strong => (16, self.syntax_keyword),
+            TokenKind::Link => (17, self.syntax_function),
+            TokenKind::Inserted => (18, self.syntax_string),
+            TokenKind::Deleted => (19, self.error),
+            TokenKind::Warning => (20, self.warning),
+        };
+        let ov = self.syntax_overrides.style(index);
+        (
+            ov.color.unwrap_or(fallback),
+            plinth_render::Faux {
+                bold: ov.bold,
+                italic: ov.italic,
+                weight: None,
+            },
+        )
     }
 
     /// 返回文件类型图标：纸面上的记号表示大类，颜色表示语言；浅色配色使用较深的颜色。
@@ -528,12 +582,18 @@ pub const TOOLTIP_MAX_WIDTH: f32 = 700.0;
 pub const SETTINGS_W: f32 = 720.0;
 /// 设置卡片的高度；换页时不变，窗口放不下时缩小，内容滚动。
 pub const SETTINGS_H: f32 = 520.0;
+/// 独立设置窗口的默认宽度。
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub const SETTINGS_WINDOW_W: f32 = 720.0;
+/// 独立设置窗口的默认高度。
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub const SETTINGS_WINDOW_H: f32 = 750.0;
 /// 设置卡片与窗口四周至少保留的距离。
 pub const SETTINGS_MARGIN: f32 = 32.0;
 /// 左侧分类栏的宽度。
 pub const SETTINGS_NAV_W: f32 = 180.0;
-/// 分类栏中每一项的高度。
-pub const SETTINGS_NAV_ROW: f32 = 30.0;
+/// 分类栏中每一项的高度（仿 Zed `TreeViewItem`）。
+pub const SETTINGS_NAV_ROW: f32 = 28.0;
 /// 右侧顶部标题行（「外观」「通用」等大标题和关闭按钮）的高度。
 pub const SETTINGS_HEADER: f32 = 50.0;
 /// 组与右栏左右边缘的距离；行内的名称和控件再向内缩进 `SETTINGS_INSET`。

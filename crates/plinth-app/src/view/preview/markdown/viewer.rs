@@ -580,6 +580,7 @@ pub(in crate::view) fn with_isolated_typesetter<R>(
     let toggled = HashSet::new();
     let mut memo = Memo::default();
     let token = |kind| p.token(kind);
+    let token_style = |kind| p.token_style(kind);
     let mut cx = Cx {
         frame,
         base,
@@ -589,6 +590,7 @@ pub(in crate::view) fn with_isolated_typesetter<R>(
         letter_spacing: 0.0,
         text_direction: plinth_typeset::TextDirection::Auto,
         token: &token,
+        token_style: Some(&token_style),
         surface: p.editor_bg,
         accent: p.accent,
         colors: Colors::from_theme(app.theme_variant()),
@@ -620,6 +622,7 @@ pub(in crate::view) fn with_isolated_typesetter<R>(
         depth: 0,
         strike: false,
         allow_first_line_indent: false,
+        in_list: false,
     };
     layout(&mut cx, env)
 }

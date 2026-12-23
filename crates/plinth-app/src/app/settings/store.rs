@@ -143,6 +143,25 @@ impl App {
                     *Config::LETTER_SPACING_RANGE.end(),
                 ));
             }
+            Setting::FirstLineIndent => {
+                let current = self.markdown_first_line_indent();
+                let next = if up {
+                    current.saturating_add(1).min(4)
+                } else {
+                    current.saturating_sub(1)
+                };
+                self.config.markdown_first_line_indent = (next > 0).then_some(next);
+            }
+            Setting::ContentWidth => {
+                let current = self.segmented_index(Setting::ContentWidth);
+                let next = if up {
+                    (current + 1).min(3)
+                } else {
+                    current.saturating_sub(1)
+                };
+                self.config.markdown_content_width = None;
+                self.config.markdown_text_width = Some(plinth_config::TextWidth::ALL[next]);
+            }
             Setting::EditorSize => {
                 let current = self.config.editor_size.unwrap_or(CODE_FONT);
                 self.config.editor_size = Some(step(current, up, Config::EDITOR_SIZE_RANGE));
@@ -166,6 +185,92 @@ impl App {
 
         self.save_config();
         self.request_redraw();
+    }
+
+    pub(crate) fn slider_value(&self, setting: Setting) -> f32 {
+        match setting {
+            Setting::MarkdownFontSize => self.markdown_base_size(),
+            Setting::LineHeight => self.markdown_line_height(),
+            Setting::ParagraphSpacing => self.markdown_paragraph_gap(),
+            Setting::FirstLineIndent => self.markdown_first_line_indent() as f32,
+            Setting::LetterSpacing => self.markdown_letter_spacing(),
+            Setting::ContentWidth => self.segmented_index(Setting::ContentWidth) as f32,
+            _ => 0.0,
+        }
+    }
+
+    pub(crate) fn slider_label(&self, setting: Setting) -> String {
+        if setting == Setting::FirstLineIndent {
+            crate::layout::first_line_indent_label(self.markdown_first_line_indent())
+        } else if setting == Setting::ContentWidth {
+            if let Some(px) = self.config.markdown_content_width {
+                format!("{px} px")
+            } else {
+                Setting::ContentWidth
+                    .segmented_labels()
+                    .and_then(|labels| labels.get(self.segmented_index(Setting::ContentWidth)))
+                    .map_or_else(String::new, |label| label().to_owned())
+            }
+        } else {
+            self.setting_value(setting).0
+        }
+    }
+
+    /// 拖动滑杆时仅更新内存配置并递增 `config_rev` 触发实时重排，避免拖拽中频繁落盘。
+    pub(in crate::app) fn apply_slider_preview(&mut self, setting: Setting, value: f32) -> bool {
+        if (value - self.slider_value(setting)).abs() < 1e-4 {
+            return false;
+        }
+        match setting {
+            Setting::MarkdownFontSize => {
+                self.config.markdown_custom_font_size = None;
+                self.config.markdown_font_size = Some(value.round());
+            }
+            Setting::LineHeight => self.config.markdown_line_height = Some(value),
+            Setting::ParagraphSpacing => self.config.markdown_paragraph_spacing = Some(value),
+            Setting::FirstLineIndent => {
+                let chars = value.round().clamp(0.0, 4.0) as u8;
+                self.config.markdown_first_line_indent = (chars > 0).then_some(chars);
+            }
+            Setting::LetterSpacing => self.config.markdown_letter_spacing = Some(value),
+            Setting::ContentWidth => {
+                let idx = value.round().clamp(0.0, 3.0) as usize;
+                self.config.markdown_content_width = None;
+                self.config.markdown_text_width = Some(plinth_config::TextWidth::ALL[idx]);
+            }
+            _ => return false,
+        }
+        self.store.config_rev += 1;
+        self.settings.scroll_base = None;
+        self.request_redraw();
+        true
+    }
+
+    pub(in crate::app) fn drag_setting_slider(
+        &mut self,
+        setting: Setting,
+        track: plinth_render::Rect,
+        x: f32,
+    ) {
+        let Some(spec) = setting.slider_spec() else {
+            return;
+        };
+        let fraction = ((x - track.x) / track.w).clamp(0.0, 1.0);
+        let snapped = spec.snap(fraction);
+        let prev_dirty = matches!(
+            self.pointer.drag,
+            crate::app::Drag::SettingSlider {
+                setting: s,
+                dirty: true,
+                ..
+            } if s == setting
+        );
+        let changed = self.apply_slider_preview(setting, snapped);
+        self.pointer.drag = crate::app::Drag::SettingSlider {
+            setting,
+            track,
+            dirty: prev_dirty || changed,
+        };
     }
 
     /// 切换主题并记住选择。

@@ -138,6 +138,8 @@ pub(crate) enum PopupRow {
         checked: bool,
         tag: isize,
         destructive: bool,
+        /// `MenuCommand::Font(idx)` 在 `plinth_render::installed_fonts()` 中的下标，避免每帧反查。
+        preview_font: Option<usize>,
     },
     /// 子菜单：标题、图标、是否打勾、子项。
     Submenu {
@@ -185,6 +187,10 @@ pub(crate) enum PopupHit {
     RemoveWorkspace(usize),
     #[cfg(not(target_arch = "wasm32"))]
     RemoveTheme(usize),
+    /// 清空带顶部圆角搜索框的选择器中的搜索词。
+    ClearSearch,
+    /// 点击字体选择器底部的固定按钮（打开字体库与降级链二级页）。
+    FooterAction,
 }
 
 /// 打开着的一级菜单：最外层的菜单，或者展开的子菜单。
@@ -204,6 +210,10 @@ pub(crate) struct PopupLevel {
     pub row_rects: Vec<Rect>,
     /// 内容的总高度（逻辑像素），绘制时记下，滚动时限制范围。
     pub content: f32,
+    /// 可滚动列表视口高度（逻辑像素）；带固定搜索框的选择器菜单小于 `rect.h`。
+    pub scroll_viewport_h: f32,
+    /// 可滚动列表视口矩形（逻辑像素）；选择器用于裁剪行命中与滚动定位。
+    pub list_clip: Rect,
     /// 最近一次绘制时通过 `plinth-cpui` 收集的局部控件命中表（如 `#230` 目录关闭按钮）。
     pub hits: crate::ui::HitMap<PopupHit>,
     /// 指针最近一次悬停到的局部控件标识（用于水平移入行尾按钮时触发局部重绘）。
@@ -232,8 +242,16 @@ pub(crate) struct PopupMenu {
     pub query: String,
     /// 开始筛选前第一级的全部行；没有筛选时为 `None`。
     all: Option<Vec<PopupRow>>,
-    /// 搜索框为空且无拼音组字时显示的占位提示；仅桌面主菜单设置。
+    /// 搜索框为空且无拼音组字时显示的占位提示；仅桌面主菜单或搜索选择器设置。
     pub search_placeholder: Option<String>,
+    /// 仿 Zed `Picker` 的无动画固定搜索框下拉样式（用于主题选择器）。
+    pub picker_style: bool,
+    /// 弹窗最大高度（逻辑像素）；超出后仅列表区域可滚动。
+    pub max_height: Option<f32>,
+    /// 顶部圆角搜索框选择器底部的固定操作按钮文字（例如「字体库与降级链…」）。
+    pub footer_action: Option<String>,
+    /// 首次绘制 picker 时把初始选中项（如当前字体/主题）滚动到可见范围内。
+    pub reveal_initial_hover: bool,
     /// 搜索框中正在输入的输入法预编辑文字。
     pub preedit: String,
     /// 当前展开级联子菜单时在父行上最后停留的锚点（用于构造 [`plinth_cpui::headless::SafePolygon`]）。
@@ -258,6 +276,10 @@ impl PopupMenu {
             query: String::new(),
             all: None,
             search_placeholder: None,
+            picker_style: false,
+            max_height: None,
+            footer_action: None,
+            reveal_initial_hover: false,
             preedit: String::new(),
             submenu_origin: None,
         }
@@ -282,7 +304,7 @@ impl PopupMenu {
     /// 把筛选文字换成 `query`，按它重新列出第一级的各行，停在第一个能选的行上。
     ///
     /// 第一次筛选时把菜单固定在当前的位置和宽度：列出的行变少时菜单不移动、不变窄。
-    fn set_query(&mut self, query: String) {
+    pub(crate) fn set_query(&mut self, query: String) {
         self.levels.truncate(1);
         self.submenu_origin = None;
         self.preedit.clear();
@@ -294,7 +316,7 @@ impl PopupMenu {
             }
             self.all = Some(self.levels[0].rows.clone());
         }
-        let recursive = self.search_placeholder.is_some();
+        let recursive = self.search_placeholder.is_some() && !self.picker_style;
         let all = self.all.as_deref().unwrap_or_default();
         let rows = if query.is_empty() {
             let rows = all.to_vec();
@@ -309,7 +331,13 @@ impl PopupMenu {
         let level = &mut self.levels[0];
         level.rows = rows;
         level.scroll = 0.0;
-        level.hover = if recursive && self.query.is_empty() {
+        level.hover = if self.picker_style {
+            level
+                .rows
+                .iter()
+                .position(|r| matches!(r, PopupRow::Item { checked: true, .. }))
+                .or_else(|| level.rows.iter().position(PopupRow::selectable))
+        } else if recursive && self.query.is_empty() {
             None
         } else {
             level.rows.iter().position(PopupRow::selectable)
@@ -320,14 +348,22 @@ impl PopupMenu {
 /// `all` 中名称含有 `query`（不区分大小写）的命令，前面加一行写出键入的文字；名称以 `query`
 /// 开头的排在前面。没有匹配时在键入的文字下面写一行不可选的说明。
 fn filtered(all: &[PopupRow], typed: &str) -> Vec<PopupRow> {
-    let query = typed.to_lowercase();
+    let trimmed = typed.trim();
+    let tokens: Vec<String> = trimmed.split_whitespace().map(str::to_lowercase).collect();
+    let first_token = tokens.first().map(String::as_str).unwrap_or("");
     let mut matched: Vec<(bool, &PopupRow)> = (all.iter())
         .filter_map(|row| match row {
             PopupRow::Item { label, .. } => {
                 let title = label.title.to_lowercase();
-                title
-                    .contains(&query)
-                    .then(|| (!title.starts_with(&query), row))
+                let detail = label
+                    .detail
+                    .as_deref()
+                    .map(str::to_lowercase)
+                    .unwrap_or_default();
+                let hit = tokens
+                    .iter()
+                    .all(|tok| title.contains(tok) || detail.contains(tok));
+                hit.then(|| (!title.starts_with(first_token), row))
             }
             _ => None,
         })
@@ -343,6 +379,7 @@ fn filtered(all: &[PopupRow], typed: &str) -> Vec<PopupRow> {
             checked: false,
             tag: 0,
             destructive: false,
+            preview_font: None,
         });
     }
     rows.extend(matched.into_iter().map(|(_, row)| row.clone()));
@@ -367,6 +404,7 @@ fn filtered_recursive(all: &[PopupRow], typed: &str) -> Vec<PopupRow> {
                     checked,
                     tag,
                     destructive,
+                    preview_font,
                 } if *tag > 0 => {
                     let title = label.title.to_lowercase();
                     let title_hit = title.contains(query);
@@ -386,6 +424,7 @@ fn filtered_recursive(all: &[PopupRow], typed: &str) -> Vec<PopupRow> {
                                 checked: *checked,
                                 tag: *tag,
                                 destructive: *destructive,
+                                preview_font: *preview_font,
                             },
                         ));
                     }
@@ -416,6 +455,7 @@ fn filtered_recursive(all: &[PopupRow], typed: &str) -> Vec<PopupRow> {
             checked: false,
             tag: 0,
             destructive: false,
+            preview_font: None,
         });
     } else {
         rows.extend(matched.into_iter().map(|(_, row)| row));
@@ -433,9 +473,26 @@ impl PopupMenu {
             if !level.rect.contains(x, y) {
                 return None;
             }
-            let row = level.row_rects.iter().position(|r| {
-                r.contains(x, y) && r.y >= level.rect.y && r.bottom() <= level.rect.bottom() + 0.5
-            });
+            let row = if self.picker_style && l == 0 && level.list_clip.h > 0.0 {
+                if level.row_rects.first().is_some_and(|r| r.contains(x, y)) {
+                    Some(0)
+                } else if level.list_clip.contains(x, y) {
+                    level
+                        .row_rects
+                        .iter()
+                        .enumerate()
+                        .skip(1)
+                        .find_map(|(i, r)| r.contains(x, y).then_some(i))
+                } else {
+                    None
+                }
+            } else {
+                level.row_rects.iter().position(|r| {
+                    r.contains(x, y)
+                        && r.y >= level.rect.y
+                        && r.bottom() <= level.rect.bottom() + 0.5
+                })
+            };
             Some((l, row))
         })
     }
@@ -481,18 +538,35 @@ impl PopupMenu {
 
     /// 滚动第 `level` 级菜单，使第 `row` 行完整露出来。
     fn reveal(&mut self, level: usize, row: usize) {
+        let picker = self.picker_style && level == 0;
         let level = &mut self.levels[level];
         let (Some(rect), true) = (level.row_rects.get(row), level.rect.h > 0.0) else {
             return;
         };
-        let top = level.rect.y + POPUP_PAD;
-        let bottom = level.rect.bottom() - POPUP_PAD;
+        let (top, bottom) = if picker && level.list_clip.h > 0.0 {
+            (level.list_clip.y, level.list_clip.bottom())
+        } else if picker {
+            (
+                level
+                    .row_rects
+                    .first()
+                    .map_or(level.rect.y + POPUP_PAD, |r| r.bottom() + 2.0),
+                level.rect.bottom() - POPUP_PAD,
+            )
+        } else {
+            (level.rect.y + POPUP_PAD, level.rect.bottom() - POPUP_PAD)
+        };
+        let max = if level.scroll_viewport_h > 0.0 {
+            (level.content - level.scroll_viewport_h).max(0.0)
+        } else {
+            (level.content - level.rect.h).max(0.0)
+        };
         if rect.y < top {
             level.scroll -= top - rect.y;
         } else if rect.bottom() > bottom {
             level.scroll += rect.bottom() - bottom;
         }
-        level.scroll = level.scroll.max(0.0);
+        level.scroll = level.scroll.clamp(0.0, max);
     }
 }
 
@@ -535,6 +609,7 @@ pub(crate) fn folder_rows(dir: &Path, current: &Path) -> Vec<PopupRow> {
                 checked: false,
                 tag: 0,
                 destructive: false,
+                preview_font: None,
             },
         })
         .collect()
@@ -566,15 +641,27 @@ impl App {
                     {
                         key = "Alt+F4".to_owned();
                     }
-                    let icon = self.menu_icon_kind(*command).or_else(|| {
-                        (anchor_mode != PopupAnchorMode::None)
-                            .then(|| match *command {
-                                MenuCommand::CalloutKind(alert) => Some(MenuIcon::Callout(alert)),
-                                _ => super::anchors::command_anchor_icon(*command)
-                                    .map(|a| MenuIcon::Anchor(a.icon())),
-                            })
-                            .flatten()
-                    });
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let force_download = matches!(command, MenuCommand::InstallCatalogLanguage(_));
+                    #[cfg(target_arch = "wasm32")]
+                    let force_download = false;
+                    let icon = if force_download {
+                        Some(MenuIcon::Anchor(
+                            crate::app::desktop_menu::spec::MenuAnchorIcon::Download.icon(),
+                        ))
+                    } else {
+                        self.menu_icon_kind(*command).or_else(|| {
+                            (anchor_mode != PopupAnchorMode::None)
+                                .then(|| match *command {
+                                    MenuCommand::CalloutKind(alert) => {
+                                        Some(MenuIcon::Callout(alert))
+                                    }
+                                    _ => super::anchors::command_anchor_icon(*command)
+                                        .map(|a| MenuIcon::Anchor(a.icon())),
+                                })
+                                .flatten()
+                        })
+                    };
                     rows.push(PopupRow::Item {
                         label: self.menu_label(*command),
                         icon,
@@ -589,6 +676,13 @@ impl App {
                                 | MenuCommand::BaseDeleteView
                                 | MenuCommand::DesktopAction(Action::Quit | Action::DeleteFile)
                         ),
+                        preview_font: match command {
+                            MenuCommand::Font(idx) => Some(*idx),
+                            MenuCommand::QuickFont(family, _) => {
+                                plinth_render::find_installed_family(family)
+                            }
+                            _ => None,
+                        },
                     });
                 }
                 // 按住 `⌥` 才出现的备选项不显示，只占一个编号。
@@ -666,6 +760,7 @@ impl App {
         }
         self.overlays.context_menu = None;
         self.overlays.menu_button = None;
+        self.refresh_pointer_hover();
         self.request_redraw();
     }
 
@@ -678,27 +773,40 @@ impl App {
         let before_hover: Vec<(Option<usize>, Option<usize>)> =
             popup.levels.iter().map(|l| (l.parent, l.hover)).collect();
         let before_hit = popup.levels.last().and_then(|l| l.hovered_hit);
+        let picker = popup.picker_style;
         if let Some((level, row)) = popup.hit(x, y) {
-            let same = popup.levels.len() > level + 1
-                && popup.levels[level + 1].parent == row
-                && row.is_some();
-            // 停在已经展开的子菜单的那一行上：子菜单不动，刷新三角安全走廊起点。
-            if same {
-                popup.submenu_origin = Some((x, y));
+            if picker {
+                if let Some(r) = row
+                    && popup.levels[level]
+                        .rows
+                        .get(r)
+                        .is_some_and(PopupRow::selectable)
+                {
+                    popup.levels[level].hover = Some(r);
+                }
             } else {
-                let in_corridor = popup.levels.len() > level + 1
-                    && popup.submenu_origin.is_some_and(|origin| {
-                        let target = popup.levels[level + 1].rect;
-                        crate::ui::headless::SafePolygon::new(origin, target, 6.0).contains((x, y))
-                    });
-                if !in_corridor {
-                    popup.hover(level, row);
-                    if popup.levels.len() > level + 1 {
-                        popup.submenu_origin = Some((x, y));
+                let same = popup.levels.len() > level + 1
+                    && popup.levels[level + 1].parent == row
+                    && row.is_some();
+                // 停在已经展开的子菜单的那一行上：子菜单不动，刷新三角安全走廊起点。
+                if same {
+                    popup.submenu_origin = Some((x, y));
+                } else {
+                    let in_corridor = popup.levels.len() > level + 1
+                        && popup.submenu_origin.is_some_and(|origin| {
+                            let target = popup.levels[level + 1].rect;
+                            crate::ui::headless::SafePolygon::new(origin, target, 6.0)
+                                .contains((x, y))
+                        });
+                    if !in_corridor {
+                        popup.hover(level, row);
+                        if popup.levels.len() > level + 1 {
+                            popup.submenu_origin = Some((x, y));
+                        }
                     }
                 }
             }
-        } else if let Some(last) = popup.levels.last_mut() {
+        } else if !picker && let Some(last) = popup.levels.last_mut() {
             // 移出菜单：最深一级的停留取消，已经展开的子菜单留着。
             last.hover = None;
             popup.submenu_origin = None;
@@ -721,6 +829,7 @@ impl App {
         if changed {
             self.request_overlay_redraw();
         }
+        self.update_cursor_icon();
         true
     }
 
@@ -781,14 +890,19 @@ impl App {
             self.dismiss_popup();
             return false;
         }
+        let mut clicked_query = false;
         let outcome = match popup.hit(x, y) {
-            Some((level, Some(row))) => {
+            Some((level, row)) => {
                 if button == MouseButton::Left
                     && let Some(&hit) = popup.levels[level].hits.at(x, y)
                 {
                     Outcome::Action(hit)
-                } else {
+                } else if let Some(row) = row {
                     match &popup.levels[level].rows[row] {
+                        PopupRow::Query(_) => {
+                            clicked_query = true;
+                            Outcome::Redraw
+                        }
                         PopupRow::Item {
                             enabled: true, tag, ..
                         } => Outcome::Choose(*tag),
@@ -801,12 +915,18 @@ impl App {
                         }
                         _ => Outcome::Redraw,
                     }
+                } else {
+                    Outcome::Redraw
                 }
             }
-            Some((_, None)) => Outcome::Redraw,
             None => Outcome::Dismiss,
         };
         self.popup_outcome(outcome);
+        if clicked_query {
+            self.reset_blink();
+            self.update_ime_area();
+        }
+        self.update_cursor_icon();
         true
     }
 
@@ -824,6 +944,30 @@ impl App {
             Outcome::Action(PopupHit::RemoveTheme(idx)) => {
                 self.dismiss_popup();
                 self.confirm_remove_theme(idx);
+            }
+            Outcome::Action(PopupHit::ClearSearch) => {
+                if let Some(popup) = self.popup_mut() {
+                    popup.set_query(String::new());
+                }
+                self.update_ime_area();
+                self.request_overlay_redraw();
+            }
+            Outcome::Action(PopupHit::FooterAction) => {
+                let target = self
+                    .overlays
+                    .context_menu
+                    .as_ref()
+                    .map(|menu| menu.target.clone());
+                self.dismiss_popup();
+                if let Some(MenuTarget::Font(setting)) = target {
+                    let base = match setting {
+                        Setting::QuickFont(slot) => slot.base(),
+                        s => s,
+                    };
+                    if base.opens_font_subpage() {
+                        self.open_font_subpage(base);
+                    }
+                }
             }
             Outcome::Open(path) => {
                 self.dismiss_popup();
@@ -908,7 +1052,12 @@ impl App {
         };
         if let Some((level, _)) = popup.hit(x, y) {
             let level = &mut popup.levels[level];
-            let max = (level.content - level.rect.h).max(0.0);
+            let viewport = if level.scroll_viewport_h > 0.0 {
+                level.scroll_viewport_h
+            } else {
+                level.rect.h
+            };
+            let max = (level.content - viewport).max(0.0);
             let next = (level.scroll - dy).clamp(0.0, max);
             if (next - level.scroll).abs() > 0.01 {
                 level.scroll = next;
@@ -933,29 +1082,41 @@ impl App {
     /// 同 [`App::popup_key`]，给的是按键的逻辑键。
     pub(in crate::app) fn popup_logical_key(&mut self, key: &Key) -> bool {
         let mods = self.pointer.modifiers;
+        let cmd = if cfg!(target_os = "macos") {
+            mods.super_key()
+        } else {
+            mods.control_key()
+        };
         let shortcut = mods.control_key()
             || mods.super_key()
             || (!cfg!(target_os = "macos") && mods.alt_key());
         let Some(popup) = self.popup_mut() else {
             return false;
         };
+        let picker = popup.picker_style;
         let typed = match key {
             Key::Character(text) if !shortcut && popup.filterable() => {
                 Some(format!("{}{text}", popup.query))
             }
-            Key::Named(NamedKey::Space) if !popup.query.is_empty() => {
+            Key::Named(NamedKey::Space) if (picker && !shortcut) || !popup.query.is_empty() => {
                 Some(format!("{} ", popup.query))
+            }
+            Key::Named(NamedKey::Backspace) if cmd && !popup.query.is_empty() => {
+                Some(String::new())
             }
             Key::Named(NamedKey::Backspace) if !popup.query.is_empty() => {
                 let mut query = popup.query.clone();
                 query.pop();
                 Some(query)
             }
-            Key::Named(NamedKey::Escape) if !popup.query.is_empty() => Some(String::new()),
+            Key::Named(NamedKey::Escape) if !picker && !popup.query.is_empty() => {
+                Some(String::new())
+            }
             _ => None,
         };
         if let Some(query) = typed.filter(|q| !q.chars().any(char::is_control)) {
             popup.set_query(query);
+            self.update_ime_area();
             self.request_overlay_redraw();
             return true;
         }
@@ -972,21 +1133,25 @@ impl App {
                 Outcome::Redraw
             }
             Key::Named(NamedKey::ArrowRight | NamedKey::Enter | NamedKey::Space)
-                if row.is_some_and(PopupRow::expands) =>
+                if !picker && row.is_some_and(PopupRow::expands) =>
             {
                 popup.hover(level, hovered);
                 popup.step(true);
                 Outcome::Redraw
             }
-            Key::Named(NamedKey::Enter | NamedKey::Space) => match row {
-                Some(PopupRow::Item {
-                    enabled: true, tag, ..
-                }) => Outcome::Choose(*tag),
-                Some(PopupRow::Entry {
-                    path, dir: false, ..
-                }) => Outcome::Open(path.clone()),
-                _ => Outcome::Redraw,
-            },
+            Key::Named(NamedKey::Enter) | Key::Named(NamedKey::Space)
+                if !picker || matches!(key, Key::Named(NamedKey::Enter)) =>
+            {
+                match row {
+                    Some(PopupRow::Item {
+                        enabled: true, tag, ..
+                    }) => Outcome::Choose(*tag),
+                    Some(PopupRow::Entry {
+                        path, dir: false, ..
+                    }) => Outcome::Open(path.clone()),
+                    _ => Outcome::Redraw,
+                }
+            }
             Key::Named(NamedKey::ArrowLeft | NamedKey::Escape) if level > 0 => {
                 popup.levels.pop();
                 Outcome::Redraw
@@ -1006,6 +1171,7 @@ impl App {
         match ime {
             winit::event::Ime::Preedit(text, _) => {
                 popup.preedit.clone_from(text);
+                self.reset_blink();
                 self.request_overlay_redraw();
             }
             winit::event::Ime::Commit(text) => {
@@ -1014,6 +1180,7 @@ impl App {
                     let query = format!("{}{text}", popup.query);
                     popup.set_query(query);
                 }
+                self.reset_blink();
                 self.request_overlay_redraw();
             }
             winit::event::Ime::Disabled => {
@@ -1222,6 +1389,23 @@ impl App {
             MenuCommand::SettingsExternalLocale(i) => {
                 self.extensions_enabled() && self.extensions.active_localization_index() == Some(i)
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::InstallCatalogLanguage(release_idx) => {
+                self.extensions_enabled()
+                    && self
+                        .extension_browser()
+                        .releases
+                        .get(release_idx)
+                        .is_some_and(|r| {
+                            self.extensions
+                                .active_localization()
+                                .is_some_and(|(_, loc)| {
+                                    loc.key
+                                        .strip_prefix(r.id.as_str())
+                                        .is_some_and(|rest| rest.starts_with(':'))
+                                })
+                        })
+            }
             MenuCommand::OpenFolderMode(choice) => self.config.open_folder_in_new_window == choice,
             MenuCommand::DropFolder(i) => {
                 plinth_config::FolderDrop::ALL.get(i)
@@ -1278,6 +1462,7 @@ impl App {
                 plinth_config::OptionAsMeta::ALL.get(i) == Some(&current)
             }
             MenuCommand::ThemeOption(kind, index) => self.theme_option_index(kind) == index,
+            MenuCommand::ThemeGroup(group, index) => self.theme_group_choice_index(group) == index,
             MenuCommand::ThemeBuiltin(i) => {
                 let dark = matches!(
                     self.overlays.context_menu.as_ref().map(|m| &m.target),
@@ -1404,6 +1589,17 @@ impl App {
             MenuCommand::FirstLineIndent(i) => crate::layout::FIRST_LINE_INDENT_OPTIONS
                 .get(i)
                 .is_some_and(|&v| v == self.markdown_first_line_indent()),
+            MenuCommand::QuickFont(family, _) => {
+                let Some(ContextMenu {
+                    target: MenuTarget::Font(setting @ Setting::QuickFont(_)),
+                    ..
+                }) = &self.overlays.context_menu
+                else {
+                    return false;
+                };
+                plinth_config::font_list(self.font_value(*setting).as_deref()).first()
+                    == Some(&family)
+            }
             MenuCommand::FontDefault | MenuCommand::Font(_) | MenuCommand::FallbackFont(_) => {
                 let Some(ContextMenu {
                     target: MenuTarget::Font(setting),

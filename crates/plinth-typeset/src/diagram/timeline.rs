@@ -4,7 +4,7 @@ use plinth_markdown::mermaid::Timeline;
 use plinth_render::{Rect, Stroke};
 
 use super::super::{Cx, Item};
-use super::{Label, Look, bounds, mix, palette};
+use super::{Label, Look, bounds, mix};
 
 impl Cx<'_, '_> {
     /// 排时间轴，返回宽高。
@@ -94,7 +94,7 @@ impl Cx<'_, '_> {
                 let sx = col_cursor as f32 * (col_w + col_gap);
                 let sw = count as f32 * col_w + count.saturating_sub(1) as f32 * col_gap;
                 if let Some(lbl) = &sec_labels[sec_idx] {
-                    let color = palette(sec_idx);
+                    let color = look.palette(sec_idx);
                     out.push(Item::Fill {
                         rect: Rect::new(sx, sec_y, sw, sec_h),
                         color: mix(look.label_bg, color, if look.dark { 0.22 } else { 0.14 }),
@@ -129,7 +129,7 @@ impl Cx<'_, '_> {
         for (i, item) in laid.iter().enumerate() {
             let x = i as f32 * (col_w + col_gap);
             let cx = x + col_w / 2.0;
-            let accent = palette(item.sec_idx);
+            let accent = look.palette(item.sec_idx);
 
             let head_rect = Rect::new(x, period_y, col_w, period_h);
             out.push(Item::Fill {

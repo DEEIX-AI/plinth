@@ -113,14 +113,13 @@ impl CatalogView {
 #[derive(Default)]
 pub(crate) struct Browser {
     pub(crate) view: CatalogView,
-    pub(crate) installed_collapsed: bool,
-    pub(crate) expanded: std::collections::HashSet<String>,
+    pub(crate) installed_filter: Option<CatalogView>,
     pub(crate) releases: Vec<Release>,
     loaded: Option<Instant>,
 }
 
 impl Browser {
-    fn stale(&self) -> bool {
+    pub(in crate::app) fn stale(&self) -> bool {
         self.loaded
             .is_none_or(|last| last.elapsed() >= Duration::from_secs(86400))
     }
@@ -155,18 +154,79 @@ impl App {
         if self.extensions_enabled() && !self.plugin_transfer_active() {
             self.settings_show_page(SettingsPage::Extensions);
             self.settings.extension_query.set_text("");
-            self.plugin_runs.browser.installed_collapsed = !self.extensions.entries.is_empty();
             self.settings.scroll = 0.;
             self.browse_extensions(view);
         }
     }
 
     pub(super) fn browse_extensions(&mut self, view: CatalogView) {
+        if self.plugin_runs.browser.view != view {
+            self.settings.scroll = 0.0;
+        }
         self.plugin_runs.browser.view = view;
         self.catalog_layout_changed();
         if view != CatalogView::Installed && self.extension_browser().stale() {
             self.refresh_catalog();
         }
+    }
+
+    pub(super) fn filter_installed_extensions(&mut self, view: CatalogView) {
+        self.settings.scroll = 0.0;
+        self.plugin_runs.browser.installed_filter = (view != CatalogView::All).then_some(view);
+        self.catalog_layout_changed();
+    }
+
+    /// Infer display/filter categories for an installed extension from local contributions
+    /// and (when available) catalog metadata.
+    pub(crate) fn entry_categories(
+        &self,
+        e: &crate::extensions::registry::ExtensionEntry,
+    ) -> Vec<CatalogView> {
+        let mut cats = Vec::new();
+        let mut push = |cat: CatalogView| {
+            if !cats.contains(&cat) {
+                cats.push(cat);
+            }
+        };
+        if !e.contributed_themes.is_empty() {
+            push(CatalogView::Themes);
+        }
+        if !e.contributed_icons.is_empty() {
+            push(CatalogView::Icons);
+        }
+        let loc_prefix = format!("{}:", e.id);
+        if self
+            .extensions
+            .localizations
+            .iter()
+            .any(|l| l.key.starts_with(&loc_prefix))
+        {
+            push(CatalogView::Languages);
+        }
+        if self
+            .extensions
+            .snippets
+            .iter()
+            .any(|s| s.extension_id == e.id)
+        {
+            push(CatalogView::Writing);
+        }
+        if e.tier == crate::extensions::Tier::L1
+            || self.extensions.commands.iter().any(|c| c.id == e.id)
+        {
+            push(CatalogView::Tools);
+        }
+        if let Some(release) = self
+            .extension_browser()
+            .releases
+            .iter()
+            .find(|r| r.id == e.id)
+        {
+            for cat in CatalogView::categories(release) {
+                push(cat);
+            }
+        }
+        cats
     }
 
     pub(super) fn catalog_layout_changed(&mut self) {
@@ -183,7 +243,7 @@ impl App {
         self.request_redraw();
     }
 
-    pub(super) fn refresh_catalog(&mut self) {
+    pub(in crate::app) fn refresh_catalog(&mut self) {
         self.plugin_worker(|| {
             UserEvent::ExtensionCatalog(
                 fetch(catalog::INDEX, catalog::INDEX_LIMIT).and_then(|data| catalog::parse(&data)),
@@ -212,6 +272,16 @@ impl App {
                 self.plugin_runs.browser.releases = items;
                 self.plugin_runs.browser.loaded = Some(Instant::now());
                 self.catalog_layout_changed();
+                let reopen_lang = self
+                    .overlays
+                    .context_menu
+                    .as_ref()
+                    .filter(|m| m.target == crate::app::MenuTarget::SettingsLanguage)
+                    .and_then(|m| m.popup.as_ref())
+                    .map(|p| p.at);
+                if let Some(at) = reopen_lang {
+                    self.open_context_menu(crate::app::MenuTarget::SettingsLanguage, at);
+                }
             }
             Err(err) => {
                 if self.extension_browser().loaded.is_none() {

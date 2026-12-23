@@ -34,6 +34,17 @@
         "auto"
       ]
     },
+    "style_preset": {
+      "type": "string",
+      "enum": [
+        "editorial",
+        "technical",
+        "academic",
+        "compact",
+        "modern",
+        "minimal"
+      ]
+    },
     "palette": {
       "$ref": "#/$defs/palette"
     },
@@ -127,6 +138,12 @@
           "type": "integer",
           "minimum": 480,
           "maximum": 1600
+        },
+        "math_font": {
+          "$ref": "#/$defs/font_list"
+        },
+        "math_latin_font": {
+          "$ref": "#/$defs/font_list"
         }
       }
     },
@@ -236,6 +253,59 @@
           "type": "integer",
           "minimum": 24,
           "maximum": 48
+        },
+        "control_radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "tab_radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "popup_radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 24
+        },
+        "selection_radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "density": {
+          "type": "string",
+          "enum": [
+            "compact",
+            "comfortable",
+            "spacious"
+          ]
+        },
+        "status_height": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 40
+        },
+        "card_shadow": {
+          "type": "string",
+          "enum": [
+            "none",
+            "subtle",
+            "elevated"
+          ]
+        },
+        "card_border_width": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "tab_style": {
+          "type": "string",
+          "enum": [
+            "joined",
+            "pill"
+          ]
         }
       }
     },
@@ -244,6 +314,153 @@
     },
     "default_colorway_name_zh": {
       "$ref": "#/$defs/option_name"
+    },
+    "option_groups": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/option_id"
+          },
+          "name": {
+            "$ref": "#/$defs/option_name"
+          },
+          "name_zh": {
+            "$ref": "#/$defs/option_name"
+          },
+          "default": {
+            "$ref": "#/$defs/option_id"
+          },
+          "default_enabled": {
+            "type": "boolean"
+          },
+          "style_preset": {
+            "type": "string",
+            "enum": [
+              "editorial",
+              "technical",
+              "academic",
+              "compact",
+              "modern",
+              "minimal"
+            ]
+          },
+          "layout": {
+            "$ref": "#/properties/layout"
+          },
+          "typography": {
+            "$ref": "#/properties/typography"
+          },
+          "elements": {
+            "$ref": "#/$defs/elements"
+          },
+          "syntax": {
+            "$ref": "#/$defs/syntax"
+          },
+          "light": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "elements": {
+                "$ref": "#/$defs/variant_elements"
+              },
+              "syntax": {
+                "$ref": "#/$defs/syntax"
+              }
+            }
+          },
+          "dark": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "elements": {
+                "$ref": "#/$defs/variant_elements"
+              },
+              "syntax": {
+                "$ref": "#/$defs/syntax"
+              }
+            }
+          },
+          "choices": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/option_id"
+                },
+                "name": {
+                  "$ref": "#/$defs/option_name"
+                },
+                "name_zh": {
+                  "$ref": "#/$defs/option_name"
+                },
+                "style_preset": {
+                  "type": "string",
+                  "enum": [
+                    "editorial",
+                    "technical",
+                    "academic",
+                    "compact",
+                    "modern",
+                    "minimal"
+                  ]
+                },
+                "layout": {
+                  "$ref": "#/properties/layout"
+                },
+                "typography": {
+                  "$ref": "#/properties/typography"
+                },
+                "elements": {
+                  "$ref": "#/$defs/elements"
+                },
+                "syntax": {
+                  "$ref": "#/$defs/syntax"
+                },
+                "light": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "elements": {
+                      "$ref": "#/$defs/variant_elements"
+                    },
+                    "syntax": {
+                      "$ref": "#/$defs/syntax"
+                    }
+                  }
+                },
+                "dark": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "elements": {
+                      "$ref": "#/$defs/variant_elements"
+                    },
+                    "syntax": {
+                      "$ref": "#/$defs/syntax"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "required": [
@@ -453,8 +670,17 @@
         "backdrop": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "stops"
+          "anyOf": [
+            {
+              "required": [
+                "stops"
+              ]
+            },
+            {
+              "required": [
+                "image"
+              ]
+            }
           ],
           "properties": {
             "stops": {
@@ -489,6 +715,23 @@
               "type": "number",
               "minimum": 0.01,
               "maximum": 1
+            },
+            "image": {
+              "type": "string",
+              "pattern": "(?i)\\.(?:png|jpe?g|webp)$"
+            },
+            "image_opacity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "image_fit": {
+              "type": "string",
+              "enum": [
+                "cover",
+                "tile",
+                "stretch"
+              ]
             }
           }
         },
@@ -639,31 +882,67 @@
       "additionalProperties": false,
       "properties": {
         "text": {
-          "$ref": "#/$defs/color"
+          "$ref": "#/$defs/syntax_entry"
         },
         "keyword": {
-          "$ref": "#/$defs/color"
+          "$ref": "#/$defs/syntax_entry"
         },
         "builtin": {
-          "$ref": "#/$defs/color"
+          "$ref": "#/$defs/syntax_entry"
+        },
+        "type": {
+          "$ref": "#/$defs/syntax_entry"
         },
         "string": {
-          "$ref": "#/$defs/color"
+          "$ref": "#/$defs/syntax_entry"
+        },
+        "escape": {
+          "$ref": "#/$defs/syntax_entry"
         },
         "number": {
-          "$ref": "#/$defs/color"
+          "$ref": "#/$defs/syntax_entry"
         },
         "comment": {
-          "$ref": "#/$defs/color"
+          "$ref": "#/$defs/syntax_entry"
         },
         "function": {
-          "$ref": "#/$defs/color"
+          "$ref": "#/$defs/syntax_entry"
         },
         "decorator": {
-          "$ref": "#/$defs/color"
+          "$ref": "#/$defs/syntax_entry"
         },
         "property": {
-          "$ref": "#/$defs/color"
+          "$ref": "#/$defs/syntax_entry"
+        },
+        "variable": {
+          "$ref": "#/$defs/syntax_entry"
+        },
+        "tag": {
+          "$ref": "#/$defs/syntax_entry"
+        },
+        "attribute": {
+          "$ref": "#/$defs/syntax_entry"
+        },
+        "heading": {
+          "$ref": "#/$defs/syntax_entry"
+        },
+        "emphasis": {
+          "$ref": "#/$defs/syntax_entry"
+        },
+        "strong": {
+          "$ref": "#/$defs/syntax_entry"
+        },
+        "link": {
+          "$ref": "#/$defs/syntax_entry"
+        },
+        "inserted": {
+          "$ref": "#/$defs/syntax_entry"
+        },
+        "deleted": {
+          "$ref": "#/$defs/syntax_entry"
+        },
+        "warning": {
+          "$ref": "#/$defs/syntax_entry"
         }
       }
     },
@@ -732,6 +1011,72 @@
                 "left",
                 "center"
               ]
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_bg": {
+              "$ref": "#/$defs/color"
+            },
+            "font": {
+              "enum": [
+                "heading",
+                "body",
+                "mono"
+              ]
+            },
+            "letter_spacing": {
+              "type": "number",
+              "minimum": -0.08,
+              "maximum": 0.3
+            },
+            "rule_width": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 8.0
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 32.0
+            },
+            "padding_x": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "padding_y": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "badge": {
+              "enum": [
+                "none",
+                "prefix",
+                "gutter"
+              ]
+            },
+            "badge_height": {
+              "type": "number",
+              "minimum": 0.7,
+              "maximum": 2.0
+            },
+            "badge_radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 16.0
             }
           }
         },
@@ -786,6 +1131,72 @@
               "type": "number",
               "minimum": 0,
               "maximum": 8
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_bg": {
+              "$ref": "#/$defs/color"
+            },
+            "font": {
+              "enum": [
+                "heading",
+                "body",
+                "mono"
+              ]
+            },
+            "letter_spacing": {
+              "type": "number",
+              "minimum": -0.08,
+              "maximum": 0.3
+            },
+            "rule_width": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 8.0
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 32.0
+            },
+            "padding_x": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "padding_y": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "badge": {
+              "enum": [
+                "none",
+                "prefix",
+                "gutter"
+              ]
+            },
+            "badge_height": {
+              "type": "number",
+              "minimum": 0.7,
+              "maximum": 2.0
+            },
+            "badge_radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 16.0
             }
           }
         },
@@ -840,6 +1251,72 @@
               "type": "number",
               "minimum": 0,
               "maximum": 8
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_bg": {
+              "$ref": "#/$defs/color"
+            },
+            "font": {
+              "enum": [
+                "heading",
+                "body",
+                "mono"
+              ]
+            },
+            "letter_spacing": {
+              "type": "number",
+              "minimum": -0.08,
+              "maximum": 0.3
+            },
+            "rule_width": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 8.0
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 32.0
+            },
+            "padding_x": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "padding_y": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "badge": {
+              "enum": [
+                "none",
+                "prefix",
+                "gutter"
+              ]
+            },
+            "badge_height": {
+              "type": "number",
+              "minimum": 0.7,
+              "maximum": 2.0
+            },
+            "badge_radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 16.0
             }
           }
         },
@@ -894,6 +1371,72 @@
               "type": "number",
               "minimum": 0,
               "maximum": 8
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_bg": {
+              "$ref": "#/$defs/color"
+            },
+            "font": {
+              "enum": [
+                "heading",
+                "body",
+                "mono"
+              ]
+            },
+            "letter_spacing": {
+              "type": "number",
+              "minimum": -0.08,
+              "maximum": 0.3
+            },
+            "rule_width": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 8.0
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 32.0
+            },
+            "padding_x": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "padding_y": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "badge": {
+              "enum": [
+                "none",
+                "prefix",
+                "gutter"
+              ]
+            },
+            "badge_height": {
+              "type": "number",
+              "minimum": 0.7,
+              "maximum": 2.0
+            },
+            "badge_radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 16.0
             }
           }
         },
@@ -948,6 +1491,72 @@
               "type": "number",
               "minimum": 0,
               "maximum": 8
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_bg": {
+              "$ref": "#/$defs/color"
+            },
+            "font": {
+              "enum": [
+                "heading",
+                "body",
+                "mono"
+              ]
+            },
+            "letter_spacing": {
+              "type": "number",
+              "minimum": -0.08,
+              "maximum": 0.3
+            },
+            "rule_width": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 8.0
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 32.0
+            },
+            "padding_x": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "padding_y": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "badge": {
+              "enum": [
+                "none",
+                "prefix",
+                "gutter"
+              ]
+            },
+            "badge_height": {
+              "type": "number",
+              "minimum": 0.7,
+              "maximum": 2.0
+            },
+            "badge_radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 16.0
             }
           }
         },
@@ -1002,6 +1611,72 @@
               "type": "number",
               "minimum": 0,
               "maximum": 8
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_bg": {
+              "$ref": "#/$defs/color"
+            },
+            "font": {
+              "enum": [
+                "heading",
+                "body",
+                "mono"
+              ]
+            },
+            "letter_spacing": {
+              "type": "number",
+              "minimum": -0.08,
+              "maximum": 0.3
+            },
+            "rule_width": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 8.0
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 32.0
+            },
+            "padding_x": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "padding_y": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "badge": {
+              "enum": [
+                "none",
+                "prefix",
+                "gutter"
+              ]
+            },
+            "badge_height": {
+              "type": "number",
+              "minimum": 0.7,
+              "maximum": 2.0
+            },
+            "badge_radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 16.0
             }
           }
         },
@@ -1056,6 +1731,72 @@
               "type": "number",
               "minimum": 0,
               "maximum": 8
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_bg": {
+              "$ref": "#/$defs/color"
+            },
+            "font": {
+              "enum": [
+                "heading",
+                "body",
+                "mono"
+              ]
+            },
+            "letter_spacing": {
+              "type": "number",
+              "minimum": -0.08,
+              "maximum": 0.3
+            },
+            "rule_width": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 8.0
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 32.0
+            },
+            "padding_x": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "padding_y": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "badge": {
+              "enum": [
+                "none",
+                "prefix",
+                "gutter"
+              ]
+            },
+            "badge_height": {
+              "type": "number",
+              "minimum": 0.7,
+              "maximum": 2.0
+            },
+            "badge_radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 16.0
             }
           }
         },
@@ -1093,6 +1834,26 @@
               "type": "number",
               "minimum": 0,
               "maximum": 128
+            },
+            "padding_x": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "padding_y": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "margin_top": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 8.0
+            },
+            "margin_bottom": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 8.0
             }
           }
         },
@@ -1118,6 +1879,21 @@
               "type": "number",
               "minimum": 0,
               "maximum": 128
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 2.0
+            },
+            "padding_x": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.5
+            },
+            "padding_y": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
             }
           }
         },
@@ -1151,6 +1927,57 @@
               "type": "number",
               "minimum": 0,
               "maximum": 128
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "letter_spacing": {
+              "type": "number",
+              "minimum": -0.05,
+              "maximum": 0.25
+            },
+            "padding_x": {
+              "type": "number",
+              "minimum": 0.2,
+              "maximum": 3.0
+            },
+            "padding_y": {
+              "type": "number",
+              "minimum": 0.2,
+              "maximum": 3.0
+            },
+            "margin_top": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 8.0
+            },
+            "margin_bottom": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 8.0
+            },
+            "header_style": {
+              "enum": [
+                "default",
+                "none",
+                "label",
+                "bar",
+                "mac_dots"
+              ]
+            },
+            "gutter_color": {
+              "$ref": "#/$defs/color"
+            },
+            "gutter_divider": {
+              "$ref": "#/$defs/color"
+            },
+            "lang_color": {
+              "$ref": "#/$defs/color"
+            },
+            "header_bg": {
+              "$ref": "#/$defs/color"
             }
           }
         },
@@ -1198,6 +2025,52 @@
             },
             "frame": {
               "type": "boolean"
+            },
+            "font": {
+              "enum": [
+                "body",
+                "mono"
+              ]
+            },
+            "line_height": {
+              "type": "number",
+              "minimum": 1.0,
+              "maximum": 2.4
+            },
+            "padding_x": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "header_weight": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 900
+            },
+            "outer_border_width": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "header_border_width": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "inner_border_width": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "margin_top": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 8.0
+            },
+            "margin_bottom": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 8.0
             }
           }
         },
@@ -1210,7 +2083,10 @@
                 "disc",
                 "dash",
                 "square",
-                "twin"
+                "twin",
+                "ring",
+                "diamond",
+                "none"
               ]
             },
             "color": {
@@ -1225,6 +2101,74 @@
               "type": "number",
               "minimum": 0,
               "maximum": 1.5
+            },
+            "bullets": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 3,
+              "items": {
+                "enum": [
+                  "disc",
+                  "dash",
+                  "square",
+                  "twin",
+                  "ring",
+                  "diamond",
+                  "none"
+                ]
+              }
+            },
+            "bullet_size": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 2.0
+            },
+            "line_height": {
+              "type": "number",
+              "minimum": 1.0,
+              "maximum": 2.4
+            },
+            "letter_spacing": {
+              "type": "number",
+              "minimum": -0.05,
+              "maximum": 0.25
+            },
+            "margin_top": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 8.0
+            },
+            "margin_bottom": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 8.0
+            },
+            "ordered_font": {
+              "enum": [
+                "body",
+                "mono",
+                "heading"
+              ]
+            },
+            "ordered_weight": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 900
+            },
+            "ordered_scale": {
+              "type": "number",
+              "minimum": 0.7,
+              "maximum": 1.2
+            },
+            "ordered_format": {
+              "enum": [
+                "dot",
+                "paren",
+                "zero_pad"
+              ]
+            },
+            "ordered_color": {
+              "$ref": "#/$defs/color"
             }
           }
         },
@@ -1304,6 +2248,21 @@
             },
             "color": {
               "$ref": "#/$defs/color"
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 12.0
+            },
+            "padding_x": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.5
+            },
+            "padding_y": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
             }
           }
         },
@@ -1327,6 +2286,226 @@
               "$ref": "#/$defs/color"
             }
           }
+        },
+        "paragraph": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "first_line_indent": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8
+            },
+            "focus_dim": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 0.9
+            }
+          }
+        },
+        "checkbox": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "size": {
+              "type": "number",
+              "minimum": 0.6,
+              "maximum": 1.2
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 12.0
+            },
+            "done_strike": {
+              "type": "boolean"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "fill": {
+              "$ref": "#/$defs/color"
+            },
+            "check_color": {
+              "$ref": "#/$defs/color"
+            },
+            "done_color": {
+              "$ref": "#/$defs/color"
+            }
+          }
+        },
+        "wikilink": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/color"
+            }
+          }
+        },
+        "syntax_marker": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/color"
+            }
+          }
+        },
+        "mermaid": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "style": {
+              "enum": [
+                "clean",
+                "outline",
+                "filled"
+              ]
+            },
+            "font_scale": {
+              "type": "number",
+              "minimum": 0.6,
+              "maximum": 1.2
+            },
+            "node_radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 20.0
+            },
+            "round_radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 24.0
+            },
+            "group_radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 24.0
+            },
+            "edge_width": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 3.0
+            },
+            "edge_thick": {
+              "type": "number",
+              "minimum": 1.0,
+              "maximum": 5.0
+            },
+            "margin_top": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 8.0
+            },
+            "margin_bottom": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 8.0
+            },
+            "node_fill": {
+              "$ref": "#/$defs/color"
+            },
+            "node_border": {
+              "$ref": "#/$defs/color"
+            },
+            "node_text": {
+              "$ref": "#/$defs/color"
+            },
+            "head_fill": {
+              "$ref": "#/$defs/color"
+            },
+            "edge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "edge_label_color": {
+              "$ref": "#/$defs/color"
+            },
+            "group_fill": {
+              "$ref": "#/$defs/color"
+            },
+            "group_border": {
+              "$ref": "#/$defs/color"
+            },
+            "group_title": {
+              "$ref": "#/$defs/color"
+            },
+            "note_fill": {
+              "$ref": "#/$defs/color"
+            },
+            "note_border": {
+              "$ref": "#/$defs/color"
+            },
+            "palette": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 12,
+              "items": {
+                "$ref": "#/$defs/color"
+              }
+            }
+          }
+        },
+        "math": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scale": {
+              "type": "number",
+              "minimum": 0.8,
+              "maximum": 1.5
+            },
+            "rule_thickness": {
+              "type": "number",
+              "minimum": 0.02,
+              "maximum": 0.1
+            },
+            "align": {
+              "enum": [
+                "center",
+                "left"
+              ]
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 32.0
+            },
+            "padding_x": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "padding_y": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "margin_top": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 8.0
+            },
+            "margin_bottom": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 8.0
+            },
+            "color": {
+              "$ref": "#/$defs/color"
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            }
+          }
         }
       }
     },
@@ -1340,6 +2519,18 @@
           "properties": {
             "color": {
               "$ref": "#/$defs/color"
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_bg": {
+              "$ref": "#/$defs/color"
             }
           }
         },
@@ -1351,6 +2542,18 @@
               "$ref": "#/$defs/color"
             },
             "rule_color": {
+              "$ref": "#/$defs/color"
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_bg": {
               "$ref": "#/$defs/color"
             }
           }
@@ -1364,6 +2567,18 @@
             },
             "rule_color": {
               "$ref": "#/$defs/color"
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_bg": {
+              "$ref": "#/$defs/color"
             }
           }
         },
@@ -1375,6 +2590,18 @@
               "$ref": "#/$defs/color"
             },
             "rule_color": {
+              "$ref": "#/$defs/color"
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_bg": {
               "$ref": "#/$defs/color"
             }
           }
@@ -1388,6 +2615,18 @@
             },
             "rule_color": {
               "$ref": "#/$defs/color"
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_bg": {
+              "$ref": "#/$defs/color"
             }
           }
         },
@@ -1400,6 +2639,18 @@
             },
             "rule_color": {
               "$ref": "#/$defs/color"
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_bg": {
+              "$ref": "#/$defs/color"
             }
           }
         },
@@ -1411,6 +2662,18 @@
               "$ref": "#/$defs/color"
             },
             "rule_color": {
+              "$ref": "#/$defs/color"
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "badge_bg": {
               "$ref": "#/$defs/color"
             }
           }
@@ -1454,6 +2717,18 @@
             },
             "border": {
               "$ref": "#/$defs/color"
+            },
+            "gutter_color": {
+              "$ref": "#/$defs/color"
+            },
+            "gutter_divider": {
+              "$ref": "#/$defs/color"
+            },
+            "lang_color": {
+              "$ref": "#/$defs/color"
+            },
+            "header_bg": {
+              "$ref": "#/$defs/color"
             }
           }
         },
@@ -1483,6 +2758,9 @@
           "additionalProperties": false,
           "properties": {
             "color": {
+              "$ref": "#/$defs/color"
+            },
+            "ordered_color": {
               "$ref": "#/$defs/color"
             }
           }
@@ -1555,6 +2833,104 @@
               "$ref": "#/$defs/color"
             }
           }
+        },
+        "checkbox": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "fill": {
+              "$ref": "#/$defs/color"
+            },
+            "check_color": {
+              "$ref": "#/$defs/color"
+            },
+            "done_color": {
+              "$ref": "#/$defs/color"
+            }
+          }
+        },
+        "wikilink": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/color"
+            }
+          }
+        },
+        "syntax_marker": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/color"
+            }
+          }
+        },
+        "mermaid": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "node_fill": {
+              "$ref": "#/$defs/color"
+            },
+            "node_border": {
+              "$ref": "#/$defs/color"
+            },
+            "node_text": {
+              "$ref": "#/$defs/color"
+            },
+            "head_fill": {
+              "$ref": "#/$defs/color"
+            },
+            "edge_color": {
+              "$ref": "#/$defs/color"
+            },
+            "edge_label_color": {
+              "$ref": "#/$defs/color"
+            },
+            "group_fill": {
+              "$ref": "#/$defs/color"
+            },
+            "group_border": {
+              "$ref": "#/$defs/color"
+            },
+            "group_title": {
+              "$ref": "#/$defs/color"
+            },
+            "note_fill": {
+              "$ref": "#/$defs/color"
+            },
+            "note_border": {
+              "$ref": "#/$defs/color"
+            },
+            "palette": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 12,
+              "items": {
+                "$ref": "#/$defs/color"
+              }
+            }
+          }
+        },
+        "math": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/color"
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            }
+          }
         }
       }
     },
@@ -1621,6 +2997,29 @@
         "name",
         "line_height",
         "paragraph_gap"
+      ]
+    },
+    "syntax_entry": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/color"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/color"
+            },
+            "bold": {
+              "type": "boolean"
+            },
+            "italic": {
+              "type": "boolean"
+            }
+          }
+        }
       ]
     }
   },

@@ -126,6 +126,7 @@ impl Laid {
             depth: 0,
             strike: false,
             allow_first_line_indent: true,
+            in_list: false,
         };
         let mut blocks: Vec<(u64, Arc<LaidBlock>)> = Vec::with_capacity(parsed.blocks.len());
         let mut tops = Vec::with_capacity(parsed.blocks.len());

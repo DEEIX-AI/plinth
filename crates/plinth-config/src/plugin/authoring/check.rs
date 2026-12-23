@@ -89,6 +89,7 @@ pub fn missing_files(text: &str, missing: &dyn Fn(&str) -> bool) -> Vec<(String,
     let mut found = Vec::new();
     for (field, key) in [
         ("themes", None),
+        ("styleOverlays", None),
         ("iconThemes", Some("path")),
         ("grammarFragments", None),
         ("languages", Some("grammar")),

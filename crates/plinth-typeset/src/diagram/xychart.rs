@@ -4,7 +4,7 @@ use plinth_markdown::mermaid::{XyAxis, XyChart, XySeriesKind};
 use plinth_render::{Rect, Stroke};
 
 use super::super::{Cx, Item};
-use super::{Label, Look, bounds, mix, palette};
+use super::{Label, Look, bounds, mix};
 
 impl Cx<'_, '_> {
     /// 排 XY 图表，返回宽高。
@@ -147,7 +147,7 @@ impl Cx<'_, '_> {
         let mut bar_idx = 0usize;
 
         for (series_idx, series) in chart.series.iter().enumerate() {
-            let color = palette(series_idx);
+            let color = look.palette(series_idx);
             if series.kind == XySeriesKind::Bar {
                 let group_span = slot_span * 0.68;
                 let each_w = (group_span / bar_count.max(1) as f32).max(2.0);
@@ -185,7 +185,7 @@ impl Cx<'_, '_> {
             if series.kind != XySeriesKind::Line {
                 continue;
             }
-            let color = palette(series_idx);
+            let color = look.palette(series_idx);
             let pts: Vec<(f32, f32)> = series
                 .values
                 .iter()
@@ -247,7 +247,7 @@ impl Cx<'_, '_> {
             for (idx, lbl) in named {
                 out.push(Item::Fill {
                     rect: Rect::new(lx, ly - sq / 2.0, sq, sq),
-                    color: palette(idx),
+                    color: look.palette(idx),
                     radius: 2.0,
                 });
                 self.put_label(&lbl, lx + sq + s * 0.4 + lbl.w / 2.0, ly, out);

@@ -32,6 +32,20 @@ pub struct Config {
     ///
     /// 可用范围见 [`Config::EDITOR_SIZE_RANGE`]。
     pub editor_size: Option<f32>,
+    /// 显示高级字体链，暂停通用模式的单字体覆盖。缺省为通用模式。
+    pub ui_advanced_fonts: Option<bool>,
+    /// 通用模式的界面西文字体。
+    pub ui_latin_font: Option<String>,
+    /// 通用模式的界面中日韩字体。
+    pub ui_cjk_font: Option<String>,
+    /// 通用模式的代码西文字体（拉丁、希腊、西里尔）。
+    pub editor_latin_font: Option<String>,
+    /// 通用模式的代码中日韩字体。
+    pub editor_cjk_font: Option<String>,
+    /// 通用模式的正文与标题西文字体（拉丁、希腊、西里尔）。
+    pub markdown_latin_font: Option<String>,
+    /// 通用模式的正文与标题中日韩字体。
+    pub markdown_cjk_font: Option<String>,
     /// 界面字体（文件树、标签、状态栏）。
     pub ui_font: Option<String>,
     /// 界面字号（点）。
@@ -59,9 +73,9 @@ pub struct Config {
     pub ui_motion: MotionPreferences,
     /// macOS 上是否为工作区侧栏、窗口外缘和设置侧栏启用原生毛玻璃效果。
     ///
-    /// 默认开启。全屏或系统开启「降低透明度」时自动关闭，退出后恢复原有偏好。
+    /// 默认关闭。开启后，全屏或系统开启「降低透明度」时自动停用，退出后恢复原有偏好。
     pub ui_sidebar_vibrancy: Option<bool>,
-    /// macOS 毛玻璃透明度（百分比），未指定时跟随主题，浅色 76%，深色 60%。
+    /// macOS 毛玻璃透明度（百分比），未指定时跟随主题，浅色 80%，深色 60%。
     pub ui_sidebar_transparency: Option<u8>,
     /// 是否始终显示标签栏（开启后即使只打开一篇文档也显示标签栏，并在新标签页打开侧栏文档）。
     pub ui_persistent_tabs: Option<bool>,
@@ -200,6 +214,8 @@ pub struct Config {
     pub theme_colorways: BTreeMap<String, String>,
     /// 按主题 ID 记忆阅读节奏。
     pub theme_rhythms: BTreeMap<String, String>,
+    /// 按主题与选项组记忆的自定义声明式主题选项（键为 `<theme_id>.<group_id>`）。
+    pub theme_options: BTreeMap<String, String>,
     /// 界面语言：`auto` 跟随系统的首选语言，或语言标签（如 `en-US`）指定一种语言。
     pub language: Option<LocaleChoice>,
     /// Markdown 预览是否联网加载网址的图片（README 里的徽章、截图），默认关闭。
