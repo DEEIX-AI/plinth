@@ -876,12 +876,7 @@ pub(super) fn text_input(
         }
         let button = crate::layout::font_menu_button(rect);
         if menu_hovered {
-            frame.rect_clipped(
-                button,
-                p.controls().secondary.hover.background,
-                radius,
-                clip,
-            );
+            frame.rect_clipped(button, p.controls().ghost.hover.background, radius, clip);
         }
         frame.rect_clipped(
             Rect::new(button.x, rect.y + 6.0, 1.0, (rect.h - 12.0).max(0.0)),

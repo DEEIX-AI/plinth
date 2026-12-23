@@ -136,8 +136,8 @@ impl<'a, A> Widget<'a, A> for Stepper<'a, A> {
             })
             .flex_shrink(0.0)
             .when(enabled, |n| {
-                n.hover(|s| s.colors(theme.controls.secondary.hover))
-                    .active(|s| s.colors(theme.controls.secondary.pressed))
+                n.hover(|s| s.colors(theme.controls.ghost.hover))
+                    .active(|s| s.colors(theme.controls.ghost.pressed))
                     .focus_visible(|s| s.border(1.5, theme.border_focused))
                     .hit(action)
             })
@@ -177,7 +177,7 @@ impl<'a, A> Widget<'a, A> for Stepper<'a, A> {
             },
         )
         .when(editable && !editing, |n| {
-            n.hover(|s| s.colors(theme.controls.secondary.hover))
+            n.hover(|s| s.colors(theme.controls.ghost.hover))
                 .focus_visible(move |s| s.border(1.5, theme.border_focused))
         })
         .when(editable, |n| n.hit(on_edit));
@@ -331,14 +331,14 @@ pub fn paint_stepper_chrome(
             };
             frame.rect_corners(
                 button_rect,
-                theme.controls.secondary.hover.background,
+                theme.controls.ghost.hover.background,
                 corners,
                 clip,
             );
         }
         let color = if enabled {
             if hovered {
-                theme.controls.secondary.hover.foreground
+                theme.controls.ghost.hover.foreground
             } else {
                 theme.text_muted
             }
@@ -389,7 +389,7 @@ pub fn paint_stepper_chrome(
     if state.value_hovered {
         frame.rect_clipped(
             parts.value,
-            theme.controls.secondary.hover.background,
+            theme.controls.ghost.hover.background,
             0.0,
             clip,
         );
@@ -434,14 +434,14 @@ pub fn stepper<'a, A>(
         let hovered = enabled && hovered;
         let color = if enabled {
             if hovered {
-                theme.controls.secondary.hover.foreground
+                theme.controls.ghost.hover.foreground
             } else {
                 theme.text_muted
             }
         } else {
             theme.text_dim.alpha(theme.text_dim.a * 0.45)
         };
-        let hover_bg = theme.controls.secondary.hover.background;
+        let hover_bg = theme.controls.ghost.hover.background;
         custom((bw, h), move |frame, rect, clip| {
             if hovered {
                 let corners = if is_left {
@@ -473,7 +473,7 @@ pub fn stepper<'a, A>(
             return;
         }
         if value_hovered {
-            frame.rect_clipped(rect, theme.controls.secondary.hover.background, 0.0, clip);
+            frame.rect_clipped(rect, theme.controls.ghost.hover.background, 0.0, clip);
         }
         let basis = TextBasis {
             ui_size: font_size,
@@ -491,7 +491,7 @@ pub fn stepper<'a, A>(
             &value,
             theme
                 .controls
-                .secondary
+                .ghost
                 .resolve(true, value_hovered, false)
                 .foreground,
             clip,

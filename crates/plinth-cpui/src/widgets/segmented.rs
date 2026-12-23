@@ -85,7 +85,7 @@ impl<'a, A> Widget<'a, A> for Segmented<'a, A> {
         let track_bg = Theme::over(theme.surface, track_tint);
         let (raised, edge) = theme.segment_colors(track_bg);
         let radius = theme.row_radius;
-        let hover = theme.controls.secondary.hover;
+        let hover = theme.controls.ghost.hover;
         let focus_border = theme.border_focused;
 
         let mut row = hstack()
@@ -193,7 +193,7 @@ pub fn paint_segmented(
         if hovered && !selected {
             frame.rect_clipped(
                 segment,
-                theme.controls.secondary.hover.background,
+                theme.controls.ghost.hover.background,
                 theme.row_radius,
                 clip,
             );
@@ -201,7 +201,7 @@ pub fn paint_segmented(
         let color = if selected {
             theme.text
         } else if hovered {
-            theme.controls.secondary.hover.foreground
+            theme.controls.ghost.hover.foreground
         } else {
             theme.text_muted
         };
@@ -243,7 +243,7 @@ pub fn segmented<'a, A>(
         let color = if selected {
             theme.text
         } else if hovered {
-            theme.controls.secondary.hover.foreground
+            theme.controls.ghost.hover.foreground
         } else {
             theme.text_muted
         };
@@ -258,7 +258,7 @@ pub fn segmented<'a, A>(
         if selected {
             cell = cell.bg(raised).border(1.0, edge);
         } else if hovered {
-            cell = cell.bg(theme.controls.secondary.hover.background);
+            cell = cell.bg(theme.controls.ghost.hover.background);
         }
         cell = cell.child(
             text(Cow::Borrowed(label))
