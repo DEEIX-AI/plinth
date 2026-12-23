@@ -1228,6 +1228,15 @@ impl LaidBlock {
         &self.source_targets
     }
 
+    /// 图片源码只占顶层块的一部分，两个端点都可以输入。
+    pub fn source_drawer_at(&self, source: usize) -> Option<&SourceTarget> {
+        self.source_targets.iter().find(|target| {
+            target.drawer_open
+                && (target.rel_range.start as usize..=target.rel_range.end as usize)
+                    .contains(&source)
+        })
+    }
+
     /// 块内所有可横向滚动的表格。
     pub fn scrollers(&self) -> &[Scroller] {
         &self.scrolls
