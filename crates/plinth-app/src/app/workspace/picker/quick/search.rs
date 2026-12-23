@@ -2,13 +2,20 @@
 
 use super::rank::{Candidate, Source};
 use super::{App, QuickHit, QuickRow, Recent, Setting, searchable};
+use super::{SearchField, SearchGroup, names};
 use crate::app::input::palette::{action_rank, palette};
 use plinth_editor::{MatchKind, MatchRank, QuickQuery};
 use std::collections::HashSet;
 use std::path::Path;
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static FILE_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) struct Search {
     query: QuickQuery,
+    pub(super) names: Option<names::Names>,
     with_path: bool,
     path: Option<String>,
     include_actions: bool,
@@ -17,51 +24,89 @@ pub(super) struct Search {
 impl Search {
     pub fn new(text: &str) -> Self {
         let path = text.contains(['/', '\\']).then(|| normalized_path(text));
+        let query = QuickQuery::new(text);
         Self {
             with_path: path.is_some() || text.contains(char::is_whitespace),
             include_actions: path.is_none() && text.chars().nth(1).is_some(),
-            query: QuickQuery::new(text),
+            names: path
+                .is_none()
+                .then(|| names::Names::new(text, query.fork())),
+            query,
             path,
         }
     }
 
     pub fn candidates(&mut self, app: &mut App) -> Vec<Candidate> {
         let mut ranked = Vec::new();
-        if app.editor.root().is_some() {
+        if app.editor.root().is_some() && app.overlays.picker.search_field != SearchField::Body {
             self.workspace_files(app, &mut ranked);
         }
-        let p = &app.overlays.picker;
-        if !p.title_only && p.scope_folder.is_none() {
-            self.other_locations(app, &mut ranked);
-            if p.goto.is_none() && self.include_actions {
-                self.actions(app, &mut ranked);
-            }
-        }
+        self.add_other(app, &mut ranked);
         ranked
     }
 
-    fn workspace_files(&self, app: &mut App, ranked: &mut Vec<Candidate>) {
+    pub(super) fn add_other(&mut self, app: &App, ranked: &mut Vec<Candidate>) {
         let p = &app.overlays.picker;
-        let recent: Vec<_> = if app.config.remember_recent_files == Some(false) {
+        if p.unrestricted() {
+            self.other_locations(app, ranked);
+            if p.goto.is_none() && self.include_actions {
+                self.actions(app, ranked);
+            }
+        }
+    }
+
+    pub(super) fn recent_indices(app: &App) -> Vec<usize> {
+        let p = &app.overlays.picker;
+        if p.filter == super::PickerFilter::Recent {
+            return app
+                .history
+                .files
+                .iter()
+                .filter_map(|path| p.index.position_of(path))
+                .collect();
+        }
+        if app.config.remember_recent_files == Some(false) {
             Vec::new()
         } else {
             app.recent_file_paths()
                 .filter_map(|path| p.index.position_of(path))
                 .collect()
-        };
+        }
+    }
+
+    fn workspace_files(&mut self, app: &mut App, ranked: &mut Vec<Candidate>) {
+        #[cfg(test)]
+        FILE_PASSES.set(FILE_PASSES.get() + 1);
+        let recent = Self::recent_indices(app);
+        let grouped = app.product_search_shows_filters();
         let p = &mut app.overlays.picker;
-        let hits = p.index.ranked_with_recent(
+        let (mut hits, attachments) = p.index.ranked_partitions(
             &self.query,
-            p.title_only,
+            p.search_field == SearchField::Name,
             p.scope_folder.as_deref(),
             &recent,
+            |file| grouped && SearchGroup::file(file.name) == SearchGroup::Attachments,
         );
+        if p.search_type == Some(SearchGroup::Attachments) {
+            hits.clear();
+        }
+        if p.search_type != Some(SearchGroup::Documents) {
+            hits.extend(attachments);
+        }
         ranked.extend(hits.into_iter().map(|(rank, i)| Candidate {
             hit: QuickHit::File(i),
             rank,
             source: Source::File,
             recency: recent.iter().position(|&id| id == i).unwrap_or(usize::MAX),
         }));
+    }
+
+    pub fn label(&mut self, text: &str) -> super::dialog::BodySnippet {
+        let marks = self.names.as_mut().map_or_else(Vec::new, |n| n.marks(text));
+        super::dialog::BodySnippet {
+            text: text.to_owned(),
+            marks,
+        }
     }
 
     fn other_locations(&mut self, app: &App, ranked: &mut Vec<Candidate>) {
@@ -189,7 +234,10 @@ impl Search {
             QuickHit::File(i) => p
                 .index
                 .file(i)
-                .and_then(|file| self.query.score_file(file, p.title_only))
+                .and_then(|file| {
+                    self.query
+                        .score_file(file, p.search_field == SearchField::Name)
+                })
                 .map(direct),
             QuickHit::Location(i) => p.locations.get(i).and_then(|entry| match entry {
                 Recent::File(path) => {
@@ -212,7 +260,7 @@ impl Search {
                 .filter_map(|i| i.checked_sub(offset))
                 .collect()
         });
-        QuickRow::Label(hit, marks)
+        QuickRow::label(hit, marks)
     }
 }
 

@@ -128,7 +128,7 @@ impl App {
         if !parts.list.contains(x, y) {
             return Hover::None;
         }
-        let scroll = if picker.notebook.is_some() {
+        let scroll = if picker.notebook.is_some() || self.product_search_dialog() {
             crate::layout::drawn_scroll(picker.scroll)
         } else {
             picker.scroll

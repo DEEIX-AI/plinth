@@ -156,6 +156,7 @@ impl App {
             && self.overlays.picker.property.is_none()
             && self.overlays.picker.places.is_none()
             && self.overlays.picker.is_search()
+            && !self.overlays.picker.literal_body()
             && self.overlays.picker.input.text().starts_with('>')
     }
 

@@ -313,3 +313,21 @@ fn path_encoding_and_nested_mutations_preserve_sibling_comments() {
         Some(YamlNode::Number("3".into()))
     );
 }
+
+#[test]
+fn quick_search_aliases_are_bounded_nonempty_text_only() {
+    let aliases = |data: &str| search_aliases(&format!("---\naliases: {data}\n---\nBody"));
+    assert_eq!(
+        aliases("['  苹果 ', '', '苹果', 24, true, {key: value}, 'A B']"),
+        "苹果\nA B"
+    );
+    assert_eq!(aliases("Orchard"), "Orchard");
+    assert_eq!(aliases("[invalid"), "");
+    assert_eq!(aliases(&"长".repeat(512)), "");
+    let names = (0..40)
+        .map(|n| format!("name{n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert_eq!(aliases(&format!("[{names}]")).lines().count(), 16);
+    assert_eq!(search_aliases("No front matter\naliases: 苹果"), "");
+}

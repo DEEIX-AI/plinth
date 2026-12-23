@@ -244,6 +244,20 @@ impl App {
         }
         self.update_status_floating_hover(x, y);
         let hover = self.hover_here(x, y);
+        if let Hover::PickerRow(row) = hover
+            && self.state.quick_search_preview
+            && self.product_search_shows_filters()
+            && self.pointer.drag == Drag::None
+            && prev_pointer != Some((x, y))
+            && !self.overlays.picker.folder_dropdown_open
+            && self.overlays.picker.type_menu.is_none()
+            && self.overlays.picker.selected != row
+        {
+            self.overlays.picker.select_quick_row(row);
+            self.overlays.picker.armed_confirm = None;
+            self.overlays.picker.default = None;
+            self.request_overlay_redraw();
+        }
         self.set_hover(hover);
         self.track_tree_segment();
         if self.terminal.link.is_some() || self.layout.terminal.contains(x, y) {

@@ -31,6 +31,7 @@ plinth-typeset.workspace = true
 plinth-pty.workspace = true
 plinth-i18n.workspace = true
 plinth-version.workspace = true
+hashlink.workspace = true
 winit.workspace = true
 ropey.workspace = true
 memchr.workspace = true
@@ -41,6 +42,7 @@ web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 sha2.workspace = true
+rusqlite.workspace = true
 ed25519-dalek.workspace = true
 plinth-update.workspace = true
 plinth-plugin.workspace = true

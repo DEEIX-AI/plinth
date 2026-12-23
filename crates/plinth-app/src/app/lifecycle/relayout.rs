@@ -204,9 +204,14 @@ impl App {
         self.place_property_picker();
         if self.product_search_dialog() {
             let recent = self.quick_open_recents();
-            let width = (w - 48.0)
-                .clamp(280.0, if recent { 560.0 } else { 640.0 })
-                .min(w);
+            let max_width = if recent {
+                560.0
+            } else if self.state.quick_search_preview && self.product_search_shows_filters() {
+                880.0
+            } else {
+                640.0
+            };
+            let width = (w - 48.0).clamp(280.0, max_width).min(w);
             let available = (h - 96.0).clamp(220.0, 468.0).min(h);
             let top = ((h - available) * 0.36)
                 .max(36.0)

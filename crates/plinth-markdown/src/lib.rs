@@ -32,6 +32,8 @@ mod math_source;
 pub mod note_links;
 mod parse_options;
 pub use parse_options::ParseOptions;
+mod search_text;
+pub use search_text::{SearchPassage, SearchText, search_source_line, search_text};
 mod types;
 use types::backlink;
 pub use types::{

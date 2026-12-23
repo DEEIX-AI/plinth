@@ -53,24 +53,29 @@ fn column(c: char) -> u64 {
     }
 }
 
+pub(super) fn letters(path: &str, name_at: usize) -> u64 {
+    let mut mask = 0;
+    for (i, c) in path.char_indices() {
+        let c = fold(c);
+        mask |= column(c);
+        // 普通单词不会以目录的拼音命中整个文件夹，只有文件名需要索引读音。
+        if i >= name_at && !c.is_ascii() {
+            PINYIN.get_pinyins_and_try_for_each(c, |p| {
+                if let Some(s) = p.notation(PinyinNotation::Ascii) {
+                    for letter in s.chars() {
+                        mask |= column(letter);
+                    }
+                }
+                None::<()>
+            });
+        }
+    }
+    mask
+}
+
 impl LetterBlock {
     fn insert(&mut self, slot: usize, path: &str, name_at: usize) {
-        let mut mask = 0;
-        for (i, c) in path.char_indices() {
-            let c = fold(c);
-            mask |= column(c);
-            // 普通单词不会以目录的拼音命中整个文件夹，只有文件名需要索引读音。
-            if i >= name_at && !c.is_ascii() {
-                PINYIN.get_pinyins_and_try_for_each(c, |p| {
-                    if let Some(s) = p.notation(PinyinNotation::Ascii) {
-                        for letter in s.chars() {
-                            mask |= column(letter);
-                        }
-                    }
-                    None::<()>
-                });
-            }
-        }
+        let mut mask = letters(path, name_at);
         while mask != 0 {
             self.0[mask.trailing_zeros() as usize] |= 1 << slot;
             mask &= mask - 1;
@@ -87,6 +92,11 @@ impl LetterFilter {
     pub(super) fn new(letters: &[char], typo: bool) -> Self {
         let required = letters.iter().fold(0, |mask, &c| mask | column(c));
         Self { required, typo }
+    }
+
+    pub(super) fn allows(&self, letters: u64) -> bool {
+        let missing = self.required & !letters;
+        missing == 0 || (self.typo && missing.is_power_of_two())
     }
 
     fn candidates(&self, block: &LetterBlock) -> u64 {

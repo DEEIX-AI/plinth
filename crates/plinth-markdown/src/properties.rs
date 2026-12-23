@@ -543,6 +543,36 @@ pub fn source_range(source: &str) -> Option<Range<usize>> {
     bounds(source).ok().flatten().map(|(range, _)| range)
 }
 
+/// Bounded, single-line names for quick search. Non-string YAML is never
+/// converted into a searchable name. One line per alias in the cached value.
+pub fn search_aliases(source: &str) -> String {
+    let Some(map) = source_range(source).and_then(|r| mapping(&source[r])) else {
+        return String::new();
+    };
+    let values = match map.get("aliases") {
+        Some(s @ Value::String(_)) => std::slice::from_ref(s),
+        Some(Value::Sequence(items)) => items.as_slice(),
+        _ => return String::new(),
+    };
+    let mut names = Vec::new();
+    let mut bytes = 0;
+    for name in values.iter().filter_map(Value::as_str).map(str::trim) {
+        if name.is_empty()
+            || name.len() > 512
+            || name.chars().any(char::is_control)
+            || names.contains(&name)
+        {
+            continue;
+        }
+        bytes += name.len() + 1;
+        if bytes > 2048 || names.len() == 16 {
+            break;
+        }
+        names.push(name);
+    }
+    names.join("\n")
+}
+
 /// Replace the header contents, adding the line break before the closing delimiter.
 pub fn source_patch(source: &str, raw: &str) -> Option<(Range<usize>, String)> {
     let range = source_range(source)?;

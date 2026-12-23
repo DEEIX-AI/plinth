@@ -15,7 +15,7 @@ use super::*;
 mod tests;
 
 /// One parsed note link citation.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Citation {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) label: String,
@@ -104,15 +104,34 @@ impl Index {
         self.notes.insert(path, Arc::new(links));
     }
 
+    // A watcher can describe a moved directory with a single path (even
+    // "assets.png"). Check both the old subtree and the new entry on the worker.
+    fn affected(&self, root: &Path, path: &Path) -> bool {
+        if !path.starts_with(root) {
+            return false;
+        }
+        if path == root
+            || notebook::note_in(root, path)
+            || self.report.omitted_under(path)
+            || self
+                .notes
+                .range(path.to_owned()..)
+                .next()
+                .is_some_and(|(p, _)| p.starts_with(path))
+        {
+            return true;
+        }
+        match plinth_backend::fs::symlink_metadata(path) {
+            Ok(meta) => meta.is_dir(),
+            Err(err) => err.kind() != std::io::ErrorKind::NotFound,
+        }
+    }
+
     fn refresh(&mut self, root: &Path, path: PathBuf) {
         if !path.starts_with(root) {
             return;
         }
         self.report.forget(&path);
-        if self.notes.remove(&path).is_none() {
-            self.notes
-                .retain(|existing, _| !existing.starts_with(&path));
-        }
         for parent in path.ancestors().take_while(|p| *p != root) {
             if parent
                 .file_name()
@@ -138,15 +157,41 @@ impl Index {
     }
 }
 
-fn update(root: &Path, previous: Option<&Index>, changes: Changes) -> Index {
+fn update(root: &Path, previous: Option<&Arc<Index>>, changes: Changes) -> Arc<Index> {
     let mut index = Index::default();
     match (previous, changes) {
-        (Some(previous), Changes::Paths(paths)) => {
-            index.notes.clone_from(&previous.notes);
-            index.report.clone_from(&previous.report);
-            for path in paths {
-                index.refresh(root, path);
+        (Some(previous), Changes::Paths(mut paths)) => {
+            paths.retain(|path| previous.affected(root, path));
+            if paths.is_empty() {
+                return Arc::clone(previous);
             }
+            // Read the touched paths once, before copying any of the old graph.
+            // Only existing files can take the fast path. A directory event
+            // may add or remove names that change unrelated wiki resolutions.
+            index.report.clone_from(&previous.report);
+            for path in &paths {
+                index.refresh(root, path.clone());
+            }
+            if index.report == previous.report
+                && paths.iter().all(|path| {
+                    previous
+                        .notes
+                        .get(path)
+                        .is_some_and(|old| index.notes.get(path) == Some(old))
+                })
+            {
+                return Arc::clone(previous);
+            }
+            let changed = std::mem::take(&mut index.notes);
+            index.notes.clone_from(&previous.notes);
+            for path in paths {
+                if index.notes.remove(&path).is_none() {
+                    index
+                        .notes
+                        .retain(|existing, _| !existing.starts_with(&path));
+                }
+            }
+            index.notes.extend(changed);
         }
         _ => index.scan(root),
     }
@@ -179,7 +224,7 @@ fn update(root: &Path, previous: Option<&Index>, changes: Changes) -> Index {
             }
         }
     }
-    index
+    Arc::new(index)
 }
 
 enum Changes {
@@ -192,7 +237,7 @@ pub(crate) struct State {
     pub(in crate::app) root: Option<PathBuf>,
     pub(crate) index: Option<Arc<Index>>,
     queued: Option<Changes>,
-    response: Option<mpsc::Receiver<Index>>,
+    response: Option<mpsc::Receiver<Arc<Index>>>,
 }
 
 impl App {
@@ -282,7 +327,7 @@ impl App {
         let (send, receive) = mpsc::channel();
         self.note_links.response = Some(receive);
         self.spawn_then(UserEvent::NoteLinksScanned, move || {
-            let _ = send.send(update(&root, previous.as_deref(), changes));
+            let _ = send.send(update(&root, previous.as_ref(), changes));
         });
     }
 
@@ -306,7 +351,16 @@ impl App {
             {
                 self.notify(NoticeKind::Warning, message);
             }
-            self.note_links.index = Some(Arc::new(index));
+            if self
+                .note_links
+                .index
+                .as_ref()
+                .is_some_and(|old| Arc::ptr_eq(old, &index))
+            {
+                self.start_note_links();
+                return;
+            }
+            self.note_links.index = Some(index);
             // 只有嵌入解析结果发生改变时，预探测才会使旧排版失效。
             self.preview.markdown.preprobed_key = None;
             self.preview.markdown.links.clear();

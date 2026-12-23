@@ -374,6 +374,9 @@ pub enum UserEvent {
     #[cfg(target_os = "macos")]
     CloudRows,
     NotebookSearchScanned,
+    QuickBodySearched,
+    QuickPassageLocated,
+    NotebookQueryDone,
     /// 笔记链接索引已在后台更新。
     NoteLinksScanned,
     /// Bases 工作区笔记索引已在后台扫描完成。
@@ -1139,6 +1142,9 @@ impl App {
             #[cfg(target_os = "macos")]
             UserEvent::CloudRows => self.poll_cloud_rows(),
             UserEvent::NotebookSearchScanned => self.poll_notebook_search(),
+            UserEvent::QuickBodySearched => self.poll_quick_body(),
+            UserEvent::QuickPassageLocated => self.poll_passage_jump(),
+            UserEvent::NotebookQueryDone => self.poll_notebook_query(),
             UserEvent::NoteLinksScanned => self.poll_note_links(),
             UserEvent::BaseScanned => self.poll_base_scans(),
             UserEvent::BaseCoverDecoded => self.poll_base_covers(),

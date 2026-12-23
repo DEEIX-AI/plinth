@@ -633,6 +633,9 @@ impl App {
             done @ (UserEvent::Reread
             | UserEvent::TreeScanned
             | UserEvent::NotebookSearchScanned
+            | UserEvent::QuickBodySearched
+            | UserEvent::QuickPassageLocated
+            | UserEvent::NotebookQueryDone
             | UserEvent::NoteLinksScanned
             | UserEvent::BaseScanned
             | UserEvent::BaseCoverDecoded
@@ -885,6 +888,7 @@ impl App {
         earliest(&mut wake, self.cloud_rows_tick(now));
         earliest(&mut wake, self.cloud_badge_tick(now));
         earliest(&mut wake, self.terminal_settle_tick(now));
+        earliest(&mut wake, self.quick_body_tick(now));
         earliest(&mut wake, self.auto_save_tick(now));
         earliest(&mut wake, self.saved_notice_tick(now));
         earliest(&mut wake, self.status_fade_tick(now));
