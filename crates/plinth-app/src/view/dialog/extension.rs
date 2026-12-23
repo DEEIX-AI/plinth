@@ -59,9 +59,6 @@ pub(super) fn draw(
     y += 14.;
     let room = source.y - y - 10.;
     match &preview.sample {
-        Some(PreviewSample::Menu(labels)) if room >= 100. => {
-            menu(app, frame, Rect::new(x, y, width, room.min(128.)), labels);
-        }
         Some(PreviewSample::Colors(colors)) if room >= 20. => {
             let w = ((width + 4.) / colors.len() as f32 - 4.).max(0.);
             for (i, color) in colors.iter().enumerate() {
@@ -89,32 +86,4 @@ fn bold(app: &App, frame: &mut Frame<'_>, rect: Rect, size: f32, text: &str) {
         app.palette.text,
         rect,
     );
-}
-
-fn menu(app: &App, frame: &mut Frame<'_>, rect: Rect, labels: &[&str; 4]) {
-    let p = &app.palette;
-    frame.rounded(rect, p.text.alpha(0.045), RADIUS_ROW);
-    let originals = [
-        t!("menu-file"),
-        t!("cmd-new-file"),
-        t!("cmd-open-file"),
-        t!("cmd-save"),
-    ];
-    let h = (rect.h - 16.) / 4.;
-    let width = (rect.w - 32.).max(0.);
-    for (i, (label, original)) in labels.iter().zip(originals).enumerate() {
-        let y = rect.y + 8. + i as f32 * h;
-        let right = (width * 0.42).min(frame.measure(FontKind::Ui, app.fonts.ui, original));
-        let a = Rect::new(rect.x + 16., y, (width - right - 8.).max(0.), h);
-        let b = Rect::new(rect.right() - 16. - right, y, right, h);
-        let text = ellipsize(frame, label, app.fonts.ui, a.w);
-        if i == 0 {
-            bold(app, frame, a, app.fonts.ui, &text);
-            frame.rect(Rect::new(a.x, a.bottom(), width, 1.), p.text.alpha(0.09));
-        } else {
-            ui_text(frame, app, a.x, a, &text, p.text, a);
-        }
-        let text = ellipsize(frame, original, app.fonts.ui, b.w);
-        ui_text(frame, app, b.x, b, &text, p.text_muted, b);
-    }
 }

@@ -176,6 +176,15 @@ impl App {
             Focus::Settings
         };
         self.reset_blink();
+        #[cfg(not(target_arch = "wasm32"))]
+        if page == SettingsPage::General
+            && self.window.handle.is_some()
+            && self.extensions_enabled()
+            && self.extension_browser().stale()
+            && !self.plugin_transfer_active()
+        {
+            self.refresh_catalog();
+        }
         self.request_redraw();
     }
 

@@ -956,50 +956,51 @@ fn install_and_switch_language_packs_from_general_settings() {
             Some(&MenuTarget::SettingsLanguage)
         );
     };
+    let ja_release = serde_json::json!({
+        "id": "plinth.locale-ja-jp",
+        "name": "日本語",
+        "version": "1.0.0",
+        "minPlinth": "0.1.0-beta.1",
+        "repository": "DEEIX-AI/plinth-extensions",
+        "tag": "v1.0.0",
+        "asset": "plinth.locale-ja-jp-v1.0.0.zip",
+        "official": true,
+        "sha256": "a".repeat(64),
+        "categories": ["languages"],
+        "permissions": [],
+        "summary": { "en": "Japanese language pack", "zh": "日语语言包" }
+    });
+    app.finish_catalog(Ok(vec![serde_json::from_value(ja_release).unwrap()]));
+    menu(&mut app);
+    let ja = app.popup().unwrap().levels[0]
+        .rows
+        .iter()
+        .find(|r| matches!(r, crate::app::PopupRow::Item { label, .. } if label.title == "日本語"))
+        .expect("expected online 日本語 row before install");
+    assert!(matches!(
+        ja,
+        crate::app::PopupRow::Item {
+            icon: Some(crate::app::MenuIcon::Anchor(crate::icons::UiIcon::Download)),
+            ..
+        }
+    ));
+    shoot(&mut app, "language-choices");
+    app.overlays.context_menu = None;
     for (i, (tag, title, save, save_as, matches)) in [
         ("ja-JP", "設定", "保存", "別名で保存：", "2 件一致"),
         ("ko-KR", "설정", "저장", "다른 이름으로 저장:", "2개 일치"),
         (
-            "de-DE",
-            "Einstellungen",
-            "Sichern",
-            "Sichern unter:",
-            "2 Treffer",
-        ),
-        (
             "fr-FR",
             "Réglages",
             "Enregistrer",
-            "Enregistrer sous :",
+            "Enregistrer sous\u{202f}:",
             "2 occurrences",
         ),
     ]
     .into_iter()
     .enumerate()
     {
-        assert!(app.language_available(i));
-        menu(&mut app);
-        if i == 0 {
-            let ja = app
-                .popup()
-                .unwrap()
-                .levels[0]
-                .rows
-                .iter()
-                .find(|r| {
-                    matches!(r, crate::app::PopupRow::Item { label, .. } if label.title == "日本語")
-                })
-                .expect("expected clean 日本語 row before install");
-            assert!(matches!(
-                ja,
-                crate::app::PopupRow::Item {
-                    icon: Some(crate::app::MenuIcon::Anchor(crate::icons::UiIcon::Download)),
-                    ..
-                }
-            ));
-            shoot(&mut app, "language-choices");
-        }
-        app.run_menu_command(MenuCommand::InstallLanguage(i));
+        super::language_tests::install_fixture(&mut app, i);
         assert_eq!(
             plinth_i18n::external_locale().as_deref(),
             Some(tag),
@@ -1010,20 +1011,11 @@ fn install_and_switch_language_packs_from_general_settings() {
         assert_eq!(t!("common-save"), save);
         assert_eq!(t!("common-save-as-label"), save_as);
         assert_eq!(t!("workspace-find-count", count = 2, more = ""), matches);
-        assert_ne!(t!("catalog-languages"), "Language Packs");
-        assert_ne!(t!("settings-network-proxy"), "Network Proxy");
-        assert_ne!(
-            t!("common-close-dialog-first"),
-            "Close the open dialog first"
-        );
-        assert_ne!(t!("menu-command-palette"), "Command Palette…");
-        assert_eq!(t!("cmd-markdown-paste-plain"), t!("menu-paste-plain"));
         assert_eq!(plinth_i18n::trusted!("plugin-install"), "Install");
-        assert!(!app.language_available(i));
         app.clear_flash();
         shoot(&mut app, &format!("language-{tag}"));
     }
-    assert_eq!(app.extensions.entries.len(), 4);
+    assert_eq!(app.extensions.entries.len(), 3);
     let mut reopened = blank_app(false);
     reopened.config.experimental_extensions = Some(true);
     plinth_i18n::clear_external_locale();
@@ -1051,7 +1043,6 @@ fn install_and_switch_language_packs_from_general_settings() {
     plinth_plugin::remove("plinth.locale-ko-kr", &root).unwrap();
     app.sync_extensions();
     assert!(plinth_i18n::external_locale().is_none());
-    assert!(app.language_available(1));
     menu(&mut app);
     app.run_menu_command(MenuCommand::SettingsLanguage(LocaleChoice::Fixed(
         Locale::EnUs,

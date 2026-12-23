@@ -605,11 +605,37 @@ fn desktop_review_rejects_inactive_packages_and_respects_cli_lock() {
 fn language_pack_is_a_reviewed_l0_resource_and_survives_zip() {
     let dir = scratch("languages");
     let root = dir.join("extensions");
-    let mut total = None;
-    for tag in ["ja-JP", "ko-KR", "de-DE", "fr-FR"] {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../plinth-app/language-packs")
-            .join(tag);
+    for (tag, id, name, messages) in [
+        (
+            "ja-JP",
+            "plinth.locale-ja-jp",
+            "日本語",
+            "common-save = 保存\nsettings-title = 設定\n",
+        ),
+        (
+            "fr-FR",
+            "plinth.locale-fr-fr",
+            "Français",
+            "common-save = Enregistrer\nsettings-title = Réglages\n",
+        ),
+    ] {
+        let source = dir.join(tag);
+        fs::create_dir_all(source.join("ui")).unwrap();
+        let manifest = serde_json::json!({
+            "id": id,
+            "name": name,
+            "version": "1.0.0",
+            "winc": ">=0.3.0",
+            "contributes": {
+                "localizations": [{ "locale": tag, "name": name, "dir": "ui" }]
+            }
+        });
+        fs::write(
+            source.join("plugin.json"),
+            serde_json::to_string(&manifest).unwrap(),
+        )
+        .unwrap();
+        fs::write(source.join("ui/main.ftl"), messages).unwrap();
         let path = dir.join(format!("{tag}.zip"));
         fs::write(&path, plugin::pack(&source).unwrap()).unwrap();
         let pkg = plugin::install(&path, &root).unwrap();
@@ -618,11 +644,7 @@ fn language_pack_is_a_reviewed_l0_resource_and_survives_zip() {
         assert!(pkg.can_activate() && pkg.grant.is_none() && pkg.warnings.is_empty());
         let (lang, coverage) = &pkg.localizations[0];
         assert_eq!(lang.locale, tag);
-        // The 0.2.2 packs contain 832 messages, including four retired entries
-        // (`cmd-clean-unused-images`, `plugin-install-language`, `plugin-preview-language`,
-        // `settings-section-fonts`).
-        assert!(coverage.translated >= 828 && coverage.translated <= coverage.total);
-        assert_eq!(*total.get_or_insert(coverage.total), coverage.total);
+        assert_eq!(coverage.translated, 2);
         assert!(coverage.unknown.is_empty());
     }
 }

@@ -596,10 +596,7 @@ impl App {
                         key = "Alt+F4".to_owned();
                     }
                     #[cfg(not(target_arch = "wasm32"))]
-                    let force_download = matches!(
-                        command,
-                        MenuCommand::InstallLanguage(_) | MenuCommand::InstallCatalogLanguage(_)
-                    );
+                    let force_download = matches!(command, MenuCommand::InstallCatalogLanguage(_));
                     #[cfg(target_arch = "wasm32")]
                     let force_download = false;
                     let icon = if force_download {

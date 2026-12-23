@@ -261,8 +261,6 @@ pub enum MenuCommand {
     /// 设置通用页中「界面语言」菜单的扩展语言包（下标指向 `ExtensionRegistry::localizations`）。
     SettingsExternalLocale(usize),
     #[cfg(not(target_arch = "wasm32"))]
-    InstallLanguage(usize),
-    #[cfg(not(target_arch = "wasm32"))]
     InstallCatalogLanguage(usize),
     #[cfg(not(target_arch = "wasm32"))]
     MoreExtensions(crate::app::CatalogView),
@@ -681,7 +679,6 @@ impl MenuCommand {
             MenuCommand::SettingsLanguage(choice) => crate::layout::language_label(choice),
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::Plugin(_)
-            | MenuCommand::InstallLanguage(_)
             | MenuCommand::InstallCatalogLanguage(_)
             | MenuCommand::MoreExtensions(_) => "",
             #[cfg(not(target_arch = "wasm32"))]

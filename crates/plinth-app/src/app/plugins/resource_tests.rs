@@ -54,12 +54,12 @@ fn offline_language_switch_uses_trusted_confirmations_and_restores_the_builtin()
     app.open_path(&root);
     let draft = app.editor.workspace.as_ref().unwrap().root.join("draft.md");
     app.set_experimental_extensions(true);
-    for (index, tag) in ["ja-JP", "ko-KR", "de-DE", "fr-FR"].iter().enumerate() {
-        let language = &super::languages::AVAILABLE[index];
-        app.install_language(index);
+    for (index, &(tag, _id, name, _messages)) in super::language_tests::FIXTURES.iter().enumerate()
+    {
+        super::language_tests::install_fixture(&mut app, index);
         let (_, active) = app.extensions.active_localization().unwrap();
-        assert_eq!(active.name, language.name);
-        assert_eq!(plinth_i18n::external_locale().as_deref(), Some(*tag));
+        assert_eq!(active.name, name);
+        assert_eq!(plinth_i18n::external_locale().as_deref(), Some(tag));
         assert_eq!(plinth_i18n::trusted!("common-cancel"), "Cancel");
         assert_eq!(plinth_i18n::trusted!("plugin-install"), "Install");
         assert_ne!(plinth_i18n::t!("common-cancel"), "Cancel");
@@ -272,7 +272,7 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
         panic!("expected preview")
     };
     assert_eq!(preview.release.name, "Français");
-    assert!(preview.sample.is_some());
+    assert!(preview.sample.is_none());
     assert!(app.form_plan(dialog).enabled);
     assert!(!root.join("plinth.locale-fr-fr").exists());
     assert_eq!(plinth_i18n::external_locale(), locale);

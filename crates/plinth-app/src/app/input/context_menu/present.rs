@@ -557,11 +557,12 @@ impl App {
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     {
-                        extra.extend(
-                            (0..crate::app::plugins::languages::AVAILABLE.len())
-                                .filter(|&i| self.language_available(i))
-                                .map(|i| MenuEntry::Item(MenuCommand::InstallLanguage(i), ready)),
-                        );
+                        if self.window.handle.is_some()
+                            && self.extension_browser().stale()
+                            && !self.plugin_transfer_active()
+                        {
+                            self.refresh_catalog();
+                        }
                         extra.extend(self.catalog_languages_not_installed().into_iter().map(|i| {
                             MenuEntry::Item(MenuCommand::InstallCatalogLanguage(i), ready)
                         }));
@@ -1268,10 +1269,7 @@ impl App {
                 MenuEntry::Item(command, enabled) | MenuEntry::Alternate(command, enabled) => {
                     let icon = self.menu_icon(*command);
                     #[cfg(not(target_arch = "wasm32"))]
-                    let force_download = matches!(
-                        *command,
-                        MenuCommand::InstallLanguage(_) | MenuCommand::InstallCatalogLanguage(_)
-                    );
+                    let force_download = matches!(*command, MenuCommand::InstallCatalogLanguage(_));
                     #[cfg(target_arch = "wasm32")]
                     let force_download = false;
                     let sf_symbol = if force_download {

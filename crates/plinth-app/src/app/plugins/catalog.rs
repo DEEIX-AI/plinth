@@ -119,7 +119,7 @@ pub(crate) struct Browser {
 }
 
 impl Browser {
-    fn stale(&self) -> bool {
+    pub(in crate::app) fn stale(&self) -> bool {
         self.loaded
             .is_none_or(|last| last.elapsed() >= Duration::from_secs(86400))
     }
@@ -243,7 +243,7 @@ impl App {
         self.request_redraw();
     }
 
-    pub(super) fn refresh_catalog(&mut self) {
+    pub(in crate::app) fn refresh_catalog(&mut self) {
         self.plugin_worker(|| {
             UserEvent::ExtensionCatalog(
                 fetch(catalog::INDEX, catalog::INDEX_LIMIT).and_then(|data| catalog::parse(&data)),
@@ -272,6 +272,16 @@ impl App {
                 self.plugin_runs.browser.releases = items;
                 self.plugin_runs.browser.loaded = Some(Instant::now());
                 self.catalog_layout_changed();
+                let reopen_lang = self
+                    .overlays
+                    .context_menu
+                    .as_ref()
+                    .filter(|m| m.target == crate::app::MenuTarget::SettingsLanguage)
+                    .and_then(|m| m.popup.as_ref())
+                    .map(|p| p.at);
+                if let Some(at) = reopen_lang {
+                    self.open_context_menu(crate::app::MenuTarget::SettingsLanguage, at);
+                }
             }
             Err(err) => {
                 if self.extension_browser().loaded.is_none() {

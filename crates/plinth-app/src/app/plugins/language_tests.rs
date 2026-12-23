@@ -8,6 +8,50 @@ const JA_ID: &str = "plinth.locale-ja-jp";
 const EN: LocaleChoice = LocaleChoice::Fixed(Locale::EnUs);
 const ZH: LocaleChoice = LocaleChoice::Fixed(Locale::ZhCn);
 
+pub(super) const FIXTURES: &[(&str, &str, &str, &str)] = &[
+    (
+        "ja-JP",
+        "plinth.locale-ja-jp",
+        "日本語",
+        "settings-title = 設定\ncommon-save = 保存\ncommon-save-as-label = 別名で保存：\nworkspace-find-count = { $count } 件一致{ $more }\ncommon-cancel = キャンセル\nplugin-install = インストール\ncmd-show-commands = すべてのコマンドを表示\ncommon-trash-moved-items = { $count } 項目を移動しました\n",
+    ),
+    (
+        "ko-KR",
+        "plinth.locale-ko-kr",
+        "한국어",
+        "settings-title = 설정\ncommon-save = 저장\ncommon-save-as-label = 다른 이름으로 저장:\nworkspace-find-count = { $count }개 일치{ $more }\ncommon-cancel = 취소\nplugin-install = 설치\ncmd-show-commands = 모든 명령 보기\ncommon-trash-moved-items = { $count }개 항목을 이동했습니다\n",
+    ),
+    (
+        "fr-FR",
+        "plinth.locale-fr-fr",
+        "Français",
+        "settings-title = Réglages\ncommon-save = Enregistrer\ncommon-save-as-label = Enregistrer sous\u{202f}:\nworkspace-find-count = { $count } occurrences{ $more }\ncommon-cancel = Annuler\nplugin-install = Installer\ncmd-show-commands = Afficher toutes les commandes\ncommon-trash-moved-items = { $count } éléments déplacés\n",
+    ),
+];
+
+pub(super) fn fixture_manifest(id: &str, tag: &str, name: &str) -> String {
+    format!(
+        r#"{{"id":"{id}","name":"{name}","version":"1.0.0","winc":">=0.3.0","contributes":{{"localizations":[{{"locale":"{tag}","name":"{name}","dir":"ui"}}]}}}}"#
+    )
+}
+
+pub(super) fn install_fixture(app: &mut App, index: usize) {
+    if app.plugin_transfer_active() {
+        return;
+    }
+    let Some(root) = app.extensions.effective_dir() else {
+        return;
+    };
+    let (tag, id, name, messages) = FIXTURES[index];
+    let manifest = fixture_manifest(id, tag, name);
+    let install = app.begin_catalog_language_install(id.to_owned());
+    app.plugin_worker(move || {
+        let result =
+            plinth_plugin::install_language(&root, id, tag, &manifest, messages).map(|()| install);
+        UserEvent::LanguageInstalled(result)
+    });
+}
+
 // Locale is process-wide. Run just this test in a child with isolated storage.
 pub(super) fn isolated() -> bool {
     if std::env::var_os("PLINTH_ISOLATED_LANGUAGE_TEST").is_some() {
@@ -42,7 +86,7 @@ fn run(test: impl FnOnce(&mut App)) {
 fn pending(app: &mut App, index: usize) -> UserEvent {
     let (tx, rx) = std::sync::mpsc::channel();
     app.plugin_runs.defer_completion = Some(tx);
-    app.install_language(index);
+    install_fixture(app, index);
     assert!(app.plugin_transfer_active());
     rx.try_recv().unwrap()
 }
@@ -90,7 +134,7 @@ fn check_japanese_install(app: &App, choice: LocaleChoice, active: Option<&str>,
 fn install_still_activates_after_an_unrelated_refresh() {
     run(|app| {
         let done = pending(app, 0);
-        app.install_language(1); // Busy transfers reject a second request.
+        install_fixture(app, 1); // Busy transfers reject a second request.
         app.sync_extensions();
         app.handle_event(done);
         check_japanese_install(app, EN, Some("plinth.locale-ja-jp:ja-JP"), "設定");
@@ -132,7 +176,7 @@ fn switching_away_and_back_cancels_auto_activation() {
 #[test]
 fn later_installed_language_choice_survives_install_and_reopen() {
     run(|app| {
-        app.install_language(1);
+        install_fixture(app, 1);
         app.set_settings_language(EN);
         let done = pending(app, 0);
         app.set_external_locale(0);
@@ -147,7 +191,7 @@ fn newer_install_in_another_window_wins_even_if_it_finishes_first() {
     run(|app| {
         let mut other = another_window(app);
         let done = pending(app, 0);
-        other.install_language(1);
+        install_fixture(&mut other, 1);
         assert_eq!(t!("settings-title"), "설정");
         app.handle_event(done);
         check_japanese_install(app, EN, Some("plinth.locale-ko-kr:ko-KR"), "설정");
@@ -173,7 +217,7 @@ fn earlier_install_cannot_interrupt_a_pending_choice_in_another_window() {
 fn install_after_another_window_switched_does_not_require_a_watcher_refresh() {
     run(|app| {
         let mut other = another_window(app);
-        other.install_language(1);
+        install_fixture(&mut other, 1);
         assert_eq!(t!("settings-title"), "설정");
         let done = pending(app, 0);
         app.handle_event(done);
@@ -184,7 +228,7 @@ fn install_after_another_window_switched_does_not_require_a_watcher_refresh() {
 #[test]
 fn externally_changed_preferences_survive_completion_before_the_watcher_runs() {
     run(|app| {
-        app.install_language(1);
+        install_fixture(app, 1);
         app.set_settings_language(EN);
         let done = pending(app, 0);
         let before = saved_state();

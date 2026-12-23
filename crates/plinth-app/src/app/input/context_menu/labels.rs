@@ -169,13 +169,6 @@ impl App {
                 _ => t!("catalog-more-themes"),
             }),
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::InstallLanguage(index) => {
-                let name = crate::app::plugins::languages::AVAILABLE
-                    .get(index)
-                    .map_or("", |lang| lang.name);
-                MenuLabel::plain(name)
-            }
-            #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::InstallCatalogLanguage(index) => {
                 let name = self
                     .extension_browser()

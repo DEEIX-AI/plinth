@@ -269,6 +269,14 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         let _ = plinth_render::installed_fonts();
         self.detect_terminal_shells();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.window.handle.is_some()
+            && self.extensions_enabled()
+            && self.extension_browser().stale()
+            && !self.plugin_transfer_active()
+        {
+            self.refresh_catalog();
+        }
         self.focus = Focus::Settings;
         self.set_hover(Hover::None);
         self.request_redraw();
