@@ -61,6 +61,18 @@ impl Gate {
     fn calls(&self) -> usize {
         self.0.calls.load(Ordering::SeqCst)
     }
+
+    fn defer_release(&self) -> GateGuard {
+        GateGuard(self.clone())
+    }
+}
+
+struct GateGuard(Gate);
+
+impl Drop for GateGuard {
+    fn drop(&mut self) {
+        self.0.release();
+    }
 }
 
 fn make_doc(name: &str, gate: Option<&Gate>) -> (Document, PathBuf) {
@@ -199,9 +211,11 @@ fn append_while_hash_pending_waits_and_extends_revision() {
     assert_eq!(doc.disk_revision(), Some(expected_rev));
 }
 
+#[cfg(unix)]
 #[test]
 fn delete_and_inode_replace_detected_immediately_while_pending() {
     let gate = Gate::default();
+    let _release = gate.defer_release();
     let (doc, path) = make_doc("async-rev-delete", Some(&gate));
     gate.wait_entered();
 
@@ -217,7 +231,24 @@ fn delete_and_inode_replace_detected_immediately_while_pending() {
     fs::remove_file(&path).unwrap();
     assert!(replaced_doc.deleted_on_disk());
     let _ = fs::remove_file(&tmp);
-    gate.release();
+}
+
+#[test]
+fn metadata_change_and_delete_reported_immediately_while_pending() {
+    let gate = Gate::default();
+    let _release = gate.defer_release();
+    let (mut doc, path) = make_doc("async-rev-meta-delete", Some(&gate));
+    gate.wait_entered();
+
+    assert!(doc.disk_probe().is_none());
+    let mut changed_meta = plinth_backend::fs::metadata(&path).unwrap();
+    changed_meta.len += 1;
+    let sync = doc.check_disk_version(Some(&changed_meta), None);
+    assert!(matches!(sync, DiskSync::Reread(_)));
+
+    let deleted = doc.check_disk_version(None, None);
+    assert!(matches!(deleted, DiskSync::Done(DiskChange::Deleted)));
+    assert!(doc.is_deleted_on_disk());
 }
 
 #[test]
