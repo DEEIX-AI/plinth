@@ -613,7 +613,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ConfigFileChanged => self.reload_external_config(),
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ExtensionFilesChanged => self.reload_extensions(),
+            UserEvent::Plugin(event) => self.handle_plugin_event(event),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ThemeSource(source) => match source {
                 ThemeInstallSource::Catalog => {
@@ -624,27 +624,7 @@ impl App {
                 }
             },
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginSource(target, index) => self.plugin_source(target, index),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ExtensionCatalog(result) => self.finish_catalog(result),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginPrepared(result) => self.review_plugin_change(result),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginApproved(change) => self.apply_plugin_change(*change),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginFinished(result) => self.finish_plugin_change(result),
-            #[cfg(not(target_arch = "wasm32"))]
             UserEvent::LanguageInstalled(result) => self.finish_language_install(result),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginGrant(id, hash) => self.set_plugin_grant(&id, Some(&hash)),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginDecision { number, decision } => {
-                self.plugin_decision(number, decision.confirmed());
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginChoice(n, i) => self.plugin_choice(n, i),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginOutput(n) => self.plugin_output(n),
             #[cfg(target_os = "macos")]
             UserEvent::CloudRows => self.finished(UserEvent::CloudRows),
             done @ (UserEvent::Reread

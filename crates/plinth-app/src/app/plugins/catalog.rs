@@ -245,9 +245,10 @@ impl App {
 
     pub(in crate::app) fn refresh_catalog(&mut self) {
         self.plugin_worker(|| {
-            UserEvent::ExtensionCatalog(
+            super::PluginEvent::Catalog(
                 fetch(catalog::INDEX, catalog::INDEX_LIMIT).and_then(|data| catalog::parse(&data)),
             )
+            .into()
         });
     }
 

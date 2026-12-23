@@ -430,7 +430,7 @@ fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::Rec
             while receive.recv().is_ok() {
                 while receive.recv_timeout(Duration::from_millis(150)).is_ok() {}
                 if proxy
-                    .send_event(crate::app::UserEvent::ExtensionFilesChanged)
+                    .send_event(crate::app::PluginEvent::FilesChanged.into())
                     .is_err()
                 {
                     break;

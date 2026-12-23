@@ -75,6 +75,8 @@ pub use lifecycle::title_bar::WindowControl;
 pub(crate) use lifecycle::title_bar::resize_cursor;
 #[cfg(not(target_arch = "wasm32"))]
 use lifecycle::window::frame_interval;
+#[cfg(not(target_arch = "wasm32"))]
+pub use plugins::PluginEvent;
 pub(crate) use scroll::ScrollTarget;
 pub(crate) use settings::shortcuts::KeyEdit;
 pub use settings::{DefaultMarkdownStatus, DialogCache, SettingsState};
@@ -248,50 +250,14 @@ pub enum UserEvent {
     /// 用户全局配置文件 `config.json` 在磁盘上发生了外部变化。
     #[cfg(not(target_arch = "wasm32"))]
     ConfigFileChanged,
-    /// 用户扩展目录有变化。
+    /// 插件与扩展子系统事件。
     #[cfg(not(target_arch = "wasm32"))]
-    #[cfg_attr(
-        not(feature = "experimental-modules"),
-        allow(dead_code, reason = "仅实验性或资源扩展特性启用时调用")
-    )]
-    ExtensionFilesChanged,
-    /// 选择本机目录、压缩包或 Git 源。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginSource(Option<String>, usize),
+    Plugin(PluginEvent),
     #[cfg(not(target_arch = "wasm32"))]
     ThemeSource(ThemeInstallSource),
-    /// 已验证的公共扩展索引。
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionCatalog(Result<Vec<plinth_plugin::catalog::Release>, String>),
-    /// 已校验的副本和实际来源。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginPrepared(Result<(Box<plinth_plugin::Change>, String), String>),
-    /// 单次确认后提交暂存的副本。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginApproved(Box<plinth_plugin::Change>),
-    /// 文件系统操作完成。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginFinished(Result<String, String>),
     /// 在语言菜单选择的离线语言包已经安装。
     #[cfg(not(target_arch = "wasm32"))]
     LanguageInstalled(Result<settings::LanguageInstall, String>),
-    /// 用户同意启用指定版本的本机插件。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginGrant(String, String),
-    /// 授权只适用于这个编号对应的单次调用。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginDecision {
-        /// 本次授权调用的编号。
-        number: u64,
-        /// 用户是否允许本次调用。
-        decision: ConfirmDecision,
-    },
-    /// 插件表单的原生弹窗回传当前步骤所选的选项。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginChoice(u64, usize),
-    /// 已收齐命令输出，主线程重新核对文档和授权。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginOutput(u64),
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     #[cfg_attr(
         target_arch = "wasm32",

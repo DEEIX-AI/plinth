@@ -67,7 +67,7 @@ fn finish(app: &mut App) {
     let until = Instant::now() + Duration::from_secs(10);
     while app.plugin_runs.task.is_some() {
         assert!(Instant::now() < until, "command did not complete");
-        app.handle_event(UserEvent::PluginOutput(app.plugin_runs.number));
+        app.handle_event(super::PluginEvent::Output(app.plugin_runs.number).into());
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -466,7 +466,7 @@ fn tool(app: &mut App, op: Operation) {
     let until = Instant::now() + Duration::from_secs(35);
     while app.plugin_runs.task.is_some() {
         assert!(Instant::now() < until, "{op:?} did not complete");
-        app.handle_event(UserEvent::PluginOutput(app.plugin_runs.number));
+        app.handle_event(super::PluginEvent::Output(app.plugin_runs.number).into());
         std::thread::sleep(Duration::from_millis(10));
     }
 }

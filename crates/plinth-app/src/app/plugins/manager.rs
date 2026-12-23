@@ -244,7 +244,7 @@ impl App {
             plinth_i18n::trusted!("plugin-source-help"),
             buttons,
             None,
-            move |i, _| (i < choices).then(|| UserEvent::PluginSource(target.clone(), i)),
+            move |i, _| (i < choices).then(|| super::PluginEvent::Source(target.clone(), i).into()),
         );
     }
 
@@ -304,7 +304,7 @@ impl App {
     }
 
     pub(super) fn prepare_plugin(&mut self, work: impl FnOnce() -> Prepared + Send + 'static) {
-        self.plugin_worker(move || UserEvent::PluginPrepared(work()));
+        self.plugin_worker(move || super::PluginEvent::Prepared(work()).into());
     }
 
     pub(super) fn plugin_worker(&mut self, job: impl FnOnce() -> UserEvent + Send + 'static) {
@@ -440,7 +440,9 @@ impl App {
             None,
             move |i, _| {
                 if i == 1 {
-                    pending.take().map(UserEvent::PluginApproved)
+                    pending
+                        .take()
+                        .map(|c| super::PluginEvent::Approved(c).into())
                 } else {
                     None
                 }
@@ -480,7 +482,9 @@ impl App {
         } else {
             t!("plugin-installed", id = id.as_str())
         };
-        self.plugin_worker(move || UserEvent::PluginFinished(change.apply().map(|_| message)));
+        self.plugin_worker(move || {
+            super::PluginEvent::Finished(change.apply().map(|_| message)).into()
+        });
     }
 
     pub(in crate::app) fn finish_plugin_change(&mut self, result: Result<String, String>) {

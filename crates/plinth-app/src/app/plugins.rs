@@ -35,6 +35,65 @@ mod store_tests;
 #[cfg(all(test, unix, feature = "experimental-modules"))]
 mod tests;
 
+/// 插件与扩展子系统送回事件循环的事件。
+#[derive(Debug)]
+pub enum PluginEvent {
+    /// 用户扩展目录有变化。
+    #[cfg_attr(
+        not(feature = "experimental-modules"),
+        allow(dead_code, reason = "仅实验性或资源扩展特性启用时调用")
+    )]
+    FilesChanged,
+    /// 选择本机目录、压缩包或 Git 源。
+    Source(Option<String>, usize),
+    /// 已验证的公共扩展索引。
+    Catalog(Result<Vec<plinth_plugin::catalog::Release>, String>),
+    /// 已校验的副本和实际来源。
+    Prepared(Result<(Box<plinth_plugin::Change>, String), String>),
+    /// 单次确认后提交暂存的副本。
+    Approved(Box<plinth_plugin::Change>),
+    /// 文件系统操作完成。
+    Finished(Result<String, String>),
+    /// 用户同意启用指定版本的本机插件。
+    Grant(String, String),
+    /// 授权只适用于这个编号对应的单次调用。
+    Decision {
+        /// 本次授权调用的编号。
+        number: u64,
+        /// 用户是否允许本次调用。
+        decision: crate::app::ConfirmDecision,
+    },
+    /// 插件表单的原生弹窗回传当前步骤所选的选项。
+    Choice(u64, usize),
+    /// 已收齐命令输出，主线程重新核对文档和授权。
+    Output(u64),
+}
+
+impl From<PluginEvent> for UserEvent {
+    fn from(event: PluginEvent) -> Self {
+        Self::Plugin(event)
+    }
+}
+
+impl App {
+    pub(in crate::app) fn handle_plugin_event(&mut self, event: PluginEvent) {
+        match event {
+            PluginEvent::FilesChanged => self.reload_extensions(),
+            PluginEvent::Source(target, index) => self.plugin_source(target, index),
+            PluginEvent::Catalog(result) => self.finish_catalog(result),
+            PluginEvent::Prepared(result) => self.review_plugin_change(result),
+            PluginEvent::Approved(change) => self.apply_plugin_change(*change),
+            PluginEvent::Finished(result) => self.finish_plugin_change(result),
+            PluginEvent::Grant(id, hash) => self.set_plugin_grant(&id, Some(&hash)),
+            PluginEvent::Decision { number, decision } => {
+                self.plugin_decision(number, decision.confirmed());
+            }
+            PluginEvent::Choice(n, i) => self.plugin_choice(n, i),
+            PluginEvent::Output(n) => self.plugin_output(n),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Runs {
     transferring: bool,
@@ -150,7 +209,7 @@ impl App {
                 AlertButton::new(plinth_i18n::trusted!("plugin-enable")),
             ],
             None,
-            move |i, _| (i == 1).then(|| UserEvent::PluginGrant(id.clone(), hash.clone())),
+            move |i, _| (i == 1).then(|| PluginEvent::Grant(id.clone(), hash.clone()).into()),
         );
     }
 
@@ -394,7 +453,7 @@ impl App {
                 } else {
                     crate::app::ConfirmDecision::Cancel
                 };
-                Some(UserEvent::PluginDecision { number, decision })
+                Some(PluginEvent::Decision { number, decision }.into())
             },
         ) {
             self.plugin_runs.number = number;
@@ -508,7 +567,7 @@ impl App {
                 if send.send(output).is_ok()
                     && let Some(proxy) = proxy
                 {
-                    let _ = proxy.send_event(UserEvent::PluginOutput(number));
+                    let _ = proxy.send_event(PluginEvent::Output(number).into());
                 }
             }) {
             Ok(_) => {

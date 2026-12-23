@@ -263,7 +263,7 @@ impl App {
                     draft.choices.push(v);
                 }
                 if !self.show_alert(&title, &detail, buttons, None, move |i, _| {
-                    Some(UserEvent::PluginChoice(n, i))
+                    Some(super::PluginEvent::Choice(n, i).into())
                 }) {
                     return;
                 }
@@ -311,7 +311,7 @@ impl App {
             &draft.summary(),
             buttons,
             None,
-            move |i, _| Some(UserEvent::PluginChoice(n, i)),
+            move |i, _| Some(super::PluginEvent::Choice(n, i).into()),
         ) {
             self.plugin_runs.form = Some(draft);
         }
