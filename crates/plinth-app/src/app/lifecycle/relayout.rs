@@ -2,7 +2,65 @@
 
 use super::*;
 
+/// 第一次改变宽度立即重排，短时间内的后续变化沿用该宽度，直到窗口停止变化。
+pub(in crate::app) struct ResizeWrap {
+    doc: plinth_editor::DocumentId,
+    revision: u64,
+    until: Instant,
+    deferred: bool,
+}
+
+impl ResizeWrap {
+    pub(in crate::app) fn holds(&self, doc: &plinth_editor::Document) -> bool {
+        self.deferred
+            && self.doc == doc.id
+            && self.revision == doc.revision
+            && Instant::now() < self.until
+    }
+}
+
 impl App {
+    fn track_resize_wrap(&mut self, before: f32, width: f32) {
+        let old = self.frame.resize_wrap.take();
+        // 最大化、还原等宽度突变直接重排。大文件已有独立的后台断行任务。
+        if before <= 0.0 || (before - width).abs() >= before * 0.25 {
+            return;
+        }
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        if doc.wrap_width().is_none()
+            || !doc.shows_text()
+            || !doc
+                .text()
+                .rope()
+                .is_some_and(|r| r.len_lines() >= 2_000 || r.len_bytes() >= 256 * 1024)
+        {
+            return;
+        }
+        let now = Instant::now();
+        self.frame.resize_wrap = Some(ResizeWrap {
+            doc: doc.id,
+            revision: doc.revision,
+            until: now + Duration::from_millis(100),
+            deferred: old
+                .is_some_and(|r| r.doc == doc.id && r.revision == doc.revision && now < r.until),
+        });
+    }
+
+    pub(in crate::app) fn resize_wrap_tick(&mut self, now: Instant) -> Option<Instant> {
+        let resize = self.frame.resize_wrap.as_ref()?;
+        if now < resize.until {
+            return resize.deferred.then_some(resize.until);
+        }
+        let redraw = resize.deferred;
+        self.frame.resize_wrap = None;
+        if redraw {
+            self.request_redraw();
+        }
+        None
+    }
+
     /// 重新计算各区域的矩形。
     ///
     /// 窗口尺寸、面板宽度、标签或预览状态变化后调用；面板跟着焦点关闭也在这一步完成。
@@ -202,6 +260,9 @@ impl App {
         if self.panels.sidebar.view == SidebarView::Search {
             let tree = self.layout.tree;
             self.layout.tree = Rect::new(tree.x, tree.y, 0.0, 0.0);
+        }
+        if prev_w != w {
+            self.track_resize_wrap(prev_w, w);
         }
         self.sync_wrap();
         self.sync_terminal();

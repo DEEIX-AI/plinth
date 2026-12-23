@@ -859,6 +859,7 @@ impl App {
             self.notice.until,
             self.preview.markdown.copied_code.map(|(_, until)| until),
             self.touch_tick(now),
+            self.resize_wrap_tick(now),
         ]
         .into_iter()
         .flatten()
@@ -1084,34 +1085,72 @@ impl App {
             || (self.editor.documents.iter()).any(|d| d.is_dirty() && !self.kept_on_quit(d))
     }
 
-    /// 光标闪烁状态变化时同步画面：主编辑区已启用硬件光标层且无浮层遮挡时只切换 `CALayer.hidden`，
-    /// 否则回退到局部浮层或整窗重绘。
-    fn sync_blink_redraw(&mut self) {
-        let visible = self.blink.visible;
-        if self.hardware_caret_eligible()
+    /// 只在静止画面上复用上一帧的光标位置。输入、滚动或布局变化已有自己的绘制请求。
+    fn blink_damage(&mut self, editor: bool) -> Option<Rect> {
+        if self.frame.dirty
+            || self.motion.caret_glide.is_some()
+            || !self.ime.field_preedit.is_empty()
+        {
+            return None;
+        }
+        let cursor = self.ime.cursor?;
+        let damage = if editor {
+            let doc = self.editor.active()?;
+            if !doc.extra_selections().is_empty() {
+                return None;
+            }
+            let clip = match doc.tab_surface() {
+                plinth_editor::TabSurface::Text => self.layout.text,
+                plinth_editor::TabSurface::MarkdownPreview
+                    if self.markdown_live() && self.live_caret_shown() =>
+                {
+                    self.layout.editor
+                }
+                _ => return None,
+            };
+            cursor.inset(-2.0, -2.0).intersect(clip)
+        } else {
+            let field_open = match self.focus {
+                Focus::Search | Focus::Replace => {
+                    self.layout.search.h > 0.0
+                        && self.bars.goto_input.is_none()
+                        && self.overlays.form_dialog.is_none()
+                }
+                Focus::Prompt => {
+                    self.bars.goto_input.is_some()
+                        && self.panels.name_input.is_none()
+                        && self.overlays.form_dialog.is_none()
+                }
+                Focus::Dialog => {
+                    self.overlays.form_dialog.is_some() && self.motion.dialog_card.motion.is_none()
+                }
+                _ => false,
+            };
+            if !field_open
+                || !self.caret_unobscured()
+                || self.focused_field()?.view.wheeled.is_some()
+            {
+                return None;
+            }
+            // 空输入框的插入线位于候选框锚点左侧 3 个逻辑像素，另留抗锯齿边缘。
+            cursor.inset(-4.0, -2.0).intersect(self.layout.window)
+        };
+        (damage.w > 0.0 && damage.h > 0.0).then_some(damage)
+    }
+
+    /// 主编辑区优先切换硬件光标层，软件光标在静止时只刷新插入线周围。
+    pub(in crate::app) fn sync_blink_redraw(&mut self) {
+        let editor = self.hardware_caret_eligible();
+        if editor
             && let Some(renderer) = &mut self.frame.renderer
             && renderer.has_hardware_carets()
         {
-            renderer.set_hardware_caret_visible(visible);
+            renderer.set_hardware_caret_visible(self.blink.visible);
             return;
         }
-        if self.hardware_caret_eligible()
-            && let Some(doc) = self.editor.active()
-            && matches!(doc.tab_surface(), plinth_editor::TabSurface::Text)
-            && doc.extra_selections().is_empty()
-            && let Some(cursor) = self.ime.cursor
-        {
-            let band = Rect::new(
-                self.layout.text.x,
-                cursor.y - 2.0,
-                self.layout.text.w,
-                cursor.h + 4.0,
-            )
-            .intersect(self.layout.text);
-            if band.w > 0.0 && band.h > 0.0 {
-                self.request_damage_redraw(band);
-                return;
-            }
+        if let Some(damage) = self.blink_damage(editor) {
+            self.request_damage_redraw(damage);
+            return;
         }
         if (self.focus == Focus::Dialog && self.overlays.form_dialog.is_some())
             || (self.focus == Focus::Picker && self.picker_backdrop_eligible())
