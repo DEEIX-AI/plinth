@@ -582,9 +582,9 @@ pub const TOOLTIP_MAX_WIDTH: f32 = 700.0;
 pub const SETTINGS_W: f32 = 720.0;
 /// 设置卡片的高度；换页时不变，窗口放不下时缩小，内容滚动。
 pub const SETTINGS_H: f32 = 520.0;
-/// 独立设置窗口的默认宽度（对齐 Zed `DEFAULT_ADDITIONAL_WINDOW_SIZE` 6:5 比例）。
-pub const SETTINGS_WINDOW_W: f32 = 900.0;
-/// 独立设置窗口的默认高度（对齐 Zed `DEFAULT_ADDITIONAL_WINDOW_SIZE` 6:5 比例）。
+/// 独立设置窗口的默认宽度。
+pub const SETTINGS_WINDOW_W: f32 = 720.0;
+/// 独立设置窗口的默认高度。
 pub const SETTINGS_WINDOW_H: f32 = 750.0;
 /// 设置卡片与窗口四周至少保留的距离。
 pub const SETTINGS_MARGIN: f32 = 32.0;
