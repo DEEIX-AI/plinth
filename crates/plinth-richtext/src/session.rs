@@ -690,9 +690,10 @@ pub fn visible_position(
     );
     if !bridge.is_fresh() {
         if let Some(leaf) = bridge.leaf_at(rope.char_to_byte(pos))
-            && !laid
-                .and_then(|l| l.block_at(leaf.block))
-                .is_some_and(|b| b.source_targets().iter().any(|t| t.drawer_open))
+            && !laid.and_then(|l| l.block_at(leaf.block)).is_some_and(|b| {
+                b.source_drawer_at(rope.char_to_byte(pos).saturating_sub(leaf.range.start))
+                    .is_some()
+            })
             && let Some((start, local, parsed)) = bridge.navigation_window(&leaf)
         {
             let base = rope.byte_to_char(start);
@@ -734,7 +735,10 @@ pub fn visible_position(
     let leaf = bridge.leaf_at(byte);
     if let Some(leaf) = &leaf {
         let block = laid.and_then(|laid| laid.block_at(leaf.block));
-        if block.is_some_and(|b| b.source_targets().iter().any(|t| t.drawer_open)) {
+        if block.is_some_and(|b| {
+            b.source_drawer_at(byte.saturating_sub(leaf.range.start))
+                .is_some()
+        }) {
             return pos;
         }
         if let Some(image) = bridge.image_range_at(leaf, byte)

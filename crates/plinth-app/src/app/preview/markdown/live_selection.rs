@@ -73,6 +73,18 @@ impl App {
         };
         let clicked_cell = self.table_cell_at(x, y);
         let shift = self.pointer.modifiers.shift_key();
+        // 图片两侧和源码框首尾共享原文位置。点回正文时先收起源码，按原有画面命中。
+        if !shift
+            && self.hits.markdown_source_targets.iter().any(|t| {
+                t.drawer_open
+                    && t.kind == plinth_typeset::SourceBlockKind::Image
+                    && !t.rect.contains(x, y)
+                    && !t.preview_rect.is_some_and(|r| r.contains(x, y))
+                    && self.markdown_version_matches(t.version)
+            })
+        {
+            self.close_source_drawer();
+        }
         if allow_margin
             && count == 1
             && !shift

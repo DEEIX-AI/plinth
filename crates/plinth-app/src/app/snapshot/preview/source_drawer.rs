@@ -446,6 +446,202 @@ fn mermaid_pointer_click_to_open_outside_close_copy_and_split_modes() {
 }
 
 #[test]
+fn image_drawer_is_scoped_to_one_image_in_a_list() {
+    let image = "![示意图](logo.svg)";
+    let source = format!("1. 甲\n\n2. 乙\n\n3. 丙\n4. 丁\n5. 戊\n6. {image}\n7. 下一项");
+    let mut app = image_doc(&source);
+    let target = find_target(&app, SourceBlockKind::Image);
+    assert_eq!(&source[target.range.clone()], image);
+    hover_and_click_source(&mut app, &target);
+    shoot(&mut app, "list-image-drawer");
+    let drawer = app.preview.markdown.source_drawer.as_ref().unwrap();
+    assert_eq!(&source[drawer.range.clone()], image);
+    assert_eq!(app.live_caret_source(), Some(target.range.start + 2));
+    let open = open_image(&app);
+    assert_eq!(open.preview_rect, Some(target.rect));
+    assert_eq!(open.range, target.range);
+    assert!(open.rect.y >= target.rect.bottom());
+    let copy = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::Copy && b.target.range == target.range)
+        .unwrap()
+        .rect;
+    super::click(&mut app, center(copy));
+    assert_eq!(app.clipboard.copied.as_deref(), Some(image));
+    let md = &app.preview.markdown;
+    let laid = md.session.layout.as_ref().unwrap();
+    let (x, y, h) = laid.caret_point(source.find("下一项").unwrap()).unwrap();
+    let y = md.area.y + y - md.scroll();
+    assert!(y >= open_image(&app).rect.bottom());
+    let point = (laid.left() + x, y + h * 0.5);
+    super::click(&mut app, point);
+    settle(&mut app);
+    assert_eq!(with_caret(&app), source.replace("下一项", "|下一项"));
+    app.insert_typed_text("新".into());
+    assert_eq!(doc_text(&app), source.replace("下一项", "新下一项"));
+}
+
+fn open_image(app: &App) -> &SourceTargetHit {
+    app.hits
+        .markdown_source_targets
+        .iter()
+        .find(|hit| hit.drawer_open && hit.kind == SourceBlockKind::Image)
+        .expect("image source drawer")
+}
+
+fn image_doc(source: &str) -> App {
+    let dir = sample_folder("md-image-drawer");
+    std::fs::write(dir.join("logo.svg"), LOGO).unwrap();
+    let path = dir.join("TEST.md");
+    std::fs::write(&path, source).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    app
+}
+
+#[test]
+fn switching_image_drawers_keeps_the_other_image_and_surrounding_text() {
+    let left = "![左](logo.svg)";
+    let right = "![右](logo.svg)";
+    let source = format!("前文{left}中间{right}后文");
+    let mut app = image_doc(&source);
+    for syntax in [left, right, left] {
+        let target = find_target(&app, SourceBlockKind::Image);
+        assert_eq!(&source[target.range.clone()], syntax);
+        hover_and_click_source(&mut app, &target);
+        assert_eq!(open_image(&app).range, target.range);
+        assert_eq!(open_image(&app).preview_rect, Some(target.rect));
+        assert_eq!(doc_text(&app), source);
+    }
+    app.insert_typed_text("修改".into());
+    settle(&mut app);
+    let current = doc_text(&app);
+    assert_eq!(current, source.replace('左', "修改左"));
+    assert_eq!(
+        &current[open_image(&app).range.clone()],
+        "![修改左](logo.svg)"
+    );
+    let other = find_target(&app, SourceBlockKind::Image);
+    assert_eq!(&current[other.range], right);
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+    assert_eq!(&source[open_image(&app).range.clone()], left);
+}
+
+#[test]
+fn image_drawer_leaves_container_syntax_outside() {
+    for (prefix, image, suffix) in [
+        ("> - [ ] ", "![[logo.svg|80]]", "\r\n> - [ ] 另一项"),
+        ("> [!NOTE]\n> 前文 ", "![图](logo.svg)", " 后文"),
+        (
+            "| 左 | 右 |\n| --- | --- |\n| 甲 | ",
+            "![图](logo.svg)",
+            " |\n",
+        ),
+        ("前文 ", r#"<img src="logo.svg" alt="图">"#, " 后文"),
+    ] {
+        let source = format!("{prefix}{image}{suffix}");
+        let mut app = image_doc(&source);
+        let target = find_target(&app, SourceBlockKind::Image);
+        hover_and_click_source(&mut app, &target);
+        let open = open_image(&app);
+        assert_eq!(&source[open.range.clone()], image);
+        assert_eq!(open.preview_rect, Some(target.rect));
+        assert!(open.rect.y >= target.rect.bottom());
+        assert_eq!(doc_text(&app), source);
+    }
+}
+
+#[test]
+fn image_source_editing_respects_both_edges() {
+    let image = "![图](logo.svg)";
+    let source = format!("前文{image}后文");
+    let mut app = image_doc(&source);
+    let target = find_target(&app, SourceBlockKind::Image);
+    hover_and_click_source(&mut app, &target);
+    assert!(app.live_select_all());
+    assert_eq!(
+        app.editor.active().unwrap().selection.range(),
+        2..2 + image.chars().count()
+    );
+    for (after, key) in [(false, NamedKey::Backspace), (true, NamedKey::Delete)] {
+        put_caret(&mut app, image, after);
+        let drawer = open_image(&app).rect;
+        let md = &app.preview.markdown;
+        let (_, y, h) = md
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .caret_point(app.live_caret_source().unwrap())
+            .unwrap();
+        let mid = md.area.y + y + h * 0.5 - md.scroll();
+        assert!(
+            drawer.y <= mid && mid < drawer.bottom(),
+            "after={after} y={mid} {drawer:?}"
+        );
+        named_key(&mut app, key);
+        assert_eq!(doc_text(&app), source);
+    }
+    // 删至行首、按词退格和按词向前删除也必须留在当前图片源码内。
+    put_caret(&mut app, "![", true);
+    app.run(plinth_editor::Command::DeleteToLineStart);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "前文图](logo.svg)后文");
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    put_caret(&mut app, "![", true);
+    app.run(plinth_editor::Command::Backspace { word: true });
+    settle(&mut app);
+    assert!(
+        doc_text(&app).starts_with("前文"),
+        "word backspace escaped image drawer: {}",
+        doc_text(&app)
+    );
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    put_caret(&mut app, "logo.svg", true);
+    app.run(plinth_editor::Command::Delete { word: true });
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "前文![图](logo.svg后文");
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    named_key(&mut app, NamedKey::Escape);
+    settle(&mut app);
+    assert!(app.preview.markdown.source_drawer.is_none());
+    assert!(!app.virtual_tail_active());
+    app.insert_typed_text("新".into());
+    assert_eq!(doc_text(&app), format!("前文{image}新后文"));
+}
+
+#[test]
+fn image_source_delete_to_line_start_preserves_list_prefix() {
+    let image = "![示意图](logo.svg)";
+    let source = format!("1. 甲\n6. {image}\n7. 下一项");
+    let mut app = image_doc(&source);
+    let target = find_target(&app, SourceBlockKind::Image);
+    hover_and_click_source(&mut app, &target);
+    assert_eq!(app.live_caret_source(), Some(target.range.start + 2));
+    app.run(plinth_editor::Command::DeleteToLineStart);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "1. 甲\n6. 示意图](logo.svg)\n7. 下一项");
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+}
+
+#[test]
 fn closing_a_single_tall_image_does_not_follow_the_old_drawer_to_the_bottom() {
     let dir = sample_folder("md-drawer-tall-image");
     let png = plinth_editor::paste::encode_png(2, 8, &[80; 2 * 8 * 4]).unwrap();
@@ -625,7 +821,7 @@ fn source_drawer_handles_splits_inline_images_nested_images_and_inline_html() {
     app.close_source_drawer();
     settle(&mut app);
 
-    // 4. 图文混排段落中点击图片 [</>] 应提升到完整段落范围，保留前文和后文。
+    // 4. 图文混排只展开图片标记，前后文字保留在正文中。
     let mixed_img = app
         .hits
         .markdown_source_targets
@@ -664,6 +860,11 @@ fn source_drawer_handles_splits_inline_images_nested_images_and_inline_html() {
         .unwrap();
     assert!(open.rect.y >= open.preview_rect.unwrap().bottom());
     assert_eq!(mixed_block.preview_split().unwrap().1, 0.0);
+    assert_eq!(&*open.text, "![图](a.png)");
+    assert_eq!(
+        app.preview.markdown.source_drawer.as_ref().unwrap().range,
+        mixed_img.range
+    );
     assert!(mixed_block.text().contains("前文"));
     assert!(mixed_block.text().contains("后文"));
     app.close_source_drawer();

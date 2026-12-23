@@ -1023,7 +1023,7 @@ impl Cx<'_, '_> {
             out.anchors
                 .extend(inline.ids.iter().map(|id| (id.clone(), y)));
         }
-        let flow = match block {
+        let mut flow = match block {
             Block::Paragraph(inline) => {
                 if self.base_embeds.is_some()
                     && inline.images.len() == 1
@@ -1129,6 +1129,10 @@ impl Cx<'_, '_> {
             for item in &mut out.items[first_item..] {
                 item.shift_source(delta);
             }
+        }
+        if self.drawer.is_some() {
+            flow.height +=
+                self.place_image_drawer(out, first_item, (x, y + flow.height, width), false);
         }
         flow
     }

@@ -248,6 +248,8 @@ pub(super) fn point_in_items(
 ) -> Option<Point> {
     let end = items_range.end.min(laid.items().len());
     let start = items_range.start.min(end);
+    // 行内图片的右边界与后文起点共享同一字节。编辑源码时，光标留在框内。
+    let drawer = laid.source_drawer_at(source).map(|t| t.rect);
     let spans_iter = laid.items()[start..end]
         .iter()
         .enumerate()
@@ -259,7 +261,7 @@ pub(super) fn point_in_items(
                 text,
                 span: Some(span),
                 ..
-            } => Some((
+            } if drawer.is_none_or(|r| (r.y..r.bottom()).contains(baseline)) => Some((
                 top,
                 *x - shift(block, start + off).0,
                 *baseline,

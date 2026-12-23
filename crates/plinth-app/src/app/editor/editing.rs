@@ -851,9 +851,22 @@ impl App {
             && !matches!(command, Command::Undo | Command::Redo))
         .then(|| self.property_body_start())
         .flatten();
-        let repair = (target == EditTarget::Selection && self.focus == Focus::Editor)
-            .then(|| self.markdown_selection_replacement(&command, tab_width))
-            .flatten();
+        let mut consume_image_delete = false;
+        let repair = if target == EditTarget::Selection && self.focus == Focus::Editor {
+            use crate::app::preview::markdown::source_drawer::ImageSourceDelete;
+            match self.image_source_delete(&command, tab_width) {
+                ImageSourceDelete::Apply(tx) => Some(tx),
+                ImageSourceDelete::Consume => {
+                    consume_image_delete = true;
+                    None
+                }
+                ImageSourceDelete::PassThrough => {
+                    self.markdown_selection_replacement(&command, tab_width)
+                }
+            }
+        } else {
+            None
+        };
         let auto_pair = self.auto_pair_options();
 
         let Some(doc) = self.editor.active_mut() else {
@@ -885,6 +898,9 @@ impl App {
 
         if let Some(reason) = doc.edit_blocked(&command) {
             self.flash(reason);
+            return;
+        }
+        if consume_image_delete {
             return;
         }
 
