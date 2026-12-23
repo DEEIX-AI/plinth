@@ -166,7 +166,7 @@ impl App {
             Setting::InstallTheme => {
                 self.settings.selected = setting;
                 if self.extensions_enabled() {
-                    use crate::app::{AlertButton, UserEvent};
+                    use crate::app::{AlertButton, ThemeEvent};
                     self.show_alert(
                         t!("settings-install-theme"),
                         t!("catalog-source"),
@@ -177,8 +177,8 @@ impl App {
                         ],
                         None,
                         |i, _| match i {
-                            0 => Some(UserEvent::ThemeSource(ThemeInstallSource::Catalog)),
-                            1 => Some(UserEvent::ThemeSource(ThemeInstallSource::LocalFile)),
+                            0 => Some(ThemeEvent::Source(ThemeInstallSource::Catalog).into()),
+                            1 => Some(ThemeEvent::Source(ThemeInstallSource::LocalFile).into()),
                             _ => None,
                         },
                     );

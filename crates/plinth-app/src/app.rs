@@ -79,6 +79,8 @@ use lifecycle::window::frame_interval;
 pub use plugins::PluginEvent;
 pub(crate) use scroll::ScrollTarget;
 pub(crate) use settings::shortcuts::KeyEdit;
+#[cfg(not(target_arch = "wasm32"))]
+pub use settings::themes::{ThemeEvent, ThemeInstallSource};
 pub use settings::{DefaultMarkdownStatus, DialogCache, SettingsState};
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
@@ -178,19 +180,6 @@ impl ConfirmDecision {
     }
 }
 
-/// 主题安装来源选择。
-#[cfg_attr(
-    target_arch = "wasm32",
-    allow(dead_code, reason = "仅桌面端 ThemeSource 事件使用")
-)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ThemeInstallSource {
-    /// 打开主题目录浏览更多主题。
-    Catalog,
-    /// 选择本机主题文件安装。
-    LocalFile,
-}
-
 /// 打开目录的目标窗口。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenIn {
@@ -245,17 +234,15 @@ pub enum UserEvent {
     QuickLookChoice(u64, usize),
     #[cfg(not(target_arch = "wasm32"))]
     FontTransfer(crate::font_library::Change),
-    /// 用户主题目录有变化。
+    /// 主题子系统事件。
     #[cfg(not(target_arch = "wasm32"))]
-    ThemeFilesChanged,
+    Theme(ThemeEvent),
     /// 用户全局配置文件 `config.json` 在磁盘上发生了外部变化。
     #[cfg(not(target_arch = "wasm32"))]
     ConfigFileChanged,
     /// 插件与扩展子系统事件。
     #[cfg(not(target_arch = "wasm32"))]
     Plugin(PluginEvent),
-    #[cfg(not(target_arch = "wasm32"))]
-    ThemeSource(ThemeInstallSource),
     /// 在语言菜单选择的离线语言包已经安装。
     #[cfg(not(target_arch = "wasm32"))]
     LanguageInstalled(Result<settings::LanguageInstall, String>),
@@ -483,12 +470,6 @@ pub enum UserEvent {
         /// 是否继续询问。
         ask: AskAgain,
     },
-    /// 确认框中确认用选中的本地主题包替换同 ID 的已安装主题。
-    #[cfg(not(target_arch = "wasm32"))]
-    ReplaceTheme(PathBuf),
-    /// 校验确认时的主题仍对应同一个用户包，防止误删后来替换的主题。
-    #[cfg(not(target_arch = "wasm32"))]
-    RemoveTheme(usize, std::sync::Arc<plinth_theme::Theme>),
     /// 拖放结束后询问拖入的目录怎样处理：目录，以及落在文件树上时的目标目录。
     FolderDropAsk(PathBuf, Option<PathBuf>),
     /// 对拖入目录的询问的答复：目录、文件树上的目标目录、是否加为附加目录（否则按落点处理）、

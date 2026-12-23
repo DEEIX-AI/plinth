@@ -609,20 +609,11 @@ impl App {
             UserEvent::Searched => self.poll_global(),
             UserEvent::FilesChanged => self.files_changed(),
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ThemeFilesChanged => self.reload_themes(),
+            UserEvent::Theme(event) => self.handle_theme_event(event),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ConfigFileChanged => self.reload_external_config(),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::Plugin(event) => self.handle_plugin_event(event),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ThemeSource(source) => match source {
-                ThemeInstallSource::Catalog => {
-                    self.open_catalog_category(crate::app::CatalogView::Themes);
-                }
-                ThemeInstallSource::LocalFile => {
-                    self.pick(crate::app::Pick::InstallTheme);
-                }
-            },
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::LanguageInstalled(result) => self.finish_language_install(result),
             #[cfg(target_os = "macos")]
@@ -660,10 +651,6 @@ impl App {
             UserEvent::CloseConfirmed { decision, ask } => {
                 self.close_confirmed(decision.confirmed(), ask.suppress_future());
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ReplaceTheme(path) => self.replace_theme_file(&path),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::RemoveTheme(index, expected) => self.remove_custom_theme(index, &expected),
             UserEvent::FolderDropAsk(path, into) => self.ask_folder_drop(&path, into),
             UserEvent::FolderDropped {
                 path,

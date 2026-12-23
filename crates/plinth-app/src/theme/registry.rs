@@ -304,7 +304,7 @@ fn watch(
             while receive.recv().is_ok() {
                 while receive.recv_timeout(Duration::from_millis(150)).is_ok() {}
                 if proxy
-                    .send_event(crate::app::UserEvent::ThemeFilesChanged)
+                    .send_event(crate::app::ThemeEvent::FilesChanged.into())
                     .is_err()
                 {
                     break;

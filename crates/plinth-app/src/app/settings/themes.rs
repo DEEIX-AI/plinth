@@ -10,6 +10,37 @@ use plinth_theme::{ThemeLocks, ThemeOption, ThemeRecipe};
 use super::*;
 use crate::theme::registry::ThemeRegistry;
 
+/// 主题安装来源选择。
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeInstallSource {
+    /// 打开主题目录浏览更多主题。
+    Catalog,
+    /// 选择本机主题文件安装。
+    LocalFile,
+}
+
+/// 主题文件与安装相关的领域事件。
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub enum ThemeEvent {
+    /// 用户主题目录有变化。
+    FilesChanged,
+    /// 选择安装主题的来源。
+    Source(ThemeInstallSource),
+    /// 确认框中确认用选中的本地主题包替换同 ID 的已安装主题。
+    Replace(PathBuf),
+    /// 校验确认时的主题仍对应同一个用户包，防止误删后来替换的主题。
+    Remove(usize, Arc<plinth_theme::Theme>),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl From<ThemeEvent> for UserEvent {
+    fn from(event: ThemeEvent) -> Self {
+        Self::Theme(event)
+    }
+}
+
 /// 旧中文名仅供搜索。所有语言统一显示主题清单中的名称。
 fn builtin_search_alias(id: &str) -> Option<&'static str> {
     match id {
@@ -553,7 +584,7 @@ impl App {
         ];
         let path = path.to_path_buf();
         self.show_alert(&message, detail, buttons, None, move |index, _| {
-            (index == 0).then(|| UserEvent::ReplaceTheme(path.clone()))
+            (index == 0).then(|| ThemeEvent::Replace(path.clone()).into())
         });
     }
 
@@ -647,7 +678,7 @@ impl App {
             AlertButton::destructive(t!("settings-theme-remove")),
         ];
         self.show_alert(&message, &detail, buttons, None, move |button, _| {
-            (button == 1).then(|| UserEvent::RemoveTheme(index, Arc::clone(&theme)))
+            (button == 1).then(|| ThemeEvent::Remove(index, Arc::clone(&theme)).into())
         });
     }
 
@@ -807,6 +838,21 @@ impl App {
                 .select(self.configured_theme(row.dark), row.dark)
                 .meta
                 .id
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn handle_theme_event(&mut self, event: ThemeEvent) {
+        match event {
+            ThemeEvent::FilesChanged => self.reload_themes(),
+            ThemeEvent::Source(ThemeInstallSource::Catalog) => {
+                self.open_catalog_category(crate::app::CatalogView::Themes);
+            }
+            ThemeEvent::Source(ThemeInstallSource::LocalFile) => {
+                self.pick(crate::app::Pick::InstallTheme);
+            }
+            ThemeEvent::Replace(path) => self.replace_theme_file(&path),
+            ThemeEvent::Remove(index, expected) => self.remove_custom_theme(index, &expected),
+        }
     }
 
     /// Applies the selected theme row and closes the quick-picker.
