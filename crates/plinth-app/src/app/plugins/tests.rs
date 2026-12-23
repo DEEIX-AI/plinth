@@ -871,7 +871,7 @@ fn plugin_manager_bounds_sources_and_ignores_disabled_or_late_confirmations() {
     paint(&mut app);
     let cancel = app
         .hits
-        .dialog_footer
+        .dialog_parts
         .rect_of(&crate::layout::DialogPart::Cancel)
         .unwrap();
     click(

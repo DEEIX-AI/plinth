@@ -449,7 +449,7 @@ impl App {
         let dialog = self.overlays.form_dialog.as_ref()?;
         let part = self
             .hits
-            .dialog_footer
+            .dialog_parts
             .at(x, y)
             .copied()
             .or_else(|| self.dialog_layout().part_at(x, y))?;

@@ -149,7 +149,7 @@ fn published_catalog_installs_official_resources_only_after_confirmation() {
         paint(&mut app);
         let confirm = app
             .hits
-            .dialog_footer
+            .dialog_parts
             .rect_of(&crate::layout::DialogPart::Confirm)
             .unwrap();
         click(

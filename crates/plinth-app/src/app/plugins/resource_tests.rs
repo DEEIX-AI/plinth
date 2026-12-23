@@ -284,7 +284,11 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
     app.select_theme(true);
     manage_click(&mut app, Preview(2));
     shoot(&mut app, "catalog-dialog-dark");
-    let close = app.dialog_layout().close;
+    let close = app
+        .hits
+        .dialog_parts
+        .rect_of(&crate::layout::DialogPart::Close)
+        .unwrap();
     click(&mut app, (close.x + close.w / 2., close.y + close.h / 2.));
     assert!(app.overlays.form_dialog.is_none());
     app.frame
@@ -315,7 +319,7 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
     paint(&mut app);
     let cancel = app
         .hits
-        .dialog_footer
+        .dialog_parts
         .rect_of(&crate::layout::DialogPart::Cancel)
         .unwrap();
     click(

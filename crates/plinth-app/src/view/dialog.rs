@@ -59,13 +59,13 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     frame.rounded(card, p.editor_bg, p.popup_radius);
 
     #[cfg(not(target_arch = "wasm32"))]
-    if let crate::app::dialog::FormKind::Extension(preview) = &dialog.kind {
-        extension::draw(app, frame, layout, preview);
+    let mut header_hits = if let crate::app::dialog::FormKind::Extension(preview) = &dialog.kind {
+        extension::draw(app, frame, layout, preview)
     } else {
-        render_dialog_header(app, frame, layout.header, &view.title);
-    }
+        render_dialog_header(app, frame, layout.header, &view.title)
+    };
     #[cfg(target_arch = "wasm32")]
-    render_dialog_header(app, frame, layout.header, &view.title);
+    let mut header_hits = render_dialog_header(app, frame, layout.header, &view.title);
 
     let labels = (view.values.iter().map(|v| v.label)).chain(view.inputs.iter().map(|i| i.label));
     render_right_labels(app, frame, &layout.labels, labels);
@@ -83,7 +83,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     for (input, (rect, part)) in view.inputs.iter().zip(fields) {
         draw_field(app, frame, rect, part, input.placeholder);
     }
-    app.hits.dialog_footer = render_dialog_footer(
+    let footer_hits = render_dialog_footer(
         app,
         frame,
         layout,
@@ -91,8 +91,12 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         plan.confirm,
         plan.enabled,
     );
+    for (r, p) in footer_hits.into_entries() {
+        header_hits.push(r, p);
+    }
+    app.hits.dialog_parts = header_hits;
     let ring = match focus {
-        DialogPart::Cancel | DialogPart::Confirm => app.hits.dialog_footer.rect_of(&focus),
+        DialogPart::Cancel | DialogPart::Confirm => app.hits.dialog_parts.rect_of(&focus),
         _ => None,
     };
     if let Some(rect) = ring {
@@ -106,21 +110,22 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     }
 }
 
-/// 用声明式 [`widgets::dialog_header`] 绘制标题行与关闭按钮。
-fn render_dialog_header(app: &App, frame: &mut Frame<'_>, header: Rect, title: &str) {
+/// 用声明式 [`widgets::dialog_header`] 绘制标题行与关闭按钮，返回命中表。
+fn render_dialog_header(
+    app: &App,
+    frame: &mut Frame<'_>,
+    header: Rect,
+    title: &str,
+) -> ui::HitMap<DialogPart> {
     let theme = app.palette.cpui_theme();
     let node = widgets::dialog_header(theme, app.fonts.ui, title, DialogPart::Close);
-    #[expect(
-        clippy::let_underscore_must_use,
-        reason = "命中由 DialogLayout::part_at 判定，待迁移"
-    )]
-    let _ = ui::render_with_input(
+    ui::render_with_input(
         frame,
         ui::text_basis(app.fonts.ui, app.metrics.ui),
         header,
         node,
         app.ui_input(),
-    );
+    )
 }
 
 /// 用声明式右对齐文本绘制表单名称列。

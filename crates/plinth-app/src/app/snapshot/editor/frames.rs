@@ -183,11 +183,11 @@ fn software_blink_matches_full_frames_at_both_scales() {
 }
 
 #[test]
-fn dialog_footer_hitmap_drives_part_at() {
+fn dialog_chrome_hitmap_drives_part_at() {
     use crate::layout::DialogPart;
 
     let mut app = blank_app(false);
-    // 禁用态（空名称，Confirm 不可用）
+    // 禁用态（空名称，Confirm 不可用，Close 与 Cancel 可用）
     app.show_form_dialog(
         crate::app::dialog::FormKind::NewWorkspace,
         TextField::default(),
@@ -198,19 +198,33 @@ fn dialog_footer_hitmap_drives_part_at() {
         !app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
             .enabled
     );
-    let cancel = app.hits.dialog_footer.rect_of(&DialogPart::Cancel).unwrap();
+    let close = app.hits.dialog_parts.rect_of(&DialogPart::Close).unwrap();
+    let cancel = app.hits.dialog_parts.rect_of(&DialogPart::Cancel).unwrap();
     assert!(
         app.hits
-            .dialog_footer
+            .dialog_parts
             .rect_of(&DialogPart::Confirm)
             .is_none()
     );
+    assert_eq!(
+        app.dialog_part_at(close.x + close.w * 0.5, close.y + close.h * 0.5),
+        Some(DialogPart::Close)
+    );
+    // 核对关闭按钮矩形与原手算位置一致（Taffy 右对齐 + 12px 右内边距）
+    let header = app.dialog_layout().header;
+    let expected_close = Rect::new(
+        header.right() - 12.0 - close.w,
+        header.y + (header.h - close.h) * 0.5,
+        close.w,
+        close.h,
+    );
+    assert_eq!(close, expected_close);
     assert_eq!(
         app.dialog_part_at(cancel.x + cancel.w * 0.5, cancel.y + cancel.h * 0.5),
         Some(DialogPart::Cancel)
     );
 
-    // 启用态（输入有效名称，Cancel 与 Confirm 都应命中）
+    // 启用态（输入有效名称，Close、Cancel 与 Confirm 都应命中）
     app.overlays
         .form_dialog
         .as_mut()
@@ -222,11 +236,7 @@ fn dialog_footer_hitmap_drives_part_at() {
         app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
             .enabled
     );
-    let confirm = app
-        .hits
-        .dialog_footer
-        .rect_of(&DialogPart::Confirm)
-        .unwrap();
+    let confirm = app.hits.dialog_parts.rect_of(&DialogPart::Confirm).unwrap();
     assert_eq!(
         app.dialog_part_at(confirm.x + confirm.w * 0.5, confirm.y + confirm.h * 0.5),
         Some(DialogPart::Confirm)

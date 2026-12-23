@@ -40,8 +40,6 @@ pub struct DialogLayout {
     pub third: Rect,
     /// 顶部的标题行。
     pub header: Rect,
-    /// 关闭按钮。
-    pub close: Rect,
     /// 每行左边的名称。
     pub labels: Vec<Rect>,
     /// 底部错误提示与「取消 / 确认」按钮组所在行。
@@ -83,12 +81,6 @@ impl DialogLayout {
         let cx = x + QUESTION_LABEL_W + DIALOG_LABEL_GAP;
         let cw = (inner - QUESTION_LABEL_W - DIALOG_LABEL_GAP).max(0.0);
         let header = Rect::new(0.0, 0.0, w, SETTINGS_HEADER);
-        let close = Rect::new(
-            w - 12.0 - BUTTON,
-            (SETTINGS_HEADER - BUTTON) / 2.0,
-            BUTTON,
-            BUTTON,
-        );
         let mut y = header.bottom() + 4.0 + body_height;
         let mut labels = Vec::new();
         let mut row = |y: &mut f32| {
@@ -115,7 +107,6 @@ impl DialogLayout {
             second: field(1),
             third: field(2),
             header: at(header),
-            close: at(close),
             labels: labels.into_iter().map(at).collect(),
             branch: field(0),
             footer: at(footer),
@@ -123,10 +114,9 @@ impl DialogLayout {
         }
     }
 
-    /// 返回 `(x, y)` 处除底部按钮组外的可点击部件（底部按钮由 `Hits::dialog_footer` 判定）。
+    /// 返回 `(x, y)` 处除标题关闭按钮和底部按钮组外的可点击部件（它们由 `Hits::dialog_parts` 判定）。
     pub fn part_at(&self, x: f32, y: f32) -> Option<DialogPart> {
         let parts = [
-            (self.close, DialogPart::Close),
             (self.branch, DialogPart::Branch),
             (self.second, DialogPart::Second),
             (self.third, DialogPart::Third),
