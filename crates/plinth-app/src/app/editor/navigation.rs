@@ -54,7 +54,29 @@ pub struct Navigation {
     navigating: bool,
 }
 
+/// 在导航历史中移动的方向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HistoryStep {
+    Back,
+    Forward,
+}
+
+impl HistoryStep {
+    pub(crate) const fn is_forward(self) -> bool {
+        matches!(self, Self::Forward)
+    }
+
+    pub(crate) const fn from_forward(forward: bool) -> Self {
+        if forward { Self::Forward } else { Self::Back }
+    }
+}
+
 impl Navigation {
+    /// 是否还能按 `step` 方向移动一项。
+    pub(in crate::app) fn can_step(&self, step: HistoryStep) -> bool {
+        self.can_go(step.is_forward())
+    }
+
     /// 是否还能向前（`forward` 为 `true`）或向后移动一项。
     pub(in crate::app) fn can_go(&self, forward: bool) -> bool {
         if forward {

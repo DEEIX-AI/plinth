@@ -59,6 +59,54 @@ fn new_tab_remains_reachable_when_history_buttons_retract() {
     assert!(app.new_tab_shown());
 }
 
+#[test]
+fn top_bar_history_hitmap_matches_legacy_rects() {
+    use crate::app::{HistoryStep, hits::TopBarHit};
+
+    let legacy_at = |app: &App, x: f32, y: f32| {
+        if app.hits.workspace_history[0].contains(x, y) {
+            Some(TopBarHit::History(HistoryStep::Back))
+        } else if app.hits.workspace_history[1].contains(x, y) {
+            Some(TopBarHit::History(HistoryStep::Forward))
+        } else {
+            None
+        }
+    };
+
+    // 禁用态（单文件）
+    let (mut app, root) = note_app("history-hitmap-diff");
+    app.open_path(&root.join("薄荷.md"));
+    paint(&mut app);
+    let area = app.layout.top_bar;
+    assert_same_hits(area, 0.5, &app.hits.top_bar, |x, y| legacy_at(&app, x, y));
+
+    // 启用态（切换第二个文件后可后退）
+    app.open_file_with(&root.join("青柠.md"), false, true);
+    app.track_navigation();
+    paint(&mut app);
+    assert!(app.can_step_workspace_path(HistoryStep::Back));
+    assert_same_hits(app.layout.top_bar, 0.5, &app.hits.top_bar, |x, y| {
+        legacy_at(&app, x, y)
+    });
+
+    // 收起侧栏且历史按钮尚未展开时，两套命中都为空
+    app.set_sidebar(false);
+    hover(&mut app, 420.0, 200.0);
+    assert_same_hits(app.layout.top_bar, 0.5, &app.hits.top_bar, |x, y| {
+        legacy_at(&app, x, y)
+    });
+
+    // 展开后窄窗口裁切情形
+    let left = app.layout.sidebar_button.x;
+    hover(&mut app, left + 8.0, 20.0);
+    app.layout.top_bar.w = 90.0;
+    app.layout.window.w = 90.0;
+    paint(&mut app);
+    assert_same_hits(app.layout.top_bar, 0.5, &app.hits.top_bar, |x, y| {
+        legacy_at(&app, x, y)
+    });
+}
+
 fn json_source() -> App {
     preview_source("data.json")
 }

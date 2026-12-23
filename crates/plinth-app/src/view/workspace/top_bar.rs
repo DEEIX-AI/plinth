@@ -2,11 +2,11 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use plinth_cpui::{FrameInput, TextBasis, custom_tinted, render_with_input};
+use plinth_cpui::{FrameInput, HitMap, TextBasis, custom_tinted, render_with_input};
 use plinth_render::Stroke;
 
 use super::*;
-use crate::app::TabHit;
+use crate::app::{HistoryStep, TabHit, hits::TopBarHit};
 
 #[allow(
     clippy::too_many_arguments,
@@ -51,27 +51,34 @@ fn disabled_input() -> FrameInput<'static, ()> {
     FrameInput::default()
 }
 
-/// 绘制后退/前进导航历史按钮，并在前台窗格记录命中区域。
+/// 绘制后退/前进导航历史按钮，返回声明式命中表与临时保留的旧矩形数组。
 pub(super) fn draw_history_buttons(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     clip: Rect,
     start_x: f32,
     front: bool,
-) {
+) -> (HitMap<TopBarHit>, [Rect; 2]) {
     let p = &app.palette;
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     let nav_y = clip.y + (clip.h - BUTTON_SMALL) * 0.5;
     let back_rect = Rect::new(start_x, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
     let fwd_rect = Rect::new(start_x + 26.0, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
-    if front {
-        app.hits.workspace_history = [back_rect, fwd_rect];
-    }
-    for (forward, rect) in [(false, back_rect), (true, fwd_rect)] {
-        if rect.w <= 0.0 {
+    let legacy = if front {
+        [back_rect, fwd_rect]
+    } else {
+        [Rect::default(); 2]
+    };
+    let mut hits = HitMap::new();
+    for (step, rect) in [
+        (HistoryStep::Back, back_rect),
+        (HistoryStep::Forward, fwd_rect),
+    ] {
+        if rect.w <= 0.0 || rect.h <= 0.0 {
             continue;
         }
-        let enabled = front && app.can_step_workspace_path(forward);
+        let forward = step.is_forward();
+        let enabled = front && app.can_step_workspace_path(step);
         let idle = if enabled {
             p.chrome_icon()
         } else {
@@ -80,23 +87,23 @@ pub(super) fn draw_history_buttons(
         let input = if enabled {
             app.shell_ui_input_in(rect)
         } else {
-            disabled_input()
+            FrameInput::default()
         };
-        draw_cpui_icon_button(
-            frame,
-            basis,
-            rect,
-            rect,
-            input,
-            None,
-            enabled.then_some(p.controls().ghost.hover),
-            p.control_radius,
-            idle,
-            move |frame, r, color, c| {
-                icons::nav_arrow(frame, center(r), forward, color, c);
-            },
-        );
+        let hover = enabled.then_some(p.controls().ghost.hover);
+        let btn = custom_tinted((rect.w, rect.h), idle, move |frame, r, c, color| {
+            icons::nav_arrow(frame, center(r), forward, color, c);
+        })
+        .rounded(p.control_radius)
+        .hit(TopBarHit::History(step))
+        .when_some(hover, |n, pair| n.hover(|s| s.colors(pair)));
+        let part = frame.within(rect, |frame| {
+            render_with_input(frame, basis, rect, btn, input)
+        });
+        for (r, action) in part.into_entries() {
+            hits.push(r, action);
+        }
     }
+    (hits, legacy)
 }
 
 /// One breadcrumb segment shown in the writing-mode header or breadcrumb bar.
@@ -1366,22 +1373,29 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         let hist_share = app.closed_header_tools_share();
         let hist_opacity = app.closed_header_tools_opacity();
         if hist_opacity > 0.005 {
-            if hist_opacity < 0.999 {
+            let (hist_hits, legacy) = if hist_opacity < 0.999 {
                 frame.with_opacity(hist_opacity, |frame| {
-                    draw_history_buttons(app, frame, area, area.x + 4.0, front);
-                });
+                    draw_history_buttons(app, frame, area, area.x + 4.0, front)
+                })
             } else {
-                draw_history_buttons(app, frame, area, area.x + 4.0, front);
+                draw_history_buttons(app, frame, area, area.x + 4.0, front)
+            };
+            if front {
+                app.hits.top_bar = hist_hits;
+                app.hits.workspace_history = legacy;
             }
         } else if front {
+            app.hits.top_bar.clear();
             app.hits.workspace_history = [Rect::default(); 2];
         }
         if front && hist_share < 0.05 {
+            app.hits.top_bar.clear();
             app.hits.workspace_history = [Rect::default(); 2];
         }
         area.x + 6.0 + 56.0 * hist_share
     } else {
         if front {
+            app.hits.top_bar.clear();
             app.hits.workspace_history = [Rect::default(); 2];
         }
         area.x + 6.0

@@ -16,6 +16,12 @@ pub enum TreeRowAction {
 /// 本帧绘制的可编辑表格几何信息，供边缘悬停控件与弹出菜单使用。
 pub(crate) use plinth_richtext::table::TableHit;
 
+/// 顶栏声明式控件的命中动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TopBarHit {
+    History(HistoryStep),
+}
+
 /// 本帧绘制时记录的可点击范围与位置。
 #[derive(Default)]
 pub struct Hits {
@@ -44,6 +50,8 @@ pub struct Hits {
     /// 状态栏路径中各段的可点击区域，以及段序号。
     pub(crate) crumbs: Vec<(Rect, usize)>,
     pub(crate) workspace_history: [Rect; 2],
+    /// 顶栏声明式控件的命中表（当前先与 `workspace_history` 双写校验）。
+    pub(crate) top_bar: plinth_cpui::HitMap<TopBarHit>,
     /// 文件树工具栏各按钮的位置，绘制时填入，点击时使用。
     pub(crate) tree_tools: Vec<(Rect, TreeTool)>,
     /// 工具栏收起后「⋯」按钮的位置；所有按钮都放得下时为 `None`。
@@ -181,6 +189,7 @@ impl Hits {
             status_capsules,
             crumbs,
             workspace_history,
+            top_bar,
             tree_tools,
             tree_more,
             tree_segments,
@@ -237,6 +246,7 @@ impl Hits {
         status.clear();
         crumbs.clear();
         *workspace_history = Default::default();
+        top_bar.clear();
         tree_tools.clear();
         *tree_more = None;
         tree_segments.clear();
