@@ -90,12 +90,14 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 };
                 (app.layout.sidebar_button, label.to_owned())
             }
-            Hover::WorkspaceHistory(forward) => (
-                app.hits.workspace_history[usize::from(forward)],
-                if forward {
-                    t!("cmd-go-forward")
-                } else {
-                    t!("cmd-go-back")
+            Hover::WorkspaceHistory(step) => (
+                app.hits
+                    .top_bar
+                    .rect_of(&crate::app::hits::TopBarHit::History(step))
+                    .unwrap_or_default(),
+                match step {
+                    crate::app::HistoryStep::Forward => t!("cmd-go-forward"),
+                    crate::app::HistoryStep::Back => t!("cmd-go-back"),
                 }
                 .to_owned(),
             ),

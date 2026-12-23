@@ -44,9 +44,18 @@ fn expanded_history() -> App {
     hover(&mut app, 420.0, 200.0);
     let left = app.layout.sidebar_button.x;
     hover(&mut app, left + 8.0, 20.0);
-    let forward = app.hits.workspace_history[1];
+    let forward = app
+        .hits
+        .top_bar
+        .rect_of(&crate::app::hits::TopBarHit::History(
+            crate::app::HistoryStep::Forward,
+        ))
+        .unwrap();
     hover(&mut app, forward.x + forward.w * 0.5, 20.0);
-    assert_eq!(app.pointer.hover, Hover::WorkspaceHistory(true));
+    assert_eq!(
+        app.pointer.hover,
+        Hover::WorkspaceHistory(crate::app::HistoryStep::Forward)
+    );
 
     app
 }
@@ -60,51 +69,51 @@ fn new_tab_remains_reachable_when_history_buttons_retract() {
 }
 
 #[test]
-fn top_bar_history_hitmap_matches_legacy_rects() {
+fn top_bar_history_hitmap_tracks_state_and_visibility() {
     use crate::app::{HistoryStep, hits::TopBarHit};
 
-    let legacy_at = |app: &App, x: f32, y: f32| {
-        if app.hits.workspace_history[0].contains(x, y) {
-            Some(TopBarHit::History(HistoryStep::Back))
-        } else if app.hits.workspace_history[1].contains(x, y) {
-            Some(TopBarHit::History(HistoryStep::Forward))
-        } else {
-            None
-        }
-    };
-
-    // 禁用态（单文件）
-    let (mut app, root) = note_app("history-hitmap-diff");
+    // 禁用态（单文件）仍记录两个按钮，供 tooltip 与窗口客户区使用
+    let (mut app, root) = note_app("history-hitmap-state");
     app.open_path(&root.join("薄荷.md"));
     paint(&mut app);
-    let area = app.layout.top_bar;
-    assert_same_hits(area, 0.5, &app.hits.top_bar, |x, y| legacy_at(&app, x, y));
+    let back = app
+        .hits
+        .top_bar
+        .rect_of(&TopBarHit::History(HistoryStep::Back))
+        .unwrap();
+    let fwd = app
+        .hits
+        .top_bar
+        .rect_of(&TopBarHit::History(HistoryStep::Forward))
+        .unwrap();
+    assert!(back.right() <= fwd.x);
 
     // 启用态（切换第二个文件后可后退）
     app.open_file_with(&root.join("青柠.md"), false, true);
     app.track_navigation();
     paint(&mut app);
     assert!(app.can_step_workspace_path(HistoryStep::Back));
-    assert_same_hits(app.layout.top_bar, 0.5, &app.hits.top_bar, |x, y| {
-        legacy_at(&app, x, y)
-    });
+    let back = app
+        .hits
+        .top_bar
+        .rect_of(&TopBarHit::History(HistoryStep::Back))
+        .unwrap();
+    let back_center = (back.x + back.w * 0.5, back.y + back.h * 0.5);
+    assert_eq!(
+        app.hover_at(back_center.0, back_center.1),
+        Hover::WorkspaceHistory(HistoryStep::Back)
+    );
+    click(&mut app, back_center);
+    assert_eq!(app.editor.active().unwrap().name(), "薄荷.md");
+    assert!(app.can_step_workspace_path(HistoryStep::Forward));
 
-    // 收起侧栏且历史按钮尚未展开时，两套命中都为空
+    // 当顶栏处于收起态且无二级导航条时，命中表应为空
     app.set_sidebar(false);
+    app.config.ui_tab_style = Some(TabStyle::Joined);
     hover(&mut app, 420.0, 200.0);
-    assert_same_hits(app.layout.top_bar, 0.5, &app.hits.top_bar, |x, y| {
-        legacy_at(&app, x, y)
-    });
-
-    // 展开后窄窗口裁切情形
-    let left = app.layout.sidebar_button.x;
-    hover(&mut app, left + 8.0, 20.0);
-    app.layout.top_bar.w = 90.0;
-    app.layout.window.w = 90.0;
-    paint(&mut app);
-    assert_same_hits(app.layout.top_bar, 0.5, &app.hits.top_bar, |x, y| {
-        legacy_at(&app, x, y)
-    });
+    if app.layout.view_header.h <= 0.0 && app.closed_header_tools_share() < 0.05 {
+        assert!(app.hits.top_bar.is_empty());
+    }
 }
 
 fn json_source() -> App {

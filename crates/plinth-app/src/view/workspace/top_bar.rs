@@ -51,24 +51,19 @@ fn disabled_input() -> FrameInput<'static, ()> {
     FrameInput::default()
 }
 
-/// 绘制后退/前进导航历史按钮，返回声明式命中表与临时保留的旧矩形数组。
+/// 绘制后退/前进导航历史按钮，返回声明式命中表。
 pub(super) fn draw_history_buttons(
     app: &App,
     frame: &mut Frame<'_>,
     clip: Rect,
     start_x: f32,
     front: bool,
-) -> (HitMap<TopBarHit>, [Rect; 2]) {
+) -> HitMap<TopBarHit> {
     let p = &app.palette;
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     let nav_y = clip.y + (clip.h - BUTTON_SMALL) * 0.5;
     let back_rect = Rect::new(start_x, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
     let fwd_rect = Rect::new(start_x + 26.0, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
-    let legacy = if front {
-        [back_rect, fwd_rect]
-    } else {
-        [Rect::default(); 2]
-    };
     let mut hits = HitMap::new();
     for (step, rect) in [
         (HistoryStep::Back, back_rect),
@@ -103,7 +98,7 @@ pub(super) fn draw_history_buttons(
             hits.push(r, action);
         }
     }
-    (hits, legacy)
+    hits
 }
 
 /// One breadcrumb segment shown in the writing-mode header or breadcrumb bar.
@@ -1373,7 +1368,7 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         let hist_share = app.closed_header_tools_share();
         let hist_opacity = app.closed_header_tools_opacity();
         if hist_opacity > 0.005 {
-            let (hist_hits, legacy) = if hist_opacity < 0.999 {
+            let hist_hits = if hist_opacity < 0.999 {
                 frame.with_opacity(hist_opacity, |frame| {
                     draw_history_buttons(app, frame, area, area.x + 4.0, front)
                 })
@@ -1382,21 +1377,17 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
             };
             if front {
                 app.hits.top_bar = hist_hits;
-                app.hits.workspace_history = legacy;
             }
         } else if front {
             app.hits.top_bar.clear();
-            app.hits.workspace_history = [Rect::default(); 2];
         }
         if front && hist_share < 0.05 {
             app.hits.top_bar.clear();
-            app.hits.workspace_history = [Rect::default(); 2];
         }
         area.x + 6.0 + 56.0 * hist_share
     } else {
         if front {
             app.hits.top_bar.clear();
-            app.hits.workspace_history = [Rect::default(); 2];
         }
         area.x + 6.0
     };

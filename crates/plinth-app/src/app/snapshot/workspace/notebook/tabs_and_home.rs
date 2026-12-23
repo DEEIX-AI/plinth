@@ -639,7 +639,14 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     app.relayout();
     paint(&mut app);
     assert_eq!(app.layout.sidebar_button.w, crate::theme::SIDEBAR_TRIGGER_W);
-    assert!(app.hits.workspace_history[0].w > 0.0);
+    assert!(
+        app.hits
+            .top_bar
+            .rect_of(&crate::app::hits::TopBarHit::History(
+                crate::app::HistoryStep::Back
+            ))
+            .is_some_and(|r| r.w > 0.0)
+    );
 
     // Multi-tab Joined sits flush above the card (always showing terminal button); Pill sits inside the card.
     // Collapsing the sidebar expands both Joined and Pill flush to the window.
@@ -814,8 +821,15 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     app.relayout();
     paint(&mut app);
     assert_eq!(app.layout.sidebar_button.w, crate::theme::SIDEBAR_TRIGGER_W);
-    assert!(app.hits.workspace_history[0].w > 0.0);
-    assert!(app.hits.workspace_history[0].y < crate::theme::TOP_BAR_END);
+    let back = app
+        .hits
+        .top_bar
+        .rect_of(&crate::app::hits::TopBarHit::History(
+            crate::app::HistoryStep::Back,
+        ))
+        .unwrap();
+    assert!(back.w > 0.0);
+    assert!(back.y < crate::theme::TOP_BAR_END);
 
     // Moving cursor away from sidebar_button retracts immediately even if hover was previously Hover::SidebarButton.
     app.set_hover(Hover::SidebarButton);

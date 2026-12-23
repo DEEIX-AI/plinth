@@ -606,7 +606,7 @@ pub enum Hover {
     Base(preview::base::Target),
     PickerPart(PickerPart),
     NotebookNav(workspace::notebook::SidebarTarget),
-    WorkspaceHistory(bool),
+    WorkspaceHistory(HistoryStep),
     NewTab,
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」，用于列出全部标签。
     TabList,

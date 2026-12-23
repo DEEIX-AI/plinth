@@ -60,7 +60,7 @@ impl App {
             Target::ProjectName => Hover::ProjectName,
             Target::AppMenuButton => Hover::AppMenuButton,
             Target::SidebarButton => Hover::SidebarButton,
-            Target::WorkspaceHistory(forward) => Hover::WorkspaceHistory(forward),
+            Target::WorkspaceHistory(step) => Hover::WorkspaceHistory(step),
             Target::Json(target) => Hover::Json(target),
             Target::Base(target) => Hover::Base(target),
             Target::NewTab => Hover::NewTab,

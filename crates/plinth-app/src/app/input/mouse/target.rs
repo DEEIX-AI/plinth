@@ -222,14 +222,8 @@ impl App {
         if self.sidebar_button_shown() && l.sidebar_button.contains(x, y) {
             return Target::SidebarButton;
         }
-        if self.hits.workspace_history.iter().any(|r| r.contains(x, y))
-            && let Some(index) = self
-                .hits
-                .workspace_history
-                .iter()
-                .position(|r| r.contains(x, y))
-        {
-            return Target::WorkspaceHistory(index == 1);
+        if let Some(&crate::app::hits::TopBarHit::History(step)) = self.hits.top_bar.at(x, y) {
+            return Target::WorkspaceHistory(step);
         }
         if self.tabs.new_tab.contains(x, y) {
             return Target::NewTab;
@@ -692,7 +686,7 @@ pub(super) enum Target {
     ProjectName,
     AppMenuButton,
     SidebarButton,
-    WorkspaceHistory(bool),
+    WorkspaceHistory(crate::app::HistoryStep),
     Json(crate::app::preview::json::Target),
     Base(crate::app::preview::base::Target),
     NewTab,

@@ -96,7 +96,7 @@ impl App {
         client.extend(self.hits.tree_tools.iter().map(|(r, _)| *r));
         client.extend(self.hits.terminal.iter().map(|(r, _)| *r));
         client.extend(self.hits.crumbs.iter().map(|(r, _)| *r));
-        client.extend(self.hits.workspace_history);
+        client.extend(self.hits.top_bar.rects());
         client.extend(self.hits.status.iter().map(|(r, _)| *r));
         client.extend(
             [

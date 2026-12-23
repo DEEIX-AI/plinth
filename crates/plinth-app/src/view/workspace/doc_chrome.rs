@@ -126,11 +126,9 @@ pub(in crate::view) fn draw_view_header(app: &mut App, frame: &mut Frame<'_>, fr
 
     let mut crumb_hits = Vec::new();
     frame.with_opacity(dim, |frame| {
-        let (hist_hits, legacy) =
-            super::top_bar::draw_history_buttons(app, frame, vh, vh.x + 12.0, front);
+        let hist_hits = super::top_bar::draw_history_buttons(app, frame, vh, vh.x + 12.0, front);
         if front {
             app.hits.top_bar = hist_hits;
-            app.hits.workspace_history = legacy;
         }
 
         let actions_left = if app.layout.doc_actions.w > 0.0 {

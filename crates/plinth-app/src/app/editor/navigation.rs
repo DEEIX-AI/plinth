@@ -65,10 +65,6 @@ impl HistoryStep {
     pub(crate) const fn is_forward(self) -> bool {
         matches!(self, Self::Forward)
     }
-
-    pub(crate) const fn from_forward(forward: bool) -> Self {
-        if forward { Self::Forward } else { Self::Back }
-    }
 }
 
 impl Navigation {
