@@ -319,14 +319,20 @@ impl App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let window = self.window.handle.as_ref()?;
-            if !self.animations_on() {
+            if !self.animation_clock_allowed() {
                 return None;
             }
+            let window = self.window.handle.as_ref()?;
 
             self.frame.frame_interval = frame_interval(window);
             Some(Clock::new(duration))
         }
+    }
+
+    /// 当前窗口是否允许创建新的过渡动画时钟：窗口隐藏期间与冷启动一致，界面状态直接到位。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn animation_clock_allowed(&self) -> bool {
+        !self.window.hidden && self.animations_on()
     }
 
     /// 是否播放过渡动画：以设置（`ui.animations`）为准，没有设置时跟随系统的「减弱动态效果」。

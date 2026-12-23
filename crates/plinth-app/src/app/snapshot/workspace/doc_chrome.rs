@@ -268,6 +268,76 @@ fn reused_standalone_window_honors_hidden_workspace_sidebar() {
 }
 
 #[test]
+fn reopening_a_closed_workspace_window_restores_sidebar_without_animation() {
+    use std::time::Duration;
+
+    let dir = plinth_config::files::canonicalize(sample_folder("reopen-sidebar-motion")).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+    let other_dir =
+        plinth_config::files::canonicalize(sample_folder("reopen-sidebar-folderless")).unwrap();
+    let stray = other_dir.join("stray.md");
+    std::fs::write(&stray, "# Stray\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
+    app.config.startup_behavior = Some(plinth_config::StartupBehavior::RestoreFilesAndFolders);
+    app.open_folder_now(&dir);
+    app.open_path(&note);
+    assert!(app.sidebar_open());
+    paint(&mut app);
+    assert!(app.tabs.known.is_some());
+
+    // 若 show_window 先于目录恢复执行，folderless_session 会抢占编辑器文档并打断工作区恢复。
+    app.state.folderless_session = Some(plinth_config::Session {
+        tabs: vec![plinth_config::Tab::File(stray)],
+        active: Some(0),
+        ..Default::default()
+    });
+    app.panels.sidebar.motion = Some(SidebarMotion {
+        from: 0.0,
+        clock: Clock::frozen(Duration::from_millis(100), SIDEBAR_ANIMATION),
+    });
+
+    app.request_close(CloseRequest::CloseWindow);
+    assert!(app.window.hidden);
+    assert!(!app.animation_clock_allowed());
+    assert!(app.panels.sidebar.motion.is_none());
+    assert!(app.tabs.known.is_none());
+
+    app.reopen_window();
+    paint(&mut app);
+    assert!(!app.window.hidden);
+    assert!(app.animation_clock_allowed());
+    assert_eq!(app.editor.root(), Some(dir.as_path()));
+    assert!(app.sidebar_open());
+    assert!(app.panels.sidebar.motion.is_none());
+    assert_eq!(app.sidebar_shown(), 1.0);
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(note.as_path())
+    );
+
+    // 侧边栏处于收起状态时关窗重开，同样直接保持收起且不播放动画。
+    app.set_sidebar(false);
+    paint(&mut app);
+    assert!(!app.sidebar_open());
+    app.request_close(CloseRequest::CloseWindow);
+    assert!(app.window.hidden);
+
+    app.reopen_window();
+    paint(&mut app);
+    assert!(!app.window.hidden);
+    assert!(!app.sidebar_open());
+    assert!(app.panels.sidebar.motion.is_none());
+    assert_eq!(app.sidebar_shown(), 0.0);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&other_dir);
+}
+
+#[test]
 fn doc_more_text_width_submenu_matches_settings_content_width_segments() {
     use crate::app::input::context_menu::{MenuEntry, MenuTarget};
     use crate::layout::Setting;
