@@ -44,10 +44,8 @@ pub struct DialogLayout {
     pub close: Rect,
     /// 每行左边的名称。
     pub labels: Vec<Rect>,
-    /// 「取消」。
-    pub cancel: Rect,
-    /// 主按钮。
-    pub confirm: Rect,
+    /// 底部错误提示与「取消 / 确认」按钮组所在行。
+    pub footer: Rect,
     /// Wrapped text for a read-only dialog.
     pub(crate) body_lines: Vec<String>,
 }
@@ -102,19 +100,8 @@ impl DialogLayout {
         let rows: Vec<Rect> = (0..values).map(|_| row(&mut y)).collect();
         let fields: Vec<Rect> = (0..inputs).map(|_| row(&mut y)).collect();
         y += 6.0;
-        let confirm = Rect::new(
-            x + inner - DIALOG_BUTTON_W,
-            y,
-            DIALOG_BUTTON_W,
-            SETTINGS_CONTROL_H,
-        );
-        let cancel = Rect::new(
-            confirm.x - 8.0 - DIALOG_BUTTON_W,
-            y,
-            DIALOG_BUTTON_W,
-            SETTINGS_CONTROL_H,
-        );
-        let h = confirm.bottom() + SETTINGS_PAD;
+        let footer = Rect::new(x, y, inner, SETTINGS_CONTROL_H);
+        let h = footer.bottom() + SETTINGS_PAD;
         let room = (window.h - h).max(0.0);
         let (dx, dy) = (
             (window.x + (window.w - w) / 2.0).round(),
@@ -131,18 +118,15 @@ impl DialogLayout {
             close: at(close),
             labels: labels.into_iter().map(at).collect(),
             branch: field(0),
-            cancel: at(cancel),
-            confirm: at(confirm),
+            footer: at(footer),
             body_lines: Vec::new(),
         }
     }
 
-    /// 返回 `(x, y)` 处可点击的部件；落在部件之外时返回 `None`。
+    /// 返回 `(x, y)` 处除底部按钮组外的可点击部件（底部按钮由 `Hits::dialog_footer` 判定）。
     pub fn part_at(&self, x: f32, y: f32) -> Option<DialogPart> {
         let parts = [
             (self.close, DialogPart::Close),
-            (self.cancel, DialogPart::Cancel),
-            (self.confirm, DialogPart::Confirm),
             (self.branch, DialogPart::Branch),
             (self.second, DialogPart::Second),
             (self.third, DialogPart::Third),

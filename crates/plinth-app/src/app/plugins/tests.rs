@@ -868,7 +868,12 @@ fn plugin_manager_bounds_sources_and_ignores_disabled_or_late_confirmations() {
         app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
             .enabled
     );
-    let cancel = app.dialog_layout().cancel;
+    paint(&mut app);
+    let cancel = app
+        .hits
+        .dialog_footer
+        .rect_of(&crate::layout::DialogPart::Cancel)
+        .unwrap();
     click(
         &mut app,
         (cancel.x + cancel.w * 0.5, cancel.y + cancel.h * 0.5),

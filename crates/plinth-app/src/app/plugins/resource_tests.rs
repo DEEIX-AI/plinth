@@ -312,7 +312,12 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
     );
     app.submit_form_dialog();
     assert!(app.overlays.form_dialog.is_some());
-    let cancel = app.dialog_layout().cancel;
+    paint(&mut app);
+    let cancel = app
+        .hits
+        .dialog_footer
+        .rect_of(&crate::layout::DialogPart::Cancel)
+        .unwrap();
     click(
         &mut app,
         (cancel.x + cancel.w / 2., cancel.y + cancel.h / 2.),

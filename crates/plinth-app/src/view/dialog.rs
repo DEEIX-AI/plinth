@@ -92,8 +92,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         plan.enabled,
     );
     let ring = match focus {
-        DialogPart::Cancel => Some(layout.cancel),
-        DialogPart::Confirm => Some(layout.confirm),
+        DialogPart::Cancel | DialogPart::Confirm => app.hits.dialog_footer.rect_of(&focus),
         _ => None,
     };
     if let Some(rect) = ring {
@@ -155,12 +154,6 @@ fn render_dialog_footer(
     confirm: &str,
     enabled: bool,
 ) -> ui::HitMap<DialogPart> {
-    let footer_rect = Rect::new(
-        layout.card.x + SETTINGS_PAD,
-        layout.cancel.y,
-        (layout.confirm.right() - (layout.card.x + SETTINGS_PAD)).max(0.0),
-        layout.cancel.h,
-    );
     let normalized = error.map(|e| Cow::Owned(e.split_whitespace().collect::<Vec<_>>().join(" ")));
     let theme = app.palette.cpui_theme();
     let node = widgets::dialog_footer(
@@ -183,7 +176,7 @@ fn render_dialog_footer(
     ui::render_with_input(
         frame,
         ui::text_basis(app.fonts.ui, app.metrics.ui),
-        footer_rect,
+        layout.footer,
         node,
         app.ui_input(),
     )

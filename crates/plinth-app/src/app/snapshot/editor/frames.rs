@@ -183,7 +183,7 @@ fn software_blink_matches_full_frames_at_both_scales() {
 }
 
 #[test]
-fn dialog_footer_hitmap_matches_layout() {
+fn dialog_footer_hitmap_drives_part_at() {
     use crate::layout::DialogPart;
 
     let mut app = blank_app(false);
@@ -194,14 +194,21 @@ fn dialog_footer_hitmap_matches_layout() {
         DialogPart::Branch,
     );
     paint(&mut app);
-    let layout = app.dialog_layout();
     assert!(
         !app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
             .enabled
     );
-    assert_same_hits(layout.card, 0.5, &app.hits.dialog_footer, |x, y| {
-        layout.part_at(x, y).filter(|p| *p == DialogPart::Cancel)
-    });
+    let cancel = app.hits.dialog_footer.rect_of(&DialogPart::Cancel).unwrap();
+    assert!(
+        app.hits
+            .dialog_footer
+            .rect_of(&DialogPart::Confirm)
+            .is_none()
+    );
+    assert_eq!(
+        app.dialog_part_at(cancel.x + cancel.w * 0.5, cancel.y + cancel.h * 0.5),
+        Some(DialogPart::Cancel)
+    );
 
     // 启用态（输入有效名称，Cancel 与 Confirm 都应命中）
     app.overlays
@@ -211,14 +218,17 @@ fn dialog_footer_hitmap_matches_layout() {
         .name
         .insert("新分组");
     paint(&mut app);
-    let layout = app.dialog_layout();
     assert!(
         app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
             .enabled
     );
-    assert_same_hits(layout.card, 0.5, &app.hits.dialog_footer, |x, y| {
-        layout
-            .part_at(x, y)
-            .filter(|p| matches!(p, DialogPart::Cancel | DialogPart::Confirm))
-    });
+    let confirm = app
+        .hits
+        .dialog_footer
+        .rect_of(&DialogPart::Confirm)
+        .unwrap();
+    assert_eq!(
+        app.dialog_part_at(confirm.x + confirm.w * 0.5, confirm.y + confirm.h * 0.5),
+        Some(DialogPart::Confirm)
+    );
 }

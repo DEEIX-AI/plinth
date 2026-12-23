@@ -447,7 +447,12 @@ impl App {
     /// 对话框中窗口坐标 (`x`, `y`) 处的部件；主按钮不可用时不算。
     pub(in crate::app) fn dialog_part_at(&self, x: f32, y: f32) -> Option<DialogPart> {
         let dialog = self.overlays.form_dialog.as_ref()?;
-        let part = self.dialog_layout().part_at(x, y)?;
+        let part = self
+            .hits
+            .dialog_footer
+            .at(x, y)
+            .copied()
+            .or_else(|| self.dialog_layout().part_at(x, y))?;
         let plan = self.form_plan(dialog);
         match part {
             DialogPart::Confirm if !plan.enabled => None,

@@ -36,7 +36,7 @@ pub(super) fn draw(
     let text = ellipsize(frame, &metadata, app.fonts.ui_small, width);
     ui_text_small(frame, app, x, meta, &text, p.text_muted, meta);
 
-    let source = Rect::new(x, layout.cancel.y - 53., width, SETTINGS_DESC_LINE);
+    let source = Rect::new(x, layout.footer.y - 53., width, SETTINGS_DESC_LINE);
     for (i, value) in [&release.repository, &release.id].into_iter().enumerate() {
         let r = Rect::new(
             x,
