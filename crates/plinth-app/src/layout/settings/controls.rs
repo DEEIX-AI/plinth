@@ -117,9 +117,13 @@ pub(super) fn compute_segments(
 pub(super) fn popup_rect(row: Rect, value_w: f32, label_w: f32) -> Rect {
     let right = row.right() - SETTINGS_INSET;
     let max_w = (right - row.x - SETTINGS_INSET - 16.0 - label_w.max(64.0)).max(0.0);
-    let w = (value_w + SETTINGS_POPUP_INSET + SETTINGS_POPUP_ARROW_W + SETTINGS_GLYPH_PAD)
-        .ceil()
-        .min(max_w);
+    let w = if value_w <= 0.0 {
+        SETTINGS_CONTROL_H.min(max_w)
+    } else {
+        (value_w + SETTINGS_POPUP_INSET + SETTINGS_POPUP_ARROW_W + SETTINGS_GLYPH_PAD)
+            .ceil()
+            .min(max_w)
+    };
     Rect::new(
         right - w,
         row.y + (row.h - SETTINGS_CONTROL_H) / 2.0,

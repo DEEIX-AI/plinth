@@ -109,16 +109,18 @@ impl<'a, A> Widget<'a, A> for Select<'a, A> {
                 if rect.w <= 0.0 || rect.h <= 0.0 {
                     return;
                 }
+                let icon_only = label.is_empty() && swatch.is_none();
                 let right = rect.right() - GLYPH_PAD;
                 let arrow_color = color;
-                draw_chevron_glyph(
-                    frame,
-                    (right - 4.0, rect.y + rect.h / 2.0),
-                    6.0,
-                    chevron_right,
-                    arrow_color,
-                    clip,
-                );
+                let arrow_center = if icon_only {
+                    (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5)
+                } else {
+                    (right - 4.0, rect.y + rect.h / 2.0)
+                };
+                draw_chevron_glyph(frame, arrow_center, 6.0, chevron_right, arrow_color, clip);
+                if icon_only {
+                    return;
+                }
                 let mut x = rect.x + SELECT_INSET;
                 if let Some(col) = swatch {
                     let dot = Rect::new(x, rect.y + (rect.h - 10.0) / 2.0, 10.0, 10.0);
@@ -233,16 +235,25 @@ pub fn paint_select(
         .resolve(state.enabled, hovered, state.open);
     frame.rect_clipped(rect, colors.background, radius, clip);
 
+    let icon_only = state.label.is_empty() && state.swatch.is_none();
     let right = rect.right() - GLYPH_PAD;
     let arrow_color = colors.foreground;
+    let arrow_center = if icon_only {
+        (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5)
+    } else {
+        (right - 4.0, rect.y + rect.h / 2.0)
+    };
     draw_chevron_glyph(
         frame,
-        (right - 4.0, rect.y + rect.h / 2.0),
+        arrow_center,
         6.0,
         state.chevron_right,
         arrow_color,
         clip,
     );
+    if icon_only {
+        return;
+    }
 
     let mut x = rect.x + SELECT_INSET;
     if let Some(col) = state.swatch {
