@@ -19,6 +19,13 @@ impl App {
         let new = &self.config;
         let zoom = old.ui_zoom != new.ui_zoom;
         let fonts = old.editor_font != new.editor_font
+            || old.ui_advanced_fonts != new.ui_advanced_fonts
+            || old.ui_latin_font != new.ui_latin_font
+            || old.ui_cjk_font != new.ui_cjk_font
+            || old.editor_latin_font != new.editor_latin_font
+            || old.editor_cjk_font != new.editor_cjk_font
+            || old.markdown_latin_font != new.markdown_latin_font
+            || old.markdown_cjk_font != new.markdown_cjk_font
             || old.ui_font != new.ui_font
             || old.ui_size != new.ui_size
             || old.markdown_body_font != new.markdown_body_font

@@ -72,6 +72,7 @@ pub(crate) enum MenuAnchorIcon {
     SortAsc,
     SortDesc,
     Pin,
+    Download,
 }
 
 impl MenuAnchorIcon {
@@ -122,6 +123,7 @@ impl MenuAnchorIcon {
             Self::SortAsc => "arrow.up",
             Self::SortDesc => "arrow.down",
             Self::Pin => "pin",
+            Self::Download => "arrow.down.circle",
         }
     }
 
@@ -172,6 +174,7 @@ impl MenuAnchorIcon {
             Self::SortAsc => UiIcon::ArrowUp,
             Self::SortDesc => UiIcon::ArrowDown,
             Self::Pin => UiIcon::Pin,
+            Self::Download => UiIcon::Download,
         }
     }
 }

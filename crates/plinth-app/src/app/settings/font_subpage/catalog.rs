@@ -41,8 +41,10 @@ impl FontFacet {
         match self {
             Self::Language => &[
                 Latin,
+                French,
                 Simplified,
                 Traditional,
+                HongKong,
                 Japanese,
                 Korean,
                 Greek,
@@ -73,8 +75,10 @@ impl FontFacet {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FontFilter {
     Latin,
+    French,
     Simplified,
     Traditional,
+    HongKong,
     Japanese,
     Korean,
     Greek,
@@ -95,8 +99,10 @@ impl FontFilter {
     pub fn label(self) -> &'static str {
         match self {
             Self::Latin => t!("settings-font-filter-latin"),
+            Self::French => t!("settings-font-filter-french"),
             Self::Simplified => t!("settings-font-filter-sc"),
             Self::Traditional => t!("settings-font-filter-tc"),
+            Self::HongKong => t!("settings-font-hk"),
             Self::Japanese => t!("settings-font-filter-ja"),
             Self::Korean => t!("settings-font-filter-ko"),
             Self::Greek => t!("settings-font-filter-greek"),
@@ -184,12 +190,22 @@ const PROBES: &[(FontFilter, &str)] = &[
         FontFilter::Latin,
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
     ),
+    (
+        FontFilter::French,
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzÀÂÆÇÉÈÊËÎÏÔŒÙÛÜŸàâæçéèêëîïôœùûüÿ",
+    ),
     (FontFilter::Simplified, "简体设置编辑器汉语国门书，。"),
     (FontFilter::Traditional, "繁體設定編輯器漢語國門書，。"),
     (FontFilter::Japanese, "日本語ひらがなカタカナ編集、。"),
     (FontFilter::Korean, "한글글꼴설정편집기"),
-    (FontFilter::Greek, "ΕλληνικάΑθήνα"),
-    (FontFilter::Cyrillic, "Съешьещёэтихмягкихфранцузскихбулок"),
+    (
+        FontFilter::Greek,
+        "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψωςάέήίόύώϊϋΆΈΉΊΌΎΏΪΫΐΰ",
+    ),
+    (
+        FontFilter::Cyrillic,
+        "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя",
+    ),
 ];
 
 fn specimen_chars(sample: &str) -> impl Iterator<Item = char> + '_ {
@@ -265,6 +281,22 @@ impl Profile {
                 .filter(|(_, probe)| probe.chars().all(|c| font.covers(c)))
                 .map(|&(f, _)| f),
         );
+        // 共享汉字的覆盖率无法说明采用哪套地域字形，只登记已知港版字族。
+        if [
+            "PingFang HK",
+            "Source Han Sans HC",
+            "Source Han Serif HC",
+            "Sarasa Gothic HC",
+            "Sarasa Mono HC",
+            "Sarasa Term HC",
+            "Noto Sans HK",
+            "Noto Serif HK",
+        ]
+        .iter()
+        .any(|name| font.matches_name(name))
+        {
+            tags.push(HongKong);
+        }
         Self::from_advice(tags, Advice::installed(font, edits), setting)
     }
 

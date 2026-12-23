@@ -35,7 +35,9 @@ impl App {
                 *target == MenuTarget::Font(setting)
             }
             Setting::WordCountUnit => *target == MenuTarget::WordCountUnit,
-            Setting::EditorFont | Setting::TerminalFont => *target == MenuTarget::Font(setting),
+            Setting::QuickFont(_) | Setting::EditorFont | Setting::TerminalFont => {
+                *target == MenuTarget::Font(setting)
+            }
             Setting::MarkdownFontSize => *target == MenuTarget::MarkdownFontSize,
             Setting::LineHeight => *target == MenuTarget::LineHeight,
             Setting::LetterSpacing => *target == MenuTarget::LetterSpacing,
@@ -155,6 +157,7 @@ impl App {
             Setting::ExternalFileOpen => {
                 external_file_open_label(self.config.external_file_open.unwrap_or_default())
             }
+            Setting::QuickFont(slot) => return Cow::Owned(self.quick_font_label(slot)),
             Setting::UiFont | Setting::BodyFont | Setting::HeadingFont | Setting::CodeFont => {
                 let list = plinth_config::font_list(self.font_value(setting).as_deref());
                 return match list.as_slice() {

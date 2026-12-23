@@ -167,6 +167,7 @@ impl SettingsPage {
                 }
                 section.items.retain(|setting| match setting {
                     Setting::ThemeStudio => modules.theme_tools,
+                    Setting::HeadingFont => false,
                     Setting::ThemePalette { dark } => {
                         modules.theme_colorways[*dark as usize].is_some()
                     }
@@ -230,6 +231,7 @@ impl SettingsPage {
                     Setting::ThemePalette { dark: false },
                     Setting::DarkTheme,
                     Setting::ThemePalette { dark: true },
+                    Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm),
                     Setting::ThemeStudio,
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
@@ -245,14 +247,25 @@ impl SettingsPage {
                 vec![
                     group(t!("settings-section-theme"), theme),
                     group(t!("settings-section-icons"), icons),
-                    beta_group(
-                        t!("settings-section-fonts"),
+                    group(
+                        t!("settings-ui-font"),
                         vec![
-                            Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm),
-                            Setting::UiFont,
-                            Setting::BodyFont,
-                            Setting::HeadingFont,
-                            Setting::CodeFont,
+                            Setting::QuickFont(QuickFont::UiLatin),
+                            Setting::QuickFont(QuickFont::UiCjk),
+                        ],
+                    ),
+                    group(
+                        t!("settings-body-font"),
+                        vec![
+                            Setting::QuickFont(QuickFont::BodyLatin),
+                            Setting::QuickFont(QuickFont::BodyCjk),
+                        ],
+                    ),
+                    group(
+                        t!("settings-code-font"),
+                        vec![
+                            Setting::QuickFont(QuickFont::CodeLatin),
+                            Setting::QuickFont(QuickFont::CodeCjk),
                         ],
                     ),
                     group(
@@ -357,7 +370,6 @@ impl SettingsPage {
                 group(
                     t!("settings-section-source-diff"),
                     vec![
-                        Setting::EditorFont,
                         Setting::EditorSize,
                         Setting::TabWidth,
                         Setting::LineNumbers,

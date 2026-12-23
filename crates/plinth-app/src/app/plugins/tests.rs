@@ -903,13 +903,11 @@ fn plugin_manager_bounds_sources_and_ignores_disabled_or_late_confirmations() {
             .contains("example.notebook")
     );
     app.alert_key(&Key::Named(NamedKey::Escape), false);
+    let settings_layout = app.settings_layout();
+    assert!(settings_layout.ext_install.is_some());
+    assert!(settings_layout.ext_menu.is_some());
     let body = plinth_render::Rect::new(0., 0., 320., 1100.);
     let view = app.extensions_layout(body);
-    assert!(
-        view.parts
-            .iter()
-            .any(|(_, p)| *p == SettingsPart::Plugin(PluginAction::Install))
-    );
     for (r, _) in &view.parts {
         assert!(r.x >= body.x && r.right() <= body.right());
     }
@@ -920,6 +918,12 @@ fn plugin_manager_bounds_sources_and_ignores_disabled_or_late_confirmations() {
             .iter()
             .any(|(_, p)| matches!(p, SettingsPart::Plugin(_)))
     );
+    if let Some(r) = settings_layout.ext_install {
+        assert_eq!(
+            app.settings_part_in(&settings_layout, r.x + r.w / 2., r.y + r.h / 2.),
+            None
+        );
+    }
     app.plugin_runs.transferring = false;
     app.set_experimental_extensions(false);
     app.manage_plugin(PluginAction::Install);
@@ -976,6 +980,23 @@ fn install_and_switch_language_packs_from_general_settings() {
         assert!(app.language_available(i));
         menu(&mut app);
         if i == 0 {
+            let ja = app
+                .popup()
+                .unwrap()
+                .levels[0]
+                .rows
+                .iter()
+                .find(|r| {
+                    matches!(r, crate::app::PopupRow::Item { label, .. } if label.title == "日本語")
+                })
+                .expect("expected clean 日本語 row before install");
+            assert!(matches!(
+                ja,
+                crate::app::PopupRow::Item {
+                    icon: Some(crate::app::MenuIcon::Anchor(crate::icons::UiIcon::Download)),
+                    ..
+                }
+            ));
             shoot(&mut app, "language-choices");
         }
         app.run_menu_command(MenuCommand::InstallLanguage(i));
@@ -1070,24 +1091,22 @@ fn catalog_keeps_installed_controls_in_place_when_switching_categories() {
     });
     app.finish_catalog(Ok(vec![serde_json::from_value(item).unwrap()]));
     let installed_view = |app: &App| app.extensions_layout(app.settings_layout().body);
-    let inst = installed_view(&app);
+    let header_layout = app.settings_layout();
+    let inst = app.extensions_layout(header_layout.body);
     assert_eq!(inst.items.len(), 1);
     assert_eq!(inst.items[0].title, "Words");
     let (switch, _) = inst.items[0].toggle.unwrap();
     assert_eq!(
         switch.y + switch.h / 2.,
-        inst.items[0].rect.y + inst.items[0].rect.h / 2.
+        inst.items[0].title_rect.y + inst.items[0].title_rect.h / 2.
     );
     assert!(
         inst.parts
             .iter()
             .any(|(_, p)| *p == SettingsPart::Plugin(ItemMenu(0)))
     );
-    assert!(
-        inst.parts
-            .iter()
-            .any(|(_, p)| *p == SettingsPart::Plugin(PageMenu))
-    );
+    assert!(header_layout.ext_menu.is_some());
+    assert!(header_layout.ext_install.is_some());
     manage_click(&mut app, Browse(All));
     let before = installed_view(&app);
     assert_eq!(before.items.len(), 1);
@@ -1101,7 +1120,7 @@ fn catalog_keeps_installed_controls_in_place_when_switching_categories() {
     manage_click(&mut app, Browse(Themes));
     let themed = installed_view(&app);
     assert_eq!(before.filters[0].track, themed.filters[0].track);
-    assert_eq!(before.filters[1].track, themed.filters[1].track);
+    assert_eq!(before.chips[0].rect, themed.chips[0].rect);
     let download = themed
         .buttons
         .iter()
@@ -1110,7 +1129,7 @@ fn catalog_keeps_installed_controls_in_place_when_switching_categories() {
     let listing = &themed.items[0];
     assert_eq!(
         download.rect.y + download.rect.h / 2.,
-        listing.rect.y + listing.rect.h / 2.
+        listing.title_rect.y + listing.title_rect.h / 2.
     );
     assert!(listing.preview);
     assert_eq!(listing.lines.len(), 1);

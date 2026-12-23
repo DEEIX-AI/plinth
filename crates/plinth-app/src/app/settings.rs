@@ -21,6 +21,7 @@ pub(crate) use language::LanguageInstall;
 mod menus;
 mod navigation;
 pub(crate) mod preview;
+mod quick_fonts;
 mod segmented;
 pub(super) mod shortcuts;
 mod store;
@@ -197,21 +198,6 @@ impl App {
         }
     }
 
-    /// 在编辑器中直接打开 `config.json`（仿 Zed 的 `Edit in settings.json`）。
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn edit_config_file(&mut self) {
-        let Some(path) = self
-            .store
-            .config_path
-            .clone()
-            .or_else(plinth_config::config_path)
-        else {
-            return;
-        };
-        self.save_config();
-        self.open_file_from_settings(path);
-    }
-
     /// 打开设置浮层；已经打开时不处理。
     ///
     /// 每次打开都从第一页的顶部开始。
@@ -297,6 +283,7 @@ impl App {
         }
 
         self.preview_colorway(None);
+        self.dismiss_popup();
         self.settings_cancel_field();
         self.settings.image_draft = None;
         if self.settings.selected == Setting::ImageWorkspaceOverride {
@@ -466,6 +453,8 @@ impl App {
             return self.extensions_layout(layout.body).part_at(x, y);
         }
         match layout.part_at(x, y)? {
+            #[cfg(not(target_arch = "wasm32"))]
+            SettingsPart::Plugin(_) if self.plugin_transfer_active() => None,
             // 已折叠的设置仍可搜索。点击结果中的控件也回到样式选择，避免暗中修改配置。
             SettingsPart::Switch(s) | SettingsPart::Action(s)
                 if layout.searching && !s.visible_in_status_mode(self.status_bar_mode()) =>

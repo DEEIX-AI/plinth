@@ -258,6 +258,44 @@ fn format_number(value: f32) -> String {
     }
 }
 
+/// 通用字体选择器按排版用途和书写系统区分。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum QuickFont {
+    UiLatin,
+    UiCjk,
+    BodyLatin,
+    BodyCjk,
+    CodeLatin,
+    CodeCjk,
+}
+
+impl QuickFont {
+    pub const ALL: [Self; 6] = [
+        Self::UiLatin,
+        Self::UiCjk,
+        Self::BodyLatin,
+        Self::BodyCjk,
+        Self::CodeLatin,
+        Self::CodeCjk,
+    ];
+
+    pub fn code(self) -> bool {
+        matches!(self, Self::CodeLatin | Self::CodeCjk)
+    }
+
+    pub fn cjk(self) -> bool {
+        matches!(self, Self::UiCjk | Self::BodyCjk | Self::CodeCjk)
+    }
+
+    pub fn base(self) -> Setting {
+        match self {
+            Self::UiLatin | Self::UiCjk => Setting::UiFont,
+            Self::BodyLatin | Self::BodyCjk => Setting::BodyFont,
+            Self::CodeLatin | Self::CodeCjk => Setting::CodeFont,
+        }
+    }
+}
+
 /// 一个设置项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(not(feature = "experimental-modules"), allow(dead_code))]
@@ -387,6 +425,8 @@ pub enum Setting {
     /// 从本机安装主题包。
     #[cfg(not(target_arch = "wasm32"))]
     InstallTheme,
+    /// 从内置推荐中选择本机字体或按需下载。
+    QuickFont(QuickFont),
     /// 界面字体（侧栏、标签页与菜单）。
     UiFont,
     /// 正文字体（Markdown 正文）。
@@ -800,6 +840,9 @@ impl Setting {
         });
         let key = match self {
             Setting::FileIconThemes => Setting::FileIcons,
+            Setting::UiFont => Setting::QuickFont(QuickFont::UiLatin),
+            Setting::BodyFont | Setting::HeadingFont => Setting::QuickFont(QuickFont::BodyLatin),
+            Setting::CodeFont => Setting::QuickFont(QuickFont::CodeLatin),
             _ => self,
         };
         PAGES.get(&key).copied()

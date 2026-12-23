@@ -319,15 +319,15 @@ mod tests {
 
     #[test]
     fn catalog_integrity_and_recommendations() {
-        let samples = plinth_preview::image::decode_bytes(include_bytes!("specimens.png")).unwrap();
-        assert_eq!(
-            (samples.width as usize, samples.height as usize),
-            (80, PACKAGES.len() * 48)
-        );
-        for sample in samples.rgba.as_chunks::<{ 80 * 48 * 4 }>().0 {
-            let mut coverage = sample.iter().step_by(4);
-            assert!(coverage.clone().any(|&v| v == 0) && coverage.any(|&v| v > 0));
+        for (i, pkg) in PACKAGES.iter().enumerate() {
+            let mask = crate::font_library::specimens::mask(i).expect("font specimen dimensions");
+            assert!(
+                mask.contains(&0) && mask.iter().any(|&v| v > 0),
+                "{}",
+                pkg.family
+            );
         }
+        assert!(crate::font_library::specimens::mask(PACKAGES.len()).is_none());
         let mut ids = std::collections::HashSet::new();
         for pkg in PACKAGES {
             assert!(ids.insert(pkg.id));

@@ -78,6 +78,24 @@ impl Plinth {
             slot.app.request_redraw();
         }
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn handle_font_transfer(&mut self, change: crate::font_library::Change) {
+        let imported = match &change {
+            crate::font_library::Change::Imported(result) => {
+                Some(result.as_ref().map(Vec::len).map_err(|e| *e))
+            }
+            _ => None,
+        };
+        let changed = self.shared.font_library.borrow_mut().update(change);
+        // 一次下载只写一次配置。设置窗口已关闭时，由文档窗口接收完成事件。
+        if let Some(owner) = self.settings.as_mut().or_else(|| self.windows.first_mut()) {
+            owner.app.finish_quick_fonts();
+        }
+        for slot in self.windows.iter_mut().chain(&mut self.settings) {
+            slot.app.font_library_changed(changed, imported);
+        }
+    }
 }
 
 impl ApplicationHandler<Envelope> for Plinth {
@@ -104,18 +122,7 @@ impl ApplicationHandler<Envelope> for Plinth {
             UserEvent::Launched(launch, answer) => self.launched(event_loop, launch, answer),
             UserEvent::Opened(targets) => self.opened(event_loop, &targets),
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::FontTransfer(change) => {
-                let imported = match &change {
-                    crate::font_library::Change::Imported(result) => {
-                        Some(result.as_ref().map(Vec::len).map_err(|e| *e))
-                    }
-                    _ => None,
-                };
-                let changed = self.shared.font_library.borrow_mut().update(change);
-                for slot in self.windows.iter_mut().chain(&mut self.settings) {
-                    slot.app.font_library_changed(changed, imported);
-                }
-            }
+            UserEvent::FontTransfer(change) => self.handle_font_transfer(change),
             UserEvent::UpdateFound(version) => {
                 *self.shared.update.borrow_mut() = version;
                 for slot in self.windows.iter_mut().chain(&mut self.settings) {

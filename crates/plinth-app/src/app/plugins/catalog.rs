@@ -160,6 +160,9 @@ impl App {
     }
 
     pub(super) fn browse_extensions(&mut self, view: CatalogView) {
+        if self.plugin_runs.browser.view != view {
+            self.settings.scroll = 0.0;
+        }
         self.plugin_runs.browser.view = view;
         self.catalog_layout_changed();
         if view != CatalogView::Installed && self.extension_browser().stale() {
@@ -168,6 +171,7 @@ impl App {
     }
 
     pub(super) fn filter_installed_extensions(&mut self, view: CatalogView) {
+        self.settings.scroll = 0.0;
         self.plugin_runs.browser.installed_filter = (view != CatalogView::All).then_some(view);
         self.catalog_layout_changed();
     }

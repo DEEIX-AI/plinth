@@ -209,12 +209,20 @@ impl ApplicationHandler<UserEvent> for App {
                 heading_cjk,
                 mono_cjk,
                 math,
+                ui_latin,
+                ui_cjk,
             ] = self.font_specs();
 
             // 配置中的字体找不到或无法绘制时仍使用默认字体启动，并提示用户；否则手动修改配置时写错
             // 字体名，用户只能看到设置未生效而不知道原因。仅在配置了字体时才解析字体。
             // 列表中的字体逐个检查，提示第一个不可用的；终端字体与编辑区字体相同时不重复提示。
             let missing: Vec<String> = [
+                ("ui.latinFont", &self.config.ui_latin_font, true),
+                ("ui.cjkFont", &self.config.ui_cjk_font, true),
+                ("editor.latinFont", &self.config.editor_latin_font, true),
+                ("editor.cjkFont", &self.config.editor_cjk_font, true),
+                ("markdown.latinFont", &self.config.markdown_latin_font, true),
+                ("markdown.cjkFont", &self.config.markdown_cjk_font, true),
                 ("editor.font", &self.config.editor_font, true),
                 ("ui.font", &self.config.ui_font, true),
                 ("markdown.bodyFont", &self.config.markdown_body_font, true),
@@ -261,6 +269,8 @@ impl ApplicationHandler<UserEvent> for App {
                         heading_cjk: &heading_cjk,
                         mono_cjk: &mono_cjk,
                         math: &math,
+                        ui_latin: &ui_latin,
+                        ui_cjk: &ui_cjk,
                     },
                     self.font_weight(),
                 ),
@@ -937,6 +947,7 @@ impl App {
 
         let blinking = now.duration_since(self.blink.epoch) < BLINK_STOP;
 
+        let popup_composing = self.popup().is_some_and(|p| !p.preedit.is_empty());
         if !self.window.focused {
             // 窗口没有焦点时不显示光标（终端的光标改为绘制空心框），
             // 也不停留在失焦前所处的闪烁相位。
@@ -944,7 +955,12 @@ impl App {
                 self.blink.visible = false;
                 self.sync_blink_redraw();
             }
-        } else if !self.unseen() && typing && blinking && self.ime.preedit.is_empty() {
+        } else if !self.unseen()
+            && typing
+            && blinking
+            && self.ime.preedit.is_empty()
+            && !popup_composing
+        {
             let phase = now.duration_since(self.blink.epoch).as_millis() / BLINK.as_millis();
             let visible = phase.is_multiple_of(2);
 
@@ -1119,6 +1135,7 @@ impl App {
         }
         if (self.focus == Focus::Dialog && self.overlays.form_dialog.is_some())
             || (self.focus == Focus::Picker && self.picker_backdrop_eligible())
+            || self.popup().is_some()
         {
             self.request_overlay_redraw();
         } else {

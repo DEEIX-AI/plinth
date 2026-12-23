@@ -393,6 +393,8 @@ impl App {
                 MenuCommand::SettingsExternalLocale(i) => self.set_external_locale(i),
                 #[cfg(not(target_arch = "wasm32"))]
                 MenuCommand::InstallLanguage(i) => self.install_language(i),
+                #[cfg(not(target_arch = "wasm32"))]
+                MenuCommand::InstallCatalogLanguage(i) => self.install_catalog_language(i),
                 _ => {}
             },
             MenuTarget::OpenFolderMode => {
@@ -590,10 +592,25 @@ impl App {
                 }
             }
             MenuTarget::Font(setting) => match command {
-                MenuCommand::FontDefault => self.settings_choose_font(setting, None),
+                MenuCommand::FontDefault => {
+                    if let Setting::QuickFont(slot) = setting {
+                        self.choose_quick_font(slot, None);
+                    } else {
+                        self.settings_choose_font(setting, None);
+                    }
+                }
+                MenuCommand::QuickFont(family, _) => {
+                    if let Setting::QuickFont(slot) = setting {
+                        self.choose_quick_font(slot, Some(family));
+                    }
+                }
                 MenuCommand::Font(i) => {
                     if let Some(family) = plinth_render::installed_fonts().get(i) {
-                        self.settings_choose_primary_font(setting, &family.name);
+                        if let Setting::QuickFont(slot) = setting {
+                            self.choose_quick_font(slot, Some(&family.name));
+                        } else {
+                            self.settings_choose_primary_font(setting, &family.name);
+                        }
                     }
                 }
                 MenuCommand::FallbackFont(i) => {

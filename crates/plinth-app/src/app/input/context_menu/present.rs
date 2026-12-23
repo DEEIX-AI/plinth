@@ -524,33 +524,52 @@ impl App {
                     .into_iter()
                     .map(|choice| MenuEntry::Item(MenuCommand::SettingsLanguage(choice), true))
                     .collect();
-                if self.extensions_enabled() && !self.extensions.localizations.is_empty() {
-                    entries.push(MenuEntry::Separator);
-                    entries
-                        .extend((0..self.extensions.localizations.len()).map(|i| {
-                            MenuEntry::Item(MenuCommand::SettingsExternalLocale(i), true)
-                        }));
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let mut available = (0..crate::app::plugins::languages::AVAILABLE.len())
-                        .filter(|&i| self.language_available(i))
-                        .peekable();
-                    if available.peek().is_some() {
-                        entries.push(MenuEntry::Separator);
-                        let ready = !self.plugin_transfer_active();
-                        entries.extend(
-                            available
+                let mut extra: Vec<MenuEntry> = Vec::new();
+                if self.extensions_enabled() {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let ready = !self.plugin_transfer_active();
+                    for (ext_idx, loc) in self.extensions.localizations.iter().enumerate() {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let update = self
+                            .extensions
+                            .entries
+                            .iter()
+                            .find(|e| {
+                                e.managed
+                                    && loc
+                                        .key
+                                        .strip_prefix(e.id.as_str())
+                                        .is_some_and(|rest| rest.starts_with(':'))
+                            })
+                            .and_then(|e| self.catalog_language_update(&e.id, &e.version));
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if let Some(release_idx) = update {
+                            extra.push(MenuEntry::Item(
+                                MenuCommand::InstallCatalogLanguage(release_idx),
+                                ready,
+                            ));
+                            continue;
+                        }
+                        extra.push(MenuEntry::Item(
+                            MenuCommand::SettingsExternalLocale(ext_idx),
+                            true,
+                        ));
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        extra.extend(
+                            (0..crate::app::plugins::languages::AVAILABLE.len())
+                                .filter(|&i| self.language_available(i))
                                 .map(|i| MenuEntry::Item(MenuCommand::InstallLanguage(i), ready)),
                         );
+                        extra.extend(self.catalog_languages_not_installed().into_iter().map(|i| {
+                            MenuEntry::Item(MenuCommand::InstallCatalogLanguage(i), ready)
+                        }));
                     }
                 }
-                #[cfg(not(target_arch = "wasm32"))]
-                if self.extensions_enabled() {
-                    entries.push(MenuEntry::Item(
-                        MenuCommand::MoreExtensions(crate::app::CatalogView::Languages),
-                        !self.plugin_transfer_active(),
-                    ));
+                if !extra.is_empty() {
+                    entries.push(MenuEntry::Separator);
+                    entries.extend(extra);
                 }
                 entries
             }
@@ -573,7 +592,10 @@ impl App {
                 .collect(),
             MenuTarget::DefaultShell => default_shell_menu(self.terminal.shells.len()),
             MenuTarget::OptionAsMeta => option_as_meta_menu(),
-            &MenuTarget::Font(setting) => font_menu(setting, self.font_value(setting).as_deref()),
+            &MenuTarget::Font(setting) => match setting {
+                Setting::QuickFont(slot) => self.quick_font_picker_entries(slot),
+                _ => menus::font_popover_entries(setting, self.font_value(setting).as_deref()),
+            },
             MenuTarget::Project => {
                 let root = self.editor.root();
                 let current = root.and_then(|r| self.state.recent.iter().position(|p| p == r));
@@ -1062,8 +1084,18 @@ impl App {
             MenuTarget::Font(setting) => Some(setting),
             _ => None,
         };
-        // 主题选择器需要独立的逐行删除操作，系统菜单不能提供第二个点击区域。
+        // 主题、语言、字体及通用/外观页的下拉菜单统一使用仿 Zed 的非原生弹出菜单。
         let theme_menu = matches!(target, MenuTarget::LightTheme | MenuTarget::DarkTheme);
+        let language_menu = matches!(target, MenuTarget::SettingsLanguage);
+        let font_menu_target = matches!(target, MenuTarget::Font(_));
+        let settings_dropdown = matches!(
+            target,
+            MenuTarget::ExternalFileOpen
+                | MenuTarget::NetworkProxy
+                | MenuTarget::FileIconThemes
+                | MenuTarget::ThemeOption(..)
+                | MenuTarget::ThemeGroup(..)
+        );
         let workspace_menu = matches!(target, MenuTarget::NotebookWorkspaces { .. });
         let min_width = if workspace_menu {
             NOTEBOOK_MENU_WIDTH
@@ -1109,22 +1141,75 @@ impl App {
         if app_menu
             || workspace_menu
             || theme_menu
+            || language_menu
+            || font_menu_target
+            || settings_dropdown
             || sidebar_new
             || !cfg!(target_os = "macos")
             || self.window.handle.is_none()
         {
             let mut rows = self.popup_rows(&entries, context, popup_anchor_mode, &mut 0);
-            if app_menu {
+            if app_menu || theme_menu || font_menu_target {
                 rows.insert(0, PopupRow::Query(String::new()));
             }
             if let Some(menu) = &mut self.overlays.context_menu {
+                let font_setting = match &menu.target {
+                    MenuTarget::Font(setting) => Some(*setting),
+                    _ => None,
+                };
                 let mut popup = PopupMenu::new(rows, at, (at_checked, right_aligned));
-                popup.min_width = if app_menu { 236.0 } else { min_width };
                 if app_menu {
+                    popup.min_width = 236.0;
                     popup.search_placeholder = Some(t!("menu-search-commands").to_owned());
+                } else if theme_menu {
+                    popup.picker_style = true;
+                    popup.min_width = min_width.max(168.0);
+                    popup.max_height = Some(304.0);
+                    popup.search_placeholder =
+                        Some(t!("settings-theme-search-placeholder").to_owned());
+                    popup.reveal_initial_hover = true;
+                    let level = &mut popup.levels[0];
+                    level.hover = level
+                        .rows
+                        .iter()
+                        .position(|r| matches!(r, PopupRow::Item { checked: true, .. }))
+                        .or_else(|| level.rows.iter().position(PopupRow::selectable));
+                } else if font_menu_target {
+                    popup.picker_style = true;
+                    popup.min_width = min_width.max(236.0);
+                    popup.max_height = Some(340.0);
+                    popup.search_placeholder =
+                        Some(t!("settings-font-picker-search-placeholder").to_owned());
+                    popup.footer_action = font_setting
+                        .and_then(|s| match s {
+                            Setting::QuickFont(slot) => Some(slot.base()),
+                            s if s.opens_font_subpage() => Some(s),
+                            _ => None,
+                        })
+                        .map(|_| t!("settings-font-manage-library").to_owned());
+                    popup.reveal_initial_hover = true;
+                    let level = &mut popup.levels[0];
+                    level.hover = level
+                        .rows
+                        .iter()
+                        .position(|r| matches!(r, PopupRow::Item { checked: true, .. }))
+                        .or_else(|| level.rows.iter().position(PopupRow::selectable));
+                } else if language_menu {
+                    popup.min_width = min_width.max(148.0);
+                    popup.max_height = Some(288.0);
+                } else if settings_dropdown {
+                    popup.min_width = min_width.max(136.0);
+                    popup.max_height = Some(288.0);
+                } else {
+                    popup.min_width = min_width;
                 }
                 menu.popup = Some(popup);
             }
+            if theme_menu || font_menu_target || app_menu {
+                self.reset_blink();
+                self.update_ime_area();
+            }
+            self.update_cursor_icon();
             self.request_redraw();
             return;
         }
@@ -1182,12 +1267,20 @@ impl App {
             .map(|entry| match entry {
                 MenuEntry::Item(command, enabled) | MenuEntry::Alternate(command, enabled) => {
                     let icon = self.menu_icon(*command);
-                    let sf_symbol = (allow_anchors && icon.is_none())
-                        .then(|| {
-                            super::anchors::command_anchor_icon(*command)
-                                .map(MenuAnchorIcon::sf_symbol)
-                        })
-                        .flatten();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let force_download = matches!(
+                        *command,
+                        MenuCommand::InstallLanguage(_) | MenuCommand::InstallCatalogLanguage(_)
+                    );
+                    #[cfg(target_arch = "wasm32")]
+                    let force_download = false;
+                    let sf_symbol = if force_download {
+                        Some(MenuAnchorIcon::Download.sf_symbol())
+                    } else if allow_anchors && icon.is_none() {
+                        super::anchors::command_anchor_icon(*command).map(MenuAnchorIcon::sf_symbol)
+                    } else {
+                        None
+                    };
                     Some(Prepared {
                         tag: {
                             *numbered += 1;

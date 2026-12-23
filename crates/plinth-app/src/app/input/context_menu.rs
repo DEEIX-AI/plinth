@@ -15,7 +15,8 @@ use plinth_render::Image;
 
 use super::*;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::app::settings::{FontFacet, FontFilter};
+use crate::app::settings::FontFacet;
+use crate::app::settings::FontFilter;
 use crate::icons;
 use crate::keymap::{self, Action, Context, Stroke};
 
@@ -262,6 +263,8 @@ pub enum MenuCommand {
     #[cfg(not(target_arch = "wasm32"))]
     InstallLanguage(usize),
     #[cfg(not(target_arch = "wasm32"))]
+    InstallCatalogLanguage(usize),
+    #[cfg(not(target_arch = "wasm32"))]
     MoreExtensions(crate::app::CatalogView),
     OpenFolderMode(Option<bool>),
     DropFolder(usize),
@@ -346,7 +349,10 @@ pub enum MenuCommand {
     FontDefault,
     /// 设置中字体菜单的一项，参数为 [`plinth_render::installed_fonts`] 中的序号（从 0 起）。
     Font(usize),
+    /// 外观页推荐字体菜单项，携带稳定字族名与所在分组（用于试排示例与下载状态）。
+    QuickFont(&'static str, FontFilter),
     /// 设置中字体菜单「后备字体」中的一项，参数同 [`MenuCommand::Font`]：加入或移出字体列表。
+    #[allow(dead_code)]
     FallbackFont(usize),
     IndentUsingSpaces,
     IndentUsingTabs,
@@ -676,6 +682,7 @@ impl MenuCommand {
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::Plugin(_)
             | MenuCommand::InstallLanguage(_)
+            | MenuCommand::InstallCatalogLanguage(_)
             | MenuCommand::MoreExtensions(_) => "",
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::ExtensionPageRefresh => t!("catalog-refresh"),
@@ -712,6 +719,7 @@ impl MenuCommand {
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::ResetFontTags => t!("settings-font-tags-reset"),
             MenuCommand::FontDefault => t!("settings-font-default"),
+            MenuCommand::QuickFont(family, _) => family,
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::RevealTheme => t!("settings-theme-reveal"),
             #[cfg(not(target_arch = "wasm32"))]

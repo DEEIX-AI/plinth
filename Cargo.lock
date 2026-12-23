@@ -2294,6 +2294,7 @@ dependencies = [
  "plinth-typeset",
  "plinth-update",
  "plinth-version",
+ "png",
  "rfd",
  "ropey",
  "roxmltree",

@@ -2,6 +2,9 @@
 
 settings-title = 设置
 settings-search-placeholder = 搜索设置
+settings-theme-search-placeholder = 搜索主题…
+settings-font-picker-search-placeholder = 搜索字体…
+settings-font-manage-library = 字体库与降级链…
 settings-search-results = 搜索结果
 settings-search-empty = 未找到匹配的设置
 
@@ -68,7 +71,6 @@ settings-section-terminal-shell = Shell
 settings-section-terminal-layout = 布局与字体
 settings-section-terminal-input = 输入与关闭
 settings-section-theme = 主题
-settings-section-fonts = 字体
 settings-section-typography = 排版
 settings-typography-reset = 恢复默认
 
@@ -194,6 +196,13 @@ settings-terminal-module-desc = 启用内置终端、终端命令和终端设置
 settings-theme = 外观
 settings-follow-theme = 自动（跟随主题）
 settings-custom-value = 自定义…
+settings-font-western = 英文（拉丁）
+settings-font-cjk = 中日韩
+settings-font-filter-french = 法语
+settings-font-hk = 繁體中文（香港）
+settings-font-inherited = 默认（沿用自定义）
+settings-font-transfer-failed = 下载失败 · 重试
+settings-font-installed-other = 其他已安装字体
 settings-ui-font = 界面字体
 settings-body-font = 正文字体
 settings-heading-font = 标题字体
@@ -280,7 +289,6 @@ settings-outline = 大纲
 settings-compact-folders = 紧凑目录
 settings-line-numbers = 行号
 settings-diff-inline = 单栏差异视图
-settings-edit-config-json = 编辑 config.json
 settings-status-bar-entry = 状态栏
 settings-status-bar-entry-desc = 显示模式、字数单位、阅读时间与自动淡出
 settings-motion-entry = 动效与动画

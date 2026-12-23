@@ -70,7 +70,6 @@ fn about_shows_build_and_product_links_and_keeps_diagnostics_searchable() {
         app.open_settings_page(Some(SettingsPage::About));
         let layout = app.settings_layout();
         let about = layout.about_layout.as_ref().unwrap();
-        assert!(layout.edit_config.is_none());
         assert_eq!(layout.max_scroll(), 0.0);
         assert_eq!(
             about
@@ -615,12 +614,83 @@ fn settings_nav_reaches_last_section_and_toggles_tree_independently() {
     assert!(app.settings.is_nav_expanded(SettingsPage::General));
     assert!(app.settings.is_nav_expanded(SettingsPage::Appearance));
 
-    // 二级详情页（动效与动画）右上角仍保留「编辑 config.json」。
+    // 二级详情页（动效与动画）右上角不显示「编辑 theme.toml」。
     #[cfg(not(target_arch = "wasm32"))]
     {
         app.open_settings_page(Some(SettingsPage::Interface));
         app.open_detail_subpage(Setting::MotionSettings);
-        assert!(app.settings_layout().edit_config.is_some());
         assert!(app.settings_layout().edit_theme.is_none());
     }
+
+    // 通用页「高级与诊断」为纯图标方形按钮，通用/外观下拉菜单均走非原生弹出菜单。
+    app.open_settings_page(Some(SettingsPage::General));
+    let adv_row = app
+        .settings_layout()
+        .row(Setting::AdvancedSettings)
+        .copied()
+        .expect("advanced row");
+    assert_eq!(adv_row.control.w, crate::theme::SETTINGS_CONTROL_H);
+    assert_eq!(adv_row.control.h, crate::theme::SETTINGS_CONTROL_H);
+
+    for (target, expected_setting) in [
+        (
+            crate::app::MenuTarget::ExternalFileOpen,
+            Setting::ExternalFileOpen,
+        ),
+        (crate::app::MenuTarget::NetworkProxy, Setting::NetworkProxy),
+        (
+            crate::app::MenuTarget::FileIconThemes,
+            Setting::FileIconThemes,
+        ),
+    ] {
+        app.open_context_menu(target, (120.0, 120.0));
+        assert!(
+            app.overlays
+                .context_menu
+                .as_ref()
+                .and_then(|m| m.popup.as_ref())
+                .is_some(),
+            "{expected_setting:?} should open non-native popup menu"
+        );
+        app.overlays.context_menu = None;
+    }
+
+    // 仿 Zed 主题选择器：搜索栏显示文本光标、可选项显示手形、菜单外显示箭头且不漏出底层设置控件。
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    let theme_row = app
+        .settings_layout()
+        .row(Setting::LightTheme)
+        .copied()
+        .expect("light theme row");
+    app.open_context_menu(
+        crate::app::MenuTarget::LightTheme,
+        (theme_row.control.right(), theme_row.control.bottom() + 4.0),
+    );
+    paint(&mut app);
+    let (search_pt, item_pt, outside_pt) = {
+        let popup = app.popup().expect("light theme popup");
+        let level = &popup.levels[0];
+        let search = level.row_rects[0];
+        let item = level.row_rects[1];
+        let outside = (
+            (level.rect.x - 40.0).max(4.0),
+            theme_row.control.y + theme_row.control.h * 0.5,
+        );
+        (
+            (search.x + search.w * 0.5, search.y + search.h * 0.5),
+            (item.x + item.w * 0.5, item.y + item.h * 0.5),
+            outside,
+        )
+    };
+    app.on_mouse_move(search_pt.0, search_pt.1);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Text);
+    app.on_mouse_move(item_pt.0, item_pt.1);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Pointer);
+    app.on_mouse_move(outside_pt.0, outside_pt.1);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Default);
+    app.on_mouse_move(search_pt.0, search_pt.1);
+    app.popup_mouse_down(winit::event::MouseButton::Left);
+    assert!(app.popup().is_some());
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Text);
+    app.overlays.context_menu = None;
 }

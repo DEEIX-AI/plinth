@@ -383,19 +383,19 @@ fn settings_font_name_is_checked_and_can_be_abandoned() {
         ))
     );
 
-    // 配置中原本就是用不了的字体（例如手动改了配置文件）：打开设置时外观页的「代码字体」立即写明原因，
-    // 换到编辑器页时同样在「字体」行写明原因。
+    // 配置中原本就是用不了的字体（例如手动改了配置文件）：打开设置时外观页的「代码字体 · 英文」
+    // 立即写明原因；编辑器页已移除重复的源码字体项，不再报错。
     app.settings_cancel_field();
     app.close_settings();
     app.config.editor_font = Some(path.clone());
     app.open_settings();
     app.settings_show_page(SettingsPage::Appearance);
-    assert!(matches!(&app.settings.error, Some((Setting::CodeFont, _))));
-    app.settings_show_page(SettingsPage::Editor);
     assert!(matches!(
         &app.settings.error,
-        Some((Setting::EditorFont, _))
+        Some((Setting::QuickFont(crate::layout::QuickFont::CodeLatin), _))
     ));
+    app.settings_show_page(SettingsPage::Editor);
+    assert_eq!(app.settings.error, None);
     app.close_settings();
     app.config.editor_font = None;
     app.open_settings();
@@ -1829,9 +1829,28 @@ fn font_library_online_is_browsable_offline() {
     }
     shoot(&mut app, "font-online-progress");
     app.font_subpage_set_filter(FontFilter::Tag(FontTag::Pixel));
-    assert_eq!(app.filtered_catalog_indices().len(), 2);
+    let (expected_pixel, expected_pixel_mono) = {
+        let sub = app.settings.font_subpage().unwrap();
+        let mut total = 0;
+        let mut mono = 0;
+        for (i, pkg) in PACKAGES.iter().enumerate() {
+            if sub
+                .online_tags(i)
+                .any(|t| t == FontFilter::Tag(FontTag::Pixel))
+            {
+                total += 1;
+                if pkg.tags.contains(&FontFilter::Monospace) {
+                    mono += 1;
+                }
+            }
+        }
+        (total, mono)
+    };
+    assert!(expected_pixel >= 2);
+    assert!(expected_pixel_mono >= 1);
+    assert_eq!(app.filtered_catalog_indices().len(), expected_pixel);
     app.font_subpage_set_filter(FontFilter::Monospace);
-    assert_eq!(app.filtered_catalog_indices().len(), 1);
+    assert_eq!(app.filtered_catalog_indices().len(), expected_pixel_mono);
     app.font_subpage_set_filter(FontFilter::All);
     assert_eq!(app.settings.font_subpage().unwrap().tab, FontTab::Local);
     app.font_switch_tab(FontTab::Online);
@@ -2508,6 +2527,10 @@ fn typography_slider_drag_handles_right_click_standalone_bounds_and_spacing_step
     let mut app = blank_app(false);
     app.settings.standalone = true;
     app.open_settings_page(Some(SettingsPage::Appearance));
+    if let Some(row) = app.settings_layout().row(Setting::MarkdownFontSize) {
+        let body = app.settings_layout().body;
+        app.settings.scroll = (row.row.y - body.y - 40.0).max(0.0);
+    }
     let layout = app.settings_layout();
     let font_parts = TickSliderParts::new(layout.row(Setting::MarkdownFontSize).unwrap().control);
     let mid_x = font_parts.track.x + font_parts.track.w * 0.5;
@@ -2640,4 +2663,177 @@ accent = "#0969da"
         Some("val-3")
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn appearance_quick_font_groups_and_hidden_legacy_rows() {
+    use crate::layout::QuickFont;
+    use plinth_i18n::t;
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    let layout = app.settings_layout();
+    for slot in QuickFont::ALL {
+        assert!(
+            layout.row(Setting::QuickFont(slot)).is_some(),
+            "missing QuickFont row: {slot:?}"
+        );
+    }
+    assert!(layout.row(Setting::HeadingFont).is_none());
+    assert!(layout.row(Setting::UiFont).is_none());
+    assert!(layout.row(Setting::BodyFont).is_none());
+    assert!(layout.row(Setting::CodeFont).is_none());
+    for title in [
+        t!("settings-ui-font"),
+        t!("settings-body-font"),
+        t!("settings-code-font"),
+    ] {
+        assert!(
+            layout.headings.iter().any(|h| h.title == title),
+            "missing font group heading: {title}"
+        );
+    }
+    // 截图供人工检查外观页三组字体布局。
+    if let Some(row) = layout.row(Setting::QuickFont(QuickFont::UiLatin)) {
+        app.settings.scroll = (row.row.y - 110.0).max(0.0);
+    }
+    shoot(&mut app, "appearance-fonts-light");
+
+    app.settings_show_page(SettingsPage::Editor);
+    assert!(app.settings_layout().row(Setting::EditorFont).is_none());
+}
+
+#[test]
+fn quick_font_picker_lists_recommendations_filters_and_opens_subpage() {
+    use crate::app::{MenuTarget, PopupHit, PopupRow};
+    use crate::layout::QuickFont;
+    use plinth_i18n::t;
+
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    let body_latin = Setting::QuickFont(QuickFont::BodyLatin);
+    if let Some(row) = app.settings_layout().row(body_latin) {
+        app.settings.scroll = (row.row.y - 110.0).max(0.0);
+    }
+    let anchor = app
+        .settings_layout()
+        .row(body_latin)
+        .map(|r| (r.control.right(), r.control.bottom() + 4.0))
+        .unwrap_or((500.0, 260.0));
+    app.open_context_menu(MenuTarget::Font(body_latin), anchor);
+
+    {
+        let popup = app.popup().expect("quick font popup open");
+        assert!(popup.picker_style);
+        assert!(popup.footer_action.is_some());
+        let rows = &popup.levels[0].rows;
+        assert!(rows.iter().any(|r| matches!(r, PopupRow::Heading(_))));
+        assert!(
+            rows.iter().any(|r| matches!(
+                r,
+                PopupRow::Item { label, .. }
+                    if label.detail.as_deref().is_some_and(|d| d.starts_with('↓'))
+            )),
+            "expected at least one downloadable recommendation with size detail"
+        );
+        assert!(
+            rows.iter().any(
+                |r| matches!(r, PopupRow::Heading(h) if h == t!("settings-font-installed-other"))
+            ),
+            "expected other installed fonts group heading"
+        );
+    }
+    shoot(&mut app, "appearance-fonts-picker");
+
+    // 搜索时应跨推荐与本机字体过滤，且不残留分组标题。
+    if let Some(popup) = app
+        .overlays
+        .context_menu
+        .as_mut()
+        .and_then(|m| m.popup.as_mut())
+    {
+        popup.set_query("Inter".to_owned());
+    }
+    {
+        let rows = &app.popup().unwrap().levels[0].rows;
+        assert!(
+            !rows.iter().any(|r| matches!(r, PopupRow::Heading(_))),
+            "search results must not leave orphan headings"
+        );
+        assert!(
+            rows.iter().any(|r| matches!(
+                r,
+                PopupRow::Item { label, .. } if label.title.to_lowercase().contains("inter")
+            )),
+            "expected Inter in search results"
+        );
+    }
+    if let Some(popup) = app
+        .overlays
+        .context_menu
+        .as_mut()
+        .and_then(|m| m.popup.as_mut())
+    {
+        popup.set_query(String::new());
+    }
+    shoot(&mut app, "appearance-fonts-picker");
+    let footer = app
+        .popup()
+        .and_then(|p| p.levels[0].hits.rect_of(&PopupHit::FooterAction))
+        .expect("footer action hit rect");
+    app.pointer.mouse = (footer.x + 8.0, footer.y + 8.0);
+    app.popup_mouse_down(winit::event::MouseButton::Left);
+    assert!(app.popup().is_none());
+    assert!(
+        app.settings
+            .font_subpage()
+            .is_some_and(|s| s.setting == Setting::BodyFont)
+    );
+    assert_eq!(app.settings_layout().page, SettingsPage::Appearance);
+}
+
+#[test]
+fn body_font_override_falls_back_heading_and_base_chain_clears_overrides() {
+    let mut app = blank_app(false);
+    let mut theme = (*app.active_theme).clone();
+    theme.fonts.heading = vec!["Georgia".to_owned()];
+    theme.fonts.heading_cjk = vec!["Songti SC".to_owned()];
+    app.active_theme = std::sync::Arc::new(theme);
+
+    let baseline = app.font_specs();
+    assert!(!baseline[4].is_empty(), "theme heading should stay active");
+    assert!(
+        !baseline[7].is_empty(),
+        "theme heading_cjk should stay active"
+    );
+
+    let Some(family) = plinth_render::installed_fonts()
+        .first()
+        .map(|f| f.name.clone())
+    else {
+        return;
+    };
+    app.config.markdown_latin_font = Some(family.clone());
+    app.config.markdown_cjk_font = Some(family.clone());
+    let overridden = app.font_specs();
+    assert!(
+        overridden[4].is_empty(),
+        "heading should fall back to body when body latin font is overridden"
+    );
+    assert!(
+        overridden[7].is_empty(),
+        "heading_cjk should clear when body cjk font is overridden"
+    );
+
+    // 单独在主题/配置层设置 markdown.headingFont 时仍保留标题覆盖粒度。
+    app.config.markdown_heading_font = Some(family.clone());
+    let explicit_heading = app.font_specs();
+    assert!(!explicit_heading[4].is_empty());
+
+    // 在字体子页应用主链时应清空对应的 latin/cjk 快捷覆盖。
+    app.apply_font_chain(Setting::BodyFont, vec![family])
+        .expect("apply body font chain");
+    assert_eq!(app.config.markdown_latin_font, None);
+    assert_eq!(app.config.markdown_cjk_font, None);
 }

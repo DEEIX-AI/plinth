@@ -8,8 +8,13 @@ use unic_langid::LanguageIdentifier;
 
 type Messages = BTreeMap<String, BTreeSet<String>>;
 
-// 随应用分发的 0.2.2 离线包仍含旧命令。既不计入翻译覆盖率，也不当作拼写错误。
-pub(super) const RETIRED_MESSAGES: &[&str] = &["cmd-clean-unused-images"];
+// 随应用分发的 0.2.2 离线包仍含旧命令与旧语言菜单文案。既不计入翻译覆盖率，也不当作拼写错误。
+pub(super) const RETIRED_MESSAGES: &[&str] = &[
+    "cmd-clean-unused-images",
+    "plugin-install-language",
+    "plugin-preview-language",
+    "settings-section-fonts",
+];
 
 fn english() -> &'static Messages {
     static CATALOG: OnceLock<Messages> = OnceLock::new();

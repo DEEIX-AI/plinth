@@ -372,9 +372,50 @@ impl App {
         }
 
         let previous = self.font_setting(setting).clone();
+        let cleared_overrides = match setting {
+            Setting::UiFont => {
+                let prev = (
+                    self.config.ui_latin_font.take(),
+                    self.config.ui_cjk_font.take(),
+                );
+                Some((Setting::UiFont, prev))
+            }
+            Setting::BodyFont => {
+                let prev = (
+                    self.config.markdown_latin_font.take(),
+                    self.config.markdown_cjk_font.take(),
+                );
+                Some((Setting::BodyFont, prev))
+            }
+            Setting::CodeFont | Setting::EditorFont => {
+                let prev = (
+                    self.config.editor_latin_font.take(),
+                    self.config.editor_cjk_font.take(),
+                );
+                Some((Setting::CodeFont, prev))
+            }
+            _ => None,
+        };
         *self.font_setting(setting) = value;
         if let Err(message) = self.apply_fonts() {
             *self.font_setting(setting) = previous;
+            if let Some((base, (latin, cjk))) = cleared_overrides {
+                match base {
+                    Setting::UiFont => {
+                        self.config.ui_latin_font = latin;
+                        self.config.ui_cjk_font = cjk;
+                    }
+                    Setting::BodyFont => {
+                        self.config.markdown_latin_font = latin;
+                        self.config.markdown_cjk_font = cjk;
+                    }
+                    Setting::CodeFont => {
+                        self.config.editor_latin_font = latin;
+                        self.config.editor_cjk_font = cjk;
+                    }
+                    _ => {}
+                }
+            }
             return Err(message);
         }
         if self

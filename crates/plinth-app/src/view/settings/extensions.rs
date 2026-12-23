@@ -1,4 +1,5 @@
-//! Extensions settings page renderer: unified toolbar, badges, clean cards and `…` menus.
+//! Extensions settings page renderer: sticky search & tabs, lightweight category chips,
+//! staggered 3-tier cards, subtle title hover on previewable catalog items, and `…` menus.
 
 use super::{widgets, *};
 use crate::layout::settings::extensions::{ExtActionButton, ExtButtonKind, compute};
@@ -15,7 +16,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
     let list_clip = layout.scroll_body;
     let p = &app.palette;
 
-    // Scrollable list area (clipped beneath the sticky toolbar & category filter strip).
+    // Scrollable list area (clipped beneath the sticky toolbar & category chips).
     for group in &layout.groups {
         widgets::card_surface(frame, p, *group, list_clip);
     }
@@ -70,6 +71,16 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
             );
         }
 
+        let preview_hovered = row.preview
+            && !layout.busy
+            && app.overlays.form_dialog.is_none()
+            && widgets::hovered_rect(app, rect, list_clip, None);
+        let title_color = if preview_hovered {
+            p.accent
+        } else {
+            widgets::title_color(p)
+        };
+
         let title = row.title_rect;
         let title_clip = list_clip.intersect(title);
         let text = crate::layout::fit_text(&row.title, title.w, false, |s| {
@@ -81,7 +92,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
             app.fonts.ui,
             (title.x, title),
             &text,
-            widgets::title_color(p),
+            title_color,
             title_clip,
         );
 
@@ -120,8 +131,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         for (i, line) in row.lines.iter().enumerate() {
             let r = Rect::new(
                 title.x,
-                title.bottom() + i as f32 * SETTINGS_DESC_LINE,
-                title.w,
+                row.desc_y + i as f32 * SETTINGS_DESC_LINE,
+                row.desc_w,
                 SETTINGS_DESC_LINE,
             );
             ui_text_small(
@@ -135,9 +146,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
             );
         }
 
-        if let Some(footer) = &row.footer {
-            let fy = title.bottom() + row.lines.len() as f32 * SETTINGS_DESC_LINE + 2.;
-            let fr = Rect::new(title.x, fy, title.w, SETTINGS_DESC_LINE);
+        if let (Some(footer), Some(fr)) = (&row.footer, row.footer_rect) {
             let ftext = ellipsize(frame, footer, app.fonts.ui_small, fr.w);
             ui_text_small(
                 frame,
@@ -151,7 +160,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         }
     }
 
-    draw_actions(app, frame, &layout.buttons, false, list_clip);
+    draw_actions(app, frame, &layout.buttons, list_clip);
 
     let thumb = settings_thumb(list_clip, app.settings.scroll, max_scroll);
     let look = app.scrollbar_look(
@@ -168,29 +177,25 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         );
     }
 
-    // Subtle hairline separating the sticky toolbar from scrolled list content.
+    // Full-width subtle hairline separating the sticky toolbar from scrolled list content.
     if app.settings.scroll > 0.5 && list_clip.y > body.y + 4.0 {
         frame.rect_clipped(
-            Rect::new(
-                body.x + SETTINGS_PAD,
-                list_clip.y,
-                (body.w - SETTINGS_PAD * 2.).max(0.),
-                1.,
-            ),
+            Rect::new(body.x, list_clip.y, body.w, 1.),
             widgets::row_divider(&app.palette),
             0.,
             body,
         );
     }
 
-    // Sticky toolbar & category filter strip (clipped to full body).
+    // Sticky toolbar (search + grooved primary view tabs).
     for filters in &layout.filters {
+        let label_refs: Vec<&str> = filters.labels.iter().map(String::as_str).collect();
         widgets::segmented_pills(
             app,
             frame,
             filters.track,
             &filters.segments,
-            &filters.labels,
+            &label_refs,
             filters.active.unwrap_or(filters.segments.len()),
             layout.busy.then_some(body),
             None,
@@ -198,7 +203,27 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         );
     }
 
-    draw_actions(app, frame, &layout.buttons, true, body);
+    // Sticky lightweight category filter chips (distinct from the grooved tabs above).
+    let p = &app.palette;
+    for chip in &layout.chips {
+        let hovered = !layout.busy && widgets::hovered_rect(app, chip.rect, body, None);
+        if chip.active {
+            let bg = p.accent.alpha(if p.dark { 0.20 } else { 0.12 });
+            frame.rect_clipped(chip.rect, bg, 6., body);
+        } else if hovered {
+            frame.rect_clipped(chip.rect, p.text.alpha(0.05), 6., body);
+        }
+        let color = if chip.active {
+            p.accent
+        } else if hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        let tw = frame.measure(FontKind::Ui, app.fonts.ui_small, chip.label);
+        let tx = chip.rect.x + ((chip.rect.w - tw) * 0.5).max(0.);
+        ui_text_small(frame, app, tx, chip.rect, chip.label, color, body);
+    }
 
     let caret = layout.search.and_then(|rect| {
         let mut field = std::mem::take(&mut app.settings.extension_query);
@@ -223,17 +248,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
     caret
 }
 
-fn draw_actions(
-    app: &App,
-    frame: &mut Frame<'_>,
-    buttons: &[ExtActionButton],
-    pinned: bool,
-    clip: Rect,
-) {
+fn draw_actions(app: &App, frame: &mut Frame<'_>, buttons: &[ExtActionButton], clip: Rect) {
     for btn in buttons {
-        if btn.pinned != pinned {
-            continue;
-        }
         let rect = btn.rect;
         match btn.kind {
             ExtButtonKind::Gear => {

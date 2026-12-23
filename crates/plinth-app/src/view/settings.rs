@@ -465,18 +465,6 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         if layout.header_is_beta() {
             draw_beta_badge(app, p, frame, end + 10.0, back, header);
         }
-        if let Some(rect) = layout.edit_config {
-            widgets::button_sized(
-                app,
-                frame,
-                rect,
-                t!("settings-edit-config-json"),
-                app.fonts.ui_small,
-                ButtonRole::Normal,
-                true,
-                header,
-            );
-        }
         if !app.settings.standalone {
             widgets::close_button(app, frame, layout.close, 7.0, layout.card, None);
         }
@@ -513,17 +501,40 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             header,
         );
     }
-    if let Some(rect) = layout.edit_config {
-        widgets::button_sized(
-            app,
-            frame,
-            rect,
-            t!("settings-edit-config-json"),
-            app.fonts.ui_small,
-            ButtonRole::Normal,
-            true,
-            header,
-        );
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let enabled = !app.plugin_transfer_active();
+        if let Some(rect) = layout.ext_install {
+            widgets::button_sized(
+                app,
+                frame,
+                rect,
+                t!("plugin-choose-install"),
+                app.fonts.ui_small,
+                ButtonRole::Normal,
+                enabled,
+                header,
+            );
+        }
+        if let Some(rect) = layout.ext_menu {
+            let hovered = enabled && widgets::hovered_rect(app, rect, header, None);
+            if hovered {
+                frame.rect_clipped(rect, widgets::pill_bg(p, true), 6.0, header);
+            }
+            let color = if enabled {
+                if hovered { p.text } else { p.text_muted }
+            } else {
+                p.text_dim
+            };
+            icons::ui(
+                frame,
+                icons::UiIcon::Ellipsis,
+                (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5),
+                14.0,
+                color,
+                header,
+            );
+        }
     }
 
     if !app.settings.standalone {

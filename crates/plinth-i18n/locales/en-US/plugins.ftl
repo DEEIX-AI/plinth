@@ -277,8 +277,6 @@ plugin-awaits-grant = Installed { $id }. Review permissions when enabling it.
 plugin-installed = Installed { $id }
 plugin-removed-note = Removed · Available to reinstall from a local backup
 plugin-off-detail = Enable extensions to open the extensions folder, install or reload extensions.
-plugin-install-language = Add { $name } (Preview)
-plugin-preview-language = { $name } (Preview)
 
 catalog-invalid = The extension catalog or archive failed verification. Refresh and try again.
 catalog-network = Could not download the catalog or package from GitHub. Check your connection and try again.

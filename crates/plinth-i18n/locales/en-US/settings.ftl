@@ -2,6 +2,9 @@
 
 settings-title = Settings
 settings-search-placeholder = Search Settings
+settings-theme-search-placeholder = Search theme…
+settings-font-picker-search-placeholder = Search font…
+settings-font-manage-library = Font Library & Fallbacks…
 settings-search-results = Search Results
 settings-search-empty = No matching settings
 
@@ -68,7 +71,6 @@ settings-section-terminal-shell = Shell
 settings-section-terminal-layout = Layout & Fonts
 settings-section-terminal-input = Input & Closing
 settings-section-theme = Theme
-settings-section-fonts = Fonts
 settings-section-typography = Typography
 settings-typography-reset = Reset Defaults
 
@@ -194,6 +196,13 @@ settings-terminal-module-desc = Enable the built-in terminal, its commands and i
 settings-theme = Appearance
 settings-follow-theme = Auto (Follow Theme)
 settings-custom-value = Custom…
+settings-font-western = English (Latin)
+settings-font-cjk = Chinese, Japanese & Korean
+settings-font-filter-french = French
+settings-font-hk = Traditional Chinese (Hong Kong)
+settings-font-inherited = Default (custom)
+settings-font-transfer-failed = Download failed · Retry
+settings-font-installed-other = Other installed fonts
 settings-ui-font = Interface Font
 settings-body-font = Body Font
 settings-heading-font = Heading Font
@@ -284,7 +293,6 @@ settings-outline = Outline
 settings-compact-folders = Compact Folders
 settings-line-numbers = Line Numbers
 settings-diff-inline = Inline Diff View
-settings-edit-config-json = Edit config.json
 settings-status-bar-entry = Status Bar
 settings-status-bar-entry-desc = Visibility, word count unit, reading time, and auto-fade
 settings-motion-entry = Motion & Animations

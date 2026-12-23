@@ -774,15 +774,12 @@ impl App {
 
     fn export_body_font_stack(&self) -> String {
         let themed = font_list_prefix(&self.active_theme.fonts.body);
-        match self
-            .config
-            .markdown_body_font
-            .as_deref()
-            .and_then(sanitize_custom_font_name)
-        {
-            Some(custom) => format!("\"{custom}\", {themed}{DEFAULT_BODY_FONT_STACK}"),
-            None => format!("{themed}{DEFAULT_BODY_FONT_STACK}"),
-        }
+        self.export_font_stack(
+            self.config.markdown_body_font.as_deref(),
+            self.config.markdown_latin_font.as_deref(),
+            self.config.markdown_cjk_font.as_deref(),
+            &format!("{themed}{DEFAULT_BODY_FONT_STACK}"),
+        )
     }
 
     fn export_heading_font_stack(&self) -> String {
@@ -796,15 +793,38 @@ impl App {
 
     fn export_code_font_stack(&self) -> String {
         let themed = font_list_prefix(&self.active_theme.fonts.mono);
-        match self
-            .config
-            .editor_font
-            .as_deref()
-            .and_then(sanitize_custom_font_name)
-        {
-            Some(custom) => format!("\"{custom}\", {themed}{DEFAULT_CODE_FONT_STACK}"),
-            None => format!("{themed}{DEFAULT_CODE_FONT_STACK}"),
+        self.export_font_stack(
+            self.config.editor_font.as_deref(),
+            self.config.editor_latin_font.as_deref(),
+            self.config.editor_cjk_font.as_deref(),
+            &format!("{themed}{DEFAULT_CODE_FONT_STACK}"),
+        )
+    }
+
+    /// HTML 只引用字族名，不写入本机字体路径或嵌入私有字库文件。
+    fn export_font_stack(
+        &self,
+        base: Option<&str>,
+        latin: Option<&str>,
+        cjk: Option<&str>,
+        fallback: &str,
+    ) -> String {
+        let mut names = Vec::new();
+        names.extend([latin, cjk].into_iter().flatten());
+        names.extend(plinth_config::font_list(base));
+        let mut stack = Vec::new();
+        for name in names {
+            if !name.contains(['/', '\\'])
+                && let Some(clean) = sanitize_custom_font_name(name)
+            {
+                let quoted = format!("\"{clean}\"");
+                if !stack.contains(&quoted) {
+                    stack.push(quoted);
+                }
+            }
         }
+        stack.push(fallback.to_owned());
+        stack.join(", ")
     }
 
     fn export_math_font_stack(&self) -> String {

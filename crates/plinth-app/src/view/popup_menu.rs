@@ -40,7 +40,9 @@ pub(super) fn band_ink(p: &Palette) -> (Color, Color) {
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let workspace =
         app.notebook_menu_open(crate::app::workspace::notebook::SidebarTarget::FolderMenu);
-    let row_base = if workspace { WORKSPACE_ROW } else { ROW };
+    let target = app.overlays.context_menu.as_ref().map(|m| &m.target);
+    let lang_menu = matches!(target, Some(crate::app::MenuTarget::SettingsLanguage));
+    let row_base = WORKSPACE_ROW;
     let Some(mut popup) = app
         .overlays
         .context_menu
@@ -51,6 +53,20 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     };
     let window = app.layout.window;
 
+    if popup.picker_style {
+        let mut pill = app.motion.popup_pill.get();
+        pill.reset();
+        app.motion.popup_pill.set(pill);
+        let hits = draw_picker(app, frame, &mut popup, window);
+        if let Some(level) = popup.levels.get_mut(0) {
+            level.hits = hits;
+        }
+        if let Some(menu) = app.overlays.context_menu.as_mut() {
+            menu.popup = Some(popup);
+        }
+        return;
+    }
+
     let level_count = popup.levels.len();
     for l in 0..level_count {
         let search = (l == 0)
@@ -59,13 +75,25 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
                 popup.preedit.as_str(),
             ))
             .filter(|(placeholder, pre)| !placeholder.is_empty() || !pre.is_empty());
-        let (w, content) = measure(app, frame, &popup.levels[l].rows, row_base, search);
+        let (w, content) = measure(
+            app,
+            frame,
+            &popup.levels[l].rows,
+            row_base,
+            search,
+            lang_menu,
+        );
         let w = if l == 0 && workspace {
             popup.min_width
         } else if l == 0 {
             w.max(popup.min_width)
         } else {
             w
+        };
+        let card_h = if l == 0 {
+            popup.max_height.map_or(content, |max| content.min(max))
+        } else {
+            content
         };
         let rect = if l == 0 {
             let below_space = (window.bottom() - MARGIN - popup.at.1).max(0.0);
@@ -76,15 +104,15 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
                 checked_offset(&popup.levels[0].rows).unwrap_or(0.0)
             } else if (sidebar_new && popup.at.1 > window.h * 0.5)
                 || (workspace && popup.at.1 > window.h * 0.5)
-                || (content > below_space && above_space > below_space)
+                || (card_h > below_space && above_space > below_space)
             {
-                content
+                card_h
             } else {
                 0.0
             };
             crate::ui::place_at_point(
                 window,
-                (w, content),
+                (w, card_h),
                 crate::ui::PointPlacement {
                     point: popup.at,
                     margin: MARGIN,
@@ -115,6 +143,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         let level = &mut popup.levels[l];
         level.rect = rect;
         level.content = content;
+        level.scroll_viewport_h = rect.h;
         level.scroll =
             crate::ui::ScrollMetrics::new(rect.h, content, level.scroll).clamp(level.scroll);
         let mut top = rect.y + POPUP_PAD - drawn_scroll(level.scroll);
@@ -138,6 +167,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             level,
             l + 1 == level_count,
             workspace,
+            lang_menu,
             entries,
             search,
         );
@@ -146,6 +176,450 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if let Some(menu) = app.overlays.context_menu.as_mut() {
         menu.popup = Some(popup);
     }
+}
+
+/// 仿 Zed `Picker::popover` 布局的无动画固定搜索框下拉面板：遵循当前主题配色、无框搜索栏、单一高亮。
+fn draw_picker(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    popup: &mut crate::app::PopupMenu,
+    window: Rect,
+) -> HitMap<PopupHit> {
+    const HEADER_H: f32 = 34.0;
+    const GROUP_H: f32 = 22.0;
+    const ROW_H: f32 = 28.0;
+    const LIST_PAD_Y: f32 = 4.0;
+    const ROW_PAD_X: f32 = 4.0;
+    const ROW_RADIUS: f32 = 4.0;
+    const TEXT_X: f32 = 10.0;
+    const SEP_H: f32 = 9.0;
+    const FOOTER_H: f32 = 32.0;
+
+    let font_picker = matches!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(crate::app::MenuTarget::Font(_))
+    );
+    let size = app.fonts.ui;
+    let small = app.fonts.ui_small;
+    let placeholder = popup.search_placeholder.as_deref().unwrap_or("");
+    let preedit = popup.preedit.as_str();
+    let footer_label = popup.footer_action.clone();
+    let installed_fonts = font_picker.then(plinth_render::installed_fonts);
+
+    let Some(level) = popup.levels.first() else {
+        return HitMap::default();
+    };
+    let mut rows_h = 0.0_f32;
+    let mut row_heights = Vec::with_capacity(level.rows.len());
+    let mut w = if font_picker {
+        popup.min_width.max(228.0).clamp(WIDTH.0, 276.0)
+    } else {
+        popup.min_width.max(168.0)
+    };
+    for (i, row) in level.rows.iter().enumerate() {
+        match row {
+            PopupRow::Query(q) if i == 0 => {
+                row_heights.push(HEADER_H);
+                if !font_picker {
+                    let text = if q.is_empty() && preedit.is_empty() {
+                        placeholder
+                    } else {
+                        q.as_str()
+                    };
+                    let pre_w = if preedit.is_empty() {
+                        0.0
+                    } else {
+                        frame.measure(FontKind::Ui, size, preedit)
+                    };
+                    w = w
+                        .max(TEXT_X * 2.0 + frame.measure(FontKind::Ui, size, text) + pre_w + 22.0);
+                }
+            }
+            PopupRow::Heading(_) => {
+                row_heights.push(GROUP_H);
+                rows_h += GROUP_H;
+            }
+            PopupRow::Separator => {
+                row_heights.push(SEP_H);
+                rows_h += SEP_H;
+            }
+            PopupRow::Item { label, .. } => {
+                row_heights.push(ROW_H);
+                rows_h += ROW_H;
+                if !font_picker {
+                    let tail = if theme_delete_hit(app, row).is_some() {
+                        26.0
+                    } else {
+                        0.0
+                    };
+                    w = w.max(
+                        TEXT_X * 2.0 + frame.measure(FontKind::Ui, size, &label.title) + tail + 8.0,
+                    );
+                }
+            }
+            _ => {
+                row_heights.push(ROW_H);
+                rows_h += ROW_H;
+            }
+        }
+    }
+    if !font_picker {
+        if let Some(footer) = footer_label.as_deref() {
+            w = w.max(TEXT_X * 2.0 + frame.measure(FontKind::Ui, small, footer) + 8.0);
+        }
+        w = w.clamp(168.0, 236.0);
+    }
+
+    let items_h = LIST_PAD_Y * 2.0 + rows_h;
+    let footer_h = if footer_label.is_some() {
+        FOOTER_H
+    } else {
+        0.0
+    };
+    let total_h = HEADER_H + items_h + footer_h;
+    let card_h = popup.max_height.map_or(total_h, |max| total_h.min(max));
+    let below_space = (window.bottom() - MARGIN - popup.at.1).max(0.0);
+    let above_space = (popup.at.1 - (window.y + MARGIN)).max(0.0);
+    let anchor_y_offset = if card_h > below_space && above_space > below_space {
+        card_h
+    } else {
+        0.0
+    };
+    let rect = crate::ui::place_at_point(
+        window,
+        (w, card_h),
+        crate::ui::PointPlacement {
+            point: popup.at,
+            margin: MARGIN,
+            right_aligned: popup.right_aligned,
+            anchor_y_offset,
+        },
+    );
+    let search_rect = Rect::new(rect.x, rect.y, rect.w, HEADER_H);
+    let list_y = search_rect.bottom();
+    let list_bottom = rect.bottom() - footer_h;
+    let list_clip = Rect::new(rect.x, list_y, rect.w, (list_bottom - list_y).max(0.0));
+    let max_scroll = (items_h - list_clip.h).max(0.0);
+
+    let Some(level) = popup.levels.get_mut(0) else {
+        return HitMap::default();
+    };
+    if popup.reveal_initial_hover {
+        popup.reveal_initial_hover = false;
+        if let Some(target_idx) = level.hover.filter(|&i| i > 0) {
+            let mut offset = LIST_PAD_Y;
+            for &h in row_heights.iter().take(target_idx).skip(1) {
+                offset += h;
+            }
+            let target_h = row_heights.get(target_idx).copied().unwrap_or(ROW_H);
+            level.scroll = (offset + target_h * 0.5 - list_clip.h * 0.5).clamp(0.0, max_scroll);
+        }
+    }
+    level.rect = rect;
+    level.content = items_h;
+    level.scroll_viewport_h = list_clip.h;
+    level.list_clip = list_clip;
+    level.scroll = level.scroll.clamp(0.0, max_scroll);
+    let mut top = list_clip.y + LIST_PAD_Y - drawn_scroll(level.scroll);
+    level.row_rects = row_heights
+        .iter()
+        .enumerate()
+        .map(|(i, &h)| {
+            if i == 0 {
+                search_rect
+            } else {
+                let r = Rect::new(rect.x, top, rect.w, h);
+                top += h;
+                r
+            }
+        })
+        .collect();
+
+    let p = &app.palette;
+    let highlight_bg = p.popup_ui.controls.ghost.hover.background;
+    let mut hits = HitMap::default();
+    draw_card(frame, p, rect, RADIUS_POPUP, p.popup_bg);
+
+    // 顶部无框搜索栏（无内框、无放大镜，仅文字与光标）。
+    let query = match level.rows.first() {
+        Some(PopupRow::Query(q)) => q.as_str(),
+        _ => "",
+    };
+    let clear_rect = (!query.is_empty()).then(|| {
+        Rect::new(
+            search_rect.right() - 24.0,
+            search_rect.y + (search_rect.h - 18.0) * 0.5,
+            18.0,
+            18.0,
+        )
+    });
+    if let Some(clear) = clear_rect {
+        let hovered = level.hovered_hit == Some(PopupHit::ClearSearch);
+        if hovered {
+            frame.rect_clipped(clear, p.text.alpha(0.08), 4.0, rect);
+        }
+        let icon_color = if hovered { p.text } else { p.text_muted };
+        icons::close(frame, center(clear), 7.0, icon_color, rect);
+        hits.push(clear, PopupHit::ClearSearch);
+    }
+
+    let search_text_x = search_rect.x + TEXT_X;
+    let search_right = clear_rect.map_or(search_rect.right() - TEXT_X, |r| r.x - 4.0);
+    let search_clip = Rect::new(
+        search_text_x,
+        search_rect.y,
+        (search_right - search_text_x).max(0.0),
+        search_rect.h,
+    );
+    let caret_x = if query.is_empty() && preedit.is_empty() {
+        ui_text(
+            frame,
+            app,
+            search_text_x,
+            search_rect,
+            placeholder,
+            p.text_dim,
+            search_clip,
+        );
+        search_text_x
+    } else {
+        let end = ui_text(
+            frame,
+            app,
+            search_text_x,
+            search_rect,
+            query,
+            p.text,
+            search_clip,
+        );
+        if preedit.is_empty() {
+            end
+        } else {
+            ui_text(
+                frame,
+                app,
+                end,
+                search_rect,
+                preedit,
+                p.text_muted,
+                search_clip,
+            )
+        }
+    };
+    let caret_h = (size + 2.0).min(search_rect.h - 12.0).max(12.0);
+    let caret_rect = Rect::new(
+        caret_x.min(search_right),
+        search_rect.y + (search_rect.h - caret_h) / 2.0,
+        1.5,
+        caret_h,
+    );
+    if app.window.focused && (app.blink.visible || !preedit.is_empty()) {
+        frame.rect_clipped(caret_rect, p.accent, 0.75, search_rect);
+    }
+    app.ime.cursor = Some(caret_rect);
+
+    let p = &app.palette;
+    frame.rect_clipped(
+        Rect::new(rect.x, (list_y - 1.0).round(), rect.w, 1.0),
+        p.separator,
+        0.0,
+        rect,
+    );
+
+    // 列表区域（仅绘制可见行，字体选择器零 measure_family，单一中性高亮）。
+    let text_metrics = frame.metrics(FontKind::Ui, size);
+    let row_right_inset = ROW_PAD_X + if max_scroll > 0.0 { 4.0 } else { 0.0 };
+    let visible_deletes: Vec<(usize, PopupHit)> = if font_picker {
+        Vec::new()
+    } else {
+        (1..level.rows.len())
+            .filter_map(|i| {
+                let row_rect = level.row_rects[i];
+                if row_rect.bottom() < list_clip.y || row_rect.y > list_clip.bottom() {
+                    return None;
+                }
+                theme_delete_hit(app, &level.rows[i]).map(|hit| (i, hit))
+            })
+            .collect()
+    };
+    frame.within(list_clip, |frame| {
+        for i in 1..level.rows.len() {
+            let row_rect = level.row_rects[i];
+            if row_rect.bottom() < list_clip.y || row_rect.y > list_clip.bottom() {
+                continue;
+            }
+            match &level.rows[i] {
+                PopupRow::Heading(label) => {
+                    let text_x = row_rect.x + TEXT_X;
+                    let room = (row_rect.w - TEXT_X * 2.0).max(0.0);
+                    let clip = Rect::new(text_x, row_rect.y, room, row_rect.h).intersect(list_clip);
+                    let shown = ellipsize(frame, label, small, room);
+                    let shifted = Rect::new(
+                        row_rect.x,
+                        row_rect.y + 3.0,
+                        row_rect.w,
+                        (row_rect.h - 3.0).max(0.0),
+                    );
+                    ui_text_small(frame, app, text_x, shifted, &shown, p.text_dim, clip);
+                }
+                PopupRow::Separator => {
+                    let line_y = (row_rect.y + row_rect.h * 0.5).round();
+                    frame.rect_clipped(
+                        Rect::new(row_rect.x + 8.0, line_y, (row_rect.w - 16.0).max(0.0), 1.0),
+                        p.separator,
+                        0.0,
+                        list_clip,
+                    );
+                }
+                PopupRow::Item {
+                    label,
+                    enabled,
+                    checked,
+                    preview_font,
+                    ..
+                } => {
+                    let pill = Rect::new(
+                        row_rect.x + ROW_PAD_X,
+                        row_rect.y + 1.0,
+                        (row_rect.w - ROW_PAD_X - row_right_inset).max(0.0),
+                        (row_rect.h - 2.0).max(0.0),
+                    );
+                    let hovered = level.hover == Some(i);
+                    if hovered {
+                        frame.rect_clipped(pill, highlight_bg, ROW_RADIUS, list_clip);
+                    }
+
+                    let color = if *enabled { p.text } else { p.text_dim };
+                    let mut right_edge = pill.right() - 8.0;
+
+                    if let Some(&(_, hit)) = visible_deletes.iter().find(|(idx, _)| *idx == i) {
+                        let slot = Rect::new(
+                            pill.right() - 23.0,
+                            pill.y + (pill.h - 22.0) * 0.5,
+                            22.0,
+                            22.0,
+                        );
+                        let hot = level.hovered_hit == Some(hit);
+                        let icon_color = if hot {
+                            p.text
+                        } else if hovered {
+                            p.text_muted
+                        } else {
+                            p.text_muted.alpha(0.45)
+                        };
+                        if hot {
+                            frame.rect_clipped(
+                                slot.inset(1.0, 1.0),
+                                p.text.alpha(0.10),
+                                4.0,
+                                list_clip,
+                            );
+                        }
+                        icons::trash(frame, center(slot), icon_color, list_clip);
+                        hits.push(slot, hit);
+                        right_edge = slot.x - 4.0;
+                    } else if font_picker {
+                        if *checked {
+                            let mark = Rect::new(
+                                right_edge - 14.0,
+                                row_rect.y + (row_rect.h - 14.0) * 0.5,
+                                14.0,
+                                14.0,
+                            );
+                            icons::check(frame, center(mark), 10.0, p.accent, list_clip);
+                            right_edge = mark.x - 6.0;
+                        }
+                        if let Some(detail) = label
+                            .detail
+                            .as_deref()
+                            .filter(|d| !d.is_empty() && *d != label.title)
+                        {
+                            let detail_max = 84.0_f32.min((row_rect.w * 0.34).max(32.0));
+                            let detail_shown = truncate_end(frame, detail, small, detail_max);
+                            let detail_w = frame.measure(FontKind::Ui, small, &detail_shown);
+                            let detail_x = (right_edge - detail_w).max(row_rect.x + TEXT_X + 72.0);
+                            ui_text_small(
+                                frame,
+                                app,
+                                detail_x,
+                                row_rect,
+                                &detail_shown,
+                                p.text_dim,
+                                list_clip,
+                            );
+                            right_edge = detail_x - 8.0;
+                        }
+                    }
+
+                    let title_x = row_rect.x + TEXT_X;
+                    let room = (right_edge - title_x).max(0.0);
+                    let text_clip =
+                        Rect::new(title_x, row_rect.y, room, row_rect.h).intersect(list_clip);
+                    if let Some(family) = font_picker
+                        .then_some(*preview_font)
+                        .flatten()
+                        .and_then(|idx| installed_fonts.as_deref().and_then(|list| list.get(idx)))
+                    {
+                        let baseline =
+                            baseline_in(row_rect, text_metrics.ascent, text_metrics.descent);
+                        frame.text_family(
+                            &family.name,
+                            size,
+                            title_x,
+                            baseline,
+                            &label.title,
+                            color,
+                            text_clip,
+                        );
+                    } else {
+                        let shown = ellipsize(frame, &label.title, size, room);
+                        ui_text(frame, app, title_x, row_rect, &shown, color, text_clip);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(mut thumb) = crate::layout::settings_thumb(list_clip, level.scroll, max_scroll)
+        {
+            thumb.w = 3.0;
+            thumb.x = list_clip.right() - 5.0;
+            frame.rounded(thumb, p.scrollbar, 1.5);
+        }
+    });
+
+    // 底部极简无框操作行（例如「字体库与降级链…」）。
+    if let Some(footer_text) = footer_label.as_deref() {
+        let sep_y = (rect.bottom() - FOOTER_H).round();
+        frame.rect_clipped(
+            Rect::new(rect.x, sep_y, rect.w, 1.0),
+            p.separator,
+            0.0,
+            rect,
+        );
+        let footer_rect = Rect::new(
+            rect.x + ROW_PAD_X,
+            rect.bottom() - FOOTER_H + 3.0,
+            (rect.w - ROW_PAD_X * 2.0).max(0.0),
+            FOOTER_H - 6.0,
+        );
+        let hovered = level.hovered_hit == Some(PopupHit::FooterAction);
+        if hovered {
+            frame.rect_clipped(footer_rect, highlight_bg, ROW_RADIUS, rect);
+        }
+        let label_color = if hovered { p.text } else { p.text_muted };
+        ui_text_small(
+            frame,
+            app,
+            rect.x + TEXT_X,
+            footer_rect,
+            footer_text,
+            label_color,
+            footer_rect,
+        );
+        hits.push(footer_rect, PopupHit::FooterAction);
+    }
+
+    hits
 }
 
 /// 仅在设置的主题选择器中，为本机保存的主题提供独立删除按钮。
@@ -176,13 +650,15 @@ fn measure(
     rows: &[PopupRow],
     row_base: f32,
     search: Option<(&str, &str)>,
+    lang_menu: bool,
 ) -> (f32, f32) {
     let size = app.fonts.ui;
     let small = app.fonts.ui_small;
     let detail_col = detail_title_column(frame, rows, size);
     let mut w: f32 = 0.0;
     let mut h = 2.0 * POPUP_PAD;
-    let lead = CHECK_COLUMN + icon_column(rows);
+    let check_col = check_column(rows);
+    let lead = check_col + if lang_menu { 0.0 } else { icon_column(rows) };
     for row in rows {
         h += row_height(row, row_base);
         let text = match row {
@@ -198,6 +674,10 @@ fn measure(
                 };
                 let tail = if theme_delete_hit(app, row).is_some() {
                     24.0
+                } else if lang_menu
+                    && matches!(icon, Some(MenuIcon::Anchor(crate::icons::UiIcon::Download)))
+                {
+                    22.0
                 } else if matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. })) {
                     18.0
                 } else {
@@ -233,7 +713,12 @@ fn measure(
         };
         w = w.max(lead + text + RIGHT_PAD);
     }
-    (w.clamp(WIDTH.0, WIDTH.1), h)
+    let (min_w, max_w) = if search.is_some() {
+        WIDTH
+    } else {
+        (136.0, 260.0)
+    };
+    (w.clamp(min_w, max_w), h)
 }
 
 /// 同级菜单中含 `detail` 的项共享的最大左侧标题宽度（逻辑像素）。
@@ -248,6 +733,20 @@ fn detail_title_column(frame: &mut Frame<'_>, rows: &[PopupRow], size: f32) -> f
         }
     }
     max_w
+}
+
+/// 打勾那一列的宽度：菜单中存在勾选行或搜索行时预留 [`CHECK_COLUMN`]，否则收敛为左内边距。
+fn check_column(rows: &[PopupRow]) -> f32 {
+    let any = rows.iter().any(|row| {
+        matches!(
+            row,
+            PopupRow::Query(_)
+                | PopupRow::Item { checked: true, .. }
+                | PopupRow::Submenu { checked: true, .. }
+                | PopupRow::Entry { checked: true, .. }
+        )
+    });
+    if any { CHECK_COLUMN } else { 10.0 }
 }
 
 /// 图标那一列的宽度：有一行带图标时为 [`ICON_COLUMN`]，否则为 0，文字紧接打勾的一列。
@@ -282,20 +781,22 @@ fn checked_offset(rows: &[PopupRow]) -> Option<f32> {
             row,
             PopupRow::Item { checked: true, .. } | PopupRow::Entry { checked: true, .. }
         ) {
-            return Some(top + row_height(row, ROW) / 2.0);
+            return Some(top + row_height(row, WORKSPACE_ROW) / 2.0);
         }
-        top += row_height(row, ROW);
+        top += row_height(row, WORKSPACE_ROW);
     }
     None
 }
 
 /// 使用 [`crate::ui`] 声明式布局绘制一级菜单：卡片、可见行切片、悬停底色、勾、文字、快捷键和子菜单箭头。
+#[allow(clippy::too_many_arguments)]
 fn draw_level(
     app: &App,
     frame: &mut Frame<'_>,
     level: &PopupLevel,
     topmost: bool,
     workspace: bool,
+    lang_menu: bool,
     entries: &[MenuEntry],
     search: Option<(&str, &str)>,
 ) -> HitMap<PopupHit> {
@@ -304,13 +805,16 @@ fn draw_level(
     let ctx = app.ui_ctx(theme);
     let card = level.rect;
     let clip = card.inset(0.0, POPUP_PAD);
-    let icons = icon_column(&level.rows);
+    let check_col = check_column(&level.rows);
+    let icons = if lang_menu {
+        0.0
+    } else {
+        icon_column(&level.rows)
+    };
     let (size, small) = (app.fonts.ui, app.fonts.ui_small);
     let detail_col = detail_title_column(frame, &level.rows, size);
     let basis = ctx.basis;
-    let hovered_row = level.hover.and_then(|i| level.row_rects.get(i).copied());
-    let draw_pill = topmost && hovered_row.is_some();
-    if topmost && hovered_row.is_none() {
+    if topmost {
         let mut pill = app.motion.popup_pill.get();
         pill.reset();
         app.motion.popup_pill.set(pill);
@@ -349,7 +853,7 @@ fn draw_level(
                         let (placeholder, preedit) = search.unwrap_or(("", ""));
                         // 键入的文字：搜索图标放在打勾的一列，文字与各行的名称对齐，下面一条分隔线。
                         let search_slot = ui::custom(
-                            (CHECK_COLUMN + icons, ROW.min(row_h - 1.0).max(0.0)),
+                            (check_col + icons, ROW.min(row_h - 1.0).max(0.0)),
                             move |frame, slot, clip| {
                                 let cy = icon_center_y(app, slot, size);
                                 icons::search(frame, (slot.x + 13.0, cy), 0.75, p.text_muted, clip);
@@ -405,6 +909,7 @@ fn draw_level(
                         checked,
                         tag,
                         destructive,
+                        ..
                     } => (
                         label.title.as_str(),
                         label.detail.as_deref().filter(|_| label.subtitle.is_none()),
@@ -472,11 +977,13 @@ fn draw_level(
             let add_folder_action = workspace
                 && !hovered
                 && icon == Some(MenuIcon::Anchor(crate::icons::UiIcon::FolderPlus));
-            let (ink, dim) = if hovered && !workspace {
-                band_ink(p)
-            } else if hovered && enabled {
-                let ink = p.popup_ui.controls.ghost.hover.foreground;
-                (ink, ink)
+            let (ink, dim) = if hovered && enabled {
+                let ink = if destructive {
+                    p.error
+                } else {
+                    p.popup_ui.controls.ghost.hover.foreground
+                };
+                (ink, p.text_muted)
             } else if add_folder_action {
                 (p.text_muted, p.text_dim)
             } else if enabled && destructive {
@@ -486,9 +993,11 @@ fn draw_level(
             } else {
                 (p.text_dim, p.text_dim)
             };
-            let title_h = if workspace { WORKSPACE_ROW } else { ROW };
-            let leading_icon = icon;
-            let lead_w = CHECK_COLUMN + icons;
+            let title_h = WORKSPACE_ROW;
+            let tail_download =
+                lang_menu && matches!(icon, Some(MenuIcon::Anchor(crate::icons::UiIcon::Download)));
+            let leading_icon = if tail_download { None } else { icon };
+            let lead_w = check_col + icons;
             let right_pad = if workspace {
                 WORKSPACE_INSET
             } else {
@@ -505,6 +1014,8 @@ fn draw_level(
             let workspace_pinned = matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. }));
             if remove_idx.is_some() || delete.is_some() {
                 room -= 24.0;
+            } else if tail_download {
+                room -= 22.0;
             } else if workspace_pinned {
                 room -= 18.0;
             }
@@ -524,11 +1035,11 @@ fn draw_level(
                     let row_ref = Rect::new(slot.x - ROW_INSET, slot.y - 1.0, slot.w, title_h);
                     let cy = icon_center_y(app, row_ref, size);
                     if checked {
-                        icons::check(frame, (row_ref.x + 13.0, cy), 9.0, ink, clip);
+                        icons::check(frame, (row_ref.x + 13.0, cy), 9.0, p.accent, clip);
                     }
                     if let Some(icon) = leading_icon {
                         let (w, h) = icon.size();
-                        let x = CHECK_COLUMN + (ICON_COLUMN - 6.0 - w) / 2.0;
+                        let x = check_col + (ICON_COLUMN - 6.0 - w) / 2.0;
                         let at = (row_ref.x + x, cy - h / 2.0);
                         icons::with_emphasized(hovered || checked, || {
                             if let MenuIcon::Anchor(icon) = icon {
@@ -618,15 +1129,11 @@ fn draw_level(
                 .w_full()
                 .h_full()
                 .pr((right_pad - ROW_INSET).max(0.0))
-                .rounded(RADIUS_ROW)
+                .rounded(4.0)
                 .child(lead_slot)
                 .child(text_col);
-            if hovered && !draw_pill {
-                band = band.bg(if workspace {
-                    p.popup_ui.controls.ghost.hover.background
-                } else {
-                    p.popup_ui.controls.primary.normal.background
-                });
+            if hovered && enabled {
+                band = band.bg(p.popup_ui.controls.ghost.hover.background);
             }
             if !key.is_empty() {
                 band = band.child(
@@ -700,6 +1207,23 @@ fn draw_level(
                     tail = tail.child(close_btn);
                 }
                 band = band.child(tail);
+            } else if tail_download {
+                let dl_color = if hovered { ink } else { p.text_muted };
+                band = band.child(ui::custom(
+                    (18.0, band_title_h),
+                    move |frame, slot, clip| {
+                        let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, title_h);
+                        let cy = icon_center_y(app, row_ref, size);
+                        icons::ui(
+                            frame,
+                            crate::icons::UiIcon::Download,
+                            (slot.right() - 7.0, cy),
+                            13.0,
+                            dl_color,
+                            clip,
+                        );
+                    },
+                ));
             } else if workspace_pinned {
                 band = band.child(ui::custom(
                     (16.0, band_title_h),
@@ -736,35 +1260,18 @@ fn draw_level(
 
     draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
 
-    if let Some(target_row) = hovered_row.filter(|_| draw_pill) {
-        let target = target_row.inset(ROW_INSET, 1.0);
-        let key = (card.x.to_bits() as u64) ^ ((card.y.to_bits() as u64) << 20);
-        let mut pill = app.motion.popup_pill.get();
-        let (py, ph) = pill.step(
-            key,
-            target.y,
-            target.h,
-            app.motion_on(plinth_config::Motion::Highlight),
-        );
-        app.motion.popup_pill.set(pill);
-        let pill_bg = if workspace {
-            p.popup_ui.controls.ghost.hover.background
-        } else {
-            p.popup_ui.controls.primary.normal.background
-        };
-        frame.rect_clipped(
-            Rect::new(target.x, py, target.w, ph),
-            pill_bg,
-            RADIUS_ROW,
-            clip,
-        );
-    }
-
     let tree: Node<'_, PopupHit> = ui::vstack()
         .w(card.w)
         .h(card.h)
         .py(POPUP_PAD)
         .occlude()
         .child(list);
-    ui::render_with_input(frame, basis, card, tree, app.ui_input())
+    let hits = ui::render_with_input(frame, basis, card, tree, app.ui_input());
+    if level.content > card.h {
+        let max_scroll = (level.content - card.h).max(0.0);
+        if let Some(thumb) = crate::layout::settings_thumb(clip, level.scroll, max_scroll) {
+            frame.rounded(thumb, p.scrollbar, 2.0);
+        }
+    }
+    hits
 }

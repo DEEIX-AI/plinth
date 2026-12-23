@@ -45,6 +45,7 @@ plinth-update.workspace = true
 plinth-plugin.workspace = true
 plinth-lsp.workspace = true
 arboard.workspace = true
+png.workspace = true
 notify.workspace = true
 
 # 全局分配器（large_alloc.rs，仅 macOS）的 mmap、munmap，测量（bench.rs）的 getrusage。

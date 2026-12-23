@@ -71,18 +71,31 @@ impl App {
 
     /// 返回配置中的代码字体、界面字体、正文/标题字体和终端字体的列表；未配置时使用主题默认或
     /// 渲染层的系统字体路径表。终端字体与代码字体相同时不重复加载。
-    pub(in crate::app) fn font_specs(&self) -> [Vec<FontSpec>; 10] {
+    pub(in crate::app) fn font_specs(&self) -> [Vec<FontSpec>; 12] {
         self.font_specs_for_theme(&self.active_theme)
     }
 
     /// 由候选主题和用户显式设置取预览或应用所需的字体（含 CJK 优先列表与数学字体）。
-    pub(crate) fn font_specs_for_theme(&self, theme: &plinth_theme::Theme) -> [Vec<FontSpec>; 10] {
+    pub(crate) fn font_specs_for_theme(&self, theme: &plinth_theme::Theme) -> [Vec<FontSpec>; 12] {
         let fonts = &theme.fonts;
         let themed = |names: &[String], emphasis: bool| {
             plinth_render::theme_font_specs(fonts, names, emphasis)
         };
         let preview_active = self.theme_preview.is_some();
         let terminal = configured_fonts(&self.config.terminal_font);
+        let override_slot = |base: Vec<FontSpec>, custom: &Option<String>| {
+            if !preview_active && custom.is_some() {
+                let mut names = configured_fonts(custom);
+                for spec in base {
+                    if !names.contains(&spec) {
+                        names.push(spec);
+                    }
+                }
+                names
+            } else {
+                base
+            }
+        };
         let (editor, mono_cjk) =
             if preview_active && (!fonts.mono.is_empty() || !fonts.mono_cjk.is_empty()) {
                 (themed(&fonts.mono, false), themed(&fonts.mono_cjk, false))
@@ -91,6 +104,8 @@ impl App {
             } else {
                 (themed(&fonts.mono, false), themed(&fonts.mono_cjk, false))
             };
+        let editor = override_slot(editor, &self.config.editor_latin_font);
+        let mono_cjk = override_slot(mono_cjk, &self.config.editor_cjk_font);
         let terminal = if terminal == editor {
             Vec::new()
         } else {
@@ -118,6 +133,8 @@ impl App {
             } else {
                 (themed(&fonts.body, false), themed(&fonts.body_cjk, false))
             };
+        let body = override_slot(body, &self.config.markdown_latin_font);
+        let body_cjk = override_slot(body_cjk, &self.config.markdown_cjk_font);
         let (heading, heading_cjk) =
             if preview_active && (!fonts.heading.is_empty() || !fonts.heading_cjk.is_empty()) {
                 (
@@ -129,12 +146,23 @@ impl App {
                     configured_fonts(&self.config.markdown_heading_font),
                     Vec::new(),
                 )
+            } else if !preview_active
+                && (self.config.markdown_latin_font.is_some()
+                    || self.config.markdown_body_font.is_some())
+            {
+                // 空的标题链由渲染器按正文回退，字号与字重仍按标题级别计算。
+                (Vec::new(), Vec::new())
             } else {
                 (
                     themed(&fonts.heading, false),
                     themed(&fonts.heading_cjk, false),
                 )
             };
+        let heading_cjk = if !preview_active && self.config.markdown_cjk_font.is_some() {
+            Vec::new()
+        } else {
+            heading_cjk
+        };
         [
             editor,
             ui,
@@ -146,6 +174,8 @@ impl App {
             heading_cjk,
             mono_cjk,
             themed(&fonts.math, false),
+            override_slot(Vec::new(), &self.config.ui_latin_font),
+            override_slot(Vec::new(), &self.config.ui_cjk_font),
         ]
     }
 
@@ -587,6 +617,8 @@ impl App {
             heading_cjk,
             mono_cjk,
             math,
+            ui_latin,
+            ui_cjk,
         ] = self.font_specs();
         let set = plinth_render::FontSet {
             mono: &mono,
@@ -599,6 +631,8 @@ impl App {
             heading_cjk: &heading_cjk,
             mono_cjk: &mono_cjk,
             math: &math,
+            ui_latin: &ui_latin,
+            ui_cjk: &ui_cjk,
         };
         let weight = self.font_weight();
 

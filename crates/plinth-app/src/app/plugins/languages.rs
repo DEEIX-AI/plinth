@@ -1,5 +1,6 @@
 //! 预览包可离线安装。启用、更新和移除仍走普通插件流程。
 use super::*;
+use crate::app::CatalogView;
 use crate::app::settings::LanguageInstall;
 
 pub(in crate::app) struct Language {
@@ -62,6 +63,89 @@ impl App {
                         .iter()
                         .any(|l| l.locale.eq_ignore_ascii_case(lang.tag))
             })
+    }
+
+    pub(in crate::app) fn catalog_language_update(
+        &self,
+        entry_id: &str,
+        installed_version: &str,
+    ) -> Option<usize> {
+        if !self.extensions_enabled() {
+            return None;
+        }
+        self.extension_browser()
+            .releases
+            .iter()
+            .enumerate()
+            .find(|(_, r)| {
+                r.id == entry_id
+                    && r.compatible()
+                    && !r.needs_process()
+                    && CatalogView::Languages.includes(r)
+                    && r.newer_than(installed_version)
+            })
+            .map(|(i, _)| i)
+    }
+
+    pub(in crate::app) fn catalog_languages_not_installed(&self) -> Vec<usize> {
+        if !self.extensions_enabled() {
+            return Vec::new();
+        }
+        self.extension_browser()
+            .releases
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                r.compatible()
+                    && !r.needs_process()
+                    && CatalogView::Languages.includes(r)
+                    && !self.extensions.entries.iter().any(|e| e.id == r.id)
+                    && !AVAILABLE.iter().any(|lang| lang.id == r.id)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    pub(in crate::app) fn install_catalog_language(&mut self, release_idx: usize) {
+        if !self.extensions_enabled() || self.plugin_transfer_active() {
+            return;
+        }
+        let Some(release) = self.extension_browser().releases.get(release_idx).cloned() else {
+            return;
+        };
+        if !release.compatible()
+            || release.needs_process()
+            || !CatalogView::Languages.includes(&release)
+        {
+            return;
+        }
+        let installed = self.extensions.entries.iter().find(|e| e.id == release.id);
+        if installed.is_some_and(|e| !e.managed || !release.newer_than(&e.version)) {
+            return;
+        }
+        let previous = installed.map(|e| e.version.clone());
+        let Some(root) = self.extensions.effective_dir() else {
+            return;
+        };
+        let install = self.begin_catalog_language_install(release.id.clone());
+        self.plugin_worker(move || {
+            let result = (|| {
+                let url = release.url();
+                let data = crate::web::fetch_public_https_bytes(
+                    &url,
+                    plinth_plugin::catalog::ZIP_LIMIT as u64,
+                    std::time::Duration::from_secs(45),
+                )
+                .map_err(|_| t!("catalog-network").to_owned())?;
+                let change = release.stage(&root, &data, previous.as_deref())?;
+                if !change.preview().permissions.is_empty() {
+                    return Err(t!("plugin-awaits-grant", id = release.id.as_str()).to_owned());
+                }
+                change.apply()?;
+                Ok(install)
+            })();
+            UserEvent::LanguageInstalled(result)
+        });
     }
 
     pub(in crate::app) fn install_language(&mut self, i: usize) {

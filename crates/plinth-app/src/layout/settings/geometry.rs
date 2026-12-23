@@ -65,8 +65,6 @@ pub enum SettingsPart {
     PreviewBody,
     /// 右上角的关闭按钮。
     Close,
-    /// 右上角「编辑 config.json」按钮。
-    EditConfigJson,
     /// 右上角「编辑 theme.toml」按钮（仅外观页且当前主题有源文件时显示）。
     EditActiveTheme,
     /// 分类栏顶部的搜索框。
@@ -278,10 +276,14 @@ pub struct SettingsLayout {
     pub searching: bool,
     /// 右侧顶部：「设置 › 外观」和关闭按钮。
     pub header: Rect,
-    /// 右上角「编辑 config.json」按钮。
-    pub edit_config: Option<Rect>,
     /// 右上角「编辑 theme.toml」按钮。
     pub edit_theme: Option<Rect>,
+    /// 扩展页右上角「手动安装…」按钮。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub ext_install: Option<Rect>,
+    /// 扩展页右上角「…」操作菜单按钮。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub ext_menu: Option<Rect>,
     /// 关闭按钮。
     pub close: Rect,
     /// 标题下方可以滚动的区域。
@@ -942,49 +944,60 @@ impl SettingsLayout {
             }
         }
 
-        let (edit_config, edit_theme) = if cfg!(not(target_arch = "wasm32"))
+        let edit_theme = if cfg!(not(target_arch = "wasm32"))
             && !searching
-            && page != SettingsPage::About
-            && page != SettingsPage::Extensions
+            && subpage_back.is_none()
+            && page == SettingsPage::Appearance
+            && modules.editable_theme
             && font_subpage_layout.is_none()
             && theme_studio_layout.is_none()
+        {
+            let right_edge = if standalone {
+                header.right() - SETTINGS_PAD
+            } else {
+                close.x - 10.0
+            };
+            let title_w = measure(SettingsMeasure::Title(page.title())).ceil()
+                + if page.is_beta() { beta_space } else { 0.0 };
+            let min_x = header.x + SETTINGS_PAD + title_w + 18.0;
+            let btn_h = 26.0_f32.min((header.h - 10.0).max(20.0));
+            let btn_y = header.y + (header.h - btn_h) / 2.0;
+            let th_w = (measure(SettingsMeasure::SmallText(t!(
+                "settings-theme-edit-file-btn"
+            ))) + 18.0)
+                .ceil();
+            (right_edge - th_w >= min_x).then(|| Rect::new(right_edge - th_w, btn_y, th_w, btn_h))
+        } else {
+            None
+        };
+
+        #[cfg(not(target_arch = "wasm32"))]
+        let (ext_install, ext_menu) = if !searching
+            && subpage_back.is_none()
+            && page == SettingsPage::Extensions
+            && modules.extensions
         {
             let mut right_edge = if standalone {
                 header.right() - SETTINGS_PAD
             } else {
                 close.x - 10.0
             };
-            let min_x = if let Some(back) = subpage_back {
-                back.right() + 14.0
-            } else {
-                let title_w = measure(SettingsMeasure::Title(page.title())).ceil()
-                    + if page.is_beta() { beta_space } else { 0.0 };
-                header.x + SETTINGS_PAD + title_w + 18.0
-            };
+            let title_w = measure(SettingsMeasure::Title(page.title())).ceil()
+                + if page.is_beta() { beta_space } else { 0.0 };
+            let min_x = header.x + SETTINGS_PAD + title_w + 18.0;
             let btn_h = 26.0_f32.min((header.h - 10.0).max(20.0));
             let btn_y = header.y + (header.h - btn_h) / 2.0;
-            let cfg_w = (measure(SettingsMeasure::SmallText(t!("settings-edit-config-json")))
-                + 18.0)
-                .ceil();
-            let cfg_rect = (right_edge - cfg_w >= min_x).then(|| {
-                let r = Rect::new(right_edge - cfg_w, btn_y, cfg_w, btn_h);
-                right_edge = r.x - 8.0;
+            let menu_w = 26.0_f32;
+            let menu_rect = (right_edge - menu_w >= min_x).then(|| {
+                let r = Rect::new(right_edge - menu_w, btn_y, menu_w, btn_h);
+                right_edge = r.x - 6.0;
                 r
             });
-            let theme_rect = if subpage_back.is_none()
-                && page == SettingsPage::Appearance
-                && modules.editable_theme
-            {
-                let th_w = (measure(SettingsMeasure::SmallText(t!(
-                    "settings-theme-edit-file-btn"
-                ))) + 18.0)
-                    .ceil();
-                (right_edge - th_w >= min_x)
-                    .then(|| Rect::new(right_edge - th_w, btn_y, th_w, btn_h))
-            } else {
-                None
-            };
-            (cfg_rect, theme_rect)
+            let install_w =
+                (measure(SettingsMeasure::SmallText(t!("plugin-choose-install"))) + 18.0).ceil();
+            let install_rect = (right_edge - install_w >= min_x)
+                .then(|| Rect::new(right_edge - install_w, btn_y, install_w, btn_h));
+            (install_rect, menu_rect)
         } else {
             (None, None)
         };
@@ -1019,8 +1032,11 @@ impl SettingsLayout {
             page,
             searching,
             header,
-            edit_config,
             edit_theme,
+            #[cfg(not(target_arch = "wasm32"))]
+            ext_install,
+            #[cfg(not(target_arch = "wasm32"))]
+            ext_menu,
             close,
             body,
             keys_header,
@@ -1104,11 +1120,16 @@ impl SettingsLayout {
         if self.close.contains(x, y) {
             return Some(SettingsPart::Close);
         }
-        if self.edit_config.is_some_and(|r| r.contains(x, y)) {
-            return Some(SettingsPart::EditConfigJson);
-        }
         if self.edit_theme.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::EditActiveTheme);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.ext_menu.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::Plugin(PluginAction::PageMenu));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.ext_install.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::Plugin(PluginAction::Install));
         }
         if self.subpage_back.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::SubpageBack);

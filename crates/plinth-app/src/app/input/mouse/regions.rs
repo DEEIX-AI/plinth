@@ -169,10 +169,6 @@ impl App {
         match part {
             Some(SettingsPart::Preview(_) | SettingsPart::PreviewBody) => {}
             Some(SettingsPart::Close) => self.close_settings(),
-            Some(SettingsPart::EditConfigJson) => {
-                #[cfg(not(target_arch = "wasm32"))]
-                self.edit_config_file();
-            }
             Some(SettingsPart::EditActiveTheme) => self.edit_active_theme_file(),
             Some(SettingsPart::SubpageBack) => {
                 self.close_settings_subpage();
@@ -429,12 +425,17 @@ impl App {
                 | crate::layout::PluginAction::ItemMenu(_)),
             )) => {
                 if self.extensions_enabled() && !self.plugin_transfer_active() {
-                    let at = self
-                        .hits
-                        .extensions_parts
-                        .iter()
-                        .find(|(_, p)| *p == SettingsPart::Plugin(action))
-                        .map_or((x, y), |(r, _)| (r.x, r.bottom() + 4.0));
+                    let at = if action == crate::layout::PluginAction::PageMenu
+                        && let Some(r) = self.settings_layout().ext_menu
+                    {
+                        (r.x, r.bottom() + 4.0)
+                    } else {
+                        self.hits
+                            .extensions_parts
+                            .iter()
+                            .find(|(_, p)| *p == SettingsPart::Plugin(action))
+                            .map_or((x, y), |(r, _)| (r.x, r.bottom() + 4.0))
+                    };
                     let target = match action {
                         crate::layout::PluginAction::PageMenu => {
                             crate::app::MenuTarget::ExtensionsPage

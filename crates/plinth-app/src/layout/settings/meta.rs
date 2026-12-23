@@ -114,6 +114,8 @@ impl Setting {
             Setting::ThemesDirectory => t!("settings-themes-directory"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::InstallTheme => t!("settings-theme-package"),
+            Setting::QuickFont(slot) if slot.cjk() => t!("settings-font-cjk"),
+            Setting::QuickFont(_) => t!("settings-font-western"),
             Setting::UiFont => t!("settings-ui-font"),
             Setting::BodyFont => t!("settings-body-font"),
             Setting::HeadingFont => t!("settings-heading-font"),
@@ -722,7 +724,8 @@ impl Setting {
             | Setting::SyncFormEnabled
             | Setting::SyncFormE2ee => SettingControl::Switch,
             Setting::TerminalShell | Setting::NetworkProxy => SettingControl::Command,
-            Setting::UiFont
+            Setting::QuickFont(_)
+            | Setting::UiFont
             | Setting::BodyFont
             | Setting::HeadingFont
             | Setting::CodeFont

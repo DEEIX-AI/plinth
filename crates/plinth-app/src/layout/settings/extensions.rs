@@ -1,8 +1,10 @@
 //! Shared geometry for the refactored Extensions settings page.
 //!
 //! Disabled state: a single clean enable card.
-//! Enabled state: unified top toolbar (search + Installed/Discover/Updates tabs + manual install + `…` menu),
-//! contextual category filter strip, scannable 3-tier cards without accordion button walls, and `…` item menus.
+//! Enabled state: sticky top toolbar (search + Installed/Discover/Updates tabs with counts),
+//! sticky lightweight category chips, staggered 3-tier cards (`toggle`/`…` top-right, full-width
+//! description, meta + secondary quick action on the footer row), and full-width scroll divider.
+//! Header-level `Manual Install…` and `…` page menu live in `SettingsLayout`.
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::{PluginAction, SETTINGS_CONTROL_H};
@@ -21,9 +23,12 @@ use plinth_render::{FontKind, Rect};
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashMap;
 
-const CARD_GAP: f32 = 16.;
-const ACTION_H: f32 = 26.;
-const ICON_BTN: f32 = 26.;
+const CARD_GAP: f32 = 14.;
+const ACTION_H: f32 = 24.;
+const TITLE_H: f32 = 24.;
+const ICON_BTN: f32 = 24.;
+const CHIP_H: f32 = 24.;
+const CHIP_GAP: f32 = 4.;
 const GAP: f32 = 6.;
 const PAD: f32 = 16.;
 
@@ -43,8 +48,14 @@ pub(crate) struct ExtHeading {
 pub(crate) struct ExtFilters {
     pub(crate) track: Rect,
     pub(crate) segments: Vec<Rect>,
-    pub(crate) labels: Vec<&'static str>,
+    pub(crate) labels: Vec<String>,
     pub(crate) active: Option<usize>,
+}
+
+pub(crate) struct ExtChip {
+    pub(crate) rect: Rect,
+    pub(crate) label: &'static str,
+    pub(crate) active: bool,
 }
 
 pub(crate) struct ExtActionButton {
@@ -60,7 +71,6 @@ pub(crate) struct ExtActionButton {
     pub(crate) rect: Rect,
     pub(crate) label: &'static str,
     pub(crate) kind: ExtButtonKind,
-    pub(crate) pinned: bool,
 }
 
 pub(crate) struct ExtItemCard {
@@ -71,16 +81,12 @@ pub(crate) struct ExtItemCard {
     pub(crate) lines: Vec<String>,
     pub(crate) footer: Option<String>,
     pub(crate) title_rect: Rect,
+    pub(crate) desc_y: f32,
+    pub(crate) desc_w: f32,
+    pub(crate) footer_rect: Option<Rect>,
     pub(crate) toggle: Option<(Rect, bool)>,
     pub(crate) error: bool,
     pub(crate) divider: bool,
-    #[cfg_attr(
-        not(all(
-            test,
-            any(feature = "resource-extensions", feature = "experimental-modules")
-        )),
-        allow(dead_code)
-    )]
     pub(crate) preview: bool,
 }
 
@@ -91,6 +97,7 @@ pub(crate) struct ExtensionsLayout {
     pub(crate) headings: Vec<ExtHeading>,
     pub(crate) captions: Vec<(Rect, String)>,
     pub(crate) filters: Vec<ExtFilters>,
+    pub(crate) chips: Vec<ExtChip>,
     pub(crate) busy: bool,
     pub(crate) search: Option<Rect>,
     pub(crate) clear: Option<Rect>,
@@ -141,7 +148,6 @@ struct Page<'a> {
     y: f32,
     width: f32,
     size: f32,
-    pinned: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -159,12 +165,25 @@ struct Row {
     footer: Option<String>,
     toggle: Option<(SettingsPart, bool)>,
     #[cfg(not(target_arch = "wasm32"))]
-    trailing: Vec<ButtonSpec>,
+    top_actions: Vec<ButtonSpec>,
+    #[cfg(not(target_arch = "wasm32"))]
+    footer_actions: Vec<ButtonSpec>,
     #[cfg(not(target_arch = "wasm32"))]
     preview_part: Option<SettingsPart>,
     #[cfg(not(target_arch = "wasm32"))]
     controls: Vec<ButtonSpec>,
     error: bool,
+}
+
+fn format_version(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        String::new()
+    } else if trimmed.starts_with('v') || trimmed.starts_with('V') {
+        trimmed.to_owned()
+    } else {
+        format!("v{trimmed}")
+    }
 }
 
 impl Page<'_> {
@@ -211,7 +230,6 @@ impl Page<'_> {
             label,
             enabled: !self.layout.busy,
             kind,
-            pinned: self.pinned,
         });
     }
 
@@ -224,7 +242,6 @@ impl Page<'_> {
             (self.layout.body.bottom() - top).max(0.),
         );
         self.layout.pinned_parts_len = self.layout.parts.len();
-        self.pinned = false;
         let start = top - crate::layout::drawn_scroll(scroll).max(0.);
         self.y = start + 2.;
         start
@@ -234,83 +251,58 @@ impl Page<'_> {
         let left = self.x + PAD;
         let width = (self.width - 2. * PAD).max(0.);
         let y = self.y;
-        let mut right = left + width;
+        let title_y = y + 12.;
+        let title_cy = title_y + TITLE_H * 0.5;
 
-        // Compute widths for trailing controls from right to left.
+        // 1. Measure & reserve top-right controls (switch + `…` or `Install`/`Update`).
         #[cfg(not(target_arch = "wasm32"))]
-        let mut trailing_widths: Vec<f32> = Vec::with_capacity(row.trailing.len());
-        #[cfg(not(target_arch = "wasm32"))]
-        for spec in row.trailing.iter().rev() {
-            let w = match spec.kind {
+        let top_widths: Vec<f32> = row
+            .top_actions
+            .iter()
+            .map(|spec| match spec.kind {
                 ExtButtonKind::Gear | ExtButtonKind::Ellipsis => ICON_BTN,
                 ExtButtonKind::Normal | ExtButtonKind::Primary => {
                     self.button_width(spec.label).min((width * 0.45).max(40.))
                 }
-            };
-            trailing_widths.push(w);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        trailing_widths.reverse();
+            })
+            .collect();
 
-        // Reserve space for trailing controls (right-aligned: [primary?] [switch?] […]).
-        #[cfg(not(target_arch = "wasm32"))]
-        let has_trailing_buttons = !row.trailing.is_empty();
-        #[cfg(target_arch = "wasm32")]
-        let has_trailing_buttons = false;
-
-        let mut reserve = 0.0_f32;
+        let mut top_reserve = 0.0_f32;
         if row.toggle.is_some() {
-            reserve += SETTINGS_SWITCH_W;
+            top_reserve += SETTINGS_SWITCH_W;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        for &w in &trailing_widths {
-            if reserve > 0.0 {
-                reserve += GAP;
+        for &w in &top_widths {
+            if top_reserve > 0.0 {
+                top_reserve += GAP;
             }
-            reserve += w;
+            top_reserve += w;
         }
-        if reserve > 0.0 && has_trailing_buttons || row.toggle.is_some() {
-            right = (right - reserve - 12.).max(left + 40.);
-        }
-        right = right.min(left + width);
 
-        let text_w = (right - left).max(0.);
-        let title_rect = Rect::new(left, y + 10., text_w, 20.);
-        let lines = self.wrap(&row.description, text_w);
-        let footer_h = if row.footer.is_some() {
-            SETTINGS_DESC_LINE + 2.
+        let title_right = if top_reserve > 0.0 {
+            (left + width - top_reserve - 10.).max(left + 40.)
         } else {
-            0.
-        };
-        let mut bottom = title_rect.bottom() + lines.len() as f32 * SETTINGS_DESC_LINE + footer_h;
-
-        #[cfg(not(target_arch = "wasm32"))]
-        let has_controls = !row.controls.is_empty();
-        #[cfg(target_arch = "wasm32")]
-        let has_controls = false;
-
-        if has_controls {
-            bottom += 8.;
-        } else {
-            bottom += 10.;
+            left + width
         }
-        let center = (y + bottom) * 0.5;
+        .min(left + width);
 
-        // Place trailing controls cleanly from right to left so hit rects never overlap.
+        let title_rect = Rect::new(left, title_y, (title_right - left).max(0.), TITLE_H);
+
+        // Place top-right controls from right to left (switch sits before `…`).
         let mut cursor_r = left + width;
         #[cfg(not(target_arch = "wasm32"))]
-        let mut placed_trailing: Vec<(Rect, ButtonSpec)> = Vec::new();
-        #[cfg(not(target_arch = "wasm32"))]
         let last_is_ellipsis = row
-            .trailing
+            .top_actions
             .last()
             .is_some_and(|s| s.kind == ExtButtonKind::Ellipsis);
         #[cfg(not(target_arch = "wasm32"))]
-        let mut trailing_iter = row.trailing.into_iter().zip(trailing_widths).rev();
+        let mut top_iter = row.top_actions.into_iter().zip(top_widths).rev();
         #[cfg(not(target_arch = "wasm32"))]
-        if last_is_ellipsis && let Some((spec, w)) = trailing_iter.next() {
+        let mut placed_top: Vec<(Rect, ButtonSpec)> = Vec::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        if last_is_ellipsis && let Some((spec, w)) = top_iter.next() {
             let rx = (cursor_r - w).max(left);
-            placed_trailing.push((Rect::new(rx, center - ACTION_H * 0.5, w, ACTION_H), spec));
+            placed_top.push((Rect::new(rx, title_cy - ACTION_H * 0.5, w, ACTION_H), spec));
             cursor_r = rx - GAP;
         }
 
@@ -318,7 +310,7 @@ impl Page<'_> {
             let tx = (cursor_r - SETTINGS_SWITCH_W).max(left);
             let rect = Rect::new(
                 tx,
-                center - SETTINGS_SWITCH_H * 0.5,
+                title_cy - SETTINGS_SWITCH_H * 0.5,
                 SETTINGS_SWITCH_W,
                 SETTINGS_SWITCH_H,
             );
@@ -328,31 +320,91 @@ impl Page<'_> {
         });
 
         #[cfg(not(target_arch = "wasm32"))]
-        for (spec, w) in trailing_iter {
+        for (spec, w) in top_iter {
             let rx = (cursor_r - w).max(left);
-            placed_trailing.push((Rect::new(rx, center - ACTION_H * 0.5, w, ACTION_H), spec));
+            placed_top.push((Rect::new(rx, title_cy - ACTION_H * 0.5, w, ACTION_H), spec));
             cursor_r = rx - GAP;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        for (rect, spec) in placed_trailing {
+        for (rect, spec) in placed_top {
             if rect.x >= self.x && rect.right() <= self.x + self.width {
                 self.push_button(spec.part, spec.label, spec.kind, rect);
             }
         }
+        let preview_hit_right = cursor_r + GAP - 4.;
+
+        // 2. Full-width description lines.
+        let desc_y = title_rect.bottom() + 4.;
+        let lines = self.wrap(&row.description, width);
+        let mut next_y = desc_y + lines.len() as f32 * SETTINGS_DESC_LINE;
+
+        // 3. Optional footer row (meta left + secondary quick actions right).
+        #[cfg(not(target_arch = "wasm32"))]
+        let footer_widths: Vec<f32> = row
+            .footer_actions
+            .iter()
+            .map(|spec| match spec.kind {
+                ExtButtonKind::Gear | ExtButtonKind::Ellipsis => ICON_BTN,
+                ExtButtonKind::Normal | ExtButtonKind::Primary => {
+                    self.button_width(spec.label).min((width * 0.45).max(40.))
+                }
+            })
+            .collect();
+        #[cfg(not(target_arch = "wasm32"))]
+        let has_footer_actions = !row.footer_actions.is_empty();
+        #[cfg(target_arch = "wasm32")]
+        let has_footer_actions = false;
+
+        let footer_rect = if row.footer.is_some() || has_footer_actions {
+            let fy = next_y + 6.;
+            let fh = if has_footer_actions {
+                ACTION_H
+            } else {
+                SETTINGS_DESC_LINE
+            };
+            let fcy = fy + fh * 0.5;
+            let mut fr = left + width;
+            #[cfg(not(target_arch = "wasm32"))]
+            for (spec, w) in row.footer_actions.into_iter().zip(footer_widths).rev() {
+                let rx = (fr - w).max(left);
+                let rect = Rect::new(rx, fcy - ACTION_H * 0.5, w, ACTION_H);
+                if rect.x >= self.x && rect.right() <= self.x + self.width {
+                    self.push_button(spec.part, spec.label, spec.kind, rect);
+                }
+                fr = rx - GAP;
+            }
+            let text_right = if has_footer_actions {
+                (fr - 4.).max(left)
+            } else {
+                left + width
+            };
+            next_y = fy + fh;
+            Some(Rect::new(left, fy, (text_right - left).max(0.), fh))
+        } else {
+            None
+        };
+
+        // 4. Optional full-width action buttons row (used for empty-state card).
+        #[cfg(not(target_arch = "wasm32"))]
+        let has_controls = !row.controls.is_empty();
+        #[cfg(target_arch = "wasm32")]
+        let has_controls = false;
+
+        self.y = next_y + if has_controls { 10. } else { 12. };
 
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(part) = row.preview_part
             && !self.layout.busy
         {
-            let hit_w = (cursor_r + GAP - 4. - self.x).max(0.);
+            // Push preview hit rect strictly left of the top-right action button so every
+            // part's center hits itself unambiguously.
+            let hit_w = (preview_hit_right - self.x).max(0.);
             if hit_w > 0. {
                 self.layout
                     .parts
-                    .push((Rect::new(self.x, y, hit_w, bottom - y), part));
+                    .push((Rect::new(self.x, y, hit_w, self.y - y), part));
             }
         }
-
-        self.y = bottom;
 
         #[cfg(not(target_arch = "wasm32"))]
         if !row.controls.is_empty() {
@@ -369,10 +421,13 @@ impl Page<'_> {
             rect: Rect::new(self.x, y, self.width, self.y - y),
             title: row.title,
             title_rect,
+            desc_y,
+            desc_w: width,
             meta: row.meta,
             badges: row.badges,
             lines,
             footer: row.footer,
+            footer_rect,
             toggle,
             error: row.error,
             divider: y > top,
@@ -441,6 +496,7 @@ pub(crate) fn compute(
             groups: vec![],
             headings: vec![],
             filters: vec![],
+            chips: vec![],
             captions: vec![],
             busy,
             search: None,
@@ -456,7 +512,6 @@ pub(crate) fn compute(
         width: (body.w - SETTINGS_PAD * 2.).max(0.),
         size: app.fonts.ui_small,
         measure,
-        pinned: true,
     };
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -485,7 +540,9 @@ pub(crate) fn compute(
                 app.extensions_enabled(),
             )),
             #[cfg(not(target_arch = "wasm32"))]
-            trailing: vec![],
+            top_actions: vec![],
+            #[cfg(not(target_arch = "wasm32"))]
+            footer_actions: vec![],
             #[cfg(not(target_arch = "wasm32"))]
             preview_part: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -514,60 +571,58 @@ impl Page<'_> {
 
     fn toolbar(&mut self, app: &App) {
         use CatalogView::*;
-        use PluginAction::{Browse, ClearSearch, Install, PageMenu, Search};
-        use SettingsPart::Plugin;
+        use PluginAction::{Browse, ClearSearch, Search};
 
         let browser = app.extension_browser();
         let bar_h = SETTINGS_CONTROL_H + 2.;
-        let has_updates_tab = !app.extensions.entries.is_empty();
+        let installed_count = app.extensions.entries.len();
+        let updates_count = browser
+            .releases
+            .iter()
+            .filter(|r| {
+                app.extensions.entries.iter().any(|e| {
+                    e.id == r.id && e.managed && r.compatible() && r.newer_than(&e.version)
+                })
+            })
+            .count();
 
-        let tab_specs: Vec<(CatalogView, &'static str, bool)> = if has_updates_tab {
-            vec![
-                (
-                    Installed,
-                    t!("catalog-installed"),
-                    browser.view == Installed,
-                ),
-                (
-                    All,
-                    t!("catalog-discover-tab"),
-                    !matches!(browser.view, Installed | Updates),
-                ),
-                (Updates, t!("catalog-updates"), browser.view == Updates),
-            ]
+        let installed_label = if installed_count > 0 {
+            format!("{} {installed_count}", t!("catalog-installed"))
         } else {
-            vec![
-                (
-                    Installed,
-                    t!("catalog-installed"),
-                    browser.view == Installed,
-                ),
-                (
-                    All,
-                    t!("catalog-discover-tab"),
-                    !matches!(browser.view, Installed | Updates),
-                ),
-            ]
+            t!("catalog-installed").to_owned()
         };
+        let discover_label = t!("catalog-discover-tab").to_owned();
+        let mut tab_specs: Vec<(CatalogView, String, bool)> = vec![
+            (Installed, installed_label, browser.view == Installed),
+            (
+                All,
+                discover_label,
+                !matches!(browser.view, Installed | Updates),
+            ),
+        ];
+        if installed_count > 0 {
+            let updates_label = if updates_count > 0 {
+                format!("{} {updates_count}", t!("catalog-updates"))
+            } else {
+                t!("catalog-updates").to_owned()
+            };
+            tab_specs.push((Updates, updates_label, browser.view == Updates));
+        }
 
         let tab_widths: Vec<f32> = tab_specs
             .iter()
             .map(|(_, label, _)| self.button_width(label).max(52.))
             .collect();
         let tabs_w = tab_widths.iter().sum::<f32>() + 4.;
-        let install_label = t!("plugin-choose-install");
-        let install_w = self.button_width(install_label);
-        let right_tools_w = install_w + GAP + ICON_BTN;
-
         let search_text_non_empty = !app.settings.extension_query.text().is_empty();
-        let single_row = self.width >= tabs_w + right_tools_w + 180. + GAP * 2.;
+        let single_row = self.width >= tabs_w + 150. + GAP;
 
         if single_row {
-            let search_w = (self.width - tabs_w - right_tools_w - GAP * 2.).max(100.);
+            let search_w = (self.width - tabs_w - GAP).max(100.);
             let search = Rect::new(self.x, self.y, search_w, bar_h);
             self.place_search(search, search_text_non_empty, Search, ClearSearch);
 
-            let tabs_x = search.right() + GAP;
+            let tabs_x = self.x + self.width - tabs_w;
             self.place_tabs(
                 tabs_x,
                 self.y + (bar_h - SETTINGS_CONTROL_H) * 0.5,
@@ -575,72 +630,21 @@ impl Page<'_> {
                 &tab_widths,
                 Browse,
             );
-
-            let btn_y = self.y + (bar_h - ACTION_H) * 0.5;
-            let install_x = self.x + self.width - right_tools_w;
-            self.push_button(
-                Plugin(Install),
-                install_label,
-                ExtButtonKind::Normal,
-                Rect::new(install_x, btn_y, install_w, ACTION_H),
-            );
-            self.push_button(
-                Plugin(PageMenu),
-                "",
-                ExtButtonKind::Ellipsis,
-                Rect::new(install_x + install_w + GAP, btn_y, ICON_BTN, ACTION_H),
-            );
             self.y += bar_h + 10.;
         } else {
-            // Row 1: tabs (left, clamped to available width) + optional install/menu on right.
-            let menu_x = self.x + self.width - ICON_BTN;
-            let btn_y = self.y + (bar_h - ACTION_H) * 0.5;
-            let show_inline_install = self.width >= tabs_w + right_tools_w + GAP;
-            let tabs_avail = if show_inline_install {
-                (self.width - right_tools_w - GAP).max(0.)
-            } else {
-                (self.width - ICON_BTN - GAP).max(0.)
-            };
             self.place_tabs_clamped(
                 self.x,
                 self.y + (bar_h - SETTINGS_CONTROL_H) * 0.5,
-                tabs_avail,
+                self.width,
                 &tab_specs,
                 &tab_widths,
                 Browse,
             );
-            if show_inline_install {
-                let install_x = menu_x - GAP - install_w;
-                self.push_button(
-                    Plugin(Install),
-                    install_label,
-                    ExtButtonKind::Normal,
-                    Rect::new(install_x, btn_y, install_w, ACTION_H),
-                );
-            }
-            self.push_button(
-                Plugin(PageMenu),
-                "",
-                ExtButtonKind::Ellipsis,
-                Rect::new(menu_x, btn_y, ICON_BTN, ACTION_H),
-            );
             self.y += bar_h + 8.;
 
-            // Row 2: search input (full width)
             let search = Rect::new(self.x, self.y, self.width, bar_h);
             self.place_search(search, search_text_non_empty, Search, ClearSearch);
             self.y += bar_h + 8.;
-
-            if !show_inline_install {
-                let w = install_w.min(self.width);
-                self.push_button(
-                    Plugin(Install),
-                    install_label,
-                    ExtButtonKind::Normal,
-                    Rect::new(self.x, self.y, w, ACTION_H),
-                );
-                self.y += ACTION_H + 8.;
-            }
         }
     }
 
@@ -677,7 +681,7 @@ impl Page<'_> {
         &mut self,
         x: f32,
         y: f32,
-        specs: &[(CatalogView, &'static str, bool)],
+        specs: &[(CatalogView, String, bool)],
         widths: &[f32],
         to_action: fn(CatalogView) -> PluginAction,
     ) {
@@ -685,18 +689,18 @@ impl Page<'_> {
         let mut segments = Vec::with_capacity(specs.len());
         let mut labels = Vec::with_capacity(specs.len());
         let mut active = None;
-        for (i, (&(view, label, is_active), &w)) in specs.iter().zip(widths).enumerate() {
+        for (i, ((view, label, is_active), &w)) in specs.iter().zip(widths).enumerate() {
             let rect = Rect::new(track.right() - 2., y + 2., w, track.h - 4.);
-            if is_active {
+            if *is_active {
                 active = Some(i);
             }
             if !self.layout.busy {
                 self.layout
                     .parts
-                    .push((rect, SettingsPart::Plugin(to_action(view))));
+                    .push((rect, SettingsPart::Plugin(to_action(*view))));
             }
             segments.push(rect);
-            labels.push(label);
+            labels.push(label.clone());
             track.w += w;
         }
         self.layout.filters.push(ExtFilters {
@@ -712,7 +716,7 @@ impl Page<'_> {
         x: f32,
         y: f32,
         max_w: f32,
-        specs: &[(CatalogView, &'static str, bool)],
+        specs: &[(CatalogView, String, bool)],
         widths: &[f32],
         to_action: fn(CatalogView) -> PluginAction,
     ) {
@@ -731,7 +735,7 @@ impl Page<'_> {
         self.place_tabs(x, y, specs, &scaled, to_action);
     }
 
-    fn category_strip(
+    fn category_chips(
         &mut self,
         choices: Vec<(CatalogView, bool)>,
         to_action: fn(CatalogView) -> PluginAction,
@@ -739,43 +743,32 @@ impl Page<'_> {
         if choices.len() < 2 {
             return;
         }
-        let measured: Vec<_> = choices
-            .into_iter()
-            .map(|(view, is_active)| (view, self.button_width(view.label()).max(48.), is_active))
-            .collect();
-        let mut remaining = measured.as_slice();
-        while !remaining.is_empty() {
-            let mut track = Rect::new(self.x, self.y, 4., SETTINGS_CONTROL_H);
-            let mut segments = Vec::new();
-            let mut labels = Vec::new();
-            let mut active = None;
-            for &(view, width, is_active) in remaining {
-                if !segments.is_empty() && track.w + width > self.width {
-                    break;
-                }
-                let w = width.min((self.width - 4.).max(0.));
-                let rect = Rect::new(track.right() - 2., self.y + 2., w, track.h - 4.);
-                if is_active {
-                    active = Some(segments.len());
-                }
-                if !self.layout.busy {
-                    self.layout
-                        .parts
-                        .push((rect, SettingsPart::Plugin(to_action(view))));
-                }
-                segments.push(rect);
-                labels.push(view.label());
-                track.w += w;
+        let mut cx = self.x;
+        let mut cy = self.y;
+        let max_r = self.x + self.width;
+        for (view, active) in choices {
+            let label = view.label();
+            let w = ((self.measure)(FontKind::Ui, self.size, label) + 20.)
+                .ceil()
+                .min(self.width);
+            if cx > self.x && cx + w > max_r {
+                cx = self.x;
+                cy += CHIP_H + CHIP_GAP;
             }
-            remaining = &remaining[segments.len()..];
-            self.layout.filters.push(ExtFilters {
-                track,
-                segments,
-                labels,
+            let rect = Rect::new(cx, cy, w, CHIP_H);
+            if !self.layout.busy {
+                self.layout
+                    .parts
+                    .push((rect, SettingsPart::Plugin(to_action(view))));
+            }
+            self.layout.chips.push(ExtChip {
+                rect,
+                label,
                 active,
             });
-            self.y = track.bottom() + if remaining.is_empty() { 10. } else { 4. };
+            cx += w + CHIP_GAP;
         }
+        self.y = cy + CHIP_H + 10.;
     }
 
     fn browser(&mut self, app: &App) -> f32 {
@@ -814,7 +807,6 @@ impl Page<'_> {
             .collect();
         let active_filter = browser.installed_filter.unwrap_or(CatalogView::All);
 
-        // Compute local categories for each entry once.
         let entry_cats: Vec<Vec<CatalogView>> = app
             .extensions
             .entries
@@ -831,7 +823,7 @@ impl Page<'_> {
             })
             .map(|cat| (cat, cat == active_filter))
             .collect();
-        self.category_strip(filter_choices, FilterInstalled);
+        self.category_chips(filter_choices, FilterInstalled);
 
         let list_start = self.begin_scroll(app.settings.scroll);
         let top = self.y;
@@ -905,7 +897,7 @@ impl Page<'_> {
                 Some(format!("{} · {access}", e.author))
             };
 
-            let mut trailing = Vec::new();
+            let mut footer_actions = Vec::new();
             let has_update = release
                 .filter(|(_, r)| e.managed && r.compatible() && r.newer_than(&e.version))
                 .map(|(j, _)| *j);
@@ -918,35 +910,36 @@ impl Page<'_> {
                     .any(|c| c.id == e.id && !c.schema.settings.is_empty());
 
             if let Some(j) = has_update {
-                trailing.push(ButtonSpec {
+                footer_actions.push(ButtonSpec {
                     part: Plugin(Download(j)),
                     label: t!("plugin-update"),
                     kind: ExtButtonKind::Primary,
                 });
             } else if e.enabled && theme_id.is_some() && !theme_active {
-                trailing.push(ButtonSpec {
+                footer_actions.push(ButtonSpec {
                     part: Plugin(ApplyTheme(i)),
                     label: t!("plugin-use-theme"),
                     kind: ExtButtonKind::Normal,
                 });
             } else if e.enabled && icon_key.is_some() && !icons_active {
-                trailing.push(ButtonSpec {
+                footer_actions.push(ButtonSpec {
                     part: Plugin(ApplyIcons(i)),
                     label: t!("plugin-use-icons"),
                     kind: ExtButtonKind::Normal,
                 });
             } else if has_settings {
-                trailing.push(ButtonSpec {
+                footer_actions.push(ButtonSpec {
                     part: Plugin(Options(i)),
                     label: t!("catalog-options"),
                     kind: ExtButtonKind::Gear,
                 });
             }
-            trailing.push(ButtonSpec {
+
+            let top_actions = vec![ButtonSpec {
                 part: Plugin(ItemMenu(i)),
                 label: "",
                 kind: ExtButtonKind::Ellipsis,
-            });
+            }];
 
             self.row(
                 top,
@@ -956,12 +949,13 @@ impl Page<'_> {
                     } else {
                         e.name.clone()
                     },
-                    meta: e.version.clone(),
+                    meta: format_version(&e.version),
                     badges,
                     description,
                     footer,
                     toggle,
-                    trailing,
+                    top_actions,
+                    footer_actions,
                     preview_part: None,
                     controls: vec![],
                     error: !e.is_valid(),
@@ -980,7 +974,8 @@ impl Page<'_> {
                         description: t!("catalog-installed-empty").into(),
                         footer: None,
                         toggle: None,
-                        trailing: vec![],
+                        top_actions: vec![],
+                        footer_actions: vec![],
                         preview_part: None,
                         controls: vec![
                             ButtonSpec {
@@ -1028,11 +1023,12 @@ impl Page<'_> {
                         description: t!("plugin-removed-note").into(),
                         footer: None,
                         toggle: None,
-                        trailing: vec![ButtonSpec {
+                        top_actions: vec![ButtonSpec {
                             part: Plugin(Restore(i)),
                             label: t!("plugin-restore"),
                             kind: ExtButtonKind::Normal,
                         }],
+                        footer_actions: vec![],
                         preview_part: None,
                         controls: vec![],
                         error: false,
@@ -1066,11 +1062,10 @@ impl Page<'_> {
                 })
                 .map(|view| (view, view == browser.view))
                 .collect();
-            self.category_strip(choices, Browse);
+            self.category_chips(choices, Browse);
         }
 
         let list_start = self.begin_scroll(app.settings.scroll);
-        self.heading(t!("catalog-store").into());
         let top = self.y;
         let mut already_installed = false;
         for (i, r) in browser.releases.iter().enumerate() {
@@ -1113,7 +1108,7 @@ impl Page<'_> {
                 ));
             }
 
-            let trailing = r
+            let top_actions = r
                 .compatible()
                 .then(|| ButtonSpec {
                     part: Plugin(Download(i)),
@@ -1131,12 +1126,13 @@ impl Page<'_> {
                 top,
                 Row {
                     title: r.name.clone(),
-                    meta: r.version.clone(),
+                    meta: format_version(&r.version),
                     badges,
                     description,
                     footer: Some(footer),
                     toggle: None,
-                    trailing,
+                    top_actions,
+                    footer_actions: vec![],
                     preview_part: Some(Plugin(Preview(i))),
                     controls: vec![],
                     error: false,
@@ -1162,8 +1158,8 @@ impl Page<'_> {
             self.end_group(top);
         }
 
-        // Source attribution footer (subtle, bottom of Discover/Updates).
-        let source_lines = self.wrap(t!("catalog-source"), (self.width - 4.).max(0.));
+        let source_note = format!("{} · {}", t!("catalog-store"), t!("catalog-source"));
+        let source_lines = self.wrap(&source_note, (self.width - 4.).max(0.));
         for line in source_lines {
             self.caption(line, (self.width - 4.).max(0.));
         }

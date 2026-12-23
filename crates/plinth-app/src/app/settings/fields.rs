@@ -93,22 +93,36 @@ impl App {
     ///
     /// 这样的字体在启动时已改用默认字体，但设置中仍是原来的名字，因此在该行写明原因。
     pub(super) fn broken_font(&self, page: SettingsPage) -> Option<(Setting, String)> {
-        [
-            Setting::UiFont,
-            Setting::BodyFont,
-            Setting::HeadingFont,
-            Setting::CodeFont,
-            Setting::EditorFont,
-            Setting::TerminalFont,
-        ]
-        .into_iter()
-        .filter(|setting| setting.page() == Some(page))
-        .find_map(|setting| font_error(self.font_value(setting)).map(|error| (setting, error)))
+        use crate::layout::QuickFont;
+        if page == SettingsPage::Appearance {
+            return QuickFont::ALL
+                .into_iter()
+                .map(|slot| (Setting::QuickFont(slot), Setting::QuickFont(slot)))
+                .chain([
+                    (Setting::UiFont, Setting::QuickFont(QuickFont::UiLatin)),
+                    (Setting::BodyFont, Setting::QuickFont(QuickFont::BodyLatin)),
+                    (Setting::CodeFont, Setting::QuickFont(QuickFont::CodeLatin)),
+                ])
+                .find_map(|(source, display)| {
+                    font_error(self.font_value(source)).map(|error| (display, error))
+                });
+        }
+        [Setting::TerminalFont]
+            .into_iter()
+            .filter(|setting| setting.page() == Some(page))
+            .find_map(|setting| font_error(self.font_value(setting)).map(|error| (setting, error)))
     }
 
     /// 字体设置项 `setting` 在配置中的值：以逗号分隔的字体列表，未设置时为 `None`。
     pub(in crate::app) fn font_value(&self, setting: Setting) -> &Option<String> {
+        use crate::layout::QuickFont::*;
         match setting {
+            Setting::QuickFont(UiLatin) => &self.config.ui_latin_font,
+            Setting::QuickFont(UiCjk) => &self.config.ui_cjk_font,
+            Setting::QuickFont(BodyLatin) => &self.config.markdown_latin_font,
+            Setting::QuickFont(BodyCjk) => &self.config.markdown_cjk_font,
+            Setting::QuickFont(CodeLatin) => &self.config.editor_latin_font,
+            Setting::QuickFont(CodeCjk) => &self.config.editor_cjk_font,
             Setting::UiFont => &self.config.ui_font,
             Setting::BodyFont => &self.config.markdown_body_font,
             Setting::HeadingFont => &self.config.markdown_heading_font,
@@ -118,7 +132,14 @@ impl App {
     }
 
     pub(super) fn font_setting(&mut self, setting: Setting) -> &mut Option<String> {
+        use crate::layout::QuickFont::*;
         match setting {
+            Setting::QuickFont(UiLatin) => &mut self.config.ui_latin_font,
+            Setting::QuickFont(UiCjk) => &mut self.config.ui_cjk_font,
+            Setting::QuickFont(BodyLatin) => &mut self.config.markdown_latin_font,
+            Setting::QuickFont(BodyCjk) => &mut self.config.markdown_cjk_font,
+            Setting::QuickFont(CodeLatin) => &mut self.config.editor_latin_font,
+            Setting::QuickFont(CodeCjk) => &mut self.config.editor_cjk_font,
             Setting::UiFont => &mut self.config.ui_font,
             Setting::BodyFont => &mut self.config.markdown_body_font,
             Setting::HeadingFont => &mut self.config.markdown_heading_font,

@@ -407,6 +407,12 @@ impl App {
             return;
         };
         if setting.opens_font_subpage() {
+            if self.window.handle.is_some() {
+                self.settings.selected = setting;
+                let (_, y) = menu_below(row.control);
+                self.open_context_menu(MenuTarget::Font(setting), (row.control.right(), y));
+                return;
+            }
             self.open_font_subpage(setting);
             return;
         }
@@ -445,7 +451,9 @@ impl App {
             Setting::ExportPreset => MenuTarget::ExportPreset,
             Setting::ExportSubpagePreset => MenuTarget::ExportSubpagePreset,
             Setting::TerminalOptionAsMeta => MenuTarget::OptionAsMeta,
-            Setting::EditorFont | Setting::TerminalFont => MenuTarget::Font(setting),
+            Setting::QuickFont(_) | Setting::EditorFont | Setting::TerminalFont => {
+                MenuTarget::Font(setting)
+            }
             Setting::TerminalShell => MenuTarget::DefaultShell,
             Setting::NetworkProxy => MenuTarget::NetworkProxy,
             Setting::Updates => return self.settings_check_updates(),

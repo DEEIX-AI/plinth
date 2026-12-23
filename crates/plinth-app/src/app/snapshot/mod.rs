@@ -394,7 +394,6 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             .preview(app.settings.preview.as_ref().unwrap().setting)
             .unwrap(),
         SettingsPart::Close => layout.close,
-        SettingsPart::EditConfigJson => layout.edit_config.unwrap(),
         SettingsPart::EditActiveTheme => layout.edit_theme.unwrap(),
         SettingsPart::SubpageBack => layout.subpage_back.unwrap(),
         SettingsPart::About(action) => layout

@@ -116,11 +116,27 @@ impl App {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app::settings) fn start_font_download(&self, index: usize) -> bool {
+        use crate::font_library::{self, Status};
+        let mut library = self.link.shared.font_library.borrow_mut();
+        if matches!(library.transfers.get(&index), Some(Status::Progress(_))) {
+            return true;
+        }
+        let Some(proxy) = self.link.proxy.clone() else {
+            return false;
+        };
+        library.transfers.insert(index, Status::Progress(0));
+        drop(library);
+        font_library::Download::Single(index).start(proxy);
+        true
+    }
+
     pub(crate) fn font_package_action(&mut self, row_index: usize) {
         #[cfg(not(target_arch = "wasm32"))]
         {
             use crate::app::UserEvent;
-            use crate::font_library::{self, Change, Status};
+            use crate::font_library::Change;
             let Some(sub) = self.settings.font_subpage() else {
                 return;
             };
@@ -135,13 +151,7 @@ impl App {
                     self.font_click_catalog_row(row_index);
                     return;
                 }
-                let mut library = self.link.shared.font_library.borrow_mut();
-                if matches!(library.transfers.get(&row_index), Some(Status::Progress(_))) {
-                    return;
-                }
-                library.transfers.insert(row_index, Status::Progress(0));
-                drop(library);
-                font_library::download(row_index, proxy);
+                self.start_font_download(row_index);
             } else if sub.tab == FontTab::Downloaded {
                 let families = installed_fonts();
                 let Some(font) = families.get(row_index) else {
@@ -182,6 +192,7 @@ impl App {
             Setting::TerminalFont,
         ]
         .into_iter()
+        .chain(crate::layout::QuickFont::ALL.map(Setting::QuickFont))
         .any(|s| self.font_chain_for(s).iter().any(|n| matches(n)));
         let theme = self.font_specs().iter().flatten().any(|spec| match spec {
             FontSpec::Name(name) => matches(name),

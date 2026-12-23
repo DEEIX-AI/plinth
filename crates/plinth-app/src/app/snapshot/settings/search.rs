@@ -38,13 +38,7 @@ fn beta_badges_follow_pages_and_sections_in_search() {
     }
 
     for (page, expected) in [
-        (
-            Appearance,
-            vec![
-                t!("settings-section-fonts"),
-                t!("settings-section-theme-files"),
-            ],
-        ),
+        (Appearance, vec![t!("settings-section-theme-files")]),
         (
             Files,
             vec![
@@ -69,7 +63,11 @@ fn beta_badges_follow_pages_and_sections_in_search() {
     }
 
     for (setting, beta) in [
-        (Setting::BodyFont, true),
+        (
+            Setting::QuickFont(crate::layout::QuickFont::BodyLatin),
+            false,
+        ),
+        (Setting::InstallTheme, true),
         (Setting::MarkdownFontSize, false),
         (Setting::DefaultLineEnding, true),
         (Setting::ConfirmDelete, false),
@@ -358,7 +356,7 @@ fn result_buttons_show_their_detail_page_and_release_keyboard_on_return() {
     app.settings.test_theme_tools = true;
     app.open_settings();
     for entry in [
-        Setting::BodyFont,
+        Setting::StatusBarSettings,
         Setting::ThemeStudio,
         Setting::ExportPresetsManager,
     ] {
