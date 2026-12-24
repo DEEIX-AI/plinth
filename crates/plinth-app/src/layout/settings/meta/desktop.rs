@@ -1,23 +1,61 @@
-//! Desktop-only settings metadata descriptions and parent-page links.
+//! Desktop-only settings metadata labels, descriptions, controls, and parent-page links.
 
-use super::Setting;
+use super::{DesktopSetting, Setting, SettingControl};
 use plinth_i18n::t;
 
-pub(super) fn description(setting: Setting) -> Option<&'static str> {
+pub(super) fn label(setting: DesktopSetting) -> &'static str {
     match setting {
-        Setting::WorkspaceNewManaged => Some(t!("settings-workspace-new-managed-desc")),
-        Setting::SyncAddICloudFolder => Some(t!("settings-sync-add-icloud-desc")),
-        Setting::SyncAddFolder => Some(t!("settings-sync-add-folder-desc")),
-        Setting::SyncNow => Some(t!("settings-sync-now-desc")),
-        Setting::SyncProfilesFile => Some(t!("settings-sync-profiles-file-desc")),
-        Setting::ExportPresetsFile => Some(t!("settings-export-presets-file-desc")),
-        Setting::ExportPandocPath => Some(t!("settings-export-pandoc-path-desc")),
-        Setting::DiscardedDraftsFolder => Some(t!("settings-discarded-drafts-folder-desc")),
-        Setting::FileRecoveryFolder => Some(t!("settings-file-recovery-folder-desc")),
-        Setting::SyncRecoveryFolder => Some(t!("settings-sync-recovery-folder-desc")),
-        Setting::CleanRecoveryCopies => Some(t!("settings-clean-recovery-desc")),
-        Setting::ShellCommand => Some(t!("settings-shell-command-desc")),
-        _ => None,
+        DesktopSetting::WorkspaceNewManaged => t!("settings-workspace-new-managed"),
+        DesktopSetting::SyncAddICloudFolder => t!("settings-sync-add-icloud"),
+        DesktopSetting::SyncAddFolder => t!("settings-sync-add-folder"),
+        DesktopSetting::SyncNow => t!("settings-sync-now"),
+        DesktopSetting::SyncProfilesFile => t!("settings-sync-profiles-file"),
+        DesktopSetting::DiscardedDraftsFolder => t!("settings-discarded-drafts-folder"),
+        DesktopSetting::FileRecoveryFolder => t!("settings-file-recovery-folder"),
+        DesktopSetting::SyncRecoveryFolder => t!("settings-sync-recovery-folder"),
+        DesktopSetting::CleanRecoveryCopies => t!("settings-clean-recovery"),
+        DesktopSetting::ExportPresetsFile => t!("settings-export-presets-file"),
+        DesktopSetting::ExportPandocPath => t!("settings-export-pandoc-path"),
+        DesktopSetting::ThemesDirectory => t!("settings-themes-directory"),
+        DesktopSetting::InstallTheme => t!("settings-theme-package"),
+        DesktopSetting::ShellCommand => t!("settings-shell-command"),
+    }
+}
+
+pub(super) fn description(setting: DesktopSetting) -> Option<&'static str> {
+    match setting {
+        DesktopSetting::WorkspaceNewManaged => Some(t!("settings-workspace-new-managed-desc")),
+        DesktopSetting::SyncAddICloudFolder => Some(t!("settings-sync-add-icloud-desc")),
+        DesktopSetting::SyncAddFolder => Some(t!("settings-sync-add-folder-desc")),
+        DesktopSetting::SyncNow => Some(t!("settings-sync-now-desc")),
+        DesktopSetting::SyncProfilesFile => Some(t!("settings-sync-profiles-file-desc")),
+        DesktopSetting::ExportPresetsFile => Some(t!("settings-export-presets-file-desc")),
+        DesktopSetting::ExportPandocPath => Some(t!("settings-export-pandoc-path-desc")),
+        DesktopSetting::DiscardedDraftsFolder => Some(t!("settings-discarded-drafts-folder-desc")),
+        DesktopSetting::FileRecoveryFolder => Some(t!("settings-file-recovery-folder-desc")),
+        DesktopSetting::SyncRecoveryFolder => Some(t!("settings-sync-recovery-folder-desc")),
+        DesktopSetting::CleanRecoveryCopies => Some(t!("settings-clean-recovery-desc")),
+        DesktopSetting::ShellCommand => Some(t!("settings-shell-command-desc")),
+        DesktopSetting::ThemesDirectory | DesktopSetting::InstallTheme => None,
+    }
+}
+
+pub(super) fn control(setting: DesktopSetting) -> SettingControl {
+    match setting {
+        DesktopSetting::ExportPandocPath => SettingControl::Text,
+        DesktopSetting::ThemesDirectory
+        | DesktopSetting::InstallTheme
+        | DesktopSetting::WorkspaceNewManaged
+        | DesktopSetting::SyncAddICloudFolder
+        | DesktopSetting::SyncAddFolder
+        | DesktopSetting::SyncNow
+        | DesktopSetting::SyncProfilesFile
+        | DesktopSetting::DiscardedDraftsFolder
+        | DesktopSetting::FileRecoveryFolder
+        | DesktopSetting::SyncRecoveryFolder
+        | DesktopSetting::CleanRecoveryCopies
+        | DesktopSetting::ExportPresetsFile
+        | DesktopSetting::ShellCommand => SettingControl::Button,
     }
 }
 

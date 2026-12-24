@@ -1225,7 +1225,8 @@ fn compute_sections_body(
         }
         let has_theme_bar = !searching && items.contains(&Setting::ThemeStudio);
         #[cfg(not(target_arch = "wasm32"))]
-        let has_sync_folders = !searching && items.contains(&Setting::SyncAddFolder);
+        let has_sync_folders =
+            !searching && items.contains(&Setting::Desktop(super::DesktopSetting::SyncAddFolder));
         if has_theme_bar {
             theme_bar = themes::compute(
                 x,

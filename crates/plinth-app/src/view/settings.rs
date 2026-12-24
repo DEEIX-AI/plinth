@@ -926,16 +926,18 @@ fn draw_row_description(
                     }
                 },
                 #[cfg(not(target_arch = "wasm32"))]
-                Setting::ShellCommand => match crate::shell_command::placement() {
-                    Some(placement) if crate::shell_command::is_installed(&placement) => {
-                        t!("settings-shell-command-installed")
+                Setting::Desktop(crate::layout::DesktopSetting::ShellCommand) => {
+                    match crate::shell_command::placement() {
+                        Some(placement) if crate::shell_command::is_installed(&placement) => {
+                            t!("settings-shell-command-installed")
+                        }
+                        Some(_) => t!("settings-shell-command-desc"),
+                        None if cfg!(target_os = "macos") => {
+                            t!("settings-shell-command-unbundled")
+                        }
+                        None => t!("settings-shell-command-managed"),
                     }
-                    Some(_) => t!("settings-shell-command-desc"),
-                    None if cfg!(target_os = "macos") => {
-                        t!("settings-shell-command-unbundled")
-                    }
-                    None => t!("settings-shell-command-managed"),
-                },
+                }
                 _ => setting
                     .description(app.extensions_enabled())
                     .unwrap_or_default(),
@@ -1072,7 +1074,7 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             t!("settings-spell-dict-placeholder"),
         ),
         #[cfg(not(target_arch = "wasm32"))]
-        Setting::ExportPandocPath => (
+        Setting::Desktop(crate::layout::DesktopSetting::ExportPandocPath) => (
             app.config.export_pandoc_path.clone(),
             t!("settings-export-pandoc-placeholder"),
         ),

@@ -25,6 +25,8 @@ pub(crate) mod theme_studio;
 pub(crate) mod themes;
 
 pub use about::*;
+#[cfg(not(target_arch = "wasm32"))]
+pub use catalog::DesktopSetting;
 #[allow(
     unused_imports,
     reason = "re-exports shared types to layout submodules"

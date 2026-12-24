@@ -272,7 +272,7 @@ impl SettingsPage {
             export_group(t!("settings-section-export-defaults"), {
                 let mut items = vec![Setting::ExportPreset, Setting::ExportAfterAction];
                 #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
-                items.push(Setting::ExportPresetsFile);
+                items.push(Setting::Desktop(super::DesktopSetting::ExportPresetsFile));
                 items.push(Setting::ExportPresetsManager);
                 items
             }),
@@ -297,7 +297,7 @@ impl SettingsPage {
         #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
         sections.push(export_group(
             t!("settings-section-external-tools"),
-            vec![Setting::ExportPandocPath],
+            vec![Setting::Desktop(super::DesktopSetting::ExportPandocPath)],
         ));
         sections
     }
@@ -339,7 +339,7 @@ fn general_sections(macos: bool) -> Vec<Section> {
         if macos {
             os.extend([Setting::DefaultMarkdownApp, Setting::QuickLook]);
         }
-        os.push(Setting::ShellCommand);
+        os.push(Setting::Desktop(super::DesktopSetting::ShellCommand));
         if macos {
             os.push(Setting::FinderService);
         }
@@ -418,7 +418,10 @@ fn appearance_sections(macos: bool) -> Vec<Section> {
         #[cfg(not(target_arch = "wasm32"))]
         beta_group(
             t!("settings-section-theme-files"),
-            vec![Setting::InstallTheme, Setting::ThemesDirectory],
+            vec![
+                Setting::Desktop(super::DesktopSetting::InstallTheme),
+                Setting::Desktop(super::DesktopSetting::ThemesDirectory),
+            ],
         ),
     ]
 }
@@ -598,13 +601,13 @@ fn files_sections() -> Vec<Section> {
                 Setting::SaveOnSwitch,
                 Setting::FileSwitch(FileSwitch::HotExit),
                 #[cfg(not(target_arch = "wasm32"))]
-                Setting::DiscardedDraftsFolder,
+                Setting::Desktop(super::DesktopSetting::DiscardedDraftsFolder),
                 #[cfg(not(target_arch = "wasm32"))]
-                Setting::FileRecoveryFolder,
+                Setting::Desktop(super::DesktopSetting::FileRecoveryFolder),
                 #[cfg(not(target_arch = "wasm32"))]
-                Setting::SyncRecoveryFolder,
+                Setting::Desktop(super::DesktopSetting::SyncRecoveryFolder),
                 #[cfg(not(target_arch = "wasm32"))]
-                Setting::CleanRecoveryCopies,
+                Setting::Desktop(super::DesktopSetting::CleanRecoveryCopies),
             ],
         ),
         beta_group(
@@ -646,10 +649,10 @@ fn workspaces_sections(macos: bool) -> Vec<Section> {
     let mut folder_items = Vec::new();
     #[cfg(not(target_arch = "wasm32"))]
     {
-        folder_items.push(Setting::WorkspaceNewManaged);
-        folder_items.push(Setting::SyncAddFolder);
+        folder_items.push(Setting::Desktop(super::DesktopSetting::WorkspaceNewManaged));
+        folder_items.push(Setting::Desktop(super::DesktopSetting::SyncAddFolder));
         if macos || cfg!(windows) {
-            folder_items.push(Setting::SyncAddICloudFolder);
+            folder_items.push(Setting::Desktop(super::DesktopSetting::SyncAddICloudFolder));
         }
     }
     folder_items.push(Setting::WorkspaceConfig);
@@ -687,8 +690,8 @@ fn workspaces_sections(macos: bool) -> Vec<Section> {
     sections.push(group(
         t!("settings-section-sync-status"),
         vec![
-            Setting::SyncNow,
-            Setting::SyncProfilesFile,
+            Setting::Desktop(super::DesktopSetting::SyncNow),
+            Setting::Desktop(super::DesktopSetting::SyncProfilesFile),
             Setting::SyncProfileForm,
         ],
     ));

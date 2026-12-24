@@ -2,7 +2,7 @@
 
 use super::{App, SettingsButtonSpec};
 use crate::app::{DesktopPick, Pick};
-use crate::layout::Setting;
+use crate::layout::{DesktopSetting, Setting};
 use crate::ui::widgets::ButtonKind;
 use plinth_i18n::t;
 
@@ -19,10 +19,14 @@ impl App {
             })
         };
         match setting {
-            Setting::ThemesDirectory => normal(t!("settings-themes-open"), true),
-            Setting::InstallTheme => normal(t!("settings-install-theme"), true),
+            Setting::Desktop(DesktopSetting::ThemesDirectory) => {
+                normal(t!("settings-themes-open"), true)
+            }
+            Setting::Desktop(DesktopSetting::InstallTheme) => {
+                normal(t!("settings-install-theme"), true)
+            }
             Setting::ExtensionsDirectory => normal(t!("settings-extensions-open-dir"), true),
-            Setting::ShellCommand => {
+            Setting::Desktop(DesktopSetting::ShellCommand) => {
                 let (label, enabled) = match crate::shell_command::placement() {
                     Some(placement) => {
                         if crate::shell_command::is_installed(&placement) {
@@ -36,22 +40,32 @@ impl App {
                 };
                 normal(label, enabled)
             }
-            Setting::WorkspaceNewManaged => normal(t!("settings-workspace-new-managed-btn"), true),
-            Setting::SyncAddICloudFolder => normal(t!("settings-sync-add-icloud-btn"), true),
-            Setting::SyncAddFolder => normal(t!("settings-sync-add-folder-btn"), true),
-            Setting::SyncNow => normal(t!("settings-sync-now-btn"), true),
-            Setting::SyncProfilesFile => normal(t!("settings-sync-profiles-file-btn"), true),
-            Setting::DiscardedDraftsFolder => {
+            Setting::Desktop(DesktopSetting::WorkspaceNewManaged) => {
+                normal(t!("settings-workspace-new-managed-btn"), true)
+            }
+            Setting::Desktop(DesktopSetting::SyncAddICloudFolder) => {
+                normal(t!("settings-sync-add-icloud-btn"), true)
+            }
+            Setting::Desktop(DesktopSetting::SyncAddFolder) => {
+                normal(t!("settings-sync-add-folder-btn"), true)
+            }
+            Setting::Desktop(DesktopSetting::SyncNow) => normal(t!("settings-sync-now-btn"), true),
+            Setting::Desktop(DesktopSetting::SyncProfilesFile) => {
+                normal(t!("settings-sync-profiles-file-btn"), true)
+            }
+            Setting::Desktop(DesktopSetting::DiscardedDraftsFolder) => {
                 normal(t!("settings-discarded-drafts-folder-btn"), true)
             }
-            Setting::FileRecoveryFolder | Setting::SyncRecoveryFolder => {
-                normal(t!("settings-open-recovery"), true)
-            }
-            Setting::CleanRecoveryCopies => normal(
+            Setting::Desktop(
+                DesktopSetting::FileRecoveryFolder | DesktopSetting::SyncRecoveryFolder,
+            ) => normal(t!("settings-open-recovery"), true),
+            Setting::Desktop(DesktopSetting::CleanRecoveryCopies) => normal(
                 t!("settings-review-recovery"),
                 !self.tasks.cleaning_recovery && !self.tasks.syncing,
             ),
-            Setting::ExportPresetsFile => normal(t!("settings-export-presets-file-btn"), true),
+            Setting::Desktop(DesktopSetting::ExportPresetsFile) => {
+                normal(t!("settings-export-presets-file-btn"), true)
+            }
             Setting::OpenLogsDirectory => normal(
                 t!("settings-open-logs-dir-btn"),
                 plinth_config::files::logs_dir().is_some(),
@@ -62,7 +76,7 @@ impl App {
 
     pub(super) fn desktop_settings_open_menu(&mut self, setting: Setting) -> bool {
         match setting {
-            Setting::ThemesDirectory => {
+            Setting::Desktop(DesktopSetting::ThemesDirectory) => {
                 self.settings.selected = setting;
                 let result = self
                     .themes
@@ -72,7 +86,7 @@ impl App {
                     self.flash(t!("settings-link-open-failed", error = error.to_string()));
                 }
             }
-            Setting::InstallTheme => {
+            Setting::Desktop(DesktopSetting::InstallTheme) => {
                 self.settings.selected = setting;
                 if self.extensions_enabled() {
                     use crate::app::{AlertButton, ThemeEvent, ThemeInstallSource};
@@ -112,49 +126,51 @@ impl App {
                     }
                 }
             }
-            Setting::WorkspaceNewManaged => {
+            Setting::Desktop(DesktopSetting::WorkspaceNewManaged) => {
                 self.settings.selected = setting;
                 self.create_managed_workspace();
             }
-            Setting::SyncAddICloudFolder => {
+            Setting::Desktop(DesktopSetting::SyncAddICloudFolder) => {
                 self.settings.selected = setting;
                 self.add_icloud_sync_folder();
             }
-            Setting::SyncAddFolder => {
+            Setting::Desktop(DesktopSetting::SyncAddFolder) => {
                 self.settings.selected = setting;
                 self.pick(Pick::Desktop(DesktopPick::AddSyncFolder));
             }
-            Setting::SyncNow => {
+            Setting::Desktop(DesktopSetting::SyncNow) => {
                 self.settings.selected = setting;
                 self.sync_active_workspace();
             }
-            Setting::SyncProfilesFile => {
+            Setting::Desktop(DesktopSetting::SyncProfilesFile) => {
                 self.settings.selected = setting;
                 self.open_sync_profiles_file();
             }
-            Setting::DiscardedDraftsFolder => {
+            Setting::Desktop(DesktopSetting::DiscardedDraftsFolder) => {
                 self.settings.selected = setting;
                 self.open_discarded_drafts_dir();
             }
-            Setting::FileRecoveryFolder
-            | Setting::SyncRecoveryFolder
-            | Setting::CleanRecoveryCopies => {
+            Setting::Desktop(
+                desktop @ (DesktopSetting::FileRecoveryFolder
+                | DesktopSetting::SyncRecoveryFolder
+                | DesktopSetting::CleanRecoveryCopies),
+            ) => {
                 self.settings.selected = setting;
-                match setting {
-                    Setting::FileRecoveryFolder => {
+                match desktop {
+                    DesktopSetting::FileRecoveryFolder => {
                         self.open_recovery_folder(plinth_config::files::FILE_RECOVERY)
                     }
-                    Setting::SyncRecoveryFolder => {
+                    DesktopSetting::SyncRecoveryFolder => {
                         self.open_recovery_folder(plinth_config::files::SYNC_RECOVERY)
                     }
                     _ => self.scan_recovery(),
                 }
             }
-            Setting::ExportPresetsFile => {
+            Setting::Desktop(DesktopSetting::ExportPresetsFile) => {
                 self.settings.selected = setting;
                 self.open_export_presets_file();
             }
-            Setting::ShellCommand => {
+            Setting::Desktop(DesktopSetting::ShellCommand) => {
                 self.settings.selected = setting;
                 if let Some(placement) = crate::shell_command::placement() {
                     if crate::shell_command::is_installed(&placement) {

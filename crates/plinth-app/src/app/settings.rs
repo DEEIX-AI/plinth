@@ -571,7 +571,7 @@ impl App {
                 None
             }
             #[cfg(not(target_arch = "wasm32"))]
-            SettingsPart::Action(Setting::ShellCommand)
+            SettingsPart::Action(Setting::Desktop(crate::layout::DesktopSetting::ShellCommand))
                 if crate::shell_command::placement().is_none() =>
             {
                 None

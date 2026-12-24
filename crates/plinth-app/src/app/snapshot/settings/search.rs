@@ -67,7 +67,10 @@ fn beta_badges_follow_pages_and_sections_in_search() {
             Setting::QuickFont(crate::layout::QuickFont::BodyLatin),
             false,
         ),
-        (Setting::InstallTheme, true),
+        (
+            Setting::Desktop(crate::layout::DesktopSetting::InstallTheme),
+            true,
+        ),
         (Setting::MarkdownFontSize, false),
         (Setting::DefaultLineEnding, true),
         (Setting::ConfirmDelete, false),
@@ -135,8 +138,12 @@ fn search_finds_settings_on_every_page() {
     let (rows, titles) = listed(&app);
     assert!(
         rows.contains(&Setting::Theme)
-            && rows.contains(&Setting::InstallTheme)
-            && rows.contains(&Setting::ThemesDirectory)
+            && rows.contains(&Setting::Desktop(
+                crate::layout::DesktopSetting::InstallTheme
+            ))
+            && rows.contains(&Setting::Desktop(
+                crate::layout::DesktopSetting::ThemesDirectory
+            ))
     );
     assert!(titles.iter().any(|title| title == "外观 › 主题"));
 

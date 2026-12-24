@@ -624,7 +624,9 @@ fn discarding_dirty_drafts_archives_snapshots_and_renders_settings_entry() {
         paint(&mut app);
         assert!(
             app.settings_layout()
-                .row(Setting::DiscardedDraftsFolder)
+                .row(Setting::Desktop(
+                    crate::layout::DesktopSetting::DiscardedDraftsFolder,
+                ))
                 .is_some()
         );
     }
