@@ -31,7 +31,7 @@ pub(super) fn draw_project_header(app: &mut App, frame: &mut Frame<'_>) {
         .or(app.hits.tree_more.map(|more| more.x))
         .map_or(header.right() - 8.0, |x| x - 4.0);
 
-    draw_context_bar(app, frame, &bar, right);
+    app.hits.project = draw_context_bar(app, frame, &bar, right);
     draw_tree_tools(app, frame);
 }
 
@@ -78,14 +78,13 @@ impl ContextBar {
     }
 }
 
-/// 在第二行左边绘制上下文栏（[`ContextBar`]），右边不超过 `right`；记下项目按钮的位置
-/// （`project_hit`）。
+/// 在第二行左边绘制上下文栏（[`ContextBar`]），右边不超过 `right`；返回项目按钮的命中矩形。
 pub(in crate::view::workspace) fn draw_context_bar(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     bar: &ContextBar,
     right: f32,
-) {
+) -> Rect {
     let p = &app.palette;
     let header = app.layout.sidebar_header;
     let clip = header.intersect(app.layout.sidebar);
@@ -133,7 +132,7 @@ pub(in crate::view::workspace) fn draw_context_bar(
     let x = ui_text(frame, app, name_x, header, &name, color, clip);
     let arrow = (x + 9.0, icon_center_y(app, header, app.fonts.ui));
     icons::chevron(frame, arrow, 6.5, Direction::Down, p.text_muted, clip);
-    app.hits.project = hit.intersect(clip);
+    hit.intersect(clip)
 }
 
 /// 绘制项目名前面的徽章：圆角方块内是 [`crate::theme::ProjectBadge::initials`]；窗口中有附加的

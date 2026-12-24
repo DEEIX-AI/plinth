@@ -158,7 +158,7 @@ fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
     workspace::doc_chrome::draw_view_header(app, frame, front);
     match draw_editor(app, frame) {
         editor::PaneView::Drawn => {}
-        editor::PaneView::Start => workspace::start::draw(app, frame),
+        editor::PaneView::Start => app.hits.start = workspace::start::draw(app, frame),
         editor::PaneView::Diff(index) => diff::draw_diff(app, frame, index),
     }
     editor::draw_split(app, frame);
@@ -253,7 +253,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         app.hits.clear();
         app.begin_scrollbars();
         settings::draw_window(app, frame);
-        draw_notices(app, frame);
+        app.hits.notice = draw_notices(app, frame);
         if app.overlays.form_dialog.is_some() {
             dialog::draw(app, frame);
         }
@@ -457,7 +457,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.conflict_card = draw_conflict(app, frame);
     app.hits.deleted_card = draw_deleted(app, frame);
     if !app.settings.open {
-        draw_notices(app, frame);
+        app.hits.notice = draw_notices(app, frame);
     }
 
     if let Some(layer) = languages {
@@ -472,7 +472,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if app.settings.open {
         app.overlays.tooltip.link.take();
         settings::draw(app, frame);
-        draw_notices(app, frame);
+        app.hits.notice = draw_notices(app, frame);
     } else if app.settings.motion.is_some() {
         settings::draw(app, frame);
     }
@@ -513,14 +513,18 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 }
 
 /// 绘制正在显示或淡出的右上角提示条，并记录卡片与按钮的命中区域。
-fn draw_notices(app: &mut App, frame: &mut Frame<'_>) {
-    app.hits.notice = match app.notice.text.as_deref() {
+fn draw_notices(
+    app: &App,
+    frame: &mut Frame<'_>,
+) -> plinth_cpui::HitMap<crate::app::hits::NoticeHit> {
+    let hits = match app.notice.text.as_deref() {
         Some(message) => draw_live_notice(app, frame, message),
         None => plinth_cpui::HitMap::new(),
     };
     if let Some(ghost) = &app.notice.leaving {
         draw_notice_ghost(app, frame, ghost);
     }
+    hits
 }
 
 /// 绘制已打开的窗口内菜单和提示框；提示框覆盖在菜单之上。

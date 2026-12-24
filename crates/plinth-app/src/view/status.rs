@@ -943,7 +943,11 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let left = Rect::new(bar.x, bar.y, (right - 16.0 - bar.x).max(0.0), bar.h);
     let mut x = bar.x + 14.0;
     if doc.is_some() {
-        x = draw_crumbs(app, frame, left, left.w / 2.0) + 24.0;
+        let key_path = app.key_path();
+        let (crumb_x, crumb_hits) =
+            draw_crumbs(app, frame, left, left.w / 2.0, key_path.as_deref());
+        x = crumb_x + 24.0;
+        app.hits.crumbs = crumb_hits;
     }
 
     // 消息放不下时从中间截短；可用宽度不超过 60 逻辑像素时不显示。
@@ -960,9 +964,15 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.status = status_hits;
 }
 
-/// Draw the current path in its own row and register its clickable segments.
-pub(super) fn draw_crumbs(app: &mut App, frame: &mut Frame<'_>, bar: Rect, path_width: f32) -> f32 {
-    let p = &app.palette.clone();
+/// Draw the current path in its own row and return the ending x coordinate and hit targets.
+pub(super) fn draw_crumbs(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    path_width: f32,
+    key_path: Option<&str>,
+) -> (f32, Vec<(Rect, usize)>) {
+    let p = &app.palette;
     let mut x = bar.x + 14.0;
     let mut hits = Vec::new();
     let crumbs = app.crumbs();
@@ -1008,7 +1018,7 @@ pub(super) fn draw_crumbs(app: &mut App, frame: &mut Frame<'_>, bar: Rect, path_
         x = ui_text_small(frame, app, x, bar, &name, color, bar);
     }
 
-    if let Some(path) = app.key_path() {
+    if let Some(path) = key_path {
         let arrow = (
             x + CRUMB_GAP / 2.0,
             icon_center_y(app, bar, app.fonts.ui_small),
@@ -1016,9 +1026,8 @@ pub(super) fn draw_crumbs(app: &mut App, frame: &mut Frame<'_>, bar: Rect, path_
         icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, bar);
         x += CRUMB_GAP;
         let room = (bar.right() - x).max(0.0);
-        let path = ellipsize(frame, &path, app.fonts.ui_small, room);
+        let path = ellipsize(frame, path, app.fonts.ui_small, room);
         x = ui_text_small(frame, app, x, bar, &path, p.text_muted, bar);
     }
-    app.hits.crumbs = hits;
-    x
+    (x, hits)
 }

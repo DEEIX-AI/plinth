@@ -47,12 +47,13 @@ fn actions() -> [(StartAction, Action, &'static str); 4] {
 }
 
 /// 只预留一行最近项目的高度，展开和折叠时上方按钮不移动。
-pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
+pub(in crate::view) fn draw(app: &App, frame: &mut Frame<'_>) -> Vec<(Rect, StartAction)> {
     let editor = app.layout.editor;
     let width = (editor.w - 40.0).clamp(0.0, WIDTH);
     if width == 0.0 {
-        return;
+        return Vec::new();
     }
+    let mut hits = Vec::new();
     let compact = editor.h < 350.0;
     let row_h = if compact { 28.0 } else { 34.0 };
     let quick_h = row_h + 6.0;
@@ -118,7 +119,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             let w = if right - text_x >= w + 74.0 { w } else { 26.0 };
             let button = Rect::new(right - w, row.y + (row.h - 24.0) / 2.0, w, 24.0);
             crate::view::status::draw_update_entry(app, frame, button, update);
-            app.hits.start.push((button, StartAction::Update(update)));
+            hits.push((button, StartAction::Update(update)));
             right -= w + 12.0;
         } else if let Some(shortcut) = keymap::shortcut(key) {
             let key_width = frame.measure(FontKind::Ui, app.fonts.ui_small, &shortcut) + 14.0;
@@ -135,15 +136,24 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         }
         let title = ellipsize(frame, label, app.fonts.ui, (right - text_x).max(0.0));
         ui_text(frame, app, text_x, row, &title, p.text, editor);
-        app.hits.start.push((row.intersect(editor), action));
+        hits.push((row.intersect(editor), action));
         y = row.bottom() + if quick { gap } else { 0.0 };
     }
     if show_recent {
-        draw_recent(app, frame, x, y + gap, width, editor);
+        draw_recent(app, frame, x, y + gap, width, editor, &mut hits);
     }
+    hits
 }
 
-fn draw_recent(app: &mut App, frame: &mut Frame<'_>, x: f32, mut y: f32, w: f32, editor: Rect) {
+fn draw_recent(
+    app: &App,
+    frame: &mut Frame<'_>,
+    x: f32,
+    mut y: f32,
+    w: f32,
+    editor: Rect,
+    out: &mut Vec<(Rect, StartAction)>,
+) {
     let p = &app.palette;
     let expanded = app.history.start_recent_expanded;
     let heading = Rect::new(x, y, w, SECTION_TITLE);
@@ -174,9 +184,7 @@ fn draw_recent(app: &mut App, frame: &mut Frame<'_>, x: f32, mut y: f32, w: f32,
         ink,
         editor,
     );
-    app.hits
-        .start
-        .push((heading.intersect(editor), StartAction::ToggleRecent));
+    out.push((heading.intersect(editor), StartAction::ToggleRecent));
     if !expanded {
         return;
     }
@@ -254,7 +262,7 @@ fn draw_recent(app: &mut App, frame: &mut Frame<'_>, x: f32, mut y: f32, w: f32,
         hits.push((row, open));
         y += RECENT_ROW;
     }
-    app.hits.start.extend(hits);
+    out.extend(hits);
 }
 
 pub(in crate::view) fn draw_app_icon(frame: &mut Frame<'_>, tile: Rect, clip: Rect) {

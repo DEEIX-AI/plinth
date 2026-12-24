@@ -8,32 +8,37 @@ use super::*;
 ///
 /// 第一个按钮是主要操作，可以没有按钮；编辑区高度不足 200 逻辑像素时不绘制图标。
 pub(super) fn draw_placeholder(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     message: String,
     actions: &[(PlaceholderAction, &str)],
-) {
-    draw_page(app, frame, &message, &message, actions, None);
+) -> Vec<(Rect, PlaceholderAction)> {
+    draw_page(app, frame, &message, &message, actions, None)
 }
 
 /// 绘制正在读取的说明页：文件名 `name`、读了百分之几，下面是读了 `fraction`（0 到 1）的进度条。
-pub(super) fn draw_reading(app: &mut App, frame: &mut Frame<'_>, name: &str, fraction: f32) {
+pub(super) fn draw_reading(
+    app: &App,
+    frame: &mut Frame<'_>,
+    name: &str,
+    fraction: f32,
+) -> Vec<(Rect, PlaceholderAction)> {
     let percent = (fraction * 100.0) as u32;
     let message = t!("editor-reading-progress", name = name, percent = percent);
     // 按 100% 时的宽度居中，百分数变化时文字不左右移动。
     let widest = t!("editor-reading-progress", name = name, percent = 100);
-    draw_page(app, frame, &message, &widest, &[], Some(fraction));
+    draw_page(app, frame, &message, &widest, &[], Some(fraction))
 }
 
 /// 说明页的布局：`anchor` 是决定原因居中位置的文字，`bar` 是进度条读了多少。
 fn draw_page(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     message: &str,
     anchor: &str,
     actions: &[(PlaceholderAction, &str)],
     bar: Option<f32>,
-) {
+) -> Vec<(Rect, PlaceholderAction)> {
     // 图标、原因与按钮的尺寸及间距（逻辑像素）。
     const ICON: (f32, f32) = (30.0, 38.0);
     const MESSAGE_H: f32 = 20.0;
@@ -125,7 +130,7 @@ fn draw_page(
         x = rect.right() + GAP;
     }
 
-    app.hits.placeholder = hits;
+    hits
 }
 
 /// 绘制打开了目录但没有标签时的欢迎页：几条常用操作，前面是图标，快捷键放在圆角键帽里。
