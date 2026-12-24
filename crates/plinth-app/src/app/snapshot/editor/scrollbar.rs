@@ -31,3 +31,25 @@ fn shift_turns_only_mouse_wheel_scrolling_sideways() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn offscreen_scrollbar_holds_until_tick_clears_it() {
+    let dir = sample_folder("scrollbar-hold-offscreen");
+    let content: String = (0..200).map(|i| format!("line {i}\n")).collect();
+    let path = dir.join("long.txt");
+    std::fs::write(&path, content).unwrap();
+
+    let mut app = app_with(&path, false);
+    let area = app.layout.editor;
+    let initial = app.scrollbar_look(ScrollArea::Editor, 1, 0.0, Some(area));
+    assert_eq!(initial.opacity, 0.0);
+
+    let scrolled = app.scrollbar_look(ScrollArea::Editor, 1, 10.0, Some(area));
+    assert_eq!(scrolled.opacity, 1.0);
+
+    app.scrollbar_tick(web_time::Instant::now() + web_time::Duration::from_secs(2));
+    let hidden = app.scrollbar_look(ScrollArea::Editor, 1, 10.0, Some(area));
+    assert_eq!(hidden.opacity, 0.0);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
