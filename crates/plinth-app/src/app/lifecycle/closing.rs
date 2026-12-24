@@ -386,7 +386,9 @@ impl App {
             },
         ];
         let shown = self.show_alert(&message, &detail, buttons, None, move |index, _| {
-            Some(UserEvent::SaveChoice(SaveChoice::from_index(index)))
+            Some(UserEvent::Disk(crate::app::DiskEvent::SaveChoice(
+                SaveChoice::from_index(index),
+            )))
         });
         // 窗口上已有其他面板，提示框没有弹出：放弃这次询问，不关闭任何内容。
         if !shown {

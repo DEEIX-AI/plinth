@@ -39,8 +39,10 @@ use animation::{
     TREE_ANIMATION,
 };
 pub(crate) use diff::{DIFF_TEXT_PAD, DiffParts, DiffTarget, HunkKind, diff_parts};
+#[cfg(test)]
+pub use editor::conflict::OverwriteChoice;
 pub(crate) use editor::conflict::ReviewState;
-pub use editor::conflict::{ConflictAction, DeletedAction, OverwriteChoice};
+pub use editor::conflict::{ConflictAction, DeletedAction};
 pub use editor::editing::BraceKey;
 pub use editor::folding::FoldMotion;
 pub(crate) use editor::folding::fold_column;
@@ -282,7 +284,9 @@ impl From<BackgroundJob> for UserEvent {
     }
 }
 
+pub use editor::conflict::DiskEvent;
 pub use settings::UpdateEvent;
+pub use workspace::folders::WorkspaceTransferEvent;
 
 /// 后台线程和系统回调（面板、菜单、提示框）送回事件循环的事件。
 #[derive(Debug)]
@@ -382,38 +386,22 @@ pub enum UserEvent {
     Export(ExportEvent),
     /// 重命名确认框中确认了跨笔记内部链接改写计划。
     ApplyLinkRewrites(Box<crate::app::workspace::link_rewrite::LinkRewritePlan>),
-    /// 「要保存修改吗」提示框中的一个按钮被点击。
-    SaveChoice(SaveChoice),
+    /// Disk-conflict, save-choice, and file-reload events.
+    Disk(DiskEvent),
+    /// Drag-and-drop, move, paste, and copy completion events.
+    WorkspaceTransfer(WorkspaceTransferEvent),
     /// 状态栏路径的目录菜单中选中了一个文件。
     #[cfg_attr(
         not(target_os = "macos"),
         allow(dead_code, reason = "called only on macOS")
     )]
     FolderItem(PathBuf),
-    /// 文件树拖动后确认了「移动」。
-    Move {
-        /// 待移动的路径列表。
-        paths: Vec<PathBuf>,
-        /// 目标目录。
-        dir: PathBuf,
-        /// 是否继续询问。
-        ask: AskAgain,
-    },
     /// 「要在哪里打开」提示框中做了选择。
     OpenFolderIn {
         /// 目标目录。
         path: PathBuf,
         /// 打开所在窗口。
         open_in: OpenIn,
-        /// 是否继续询问。
-        ask: AskAgain,
-    },
-    /// 向正文拖入普通文件询问框中做了选择。
-    DropFileChoice {
-        /// 拖入的文件路径。
-        path: PathBuf,
-        /// 处理方式。
-        action: DroppedFileAction,
         /// 是否继续询问。
         ask: AskAgain,
     },
@@ -444,19 +432,8 @@ pub enum UserEvent {
         allow(dead_code, reason = "called only on macOS")
     )]
     NewWindow,
-    /// 保存磁盘上已被修改的文档时，提示框上选择了是否覆盖。
-    Overwrite(Arc<plinth_editor::SaveConfirmation>, OverwriteChoice),
-    /// 确认重建已从磁盘删除的文件。
-    RecreateDeleted(Arc<plinth_editor::SaveConfirmation>),
-    /// 用户确认放弃未保存的修改，按指定编码重新打开文档。
-    ReopenEncoding(DocumentId, plinth_editor::Encoding),
     /// 后台完成了一张图片的解码，或一个 SVG 的绘制。
     ImageReady,
-    /// 粘贴到文件树中的文件已在后台复制完成：复制好的新路径、失败的原因（没有失败时为 `None`），
-    /// 以及这次复制。
-    Pasted(Vec<PathBuf>, Option<String>, Arc<plinth_editor::Copying>),
-    /// 拖进文件树的文件和目录已在后台复制完成：各个副本的路径、复制失败的说明，以及这次复制。
-    Copied(Vec<PathBuf>, Vec<String>, Arc<plinth_editor::Copying>),
     /// 窗口已关闭时点击了程序坞中的图标（macOS）：重新显示窗口。
     #[cfg_attr(
         not(target_os = "macos"),
@@ -482,21 +459,7 @@ pub enum UserEvent {
         /// 是否继续询问。
         ask: AskAgain,
     },
-    /// 拖放结束后询问拖入的目录怎样处理：目录，以及落在文件树上时的目标目录。
-    FolderDropAsk(PathBuf, Option<PathBuf>),
-    /// 对拖入目录的询问的答复：目录、文件树上的目标目录、是否加为附加目录（否则按落点处理）、
-    /// 是否记住这个选择。
-    FolderDropped {
-        /// 拖入的目录。
-        path: PathBuf,
-        /// 文件树上的目标目录。
-        into: Option<PathBuf>,
-        /// 处理方式。
-        action: DroppedFolderAction,
-        /// 是否继续询问。
-        ask: AskAgain,
-    },
-    ReloadFiles(Vec<(DocumentId, u64)>),
+    /// 后台已检查或重读被其他程序修改的文件。
     CopiedImage(Result<plinth_preview::image::Pixels, String>),
     #[cfg(not(target_arch = "wasm32"))]
     CopiedFolderPrompt(plinth_editor::FolderPrompt),

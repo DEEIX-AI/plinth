@@ -262,11 +262,13 @@ impl App {
                 1 => DroppedFileAction::Open,
                 _ => return None,
             };
-            Some(UserEvent::DropFileChoice {
-                path: target.clone(),
-                action,
-                ask: AskAgain::from_dont_ask(never),
-            })
+            Some(UserEvent::WorkspaceTransfer(
+                crate::app::WorkspaceTransferEvent::DropFileChoice {
+                    path: target.clone(),
+                    action,
+                    ask: AskAgain::from_dont_ask(never),
+                },
+            ))
         });
     }
 

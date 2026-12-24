@@ -1,7 +1,5 @@
 //! 事件循环：处理窗口事件和后台送回的事件，并安排下一次唤醒。
 
-use plinth_i18n::t;
-
 #[cfg(not(target_arch = "wasm32"))]
 use super::placement::{
     DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, place, screens, window_position,
@@ -618,7 +616,8 @@ impl App {
             UserEvent::LanguageInstalled(result) => self.finish_language_install(result),
             UserEvent::Background(job) => self.finished(job),
             UserEvent::Rediffed => self.poll_rediffs(),
-            UserEvent::ReloadFiles(files) => self.reload_files(files),
+            UserEvent::Disk(event) => self.handle_disk_event(event),
+            UserEvent::WorkspaceTransfer(event) => self.handle_workspace_transfer_event(event),
             UserEvent::CopiedImage(pixels) => self.finish_copy_image(pixels),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::CopiedFolderPrompt(prompt) => self.finish_folder_prompt(prompt),
@@ -633,39 +632,8 @@ impl App {
             UserEvent::CloseConfirmed { decision, ask } => {
                 self.close_confirmed(decision, ask);
             }
-            UserEvent::FolderDropAsk(path, into) => self.ask_folder_drop(&path, into),
-            UserEvent::FolderDropped {
-                path,
-                into,
-                action,
-                ask,
-            } => {
-                self.folder_drop_chosen(&path, into, action, ask);
-            }
             UserEvent::Indexed => self.picker_indexed(),
             UserEvent::QuitRequested => self.ask_quit(),
-            UserEvent::SaveChoice(choice) => self.answer_save_prompt(choice),
-            UserEvent::Overwrite(confirmation, choice) => {
-                let id = confirmation.id;
-                if self
-                    .editor
-                    .document(id)
-                    .is_some_and(|doc| confirmation.matches(doc))
-                {
-                    self.answer_overwrite(id, choice);
-                } else if matches!(choice, OverwriteChoice::Overwrite) {
-                    self.notify(NoticeKind::Warning, t!("editor-disk-conflict-review-again"));
-                }
-            }
-            UserEvent::RecreateDeleted(confirmation) => {
-                if self
-                    .editor
-                    .document(confirmation.id)
-                    .is_some_and(|doc| doc.is_deleted_on_disk() && confirmation.matches(doc))
-                {
-                    self.recreate_deleted(confirmation.id);
-                }
-            }
             UserEvent::FolderItem(path) => self.open_path(&path),
             UserEvent::NewWindow => self.new_window(None),
             // 应用层在将事件分发给窗口之前已处理。
@@ -674,19 +642,8 @@ impl App {
             }
             UserEvent::Opened(_) => {}
             UserEvent::Update(event) => self.handle_update_event(event),
-            UserEvent::Move { paths, dir, ask } => {
-                self.confirm_move(&paths, &dir, ask.suppress_future());
-            }
             UserEvent::OpenFolderIn { path, open_in, ask } => {
                 self.open_folder_in(&path, open_in, ask);
-            }
-            UserEvent::Pasted(done, failure, copying) => {
-                self.copy_finished(&copying);
-                self.pasted_into_tree(done, failure);
-            }
-            UserEvent::Copied(copies, failures, copying) => {
-                self.copy_finished(&copying);
-                self.copied_into_tree(copies, failures);
             }
             UserEvent::Reopen => self.reopen_window(),
             #[cfg(target_os = "macos")]
@@ -726,11 +683,7 @@ impl App {
             UserEvent::Export(event) => self.handle_export_event(event),
             UserEvent::Delete(event) => self.handle_delete_event(event),
             UserEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
-            UserEvent::DropFileChoice { path, action, ask } => {
-                self.finish_drop_file_choice(&path, action, ask);
-            }
             UserEvent::StdinRead => self.poll_stdin(),
-            UserEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::SyncDone(outcome) => self.finish_sync_workspace(*outcome),
             #[cfg(not(target_arch = "wasm32"))]

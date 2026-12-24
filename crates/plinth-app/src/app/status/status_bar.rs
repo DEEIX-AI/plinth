@@ -257,7 +257,9 @@ impl App {
             let detail = t!("workspace-reopen-confirm-detail");
             let button = t!("workspace-reopen-discard");
             self.show_confirm(message, detail, button, move |ok| {
-                ok.then_some(UserEvent::ReopenEncoding(id, encoding))
+                ok.then_some(UserEvent::Disk(crate::app::DiskEvent::ReopenEncoding(
+                    id, encoding,
+                )))
             });
             return;
         }

@@ -566,7 +566,11 @@ impl App {
             }
             (copies, failures)
         };
-        let done = |(copies, failures), copying| UserEvent::Copied(copies, failures, copying);
+        let done = |(copies, failures), copying| {
+            UserEvent::WorkspaceTransfer(crate::app::WorkspaceTransferEvent::Copied(
+                copies, failures, copying,
+            ))
+        };
         if let Some((copies, failures)) = self.spawn_copy(copy, done) {
             self.copied_into_tree(copies, failures);
         }
@@ -625,10 +629,12 @@ impl App {
             ];
             let asked = Some((t!("workspace-tree-dont-ask"), false));
             self.show_alert(&message, "", buttons, asked, move |index, never| {
-                (index == 0).then(|| UserEvent::Move {
-                    paths: paths.clone(),
-                    dir: dir.clone(),
-                    ask: AskAgain::from_dont_ask(never),
+                (index == 0).then(|| {
+                    UserEvent::WorkspaceTransfer(crate::app::WorkspaceTransferEvent::Move {
+                        paths: paths.clone(),
+                        dir: dir.clone(),
+                        ask: AskAgain::from_dont_ask(never),
+                    })
                 })
             });
             return;
