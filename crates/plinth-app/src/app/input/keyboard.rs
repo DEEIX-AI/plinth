@@ -1196,7 +1196,7 @@ impl App {
         };
 
         if cmd
-            && let Some(action) = keymap::field_edit_action(base, shift, mac)
+            && let Some(action) = keymap::field_edit_action(base, shift, keymap::Os::CURRENT)
             && action != keymap::Action::Paste
             && self.run_field_edit_action(action)
         {

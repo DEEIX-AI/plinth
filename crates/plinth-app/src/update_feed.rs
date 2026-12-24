@@ -5,17 +5,21 @@ use ed25519_dalek::VerifyingKey;
 use plinth_config::UpdateChannel;
 pub use plinth_update::{public_key, signed_part};
 
+/// Which update channel feeds are configured for the current build.
+#[derive(Debug, Clone, Copy)]
+pub struct AvailableChannels {
+    /// Whether at least one stable feed is configured.
+    pub stable: bool,
+    /// Whether at least one beta feed is configured.
+    pub beta: bool,
+}
+
 /// Resolves the channel a build can actually check without silently falling back across channels.
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
 pub fn resolve_available_channel(
     requested: UpdateChannel,
-    has_stable: bool,
-    has_beta: bool,
+    available: AvailableChannels,
 ) -> Option<UpdateChannel> {
-    match (has_stable, has_beta) {
+    match (available.stable, available.beta) {
         (true, true) => Some(requested),
         (true, false) => Some(UpdateChannel::Stable),
         (false, true) => Some(UpdateChannel::Beta),
@@ -109,23 +113,53 @@ mod tests {
     #[test]
     fn resolve_available_channel_avoids_silent_cross_channel_fallback_when_both_exist() {
         assert_eq!(
-            resolve_available_channel(UpdateChannel::Stable, true, true),
+            resolve_available_channel(
+                UpdateChannel::Stable,
+                AvailableChannels {
+                    stable: true,
+                    beta: true,
+                },
+            ),
             Some(UpdateChannel::Stable)
         );
         assert_eq!(
-            resolve_available_channel(UpdateChannel::Beta, true, true),
+            resolve_available_channel(
+                UpdateChannel::Beta,
+                AvailableChannels {
+                    stable: true,
+                    beta: true,
+                },
+            ),
             Some(UpdateChannel::Beta)
         );
         assert_eq!(
-            resolve_available_channel(UpdateChannel::Beta, true, false),
+            resolve_available_channel(
+                UpdateChannel::Beta,
+                AvailableChannels {
+                    stable: true,
+                    beta: false,
+                },
+            ),
             Some(UpdateChannel::Stable)
         );
         assert_eq!(
-            resolve_available_channel(UpdateChannel::Stable, false, true),
+            resolve_available_channel(
+                UpdateChannel::Stable,
+                AvailableChannels {
+                    stable: false,
+                    beta: true,
+                },
+            ),
             Some(UpdateChannel::Beta)
         );
         assert_eq!(
-            resolve_available_channel(UpdateChannel::Stable, false, false),
+            resolve_available_channel(
+                UpdateChannel::Stable,
+                AvailableChannels {
+                    stable: false,
+                    beta: false,
+                },
+            ),
             None
         );
     }

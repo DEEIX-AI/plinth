@@ -674,11 +674,10 @@ impl App {
         }
         let searching = self.bars.find.open || self.bars.find.pending_jump.is_some();
         let done = !self.caches.highlight_pending && (!searching || self.bars.search.is_complete());
-        if self
-            .frame
-            .bench
-            .on_progress(done, !self.panels.global.engine.results.is_empty())
-        {
+        if self.frame.bench.on_progress(crate::bench::ProgressState {
+            done,
+            has_results: !self.panels.global.engine.results.is_empty(),
+        }) {
             self.closing.quit_requested = true;
         }
         let scroll = self.scroll_pixels();

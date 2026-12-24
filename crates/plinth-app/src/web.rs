@@ -286,14 +286,14 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
                 stderr,
             };
             if !output.status.success() {
-                return Err(failure(&output, true, proxied));
+                return Err(failure(&output, FetchTool::Wget, proxied));
             }
             Ok(output.stdout)
         }
         output => {
             let output = output.map_err(|e| Failure::Other(e.to_string()))?;
             if !output.status.success() {
-                return Err(failure(&output, false, proxied));
+                return Err(failure(&output, FetchTool::Curl, proxied));
             }
             let fits = limit.is_none_or(|limit| output.stdout.len() as u64 <= limit);
             fits.then_some(output.stdout).ok_or(Failure::Invalid)
@@ -301,24 +301,29 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
     }
 }
 
-/// 下载命令（`wget` 为真时是 `wget`，否则是 `curl`）失败的原因；`proxied` 见
-/// [`Failure::from_curl`]。
 #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
 #[cfg_attr(
     target_os = "macos",
     allow(dead_code, reason = "called only on non-macOS platforms")
 )]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FetchTool {
+    Curl,
+    Wget,
+}
+
+/// 下载命令失败的原因；`proxied` 见 [`Failure::from_curl`]。
+#[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(dead_code, reason = "called only on non-macOS platforms")
 )]
-pub(crate) fn failure(output: &std::process::Output, wget: bool, proxied: bool) -> Failure {
+pub(crate) fn failure(output: &std::process::Output, tool: FetchTool, proxied: bool) -> Failure {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let code = output.status.code();
-    if wget {
-        Failure::from_wget(code, &stderr)
-    } else {
-        Failure::from_curl(code, &stderr, proxied)
+    match tool {
+        FetchTool::Wget => Failure::from_wget(code, &stderr),
+        FetchTool::Curl => Failure::from_curl(code, &stderr, proxied),
     }
 }
 

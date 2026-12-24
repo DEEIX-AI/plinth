@@ -378,8 +378,10 @@ pub fn check(requester: Option<WindowKey>) {
             w.channel.unwrap_or_else(|| {
                 plinth_config::UpdateChannel::for_version(plinth_version::VERSION)
             }),
-            !updater.feeds.stable.is_empty(),
-            !updater.feeds.beta.is_empty(),
+            crate::update_feed::AvailableChannels {
+                stable: !updater.feeds.stable.is_empty(),
+                beta: !updater.feeds.beta.is_empty(),
+            },
         )?;
         if !w.begin_check(requester) {
             return None;
@@ -685,7 +687,18 @@ fn download(
     Err(match (wget, output.status.code()) {
         (false, Some(63)) => PackageError::Size,
         (false, Some(23)) | (true, Some(3)) => PackageError::Storage,
-        _ => PackageError::Download(crate::web::failure(&output, wget, proxied).public_reason()),
+        _ => PackageError::Download(
+            crate::web::failure(
+                &output,
+                if wget {
+                    crate::web::FetchTool::Wget
+                } else {
+                    crate::web::FetchTool::Curl
+                },
+                proxied,
+            )
+            .public_reason(),
+        ),
     })
 }
 
