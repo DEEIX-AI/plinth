@@ -23,7 +23,28 @@ pub(super) fn draw(
         if !chain.is_empty() {
             draw_chain_section(app, frame, sub, &chain);
         }
-        let caret = draw_inputs(app, frame, sub);
+        let caret = if let Some(state) = app.settings.font_subpage_mut() {
+            let mut search = std::mem::take(&mut state.search);
+            let mut sample = std::mem::take(&mut state.sample);
+            let placeholder = state.default_sample();
+            let caret = draw_inputs(
+                app,
+                frame,
+                sub,
+                &mut FontInputs {
+                    search: &mut search,
+                    sample: &mut sample,
+                    placeholder,
+                },
+            );
+            if let Some(state) = app.settings.font_subpage_mut() {
+                state.search = search;
+                state.sample = sample;
+            }
+            caret
+        } else {
+            None
+        };
         panel::bar(app, frame, sub);
         widgets::card_surface(frame, &app.palette, sub.catalog_card, sub.body);
         if let Some(state) = app.settings.font_subpage() {
@@ -51,12 +72,22 @@ pub(super) fn draw(
     caret
 }
 
-fn draw_inputs(app: &mut App, frame: &mut Frame<'_>, sub: &FontSubpageLayout) -> Option<Rect> {
-    let mut field = std::mem::take(&mut app.settings.font_subpage_mut()?.search);
+struct FontInputs<'a> {
+    search: &'a mut TextField,
+    sample: &'a mut TextField,
+    placeholder: &'a str,
+}
+
+fn draw_inputs(
+    app: &App,
+    frame: &mut Frame<'_>,
+    sub: &FontSubpageLayout,
+    inputs: &mut FontInputs<'_>,
+) -> Option<Rect> {
     let caret = widgets::search_field(
         app,
         frame,
-        &mut field,
+        inputs.search,
         widgets::SearchField {
             palette: &app.palette,
             rect: sub.search,
@@ -70,7 +101,6 @@ fn draw_inputs(app: &mut App, frame: &mut Frame<'_>, sub: &FontSubpageLayout) ->
             trailing_limit: sub.search.right() - 8.,
         },
     );
-    app.settings.font_subpage_mut()?.search = field;
     if sub.tab == FontTab::Online {
         let hint = truncate_end(
             frame,
@@ -89,7 +119,7 @@ fn draw_inputs(app: &mut App, frame: &mut Frame<'_>, sub: &FontSubpageLayout) ->
         );
         caret
     } else {
-        draw_sample_field(app, frame, sub, sub.body).or(caret)
+        draw_sample_field(app, frame, sub, sub.body, inputs.sample, inputs.placeholder).or(caret)
     }
 }
 
@@ -645,16 +675,15 @@ fn draw_catalog_rows(
 }
 
 fn draw_sample_field(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     sub: &FontSubpageLayout,
     clip: Rect,
+    field: &mut TextField,
+    placeholder: &str,
 ) -> Option<Rect> {
     let p = &app.palette;
     let r = sub.sample;
-    let state = app.settings.font_subpage_mut()?;
-    let placeholder = state.default_sample();
-    let mut field = std::mem::take(&mut state.sample);
     let focused = app.focus == Focus::FontSample;
     let hovered = widgets::hovered_rect(app, r, clip, None);
     frame.rect_clipped(r, widgets::pill_bg(p, hovered), RADIUS_ROW, clip);
@@ -684,9 +713,7 @@ fn draw_sample_field(
         }
     }
     let rect = Rect::new(start, r.y, (end - start).max(0.0), r.h);
-    let caret = fields::draw_bar_field(app, frame, rect, &mut field, placeholder, focused);
-    app.settings.font_subpage_mut()?.sample = field;
-    caret
+    fields::draw_bar_field(app, frame, rect, field, placeholder, focused)
 }
 
 fn draw_filter(

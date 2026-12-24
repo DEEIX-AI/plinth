@@ -80,7 +80,9 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     );
 
     let mut draw_sidebar = |frame: &mut Frame<'_>| {
-        let caret = draw_search(app, frame, layout, &nav);
+        let mut search = std::mem::take(&mut app.settings.search);
+        let caret = draw_search(app, frame, layout, &nav, &mut search);
+        app.settings.search = search;
         draw_nav(app, frame, layout, &nav);
         caret
     };
@@ -114,19 +116,19 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 /// 样式与「快捷键」页的搜索框相同：编辑区底色，有焦点时外圈为强调色，没有焦点时一圈细边，
 /// 左侧是放大镜图标。
 fn draw_search(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     layout: &SettingsLayout,
     nav: &SettingsNavStyle,
+    field: &mut TextField,
 ) -> Option<Rect> {
     let focused = app.focus == Focus::SettingsSearch;
     let clear = layout.search_clear;
     let placeholder = t!("settings-search-placeholder");
-    let mut field = std::mem::take(&mut app.settings.search);
-    let caret = widgets::search_field(
+    widgets::search_field(
         app,
         frame,
-        &mut field,
+        field,
         widgets::SearchField {
             palette: nav.palette,
             rect: layout.search,
@@ -135,9 +137,7 @@ fn draw_search(
             clear,
             trailing_limit: layout.search.right() - 8.0,
         },
-    );
-    app.settings.search = field;
-    caret
+    )
 }
 
 /// 绘制分类栏：支持 Zed 风格的折叠树子分组、垂直缩进引导线与独立滚动条。
@@ -536,14 +536,16 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     let hovered_group = widgets::pointer_in(app, body, None)
         .and(hover.group)
         .and_then(|i| layout.groups.get(i).copied());
+    let mut editing = app.settings.editing.take();
     let mut caret = None;
     for row in &layout.rows {
         if row.row.bottom() < body.y || row.row.y > body.bottom() {
             continue;
         }
-        caret = caret.or(draw_row(app, frame, layout, row, body));
+        caret = caret.or(draw_row(app, frame, layout, row, body, &mut editing));
         preview::draw_trigger(app, frame, row, hovered_group, body);
     }
+    app.settings.editing = editing;
     themes::draw(app, frame, layout);
     if let Some(reset) = layout.status_bar_reset {
         widgets::reset_link(
@@ -579,11 +581,12 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
 /// 用键盘移动时，选中的行铺一层圆角底色。分组下方的文字按钮（「添加语言…」）前有一个加号，
 /// 使用强调色，悬停时铺淡底色。返回正在编辑的输入框的光标矩形。
 fn draw_row(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     layout: &SettingsLayout,
     row: &SettingRow,
     clip: Rect,
+    editing_state: &mut Option<(Setting, TextField)>,
 ) -> Option<Rect> {
     let p = &app.palette;
     let selected = app.settings.keyboard
@@ -633,7 +636,7 @@ fn draw_row(
     } else {
         widgets::title_color(p)
     };
-    let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
+    let editing = matches!(editing_state, Some((s, _)) if *s == row.setting);
     let room = row.text.w;
     if layout.searching && row.setting.detail_parent().is_some() {
         let label = widgets::truncate_medium_end(
@@ -701,7 +704,7 @@ fn draw_row(
         };
         let hint = ellipsize(frame, hint, app.fonts.ui_small, room);
         ui_text_small(frame, app, row.text.x, row.text, &hint, color, clip);
-        return draw_field(app, frame, row, clip);
+        return draw_field(app, frame, row, clip, editing_state);
     }
     if row.setting == Setting::ImageBrowse {
         if let Some(spec) = app.settings_button_spec(row.setting) {
@@ -762,8 +765,10 @@ fn draw_row(
     }
 
     match row.setting.control() {
-        SettingControl::Font | SettingControl::Text => draw_field(app, frame, row, clip),
-        SettingControl::Command if editing => draw_field(app, frame, row, clip),
+        SettingControl::Font | SettingControl::Text => {
+            draw_field(app, frame, row, clip, editing_state)
+        }
+        SettingControl::Command if editing => draw_field(app, frame, row, clip, editing_state),
         SettingControl::Command | SettingControl::Choice => {
             let text = app.settings_popup_label(row.setting);
             let enabled = true;
@@ -830,10 +835,12 @@ fn draw_row(
                 });
                 None
             } else {
-                widgets::tick_slider(app, frame, row.control, row.setting, clip)
+                widgets::tick_slider(app, frame, row.control, row.setting, clip, editing_state)
             }
         }
-        SettingControl::Stepper => widgets::stepper(app, frame, row.control, row.setting, clip),
+        SettingControl::Stepper => {
+            widgets::stepper(app, frame, row.control, row.setting, clip, editing_state)
+        }
         SettingControl::Segmented => {
             widgets::segmented(app, frame, row.setting, row.control, layout, clip);
             None
@@ -1033,8 +1040,14 @@ fn two_lines(row: Rect) -> (Rect, Rect) {
     (top, bottom)
 }
 
-fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) -> Option<Rect> {
-    let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
+fn draw_field(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: &SettingRow,
+    clip: Rect,
+    editing_state: &mut Option<(Setting, TextField)>,
+) -> Option<Rect> {
+    let editing = matches!(editing_state, Some((s, _)) if *s == row.setting);
     let font_combo = row.setting.control() == SettingControl::Font;
     let enabled = !(row.setting.is_sync_form_input() && !app.sync_form_can_edit());
     let has_error = matches!(&app.settings.error, Some((s, _)) if *s == row.setting);
@@ -1100,5 +1113,6 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             has_error,
         },
         clip,
+        editing_state,
     )
 }

@@ -15,7 +15,9 @@ use crate::layout::{KeysLayout, SettingsPart, settings_thumb};
 /// 绘制「快捷键」页，返回搜索框内光标的矩形（供输入法候选框定位）。
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
     let keys = app.keys_layout_for(layout);
-    let caret = draw_header_controls(app, frame, &keys);
+    let mut query = std::mem::take(&mut app.settings.keys_query);
+    let caret = draw_header_controls(app, frame, &keys, &mut query);
+    app.settings.keys_query = query;
     let page = SettingsPage::Keys as u64;
     let shown = (keys.max_scroll() > 0.0).then_some(keys.list);
     let look = app.scrollbar_look(ScrollArea::Settings, page, app.settings.scroll, shown);
@@ -28,7 +30,12 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout
 }
 
 /// 绘制标题行中的「恢复全部默认」与搜索框，返回搜索框内光标的矩形。
-fn draw_header_controls(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout) -> Option<Rect> {
+fn draw_header_controls(
+    app: &App,
+    frame: &mut Frame<'_>,
+    keys: &KeysLayout,
+    field: &mut TextField,
+) -> Option<Rect> {
     if let Some(reset_all) = keys.header.reset_all {
         super::widgets::button_sized(
             app,
@@ -54,11 +61,10 @@ fn draw_header_controls(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout)
     } else {
         t!("settings-keys-search")
     };
-    let mut field = std::mem::take(&mut app.settings.keys_query);
     let caret = super::widgets::search_field(
         app,
         frame,
-        &mut field,
+        field,
         super::widgets::SearchField {
             palette: &app.palette,
             rect: search,
@@ -68,7 +74,6 @@ fn draw_header_controls(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout)
             trailing_limit: record.x - 4.0,
         },
     );
-    app.settings.keys_query = field;
 
     let p = &app.palette;
     let hovered = super::widgets::hovered_rect(app, record, record, None);

@@ -39,7 +39,33 @@ pub(super) fn draw(
 
     // 2. 下方独立可滚动内容区
     let clip = sub.scroll_body;
-    let mut caret = frame.within(clip, |frame| draw_content(app, frame, sub, clip, occluder));
+    let mut editing = app
+        .settings
+        .theme_studio_mut()
+        .and_then(|s| s.editing.take());
+    let mut source_editor = app
+        .settings
+        .theme_studio_mut()
+        .map(|s| std::mem::take(&mut s.source_editor));
+    let mut caret = frame.within(clip, |frame| {
+        draw_content(
+            app,
+            frame,
+            sub,
+            clip,
+            occluder,
+            &mut StudioDrafts {
+                editing: &mut editing,
+                source_editor: source_editor.as_mut(),
+            },
+        )
+    });
+    if let Some(s) = app.settings.theme_studio_mut() {
+        s.editing = editing;
+        if let Some(source) = source_editor {
+            s.source_editor = source;
+        }
+    }
 
     let thumb = settings_thumb(clip, app.settings.scroll, sub.max_scroll());
     let look = app.scrollbar_look(
@@ -149,14 +175,23 @@ fn draw_top_controls(
     }
 }
 
+struct StudioDrafts<'a> {
+    editing: &'a mut Option<(
+        crate::app::settings::theme_studio::ThemeStudioField,
+        TextField,
+    )>,
+    source_editor: Option<&'a mut TextField>,
+}
+
 fn draw_content(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     sub: &ThemeStudioLayout,
     clip: Rect,
     occluder: Option<Rect>,
+    drafts: &mut StudioDrafts<'_>,
 ) -> Option<Rect> {
-    let p = &app.palette.clone();
+    let p = &app.palette;
     for (rect, title) in &sub.headings {
         widgets::section_heading(app, frame, *rect, title, clip);
     }
@@ -240,6 +275,7 @@ fn draw_content(
                     },
                     clip,
                     occluder,
+                    drafts.editing,
                 );
                 if caret.is_none() {
                     caret = c;
@@ -285,6 +321,7 @@ fn draw_content(
                     },
                     clip,
                     occluder,
+                    drafts.editing,
                 );
                 if caret.is_none() {
                     caret = c;
@@ -379,11 +416,7 @@ fn draw_content(
                 );
                 frame.stroke(&outline, if focused { 1.5 } else { 1.0 }, border, clip);
 
-                if let Some(mut source_field) = app
-                    .settings
-                    .theme_studio_mut()
-                    .map(|s| std::mem::take(&mut s.source_editor))
-                {
+                if let Some(source_field) = drafts.source_editor.as_deref_mut() {
                     let lh = super::super::fields::AREA_LINE;
                     let snapped_h = ((editor_rect.h / lh).floor() * lh).max(lh);
                     let draw_rect =
@@ -392,7 +425,7 @@ fn draw_content(
                         app,
                         frame,
                         draw_rect.w,
-                        &mut source_field,
+                        source_field,
                         focused,
                         FontKind::Mono,
                         app.fonts.code,
@@ -401,16 +434,13 @@ fn draw_content(
                         app,
                         frame,
                         draw_rect,
-                        &mut source_field,
+                        source_field,
                         wrap,
                         "# theme.toml",
                         focused,
                     );
                     if caret.is_none() {
                         caret = c;
-                    }
-                    if let Some(s) = app.settings.theme_studio_mut() {
-                        s.source_editor = source_field;
                     }
                 }
             }
@@ -845,11 +875,15 @@ struct InlineTextBox<'a> {
 }
 
 fn draw_inline_text_box(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     input: InlineTextBox<'_>,
     clip: Rect,
     occluder: Option<Rect>,
+    editing: &mut Option<(
+        crate::app::settings::theme_studio::ThemeStudioField,
+        TextField,
+    )>,
 ) -> Option<Rect> {
     let InlineTextBox {
         field,
@@ -858,12 +892,8 @@ fn draw_inline_text_box(
         placeholder,
         is_custom,
     } = input;
-    let p = &app.palette.clone();
-    let editing_this = app
-        .settings
-        .theme_studio()
-        .and_then(|s| s.editing.as_ref().map(|(f, _)| *f))
-        == Some(field);
+    let p = &app.palette;
+    let editing_this = editing.as_ref().map(|(f, _)| *f) == Some(field);
     let hovered = widgets::hovered_rect(app, field_rect, clip, occluder);
     let radius = RADIUS_ROW + 1.0;
     if editing_this {
@@ -889,11 +919,7 @@ fn draw_inline_text_box(
     let text_area = field_rect.inset(8.0, 0.0);
     if editing_this {
         let focused = app.focus == Focus::ThemeStudioField;
-        if let Some((_, mut tf)) = app
-            .settings
-            .theme_studio_mut()
-            .and_then(|s| s.editing.take())
-        {
+        if let Some((_, mut tf)) = editing.take() {
             let c = super::super::fields::draw_bar_field_sized(
                 app,
                 frame,
@@ -903,9 +929,7 @@ fn draw_inline_text_box(
                 focused,
                 app.fonts.ui_small,
             );
-            if let Some(s) = app.settings.theme_studio_mut() {
-                s.editing = Some((field, tf));
-            }
+            *editing = Some((field, tf));
             return c;
         }
         return None;

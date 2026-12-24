@@ -355,11 +355,12 @@ pub(super) fn transparency_slider(app: &App, frame: &mut Frame<'_>, rect: Rect, 
 /// 绘制原生 macOS `NSSlider` 风格的离散刻度滑杆：凹槽轨道、与端点齐平的胶囊滑块、
 /// 真实高斯双层阴影、轨道下方刻度圆点以及右对齐读数（支持点击内联键入精确值）。
 pub(super) fn tick_slider(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
     setting: Setting,
     clip: Rect,
+    editing: &mut Option<(Setting, TextField)>,
 ) -> Option<Rect> {
     let clipped = rect.intersect(clip);
     if clipped.w <= 0.0 || clipped.h <= 0.0 {
@@ -405,8 +406,7 @@ pub(super) fn tick_slider(
     let dragging = app.slider_dragging(setting);
     paint_macos_slider_thumb(frame, knob_x, track_cy, dragging, p, clip);
 
-    if let Some((editing_setting, mut field)) = app.settings.editing.take_if(|(s, _)| *s == setting)
-    {
+    if let Some((editing_setting, mut field)) = editing.take_if(|(s, _)| *s == setting) {
         let box_h = 22.0_f32.min(rect.h);
         let box_y = (track_cy - box_h / 2.0).clamp(rect.y, rect.bottom() - box_h);
         let box_rect = Rect::new(parts.value.x, box_y, parts.value.w, box_h);
@@ -425,7 +425,7 @@ pub(super) fn tick_slider(
                 app.fonts.ui_small,
             )
         });
-        app.settings.editing = Some((editing_setting, field));
+        *editing = Some((editing_setting, field));
         return caret;
     }
 
@@ -864,11 +864,12 @@ pub(super) struct InputState<'a> {
 
 /// 绘制统一带边框的文本输入框或字体组合框，空闲态与编辑态均左对齐，点击不产生横向跳动。
 pub(super) fn text_input(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
     state: InputState<'_>,
     clip: Rect,
+    editing: &mut Option<(Setting, TextField)>,
 ) -> Option<Rect> {
     let p = &app.palette;
     let ptr = state.enabled.then(|| pointer_in(app, clip, None)).flatten();
@@ -964,9 +965,9 @@ pub(super) fn text_input(
 
     if state.editing {
         let focused = app.focus == Focus::Setting;
-        let (setting, mut field) = app.settings.editing.take().expect("刚刚判断过在编辑");
+        let (setting, mut field) = editing.take().expect("刚刚判断过在编辑");
         let caret = draw_bar_field(app, frame, area, &mut field, state.placeholder, focused);
-        app.settings.editing = Some((setting, field));
+        *editing = Some((setting, field));
         draw_combo_button(frame);
         return caret;
     }
@@ -1012,11 +1013,12 @@ pub(super) fn text_input(
 
 /// 绘制统一带边框、支持直接点击中间值键入编辑的数值步进器 `[ − | 数值 | + ]`。
 pub(super) fn stepper(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
     setting: Setting,
     clip: Rect,
+    editing_state: &mut Option<(Setting, TextField)>,
 ) -> Option<Rect> {
     let clipped = rect.intersect(clip);
     if clipped.w <= 0.0 || clipped.h <= 0.0 {
@@ -1024,7 +1026,7 @@ pub(super) fn stepper(
     }
     let parts = StepperParts::new(rect);
     let (value, at_min, at_max) = app.setting_value(setting);
-    let editing = matches!(&app.settings.editing, Some((s, _)) if *s == setting);
+    let editing = matches!(editing_state, Some((s, _)) if *s == setting);
     let theme = app.palette.cpui_theme();
     let ctx = app.ui_ctx(theme);
     let node = Stepper::new(value.as_str(), ((), (), ()))
@@ -1046,7 +1048,7 @@ pub(super) fn stepper(
     });
     if editing {
         let focused = app.focus == Focus::Setting;
-        let (editing_setting, mut field) = app.settings.editing.take().expect("刚刚判断过在编辑");
+        let (editing_setting, mut field) = editing_state.take().expect("刚刚判断过在编辑");
         let caret = frame.within(clip, |frame| {
             draw_bar_field_sized(
                 app,
@@ -1058,7 +1060,7 @@ pub(super) fn stepper(
                 app.fonts.ui,
             )
         });
-        app.settings.editing = Some((editing_setting, field));
+        *editing_state = Some((editing_setting, field));
         return caret;
     }
     None
