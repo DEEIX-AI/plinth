@@ -603,17 +603,13 @@ fn compute_unit_box(
 
 /// 在块绘制之后叠加悬浮卡片、响应式胶囊手柄与边距框选。
 pub(super) fn draw_overlays(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     area: Rect,
     left: f32,
     origin_y: f32,
-) {
-    if !app.markdown_live() {
-        return;
-    }
-
-    let p = app.palette.clone();
+) -> Option<Rect> {
+    let p = &app.palette;
     let sel = app.active_block_selection();
     let dragging_now = app
         .preview
@@ -624,11 +620,11 @@ pub(super) fn draw_overlays(
         .is_some_and(|d| d.dragging);
 
     // 1. 拖动时绘出跟手悬浮卡片（使用原排好版的 Item，带阴影与圆角边框）。
-    if dragging_now {
-        draw_floating_drag_card(app, frame, &p, area, left, origin_y);
+    let card_rect = if dragging_now {
+        draw_floating_drag_card(app, frame, p, area, left, origin_y)
     } else {
-        app.preview.markdown.blocks.fx.card_rect = None;
-    }
+        None
+    };
 
     // 2. 仅在鼠标悬停到左侧拖拽区域时，从顶部零高度平滑向下伸展并略微收细，离开则平滑收回。
     let state = &app.preview.markdown.blocks;
@@ -681,23 +677,20 @@ pub(super) fn draw_overlays(
             area,
         );
     }
+    card_rect
 }
 
 fn draw_floating_drag_card(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     p: &Palette,
     area: Rect,
     left: f32,
     origin_y: f32,
-) {
+) -> Option<Rect> {
     let md = &app.preview.markdown;
-    let Some(drag) = md.blocks.drag.as_ref().filter(|d| d.dragging) else {
-        return;
-    };
-    let Some(src_rect) = md.blocks.fx.src_rect else {
-        return;
-    };
+    let drag = md.blocks.drag.as_ref().filter(|d| d.dragging)?;
+    let src_rect = md.blocks.fx.src_rect?;
     let (grab_dx, grab_dy) = md.blocks.fx.grab_offset.unwrap_or((16.0, 14.0));
     let content_x = drag.current.0 - grab_dx;
     let content_y = drag.current.1 - grab_dy;
@@ -846,5 +839,5 @@ fn draw_floating_drag_card(
         );
     }
 
-    app.preview.markdown.blocks.fx.card_rect = Some(card_rect);
+    Some(card_rect)
 }

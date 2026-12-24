@@ -329,7 +329,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     );
     app.preview.markdown.session.mount_view(laid);
     app.preview.markdown.motion = motion;
-    caret::draw_live_caret_overlay(app, frame, live_point, live_selection, (left, area, scroll));
+    if let Some(c) =
+        caret::draw_live_caret_overlay(app, frame, live_point, live_selection, (left, area, scroll))
+    {
+        app.ime.cursor = Some(c);
+    }
 
     let mut all_missing: Vec<_> = drawn.wanted.iter().map(|(path, _)| path.clone()).collect();
     app.preview

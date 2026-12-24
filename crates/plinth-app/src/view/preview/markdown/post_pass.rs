@@ -163,8 +163,14 @@ pub(super) fn draw_post_overlays(
     draw_table_scrollbar(app, frame, chosen, area);
     draw_table_col_resize_guide(app, frame, area);
     if live {
-        draw_table_controls(app, frame, area, mouse);
-        super::table_drag::draw_floating_card(app, frame, area, left, origin_y);
+        for (rect, handle) in draw_table_controls(app, frame, area, mouse) {
+            app.hits.push_control(rect, handle);
+        }
+        if let Some(card_rect) =
+            super::table_drag::draw_floating_card(app, frame, area, left, origin_y)
+        {
+            app.preview.markdown.table_drag_fx.card_rect = card_rect;
+        }
     } else {
         app.preview.markdown.table_drag_fx.card_rect = None;
     }
@@ -180,9 +186,21 @@ pub(super) fn draw_post_overlays(
         frame.rect_clipped(bar, p.accent.alpha(0.7), 1.0, area);
     }
     draw_source_numbers(app, frame, area);
-    block_handles::draw_overlays(app, frame, area, left, origin_y);
+    if app.markdown_live() {
+        app.preview.markdown.blocks.fx.card_rect =
+            block_handles::draw_overlays(app, frame, area, left, origin_y);
+    }
     draw_broken_links(app, frame, area);
-    toolbar::draw_selection_toolbar(app, frame, area);
+    match toolbar::draw_selection_toolbar(app, frame, area) {
+        toolbar::SelectionToolbarOutput::Cleared => {
+            app.preview.markdown.toolbar = None;
+            app.preview.markdown.toolbar_left = None;
+        }
+        toolbar::SelectionToolbarOutput::Hidden => {}
+        toolbar::SelectionToolbarOutput::Drawn(hits) => {
+            app.hits.selection_bar = hits;
+        }
+    }
     math_preview::draw_inline_math_preview(app, frame, area, (left, origin_y, key.base));
     super::seamless_popover::draw_seamless_popovers(app, frame, area);
 

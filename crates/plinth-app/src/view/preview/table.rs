@@ -304,13 +304,32 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
         && cell.intersect(body).w > 0.0
         && cell.intersect(body).h > 0.0
         && cut_off(frame, text, size, cell);
+    let content = (body.w + max_scroll.0, body.h + max_scroll.1 as f32);
+    crate::view::draw_scrollbar(
+        app,
+        frame,
+        ScrollArea::Table,
+        id.0,
+        body,
+        sy as f32,
+        content.1,
+    );
+    let thumb = crate::layout::hscrollbar_thumb(body, sx, content.0);
+    let look = app.scrollbar_look(ScrollArea::TableHorizontal, id.0, sx, thumb.map(|_| body));
+    if let Some(thumb) = thumb {
+        crate::view::draw_thumb(frame, &app.palette, thumb, look);
+    }
+
+    let mut layout = std::mem::take(&mut app.preview.table_layout);
+    layout.edges = edges;
+    layout.sheets.clear();
+    layout.tab_strip = Rect::default();
     if show_card {
         let key = (
             Arc::as_ptr(&table) as usize,
             sheet_index,
             (current.top, current.left),
         );
-        let mut layout = std::mem::take(&mut app.preview.table_layout);
         draw_cell_card(
             app,
             frame,
@@ -320,46 +339,34 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
             card_scroll,
             &mut layout,
         );
-        app.preview.table_layout = layout;
     }
-
-    let content = (body.w + max_scroll.0, body.h + max_scroll.1 as f32);
-    let area = ScrollArea::Table;
-    crate::view::draw_scrollbar(app, frame, area, id.0, body, sy as f32, content.1);
-    let thumb = crate::layout::hscrollbar_thumb(body, sx, content.0);
-    let area = ScrollArea::TableHorizontal;
-    let look = app.scrollbar_look(area, id.0, sx, thumb.map(|_| body));
-    if let Some(thumb) = thumb {
-        crate::view::draw_thumb(frame, &app.palette, thumb, look);
-    }
-
-    app.preview.table_layout.edges = edges;
-    app.preview.table_layout.sheets.clear();
-    app.preview.table_layout.tab_strip = Rect::default();
-    if let Some(bar) = bar {
-        let mut layout = std::mem::take(&mut app.preview.table_layout);
-        let mut tab_scroll = app
-            .editor
-            .active()
-            .and_then(|doc| doc.table.as_deref())
-            .map_or(0.0, |view| view.tab_scroll);
-        if draw_bar(
-            app,
-            frame,
-            bar,
-            &table,
-            sheet_index,
-            &mut tab_scroll,
-            &mut layout,
-        ) && let Some(view) = app
+    let next_tab_scroll =
+        bar.and_then(|bar| draw_bar_section(app, frame, bar, &table, sheet_index, &mut layout));
+    app.preview.table_layout = layout;
+    if let Some(tab_scroll) = next_tab_scroll
+        && let Some(view) = app
             .editor
             .active_mut()
             .and_then(|doc| doc.table.as_deref_mut())
-        {
-            view.tab_scroll = tab_scroll;
-        }
-        app.preview.table_layout = layout;
+    {
+        view.tab_scroll = tab_scroll;
     }
+}
+
+fn draw_bar_section(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    table: &Table,
+    current: usize,
+    layout: &mut crate::app::preview::tables::TableLayout,
+) -> Option<f32> {
+    let mut tab_scroll = app
+        .editor
+        .active()
+        .and_then(|doc| doc.table.as_deref())
+        .map_or(0.0, |view| view.tab_scroll);
+    draw_bar(app, frame, bar, table, current, &mut tab_scroll, layout).then_some(tab_scroll)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
