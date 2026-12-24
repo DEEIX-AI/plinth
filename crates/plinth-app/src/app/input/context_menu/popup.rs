@@ -642,7 +642,10 @@ impl App {
                         key = "Alt+F4".to_owned();
                     }
                     #[cfg(not(target_arch = "wasm32"))]
-                    let force_download = matches!(command, MenuCommand::InstallCatalogLanguage(_));
+                    let force_download = matches!(
+                        command,
+                        MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(_))
+                    );
                     #[cfg(target_arch = "wasm32")]
                     let force_download = false;
                     let icon = if force_download {
@@ -1380,7 +1383,7 @@ impl App {
                 plinth_config::FileTreeSortOrder::ALL.get(i) == Some(&self.file_tree_sort_order())
             }
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::FontTag(_, checked) => checked,
+            MenuCommand::Desktop(DesktopMenuCommand::FontTag(_, checked)) => checked,
             MenuCommand::SettingsLanguage(choice) => {
                 (!self.extensions_enabled()
                     || self.extensions.active_localization_index().is_none())
@@ -1390,7 +1393,7 @@ impl App {
                 self.extensions_enabled() && self.extensions.active_localization_index() == Some(i)
             }
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::InstallCatalogLanguage(release_idx) => {
+            MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(release_idx)) => {
                 self.extensions_enabled()
                     && self
                         .extension_browser()

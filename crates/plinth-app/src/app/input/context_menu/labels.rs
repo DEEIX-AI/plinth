@@ -13,7 +13,7 @@ impl App {
         );
         match command {
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::Plugin(i) => MenuLabel::plain(
+            MenuCommand::Desktop(DesktopMenuCommand::Plugin(i)) => MenuLabel::plain(
                 &self
                     .extensions
                     .items
@@ -163,13 +163,15 @@ impl App {
             }
             MenuCommand::FileIconTheme(index) => MenuLabel::plain(self.file_icon_label(index)),
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::MoreExtensions(view) => MenuLabel::plain(match view {
-                crate::app::CatalogView::Icons => t!("catalog-more-icons"),
-                crate::app::CatalogView::Languages => t!("catalog-more-languages"),
-                _ => t!("catalog-more-themes"),
-            }),
+            MenuCommand::Desktop(DesktopMenuCommand::MoreExtensions(view)) => {
+                MenuLabel::plain(match view {
+                    crate::app::CatalogView::Icons => t!("catalog-more-icons"),
+                    crate::app::CatalogView::Languages => t!("catalog-more-languages"),
+                    _ => t!("catalog-more-themes"),
+                })
+            }
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::InstallCatalogLanguage(index) => {
+            MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(index)) => {
                 let name = self
                     .extension_browser()
                     .releases

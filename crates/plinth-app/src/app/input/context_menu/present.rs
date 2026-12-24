@@ -89,7 +89,10 @@ impl App {
                         .font_subpage()
                         .and_then(|s| s.editable_tags(index))
                     {
-                        self.open_context_menu(MenuTarget::FontTags(family, tags), (x, y));
+                        self.open_context_menu(
+                            MenuTarget::Desktop(DesktopMenuTarget::FontTags(family, tags)),
+                            (x, y),
+                        );
                     }
                     return;
                 }
@@ -102,7 +105,10 @@ impl App {
                 SettingsPart::Action(setting @ (Setting::LightTheme | Setting::DarkTheme)) => {
                     let dark = setting == Setting::DarkTheme;
                     if let Some(custom_index) = self.active_custom_theme_index(dark) {
-                        self.open_context_menu(MenuTarget::CustomTheme(custom_index), (x, y));
+                        self.open_context_menu(
+                            MenuTarget::Desktop(DesktopMenuTarget::CustomTheme(custom_index)),
+                            (x, y),
+                        );
                     }
                     return;
                 }
@@ -402,26 +408,7 @@ impl App {
         );
         let entries = match &target {
             #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::CustomTheme(index) => vec![
-                MenuEntry::Item(MenuCommand::RevealTheme, true),
-                MenuEntry::Item(
-                    MenuCommand::RemoveTheme,
-                    self.themes.is_user_theme_index(*index),
-                ),
-            ],
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::ExtensionsPage => vec![
-                MenuEntry::Item(
-                    MenuCommand::ExtensionPageRefresh,
-                    !self.plugin_transfer_active(),
-                ),
-                MenuEntry::Item(MenuCommand::ExtensionPageReload, true),
-                MenuEntry::Item(MenuCommand::ExtensionPageOpenDir, true),
-                MenuEntry::Separator,
-                MenuEntry::Item(MenuCommand::ExtensionPageDisable, true),
-            ],
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::ExtensionItem(index) => self.extension_item_menu_entries(*index),
+            MenuTarget::Desktop(desktop) => self.desktop_menu_entries(desktop),
             MenuTarget::LightTheme | MenuTarget::DarkTheme => {
                 let dark = matches!(target, MenuTarget::DarkTheme);
                 let mut entries: Vec<MenuEntry> = (0
@@ -472,7 +459,7 @@ impl App {
                 {
                     entries.push(MenuEntry::Separator);
                     entries.push(MenuEntry::Item(
-                        MenuCommand::DefaultFileLocationChoose,
+                        MenuCommand::Desktop(DesktopMenuCommand::DefaultFileLocationChoose),
                         true,
                     ));
                 }
@@ -488,7 +475,9 @@ impl App {
                 #[cfg(not(target_arch = "wasm32"))]
                 let entries = entries.chain(self.extensions_enabled().then(|| {
                     MenuEntry::Item(
-                        MenuCommand::MoreExtensions(crate::app::CatalogView::Icons),
+                        MenuCommand::Desktop(DesktopMenuCommand::MoreExtensions(
+                            crate::app::CatalogView::Icons,
+                        )),
                         !self.plugin_transfer_active(),
                     )
                 }));
@@ -497,31 +486,6 @@ impl App {
             MenuTarget::FileTreeSortOrder => (0..plinth_config::FileTreeSortOrder::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::FileTreeSortOrder(i), true))
                 .collect(),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::FontTags(family, current) => {
-                let mut entries = Vec::new();
-                for facet in [FontFacet::Style, FontFacet::Usage] {
-                    entries.push(MenuEntry::Heading(facet.label().to_owned()));
-                    for &filter in facet.options() {
-                        if let FontFilter::Tag(tag) = filter {
-                            entries.push(MenuEntry::Item(
-                                MenuCommand::FontTag(tag, current.contains(&tag)),
-                                true,
-                            ));
-                        }
-                    }
-                    entries.push(MenuEntry::Separator);
-                }
-                let edited = self
-                    .link
-                    .shared
-                    .font_library
-                    .borrow()
-                    .tag_edits
-                    .contains_key(family);
-                entries.push(MenuEntry::Item(MenuCommand::ResetFontTags, edited));
-                entries
-            }
             MenuTarget::SettingsLanguage => {
                 let mut entries: Vec<MenuEntry> = plinth_i18n::LocaleChoice::ALL
                     .into_iter()
@@ -550,7 +514,9 @@ impl App {
                         #[cfg(not(target_arch = "wasm32"))]
                         if let Some(release_idx) = update {
                             extra.push(MenuEntry::Item(
-                                MenuCommand::InstallCatalogLanguage(release_idx),
+                                MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(
+                                    release_idx,
+                                )),
                                 ready,
                             ));
                             continue;
@@ -569,7 +535,10 @@ impl App {
                             self.refresh_catalog();
                         }
                         extra.extend(self.catalog_languages_not_installed().into_iter().map(|i| {
-                            MenuEntry::Item(MenuCommand::InstallCatalogLanguage(i), ready)
+                            MenuEntry::Item(
+                                MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(i)),
+                                ready,
+                            )
                         }));
                     }
                 }
@@ -1304,7 +1273,10 @@ impl App {
                 MenuEntry::Item(command, enabled) | MenuEntry::Alternate(command, enabled) => {
                     let icon = self.menu_icon(*command);
                     #[cfg(not(target_arch = "wasm32"))]
-                    let force_download = matches!(*command, MenuCommand::InstallCatalogLanguage(_));
+                    let force_download = matches!(
+                        *command,
+                        MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(_))
+                    );
                     #[cfg(target_arch = "wasm32")]
                     let force_download = false;
                     let sf_symbol = if force_download {
@@ -1548,7 +1520,7 @@ impl App {
                 .any(|c| c.id == e.id && !c.schema.settings.is_empty())
         {
             primary.push(MenuEntry::Item(
-                MenuCommand::ExtensionItemAction(Options(index)),
+                MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(Options(index))),
                 true,
             ));
         }
@@ -1558,7 +1530,9 @@ impl App {
                     || self.configured_theme(true) == Some(tid.as_str());
                 if !active {
                     primary.push(MenuEntry::Item(
-                        MenuCommand::ExtensionItemAction(ApplyTheme(index)),
+                        MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(ApplyTheme(
+                            index,
+                        ))),
                         true,
                     ));
                 }
@@ -1567,7 +1541,9 @@ impl App {
                 && self.config.ui_file_icon_theme.as_deref() != Some(icon_key.as_str())
             {
                 primary.push(MenuEntry::Item(
-                    MenuCommand::ExtensionItemAction(ApplyIcons(index)),
+                    MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(ApplyIcons(
+                        index,
+                    ))),
                     true,
                 ));
             }
@@ -1577,40 +1553,42 @@ impl App {
             entries.push(MenuEntry::Separator);
         }
         entries.push(MenuEntry::Item(
-            MenuCommand::ExtensionItemAction(EditManifest(index)),
+            MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(EditManifest(index))),
             true,
         ));
         if e.primary_resource.is_some() {
             entries.push(MenuEntry::Item(
-                MenuCommand::ExtensionItemAction(EditResource(index)),
+                MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(EditResource(index))),
                 true,
             ));
         }
         entries.push(MenuEntry::Item(
-            MenuCommand::ExtensionItemAction(Reveal(index)),
+            MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(Reveal(index))),
             true,
         ));
         if e.managed {
             entries.push(MenuEntry::Separator);
             if !e.permissions.is_empty() {
                 entries.push(MenuEntry::Item(
-                    MenuCommand::ExtensionItemAction(Permissions(index)),
+                    MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(Permissions(
+                        index,
+                    ))),
                     true,
                 ));
             }
             entries.push(MenuEntry::Item(
-                MenuCommand::ExtensionItemAction(Update(index)),
+                MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(Update(index))),
                 true,
             ));
             if let Some(j) = self.extensions.backups.iter().position(|b| b.id == e.id) {
                 entries.push(MenuEntry::Item(
-                    MenuCommand::ExtensionItemAction(Restore(j)),
+                    MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(Restore(j))),
                     true,
                 ));
             }
             entries.push(MenuEntry::Separator);
             entries.push(MenuEntry::Item(
-                MenuCommand::ExtensionItemAction(Remove(index)),
+                MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(Remove(index))),
                 true,
             ));
         }

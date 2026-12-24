@@ -394,11 +394,19 @@ accent = "#0969da"
         Some("theme.toml")
     );
 
-    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+    use crate::app::input::context_menu::{DesktopMenuCommand, MenuCommand, MenuEntry};
     let has_action = |app: &crate::app::App, idx: usize, action| {
-        app.extension_item_menu_entries(idx).into_iter().any(|entry| {
-            matches!(entry, MenuEntry::Item(MenuCommand::ExtensionItemAction(a), true) if a == action)
-        })
+        app.extension_item_menu_entries(idx)
+            .into_iter()
+            .any(|entry| {
+                matches!(
+                    entry,
+                    MenuEntry::Item(
+                        MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(a)),
+                        true
+                    ) if a == action
+                )
+            })
     };
     assert!(has_action(&app, broken_idx, EditManifest(broken_idx)));
     assert!(!has_action(&app, broken_idx, EditResource(broken_idx)));

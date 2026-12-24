@@ -99,7 +99,12 @@ impl App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if kind != Some(EntryKind::File) {
-            menu.push(MenuEntry::Item(MenuCommand::CopyFolderPrompt, true));
+            menu.push(MenuEntry::Item(
+                MenuCommand::Desktop(
+                    crate::app::input::context_menu::DesktopMenuCommand::CopyFolderPrompt,
+                ),
+                true,
+            ));
         }
         if !cfg!(target_arch = "wasm32") {
             if kind == Some(EntryKind::File) {
@@ -284,7 +289,9 @@ impl App {
             MenuCommand::CopyPath => self.copy_path(&target, false),
             MenuCommand::CopyRelativePath => self.copy_path(&target, true),
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::CopyFolderPrompt => {
+            MenuCommand::Desktop(
+                crate::app::input::context_menu::DesktopMenuCommand::CopyFolderPrompt,
+            ) => {
                 if let Some(proxy) = self.link.proxy.clone() {
                     plinth_editor::background::spawn(move || {
                         let prompt = plinth_editor::folder_prompt(&target);

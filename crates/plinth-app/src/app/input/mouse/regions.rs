@@ -424,11 +424,13 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             Some(SettingsPart::Plugin(action)) => {
                 let menu_target = match action {
-                    crate::layout::PluginAction::PageMenu => {
-                        Some(crate::app::MenuTarget::ExtensionsPage)
-                    }
+                    crate::layout::PluginAction::PageMenu => Some(crate::app::MenuTarget::Desktop(
+                        crate::app::input::context_menu::DesktopMenuTarget::ExtensionsPage,
+                    )),
                     crate::layout::PluginAction::ItemMenu(i) => {
-                        Some(crate::app::MenuTarget::ExtensionItem(i))
+                        Some(crate::app::MenuTarget::Desktop(
+                            crate::app::input::context_menu::DesktopMenuTarget::ExtensionItem(i),
+                        ))
                     }
                     _ => None,
                 };

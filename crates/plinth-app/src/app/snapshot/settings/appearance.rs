@@ -1683,7 +1683,9 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some((_, row)) = font_layout(&app).catalog_rows.first() {
         right_click(&mut app, (row.x + 24.0, row.y + 12.0));
-        let pixel_tag = MenuCommand::FontTag(FontTag::Pixel, true);
+        let pixel_tag = MenuCommand::Desktop(
+            crate::app::input::context_menu::DesktopMenuCommand::FontTag(FontTag::Pixel, true),
+        );
         assert!(menu_commands(&app).contains(&(pixel_tag, true)));
         assert!(app.menu_checked(pixel_tag));
         press(&mut app, NamedKey::Escape);

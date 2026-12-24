@@ -14,14 +14,14 @@ use plinth_i18n::t;
 use plinth_render::Image;
 
 use super::*;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::app::settings::FontFacet;
 use crate::app::settings::FontFilter;
 use crate::icons;
 use crate::keymap::{self, Action, Context, Stroke};
 
 mod anchors;
 mod delete;
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop;
 mod labels;
 mod menus;
 mod popup;
@@ -29,6 +29,8 @@ mod present;
 mod run;
 
 pub use delete::DeleteEvent;
+#[cfg(not(target_arch = "wasm32"))]
+pub use desktop::{DesktopMenuCommand, DesktopMenuTarget};
 pub use menus::*;
 pub(crate) use popup::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
@@ -201,8 +203,9 @@ pub enum MenuCommand {
     NewWindow,
     OpenFolder,
     OpenDefaultApp,
+    /// Desktop-only context menu commands.
     #[cfg(not(target_arch = "wasm32"))]
-    CopyFolderPrompt,
+    Desktop(DesktopMenuCommand),
     CloseFolder,
     Cut,
     Copy,
@@ -226,9 +229,6 @@ pub enum MenuCommand {
     DefaultFileLocationNone,
     /// 设置中「默认文件位置」菜单中的预设目录（下标指向 `App::default_file_location_options`）。
     DefaultFileLocationPreset(usize),
-    /// 设置中「默认文件位置」菜单的「选择文件夹…」。
-    #[cfg(not(target_arch = "wasm32"))]
-    DefaultFileLocationChoose,
     /// 设置中「向正文拖入普通文件」菜单的一项，参数为
     /// [`DropFileAction::ALL`](plinth_config::DropFileAction::ALL) 中的序号（从 0 起）。
     MarkdownDropFileAction(usize),
@@ -237,33 +237,13 @@ pub enum MenuCommand {
     FileTreeSortOrder(usize),
     /// 文件图标菜单中的序号。
     FileIconTheme(usize),
-    #[cfg(not(target_arch = "wasm32"))]
-    Plugin(usize),
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionPageRefresh,
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionPageReload,
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionPageOpenDir,
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionPageDisable,
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionItemAction(crate::layout::PluginAction),
     /// Active export preset index into `App::export_presets.presets`.
     ExportPreset(usize),
     /// Preset selected for editing in the Export Presets Manager subpage.
     ExportSubpagePreset(usize),
     SettingsLanguage(plinth_i18n::LocaleChoice),
-    #[cfg(not(target_arch = "wasm32"))]
-    FontTag(plinth_theme::font_catalog::FontTag, bool),
-    #[cfg(not(target_arch = "wasm32"))]
-    ResetFontTags,
     /// 设置通用页中「界面语言」菜单的扩展语言包（下标指向 `ExtensionRegistry::localizations`）。
     SettingsExternalLocale(usize),
-    #[cfg(not(target_arch = "wasm32"))]
-    InstallCatalogLanguage(usize),
-    #[cfg(not(target_arch = "wasm32"))]
-    MoreExtensions(crate::app::CatalogView),
     OpenFolderMode(Option<bool>),
     DropFolder(usize),
     /// 设置通用页中「外部文件打开方式」菜单的一项。
@@ -279,12 +259,6 @@ pub enum MenuCommand {
     DefaultShell(Option<usize>),
     /// 设置中「默认 Shell」菜单的「自定义命令…」，进入输入框。
     DefaultShellCustom,
-    /// 在系统文件管理器中打开自定义主题包目录。
-    #[cfg(not(target_arch = "wasm32"))]
-    RevealTheme,
-    /// 从本机主题目录移除自定义主题包。
-    #[cfg(not(target_arch = "wasm32"))]
-    RemoveTheme,
     /// 设置外观页中「浅色/深色主题」菜单的一项内置主题。
     ThemeBuiltin(usize),
     /// 设置外观页中「浅色/深色主题」菜单的一项自定义主题。
@@ -562,7 +536,7 @@ impl MenuCommand {
             MenuCommand::OpenInTerminal => t!("menu-open-in-terminal"),
             MenuCommand::OpenDefaultApp => t!("menu-open-default-app"),
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::CopyFolderPrompt => t!("menu-copy-folder-prompt"),
+            MenuCommand::Desktop(cmd) => cmd.label(),
             MenuCommand::FindInFolder => t!("cmd-find-in-folder"),
             MenuCommand::CopyPath => t!("cmd-copy-path"),
             MenuCommand::CopyRelativePath => t!("cmd-copy-relative-path"),
@@ -668,8 +642,6 @@ impl MenuCommand {
                 .map_or("", |&choice| crate::layout::startup_behavior_label(choice)),
             MenuCommand::DefaultFileLocationNone => t!("settings-default-file-location-none"),
             MenuCommand::DefaultFileLocationPreset(_) => "",
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::DefaultFileLocationChoose => t!("settings-default-file-location-choose"),
             MenuCommand::MarkdownDropFileAction(i) => plinth_config::DropFileAction::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::drop_file_action_label(choice)),
@@ -679,50 +651,13 @@ impl MenuCommand {
                     crate::layout::file_tree_sort_order_label(choice)
                 }),
             MenuCommand::SettingsLanguage(choice) => crate::layout::language_label(choice),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::Plugin(_)
-            | MenuCommand::InstallCatalogLanguage(_)
-            | MenuCommand::MoreExtensions(_) => "",
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::ExtensionPageRefresh => t!("catalog-refresh"),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::ExtensionPageReload => t!("settings-extensions-reload"),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::ExtensionPageOpenDir => t!("settings-extensions-open-dir"),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::ExtensionPageDisable => t!("catalog-disable-extensions"),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::ExtensionItemAction(action) => {
-                use crate::layout::PluginAction::*;
-                match action {
-                    Options(_) => t!("catalog-options"),
-                    ApplyTheme(_) => t!("plugin-use-theme"),
-                    ApplyIcons(_) => t!("plugin-use-icons"),
-                    EditManifest(_) => t!("plugin-edit-manifest"),
-                    EditResource(_) => t!("plugin-edit-resource"),
-                    Reveal(_) => t!("catalog-reveal"),
-                    Permissions(_) => t!("plugin-permissions"),
-                    Update(_) => t!("plugin-choose-update"),
-                    Restore(_) => t!("plugin-restore"),
-                    Remove(_) => t!("plugin-remove"),
-                    _ => "",
-                }
-            }
             MenuCommand::SettingsExternalLocale(_) | MenuCommand::FileIconTheme(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
             MenuCommand::DropFolder(i) => plinth_config::FolderDrop::ALL
                 .get(i)
                 .map_or("", |&c| crate::layout::drop_folder_label(c)),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::FontTag(tag, _) => FontFilter::Tag(tag).label(),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::ResetFontTags => t!("settings-font-tags-reset"),
             MenuCommand::FontDefault => t!("settings-font-default"),
             MenuCommand::QuickFont(family, _) => family,
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::RevealTheme => t!("settings-theme-reveal"),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::RemoveTheme => t!("settings-theme-remove"),
             MenuCommand::ThemeBuiltin(_)
             | MenuCommand::ThemeCustom(_)
             | MenuCommand::ThemeOption(..)
@@ -1042,24 +977,15 @@ pub enum MenuTarget {
     /// Preset selector dropdown inside the Export Presets Manager subpage.
     ExportSubpagePreset,
     SettingsLanguage,
-    /// 以字族键而非可变化的行号定位，避免后台下载改变排序后改错字体。
+    /// Desktop-only context menu targets.
     #[cfg(not(target_arch = "wasm32"))]
-    FontTags(String, Vec<plinth_theme::font_catalog::FontTag>),
+    Desktop(DesktopMenuTarget),
     OpenFolderMode,
     DropFolder,
     /// 设置通用页中的「外部文件打开方式」。
     ExternalFileOpen,
     /// 设置通用页中的「网络代理」。
     NetworkProxy,
-    /// 外观设置中右键自定义主题弹出操作菜单（索引指向 `ThemeRegistry::custom`）。
-    #[cfg(not(target_arch = "wasm32"))]
-    CustomTheme(usize),
-    /// 扩展页右上角「…」操作菜单。
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionsPage,
-    /// 扩展页单条已安装扩展的「…」操作菜单。
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionItem(usize),
     /// 设置外观页中的「浅色主题」。
     LightTheme,
     /// 设置外观页中的「深色主题」。

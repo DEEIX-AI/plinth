@@ -20,12 +20,12 @@ impl App {
         }
 
         #[cfg(not(target_arch = "wasm32"))]
-        if let MenuCommand::MoreExtensions(view) = command {
+        if let MenuCommand::Desktop(DesktopMenuCommand::MoreExtensions(view)) = command {
             self.open_catalog_category(view);
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let MenuCommand::Plugin(i) = command {
+        if let MenuCommand::Desktop(DesktopMenuCommand::Plugin(i)) = command {
             self.invoke_plugin_menu(i, &menu.target);
             return;
         }
@@ -363,7 +363,7 @@ impl App {
                     }
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                MenuCommand::DefaultFileLocationChoose => {
+                MenuCommand::Desktop(DesktopMenuCommand::DefaultFileLocationChoose) => {
                     self.pick(crate::app::Pick::Desktop(
                         crate::app::DesktopPick::DefaultFileLocation,
                     ));
@@ -393,18 +393,14 @@ impl App {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::FontTags(family, _) => match command {
-                MenuCommand::FontTag(tag, checked) => {
-                    self.font_edit_tags(&family, Some((tag, !checked)))
-                }
-                MenuCommand::ResetFontTags => self.font_edit_tags(&family, None),
-                _ => {}
-            },
+            MenuTarget::Desktop(desktop) => self.run_desktop_target_command(desktop, command),
             MenuTarget::SettingsLanguage => match command {
                 MenuCommand::SettingsLanguage(choice) => self.set_settings_language(choice),
                 MenuCommand::SettingsExternalLocale(i) => self.set_external_locale(i),
                 #[cfg(not(target_arch = "wasm32"))]
-                MenuCommand::InstallCatalogLanguage(i) => self.install_catalog_language(i),
+                MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(i)) => {
+                    self.install_catalog_language(i)
+                }
                 _ => {}
             },
             MenuTarget::OpenFolderMode => {
@@ -479,28 +475,6 @@ impl App {
                     && let Some(&choice) = plinth_config::OptionAsMeta::ALL.get(i)
                 {
                     self.set_option_as_meta(choice);
-                }
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::CustomTheme(index) => match command {
-                MenuCommand::RevealTheme => self.reveal_custom_theme(index),
-                MenuCommand::RemoveTheme => self.confirm_remove_theme(index),
-                _ => {}
-            },
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::ExtensionsPage => match command {
-                MenuCommand::ExtensionPageRefresh => {
-                    self.manage_plugin(crate::layout::PluginAction::Refresh);
-                }
-                MenuCommand::ExtensionPageReload => self.reload_extensions(),
-                MenuCommand::ExtensionPageOpenDir => self.open_extensions_dir(),
-                MenuCommand::ExtensionPageDisable => self.set_experimental_extensions(false),
-                _ => {}
-            },
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::ExtensionItem(_) => {
-                if let MenuCommand::ExtensionItemAction(action) = command {
-                    self.manage_plugin(action);
                 }
             }
             MenuTarget::LightTheme | MenuTarget::DarkTheme => {

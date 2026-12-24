@@ -224,7 +224,9 @@ fn context_menu_shortcut_and_cancelled_or_remembered_input() {
         .unwrap();
     let editor = MenuTarget::Editor(app.editor.active().unwrap().id);
     app.open_context_menu(editor.clone(), (150.0, 150.0));
-    app.run_menu_command(MenuCommand::Plugin(i));
+    app.run_menu_command(MenuCommand::Desktop(
+        crate::app::input::context_menu::DesktopMenuCommand::Plugin(i),
+    ));
     assert_eq!(
         app.overlays.form_dialog.as_ref().unwrap().name.text(),
         "A-Z"
@@ -775,7 +777,9 @@ fn desktop_plugin_archive_confirmation_permissions_and_recovery() {
                 matches!(
                     entry,
                     crate::app::input::context_menu::MenuEntry::Item(
-                        crate::app::input::context_menu::MenuCommand::ExtensionItemAction(a),
+                        crate::app::input::context_menu::MenuCommand::Desktop(
+                            crate::app::input::context_menu::DesktopMenuCommand::ExtensionItemAction(a),
+                        ),
                         true
                     ) if a == action
                 )
