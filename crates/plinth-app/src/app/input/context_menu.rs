@@ -28,7 +28,7 @@ mod popup;
 mod present;
 mod run;
 
-pub(crate) use delete::{DeletePlan, TrashOutcome};
+pub use delete::DeleteEvent;
 pub use menus::*;
 pub(crate) use popup::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,

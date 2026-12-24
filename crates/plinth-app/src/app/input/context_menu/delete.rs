@@ -8,6 +8,28 @@ use std::io;
 use std::path::Component;
 use std::sync::Arc;
 
+/// 文件删除流程送回事件循环的事件。
+#[derive(Debug)]
+pub enum DeleteEvent {
+    /// 已读取待删除条目的版本，可以请求确认。
+    PlanReady(Result<DeletePlan, (PathBuf, io::Error)>),
+    /// 已确认的删除计划，以及是否继续询问。
+    Confirmed {
+        /// 已确认的删除计划。
+        plan: DeletePlan,
+        /// 是否继续询问。
+        ask: AskAgain,
+    },
+    /// 后台删除或移入废纸篓完成。
+    Finished(Box<TrashOutcome>),
+}
+
+impl From<DeleteEvent> for UserEvent {
+    fn from(event: DeleteEvent) -> Self {
+        Self::Delete(event)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct DeletePlan {
     entries: Vec<DeleteEntry>,
@@ -203,7 +225,7 @@ impl App {
             self.tasks.preparing_delete = true;
             if let Some(proxy) = self.link.proxy.clone() {
                 plinth_editor::background::spawn_blocking(move || {
-                    let _ = proxy.send_event(UserEvent::DeletePlanReady(plan.capture()));
+                    let _ = proxy.send_event(DeleteEvent::PlanReady(plan.capture()).into());
                 });
             } else {
                 self.delete_plan_ready(plan.capture());
@@ -213,10 +235,17 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn delete_plan_ready(
-        &mut self,
-        result: Result<DeletePlan, (PathBuf, io::Error)>,
-    ) {
+    pub(in crate::app) fn handle_delete_event(&mut self, event: DeleteEvent) {
+        match event {
+            DeleteEvent::PlanReady(result) => self.delete_plan_ready(result),
+            DeleteEvent::Confirmed { plan, ask } => {
+                self.confirm_delete(plan, ask.suppress_future());
+            }
+            DeleteEvent::Finished(outcome) => self.finish_delete_entries(*outcome),
+        }
+    }
+
+    fn delete_plan_ready(&mut self, result: Result<DeletePlan, (PathBuf, io::Error)>) {
         self.tasks.preparing_delete = false;
         match result {
             Ok(plan) if plan.still_owned_by(self) => self.show_delete_prompt(plan),
@@ -240,15 +269,18 @@ impl App {
             &button,
             plan.destination != Permanent,
             move |ok, never| {
-                ok.then(|| UserEvent::Delete {
-                    plan: plan.clone(),
-                    ask: AskAgain::from_dont_ask(never),
+                ok.then(|| {
+                    DeleteEvent::Confirmed {
+                        plan: plan.clone(),
+                        ask: AskAgain::from_dont_ask(never),
+                    }
+                    .into()
                 })
             },
         );
     }
 
-    pub(in crate::app) fn confirm_delete(&mut self, plan: DeletePlan, never_ask: bool) {
+    fn confirm_delete(&mut self, plan: DeletePlan, never_ask: bool) {
         if plan.destination != Permanent && never_ask {
             self.config.confirm_delete = Some(false);
             self.save_config();
@@ -388,14 +420,14 @@ impl App {
             self.tasks.deleting = true;
             plinth_editor::background::spawn_blocking(move || {
                 let outcome = run();
-                let _ = proxy.send_event(crate::app::UserEvent::TrashDone(Box::new(outcome)));
+                let _ = proxy.send_event(DeleteEvent::Finished(Box::new(outcome)).into());
             });
         } else {
             self.finish_delete_entries(run());
         }
     }
 
-    pub(in crate::app) fn finish_delete_entries(&mut self, outcome: TrashOutcome) {
+    fn finish_delete_entries(&mut self, outcome: TrashOutcome) {
         self.tasks.deleting = false;
         self.entries_deleted(outcome.targets, outcome.results, outcome.destination);
     }

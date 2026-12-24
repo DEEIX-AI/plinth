@@ -56,7 +56,7 @@ pub(crate) use input::context_menu::{
     PopupRow, WorkspaceMenuIcon, draw_callout_menu_icon, folder_rows,
 };
 pub use input::context_menu::{
-    ContextMenu, MenuButton, MenuCommand, MenuEntry, MenuTarget, TableMenuKind,
+    ContextMenu, DeleteEvent, MenuButton, MenuCommand, MenuEntry, MenuTarget, TableMenuKind,
 };
 pub(crate) use input::desktop_menu;
 pub use input::palette::palette;
@@ -336,15 +336,8 @@ pub enum UserEvent {
     /// An action chosen from the macOS menu bar.
     #[cfg(target_os = "macos")]
     DesktopMenuAction(crate::keymap::Action),
-    /// 已读取待删除条目的版本，可以请求确认。
-    DeletePlanReady(Result<input::context_menu::DeletePlan, (PathBuf, std::io::Error)>),
-    /// 已确认的删除计划，以及是否勾选了「不再询问」。
-    Delete {
-        /// 已确认的删除计划。
-        plan: input::context_menu::DeletePlan,
-        /// 是否继续询问。
-        ask: AskAgain,
-    },
+    /// 文件删除子系统事件。
+    Delete(DeleteEvent),
     /// 本机恢复材料子系统事件。
     #[cfg(not(target_arch = "wasm32"))]
     Recovery(RecoveryEvent),
@@ -375,8 +368,7 @@ pub enum UserEvent {
         allow(dead_code, reason = "仅 macOS 平台路径调用")
     )]
     FolderItem(PathBuf),
-    /// 文件树拖动后确认了「移动」：第一个参数中的各个路径移入第二个参数指定的目录；
-    /// 勾选「不再询问」时第三个参数为 `true`。
+    /// 文件树拖动后确认了「移动」。
     Move {
         /// 待移动的路径列表。
         paths: Vec<PathBuf>,
@@ -496,8 +488,6 @@ pub enum UserEvent {
     /// 后台批量导入完成。
     #[cfg(not(target_arch = "wasm32"))]
     ImportDone(Box<crate::app::import::ImportOutcome>),
-    /// 后台删除或移入废纸篓完成。
-    TrashDone(Box<crate::app::input::context_menu::TrashOutcome>),
     #[cfg(target_os = "macos")]
     CloudRows,
     NotebookSearchScanned,

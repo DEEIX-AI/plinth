@@ -768,10 +768,7 @@ impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::Export(event) => self.handle_export_event(event),
-            UserEvent::DeletePlanReady(result) => self.delete_plan_ready(result),
-            UserEvent::Delete { plan, ask } => {
-                self.confirm_delete(plan, ask.suppress_future());
-            }
+            UserEvent::Delete(event) => self.handle_delete_event(event),
             UserEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
             UserEvent::DropFileChoice { path, action, ask } => {
                 self.finish_drop_file_choice(
@@ -788,7 +785,6 @@ impl App {
             UserEvent::FontTransfer(_) => {}
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ImportDone(outcome) => self.finish_import_done(*outcome),
-            UserEvent::TrashDone(outcome) => self.finish_delete_entries(*outcome),
             UserEvent::ImageReady => self.poll_images(),
         }
     }
