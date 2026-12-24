@@ -346,7 +346,7 @@ fn draw_tree_entry(
     let focused_ring = notebook && focused_selected && primary_selected && !active_file;
     let retracting = !hovered && view.progress < 1.0 && label_x + view.width > tree.right() - 12.0;
     let background = if retracting {
-        retracting_color(p, selected, focused, view.progress)
+        retracting_color(p, RowFocus { selected, focused }, view.progress)
     } else if notebook {
         if active_file {
             None
@@ -460,7 +460,7 @@ fn draw_tree_entry(
         (tree.right(), overflows)
     };
 
-    let color = tree_entry_color(app, entry, selected, hovered);
+    let color = tree_entry_color(app, entry, TreeEntryState { selected, hovered });
     let text_clip = Rect::new(clip.x, clip.y, (text_right - clip.x).max(0.0), clip.h);
     let text_clip = text_clip.intersect(clip);
     // 内容变化途中，名字只露出到当前宽度。
@@ -800,11 +800,14 @@ pub(super) fn tree_row_pill(row: Rect, overflows: bool) -> (Rect, [f32; 4]) {
 /// 打开，其间若改用强调色，该文件会在按下与松开之间多一次颜色变化。
 ///
 /// 文件树中的行与放不下时在编辑区上方继续绘制的部分共用该颜色，使两段颜色连续。
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
-pub(super) fn tree_entry_color(app: &App, entry: &Entry, selected: bool, hovered: bool) -> Color {
+#[derive(Clone, Copy)]
+pub(super) struct TreeEntryState {
+    pub selected: bool,
+    pub hovered: bool,
+}
+
+pub(super) fn tree_entry_color(app: &App, entry: &Entry, state: TreeEntryState) -> Color {
+    let TreeEntryState { selected, hovered } = state;
     let p = &app.palette;
     let active = app.editor.active().and_then(|d| d.path.as_deref());
     let is_active = active == Some(entry.path.as_path());

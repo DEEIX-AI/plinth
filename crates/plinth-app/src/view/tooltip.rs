@@ -265,7 +265,17 @@ pub(super) fn draw_tip(
 ) -> Rect {
     let (button, label, beside) = tip;
     frame.with_opacity(opacity, |frame| {
-        draw_tag_card(app, frame, button, label, beside, app.layout.window, false)
+        draw_tag_card(
+            app,
+            frame,
+            button,
+            label,
+            app.layout.window,
+            TagCardPlacement {
+                beside,
+                prefer_above: false,
+            },
+        )
     })
 }
 
@@ -278,7 +288,17 @@ pub(in crate::view) fn draw_tag_in(
     bounds: Rect,
     prefer_above: bool,
 ) -> Rect {
-    draw_tag_card(app, frame, anchor, label, false, bounds, prefer_above)
+    draw_tag_card(
+        app,
+        frame,
+        anchor,
+        label,
+        bounds,
+        TagCardPlacement {
+            beside: false,
+            prefer_above,
+        },
+    )
 }
 
 fn tag_colors(p: &Palette) -> (Color, Color, Color, Color) {
@@ -299,19 +319,24 @@ fn tag_colors(p: &Palette) -> (Color, Color, Color, Color) {
     }
 }
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
+#[derive(Clone, Copy)]
+struct TagCardPlacement {
+    beside: bool,
+    prefer_above: bool,
+}
+
 fn draw_tag_card(
     app: &App,
     frame: &mut Frame<'_>,
     button: Rect,
     label: &str,
-    beside: bool,
     bounds: Rect,
-    prefer_above: bool,
+    placement: TagCardPlacement,
 ) -> Rect {
+    let TagCardPlacement {
+        beside,
+        prefer_above,
+    } = placement;
     const RADIUS: f32 = 6.0;
     const PAD_X: f32 = 9.0;
     const PAD_Y: f32 = 4.0;

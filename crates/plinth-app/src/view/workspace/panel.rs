@@ -266,12 +266,15 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FieldBoxState {
+    focused: bool,
+    error: bool,
+}
+
 /// 侧栏里的输入框，见 [`field_box`]。
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
-fn draw_field_box(app: &App, frame: &mut Frame<'_>, rect: Rect, focused: bool, error: bool) {
+fn draw_field_box(app: &App, frame: &mut Frame<'_>, rect: Rect, state: FieldBoxState) {
+    let FieldBoxState { focused, error } = state;
     if app.notebook_sidebar() && !focused && !error {
         let p = &app.palette;
         let scale = frame.scale();
@@ -305,7 +308,7 @@ fn draw_panel_inputs(
     let error = g.engine.error().is_some() && g.due.is_none();
 
     let focused = app.focus == Focus::GlobalQuery;
-    draw_field_box(app, frame, parts.query, focused, error);
+    draw_field_box(app, frame, parts.query, FieldBoxState { focused, error });
 
     // 输入框左端是展开替换的箭头。
     draw_button(frame, p, parts.expand, panel, hovered(parts.expand), false);
@@ -387,7 +390,15 @@ fn draw_panel_inputs(
         let c = frame.within(reveal(parts.replace_band), |frame| {
             frame.with_opacity(g.replace_share(), |frame| {
                 let focused = app.focus == Focus::GlobalReplace;
-                draw_field_box(app, frame, parts.replace, focused, false);
+                draw_field_box(
+                    app,
+                    frame,
+                    parts.replace,
+                    FieldBoxState {
+                        focused,
+                        error: false,
+                    },
+                );
                 let area = lines(parts.replace, parts.replace_all.x, replace_h);
                 let c = frame.within(parts.replace, |frame| {
                     draw_area_field(
@@ -441,7 +452,7 @@ fn draw_panel_inputs(
                 for (rect, field, focus, title, placeholder) in fields {
                     let focused = app.focus == focus;
                     let error = glob_error && !field.text().is_empty();
-                    draw_field_box(app, frame, rect, focused, error);
+                    draw_field_box(app, frame, rect, FieldBoxState { focused, error });
                     let title_x = rect.x - 8.0 + PANEL_LEFT;
                     let end = ui_text_small(frame, app, title_x, rect, title, p.text_muted, rect);
                     // 「排除」的右端让给「也搜索被忽略的文件」开关。

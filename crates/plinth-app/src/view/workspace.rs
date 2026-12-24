@@ -13,7 +13,7 @@ pub(super) mod sidebar;
 pub(super) mod start;
 pub(super) mod top_bar;
 
-pub(in crate::view) use super::controls::list::retracting_color;
+pub(in crate::view) use super::controls::list::{RowFocus, retracting_color};
 pub(in crate::view) use super::controls::{over, segment_colors};
 
 /// 两行共用同一个左边界和可用宽度，避免长标题把路径挤出列表。

@@ -238,7 +238,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     for &(column, x, w) in &columns {
         let cell = Rect::new(x, grid.y, w, row_h);
         let picked = (selected.left..=selected.right).contains(&column);
-        draw_label(app, frame, cell, header, &column_name(column), picked, true);
+        draw_label(
+            app,
+            frame,
+            cell,
+            header,
+            &column_name(column),
+            picked,
+            LabelAlign::Center,
+        );
     }
     frame.rect(numbers, p.sidebar_bg);
     for row in first..last {
@@ -252,7 +260,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
             numbers,
             &(row + 1).to_string(),
             picked,
-            false,
+            LabelAlign::Right,
         );
     }
     frame.rect(Rect::new(grid.x, grid.y, numbers_w, row_h), p.sidebar_bg);
@@ -320,11 +328,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     }
 }
 
-/// 绘制列名或行号的一格：`picked` 时加底色；`centered` 时居中（列名），否则靠右（行号）。
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LabelAlign {
+    Right,
+    Center,
+}
+
+/// 绘制列名或行号的一格：`picked` 时加底色；按 `align` 居中（列名）或靠右（行号）。
 fn draw_label(
     app: &App,
     frame: &mut Frame<'_>,
@@ -332,8 +342,9 @@ fn draw_label(
     clip: Rect,
     label: &str,
     picked: bool,
-    centered: bool,
+    align: LabelAlign,
 ) {
+    let centered = align == LabelAlign::Center;
     let p = &app.palette;
     let size = app.fonts.ui_small;
     let clip = cell.intersect(clip);

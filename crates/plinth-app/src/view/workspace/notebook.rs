@@ -141,20 +141,22 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct SectionHeadingState {
+    collapsed: bool,
+    hovered: bool,
+}
+
 /// 绘制写作侧栏分组标题（「置顶 / 最近 / 文档」）：左对齐小号半粗体标题，悬停或已折叠时在文字后显示折叠箭头。
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
 fn draw_section_heading(
     app: &App,
     frame: &mut Frame<'_>,
     row: Rect,
     title: &str,
     max_title_right: f32,
-    collapsed: bool,
-    hovered: bool,
+    state: SectionHeadingState,
 ) {
+    let SectionHeadingState { collapsed, hovered } = state;
     let p = &app.palette;
     let clip = app
         .sidebar_card()
@@ -247,8 +249,10 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
             head,
             t!("workspace-sidebar-pinned"),
             head.right() - 8.0,
-            collapsed,
-            app.shell_hovered(head, clip),
+            SectionHeadingState {
+                collapsed,
+                hovered: app.shell_hovered(head, clip),
+            },
         );
         if collapsed {
             continue;
@@ -389,8 +393,10 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
         exp,
         t!("workspace-sidebar-documents"),
         max_title_right,
-        collapsed,
-        in_exp,
+        SectionHeadingState {
+            collapsed,
+            hovered: in_exp,
+        },
     );
     if !show_tools {
         return;

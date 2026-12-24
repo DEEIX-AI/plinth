@@ -7,7 +7,7 @@ use plinth_render::Color;
 
 use super::*;
 use crate::app::{LabelCause, LabelView, ResultOverflow};
-use crate::view::workspace::retracting_color;
+use crate::view::workspace::{RowFocus, retracting_color};
 
 /// 文件行的文字：文件名，其后淡色的所在目录（非 UTF-8 的文件改为说明）及其颜色。
 pub(super) struct FileText<'a> {
@@ -230,7 +230,14 @@ pub(in crate::view) fn draw_result_overflow_closing(app: &App, frame: &mut Frame
         let radii = [0.0, RADIUS_ROW, RADIUS_ROW, 0.0];
         frame.rect_corners(rect, crate::view::workspace_sidebar_bg(app), radii, rect);
         let chosen = selected == Some(ResultRow::File(f));
-        if let Some(color) = retracting_color(p, chosen, focused, view.progress) {
+        if let Some(color) = retracting_color(
+            p,
+            RowFocus {
+                selected: chosen,
+                focused,
+            },
+            view.progress,
+        ) {
             frame.rect_corners(rect, color, radii, rect);
         }
         let clip = Rect::new(rect.x, row.y, rect.w, row.h);
