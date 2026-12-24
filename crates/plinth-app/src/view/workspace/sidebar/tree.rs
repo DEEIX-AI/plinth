@@ -358,7 +358,14 @@ fn draw_tree_entry(
             None
         }
     } else {
-        row_color(p, selected, focused, hovered)
+        row_color(
+            p,
+            RowState {
+                selected,
+                focused,
+                hovered,
+            },
+        )
     };
 
     let cy = icon_center_y(app, row, app.fonts.ui);

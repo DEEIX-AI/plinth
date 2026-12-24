@@ -176,7 +176,13 @@ fn draw_row(
         let field_rect = row.inset(6.0, 2.0);
         let focused = app.focus == Focus::TerminalRename;
         let caret = frame.within(clip, |frame| {
-            field_box(app, frame, field_rect, p.editor_bg, focused, false);
+            field_box(
+                app,
+                frame,
+                field_rect,
+                p.editor_bg,
+                FieldBoxState::focused(focused),
+            );
             draw_bar_field(app, frame, field_rect.inset(4.0, 0.0), field, "", focused)
         });
         if let Some(caret) = caret

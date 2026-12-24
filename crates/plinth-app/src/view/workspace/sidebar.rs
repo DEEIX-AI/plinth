@@ -80,7 +80,16 @@ pub(in crate::view) fn draw_app_menu_button(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
     let hovered = app.shell_hovered(button, app.layout.window);
     let open = app.overlays.menu_button == Some(crate::app::MenuButton::AppMenu);
-    draw_button(frame, p, button, app.layout.window, hovered, open);
+    draw_button(
+        frame,
+        p,
+        button,
+        app.layout.window,
+        ButtonState {
+            hovered,
+            active: open,
+        },
+    );
     icons::with_emphasized(open, || {
         icons::menu(frame, center(button), p.text_muted, button);
     });
@@ -108,7 +117,16 @@ pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
     let sheet_open = !open && app.panels.sidebar.peek;
 
     let hovered = app.shell_hovered(button, app.layout.window);
-    draw_button(frame, p, button, app.layout.window, hovered, sheet_open);
+    draw_button(
+        frame,
+        p,
+        button,
+        app.layout.window,
+        ButtonState {
+            hovered,
+            active: sheet_open,
+        },
+    );
     let color = if hovered || sheet_open {
         p.text
     } else if app.writing_workspace() {

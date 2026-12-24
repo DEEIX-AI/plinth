@@ -16,7 +16,8 @@ use crate::theme::{Palette, RADIUS_POPUP, RADIUS_ROW};
 use crate::view::controls::segment_track;
 use crate::view::fields::draw_bar_field;
 use crate::view::{
-    FontKind, Frame, Rect, center, ellipsize, field_box, ui_baseline, ui_text, ui_text_small,
+    FieldBoxState, FontKind, Frame, Rect, center, ellipsize, field_box, ui_baseline, ui_text,
+    ui_text_small,
 };
 
 mod cards;
@@ -331,7 +332,13 @@ fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
     if search_rect.w > 0.0 {
         let focused = app.focus == Focus::BaseSearch;
         frame.within(bar, |frame| {
-            field_box(app, frame, search_rect, p.editor_bg, focused, false);
+            field_box(
+                app,
+                frame,
+                search_rect,
+                p.editor_bg,
+                FieldBoxState::focused(focused),
+            );
         });
         app.preview
             .base

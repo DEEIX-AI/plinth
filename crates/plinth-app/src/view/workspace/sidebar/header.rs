@@ -116,7 +116,16 @@ pub(in crate::view::workspace) fn draw_context_bar(
         BUTTON_SMALL,
     );
     let open = app.overlays.menu_button == Some(MenuButton::Project);
-    draw_button(frame, p, hit, clip, app.shell_hovered(hit, clip), open);
+    draw_button(
+        frame,
+        p,
+        hit,
+        clip,
+        ButtonState {
+            hovered: app.shell_hovered(hit, clip),
+            active: open,
+        },
+    );
     if bar.opened {
         draw_badge(app, frame, badge_rect, &bar.project, clip);
     }
@@ -178,7 +187,7 @@ fn draw_tree_tools(app: &App, frame: &mut Frame<'_>) {
         let color = if hovered { p.text } else { p.text_muted };
         // 透明度比位置变化得快：滑到「⋯」上时已经接近透明，几个图标叠在一起也不会混成一片。
         frame.with_opacity(shown * shown, |frame| {
-            draw_button(frame, p, button, clip, hovered, false);
+            draw_button(frame, p, button, clip, ButtonState::hover(hovered));
             draw_tree_tool_icon(frame, tool, center(button), color, button.intersect(clip));
         });
     }
@@ -193,7 +202,16 @@ fn draw_tree_tools(app: &App, frame: &mut Frame<'_>) {
             p.text_muted
         };
         frame.with_opacity(more_shown * more_shown, |frame| {
-            draw_button(frame, p, more, clip, hovered, open);
+            draw_button(
+                frame,
+                p,
+                more,
+                clip,
+                ButtonState {
+                    hovered,
+                    active: open,
+                },
+            );
             icons::more(frame, center(more), color, more.intersect(clip));
         });
     }

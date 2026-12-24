@@ -30,7 +30,16 @@ fn button(
 ) {
     let focused = app.focus == Focus::Editor && app.diff.review_focus == Some(target);
     let hovered = app.pointer.hover == Hover::Diff(target) && app.diff.review_focus.is_none();
-    draw_toolbar_button(frame, &app.palette, rect, rect, hovered, focused);
+    draw_toolbar_button(
+        frame,
+        &app.palette,
+        rect,
+        rect,
+        ButtonState {
+            hovered,
+            active: focused,
+        },
+    );
     let text = truncate_end(frame, title, app.fonts.ui, (rect.w - 6.0).max(0.0));
     let x = center(rect).0 - frame.measure(FontKind::Ui, app.fonts.ui, &text) / 2.0;
     ui_text(frame, app, x.round(), rect, &text, color, rect);

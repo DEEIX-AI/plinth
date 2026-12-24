@@ -151,7 +151,14 @@ fn draw_overflow_band(
     // 收回时与侧栏内的那一段用同一个底色，一起淡出，两段不割裂。
     let tint = match view.filter(|_| closing) {
         Some(view) => retracting_color(p, RowFocus { selected, focused }, view.progress),
-        None => row_color(p, selected, focused, true),
+        None => row_color(
+            p,
+            RowState {
+                selected,
+                focused,
+                hovered: true,
+            },
+        ),
     };
     if let Some(color) = tint {
         frame.rect_corners(rect, color, radii, clip);

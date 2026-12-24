@@ -532,7 +532,16 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             let menu = Rect::new(new.right() + TAB_GAP, button_y, BUTTON, BUTTON);
             let on = app.pointer.hover == Hover::TerminalHeader(HeaderHit::ShellMenu);
             let open = app.overlays.menu_button == Some(MenuButton::TerminalShells);
-            draw_button(frame, p, menu, header, on, open);
+            draw_button(
+                frame,
+                p,
+                menu,
+                header,
+                ButtonState {
+                    hovered: on,
+                    active: open,
+                },
+            );
             let direction = icons::Direction::Down;
             icons::chevron(frame, center(menu), 8.0, direction, p.text_muted, header);
             hits.push((menu, HeaderHit::ShellMenu));
@@ -606,7 +615,13 @@ fn draw_terminal_tab(
         let area = field_rect.inset(6.0, 0.0);
         hits.push((rect.intersect(clip), HeaderHit::Tab(i)));
         let caret = frame.within(clip, |frame| {
-            field_box(app, frame, field_rect, p.tab_fill, focused, false);
+            field_box(
+                app,
+                frame,
+                field_rect,
+                p.tab_fill,
+                FieldBoxState::focused(focused),
+            );
             draw_bar_field(app, frame, area, field, "", focused)
         });
         return caret
@@ -791,9 +806,21 @@ fn draw_find(app: &mut App, frame: &mut Frame<'_>) {
     let can_step = !find.matches.is_empty();
     let step = if can_step { p.text_muted } else { p.text_dim };
     for (rect, part) in [(previous, FindPart::Previous), (next, FindPart::Next)] {
-        draw_button(frame, p, rect, bar, can_step && hovered(part), false);
+        draw_button(
+            frame,
+            p,
+            rect,
+            bar,
+            ButtonState::hover(can_step && hovered(part)),
+        );
     }
-    draw_button(frame, p, close, bar, hovered(FindPart::Close), false);
+    draw_button(
+        frame,
+        p,
+        close,
+        bar,
+        ButtonState::hover(hovered(FindPart::Close)),
+    );
     icons::chevron(
         frame,
         center(previous),

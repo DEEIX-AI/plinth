@@ -246,8 +246,10 @@ impl StatusStrip {
                     p,
                     pill,
                     bar,
-                    pill_hovered,
-                    app.overlays.menu_button == Some(MenuButton::Status(item)),
+                    ButtonState {
+                        hovered: pill_hovered,
+                        active: app.overlays.menu_button == Some(MenuButton::Status(item)),
+                    },
                 );
                 hits.push((pill, item));
             }
@@ -784,7 +786,16 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             bar.h - 8.0,
         );
         let hovered = app.shell_hovered(pill, bar);
-        draw_button(frame, p, pill, bar, hovered, app.settings.open);
+        draw_button(
+            frame,
+            p,
+            pill,
+            bar,
+            ButtonState {
+                hovered,
+                active: app.settings.open,
+            },
+        );
         let center = (slot + icons::SIDEBAR_WIDTH / 2.0, bar.y + bar.h / 2.0);
         let color = if app.settings.open || hovered {
             p.text
@@ -810,7 +821,16 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         let locked = doc.readonly_reason().is_some();
         let hovered = app.shell_hovered(pill, bar);
         let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
-        draw_button(frame, p, pill, bar, hovered || locked, pressed);
+        draw_button(
+            frame,
+            p,
+            pill,
+            bar,
+            ButtonState {
+                hovered: hovered || locked,
+                active: pressed,
+            },
+        );
         let center = (slot + icons::SIDEBAR_WIDTH / 2.0, bar.y + bar.h / 2.0);
         let color = if locked || hovered {
             p.text
@@ -971,8 +991,10 @@ pub(super) fn draw_crumbs(app: &mut App, frame: &mut Frame<'_>, bar: Rect, path_
                     p,
                     pill,
                     bar,
-                    app.shell_hovered(pill, bar),
-                    app.overlays.menu_button == Some(MenuButton::Crumb(i)),
+                    ButtonState {
+                        hovered: app.shell_hovered(pill, bar),
+                        active: app.overlays.menu_button == Some(MenuButton::Crumb(i)),
+                    },
                 );
                 hits.push((pill, i));
             }

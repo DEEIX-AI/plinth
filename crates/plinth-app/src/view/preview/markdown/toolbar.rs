@@ -104,7 +104,16 @@ pub(in crate::view) fn draw_strip(
         let button = Rect::new(x, card.y + GAP, BUTTON, BUTTON);
         let hovered = hovered == Some(tool);
         let on = active.contains(&tool);
-        crate::view::draw_toolbar_button(frame, p, button, card, hovered, on);
+        crate::view::draw_toolbar_button(
+            frame,
+            p,
+            button,
+            card,
+            crate::view::ButtonState {
+                hovered,
+                active: on,
+            },
+        );
         let color = if on { p.accent } else { p.text_muted };
         let center = (button.x + BUTTON / 2.0, button.y + BUTTON / 2.0);
         icons::with_emphasized(on, || {

@@ -177,7 +177,14 @@ pub(in crate::view) fn draw_result_overflow(app: &App, frame: &mut Frame<'_>) {
     let focused = app.focus == Focus::Results;
     // 先垫一层侧栏底色，再叠半透明的悬停色，与列表里那一行的底色相同。
     frame.rect_corners(band, crate::view::workspace_sidebar_bg(app), radii, band);
-    if let Some(color) = row_color(p, selected, focused, true) {
+    if let Some(color) = row_color(
+        p,
+        RowState {
+            selected,
+            focused,
+            hovered: true,
+        },
+    ) {
         frame.rect_corners(band, color, radii, band);
     }
     let clip = Rect::new(band.x, row.y, band.w, row.h);
@@ -185,7 +192,13 @@ pub(in crate::view) fn draw_result_overflow(app: &App, frame: &mut Frame<'_>) {
     let text_clip = Rect::new(clip.x, clip.y, (first.x - 4.0 - clip.x).max(0.0), clip.h);
     draw_text(app, frame, (row.x + PANEL_TEXT, row), &text, text_clip);
     if let Some(rect) = replace {
-        draw_button(frame, p, rect, clip, app.shell_hovered(rect, clip), false);
+        draw_button(
+            frame,
+            p,
+            rect,
+            clip,
+            ButtonState::hover(app.shell_hovered(rect, clip)),
+        );
         icons::replace_one(frame, center(rect), p.text_muted, clip);
     }
     draw_cpui_close_button(app, frame, dismiss, 6.5, clip, app.shell_ui_input_in(clip));

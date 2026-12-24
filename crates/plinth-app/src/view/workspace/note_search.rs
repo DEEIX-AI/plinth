@@ -38,8 +38,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             p,
             preview,
             card,
-            app.picker_hovered(preview, card),
-            search.preview,
+            ButtonState {
+                hovered: app.picker_hovered(preview, card),
+                active: search.preview,
+            },
         );
         icons::list_view(
             frame,
@@ -85,8 +87,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             p,
             toggle,
             card,
-            app.picker_hovered(toggle, card),
-            search.titles_only,
+            ButtonState {
+                hovered: app.picker_hovered(toggle, card),
+                active: search.titles_only,
+            },
         );
         ui_text_small(frame, app, toggle.x + 10.0, toggle, "Aa", p.text_dim, card);
         ui_text_small(

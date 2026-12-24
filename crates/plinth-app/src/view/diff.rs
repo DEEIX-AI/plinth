@@ -196,8 +196,7 @@ fn draw_header(
             p,
             rect,
             header,
-            app.pointer.hover == Hover::Diff(target),
-            false,
+            ButtonState::hover(app.pointer.hover == Hover::Diff(target)),
         );
         ui_text_small(frame, app, rect.x + 9.0, rect, text, p.text_muted, rect);
         hits.push((rect, target));
@@ -216,8 +215,7 @@ fn draw_header(
             p,
             rect,
             header,
-            app.pointer.hover == Hover::Diff(target),
-            false,
+            ButtonState::hover(app.pointer.hover == Hover::Diff(target)),
         );
         let c = center(rect);
         match target {

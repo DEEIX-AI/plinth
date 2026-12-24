@@ -16,7 +16,7 @@ pub(crate) mod table;
 use crate::app::App;
 use crate::icons;
 use crate::theme::{BUTTON, Palette, RADIUS_POPUP, RADIUS_ROW};
-use crate::view::{center, draw_toolbar_button, ui_baseline};
+use crate::view::{ButtonState, center, draw_toolbar_button, ui_baseline};
 use plinth_render::{FontKind, Frame, Rect};
 
 /// 预览开始绘制前保证纸面有底色，返回是否需要实际填充。
@@ -70,7 +70,7 @@ fn draw_zoom_group(
     let buttons = [out, reset, zoom_in];
     frame.rect_clipped(group, p.toolbar_bg(false), RADIUS_ROW, clip);
     for (rect, hot) in buttons.into_iter().zip(hovered) {
-        draw_toolbar_button(frame, p, rect, clip, hot, false);
+        draw_toolbar_button(frame, p, rect, clip, ButtonState::hover(hot));
     }
     let ink = |limit| {
         if scale == limit {

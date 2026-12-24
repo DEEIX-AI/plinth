@@ -9,7 +9,9 @@ use crate::app::preview::base::{BasePopover, Target, filter_op_label};
 use crate::app::{App, Focus, Hover};
 use crate::theme::RADIUS_ROW;
 use crate::view::fields::draw_bar_field;
-use crate::view::{FontKind, Frame, Rect, center, ellipsize, field_box, ui_text_small};
+use crate::view::{
+    FieldBoxState, FontKind, Frame, Rect, center, ellipsize, field_box, ui_text_small,
+};
 
 pub(super) fn draw_active_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let pop_state = std::mem::take(&mut app.preview.base.popover);
@@ -171,7 +173,13 @@ fn draw_filter_popover(
                 let val_w = (rm_rect.x - 6.0 - line.x).max(60.0);
                 let val_rect = Rect::new(line.x, fy, val_w, field_h);
                 let focused = app.focus == Focus::BaseFilterValue && state.editing_row == Some(idx);
-                field_box(app, frame, val_rect, p.editor_bg, focused, false);
+                field_box(
+                    app,
+                    frame,
+                    val_rect,
+                    p.editor_bg,
+                    FieldBoxState::focused(focused),
+                );
                 let caret = draw_bar_field(
                     app,
                     frame,
@@ -243,7 +251,13 @@ fn draw_filter_popover(
                     let val_rect = Rect::new(vx, fy, vw, field_h);
                     let focused =
                         app.focus == Focus::BaseFilterValue && state.editing_row == Some(idx);
-                    field_box(app, frame, val_rect, p.editor_bg, focused, false);
+                    field_box(
+                        app,
+                        frame,
+                        val_rect,
+                        p.editor_bg,
+                        FieldBoxState::focused(focused),
+                    );
                     let caret = draw_bar_field(
                         app,
                         frame,

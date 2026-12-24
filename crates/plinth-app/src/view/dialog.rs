@@ -205,7 +205,13 @@ fn draw_field(
             .form_dialog
             .as_ref()
             .is_some_and(|d| d.focus == part);
-    field_box(app, frame, rect, p.editor_bg, focused, false);
+    field_box(
+        app,
+        frame,
+        rect,
+        p.editor_bg,
+        FieldBoxState::focused(focused),
+    );
     let Some(mut dialog) = app.overlays.form_dialog.take() else {
         return;
     };

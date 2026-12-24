@@ -11,7 +11,7 @@ use crate::icons::{self, UiIcon};
 use crate::theme::{RADIUS_POPUP, RADIUS_ROW};
 use crate::ui::{PopoverOptions, place_below_or_above};
 use crate::view::fields::draw_bar_field;
-use crate::view::{draw_card, ellipsize, field_box, ui_text, ui_text_small};
+use crate::view::{FieldBoxState, draw_card, ellipsize, field_box, ui_text, ui_text_small};
 
 const CARD_W: f32 = 396.0;
 const PAD: f32 = 14.0;
@@ -332,7 +332,13 @@ fn draw_link_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     );
     let label_rect = Rect::new(field_x, y1, field_w, ROW_H);
     let label_focused = focused_editor && pop.active == LinkPopoverField::Label;
-    field_box(app, frame, label_rect, p.popup_bg, label_focused, false);
+    field_box(
+        app,
+        frame,
+        label_rect,
+        p.popup_bg,
+        FieldBoxState::focused(label_focused),
+    );
     let label_caret = draw_bar_field(
         app,
         frame,
@@ -359,7 +365,13 @@ fn draw_link_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     );
     let url_rect = Rect::new(field_x, y2, field_w, ROW_H);
     let url_focused = focused_editor && pop.active == LinkPopoverField::Url;
-    field_box(app, frame, url_rect, p.popup_bg, url_focused, false);
+    field_box(
+        app,
+        frame,
+        url_rect,
+        p.popup_bg,
+        FieldBoxState::focused(url_focused),
+    );
     let url_caret = draw_bar_field(
         app,
         frame,
@@ -462,7 +474,13 @@ fn draw_math_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         card,
     );
     let field_rect = Rect::new(field_x, y1, field_w, ROW_H);
-    field_box(app, frame, field_rect, p.popup_bg, focused_editor, false);
+    field_box(
+        app,
+        frame,
+        field_rect,
+        p.popup_bg,
+        FieldBoxState::focused(focused_editor),
+    );
     let caret = draw_bar_field(
         app,
         frame,

@@ -62,9 +62,24 @@ pub(in crate::view) mod list {
         progress: f32,
     ) -> Option<Color> {
         let RowFocus { selected, focused } = state;
-        row_color(p, selected, focused, false).or_else(|| {
-            row_color(p, selected, focused, true)
-                .map(|color| color.alpha(color.a * (1.0 - progress)))
+        row_color(
+            p,
+            RowState {
+                selected,
+                focused,
+                hovered: false,
+            },
+        )
+        .or_else(|| {
+            row_color(
+                p,
+                RowState {
+                    selected,
+                    focused,
+                    hovered: true,
+                },
+            )
+            .map(|color| color.alpha(color.a * (1.0 - progress)))
         })
     }
 

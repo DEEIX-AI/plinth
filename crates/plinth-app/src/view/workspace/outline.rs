@@ -210,7 +210,7 @@ fn draw_heading_list(
     let pin_rect = Rect::new(rect.right() - 8.0 - 20.0, list.y + 2.0, 20.0, 20.0);
     if show_pin {
         let pin_hovered = app.shell_hovered(pin_rect, rect);
-        draw_button(frame, p, pin_rect, rect, pin_hovered, false);
+        draw_button(frame, p, pin_rect, rect, ButtonState::hover(pin_hovered));
         draw_pin_icon(
             frame,
             p,

@@ -32,7 +32,16 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     let switcher = nav.folder_menu;
     if switcher.w > 0.0 && switcher.h > 0.0 {
         let hovered = app.shell_hovered(switcher, clip);
-        draw_button(frame, p, switcher, clip, hovered, folders_open);
+        draw_button(
+            frame,
+            p,
+            switcher,
+            clip,
+            ButtonState {
+                hovered,
+                active: folders_open,
+            },
+        );
         let base_name = app
             .workspaces
             .find_by_path(root)
@@ -112,7 +121,16 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     if new_menu.w > 0.0 && new_menu.h > 0.0 {
         let new_open = app.notebook_menu_open(SidebarTarget::NewMenu);
         let new_hovered = app.shell_hovered(new_menu, clip);
-        draw_button(frame, p, new_menu, clip, new_hovered, new_open);
+        draw_button(
+            frame,
+            p,
+            new_menu,
+            clip,
+            ButtonState {
+                hovered: new_hovered,
+                active: new_open,
+            },
+        );
         let color = if new_open || new_hovered {
             p.text
         } else {
@@ -429,7 +447,16 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
             continue;
         }
         let hovered = app.shell_hovered(rect, clip);
-        draw_button(frame, p, rect, clip, hovered, pressed);
+        draw_button(
+            frame,
+            p,
+            rect,
+            clip,
+            ButtonState {
+                hovered,
+                active: pressed,
+            },
+        );
         let color = if pressed {
             p.accent
         } else if hovered {
@@ -480,7 +507,7 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
         let settings = nav.settings;
         if settings.w > 0.0 && settings.h > 0.0 {
             let hovered = app.shell_hovered(settings, clip);
-            draw_button(frame, p, settings, clip, hovered, false);
+            draw_button(frame, p, settings, clip, ButtonState::hover(hovered));
             let color = if hovered { p.text } else { p.text_muted };
             icons::with_emphasized(app.settings.open, || {
                 icons::gear(
@@ -539,7 +566,7 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
     ui_text(frame, app, open.x + 32.0, open, &label, p.text, open);
     let more = nav.more;
     let hover = app.shell_hovered(more, clip);
-    draw_button(frame, p, more, clip, hover, false);
+    draw_button(frame, p, more, clip, ButtonState::hover(hover));
     icons::more(
         frame,
         center(more),
@@ -562,7 +589,16 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
             continue;
         };
         let selected = app.editor.active == Some(index);
-        draw_button(frame, p, row, clip, app.shell_hovered(row, clip), selected);
+        draw_button(
+            frame,
+            p,
+            row,
+            clip,
+            ButtonState {
+                hovered: app.shell_hovered(row, clip),
+                active: selected,
+            },
+        );
         let name = doc.name();
         draw_file_icon(frame, app, (row.x + 9.0, center(row).1), &name, row);
         let x = row.x + 32.0;
@@ -575,7 +611,13 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
         let Some(path) = app.state.recent.get(i) else {
             continue;
         };
-        draw_button(frame, p, row, clip, app.shell_hovered(row, clip), false);
+        draw_button(
+            frame,
+            p,
+            row,
+            clip,
+            ButtonState::hover(app.shell_hovered(row, clip)),
+        );
         let name = app.workspace_name(path);
         draw_folder_icon(frame, app, (row.x + 9.0, center(row).1), &name, row);
         let name = ellipsize(frame, &name, app.fonts.ui, (row.w - 40.0).max(0.0));
