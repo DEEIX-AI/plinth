@@ -6,7 +6,14 @@ use super::*;
 pub const MIN_TABLE_COL_WIDTH: f32 = 48.0;
 
 impl Cx<'_, '_> {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub(super) fn table(
         &mut self,
         aligns: &[Align],
@@ -269,7 +276,10 @@ impl Cx<'_, '_> {
     }
 
     /// 排版表格中的单行，返回该行总高度与第一行基线（用于整表排版与超大表原位单行修补复用）。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(crate) fn table_row(
         &mut self,
         r: usize,

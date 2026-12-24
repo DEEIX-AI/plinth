@@ -184,7 +184,7 @@ impl Git {
         let remote = self.config(root, &key("remote"), &cancel);
         let merge = self.config(root, &key("merge"), &cancel);
         let (Some(remote), Some(merge)) = (remote, merge) else {
-            return Err(plinth_i18n::t!("git-branch-no-upstream", name = branch).to_owned());
+            return Err(plinth_i18n::t!("git-branch-no-upstream", name = branch));
         };
         if [branch, &remote, &merge].iter().any(|s| s.starts_with('-')) {
             return Err(plinth_i18n::t!("git-push-no-remote").to_owned());
@@ -211,7 +211,7 @@ impl Git {
         let remote = self.config(root, &key("remote"), &cancel);
         let merge = self.config(root, &key("merge"), &cancel);
         let (Some(remote), Some(merge)) = (remote, merge) else {
-            return Err(plinth_i18n::t!("git-branch-no-upstream", name = branch).to_owned());
+            return Err(plinth_i18n::t!("git-branch-no-upstream", name = branch));
         };
         if [branch, remote.as_str(), merge.as_str()]
             .iter()
@@ -273,7 +273,7 @@ impl Git {
         }
         let config = self.push_config(root, &cancel).unwrap_or_default();
         branch_target(&config, branch)
-            .ok_or_else(|| plinth_i18n::t!("git-branch-no-upstream", name = branch).to_owned())
+            .ok_or_else(|| plinth_i18n::t!("git-branch-no-upstream", name = branch))
     }
 
     /// 返回最新一条储藏的提交号；没有储藏时为 `None`。

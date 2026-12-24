@@ -7,6 +7,7 @@ mod about;
 mod extensions;
 mod fonts;
 mod keys;
+mod motion;
 mod preview;
 mod status_bar;
 mod sync;
@@ -19,7 +20,6 @@ use std::borrow::Cow;
 use plinth_render::{FontKind, Frame, Rect};
 
 use super::*;
-use crate::app::DialogCache;
 use crate::app::Focus;
 use crate::icons::Direction;
 use crate::layout::{
@@ -27,108 +27,8 @@ use crate::layout::{
 };
 use plinth_i18n::t;
 
-/// 返回设置浮层的布局：绘制期间渲染器不在 `App` 中，文字改用 `frame` 量宽度。
-fn layout(app: &App, frame: &mut Frame<'_>) -> SettingsLayout {
-    app.settings_layout_with(&mut |style, size, text| {
-        frame.measure_faux(FontKind::Ui, style, size, text)
-    })
-}
-
-/// 绘制设置浮层：遮罩、卡片、分类栏、标题和当前页的内容。
-pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
-    icons::set_style(app.effective_icon_style());
-    let layout = layout(app, frame);
-    if app.settings.motion.is_some() {
-        // 动画开头：底下的窗口已绘制完成，保存为快照；再绘制一张原大、不透明的卡片并保存，
-        // 之后恢复底下的窗口。后续每帧直接用这两张快照（`draw_cached`），不必每帧重绘整个窗口
-        // 和整张卡片（在 2× 缩放的屏幕上每帧需要二三十毫秒，动画只有几帧，会明显掉帧）。
-        let base = frame.snapshot(frame.bounds());
-        draw_dialog(app, frame, &layout);
-        let card = frame.snapshot(layout.card);
-        app.settings.cache = Some(DialogCache { base, card });
-        draw_motion(app, frame, &layout);
-        return;
-    }
-
-    // 遮罩颜色很淡，只略微压暗下层内容，卡片自身靠阴影浮起。遮罩铺满整个窗口（与动画途中相同），
-    // 卡片移到哪里，下方都已压暗。
-    let p = &app.palette;
-    frame.rect(app.layout.window, p.scrim);
-    // 开始滚动或拖动时保存已绘制的窗口和遮罩，期间不再重绘（`draw_scrolling`）。
-    if app.settings.scrolled_at.is_some() && app.settings.scroll_base.is_none() {
-        app.settings.scroll_base = Some(frame.snapshot(frame.bounds()));
-    }
-    super::draw_card_frame(frame, p, layout.card, RADIUS_CARD);
-    draw_dialog(app, frame, &layout);
-}
-
-/// 绘制设置页滚动或拖动期间的一帧：恢复保存的窗口画面（含遮罩），只重绘卡片，返回 `true`。
-///
-/// 没有快照，或窗口尺寸、缩放比例已变化时返回 `false`，由调用方完整绘制并重新保存快照。
-pub(crate) fn draw_scrolling(app: &mut App, frame: &mut Frame<'_>) -> bool {
-    icons::set_style(app.effective_icon_style());
-    if !app.settings_reuses_base(frame.bounds(), frame.scale()) {
-        return false;
-    }
-    let Some(base) = app.settings.scroll_base.take() else {
-        return false;
-    };
-    // `tint` 全透明时 `restore_tinted` 原样恢复快照。
-    frame.restore_tinted(&base, app.palette.scrim.alpha(0.0));
-    app.settings.scroll_base = Some(base);
-    let layout = layout(app, frame);
-    super::draw_card_frame(frame, &app.palette, layout.card, RADIUS_CARD);
-    draw_dialog(app, frame, &layout);
-    true
-}
-
-/// 设置浮层出现、消失的动画途中：有开头存下的快照时，直接拿来绘制这一帧，返回 `true`；没有
-/// 快照或窗口尺寸、缩放倍数变化时返回 `false`，照常绘制（绘制时重新保存快照）。
-pub(crate) fn draw_cached(app: &mut App, frame: &mut Frame<'_>) -> bool {
-    if app.settings.motion.is_none() {
-        return false;
-    }
-    let layout = layout(app, frame);
-    let scale = frame.scale();
-    let fresh =
-        app.settings.cache.as_ref().is_some_and(|c| {
-            c.base.covers(frame.bounds(), scale) && c.card.covers(layout.card, scale)
-        });
-    if !fresh {
-        return false;
-    }
-    draw_motion(app, frame, &layout);
-    true
-}
-
-/// 绘制动画途中的一帧：恢复底下的窗口、压上淡入淡出的遮罩（一次绘制完成）；卡片当作一个图层叠
-/// 上去，与 `⌘P` 面板、输入条用同一套方式（`super::blend_card`、`dialog_curve`）。
-fn draw_motion(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
-    let p = &app.palette;
-    let curve = match app.settings.motion {
-        Some((opening, clock)) => crate::app::animation::dialog_curve(opening, clock),
-        None => (1.0, 1.0),
-    };
-    let Some(cache) = &app.settings.cache else {
-        return;
-    };
-    // 卡片半透明时，透过卡片看到的下层也该压暗：遮罩铺满整个窗口。
-    frame.with_opacity(curve.0, |frame| frame.restore_tinted(&cache.base, p.scrim));
-    super::blend_card(
-        frame,
-        p,
-        (layout.card, &cache.card),
-        super::Card::Dialog,
-        curve,
-    );
-}
-
-/// Draw the same settings controls directly into their native window.
-pub(super) fn draw_window(app: &mut App, frame: &mut Frame<'_>) {
-    icons::set_style(app.effective_icon_style());
-    let layout = layout(app, frame);
-    draw_dialog(app, frame, &layout);
-}
+pub(super) use motion::{draw, draw_window};
+pub(crate) use motion::{draw_cached, draw_scrolling};
 
 /// 设置分类栏只取当前明暗模式的中性配色，右栏仍展示工作区主题。
 struct SettingsNavStyle {
@@ -154,6 +54,8 @@ impl SettingsNavStyle {
 
 /// 绘制设置卡片：两栏、标题和当前页的内容。
 fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
+    // Clear here so direct draw_scrolling calls do not retain stale pre-scroll hit rects.
+    app.hits.settings_parts.clear();
     let p = &app.palette;
     let canvas = widgets::canvas_bg(p);
 
@@ -180,7 +82,9 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     );
 
     let mut draw_sidebar = |frame: &mut Frame<'_>| {
-        let caret = draw_search(app, frame, layout, &nav);
+        let mut search = std::mem::take(&mut app.settings.search);
+        let caret = draw_search(app, frame, layout, &nav, &mut search);
+        app.settings.search = search;
         draw_nav(app, frame, layout, &nav);
         caret
     };
@@ -189,7 +93,9 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     } else {
         draw_sidebar(frame)
     };
-    draw_header(app, frame, layout);
+    let mut header_hits = plinth_cpui::HitMap::new();
+    draw_header(app, frame, layout, &mut header_hits);
+    app.hits.settings_parts.merge(header_hits);
 
     // 滚动内容被限制在标题下方的区域内：滚到上方的行不会压在标题上，滚到下方的行不会绘制到
     // 卡片之外。「快捷键」页的搜索框在标题行中，由该页自行裁剪。
@@ -214,19 +120,19 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 /// 样式与「快捷键」页的搜索框相同：编辑区底色，有焦点时外圈为强调色，没有焦点时一圈细边，
 /// 左侧是放大镜图标。
 fn draw_search(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     layout: &SettingsLayout,
     nav: &SettingsNavStyle,
+    field: &mut TextField,
 ) -> Option<Rect> {
     let focused = app.focus == Focus::SettingsSearch;
     let clear = layout.search_clear;
     let placeholder = t!("settings-search-placeholder");
-    let mut field = std::mem::take(&mut app.settings.search);
-    let caret = widgets::search_field(
+    widgets::search_field(
         app,
         frame,
-        &mut field,
+        field,
         widgets::SearchField {
             palette: nav.palette,
             rect: layout.search,
@@ -235,9 +141,7 @@ fn draw_search(
             clear,
             trailing_limit: layout.search.right() - 8.0,
         },
-    );
-    app.settings.search = field;
-    caret
+    )
 }
 
 /// 绘制分类栏：支持 Zed 风格的折叠树子分组、垂直缩进引导线与独立滚动条。
@@ -257,7 +161,14 @@ fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout, nav: 
             };
             let full = Rect::new(row.x, row.y, row.w, layout.nav_row_height);
             frame.with_opacity(opacity, |frame| {
-                draw_nav_row(app, frame, layout, page, row, full, nav, clip);
+                draw_nav_row(
+                    app,
+                    frame,
+                    layout,
+                    page,
+                    NavRowRects { row, full, clip },
+                    nav,
+                );
             });
         }
         let mut guide: Option<(SettingsPage, f32, f32, f32)> = None;
@@ -349,18 +260,22 @@ fn draw_beta_badge(
     );
 }
 
+struct NavRowRects {
+    row: Rect,
+    full: Rect,
+    clip: Rect,
+}
+
 /// 绘制分类栏中的一项：`row` 是该项当前占的区域（底色），`full` 是整行高度的区域（折叠箭头、文字）。
-#[allow(clippy::too_many_arguments)]
 fn draw_nav_row(
     app: &App,
     frame: &mut Frame<'_>,
     layout: &SettingsLayout,
     page: SettingsPage,
-    row: Rect,
-    full: Rect,
+    rects: NavRowRects,
     nav: &SettingsNavStyle,
-    clip: Rect,
 ) {
+    let NavRowRects { row, full, clip } = rects;
     let p = nav.palette;
     let collapsible = layout.collapsible_pages.contains(&page);
     let expanded = !layout.searching && app.settings.is_nav_expanded(page) && collapsible;
@@ -416,7 +331,12 @@ fn draw_nav_row(
 }
 
 /// 绘制右栏顶部页面大标题（与右上角按钮/关闭按钮）；仿 Zed 不在主区 header 下画横线。
-fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
+fn draw_header(
+    app: &App,
+    frame: &mut Frame<'_>,
+    layout: &SettingsLayout,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) {
     let p = &app.palette;
     let header = layout.header;
     let x = header.x + SETTINGS_PAD;
@@ -466,7 +386,15 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             draw_beta_badge(app, p, frame, end + 10.0, back, header);
         }
         if !app.settings.standalone {
-            widgets::close_button(app, frame, layout.close, 7.0, layout.card, None);
+            hits.merge(widgets::close_button(
+                app,
+                frame,
+                layout.close,
+                7.0,
+                layout.card,
+                None,
+                Some(SettingsPart::Close),
+            ));
         }
         return;
     }
@@ -490,31 +418,37 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         draw_beta_badge(app, &app.palette, frame, end + 10.0, header, header);
     }
     if let Some(rect) = layout.edit_theme {
-        widgets::button_sized(
+        hits.merge(widgets::button_sized(
             app,
             frame,
             rect,
-            t!("settings-theme-edit-file-btn"),
-            app.fonts.ui_small,
-            ButtonRole::Normal,
-            true,
+            widgets::ButtonStyle {
+                label: t!("settings-theme-edit-file-btn"),
+                font_size: app.fonts.ui_small,
+                role: ButtonRole::Normal,
+                enabled: true,
+                action: Some(SettingsPart::EditActiveTheme),
+            },
             header,
-        );
+        ));
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
         let enabled = !app.plugin_transfer_active();
         if let Some(rect) = layout.ext_install {
-            widgets::button_sized(
+            hits.merge(widgets::button_sized(
                 app,
                 frame,
                 rect,
-                t!("plugin-choose-install"),
-                app.fonts.ui_small,
-                ButtonRole::Normal,
-                enabled,
+                widgets::ButtonStyle {
+                    label: t!("plugin-choose-install"),
+                    font_size: app.fonts.ui_small,
+                    role: ButtonRole::Normal,
+                    enabled,
+                    action: Some(SettingsPart::Plugin(crate::layout::PluginAction::Install)),
+                },
                 header,
-            );
+            ));
         }
         if let Some(rect) = layout.ext_menu {
             let hovered = enabled && widgets::hovered_rect(app, rect, header, None);
@@ -538,7 +472,16 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     }
 
     if !app.settings.standalone {
-        widgets::close_button(app, frame, layout.close, 7.0, layout.card, None);
+        let close_hits = widgets::close_button(
+            app,
+            frame,
+            layout.close,
+            7.0,
+            layout.card,
+            None,
+            Some(SettingsPart::Close),
+        );
+        hits.merge(close_hits);
     }
 }
 
@@ -621,15 +564,26 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     let hovered_group = widgets::pointer_in(app, body, None)
         .and(hover.group)
         .and_then(|i| layout.groups.get(i).copied());
+    let mut editing = app.settings.editing.take();
+    let mut hits = plinth_cpui::HitMap::new();
     let mut caret = None;
     for row in &layout.rows {
         if row.row.bottom() < body.y || row.row.y > body.bottom() {
             continue;
         }
-        caret = caret.or(draw_row(app, frame, layout, row, body));
+        caret = caret.or(draw_row(
+            app,
+            frame,
+            layout,
+            row,
+            body,
+            &mut editing,
+            &mut hits,
+        ));
         preview::draw_trigger(app, frame, row, hovered_group, body);
     }
-    themes::draw(app, frame, layout);
+    app.settings.editing = editing;
+    themes::draw(app, frame, layout, &mut hits);
     if let Some(reset) = layout.status_bar_reset {
         widgets::reset_link(
             app,
@@ -640,7 +594,8 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
             body,
         );
     }
-    sync::draw(app, frame, layout);
+    sync::draw(app, frame, layout, &mut hits);
+    app.hits.settings_parts.merge(hits);
 
     // 窗口太矮、内容放不下时，右侧有一条细滚动条，滚动时或鼠标移到右边缘时显示。
     let page = layout.page as u64;
@@ -664,11 +619,13 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
 /// 用键盘移动时，选中的行铺一层圆角底色。分组下方的文字按钮（「添加语言…」）前有一个加号，
 /// 使用强调色，悬停时铺淡底色。返回正在编辑的输入框的光标矩形。
 fn draw_row(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     layout: &SettingsLayout,
     row: &SettingRow,
     clip: Rect,
+    editing_state: &mut Option<(Setting, TextField)>,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) -> Option<Rect> {
     let p = &app.palette;
     let selected = app.settings.keyboard
@@ -698,31 +655,7 @@ fn draw_row(
         return None;
     }
     if row.setting == Setting::Version && !layout.searching {
-        let center = row.row.y + row.row.h / 2.0;
-        let tile = Rect::new(x, center - 22.0, 44.0, 44.0);
-        super::workspace::start::draw_app_icon(frame, tile, clip);
-        let left = tile.right() + 14.0;
-        let title = Rect::new(left, center - 24.0, row.row.w, 26.0);
-        let subtitle = Rect::new(left, center + 3.0, row.row.w, 20.0);
-        widgets::label_bold(
-            frame,
-            app,
-            app.fonts.ui + 7.0,
-            (left, title),
-            crate::layout::PRODUCT_NAME,
-            p.text,
-            clip,
-        );
-        label(
-            frame,
-            app,
-            app.fonts.ui_small,
-            (left, subtitle),
-            &crate::layout::platform_label(),
-            p.text_muted,
-            clip,
-        );
-        draw_link(app, frame, row, clip);
+        draw_version_row(app, frame, row, clip);
         return None;
     }
     let dimmed = app.setting_dimmed(row.setting);
@@ -742,7 +675,7 @@ fn draw_row(
     } else {
         widgets::title_color(p)
     };
-    let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
+    let editing = matches!(editing_state, Some((s, _)) if *s == row.setting);
     let room = row.text.w;
     if layout.searching && row.setting.detail_parent().is_some() {
         let label = widgets::truncate_medium_end(
@@ -810,19 +743,23 @@ fn draw_row(
         };
         let hint = ellipsize(frame, hint, app.fonts.ui_small, room);
         ui_text_small(frame, app, row.text.x, row.text, &hint, color, clip);
-        return draw_field(app, frame, row, clip);
+        return draw_field(app, frame, row, clip, editing_state);
     }
     if row.setting == Setting::ImageBrowse {
         if let Some(spec) = app.settings_button_spec(row.setting) {
-            widgets::button(
+            hits.merge(widgets::button_sized(
                 app,
                 frame,
                 row.control,
-                spec.label,
-                spec.role,
-                spec.enabled,
+                widgets::ButtonStyle {
+                    label: spec.label,
+                    font_size: app.fonts.ui,
+                    role: spec.role,
+                    enabled: spec.enabled,
+                    action: Some(SettingsPart::Action(row.setting)),
+                },
                 clip,
-            );
+            ));
         }
         return None;
     }
@@ -855,83 +792,7 @@ fn draw_row(
                 ui_text_small(frame, app, at, top, &error, p.error, clip);
             }
             let bottom = Rect::new(x, bottom.y, room, bottom.h);
-            match row.setting {
-                // 更新：说明换成当前的状态，找到新版本时用强调色。
-                Setting::ImageLocation if !app.settings_searching() => {
-                    let text = ellipsize(
-                        frame,
-                        t!("settings-image-workspace-controlled"),
-                        app.fonts.ui_small,
-                        room,
-                    );
-                    ui_text_small(frame, app, x, bottom, &text, p.text_muted, clip);
-                }
-                Setting::Updates => {
-                    let (text, color) = super::status::update_status(app);
-                    let text = ellipsize(frame, &text, app.fonts.ui_small, room);
-                    ui_text_small(frame, app, x, bottom, &text, color, clip);
-                }
-                // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
-                setting => {
-                    let text = match setting {
-                        s if app.workspace_controls_attachment(s) => {
-                            t!("settings-image-workspace-controlled")
-                        }
-                        Setting::ImageName if app.panels.project_markdown.image_name.is_some() => {
-                            t!("settings-image-workspace-name")
-                        }
-                        Setting::FilesExclude
-                            if app.config.files_visibility
-                                == Some(plinth_config::FileTreeVisibility::All) =>
-                        {
-                            t!("settings-files-exclude-paused")
-                        }
-                        Setting::WorkspaceConfig if app.settings_workspace_config().is_none() => {
-                            t!("settings-workspace-config-no-folder")
-                        }
-                        Setting::DefaultMarkdownApp => match app.settings.default_markdown_status {
-                            crate::app::DefaultMarkdownStatus::Default => {
-                                t!("settings-default-markdown-app-done")
-                            }
-                            crate::app::DefaultMarkdownStatus::Available => {
-                                t!("settings-default-markdown-app-desc")
-                            }
-                            crate::app::DefaultMarkdownStatus::Unavailable => {
-                                t!("settings-default-markdown-app-missing")
-                            }
-                        },
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::ShellCommand => match crate::shell_command::placement() {
-                            Some(placement) if crate::shell_command::is_installed(&placement) => {
-                                t!("settings-shell-command-installed")
-                            }
-                            Some(_) => t!("settings-shell-command-desc"),
-                            None if cfg!(target_os = "macos") => {
-                                t!("settings-shell-command-unbundled")
-                            }
-                            None => t!("settings-shell-command-managed"),
-                        },
-                        _ => setting
-                            .description(app.extensions_enabled())
-                            .unwrap_or_default(),
-                    };
-                    let size = app.fonts.ui_small;
-                    let mut measure = |s: &str| frame.measure(FontKind::Ui, size, s);
-                    let lines = crate::layout::description_lines(setting, text, room, &mut measure);
-                    let last = lines.len().saturating_sub(1);
-                    for (i, line) in lines.into_iter().enumerate() {
-                        let line = if i == last {
-                            truncate_end(frame, line, size, room)
-                        } else {
-                            Cow::Borrowed(line)
-                        };
-                        let at =
-                            Rect::new(x, bottom.y + i as f32 * SETTINGS_DESC_LINE, room, bottom.h);
-                        let desc_color = widgets::desc_color(p);
-                        ui_text_small(frame, app, x, at, &line, desc_color, clip);
-                    }
-                }
-            }
+            draw_row_description(app, frame, row.setting, bottom, clip);
         }
         _ => {
             let end = widgets::ui_text_medium(frame, app, x, row.text, &label, label_color, clip);
@@ -947,38 +808,52 @@ fn draw_row(
     }
 
     match row.setting.control() {
-        SettingControl::Font | SettingControl::Text => draw_field(app, frame, row, clip),
-        SettingControl::Command if editing => draw_field(app, frame, row, clip),
+        SettingControl::Font | SettingControl::Text => {
+            draw_field(app, frame, row, clip, editing_state)
+        }
+        SettingControl::Command if editing => draw_field(app, frame, row, clip, editing_state),
         SettingControl::Command | SettingControl::Choice => {
             let text = app.settings_popup_label(row.setting);
             let enabled = true;
-            if row.setting.opens_font_subpage() || row.setting.opens_detail_subpage() {
-                widgets::subpage_trigger(app, frame, row.control, &text, enabled, clip);
+            let part = Some(if row.setting.control() == SettingControl::Command {
+                SettingsPart::Field(row.setting)
+            } else {
+                SettingsPart::Action(row.setting)
+            });
+            let map = if row.setting.opens_font_subpage() || row.setting.opens_detail_subpage() {
+                widgets::subpage_trigger(app, frame, row.control, &text, enabled, part, clip)
             } else {
                 widgets::select(
                     app,
                     frame,
                     row.control,
                     &text,
-                    enabled,
-                    app.settings_menu_open(row.setting),
+                    widgets::SelectState {
+                        enabled,
+                        open: app.settings_menu_open(row.setting),
+                        part,
+                    },
                     clip,
-                );
-            }
+                )
+            };
+            hits.merge(map);
             None
         }
         SettingControl::Switch => {
             let on = app.switch_on(row.setting);
-            widgets::switch(
+            hits.merge(widgets::switch(
                 app,
                 frame,
                 row.control,
-                Some(row.setting),
-                on,
-                !app.setting_dimmed(row.setting)
-                    && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit()),
+                widgets::SwitchState {
+                    setting: Some(row.setting),
+                    part: None,
+                    on,
+                    enabled: !app.setting_dimmed(row.setting)
+                        && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit()),
+                },
                 clip,
-            );
+            ));
             None
         }
         SettingControl::Search => {
@@ -992,15 +867,19 @@ fn draw_row(
         }
         SettingControl::Button => {
             if let Some(spec) = app.settings_button_spec(row.setting) {
-                widgets::button(
+                hits.merge(widgets::button_sized(
                     app,
                     frame,
                     row.control,
-                    spec.label,
-                    spec.role,
-                    spec.enabled,
+                    widgets::ButtonStyle {
+                        label: spec.label,
+                        font_size: app.fonts.ui,
+                        role: spec.role,
+                        enabled: spec.enabled,
+                        action: Some(SettingsPart::Action(row.setting)),
+                    },
                     clip,
-                );
+                ));
             }
             None
         }
@@ -1011,13 +890,137 @@ fn draw_row(
                 });
                 None
             } else {
-                widgets::tick_slider(app, frame, row.control, row.setting, clip)
+                widgets::tick_slider(app, frame, row.control, row.setting, clip, editing_state)
             }
         }
-        SettingControl::Stepper => widgets::stepper(app, frame, row.control, row.setting, clip),
+        SettingControl::Stepper => {
+            let (caret, map) =
+                widgets::stepper(app, frame, row.control, row.setting, clip, editing_state);
+            hits.merge(map);
+            caret
+        }
         SettingControl::Segmented => {
             widgets::segmented(app, frame, row.setting, row.control, layout, clip);
             None
+        }
+    }
+}
+
+fn draw_version_row(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
+    let p = &app.palette;
+    let x = row.row.x + SETTINGS_INSET;
+    let center = row.row.y + row.row.h / 2.0;
+    let tile = Rect::new(x, center - 22.0, 44.0, 44.0);
+    super::workspace::start::draw_app_icon(frame, tile, clip);
+    let left = tile.right() + 14.0;
+    let title = Rect::new(left, center - 24.0, row.row.w, 26.0);
+    let subtitle = Rect::new(left, center + 3.0, row.row.w, 20.0);
+    widgets::label_bold(
+        frame,
+        app,
+        app.fonts.ui + 7.0,
+        (left, title),
+        crate::layout::PRODUCT_NAME,
+        p.text,
+        clip,
+    );
+    label(
+        frame,
+        app,
+        app.fonts.ui_small,
+        (left, subtitle),
+        &crate::layout::platform_label(),
+        p.text_muted,
+        clip,
+    );
+    draw_link(app, frame, row, clip);
+}
+
+fn draw_row_description(
+    app: &App,
+    frame: &mut Frame<'_>,
+    setting: Setting,
+    bottom: Rect,
+    clip: Rect,
+) {
+    let p = &app.palette;
+    let (x, room) = (bottom.x, bottom.w);
+    match setting {
+        // 更新：说明换成当前的状态，找到新版本时用强调色。
+        Setting::ImageLocation if !app.settings_searching() => {
+            let text = ellipsize(
+                frame,
+                t!("settings-image-workspace-controlled"),
+                app.fonts.ui_small,
+                room,
+            );
+            ui_text_small(frame, app, x, bottom, &text, p.text_muted, clip);
+        }
+        Setting::Updates => {
+            let (text, color) = super::status::update_status(app);
+            let text = ellipsize(frame, &text, app.fonts.ui_small, room);
+            ui_text_small(frame, app, x, bottom, &text, color, clip);
+        }
+        // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
+        setting => {
+            let text = match setting {
+                s if app.workspace_controls_attachment(s) => {
+                    t!("settings-image-workspace-controlled")
+                }
+                Setting::ImageName if app.panels.project_markdown.image_name.is_some() => {
+                    t!("settings-image-workspace-name")
+                }
+                Setting::FilesExclude
+                    if app.config.files_visibility
+                        == Some(plinth_config::FileTreeVisibility::All) =>
+                {
+                    t!("settings-files-exclude-paused")
+                }
+                Setting::WorkspaceConfig if app.settings_workspace_config().is_none() => {
+                    t!("settings-workspace-config-no-folder")
+                }
+                Setting::DefaultMarkdownApp => match app.settings.default_markdown_status {
+                    crate::app::DefaultMarkdownStatus::Default => {
+                        t!("settings-default-markdown-app-done")
+                    }
+                    crate::app::DefaultMarkdownStatus::Available => {
+                        t!("settings-default-markdown-app-desc")
+                    }
+                    crate::app::DefaultMarkdownStatus::Unavailable => {
+                        t!("settings-default-markdown-app-missing")
+                    }
+                },
+                #[cfg(not(target_arch = "wasm32"))]
+                Setting::Desktop(crate::layout::DesktopSetting::ShellCommand) => {
+                    match crate::shell_command::placement() {
+                        Some(placement) if crate::shell_command::is_installed(&placement) => {
+                            t!("settings-shell-command-installed")
+                        }
+                        Some(_) => t!("settings-shell-command-desc"),
+                        None if cfg!(target_os = "macos") => {
+                            t!("settings-shell-command-unbundled")
+                        }
+                        None => t!("settings-shell-command-managed"),
+                    }
+                }
+                _ => setting
+                    .description(app.extensions_enabled())
+                    .unwrap_or_default(),
+            };
+            let size = app.fonts.ui_small;
+            let mut measure = |s: &str| frame.measure(FontKind::Ui, size, s);
+            let lines = crate::layout::description_lines(setting, text, room, &mut measure);
+            let last = lines.len().saturating_sub(1);
+            for (i, line) in lines.into_iter().enumerate() {
+                let line = if i == last {
+                    truncate_end(frame, line, size, room)
+                } else {
+                    Cow::Borrowed(line)
+                };
+                let at = Rect::new(x, bottom.y + i as f32 * SETTINGS_DESC_LINE, room, bottom.h);
+                let desc_color = widgets::desc_color(p);
+                ui_text_small(frame, app, x, at, &line, desc_color, clip);
+            }
         }
     }
 }
@@ -1095,8 +1098,14 @@ fn two_lines(row: Rect) -> (Rect, Rect) {
     (top, bottom)
 }
 
-fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) -> Option<Rect> {
-    let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
+fn draw_field(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: &SettingRow,
+    clip: Rect,
+    editing_state: &mut Option<(Setting, TextField)>,
+) -> Option<Rect> {
+    let editing = matches!(editing_state, Some((s, _)) if *s == row.setting);
     let font_combo = row.setting.control() == SettingControl::Font;
     let enabled = !(row.setting.is_sync_form_input() && !app.sync_form_can_edit());
     let has_error = matches!(&app.settings.error, Some((s, _)) if *s == row.setting);
@@ -1136,7 +1145,7 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             t!("settings-spell-dict-placeholder"),
         ),
         #[cfg(not(target_arch = "wasm32"))]
-        Setting::ExportPandocPath => (
+        Setting::Desktop(crate::layout::DesktopSetting::ExportPandocPath) => (
             app.config.export_pandoc_path.clone(),
             t!("settings-export-pandoc-placeholder"),
         ),
@@ -1162,5 +1171,6 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             has_error,
         },
         clip,
+        editing_state,
     )
 }

@@ -26,7 +26,7 @@ fn draw_doc_actions_for_pane(app: &App, frame: &mut Frame<'_>, front: bool) {
             let active = front
                 && button == DocActionButton::More
                 && app.overlays.menu_button == Some(MenuButton::DocMore);
-            draw_button(frame, p, rect, clip, hovered, active);
+            draw_button(frame, p, rect, clip, ButtonState { hovered, active });
             let color = if active || hovered {
                 p.text
             } else {
@@ -115,18 +115,29 @@ fn plugin_symbol(name: &str) -> icons::UiIcon {
     }
 }
 
+/// Hits produced when drawing the secondary view header bar.
+pub(in crate::view) struct ViewHeaderHits {
+    pub(in crate::view) top_bar: plinth_cpui::HitMap<crate::app::hits::TopBarHit>,
+    pub(in crate::view) crumbs: plinth_cpui::HitMap<usize>,
+}
+
 /// 绘制编辑区上方的 Obsidian 风格二级导航条（`←` `→` · 相对路径面包屑 · `⋯`）。
-pub(in crate::view) fn draw_view_header(app: &mut App, frame: &mut Frame<'_>, front: bool) {
+pub(in crate::view) fn draw_view_header(
+    app: &App,
+    frame: &mut Frame<'_>,
+    front: bool,
+) -> Option<ViewHeaderHits> {
     let vh = app.layout.view_header;
     if vh.w <= 0.0 || vh.h <= 0.0 {
-        return;
+        return None;
     }
-    let p = &app.palette.clone();
+    let p = &app.palette;
     let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
 
-    let mut crumb_hits = Vec::new();
+    let mut hist_hits = plinth_cpui::HitMap::new();
+    let mut crumb_hits = plinth_cpui::HitMap::new();
     frame.with_opacity(dim, |frame| {
-        super::top_bar::draw_history_buttons(app, frame, vh, vh.x + 12.0, front);
+        hist_hits = super::top_bar::draw_history_buttons(app, frame, vh, vh.x + 12.0, front);
 
         let actions_left = if app.layout.doc_actions.w > 0.0 {
             app.layout.doc_actions.x - 10.0
@@ -143,19 +154,23 @@ pub(in crate::view) fn draw_view_header(app: &mut App, frame: &mut Frame<'_>, fr
                 frame,
                 row,
                 &segments,
-                16.0,
-                last_color,
-                p.text_dim,
-                front,
+                super::top_bar::BreadcrumbStyle {
+                    sep_w: 16.0,
+                    last_color,
+                    other_color: p.text_dim,
+                    show_dirty: front,
+                },
                 &mut crumb_hits,
             );
         }
     });
-    if front {
-        app.hits.crumbs = crumb_hits;
-    }
 
     if app.layout.view_header.h > 0.0 && app.layout.doc_actions.y >= app.layout.view_header.y {
         draw_doc_actions_for_pane(app, frame, front);
     }
+
+    front.then_some(ViewHeaderHits {
+        top_bar: hist_hits,
+        crumbs: crumb_hits,
+    })
 }

@@ -8,7 +8,7 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：回收站只接收本机的文件"
+    reason = "local-only: trash accepts local files only"
 )]
 
 use std::fs;
@@ -35,7 +35,10 @@ pub fn move_to_trash(path: &Path) -> io::Result<PathBuf> {
         return trash_into(&home, &path, false);
     }
     let top = mount_point(&path, device);
-    #[allow(unsafe_code)] // getuid
+    #[allow(
+        unsafe_code,
+        reason = "calling platform process or OS APIs requires unsafe"
+    )] // getuid
     // SAFETY: `getuid` 没有前提条件，总是成功，返回当前进程的有效用户 ID。
     let uid = unsafe { libc::getuid() };
     trash_into(&top.join(format!(".Trash-{uid}")), &path, true)

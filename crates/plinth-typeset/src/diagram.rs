@@ -218,7 +218,10 @@ impl Cx<'_, '_> {
     /// 排一张 mermaid 图，左上角在 `(x, y)`、最宽 `width`（逻辑像素），水平居中。
     ///
     /// 认不出、不会画的图返回 `None`（按代码块显示）。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(crate) fn diagram(
         &mut self,
         source: &str,
@@ -702,7 +705,10 @@ impl Cx<'_, '_> {
     ///
     /// `flow` 只用到连线的起止、文字和分组，节点的形状均按矩形处理；连线本身由 `draw` 画，参数
     /// 为连线的序号和平滑后经过的点。方框由调用方在之后画出，盖住连线的端点。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     fn boxed(
         &mut self,
         flow: &Flow,

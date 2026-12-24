@@ -5,7 +5,7 @@ pub(super) fn button(
     app: &App,
     frame: &mut Frame<'_>,
     footer: Rect,
-    hits: &mut Vec<(Rect, PickerPart)>,
+    hits: &mut plinth_cpui::HitMap<PickerPart>,
 ) -> f32 {
     let p = &app.palette;
     let picker = &app.overlays.picker;
@@ -49,7 +49,7 @@ pub(super) fn button(
     );
     frame.rect_clipped(cap, p.popup_bg, 4.0, footer);
     ui_text_small(frame, app, cap.x + 4.5, cap, key, p.text_dim, footer);
-    hits.push((rect, PickerPart::ToggleQuickPreview));
+    hits.push(rect, PickerPart::ToggleQuickPreview);
     rect.x
 }
 
@@ -86,7 +86,18 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, rect: Rect, beside: bool) {
     });
     let title = truncate_end(frame, title, size, clip.w);
     let heading = Rect::new(x, clip.y, clip.w, 23.0);
-    marked_label(frame, app, size, (x, heading), &title, marks, p.text, clip);
+    marked_label(
+        frame,
+        app,
+        size,
+        (x, heading),
+        MarkedText {
+            text: &title,
+            marked: marks,
+        },
+        p.text,
+        clip,
+    );
     let path = shorten_path(frame, file.path, app.fonts.ui_small, clip.w);
     let source = Rect::new(x, heading.bottom(), clip.w, 18.0);
     ui_text_small(frame, app, x, source, &path, p.text_muted, clip);
@@ -173,8 +184,10 @@ fn draw_excerpt(app: &App, frame: &mut Frame<'_>, area: Rect, text: &str, marks:
             app,
             size,
             (row.x, row),
-            &shown,
-            &positions,
+            MarkedText {
+                text: &shown,
+                marked: &positions,
+            },
             app.palette.text,
             area,
         );

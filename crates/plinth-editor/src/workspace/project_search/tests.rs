@@ -365,7 +365,7 @@ fn anchored_lookaround_finds_interior_lines_on_disk_and_in_memory() {
         regex: true,
         ..query(r"\A(?=中)中文\z")
     };
-    for dirty in [vec![], vec![(path.clone(), Rope::from_str(text))]] {
+    for dirty in [vec![], vec![(path, Rope::from_str(text))]] {
         let mut found = ProjectSearch::default();
         found.start(&dir, &q, dirty, || {});
         found.wait();

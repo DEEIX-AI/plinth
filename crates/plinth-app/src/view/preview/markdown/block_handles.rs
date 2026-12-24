@@ -174,20 +174,33 @@ fn item_local_center_y(item: &Item) -> Option<f32> {
     }
 }
 
+pub(super) struct PrepareDragInput<'a> {
+    pub parsed: &'a Markdown,
+    pub laid: &'a Laid,
+    pub motion: Option<&'a BlockMotion>,
+    pub area: Rect,
+    pub left: f32,
+    pub origin_y: f32,
+    pub live_caret: Option<usize>,
+    pub live_selection: Option<(usize, usize)>,
+}
+
 /// 在块绘制之前收集块/列表项命中框、推进拖拽与归位弹簧，并在正文底层绘制等高灰色占位槽。
-#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
     app: &mut App,
     frame: &mut Frame<'_>,
-    parsed: &Markdown,
-    laid: &Laid,
-    motion: Option<&BlockMotion>,
-    area: Rect,
-    left: f32,
-    origin_y: f32,
-    live_caret: Option<usize>,
-    live_selection: Option<(usize, usize)>,
+    input: PrepareDragInput<'_>,
 ) -> Option<DragPaintPlan> {
+    let PrepareDragInput {
+        parsed,
+        laid,
+        motion,
+        area,
+        left,
+        origin_y,
+        live_caret,
+        live_selection,
+    } = input;
     if !app.markdown_live() {
         app.preview.markdown.blocks.hits.clear();
         app.preview.markdown.blocks.body_x = None;
@@ -351,9 +364,13 @@ pub(super) fn prepare(
         .handle_hover_ready()
         .then(|| state.hover_unit.clone())
         .flatten();
-    state
-        .fx
-        .step_handle_reveals(active_handle.as_ref(), dragging_now, animate);
+    state.fx.step_handle_reveals(
+        active_handle.as_ref(),
+        crate::app::preview::markdown::block_drag_fx::HandleRevealStep {
+            dragging: dragging_now,
+            animate,
+        },
+    );
     // 1. 临时块选区柔和圆角底色（画在正文下方，不画外框和左竖条）。
     if let Some(sel) = &sel {
         let tint = palette.accent.alpha(if palette.dark { 0.17 } else { 0.12 });
@@ -586,17 +603,13 @@ fn compute_unit_box(
 
 /// 在块绘制之后叠加悬浮卡片、响应式胶囊手柄与边距框选。
 pub(super) fn draw_overlays(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     area: Rect,
     left: f32,
     origin_y: f32,
-) {
-    if !app.markdown_live() {
-        return;
-    }
-
-    let p = app.palette.clone();
+) -> Option<Rect> {
+    let p = &app.palette;
     let sel = app.active_block_selection();
     let dragging_now = app
         .preview
@@ -607,11 +620,11 @@ pub(super) fn draw_overlays(
         .is_some_and(|d| d.dragging);
 
     // 1. 拖动时绘出跟手悬浮卡片（使用原排好版的 Item，带阴影与圆角边框）。
-    if dragging_now {
-        draw_floating_drag_card(app, frame, &p, area, left, origin_y);
+    let card_rect = if dragging_now {
+        draw_floating_drag_card(app, frame, p, area, left, origin_y)
     } else {
-        app.preview.markdown.blocks.fx.card_rect = None;
-    }
+        None
+    };
 
     // 2. 仅在鼠标悬停到左侧拖拽区域时，从顶部零高度平滑向下伸展并略微收细，离开则平滑收回。
     let state = &app.preview.markdown.blocks;
@@ -664,23 +677,20 @@ pub(super) fn draw_overlays(
             area,
         );
     }
+    card_rect
 }
 
 fn draw_floating_drag_card(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     p: &Palette,
     area: Rect,
     left: f32,
     origin_y: f32,
-) {
+) -> Option<Rect> {
     let md = &app.preview.markdown;
-    let Some(drag) = md.blocks.drag.as_ref().filter(|d| d.dragging) else {
-        return;
-    };
-    let Some(src_rect) = md.blocks.fx.src_rect else {
-        return;
-    };
+    let drag = md.blocks.drag.as_ref().filter(|d| d.dragging)?;
+    let src_rect = md.blocks.fx.src_rect?;
     let (grab_dx, grab_dy) = md.blocks.fx.grab_offset.unwrap_or((16.0, 14.0));
     let content_x = drag.current.0 - grab_dx;
     let content_y = drag.current.1 - grab_dy;
@@ -829,5 +839,5 @@ fn draw_floating_drag_card(
         );
     }
 
-    app.preview.markdown.blocks.fx.card_rect = Some(card_rect);
+    Some(card_rect)
 }

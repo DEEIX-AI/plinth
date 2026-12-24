@@ -1100,7 +1100,14 @@ impl Cx<'_, '_> {
     }
 
     /// 绘制一行：同一样式连着的字合成一段文字，行内代码铺底色，删除线、链接范围一起记下。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     fn emit_line(
         &mut self,
         atoms: &[Atom],

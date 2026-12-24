@@ -88,10 +88,8 @@ fn tree_tools_create_a_file_and_collapse_folders() {
 
     let button = |app: &App, tool: TreeTool| {
         app.hits
-            .tree_tools
-            .iter()
-            .find(|(_, t)| *t == tool)
-            .map(|(r, _)| *r)
+            .sidebar_header
+            .rect_of(&crate::app::hits::SidebarHeaderHit::Tool(tool))
             .unwrap()
     };
 

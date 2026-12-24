@@ -217,7 +217,13 @@ fn unsupported_selections_do_not_offer_inline_tool_buttons() {
         select(&mut app, selection);
         app.offer_selection_toolbar();
         paint(&mut app);
-        assert!(app.hits.selection_card.is_none(), "{selection}");
+        assert!(
+            app.hits
+                .selection_bar
+                .rect_of(&crate::app::hits::SelectionBarHit::Card)
+                .is_none(),
+            "{selection}"
+        );
         assert!(!app.action_available(Action::MarkdownBold), "{selection}");
         assert!(!app.run_action(Action::MarkdownBold), "{selection}");
         assert_eq!(doc_text(&app), source);
@@ -225,7 +231,12 @@ fn unsupported_selections_do_not_offer_inline_tool_buttons() {
     select(&mut app, "前文\n\n后文");
     app.offer_selection_toolbar();
     paint(&mut app);
-    assert!(app.hits.selection_card.is_some());
+    assert!(
+        app.hits
+            .selection_bar
+            .rect_of(&crate::app::hits::SelectionBarHit::Card)
+            .is_some()
+    );
     assert!(app.action_available(Action::MarkdownBold));
     assert!(app.run_action(Action::MarkdownBold));
     settle(&mut app);
@@ -383,7 +394,7 @@ fn code_tools_keep_the_document_still_and_scroll_by_pixels() {
             .iter()
             .any(|it| matches!(it, Item::Text { text, span: None, .. } if &**text == "bash"))
     );
-    assert!(app.hits.suggest_card.is_none());
+    assert!(app.hits.suggest_card().is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -543,7 +554,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     for pt in corners {
         app.cursor_left();
         app.on_mouse_move(pt.0, pt.1);
-        assert_eq!(app.pointer.hover, Hover::MarkdownImage);
+        assert_eq!(app.pointer.hover, Hover::Markdown(MarkdownHover::Image));
         super::click(&mut app, pt);
         assert!(app.preview.markdown.diagram.is_none());
         assert!(app.preview.markdown.source_drawer.is_none());

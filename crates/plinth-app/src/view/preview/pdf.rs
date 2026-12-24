@@ -6,6 +6,7 @@
 
 use plinth_render::{FontKind, Frame, Rect};
 
+use crate::app::PreviewHover;
 use crate::app::preview::pdf::{GAP, PdfTool, ZOOM_RANGE};
 use crate::app::{App, Hover};
 use crate::icons;
@@ -205,7 +206,7 @@ fn draw_strip(
         frame.text(FontKind::Ui, size, at, baseline, &text, label, visible);
         let hit = Rect::new(thumb.x, thumb.y, thumb.w, thumb.h + THUMB_LABEL).intersect(visible);
         let to = rects.get(i).map_or(0.0, |rect| (rect.y - GAP).max(0.0));
-        app.hits.pdf_thumbs.push((hit, to));
+        app.hits.pdf_thumbs.push(hit, to);
     }
     // 滑入、滑出期间不画滚动条。
     if visible.w >= strip.w {
@@ -272,7 +273,7 @@ fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, body: Rect, strip: Option<
     let shown = tools.shown && tools.motion.is_none();
     frame.with_opacity(opacity, |frame| {
         let p = &app.palette;
-        let hovered = |tool| app.pointer.hover == Hover::PdfTool(tool);
+        let hovered = |tool| app.pointer.hover == Hover::Preview(PreviewHover::PdfTool(tool));
         if let Some((rect, open)) = toggle {
             frame.rect_clipped(
                 rect,
@@ -284,7 +285,7 @@ fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, body: Rect, strip: Option<
                 icons::sidebar(frame, center(rect), open, p.text_muted, body);
             });
             if shown {
-                app.hits.pdf_tools.push((rect, PdfTool::Thumbnails));
+                app.hits.pdf_tools.push(rect, PdfTool::Thumbnails);
             }
         }
         let zoom = [PdfTool::ZoomOut, PdfTool::ZoomReset, PdfTool::ZoomIn];
@@ -298,7 +299,9 @@ fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, body: Rect, strip: Option<
             zoom.map(hovered),
         );
         if shown {
-            app.hits.pdf_tools.extend(buttons.into_iter().zip(zoom));
+            for (rect, tool) in buttons.into_iter().zip(zoom) {
+                app.hits.pdf_tools.push(rect, tool);
+            }
         }
     });
 }

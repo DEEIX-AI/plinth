@@ -26,10 +26,7 @@ impl Plinth {
                 files.extend(targets);
                 return;
             }
-            let _ = proxy.send_event(Envelope {
-                to: Recipient::Active,
-                event: UserEvent::Opened(targets),
-            });
+            let _ = proxy.send_event(Envelope::Process(ProcessEvent::Opened(targets)));
         });
         if !defer {
             open(self, args);
@@ -46,10 +43,9 @@ impl Plinth {
                     .all(|t| !plinth_backend::fs::is_dir(&t.path))
                 && let Some(proxy) = &plinth.proxy
             {
-                let _ = proxy.send_event(Envelope {
-                    to: Recipient::Active,
-                    event: UserEvent::Opened(args.targets.split_off(1)),
-                });
+                let _ = proxy.send_event(Envelope::Process(ProcessEvent::Opened(
+                    args.targets.split_off(1),
+                )));
             }
             open(plinth, args);
         }));
@@ -78,8 +74,10 @@ impl Plinth {
             slot.app.request_redraw();
         }
     }
+}
 
-    #[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
+impl Plinth {
     pub(crate) fn handle_font_transfer(&mut self, change: crate::font_library::Change) {
         let imported = match &change {
             crate::font_library::Change::Imported(result) => {
@@ -96,6 +94,26 @@ impl Plinth {
             slot.app.font_library_changed(changed, imported);
         }
     }
+
+    fn check_for_updates_tick(&self) {
+        let on = self
+            .windows
+            .first()
+            .is_some_and(|slot| slot.app.config.update_auto_check != Some(false));
+        #[cfg(target_os = "macos")]
+        if on {
+            crate::macos::check_for_updates(None);
+        }
+        #[cfg(not(target_os = "macos"))]
+        if on {
+            crate::updates::check(None);
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Plinth {
+    fn check_for_updates_tick(&self) {}
 }
 
 impl ApplicationHandler<Envelope> for Plinth {
@@ -111,82 +129,80 @@ impl ApplicationHandler<Envelope> for Plinth {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, envelope: Envelope) {
-        match envelope.event {
-            #[cfg(target_os = "macos")]
-            UserEvent::QuitRequested if self.sparkle_deadline().is_some() => {
-                if self.restart_approved() {
-                    event_loop.exit();
-                }
-                return;
-            }
-            UserEvent::Launched(launch, answer) => self.launched(event_loop, launch, answer),
-            UserEvent::Opened(targets) => self.opened(event_loop, &targets),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::FontTransfer(change) => self.handle_font_transfer(change),
-            UserEvent::UpdateFound(version) => {
-                *self.shared.update.borrow_mut() = version;
-                for slot in self.windows.iter_mut().chain(&mut self.settings) {
-                    slot.app.request_redraw();
-                }
-            }
-            UserEvent::UpdateState(state) => self.apply_update_state(state),
-            // 设置是各窗口同步的，看哪个窗口都一样。
-            UserEvent::UpdateTick => {
+        match envelope {
+            Envelope::Process(process) => match process {
+                ProcessEvent::Launched(launch, answer) => self.launched(event_loop, launch, answer),
+                ProcessEvent::Opened(targets) => self.opened(event_loop, &targets),
                 #[cfg(not(target_arch = "wasm32"))]
+                ProcessEvent::FontTransfer(change) => self.handle_font_transfer(change),
+                ProcessEvent::UpdateFound(version) => {
+                    *self.shared.update.borrow_mut() = version;
+                    for slot in self.windows.iter_mut().chain(&mut self.settings) {
+                        slot.app.request_redraw();
+                    }
+                }
+                ProcessEvent::UpdateState(state) => self.apply_update_state(state),
+                // 设置是各窗口同步的，看哪个窗口都一样。
+                ProcessEvent::UpdateTick => self.check_for_updates_tick(),
+            },
+            Envelope::Window { to, event } => match event {
+                #[cfg(target_os = "macos")]
+                UserEvent::Shell(crate::app::ShellEvent::QuitRequested)
+                    if self.sparkle_deadline().is_some() =>
                 {
-                    let on = self
-                        .windows
-                        .first()
-                        .is_some_and(|slot| slot.app.config.update_auto_check != Some(false));
-                    #[cfg(target_os = "macos")]
-                    if on {
-                        crate::macos::check_for_updates(None);
+                    if self.restart_approved() {
+                        event_loop.exit();
                     }
-                    #[cfg(not(target_os = "macos"))]
-                    if on {
-                        crate::updates::check(None);
+                    return;
+                }
+                #[cfg(target_os = "macos")]
+                UserEvent::Update(crate::app::UpdateEvent::ManualPrompt(version)) => {
+                    if let Some(app) = self.desktop_menu_window().and_then(|key| self.by_key(key)) {
+                        if app.window.hidden {
+                            app.user_event(event_loop, crate::app::ShellEvent::Reopen.into());
+                        }
+                        app.user_event(
+                            event_loop,
+                            UserEvent::Update(crate::app::UpdateEvent::ManualPrompt(version)),
+                        );
+                    } else {
+                        let _ = crate::system::open_url(crate::release_notes::RELEASES);
                     }
                 }
-            }
-            #[cfg(target_os = "macos")]
-            UserEvent::ManualUpdatePrompt(version) => {
-                if let Some(app) = self.desktop_menu_window().and_then(|key| self.by_key(key)) {
-                    if app.window.hidden {
-                        app.user_event(event_loop, UserEvent::Reopen);
+                #[cfg(target_os = "macos")]
+                event @ (UserEvent::Shell(crate::app::ShellEvent::DesktopMenuAction(_))
+                | UserEvent::Update(crate::app::UpdateEvent::CheckForUpdates)) => {
+                    if let Some(app) = self.desktop_menu_window().and_then(|key| self.by_key(key)) {
+                        if app.window.hidden
+                            && !matches!(
+                                event,
+                                UserEvent::Shell(crate::app::ShellEvent::DesktopMenuAction(
+                                    crate::keymap::Action::NewWindow
+                                ))
+                            )
+                        {
+                            app.user_event(event_loop, crate::app::ShellEvent::Reopen.into());
+                        }
+                        app.user_event(event_loop, event);
                     }
-                    app.user_event(event_loop, UserEvent::ManualUpdatePrompt(version));
-                } else {
-                    let _ = crate::system::open_url(crate::release_notes::RELEASES);
                 }
-            }
-            #[cfg(target_os = "macos")]
-            event @ (UserEvent::DesktopMenuAction(_) | UserEvent::CheckForUpdates) => {
-                if let Some(app) = self.desktop_menu_window().and_then(|key| self.by_key(key)) {
-                    if app.window.hidden
-                        && !matches!(
-                            event,
-                            UserEvent::DesktopMenuAction(crate::keymap::Action::NewWindow)
-                        )
+                event => {
+                    // 发出事件的窗口已经关掉了：后台任务的结果没有窗口接收，直接丢弃。
+                    let to = if matches!(
+                        event,
+                        UserEvent::Shell(crate::app::ShellEvent::MenuCommand(_))
+                    ) && to == Recipient::Active
                     {
-                        app.user_event(event_loop, UserEvent::Reopen);
+                        self.menu_window
+                            .map_or(Recipient::Active, Recipient::Window)
+                    } else {
+                        to
+                    };
+                    if let Some(app) = self.recipient(to) {
+                        app.user_event(event_loop, event);
                     }
-                    app.user_event(event_loop, event);
                 }
-            }
-            event => {
-                // 发出事件的窗口已经关掉了：后台任务的结果没有窗口接收，直接丢弃。
-                let to = if matches!(event, UserEvent::MenuCommand(_))
-                    && envelope.to == Recipient::Active
-                {
-                    self.menu_window
-                        .map_or(Recipient::Active, Recipient::Window)
-                } else {
-                    envelope.to
-                };
-                if let Some(app) = self.recipient(to) {
-                    app.user_event(event_loop, event);
-                }
-            }
+            },
         }
         self.after_event(event_loop);
     }

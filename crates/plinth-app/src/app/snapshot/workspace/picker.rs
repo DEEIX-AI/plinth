@@ -242,7 +242,7 @@ fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
     let (send, receive) = std::sync::mpsc::channel();
     send.send(crate::app::workspace::note_search::index_notes(&root, &[]))
         .unwrap();
-    app.overlays.picker.notebook_cache.folders = vec![root.clone()];
+    app.overlays.picker.notebook_cache.folders = vec![root];
     app.overlays.picker.notebook_cache.response = Some(receive);
     app.overlays.picker.notebook_cache.dirty = false;
     app.poll_notebook_search();
@@ -343,7 +343,7 @@ fn product_search_dialog_cpui_widgets_register_hits_and_prioritize_clear_button(
     let (send, receive) = std::sync::mpsc::channel();
     send.send(crate::app::workspace::note_search::index_notes(&root, &[]))
         .unwrap();
-    app.overlays.picker.notebook_cache.folders = vec![root.clone()];
+    app.overlays.picker.notebook_cache.folders = vec![root];
     app.overlays.picker.notebook_cache.response = Some(receive);
     app.overlays.picker.notebook_cache.dirty = false;
     app.poll_notebook_search();
@@ -352,16 +352,12 @@ fn product_search_dialog_cpui_widgets_register_hits_and_prioritize_clear_button(
     let title_rect = app
         .hits
         .picker_parts
-        .iter()
-        .find(|(_, part)| *part == PickerPart::SearchField(SearchField::Name))
-        .map(|(r, _)| *r)
+        .rect_of(&PickerPart::SearchField(SearchField::Name))
         .expect("File name segment rect registered");
     let scope_rect = app
         .hits
         .picker_parts
-        .iter()
-        .find(|(_, part)| *part == PickerPart::ToggleFolderDropdown)
-        .map(|(r, _)| *r)
+        .rect_of(&PickerPart::ToggleFolderDropdown)
         .expect("ToggleFolderDropdown FilterPill rect registered");
 
     // 1. 点击 `FilterPill` 开启「仅搜索标题」。
@@ -392,9 +388,7 @@ fn product_search_dialog_cpui_widgets_register_hits_and_prioritize_clear_button(
     let guides_rect = app
         .hits
         .picker_parts
-        .iter()
-        .find(|(_, part)| *part == PickerPart::SelectFolderOption(guides_idx))
-        .map(|(r, _)| *r)
+        .rect_of(&PickerPart::SelectFolderOption(guides_idx))
         .expect("ListItem SelectFolderOption rect registered");
     app.on_mouse_move(
         guides_rect.x + guides_rect.w * 0.5,
@@ -406,28 +400,28 @@ fn product_search_dialog_cpui_widgets_register_hits_and_prioritize_clear_button(
     assert_eq!(app.overlays.picker.scope_folder.as_deref(), Some("guides"));
 
     // 3. 选中目录后，内嵌清除按钮 `ClearFolderScope` 优先于外层 `ToggleFolderDropdown`。
-    let clear_pos = app
+    let clear_rect = app
         .hits
         .picker_parts
-        .iter()
-        .position(|(_, part)| *part == PickerPart::ClearFolderScope)
+        .rect_of(&PickerPart::ClearFolderScope)
         .expect("ClearFolderScope rect registered");
-    let dropdown_pos = app
+    let dropdown_rect = app
         .hits
         .picker_parts
-        .iter()
-        .position(|(_, part)| *part == PickerPart::ToggleFolderDropdown)
+        .rect_of(&PickerPart::ToggleFolderDropdown)
         .expect("ToggleFolderDropdown rect registered");
-    assert!(
-        clear_pos < dropdown_pos,
-        "ClearFolderScope must precede ToggleFolderDropdown in picker_parts"
-    );
-
-    let clear_rect = app.hits.picker_parts[clear_pos].0;
-    app.on_mouse_move(
+    let (cx, cy) = (
         clear_rect.x + clear_rect.w * 0.5,
         clear_rect.y + clear_rect.h * 0.5,
     );
+    assert!(dropdown_rect.contains(cx, cy));
+    assert_eq!(
+        app.hits.picker_parts.at(cx, cy),
+        Some(&PickerPart::ClearFolderScope),
+        "ClearFolderScope must beat ToggleFolderDropdown on overlap"
+    );
+
+    app.on_mouse_move(cx, cy);
     app.on_mouse_down(MouseButton::Left);
     assert_eq!(app.overlays.picker.scope_folder, None);
     assert!(!app.overlays.picker.folder_dropdown_open);
@@ -743,10 +737,8 @@ fn writing_search_merges_translated_headings_and_keeps_assets_in_their_own_secti
     let button = app
         .hits
         .picker_parts
-        .iter()
-        .find(|(_, part)| *part == PickerPart::ToggleQuickPreview)
-        .unwrap()
-        .0;
+        .rect_of(&PickerPart::ToggleQuickPreview)
+        .unwrap();
     press(&mut app, button);
     let expanded = picker_parts(&app, app.layout.picker);
     let preview = expanded.preview.unwrap();

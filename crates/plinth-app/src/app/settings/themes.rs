@@ -1,10 +1,11 @@
 //! 外观页主题选择、随机主题预览与自定义主题管理。
 
-use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop;
+#[cfg(not(target_arch = "wasm32"))]
+pub use desktop::{ThemeEvent, ThemeInstallSource};
 
 use plinth_i18n::t;
-#[cfg(not(target_arch = "wasm32"))]
-use plinth_theme::Scheme;
 use plinth_theme::{ThemeLocks, ThemeOption, ThemeRecipe};
 
 use super::*;
@@ -32,7 +33,7 @@ pub(crate) struct ThemeMixerState {
 impl App {
     /// 返回用户显式覆盖的强调色；临时随机主题预览期间不覆盖主题自身的配色。
     pub(crate) fn configured_accent_color(&self) -> Option<plinth_theme::Rgba> {
-        if self.theme_preview.is_some() {
+        if self.theme.preview.is_some() {
             return None;
         }
         self.config
@@ -58,7 +59,7 @@ impl App {
             ThemeOption::Colorway => &self.config.theme_colorways,
             ThemeOption::Rhythm => &self.config.theme_rhythms,
         };
-        let theme = &self.active_theme;
+        let theme = &self.theme.active;
         options
             .get(&theme.meta.id)
             .and_then(|id| theme.options.labels(kind).position(|label| &label.id == id))
@@ -67,7 +68,7 @@ impl App {
 
     pub(crate) fn theme_option_name(&self, kind: ThemeOption, index: usize) -> &str {
         let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
-        let options = &self.active_theme.options;
+        let options = &self.theme.active.options;
         let choice = match (index, kind) {
             (0, ThemeOption::Colorway) => options.base_colorway.as_ref(),
             (0, ThemeOption::Rhythm) => None,
@@ -85,10 +86,10 @@ impl App {
         index: usize,
         rev: u64,
     ) {
-        if self.theme_rev != rev || self.theme_preview.is_some() {
+        if self.theme.rev != rev || self.theme.preview.is_some() {
             return;
         }
-        self.apply_theme_option(&self.active_theme.clone(), kind, index);
+        self.apply_theme_option(&self.theme.active.clone(), kind, index);
     }
 
     pub(super) fn apply_theme_option(
@@ -117,27 +118,28 @@ impl App {
         } else {
             options.remove(id);
         }
-        self.apply_theme(self.theme_choice);
+        self.apply_theme(self.theme.choice);
         self.save_config();
         self.request_redraw();
     }
 
     pub(crate) fn theme_group_title(&self, index: u8) -> &str {
         let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
-        self.active_theme
+        self.theme
+            .active
             .options
             .group(usize::from(index))
             .map_or(t!("settings-theme-option"), |g| g.label.display_name(zh))
     }
 
     pub(crate) fn theme_group_bool(&self, index: u8) -> bool {
-        let Some(group) = self.active_theme.options.group(usize::from(index)) else {
+        let Some(group) = self.theme.active.options.group(usize::from(index)) else {
             return false;
         };
         let plinth_theme::ThemeOptionGroupKind::Toggle { default, .. } = &group.kind else {
             return false;
         };
-        let key = format!("{}.{}", self.active_theme.meta.id, group.label.id);
+        let key = format!("{}.{}", self.theme.active.meta.id, group.label.id);
         match self.config.theme_options.get(&key).map(String::as_str) {
             Some("true") => true,
             Some("false") => false,
@@ -146,17 +148,17 @@ impl App {
     }
 
     pub(in crate::app) fn toggle_theme_group(&mut self, index: u8) {
-        if self.theme_preview.is_some() {
+        if self.theme.preview.is_some() {
             return;
         }
-        let Some(group) = self.active_theme.options.group(usize::from(index)) else {
+        let Some(group) = self.theme.active.options.group(usize::from(index)) else {
             return;
         };
         let plinth_theme::ThemeOptionGroupKind::Toggle { default, .. } = &group.kind else {
             return;
         };
         let next = !self.theme_group_bool(index);
-        let key = format!("{}.{}", self.active_theme.meta.id, group.label.id);
+        let key = format!("{}.{}", self.theme.active.meta.id, group.label.id);
         if next == *default {
             self.config.theme_options.remove(&key);
         } else {
@@ -164,13 +166,13 @@ impl App {
                 .theme_options
                 .insert(key, if next { "true" } else { "false" }.to_owned());
         }
-        self.apply_theme(self.theme_choice);
+        self.apply_theme(self.theme.choice);
         self.save_config();
         self.request_redraw();
     }
 
     pub(crate) fn theme_group_choice_count(&self, index: u8) -> usize {
-        let Some(group) = self.active_theme.options.group(usize::from(index)) else {
+        let Some(group) = self.theme.active.options.group(usize::from(index)) else {
             return 0;
         };
         match &group.kind {
@@ -183,7 +185,7 @@ impl App {
     }
 
     pub(crate) fn theme_group_choice_index(&self, index: u8) -> usize {
-        let Some(group) = self.active_theme.options.group(usize::from(index)) else {
+        let Some(group) = self.theme.active.options.group(usize::from(index)) else {
             return 0;
         };
         let plinth_theme::ThemeOptionGroupKind::Select {
@@ -193,7 +195,7 @@ impl App {
         else {
             return 0;
         };
-        let key = format!("{}.{}", self.active_theme.meta.id, group.label.id);
+        let key = format!("{}.{}", self.theme.active.meta.id, group.label.id);
         let current = match self.config.theme_options.get(&key).map(String::as_str) {
             Some("") => None,
             Some(id) => Some(id),
@@ -208,7 +210,7 @@ impl App {
 
     pub(crate) fn theme_group_choice_name(&self, index: u8, choice_index: usize) -> &str {
         let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
-        let Some(group) = self.active_theme.options.group(usize::from(index)) else {
+        let Some(group) = self.theme.active.options.group(usize::from(index)) else {
             return "";
         };
         let plinth_theme::ThemeOptionGroupKind::Select {
@@ -238,10 +240,10 @@ impl App {
         choice_index: usize,
         rev: u64,
     ) {
-        if self.theme_rev != rev || self.theme_preview.is_some() {
+        if self.theme.rev != rev || self.theme.preview.is_some() {
             return;
         }
-        let Some(group) = self.active_theme.options.group(usize::from(index)) else {
+        let Some(group) = self.theme.active.options.group(usize::from(index)) else {
             return;
         };
         let plinth_theme::ThemeOptionGroupKind::Select {
@@ -251,7 +253,7 @@ impl App {
         else {
             return;
         };
-        let key = format!("{}.{}", self.active_theme.meta.id, group.label.id);
+        let key = format!("{}.{}", self.theme.active.meta.id, group.label.id);
         let selected = if default_id.is_none() {
             if choice_index == 0 {
                 None
@@ -274,35 +276,19 @@ impl App {
         } else {
             self.config.theme_options.remove(&key);
         }
-        self.apply_theme(self.theme_choice);
+        self.apply_theme(self.theme.choice);
         self.save_config();
         self.request_redraw();
     }
 
     /// 若当前激活主题存在可编辑的 `theme.toml`（用户主题目录或已启用扩展主题），返回其安全路径。
     pub(crate) fn active_theme_source_path(&self) -> Option<std::path::PathBuf> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            None
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if self.theme_preview.is_some() {
-                return None;
-            }
-            let id = &self.active_theme.meta.id;
-            self.themes
-                .user_theme_toml_path(id)
-                .or_else(|| self.extensions.theme_sources.get(id).cloned())
-        }
+        self.active_theme_source_path_platform()
     }
 
     /// 在 Plinth 编辑器中直接打开当前激活主题的 `theme.toml`。
     pub(in crate::app) fn edit_active_theme_file(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(path) = self.active_theme_source_path() {
-            self.open_file_from_settings(path);
-        }
+        self.edit_active_theme_file_platform();
     }
 
     /// 返回「浅色主题 / 深色主题」下拉框当前展示的名称。
@@ -314,7 +300,8 @@ impl App {
             let title = recipe.summary(zh).title;
             return format!("{title} · {}", t!("settings-theme-mix-previewing"));
         }
-        self.themes
+        self.theme
+            .registry
             .select(self.configured_theme(dark), dark)
             .meta
             .name
@@ -324,12 +311,14 @@ impl App {
     /// 若当前槽位选用的是已安装的自定义主题，返回它在 `ThemeRegistry::custom` 中的索引。
     pub(crate) fn active_custom_theme_index(&self, dark: bool) -> Option<usize> {
         let active_id = self
-            .themes
+            .theme
+            .registry
             .select(self.configured_theme(dark), dark)
             .meta
             .id
             .clone();
-        self.themes
+        self.theme
+            .registry
             .custom_entries(dark)
             .find(|(_, theme)| theme.meta.id == active_id)
             .map(|(index, _)| index)
@@ -345,7 +334,7 @@ impl App {
 
     /// 选择自定义主题（`dark` 为槽位极性，`custom_index` 指向 `ThemeRegistry::custom`）。
     pub(crate) fn select_custom_theme(&mut self, dark: bool, custom_index: usize) {
-        let Some(theme) = self.themes.custom_by_index(custom_index) else {
+        let Some(theme) = self.theme.registry.custom_by_index(custom_index) else {
             return;
         };
         self.apply_selected_theme_id(dark, theme.meta.id.clone(), theme.meta.name.clone());
@@ -358,9 +347,9 @@ impl App {
         } else {
             self.config.light_theme = Some(id);
         }
-        self.apply_theme(self.theme_choice);
+        self.apply_theme(self.theme.choice);
         self.save_config();
-        if self.theme_choice == ThemeChoice::Auto && self.palette.dark != dark {
+        if self.theme.choice == ThemeChoice::Auto && self.palette.dark != dark {
             self.flash(if dark {
                 t!("settings-theme-used-when-dark", name = name)
             } else {
@@ -370,49 +359,15 @@ impl App {
         self.request_redraw();
     }
 
-    /// 从本机已安装字体构建随机主题生成器所需的候选列表。
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn installed_font_candidates<'a>(
-        &self,
-        fonts: &'a [plinth_render::FontFamily],
-    ) -> Vec<plinth_theme::FontCandidate<'a>> {
-        use crate::font_library::advice::Advice;
-        let library = self.link.shared.font_library.borrow();
-        fonts
-            .iter()
-            .filter_map(|f| {
-                Advice::installed(f, &library.tag_edits).candidate(f, &library.tag_edits)
-            })
-            .collect()
-    }
-
     /// 生成一套明暗自适应主题并实时预览，允许连续重复点击直接切换到下一套。
     pub(crate) fn shuffle_theme_mix(&mut self) {
         let dark = self.palette.dark;
         let next_seed = self.next_theme_mix_seed();
-        #[cfg(not(target_arch = "wasm32"))]
-        let installed_owned = plinth_render::installed_fonts();
-        let candidates: Vec<plinth_theme::FontCandidate<'_>> = {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.installed_font_candidates(&installed_owned)
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                Vec::new()
-            }
-        };
-        let recipe = plinth_theme::generator::randomize_with_candidates(
-            next_seed,
-            dark,
-            &ThemeLocks::default(),
-            self.settings.theme_mixer.recipe.as_ref(),
-            &candidates,
-        );
+        let recipe = self.randomize_theme_mix_recipe(next_seed, dark);
         let theme = Arc::new(recipe.build_theme());
         self.settings.theme_mixer.recipe = Some(recipe);
-        self.theme_preview = Some(theme);
-        self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
+        self.theme.preview = Some(theme);
+        self.theme.preview_rev = self.theme.preview_rev.wrapping_add(1);
         self.set_theme(if self.palette.dark {
             winit::window::Theme::Dark
         } else {
@@ -430,261 +385,24 @@ impl App {
     /// 清除任何临时随机预览主题；若原本处于预览状态则恢复对应已选主题。
     pub(crate) fn clear_theme_preview(&mut self) {
         self.settings.theme_mixer.recipe = None;
-        if self.theme_preview.take().is_some() {
-            self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
-            self.apply_theme(self.theme_choice);
+        if self.theme.preview.take().is_some() {
+            self.theme.preview_rev = self.theme.preview_rev.wrapping_add(1);
+            self.apply_theme(self.theme.choice);
         }
     }
 
     pub(super) fn next_theme_mix_seed(&mut self) -> u64 {
         let state = &mut self.settings.theme_mixer.seed;
         if *state == 0 {
-            #[cfg(not(target_arch = "wasm32"))]
-            let entropy = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0x517C_C1B7_2722_0A95, |d| d.as_nanos() as u64);
-            #[cfg(target_arch = "wasm32")]
-            let entropy = 0x517C_C1B7_2722_0A95_u64;
-            *state = entropy ^ 0x9E37_79B9_7F4A_7C15;
+            *state = Self::theme_mix_entropy() ^ 0x9E37_79B9_7F4A_7C15;
         } else {
             *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         }
         *state
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "themes live in the local application configuration directory"
-    )]
-    /// 将当前随机主题草稿导出为 `theme.toml` 并安装到本地主题目录。
-    pub(crate) fn save_theme_mix(&mut self) {
-        use crate::theme::install::InstallError;
-
-        let Some(recipe) = self.settings.theme_mixer.recipe.clone() else {
-            return;
-        };
-        let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
-        let summary = recipe.summary(zh);
-        let result = self
-            .themes
-            .ensure_directory()
-            .map_err(|e| InstallError::Io(e.to_string()))
-            .and_then(|root| {
-                let mut salt = (recipe.seed & 0xFFFF) as u32;
-                let id = loop {
-                    let candidate = format!("custom.mix-{salt:04x}");
-                    if !root.join(&candidate).exists() {
-                        break candidate;
-                    }
-                    salt = (salt + 1) & 0xFFFF;
-                };
-                let source = recipe.to_toml(&id, &summary.title);
-                crate::theme::install::from_toml(&id, &source, &root)
-            });
-        match result {
-            Ok(id) => {
-                self.settings.theme_mixer.recipe = None;
-                self.theme_preview = None;
-                self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
-                self.reload_themes();
-                self.activate_saved_draft(&id, &recipe.draft);
-                self.notify(
-                    NoticeKind::Done,
-                    t!("settings-theme-mix-saved", name = summary.title),
-                );
-            }
-            Err(error) => {
-                self.notify(
-                    NoticeKind::Error,
-                    t!("settings-theme-install-failed", error = error.message()),
-                );
-            }
-        }
-        self.request_redraw();
-    }
-
-    /// 自适应草稿同时绑定两种外观。手工创建的单色草稿只改变对应的槽位。
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn activate_saved_draft(
-        &mut self,
-        id: &str,
-        draft: &plinth_theme::ThemeDraft,
-    ) {
-        if draft.is_adaptive() || draft.dark {
-            self.config.dark_theme = Some(id.to_owned());
-        }
-        if draft.is_adaptive() || !draft.dark {
-            self.config.light_theme = Some(id.to_owned());
-        }
-        self.apply_theme(self.theme_choice);
-        self.save_config();
-    }
-
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn save_theme_mix(&mut self) {}
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn install_theme_file(&mut self, path: &std::path::Path) {
-        use crate::theme::install::InstallError;
-
-        let result = self
-            .themes
-            .ensure_directory()
-            .map_err(|e| InstallError::Io(e.to_string()))
-            .and_then(|root| crate::theme::install::local(path, &root));
-        match result {
-            Err(InstallError::AlreadyExists(id)) if self.window.handle.is_some() => {
-                self.confirm_replace_theme(path, &id);
-            }
-            other => self.finish_theme_install(other, false),
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn confirm_replace_theme(&mut self, path: &std::path::Path, id: &str) {
-        use crate::app::AlertButton;
-
-        let message = t!("settings-theme-replace-confirm", id = id);
-        let detail = t!("settings-theme-replace-detail");
-        let buttons = vec![
-            AlertButton::destructive(t!("settings-theme-replace-button")),
-            AlertButton::cancel(t!("common-cancel")),
-        ];
-        let path = path.to_path_buf();
-        self.show_alert(&message, detail, buttons, None, move |index, _| {
-            (index == 0).then(|| UserEvent::ReplaceTheme(path.clone()))
-        });
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn replace_theme_file(&mut self, path: &std::path::Path) {
-        use crate::theme::install::InstallError;
-
-        let result = self
-            .themes
-            .ensure_directory()
-            .map_err(|e| InstallError::Io(e.to_string()))
-            .and_then(|root| crate::theme::install::local_replace(path, &root));
-        self.finish_theme_install(result, true);
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn finish_theme_install(
-        &mut self,
-        result: Result<String, crate::theme::install::InstallError>,
-        replaced: bool,
-    ) {
-        match result {
-            Ok(id) => {
-                self.reload_themes();
-                if let Some(theme) = self.themes.find_custom(&id).cloned() {
-                    match theme.meta.scheme {
-                        Scheme::Auto => {
-                            self.config.light_theme = Some(id.clone());
-                            self.config.dark_theme = Some(id.clone());
-                        }
-                        Scheme::Light => {
-                            self.config.light_theme = Some(id.clone());
-                        }
-                        Scheme::Dark => {
-                            self.config.dark_theme = Some(id.clone());
-                        }
-                    }
-                    self.apply_theme(self.theme_choice);
-                    self.save_config();
-                }
-                let notice = if replaced {
-                    t!("settings-theme-replaced", id = id)
-                } else {
-                    t!("settings-theme-installed", id = id)
-                };
-                self.notify(NoticeKind::Done, notice);
-                self.request_redraw();
-            }
-            Err(error) => self.notify(
-                NoticeKind::Error,
-                t!("settings-theme-install-failed", error = error.message()),
-            ),
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn reveal_custom_theme(&mut self, custom_index: usize) {
-        let Some(theme) = self.themes.custom_by_index(custom_index) else {
-            return;
-        };
-        let path = if self.themes.is_user_theme_index(custom_index) {
-            self.themes
-                .ensure_directory()
-                .ok()
-                .map(|root| root.join(&theme.meta.id))
-        } else {
-            self.extensions.effective_dir()
-        };
-        let result = path
-            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
-            .and_then(|path| crate::system::open_with_default_app(&path));
-        if let Err(error) = result {
-            self.flash(t!("settings-link-open-failed", error = error.to_string()));
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn confirm_remove_theme(&mut self, index: usize) {
-        use crate::app::{AlertButton, MenuCommand};
-        if !self.themes.is_user_theme_index(index) {
-            return;
-        }
-        let Some(theme) = self.themes.custom_by_index(index).cloned() else {
-            return;
-        };
-        let name = self.menu_label(MenuCommand::ThemeCustom(index)).title;
-        let message = t!("settings-theme-delete-confirm", name = name);
-        let detail = t!("settings-theme-delete-detail", id = theme.meta.id.as_str());
-        let buttons = vec![
-            AlertButton::cancel(t!("common-cancel")),
-            AlertButton::destructive(t!("settings-theme-remove")),
-        ];
-        self.show_alert(&message, &detail, buttons, None, move |button, _| {
-            (button == 1).then(|| UserEvent::RemoveTheme(index, Arc::clone(&theme)))
-        });
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn remove_custom_theme(
-        &mut self,
-        index: usize,
-        expected: &Arc<plinth_theme::Theme>,
-    ) {
-        let id = &expected.meta.id;
-        match self.themes.remove_user_theme(index, expected) {
-            Ok(()) => {
-                if self.config.light_theme.as_deref() == Some(id.as_str()) {
-                    self.config.light_theme = None;
-                }
-                if self.config.dark_theme.as_deref() == Some(id.as_str()) {
-                    self.config.dark_theme = None;
-                }
-                self.forget_theme_colors(id);
-                self.config.theme_colorways.remove(id);
-                self.config.theme_rhythms.remove(id);
-                let prefix = format!("{id}.");
-                self.config
-                    .theme_options
-                    .retain(|key, _| !key.starts_with(&prefix));
-                self.apply_theme(self.theme_choice);
-                self.save_config();
-                self.notify(NoticeKind::Done, t!("settings-theme-removed", id = id));
-            }
-            Err(error) => {
-                self.notify(
-                    NoticeKind::Error,
-                    t!("settings-theme-remove-failed", error = error.message()),
-                );
-            }
-        }
-    }
 
     /// Opens the quick-picker listing all installed built-in and custom themes.
     pub(in crate::app) fn open_theme_picker(&mut self) {
@@ -703,7 +421,8 @@ impl App {
         }
         for dark in [self.palette.dark, !self.palette.dark] {
             let mut customs: Vec<(usize, String, String)> = self
-                .themes
+                .theme
+                .registry
                 .custom_entries(dark)
                 .map(|(index, theme)| (index, theme.meta.id.clone(), theme.meta.name.clone()))
                 .collect();
@@ -803,7 +522,8 @@ impl App {
         }
         row.id
             == self
-                .themes
+                .theme
+                .registry
                 .select(self.configured_theme(row.dark), row.dark)
                 .meta
                 .id
@@ -828,5 +548,74 @@ impl App {
         } else if let Some(index) = row.builtin_index {
             self.select_builtin_theme(row.dark, index);
         }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl App {
+    fn active_theme_source_path_platform(&self) -> Option<std::path::PathBuf> {
+        if self.theme.preview.is_some() {
+            return None;
+        }
+        let id = &self.theme.active.meta.id;
+        self.theme
+            .registry
+            .user_theme_toml_path(id)
+            .or_else(|| self.extensions.theme_sources.get(id).cloned())
+    }
+
+    fn edit_active_theme_file_platform(&mut self) {
+        if let Some(path) = self.active_theme_source_path() {
+            self.open_file_from_settings(path);
+        }
+    }
+
+    fn randomize_theme_mix_recipe(
+        &self,
+        next_seed: u64,
+        dark: bool,
+    ) -> plinth_theme::generator::ThemeRecipe {
+        let installed_owned = plinth_render::installed_fonts();
+        let candidates = self.installed_font_candidates(&installed_owned);
+        plinth_theme::generator::randomize_with_candidates(
+            next_seed,
+            dark,
+            &ThemeLocks::default(),
+            self.settings.theme_mixer.recipe.as_ref(),
+            &candidates,
+        )
+    }
+
+    fn theme_mix_entropy() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0x517C_C1B7_2722_0A95, |d| d.as_nanos() as u64)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl App {
+    fn active_theme_source_path_platform(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn edit_active_theme_file_platform(&mut self) {}
+
+    fn randomize_theme_mix_recipe(
+        &self,
+        next_seed: u64,
+        dark: bool,
+    ) -> plinth_theme::generator::ThemeRecipe {
+        plinth_theme::generator::randomize_with_candidates(
+            next_seed,
+            dark,
+            &ThemeLocks::default(),
+            self.settings.theme_mixer.recipe.as_ref(),
+            &[],
+        )
+    }
+
+    fn theme_mix_entropy() -> u64 {
+        0x517C_C1B7_2722_0A95_u64
     }
 }

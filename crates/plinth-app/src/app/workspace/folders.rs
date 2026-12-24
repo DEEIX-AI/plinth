@@ -4,13 +4,94 @@
 //! 随打开的目录的会话保存。
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use plinth_i18n::t;
 
 use super::files::Pick;
-use crate::app::App;
-use crate::app::NoticeKind;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel};
+use crate::app::{App, AskAgain, DroppedFileAction, DroppedFolderAction, NoticeKind, UserEvent};
+
+/// Drag-and-drop, move, paste, and copy completion events routed through [`UserEvent`].
+#[derive(Debug)]
+pub enum WorkspaceTransferEvent {
+    /// Confirmed moving paths in the file tree.
+    Move {
+        /// Paths to move.
+        paths: Vec<PathBuf>,
+        /// Target directory.
+        dir: PathBuf,
+        /// Whether to ask again in the future.
+        ask: AskAgain,
+    },
+    /// Answer to the prompt shown when dropping a regular file into the editor.
+    DropFileChoice {
+        /// Dropped file path.
+        path: PathBuf,
+        /// Chosen handling action.
+        action: DroppedFileAction,
+        /// Whether to ask again in the future.
+        ask: AskAgain,
+    },
+    /// Deferred prompt asking how to handle a dropped folder.
+    FolderDropAsk(PathBuf, Option<PathBuf>),
+    /// Answer to the prompt shown when dropping a folder.
+    FolderDropped {
+        /// Dropped folder path.
+        path: PathBuf,
+        /// Target directory in the file tree, if any.
+        into: Option<PathBuf>,
+        /// Chosen handling action.
+        action: DroppedFolderAction,
+        /// Whether to ask again in the future.
+        ask: AskAgain,
+    },
+    /// Background paste copy into the file tree finished.
+    Pasted(Vec<PathBuf>, Option<String>, Arc<plinth_editor::Copying>),
+    /// Background drag-and-drop copy into the file tree finished.
+    Copied(Vec<PathBuf>, Vec<String>, Arc<plinth_editor::Copying>),
+}
+
+impl From<WorkspaceTransferEvent> for UserEvent {
+    fn from(event: WorkspaceTransferEvent) -> Self {
+        Self::WorkspaceTransfer(event)
+    }
+}
+
+impl App {
+    pub(in crate::app) fn handle_workspace_transfer_event(
+        &mut self,
+        event: WorkspaceTransferEvent,
+    ) {
+        match event {
+            WorkspaceTransferEvent::Move { paths, dir, ask } => {
+                self.confirm_move(&paths, &dir, ask.suppress_future());
+            }
+            WorkspaceTransferEvent::DropFileChoice { path, action, ask } => {
+                self.finish_drop_file_choice(&path, action, ask);
+            }
+            WorkspaceTransferEvent::FolderDropAsk(path, into) => {
+                self.ask_folder_drop(&path, into);
+            }
+            WorkspaceTransferEvent::FolderDropped {
+                path,
+                into,
+                action,
+                ask,
+            } => {
+                self.folder_drop_chosen(&path, into, action, ask);
+            }
+            WorkspaceTransferEvent::Pasted(done, failure, copying) => {
+                self.copy_finished(&copying);
+                self.pasted_into_tree(done, failure);
+            }
+            WorkspaceTransferEvent::Copied(copies, failures, copying) => {
+                self.copy_finished(&copying);
+                self.copied_into_tree(copies, failures);
+            }
+        }
+    }
+}
 
 impl App {
     /// 是否可以添加附加的目录：打开了目录。
@@ -355,7 +436,7 @@ impl App {
     /// 处理拖进窗口的 `path`：可以加为附加目录的目录按设置询问、添加或按落点处理，其余的按落点
     /// 处理（见 [`App::drop_plain`]）。`into` 是文件树上的目标目录，落在编辑区时为 `None`。
     ///
-    /// 询问推迟到拖放结束之后（[`UserEvent::FolderDropAsk`]）：系统的拖放回调中不弹出对话框。
+    /// 询问推迟到拖放结束之后（[`WorkspaceTransferEvent::FolderDropAsk`]）：系统的拖放回调中不弹出对话框。
     pub(in crate::app) fn drop_folder(&mut self, path: &Path, into: Option<PathBuf>) {
         use plinth_config::FolderDrop;
 
@@ -366,7 +447,10 @@ impl App {
             (true, FolderDrop::Add, _) => self.add_folder(path),
             // 没有窗口（测试中）时不询问，按落点处理。
             (true, FolderDrop::Ask, Some(proxy)) if self.window.handle.is_some() => {
-                let ask = crate::app::UserEvent::FolderDropAsk(path.to_path_buf(), into);
+                let ask = UserEvent::WorkspaceTransfer(WorkspaceTransferEvent::FolderDropAsk(
+                    path.to_path_buf(),
+                    into,
+                ));
                 let _ = proxy.send_event(ask);
             }
             _ => self.drop_plain(path, into),
@@ -400,19 +484,33 @@ impl App {
         let target = path.to_path_buf();
         self.present_alert(&message, detail, buttons, remember, move |i, kept| {
             let (path, into) = (target.clone(), into.clone());
-            (i < 2).then(|| crate::app::UserEvent::FolderDropped(path, into, i == 0, kept))
+            let action = match i {
+                0 => crate::app::DroppedFolderAction::AttachRoot,
+                1 => crate::app::DroppedFolderAction::HandleAtTarget,
+                _ => return None,
+            };
+            Some(UserEvent::WorkspaceTransfer(
+                WorkspaceTransferEvent::FolderDropped {
+                    path,
+                    into,
+                    action,
+                    ask: AskAgain::from_dont_ask(kept),
+                },
+            ))
         });
     }
 
-    /// 按询问中的选择处理拖入的目录 `path`；`remember` 时把该方式写入设置。
+    /// 按询问中的选择处理拖入的目录 `path`；`ask` 为 [`AskAgain::No`] 时把该方式写入设置。
     pub(in crate::app) fn folder_drop_chosen(
         &mut self,
         path: &Path,
         into: Option<PathBuf>,
-        add: bool,
-        remember: bool,
+        action: DroppedFolderAction,
+        ask: AskAgain,
     ) {
         use plinth_config::FolderDrop;
+        let add = action == DroppedFolderAction::AttachRoot;
+        let remember = ask.suppress_future();
 
         if remember {
             self.config.drop_folder = Some(if add {

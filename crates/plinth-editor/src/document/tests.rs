@@ -133,7 +133,7 @@ fn editable_paragraphs_follow_history_but_never_reach_disk() {
     assert_eq!(doc.paragraph_starts(), &[start]);
     let bytes = format!("{prefix}甲\r\n\r\n\r\n\r\n乙");
     assert_eq!(fs::read(&path).unwrap(), bytes.as_bytes());
-    let reopened = Document::open(DocumentId(2), path.clone()).unwrap();
+    let reopened = Document::open(DocumentId(2), path).unwrap();
     assert!(reopened.paragraph_starts().is_empty());
     assert_eq!(reopened.text().rope().unwrap(), doc.text().rope().unwrap());
 

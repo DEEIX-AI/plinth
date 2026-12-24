@@ -7,6 +7,7 @@ use plinth_i18n::t;
 
 use super::Setting;
 use super::fields::{ZOOM_STEPS, step};
+use crate::app::SettingsDrag;
 use crate::app::{App, CODE_FONT, NoticeKind};
 use crate::layout::THEME_CHOICES;
 use crate::theme::ViewFonts;
@@ -241,7 +242,7 @@ impl App {
             _ => return false,
         }
         self.store.config_rev += 1;
-        self.settings.scroll_base = None;
+        self.settings.snapshots.invalidate_scroll();
         self.request_redraw();
         true
     }
@@ -259,18 +260,18 @@ impl App {
         let snapped = spec.snap(fraction);
         let prev_dirty = matches!(
             self.pointer.drag,
-            crate::app::Drag::SettingSlider {
+            crate::app::Drag::Settings(SettingsDrag::Slider {
                 setting: s,
                 dirty: true,
                 ..
-            } if s == setting
+            }) if s == setting
         );
         let changed = self.apply_slider_preview(setting, snapped);
-        self.pointer.drag = crate::app::Drag::SettingSlider {
+        self.pointer.drag = crate::app::Drag::Settings(SettingsDrag::Slider {
             setting,
             track,
             dirty: prev_dirty || changed,
-        };
+        });
     }
 
     /// 切换主题并记住选择。
@@ -284,10 +285,10 @@ impl App {
         {
             self.clear_theme_preview();
         }
-        if choice != self.theme_choice {
+        if choice != self.theme.choice {
             let prev = THEME_CHOICES
                 .iter()
-                .position(|(c, _)| *c == self.theme_choice)
+                .position(|(c, _)| *c == self.theme.choice)
                 .unwrap_or(0);
             self.settings.segment_slide = self
                 .clock(crate::app::animation::VIEW_SLIDE)
@@ -317,8 +318,7 @@ impl App {
     pub(in crate::app) fn set_icon_style(&mut self, choice: plinth_config::IconStyle) {
         self.config.ui_icon_style = Some(choice);
         crate::icons::set_style(choice);
-        self.settings.scroll_base = None;
-        self.settings.cache = None;
+        self.settings.snapshots.invalidate_all();
         self.save_config();
         self.request_redraw();
     }
@@ -352,7 +352,7 @@ impl App {
     pub(crate) fn save_config(&mut self) {
         self.store.config_rev += 1;
         // 开关、数值等直接变更立即使设置卡片下方的背景快照失效，避免主区未跟着重绘。
-        self.settings.scroll_base = None;
+        self.settings.snapshots.invalidate_scroll();
         self.write_config();
     }
 
@@ -463,7 +463,7 @@ fn watch_config_file(
             while receive.recv().is_ok() {
                 while receive.recv_timeout(Duration::from_millis(150)).is_ok() {}
                 if proxy
-                    .send_event(crate::app::UserEvent::ConfigFileChanged)
+                    .send_event(crate::app::SettingsEvent::ConfigFileChanged.into())
                     .is_err()
                 {
                     break;

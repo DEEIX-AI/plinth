@@ -6,8 +6,9 @@ use std::borrow::Cow;
 use plinth_render::Color;
 
 use super::*;
+use crate::app::SidebarHover;
 use crate::app::{LabelCause, LabelView, ResultOverflow};
-use crate::view::workspace::retracting_color;
+use crate::view::workspace::{RowFocus, retracting_color};
 
 /// 文件行的文字：文件名，其后淡色的所在目录（非 UTF-8 的文件改为说明）及其颜色。
 pub(super) struct FileText<'a> {
@@ -112,7 +113,9 @@ pub(in crate::view) fn result_overflow(app: &App, frame: &mut Frame<'_>) -> Opti
         return None;
     }
     let index = match app.pointer.hover {
-        Hover::Result(i) | Hover::RowAction(i, _) => i,
+        Hover::Sidebar(SidebarHover::Result(i)) | Hover::Sidebar(SidebarHover::RowAction(i, _)) => {
+            i
+        }
         _ => return None,
     };
     let Some(&ResultRow::File(f)) = app.panels.global.rows().get(index) else {
@@ -177,7 +180,14 @@ pub(in crate::view) fn draw_result_overflow(app: &App, frame: &mut Frame<'_>) {
     let focused = app.focus == Focus::Results;
     // 先垫一层侧栏底色，再叠半透明的悬停色，与列表里那一行的底色相同。
     frame.rect_corners(band, crate::view::workspace_sidebar_bg(app), radii, band);
-    if let Some(color) = row_color(p, selected, focused, true) {
+    if let Some(color) = row_color(
+        p,
+        RowState {
+            selected,
+            focused,
+            hovered: true,
+        },
+    ) {
         frame.rect_corners(band, color, radii, band);
     }
     let clip = Rect::new(band.x, row.y, band.w, row.h);
@@ -185,7 +195,13 @@ pub(in crate::view) fn draw_result_overflow(app: &App, frame: &mut Frame<'_>) {
     let text_clip = Rect::new(clip.x, clip.y, (first.x - 4.0 - clip.x).max(0.0), clip.h);
     draw_text(app, frame, (row.x + PANEL_TEXT, row), &text, text_clip);
     if let Some(rect) = replace {
-        draw_button(frame, p, rect, clip, app.shell_hovered(rect, clip), false);
+        draw_button(
+            frame,
+            p,
+            rect,
+            clip,
+            ButtonState::hover(app.shell_hovered(rect, clip)),
+        );
         icons::replace_one(frame, center(rect), p.text_muted, clip);
     }
     draw_cpui_close_button(app, frame, dismiss, 6.5, clip, app.shell_ui_input_in(clip));
@@ -230,7 +246,14 @@ pub(in crate::view) fn draw_result_overflow_closing(app: &App, frame: &mut Frame
         let radii = [0.0, RADIUS_ROW, RADIUS_ROW, 0.0];
         frame.rect_corners(rect, crate::view::workspace_sidebar_bg(app), radii, rect);
         let chosen = selected == Some(ResultRow::File(f));
-        if let Some(color) = retracting_color(p, chosen, focused, view.progress) {
+        if let Some(color) = retracting_color(
+            p,
+            RowFocus {
+                selected: chosen,
+                focused,
+            },
+            view.progress,
+        ) {
             frame.rect_corners(rect, color, radii, rect);
         }
         let clip = Rect::new(rect.x, row.y, rect.w, row.h);

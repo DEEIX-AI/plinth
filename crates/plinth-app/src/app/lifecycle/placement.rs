@@ -1,6 +1,9 @@
 //! 窗口的大小和位置：关闭时记下，建窗口时按当前的显示器校验以后沿用。
 
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#![cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
+)]
 
 use web_time::{Duration, Instant};
 

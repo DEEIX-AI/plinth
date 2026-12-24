@@ -12,7 +12,7 @@ use plinth_editor::{DocumentId, Editor, PictureState, PreviewKind, PreviewMode};
 use plinth_preview::image::{self, Picture, Pixels};
 
 pub(crate) use super::system_glyphs;
-use crate::app::{App, UserEvent};
+use crate::app::{App, BackgroundJob};
 
 mod viewport;
 pub(crate) use viewport::PictureView;
@@ -224,7 +224,7 @@ impl App {
             if sender.send((key.0, key.1, result)).is_ok()
                 && let Some(proxy) = proxy
             {
-                let _ = proxy.send_event(UserEvent::ImageReady);
+                let _ = proxy.send_event(BackgroundJob::ImageReady.into());
             }
         });
     }
@@ -278,7 +278,7 @@ impl App {
             if sender.send((id, revision, result)).is_ok()
                 && let Some(proxy) = proxy
             {
-                let _ = proxy.send_event(UserEvent::ImageReady);
+                let _ = proxy.send_event(BackgroundJob::ImageReady.into());
             }
         });
     }
@@ -337,7 +337,7 @@ impl App {
             if sender.send((id, picture, raster, base)).is_ok()
                 && let Some(proxy) = proxy
             {
-                let _ = proxy.send_event(UserEvent::ImageReady);
+                let _ = proxy.send_event(BackgroundJob::ImageReady.into());
             }
         });
     }

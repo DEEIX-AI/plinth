@@ -193,7 +193,7 @@ impl App {
         let (sender, receiver) = mpsc::channel();
         probe.running = Some(receiver);
         probe.earliest = Some(now + MIN_INTERVAL);
-        self.spawn_blocking_then(UserEvent::CloudRows, move || {
+        self.spawn_blocking_then(BackgroundJob::CloudRows, move || {
             let cloud = cloud.unwrap_or_else(|| {
                 crate::system::is_icloud_folder(&root) || crate::macos::is_icloud_item(&root)
             });

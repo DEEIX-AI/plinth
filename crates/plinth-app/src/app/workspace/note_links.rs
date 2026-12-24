@@ -17,7 +17,7 @@ mod tests;
 /// One parsed note link citation.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Citation {
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "called only in test builds"))]
     pub(crate) label: String,
     pub(crate) syntax: LinkSyntax,
     pub(crate) target: String,
@@ -326,7 +326,7 @@ impl App {
         let previous = self.note_links.index.clone();
         let (send, receive) = mpsc::channel();
         self.note_links.response = Some(receive);
-        self.spawn_then(UserEvent::NoteLinksScanned, move || {
+        self.spawn_then(BackgroundJob::NoteLinksScanned, move || {
             let _ = send.send(update(&root, previous.as_ref(), changes));
         });
     }
@@ -405,7 +405,7 @@ impl App {
     }
 
     /// Returns the indexed incoming backlinks to the active Markdown note, or `None` while unavailable.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "retained for cross-platform or future callers")]
     pub(crate) fn active_backlinks(&self) -> Option<Vec<BacklinkEntry>> {
         let (root, target) = self.note_links_target_path()?;
         let index = self.note_links.index.as_ref()?;
@@ -450,7 +450,7 @@ impl App {
 }
 
 /// Summary row for one linking note in the sidebar backlinks list.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "retained for cross-platform or future callers")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BacklinkEntry {
     pub(crate) path: PathBuf,

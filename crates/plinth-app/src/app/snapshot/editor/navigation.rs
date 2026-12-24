@@ -509,14 +509,14 @@ fn workspace_history_arrows_survive_multi_tab_and_non_text_files() {
     assert!(app.writing_workspace());
 
     app.open_file(&a, false);
-    assert!(!app.can_step_workspace_path(false));
-    assert!(!app.can_step_workspace_path(true));
+    assert!(!app.can_step_workspace_path(HistoryStep::Back));
+    assert!(!app.can_step_workspace_path(HistoryStep::Forward));
 
     // 多标签打开第二个文件后，顶栏后退按钮立即可用。
-    app.open_file_with(&b, false, true);
+    app.open_file_with(&b, crate::app::workspace::OpenTabOptions::NEW_TAB);
     assert_eq!(app.editor.documents.len(), 2);
-    assert!(app.can_step_workspace_path(false));
-    assert!(!app.can_step_workspace_path(true));
+    assert!(app.can_step_workspace_path(HistoryStep::Back));
+    assert!(!app.can_step_workspace_path(HistoryStep::Forward));
 
     // 关闭其中一个标签回到单标签时，历史栈不断裂，后退箭头仍可用且可再前进回来。
     let a_idx = app
@@ -528,25 +528,25 @@ fn workspace_history_arrows_survive_multi_tab_and_non_text_files() {
     app.close_tab(a_idx);
     app.track_navigation();
     assert_eq!(app.editor.documents.len(), 1);
-    assert!(app.can_step_workspace_path(false));
+    assert!(app.can_step_workspace_path(HistoryStep::Back));
 
-    app.step_workspace_path(false);
+    app.step_workspace_path(HistoryStep::Back);
     assert_eq!(active_name(&app), "a.md");
-    assert!(app.can_step_workspace_path(true));
+    assert!(app.can_step_workspace_path(HistoryStep::Forward));
 
-    app.step_workspace_path(true);
+    app.step_workspace_path(HistoryStep::Forward);
     assert_eq!(active_name(&app), "b.md");
 
     // 打开非文本图片标签后，后退/前进同样正常工作。
-    app.open_file_with(&img, false, true);
+    app.open_file_with(&img, crate::app::workspace::OpenTabOptions::NEW_TAB);
     assert_eq!(active_name(&app), "diagram.png");
-    assert!(app.can_step_workspace_path(false));
+    assert!(app.can_step_workspace_path(HistoryStep::Back));
 
-    app.step_workspace_path(false);
+    app.step_workspace_path(HistoryStep::Back);
     assert_eq!(active_name(&app), "b.md");
-    assert!(app.can_step_workspace_path(true));
+    assert!(app.can_step_workspace_path(HistoryStep::Forward));
 
-    app.step_workspace_path(true);
+    app.step_workspace_path(HistoryStep::Forward);
     assert_eq!(active_name(&app), "diagram.png");
 
     let _ = std::fs::remove_dir_all(&dir);

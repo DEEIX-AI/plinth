@@ -217,7 +217,7 @@ pub fn probe(path: &Path) -> Result<Dimensions, String> {
 pub fn probe_bytes(bytes: &[u8]) -> Result<Dimensions, String> {
     let format = sniff(bytes).ok_or(plinth_i18n::t!("preview-image-format-unknown"))?;
     let (width, height) = probe_dimensions(format, bytes)
-        .map_err(|e| plinth_i18n::t!("preview-image-decode-failed", error = e.to_string()))?;
+        .map_err(|e| plinth_i18n::t!("preview-image-decode-failed", error = e))?;
     Ok(Dimensions {
         width,
         height,
@@ -232,7 +232,7 @@ fn probe_head_or_slice(
 ) -> Result<Dimensions, String> {
     let format = sniff(bytes).unwrap_or(named);
     let (width, height) = probe_dimensions(format, bytes)
-        .map_err(|e| plinth_i18n::t!("preview-image-decode-failed", error = e.to_string()))?;
+        .map_err(|e| plinth_i18n::t!("preview-image-decode-failed", error = e))?;
     Ok(Dimensions {
         width,
         height,
@@ -278,7 +278,7 @@ fn load_raster(
     } else {
         decode(format, bytes)
     }
-    .map_err(|e| plinth_i18n::t!("preview-image-decode-failed", error = e.to_string()))?;
+    .map_err(|e| plinth_i18n::t!("preview-image-decode-failed", error = e))?;
     let transparent = format != "JPEG" && pixels.rgba.as_chunks::<4>().0.iter().any(|p| p[3] < 255);
     Ok(Picture {
         width,

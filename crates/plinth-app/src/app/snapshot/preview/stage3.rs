@@ -29,7 +29,7 @@ fn wikilink_autocomplete_searches_workspace_notes_and_closes_brackets() {
     app.track_suggest();
     assert!(!app.preview.markdown.suggest.hits.is_empty());
     paint(&mut app);
-    assert!(app.hits.suggest_card.is_some());
+    assert!(app.hits.suggest_card().is_some());
     assert!(app.suggest_key(&Key::Named(NamedKey::Enter)));
     settle(&mut app);
     assert_eq!(doc_text(&app), "参考 [[architecture]]");
@@ -80,7 +80,7 @@ fn callout_autocomplete_header_switcher_and_backspace_revert() {
     app.run(plinth_editor::Command::Insert("ti".into()));
     app.track_suggest();
     paint(&mut app);
-    assert!(app.hits.suggest_card.is_some());
+    assert!(app.hits.suggest_card().is_some());
     assert!(app.suggest_key(&Key::Named(NamedKey::Enter)));
     settle(&mut app);
     assert_eq!(doc_text(&app), "> [!TIP]\n> ");
@@ -99,7 +99,7 @@ fn callout_autocomplete_header_switcher_and_backspace_revert() {
         .unwrap();
     app.open_markdown_link(link_idx);
     paint(&mut app);
-    assert!(app.hits.suggest_card.is_none());
+    assert!(app.hits.suggest_card().is_none());
     assert_eq!(app.editor.active().unwrap().selection, caret_before);
     let menu = app.overlays.context_menu.as_ref().unwrap();
     assert!(matches!(

@@ -13,6 +13,7 @@ use crate::layout::{
 
 mod overflow;
 
+use crate::app::SidebarHover;
 use overflow::{actions_lag, draw_text, file_text, moved_back, sync_name, text_width};
 pub(in crate::view) use overflow::{
     draw_result_overflow, draw_result_overflow_closing, result_overflow,
@@ -246,7 +247,7 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
         // 没有结果时「清除」「全部折叠」置灰。
         let enabled = tool == PanelTool::Refresh || has_results;
         let hovered = enabled && app.shell_hovered(rect, header);
-        draw_button(frame, p, rect, header, hovered, false);
+        draw_button(frame, p, rect, header, ButtonState::hover(hovered));
 
         let color = match (enabled, hovered) {
             (false, _) => p.text_dim,
@@ -267,7 +268,8 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
 }
 
 /// 侧栏里的输入框，见 [`field_box`]。
-fn draw_field_box(app: &App, frame: &mut Frame<'_>, rect: Rect, focused: bool, error: bool) {
+fn draw_field_box(app: &App, frame: &mut Frame<'_>, rect: Rect, state: FieldBoxState) {
+    let FieldBoxState { focused, error } = state;
     if app.notebook_sidebar() && !focused && !error {
         let p = &app.palette;
         let scale = frame.scale();
@@ -282,7 +284,7 @@ fn draw_field_box(app: &App, frame: &mut Frame<'_>, rect: Rect, focused: bool, e
             (RADIUS_ROW - stroke).max(0.0),
         );
     } else {
-        field_box(app, frame, rect, app.palette.editor_bg, focused, error);
+        field_box(app, frame, rect, app.palette.editor_bg, state);
     }
 }
 
@@ -301,10 +303,16 @@ fn draw_panel_inputs(
     let error = g.engine.error().is_some() && g.due.is_none();
 
     let focused = app.focus == Focus::GlobalQuery;
-    draw_field_box(app, frame, parts.query, focused, error);
+    draw_field_box(app, frame, parts.query, FieldBoxState { focused, error });
 
     // 输入框左端是展开替换的箭头。
-    draw_button(frame, p, parts.expand, panel, hovered(parts.expand), false);
+    draw_button(
+        frame,
+        p,
+        parts.expand,
+        panel,
+        ButtonState::hover(hovered(parts.expand)),
+    );
     // Search occupies the first row. The leading icon exposes replace on hover.
     if app.notebook_sidebar() && !g.replace_open && !hovered(parts.expand) {
         icons::magnifier(
@@ -371,7 +379,16 @@ fn draw_panel_inputs(
             || g.include_ignored
             || !g.include.text().is_empty()
             || !g.exclude.text().is_empty();
-        draw_button(frame, p, button, panel, hovered(button), g.details_open);
+        draw_button(
+            frame,
+            p,
+            button,
+            panel,
+            ButtonState {
+                hovered: hovered(button),
+                active: g.details_open,
+            },
+        );
         let color = if active { p.accent } else { p.text_muted };
         icons::with_emphasized(active, || {
             icons::filter(frame, center(button), color, panel);
@@ -383,7 +400,15 @@ fn draw_panel_inputs(
         let c = frame.within(reveal(parts.replace_band), |frame| {
             frame.with_opacity(g.replace_share(), |frame| {
                 let focused = app.focus == Focus::GlobalReplace;
-                draw_field_box(app, frame, parts.replace, focused, false);
+                draw_field_box(
+                    app,
+                    frame,
+                    parts.replace,
+                    FieldBoxState {
+                        focused,
+                        error: false,
+                    },
+                );
                 let area = lines(parts.replace, parts.replace_all.x, replace_h);
                 let c = frame.within(parts.replace, |frame| {
                     draw_area_field(
@@ -401,7 +426,13 @@ fn draw_panel_inputs(
                 let button = parts.replace_all;
                 let enabled = g.engine.total() > 0;
 
-                draw_button(frame, p, button, panel, enabled && hovered(button), false);
+                draw_button(
+                    frame,
+                    p,
+                    button,
+                    panel,
+                    ButtonState::hover(enabled && hovered(button)),
+                );
 
                 let color = if enabled { p.text_muted } else { p.text_dim };
                 icons::replace_all(frame, center(button), color, panel);
@@ -437,7 +468,7 @@ fn draw_panel_inputs(
                 for (rect, field, focus, title, placeholder) in fields {
                     let focused = app.focus == focus;
                     let error = glob_error && !field.text().is_empty();
-                    draw_field_box(app, frame, rect, focused, error);
+                    draw_field_box(app, frame, rect, FieldBoxState { focused, error });
                     let title_x = rect.x - 8.0 + PANEL_LEFT;
                     let end = ui_text_small(frame, app, title_x, rect, title, p.text_muted, rect);
                     // 「排除」的右端让给「也搜索被忽略的文件」开关。
@@ -452,7 +483,16 @@ fn draw_panel_inputs(
                 }
                 let button = parts.ignored_toggle;
                 let on = g.include_ignored;
-                draw_button(frame, p, button, panel, hovered(button), on);
+                draw_button(
+                    frame,
+                    p,
+                    button,
+                    panel,
+                    ButtonState {
+                        hovered: hovered(button),
+                        active: on,
+                    },
+                );
                 let color = if on { p.accent } else { p.text_muted };
                 icons::with_emphasized(on, || {
                     icons::ignored_files(frame, center(button), color, panel);
@@ -625,7 +665,8 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
         let p = &shared.palette;
         let selected_file = cx.selected.map(ResultRow::file);
         let hovered_file = match shared.pointer.hover {
-            Hover::Result(i) | Hover::RowAction(i, _) => shared
+            Hover::Sidebar(SidebarHover::Result(i))
+            | Hover::Sidebar(SidebarHover::RowAction(i, _)) => shared
                 .panels
                 .global
                 .rows()
@@ -781,7 +822,14 @@ fn draw_result_row(
             None
         }
     } else {
-        row_color(p, is_selected, cx.focused, hovered)
+        row_color(
+            p,
+            RowState {
+                selected: is_selected,
+                focused: cx.focused,
+                hovered,
+            },
+        )
     };
     if let Some(color) = background {
         let radius = if notebook {
@@ -837,7 +885,13 @@ fn draw_result_row(
         }
 
         if let Some(rect) = replace_rect {
-            draw_button(frame, p, rect, area, app.shell_hovered(rect, area), false);
+            draw_button(
+                frame,
+                p,
+                rect,
+                area,
+                ButtonState::hover(app.shell_hovered(rect, area)),
+            );
 
             icons::replace_one(frame, center(rect), p.text_muted, area);
         }

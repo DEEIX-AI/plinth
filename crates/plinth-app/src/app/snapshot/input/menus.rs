@@ -933,13 +933,32 @@ fn confirm_dialogs_support_dont_ask_and_reset_warnings() {
     assert_eq!(app.config.confirm_close, Some(false));
 
     // 3. 终端关闭/退出确认：取消不改设置，确认且勾选「不再询问」关闭 terminal.confirmClose。
-    app.handle_event(UserEvent::TerminalQuit(false, true));
+    app.handle_event(
+        TerminalEvent::Quit {
+            decision: ConfirmDecision::Cancel,
+            ask: AskAgain::No,
+        }
+        .into(),
+    );
     assert_eq!(app.config.terminal_confirm_close, Some(true));
-    app.handle_event(UserEvent::TerminalQuit(true, true));
+    app.handle_event(
+        TerminalEvent::Quit {
+            decision: ConfirmDecision::Confirm,
+            ask: AskAgain::No,
+        }
+        .into(),
+    );
     assert_eq!(app.config.terminal_confirm_close, Some(false));
 
     app.config.terminal_confirm_close = Some(true);
-    app.handle_event(UserEvent::TerminalClose(999, false, true));
+    app.handle_event(
+        TerminalEvent::Close {
+            id: 999,
+            scope: TerminalCloseScope::PaneOnly,
+            ask: AskAgain::No,
+        }
+        .into(),
+    );
     assert_eq!(app.config.terminal_confirm_close, Some(false));
 
     // 4. 设置中的「重置所有警告」恢复已抑制的确认提示。

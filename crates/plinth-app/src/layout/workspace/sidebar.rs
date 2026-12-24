@@ -13,13 +13,20 @@ pub(crate) struct TreeColumns {
     hit_left: f32,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct TreeColumnStyle {
+    pub notebook: bool,
+    pub icons: bool,
+}
+
 impl TreeColumns {
     const LEADING: f32 = 14.0;
     const DISCLOSURE_WIDTH: f32 = 14.0;
     const ICON_SLOT: f32 = 20.0;
     const HIT_WIDTH: f32 = 16.0;
 
-    pub(crate) fn new(left: f32, depth: usize, notebook: bool, icons: bool) -> Self {
+    pub(crate) fn new(left: f32, depth: usize, style: TreeColumnStyle) -> Self {
+        let TreeColumnStyle { notebook, icons } = style;
         let start = left + Self::LEADING + depth as f32 * TREE_INDENT;
         let icon_x = (!notebook || icons).then_some(start + Self::DISCLOSURE_WIDTH);
         Self {
@@ -192,7 +199,10 @@ pub fn traffic_lights_end() -> f32 {
 }
 
 /// 记录红绿灯右端的实际位置（窗口创建、摆放红绿灯后调用），返回位置是否有变化。
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "called only on macOS")
+)]
 pub fn set_traffic_lights_end(end: f32) -> bool {
     LIGHTS_END.swap(end.to_bits(), Ordering::Relaxed) != end.to_bits()
 }
@@ -259,8 +269,22 @@ pub fn view_tabs(
 #[test]
 fn tree_icons_shift_the_label_but_not_the_disclosure_target() {
     for depth in [0, 1, 5] {
-        let plain = TreeColumns::new(8.0, depth, true, false);
-        let icons = TreeColumns::new(8.0, depth, true, true);
+        let plain = TreeColumns::new(
+            8.0,
+            depth,
+            TreeColumnStyle {
+                notebook: true,
+                icons: false,
+            },
+        );
+        let icons = TreeColumns::new(
+            8.0,
+            depth,
+            TreeColumnStyle {
+                notebook: true,
+                icons: true,
+            },
+        );
         let start = 8.0 + depth as f32 * TREE_INDENT;
         assert_eq!(plain.disclosure_x, icons.disclosure_x);
         assert!(icons.hits_disclosure(plain.disclosure_x));

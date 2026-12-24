@@ -9,7 +9,7 @@ use crate::app::Focus;
 use crate::app::settings::{FontFilter, FontTab, missing_count};
 use crate::icons::Direction;
 mod panel;
-use crate::layout::{FontSubpageLayout, Setting, SettingsLayout, settings_thumb};
+use crate::layout::{FontSubpageLayout, Setting, SettingsLayout, SettingsPart, settings_thumb};
 
 pub(super) fn draw(
     app: &mut App,
@@ -19,24 +19,54 @@ pub(super) fn draw(
 ) -> Option<Rect> {
     let chain = app.active_font_chain();
     let clip = sub.scroll_body;
+    let mut hits = plinth_cpui::HitMap::new();
     let caret = frame.within(sub.body, |frame| {
         if !chain.is_empty() {
-            draw_chain_section(app, frame, sub, &chain);
+            draw_chain_section(app, frame, sub, &chain, &mut hits);
         }
-        let caret = draw_inputs(app, frame, sub);
+        let caret = if let Some(state) = app.settings.font_subpage_mut() {
+            let mut search = std::mem::take(&mut state.search);
+            let mut sample = std::mem::take(&mut state.sample);
+            let placeholder = state.default_sample();
+            let caret = draw_inputs(
+                app,
+                frame,
+                sub,
+                &mut FontInputs {
+                    search: &mut search,
+                    sample: &mut sample,
+                    placeholder,
+                },
+                &mut hits,
+            );
+            if let Some(state) = app.settings.font_subpage_mut() {
+                state.search = search;
+                state.sample = sample;
+            }
+            caret
+        } else {
+            None
+        };
         panel::bar(app, frame, sub);
         widgets::card_surface(frame, &app.palette, sub.catalog_card, sub.body);
         if let Some(state) = app.settings.font_subpage() {
             frame.within(clip, |frame| {
-                draw_catalog_rows(app, frame, sub, state, clip)
+                draw_catalog_rows(app, frame, sub, state, clip, &mut hits)
             });
         }
         caret
     });
     if let Some(panel) = &sub.panel {
-        frame.within(sub.body, |frame| panel::draw(app, frame, sub, panel));
+        // Keep only sample clear active behind the backdrop; clicks elsewhere outside the panel dismiss filters.
+        hits.retain(|p| matches!(p, SettingsPart::FontSampleClear));
+        hits.push_occlude(panel.rect);
+        frame.within(sub.body, |frame| {
+            panel::draw(app, frame, sub, panel, &mut hits)
+        });
+        app.hits.settings_parts.merge(hits);
         return None;
     }
+    app.hits.settings_parts.merge(hits);
     let thumb = settings_thumb(clip, app.settings.scroll, sub.max_scroll());
     let look = app.scrollbar_look(
         ScrollArea::Settings,
@@ -51,12 +81,23 @@ pub(super) fn draw(
     caret
 }
 
-fn draw_inputs(app: &mut App, frame: &mut Frame<'_>, sub: &FontSubpageLayout) -> Option<Rect> {
-    let mut field = std::mem::take(&mut app.settings.font_subpage_mut()?.search);
+struct FontInputs<'a> {
+    search: &'a mut TextField,
+    sample: &'a mut TextField,
+    placeholder: &'a str,
+}
+
+fn draw_inputs(
+    app: &App,
+    frame: &mut Frame<'_>,
+    sub: &FontSubpageLayout,
+    inputs: &mut FontInputs<'_>,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) -> Option<Rect> {
     let caret = widgets::search_field(
         app,
         frame,
-        &mut field,
+        inputs.search,
         widgets::SearchField {
             palette: &app.palette,
             rect: sub.search,
@@ -70,7 +111,6 @@ fn draw_inputs(app: &mut App, frame: &mut Frame<'_>, sub: &FontSubpageLayout) ->
             trailing_limit: sub.search.right() - 8.,
         },
     );
-    app.settings.font_subpage_mut()?.search = field;
     if sub.tab == FontTab::Online {
         let hint = truncate_end(
             frame,
@@ -89,11 +129,26 @@ fn draw_inputs(app: &mut App, frame: &mut Frame<'_>, sub: &FontSubpageLayout) ->
         );
         caret
     } else {
-        draw_sample_field(app, frame, sub, sub.body).or(caret)
+        draw_sample_field(
+            app,
+            frame,
+            sub,
+            sub.body,
+            inputs.sample,
+            inputs.placeholder,
+            hits,
+        )
+        .or(caret)
     }
 }
 
-fn draw_chain_section(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout, chain: &[String]) {
+fn draw_chain_section(
+    app: &App,
+    frame: &mut Frame<'_>,
+    sub: &FontSubpageLayout,
+    chain: &[String],
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) {
     let p = &app.palette;
     let clip = sub.chain_card;
     let header = sub.chain_header;
@@ -112,16 +167,19 @@ fn draw_chain_section(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout,
         p.text_muted,
         sub.body,
     );
-    widgets::button_sized(
+    hits.merge(widgets::button_sized(
         app,
         frame,
         sub.reset_button,
-        t!("settings-font-reset"),
-        app.fonts.ui_small,
-        ButtonRole::Normal,
-        true,
+        widgets::ButtonStyle {
+            label: t!("settings-font-reset"),
+            font_size: app.fonts.ui_small,
+            role: ButtonRole::Normal,
+            enabled: true,
+            action: Some(SettingsPart::FontChainReset),
+        },
         sub.body,
-    );
+    ));
     widgets::card_surface(frame, p, clip, sub.body);
     let fonts = installed_fonts();
     let drag = app.font_chain_drag();
@@ -149,11 +207,13 @@ fn draw_chain_section(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout,
             frame,
             entry,
             font.is_some_and(|f| f.latin),
-            x,
-            row,
-            (layout.remove.x - x - 6.).max(0.),
+            LabelBox {
+                x,
+                row,
+                max_w: (layout.remove.x - x - 6.).max(0.),
+                clip,
+            },
             widgets::title_color(p),
-            clip,
         );
         draw_chain_icon_btn(
             app,
@@ -259,7 +319,14 @@ fn draw_specimen(frame: &mut Frame<'_>, index: usize, row: Rect, color: Color, c
     frame.pixels_scaled(rect, WIDTH as u32, HEIGHT as u32, &rgba, clip);
 }
 
-fn draw_online_row(app: &App, frame: &mut Frame<'_>, index: usize, row: Rect, clip: Rect) {
+fn draw_online_row(
+    app: &App,
+    frame: &mut Frame<'_>,
+    index: usize,
+    row: Rect,
+    clip: Rect,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) {
     use crate::font_library::{Failure, PACKAGES, Status};
     let Some(pkg) = PACKAGES.get(index) else {
         return;
@@ -369,16 +436,19 @@ fn draw_online_row(app: &App, frame: &mut Frame<'_>, index: usize, row: Rect, cl
         let shown = truncate_end(frame, &detail, app.fonts.ui_small, bottom.w);
         ui_text_small(frame, app, left, bottom, &shown, p.text_muted, clip);
     }
-    widgets::button_sized(
+    hits.merge(widgets::button_sized(
         app,
         frame,
         button,
-        &label,
-        app.fonts.ui_small,
-        ButtonRole::Normal,
-        progress.is_none(),
+        widgets::ButtonStyle {
+            label: &label,
+            font_size: app.fonts.ui_small,
+            role: ButtonRole::Normal,
+            enabled: progress.is_none(),
+            action: Some(SettingsPart::FontPackageAction(index)),
+        },
         clip,
-    );
+    ));
 }
 
 fn draw_catalog_rows(
@@ -387,6 +457,7 @@ fn draw_catalog_rows(
     sub: &FontSubpageLayout,
     state: &crate::app::settings::FontSubpageState,
     clip: Rect,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) {
     let p = &app.palette;
     let divider = widgets::row_divider(p);
@@ -409,16 +480,19 @@ fn draw_catalog_rows(
             empty.w,
         );
         if let Some(button) = sub.browse {
-            widgets::button_sized(
+            hits.merge(widgets::button_sized(
                 app,
                 frame,
                 button,
-                t!("settings-font-browse"),
-                app.fonts.ui_small,
-                ButtonRole::Normal,
-                true,
+                widgets::ButtonStyle {
+                    label: t!("settings-font-browse"),
+                    font_size: app.fonts.ui_small,
+                    role: ButtonRole::Normal,
+                    enabled: true,
+                    action: Some(SettingsPart::FontTab(FontTab::Online)),
+                },
                 clip,
-            );
+            ));
         }
         let width = frame.measure(FontKind::Ui, app.fonts.ui_small, &msg);
         ui_text_small(
@@ -439,7 +513,7 @@ fn draw_catalog_rows(
             continue;
         }
         if sub.tab == FontTab::Online {
-            draw_online_row(app, frame, installed_idx, row, clip);
+            draw_online_row(app, frame, installed_idx, row, clip, hits);
             continue;
         }
         let Some(family) = installed.get(installed_idx) else {
@@ -447,16 +521,19 @@ fn draw_catalog_rows(
         };
         let row = if sub.tab == FontTab::Downloaded {
             let delete = FontSubpageLayout::package_button(row);
-            widgets::button_sized(
+            hits.merge(widgets::button_sized(
                 app,
                 frame,
                 delete,
-                t!("settings-font-delete"),
-                app.fonts.ui_small,
-                ButtonRole::Destructive,
-                true,
+                widgets::ButtonStyle {
+                    label: t!("settings-font-delete"),
+                    font_size: app.fonts.ui_small,
+                    role: ButtonRole::Destructive,
+                    enabled: true,
+                    action: Some(SettingsPart::FontPackageAction(installed_idx)),
+                },
                 clip,
-            );
+            ));
             Rect::new(row.x, row.y, delete.x - row.x - 4.0, row.h)
         } else {
             row
@@ -635,16 +712,16 @@ fn draw_catalog_rows(
 }
 
 fn draw_sample_field(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     sub: &FontSubpageLayout,
     clip: Rect,
+    field: &mut TextField,
+    placeholder: &str,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) -> Option<Rect> {
     let p = &app.palette;
     let r = sub.sample;
-    let state = app.settings.font_subpage_mut()?;
-    let placeholder = state.default_sample();
-    let mut field = std::mem::take(&mut state.sample);
     let focused = app.focus == Focus::FontSample;
     let hovered = widgets::hovered_rect(app, r, clip, None);
     frame.rect_clipped(r, widgets::pill_bg(p, hovered), RADIUS_ROW, clip);
@@ -663,7 +740,15 @@ fn draw_sample_field(
     ) + 12.0;
     let mut end = r.right() - 10.0;
     if let Some(clear) = sub.sample_clear {
-        widgets::close_button(app, frame, clear, 8.0, clip, None);
+        hits.merge(widgets::close_button(
+            app,
+            frame,
+            clear,
+            8.0,
+            clip,
+            None,
+            Some(SettingsPart::FontSampleClear),
+        ));
         end = clear.x - 4.0;
     } else if !focused {
         let hint = t!("settings-font-sample-hint");
@@ -674,12 +759,9 @@ fn draw_sample_field(
         }
     }
     let rect = Rect::new(start, r.y, (end - start).max(0.0), r.h);
-    let caret = fields::draw_bar_field(app, frame, rect, &mut field, placeholder, focused);
-    app.settings.font_subpage_mut()?.sample = field;
-    caret
+    fields::draw_bar_field(app, frame, rect, field, placeholder, focused)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_filter(
     app: &App,
     frame: &mut Frame<'_>,
@@ -725,18 +807,27 @@ fn draw_filter(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct LabelBox {
+    x: f32,
+    row: Rect,
+    max_w: f32,
+    clip: Rect,
+}
+
 fn draw_family_label(
     app: &App,
     frame: &mut Frame<'_>,
     family: &str,
     use_family_font: bool,
-    x: f32,
-    row: Rect,
-    max_w: f32,
+    bounds: LabelBox,
     color: Color,
-    clip: Rect,
 ) -> f32 {
+    let LabelBox {
+        x,
+        row,
+        max_w,
+        clip,
+    } = bounds;
     let label = family;
     let shown = if label.contains(['/', '\\']) {
         ellipsize(frame, label, app.fonts.ui, max_w)

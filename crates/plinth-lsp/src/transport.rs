@@ -276,7 +276,10 @@ impl Process {
     /// 终止服务器及其派生的进程。服务器已退出时，只结束仍在运行的派生进程。
     ///
     /// 只在首次调用时生效。
-    #[allow(unsafe_code, reason = "按进程组或作业对象终止服务器及其派生的进程")]
+    #[allow(
+        unsafe_code,
+        reason = "terminates the server and child processes via process group or job object"
+    )]
     pub fn kill(&mut self) {
         if std::mem::replace(&mut self.1, true) {
             return;
@@ -335,7 +338,10 @@ impl Drop for Process {
 /// 组号才仍属于原进程组或已无人使用；号码对应的进程存在或因权限等原因无法查询时，
 /// 组号可能已被复用，不发信号。
 #[cfg(unix)]
-#[allow(unsafe_code, reason = "查询组长的进程号是否已被复用")]
+#[allow(
+    unsafe_code,
+    reason = "checks whether the process group leader PID has been reused"
+)]
 fn may_signal_group(group: libc::pid_t, reaped: bool) -> bool {
     // SAFETY: `getpgid` 只查询，不访问内存；失败时返回 -1 并设置 `errno`。
     !reaped
@@ -345,7 +351,10 @@ fn may_signal_group(group: libc::pid_t, reaped: bool) -> bool {
 
 /// 新建关闭时结束其中进程的作业对象，并把 `child` 放入其中。失败时返回 `None`。
 #[cfg(windows)]
-#[allow(unsafe_code, reason = "调用 Windows API 建立作业对象并放入服务器进程")]
+#[allow(
+    unsafe_code,
+    reason = "calls Windows API to create a job object and assign the server process"
+)]
 fn job_for(child: &Child) -> Option<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::JobObjects::{

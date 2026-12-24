@@ -2,6 +2,22 @@
 
 use super::*;
 
+/// Theme choice, resolved active theme, live preview override, and theme registry.
+pub struct ThemeState {
+    /// Theme choice from config; `Auto` follows the system appearance.
+    pub choice: ThemeChoice,
+    /// Currently resolved active theme.
+    pub(crate) active: std::sync::Arc<plinth_theme::Theme>,
+    /// Temporary live preview theme from the theme mixer (cleared on close or theme change).
+    pub(crate) preview: Option<std::sync::Arc<plinth_theme::Theme>>,
+    /// Revision number of the live preview theme for syncing across windows.
+    pub(crate) preview_rev: u64,
+    /// Revision number of the active typography theme.
+    pub(crate) rev: u64,
+    /// Available themes registry.
+    pub(crate) registry: crate::theme::registry::ThemeRegistry,
+}
+
 impl App {
     /// 返回界面缩放倍数（配置中的 `ui.zoom` 除以 100，未设置时为 1）。
     ///
@@ -72,7 +88,7 @@ impl App {
     /// 返回配置中的代码字体、界面字体、正文/标题字体和终端字体的列表；未配置时使用主题默认或
     /// 渲染层的系统字体路径表。终端字体与代码字体相同时不重复加载。
     pub(in crate::app) fn font_specs(&self) -> [Vec<FontSpec>; 12] {
-        self.font_specs_for_theme(&self.active_theme)
+        self.font_specs_for_theme(&self.theme.active)
     }
 
     /// 由候选主题和用户显式设置取预览或应用所需的字体（含 CJK 优先列表与数学字体）。
@@ -81,7 +97,7 @@ impl App {
         let themed = |names: &[String], emphasis: bool| {
             plinth_render::theme_font_specs(fonts, names, emphasis)
         };
-        let preview_active = self.theme_preview.is_some();
+        let preview_active = self.theme.preview.is_some();
         let terminal = configured_fonts(&self.config.terminal_font);
         let override_slot = |base: Vec<FontSpec>, custom: &Option<String>| {
             if !preview_active && custom.is_some() {
@@ -214,7 +230,7 @@ impl App {
         crate::layout::ReadingColumn::compute(
             area,
             self.markdown_content_width(),
-            self.active_theme.layout.page_padding,
+            self.theme.active.layout.page_padding,
         )
     }
 
@@ -352,7 +368,9 @@ impl App {
             self.status.last_visible_mode = Some(mode);
         }
         if mode != plinth_config::StatusBarMode::Floating {
-            self.hits.status_capsules.clear();
+            self.hits
+                .status
+                .retain(|hit| !matches!(hit, crate::app::hits::StatusHit::Capsule));
         }
         self.config.status_bar_mode = Some(mode);
         self.config.status_bar = Some(mode != plinth_config::StatusBarMode::Hidden);
@@ -420,7 +438,7 @@ impl App {
 
     /// 应用主题选择：`Auto` 交由系统决定，`Dark`、`Light` 固定为指定外观。
     pub(in crate::app) fn apply_theme(&mut self, choice: ThemeChoice) {
-        self.theme_choice = choice;
+        self.theme.choice = choice;
         // 同步窗口外观：系统菜单、提示框和面板按窗口外观显示深浅，需与界面配色一致。
         if let Some(window) = &self.window.handle {
             window.set_theme(forced_theme(&choice));
@@ -455,22 +473,23 @@ impl App {
     /// 选择对应外观的配色和排版数据；若存在匹配的临时随机预览主题则优先应用。
     pub(in crate::app) fn select_theme(&mut self, dark: bool) {
         let chosen = self
-            .theme_preview
+            .theme
+            .preview
             .as_ref()
             .filter(|preview| preview.variant(dark).is_some())
             .cloned()
-            .unwrap_or_else(|| self.themes.with_overlays(self.preset_theme(dark)));
+            .unwrap_or_else(|| self.theme.registry.with_overlays(self.preset_theme(dark)));
         let Some(variant) = chosen.variant(dark) else {
             return;
         };
         let effective = self.palette_for_preset(&chosen.meta.id, variant.palette);
         if self.palette.dark != dark
             || self.palette.base != effective
-            || self.active_theme.as_ref() != chosen.as_ref()
+            || self.theme.active.as_ref() != chosen.as_ref()
         {
             self.palette = Palette::resolve(effective, variant, &chosen.layout);
-            self.active_theme = chosen;
-            self.theme_rev = self.theme_rev.wrapping_add(1);
+            self.theme.active = chosen;
+            self.theme.rev = self.theme.rev.wrapping_add(1);
             self.preview.markdown.memo = plinth_typeset::Memo::default();
             #[cfg(not(target_arch = "wasm32"))]
             self.sync_backdrop_image(false);
@@ -486,7 +505,8 @@ impl App {
         const MAX_BYTES: u64 = 4 * 1024 * 1024;
         const MAX_EDGE: u32 = 1920;
         let path = self
-            .active_theme
+            .theme
+            .active
             .variant(self.palette.dark)
             .and_then(|v| v.backdrop_image.as_ref())
             .and_then(|img| img.path.clone());
@@ -528,7 +548,7 @@ impl App {
         &mut self,
         preview: Option<std::sync::Arc<plinth_theme::Theme>>,
     ) {
-        self.theme_preview = preview;
+        self.theme.preview = preview;
         self.set_theme(if self.palette.dark {
             Theme::Dark
         } else {
@@ -540,7 +560,7 @@ impl App {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn reload_themes(&mut self) {
-        let errors = self.themes.reload();
+        let errors = self.theme.registry.reload();
         for (_, error) in &errors {
             eprintln!("{error}");
         }
@@ -564,7 +584,7 @@ impl App {
         self.sync_backdrop_image(true);
         // 字体文件可能在路径不变的情况下被替换。
         if self.font_rev == old_font_rev
-            && !self.active_theme.fonts.assets.is_empty()
+            && !self.theme.active.fonts.assets.is_empty()
             && let Err(error) = self.apply_fonts()
         {
             self.flash(error);
@@ -573,21 +593,22 @@ impl App {
 
     /// Markdown 元素样式。
     pub(crate) fn theme_variant(&self) -> &plinth_theme::ThemeVariant {
-        self.active_theme
+        self.theme
+            .active
             .variant(self.palette.dark)
             .expect("active theme always has a matching variant")
     }
 
     /// 切到 `theme`：换成对应的主题，终端跟着换配色，并重新摆放标题栏按钮。
     pub(in crate::app) fn set_theme(&mut self, theme: Theme) {
-        let previous = std::sync::Arc::clone(&self.active_theme);
+        let previous = std::sync::Arc::clone(&self.theme.active);
         self.select_theme(theme == Theme::Dark);
-        if previous.fonts != self.active_theme.fonts
+        if previous.fonts != self.theme.active.fonts
             && let Err(error) = self.apply_fonts()
         {
             self.flash(error);
         }
-        if previous.layout != self.active_theme.layout {
+        if previous.layout != self.theme.active.layout {
             self.relayout();
         }
         self.terminal_theme_changed();

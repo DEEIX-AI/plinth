@@ -146,9 +146,9 @@ impl App {
                 _ => true,
             };
         let checked = match action {
-            ThemeAuto => self.theme_choice == ThemeChoice::Auto,
-            ThemeLight => self.theme_choice == ThemeChoice::Light,
-            ThemeDark => self.theme_choice == ThemeChoice::Dark,
+            ThemeAuto => self.theme.choice == ThemeChoice::Auto,
+            ThemeLight => self.theme.choice == ThemeChoice::Light,
+            ThemeDark => self.theme.choice == ThemeChoice::Dark,
             ToggleSidebar => self.panels.sidebar.visible,
             ToggleHiddenFiles => self.switch_on(crate::layout::Setting::ShowHiddenFiles),
             ShowOutline => self.panels.outline.pinned && self.outline_view_available(),

@@ -1055,7 +1055,10 @@ impl Renderer {
         &mut self,
         #[cfg_attr(
             any(not(feature = "window"), target_arch = "wasm32"),
-            allow(unused_variables)
+            allow(
+                unused_variables,
+                reason = "parameter unused when the window feature is disabled on this target"
+            )
         )]
         timed: bool,
         mut paint: impl FnMut(&mut Frame<'_>),

@@ -950,7 +950,7 @@ impl<'a, 'i> Converter<'a, 'i> {
         if !previewable_image(&ext) {
             let message = t!(
                 "preview-docx-image-unsupported",
-                name = name.clone(),
+                name = name,
                 format = ext.to_uppercase()
             );
             let mut text = String::new();
@@ -1040,7 +1040,7 @@ impl<'a, 'i> Converter<'a, 'i> {
         let caption = if title.is_empty() {
             t!("preview-docx-chart").to_owned()
         } else {
-            t!("preview-docx-chart-titled", title = title.clone())
+            t!("preview-docx-chart-titled", title = title)
         };
         heading.push_str("<b>");
         escape(&caption, &mut heading);

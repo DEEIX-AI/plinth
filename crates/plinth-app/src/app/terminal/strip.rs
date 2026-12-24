@@ -78,7 +78,13 @@ impl StripSlide {
         }
     }
 
-    #[cfg_attr(not(test), allow(irrefutable_let_patterns))]
+    #[cfg_attr(
+        not(test),
+        allow(
+            irrefutable_let_patterns,
+            reason = "additional enum variants exist only in test builds"
+        )
+    )]
     fn step(&mut self, now: Instant, animate: bool) {
         if let StripSlideKind::Spring { spring, last } = &mut self.kind {
             let dt = last

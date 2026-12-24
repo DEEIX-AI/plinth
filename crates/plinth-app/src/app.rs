@@ -39,25 +39,31 @@ use animation::{
     TREE_ANIMATION,
 };
 pub(crate) use diff::{DIFF_TEXT_PAD, DiffParts, DiffTarget, HunkKind, diff_parts};
+#[cfg(test)]
+pub use editor::conflict::OverwriteChoice;
 pub(crate) use editor::conflict::ReviewState;
-pub use editor::conflict::{ConflictAction, DeletedAction, OverwriteChoice};
+pub use editor::conflict::{ConflictAction, DeletedAction};
 pub use editor::editing::BraceKey;
 pub use editor::folding::FoldMotion;
 pub(crate) use editor::folding::fold_column;
+pub(crate) use editor::navigation::HistoryStep;
 pub(crate) use editor::scrollbar::{ScrollArea, Scrollbars, ThumbLook};
 pub use editor::sticky::StickyRow;
 pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
+#[cfg(not(target_arch = "wasm32"))]
+pub use export::ExportEvent;
 pub use hits::TreeRowAction;
 pub(crate) use input::context_menu::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
     PopupRow, WorkspaceMenuIcon, draw_callout_menu_icon, folder_rows,
 };
 pub use input::context_menu::{
-    ContextMenu, MenuButton, MenuCommand, MenuEntry, MenuTarget, TableMenuKind,
+    ContextMenu, DeleteEvent, MenuButton, MenuCommand, MenuEntry, MenuTarget, TableMenuKind,
 };
 pub(crate) use input::desktop_menu;
 pub use input::palette::palette;
 pub(crate) use lifecycle::BackdropLayer;
+pub use lifecycle::ShellEvent;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertLayoutKey, AlertPart, InAppAlert};
 #[cfg(not(target_arch = "wasm32"))]
 use lifecycle::appearance::forced_theme;
@@ -70,19 +76,31 @@ pub(crate) use lifecycle::backup::{
 };
 pub use lifecycle::closing::{CloseRequest, SaveChoice};
 pub use lifecycle::notice::{NoticeAction, NoticeGhost, NoticeKind};
+#[cfg(not(target_arch = "wasm32"))]
+pub use lifecycle::recovery::RecoveryEvent;
 pub use lifecycle::title_bar::WindowControl;
 pub(crate) use lifecycle::title_bar::resize_cursor;
 #[cfg(not(target_arch = "wasm32"))]
 use lifecycle::window::frame_interval;
+#[cfg(not(target_arch = "wasm32"))]
+pub use plugins::PluginEvent;
 pub(crate) use scroll::ScrollTarget;
+#[cfg(not(target_arch = "wasm32"))]
+pub use settings::events::SettingsEvent;
 pub(crate) use settings::shortcuts::KeyEdit;
+#[cfg(not(target_arch = "wasm32"))]
+pub use settings::themes::{ThemeEvent, ThemeInstallSource};
 pub use settings::{DefaultMarkdownStatus, DialogCache, SettingsState};
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
 pub use status::status_bar::{StatusItem, WindowUpdate, indent_label};
-#[allow(unused_imports)]
+pub use terminal::TerminalEvent;
+#[allow(unused_imports, reason = "re-exports items to app submodules")]
+pub use workspace::WorkspaceEvent;
 pub use workspace::file_drop::DropZone;
-pub use workspace::files::{Pick, PlaceholderAction, TabBar, TabHit};
+#[cfg(not(target_arch = "wasm32"))]
+pub use workspace::files::DesktopPick;
+pub use workspace::files::{Pick, PickEvent, PlaceholderAction, TabBar, TabHit};
 pub(crate) use workspace::global::{
     CARD_PAD_BOTTOM, CARD_PAD_TOP, FILE_HEADER_H, FILE_PATH_H, ResultOverflow,
 };
@@ -130,278 +148,216 @@ use plinth_config::{Config, Session, State, ThemeChoice, resolve_font_list};
 use crate::bench::{Bench, Next};
 use crate::field::{TextField, Unit};
 use crate::layout::{
-    Layout, PanelButton, RowAction, Scrollbar, SearchButton, Setting, SettingControl,
-    SettingsLayout, SettingsPage, SettingsPart, SidebarView, THEME_CHOICES, TreeTool,
-    editor_content_height, scroll_to_show,
+    Layout, Scrollbar, SearchButton, Setting, SettingControl, SettingsLayout, SettingsPage,
+    SettingsPart, SidebarView, THEME_CHOICES, TreeTool, editor_content_height, scroll_to_show,
 };
 use crate::theme::*;
 use crate::view;
 
+/// 确认框上是否继续询问（对应「不再询问」复选框）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskAgain {
+    /// 下次仍询问。
+    Yes,
+    /// 不再询问。
+    No,
+}
+
+impl AskAgain {
+    /// 从「不再询问」勾选状态转换。
+    pub(crate) const fn from_dont_ask(dont_ask: bool) -> Self {
+        if dont_ask { Self::No } else { Self::Yes }
+    }
+
+    /// 是否勾选了「不再询问」。
+    pub(crate) const fn suppress_future(self) -> bool {
+        matches!(self, Self::No)
+    }
+}
+
+/// 确认框中的用户决定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmDecision {
+    /// 用户确认。
+    Confirm,
+    /// 用户取消或拒绝。
+    Cancel,
+}
+
+impl ConfirmDecision {
+    /// 是否为用户确认。
+    pub(crate) const fn confirmed(self) -> bool {
+        matches!(self, Self::Confirm)
+    }
+}
+
+/// 打开目录的目标窗口。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenIn {
+    /// 在当前窗口打开。
+    CurrentWindow,
+    /// 在新窗口打开。
+    NewWindow,
+}
+
+/// 向正文拖入普通文件时的处理方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DroppedFileAction {
+    /// 插入相对链接。
+    InsertLink,
+    /// 直接打开该文件。
+    Open,
+}
+
+/// 关闭运行中终端时的作用范围。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalCloseScope {
+    /// 仅关闭当前终端窗格。
+    PaneOnly,
+    /// 关闭整个终端标签。
+    WholeTab,
+}
+
+/// 是否为终端加载检测到的 Python 环境。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PythonEnvChoice {
+    /// 加载该环境。
+    Load,
+    /// 不加载。
+    Decline,
+}
+
+/// 拖入目录时的处理方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DroppedFolderAction {
+    /// 作为附加根目录加入工作区。
+    AttachRoot,
+    /// 按落点处理。
+    HandleAtTarget,
+}
+
+/// Completion signals sent by background tasks, workers, and file watchers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundJob {
+    /// Cloud placeholder rows refreshed on macOS.
+    #[cfg(target_os = "macos")]
+    CloudRows,
+    /// Externally modified files checked or reread in the background.
+    Reread,
+    /// File tree directories rescanned in the background.
+    TreeScanned,
+    /// Notebook search index scan produced a page or finished.
+    NotebookSearchScanned,
+    /// Quick-open body search produced a batch or finished.
+    QuickBodySearched,
+    /// Quick-open passage location finished.
+    QuickPassageLocated,
+    /// Notebook structured query finished.
+    NotebookQueryDone,
+    /// Note link index updated in the background.
+    NoteLinksScanned,
+    /// Bases workspace note index scan finished.
+    BaseScanned,
+    /// Bases cover thumbnail decoded in the background.
+    BaseCoverDecoded,
+    /// Markdown spellcheck candidate scan finished.
+    SpellScanned,
+    /// Remote image pasted into Markdown finished downloading.
+    #[cfg_attr(
+        any(target_arch = "wasm32", test),
+        allow(dead_code, reason = "called only in non-test desktop builds")
+    )]
+    PasteImagesLocalized,
+    /// Background save of a document completed.
+    Saved,
+    /// Background read of a newly opened document completed.
+    Loaded,
+    /// Markdown word count finished in the background.
+    Counted,
+    /// Hot-exit backup batch finished writing.
+    BackedUp,
+    /// Cross-file replace-all finished writing unopened files.
+    Replaced,
+    /// Background soft-wrap computation for a large file completed.
+    Wrapped,
+    /// Global search produced new results or finished.
+    Searched,
+    /// Quick-open file index finished building.
+    Indexed,
+    /// Background image decode or SVG rasterization finished.
+    ImageReady,
+    /// Background diff tab recomputation finished.
+    Rediffed,
+    /// Background outline symbol extraction finished.
+    Outline,
+    /// File watcher reported external modifications in the workspace.
+    FilesChanged,
+    /// Background reader received stdin data (`plinth -`).
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
+    )]
+    StdinRead,
+}
+
+impl From<BackgroundJob> for UserEvent {
+    fn from(job: BackgroundJob) -> Self {
+        Self::Background(job)
+    }
+}
+
+pub use editor::conflict::DiskEvent;
+#[cfg(target_os = "macos")]
+pub use lifecycle::install::InstallEvent;
+pub use settings::UpdateEvent;
+#[cfg(target_os = "macos")]
+pub use settings::quick_look::QuickLookEvent;
+pub use workspace::folders::WorkspaceTransferEvent;
+
 /// 后台线程和系统回调（面板、菜单、提示框）送回事件循环的事件。
 #[derive(Debug)]
 pub enum UserEvent {
+    /// macOS Quick Look diagnostic events.
     #[cfg(target_os = "macos")]
-    QuickLookReport(u64, String),
+    QuickLook(QuickLookEvent),
+    /// Desktop settings, font transfer, and language install events.
+    #[cfg(not(target_arch = "wasm32"))]
+    Settings(SettingsEvent),
+    /// 主题子系统事件。
+    #[cfg(not(target_arch = "wasm32"))]
+    Theme(ThemeEvent),
+    /// 插件与扩展子系统事件。
+    #[cfg(not(target_arch = "wasm32"))]
+    Plugin(PluginEvent),
+    /// Native open and save file picker events.
+    Pick(PickEvent),
+    /// Window shell, OS menu, dock, and close-confirmation events.
+    Shell(ShellEvent),
+    /// Update-check, update-state, and update-channel events.
+    Update(UpdateEvent),
+    /// macOS Applications-folder installation prompt events.
     #[cfg(target_os = "macos")]
-    QuickLookChoice(u64, usize),
+    Install(InstallEvent),
+    /// 文件删除子系统事件。
+    Delete(DeleteEvent),
+    /// 本机恢复材料子系统事件。
     #[cfg(not(target_arch = "wasm32"))]
-    FontTransfer(crate::font_library::Change),
-    /// 用户主题目录有变化。
+    Recovery(RecoveryEvent),
+    /// 导出与打印子系统事件。
     #[cfg(not(target_arch = "wasm32"))]
-    ThemeFilesChanged,
-    /// 用户全局配置文件 `config.json` 在磁盘上发生了外部变化。
-    #[cfg(not(target_arch = "wasm32"))]
-    ConfigFileChanged,
-    /// 用户扩展目录有变化。
-    #[cfg(not(target_arch = "wasm32"))]
-    #[cfg_attr(not(feature = "experimental-modules"), allow(dead_code))]
-    ExtensionFilesChanged,
-    /// 选择本机目录、压缩包或 Git 源。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginSource(Option<String>, usize),
-    #[cfg(not(target_arch = "wasm32"))]
-    ThemeSource(bool),
-    /// 已验证的公共扩展索引。
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionCatalog(Result<Vec<plinth_plugin::catalog::Release>, String>),
-    /// 已校验的副本和实际来源。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginPrepared(Result<(Box<plinth_plugin::Change>, String), String>),
-    /// 单次确认后提交暂存的副本。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginApproved(Box<plinth_plugin::Change>),
-    /// 文件系统操作完成。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginFinished(Result<String, String>),
-    /// 在语言菜单选择的离线语言包已经安装。
-    #[cfg(not(target_arch = "wasm32"))]
-    LanguageInstalled(Result<settings::LanguageInstall, String>),
-    /// 用户同意启用指定版本的本机插件。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginGrant(String, String),
-    /// 授权只适用于这个编号对应的单次调用。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginDecision(u64, bool),
-    /// 插件表单的原生弹窗回传当前步骤所选的选项。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginChoice(u64, usize),
-    /// 已收齐命令输出，主线程重新核对文档和授权。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginOutput(u64),
-    /// 打开或另存为面板已关闭；取消时路径为 `None`。
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    Picked(Pick, Option<PathBuf>),
-    /// 全局搜索产生了新结果，或已搜索完成。
-    Searched,
-    /// 快速打开的文件索引已建好。
-    Indexed,
-    /// macOS 上按下 ⌘Q（或程序坞中的「退出」）。
-    ///
-    /// 系统侧的退出已被取消，由事件循环按关闭窗口的规则处理。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    QuitRequested,
-    /// 菜单栏的「设置…」（或 ⌘,）被触发；设置已打开时关闭设置。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    OpenSettings,
-    /// macOS 应用菜单中的「检查更新…」被触发。
-    #[cfg(target_os = "macos")]
-    CheckForUpdates,
-    /// macOS 标题栏重排或全屏过渡后，校正红绿灯位置并重新布局（见 `crate::macos::TrafficLights`）。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    TrafficLightsMoved,
-    /// 系统辅助功能的显示选项已变化。
-    #[cfg(target_os = "macos")]
-    AccessibilityDisplayChanged,
-    /// 询问是否将应用移到「应用程序」文件夹（见 `crate::macos::install`）；在窗口显示后处理，
-    /// 提示框依附于窗口。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    OfferMoveToApplications,
-    /// 「移到「应用程序」文件夹」提示框中的选择：是否移动，以及是否勾选「不再询问」。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    MoveToApplications(bool, bool),
-    /// 选择面板无法打开：参数为对应的选择与原因（没有桌面门户时原因为 `None`）。
-    ///
-    /// 仅出现在通过桌面门户选择文件的平台上。
-    #[cfg(all(unix, not(target_os = "macos")))]
-    PickFailed(Pick, Option<String>),
-    /// 后台检查更新发现了新版本（参数为版本号），或状态栏上的更新提示需要收起（`None`）。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    UpdateFound(Option<String>),
-    /// 定时检查更新的时刻已到；设置中开启自动检查时执行检查。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    UpdateTick,
-    /// 应用内更新的状态发生变化。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    UpdateState(crate::plinth::UpdateState),
-    /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    MenuCommand(isize),
-    /// An action chosen from the macOS menu bar.
-    #[cfg(target_os = "macos")]
-    DesktopMenuAction(crate::keymap::Action),
-    /// 已读取待删除条目的版本，可以请求确认。
-    DeletePlanReady(Result<input::context_menu::DeletePlan, (PathBuf, std::io::Error)>),
-    /// 已确认的删除计划，以及是否勾选了「不再询问」。
-    Delete(input::context_menu::DeletePlan, bool),
-    /// 完成恢复目录扫描，等待用户确认。
-    #[cfg(not(target_arch = "wasm32"))]
-    RecoveryScanned(Box<std::io::Result<lifecycle::recovery::Plan>>),
-    /// 用户确认本次预览中的副本。
-    #[cfg(not(target_arch = "wasm32"))]
-    ConfirmRecoveryCleanup(std::sync::Arc<lifecycle::recovery::Plan>),
-    /// 系统废纸篓处理结果。
-    #[cfg(not(target_arch = "wasm32"))]
-    RecoveryCleaned(lifecycle::recovery::Report),
-    /// 用户确认切换更新通道（如从测试版切回稳定版）。
-    ConfirmUpdateChannel(plinth_config::UpdateChannel),
-    /// macOS 检测到需要手动覆盖安装的正式版退回目标。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    ManualUpdatePrompt(String),
-    /// 打开官方发布页以手动下载安装包。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    OpenUpdateReleases,
-    /// 非 macOS 平台在弹出系统保存面板前确认光栅 PDF 导出提示。
-    #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-    ConfirmExportPdf(workspace::files::Pick),
-    /// 重命名确认框中确认了跨笔记内部链接改写计划。
-    ApplyLinkRewrites(Box<crate::app::workspace::link_rewrite::LinkRewritePlan>),
-    /// 「要保存修改吗」提示框中的一个按钮被点击。
-    SaveChoice(SaveChoice),
-    /// 状态栏路径的目录菜单中选中了一个文件。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    FolderItem(PathBuf),
-    /// 文件树拖动后确认了「移动」：第一个参数中的各个路径移入第二个参数指定的目录；
-    /// 勾选「不再询问」时第三个参数为 `true`。
-    Move(Vec<PathBuf>, PathBuf, bool),
-    /// 「要在哪里打开」提示框中做了选择：目录、是否在新窗口打开、是否勾选了「不再询问」。
-    OpenFolderIn(PathBuf, bool, bool),
-    /// 向正文拖入普通文件询问框中做了选择：文件、`true` 插入相对链接 / `false` 直接打开、是否勾选「不再询问」。
-    DropFileChoice(PathBuf, bool, bool),
-    /// 已打开目录中有文件被外部修改。
-    FilesChanged,
-    /// 后台读到一段标准输入（`plinth -`）。
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    StdinRead,
-    /// 新启动的 `plinth` 进程交来要打开的目录、文件及其激活令牌（见 [`crate::instance`]）。
-    ///
-    /// 由应用层决定切换到哪个窗口或新建窗口，并经通道答复是否接收；该事件不会分发到窗口。
-    Launched(crate::instance::Launch, std::sync::mpsc::Sender<bool>),
-    /// 系统交来要打开的文件和目录（拖到程序坞图标上、文件管理器中的「打开方式」、
-    /// `plinth://` 链接）。
-    ///
-    /// 处理方式同 [`UserEvent::Launched`]：由应用层决定在哪个窗口打开。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    Opened(Vec<crate::cli::Target>),
-    /// 程序坞菜单中选择了「新建窗口」。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    NewWindow,
-    /// 保存磁盘上已被修改的文档时，提示框上选择了是否覆盖。
-    Overwrite(Arc<plinth_editor::SaveConfirmation>, OverwriteChoice),
-    /// 确认重建已从磁盘删除的文件。
-    RecreateDeleted(Arc<plinth_editor::SaveConfirmation>),
-    /// 用户确认放弃未保存的修改，按指定编码重新打开文档。
-    ReopenEncoding(DocumentId, plinth_editor::Encoding),
-    /// 后台完成了一张图片的解码，或一个 SVG 的绘制。
-    ImageReady,
-    /// 粘贴到文件树中的文件已在后台复制完成：复制好的新路径、失败的原因（没有失败时为 `None`），
-    /// 以及这次复制。
-    Pasted(Vec<PathBuf>, Option<String>, Arc<plinth_editor::Copying>),
-    /// 拖进文件树的文件和目录已在后台复制完成：各个副本的路径、复制失败的说明，以及这次复制。
-    Copied(Vec<PathBuf>, Vec<String>, Arc<plinth_editor::Copying>),
-    /// 窗口已关闭时点击了程序坞中的图标（macOS）：重新显示窗口。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    Reopen,
-    /// 后台已重新比较完一个差异标签。
-    Rediffed,
-    /// 后台已提取完大纲的符号。
-    Outline,
-    /// 终端的辅助进程发来了消息。
-    Terminal,
-    /// 确认框中确认关闭参数所指的终端（其中仍有程序在运行）：第二个参数为真时关掉它所在的
-    /// 整个标签；勾选「不再询问」时第三个参数为 `true`。
-    TerminalClose(u16, bool, bool),
-    /// 确认框中确认重新启动参数所指的终端标签（伪终端已断开，其中的程序可能仍在运行）。
-    TerminalRestart(u16),
-    /// 提示框中回答了是否为终端加载第一个参数所指的 Python 环境。
-    PythonEnvironment(PathBuf, bool),
-    /// 需要授权的 `plinth` 命令安装或卸载已结束。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    ShellCommandDone(crate::shell_command::Done),
-    /// 本机可用 shell 的检测已完成。
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    TerminalShells(Vec<terminal::shells::ShellChoice>),
-    /// 退出或关闭窗口前的确认结果（终端中有程序在运行）：用户确认时第一个参数为真，
-    /// 勾选「不再询问」时第二个参数为真。
-    TerminalQuit(bool, bool),
-    /// 关闭前确认（`confirm_close`）的结果：用户确认时第一个参数为真，勾选「不再询问」时
-    /// 第二个参数为真。
-    CloseConfirmed(bool, bool),
-    /// 确认框中确认用选中的本地主题包替换同 ID 的已安装主题。
-    #[cfg(not(target_arch = "wasm32"))]
-    ReplaceTheme(PathBuf),
-    /// 校验确认时的主题仍对应同一个用户包，防止误删后来替换的主题。
-    #[cfg(not(target_arch = "wasm32"))]
-    RemoveTheme(usize, std::sync::Arc<plinth_theme::Theme>),
-    /// 确认框中确认把文字粘贴到指定的终端标签（多行文字，且程序未开启括号粘贴）。
-    TerminalPaste(u16, String),
-    /// 拖放结束后询问拖入的目录怎样处理：目录，以及落在文件树上时的目标目录。
-    FolderDropAsk(PathBuf, Option<PathBuf>),
-    /// 对拖入目录的询问的答复：目录、文件树上的目标目录、是否加为附加目录（否则按落点处理）、
-    /// 是否记住这个选择。
-    FolderDropped(PathBuf, Option<PathBuf>, bool, bool),
+    Export(ExportEvent),
+    /// Workspace prompt confirmations and background completion events.
+    Workspace(WorkspaceEvent),
+    /// Drag-and-drop, move, paste, and copy completion events.
+    WorkspaceTransfer(WorkspaceTransferEvent),
+    /// 终端子系统事件。
+    Terminal(TerminalEvent),
     /// 后台已检查或重读被其他程序修改的文件。
-    Reread,
-    ReloadFiles(Vec<(DocumentId, u64)>),
     CopiedImage(Result<plinth_preview::image::Pixels, String>),
-    #[cfg(not(target_arch = "wasm32"))]
-    CopiedFolderPrompt(plinth_editor::FolderPrompt),
-    /// 后台已重读文件树中被其他程序修改的目录。
-    TreeScanned,
-    /// 后台工作区同步完成。
-    #[cfg(not(target_arch = "wasm32"))]
-    SyncDone(Box<crate::app::sync::SyncOutcome>),
-    /// 后台批量导入完成。
-    #[cfg(not(target_arch = "wasm32"))]
-    ImportDone(Box<crate::app::import::ImportOutcome>),
-    /// 后台文档导出完成。
-    #[cfg(not(target_arch = "wasm32"))]
-    ExportDone(Box<crate::app::export::ExportOutcome>),
-    /// 后台打印 PDF 生成完成。
-    #[cfg(not(target_arch = "wasm32"))]
-    PrintDone(Box<crate::app::export::ExportOutcome>),
-    /// 后台删除或移入废纸篓完成。
-    TrashDone(Box<crate::app::input::context_menu::TrashOutcome>),
-    #[cfg(target_os = "macos")]
-    CloudRows,
-    NotebookSearchScanned,
-    QuickBodySearched,
-    QuickPassageLocated,
-    NotebookQueryDone,
-    /// 笔记链接索引已在后台更新。
-    NoteLinksScanned,
-    /// Bases 工作区笔记索引已在后台扫描完成。
-    BaseScanned,
-    /// Bases 视图封面缩略图已在后台解码完成。
-    BaseCoverDecoded,
-    /// Markdown 英文拼写候选扫描已在后台完成。
-    SpellScanned,
-    /// 一张粘贴的网络图片已结束下载，等待复核文档和保存位置。
-    #[cfg_attr(any(target_arch = "wasm32", test), allow(dead_code))]
-    PasteImagesLocalized,
-    /// 后台已保存一个大文件。
-    Saved,
-    /// 后台已读取一个刚打开的文件。
-    Loaded,
-    /// 后台已数好 Markdown 文档的字数。
-    Counted,
-    /// 后台已写入一批热退出备份。
-    BackedUp,
-    /// 跨文件替换已在后台写回全部未打开的文件。
-    Replaced,
-    /// 大文件的后台断行已完成。
-    Wrapped,
-    /// 确认框打开时用户看到的替换范围及搜索版本。
-    ReplaceAllConfirmed(std::sync::Arc<workspace::global::ReplacePlan>),
+    /// Disk-conflict, save-choice, and file-reload events.
+    Disk(DiskEvent),
+    /// Completion signal from a background job launched by [`App::spawn_then`].
+    Background(BackgroundJob),
 }
 
 /// 编辑区顶部输入条的当前用途。
@@ -520,343 +476,14 @@ impl Focus {
     }
 }
 
-/// 鼠标悬停的目标，用于绘制悬停效果。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Hover {
-    None,
-    /// Markdown 文档大纲里的一处（标题行、固定/取消固定按钮）。
-    Outline(OutlineTarget),
-    /// 编辑区右侧的缩略图。
-    Minimap,
-    /// 应用绘制的标题栏上的窗口按钮。
-    WindowControl(WindowControl),
-    /// 可以拖动改变窗口大小的边缘，参数是方向。
-    ResizeEdge(winit::window::ResizeDirection),
-    /// 快速打开面板或位置浮窗中的一行，参数为结果的序号（从 0 起）。
-    PickerRow(usize),
-    ProjectName,
-    SidebarButton,
-    /// JSON 结构图的画布或按钮。
-    Json(preview::json::Target),
-    /// Obsidian Bases 数据库预览中的交互部件。
-    Base(preview::base::Target),
-    PickerPart(PickerPart),
-    NotebookNav(workspace::notebook::SidebarTarget),
-    WorkspaceHistory(bool),
-    NewTab,
-    /// 标签栏无法容纳全部标签时显示在最右端的「⌄」，用于列出全部标签。
-    TabList,
-    /// 标签栏右端「源代码 / 分栏 / 预览」三段切换中的一段。
-    Preview(plinth_editor::PreviewMode),
-    /// 标签栏右端「在浏览器中打开」。
-    Browser,
-    /// 顶栏右端的终端面板开关按钮。
-    TerminalButton,
-    /// 浮动/编辑区导航栏中的文档操作按钮（`⋯`）。
-    DocAction(workspace::doc_chrome::DocActionButton),
-    /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
-    MarkdownLink(usize),
-    /// A settings or retry action for an unavailable remote image.
-    RemoteImage(usize),
-    /// 链接地址补全列表的第几行。
-    Suggest(usize),
-    /// 格式工具栏中的按钮。
-    SelectionTool(crate::app::preview::markdown::toolbar::Tool),
-    /// 可编辑的 Markdown 预览中鼠标下的链接（单击放置光标，`⌘` 单击才打开）。
-    MarkdownLinkText(usize),
-    /// 顶部源码抽屉或悬停目标右上角的快捷按钮。
-    SourceButton(crate::app::hits::SourceButtonKind),
-    /// Markdown 预览中的图片主体（点击可打开全屏灯箱预览）。
-    MarkdownImage,
-    /// 悬停在 Markdown 表格列的右边界分隔线上（块序号，列序号）。
-    TableColResize(usize, usize),
-    /// 可编辑的 Markdown 预览中左侧块级手柄。
-    BlockHandle,
-    /// PDF 预览右下角工具栏上的按钮。
-    PdfTool(crate::app::preview::pdf::PdfTool),
-    Search(SearchButton),
-    TreeRow(usize),
-    /// Hovering over a directory row's `+` / `…` quick action button.
-    TreeRowAction(usize, TreeRowAction),
-    CloudBadge(usize),
-    /// 标签序号，以及是否悬停在该标签的关闭按钮上。
-    Tab(usize, bool),
-    Splitter,
-    /// 编辑区和终端面板之间的间距（拖动可调整面板大小）。
-    TerminalDivider,
-    /// 分栏预览中间的分隔线（左右拖动可调整两侧的宽度）。
-    SplitDivider,
-    /// 编辑区窗格之间的第几道分隔线（拖动可调整两侧的大小）。
-    PaneDivider(usize),
-    /// 终端面板标签栏上的标签、关闭按钮、「+」和位置按钮。
-    TerminalHeader(terminal::HeaderHit),
-    /// 终端中命令块的色带与吸顶的命令行。
-    TerminalBlock(terminal::BlockHit),
-    Placeholder(PlaceholderAction),
-    /// 开始页上的一个可点击项。
-    Start(StartAction),
-    /// 文件树工具栏上的按钮。
-    TreeTool(TreeTool),
-    /// 文件树工具栏收起后的「⋯」按钮。
-    TreeMore,
-    /// 左上角主菜单按钮（`☰`）。
-    AppMenuButton,
-    /// 侧栏顶部的「文件」「搜索」切换按钮。
-    ViewTab(SidebarView),
-    /// 搜索面板中的按钮。
-    Panel(PanelButton),
-    /// 搜索结果的行序号。
-    Result(usize),
-    /// 悬停某一行搜索结果时出现的按钮，参数依次为行序号和按钮。
-    RowAction(usize, RowAction),
-    /// 状态栏路径中的一段，参数是段序号。
-    Crumb(usize),
-    /// 状态栏右侧可点击的一项（缩进、行尾）。
-    Status(StatusItem),
-    /// 编辑区顶部钉住的一层，参数是层级。
-    Sticky(usize),
-    /// 编辑区行号栏：显示可折叠行的箭头。
-    Gutter,
-    /// 已折叠行末尾的 `⋯`，参数是行号（从 0 起）。
-    Folded(usize),
-    /// 超长行截断说明中的「显示整行」，参数是行号（从 0 起）。
-    LongLine(usize),
-    /// 滚动条的可点击区域。
-    Scrollbar(Scrollbar),
-    /// 提示条上的按钮。
-    NoticeButton,
-    /// 冲突卡片上的按钮。
-    ConflictButton(ConflictAction),
-    /// 磁盘已删除提示卡片上的按钮。
-    DeletedButton(DeletedAction),
-    /// 差异标签中的可点击目标。
-    Diff(DiffTarget),
-}
+pub use input::mouse::hover::{
+    ChromeHover, EditorHover, Hover, MarkdownHover, OverlayHover, PreviewHover, SidebarHover,
+    StatusHover, TerminalHover,
+};
 
-impl Hover {
-    /// 是否为悬停足够久后会显示提示文字的按钮。
-    pub fn has_tooltip(self) -> bool {
-        matches!(
-            self,
-            Hover::TreeTool(_)
-                | Hover::TerminalHeader(
-                    terminal::HeaderHit::Position
-                        | terminal::HeaderHit::Maximize
-                        | terminal::HeaderHit::ShellMenu
-                        | terminal::HeaderHit::Find(_)
-                        | terminal::HeaderHit::Hide,
-                )
-                | Hover::Status(
-                    StatusItem::Settings
-                        | StatusItem::ReadOnly
-                        | StatusItem::Update
-                        | StatusItem::Words
-                        | StatusItem::Zoom
-                        | StatusItem::Backlinks,
-                )
-                | Hover::Start(StartAction::Update(_))
-                | Hover::TreeMore
-                | Hover::TreeRowAction(..)
-                | Hover::CloudBadge(_)
-                | Hover::AppMenuButton
-                | Hover::SidebarButton
-                | Hover::WorkspaceHistory(_)
-                | Hover::TabList
-                | Hover::NewTab
-                | Hover::Preview(_)
-                | Hover::Browser
-                | Hover::TerminalButton
-                | Hover::DocAction(_)
-                | Hover::ViewTab(_)
-                | Hover::NotebookNav(
-                    workspace::notebook::SidebarTarget::FilesTab
-                        | workspace::notebook::SidebarTarget::Search
-                        | workspace::notebook::SidebarTarget::NewNote
-                        | workspace::notebook::SidebarTarget::NewFolder
-                        | workspace::notebook::SidebarTarget::CollapseAll
-                        | workspace::notebook::SidebarTarget::TreeMenu
-                        | workspace::notebook::SidebarTarget::ViewModeToggle
-                        | workspace::notebook::SidebarTarget::MoreFolders
-                        | workspace::notebook::SidebarTarget::OpenFolder
-                        | workspace::notebook::SidebarTarget::Update(_)
-                        | workspace::notebook::SidebarTarget::Settings
-                )
-                | Hover::Outline(OutlineTarget::Pin)
-                | Hover::MarkdownLink(_)
-                | Hover::MarkdownLinkText(_)
-                | Hover::RemoteImage(_)
-                | Hover::SourceButton(_)
-                | Hover::Search(_)
-                | Hover::Panel(
-                    PanelButton::Tool(_)
-                        | PanelButton::Details
-                        | PanelButton::Ignored
-                        | PanelButton::Expand
-                        | PanelButton::Case
-                        | PanelButton::Word
-                        | PanelButton::Regex
-                        | PanelButton::ReplaceAll
-                )
-                | Hover::RowAction(..)
-                | Hover::Diff(
-                    DiffTarget::Previous
-                        | DiffTarget::Next
-                        | DiffTarget::Layout
-                        | DiffTarget::Collapse
-                        | DiffTarget::Resolve(
-                            _,
-                            ConflictAction::TakeDisk
-                                | ConflictAction::KeepBoth
-                                | ConflictAction::KeepMine
-                        )
-                )
-        )
-    }
-}
-
-/// 正在进行的鼠标拖动。
-#[derive(Debug, Clone, PartialEq)]
-enum Drag {
-    None,
-    /// 已选字体列表右侧的排序手柄。
-    FontChain {
-        from: usize,
-    },
-    /// 拖动设置卡片的标题行；`grab` 是按下处相对卡片左上角的位置。
-    SettingsCard {
-        grab: (f32, f32),
-    },
-    /// 拖选文字。
-    ///
-    /// `by_word` 表示双击后按词扩展；`origin` 是起点（按词时是起始词的范围）。
-    Select {
-        by_word: bool,
-        origin: (usize, usize),
-    },
-    /// 拖选整行：三击或点击行号栏后，按整行扩大选区；`line` 是按下的那一行。
-    SelectLine {
-        line: usize,
-    },
-    /// 列选择：`⇧⌥` 拖动或中键拖动；`anchor` 是按下处的（行，显示列）。
-    Columns {
-        anchor: (usize, usize),
-    },
-    /// `⌥` 拖动：添加一个选区；`origin` 是按下处的位置（字符偏移）。
-    AddSelect {
-        origin: usize,
-    },
-    Splitter {
-        start_x: f32,
-        start_width: f32,
-    },
-    /// 在 Markdown 预览中拖选文字（`App::drag_markdown`）。
-    MarkdownText,
-    /// 按下可跳转链接，抬手时触发跳转；移动超过阈值则转为文字拖选。
-    MarkdownLink {
-        version: Option<preview::markdown::MarkdownVersion>,
-        url: String,
-        start: (f32, f32),
-        click_count: Option<u8>,
-    },
-    /// 按下 Markdown 图片，抬手时打开灯箱预览；移动超过阈值则转为文字拖选。
-    MarkdownImage {
-        image: crate::app::preview::markdown::resize::ImageAt,
-        start: (f32, f32),
-        click_count: Option<u8>,
-    },
-    /// 拖动 JSON 结构图的画布。
-    Json {
-        at: (f32, f32),
-    },
-    /// 拖动 Markdown 表格列分隔线调整列宽（`App::drag_table_col_resize`）。
-    TableColResize,
-    /// 拖动 `.base` 数据库表格列分隔线调整列宽。
-    BaseColumn {
-        col_idx: usize,
-        start_x: f32,
-        start_w: f32,
-    },
-    /// 在表格中拖选单元格（`App::drag_table`）。
-    TableCells,
-    /// 拖动表格行或列手柄调整顺序（`App::drag_table_handle`）。
-    TableHandle,
-    /// 拖动左侧块级手柄调整块或列表项顺序（`App::drag_block_handle`）。
-    BlockHandle,
-    /// 在 Markdown 正文两侧空白边距框选多块（`App::drag_margin_marquee`）。
-    MarginMarquee,
-    /// 拖动图片预览中的图片（`App::drag_picture`）；`at` 是上一次的鼠标位置（窗口坐标）。
-    Picture {
-        at: (f32, f32),
-    },
-    /// 在终端中拖选文字。
-    TerminalSelect,
-    /// 终端中的程序启用了鼠标上报：按住参数所示的按键拖动，松开时上报。
-    TerminalMouse(plinth_pty::input::Button),
-    /// 拖动编辑区与终端面板之间的间距：按下时的坐标与面板当时的尺寸。
-    ///
-    /// 面板位于下方时为纵坐标和高度，位于右侧时为横坐标和宽度。
-    TerminalDivider {
-        start: f32,
-        size: f32,
-    },
-    /// 拖动分栏预览中间的分隔线：按下时的横坐标、源代码一侧当时的宽度（逻辑像素）。
-    SplitDivider {
-        start_x: f32,
-        start_left: f32,
-    },
-    /// 拖动编辑区窗格之间的第 `index` 道分隔线。
-    PaneDivider {
-        index: usize,
-    },
-    /// 拖动缩略图的滑块；指针在纵坐标 `from`（逻辑像素）时，滚动位置是 `scroll`。
-    Minimap {
-        from: f32,
-        scroll: f64,
-    },
-    /// 拖动滚动条。
-    ///
-    /// `grab` 是按下点到滑块起点（顶边或左边）的距离（像素）。
-    Scrollbar {
-        bar: Scrollbar,
-        grab: f32,
-    },
-    /// 在当前持有焦点的输入框中拖选文字。
-    Field,
-    /// 在差异右侧拖选：`unit` 为扩展单位（字、词或行），`origin` 为按下时选中的范围
-    /// （右侧文档中的字符偏移）；`add` 为 `true` 时表示 `⌥` 拖动，只修改主选区并保留其余光标。
-    DiffSelect {
-        unit: diff::SelectUnit,
-        origin: (usize, usize),
-        add: bool,
-    },
-    /// 在差异右侧进行列选择（`⇧⌥` 拖动、中键拖动）；`anchor` 是按下处的（行，显示列）。
-    DiffColumns {
-        anchor: (usize, usize),
-    },
-    /// 在差异的只读一侧拖选；`unit`、`origin` 的含义同 [`Drag::DiffSelect`]，
-    /// 位置按第 `side` 侧的文本计算。
-    DiffSelectRead {
-        side: usize,
-        unit: diff::SelectUnit,
-        origin: (usize, usize),
-    },
-    /// 只预览透明度，松开鼠标后再保存。
-    SidebarTransparency {
-        track: Rect,
-        value: u8,
-    },
-    /// 拖动排版刻度滑杆：实时预览排版变化，松开鼠标后再落盘。
-    SettingSlider {
-        setting: crate::layout::Setting,
-        track: Rect,
-        dirty: bool,
-    },
-    /// 在主题工作室的拾色器色域面或滑条内拖动选色。
-    StudioColorPicker {
-        channel: crate::app::settings::theme_studio::StudioColorChannel,
-        rect: Rect,
-    },
-}
+pub(in crate::app) use input::mouse::drag_state::{
+    DividerDrag, Drag, EditorDrag, MarkdownDrag, PreviewDrag, SettingsDrag, TerminalDrag,
+};
 
 /// 一次鼠标按下的记录，用于识别连击。
 #[derive(Debug, Clone, Copy)]
@@ -918,16 +545,10 @@ pub struct App {
     pub(crate) terminal: terminal::TerminalPanel,
     /// 当前生效的配置。
     pub config: Config,
-    /// Export preset registry (`export-presets.json`).
-    pub(crate) export_presets: plinth_config::ExportPresets,
-    /// Per-folder remote sync profile registry (`sync-profiles.json`).
-    pub(crate) sync_profiles: plinth_config::sync::SyncProfiles,
-    /// Private workspace registry (`workspaces.json`: managed & in-place mounted workspaces).
-    pub(crate) workspaces: plinth_config::WorkspaceRegistry,
+    /// Persistent registries loaded outside `config.json`.
+    pub(crate) registries: settings::Registries,
     /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
     pub(crate) store: settings::Store,
-    /// 配置中的主题选择；`Auto` 时跟随系统外观。
-    pub theme_choice: ThemeChoice,
     /// 最近打开的目录和各目录的现场。
     pub state: State,
     /// 未保存内容的备份，用于退出后恢复。
@@ -940,16 +561,8 @@ pub struct App {
     // 外观
     /// 当前主题的颜色。
     pub palette: Palette,
-    /// 当前已解析主题。
-    pub(crate) active_theme: std::sync::Arc<plinth_theme::Theme>,
-    /// 随机主题混合器生成的临时实时预览主题（未保存前生效，关闭或改选主题后清空）。
-    pub(crate) theme_preview: Option<std::sync::Arc<plinth_theme::Theme>>,
-    /// 实时预览主题的修订号：用于同步到其他主窗口。
-    pub(crate) theme_preview_rev: u64,
-    /// 排版主题的修订号。
-    pub(crate) theme_rev: u64,
-    /// 当前可选择的主题。
-    pub(crate) themes: crate::theme::registry::ThemeRegistry,
+    /// Theme selection, active theme, live preview, and registry.
+    pub theme: lifecycle::appearance::ThemeState,
     /// 已安装的扩展与活跃 L0 贡献能力（由实验性开关控制）。
     pub(crate) extensions: crate::extensions::ExtensionRegistry,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1106,11 +719,11 @@ impl App {
     /// 在后台线程上执行 `job`，完成后发送事件 `done` 唤醒界面线程处理结果（[`App::finished`]）。
     ///
     /// 测试中没有事件循环：在当前线程上执行 `job`，之后直接调用 [`App::finished`] 处理结果。
-    fn spawn_then(&mut self, done: UserEvent, job: impl FnOnce() + Send + 'static) {
+    fn spawn_then(&mut self, done: BackgroundJob, job: impl FnOnce() + Send + 'static) {
         match self.link.proxy.clone() {
             Some(proxy) => plinth_editor::background::spawn(move || {
                 job();
-                let _ = proxy.send_event(done);
+                let _ = proxy.send_event(UserEvent::Background(done));
             }),
             None => {
                 job();
@@ -1125,11 +738,11 @@ impl App {
     /// （[`plinth_editor::background::spawn_blocking`]）。
     ///
     /// 测试中没有事件循环：在当前线程上执行 `job`，之后直接调用 [`App::finished`] 处理结果。
-    fn spawn_blocking_then(&mut self, done: UserEvent, job: impl FnOnce() + Send + 'static) {
+    fn spawn_blocking_then(&mut self, done: BackgroundJob, job: impl FnOnce() + Send + 'static) {
         match self.link.proxy.clone() {
             Some(proxy) => plinth_editor::background::spawn_blocking(move || {
                 job();
-                let _ = proxy.send_event(done);
+                let _ = proxy.send_event(UserEvent::Background(done));
             }),
             None => {
                 job();
@@ -1141,28 +754,34 @@ impl App {
     /// 处理后台任务完成事件 `done`（见 [`App::spawn_then`]）对应的结果。
     ///
     /// 事件循环与测试中就地运行的任务都经由此处，事件与结果处理函数的对应关系只在此处定义。
-    fn finished(&mut self, done: UserEvent) {
+    fn finished(&mut self, done: BackgroundJob) {
         match done {
-            UserEvent::Reread => self.poll_rereads(),
-            UserEvent::TreeScanned => self.poll_tree_scans(),
+            BackgroundJob::Reread => self.poll_rereads(),
+            BackgroundJob::TreeScanned => self.poll_tree_scans(),
             #[cfg(target_os = "macos")]
-            UserEvent::CloudRows => self.poll_cloud_rows(),
-            UserEvent::NotebookSearchScanned => self.poll_notebook_search(),
-            UserEvent::QuickBodySearched => self.poll_quick_body(),
-            UserEvent::QuickPassageLocated => self.poll_passage_jump(),
-            UserEvent::NotebookQueryDone => self.poll_notebook_query(),
-            UserEvent::NoteLinksScanned => self.poll_note_links(),
-            UserEvent::BaseScanned => self.poll_base_scans(),
-            UserEvent::BaseCoverDecoded => self.poll_base_covers(),
-            UserEvent::SpellScanned => self.poll_spell_scan(),
-            UserEvent::PasteImagesLocalized => self.poll_paste_localized(),
-            UserEvent::Saved => self.poll_saves(),
-            UserEvent::Loaded => self.poll_loads(),
-            UserEvent::Counted => self.poll_words(),
-            UserEvent::BackedUp => self.collect_backups(false),
-            UserEvent::Replaced => self.poll_replace_all(),
-            UserEvent::Wrapped => self.poll_wraps(),
-            other => debug_assert!(false, "{other:?} 不是后台任务做完的事件"),
+            BackgroundJob::CloudRows => self.poll_cloud_rows(),
+            BackgroundJob::NotebookSearchScanned => self.poll_notebook_search(),
+            BackgroundJob::QuickBodySearched => self.poll_quick_body(),
+            BackgroundJob::QuickPassageLocated => self.poll_passage_jump(),
+            BackgroundJob::NotebookQueryDone => self.poll_notebook_query(),
+            BackgroundJob::NoteLinksScanned => self.poll_note_links(),
+            BackgroundJob::BaseScanned => self.poll_base_scans(),
+            BackgroundJob::BaseCoverDecoded => self.poll_base_covers(),
+            BackgroundJob::SpellScanned => self.poll_spell_scan(),
+            BackgroundJob::PasteImagesLocalized => self.poll_paste_localized(),
+            BackgroundJob::Saved => self.poll_saves(),
+            BackgroundJob::Loaded => self.poll_loads(),
+            BackgroundJob::Counted => self.poll_words(),
+            BackgroundJob::BackedUp => self.collect_backups(false),
+            BackgroundJob::Replaced => self.poll_replace_all(),
+            BackgroundJob::Wrapped => self.poll_wraps(),
+            BackgroundJob::Searched => self.poll_global(),
+            BackgroundJob::Indexed => self.picker_indexed(),
+            BackgroundJob::ImageReady => self.poll_images(),
+            BackgroundJob::Rediffed => self.poll_rediffs(),
+            BackgroundJob::Outline => self.poll_outline(),
+            BackgroundJob::FilesChanged => self.files_changed(),
+            BackgroundJob::StdinRead => self.poll_stdin(),
         }
     }
 
@@ -1211,8 +830,14 @@ impl App {
         let is_warm =
             was_shown || (self.overlays.tooltip.warm_until).is_some_and(|until| now <= until);
 
-        let picker_only =
-            |h: Hover| matches!(h, Hover::None | Hover::PickerRow(_) | Hover::PickerPart(_));
+        let picker_only = |h: Hover| {
+            matches!(
+                h,
+                Hover::None
+                    | Hover::Overlay(OverlayHover::PickerRow(_))
+                    | Hover::Overlay(OverlayHover::PickerPart(_))
+            )
+        };
         let overlay_only = self.picker_backdrop_eligible()
             && picker_only(hover)
             && picker_only(self.pointer.hover)
@@ -1251,11 +876,18 @@ impl App {
         }
 
         let language_hover = self.preview.markdown.suggest.code_badge.is_some()
-            && matches!((prev_hover, hover), (Hover::Suggest(_), Hover::Suggest(_)));
+            && matches!(
+                (prev_hover, hover),
+                (
+                    Hover::Markdown(MarkdownHover::Suggest(_)),
+                    Hover::Markdown(MarkdownHover::Suggest(_))
+                )
+            );
         if overlay_only || language_hover {
             self.request_overlay_redraw();
         } else {
-            let passive_image_hover = |h: Hover| matches!(h, Hover::None | Hover::MarkdownImage);
+            let passive_image_hover =
+                |h: Hover| matches!(h, Hover::None | Hover::Markdown(MarkdownHover::Image));
             if !was_shown
                 && !hover.has_tooltip()
                 && self.preview.markdown.image_hover.is_none()

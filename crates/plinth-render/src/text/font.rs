@@ -53,7 +53,10 @@ impl FontKind {
 }
 
 /// macOS 系统自带的苹方所在的文件（macOS 15 起）。
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "called only on macOS")
+)]
 const PINGFANG: &str =
     "/System/Library/PrivateFrameworks/FontServices.framework/Resources/Reserved/PingFangUI.ttc";
 
@@ -530,11 +533,11 @@ impl Fonts {
                 primary_iter.into_iter().chain(cjk_slots).collect()
             }
         };
-        let mono_chain: Vec<u8> = with(MONO, mono.clone()).collect();
-        let ui_chain: Vec<u8> = with(UI, ui.clone()).collect();
+        let mono_chain: Vec<u8> = with(MONO, mono).collect();
+        let ui_chain: Vec<u8> = with(UI, ui).collect();
         let mut order: Vec<u8> = match kind {
             FontKind::Mono => with_cjk(
-                mono_chain.iter().copied().chain(ui_chain.clone()).collect(),
+                mono_chain.iter().copied().chain(ui_chain).collect(),
                 mono_cjk,
             ),
             FontKind::Ui => with_cjk(
@@ -546,10 +549,7 @@ impl Fonts {
                 ui_cjk,
             ),
             FontKind::Body => with_cjk(
-                with(BODY, body.clone())
-                    .chain(ui_chain.clone())
-                    .chain(mono_chain.clone())
-                    .collect(),
+                with(BODY, body).chain(ui_chain).chain(mono_chain).collect(),
                 body_cjk,
             ),
             FontKind::Heading => with_cjk(
@@ -951,7 +951,7 @@ struct Choices {
     /// 交给 fontconfig 的查询，如 `sans-serif:lang=zh-cn`。
     #[cfg_attr(
         any(target_os = "macos", windows, target_arch = "wasm32"),
-        allow(dead_code)
+        allow(dead_code, reason = "called only in Linux desktop builds")
     )]
     query: Option<String>,
     /// 固定的候选字体文件，按优先级排列。

@@ -151,7 +151,7 @@ pub(super) fn collection_is_flow(raw: &str, root: &Mapping, path: &[PathStep]) -
     };
     let old = root.get(top.as_str())?;
     let fs = top_field_span(raw, top, old)?;
-    let mut val_raw = raw[fs.value.clone()].trim();
+    let mut val_raw = raw[fs.value].trim();
     let mut cur = old;
     if rest.is_empty() {
         return matches!(cur, Value::Mapping(_) | Value::Sequence(_))

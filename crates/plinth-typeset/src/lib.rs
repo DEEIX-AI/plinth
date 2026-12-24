@@ -879,7 +879,10 @@ impl Cx<'_, '_> {
         self.block_sequence(blocks, x, y, width, env, out, BlockMode::Normal)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(crate) fn list_item_blocks(
         &mut self,
         blocks: &[Block],
@@ -908,7 +911,10 @@ impl Cx<'_, '_> {
     }
 
     /// 标记显露与任务完成态只影响文字。子块的边界、首基线与高度沿用同一套计算。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     fn block_sequence(
         &mut self,
         blocks: &[Block],
@@ -1206,7 +1212,10 @@ impl Cx<'_, '_> {
     }
 
     /// 按主题配置生成有序列表序号绘制项（供 `Cx::list` 与 `patch_list` 共用）。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(crate) fn ordered_marker_item(
         &mut self,
         index: u64,
@@ -1287,7 +1296,10 @@ impl Cx<'_, '_> {
         base_indent.max(width + self.base * 0.45)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     fn list(
         &mut self,
         start: Option<u64>,

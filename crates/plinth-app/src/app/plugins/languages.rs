@@ -79,12 +79,12 @@ impl App {
                 .map_err(|_| t!("catalog-network").to_owned())?;
                 let change = release.stage(&root, &data, previous.as_deref())?;
                 if !change.preview().permissions.is_empty() {
-                    return Err(t!("plugin-awaits-grant", id = release.id.as_str()).to_owned());
+                    return Err(t!("plugin-awaits-grant", id = release.id.as_str()));
                 }
                 change.apply()?;
                 Ok(install)
             })();
-            UserEvent::LanguageInstalled(result)
+            crate::app::SettingsEvent::LanguageInstalled(result).into()
         });
     }
 

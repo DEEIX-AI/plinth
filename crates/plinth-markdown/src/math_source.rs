@@ -357,6 +357,10 @@ fn protected_latex(
     (latex, has_latex_delims, swapped)
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 fn protect(
     source: &str,
     options: Options,
@@ -463,6 +467,10 @@ pub fn source_events_with(
     super::scripts::expand(text, events, eff.super_sub)
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 fn source_events_inner<const REWRITE: bool>(
     text: &str,
     options: Options,
@@ -503,6 +511,10 @@ fn source_events_inner<const REWRITE: bool>(
     }
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 fn parse_events<const REWRITE: bool>(
     text: &str,
     range: Range<usize>,

@@ -4,6 +4,10 @@ use super::fixtures::append_config;
 use super::*;
 
 /// 借用的结果：本机的姓名和邮箱各写入作者和提交者两个变量。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 fn borrowed(name: bool, email: bool) -> Vec<(&'static str, String)> {
     let mut env = Vec::new();
     if name {

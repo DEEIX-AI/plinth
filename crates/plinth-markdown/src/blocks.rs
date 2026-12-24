@@ -332,7 +332,7 @@ struct ScannedLine<'a> {
 fn scan_list_items(source: &str, block_index: usize, span: Range<usize>) -> Vec<BlockUnit> {
     let mut lines = Vec::new();
     let mut pos = span.start;
-    for chunk in source[span.clone()].split_inclusive('\n') {
+    for chunk in source[span].split_inclusive('\n') {
         let abs_start = pos;
         pos += chunk.len();
         let text = chunk.trim_end_matches(['\n', '\r']);
@@ -717,6 +717,10 @@ fn is_non_list_block_syntax(chunk: &str) -> bool {
     false
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 fn splice_chunk_into_body(
     body: &str,
     ins: usize,

@@ -126,7 +126,7 @@ impl App {
         }
         self.disk.loads.progress.insert(id, job.progress());
         let sender = self.disk.loads.results.0.clone();
-        self.spawn_then(UserEvent::Loaded, move || {
+        self.spawn_then(BackgroundJob::Loaded, move || {
             let _ = sender.send((id, ticket, job.run()));
         });
     }
@@ -250,12 +250,11 @@ impl App {
     pub(in crate::app) fn open_then_with(
         &mut self,
         path: &Path,
-        preview: bool,
-        force_new_tab: bool,
+        options: OpenTabOptions,
         then: impl FnOnce(&mut App) + 'static,
     ) {
         let from = self.editor.active().map(|d| d.id);
-        if !self.open_file_with(path, preview, force_new_tab) {
+        if !self.open_file_with(path, options) {
             return;
         }
         let switched = self.editor.active().map(|d| d.id) != from;
@@ -268,7 +267,7 @@ impl App {
     }
 
     fn open_then(&mut self, path: &Path, preview: bool, then: impl FnOnce(&mut App) + 'static) {
-        self.open_then_with(path, preview, false, then);
+        self.open_then_with(path, OpenTabOptions::preview(preview), then);
     }
 
     /// 标签 `id` 正在读取时读了多少（0 到 1）；不在读或还不知道文件大小时为 `None`。

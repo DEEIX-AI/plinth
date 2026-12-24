@@ -363,7 +363,10 @@ impl Cx<'_, '_> {
     }
 
     /// 长列表单项实时编辑原位修补（兼容后台重解析完成后的跨版本接续修补）。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     fn patch_list(
         &mut self,
         laid: &mut LaidBlock,
@@ -573,7 +576,14 @@ impl Cx<'_, '_> {
     }
 
     /// 长表格单单元格实时编辑原位修补（支持后台重解析接续与未折行单列变宽时的 O(N) 平移）。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     fn patch_table(
         &mut self,
         laid: &mut LaidBlock,

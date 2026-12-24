@@ -99,7 +99,11 @@ impl App {
             self.settings_toggle(crate::layout::Setting::MarkdownTypewriter);
             return;
         }
-        let Some(&(rect, _)) = self.hits.status.iter().find(|&&(_, i)| i == item) else {
+        let Some(rect) = self
+            .hits
+            .status
+            .rect_of(&crate::app::hits::StatusHit::Item(item))
+        else {
             return;
         };
         let right_side = matches!(
@@ -257,7 +261,9 @@ impl App {
             let detail = t!("workspace-reopen-confirm-detail");
             let button = t!("workspace-reopen-discard");
             self.show_confirm(message, detail, button, move |ok| {
-                ok.then_some(UserEvent::ReopenEncoding(id, encoding))
+                ok.then_some(UserEvent::Disk(crate::app::DiskEvent::ReopenEncoding(
+                    id, encoding,
+                )))
             });
             return;
         }
@@ -277,14 +283,14 @@ impl App {
             Ok(job) => {
                 let ticket = self.disk.rereads.reencodes.issue(id);
                 let sender = self.disk.rereads.results.0.clone();
-                self.spawn_then(UserEvent::Reread, move || {
+                self.spawn_then(BackgroundJob::Reread, move || {
                     let _ = sender.send((id, ticket, DiskBack::Reencoded(job.read())));
                 });
             }
             Err(reason) => {
                 self.notify(
                     NoticeKind::Error,
-                    t!("workspace-reopen-failed", error = reason.to_string()),
+                    t!("workspace-reopen-failed", error = reason),
                 );
                 self.request_redraw();
             }
@@ -320,7 +326,7 @@ impl App {
             Ok(false) => {}
             Err(reason) => self.notify(
                 NoticeKind::Error,
-                t!("workspace-reopen-failed", error = reason.to_string()),
+                t!("workspace-reopen-failed", error = reason),
             ),
         }
         self.request_redraw();

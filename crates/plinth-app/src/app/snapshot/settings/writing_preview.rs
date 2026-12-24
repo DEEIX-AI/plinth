@@ -295,7 +295,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                         sheet.height()
                     );
                 }
-                assert!(app.hits.selection_tools.is_empty());
+                assert!(app.hits.selection_bar.is_empty());
                 click_part(&mut app, SettingsPart::PreviewBody);
                 assert!(app.settings.preview.is_some());
                 app.cursor_left();

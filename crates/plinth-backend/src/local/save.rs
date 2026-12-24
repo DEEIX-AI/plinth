@@ -384,7 +384,7 @@ fn restore_original(
 /// 仍指向旧内容），或属主不是当前用户（改名后属主变为当前用户）。
 #[cfg(unix)]
 // 本函数只有对 `libc::geteuid` 的一次调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "calls native platform filesystem FFI")]
 fn rename_changes_identity(metadata: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: `geteuid` 没有参数，不访问内存，总是成功。
@@ -403,7 +403,7 @@ fn rename_changes_identity(_metadata: &std::fs::Metadata) -> bool {
 /// 尽力而为：读不到原文件或文件系统不支持时不复制，保存本身不受影响。
 #[cfg(target_vendor = "apple")]
 // 本函数只有对 `libc::fcopyfile` 的一次调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "calls native platform filesystem FFI")]
 fn copy_extended_attributes(source: &Path, target: &std::fs::File) {
     use std::os::fd::AsRawFd;
     let Ok(source) = std::fs::File::open(source) else {

@@ -43,6 +43,62 @@ pub(crate) mod tree_drag;
 pub(super) mod tree_label;
 pub(super) mod watch;
 
+pub(in crate::app) use files::OpenTabOptions;
+#[cfg(test)]
+pub(in crate::app) use files::SaveMode;
+pub(in crate::app) use global::ResultOpen;
+
+/// Workspace confirmation and completion events routed through [`UserEvent`].
+#[derive(Debug)]
+pub enum WorkspaceEvent {
+    /// Confirmed cross-note internal link rewrite plan from a rename dialog.
+    ApplyLinkRewrites(Box<link_rewrite::LinkRewritePlan>),
+    /// Choice from the prompt asking which window should open a folder.
+    OpenFolderIn {
+        /// Target directory.
+        path: PathBuf,
+        /// Target window.
+        open_in: OpenIn,
+        /// Whether future confirmations remain enabled.
+        ask: AskAgain,
+    },
+    /// Confirmed cross-file replace-all plan matching the displayed search snapshot.
+    ReplaceAllConfirmed(std::sync::Arc<global::ReplacePlan>),
+    /// Folder prompt prepared on a background thread for copying.
+    #[cfg(not(target_arch = "wasm32"))]
+    CopiedFolderPrompt(plinth_editor::FolderPrompt),
+    /// Background workspace sync completed.
+    #[cfg(not(target_arch = "wasm32"))]
+    SyncDone(Box<crate::app::sync::SyncOutcome>),
+    /// Background batch import completed.
+    #[cfg(not(target_arch = "wasm32"))]
+    ImportDone(Box<crate::app::import::ImportOutcome>),
+}
+
+impl From<WorkspaceEvent> for UserEvent {
+    fn from(event: WorkspaceEvent) -> Self {
+        Self::Workspace(event)
+    }
+}
+
+impl App {
+    pub(in crate::app) fn handle_workspace_event(&mut self, event: WorkspaceEvent) {
+        match event {
+            WorkspaceEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
+            WorkspaceEvent::OpenFolderIn { path, open_in, ask } => {
+                self.open_folder_in(&path, open_in, ask);
+            }
+            WorkspaceEvent::ReplaceAllConfirmed(plan) => self.replace_all_confirmed(&plan),
+            #[cfg(not(target_arch = "wasm32"))]
+            WorkspaceEvent::CopiedFolderPrompt(prompt) => self.finish_folder_prompt(prompt),
+            #[cfg(not(target_arch = "wasm32"))]
+            WorkspaceEvent::SyncDone(outcome) => self.finish_sync_workspace(*outcome),
+            #[cfg(not(target_arch = "wasm32"))]
+            WorkspaceEvent::ImportDone(outcome) => self.finish_import_done(*outcome),
+        }
+    }
+}
+
 /// 侧栏文件区域的展示模式：层级目录树或按时间排序的平铺笔记列表。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum SidebarFileMode {

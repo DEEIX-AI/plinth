@@ -14,7 +14,7 @@ use plinth_render::{Color, Rect};
 use plinth_typeset::Item;
 use winit::keyboard::{Key, NamedKey};
 
-use crate::app::{App, UserEvent};
+use crate::app::{App, BackgroundJob};
 use crate::theme::VIEWER_GAP;
 
 /// 缩放倍数的下限（相对预览正文中图的默认字号）。
@@ -374,7 +374,7 @@ impl App {
                 .is_ok()
                 && let Some(proxy) = proxy
             {
-                let _ = proxy.send_event(UserEvent::ImageReady);
+                let _ = proxy.send_event(BackgroundJob::ImageReady.into());
             }
         };
         if remote {
@@ -528,7 +528,7 @@ impl App {
                     .is_ok()
                     && let Some(proxy) = proxy
                 {
-                    let _ = proxy.send_event(UserEvent::ImageReady);
+                    let _ = proxy.send_event(BackgroundJob::ImageReady.into());
                 }
             };
             if remote {
@@ -949,7 +949,10 @@ fn mask_rounded_corners(px: &mut Pixels, radius_px: f32) {
 }
 
 /// 读取 `ImagePool` 中已缓存的尺寸与像素，供图片灯箱立即首帧渲染。
-#[allow(clippy::type_complexity)]
+#[allow(
+    clippy::type_complexity,
+    reason = "complex generic return type kept as-is for now"
+)]
 fn viewer_image_snapshot(
     images: &super::images::ImagePool,
     path: &Path,

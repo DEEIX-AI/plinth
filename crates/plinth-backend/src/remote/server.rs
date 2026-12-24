@@ -825,7 +825,7 @@ fn path(input: &mut Reader<'_>) -> io::Result<PathBuf> {
 fn real_path(path: &Path) -> io::Result<PathBuf> {
     #[allow(
         clippy::disallowed_methods,
-        reason = "服务进程访问所在主机本身的文件，Windows 上的前缀随后去掉"
+        reason = "server accesses files on its own host and strips the Windows prefix afterward"
     )]
     let real = std::fs::canonicalize(path)?;
     #[cfg(windows)]

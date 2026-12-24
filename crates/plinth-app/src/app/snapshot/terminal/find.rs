@@ -84,12 +84,7 @@ fn find_options_change_what_matches() {
 
     let press_part = |app: &mut App, part| {
         paint(app);
-        let hits = &app.hits.terminal;
-        let rect = hits
-            .iter()
-            .find(|(_, h)| *h == HeaderHit::Find(part))
-            .unwrap()
-            .0;
+        let rect = app.hits.terminal.rect_of(&HeaderHit::Find(part)).unwrap();
         click(app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
     };
     press_part(&mut app, FindPart::Case);

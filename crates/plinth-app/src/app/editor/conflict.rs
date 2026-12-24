@@ -12,6 +12,58 @@ use plinth_i18n::t;
 
 use super::*;
 
+/// Disk-conflict, save-choice, and file-reload events routed through [`UserEvent`].
+#[derive(Debug)]
+pub enum DiskEvent {
+    /// A button on the "save changes?" prompt was clicked.
+    SaveChoice(SaveChoice),
+    /// User chose how to handle saving a document modified on disk.
+    Overwrite(Arc<plinth_editor::SaveConfirmation>, OverwriteChoice),
+    /// User confirmed recreating a file deleted on disk.
+    RecreateDeleted(Arc<plinth_editor::SaveConfirmation>),
+    /// User confirmed discarding unsaved edits to reopen with a different encoding.
+    ReopenEncoding(DocumentId, plinth_editor::Encoding),
+    /// User confirmed reloading externally modified files.
+    ReloadFiles(Vec<(DocumentId, u64)>),
+}
+
+impl From<DiskEvent> for UserEvent {
+    fn from(event: DiskEvent) -> Self {
+        Self::Disk(event)
+    }
+}
+
+impl App {
+    pub(in crate::app) fn handle_disk_event(&mut self, event: DiskEvent) {
+        match event {
+            DiskEvent::SaveChoice(choice) => self.answer_save_prompt(choice),
+            DiskEvent::Overwrite(confirmation, choice) => {
+                let id = confirmation.id;
+                if self
+                    .editor
+                    .document(id)
+                    .is_some_and(|doc| confirmation.matches(doc))
+                {
+                    self.answer_overwrite(id, choice);
+                } else if matches!(choice, OverwriteChoice::Overwrite) {
+                    self.notify(NoticeKind::Warning, t!("editor-disk-conflict-review-again"));
+                }
+            }
+            DiskEvent::RecreateDeleted(confirmation) => {
+                if self
+                    .editor
+                    .document(confirmation.id)
+                    .is_some_and(|doc| doc.is_deleted_on_disk() && confirmation.matches(doc))
+                {
+                    self.recreate_deleted(confirmation.id);
+                }
+            }
+            DiskEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),
+            DiskEvent::ReloadFiles(files) => self.reload_files(files),
+        }
+    }
+}
+
 /// 冲突比较页的操作状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReviewState {
@@ -149,7 +201,9 @@ impl App {
                 &t!("workspace-deleted-recreate-title", name = name.as_str()),
                 t!("workspace-deleted-recreate-detail"),
                 t!("workspace-deleted-recreate-confirm"),
-                move |yes| yes.then(|| UserEvent::RecreateDeleted(confirmation.clone())),
+                move |yes| {
+                    yes.then(|| UserEvent::Disk(DiskEvent::RecreateDeleted(confirmation.clone())))
+                },
             );
             return true;
         }
@@ -382,12 +436,7 @@ impl App {
         let language = doc.highlighter.language();
         let path = doc.path.clone();
         let mut view = DiffView::new(
-            DiffSide::new(
-                t!("editor-disk-conflict-side-disk"),
-                &disk,
-                path.clone(),
-                language,
-            ),
+            DiffSide::new(t!("editor-disk-conflict-side-disk"), &disk, path, language),
             DiffSide::new(
                 t!("editor-disk-conflict-side-unsaved"),
                 &mine,
@@ -434,7 +483,7 @@ impl App {
                     t!("cmd-reload-all"),
                     &t!("workspace-reload-all-detail", count = dirty),
                     t!("workspace-reload-all-discard"),
-                    move |yes| yes.then(|| UserEvent::ReloadFiles(files.clone())),
+                    move |yes| yes.then(|| UserEvent::Disk(DiskEvent::ReloadFiles(files.clone()))),
                 );
             } else {
                 self.flash(t!("workspace-reopen-dirty"));
@@ -481,7 +530,7 @@ impl App {
         };
         let ticket = self.disk.rereads.reencodes.issue(id);
         let sender = self.disk.rereads.results.0.clone();
-        self.spawn_then(UserEvent::Reread, move || {
+        self.spawn_then(BackgroundJob::Reread, move || {
             let _ = sender.send((id, ticket, DiskBack::Taken(take.read(), kept_copy, tab)));
         });
     }
@@ -638,7 +687,10 @@ impl App {
                     2 => OverwriteChoice::Overwrite,
                     _ => OverwriteChoice::Cancel,
                 };
-                Some(UserEvent::Overwrite(confirmation.clone(), choice))
+                Some(UserEvent::Disk(DiskEvent::Overwrite(
+                    confirmation.clone(),
+                    choice,
+                )))
             });
             return true;
         }

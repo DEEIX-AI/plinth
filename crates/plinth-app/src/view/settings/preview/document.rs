@@ -25,7 +25,7 @@ pub(super) fn prepare(
     if page
         .layout
         .as_ref()
-        .is_some_and(|l| l.width == width && l.indent == indent && l.theme_rev == app.theme_rev)
+        .is_some_and(|l| l.width == width && l.indent == indent && l.theme_rev == app.theme.rev)
     {
         return None;
     }
@@ -73,7 +73,7 @@ pub(super) fn prepare(
     Some(SampleLayout {
         indent,
         width,
-        theme_rev: app.theme_rev,
+        theme_rev: app.theme.rev,
         blocks,
         expanded,
     })

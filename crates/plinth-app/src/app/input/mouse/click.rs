@@ -1,6 +1,7 @@
 //! 按下鼠标：先按焦点和浮层分，再落到各区域；连击的判断。
 
 use super::*;
+use crate::app::{DividerDrag, MarkdownDrag};
 
 impl App {
     /// 处理鼠标按键 `button` 在当前鼠标位置按下。
@@ -44,7 +45,7 @@ impl App {
         if self.preview.markdown.suggest.code_badge.is_some()
             && !self
                 .hits
-                .suggest_card
+                .suggest_card()
                 .is_some_and(|card| card.contains(x, y))
             && !self
                 .preview
@@ -115,119 +116,11 @@ impl App {
         }
         // 点在终端标签里不在前台的终端上：同样先换到前台。
         self.focus_terminal_pane_at(x, y);
-        let l = self.layout;
+        // 点在标签上改名字的输入框以外：名字照输入的算。
+        let _ = self.layout;
 
         // 鼠标侧面的两个键：后退、前进。
-        if matches!(button, MouseButton::Back | MouseButton::Forward) {
-            if !self.settings.open && self.overlays.form_dialog.is_none() {
-                self.navigate(button == MouseButton::Forward);
-            }
-            return;
-        }
-
-        // 点在标签上改名字的输入框以外：名字照输入的算。
-        if self.terminal.rename.is_some() && self.field_at(x, y) != Some(Focus::TerminalRename) {
-            self.finish_terminal_rename(true);
-        }
-
-        // 终端网格上的中键、右键：程序要了鼠标时上报给它（左键在下面按部件分发时处理）。
-        if matches!(button, MouseButton::Middle | MouseButton::Right)
-            && !self.settings.open
-            && self.overlays.form_dialog.is_none()
-            && self.terminal_view().contains(x, y)
-            && !self
-                .terminal_find_bar()
-                .is_some_and(|bar| bar.contains(x, y))
-            && self
-                .terminal
-                .tab()
-                .is_some_and(|t| plinth_pty::input::wants_mouse(t.modes))
-            && !self.pointer.modifiers.shift_key()
-        {
-            self.terminal_mouse_down(x, y, button);
-            return;
-        }
-
-        // 中键在编辑区的文字上拖动时进行列选择，效果等同于 `⇧⌥` 拖动。
-        if button == MouseButton::Middle
-            && !self.settings.open
-            && self.overlays.form_dialog.is_none()
-            && !self.overlays.picker.open
-            && l.text.contains(x, y)
-            && self.active_shows_text()
-            && self.editor.active().is_some_and(|d| d.diff.is_none())
-        {
-            self.start_column_drag(x, y);
-            return;
-        }
-        // 差异里可编辑一侧的文字上同样框出一列。
-        if button == MouseButton::Middle
-            && !self.settings.open
-            && self.overlays.form_dialog.is_none()
-            && !self.overlays.picker.open
-            && self.over_diff_editable(x, y)
-        {
-            self.start_diff_columns(x, y);
-            return;
-        }
-
-        // 中键点终端的标签：关闭它，与编辑区的标签相同。
-        if button == MouseButton::Middle
-            && let Some(&(_, hit)) =
-                (self.hits.terminal.iter()).find(|(rect, _)| rect.contains(x, y))
-            && let crate::app::terminal::HeaderHit::Tab(index)
-            | crate::app::terminal::HeaderHit::Close(index) = hit
-        {
-            self.close_terminal_tab(index);
-            return;
-        }
-
-        if button == MouseButton::Middle {
-            // 标签栏的位置取自上一帧的绘制：其间可能用快捷键关闭了标签，序号可能已不存在，
-            // 因此用 `get` 取文档。
-            self.pointer.close_pressed = self
-                .tab_at(x, y)
-                .and_then(|(index, _)| self.editor.documents.get(index))
-                .filter(|d| !d.is_pinned())
-                .map(|d| d.id);
-            return;
-        }
-
-        // 右键菜单。macOS 上 `⌃` 加单击也弹出这个菜单，这是系统约定。
-        let control_click = cfg!(target_os = "macos")
-            && button == MouseButton::Left
-            && self.pointer.modifiers.control_key();
-        if button == MouseButton::Right || control_click {
-            // 全屏查看的图上不提供右键菜单，被遮住的预览也不响应。
-            if self
-                .preview
-                .markdown
-                .diagram
-                .as_ref()
-                .is_some_and(|v| v.area.contains(x, y))
-            {
-                return;
-            }
-            if self.finish_property_picker() {
-                // 应用绘制标题栏时，顶栏空白处的右键弹出系统的窗口菜单；窗口系统不支持时没有菜单。
-                if self.window.controls && self.over_title_bar(x, y) {
-                    if self.panels.name_input.is_some()
-                        && !self.name_input_rect().is_some_and(|r| r.contains(x, y))
-                    {
-                        self.submit_name_input();
-                    }
-                    if let Some(window) = &self.window.handle {
-                        let zoom = f64::from(self.zoom());
-                        let at = winit::dpi::LogicalPosition::new(
-                            f64::from(x) * zoom,
-                            f64::from(y) * zoom,
-                        );
-                        window.show_window_menu(at);
-                    }
-                    return;
-                }
-                self.context_click(x, y);
-            }
+        if self.dispatch_non_left_mouse_down(button, x, y) {
             return;
         }
 
@@ -321,6 +214,133 @@ impl App {
         // 点击的目标由 `target_at` 决定（与悬停同一个顺序）；只有点击才有的规则写成前面的
         // 分支：快速打开面板开着时点其他位置关掉快速打开面板，正在输入名字时点其他位置
         // 先提交名字。
+        self.dispatch_mouse_target(target, x, y, native_click_count);
+    }
+
+    fn dispatch_non_left_mouse_down(&mut self, button: MouseButton, x: f32, y: f32) -> bool {
+        let l = self.layout;
+        if matches!(button, MouseButton::Back | MouseButton::Forward) {
+            if !self.settings.open && self.overlays.form_dialog.is_none() {
+                self.navigate(button == MouseButton::Forward);
+            }
+            return true;
+        }
+
+        // 点在标签上改名字的输入框以外：名字照输入的算。
+        if self.terminal.rename.is_some() && self.field_at(x, y) != Some(Focus::TerminalRename) {
+            self.finish_terminal_rename(true);
+        }
+
+        // 终端网格上的中键、右键：程序要了鼠标时上报给它（左键在下面按部件分发时处理）。
+        if matches!(button, MouseButton::Middle | MouseButton::Right)
+            && !self.settings.open
+            && self.overlays.form_dialog.is_none()
+            && self.terminal_view().contains(x, y)
+            && !self
+                .terminal_find_bar()
+                .is_some_and(|bar| bar.contains(x, y))
+            && self
+                .terminal
+                .tab()
+                .is_some_and(|t| plinth_pty::input::wants_mouse(t.modes))
+            && !self.pointer.modifiers.shift_key()
+        {
+            self.terminal_mouse_down(x, y, button);
+            return true;
+        }
+
+        // 中键在编辑区的文字上拖动时进行列选择，效果等同于 `⇧⌥` 拖动。
+        if button == MouseButton::Middle
+            && !self.settings.open
+            && self.overlays.form_dialog.is_none()
+            && !self.overlays.picker.open
+            && l.text.contains(x, y)
+            && self.active_shows_text()
+            && self.editor.active().is_some_and(|d| d.diff.is_none())
+        {
+            self.start_column_drag(x, y);
+            return true;
+        }
+        // 差异里可编辑一侧的文字上同样框出一列。
+        if button == MouseButton::Middle
+            && !self.settings.open
+            && self.overlays.form_dialog.is_none()
+            && !self.overlays.picker.open
+            && self.over_diff_editable(x, y)
+        {
+            self.start_diff_columns(x, y);
+            return true;
+        }
+
+        // 中键点终端的标签：关闭它，与编辑区的标签相同。
+        if button == MouseButton::Middle
+            && let Some(&hit) = self.hits.terminal.at(x, y)
+            && let crate::app::terminal::HeaderHit::Tab(index)
+            | crate::app::terminal::HeaderHit::Close(index) = hit
+        {
+            self.close_terminal_tab(index);
+            return true;
+        }
+
+        if button == MouseButton::Middle {
+            // 标签栏的位置取自上一帧的绘制：其间可能用快捷键关闭了标签，序号可能已不存在，
+            // 因此用 `get` 取文档。
+            self.pointer.close_pressed = self
+                .tab_at(x, y)
+                .and_then(|(index, _)| self.editor.documents.get(index))
+                .filter(|d| !d.is_pinned())
+                .map(|d| d.id);
+            return true;
+        }
+
+        // 右键菜单。macOS 上 `⌃` 加单击也弹出这个菜单，这是系统约定。
+        let control_click = cfg!(target_os = "macos")
+            && button == MouseButton::Left
+            && self.pointer.modifiers.control_key();
+        if button == MouseButton::Right || control_click {
+            // 全屏查看的图上不提供右键菜单，被遮住的预览也不响应。
+            if self
+                .preview
+                .markdown
+                .diagram
+                .as_ref()
+                .is_some_and(|v| v.area.contains(x, y))
+            {
+                return true;
+            }
+            if self.finish_property_picker() {
+                // 应用绘制标题栏时，顶栏空白处的右键弹出系统的窗口菜单；窗口系统不支持时没有菜单。
+                if self.window.controls && self.over_title_bar(x, y) {
+                    if self.panels.name_input.is_some()
+                        && !self.name_input_rect().is_some_and(|r| r.contains(x, y))
+                    {
+                        self.submit_name_input();
+                    }
+                    if let Some(window) = &self.window.handle {
+                        let zoom = f64::from(self.zoom());
+                        let at = winit::dpi::LogicalPosition::new(
+                            f64::from(x) * zoom,
+                            f64::from(y) * zoom,
+                        );
+                        window.show_window_menu(at);
+                    }
+                    return true;
+                }
+                self.context_click(x, y);
+            }
+            return true;
+        }
+
+        false
+    }
+
+    fn dispatch_mouse_target(
+        &mut self,
+        target: Target,
+        x: f32,
+        y: f32,
+        native_click_count: Option<u8>,
+    ) {
         match target {
             Target::Blocked | Target::None => {}
             Target::NoticeButton => self.run_notice_action(),
@@ -355,10 +375,10 @@ impl App {
             // 从看到的宽度开始拖：记下的宽度可能比这个窗口放得下的大，否则开头一段拖了没有反应。
             Target::Splitter => {
                 let most = (self.layout.window.w - 320.0).max(crate::theme::MIN_PANEL_WIDTH);
-                self.pointer.drag = Drag::Splitter {
+                self.pointer.drag = Drag::Divider(DividerDrag::Splitter {
                     start_x: x,
                     start_width: self.panels.sidebar.width.min(most),
-                };
+                });
             }
             Target::TreeTool(tool) => self.run_tree_tool(tool),
             Target::TreeMore => self.open_tree_tools_menu(),
@@ -378,12 +398,12 @@ impl App {
                 self.open_markdown_link(link);
             }
             Target::MarkdownLink(link) => {
-                self.pointer.drag = Drag::MarkdownLink {
+                self.pointer.drag = Drag::Markdown(MarkdownDrag::Link {
                     version: self.hits.markdown_version,
                     url: self.hits.markdown_links[link].1.clone(),
                     start: (x, y),
                     click_count: native_click_count,
-                };
+                });
             }
             Target::TableColResize(block, col) => {
                 let count = if let Some(count) = native_click_count {
@@ -395,7 +415,7 @@ impl App {
                 if count >= 2 {
                     self.reset_table_col_widths(block);
                 } else if self.start_table_col_resize(block, col, x) {
-                    self.pointer.drag = Drag::TableColResize;
+                    self.pointer.drag = Drag::Markdown(MarkdownDrag::TableColResize);
                 }
             }
             Target::MarkdownText(_) => self.click_markdown(x, y, native_click_count),
@@ -409,11 +429,11 @@ impl App {
                 if self.markdown_live() {
                     self.click_markdown(x, y, native_click_count);
                 } else {
-                    self.pointer.drag = Drag::MarkdownImage {
+                    self.pointer.drag = Drag::Markdown(MarkdownDrag::Image {
                         image,
                         start: (x, y),
                         click_count: native_click_count,
-                    };
+                    });
                 }
             }
             Target::BlockHandle(idx) => {
@@ -442,7 +462,7 @@ impl App {
             Target::Scrollbar(bar, grab) => self.grab_scrollbar(bar, grab),
             Target::Minimap => self.press_minimap(y),
             Target::Crumb(index) => self.open_crumb_menu(index),
-            Target::WorkspaceHistory(forward) => self.step_workspace_path(forward),
+            Target::WorkspaceHistory(step) => self.step_workspace_path(step),
             Target::Status(item) => self.open_status_menu(item),
             Target::TitleBar => self.click_title_bar(x, y),
             Target::WindowControl(control) => self.pointer.control_pressed = Some(control),
@@ -461,14 +481,7 @@ impl App {
                 match action {
                     crate::app::TreeRowAction::NewNote => self.start_new_entry(false),
                     crate::app::TreeRowAction::More => {
-                        if let Some(btn_rect) = self
-                            .hits
-                            .tree_row_actions
-                            .iter()
-                            .rev()
-                            .find(|&&(_, r, a)| r == row && a == action)
-                            .map(|&(rect, _, _)| rect)
-                        {
+                        if let Some(btn_rect) = self.hits.tree_row_actions.rect_of(&(row, action)) {
                             self.open_context_menu(
                                 crate::app::input::context_menu::MenuTarget::Tree(path),
                                 crate::app::input::context_menu::menu_below(btn_rect),
@@ -562,7 +575,7 @@ impl App {
                 self.reset_pane_divider(index);
             }
             Target::PaneDivider(index) => {
-                self.pointer.drag = Drag::PaneDivider { index };
+                self.pointer.drag = Drag::Divider(DividerDrag::Pane { index });
             }
             // 双击分隔线恢复为左右各占一半，单击按住开始拖动。
             Target::SplitDivider if self.click_count(x, y) >= 2 => {
@@ -571,10 +584,10 @@ impl App {
                 self.request_redraw();
             }
             Target::SplitDivider => {
-                self.pointer.drag = Drag::SplitDivider {
+                self.pointer.drag = Drag::Divider(DividerDrag::Split {
                     start_x: x,
                     start_left: self.layout.editor.w,
-                };
+                });
             }
             Target::TerminalDivider => {
                 // 最大化、还原途中按下时停在终点，从当前大小开始拖。
@@ -585,7 +598,7 @@ impl App {
                 } else {
                     (y, l.h)
                 };
-                self.pointer.drag = Drag::TerminalDivider { start, size };
+                self.pointer.drag = Drag::Divider(DividerDrag::Terminal { start, size });
                 self.terminal_dragging(true);
             }
         }

@@ -179,8 +179,7 @@ impl App {
     /// 收起提示条，返回它的文字和按钮操作；清除提示的各处都经过这里，避免漏掉某个字段。
     pub(super) fn clear_notice(&mut self) -> (Option<String>, Option<NoticeAction>) {
         self.notice.until = None;
-        self.hits.notice_button = None;
-        self.hits.notice_card = None;
+        self.hits.notice.clear();
         self.notice.entering = None;
         self.notice.reentering = false;
         (self.notice.text.take(), self.notice.action.take())

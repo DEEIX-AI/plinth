@@ -112,7 +112,7 @@ fn render(path: &Path) -> Option<String> {
 
 // Keep the ABI to two functions. Swift passes a file system representation and copies
 // the UTF-8 result before returning its allocation to Rust.
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "exposes C ABI to the Swift Quick Look host")]
 mod bridge {
     use super::*;
 

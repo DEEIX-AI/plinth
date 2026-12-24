@@ -26,7 +26,7 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
     };
 
     let active = app.outline_highlight();
-    let mut hits = Vec::new();
+    let mut hits = plinth_cpui::HitMap::new();
 
     match display {
         OutlineDisplay::Docked => {
@@ -38,7 +38,15 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
             app.reveal_outline_current(active);
             let show_pin = app.panels.outline.dock_hovered;
             frame.within(clip, |frame| {
-                draw_heading_list(app, frame, rect, true, show_pin, active, &mut hits);
+                draw_heading_list(
+                    app,
+                    frame,
+                    HeadingListBounds { rect, clip },
+                    OutlinePlacement::Docked,
+                    show_pin,
+                    active,
+                    &mut hits,
+                );
             });
         }
         OutlineDisplay::Popover => {
@@ -89,7 +97,15 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
                         CARD_RADIUS - 0.5,
                     );
                     frame.stroke(&border_path, 1.0, border, clip);
-                    draw_heading_list(app, frame, rect, false, show_pin, active, &mut hits);
+                    draw_heading_list(
+                        app,
+                        frame,
+                        HeadingListBounds { rect, clip },
+                        OutlinePlacement::Floating,
+                        show_pin,
+                        active,
+                        &mut hits,
+                    );
                 });
             });
             if !app.panels.outline.popover_open {
@@ -104,10 +120,6 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
         OutlineDisplay::EdgeOnly | OutlineDisplay::Hidden => {}
     }
 
-    hits.retain_mut(|(r, _)| {
-        *r = r.intersect(clip);
-        r.w > 0.0 && r.h > 0.0
-    });
     app.hits.outline = hits;
 }
 
@@ -167,16 +179,29 @@ fn draw_ticks(app: &App, frame: &mut Frame<'_>, active: Option<usize>) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutlinePlacement {
+    Floating,
+    Docked,
+}
+
+struct HeadingListBounds {
+    rect: Rect,
+    clip: Rect,
+}
+
 /// 绘制浮层卡片和固定停靠模式共用的标题列表与右上角固定按钮。
 fn draw_heading_list(
     app: &mut App,
     frame: &mut Frame<'_>,
-    rect: Rect,
-    docked: bool,
+    bounds: HeadingListBounds,
+    placement: OutlinePlacement,
     show_pin: bool,
     active: Option<usize>,
-    hits: &mut Vec<(Rect, OutlineTarget)>,
+    hits: &mut plinth_cpui::HitMap<OutlineTarget>,
 ) {
+    let HeadingListBounds { rect, clip } = bounds;
+    let docked = placement == OutlinePlacement::Docked;
     let p = &app.palette;
     let view = app.outline_viewport(rect);
     let list = view.clip();
@@ -187,16 +212,17 @@ fn draw_heading_list(
     let pin_rect = Rect::new(rect.right() - 8.0 - 20.0, list.y + 2.0, 20.0, 20.0);
     if show_pin {
         let pin_hovered = app.shell_hovered(pin_rect, rect);
-        draw_button(frame, p, pin_rect, rect, pin_hovered, false);
+        draw_button(frame, p, pin_rect, rect, ButtonState::hover(pin_hovered));
         draw_pin_icon(
             frame,
             p,
             center(pin_rect),
-            app.panels.outline.pinned,
-            pin_hovered,
+            PinIconState {
+                pinned: app.panels.outline.pinned,
+                hovered: pin_hovered,
+            },
             rect,
         );
-        hits.push((pin_rect.intersect(rect), OutlineTarget::Pin));
     }
 
     let items = &app.panels.outline.items;
@@ -261,7 +287,12 @@ fn draw_heading_list(
             label(frame, app, size, (text_x, text_box), &text, color, list);
         }
 
-        hits.push((pill.intersect(list), OutlineTarget::Row(i)));
+        hits.push(pill.intersect(list).intersect(clip), OutlineTarget::Row(i));
+    }
+
+    // 固定按钮压在首行右上角，放在行循环之后追加以确保 `HitMap::at` 优先命中。
+    if show_pin {
+        hits.push(pin_rect.intersect(rect).intersect(clip), OutlineTarget::Pin);
     }
 
     if view.metrics().can_scroll() {
@@ -269,15 +300,21 @@ fn draw_heading_list(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::view) struct PinIconState {
+    pub pinned: bool,
+    pub hovered: bool,
+}
+
 /// 绘制右上角的固定/取消固定按钮图标：使用置顶（`Pin`）图标，未固定为线条风格，固定为实心填充风格。
 pub(in crate::view) fn draw_pin_icon(
     frame: &mut Frame<'_>,
     p: &Palette,
     center_pt: (f32, f32),
-    pinned: bool,
-    hovered: bool,
+    state: PinIconState,
     clip: Rect,
 ) {
+    let PinIconState { pinned, hovered } = state;
     let color = if hovered {
         p.text
     } else if pinned {

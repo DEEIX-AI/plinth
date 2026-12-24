@@ -11,6 +11,7 @@ use plinth_richtext::{ByteOffset, SourceBridge};
 use winit::keyboard::{Key, NamedKey};
 
 use super::{BasePopover, CellEdit, Target};
+use crate::app::PreviewDrag;
 use crate::app::input::context_menu::MenuTarget;
 use crate::app::input::keyboard::KeyPress;
 use crate::app::scroll::ScrollTarget;
@@ -130,11 +131,11 @@ impl App {
                     .get(col_idx)
                     .copied()
                     .unwrap_or(120.0);
-                self.pointer.drag = crate::app::Drag::BaseColumn {
+                self.pointer.drag = crate::app::Drag::Preview(PreviewDrag::BaseColumn {
                     col_idx,
                     start_x: x,
                     start_w,
-                };
+                });
             }
             Target::GroupToggle(group_idx) => self.toggle_base_group(group_idx),
             Target::NoteLink(rec_idx) => {
@@ -727,9 +728,9 @@ impl App {
                 }
             };
         let dir = if defaults.folder.is_empty() {
-            root.clone()
+            root
         } else {
-            let mut target = root.clone();
+            let mut target = root;
             for part in defaults.folder.split('/').filter(|s| !s.is_empty()) {
                 if !matches!(
                     Path::new(part).components().collect::<Vec<_>>().as_slice(),

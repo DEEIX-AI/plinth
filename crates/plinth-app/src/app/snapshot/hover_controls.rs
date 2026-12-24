@@ -23,21 +23,21 @@ fn folder_actions_do_not_replace_a_quick_click_on_the_name() {
         app.on_mouse_move(x, y);
         settle_hover(&mut app);
         paint(&mut app);
-        let rect = app
-            .hits
-            .tree_row_actions
-            .iter()
-            .find(|(_, i, a)| *i == row && *a == target)
-            .unwrap()
-            .0;
+        let rect = app.hits.tree_row_actions.rect_of(&(row, target)).unwrap();
         let pt = center(rect);
         let out = center(app.layout.editor);
         // 在下一帧前移出又进入。旧的命中矩形不能越过新一轮等待。
         app.on_mouse_move(out.0, out.1);
         app.on_mouse_move(pt.0, pt.1);
-        assert_eq!(app.pointer.hover, Hover::TreeRow(row));
+        assert_eq!(
+            app.pointer.hover,
+            Hover::Sidebar(SidebarHover::TreeRow(row))
+        );
         paint(&mut app);
-        assert_eq!(app.pointer.hover, Hover::TreeRow(row));
+        assert_eq!(
+            app.pointer.hover,
+            Hover::Sidebar(SidebarHover::TreeRow(row))
+        );
         let was_open = app.editor.workspace.as_ref().unwrap().rows()[row].expanded;
         click(&mut app, pt);
         assert!(app.panels.name_input.is_none() && app.overlays.context_menu.is_none());
@@ -50,7 +50,10 @@ fn folder_actions_do_not_replace_a_quick_click_on_the_name() {
         app.on_mouse_move(pt.0, pt.1);
         settle_hover(&mut app);
         paint(&mut app);
-        assert_eq!(app.pointer.hover, Hover::TreeRowAction(row, target));
+        assert_eq!(
+            app.pointer.hover,
+            Hover::Sidebar(SidebarHover::TreeRowAction(row, target))
+        );
         click(&mut app, pt);
         match target {
             TreeRowAction::NewNote => assert!(app.panels.name_input.is_some()),
@@ -72,12 +75,15 @@ fn vertical_terminal_first_click_selects_and_deliberate_close_still_works() {
     app.terminal.tabs = vec![TermTab::new(1, size), TermTab::new(2, size)];
     app.terminal.active = 1;
     paint(&mut app);
-    let rect = |app: &App, hit| app.hits.terminal.iter().find(|(_, h)| *h == hit).unwrap().0;
+    let rect = |app: &App, hit| app.hits.terminal.rect_of(&hit).unwrap();
     let row = rect(&app, HeaderHit::Tab(0));
     let pt = (row.right() - 5.0, center(row).1);
     app.on_mouse_move(pt.0, pt.1);
     paint(&mut app);
-    assert_eq!(app.pointer.hover, Hover::TerminalHeader(HeaderHit::Tab(0)));
+    assert_eq!(
+        app.pointer.hover,
+        Hover::Terminal(TerminalHover::Header(HeaderHit::Tab(0)))
+    );
     click(&mut app, pt);
     assert_eq!(app.terminal.tabs.len(), 2);
     assert_eq!(app.terminal.active, 0);

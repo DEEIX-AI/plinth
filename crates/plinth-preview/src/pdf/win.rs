@@ -32,7 +32,7 @@ fn invalid(_: windows::core::Error) -> String {
 /// 渲染失败时给用户看的原因，附系统的错误码，便于排查。
 fn failed(error: windows::core::Error) -> String {
     let code = format!("0x{:08X}", error.code().0 as u32);
-    t!("preview-pdf-render-failed-code", code = code).to_owned()
+    t!("preview-pdf-render-failed-code", code = code)
 }
 
 /// Keep ordinary PDFs off the original file handle while bounding the in-memory copy.

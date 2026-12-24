@@ -67,14 +67,15 @@ fn tree_tools_created_order_dir_hover_actions_non_active_export_and_merge_notes(
     let plus = app
         .hits
         .tree_row_actions
-        .iter()
-        .find(|&&(_, r, a)| r == folder_row && a == TreeRowAction::NewNote)
-        .expect("hovered dir row should expose + button")
-        .0;
+        .rect_of(&(folder_row, TreeRowAction::NewNote))
+        .expect("hovered dir row should expose + button");
     app.on_mouse_move(plus.x + plus.w * 0.5, plus.y + plus.h * 0.5);
     assert_eq!(
         app.pointer.hover,
-        Hover::TreeRowAction(folder_row, TreeRowAction::NewNote)
+        Hover::Sidebar(SidebarHover::TreeRowAction(
+            folder_row,
+            TreeRowAction::NewNote
+        ))
     );
     paint(&mut app);
     assert!(!app.hits.tree_row_actions.is_empty());

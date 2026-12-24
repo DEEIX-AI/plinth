@@ -362,7 +362,10 @@ impl<'a> Frame<'a> {
     /// （逻辑像素）和整体不透明度 `opacity`（0–1）叠加到 `clip` 区域内。
     ///
     /// 用于进入/退出文件夹等全区域平滑过渡；缩放系数改变时不绘制。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub fn blend_snapshot_transformed(
         &mut self,
         snapshot: &Snapshot,
@@ -838,7 +841,10 @@ impl<'a> Frame<'a> {
     /// 绘制一段文字，返回文字末尾的横坐标（逻辑像素）。
     ///
     /// `x` 是起点横坐标，`baseline` 是基线的纵坐标，字号 `size` 也是逻辑像素。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub fn text(
         &mut self,
         kind: FontKind,
@@ -854,7 +860,10 @@ impl<'a> Frame<'a> {
 
     /// 与 [`Self::text`] 相同，但优先按指定的字族名或字体路径 `family` 渲染；该字体缺失的字符自动
     /// 回退到当前界面字体链。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub fn text_family(
         &mut self,
         family: &str,
@@ -869,7 +878,10 @@ impl<'a> Frame<'a> {
     }
 
     /// 按指定字族试排，用独立颜色标出实际由界面字体链补绘的字符。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub fn text_family_with_fallback(
         &mut self,
         family: &str,
@@ -895,7 +907,10 @@ impl<'a> Frame<'a> {
     }
 
     /// 局部试用候选字族。缺字沿用指定场景已有的字体链，不修改当前字体设置。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub fn preview_family(
         &mut self,
         family: &str,
@@ -1007,7 +1022,10 @@ impl<'a> Frame<'a> {
     }
 
     /// 与 [`Self::text`] 相同，但按 `faux` 模拟粗体、斜体。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub fn text_faux(
         &mut self,
         kind: FontKind,
@@ -1033,7 +1051,10 @@ impl<'a> Frame<'a> {
 
     /// 按排版阶段算好的逐字前进宽度 `advances` 与首字左移量 `lead_shift` 绘制一段文字，
     /// 使中西文混排间距、标点挤压、拉丁字偶调整后的屏幕字形与光标/选区几何完全一致。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub fn text_faux_advances(
         &mut self,
         kind: FontKind,
@@ -1162,7 +1183,10 @@ impl<'a> Frame<'a> {
     }
 
     /// 画一个由段落确定方向的文字段，使用排版阶段为同一源字符区间计算的宽度。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub fn directional_text(
         &mut self,
         kind: FontKind,
@@ -1208,7 +1232,10 @@ impl<'a> Frame<'a> {
         pen
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     fn paint_cluster(
         &mut self,
         kind: FontKind,
@@ -1236,7 +1263,10 @@ impl<'a> Frame<'a> {
     /// 在笔位置 `(x, baseline)` 绘制 emoji 序列 `unit`，返回它的前进宽度（逻辑像素）。
     ///
     /// 序列由 emoji 字体合成；无法合成时逐个绘制其中的可见字符。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     fn draw_sequence(
         &mut self,
         kind: FontKind,
@@ -1291,7 +1321,10 @@ impl<'a> Frame<'a> {
     /// 序列由 emoji 字体合成：窄于所占的格子时在图形所需的几格内水平居中，
     /// 宽于格子时缩小到恰好容纳。按文字显示的序列或系统中没有 emoji 字体时返回假，
     /// 由调用方逐字符绘制。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub fn cell_sequence(
         &mut self,
         kind: FontKind,
@@ -1362,7 +1395,10 @@ impl<'a> Frame<'a> {
     ///
     /// 该字符占 `cells` 个格子（每格宽 `cell`，逻辑像素）。
     /// 字形比占用的格子窄时（如宽字符）水平居中。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub fn cell_char(
         &mut self,
         kind: FontKind,
@@ -1429,7 +1465,10 @@ impl<'a> Frame<'a> {
     /// 在笔位置 `(x, baseline)` 绘制已经解析好（[`GlyphCache::lookup`]）的字符 `c`。
     ///
     /// 空白、控制字符和完全透明的颜色不光栅化。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     fn draw_glyph(
         &mut self,
         kind: FontKind,

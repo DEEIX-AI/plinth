@@ -172,6 +172,10 @@ impl Inner {
     /// 返回（字族名，粗体，斜体）对应的字体在 `faces` 中的下标；找不到时返回 `None`。
     ///
     /// 首次查找时打开字体。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     fn face(&mut self, family: &str, bold: bool, italic: bool) -> Option<usize> {
         let variant = usize::from(bold) * 2 + usize::from(italic);
         // 字族名不分大小写，逐个比较，不必每次查找都另外分配一个小写的名字。
@@ -268,6 +272,10 @@ impl Inner {
 }
 
 /// 返回字族 `family`（按 `bold`、`italic` 请求变体）对应的字体；找不到时返回 `None`。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 fn open_face(family: &str, bold: bool, italic: bool) -> Option<OutlineFace> {
     let found = match family {
         // 系统界面字体：这四个通用名无法通过 CoreText 按名字查到文件，直接使用系统字体文件。

@@ -160,7 +160,10 @@ pub fn paint_segment_track(
 }
 
 /// 在 `track` 与各段矩形 `segs` 上绘制完整的胶囊分段控件（含动画滑块覆写、悬停高亮与截断居中标签）。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
+)]
 pub fn paint_segmented(
     frame: &mut Frame<'_>,
     theme: &Theme,

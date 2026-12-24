@@ -136,7 +136,7 @@ fn move_path(path: &Path) -> io::Result<Vec<u16>> {
 }
 
 #[cfg(windows)]
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "calls native platform filesystem FFI")]
 fn local_rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
     let (src, dst) = (move_path(from)?, move_path(to)?);

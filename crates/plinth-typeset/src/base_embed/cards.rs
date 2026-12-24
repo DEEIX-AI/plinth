@@ -8,7 +8,10 @@ use super::super::{Cx, ImageStatus, Item, Out, rounded_frame};
 use super::{BASE_EMBED_NOTE, BaseEmbedData, GROUP_H, MAX_EMBED_ROWS};
 
 impl Cx<'_, '_> {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(super) fn layout_embed_cards(
         &mut self,
         data: &BaseEmbedData,

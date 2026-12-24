@@ -18,21 +18,40 @@ use crate::app::preview::markdown::laid::*;
 
 const TOC_FLASH_RADIUS: f32 = 3.0;
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct PostOverlayInput<'a> {
+    pub area: Rect,
+    pub laid: Laid,
+    pub motion: Option<BlockMotion>,
+    pub left: f32,
+    pub origin_y: f32,
+    pub scroll: f32,
+    pub pad: f32,
+    pub key: Key,
+    pub live: bool,
+    pub caret: Option<Point>,
+    pub mouse: (f32, f32),
+    pub bars: &'a [TableBarEntry],
+}
+
 pub(super) fn draw_post_overlays(
     app: &mut App,
     frame: &mut Frame<'_>,
-    area: Rect,
-    laid: Laid,
-    motion: Option<BlockMotion>,
-    (left, origin_y, scroll, pad): (f32, f32, f32, f32),
-    key: Key,
-    live: bool,
-    caret: Option<Point>,
-    mouse: (f32, f32),
-    bars: &[TableBarEntry],
+    input: PostOverlayInput<'_>,
 ) {
-    let _ = pad;
+    let PostOverlayInput {
+        area,
+        laid,
+        motion,
+        left,
+        origin_y,
+        scroll,
+        pad,
+        key,
+        live,
+        caret,
+        mouse,
+        bars,
+    } = input;
     let p = &app.palette.clone();
     let search = &app.bars.search;
     if live
@@ -144,8 +163,14 @@ pub(super) fn draw_post_overlays(
     draw_table_scrollbar(app, frame, chosen, area);
     draw_table_col_resize_guide(app, frame, area);
     if live {
-        draw_table_controls(app, frame, area, mouse);
-        super::table_drag::draw_floating_card(app, frame, area, left, origin_y);
+        for (rect, handle) in draw_table_controls(app, frame, area, mouse) {
+            app.hits.push_control(rect, handle);
+        }
+        if let Some(card_rect) =
+            super::table_drag::draw_floating_card(app, frame, area, left, origin_y)
+        {
+            app.preview.markdown.table_drag_fx.card_rect = card_rect;
+        }
     } else {
         app.preview.markdown.table_drag_fx.card_rect = None;
     }
@@ -161,9 +186,21 @@ pub(super) fn draw_post_overlays(
         frame.rect_clipped(bar, p.accent.alpha(0.7), 1.0, area);
     }
     draw_source_numbers(app, frame, area);
-    block_handles::draw_overlays(app, frame, area, left, origin_y);
+    if app.markdown_live() {
+        app.preview.markdown.blocks.fx.card_rect =
+            block_handles::draw_overlays(app, frame, area, left, origin_y);
+    }
     draw_broken_links(app, frame, area);
-    toolbar::draw_selection_toolbar(app, frame, area);
+    match toolbar::draw_selection_toolbar(app, frame, area) {
+        toolbar::SelectionToolbarOutput::Cleared => {
+            app.preview.markdown.toolbar = None;
+            app.preview.markdown.toolbar_left = None;
+        }
+        toolbar::SelectionToolbarOutput::Hidden => {}
+        toolbar::SelectionToolbarOutput::Drawn(hits) => {
+            app.hits.selection_bar = hits;
+        }
+    }
     math_preview::draw_inline_math_preview(app, frame, area, (left, origin_y, key.base));
     super::seamless_popover::draw_seamless_popovers(app, frame, area);
 

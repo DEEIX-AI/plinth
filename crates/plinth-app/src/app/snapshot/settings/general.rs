@@ -89,6 +89,12 @@ fn about_shows_build_and_product_links_and_keeps_diagnostics_searchable() {
             about.part_at(winc.x + winc.w / 2.0, winc.y + winc.h / 2.0),
             Some(SettingsPart::About(crate::layout::AboutAction::Winc))
         );
+        let body = about.body;
+        paint(&mut app);
+        let about = app.settings_layout().about_layout.unwrap();
+        assert_same_hits(body, 2.0, &app.hits.settings_parts, |x, y| {
+            about.part_at(x, y)
+        });
         assert_eq!(Setting::CopyDiagnostics.page(), Some(SettingsPage::General));
         assert!(Setting::found("诊断", app.settings_modules()).contains(&Setting::CopyDiagnostics));
         assert!(
@@ -693,4 +699,136 @@ fn settings_nav_reaches_last_section_and_toggles_tree_independently() {
     assert!(app.popup().is_some());
     assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Text);
     app.overlays.context_menu = None;
+}
+
+#[test]
+fn settings_cpui_hitmap_matches_layout_part_at_on_standard_page() {
+    let mut app = blank_app(false);
+    app.open_settings_page(Some(SettingsPage::Editor));
+    paint(&mut app);
+    let layout = app.settings_layout();
+    assert!(
+        !app.hits.settings_parts.is_empty(),
+        "expected standard settings page widgets to record cpui HitMap entries"
+    );
+    assert_eq!(
+        app.hits
+            .settings_parts
+            .at(
+                layout.close.x + layout.close.w * 0.5,
+                layout.close.y + layout.close.h * 0.5
+            )
+            .copied(),
+        Some(SettingsPart::Close)
+    );
+    let mut y = layout.card.y;
+    while y <= layout.card.bottom() {
+        let mut x = layout.card.x;
+        while x <= layout.card.right() {
+            let from_hitmap = app.hits.settings_parts.at(x, y).copied();
+            if let Some(part) = from_hitmap {
+                let from_layout = layout.part_at(x, y);
+                let expected = match part {
+                    SettingsPart::Decrease(s) if app.setting_value(s).1 => None,
+                    SettingsPart::Increase(s) if app.setting_value(s).2 => None,
+                    other => Some(other),
+                };
+                assert_eq!(from_layout, expected, "mismatch at ({x}, {y})");
+            }
+            x += 4.0;
+        }
+        y += 4.0;
+    }
+}
+
+#[test]
+fn command_setting_hits_as_field_on_default_pages() {
+    let mut app = blank_app(false);
+    app.open_settings_page(Some(SettingsPage::General));
+    app.settings_scroll_setting_into_view(Setting::NetworkProxy);
+    paint(&mut app);
+    let row = app
+        .settings_layout()
+        .row(Setting::NetworkProxy)
+        .copied()
+        .expect("NetworkProxy row on General settings page");
+    let cx = row.control.x + row.control.w * 0.5;
+    let cy = row.control.y + row.control.h * 0.5;
+    assert_eq!(
+        app.hits.settings_parts.at(cx, cy).copied(),
+        Some(SettingsPart::Field(Setting::NetworkProxy)),
+        "NetworkProxy HitMap entry"
+    );
+    assert_eq!(
+        app.settings_part_at(cx, cy),
+        Some(SettingsPart::Field(Setting::NetworkProxy)),
+        "NetworkProxy settings_part_at"
+    );
+}
+
+#[test]
+fn font_filter_popover_hit_parity_dismisses_outside_panel() {
+    let mut app = blank_app(false);
+    app.config.ui_animations = Some(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(720.0, 618.0, SCALE);
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    app.open_font_subpage(Setting::BodyFont);
+    if app.active_font_chain().is_empty() {
+        let first = plinth_render::installed_fonts()
+            .iter()
+            .position(|f| f.latin && plinth_theme::is_safe_font_family(&f.name))
+            .expect("at least one safe font in catalog");
+        app.font_subpage_toggle_family(first);
+    }
+    paint(&mut app);
+    click_part(&mut app, SettingsPart::FontFilters);
+    paint(&mut app);
+
+    let full_layout = app.settings_layout();
+    let sub = full_layout
+        .font_subpage_layout
+        .as_ref()
+        .expect("font subpage layout");
+    let panel = sub.panel.as_ref().expect("filter popover open");
+    assert!(
+        !sub.chain_rows.is_empty(),
+        "expected non-empty font chain so reset button is laid out"
+    );
+
+    let rx = sub.reset_button.x + sub.reset_button.w * 0.5;
+    let ry = sub.reset_button.y + sub.reset_button.h * 0.5;
+    assert!(
+        !panel.rect.contains(rx, ry),
+        "reset button should lie outside filter popover"
+    );
+    assert_eq!(
+        app.hits.settings_parts.at(rx, ry).copied(),
+        None,
+        "reset button hit should be suppressed while filter popover is open"
+    );
+    assert_eq!(
+        app.settings_part_at(rx, ry),
+        Some(SettingsPart::FontFilters),
+        "clicking over reset button outside panel should dismiss filter popover"
+    );
+
+    let mut y = sub.body.y;
+    while y <= sub.body.bottom() {
+        let mut x = sub.body.x;
+        while x <= sub.body.right() {
+            assert_eq!(
+                app.settings_part_at(x, y),
+                full_layout.part_at(x, y),
+                "font popover mismatch at ({x}, {y})"
+            );
+            x += 4.0;
+        }
+        y += 4.0;
+    }
 }

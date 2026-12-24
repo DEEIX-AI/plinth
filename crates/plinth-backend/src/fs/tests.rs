@@ -43,7 +43,7 @@ fn local_files_report_the_same_information_as_the_standard_library() {
     assert!(!is_absent(&io::Error::from(io::ErrorKind::Unsupported)));
 
     // 批量取信息：结果与路径的顺序一一对应，各项互不影响。
-    let found = metadata_many(&[file.clone(), missing, dir.clone()]);
+    let found = metadata_many(&[file, missing, dir.clone()]);
     assert_eq!(found.len(), 3);
     assert!(found[0].as_ref().is_ok_and(Metadata::is_file));
     assert!(found[1].as_ref().is_err_and(is_absent));

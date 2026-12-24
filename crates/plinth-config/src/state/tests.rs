@@ -264,7 +264,7 @@ fn recorded_workspace_for_picks_deepest_existing_workspace() {
 
     let canon = |p: &Path| crate::files::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let state = State {
-        notebook_workspaces: vec![parent_ws.clone(), nested_ws.clone(), missing_ws.clone()],
+        notebook_workspaces: vec![parent_ws.clone(), nested_ws.clone(), missing_ws],
         recent: vec![recent_ws.clone()],
         ..State::default()
     };

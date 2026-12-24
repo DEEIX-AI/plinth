@@ -45,10 +45,10 @@ fn grabbing_a_variable_height_search_thumb_keeps_the_visible_result_still() {
     app.on_mouse_down(MouseButton::Left);
     assert!(matches!(
         app.pointer.drag,
-        Drag::Scrollbar {
+        Drag::Editor(EditorDrag::Scrollbar {
             bar: Scrollbar::Panel,
             ..
-        }
+        })
     ));
     assert!((app.panels.global.scroll - before).abs() < 0.01);
     app.on_mouse_move(x, list.bottom());
@@ -91,7 +91,10 @@ fn global_search_finds_opens_and_replaces() {
     // 点击侧栏顶部的「搜索」：侧栏切换为搜索面板，焦点在查找输入框，文件树高度变为 0。
     let (search_tab, _) = app.sidebar_tabs()[1];
     app.on_mouse_move(search_tab.x + 4.0, search_tab.y + 4.0);
-    assert_eq!(app.pointer.hover, Hover::ViewTab(SidebarView::Search));
+    assert_eq!(
+        app.pointer.hover,
+        Hover::Sidebar(SidebarHover::ViewTab(SidebarView::Search))
+    );
     app.on_mouse_down(MouseButton::Left);
     assert_eq!(app.panels.sidebar.view, SidebarView::Search);
     assert_eq!(app.focus, Focus::GlobalQuery);
@@ -132,7 +135,10 @@ fn global_search_finds_opens_and_replaces() {
         .unwrap();
     let row = app.result_row_rect(index);
     app.on_mouse_move(row.x + 60.0, row.y + 10.0);
-    assert_eq!(app.pointer.hover, Hover::Result(index));
+    assert_eq!(
+        app.pointer.hover,
+        Hover::Sidebar(SidebarHover::Result(index))
+    );
     app.on_mouse_down(MouseButton::Left);
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.name(), "config.rs");
@@ -158,7 +164,10 @@ fn global_search_finds_opens_and_replaces() {
     paint(&mut app);
     let (_, dismiss) = row_actions(cargo, false);
     app.on_mouse_move(dismiss.x + 4.0, dismiss.y + 4.0);
-    assert_eq!(app.pointer.hover, Hover::RowAction(0, RowAction::Dismiss));
+    assert_eq!(
+        app.pointer.hover,
+        Hover::Sidebar(SidebarHover::RowAction(0, RowAction::Dismiss))
+    );
     app.on_mouse_down(MouseButton::Left);
     assert_eq!(app.panels.global.engine.results.len(), 2);
 

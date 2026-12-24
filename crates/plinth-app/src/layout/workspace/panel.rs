@@ -122,6 +122,12 @@ pub struct PanelParts {
     pub results: Rect,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PanelStyle {
+    Classic,
+    Notebook,
+}
+
 impl PanelParts {
     /// 计算搜索面板各部件的位置。
     ///
@@ -137,7 +143,14 @@ impl PanelParts {
         summary: bool,
         heights: (f32, f32),
     ) -> PanelParts {
-        Self::build(panel, replace_shown, details_shown, summary, heights, false)
+        Self::build(
+            panel,
+            replace_shown,
+            details_shown,
+            summary,
+            heights,
+            PanelStyle::Classic,
+        )
     }
 
     pub(crate) fn notebook(
@@ -147,7 +160,14 @@ impl PanelParts {
         summary: bool,
         heights: (f32, f32),
     ) -> PanelParts {
-        Self::build(panel, replace_shown, details_shown, summary, heights, true)
+        Self::build(
+            panel,
+            replace_shown,
+            details_shown,
+            summary,
+            heights,
+            PanelStyle::Notebook,
+        )
     }
 
     fn build(
@@ -156,8 +176,9 @@ impl PanelParts {
         details_shown: f32,
         summary: bool,
         heights: (f32, f32),
-        notebook: bool,
+        style: PanelStyle,
     ) -> PanelParts {
+        let notebook = style == PanelStyle::Notebook;
         let heading = Rect::new(panel.x, panel.y, panel.w, SIDEBAR_HEADER);
         let right = heading.right() - 8.0;
         let mut y = if notebook {

@@ -31,7 +31,7 @@ fn preview_reuses_opaque_paper_without_changing_pixels() {
             let mut base = original.base;
             base.editor_bg = color;
             app.palette =
-                crate::theme::Palette::resolve(base, app.theme_variant(), &app.active_theme.layout);
+                crate::theme::Palette::resolve(base, app.theme_variant(), &app.theme.active.layout);
             let mut draw = |reference: bool| {
                 app.declare_base(&mut renderer);
                 renderer.draw(|frame| {

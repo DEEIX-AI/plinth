@@ -244,7 +244,7 @@ pub fn first_line_indent_label(chars: u8) -> String {
     if chars == 0 {
         t!("settings-first-line-indent-off").to_owned()
     } else {
-        t!("settings-first-line-indent-chars", count = chars).to_owned()
+        t!("settings-first-line-indent-chars", count = chars)
     }
 }
 
@@ -296,9 +296,63 @@ impl QuickFont {
     }
 }
 
+/// Desktop-only setting entries grouped under [`Setting::Desktop`].
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    not(feature = "experimental-modules"),
+    allow(
+        dead_code,
+        reason = "called only when experimental-modules or resource-extensions is enabled"
+    )
+)]
+pub enum DesktopSetting {
+    /// Create a managed workspace under the Plinth data directory with `Welcome.md`.
+    WorkspaceNewManaged,
+    /// Create or open the Plinth folder in iCloud Drive.
+    SyncAddICloudFolder,
+    /// Pick a local or cloud-drive folder to add to the recent list.
+    SyncAddFolder,
+    /// Sync the active workspace now (Git or E2EE object storage).
+    SyncNow,
+    /// Open the configuration file for Git/S3/WebDAV/GitHub E2EE sync profiles.
+    SyncProfilesFile,
+    /// Open or edit the export presets file (`export-presets.json`).
+    ExportPresetsFile,
+    /// External Pandoc executable path.
+    ExportPandocPath,
+    /// Open the user themes directory.
+    ThemesDirectory,
+    /// Install a theme package from disk.
+    InstallTheme,
+    /// Open the discarded-drafts recovery folder.
+    DiscardedDraftsFolder,
+    /// Open the local file recovery folder.
+    FileRecoveryFolder,
+    /// Open the local sync recovery folder.
+    SyncRecoveryFolder,
+    /// Review and clean stale recovery copies.
+    CleanRecoveryCopies,
+    /// Install or uninstall the `plinth` CLI command on `PATH`.
+    ShellCommand,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl From<DesktopSetting> for Setting {
+    fn from(setting: DesktopSetting) -> Self {
+        Self::Desktop(setting)
+    }
+}
+
 /// 一个设置项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(not(feature = "experimental-modules"), allow(dead_code))]
+#[cfg_attr(
+    not(feature = "experimental-modules"),
+    allow(
+        dead_code,
+        reason = "called only when experimental-modules or resource-extensions is enabled"
+    )
+)]
 pub enum Setting {
     #[default]
     Language,
@@ -358,21 +412,9 @@ pub enum Setting {
     ImageFolder,
     ImageName,
     MarkdownDropFileAction,
-    /// 在 Plinth 数据目录下新建独立托管工作区并自动生成 `Welcome.md`。
+    /// Desktop-only settings entries.
     #[cfg(not(target_arch = "wasm32"))]
-    WorkspaceNewManaged,
-    /// 一键创建或打开 iCloud 云盘中的 Plinth 常用目录。
-    #[cfg(not(target_arch = "wasm32"))]
-    SyncAddICloudFolder,
-    /// 通过系统面板将本机或云盘文件夹加入常用列表。
-    #[cfg(not(target_arch = "wasm32"))]
-    SyncAddFolder,
-    /// 立即同步当前工作区（执行 Git 提交/推送或 E2EE 对象存储同步）。
-    #[cfg(not(target_arch = "wasm32"))]
-    SyncNow,
-    /// 打开用于配置 Git/S3/WebDAV/GitHub E2EE 同步通道的配置文件。
-    #[cfg(not(target_arch = "wasm32"))]
-    SyncProfilesFile,
+    Desktop(DesktopSetting),
     /// 磁盘与云端产生差异时的默认冲突处理策略。
     SyncConflictPolicy,
     WorkspaceConfig,
@@ -382,18 +424,12 @@ pub enum Setting {
     ImportOpenAfter,
     /// 当前启用的导出预设方案。
     ExportPreset,
-    /// 打开或编辑导出预设配置文件（`export-presets.json`）。
-    #[cfg(not(target_arch = "wasm32"))]
-    ExportPresetsFile,
     /// 默认导出 PDF 纸张尺寸。
     ExportPdfPageSize,
     /// 导出 HTML 时内联样式与图片。
     ExportHtmlInlineAssets,
     /// 导出标准 Markdown 时对 YAML Front Matter 的处理。
     ExportMarkdownFrontMatter,
-    /// 外部 Pandoc 可执行文件路径。
-    #[cfg(not(target_arch = "wasm32"))]
-    ExportPandocPath,
     /// 外观（自动、浅色、深色）。
     Theme,
     /// 浅色外观使用的主题。
@@ -419,12 +455,6 @@ pub enum Setting {
     AdvancedSettings,
     /// 打开全细粒度主题工作室二级页面。
     ThemeStudio,
-    /// 打开用户主题目录。
-    #[cfg(not(target_arch = "wasm32"))]
-    ThemesDirectory,
-    /// 从本机安装主题包。
-    #[cfg(not(target_arch = "wasm32"))]
-    InstallTheme,
     /// 从内置推荐中选择本机字体或按需下载。
     QuickFont(QuickFont),
     /// 界面字体（侧栏、标签页与菜单）。
@@ -459,18 +489,6 @@ pub enum Setting {
     SaveOnSwitch,
     /// 只读写单个布尔配置的文件开关。带额外副作用的选项单独处理。
     FileSwitch(FileSwitch),
-    /// 打开放弃（不保存）草稿的临时恢复目录。
-    #[cfg(not(target_arch = "wasm32"))]
-    DiscardedDraftsFolder,
-    /// 打开本机文件恢复目录。
-    #[cfg(not(target_arch = "wasm32"))]
-    FileRecoveryFolder,
-    /// 打开本机同步恢复目录。
-    #[cfg(not(target_arch = "wasm32"))]
-    SyncRecoveryFolder,
-    /// 预览并清理有较新副本的旧版本。
-    #[cfg(not(target_arch = "wasm32"))]
-    CleanRecoveryCopies,
     /// 新建文档默认使用的换行符风格。
     DefaultLineEnding,
     /// 启动行为（打开新文件、恢复文件夹、恢复文件和文件夹）。
@@ -515,9 +533,6 @@ pub enum Setting {
     NetworkProxy,
     /// 重置所有确认弹窗的「不再询问」记录。
     ResetWarnings,
-    /// 将 `plinth` 命令行工具安装到系统 PATH 或卸载。
-    #[cfg(not(target_arch = "wasm32"))]
-    ShellCommand,
     /// 打开 macOS 系统设置管理「访达」服务菜单入口。
     FinderService,
     /// 「关于」页的版本号，只读。

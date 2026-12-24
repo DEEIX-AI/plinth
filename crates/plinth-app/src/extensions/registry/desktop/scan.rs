@@ -1,6 +1,9 @@
 //! Discover installed packages. Validate all resources before contributing them.
 //! JSON labels are resolved later, after the active UI language has been selected.
-use super::*;
+use std::path::Path;
+
+use super::super::*;
+use super::PendingPlugin;
 use plinth_ext::{LoadedExtension, Manifest, TargetOs};
 
 impl ExtensionRegistry {

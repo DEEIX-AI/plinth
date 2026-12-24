@@ -130,7 +130,7 @@ impl App {
         !self.dragging()
             && !self
                 .hits
-                .suggest_card
+                .suggest_card()
                 .is_some_and(|r| r.contains(self.pointer.mouse.0, self.pointer.mouse.1))
             && self.motion_on(plinth_config::Motion::ScrollBounce)
     }

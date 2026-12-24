@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::sync::Weak;
 
 use super::*;
+use crate::app::BackgroundJob;
 use crate::app::preview::images::Raster;
 use plinth_preview::links::wiki_embed_name;
 
@@ -657,7 +658,10 @@ impl ImagePool {
     }
 
     /// 供全屏图片查看器读取已缓存的尺寸、源图和首份已绘制像素。
-    #[allow(clippy::type_complexity)]
+    #[allow(
+        clippy::type_complexity,
+        reason = "complex generic return type kept as-is for now"
+    )]
     pub(crate) fn snapshot_for_viewer(
         &self,
         path: &Path,
@@ -821,7 +825,7 @@ impl App {
             if sender.send(Done::Loaded(path, scope, probe())).is_ok()
                 && let Some(proxy) = proxy
             {
-                let _ = proxy.send_event(UserEvent::ImageReady);
+                let _ = proxy.send_event(BackgroundJob::ImageReady.into());
             }
         };
         // 网络图片由 `curl` 下载，最长等待 `REMOTE_TIMEOUT`；
@@ -987,7 +991,7 @@ impl App {
             if sender.send(done).is_ok()
                 && let Some(proxy) = proxy
             {
-                let _ = proxy.send_event(UserEvent::ImageReady);
+                let _ = proxy.send_event(BackgroundJob::ImageReady.into());
             }
         };
         // 重新读取网址的图片可能要再次下载，与首次读取相同，在单独的线程上等待。
@@ -1394,14 +1398,6 @@ fn collect_inline_images(
 /// 网址图片的下载缓存目录，文件名为网址的哈希。
 const REMOTE_CACHE: &str = "plinth-markdown-images";
 
-/// 下载一张图片的最长等待时间（秒）。
-#[cfg(not(target_arch = "wasm32"))]
-const REMOTE_TIMEOUT_SECS: u64 = 20;
-
-/// 单张图片的最大下载大小（字节，20 MB）。
-#[cfg(not(target_arch = "wasm32"))]
-const REMOTE_MAX_BYTES: u64 = 20_000_000;
-
 /// 探测远端下载图片是否为 SVG 时检查的前缀长度（字节）。
 const SVG_SNIFF_BYTES: usize = 4096;
 
@@ -1543,15 +1539,6 @@ pub(crate) fn image_path(doc: Option<&Path>, url: &str, remote: bool) -> Option<
     local_target(doc, url)
 }
 
-/// 缓存图片的最长未使用时间（30 天），超过时删除。
-#[cfg(not(target_arch = "wasm32"))]
-pub(in crate::app) const CACHE_AGE: std::time::Duration =
-    std::time::Duration::from_secs(30 * 24 * 3600);
-
-/// 缓存目录占用的磁盘上限（字节），200 MB。
-#[cfg(not(target_arch = "wasm32"))]
-const CACHE_MAX: u64 = 200 * 1024 * 1024;
-
 struct RemoteRequest {
     url: String,
     scope: Weak<()>,
@@ -1561,125 +1548,164 @@ impl RemoteRequest {
     /// Reuse a cache entry only if the caller can actually read it. A stale error
     /// page or truncated raster gets one fresh attempt, including at decode time.
     fn read<T>(&self, path: &Path, read: impl Fn(&Path) -> Result<T, String>) -> Result<T, String> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (&self.url, &self.scope, path, read);
-            Err("remote images unavailable in web preview".to_owned())
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let check = || {
-                (self.scope.strong_count() > 0)
-                    .then_some(())
-                    .ok_or_else(|| t!("preview-markdown-download-failed").to_owned())
-            };
-            check()?;
-            cached_remote_image(
-                path,
-                |file| {
-                    check()?;
-                    read(file)
-                },
-                |part| {
-                    check()?;
-                    crate::web::fetch_public_to_file(
-                        &self.url,
-                        part,
-                        REMOTE_MAX_BYTES,
-                        std::time::Duration::from_secs(REMOTE_TIMEOUT_SECS),
-                    )
-                    .map_err(|_| t!("preview-markdown-download-failed").to_owned())
-                },
-            )
-        }
+        remote_cache::read(self, path, read)
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "Only the private local image cache is accessed"
-)]
-fn cached_remote_image<T>(
-    path: &Path,
-    read: impl Fn(&Path) -> Result<T, String>,
-    fetch: impl FnOnce(&Path) -> Result<(), String>,
-) -> Result<T, String> {
-    let dir = path
-        .parent()
-        .ok_or(t!("preview-markdown-cache-folder-invalid"))?;
-    plinth_config::files::ensure_private_dir(dir).map_err(|e| e.to_string())?;
-    static CLEANED: std::sync::Once = std::sync::Once::new();
-    CLEANED.call_once(|| clean_cache(dir, web_time::SystemTime::now()));
-    if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() <= REMOTE_MAX_BYTES)
-        && let Ok(value) = read(path)
-    {
-        if let Ok(file) = std::fs::File::options().write(true).open(path) {
-            let _ = file.set_modified(std::time::SystemTime::now());
-        }
-        return Ok(value);
-    }
-    static PART_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let seq = PART_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let part = path.with_extension(format!("part{}-{seq}", std::process::id()));
-    // fetch_public_to_file creates its own file exclusively and owns cleanup
-    // until success. Never remove another request's partial file on failure.
-    fetch(&part)?;
-    let result = read(&part).and_then(|value| {
-        plinth_config::files::replace_file(&part, path).map_err(|e| e.to_string())?;
-        Ok(value)
-    });
-    if result.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    result
-}
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(in crate::app) use remote_cache::{CACHE_AGE, clean_cache};
 
-/// 删除 `dir` 中超过 [`CACHE_AGE`] 未使用的图片，以及超过一小时未下载完成的临时文件；
-/// 剩余文件超过 [`CACHE_MAX`] 时从最久未使用的开始删除。
 #[cfg(not(target_arch = "wasm32"))]
-#[allow(clippy::disallowed_methods, reason = "只访问本机：图片缓存在本机")]
-pub(in crate::app) fn clean_cache(dir: &Path, now: web_time::SystemTime) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut kept = Vec::new();
-    for entry in entries.flatten() {
-        let Ok(meta) = entry.metadata() else { continue };
-        if !meta.is_file() {
-            continue;
-        }
-        let path = entry.path();
-        let age = meta
-            .modified()
-            .ok()
-            .and_then(|t| now.duration_since(t).ok())
-            .unwrap_or_default();
-        let partial = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.starts_with("part"));
-        let stale = if partial {
-            age > std::time::Duration::from_secs(3600)
-        } else {
-            age > CACHE_AGE
+mod remote_cache {
+    use super::RemoteRequest;
+    use plinth_i18n::t;
+    use std::path::Path;
+
+    /// 下载一张图片的最长等待时间（秒）。
+    const REMOTE_TIMEOUT_SECS: u64 = 20;
+
+    /// 单张图片的最大下载大小（字节，20 MB）。
+    const REMOTE_MAX_BYTES: u64 = 20_000_000;
+
+    /// 缓存图片的最长未使用时间（30 天），超过时删除。
+    pub(in crate::app) const CACHE_AGE: std::time::Duration =
+        std::time::Duration::from_secs(30 * 24 * 3600);
+
+    /// 缓存目录占用的磁盘上限（字节），200 MB。
+    const CACHE_MAX: u64 = 200 * 1024 * 1024;
+
+    pub(super) fn read<T>(
+        req: &RemoteRequest,
+        path: &Path,
+        read: impl Fn(&Path) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let check = || {
+            (req.scope.strong_count() > 0)
+                .then_some(())
+                .ok_or_else(|| t!("preview-markdown-download-failed").to_owned())
         };
-        if stale {
-            let _ = std::fs::remove_file(&path);
-        } else if !partial {
-            kept.push((age, meta.len(), path));
+        check()?;
+        cached_remote_image(
+            path,
+            |file| {
+                check()?;
+                read(file)
+            },
+            |part| {
+                check()?;
+                crate::web::fetch_public_to_file(
+                    &req.url,
+                    part,
+                    REMOTE_MAX_BYTES,
+                    std::time::Duration::from_secs(REMOTE_TIMEOUT_SECS),
+                )
+                .map_err(|_| t!("preview-markdown-download-failed").to_owned())
+            },
+        )
+    }
+
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "Only the private local image cache is accessed"
+    )]
+    pub(super) fn cached_remote_image<T>(
+        path: &Path,
+        read: impl Fn(&Path) -> Result<T, String>,
+        fetch: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<T, String> {
+        let dir = path
+            .parent()
+            .ok_or(t!("preview-markdown-cache-folder-invalid"))?;
+        plinth_config::files::ensure_private_dir(dir).map_err(|e| e.to_string())?;
+        static CLEANED: std::sync::Once = std::sync::Once::new();
+        CLEANED.call_once(|| clean_cache(dir, web_time::SystemTime::now()));
+        if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() <= REMOTE_MAX_BYTES)
+            && let Ok(value) = read(path)
+        {
+            if let Ok(file) = std::fs::File::options().write(true).open(path) {
+                let _ = file.set_modified(std::time::SystemTime::now());
+            }
+            return Ok(value);
+        }
+        static PART_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = PART_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let part = path.with_extension(format!("part{}-{seq}", std::process::id()));
+        // fetch_public_to_file creates its own file exclusively and owns cleanup
+        // until success. Never remove another request's partial file on failure.
+        fetch(&part)?;
+        let result = read(&part).and_then(|value| {
+            plinth_config::files::replace_file(&part, path).map_err(|e| e.to_string())?;
+            Ok(value)
+        });
+        if result.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        result
+    }
+
+    /// 删除 `dir` 中超过 [`CACHE_AGE`] 未使用的图片，以及超过一小时未下载完成的临时文件；
+    /// 剩余文件超过 [`CACHE_MAX`] 时从最久未使用的开始删除。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "local-only: image cache lives on the local machine"
+    )]
+    pub(in crate::app) fn clean_cache(dir: &Path, now: web_time::SystemTime) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut kept = Vec::new();
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            if !meta.is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let age = meta
+                .modified()
+                .ok()
+                .and_then(|t| now.duration_since(t).ok())
+                .unwrap_or_default();
+            let partial = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.starts_with("part"));
+            let stale = if partial {
+                age > std::time::Duration::from_secs(3600)
+            } else {
+                age > CACHE_AGE
+            };
+            if stale {
+                let _ = std::fs::remove_file(&path);
+            } else if !partial {
+                kept.push((age, meta.len(), path));
+            }
+        }
+        let mut total: u64 = kept.iter().map(|k| k.1).sum();
+        // 最久未使用的排在前面。
+        kept.sort_by_key(|k| std::cmp::Reverse(k.0));
+        for (_, len, path) in kept {
+            if total <= CACHE_MAX {
+                break;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                total -= len;
+            }
         }
     }
-    let mut total: u64 = kept.iter().map(|k| k.1).sum();
-    // 最久未使用的排在前面。
-    kept.sort_by_key(|k| std::cmp::Reverse(k.0));
-    for (_, len, path) in kept {
-        if total <= CACHE_MAX {
-            break;
-        }
-        if std::fs::remove_file(&path).is_ok() {
-            total -= len;
-        }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod remote_cache {
+    use super::RemoteRequest;
+    use std::path::Path;
+
+    pub(super) fn read<T>(
+        req: &RemoteRequest,
+        path: &Path,
+        read: impl Fn(&Path) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _ = (&req.url, &req.scope, path, read);
+        Err("remote images unavailable in web preview".to_owned())
     }
 }
 
@@ -1730,7 +1756,10 @@ fn probe_downloaded(path: &Path) -> Result<LoadedImage, String> {
 /// 读取下载的图片：内容为 SVG（徽章多为 SVG）时按 SVG 读取，否则按位图读取。
 ///
 /// SVG 中的文字（徽章上的字）用系统字体绘制，与直接预览 SVG 文件时相同。
-#[allow(clippy::disallowed_methods, reason = "只访问本机：图片缓存在本机")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "local-only: image cache lives on the local machine"
+)]
 pub(super) fn load_downloaded(path: &Path) -> Result<Picture, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     if looks_like_svg(&bytes) {
@@ -1829,6 +1858,7 @@ mod cache_tests {
         let invalid = b"<html>temporarily unavailable</html>";
         std::fs::write(&path, invalid).unwrap();
         let png = plinth_editor::paste::encode_png(2, 3, &[84; 24]).unwrap();
+        use super::remote_cache::cached_remote_image;
         let loaded = cached_remote_image(&path, probe_downloaded, |part| {
             std::fs::write(part, &png).unwrap();
             Ok(())

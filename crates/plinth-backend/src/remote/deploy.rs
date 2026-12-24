@@ -763,7 +763,7 @@ fn abandon(child: &mut Child) {
 /// 强制结束以 `child` 为组长的进程组。
 // 本函数只有对 `libc::kill` 的一次调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
 #[cfg(unix)]
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "calls native platform filesystem FFI")]
 pub(super) fn kill_group(child: &Child) {
     if let Ok(group) = i32::try_from(child.id()) {
         // SAFETY: `child` 尚未被回收，其进程号不会被其他进程占用；它是自己进程组的组长，负的

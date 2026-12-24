@@ -7,7 +7,7 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：读取本机 git 可执行文件的导入表"
+    reason = "local-only: reads imports of the local git executable"
 )]
 
 use std::ffi::OsStr;

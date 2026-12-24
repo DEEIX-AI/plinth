@@ -15,11 +15,13 @@ use crate::layout::{KeysLayout, SettingsPart, settings_thumb};
 /// 绘制「快捷键」页，返回搜索框内光标的矩形（供输入法候选框定位）。
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
     let keys = app.keys_layout_for(layout);
-    let caret = draw_header_controls(app, frame, &keys);
+    let mut parts = plinth_cpui::HitMap::new();
+    let mut query = std::mem::take(&mut app.settings.keys_query);
+    let caret = draw_header_controls(app, frame, &keys, &mut query, &mut parts);
+    app.settings.keys_query = query;
     let page = SettingsPage::Keys as u64;
     let shown = (keys.max_scroll() > 0.0).then_some(keys.list);
     let look = app.scrollbar_look(ScrollArea::Settings, page, app.settings.scroll, shown);
-    let mut parts = Vec::new();
     frame.within(keys.list, |frame| {
         draw_list(app, frame, &keys, look, &mut parts)
     });
@@ -28,18 +30,27 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout
 }
 
 /// 绘制标题行中的「恢复全部默认」与搜索框，返回搜索框内光标的矩形。
-fn draw_header_controls(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout) -> Option<Rect> {
+fn draw_header_controls(
+    app: &App,
+    frame: &mut Frame<'_>,
+    keys: &KeysLayout,
+    field: &mut TextField,
+    parts: &mut plinth_cpui::HitMap<SettingsPart>,
+) -> Option<Rect> {
     if let Some(reset_all) = keys.header.reset_all {
-        super::widgets::button_sized(
+        parts.merge(super::widgets::button_sized(
             app,
             frame,
             reset_all,
-            t!("settings-keys-reset-all"),
-            app.fonts.ui_small,
-            ButtonRole::Normal,
-            true,
+            super::widgets::ButtonStyle {
+                label: t!("settings-keys-reset-all"),
+                font_size: app.fonts.ui_small,
+                role: ButtonRole::Normal,
+                enabled: true,
+                action: Some(SettingsPart::KeyResetAll),
+            },
             reset_all,
-        );
+        ));
     }
 
     let search = keys.header.search;
@@ -52,11 +63,10 @@ fn draw_header_controls(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout)
     } else {
         t!("settings-keys-search")
     };
-    let mut field = std::mem::take(&mut app.settings.keys_query);
     let caret = super::widgets::search_field(
         app,
         frame,
-        &mut field,
+        field,
         super::widgets::SearchField {
             palette: &app.palette,
             rect: search,
@@ -66,7 +76,6 @@ fn draw_header_controls(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout)
             trailing_limit: record.x - 4.0,
         },
     );
-    app.settings.keys_query = field;
 
     let p = &app.palette;
     let hovered = super::widgets::hovered_rect(app, record, record, None);
@@ -88,7 +97,7 @@ fn draw_list(
     frame: &mut Frame<'_>,
     keys: &KeysLayout,
     look: ThumbLook,
-    parts: &mut Vec<(Rect, SettingsPart)>,
+    parts: &mut plinth_cpui::HitMap<SettingsPart>,
 ) {
     let p = &app.palette;
     let list = keys.list;
@@ -150,12 +159,23 @@ fn draw_list(
             frame.rect_clipped(dot, p.accent, 2.0, list);
 
             let reset = draw_reset_link(app, frame, top, capsule.x - 8.0, list);
-            parts.push((reset, SettingsPart::KeyReset(action)));
+            parts.push(reset, SettingsPart::KeyReset(action));
             left_limit = reset.x - 10.0;
         }
 
         draw_name(app, frame, top, action, note, left_limit, list);
-        draw_capsule(app, frame, capsule, row, active_edit, hovered, list, parts);
+        draw_capsule(
+            app,
+            frame,
+            capsule,
+            CapsuleState {
+                row,
+                edit: active_edit,
+                row_hovered: hovered,
+            },
+            list,
+            parts,
+        );
 
         if let Some(edit) = active_edit
             && edit.pending.is_some()
@@ -241,18 +261,26 @@ fn draw_name(
     }
 }
 
+struct CapsuleState<'a> {
+    row: &'a crate::keymap::Row,
+    edit: Option<&'a crate::app::KeyEdit>,
+    row_hovered: bool,
+}
+
 /// 绘制右侧等宽快捷键胶囊（正常已绑定 / 未设置 / 正在录制 / 等待确认）。
-#[allow(clippy::too_many_arguments)]
 fn draw_capsule(
     app: &App,
     frame: &mut Frame<'_>,
     capsule: Rect,
-    row: &crate::keymap::Row,
-    edit: Option<&crate::app::KeyEdit>,
-    row_hovered: bool,
+    state: CapsuleState<'_>,
     clip: Rect,
-    parts: &mut Vec<(Rect, SettingsPart)>,
+    parts: &mut plinth_cpui::HitMap<SettingsPart>,
 ) {
+    let CapsuleState {
+        row,
+        edit,
+        row_hovered,
+    } = state;
     let p = &app.palette;
     let size = app.fonts.ui_small;
     let r = KEYS_CAPSULE_RADIUS;
@@ -291,7 +319,7 @@ fn draw_capsule(
             }
             let icon_color = if clear_hovered { p.text } else { p.text_dim };
             icons::close(frame, center(clear), 6.5, icon_color, clip);
-            parts.push((clear, SettingsPart::KeyClear));
+            parts.push(clear, SettingsPart::KeyClear);
             Rect::new(
                 capsule.x + 6.0,
                 capsule.y,
@@ -353,7 +381,7 @@ fn draw_warning_bar(
     rect: Rect,
     edit: &crate::app::KeyEdit,
     clip: Rect,
-    parts: &mut Vec<(Rect, SettingsPart)>,
+    parts: &mut plinth_cpui::HitMap<SettingsPart>,
 ) {
     let p = &app.palette;
     let size = app.fonts.ui_small;
@@ -378,8 +406,19 @@ fn draw_warning_bar(
     ] {
         let w = (frame.measure(FontKind::Ui, size, label) + 20.0).round();
         let button = Rect::new(right - w, y, w, KEYS_FIELD_H);
-        super::widgets::button_sized(app, frame, button, label, size, role, true, clip);
-        parts.push((button, part));
+        parts.merge(super::widgets::button_sized(
+            app,
+            frame,
+            button,
+            super::widgets::ButtonStyle {
+                label,
+                font_size: size,
+                role,
+                enabled: true,
+                action: Some(part),
+            },
+            clip,
+        ));
         right = button.x - 8.0;
     }
 

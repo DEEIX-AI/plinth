@@ -134,12 +134,12 @@ impl App {
             .is_some_and(|d| !self.draft_current(d))
         {
             self.plugin_runs.form = None;
-            if self
-                .overlays
-                .form_dialog
-                .as_ref()
-                .is_some_and(|d| matches!(d.kind, FormKind::Plugin { .. }))
-            {
+            if self.overlays.form_dialog.as_ref().is_some_and(|d| {
+                matches!(
+                    d.kind,
+                    FormKind::Desktop(crate::app::dialog::DesktopForm::Plugin { .. })
+                )
+            }) {
                 self.close_form_dialog();
             }
             self.flash(t!("plugin-stale"));
@@ -263,7 +263,7 @@ impl App {
                     draft.choices.push(v);
                 }
                 if !self.show_alert(&title, &detail, buttons, None, move |i, _| {
-                    Some(UserEvent::PluginChoice(n, i))
+                    Some(super::PluginEvent::Choice(n, i).into())
                 }) {
                     return;
                 }
@@ -283,11 +283,11 @@ impl App {
                     detail = draft.description.clone()
                 }
                 self.show_form_dialog(
-                    FormKind::Plugin {
+                    FormKind::Desktop(crate::app::dialog::DesktopForm::Plugin {
                         number: n,
                         title,
                         detail,
-                    },
+                    }),
                     TextField::with_text(&initial, false),
                     DialogPart::Branch,
                 );
@@ -311,7 +311,7 @@ impl App {
             &draft.summary(),
             buttons,
             None,
-            move |i, _| Some(UserEvent::PluginChoice(n, i)),
+            move |i, _| Some(super::PluginEvent::Choice(n, i).into()),
         ) {
             self.plugin_runs.form = Some(draft);
         }

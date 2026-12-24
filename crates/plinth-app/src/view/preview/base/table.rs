@@ -6,6 +6,7 @@ use plinth_preview::markdown::properties::Kind;
 use plinth_render::Stroke;
 
 use super::{GROUP_H, GroupHeader, draw_cell_content, draw_group_header, draw_vertical_scrollbar};
+use crate::app::PreviewHover;
 use crate::app::preview::base::Target;
 use crate::app::{App, Hover};
 use crate::layout::{drawn_scroll, hscrollbar_thumb};
@@ -107,12 +108,170 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
     let vis_sy = drawn_scroll(sy);
 
     // Sticky column header.
+    let header_out = draw_table_header(
+        app,
+        frame,
+        eval,
+        &TableHeaderSpec {
+            header,
+            table_body,
+            edges: &edges,
+            aligns: &aligns,
+            vis_sx,
+        },
+    );
+    app.preview.base.layout.hits.extend(header_out.hits);
+    app.preview
+        .base
+        .layout
+        .header_hits
+        .extend(header_out.header_hits);
+    // Push resize seams after all column headers so `.rev().find(...)` prioritizes seams over
+    // neighboring `ColumnHeader` cells.
+    app.preview.base.layout.hits.extend(header_out.resize_seams);
+
+    // Virtualized body rows & group headers.
+    let mut y = table_body.y - vis_sy;
+    let hover = app.pointer.hover;
+    let visible_row_w = total_w.max(table_body.w);
+
+    let mut layout = std::mem::take(&mut app.preview.base.layout);
+    for (g_idx, group) in eval.groups.iter().enumerate() {
+        let key = group.key.clone().unwrap_or_default();
+        let is_collapsed = eval.active_group.is_some() && collapsed.contains(&key);
+        if eval.active_group.is_some() {
+            let grow = Rect::new(table_body.x, y, table_body.w, GROUP_H);
+            if grow.bottom() > table_body.y && grow.y < table_body.bottom() {
+                frame.rect_clipped(grow, p.group_bg, 0.0, table_body);
+                draw_group_header(
+                    app,
+                    frame,
+                    grow,
+                    table_body,
+                    GroupHeader {
+                        index: g_idx,
+                        label: &group.label,
+                        count: group.rows.len(),
+                        collapsed: is_collapsed,
+                    },
+                    &mut layout.hits,
+                );
+                frame.rect_clipped(
+                    Rect::new(grow.x, grow.bottom() - 1.0, grow.w, 1.0),
+                    p.separator,
+                    0.0,
+                    table_body,
+                );
+            }
+            y += GROUP_H;
+        }
+        if is_collapsed {
+            continue;
+        }
+
+        for row in &group.rows {
+            let rrect = Rect::new(table_body.x, y, visible_row_w, ROW_H);
+            if rrect.bottom() > table_body.y && rrect.y < table_body.bottom() {
+                let row_hovered = matches!(
+                    hover,
+                    Hover::Preview(PreviewHover::Base(
+                        Target::NoteLink(r) | Target::CellEdit(r, _) | Target::CellCheckbox(r, _)
+                    )) if r == row.record_index
+                );
+                if row_hovered {
+                    frame.rect_clipped(rrect, p.current_line, 0.0, table_body);
+                }
+                for (col_idx, (col, cell)) in eval.columns.iter().zip(&row.cells).enumerate() {
+                    let x0 = table_body.x + edges[col_idx] - vis_sx;
+                    let w = edges[col_idx + 1] - edges[col_idx];
+                    let crect = Rect::new(x0, y, w, ROW_H);
+                    if crect.right() < table_body.x || crect.x > table_body.right() {
+                        continue;
+                    }
+                    draw_cell_content(
+                        app,
+                        frame,
+                        crect,
+                        table_body,
+                        super::CellSpec {
+                            col,
+                            value: &cell.value,
+                            text: &cell.text,
+                            record_index: row.record_index,
+                            col_index: col_idx,
+                        },
+                        &mut layout,
+                    );
+                    frame.rect_clipped(
+                        Rect::new(crect.right() - 1.0, crect.y, 1.0, crect.h),
+                        p.separator,
+                        0.0,
+                        table_body,
+                    );
+                }
+                frame.rect_clipped(
+                    Rect::new(table_body.x, rrect.bottom() - 1.0, table_body.w, 1.0),
+                    p.separator,
+                    0.0,
+                    table_body,
+                );
+            }
+            y += ROW_H;
+        }
+    }
+
+    app.preview.base.layout = layout;
+    // Sticky bottom summary bar.
+    if summary_bar.h > 0.0 {
+        draw_table_summary_bar(app, frame, eval, summary_bar, &edges, &aligns, vis_sx);
+    }
+
+    draw_vertical_scrollbar(app, frame, table_body, sy, max_y as f32);
+    if max_x > 0.0 && table_body.w > 0.0 {
+        let owner = app.preview.base.doc.map_or(0, |d| d.0);
+        let area = crate::view::ScrollArea::BaseHorizontal;
+        let content = table_body.w + max_x;
+        let thumb = hscrollbar_thumb(table_body, vis_sx, content);
+        let look = app.scrollbar_look(area, owner, sx, thumb.map(|_| table_body));
+        if let Some(thumb) = thumb {
+            crate::view::draw_thumb(frame, &app.palette, thumb, look);
+        }
+    }
+}
+
+struct TableHeaderSpec<'a> {
+    header: Rect,
+    table_body: Rect,
+    edges: &'a [f32],
+    aligns: &'a [ColAlign],
+    vis_sx: f32,
+}
+
+struct TableHeaderOut {
+    hits: Vec<(Rect, Target)>,
+    header_hits: Vec<(Rect, usize)>,
+    resize_seams: Vec<(Rect, Target)>,
+}
+
+fn draw_table_header(
+    app: &App,
+    frame: &mut Frame<'_>,
+    eval: &EvaluatedView,
+    spec: &TableHeaderSpec<'_>,
+) -> TableHeaderOut {
+    let p = &app.palette;
+    let header = spec.header;
+    let table_body = spec.table_body;
     frame.rect_clipped(header, p.group_bg, 0.0, header);
     let sort_rule = eval.active_sort.first();
-    let mut resize_seams = Vec::with_capacity(eval.columns.len());
+    let mut out = TableHeaderOut {
+        hits: Vec::with_capacity(eval.columns.len()),
+        header_hits: Vec::with_capacity(eval.columns.len()),
+        resize_seams: Vec::with_capacity(eval.columns.len()),
+    };
     for (col_idx, col) in eval.columns.iter().enumerate() {
-        let x0 = header.x + edges[col_idx] - vis_sx;
-        let w = edges[col_idx + 1] - edges[col_idx];
+        let x0 = header.x + spec.edges[col_idx] - spec.vis_sx;
+        let w = spec.edges[col_idx + 1] - spec.edges[col_idx];
         let cell = Rect::new(x0, header.y, w, header.h);
         if cell.right() < header.x || cell.x > header.right() {
             continue;
@@ -120,7 +279,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
         let hclip = cell.intersect(header);
         let hovered = matches!(
             app.pointer.hover,
-            Hover::Base(Target::ColumnHeader(c)) if c == col_idx
+            Hover::Preview(PreviewHover::Base(Target::ColumnHeader(c))) if c == col_idx
         );
         if hovered {
             frame.rect_clipped(cell, p.hover_fill(), 0.0, hclip);
@@ -132,7 +291,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
         let room = (w - PAD_X * 2.0 - arrow_w).max(0.0);
         let label = ellipsize(frame, &col.label, app.fonts.ui_small, room);
         let tw = frame.measure(FontKind::Ui, app.fonts.ui_small, &label);
-        let label_x = match aligns[col_idx] {
+        let label_x = match spec.aligns[col_idx] {
             ColAlign::Right => (cell.right() - PAD_X - arrow_w - tw).max(cell.x + PAD_X),
             ColAlign::Center => (cell.x + (cell.w - tw - arrow_w) / 2.0).max(cell.x + PAD_X),
             ColAlign::Left => cell.x + PAD_X,
@@ -147,7 +306,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
         let end_x = ui_text_small(frame, app, label_x, cell, &label, label_color, hclip);
         if let Some(rule) = sorted {
             let cy = cell.y + cell.h / 2.0;
-            let ax = if aligns[col_idx] == ColAlign::Right {
+            let ax = if spec.aligns[col_idx] == ColAlign::Right {
                 cell.right() - PAD_X - 3.0
             } else {
                 (end_x + 6.0).min(cell.right() - 8.0)
@@ -176,7 +335,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
         let resizing = dragging_col
             || matches!(
                 app.pointer.hover,
-                Hover::Base(Target::ColumnResize(c)) if c == col_idx
+                Hover::Preview(PreviewHover::Base(Target::ColumnResize(c))) if c == col_idx
             );
         let div_color = if resizing { p.accent } else { p.separator };
         frame.rect_clipped(
@@ -193,192 +352,92 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
                 table_body,
             );
         }
-        let hit_rect = hclip;
-        app.preview
-            .base
-            .layout
-            .hits
-            .push((hit_rect, Target::ColumnHeader(col_idx)));
-        app.preview
-            .base
-            .layout
-            .header_hits
-            .push((hit_rect, col_idx));
+        out.hits.push((hclip, Target::ColumnHeader(col_idx)));
+        out.header_hits.push((hclip, col_idx));
         let seam = Rect::new(cell.right() - 3.0, header.y, 6.0, header.h).intersect(header);
         if seam.w > 0.0 && cell.right() >= header.x + 16.0 {
-            resize_seams.push((seam, Target::ColumnResize(col_idx)));
+            out.resize_seams.push((seam, Target::ColumnResize(col_idx)));
         }
     }
-    // Push resize seams after all column headers so `.rev().find(...)` prioritizes seams over
-    // neighboring `ColumnHeader` cells.
-    app.preview.base.layout.hits.extend(resize_seams);
     frame.rect(
         Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
         p.separator,
     );
+    out
+}
 
-    // Virtualized body rows & group headers.
-    let mut y = table_body.y - vis_sy;
-    let hover = app.pointer.hover;
-    let visible_row_w = total_w.max(table_body.w);
-
-    for (g_idx, group) in eval.groups.iter().enumerate() {
-        let key = group.key.clone().unwrap_or_default();
-        let is_collapsed = eval.active_group.is_some() && collapsed.contains(&key);
-        if eval.active_group.is_some() {
-            let grow = Rect::new(table_body.x, y, table_body.w, GROUP_H);
-            if grow.bottom() > table_body.y && grow.y < table_body.bottom() {
-                frame.rect_clipped(grow, p.group_bg, 0.0, table_body);
-                draw_group_header(
-                    app,
-                    frame,
-                    grow,
-                    table_body,
-                    GroupHeader {
-                        index: g_idx,
-                        label: &group.label,
-                        count: group.rows.len(),
-                        collapsed: is_collapsed,
-                    },
-                );
-                frame.rect_clipped(
-                    Rect::new(grow.x, grow.bottom() - 1.0, grow.w, 1.0),
-                    p.separator,
-                    0.0,
-                    table_body,
-                );
-            }
-            y += GROUP_H;
-        }
-        if is_collapsed {
+fn draw_table_summary_bar(
+    app: &App,
+    frame: &mut Frame<'_>,
+    eval: &EvaluatedView,
+    summary_bar: Rect,
+    edges: &[f32],
+    aligns: &[ColAlign],
+    vis_sx: f32,
+) {
+    let p = &app.palette;
+    frame.rect_clipped(summary_bar, p.group_bg, 0.0, summary_bar);
+    frame.rect(
+        Rect::new(summary_bar.x, summary_bar.y, summary_bar.w, 1.0),
+        p.separator,
+    );
+    for (col_idx, (op, val)) in eval
+        .summary_ops
+        .iter()
+        .zip(&eval.summary_values)
+        .enumerate()
+    {
+        let Some(op) = op else { continue };
+        let Some(val) = val else { continue };
+        let x0 = summary_bar.x + edges[col_idx] - vis_sx;
+        let w = edges[col_idx + 1] - edges[col_idx];
+        let cell = Rect::new(x0, summary_bar.y, w, summary_bar.h);
+        if cell.right() < summary_bar.x || cell.x > summary_bar.right() {
             continue;
         }
-
-        for row in &group.rows {
-            let rrect = Rect::new(table_body.x, y, visible_row_w, ROW_H);
-            if rrect.bottom() > table_body.y && rrect.y < table_body.bottom() {
-                let row_hovered = matches!(
-                    hover,
-                    Hover::Base(
-                        Target::NoteLink(r) | Target::CellEdit(r, _) | Target::CellCheckbox(r, _)
-                    ) if r == row.record_index
-                );
-                if row_hovered {
-                    frame.rect_clipped(rrect, p.current_line, 0.0, table_body);
-                }
-                for (col_idx, (col, cell)) in eval.columns.iter().zip(&row.cells).enumerate() {
-                    let x0 = table_body.x + edges[col_idx] - vis_sx;
-                    let w = edges[col_idx + 1] - edges[col_idx];
-                    let crect = Rect::new(x0, y, w, ROW_H);
-                    if crect.right() < table_body.x || crect.x > table_body.right() {
-                        continue;
-                    }
-                    draw_cell_content(
-                        app,
-                        frame,
-                        crect,
-                        table_body,
-                        col,
-                        &cell.value,
-                        &cell.text,
-                        row.record_index,
-                        col_idx,
-                    );
-                    frame.rect_clipped(
-                        Rect::new(crect.right() - 1.0, crect.y, 1.0, crect.h),
-                        p.separator,
-                        0.0,
-                        table_body,
-                    );
-                }
-                frame.rect_clipped(
-                    Rect::new(table_body.x, rrect.bottom() - 1.0, table_body.w, 1.0),
-                    p.separator,
-                    0.0,
-                    table_body,
-                );
-            }
-            y += ROW_H;
-        }
-    }
-
-    // Sticky bottom summary bar.
-    if summary_bar.h > 0.0 {
-        frame.rect_clipped(summary_bar, p.group_bg, 0.0, summary_bar);
-        frame.rect(
-            Rect::new(summary_bar.x, summary_bar.y, summary_bar.w, 1.0),
-            p.separator,
-        );
-        for (col_idx, (op, val)) in eval
-            .summary_ops
-            .iter()
-            .zip(&eval.summary_values)
-            .enumerate()
-        {
-            let Some(op) = op else { continue };
-            let Some(val) = val else { continue };
-            let x0 = summary_bar.x + edges[col_idx] - vis_sx;
-            let w = edges[col_idx + 1] - edges[col_idx];
-            let cell = Rect::new(x0, summary_bar.y, w, summary_bar.h);
-            if cell.right() < summary_bar.x || cell.x > summary_bar.right() {
-                continue;
-            }
-            let sclip = cell.intersect(summary_bar);
-            let prefix = summary_short_label(*op);
-            let size = app.fonts.ui_small;
-            let prefix_label = format!("{prefix} ");
-            let pw = frame.measure(FontKind::Ui, size, &prefix_label);
-            let vw = frame.measure(FontKind::Mono, size, val);
-            let baseline = ui_baseline(app, cell, size);
-            let total_tw = pw + vw;
-            let room = (w - PAD_X * 2.0).max(0.0);
-            if total_tw <= room + 0.5 {
-                let start_x = match aligns[col_idx] {
-                    ColAlign::Right => (cell.right() - PAD_X - total_tw).max(cell.x + PAD_X),
-                    ColAlign::Center => (cell.x + (cell.w - total_tw) / 2.0).max(cell.x + PAD_X),
-                    ColAlign::Left => cell.x + PAD_X,
-                };
-                frame.text(
-                    FontKind::Ui,
-                    size,
-                    start_x,
-                    baseline,
-                    &prefix_label,
-                    p.text_dim,
-                    sclip,
-                );
-                frame.text(
-                    FontKind::Mono,
-                    size,
-                    start_x + pw,
-                    baseline,
-                    val,
-                    p.text_muted,
-                    sclip,
-                );
-            } else {
-                let txt = format!("{prefix} {val}");
-                let fitted = ellipsize(frame, &txt, size, room);
-                let fw = frame.measure(FontKind::Ui, size, &fitted);
-                let x = match aligns[col_idx] {
-                    ColAlign::Right => (cell.right() - PAD_X - fw).max(cell.x + PAD_X),
-                    ColAlign::Center => (cell.x + (cell.w - fw) / 2.0).max(cell.x + PAD_X),
-                    ColAlign::Left => cell.x + PAD_X,
-                };
-                ui_text_small(frame, app, x, cell, &fitted, p.text_muted, sclip);
-            }
-        }
-    }
-
-    draw_vertical_scrollbar(app, frame, table_body, sy, max_y as f32);
-    if max_x > 0.0 && table_body.w > 0.0 {
-        let owner = app.preview.base.doc.map_or(0, |d| d.0);
-        let area = crate::view::ScrollArea::BaseHorizontal;
-        let content = table_body.w + max_x;
-        let thumb = hscrollbar_thumb(table_body, vis_sx, content);
-        let look = app.scrollbar_look(area, owner, sx, thumb.map(|_| table_body));
-        if let Some(thumb) = thumb {
-            crate::view::draw_thumb(frame, &app.palette, thumb, look);
+        let sclip = cell.intersect(summary_bar);
+        let prefix = summary_short_label(*op);
+        let size = app.fonts.ui_small;
+        let prefix_label = format!("{prefix} ");
+        let pw = frame.measure(FontKind::Ui, size, &prefix_label);
+        let vw = frame.measure(FontKind::Mono, size, val);
+        let baseline = ui_baseline(app, cell, size);
+        let total_tw = pw + vw;
+        let room = (w - PAD_X * 2.0).max(0.0);
+        if total_tw <= room + 0.5 {
+            let start_x = match aligns[col_idx] {
+                ColAlign::Right => (cell.right() - PAD_X - total_tw).max(cell.x + PAD_X),
+                ColAlign::Center => (cell.x + (cell.w - total_tw) / 2.0).max(cell.x + PAD_X),
+                ColAlign::Left => cell.x + PAD_X,
+            };
+            frame.text(
+                FontKind::Ui,
+                size,
+                start_x,
+                baseline,
+                &prefix_label,
+                p.text_dim,
+                sclip,
+            );
+            frame.text(
+                FontKind::Mono,
+                size,
+                start_x + pw,
+                baseline,
+                val,
+                p.text_muted,
+                sclip,
+            );
+        } else {
+            let txt = format!("{prefix} {val}");
+            let fitted = ellipsize(frame, &txt, size, room);
+            let fw = frame.measure(FontKind::Ui, size, &fitted);
+            let x = match aligns[col_idx] {
+                ColAlign::Right => (cell.right() - PAD_X - fw).max(cell.x + PAD_X),
+                ColAlign::Center => (cell.x + (cell.w - fw) / 2.0).max(cell.x + PAD_X),
+                ColAlign::Left => cell.x + PAD_X,
+            };
+            ui_text_small(frame, app, x, cell, &fitted, p.text_muted, sclip);
         }
     }
 }

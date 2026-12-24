@@ -85,8 +85,10 @@ impl Updater {
     fn resolved_channel(&self) -> Option<UpdateChannel> {
         resolve_available_channel(
             self.channel,
-            !self.stable_feeds.is_empty(),
-            !self.beta_feeds.is_empty(),
+            crate::update_feed::AvailableChannels {
+                stable: !self.stable_feeds.is_empty(),
+                beta: !self.beta_feeds.is_empty(),
+            },
         )
     }
 
@@ -256,9 +258,14 @@ pub fn start(
         .get()
         .map(|(channel, _)| channel)
         .unwrap_or_else(|| UpdateChannel::for_version(plinth_version::VERSION));
-    let resolved =
-        resolve_available_channel(channel, !stable_feeds.is_empty(), !beta_feeds.is_empty())
-            .unwrap_or(channel);
+    let resolved = resolve_available_channel(
+        channel,
+        crate::update_feed::AvailableChannels {
+            stable: !stable_feeds.is_empty(),
+            beta: !beta_feeds.is_empty(),
+        },
+    )
+    .unwrap_or(channel);
     store_active_channel(resolved);
     UPDATER.set(Some(Updater {
         controller,

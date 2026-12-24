@@ -172,7 +172,7 @@ fn badge_triggers_reclaim_overlay_ownership_and_reject_stale_keys() {
     ));
 
     paint(&mut app);
-    assert!(app.hits.suggest_card.is_some());
+    assert!(app.hits.suggest_card().is_some());
 
     // 若文档版本已变化而候选帧未刷新，`suggest_key` 不得盗用旧候选提交。
     app.run(plinth_editor::Command::Insert("!".into()));
@@ -202,7 +202,7 @@ fn badge_triggers_reclaim_overlay_ownership_and_reject_stale_keys() {
     ));
     assert!(app.preview.markdown.table_selection.is_none());
     assert!(app.preview.markdown.toolbar.is_none());
-    assert!(app.hits.suggest_card.is_none());
+    assert!(app.hits.suggest_card().is_none());
     assert!(matches!(
         app.preview.markdown.session.overlays.active,
         ActiveOverlay::Control(control) if control.kind == ControlOverlay::Menu
@@ -321,7 +321,7 @@ fn stale_or_readonly_table_handle_rejects_mutations() {
         target: MenuTarget::TableHandle {
             version: app.hits.markdown_version.unwrap(),
             block: table.block,
-            range: table.range.clone(),
+            range: table.range,
             kind: TableMenuKind::Table,
         },
         entries: vec![MenuEntry::Item(MenuCommand::Table("delete"), true)],

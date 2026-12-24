@@ -147,7 +147,10 @@ fn remote_images_open_settings_without_consent_or_source_edits() {
     app.on_mouse_move(point.0, point.1);
     settle_hover(&mut app);
     shoot(&mut app, "remote-hover");
-    assert!(matches!(app.pointer.hover, Hover::RemoteImage(_)));
+    assert!(matches!(
+        app.pointer.hover,
+        Hover::Markdown(MarkdownHover::RemoteImage(_))
+    ));
     assert!(
         app.hits
             .markdown_source_buttons
@@ -218,7 +221,10 @@ fn remote_images_block_linked_and_html_images_in_split_preview() {
     let point = (rect.x + rect.w / 2., rect.y + 12.);
     app.pointer.modifiers = command_modifiers();
     app.on_mouse_move(point.0, point.1);
-    assert!(matches!(app.pointer.hover, Hover::MarkdownLink(_)));
+    assert!(matches!(
+        app.pointer.hover,
+        Hover::Markdown(MarkdownHover::Link(_))
+    ));
     app.pointer.modifiers = Default::default();
     click(&mut app, point);
     assert!(app.settings.open);

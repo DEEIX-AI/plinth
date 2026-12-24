@@ -61,7 +61,7 @@ const ROWS_MAX: usize = 4096;
 /// # Panics
 ///
 /// `index` 超出 `documents` 的范围时 panic。
-pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
+pub(super) fn draw_minimap(app: &App, frame: &mut Frame<'_>, index: usize) {
     let area = app.layout.minimap;
     if area.w <= 0.0 || area.h <= 0.0 {
         return;

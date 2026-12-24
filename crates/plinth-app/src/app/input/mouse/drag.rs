@@ -4,6 +4,8 @@ use super::*;
 
 use crate::app::ScrollTarget;
 use crate::app::scroll::set_scroll_line;
+use crate::app::{DividerDrag, EditorDrag, MarkdownDrag, PreviewDrag, SettingsDrag, TerminalDrag};
+use crate::app::{EditorHover, OverlayHover};
 use crate::layout::APP_SCROLLBAR;
 
 impl App {
@@ -19,7 +21,7 @@ impl App {
     /// 无需等待鼠标移动。
     pub(super) fn grab_scrollbar(&mut self, bar: Scrollbar, grab: f32) {
         self.settle_glides();
-        self.pointer.drag = Drag::Scrollbar { bar, grab };
+        self.pointer.drag = Drag::Editor(EditorDrag::Scrollbar { bar, grab });
         let (x, y) = self.pointer.mouse;
         self.on_mouse_move(x, y);
     }
@@ -125,108 +127,13 @@ impl App {
             return;
         }
         if self.settings.open {
-            // 拖动滚动条时下方的设置项不高亮；滑块在拖动和悬停时加深颜色。
-            let dragging = match self.pointer.drag {
-                Drag::Scrollbar {
-                    bar: Scrollbar::Settings,
-                    grab,
-                } => {
-                    self.drag_settings_scrollbar(y, grab);
-                    true
-                }
-                Drag::FontChain { .. } => {
-                    if let Some(layout) = self.settings_layout().font_subpage_layout
-                        && let Some(sub) = self.settings.font_subpage_mut()
-                    {
-                        let r = layout.chain_card;
-                        if layout.drop_index(x, y).is_some() {
-                            let dy = if y < r.y + 10. {
-                                -8.
-                            } else if y > r.bottom() - 10. {
-                                8.
-                            } else {
-                                0.
-                            };
-                            sub.chain_scroll =
-                                (layout.chain_offset + dy).clamp(0., layout.chain_max_scroll);
-                        }
-                    }
-                    self.request_redraw();
-                    true
-                }
-                Drag::SettingsCard { grab } => {
-                    self.drag_settings_card(x, y, grab);
-                    true
-                }
-                Drag::SidebarTransparency { track, .. } => {
-                    self.drag_sidebar_transparency(track, x);
-                    true
-                }
-                Drag::SettingSlider { setting, track, .. } => {
-                    self.drag_setting_slider(setting, track, x);
-                    true
-                }
-                Drag::StudioColorPicker { channel, rect } => {
-                    self.theme_studio_picker_drag(channel, rect, x, y);
-                    true
-                }
-                _ => false,
-            };
-            let part = if dragging {
-                None
-            } else {
-                let layout = self.settings_layout();
-                let part = self.settings_part_in(&layout, x, y);
-                self.track_preview_hover(&layout, part);
-                if modality_flipped {
-                    self.request_overlay_redraw();
-                }
-                part
-            };
-            if part != self.settings.hover {
-                self.preview_colorway(part);
-                self.settings.hover = part;
-                self.request_redraw();
-            } else if !dragging
-                && !self.settings_searching()
-                && self.settings.selected.page() == Some(crate::layout::SettingsPage::About)
-                && self.clock(std::time::Duration::from_millis(1)).is_some()
-            {
-                // 「关于」页小隙眼神实时跟随鼠标位置，无空闲计时器开销。
-                self.request_redraw();
-            }
-            let on_bar = if dragging {
-                matches!(
-                    self.pointer.drag,
-                    Drag::Scrollbar {
-                        bar: Scrollbar::Settings,
-                        ..
-                    }
-                )
-            } else {
-                part.is_none() && self.settings_scrollbar_at(x, y).is_some()
-            };
-            self.set_hover(if on_bar {
-                Hover::Scrollbar(Scrollbar::Settings)
-            } else {
-                Hover::None
-            });
-
-            self.update_cursor_icon();
-
-            if self.pointer.drag == Drag::Field
-                && let Some(field) = self.focused_field()
-            {
-                let pos = field.view.position_at_point(x, y);
-                field.set_caret(pos, true);
-                self.request_redraw();
-            }
+            self.on_mouse_move_settings(x, y, modality_flipped);
             return;
         }
 
         if self.pointer.drag == Drag::None
             && self.preview.markdown.suggest.code_badge.is_some()
-            && self.hits.suggest_card.is_some_and(|r| r.contains(x, y))
+            && self.hits.suggest_card().is_some_and(|r| r.contains(x, y))
         {
             let hover = self.hover_here(x, y);
             self.set_hover(hover);
@@ -255,7 +162,7 @@ impl App {
         }
         self.update_status_floating_hover(x, y);
         let hover = self.hover_here(x, y);
-        if let Hover::PickerRow(row) = hover
+        if let Hover::Overlay(OverlayHover::PickerRow(row)) = hover
             && self.state.quick_search_preview
             && self.product_search_shows_filters()
             && self.pointer.drag == Drag::None
@@ -276,26 +183,135 @@ impl App {
         }
         self.update_cursor_icon();
 
+        self.update_active_drag(x, y);
+    }
+
+    fn on_mouse_move_settings(&mut self, x: f32, y: f32, modality_flipped: bool) {
+        // 拖动滚动条时下方的设置项不高亮；滑块在拖动和悬停时加深颜色。
+        let dragging = match self.pointer.drag {
+            Drag::Editor(EditorDrag::Scrollbar {
+                bar: Scrollbar::Settings,
+                grab,
+            }) => {
+                self.drag_settings_scrollbar(y, grab);
+                true
+            }
+            Drag::Settings(SettingsDrag::FontChain { .. }) => {
+                if let Some(layout) = self.settings_layout().font_subpage_layout
+                    && let Some(sub) = self.settings.font_subpage_mut()
+                {
+                    let r = layout.chain_card;
+                    if layout.drop_index(x, y).is_some() {
+                        let dy = if y < r.y + 10. {
+                            -8.
+                        } else if y > r.bottom() - 10. {
+                            8.
+                        } else {
+                            0.
+                        };
+                        sub.chain_scroll =
+                            (layout.chain_offset + dy).clamp(0., layout.chain_max_scroll);
+                    }
+                }
+                self.request_redraw();
+                true
+            }
+            Drag::Settings(SettingsDrag::Card { grab }) => {
+                self.drag_settings_card(x, y, grab);
+                true
+            }
+            Drag::Settings(SettingsDrag::SidebarTransparency { track, .. }) => {
+                self.drag_sidebar_transparency(track, x);
+                true
+            }
+            Drag::Settings(SettingsDrag::Slider { setting, track, .. }) => {
+                self.drag_setting_slider(setting, track, x);
+                true
+            }
+            Drag::Settings(SettingsDrag::StudioColorPicker { channel, rect }) => {
+                self.theme_studio_picker_drag(channel, rect, x, y);
+                true
+            }
+            _ => false,
+        };
+        let part = if dragging {
+            None
+        } else {
+            let layout = self.settings_layout();
+            let part = self.settings_part_in(&layout, x, y);
+            self.track_preview_hover(&layout, part);
+            if modality_flipped {
+                self.request_overlay_redraw();
+            }
+            part
+        };
+        if part != self.settings.hover {
+            self.preview_colorway(part);
+            self.settings.hover = part;
+            self.request_redraw();
+        } else if !dragging
+            && !self.settings_searching()
+            && self.settings.selected.page() == Some(crate::layout::SettingsPage::About)
+            && self.clock(std::time::Duration::from_millis(1)).is_some()
+        {
+            // 「关于」页小隙眼神实时跟随鼠标位置，无空闲计时器开销。
+            self.request_redraw();
+        }
+        let on_bar = if dragging {
+            matches!(
+                self.pointer.drag,
+                Drag::Editor(EditorDrag::Scrollbar {
+                    bar: Scrollbar::Settings,
+                    ..
+                })
+            )
+        } else {
+            part.is_none() && self.settings_scrollbar_at(x, y).is_some()
+        };
+        self.set_hover(if on_bar {
+            Hover::Editor(EditorHover::Scrollbar(Scrollbar::Settings))
+        } else {
+            Hover::None
+        });
+
+        self.update_cursor_icon();
+
+        if self.pointer.drag == Drag::Editor(EditorDrag::Field)
+            && let Some(field) = self.focused_field()
+        {
+            let pos = field.view.position_at_point(x, y);
+            field.set_caret(pos, true);
+            self.request_redraw();
+        }
+    }
+
+    fn update_active_drag(&mut self, x: f32, y: f32) {
         match self.pointer.drag {
-            Drag::Picture { at } => self.drag_picture(x, y, at),
-            Drag::Json { at } => self.drag_json((x, y), at),
-            Drag::TerminalSelect | Drag::TerminalMouse(_) => self.terminal_mouse_drag(x, y),
+            Drag::Preview(PreviewDrag::Picture { at }) => self.drag_picture(x, y, at),
+            Drag::Preview(PreviewDrag::Json { at }) => self.drag_json((x, y), at),
+            Drag::Terminal(TerminalDrag::Select) | Drag::Terminal(TerminalDrag::Mouse(_)) => {
+                self.terminal_mouse_drag(x, y)
+            }
             Drag::None if self.layout.terminal.contains(x, y) => self.terminal_mouse_hover(x, y),
-            Drag::Select { by_word, origin } => self.drag_select(x, y, by_word, origin),
-            Drag::SelectLine { line } => self.drag_select_line(x, y, line),
-            Drag::Columns { anchor } => self.drag_columns(x, y, anchor),
-            Drag::AddSelect { origin } => self.drag_add_selection(x, y, origin),
-            Drag::DiffSelect { unit, origin, add } => {
+            Drag::Editor(EditorDrag::Select { by_word, origin }) => {
+                self.drag_select(x, y, by_word, origin)
+            }
+            Drag::Editor(EditorDrag::SelectLine { line }) => self.drag_select_line(x, y, line),
+            Drag::Editor(EditorDrag::Columns { anchor }) => self.drag_columns(x, y, anchor),
+            Drag::Editor(EditorDrag::AddSelect { origin }) => self.drag_add_selection(x, y, origin),
+            Drag::Preview(PreviewDrag::DiffSelect { unit, origin, add }) => {
                 self.drag_diff_select(x, y, unit, origin, add);
             }
-            Drag::DiffColumns { anchor } => self.drag_diff_columns(x, y, anchor),
-            Drag::DiffSelectRead { side, unit, origin } => {
+            Drag::Preview(PreviewDrag::DiffColumns { anchor }) => {
+                self.drag_diff_columns(x, y, anchor)
+            }
+            Drag::Preview(PreviewDrag::DiffSelectRead { side, unit, origin }) => {
                 self.drag_diff_select_read(x, y, side, unit, origin);
             }
-            Drag::Splitter {
+            Drag::Divider(DividerDrag::Splitter {
                 start_x,
                 start_width,
-            } => {
+            }) => {
                 // 宽度拖到最小宽度的一半以下时收起侧栏，拖回该阈值以上时重新打开。
                 // 收起时宽度恢复为拖动前的值，之后用 `⌘B` 打开时仍为拖动前的宽度。
                 let width = start_width + x - start_x;
@@ -318,7 +334,7 @@ impl App {
                     self.set_sidebar(true);
                 }
             }
-            Drag::TerminalDivider { start, size } => {
+            Drag::Divider(DividerDrag::Terminal { start, size }) => {
                 // 向上（面板在右侧时向左）拖动使面板变大；按排版允许的范围限制后再记录，
                 // 使记录的尺寸等于绘制的尺寸。拖过编辑区最小尺寸的一半时吸附为最大化，往回拖
                 // 又松开吸附，从最大的平常尺寸接着拖。
@@ -363,11 +379,11 @@ impl App {
                 self.relayout();
                 self.request_redraw();
             }
-            Drag::PaneDivider { index } => self.drag_pane_divider(index, (x, y)),
-            Drag::SplitDivider {
+            Drag::Divider(DividerDrag::Pane { index }) => self.drag_pane_divider(index, (x, y)),
+            Drag::Divider(DividerDrag::Split {
                 start_x,
                 start_left,
-            } => {
+            }) => {
                 // 比例按分栏前编辑区的总宽度计算，排版时再限制在两侧的最小宽度之间。
                 let total = self.layout.editor.w + self.layout.split.w + 1.0;
                 if total > 0.0 {
@@ -377,12 +393,12 @@ impl App {
                     self.request_redraw();
                 }
             }
-            Drag::Scrollbar {
+            Drag::Editor(EditorDrag::Scrollbar {
                 bar:
                     bar
                     @ (Scrollbar::Tree | Scrollbar::Outline | Scrollbar::Panel | Scrollbar::Markdown),
                 grab,
-            } => {
+            }) => {
                 let (target, view) = match bar {
                     Scrollbar::Tree => (ScrollTarget::Tree, self.sidebar_viewport()),
                     Scrollbar::Panel => (ScrollTarget::Results, self.results_viewport()),
@@ -397,10 +413,10 @@ impl App {
                     self.request_redraw();
                 }
             }
-            Drag::Scrollbar {
+            Drag::Editor(EditorDrag::Scrollbar {
                 bar: Scrollbar::Picker,
                 grab,
-            } => {
+            }) => {
                 if let Some((list, content)) = self.picker_scrollbar()
                     && let Some(thumb) = scrollbar_thumb(list, 0.0, content)
                 {
@@ -409,26 +425,26 @@ impl App {
                 }
                 self.request_redraw();
             }
-            Drag::Scrollbar {
+            Drag::Editor(EditorDrag::Scrollbar {
                 bar: Scrollbar::Terminal,
                 grab,
-            } => self.drag_terminal_scrollbar(y, grab),
-            Drag::Scrollbar {
+            }) => self.drag_terminal_scrollbar(y, grab),
+            Drag::Editor(EditorDrag::Scrollbar {
                 bar: Scrollbar::MarkdownTable,
                 grab,
-            } => self.drag_markdown_table_scrollbar(x, grab),
-            Drag::Scrollbar {
+            }) => self.drag_markdown_table_scrollbar(x, grab),
+            Drag::Editor(EditorDrag::Scrollbar {
                 bar: bar @ (Scrollbar::Table | Scrollbar::TableHorizontal),
                 grab,
-            } => self.drag_table_scrollbar(bar == Scrollbar::TableHorizontal, (x, y), grab),
-            Drag::Scrollbar {
+            }) => self.drag_table_scrollbar(bar == Scrollbar::TableHorizontal, (x, y), grab),
+            Drag::Editor(EditorDrag::Scrollbar {
                 bar: bar @ (Scrollbar::Base | Scrollbar::BaseHorizontal),
                 grab,
-            } => self.drag_base_scrollbar(bar == Scrollbar::BaseHorizontal, (x, y), grab),
-            Drag::Scrollbar {
+            }) => self.drag_base_scrollbar(bar == Scrollbar::BaseHorizontal, (x, y), grab),
+            Drag::Editor(EditorDrag::Scrollbar {
                 bar: Scrollbar::PdfStrip,
                 grab,
-            } => {
+            }) => {
                 let (strip, content) = (self.preview.pdf.strip, self.preview.pdf.strip_height);
                 if let Some(thumb) = scrollbar_thumb(strip, 0.0, content) {
                     let max = (content - strip.h).max(0.0);
@@ -437,10 +453,10 @@ impl App {
                     self.request_redraw();
                 }
             }
-            Drag::Scrollbar {
+            Drag::Editor(EditorDrag::Scrollbar {
                 bar: Scrollbar::Pdf,
                 grab,
-            } => {
+            }) => {
                 let area = self.preview.pdf.area;
                 if let Some(thumb) = scrollbar_thumb(area, 0.0, self.preview.pdf.height) {
                     let max = self.preview.pdf.max_scroll();
@@ -449,10 +465,10 @@ impl App {
                     self.request_redraw();
                 }
             }
-            Drag::Scrollbar {
+            Drag::Editor(EditorDrag::Scrollbar {
                 bar: Scrollbar::Editor,
                 grab,
-            } => {
+            }) => {
                 let track = self.scroll_track();
                 let max = self.max_scroll_line();
 
@@ -465,10 +481,10 @@ impl App {
 
                 self.request_redraw();
             }
-            Drag::Scrollbar {
+            Drag::Editor(EditorDrag::Scrollbar {
                 bar: Scrollbar::EditorHorizontal,
                 grab,
-            } => {
+            }) => {
                 let track = self.text_hscroll_track();
                 let content = self.text_content_w;
                 if let Some(doc) = self.editor.active_mut()
@@ -479,10 +495,10 @@ impl App {
                 }
                 self.request_redraw();
             }
-            Drag::Scrollbar {
+            Drag::Editor(EditorDrag::Scrollbar {
                 bar: bar @ (Scrollbar::DiffLeftHorizontal | Scrollbar::DiffRightHorizontal),
                 grab,
-            } => {
+            }) => {
                 let side = usize::from(bar == Scrollbar::DiffRightHorizontal);
                 if let Some(bars) = self.diff_hscroll()
                     && let Some((track, thumb)) = bars.thumb(side, 0.0)
@@ -493,34 +509,36 @@ impl App {
                 self.request_redraw();
             }
             // 设置浮层打开时已在前面的分支处理，不会执行到此处。
-            Drag::Scrollbar {
+            Drag::Editor(EditorDrag::Scrollbar {
                 bar: Scrollbar::Settings,
                 ..
-            } => {}
-            Drag::Minimap { from, scroll } => self.drag_minimap(y, from, scroll),
-            Drag::MarkdownText => self.drag_markdown(x, y),
-            Drag::MarkdownLink {
-                start, click_count, ..
+            }) => {}
+            Drag::Editor(EditorDrag::Minimap { from, scroll }) => {
+                self.drag_minimap(y, from, scroll)
             }
-            | Drag::MarkdownImage {
+            Drag::Markdown(MarkdownDrag::Text) => self.drag_markdown(x, y),
+            Drag::Markdown(MarkdownDrag::Link {
                 start, click_count, ..
-            } => {
+            })
+            | Drag::Markdown(MarkdownDrag::Image {
+                start, click_count, ..
+            }) => {
                 if (x - start.0).hypot(y - start.1) > 4.0 {
                     self.click_markdown(start.0, start.1, click_count);
                     self.drag_markdown(x, y);
                 }
             }
-            Drag::TableColResize => self.drag_table_col_resize(x),
-            Drag::BaseColumn {
+            Drag::Markdown(MarkdownDrag::TableColResize) => self.drag_table_col_resize(x),
+            Drag::Preview(PreviewDrag::BaseColumn {
                 col_idx,
                 start_x,
                 start_w,
-            } => self.drag_base_col_resize(col_idx, start_x, start_w, x),
-            Drag::TableCells => self.drag_table(x, y),
-            Drag::TableHandle => self.drag_table_handle(x, y),
-            Drag::BlockHandle => self.drag_block_handle(x, y),
-            Drag::MarginMarquee => self.drag_margin_marquee(x, y),
-            Drag::Field => {
+            }) => self.drag_base_col_resize(col_idx, start_x, start_w, x),
+            Drag::Markdown(MarkdownDrag::TableCells) => self.drag_table(x, y),
+            Drag::Markdown(MarkdownDrag::TableHandle) => self.drag_table_handle(x, y),
+            Drag::Markdown(MarkdownDrag::BlockHandle) => self.drag_block_handle(x, y),
+            Drag::Markdown(MarkdownDrag::MarginMarquee) => self.drag_margin_marquee(x, y),
+            Drag::Editor(EditorDrag::Field) => {
                 if let Some(field) = self.focused_field() {
                     let pos = field.view.position_at_point(x, y);
                     field.set_caret(pos, true);
@@ -530,11 +548,11 @@ impl App {
             }
             // 设置卡片在上面设置浮层打开时的分支中拖动；浮层已关闭时不再处理。
             Drag::None
-            | Drag::FontChain { .. }
-            | Drag::SettingsCard { .. }
-            | Drag::SidebarTransparency { .. }
-            | Drag::SettingSlider { .. }
-            | Drag::StudioColorPicker { .. } => {}
+            | Drag::Settings(SettingsDrag::FontChain { .. })
+            | Drag::Settings(SettingsDrag::Card { .. })
+            | Drag::Settings(SettingsDrag::SidebarTransparency { .. })
+            | Drag::Settings(SettingsDrag::Slider { .. })
+            | Drag::Settings(SettingsDrag::StudioColorPicker { .. }) => {}
         }
     }
 
@@ -633,7 +651,7 @@ impl App {
 
     /// 是否需要逐帧自动滚动：正在拖选或列选择，鼠标位于编辑区边缘之外，且该方向仍可滚动。
     pub(in crate::app) fn drag_autoscrolling(&self) -> bool {
-        if self.pointer.drag == Drag::TerminalSelect {
+        if self.pointer.drag == Drag::Terminal(TerminalDrag::Select) {
             let view = self.terminal_view();
             let y = self.pointer.mouse.1;
             let Some((position, limit)) = self.terminal.tab().map(|t| t.scroll_position()) else {
@@ -641,8 +659,8 @@ impl App {
             };
             return (y < view.y && position < limit) || (y >= view.bottom() && position > 0.0);
         }
-        let md_drag = matches!(self.pointer.drag, Drag::MarkdownText)
-            || (self.pointer.drag == Drag::MarginMarquee
+        let md_drag = matches!(self.pointer.drag, Drag::Markdown(MarkdownDrag::Text))
+            || (self.pointer.drag == Drag::Markdown(MarkdownDrag::MarginMarquee)
                 && self
                     .preview
                     .markdown
@@ -650,7 +668,7 @@ impl App {
                     .marquee
                     .as_ref()
                     .is_some_and(|m| m.active))
-            || (self.pointer.drag == Drag::BlockHandle
+            || (self.pointer.drag == Drag::Markdown(MarkdownDrag::BlockHandle)
                 && self
                     .preview
                     .markdown
@@ -667,17 +685,20 @@ impl App {
         }
         let selecting = matches!(
             self.pointer.drag,
-            Drag::Select { .. }
-                | Drag::SelectLine { .. }
-                | Drag::Columns { .. }
-                | Drag::AddSelect { .. }
+            Drag::Editor(EditorDrag::Select { .. })
+                | Drag::Editor(EditorDrag::SelectLine { .. })
+                | Drag::Editor(EditorDrag::Columns { .. })
+                | Drag::Editor(EditorDrag::AddSelect { .. })
         );
         let (t, (x, y)) = (self.layout.text, self.pointer.mouse);
         let Some(doc) = self.editor.active() else {
             return false;
         };
         // 拖选整行与横向位置无关。
-        let sideways = !matches!(self.pointer.drag, Drag::SelectLine { .. });
+        let sideways = !matches!(
+            self.pointer.drag,
+            Drag::Editor(EditorDrag::SelectLine { .. })
+        );
         let track = self.text_hscroll_track();
         selecting
             && ((y < t.y && doc.scroll_line > 0.0)

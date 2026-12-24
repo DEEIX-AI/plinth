@@ -3,7 +3,10 @@
 //! 这些循环没有分支，可以被向量化。x86-64 的基线指令集没有 32 位向量乘法，向量化的收益有限，
 //! 因此同一份循环再按 AVX2 编译一份，运行时检测到 CPU 支持时使用；其他架构只有一份。
 
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "SIMD pixel compositing requires unsafe intrinsics"
+)]
 
 use super::{div255, lerp, mix, mix_pre};
 

@@ -107,6 +107,13 @@ pub(crate) struct BlockDragFx {
     handle_last_tick: Option<Instant>,
 }
 
+/// Step flags for [`BlockDragFx::step_handle_reveals`].
+#[derive(Clone, Copy)]
+pub(crate) struct HandleRevealStep {
+    pub dragging: bool,
+    pub animate: bool,
+}
+
 impl BlockDragFx {
     pub(crate) fn clear(&mut self) {
         self.shifts.clear();
@@ -168,9 +175,9 @@ impl BlockDragFx {
     pub(crate) fn step_handle_reveals(
         &mut self,
         active: Option<&Range<usize>>,
-        dragging: bool,
-        animate: bool,
+        step: HandleRevealStep,
     ) {
+        let HandleRevealStep { dragging, animate } = step;
         if dragging {
             self.handle_reveals.clear();
             self.handle_last_tick = None;

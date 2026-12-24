@@ -29,7 +29,7 @@ fn a_python_environment_follows_the_recorded_answer() {
     assert_eq!(app.state.trusted_repo(&venv), Some(1));
 
     // 正在询问时等着建的标签不建。
-    app.terminal.python_asking = Some(venv.clone());
+    app.terminal.python_asking = Some(venv);
     assert_eq!(app.python_choices(), None);
     app.terminal.python_asking = None;
 

@@ -6,21 +6,14 @@ fn notebook_defaults_to_new_tab_and_restores_it_on_last_doc_close() {
     let (mut app, root) = note_app("minc-default-home-tab");
     let mint = root.join("薄荷.md");
     shoot(&mut app, "start-workspace");
-    let hit = |app: &App, entry: Entry| {
-        app.hits
-            .start
-            .iter()
-            .find(|(_, target)| *target == entry)
-            .unwrap()
-            .0
-    };
+    let hit = |app: &App, entry: Entry| app.hits.start.rect_of(&entry).unwrap();
     assert!(app.new_tab_shown());
     assert_eq!(app.editor.documents.len(), 1);
     assert!(app.hits.tabs.is_empty() && app.tabs.new_tab.w > 0.0);
     assert_eq!(
         app.hits
             .start
-            .iter()
+            .entries()
             .map(|(_, entry)| *entry)
             .collect::<Vec<_>>(),
         [
@@ -81,11 +74,7 @@ fn start_page_without_workspace_opens_recent_folders_and_new_documents() {
     app.relayout();
     shoot(&mut app, "start-empty");
     let behind = app.hits.start.clone();
-    let new_file = behind
-        .iter()
-        .find(|(_, action)| *action == Entry::NewFile)
-        .unwrap()
-        .0;
+    let new_file = behind.rect_of(&Entry::NewFile).unwrap();
     assert!(app.is_start_home());
     assert!(!app.history.start_recent_expanded);
     app.run_start_action(Entry::QuickOpen);
@@ -118,20 +107,23 @@ fn start_page_without_workspace_opens_recent_folders_and_new_documents() {
     assert_eq!(app.hits.start, behind);
     app.run_start_action(Entry::ToggleRecent);
     shoot(&mut app, "start-folders");
-    assert!(
+    let recent = app.hits.start.rect_of(&Entry::Recent(0)).unwrap();
+    let forget = app.hits.start.rect_of(&Entry::Forget(0)).unwrap();
+    assert_eq!(
         app.hits
             .start
-            .iter()
-            .any(|(_, entry)| *entry == Entry::Recent(0))
+            .at(forget.x + forget.w * 0.5, forget.y + forget.h * 0.5),
+        Some(&Entry::Forget(0))
+    );
+    assert_eq!(
+        app.hits
+            .start
+            .at(recent.x + 12.0, recent.y + recent.h * 0.5),
+        Some(&Entry::Recent(0))
     );
     app.run_start_action(Entry::ToggleRecent);
     paint(&mut app);
-    assert!(
-        !app.hits
-            .start
-            .iter()
-            .any(|(_, entry)| *entry == Entry::Recent(0))
-    );
+    assert!(app.hits.start.rect_of(&Entry::Recent(0)).is_none());
     app.run_start_action(Entry::NewFile);
     assert!(
         app.editor
@@ -170,9 +162,9 @@ fn start_locations_and_single_file_sidebar_use_the_same_workspace_paths() {
     std::fs::write(&file, "# 薄荷").unwrap();
     std::fs::write(&external, "# Memo").unwrap();
 
-    app.workspaces.workspaces.clear();
-    app.workspaces.ensure_mounted(&root);
-    assert!(app.workspaces.rename_by_path(&root, "录音手记"));
+    app.registries.workspaces.workspaces.clear();
+    app.registries.workspaces.ensure_mounted(&root);
+    assert!(app.registries.workspaces.rename_by_path(&root, "录音手记"));
     app.state.recent = vec![root.clone()];
     app.state.recent_files = vec![file.clone(), external.clone()];
     assert_eq!(app.workspace_path_label(&root), "录音手记");
@@ -306,10 +298,10 @@ fn new_tab_in_compact_windows_respects_history_and_keeps_folder_navigation() {
     app.relayout();
     shoot(&mut app, "start-compact");
     assert!(app.new_tab_shown());
-    assert!(app.hits.start.iter().all(|(rect, action)| {
+    assert!(app.hits.start.entries().all(|(rect, action)| {
         rect.w > 0.0
             && rect.h > 0.0
-            && *rect == rect.intersect(app.layout.editor)
+            && rect == rect.intersect(app.layout.editor)
             && !matches!(
                 action,
                 Entry::ToggleRecent | Entry::Recent(_) | Entry::RecentFile(_)
@@ -333,8 +325,8 @@ fn new_tab_in_compact_windows_respects_history_and_keeps_folder_navigation() {
     app.config.remember_recent_files = Some(true);
     app.history.files.push(root.join("薄荷.md"));
     shoot(&mut app, "start-compact-recent");
-    assert!(app.hits.start.iter().any(|(rect, action)| {
-        *action == Entry::RecentFile(0) && *rect == rect.intersect(app.layout.editor)
+    assert!(app.hits.start.entries().any(|(rect, action)| {
+        *action == Entry::RecentFile(0) && rect == rect.intersect(app.layout.editor)
     }));
     let folder = root.join("Recipes");
     let index = app
@@ -392,12 +384,16 @@ fn in_document_outline_toggles_and_collapses_overlay_on_outside_click() {
     let hit_rect = |app: &App, target: OutlineTarget| -> Rect {
         app.hits
             .outline
-            .iter()
-            .find(|(_, t)| *t == target)
+            .rect_of(&target)
             .unwrap_or_else(|| panic!("missing outline hit target {target:?}"))
-            .0
     };
     let pin = hit_rect(&app, OutlineTarget::Pin);
+    assert_eq!(
+        app.hits
+            .outline
+            .at(pin.x + pin.w * 0.5, pin.y + pin.h * 0.5),
+        Some(&OutlineTarget::Pin)
+    );
     press(&mut app, pin);
     paint(&mut app);
     assert!(app.panels.outline.pinned);
@@ -588,7 +584,7 @@ fn collapsed_header_keeps_new_tab_still_on_hover() {
         paint(&mut app);
         assert_eq!(app.tabs.new_tab, plus, "pointer x={x}");
         if plus.contains(x, y) {
-            assert_eq!(app.pointer.hover, Hover::NewTab);
+            assert_eq!(app.pointer.hover, Hover::Chrome(ChromeHover::NewTab));
         }
     }
     press(&mut app, plus);
@@ -639,7 +635,14 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     app.relayout();
     paint(&mut app);
     assert_eq!(app.layout.sidebar_button.w, crate::theme::SIDEBAR_TRIGGER_W);
-    assert!(app.hits.workspace_history[0].w > 0.0);
+    assert!(
+        app.hits
+            .top_bar
+            .rect_of(&crate::app::hits::TopBarHit::History(
+                crate::app::HistoryStep::Back
+            ))
+            .is_some_and(|r| r.w > 0.0)
+    );
 
     // Multi-tab Joined sits flush above the card (always showing terminal button); Pill sits inside the card.
     // Collapsing the sidebar expands both Joined and Pill flush to the window.
@@ -814,11 +817,18 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     app.relayout();
     paint(&mut app);
     assert_eq!(app.layout.sidebar_button.w, crate::theme::SIDEBAR_TRIGGER_W);
-    assert!(app.hits.workspace_history[0].w > 0.0);
-    assert!(app.hits.workspace_history[0].y < crate::theme::TOP_BAR_END);
+    let back = app
+        .hits
+        .top_bar
+        .rect_of(&crate::app::hits::TopBarHit::History(
+            crate::app::HistoryStep::Back,
+        ))
+        .unwrap();
+    assert!(back.w > 0.0);
+    assert!(back.y < crate::theme::TOP_BAR_END);
 
-    // Moving cursor away from sidebar_button retracts immediately even if hover was previously Hover::SidebarButton.
-    app.set_hover(Hover::SidebarButton);
+    // Moving cursor away from sidebar_button retracts immediately even if hover was previously Hover::Chrome(ChromeHover::SidebarButton).
+    app.set_hover(Hover::Chrome(ChromeHover::SidebarButton));
     app.on_mouse_move(420.0, 200.0);
     assert_eq!(app.layout.sidebar_button.w, 0.0);
     paint(&mut app);

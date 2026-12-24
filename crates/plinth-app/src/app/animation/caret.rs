@@ -51,7 +51,8 @@ impl App {
     pub(in crate::app) fn start_caret_glide(&mut self, (before, from): (CaretContext, Rect)) {
         if !matches!(
             self.pointer.drag,
-            Drag::Select { by_word: false, .. } | Drag::MarkdownText
+            Drag::Editor(EditorDrag::Select { by_word: false, .. })
+                | Drag::Markdown(MarkdownDrag::Text)
         ) {
             return;
         }

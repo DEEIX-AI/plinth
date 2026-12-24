@@ -4,6 +4,7 @@ use plinth_i18n::t;
 use plinth_render::{Faux, FontKind, Frame, Rect};
 
 use super::*;
+use crate::app::OverlayHover;
 use crate::app::StartAction;
 
 const WIDTH: f32 = 404.0;
@@ -47,12 +48,13 @@ fn actions() -> [(StartAction, Action, &'static str); 4] {
 }
 
 /// 只预留一行最近项目的高度，展开和折叠时上方按钮不移动。
-pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
+pub(in crate::view) fn draw(app: &App, frame: &mut Frame<'_>) -> plinth_cpui::HitMap<StartAction> {
     let editor = app.layout.editor;
     let width = (editor.w - 40.0).clamp(0.0, WIDTH);
     if width == 0.0 {
-        return;
+        return plinth_cpui::HitMap::new();
     }
+    let mut hits = plinth_cpui::HitMap::new();
     let compact = editor.h < 350.0;
     let row_h = if compact { 28.0 } else { 34.0 };
     let quick_h = row_h + 6.0;
@@ -82,7 +84,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         let hovered = app.shell_hovered(row, editor)
             && !matches!(
                 app.pointer.hover,
-                crate::app::Hover::Start(StartAction::Update(_))
+                crate::app::Hover::Overlay(OverlayHover::Start(StartAction::Update(_)))
             );
         if quick {
             let tint = if hovered { 0.09 } else { 0.045 };
@@ -107,6 +109,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         );
         let text_x = x + 38.0;
         let mut right = row.right() - 12.0;
+        let mut update_hit = None;
         if action == StartAction::Settings
             && !app.sidebar_footer_present()
             && let Some(update) = app.window_update()
@@ -118,7 +121,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             let w = if right - text_x >= w + 74.0 { w } else { 26.0 };
             let button = Rect::new(right - w, row.y + (row.h - 24.0) / 2.0, w, 24.0);
             crate::view::status::draw_update_entry(app, frame, button, update);
-            app.hits.start.push((button, StartAction::Update(update)));
+            update_hit = Some((button, update));
             right -= w + 12.0;
         } else if let Some(shortcut) = keymap::shortcut(key) {
             let key_width = frame.measure(FontKind::Ui, app.fonts.ui_small, &shortcut) + 14.0;
@@ -135,15 +138,28 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         }
         let title = ellipsize(frame, label, app.fonts.ui, (right - text_x).max(0.0));
         ui_text(frame, app, text_x, row, &title, p.text, editor);
-        app.hits.start.push((row.intersect(editor), action));
+        hits.push(row.intersect(editor), action);
+        // 更新按钮压在设置行之上，后追加以确保 `HitMap::at` 逆序查找时优先命中。
+        if let Some((button, update)) = update_hit {
+            hits.push(button, StartAction::Update(update));
+        }
         y = row.bottom() + if quick { gap } else { 0.0 };
     }
     if show_recent {
-        draw_recent(app, frame, x, y + gap, width, editor);
+        draw_recent(app, frame, x, y + gap, width, editor, &mut hits);
     }
+    hits
 }
 
-fn draw_recent(app: &mut App, frame: &mut Frame<'_>, x: f32, mut y: f32, w: f32, editor: Rect) {
+fn draw_recent(
+    app: &App,
+    frame: &mut Frame<'_>,
+    x: f32,
+    mut y: f32,
+    w: f32,
+    editor: Rect,
+    out: &mut plinth_cpui::HitMap<StartAction>,
+) {
     let p = &app.palette;
     let expanded = app.history.start_recent_expanded;
     let heading = Rect::new(x, y, w, SECTION_TITLE);
@@ -174,9 +190,7 @@ fn draw_recent(app: &mut App, frame: &mut Frame<'_>, x: f32, mut y: f32, w: f32,
         ink,
         editor,
     );
-    app.hits
-        .start
-        .push((heading.intersect(editor), StartAction::ToggleRecent));
+    out.push(heading.intersect(editor), StartAction::ToggleRecent);
     if !expanded {
         return;
     }
@@ -211,7 +225,6 @@ fn draw_recent(app: &mut App, frame: &mut Frame<'_>, x: f32, mut y: f32, w: f32,
         );
         return;
     }
-    let mut hits = Vec::with_capacity(limit + reserved);
     for (open, path) in entries {
         let row = Rect::new(x, y, w, RECENT_ROW);
         let hovered = app.shell_hovered(row, editor);
@@ -237,6 +250,7 @@ fn draw_recent(app: &mut App, frame: &mut Frame<'_>, x: f32, mut y: f32, w: f32,
         let room = (right - text_x).max(0.0);
         let label = Rect::new(text_x, y, room, row.h);
         draw_location_label(app, frame, label, &name, path.parent(), editor);
+        out.push(row, open);
         if let StartAction::Recent(index) = open {
             if hovered {
                 draw_cpui_close_button(
@@ -248,13 +262,11 @@ fn draw_recent(app: &mut App, frame: &mut Frame<'_>, x: f32, mut y: f32, w: f32,
                     app.shell_ui_input_in(editor),
                 );
             }
-            // ✕ 的命中区域排在整行之前。
-            hits.push((close, StartAction::Forget(index)));
+            // ✕ 压在整行之上，后追加以确保 `HitMap::at` 逆序查找时优先命中。
+            out.push(close, StartAction::Forget(index));
         }
-        hits.push((row, open));
         y += RECENT_ROW;
     }
-    app.hits.start.extend(hits);
 }
 
 pub(in crate::view) fn draw_app_icon(frame: &mut Frame<'_>, tile: Rect, clip: Rect) {
@@ -297,10 +309,11 @@ fn draw_brand_header(app: &App, frame: &mut Frame<'_>, x: f32, y: f32, w: f32, c
     );
 
     let sub_row = Rect::new(text_x, y + 24.0, text_w, 18.0);
-    let version = t!(
-        "workspace-start-version",
-        version = plinth_version::display_version()
-    );
+    #[cfg(test)]
+    let version_label = plinth_version::VERSION;
+    #[cfg(not(test))]
+    let version_label = plinth_version::display_version();
+    let version = t!("workspace-start-version", version = version_label);
     let version = ellipsize(frame, &version, app.fonts.ui_small, text_w);
     ui_text_small(frame, app, text_x, sub_row, &version, p.text_dim, clip);
 }

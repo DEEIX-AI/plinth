@@ -457,7 +457,10 @@ fn link_release_cannot_execute_a_different_control_after_repaint() {
     let (x, y) = center(app.hits.markdown_links[0].0);
     app.on_mouse_move(x, y);
     app.on_mouse_down(MouseButton::Left);
-    assert!(matches!(app.pointer.drag, Drag::MarkdownLink { .. }));
+    assert!(matches!(
+        app.pointer.drag,
+        Drag::Markdown(MarkdownDrag::Link { .. })
+    ));
     app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(0);
     app.run(Command::Paste("- [ ] 新任务\n\n".into()));
     settle(&mut app);
@@ -485,7 +488,10 @@ fn link_release_after_scrolling_cannot_open_a_different_url() {
     let dy = center(app.hits.markdown_links[1].0).1 - y;
     app.on_mouse_move(x, y);
     app.on_mouse_down(MouseButton::Left);
-    assert!(matches!(app.pointer.drag, Drag::MarkdownLink { .. }));
+    assert!(matches!(
+        app.pointer.drag,
+        Drag::Markdown(MarkdownDrag::Link { .. })
+    ));
     app.preview.markdown.set_scroll(dy);
     paint(&mut app);
     assert_eq!(app.markdown_link_at(x, y), Some(0));

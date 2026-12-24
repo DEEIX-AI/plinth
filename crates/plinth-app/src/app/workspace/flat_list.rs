@@ -65,38 +65,40 @@ impl Default for FlatNotes {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct FlatNotesQuery<'a> {
+    pub folders: &'a [PathBuf],
+    pub show_hidden: bool,
+    pub reverse: bool,
+    pub pinned_notes: &'a [PathBuf],
+}
+
 impl FlatNotes {
     /// 标记需要重新扫描。
     pub(crate) fn invalidate(&mut self) {
         self.dirty = true;
     }
 
-    /// 如果目录或设置变化或缓存已脏，重新扫描 `folders` 下的平铺笔记列表。
-    pub(crate) fn sync(
-        &mut self,
-        folders: &[PathBuf],
-        show_hidden: bool,
-        reverse: bool,
-        pinned_notes: &[PathBuf],
-    ) {
+    /// 如果目录或设置变化或缓存已脏，重新扫描 `query.folders` 下的平铺笔记列表。
+    pub(crate) fn sync(&mut self, query: FlatNotesQuery<'_>) {
         if !self.dirty
-            && self.folders.as_slice() == folders
-            && self.show_hidden == show_hidden
-            && self.reverse == reverse
+            && self.folders.as_slice() == query.folders
+            && self.show_hidden == query.show_hidden
+            && self.reverse == query.reverse
         {
             return;
         }
-        self.refresh(folders, show_hidden, reverse, pinned_notes);
+        self.refresh(query);
     }
 
-    /// 扫描工作区 `folders` 并按置顶优先、最近修改时间倒序排序（无修改时间时按路径排序）。
-    pub(crate) fn refresh(
-        &mut self,
-        folders: &[PathBuf],
-        show_hidden: bool,
-        reverse: bool,
-        pinned_notes: &[PathBuf],
-    ) {
+    /// 扫描工作区 `query.folders` 并按置顶优先、最近修改时间倒序排序（无修改时间时按路径排序）。
+    pub(crate) fn refresh(&mut self, query: FlatNotesQuery<'_>) {
+        let FlatNotesQuery {
+            folders,
+            show_hidden,
+            reverse,
+            pinned_notes,
+        } = query;
         self.folders = folders.to_vec();
         self.show_hidden = show_hidden;
         self.reverse = reverse;

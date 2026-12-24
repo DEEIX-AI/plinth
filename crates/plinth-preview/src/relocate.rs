@@ -21,6 +21,10 @@ pub struct Relocation<'a> {
 }
 
 /// 根据 `from_canon -> to_canon` 的移动改写单篇笔记中的双链与相对链接，无变化时返回 `None`。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn rewrite_relocated_note_text(
     text: &str,
     root_canon: &Path,

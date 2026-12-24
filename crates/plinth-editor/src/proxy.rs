@@ -6,7 +6,7 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：读取本机的系统代理设置"
+    reason = "local-only: reads local system proxy settings"
 )]
 
 use std::ffi::{OsStr, OsString};

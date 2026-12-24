@@ -9,6 +9,7 @@ use plinth_render::Rect;
 use plinth_richtext::EditPlan;
 use web_time::{Duration, Instant};
 
+use crate::app::MarkdownDrag;
 use crate::app::{App, Drag, Focus};
 
 const DRAG_THRESHOLD: f32 = 4.0;
@@ -198,7 +199,7 @@ impl App {
             || self.layout.outline_rail.contains(x, y)
             || self.overlays.context_menu.is_some()
             || self.overlays.picker.open
-            || self.hits.suggest_card.is_some_and(|c| c.contains(x, y))
+            || self.hits.suggest_card().is_some_and(|c| c.contains(x, y))
         {
             let changed = self.preview.markdown.blocks.hover_unit.take().is_some()
                 || self.preview.markdown.blocks.hover_on_handle;
@@ -260,7 +261,7 @@ impl App {
         None
     }
 
-    /// 左键按下块手柄：进入 `Drag::BlockHandle` 准备状态（短按选中，拖过 4px 重排）。
+    /// 左键按下块手柄：进入 `Drag::Markdown(MarkdownDrag::BlockHandle)` 准备状态（短按选中，拖过 4px 重排）。
     pub(in crate::app) fn start_block_handle_press(
         &mut self,
         hit_idx: usize,
@@ -300,7 +301,7 @@ impl App {
             drop: None,
             clicked_unit: hit.unit,
         });
-        self.pointer.drag = Drag::BlockHandle;
+        self.pointer.drag = Drag::Markdown(MarkdownDrag::BlockHandle);
         self.request_redraw();
         true
     }
@@ -327,8 +328,10 @@ impl App {
 
     /// 取消进行中的块手柄拖拽或空白边距框选（不修改文档内容）。
     pub(in crate::app) fn cancel_block_drag(&mut self) -> bool {
-        let active = matches!(self.pointer.drag, Drag::BlockHandle | Drag::MarginMarquee)
-            || self.preview.markdown.blocks.drag.is_some()
+        let active = matches!(
+            self.pointer.drag,
+            Drag::Markdown(MarkdownDrag::BlockHandle) | Drag::Markdown(MarkdownDrag::MarginMarquee)
+        ) || self.preview.markdown.blocks.drag.is_some()
             || self.preview.markdown.blocks.marquee.is_some();
         if !active {
             return false;
@@ -447,9 +450,11 @@ impl App {
             let noop = is_noop_target(
                 &source,
                 &norm,
-                contiguous,
-                all_list_items,
-                src_list_info,
+                SourceSelectionShape {
+                    contiguous,
+                    all_list_items,
+                    list_info: src_list_info,
+                },
                 &target,
             );
             let better = match &best {
@@ -720,7 +725,7 @@ impl App {
             current_doc_y: start_doc_y,
             active: false,
         });
-        self.pointer.drag = Drag::MarginMarquee;
+        self.pointer.drag = Drag::Markdown(MarkdownDrag::MarginMarquee);
         self.request_redraw();
         true
     }
@@ -976,14 +981,24 @@ fn same_marker_group(a: ListMarker, b: ListMarker) -> bool {
     }
 }
 
+#[derive(Clone, Copy)]
+struct SourceSelectionShape {
+    contiguous: bool,
+    all_list_items: bool,
+    list_info: Option<(usize, ListMarker)>,
+}
+
 fn is_noop_target(
     source: &str,
     norm: &[Range<usize>],
-    contiguous: bool,
-    all_list_items: bool,
-    src_list_info: Option<(usize, ListMarker)>,
+    shape: SourceSelectionShape,
     target: &DropTarget,
 ) -> bool {
+    let SourceSelectionShape {
+        contiguous,
+        all_list_items,
+        list_info: src_list_info,
+    } = shape;
     let ins = target.insert_at;
     if norm.iter().any(|r| ins > r.start && ins < r.end) {
         return true;

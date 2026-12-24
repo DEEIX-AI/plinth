@@ -601,7 +601,16 @@ pub(in crate::view) fn draw_search_options(
     clip: Rect,
 ) {
     for (rect, on, hovered) in toggles {
-        draw_toggle(frame, &app.palette, rect, clip, hovered, on);
+        draw_toggle(
+            frame,
+            &app.palette,
+            rect,
+            clip,
+            ButtonState {
+                hovered,
+                active: on,
+            },
+        );
     }
     draw_search_option_icons(app, frame, toggles.map(|(r, on, _)| (r, on)), clip);
 }

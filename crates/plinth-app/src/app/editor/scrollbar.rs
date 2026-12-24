@@ -265,8 +265,10 @@ impl App {
         reveal.held = held;
         reveal.area = rect;
 
-        let visible =
-            rect.is_some() && (held || reveal.since.is_some_and(|s| now < s + SCROLLBAR_HOLD));
+        let held_by_scroll = reveal.since.is_some_and(|s| {
+            (cfg!(test) && self.window.handle.is_none()) || now < s + SCROLLBAR_HOLD
+        });
+        let visible = rect.is_some() && (held || held_by_scroll);
         let (opacity, heat) = (reveal.opacity, reveal.heat);
         let duration = if visible {
             SCROLLBAR_SHOW

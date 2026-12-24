@@ -146,12 +146,7 @@ impl App {
         // 重新布局时侧栏开关暂有完整宽度，完全收起后不能用这个临时矩形命中。
         let over_tool = (tools.shown || tools.moving())
             && (self.layout.sidebar_button.contains(mx, my)
-                || (!tabbed
-                    && self
-                        .hits
-                        .workspace_history
-                        .iter()
-                        .any(|r| r.contains(mx, my))));
+                || (!tabbed && self.hits.top_bar.at(mx, my).is_some()));
         in_top_left || over_tool
     }
 

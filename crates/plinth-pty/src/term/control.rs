@@ -108,6 +108,10 @@ impl Emulator {
     ///
     /// `save` 为真时保存光标并在切回时恢复，`clear` 为真时清空备用屏：模式 1047 只清空，
     /// 模式 1049 两者都做。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub(super) fn set_alternate(&mut self, on: bool, save: bool, clear: bool) {
         if on == self.alt {
             // 已在备用屏上又收到切换请求（程序未切回主屏即退出，随后启动新程序）：
