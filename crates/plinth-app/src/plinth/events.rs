@@ -123,15 +123,17 @@ impl ApplicationHandler<Envelope> for Plinth {
             UserEvent::Opened(targets) => self.opened(event_loop, &targets),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::FontTransfer(change) => self.handle_font_transfer(change),
-            UserEvent::UpdateFound(version) => {
+            UserEvent::Update(crate::app::UpdateEvent::Found(version)) => {
                 *self.shared.update.borrow_mut() = version;
                 for slot in self.windows.iter_mut().chain(&mut self.settings) {
                     slot.app.request_redraw();
                 }
             }
-            UserEvent::UpdateState(state) => self.apply_update_state(state),
+            UserEvent::Update(crate::app::UpdateEvent::State(state)) => {
+                self.apply_update_state(state)
+            }
             // 设置是各窗口同步的，看哪个窗口都一样。
-            UserEvent::UpdateTick => {
+            UserEvent::Update(crate::app::UpdateEvent::Tick) => {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     let on = self
@@ -149,18 +151,22 @@ impl ApplicationHandler<Envelope> for Plinth {
                 }
             }
             #[cfg(target_os = "macos")]
-            UserEvent::ManualUpdatePrompt(version) => {
+            UserEvent::Update(crate::app::UpdateEvent::ManualPrompt(version)) => {
                 if let Some(app) = self.desktop_menu_window().and_then(|key| self.by_key(key)) {
                     if app.window.hidden {
                         app.user_event(event_loop, UserEvent::Reopen);
                     }
-                    app.user_event(event_loop, UserEvent::ManualUpdatePrompt(version));
+                    app.user_event(
+                        event_loop,
+                        UserEvent::Update(crate::app::UpdateEvent::ManualPrompt(version)),
+                    );
                 } else {
                     let _ = crate::system::open_url(crate::release_notes::RELEASES);
                 }
             }
             #[cfg(target_os = "macos")]
-            event @ (UserEvent::DesktopMenuAction(_) | UserEvent::CheckForUpdates) => {
+            event @ (UserEvent::DesktopMenuAction(_)
+            | UserEvent::Update(crate::app::UpdateEvent::CheckForUpdates)) => {
                 if let Some(app) = self.desktop_menu_window().and_then(|key| self.by_key(key)) {
                     if app.window.hidden
                         && !matches!(

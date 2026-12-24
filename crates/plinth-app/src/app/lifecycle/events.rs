@@ -672,10 +672,8 @@ impl App {
             UserEvent::Launched(_, answer) => {
                 let _ = answer.send(false);
             }
-            UserEvent::Opened(_)
-            | UserEvent::UpdateFound(_)
-            | UserEvent::UpdateTick
-            | UserEvent::UpdateState(_) => {}
+            UserEvent::Opened(_) => {}
+            UserEvent::Update(event) => self.handle_update_event(event),
             UserEvent::Move { paths, dir, ask } => {
                 self.confirm_move(&paths, &dir, ask.suppress_future());
             }
@@ -712,8 +710,6 @@ impl App {
             }
             UserEvent::OpenSettings => self.open_settings(),
             #[cfg(target_os = "macos")]
-            UserEvent::CheckForUpdates => self.check_updates_from_menu(),
-            #[cfg(target_os = "macos")]
             UserEvent::DesktopMenuAction(action) => self.run_desktop_menu_action(action),
             // 编号为所弹出菜单中的序号，按记录的菜单查找对应的命令。
             UserEvent::MenuCommand(tag) => {
@@ -726,23 +722,6 @@ impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::Recovery(event) => self.handle_recovery_event(event),
-            UserEvent::ConfirmUpdateChannel(channel) => self.apply_update_channel(channel),
-            UserEvent::ManualUpdatePrompt(version) => {
-                self.show_action_confirm(
-                    &t!("settings-update-manual-rollback-title", version = version),
-                    t!("settings-update-manual-rollback-detail"),
-                    t!("settings-update-manual-rollback-btn"),
-                    |ok| ok.then_some(UserEvent::OpenUpdateReleases),
-                );
-            }
-            UserEvent::OpenUpdateReleases => {
-                if let Err(e) = crate::system::open_url(crate::release_notes::RELEASES) {
-                    self.flash(t!(
-                        "preview-markdown-link-open-failed",
-                        error = e.to_string()
-                    ));
-                }
-            }
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::Export(event) => self.handle_export_event(event),
             UserEvent::Delete(event) => self.handle_delete_event(event),

@@ -38,6 +38,80 @@ pub(crate) use store::Store;
 pub use subpages::ActiveSubpage;
 pub use theme_studio::{ThemeStudioPart, ThemeStudioState};
 
+/// Update-check, update-state, and update-channel events routed through [`UserEvent`].
+#[derive(Debug)]
+pub enum UpdateEvent {
+    /// macOS application menu requested a manual update check.
+    #[cfg(target_os = "macos")]
+    CheckForUpdates,
+    /// Background check found a newer version (`Some`) or cleared the status notice (`None`).
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
+    )]
+    Found(Option<String>),
+    /// Scheduled automatic update check interval fired.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
+    )]
+    Tick,
+    /// In-app updater state changed.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
+    )]
+    State(crate::plinth::UpdateState),
+    /// User confirmed switching the update channel.
+    ConfirmChannel(plinth_config::UpdateChannel),
+    /// macOS detected a release rollback that requires manual installation.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    ManualPrompt(String),
+    /// Open the official releases page for manual download.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    OpenReleases,
+}
+
+impl From<UpdateEvent> for UserEvent {
+    fn from(event: UpdateEvent) -> Self {
+        Self::Update(event)
+    }
+}
+
+impl App {
+    pub(in crate::app) fn handle_update_event(&mut self, event: UpdateEvent) {
+        match event {
+            #[cfg(target_os = "macos")]
+            UpdateEvent::CheckForUpdates => self.check_updates_from_menu(),
+            UpdateEvent::ConfirmChannel(channel) => self.apply_update_channel(channel),
+            UpdateEvent::ManualPrompt(version) => {
+                self.show_action_confirm(
+                    &t!("settings-update-manual-rollback-title", version = version),
+                    t!("settings-update-manual-rollback-detail"),
+                    t!("settings-update-manual-rollback-btn"),
+                    |ok| ok.then_some(UserEvent::Update(UpdateEvent::OpenReleases)),
+                );
+            }
+            UpdateEvent::OpenReleases => {
+                if let Err(e) = crate::system::open_url(crate::release_notes::RELEASES) {
+                    self.flash(t!(
+                        "preview-markdown-link-open-failed",
+                        error = e.to_string()
+                    ));
+                }
+            }
+            // Handled at the application level before per-window dispatch.
+            UpdateEvent::Found(_) | UpdateEvent::Tick | UpdateEvent::State(_) => {}
+        }
+    }
+}
+
 use plinth_i18n::t;
 
 use super::input::context_menu::{MenuTarget, menu_below};
@@ -1079,7 +1153,7 @@ impl App {
             && self.window.handle.is_some()
         {
             self.show_action_confirm(title, detail, button, move |ok| {
-                ok.then_some(UserEvent::ConfirmUpdateChannel(choice))
+                ok.then_some(UserEvent::Update(UpdateEvent::ConfirmChannel(choice)))
             });
             return;
         }
@@ -1247,7 +1321,9 @@ mod update_channel_tests {
             crate::bench::Bench::off(),
             plinth_config::Config::default(),
         );
-        app.handle_event(UserEvent::ManualUpdatePrompt("0.0.11".into()));
+        app.handle_event(UserEvent::Update(UpdateEvent::ManualPrompt(
+            "0.0.11".into(),
+        )));
         let alert = app
             .overlays
             .alert

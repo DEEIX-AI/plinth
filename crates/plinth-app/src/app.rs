@@ -282,6 +282,8 @@ impl From<BackgroundJob> for UserEvent {
     }
 }
 
+pub use settings::UpdateEvent;
+
 /// 后台线程和系统回调（面板、菜单、提示框）送回事件循环的事件。
 #[derive(Debug)]
 pub enum UserEvent {
@@ -327,9 +329,8 @@ pub enum UserEvent {
         allow(dead_code, reason = "called only on macOS")
     )]
     OpenSettings,
-    /// macOS 应用菜单中的「检查更新…」被触发。
-    #[cfg(target_os = "macos")]
-    CheckForUpdates,
+    /// Update-check, update-state, and update-channel events.
+    Update(UpdateEvent),
     /// macOS 标题栏重排或全屏过渡后，校正红绿灯位置并重新布局（见 `crate::macos::TrafficLights`）。
     #[cfg_attr(
         not(target_os = "macos"),
@@ -362,24 +363,6 @@ pub enum UserEvent {
     /// 仅出现在通过桌面门户选择文件的平台上。
     #[cfg(all(unix, not(target_os = "macos")))]
     PickFailed(Pick, Option<String>),
-    /// 后台检查更新发现了新版本（参数为版本号），或状态栏上的更新提示需要收起（`None`）。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    UpdateFound(Option<String>),
-    /// 定时检查更新的时刻已到；设置中开启自动检查时执行检查。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    UpdateTick,
-    /// 应用内更新的状态发生变化。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    UpdateState(crate::plinth::UpdateState),
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
     #[cfg_attr(
         not(target_os = "macos"),
@@ -394,20 +377,6 @@ pub enum UserEvent {
     /// 本机恢复材料子系统事件。
     #[cfg(not(target_arch = "wasm32"))]
     Recovery(RecoveryEvent),
-    /// 用户确认切换更新通道（如从测试版切回稳定版）。
-    ConfirmUpdateChannel(plinth_config::UpdateChannel),
-    /// macOS 检测到需要手动覆盖安装的正式版退回目标。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    ManualUpdatePrompt(String),
-    /// 打开官方发布页以手动下载安装包。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    OpenUpdateReleases,
     /// 导出与打印子系统事件。
     #[cfg(not(target_arch = "wasm32"))]
     Export(ExportEvent),

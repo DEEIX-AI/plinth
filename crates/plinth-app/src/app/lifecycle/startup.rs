@@ -322,13 +322,13 @@ impl App {
             let (found, state, tick) = (proxy.clone(), proxy.clone(), proxy);
             crate::updates::start(
                 move |version| {
-                    let _ = found.send_event(UserEvent::UpdateFound(version));
+                    let _ = found.send_event(UserEvent::Update(UpdateEvent::Found(version)));
                 },
                 move |update| {
-                    let _ = state.send_event(UserEvent::UpdateState(update));
+                    let _ = state.send_event(UserEvent::Update(UpdateEvent::State(update)));
                 },
                 move || {
-                    let _ = tick.send_event(UserEvent::UpdateTick);
+                    let _ = tick.send_event(UserEvent::Update(UpdateEvent::Tick));
                 },
             );
         }
@@ -349,7 +349,7 @@ impl App {
             });
             let updates = proxy.clone();
             crate::macos::add_check_updates_menu(move || {
-                let _ = updates.send_event(UserEvent::CheckForUpdates);
+                let _ = updates.send_event(UserEvent::Update(UpdateEvent::CheckForUpdates));
             });
             // 菜单在事件回调中弹出，选中结果不能在该回调内直接处理，因此转成用户事件。
             let menu = proxy.clone();
@@ -383,16 +383,17 @@ impl App {
             let manual = proxy.clone();
             crate::macos::start_updates(
                 move |version| {
-                    let _ = found.send_event(UserEvent::UpdateFound(version));
+                    let _ = found.send_event(UserEvent::Update(UpdateEvent::Found(version)));
                 },
                 move |update| {
-                    let _ = state.send_event(UserEvent::UpdateState(update));
+                    let _ = state.send_event(UserEvent::Update(UpdateEvent::State(update)));
                 },
                 move || {
-                    let _ = tick.send_event(UserEvent::UpdateTick);
+                    let _ = tick.send_event(UserEvent::Update(UpdateEvent::Tick));
                 },
                 move |version| {
-                    let _ = manual.send_event(UserEvent::ManualUpdatePrompt(version));
+                    let _ =
+                        manual.send_event(UserEvent::Update(UpdateEvent::ManualPrompt(version)));
                 },
             );
 
