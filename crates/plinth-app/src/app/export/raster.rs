@@ -61,11 +61,13 @@ pub(super) fn export_png(snapshot: &ExportSnapshot) -> Result<(), String> {
             frame,
             &doc,
             &snapshot.palette,
-            PNG_HORIZONTAL_PAD,
-            PNG_VERTICAL_PAD,
-            0.0,
-            logical_h - PNG_VERTICAL_PAD,
-            clip,
+            SliceViewport {
+                left: PNG_HORIZONTAL_PAD,
+                origin_y: PNG_VERTICAL_PAD,
+                y0: 0.0,
+                y1: logical_h - PNG_VERTICAL_PAD,
+                clip,
+            },
         );
     });
 
@@ -127,11 +129,13 @@ pub(super) fn export_pdf(snapshot: &ExportSnapshot) -> Result<(), String> {
                 frame,
                 &doc,
                 &snapshot.palette,
-                margin_logical,
-                margin_logical - band.y_start,
-                band.y_start,
-                band.y_end,
-                content_clip,
+                SliceViewport {
+                    left: margin_logical,
+                    origin_y: margin_logical - band.y_start,
+                    y0: band.y_start,
+                    y1: band.y_end,
+                    clip: content_clip,
+                },
             );
             if options.pdf_header_footer {
                 let label = format!("{} / {}", page_idx + 1, total_pages);
@@ -495,20 +499,22 @@ fn extract_outlines(
     entries
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
-fn draw_slice(
-    frame: &mut Frame<'_>,
-    doc: &OffscreenDoc,
-    p: &Palette,
+struct SliceViewport {
     left: f32,
     origin_y: f32,
-    slice_y0: f32,
-    slice_y1: f32,
+    y0: f32,
+    y1: f32,
     clip: Rect,
-) {
+}
+
+fn draw_slice(frame: &mut Frame<'_>, doc: &OffscreenDoc, p: &Palette, view: SliceViewport) {
+    let SliceViewport {
+        left,
+        origin_y,
+        y0: slice_y0,
+        y1: slice_y1,
+        clip,
+    } = view;
     let scale = frame.scale();
     for (i, (_, block)) in doc.blocks.iter().enumerate() {
         let block_y0 = doc.tops[i];

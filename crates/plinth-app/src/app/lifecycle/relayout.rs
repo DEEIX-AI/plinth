@@ -153,16 +153,16 @@ impl App {
             0.0
         };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
-        self.layout = Layout::compute(
-            w,
-            h,
-            panel,
+        self.layout = Layout::compute(crate::layout::LayoutInputs {
+            width: w,
+            height: h,
+            panel_width: panel,
             shown,
-            rows,
+            search_rows: rows,
             picker_list_height,
-            self.gutter_width(),
+            gutter_width: self.gutter_width(),
             status_height,
-        );
+        });
         self.place_app_menu_button();
         if self.writing_workspace() {
             let show_app_menu = self.window.app_menu && self.app_menu_button_shown();

@@ -689,7 +689,18 @@ fn parse_path_commands(d: &str) -> Result<Vec<PathCmd>, String> {
                     let y = scan.next_number().ok_or("bad A y")?;
                     let end = if rel { (cur.0 + x, cur.1 + y) } else { (x, y) };
                     let mut arc_pts = Vec::new();
-                    flatten_arc(cur, rx, ry, rot, large, sweep, end, &mut arc_pts);
+                    flatten_arc(
+                        ArcSpec {
+                            from: cur,
+                            to: end,
+                            rx,
+                            ry,
+                            x_rot_deg: rot,
+                            large_arc: large,
+                            sweep,
+                        },
+                        &mut arc_pts,
+                    );
                     for pt in arc_pts {
                         cmds.push(PathCmd::LineTo(pt.0, pt.1));
                     }
@@ -865,7 +876,18 @@ fn parse_path_data(d: &str) -> Result<Vec<Vec<(f32, f32)>>, String> {
                     let x = scan.next_number().ok_or("bad A x")?;
                     let y = scan.next_number().ok_or("bad A y")?;
                     let end = if rel { (cur.0 + x, cur.1 + y) } else { (x, y) };
-                    flatten_arc(cur, rx, ry, rot, large, sweep, end, &mut current);
+                    flatten_arc(
+                        ArcSpec {
+                            from: cur,
+                            to: end,
+                            rx,
+                            ry,
+                            x_rot_deg: rot,
+                            large_arc: large,
+                            sweep,
+                        },
+                        &mut current,
+                    );
                     cur = end;
                     last_cubic_ctrl = None;
                     last_quad_ctrl = None;
@@ -940,25 +962,27 @@ fn flatten_quad(
     flatten_quad(m012, m12, p2, depth + 1, out);
 }
 
-/// Converts W3C SVG elliptical arc parameterization into sampled polyline vertices.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
-fn flatten_arc(
-    p0: (f32, f32),
-    rx_in: f32,
-    ry_in: f32,
+struct ArcSpec {
+    from: (f32, f32),
+    to: (f32, f32),
+    rx: f32,
+    ry: f32,
     x_rot_deg: f32,
     large_arc: bool,
     sweep: bool,
-    p1: (f32, f32),
-    out: &mut Vec<(f32, f32)>,
-) {
+}
+
+/// Converts W3C SVG elliptical arc parameterization into sampled polyline vertices.
+fn flatten_arc(arc: ArcSpec, out: &mut Vec<(f32, f32)>) {
+    let ArcSpec {
+        from: p0,
+        to: p1,
+        rx: rx_in,
+        ry: ry_in,
+        x_rot_deg,
+        large_arc,
+        sweep,
+    } = arc;
     if (p0.0 - p1.0).abs() <= 1e-6 && (p0.1 - p1.1).abs() <= 1e-6 {
         return;
     }

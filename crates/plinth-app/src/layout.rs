@@ -106,30 +106,40 @@ pub struct Layout {
     pub column: Rect,
 }
 
+/// [`Layout::compute`] 的窗口尺寸与界面状态输入。
+#[derive(Debug, Clone, Copy)]
+pub struct LayoutInputs {
+    /// 窗口逻辑宽度。
+    pub width: f32,
+    /// 窗口逻辑高度。
+    pub height: f32,
+    /// 侧栏完全展开时的宽度。
+    pub panel_width: f32,
+    /// 侧栏露出的比例，0 为隐藏，1 为完全展开，动画中介于两者之间。
+    pub shown: f32,
+    /// 查找条的行数，0 为关闭，1 为只有查找，2 为查找加替换。
+    pub search_rows: usize,
+    /// 快速打开面板的结果列表高度，0 为关闭。
+    pub picker_list_height: f32,
+    /// 行号栏的宽度。
+    pub gutter_width: f32,
+    /// 窗口底部留给状态栏的高度。
+    pub status_height: f32,
+}
+
 impl Layout {
     /// 根据窗口大小和界面状态计算各区域的位置。
-    ///
-    /// - `width`、`height`：窗口的逻辑大小。
-    /// - `panel_width`：侧栏完全展开时的宽度。
-    /// - `shown`：侧栏露出的比例，0 为隐藏，1 为完全展开，动画中介于两者之间。
-    /// - `search_rows`：查找条的行数，0 为关闭，1 为只有查找，2 为查找加替换。
-    /// - `picker_list_height`：快速打开面板的结果列表高度，0 为关闭。
-    /// - `gutter_width`：行号栏的宽度。
-    /// - `status_height`：窗口底部留给状态栏的高度。
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "legacy signature with many parameters; group semantically or convert to a method later"
-    )]
-    pub fn compute(
-        width: f32,
-        height: f32,
-        panel_width: f32,
-        shown: f32,
-        search_rows: usize,
-        picker_list_height: f32,
-        gutter_width: f32,
-        status_height: f32,
-    ) -> Layout {
+    pub fn compute(inputs: LayoutInputs) -> Layout {
+        let LayoutInputs {
+            width,
+            height,
+            panel_width,
+            shown,
+            search_rows,
+            picker_list_height,
+            gutter_width,
+            status_height,
+        } = inputs;
         let window = Rect::new(0.0, 0.0, width, height);
 
         // 取整：拖动分隔条时宽度来自鼠标位置，可能是小数。`visible_w` 已取整；若 `full_w` 不取整，

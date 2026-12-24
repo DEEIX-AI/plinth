@@ -277,16 +277,20 @@ impl ThemeStudioLayout {
             && swatch_rect.y <= scroll_body.bottom()
         {
             Some(build_floating_picker(
-                body,
-                x,
-                group_w,
-                swatch_rect,
-                field_rect,
-                cp_state,
-                current_color,
-                studio.field_effective(cp_state.field, resolved),
-                studio.draft.dark,
-                zh,
+                FloatingPickerAnchor {
+                    body,
+                    x,
+                    group_w,
+                    swatch_rect,
+                    field_rect,
+                },
+                FloatingPickerContent {
+                    state: cp_state,
+                    current_color,
+                    value_label: studio.field_effective(cp_state.field, resolved),
+                    dark: studio.draft.dark,
+                    zh,
+                },
                 builder.measure,
             ))
         } else {
@@ -816,28 +820,42 @@ impl SectionBuilder<'_> {
     }
 }
 
-/// 构造悬浮交互式拾色器浮层，优先在锚点下方展开，底部空间不足时自动向上翻转并保持在卡片安全边距内。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
-fn build_floating_picker(
+struct FloatingPickerAnchor {
     body: Rect,
     x: f32,
     group_w: f32,
     swatch_rect: Rect,
     field_rect: Rect,
+}
+
+struct FloatingPickerContent {
     state: ColorPickerState,
     current_color: Color,
     value_label: String,
     dark: bool,
     zh: bool,
+}
+
+/// 构造悬浮交互式拾色器浮层，优先在锚点下方展开，底部空间不足时自动向上翻转并保持在卡片安全边距内。
+fn build_floating_picker(
+    anchor: FloatingPickerAnchor,
+    content: FloatingPickerContent,
     measure: &mut dyn FnMut(super::SettingsMeasure<'_>) -> f32,
 ) -> ColorPickerLayout {
+    let FloatingPickerAnchor {
+        body,
+        x,
+        group_w,
+        swatch_rect,
+        field_rect,
+    } = anchor;
+    let FloatingPickerContent {
+        state,
+        current_color,
+        value_label,
+        dark,
+        zh,
+    } = content;
     let card_w = POPOVER_W.min(group_w);
     let card_h = POPOVER_H.min((body.h - 12.0).max(220.0));
     let px = (field_rect.right() - card_w).clamp(x, (x + group_w - card_w).max(x));
