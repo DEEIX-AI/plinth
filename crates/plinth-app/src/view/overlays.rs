@@ -1214,7 +1214,7 @@ fn draw_notice(
                 .deleted_card
                 .rect_of(&crate::app::hits::DeletedHit::Card)
         })
-        .map_or_else(|| app.overlay_top(), Rect::bottom)
+        .map_or_else(|| app.overlay_top(), |card| card.bottom())
         + NOTICE_MARGIN;
     let x = area.right() - NOTICE_MARGIN - width;
     let rect = Rect::new(x, (top + dy).round(), width, 36.0);
