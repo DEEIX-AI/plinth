@@ -3,7 +3,7 @@
   "user_event_top_variants": 18,
   "user_event_bare_bool_variants": 0,
   "view_let_underscore_expects": 16,
-  "view_mut_app_fns": 118,
+  "view_mut_app_fns": 111,
   "too_many_arguments_allows": 0,
   "not_wasm32_cfgs": 329,
   "functions_over_300_lines": 0

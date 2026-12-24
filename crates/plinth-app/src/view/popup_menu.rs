@@ -37,34 +37,27 @@ pub(super) fn band_ink(p: &Palette) -> (Color, Color) {
 }
 
 /// 绘制窗口内的菜单（打开着时），并把各级菜单的位置记回菜单。
-pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
+pub(super) fn draw(
+    app: &App,
+    frame: &mut Frame<'_>,
+    popup: &mut crate::app::PopupMenu,
+) -> Option<Rect> {
     let workspace =
         app.notebook_menu_open(crate::app::workspace::notebook::SidebarTarget::FolderMenu);
     let target = app.overlays.context_menu.as_ref().map(|m| &m.target);
     let lang_menu = matches!(target, Some(crate::app::MenuTarget::SettingsLanguage));
     let row_base = WORKSPACE_ROW;
-    let Some(mut popup) = app
-        .overlays
-        .context_menu
-        .as_mut()
-        .and_then(|menu| menu.popup.take())
-    else {
-        return;
-    };
     let window = app.layout.window;
 
     if popup.picker_style {
         let mut pill = app.motion.popup_pill.get();
         pill.reset();
         app.motion.popup_pill.set(pill);
-        let hits = draw_picker(app, frame, &mut popup, window);
+        let (hits, caret) = draw_picker(app, frame, popup, window);
         if let Some(level) = popup.levels.get_mut(0) {
             level.hits = hits;
         }
-        if let Some(menu) = app.overlays.context_menu.as_mut() {
-            menu.popup = Some(popup);
-        }
-        return;
+        return caret;
     }
 
     let level_count = popup.levels.len();
@@ -175,18 +168,16 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         );
         level.hits = hits;
     }
-    if let Some(menu) = app.overlays.context_menu.as_mut() {
-        menu.popup = Some(popup);
-    }
+    None
 }
 
 /// 仿 Zed `Picker::popover` 布局的无动画固定搜索框下拉面板：遵循当前主题配色、无框搜索栏、单一高亮。
 fn draw_picker(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     popup: &mut crate::app::PopupMenu,
     window: Rect,
-) -> HitMap<PopupHit> {
+) -> (HitMap<PopupHit>, Option<Rect>) {
     const HEADER_H: f32 = 34.0;
     const GROUP_H: f32 = 22.0;
     const ROW_H: f32 = 28.0;
@@ -209,7 +200,7 @@ fn draw_picker(
     let installed_fonts = font_picker.then(plinth_render::installed_fonts);
 
     let Some(level) = popup.levels.first() else {
-        return HitMap::default();
+        return (HitMap::default(), None);
     };
     let mut rows_h = 0.0_f32;
     let mut row_heights = Vec::with_capacity(level.rows.len());
@@ -304,7 +295,7 @@ fn draw_picker(
     let max_scroll = (items_h - list_clip.h).max(0.0);
 
     let Some(level) = popup.levels.get_mut(0) else {
-        return HitMap::default();
+        return (HitMap::default(), None);
     };
     if popup.reveal_initial_hover {
         popup.reveal_initial_hover = false;
@@ -418,7 +409,6 @@ fn draw_picker(
     if app.window.focused && (app.blink.visible || !preedit.is_empty()) {
         frame.rect_clipped(caret_rect, p.accent, 0.75, search_rect);
     }
-    app.ime.cursor = Some(caret_rect);
 
     let p = &app.palette;
     frame.rect_clipped(
@@ -463,7 +453,7 @@ fn draw_picker(
         );
     }
 
-    hits
+    (hits, Some(caret_rect))
 }
 
 struct PickerListCtx<'a> {

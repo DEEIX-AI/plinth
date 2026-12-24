@@ -174,7 +174,10 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    render_choices_card(app, frame, basis, rect, parts, placeholder);
+    let mut input = std::mem::take(&mut app.overlays.picker.input);
+    let caret = render_choices_card(app, frame, basis, rect, parts, placeholder, &mut input);
+    app.overlays.picker.input = input;
+    app.ime.cursor = caret;
 }
 
 fn hover_tint(p: &Palette) -> Color {
@@ -183,25 +186,24 @@ fn hover_tint(p: &Palette) -> Color {
 
 /// 用声明式布局绘制单选/多选属性浮层：顶部搜索输入槽、分割线、说明栏与可滚动选项列表。
 fn render_choices_card(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     basis: TextBasis,
     rect: Rect,
     parts: PickerParts,
     placeholder: &str,
-) {
+    input: &mut TextField,
+) -> Option<Rect> {
     let p = &app.palette;
     let ui_size = app.fonts.ui;
     let small = app.fonts.ui_small;
     let focused = app.focus == Focus::Picker;
     let shell_bg = p.text.alpha(if p.dark { 0.075 } else { 0.047 });
 
-    // 先从 `app` 拆出 `TextField` 所有权，以便安全嵌入声明式 `field_slot` 回调。
     let mut frame_input = app.ui_input::<()>();
     if app.popup().is_some() {
         frame_input.pointer = None;
     }
-    let mut input = std::mem::take(&mut app.overlays.picker.input);
     let mut ime_cursor = app.ime.cursor;
     let input_text = input.text().trim().to_owned();
 
@@ -232,7 +234,7 @@ fn render_choices_card(
         let shell = bar_rect.inset(6.0, 4.0);
         frame.rect_clipped(shell, shell_bg, 5.0, card_clip);
         let field = shell.inset(9.0, 0.0);
-        ime_cursor = draw_bar_field(app, frame, field, &mut input, placeholder, focused);
+        ime_cursor = draw_bar_field(app, frame, field, input, placeholder, focused);
     });
 
     let caption_bar = ui::hstack()
@@ -269,8 +271,7 @@ fn render_choices_card(
         reason = "hit testing still handled by PickerParts and target.rs; pending HitMap migration"
     )]
     let _ = ui::render_with_input(frame, basis, rect, tree, frame_input);
-    app.overlays.picker.input = input;
-    app.ime.cursor = ime_cursor;
+    ime_cursor
 }
 
 /// 构造虚拟滚动的选项列表子树：只生成可见区间的行节点，行位置与 `PickerParts::row` 严格对齐。

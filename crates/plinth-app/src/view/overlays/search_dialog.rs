@@ -24,7 +24,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     frame.rounded(rect, p.popup_bg, radius);
 
     let mut next_hits: Vec<(Rect, PickerPart)> = Vec::new();
-    let mut caret = draw_search_bar(app, frame, parts.bar, &mut next_hits);
+    let mut input = std::mem::take(&mut app.overlays.picker.input);
+    let mut caret = draw_search_bar(app, frame, parts.bar, &mut next_hits, &mut input);
+    app.overlays.picker.input = input;
 
     let pill2_x = if parts.actions.h > 0.0 {
         draw_filter_bar(app, frame, parts.actions, &mut next_hits)
@@ -51,10 +53,14 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     }
     draw_footer(app, frame, &parts, &mut next_hits);
 
-    if app.overlays.picker.folder_dropdown_open
-        && let Some(pop_caret) = draw_folder_popover(app, frame, rect, pill2_x, &mut next_hits)
-    {
-        caret = Some(pop_caret);
+    if app.overlays.picker.folder_dropdown_open {
+        let mut folder_query = std::mem::take(&mut app.overlays.picker.folder_query);
+        let pop_caret =
+            draw_folder_popover(app, frame, rect, pill2_x, &mut next_hits, &mut folder_query);
+        app.overlays.picker.folder_query = folder_query;
+        if let Some(pop_caret) = pop_caret {
+            caret = Some(pop_caret);
+        }
     }
 
     if let Some(at) = app.overlays.picker.type_menu {
@@ -67,10 +73,11 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
 }
 
 fn draw_search_bar(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     bar: Rect,
     hits: &mut Vec<(Rect, PickerPart)>,
+    field: &mut TextField,
 ) -> Option<Rect> {
     let p = &app.palette;
     let cy = bar.y + bar.h * 0.5;
@@ -131,22 +138,9 @@ fn draw_search_bar(
     };
 
     let caret = {
-        let app_mut = &mut *app;
-        let focused =
-            app_mut.focus == Focus::Picker && !app_mut.overlays.picker.folder_dropdown_open;
-        let mut field = std::mem::take(&mut app_mut.overlays.picker.input);
-        let size = (app_mut.fonts.ui + 1.0).min(16.0);
-        let caret = draw_bar_field_sized(
-            app_mut,
-            frame,
-            text_area,
-            &mut field,
-            &placeholder,
-            focused,
-            size,
-        );
-        app_mut.overlays.picker.input = field;
-        caret
+        let focused = app.focus == Focus::Picker && !app.overlays.picker.folder_dropdown_open;
+        let size = (app.fonts.ui + 1.0).min(16.0);
+        draw_bar_field_sized(app, frame, text_area, field, &placeholder, focused, size)
     };
 
     frame.rect_clipped(
@@ -718,11 +712,12 @@ fn draw_footer(
 }
 
 fn draw_folder_popover(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     card: Rect,
     anchor_x: f32,
     hits: &mut Vec<(Rect, PickerPart)>,
+    folder_query: &mut TextField,
 ) -> Option<Rect> {
     let pop = app.search_dialog_folder_popover_rect(card, anchor_x);
     let p = &app.palette;
@@ -753,13 +748,9 @@ fn draw_folder_popover(
         search_bar.h,
     );
     let caret = {
-        let app_mut = &mut *app;
-        let focused = app_mut.focus == Focus::Picker;
-        let mut field = std::mem::take(&mut app_mut.overlays.picker.folder_query);
+        let focused = app.focus == Focus::Picker;
         let placeholder = t!("workspace-search-dialog-scope-search-placeholder");
-        let caret = draw_bar_field(app_mut, frame, field_rect, &mut field, placeholder, focused);
-        app_mut.overlays.picker.folder_query = field;
-        caret
+        draw_bar_field(app, frame, field_rect, folder_query, placeholder, focused)
     };
     pop_hits.push((search_bar, PickerPart::FolderDropdownInput));
 
@@ -781,7 +772,7 @@ fn draw_folder_popover(
     let total_rows = 1 + options_len;
     let scroll = app.overlays.picker.folder_scroll;
 
-    if options_len == 0 && !app.overlays.picker.folder_query.text().trim().is_empty() {
+    if options_len == 0 && !folder_query.text().trim().is_empty() {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(FOLDER_POPOVER_ROW_H));
         ui_text_small(
             frame,

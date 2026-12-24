@@ -426,7 +426,14 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     workspace::panel::draw_result_overflow(app, frame);
 
     if layout.search.h > 0.0 && app.preview.markdown.diagram.is_none() {
-        draw_search(app, frame);
+        let mut find = std::mem::take(&mut app.bars.find.input);
+        let mut replace = std::mem::take(&mut app.bars.find.replace_input);
+        let caret = draw_search(app, frame, &mut find, &mut replace);
+        app.bars.find.input = find;
+        app.bars.find.replace_input = replace;
+        if caret.is_some() {
+            app.ime.cursor = caret;
+        }
     }
 
     // 位置浮窗显示在名称旁边，有独立的动画（滑出、淡出）。
@@ -441,7 +448,16 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     draw_card_ghost(app, frame, Card::Picker);
     if bar_open {
         let rect = app.prompt_bar();
-        draw_moving_card(app, frame, Card::Bar, rect, draw_goto);
+        draw_moving_card(app, frame, Card::Bar, rect, |app, frame| {
+            let Some(mut field) = app.bars.goto_input.take() else {
+                return;
+            };
+            let caret = draw_goto(app, frame, &mut field);
+            app.bars.goto_input = Some(field);
+            if caret.is_some() {
+                app.ime.cursor = caret;
+            }
+        });
     }
     if picker_static {
         app.frame
@@ -538,7 +554,20 @@ fn draw_notices(
 
 /// 绘制已打开的窗口内菜单和提示框；提示框覆盖在菜单之上。
 fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
-    popup_menu::draw(app, frame);
+    let popup = app
+        .overlays
+        .context_menu
+        .as_mut()
+        .and_then(|menu| menu.popup.take());
+    if let Some(mut popup) = popup {
+        let caret = popup_menu::draw(app, frame, &mut popup);
+        if let Some(menu) = app.overlays.context_menu.as_mut() {
+            menu.popup = Some(popup);
+        }
+        if caret.is_some() {
+            app.ime.cursor = caret;
+        }
+    }
     alert::draw(app, frame);
 }
 

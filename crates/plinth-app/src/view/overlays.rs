@@ -21,17 +21,13 @@ mod search_dialog;
 use picker_rows::*;
 
 /// 绘制查找条（⌘F、⌥⌘F）：浮在编辑区右上角，内含查找输入框，展开后含替换输入框。
-pub(super) fn draw_search(app: &mut App, frame: &mut Frame<'_>) {
-    // 绘制时需要更新输入框中记录的几何信息：先将输入框从 `app` 中取出，绘制后放回。
-    let mut find = std::mem::take(&mut app.bars.find.input);
-    let mut replace = std::mem::take(&mut app.bars.find.replace_input);
-    let caret = draw_search_bar(app, frame, &mut find, &mut replace);
-    app.bars.find.input = find;
-    app.bars.find.replace_input = replace;
-
-    if caret.is_some() {
-        app.ime.cursor = caret;
-    }
+pub(super) fn draw_search(
+    app: &App,
+    frame: &mut Frame<'_>,
+    find: &mut TextField,
+    replace: &mut TextField,
+) -> Option<Rect> {
+    draw_search_bar(app, frame, find, replace)
 }
 
 /// 绘制查找条的内容，返回有焦点的输入框的光标矩形（供输入法候选框定位）。
@@ -247,83 +243,70 @@ fn draw_search_bar(
 }
 
 /// 绘制跳转条（⌃G）：样式与查找条相同，浮在编辑区顶部居中，右端显示总行数。
-pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
-    let Some(mut field) = app.bars.goto_input.take() else {
-        return;
-    };
+pub(super) fn draw_goto(app: &App, frame: &mut Frame<'_>, field: &mut TextField) -> Option<Rect> {
+    let p = &app.palette;
+    let bar = app.prompt_bar();
 
-    let caret = {
-        let app = &*app;
-        let p = &app.palette;
-        let bar = app.prompt_bar();
-
-        // 跳转到行、储藏说明，或者输入新标签的名字。
-        let (title, placeholder, hint) = match &app.bars.prompt_kind {
-            crate::app::PromptKind::ImageName { .. } => (
-                t!("editor-image-prompt-title"),
-                "image",
-                t!("editor-image-prompt-hint").to_owned(),
-            ),
-            crate::app::PromptKind::GoTo => {
-                let total = app.editor.active().map_or(0, |d| d.text().line_count());
-                (
-                    t!("workspace-goto-title"),
-                    t!("workspace-goto-placeholder"),
-                    t!("workspace-goto-total", count = total),
-                )
-            }
-        };
-        // 右侧的说明最多占一半宽度，保证输入框留有空间。
-        let (size, max) = (app.fonts.ui_small, bar.w / 2.0);
-        let hint = super::ellipsize(frame, &hint, size, max).into_owned();
-        let focused = app.focus == Focus::Prompt;
-        let mut caret = None;
-        let field_slot: ui::Node<'_, ()> = ui::custom_measured(
-            |_, _, _| (0.0, bar.h),
-            |frame, area, _| {
-                caret = draw_bar_field(app, frame, area, &mut field, placeholder, focused);
-            },
-        )
-        .flex_1()
-        .h_full();
-        let mut row = ui::hstack()
-            .w(bar.w)
-            .h(bar.h)
-            .px(14.0)
-            .gap(10.0)
-            .items_center()
-            .bg(p.popup_bg)
-            .rounded(RADIUS_BAR)
-            .card_frame(p.card_frame())
-            .child(
-                ui::text(title)
-                    .text_size(app.fonts.ui)
-                    .color(p.text_muted)
-                    .flex_shrink(0.0),
+    // 跳转到行、储藏说明，或者输入新标签的名字。
+    let (title, placeholder, hint) = match &app.bars.prompt_kind {
+        crate::app::PromptKind::ImageName { .. } => (
+            t!("editor-image-prompt-title"),
+            "image",
+            t!("editor-image-prompt-hint").to_owned(),
+        ),
+        crate::app::PromptKind::GoTo => {
+            let total = app.editor.active().map_or(0, |d| d.text().line_count());
+            (
+                t!("workspace-goto-title"),
+                t!("workspace-goto-placeholder"),
+                t!("workspace-goto-total", count = total),
             )
-            .child(field_slot);
-        if !hint.is_empty() {
-            row = row.child(
-                ui::text(hint)
-                    .text_size(app.fonts.ui_small)
-                    .color(p.text_dim)
-                    .flex_shrink(0.0),
-            );
         }
-        let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
-        #[expect(
-            clippy::let_underscore_must_use,
-            reason = "display-only node with no interactive hits"
-        )]
-        let _ = ui::render(frame, basis, bar, row);
-        caret
     };
-
-    app.bars.goto_input = Some(field);
-
-    if caret.is_some() {
-        app.ime.cursor = caret;
+    // 右侧的说明最多占一半宽度，保证输入框留有空间。
+    let (size, max) = (app.fonts.ui_small, bar.w / 2.0);
+    let hint = super::ellipsize(frame, &hint, size, max).into_owned();
+    let focused = app.focus == Focus::Prompt;
+    let mut caret = None;
+    let field_slot: ui::Node<'_, ()> = ui::custom_measured(
+        |_, _, _| (0.0, bar.h),
+        |frame, area, _| {
+            caret = draw_bar_field(app, frame, area, field, placeholder, focused);
+        },
+    )
+    .flex_1()
+    .h_full();
+    let mut row = ui::hstack()
+        .w(bar.w)
+        .h(bar.h)
+        .px(14.0)
+        .gap(10.0)
+        .items_center()
+        .bg(p.popup_bg)
+        .rounded(RADIUS_BAR)
+        .card_frame(p.card_frame())
+        .child(
+            ui::text(title)
+                .text_size(app.fonts.ui)
+                .color(p.text_muted)
+                .flex_shrink(0.0),
+        )
+        .child(field_slot);
+    if !hint.is_empty() {
+        row = row.child(
+            ui::text(hint)
+                .text_size(app.fonts.ui_small)
+                .color(p.text_dim)
+                .flex_shrink(0.0),
+        );
     }
+    let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "display-only node with no interactive hits"
+    )]
+    let _ = ui::render(frame, basis, bar, row);
+    caret
 }
 
 /// 绘制面板中第 `i` 条结果所在行 `row` 的底色：选中的那一行铺选中色，鼠标悬停的那一行铺
