@@ -319,7 +319,7 @@ impl ApplicationHandler<UserEvent> for App {
                 // 在窗口显示后询问：提示框依附于窗口。
                 #[cfg(target_os = "macos")]
                 if let Some(proxy) = &self.link.proxy {
-                    let _ = proxy.send_event(UserEvent::OfferMoveToApplications);
+                    let _ = proxy.send_event(UserEvent::Install(InstallEvent::Offer));
                 }
                 self.install_system_hooks();
                 // 启动时恢复的目录在事件循环创建之前打开，此时才能开始监视、恢复终端和侧栏。
@@ -625,9 +625,7 @@ impl App {
             UserEvent::ReplaceAllConfirmed(plan) => self.replace_all_confirmed(&plan),
             UserEvent::Terminal(event) => self.handle_terminal_event(event),
             #[cfg(target_os = "macos")]
-            UserEvent::QuickLookReport(request, report) => self.quick_look_report(request, &report),
-            #[cfg(target_os = "macos")]
-            UserEvent::QuickLookChoice(request, choice) => self.quick_look_choice(request, choice),
+            UserEvent::QuickLook(event) => self.handle_quick_look_event(event),
             UserEvent::ShellCommandDone(done) => self.shell_command_done(done),
             UserEvent::CloseConfirmed { decision, ask } => {
                 self.close_confirmed(decision, ask);
@@ -647,14 +645,7 @@ impl App {
             }
             UserEvent::Reopen => self.reopen_window(),
             #[cfg(target_os = "macos")]
-            UserEvent::OfferMoveToApplications => self.offer_move_to_applications(),
-            #[cfg(target_os = "macos")]
-            UserEvent::MoveToApplications { decision, ask } => {
-                self.answer_move_to_applications(decision, ask);
-            }
-            // 只有 macOS 发出这两个事件。
-            #[cfg(not(target_os = "macos"))]
-            UserEvent::OfferMoveToApplications | UserEvent::MoveToApplications { .. } => {}
+            UserEvent::Install(event) => self.handle_install_event(event),
             UserEvent::TrafficLightsMoved => {
                 self.place_traffic_lights();
                 self.relayout();

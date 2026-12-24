@@ -8,6 +8,37 @@ use plinth_i18n::t;
 use super::*;
 use crate::app::AlertButton;
 
+/// macOS Applications-folder installation prompt events routed through [`UserEvent`].
+#[derive(Debug)]
+pub enum InstallEvent {
+    /// Present the move-to-Applications prompt once the window is visible.
+    Offer,
+    /// User responded to the move-to-Applications prompt.
+    Respond {
+        /// Whether to move the bundle to `/Applications`.
+        decision: ConfirmDecision,
+        /// Whether to ask again on future launches.
+        ask: AskAgain,
+    },
+}
+
+impl From<InstallEvent> for UserEvent {
+    fn from(event: InstallEvent) -> Self {
+        Self::Install(event)
+    }
+}
+
+impl App {
+    pub(in crate::app) fn handle_install_event(&mut self, event: InstallEvent) {
+        match event {
+            InstallEvent::Offer => self.offer_move_to_applications(),
+            InstallEvent::Respond { decision, ask } => {
+                self.answer_move_to_applications(decision, ask);
+            }
+        }
+    }
+}
+
 /// 本进程是否已询问过：每次启动只询问一次，之后新开的窗口不询问。
 static ASKED: AtomicBool = AtomicBool::new(false);
 
@@ -45,10 +76,10 @@ impl App {
                 } else {
                     ConfirmDecision::Cancel
                 };
-                Some(UserEvent::MoveToApplications {
+                Some(UserEvent::Install(InstallEvent::Respond {
                     decision,
                     ask: AskAgain::from_dont_ask(never),
-                })
+                }))
             },
         );
     }

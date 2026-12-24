@@ -12,7 +12,7 @@ pub(crate) mod extensions;
 mod fields;
 mod images;
 #[cfg(target_os = "macos")]
-mod quick_look;
+pub(super) mod quick_look;
 pub(crate) use fields::ZOOM_STEPS;
 pub(crate) mod font_subpage;
 mod language;

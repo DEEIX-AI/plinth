@@ -13,7 +13,7 @@ pub(super) mod corners;
 pub(super) mod discarded;
 pub(super) mod events;
 #[cfg(target_os = "macos")]
-mod install;
+pub(super) mod install;
 pub(super) mod notice;
 pub(super) mod one_off;
 pub(in crate::app) mod placement;

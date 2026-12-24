@@ -285,16 +285,19 @@ impl From<BackgroundJob> for UserEvent {
 }
 
 pub use editor::conflict::DiskEvent;
+#[cfg(target_os = "macos")]
+pub use lifecycle::install::InstallEvent;
 pub use settings::UpdateEvent;
+#[cfg(target_os = "macos")]
+pub use settings::quick_look::QuickLookEvent;
 pub use workspace::folders::WorkspaceTransferEvent;
 
 /// 后台线程和系统回调（面板、菜单、提示框）送回事件循环的事件。
 #[derive(Debug)]
 pub enum UserEvent {
+    /// macOS Quick Look diagnostic events.
     #[cfg(target_os = "macos")]
-    QuickLookReport(u64, String),
-    #[cfg(target_os = "macos")]
-    QuickLookChoice(u64, usize),
+    QuickLook(QuickLookEvent),
     #[cfg(not(target_arch = "wasm32"))]
     FontTransfer(crate::font_library::Change),
     /// 主题子系统事件。
@@ -344,24 +347,9 @@ pub enum UserEvent {
     /// 系统辅助功能的显示选项已变化。
     #[cfg(target_os = "macos")]
     AccessibilityDisplayChanged,
-    /// 询问是否将应用移到「应用程序」文件夹（见 `crate::macos::install`）；在窗口显示后处理，
-    /// 提示框依附于窗口。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    OfferMoveToApplications,
-    /// 「移到「应用程序」文件夹」提示框中的选择：是否移动，以及是否勾选「不再询问」。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    MoveToApplications {
-        /// 是否移到「应用程序」文件夹。
-        decision: ConfirmDecision,
-        /// 是否继续询问。
-        ask: AskAgain,
-    },
+    /// macOS Applications-folder installation prompt events.
+    #[cfg(target_os = "macos")]
+    Install(InstallEvent),
     /// 选择面板无法打开：参数为对应的选择与原因（没有桌面门户时原因为 `None`）。
     ///
     /// 仅出现在通过桌面门户选择文件的平台上。
