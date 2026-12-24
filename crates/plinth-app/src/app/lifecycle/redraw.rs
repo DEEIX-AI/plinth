@@ -244,190 +244,14 @@ impl App {
                 }
             } else if let (Some(ScrollSnapshot::Text(prev)), Some(ScrollSnapshot::Text(cur))) =
                 (&self.frame.scroll_snapshot, &cur_scroll)
-                && prev.doc_id == cur.doc_id
-                && prev.revision == cur.revision
-                && prev.selection == cur.selection
-                && prev.extra_selections_len == cur.extra_selections_len
-                && prev.scroll_x == cur.scroll_x
-                && prev.text_area == cur.text_area
-                && prev.gutter_area == cur.gutter_area
-                && prev.editor_area == cur.editor_area
-                && prev.window_area == cur.window_area
-                && prev.scale == cur.scale
-                && prev.blink_visible == cur.blink_visible
-                && prev.editor_focused == cur.editor_focused
-                && prev.dark == cur.dark
-                && prev.hover == cur.hover
-                && self.window_frame_chrome().is_none()
             {
-                let dy = prev.scroll_y - cur.scroll_y;
-                let corner_r = if self.layout.card.w > 0.0 && self.layout.card_radius > 0.25 {
-                    self.layout.card_radius.ceil()
-                } else {
-                    0.0
-                };
-                let mut safe_top = cur.text_area.y + crate::theme::SCROLL_VEIL;
-                if corner_r > 0.0 {
-                    safe_top = safe_top.max(self.layout.card.y + corner_r);
-                }
-                let mut safe_bottom = cur.text_area.bottom();
-                if corner_r > 0.0 {
-                    safe_bottom = safe_bottom.min(self.layout.card.bottom() - corner_r);
-                }
-                let top_trim = (safe_top - cur.text_area.y).clamp(0.0, cur.text_area.h);
-                let bottom_trim = (cur.text_area.bottom() - safe_bottom)
-                    .clamp(0.0, (cur.text_area.h - top_trim).max(0.0));
-                let scroll_y = cur.text_area.y + top_trim;
-                let scroll_h = (cur.text_area.h - top_trim - bottom_trim).max(0.0);
-                if dy.abs() > 0.0 && dy.abs() < scroll_h {
-                    let right_pad = crate::theme::SCROLLBAR_HIT + 4.0;
-                    let scroll_w = (cur.text_area.right() - right_pad - cur.gutter_area.x).max(0.0);
-                    if scroll_w > 0.0 {
-                        scroll_delta = Some(dy);
-                        renderer.scroll_next_frame(
-                            Rect::new(cur.gutter_area.x, scroll_y, scroll_w, scroll_h),
-                            0.0,
-                            dy,
-                        );
-                        if top_trim > 0.0 {
-                            renderer.damage_next_frame(Rect::new(
-                                cur.gutter_area.x,
-                                cur.text_area.y,
-                                scroll_w,
-                                top_trim,
-                            ));
-                        }
-                        if bottom_trim > 0.0 {
-                            renderer.damage_next_frame(Rect::new(
-                                cur.gutter_area.x,
-                                scroll_y + scroll_h,
-                                scroll_w,
-                                bottom_trim,
-                            ));
-                        }
-                        renderer.damage_next_frame(Rect::new(
-                            cur.editor_area.right() - right_pad,
-                            cur.editor_area.y,
-                            right_pad,
-                            cur.editor_area.h,
-                        ));
-                        if self.layout.minimap.w > 0.0 {
-                            renderer.damage_next_frame(self.layout.minimap);
-                        }
-                    }
-                }
+                scroll_delta = self.prepare_text_scroll_damage(&mut renderer, prev, cur);
             } else if let (
                 Some(ScrollSnapshot::Markdown(prev)),
                 Some(ScrollSnapshot::Markdown(cur)),
             ) = (&self.frame.scroll_snapshot, &cur_scroll)
-                && prev.doc_id == cur.doc_id
-                && prev.revision == cur.revision
-                && prev.parse_serial == cur.parse_serial
-                && prev.theme_rev == cur.theme_rev
-                && prev.font_rev == cur.font_rev
-                && prev.images_paint_rev == cur.images_paint_rev
-                && prev.table_widths_rev == cur.table_widths_rev
-                && prev.decorations_rev == cur.decorations_rev
-                && prev.layout_flags_hash == cur.layout_flags_hash
-                && prev.hscroll_hash == cur.hscroll_hash
-                && prev.last_table == cur.last_table
-                && prev.live_editing == cur.live_editing
-                && prev.live_caret == cur.live_caret
-                && prev.selection == cur.selection
-                && prev.content_height == cur.content_height
-                && prev.area == cur.area
-                && prev.window_area == cur.window_area
-                && prev.scale == cur.scale
-                && prev.status_mode == cur.status_mode
-                && prev.blink_visible == cur.blink_visible
-                && prev.editor_focused == cur.editor_focused
-                && prev.dark == cur.dark
-                && prev.hover == cur.hover
-                && self.window_frame_chrome().is_none()
             {
-                let dy = prev.scroll_y - cur.scroll_y;
-                let floating_h = if cur.status_mode == plinth_config::StatusBarMode::Floating {
-                    48.0
-                } else {
-                    0.0
-                };
-                let right_pad = crate::theme::SCROLLBAR_HIT + 4.0;
-                let split_x = (((cur.area.right() - right_pad) * cur.scale).floor() / cur.scale)
-                    .clamp(cur.area.x, cur.area.right());
-                let scroll_w = (split_x - cur.area.x).max(0.0);
-                let bar_w = (cur.area.right() - split_x).max(0.0);
-                let split_y = if floating_h > 0.0 {
-                    (((cur.area.bottom() - floating_h) * cur.scale).floor() / cur.scale)
-                        .clamp(cur.area.y, cur.area.bottom())
-                } else {
-                    cur.area.bottom()
-                };
-                let corner_r = if self.layout.card.w > 0.0 && self.layout.card_radius > 0.25 {
-                    self.layout.card_radius.ceil()
-                } else {
-                    0.0
-                };
-                let mut safe_top_raw = cur.area.y + crate::theme::SCROLL_VEIL;
-                if corner_r > 0.0 {
-                    safe_top_raw = safe_top_raw.max(self.layout.card.y + corner_r);
-                }
-                let safe_top = ((safe_top_raw * cur.scale).ceil() / cur.scale)
-                    .clamp(cur.area.y, cur.area.bottom());
-                let safe_bottom_raw = if corner_r > 0.0 {
-                    (self.layout.card.bottom() - corner_r).min(split_y)
-                } else {
-                    split_y
-                };
-                let safe_bottom = ((safe_bottom_raw * cur.scale).floor() / cur.scale)
-                    .clamp(safe_top, cur.area.bottom());
-                let scroll_h = (safe_bottom - safe_top).max(0.0);
-                let top_damage_h = (safe_top - cur.area.y).max(0.0);
-                let bottom_damage_h = (cur.area.bottom() - safe_bottom).max(0.0);
-                let outline_left_raw = self.markdown_outline_visual_left_width(cur.area);
-                let outline_left_w =
-                    ((outline_left_raw * cur.scale).ceil() / cur.scale).clamp(0.0, scroll_w);
-                let blit_x = cur.area.x + outline_left_w;
-                let blit_w = (scroll_w - outline_left_w).max(0.0);
-                if dy.abs() > 0.0
-                    && dy.abs() < scroll_h
-                    && blit_w > 0.0
-                    && self.markdown_hover_clear_for_scroll(cur.area, dy)
-                {
-                    scroll_delta = Some(dy);
-                    renderer.scroll_next_frame(
-                        Rect::new(blit_x, safe_top, blit_w, scroll_h),
-                        0.0,
-                        dy,
-                    );
-                    if outline_left_w > 0.0 {
-                        let vr = self.panels.outline.visual_rect;
-                        let strip =
-                            Rect::new(cur.area.x, vr.y, outline_left_w, vr.h).intersect(cur.area);
-                        if strip.w > 0.0 && strip.h > 0.0 {
-                            renderer.damage_next_frame(strip);
-                        }
-                    }
-                    if bar_w > 0.0 {
-                        renderer
-                            .damage_next_frame(Rect::new(split_x, cur.area.y, bar_w, cur.area.h));
-                    }
-                    if top_damage_h > 0.0 {
-                        renderer.damage_next_frame(Rect::new(
-                            blit_x,
-                            cur.area.y,
-                            blit_w,
-                            top_damage_h,
-                        ));
-                    }
-                    if bottom_damage_h > 0.0 {
-                        renderer.damage_next_frame(Rect::new(
-                            blit_x,
-                            safe_bottom,
-                            blit_w,
-                            bottom_damage_h,
-                        ));
-                    }
-                }
+                scroll_delta = self.prepare_markdown_scroll_damage(&mut renderer, prev, cur);
             }
         }
         if let (Some(rect), Some(dy)) = (panel, scroll_delta) {
@@ -528,6 +352,193 @@ impl App {
         self.frame.presented += 1;
 
         self.step_bench_after_present(phases);
+    }
+
+    fn prepare_text_scroll_damage(
+        &self,
+        renderer: &mut Renderer,
+        prev: &TextScrollSnapshot,
+        cur: &TextScrollSnapshot,
+    ) -> Option<f32> {
+        if prev.doc_id != cur.doc_id
+            || prev.revision != cur.revision
+            || prev.selection != cur.selection
+            || prev.extra_selections_len != cur.extra_selections_len
+            || prev.scroll_x != cur.scroll_x
+            || prev.text_area != cur.text_area
+            || prev.gutter_area != cur.gutter_area
+            || prev.editor_area != cur.editor_area
+            || prev.window_area != cur.window_area
+            || prev.scale != cur.scale
+            || prev.blink_visible != cur.blink_visible
+            || prev.editor_focused != cur.editor_focused
+            || prev.dark != cur.dark
+            || prev.hover != cur.hover
+            || self.window_frame_chrome().is_some()
+        {
+            return None;
+        }
+        let dy = prev.scroll_y - cur.scroll_y;
+        let corner_r = if self.layout.card.w > 0.0 && self.layout.card_radius > 0.25 {
+            self.layout.card_radius.ceil()
+        } else {
+            0.0
+        };
+        let mut safe_top = cur.text_area.y + crate::theme::SCROLL_VEIL;
+        if corner_r > 0.0 {
+            safe_top = safe_top.max(self.layout.card.y + corner_r);
+        }
+        let mut safe_bottom = cur.text_area.bottom();
+        if corner_r > 0.0 {
+            safe_bottom = safe_bottom.min(self.layout.card.bottom() - corner_r);
+        }
+        let top_trim = (safe_top - cur.text_area.y).clamp(0.0, cur.text_area.h);
+        let bottom_trim = (cur.text_area.bottom() - safe_bottom)
+            .clamp(0.0, (cur.text_area.h - top_trim).max(0.0));
+        let scroll_y = cur.text_area.y + top_trim;
+        let scroll_h = (cur.text_area.h - top_trim - bottom_trim).max(0.0);
+        if dy.abs() <= 0.0 || dy.abs() >= scroll_h {
+            return None;
+        }
+        let right_pad = crate::theme::SCROLLBAR_HIT + 4.0;
+        let scroll_w = (cur.text_area.right() - right_pad - cur.gutter_area.x).max(0.0);
+        if scroll_w <= 0.0 {
+            return None;
+        }
+        renderer.scroll_next_frame(
+            Rect::new(cur.gutter_area.x, scroll_y, scroll_w, scroll_h),
+            0.0,
+            dy,
+        );
+        if top_trim > 0.0 {
+            renderer.damage_next_frame(Rect::new(
+                cur.gutter_area.x,
+                cur.text_area.y,
+                scroll_w,
+                top_trim,
+            ));
+        }
+        if bottom_trim > 0.0 {
+            renderer.damage_next_frame(Rect::new(
+                cur.gutter_area.x,
+                scroll_y + scroll_h,
+                scroll_w,
+                bottom_trim,
+            ));
+        }
+        renderer.damage_next_frame(Rect::new(
+            cur.editor_area.right() - right_pad,
+            cur.editor_area.y,
+            right_pad,
+            cur.editor_area.h,
+        ));
+        if self.layout.minimap.w > 0.0 {
+            renderer.damage_next_frame(self.layout.minimap);
+        }
+        Some(dy)
+    }
+
+    fn prepare_markdown_scroll_damage(
+        &self,
+        renderer: &mut Renderer,
+        prev: &MarkdownScrollSnapshot,
+        cur: &MarkdownScrollSnapshot,
+    ) -> Option<f32> {
+        if prev.doc_id != cur.doc_id
+            || prev.revision != cur.revision
+            || prev.parse_serial != cur.parse_serial
+            || prev.theme_rev != cur.theme_rev
+            || prev.font_rev != cur.font_rev
+            || prev.images_paint_rev != cur.images_paint_rev
+            || prev.table_widths_rev != cur.table_widths_rev
+            || prev.decorations_rev != cur.decorations_rev
+            || prev.layout_flags_hash != cur.layout_flags_hash
+            || prev.hscroll_hash != cur.hscroll_hash
+            || prev.last_table != cur.last_table
+            || prev.live_editing != cur.live_editing
+            || prev.live_caret != cur.live_caret
+            || prev.selection != cur.selection
+            || prev.content_height != cur.content_height
+            || prev.area != cur.area
+            || prev.window_area != cur.window_area
+            || prev.scale != cur.scale
+            || prev.status_mode != cur.status_mode
+            || prev.blink_visible != cur.blink_visible
+            || prev.editor_focused != cur.editor_focused
+            || prev.dark != cur.dark
+            || prev.hover != cur.hover
+            || self.window_frame_chrome().is_some()
+        {
+            return None;
+        }
+        let dy = prev.scroll_y - cur.scroll_y;
+        let floating_h = if cur.status_mode == plinth_config::StatusBarMode::Floating {
+            48.0
+        } else {
+            0.0
+        };
+        let right_pad = crate::theme::SCROLLBAR_HIT + 4.0;
+        let split_x = (((cur.area.right() - right_pad) * cur.scale).floor() / cur.scale)
+            .clamp(cur.area.x, cur.area.right());
+        let scroll_w = (split_x - cur.area.x).max(0.0);
+        let bar_w = (cur.area.right() - split_x).max(0.0);
+        let split_y = if floating_h > 0.0 {
+            (((cur.area.bottom() - floating_h) * cur.scale).floor() / cur.scale)
+                .clamp(cur.area.y, cur.area.bottom())
+        } else {
+            cur.area.bottom()
+        };
+        let corner_r = if self.layout.card.w > 0.0 && self.layout.card_radius > 0.25 {
+            self.layout.card_radius.ceil()
+        } else {
+            0.0
+        };
+        let mut safe_top_raw = cur.area.y + crate::theme::SCROLL_VEIL;
+        if corner_r > 0.0 {
+            safe_top_raw = safe_top_raw.max(self.layout.card.y + corner_r);
+        }
+        let safe_top =
+            ((safe_top_raw * cur.scale).ceil() / cur.scale).clamp(cur.area.y, cur.area.bottom());
+        let safe_bottom_raw = if corner_r > 0.0 {
+            (self.layout.card.bottom() - corner_r).min(split_y)
+        } else {
+            split_y
+        };
+        let safe_bottom =
+            ((safe_bottom_raw * cur.scale).floor() / cur.scale).clamp(safe_top, cur.area.bottom());
+        let scroll_h = (safe_bottom - safe_top).max(0.0);
+        let top_damage_h = (safe_top - cur.area.y).max(0.0);
+        let bottom_damage_h = (cur.area.bottom() - safe_bottom).max(0.0);
+        let outline_left_raw = self.markdown_outline_visual_left_width(cur.area);
+        let outline_left_w =
+            ((outline_left_raw * cur.scale).ceil() / cur.scale).clamp(0.0, scroll_w);
+        let blit_x = cur.area.x + outline_left_w;
+        let blit_w = (scroll_w - outline_left_w).max(0.0);
+        if dy.abs() <= 0.0
+            || dy.abs() >= scroll_h
+            || blit_w <= 0.0
+            || !self.markdown_hover_clear_for_scroll(cur.area, dy)
+        {
+            return None;
+        }
+        renderer.scroll_next_frame(Rect::new(blit_x, safe_top, blit_w, scroll_h), 0.0, dy);
+        if outline_left_w > 0.0 {
+            let vr = self.panels.outline.visual_rect;
+            let strip = Rect::new(cur.area.x, vr.y, outline_left_w, vr.h).intersect(cur.area);
+            if strip.w > 0.0 && strip.h > 0.0 {
+                renderer.damage_next_frame(strip);
+            }
+        }
+        if bar_w > 0.0 {
+            renderer.damage_next_frame(Rect::new(split_x, cur.area.y, bar_w, cur.area.h));
+        }
+        if top_damage_h > 0.0 {
+            renderer.damage_next_frame(Rect::new(blit_x, cur.area.y, blit_w, top_damage_h));
+        }
+        if bottom_damage_h > 0.0 {
+            renderer.damage_next_frame(Rect::new(blit_x, safe_bottom, blit_w, bottom_damage_h));
+        }
+        Some(dy)
     }
 
     fn step_bench_after_present(&mut self, phases: crate::frame_log::FramePhases) {

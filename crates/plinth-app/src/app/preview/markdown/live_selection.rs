@@ -141,92 +141,20 @@ impl App {
                     let preview = &self.preview.markdown;
                     y >= preview.drawn.screen_y(layout.body_bottom())
                 });
-        let open_mermaid_rects = self
-            .preview
-            .markdown
-            .source_drawer
-            .as_ref()
-            .filter(|d| {
-                d.kind == plinth_typeset::SourceBlockKind::Mermaid
-                    && self.editor.active().is_some_and(|doc| doc.id == d.doc)
-            })
-            .and_then(|_| {
-                self.hits
-                    .markdown_source_targets
-                    .iter()
-                    .find(|t| t.drawer_open && t.kind == plinth_typeset::SourceBlockKind::Mermaid)
-                    .map(|t| (t.rect, t.preview_rect))
-            });
-        let open_mermaid = self
-            .preview
-            .markdown
-            .source_drawer
-            .as_ref()
-            .is_some_and(|d| {
-                d.kind == plinth_typeset::SourceBlockKind::Mermaid
-                    && self.editor.active().is_some_and(|doc| doc.id == d.doc)
-            });
+        let (open_mermaid, open_mermaid_rects) = self.open_mermaid_drawer_state();
         if count == 1
             && !shift
-            && open_mermaid_rects.is_some_and(|(drawer_rect, preview_rect)| {
-                preview_rect.is_some_and(|pr| pr.contains(x, y)) && !drawer_rect.contains(x, y)
-            })
+            && self.handle_live_source_block_click(
+                (x, y),
+                &LiveBlockClickContext {
+                    tail,
+                    has_image: image.is_some(),
+                    has_cell: clicked_cell.is_some(),
+                    open_mermaid,
+                    open_mermaid_rects,
+                },
+            )
         {
-            self.pointer.last_click = None;
-            self.close_source_drawer();
-            return;
-        }
-        if count == 1
-            && !shift
-            && !tail
-            && clicked_cell.is_none()
-            && !self.markdown_hide_syntax()
-            && self
-                .editor
-                .active()
-                .is_some_and(|doc| doc.edits_text() && doc.readonly_reason().is_none())
-            && let Some(mermaid_target) = self
-                .hits
-                .markdown_source_targets
-                .iter()
-                .find(|t| {
-                    !t.drawer_open
-                        && t.kind == plinth_typeset::SourceBlockKind::Mermaid
-                        && t.rect.contains(x, y)
-                })
-                .cloned()
-        {
-            self.pointer.last_click = None;
-            self.toggle_source_drawer_for_target(&mermaid_target);
-            return;
-        }
-        if count == 1
-            && !shift
-            && !tail
-            && image.is_none()
-            && clicked_cell.is_none()
-            && self.hits.markdown_source_targets.iter().any(|t| {
-                !t.drawer_open
-                    && matches!(
-                        t.kind,
-                        plinth_typeset::SourceBlockKind::Math
-                            | plinth_typeset::SourceBlockKind::Mermaid
-                            | plinth_typeset::SourceBlockKind::Image
-                            | plinth_typeset::SourceBlockKind::Base
-                            | plinth_typeset::SourceBlockKind::Html
-                    )
-                    && t.rect.contains(x, y)
-            })
-        {
-            if open_mermaid {
-                self.close_source_drawer();
-            }
-            if let Some(doc) = self.editor.active_mut()
-                && !doc.selection.is_empty()
-            {
-                doc.selection = Selection::point(doc.selection.head);
-            }
-            self.focus = crate::app::Focus::Editor;
             return;
         }
         let mut source = if let Some(range) = &image {
@@ -379,6 +307,100 @@ impl App {
             self.close_source_drawer();
         }
         self.reset_blink();
+    }
+
+    fn open_mermaid_drawer_state(
+        &self,
+    ) -> (
+        bool,
+        Option<(plinth_render::Rect, Option<plinth_render::Rect>)>,
+    ) {
+        let open_mermaid = self
+            .preview
+            .markdown
+            .source_drawer
+            .as_ref()
+            .is_some_and(|d| {
+                d.kind == plinth_typeset::SourceBlockKind::Mermaid
+                    && self.editor.active().is_some_and(|doc| doc.id == d.doc)
+            });
+        let open_mermaid_rects = open_mermaid
+            .then(|| {
+                self.hits
+                    .markdown_source_targets
+                    .iter()
+                    .find(|t| t.drawer_open && t.kind == plinth_typeset::SourceBlockKind::Mermaid)
+                    .map(|t| (t.rect, t.preview_rect))
+            })
+            .flatten();
+        (open_mermaid, open_mermaid_rects)
+    }
+
+    fn handle_live_source_block_click(
+        &mut self,
+        (x, y): (f32, f32),
+        ctx: &LiveBlockClickContext,
+    ) -> bool {
+        if ctx
+            .open_mermaid_rects
+            .is_some_and(|(drawer_rect, preview_rect)| {
+                preview_rect.is_some_and(|pr| pr.contains(x, y)) && !drawer_rect.contains(x, y)
+            })
+        {
+            self.pointer.last_click = None;
+            self.close_source_drawer();
+            return true;
+        }
+        if !ctx.tail
+            && !ctx.has_cell
+            && !self.markdown_hide_syntax()
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| doc.edits_text() && doc.readonly_reason().is_none())
+            && let Some(mermaid_target) = self
+                .hits
+                .markdown_source_targets
+                .iter()
+                .find(|t| {
+                    !t.drawer_open
+                        && t.kind == plinth_typeset::SourceBlockKind::Mermaid
+                        && t.rect.contains(x, y)
+                })
+                .cloned()
+        {
+            self.pointer.last_click = None;
+            self.toggle_source_drawer_for_target(&mermaid_target);
+            return true;
+        }
+        if !ctx.tail
+            && !ctx.has_image
+            && !ctx.has_cell
+            && self.hits.markdown_source_targets.iter().any(|t| {
+                !t.drawer_open
+                    && matches!(
+                        t.kind,
+                        plinth_typeset::SourceBlockKind::Math
+                            | plinth_typeset::SourceBlockKind::Mermaid
+                            | plinth_typeset::SourceBlockKind::Image
+                            | plinth_typeset::SourceBlockKind::Base
+                            | plinth_typeset::SourceBlockKind::Html
+                    )
+                    && t.rect.contains(x, y)
+            })
+        {
+            if ctx.open_mermaid {
+                self.close_source_drawer();
+            }
+            if let Some(doc) = self.editor.active_mut()
+                && !doc.selection.is_empty()
+            {
+                doc.selection = Selection::point(doc.selection.head);
+            }
+            self.focus = crate::app::Focus::Editor;
+            return true;
+        }
+        false
     }
 
     /// 按发起拖动时的单位扩展选区。
@@ -700,4 +722,12 @@ impl App {
             self.paragraph_selection(doc, rope, byte)
         })
     }
+}
+
+struct LiveBlockClickContext {
+    tail: bool,
+    has_image: bool,
+    has_cell: bool,
+    open_mermaid: bool,
+    open_mermaid_rects: Option<(plinth_render::Rect, Option<plinth_render::Rect>)>,
 }
