@@ -363,7 +363,7 @@ impl App {
             // as a single path. Check unknown paths off the UI thread.
             let paths = std::mem::take(&mut cache.changes);
             let changed = Arc::clone(&cache.new_directory);
-            self.spawn_then(UserEvent::NotebookSearchScanned, move || {
+            self.spawn_then(BackgroundJob::NotebookSearchScanned, move || {
                 if paths
                     .iter()
                     .any(|p| plinth_backend::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
@@ -484,12 +484,13 @@ impl App {
         }
         let excludes = self.effective_file_filters().1.to_vec();
         self.overlays.picker.notebook_cache.scanning_filters = Some(excludes.clone());
-        self.spawn_then(UserEvent::NotebookSearchScanned, move || {
+        self.spawn_then(BackgroundJob::NotebookSearchScanned, move || {
             let mut publish = |page| {
                 if let Some(proxy) = &proxy
                     && send.send(page).is_ok()
                 {
-                    let _ = proxy.send_event(UserEvent::NotebookSearchScanned);
+                    let _ = proxy
+                        .send_event(UserEvent::Background(BackgroundJob::NotebookSearchScanned));
                 }
             };
             if let Some(result) = index::scan(
@@ -688,7 +689,7 @@ impl App {
             _cancel: Cancellation(Arc::clone(&cancel)),
         });
         let index = Arc::clone(&search.index);
-        self.spawn_then(UserEvent::NotebookQueryDone, move || {
+        self.spawn_then(BackgroundJob::NotebookQueryDone, move || {
             let _ = send.send(index.notebook_hits(&query, Some(&cancel)));
         });
     }

@@ -326,7 +326,7 @@ impl App {
         let previous = self.note_links.index.clone();
         let (send, receive) = mpsc::channel();
         self.note_links.response = Some(receive);
-        self.spawn_then(UserEvent::NoteLinksScanned, move || {
+        self.spawn_then(BackgroundJob::NoteLinksScanned, move || {
             let _ = send.send(update(&root, previous.as_ref(), changes));
         });
     }

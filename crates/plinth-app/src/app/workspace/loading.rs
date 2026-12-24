@@ -126,7 +126,7 @@ impl App {
         }
         self.disk.loads.progress.insert(id, job.progress());
         let sender = self.disk.loads.results.0.clone();
-        self.spawn_then(UserEvent::Loaded, move || {
+        self.spawn_then(BackgroundJob::Loaded, move || {
             let _ = sender.send((id, ticket, job.run()));
         });
     }

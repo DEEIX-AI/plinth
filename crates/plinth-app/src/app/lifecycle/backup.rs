@@ -654,7 +654,7 @@ impl App {
             self.backup.due = None;
             return None;
         }
-        // 后台仍在写上一批：写完时 `UserEvent::BackedUp` 唤醒界面，收下结果以后再来这里。
+        // 后台仍在写上一批：写完时 `BackgroundJob::BackedUp` 唤醒界面，收下结果以后再来这里。
         if self.backup.job.is_some() {
             return None;
         }
@@ -675,7 +675,7 @@ impl App {
             .map(|(id, planned, snapshot)| ((id, planned), (id, snapshot)))
             .unzip();
         self.backup.job = Some(BackupJob { results, pending });
-        self.spawn_then(UserEvent::BackedUp, move || {
+        self.spawn_then(BackgroundJob::BackedUp, move || {
             let _ = send.send(write_backups(writes, removes));
         });
         None

@@ -244,7 +244,7 @@ impl App {
         let history_root = self.local_history_root();
         let (sender, receiver) = mpsc::channel();
         self.panels.global.replacing = Some((receiver, expected));
-        self.spawn_then(UserEvent::Replaced, move || {
+        self.spawn_then(BackgroundJob::Replaced, move || {
             // 每组只持有自己的锁，锁冲突仅影响该目录。
             for (root, files) in closed {
                 let _lock = match note_io::acquire_workspace_write_lock(Some(&root)) {
@@ -413,7 +413,7 @@ impl App {
             let history_root = self.local_history_root();
             let (sender, receiver) = mpsc::channel();
             self.panels.global.row_replacing.push(receiver);
-            self.spawn_then(UserEvent::Replaced, move || {
+            self.spawn_then(BackgroundJob::Replaced, move || {
                 let result = note_io::replace_in_closed_file_locked(
                     &path,
                     Some(&owner),

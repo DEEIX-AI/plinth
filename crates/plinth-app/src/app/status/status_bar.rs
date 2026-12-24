@@ -277,7 +277,7 @@ impl App {
             Ok(job) => {
                 let ticket = self.disk.rereads.reencodes.issue(id);
                 let sender = self.disk.rereads.results.0.clone();
-                self.spawn_then(UserEvent::Reread, move || {
+                self.spawn_then(BackgroundJob::Reread, move || {
                     let _ = sender.send((id, ticket, DiskBack::Reencoded(job.read())));
                 });
             }

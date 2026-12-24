@@ -922,7 +922,7 @@ impl App {
             });
             // A rope snapshot is cheap to clone. Re-parse visible Markdown off the UI
             // thread so front matter, image paths and earlier hidden links cannot steal the jump.
-            app.spawn_then(UserEvent::QuickPassageLocated, move || {
+            app.spawn_then(BackgroundJob::QuickPassageLocated, move || {
                 let end = rope.byte_to_char(
                     rope.len_bytes()
                         .min(super::note_search::PER_NOTE as usize * 3),

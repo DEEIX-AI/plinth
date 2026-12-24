@@ -343,7 +343,7 @@ impl App {
             return;
         }
         let sender = self.disk.rereads.results.0.clone();
-        self.spawn_then(UserEvent::Reread, move || {
+        self.spawn_then(BackgroundJob::Reread, move || {
             // 各文档的文件信息一次取回：远端路径由一次请求完成。
             let paths: Vec<&Path> = checks
                 .iter()
@@ -419,7 +419,7 @@ impl App {
             .map(|dir| self.panels.tree.scans.tickets.issue(dir.clone()))
             .collect();
         let sender = self.panels.tree.scans.results.0.clone();
-        self.spawn_then(UserEvent::TreeScanned, move || {
+        self.spawn_then(BackgroundJob::TreeScanned, move || {
             let _ = sender.send((tickets, scan.run()));
         });
     }
@@ -558,7 +558,7 @@ impl App {
         for (id, reread) in rereads {
             let ticket = self.disk.rereads.tickets.issue(id);
             let sender = self.disk.rereads.results.0.clone();
-            self.spawn_then(UserEvent::Reread, move || {
+            self.spawn_then(BackgroundJob::Reread, move || {
                 let _ = sender.send((id, ticket, DiskBack::Read(reread.read())));
             });
         }

@@ -229,6 +229,59 @@ pub enum DroppedFolderAction {
     HandleAtTarget,
 }
 
+/// Completion signals sent by background tasks launched via [`App::spawn_then`]
+/// or [`App::spawn_blocking_then`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundJob {
+    /// Cloud placeholder rows refreshed on macOS.
+    #[cfg(target_os = "macos")]
+    CloudRows,
+    /// Externally modified files checked or reread in the background.
+    Reread,
+    /// File tree directories rescanned in the background.
+    TreeScanned,
+    /// Notebook search index scan produced a page or finished.
+    NotebookSearchScanned,
+    /// Quick-open body search produced a batch or finished.
+    QuickBodySearched,
+    /// Quick-open passage location finished.
+    QuickPassageLocated,
+    /// Notebook structured query finished.
+    NotebookQueryDone,
+    /// Note link index updated in the background.
+    NoteLinksScanned,
+    /// Bases workspace note index scan finished.
+    BaseScanned,
+    /// Bases cover thumbnail decoded in the background.
+    BaseCoverDecoded,
+    /// Markdown spellcheck candidate scan finished.
+    SpellScanned,
+    /// Remote image pasted into Markdown finished downloading.
+    #[cfg_attr(
+        any(target_arch = "wasm32", test),
+        allow(dead_code, reason = "called only in non-test desktop builds")
+    )]
+    PasteImagesLocalized,
+    /// Background save of a document completed.
+    Saved,
+    /// Background read of a newly opened document completed.
+    Loaded,
+    /// Markdown word count finished in the background.
+    Counted,
+    /// Hot-exit backup batch finished writing.
+    BackedUp,
+    /// Cross-file replace-all finished writing unopened files.
+    Replaced,
+    /// Background soft-wrap computation for a large file completed.
+    Wrapped,
+}
+
+impl From<BackgroundJob> for UserEvent {
+    fn from(job: BackgroundJob) -> Self {
+        Self::Background(job)
+    }
+}
+
 /// 后台线程和系统回调（面板、菜单、提示框）送回事件循环的事件。
 #[derive(Debug)]
 pub enum UserEvent {
@@ -474,52 +527,18 @@ pub enum UserEvent {
         /// 是否继续询问。
         ask: AskAgain,
     },
-    /// 后台已检查或重读被其他程序修改的文件。
-    Reread,
     ReloadFiles(Vec<(DocumentId, u64)>),
     CopiedImage(Result<plinth_preview::image::Pixels, String>),
     #[cfg(not(target_arch = "wasm32"))]
     CopiedFolderPrompt(plinth_editor::FolderPrompt),
-    /// 后台已重读文件树中被其他程序修改的目录。
-    TreeScanned,
     /// 后台工作区同步完成。
     #[cfg(not(target_arch = "wasm32"))]
     SyncDone(Box<crate::app::sync::SyncOutcome>),
     /// 后台批量导入完成。
     #[cfg(not(target_arch = "wasm32"))]
     ImportDone(Box<crate::app::import::ImportOutcome>),
-    #[cfg(target_os = "macos")]
-    CloudRows,
-    NotebookSearchScanned,
-    QuickBodySearched,
-    QuickPassageLocated,
-    NotebookQueryDone,
-    /// 笔记链接索引已在后台更新。
-    NoteLinksScanned,
-    /// Bases 工作区笔记索引已在后台扫描完成。
-    BaseScanned,
-    /// Bases 视图封面缩略图已在后台解码完成。
-    BaseCoverDecoded,
-    /// Markdown 英文拼写候选扫描已在后台完成。
-    SpellScanned,
-    /// 一张粘贴的网络图片已结束下载，等待复核文档和保存位置。
-    #[cfg_attr(
-        any(target_arch = "wasm32", test),
-        allow(dead_code, reason = "called only in non-test desktop builds")
-    )]
-    PasteImagesLocalized,
-    /// 后台已保存一个大文件。
-    Saved,
-    /// 后台已读取一个刚打开的文件。
-    Loaded,
-    /// 后台已数好 Markdown 文档的字数。
-    Counted,
-    /// 后台已写入一批热退出备份。
-    BackedUp,
-    /// 跨文件替换已在后台写回全部未打开的文件。
-    Replaced,
-    /// 大文件的后台断行已完成。
-    Wrapped,
+    /// Completion signal from a background job launched by [`App::spawn_then`].
+    Background(BackgroundJob),
     /// 确认框打开时用户看到的替换范围及搜索版本。
     ReplaceAllConfirmed(std::sync::Arc<workspace::global::ReplacePlan>),
 }
@@ -1226,11 +1245,11 @@ impl App {
     /// 在后台线程上执行 `job`，完成后发送事件 `done` 唤醒界面线程处理结果（[`App::finished`]）。
     ///
     /// 测试中没有事件循环：在当前线程上执行 `job`，之后直接调用 [`App::finished`] 处理结果。
-    fn spawn_then(&mut self, done: UserEvent, job: impl FnOnce() + Send + 'static) {
+    fn spawn_then(&mut self, done: BackgroundJob, job: impl FnOnce() + Send + 'static) {
         match self.link.proxy.clone() {
             Some(proxy) => plinth_editor::background::spawn(move || {
                 job();
-                let _ = proxy.send_event(done);
+                let _ = proxy.send_event(UserEvent::Background(done));
             }),
             None => {
                 job();
@@ -1245,11 +1264,11 @@ impl App {
     /// （[`plinth_editor::background::spawn_blocking`]）。
     ///
     /// 测试中没有事件循环：在当前线程上执行 `job`，之后直接调用 [`App::finished`] 处理结果。
-    fn spawn_blocking_then(&mut self, done: UserEvent, job: impl FnOnce() + Send + 'static) {
+    fn spawn_blocking_then(&mut self, done: BackgroundJob, job: impl FnOnce() + Send + 'static) {
         match self.link.proxy.clone() {
             Some(proxy) => plinth_editor::background::spawn_blocking(move || {
                 job();
-                let _ = proxy.send_event(done);
+                let _ = proxy.send_event(UserEvent::Background(done));
             }),
             None => {
                 job();
@@ -1261,28 +1280,27 @@ impl App {
     /// 处理后台任务完成事件 `done`（见 [`App::spawn_then`]）对应的结果。
     ///
     /// 事件循环与测试中就地运行的任务都经由此处，事件与结果处理函数的对应关系只在此处定义。
-    fn finished(&mut self, done: UserEvent) {
+    fn finished(&mut self, done: BackgroundJob) {
         match done {
-            UserEvent::Reread => self.poll_rereads(),
-            UserEvent::TreeScanned => self.poll_tree_scans(),
+            BackgroundJob::Reread => self.poll_rereads(),
+            BackgroundJob::TreeScanned => self.poll_tree_scans(),
             #[cfg(target_os = "macos")]
-            UserEvent::CloudRows => self.poll_cloud_rows(),
-            UserEvent::NotebookSearchScanned => self.poll_notebook_search(),
-            UserEvent::QuickBodySearched => self.poll_quick_body(),
-            UserEvent::QuickPassageLocated => self.poll_passage_jump(),
-            UserEvent::NotebookQueryDone => self.poll_notebook_query(),
-            UserEvent::NoteLinksScanned => self.poll_note_links(),
-            UserEvent::BaseScanned => self.poll_base_scans(),
-            UserEvent::BaseCoverDecoded => self.poll_base_covers(),
-            UserEvent::SpellScanned => self.poll_spell_scan(),
-            UserEvent::PasteImagesLocalized => self.poll_paste_localized(),
-            UserEvent::Saved => self.poll_saves(),
-            UserEvent::Loaded => self.poll_loads(),
-            UserEvent::Counted => self.poll_words(),
-            UserEvent::BackedUp => self.collect_backups(false),
-            UserEvent::Replaced => self.poll_replace_all(),
-            UserEvent::Wrapped => self.poll_wraps(),
-            other => debug_assert!(false, "{other:?} 不是后台任务做完的事件"),
+            BackgroundJob::CloudRows => self.poll_cloud_rows(),
+            BackgroundJob::NotebookSearchScanned => self.poll_notebook_search(),
+            BackgroundJob::QuickBodySearched => self.poll_quick_body(),
+            BackgroundJob::QuickPassageLocated => self.poll_passage_jump(),
+            BackgroundJob::NotebookQueryDone => self.poll_notebook_query(),
+            BackgroundJob::NoteLinksScanned => self.poll_note_links(),
+            BackgroundJob::BaseScanned => self.poll_base_scans(),
+            BackgroundJob::BaseCoverDecoded => self.poll_base_covers(),
+            BackgroundJob::SpellScanned => self.poll_spell_scan(),
+            BackgroundJob::PasteImagesLocalized => self.poll_paste_localized(),
+            BackgroundJob::Saved => self.poll_saves(),
+            BackgroundJob::Loaded => self.poll_loads(),
+            BackgroundJob::Counted => self.poll_words(),
+            BackgroundJob::BackedUp => self.collect_backups(false),
+            BackgroundJob::Replaced => self.poll_replace_all(),
+            BackgroundJob::Wrapped => self.poll_wraps(),
         }
     }
 

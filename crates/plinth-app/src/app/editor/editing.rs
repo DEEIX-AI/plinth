@@ -135,7 +135,7 @@ impl App {
         }
         if let Some((id, job)) = job {
             let wraps = self.caches.wraps.clone();
-            self.spawn_blocking_then(UserEvent::Wrapped, move || {
+            self.spawn_blocking_then(BackgroundJob::Wrapped, move || {
                 let result = job.run();
                 wraps
                     .lock()

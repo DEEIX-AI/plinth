@@ -69,7 +69,7 @@ impl App {
             drop(lock);
             let _ = sender.send(Done { id, report, saved });
         };
-        self.spawn_then(UserEvent::Saved, save);
+        self.spawn_then(BackgroundJob::Saved, save);
     }
 
     /// 收取后台保存完成的文档。

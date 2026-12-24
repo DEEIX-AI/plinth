@@ -616,25 +616,7 @@ impl App {
             UserEvent::Plugin(event) => self.handle_plugin_event(event),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::LanguageInstalled(result) => self.finish_language_install(result),
-            #[cfg(target_os = "macos")]
-            UserEvent::CloudRows => self.finished(UserEvent::CloudRows),
-            done @ (UserEvent::Reread
-            | UserEvent::TreeScanned
-            | UserEvent::NotebookSearchScanned
-            | UserEvent::QuickBodySearched
-            | UserEvent::QuickPassageLocated
-            | UserEvent::NotebookQueryDone
-            | UserEvent::NoteLinksScanned
-            | UserEvent::BaseScanned
-            | UserEvent::BaseCoverDecoded
-            | UserEvent::SpellScanned
-            | UserEvent::PasteImagesLocalized
-            | UserEvent::Saved
-            | UserEvent::Loaded
-            | UserEvent::Counted
-            | UserEvent::BackedUp
-            | UserEvent::Replaced
-            | UserEvent::Wrapped) => self.finished(done),
+            UserEvent::Background(job) => self.finished(job),
             UserEvent::Rediffed => self.poll_rediffs(),
             UserEvent::ReloadFiles(files) => self.reload_files(files),
             UserEvent::CopiedImage(pixels) => self.finish_copy_image(pixels),
