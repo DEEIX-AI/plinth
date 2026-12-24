@@ -438,7 +438,11 @@ pub(in crate::view) fn caret_bar(app: &App, frame: &mut Frame<'_>, x: f32, y: f3
 /// 返回光标旁括号及与之配对的括号的位置；没有时返回 `None`。
 ///
 /// 结果按（文档、版本号、光标位置）缓存：在大文件中向前查找需要读取多行，光标不动时无需每帧重算。
-pub(super) fn matching_brace(app: &mut App, index: usize) -> Option<(usize, usize)> {
+pub(super) fn matching_brace(
+    app: &App,
+    index: usize,
+    cache: &mut Option<(BraceKey, Option<(usize, usize)>)>,
+) -> Option<(usize, usize)> {
     let doc = &app.editor.documents[index];
     let key = BraceKey {
         doc: doc.id,
@@ -446,13 +450,13 @@ pub(super) fn matching_brace(app: &mut App, index: usize) -> Option<(usize, usiz
         head: doc.selection.head,
     };
 
-    if let Some((cached, found)) = app.caches.brace_cache
+    if let Some((cached, found)) = *cache
         && cached == key
     {
         return found;
     }
 
     let found = movement::matching_bracket(doc.text(), doc.selection.head, BRACE_SCAN_LIMIT);
-    app.caches.brace_cache = Some((key, found));
+    *cache = Some((key, found));
     found
 }

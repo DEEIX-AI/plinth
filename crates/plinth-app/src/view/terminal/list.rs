@@ -58,14 +58,24 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
         }
         let y = slot_y + app.terminal.strip.slide(id);
         let row = Rect::new(area.x, y, area.w, TREE_ROW);
-        draw_row(app, frame, i, row, clip, rename.as_mut());
+        let mut row_hits = plinth_cpui::HitMap::new();
+        let caret = draw_row(app, frame, i, row, clip, rename.as_mut(), &mut row_hits);
+        app.hits.terminal.merge(row_hits);
+        if caret.is_some() {
+            app.ime.cursor = caret;
+        }
     }
     if let Some((i, y, slot_y)) = lifted {
         let slot_rect = Rect::new(area.x, slot_y, area.w, TREE_ROW).inset(1.0, 1.0);
         frame.rect_clipped(slot_rect, crate::view::drag_slot_fill(p), RADIUS_ROW, clip);
         let row = Rect::new(area.x, y, area.w, TREE_ROW);
         crate::view::draw_elevated_drag_card(frame, p, row, RADIUS_ROW, 10.0, 2.0, clip);
-        draw_row(app, frame, i, row, clip, rename.as_mut());
+        let mut row_hits = plinth_cpui::HitMap::new();
+        let caret = draw_row(app, frame, i, row, clip, rename.as_mut(), &mut row_hits);
+        app.hits.terminal.merge(row_hits);
+        if caret.is_some() {
+            app.ime.cursor = caret;
+        }
     }
     app.terminal.rename = rename;
 }
@@ -150,16 +160,17 @@ fn draw_new(
 }
 
 fn draw_row(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     i: usize,
     row: Rect,
     clip: Rect,
     rename: Option<&mut (u16, TextField)>,
-) {
+    hits: &mut plinth_cpui::HitMap<HeaderHit>,
+) -> Option<Rect> {
     let hit = row.intersect(clip);
     if hit.w <= 0.0 || hit.h <= 0.0 {
-        return;
+        return None;
     }
     let p = &app.palette;
     let tab = &app.terminal.tabs[i];
@@ -176,6 +187,7 @@ fn draw_row(
         row.h,
     );
     let mut close_hit = None;
+    let mut ime_cursor = None;
     if let Some((_, field)) = rename.filter(|(id, _)| *id == tab.id) {
         let field_rect = row.inset(6.0, 2.0);
         let focused = app.focus == Focus::TerminalRename;
@@ -189,12 +201,9 @@ fn draw_row(
             );
             draw_bar_field(app, frame, field_rect.inset(4.0, 0.0), field, "", focused)
         });
-        if let Some(caret) = caret
+        ime_cursor = caret
             .map(|caret| caret.intersect(clip))
-            .filter(|caret| caret.w > 0.0 && caret.h > 0.0)
-        {
-            app.ime.cursor = Some(caret);
-        }
+            .filter(|caret| caret.w > 0.0 && caret.h > 0.0);
     } else {
         let color = if tab.ended.is_some() && !hovered {
             p.text_dim
@@ -246,8 +255,9 @@ fn draw_row(
         }
     }
     // 先追加标签再追加关闭按钮，确保 `HitMap::at` 逆序查找时关闭优先。
-    app.hits.terminal.push(hit, HeaderHit::Tab(i));
+    hits.push(hit, HeaderHit::Tab(i));
     if let Some(close) = close_hit {
-        app.hits.terminal.push(close, HeaderHit::Close(i));
+        hits.push(close, HeaderHit::Close(i));
     }
+    ime_cursor
 }

@@ -47,7 +47,17 @@ const MIN_SHOWN_DURATION: u32 = 50;
 /// 面板关着时什么也不绘制。
 pub(super) fn draw_terminal(app: &mut App, frame: &mut Frame<'_>) {
     draw_panel(app, frame);
-    draw_find(app, frame);
+    if let Some(bar) = app.terminal_find_bar()
+        && let Some(mut find) = app.terminal.find.take()
+    {
+        let mut find_hits = plinth_cpui::HitMap::new();
+        let caret = draw_find(app, frame, bar, &mut find, &mut find_hits);
+        app.terminal.find = Some(find);
+        app.hits.terminal.merge(find_hits);
+        if caret.is_some() {
+            app.ime.cursor = caret;
+        }
+    }
 }
 
 /// 绘制标签栏和内容区，查找条之外的部分。
@@ -787,14 +797,14 @@ fn view_clip(card: Rect, view: Rect) -> Rect {
 /// 查找条：浮在内容区右上角，与编辑区的查找条样式相同。
 ///
 /// 从左到右是输入框、第几处和共几处、三个选项、上一处、下一处、关闭；没有匹配时上一处、下一处置灰。
-fn draw_find(app: &mut App, frame: &mut Frame<'_>) {
+fn draw_find(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    find: &mut crate::app::terminal::TermFind,
+    hits: &mut plinth_cpui::HitMap<HeaderHit>,
+) -> Option<Rect> {
     let p = &app.palette;
-    let Some(bar) = app.terminal_find_bar() else {
-        return;
-    };
-    let Some(mut find) = app.terminal.find.take() else {
-        return;
-    };
     let focused = app.focus == Focus::TerminalFind;
     // 只绘制细边框：查找条紧邻标签栏，阴影会投到标签栏上。
     let covered = frame.covered(bar, RADIUS_TAB);
@@ -893,26 +903,17 @@ fn draw_find(app: &mut App, frame: &mut Frame<'_>) {
         t!("terminal-find-placeholder"),
         focused,
     );
-    if focused && caret.is_some() {
-        app.ime.cursor = caret;
-    }
-    app.terminal.find = Some(find);
     // 查找条画在终端内容之上：先追加背景条，再追加各按钮，确保逆序查找时查找条优先且按钮覆盖背景。
-    app.hits.terminal.push(bar, HeaderHit::Find(FindPart::Bar));
-    app.hits
-        .terminal
-        .push(previous, HeaderHit::Find(FindPart::Previous));
-    app.hits
-        .terminal
-        .push(next, HeaderHit::Find(FindPart::Next));
-    app.hits
-        .terminal
-        .push(close, HeaderHit::Find(FindPart::Close));
+    hits.push(bar, HeaderHit::Find(FindPart::Bar));
+    hits.push(previous, HeaderHit::Find(FindPart::Previous));
+    hits.push(next, HeaderHit::Find(FindPart::Next));
+    hits.push(close, HeaderHit::Find(FindPart::Close));
     if show_options {
         for (rect, _, part) in options {
-            app.hits.terminal.push(rect, HeaderHit::Find(part));
+            hits.push(rect, HeaderHit::Find(part));
         }
     }
+    focused.then_some(caret).flatten()
 }
 
 #[cfg(test)]

@@ -15,17 +15,17 @@ use super::super::editor::{draw_pinned_rows, draw_pinned_shadow, pinned_height};
 /// `HitMap::at` 逆序查找，因此固定行在正文之后追加即可优先命中。
 /// 折叠了未改动内容、关闭了粘滞滚动或区域过矮时不绘制。
 pub(super) fn draw(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     view: &mut DiffView,
     parts: &DiffParts,
     scroll: Scroll,
     pos: f64,
     hits: &mut plinth_cpui::HitMap<DiffTarget>,
-) {
+) -> bool {
     let max = sticky_limit((parts.body.h / app.fonts.line_height) as usize);
     if view.collapses() || app.config.sticky_scroll == Some(false) || max == 0 {
-        return;
+        return false;
     }
     let tops: Vec<(usize, f64)> = if view.is_unified() {
         let side = view.unified_row(pos.floor() as usize).map(|(side, _)| side);
@@ -33,17 +33,21 @@ pub(super) fn draw(
     } else {
         scroll.rows.into_iter().enumerate().collect()
     };
+    let mut highlight_pending = false;
     let sides: Vec<(usize, Vec<StickyRow>)> = tops
         .into_iter()
-        .map(|(side, top)| (side, pinned_rows(app, view, side, top, max)))
-        .filter(|(_, rows)| !rows.is_empty())
+        .filter_map(|(side, top)| {
+            let (rows, pending) = pinned_rows(app, view, side, top, max);
+            highlight_pending |= pending;
+            (!rows.is_empty()).then_some((side, rows))
+        })
         .collect();
     // 两侧的固定区域合为一条：盖住中间一栏的带子，下沿取较深的一侧，阴影只有一道。
     let Some((_, deepest)) = sides.iter().max_by(|(_, a), (_, b)| {
         let height = |rows| pinned_height(app, rows).unwrap_or(0.0);
         height(a).total_cmp(&height(b))
     }) else {
-        return;
+        return highlight_pending;
     };
     let body = parts.body;
     let height = pinned_height(app, deepest).unwrap_or(0.0);
@@ -69,20 +73,22 @@ pub(super) fn draw(
     for (band, target) in pinned {
         hits.push(band, target);
     }
+    highlight_pending
 }
 
-/// 返回第 `side` 侧在滚动位置 `top`（并排时为该侧的显示行，单栏时为单栏的位置）上方固定的行。
+/// 返回第 `side` 侧在滚动位置 `top`（并排时为该侧的显示行，单栏时为单栏的位置）上方固定的行，
+/// 以及语法高亮是否仍未完成。
 fn pinned_rows(
-    app: &mut App,
+    app: &App,
     view: &mut DiffView,
     side: usize,
     top: f64,
     max: usize,
-) -> Vec<StickyRow> {
+) -> (Vec<StickyRow>, bool) {
     let first = top.floor() as usize;
     let lines = screen_lines(view, side, first, max + 1);
     if lines.is_empty() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let row = if view.is_unified() {
         view.unified_row(first).map(|(_, row)| row)
@@ -98,11 +104,11 @@ fn pinned_rows(
     let (scopes, settled) = view
         .side_mut(side)
         .sticky_scopes(&lines, partial, max, tab_width);
-    app.caches.highlight_pending |= !settled;
     let lh = app.fonts.line_height;
-    place_sticky_rows(&scopes, lh, |last| {
+    let rows = place_sticky_rows(&scopes, lh, |last| {
         ((first + last) as f64 - top) as f32 * lh
-    })
+    });
+    (rows, !settled)
 }
 
 /// 返回自显示行 `first` 起最多 `count` 个显示行各自对应的第 `side` 侧的文件行。

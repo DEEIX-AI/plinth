@@ -145,7 +145,7 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         id: doc.id,
         revision: doc.revision,
     };
-    draw_body(
+    let body_out = draw_body(
         app,
         frame,
         &mut view,
@@ -154,7 +154,12 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         &edit,
         &mut hits,
     );
-    sticky::draw(app, frame, &mut view, &parts, scroll, pos, &mut hits);
+    app.caches.highlight_pending |= body_out.highlight_pending;
+    if body_out.ime_cursor.is_some() {
+        app.ime.cursor = body_out.ime_cursor;
+    }
+    app.caches.highlight_pending |=
+        sticky::draw(app, frame, &mut view, &parts, scroll, pos, &mut hits);
     draw_header(app, frame, &view, &parts, pos, &mut hits, tab);
     draw_overview(app, frame, &view, &parts, index);
     if let Some(review) = &view.conflict {
@@ -582,16 +587,23 @@ struct DiffScroll<'a> {
     pos: f64,
 }
 
+struct DiffBodyOutput {
+    highlight_pending: bool,
+    ime_cursor: Option<Rect>,
+}
+
 /// 绘制两侧的代码与行号、改动的底色和带子、查找结果与选区、光标，以及勾选框和「»」按钮。
 fn draw_body(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     view: &mut DiffView,
     parts: &DiffParts,
     scroll_state: DiffScroll<'_>,
     edit: &EditState,
     hits: &mut plinth_cpui::HitMap<DiffTarget>,
-) {
+) -> DiffBodyOutput {
+    let mut highlight_pending = false;
+    let mut ime_cursor = None;
     let DiffScroll { scroll, shift, pos } = scroll_state;
     let p = &app.palette;
     let lh = app.fonts.line_height;
@@ -701,7 +713,7 @@ fn draw_body(
             let state = text_side
                 .highlighter
                 .state_at(&text_side.text, line, HIGHLIGHT_BUDGET);
-            app.caches.highlight_pending |= state.is_none();
+            highlight_pending |= state.is_none();
             let language = text_side.highlighter.language();
             tokens.clear();
             let _ = plinth_syntax::highlight_line(
@@ -840,7 +852,7 @@ fn draw_body(
             }
             if edit.caret.0 == line && breaks.row_of(edit.caret.1) == part {
                 let x = origin_x + at(edit.caret.1) * app.metrics.cell;
-                app.ime.cursor = Some(draw_caret(app, frame, x, y, baseline, pane.text));
+                ime_cursor = Some(draw_caret(app, frame, x, y, baseline, pane.text));
             }
         }
         // 只读一侧不接受输入，输入法候选窗不跟随该侧的光标。
@@ -867,9 +879,13 @@ fn draw_body(
             read_caret,
         },
     ) {
-        app.ime.cursor = Some(cursor);
+        ime_cursor = Some(cursor);
     }
     draw_diff_ribbons_and_empty(app, frame, view, parts, &row_y);
+    DiffBodyOutput {
+        highlight_pending,
+        ime_cursor,
+    }
 }
 
 fn diff_row_shade(p: &Palette, view: &DiffView, h: usize, unified: bool, side: usize) -> DiffShade {

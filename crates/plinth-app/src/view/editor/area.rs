@@ -75,7 +75,9 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     } else {
         Vec::new()
     };
-    let brace = matching_brace(app, index);
+    let mut brace_cache = app.caches.brace_cache;
+    let brace = matching_brace(app, index, &mut brace_cache);
+    app.caches.brace_cache = brace_cache;
     if !app.markdown_live() {
         app.refresh_source_spell_issues(false);
     }

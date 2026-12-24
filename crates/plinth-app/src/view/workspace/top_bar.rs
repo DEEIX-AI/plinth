@@ -210,6 +210,9 @@ pub(super) fn draw_nav_breadcrumbs(
 pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
     let draw = |app: &mut App, frame: &mut Frame<'_>| {
         draw_tabs(app, frame);
+        if app.preview_switch_available() {
+            app.motion.module_fx.preview_mode = app.editor.active().map(|d| d.preview_mode());
+        }
         draw_preview_button(app, frame);
         draw_browser_button(app, frame);
     };
@@ -955,13 +958,10 @@ fn draw_browser_button(app: &App, frame: &mut Frame<'_>) {
 /// 在可预览与不可预览的文件之间切换时（`App::track_modules`），按钮按比例收窄或展开
 /// （`Layout::preview`），图标随之淡入淡出并缩放，只绘制在按钮内；收窄途中按下状态沿用
 /// 最后一帧的模式，且不响应点击。
-fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
+fn draw_preview_button(app: &App, frame: &mut Frame<'_>) {
     use plinth_editor::PreviewMode::*;
     let group = app.layout.preview;
     let present = app.preview_switch_available();
-    if present {
-        app.motion.module_fx.preview_mode = app.editor.active().map(|d| d.preview_mode());
-    }
     let Some(current) = app.motion.module_fx.preview_mode.filter(|_| group.w > 0.0) else {
         return;
     };
