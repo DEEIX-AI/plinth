@@ -799,8 +799,13 @@ impl App {
                         .editor
                         .active()
                         .is_none_or(|d| d.readonly_reason().is_some());
-                let mut entries =
-                    table_handle_menu(*kind, self.table_has_custom_widths(*block), readonly);
+                let mut entries = table_handle_menu(
+                    *kind,
+                    TableHandleMenuOptions {
+                        has_custom_widths: self.table_has_custom_widths(*block),
+                        readonly,
+                    },
+                );
                 if matches!(kind, TableMenuKind::Table)
                     && !readonly
                     && self.markdown_live()
@@ -1629,15 +1634,20 @@ pub(super) fn notebook_workspace_entries(
     menu
 }
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
+#[derive(Clone, Copy)]
+pub(super) struct TableHandleMenuOptions {
+    pub has_custom_widths: bool,
+    pub readonly: bool,
+}
+
 pub(super) fn table_handle_menu(
     kind: TableMenuKind,
-    has_custom_widths: bool,
-    readonly: bool,
+    options: TableHandleMenuOptions,
 ) -> Vec<MenuEntry> {
+    let TableHandleMenuOptions {
+        has_custom_widths,
+        readonly,
+    } = options;
     let item = |op, enabled| MenuEntry::Item(MenuCommand::Table(op), enabled);
     let edit = |op, enabled| MenuEntry::Item(MenuCommand::Table(op), enabled && !readonly);
     match kind {

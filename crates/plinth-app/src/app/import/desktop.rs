@@ -15,18 +15,24 @@ pub(crate) struct ImportOutcome {
     result: Result<ImportReport, String>,
 }
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
-fn run_import_job(
-    source: &Path,
-    dest: &Path,
+struct ImportJob<'a> {
+    source: &'a Path,
+    dest: &'a Path,
     format: ImportFormat,
     assets_dir: String,
     localize_images: bool,
     open_after: bool,
-) -> ImportOutcome {
+}
+
+fn run_import_job(job: ImportJob<'_>) -> ImportOutcome {
+    let ImportJob {
+        source,
+        dest,
+        format,
+        assets_dir,
+        localize_images,
+        open_after,
+    } = job;
     let options = ImportOptions {
         source: format.to_source(),
         assets_dir,
@@ -94,14 +100,14 @@ impl App {
                     };
                 }
             };
-            run_import_job(
-                &source,
-                &dest,
+            run_import_job(ImportJob {
+                source: &source,
+                dest: &dest,
                 format,
                 assets_dir,
                 localize_images,
                 open_after,
-            )
+            })
         };
         if let Some(proxy) = self.link.proxy.clone() {
             self.tasks.importing = true;

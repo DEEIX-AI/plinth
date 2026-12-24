@@ -447,9 +447,11 @@ impl App {
             let noop = is_noop_target(
                 &source,
                 &norm,
-                contiguous,
-                all_list_items,
-                src_list_info,
+                SourceSelectionShape {
+                    contiguous,
+                    all_list_items,
+                    list_info: src_list_info,
+                },
                 &target,
             );
             let better = match &best {
@@ -976,18 +978,24 @@ fn same_marker_group(a: ListMarker, b: ListMarker) -> bool {
     }
 }
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
+#[derive(Clone, Copy)]
+struct SourceSelectionShape {
+    contiguous: bool,
+    all_list_items: bool,
+    list_info: Option<(usize, ListMarker)>,
+}
+
 fn is_noop_target(
     source: &str,
     norm: &[Range<usize>],
-    contiguous: bool,
-    all_list_items: bool,
-    src_list_info: Option<(usize, ListMarker)>,
+    shape: SourceSelectionShape,
     target: &DropTarget,
 ) -> bool {
+    let SourceSelectionShape {
+        contiguous,
+        all_list_items,
+        list_info: src_list_info,
+    } = shape;
     let ins = target.insert_at;
     if norm.iter().any(|r| ins > r.start && ins < r.end) {
         return true;

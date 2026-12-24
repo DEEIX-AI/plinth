@@ -364,9 +364,13 @@ pub(super) fn prepare(
         .handle_hover_ready()
         .then(|| state.hover_unit.clone())
         .flatten();
-    state
-        .fx
-        .step_handle_reveals(active_handle.as_ref(), dragging_now, animate);
+    state.fx.step_handle_reveals(
+        active_handle.as_ref(),
+        crate::app::preview::markdown::block_drag_fx::HandleRevealStep {
+            dragging: dragging_now,
+            animate,
+        },
+    );
     // 1. 临时块选区柔和圆角底色（画在正文下方，不画外框和左竖条）。
     if let Some(sel) = &sel {
         let tint = palette.accent.alpha(if palette.dark { 0.17 } else { 0.12 });
