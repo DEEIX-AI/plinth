@@ -643,7 +643,7 @@ impl App {
             let mut items = symbols::symbols(&rope, language);
             items.retain(|s| s.kind == SymbolKind::Heading);
             let _ = sender.send((id, revision, items));
-            let _ = proxy.send_event(UserEvent::Outline);
+            let _ = proxy.send_event(BackgroundJob::Outline.into());
         });
         self.panels.outline.pending = Some(receiver);
     }

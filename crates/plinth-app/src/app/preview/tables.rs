@@ -11,7 +11,7 @@ use plinth_preview::table::{self, Area, Table};
 use plinth_render::Rect;
 use winit::keyboard::{Key, NamedKey};
 
-use crate::app::{App, Drag, Focus, UserEvent};
+use crate::app::{App, BackgroundJob, Drag, Focus};
 use crate::layout::{hscrollbar_thumb, scroll_for_thumb, scrollbar_thumb};
 
 /// 首次切换到 CSV/TSV 表格预览时，在界面线程上直接同步解析的体积上限（字节）。
@@ -138,7 +138,7 @@ impl App {
             if sender.send((key.0, key.1, result)).is_ok()
                 && let Some(proxy) = proxy
             {
-                let _ = proxy.send_event(UserEvent::ImageReady);
+                let _ = proxy.send_event(BackgroundJob::ImageReady.into());
             }
         });
     }

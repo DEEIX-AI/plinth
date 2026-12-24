@@ -495,8 +495,6 @@ impl App {
             UserEvent::Picked(kind, path) => self.on_picked(kind, path),
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
-            UserEvent::Searched => self.poll_global(),
-            UserEvent::FilesChanged => self.files_changed(),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::Theme(event) => self.handle_theme_event(event),
             #[cfg(not(target_arch = "wasm32"))]
@@ -506,13 +504,11 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::LanguageInstalled(result) => self.finish_language_install(result),
             UserEvent::Background(job) => self.finished(job),
-            UserEvent::Rediffed => self.poll_rediffs(),
             UserEvent::Disk(event) => self.handle_disk_event(event),
             UserEvent::WorkspaceTransfer(event) => self.handle_workspace_transfer_event(event),
             UserEvent::CopiedImage(pixels) => self.finish_copy_image(pixels),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::CopiedFolderPrompt(prompt) => self.finish_folder_prompt(prompt),
-            UserEvent::Outline => self.poll_outline(),
             UserEvent::ReplaceAllConfirmed(plan) => self.replace_all_confirmed(&plan),
             UserEvent::Terminal(event) => self.handle_terminal_event(event),
             #[cfg(target_os = "macos")]
@@ -521,7 +517,6 @@ impl App {
             UserEvent::CloseConfirmed { decision, ask } => {
                 self.close_confirmed(decision, ask);
             }
-            UserEvent::Indexed => self.picker_indexed(),
             UserEvent::QuitRequested => self.ask_quit(),
             UserEvent::FolderItem(path) => self.open_path(&path),
             UserEvent::NewWindow => self.new_window(None),
@@ -565,14 +560,12 @@ impl App {
             UserEvent::Export(event) => self.handle_export_event(event),
             UserEvent::Delete(event) => self.handle_delete_event(event),
             UserEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
-            UserEvent::StdinRead => self.poll_stdin(),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::SyncDone(outcome) => self.finish_sync_workspace(*outcome),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::FontTransfer(_) => {}
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ImportDone(outcome) => self.finish_import_done(*outcome),
-            UserEvent::ImageReady => self.poll_images(),
         }
     }
 

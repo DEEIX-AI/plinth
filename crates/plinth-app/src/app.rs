@@ -233,8 +233,7 @@ pub enum DroppedFolderAction {
     HandleAtTarget,
 }
 
-/// Completion signals sent by background tasks launched via [`App::spawn_then`]
-/// or [`App::spawn_blocking_then`].
+/// Completion signals sent by background tasks, workers, and file watchers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackgroundJob {
     /// Cloud placeholder rows refreshed on macOS.
@@ -278,6 +277,24 @@ pub enum BackgroundJob {
     Replaced,
     /// Background soft-wrap computation for a large file completed.
     Wrapped,
+    /// Global search produced new results or finished.
+    Searched,
+    /// Quick-open file index finished building.
+    Indexed,
+    /// Background image decode or SVG rasterization finished.
+    ImageReady,
+    /// Background diff tab recomputation finished.
+    Rediffed,
+    /// Background outline symbol extraction finished.
+    Outline,
+    /// File watcher reported external modifications in the workspace.
+    FilesChanged,
+    /// Background reader received stdin data (`plinth -`).
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
+    )]
+    StdinRead,
 }
 
 impl From<BackgroundJob> for UserEvent {
@@ -320,10 +337,6 @@ pub enum UserEvent {
         allow(dead_code, reason = "desktop-only; not called on wasm32")
     )]
     Picked(Pick, Option<PathBuf>),
-    /// 全局搜索产生了新结果，或已搜索完成。
-    Searched,
-    /// 快速打开的文件索引已建好。
-    Indexed,
     /// macOS 上按下 ⌘Q（或程序坞中的「退出」）。
     ///
     /// 系统侧的退出已被取消，由事件循环按关闭窗口的规则处理。
@@ -395,14 +408,6 @@ pub enum UserEvent {
         /// 是否继续询问。
         ask: AskAgain,
     },
-    /// 已打开目录中有文件被外部修改。
-    FilesChanged,
-    /// 后台读到一段标准输入（`plinth -`）。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        allow(dead_code, reason = "desktop-only; not called on wasm32")
-    )]
-    StdinRead,
     /// 新启动的 `plinth` 进程交来要打开的目录、文件及其激活令牌（见 [`crate::instance`]）。
     ///
     /// 由应用层决定切换到哪个窗口或新建窗口，并经通道答复是否接收；该事件不会分发到窗口。
@@ -422,18 +427,12 @@ pub enum UserEvent {
         allow(dead_code, reason = "called only on macOS")
     )]
     NewWindow,
-    /// 后台完成了一张图片的解码，或一个 SVG 的绘制。
-    ImageReady,
     /// 窗口已关闭时点击了程序坞中的图标（macOS）：重新显示窗口。
     #[cfg_attr(
         not(target_os = "macos"),
         allow(dead_code, reason = "called only on macOS")
     )]
     Reopen,
-    /// 后台已重新比较完一个差异标签。
-    Rediffed,
-    /// 后台已提取完大纲的符号。
-    Outline,
     /// 终端子系统事件。
     Terminal(TerminalEvent),
     /// 需要授权的 `plinth` 命令安装或卸载已结束。
@@ -1223,6 +1222,13 @@ impl App {
             BackgroundJob::BackedUp => self.collect_backups(false),
             BackgroundJob::Replaced => self.poll_replace_all(),
             BackgroundJob::Wrapped => self.poll_wraps(),
+            BackgroundJob::Searched => self.poll_global(),
+            BackgroundJob::Indexed => self.picker_indexed(),
+            BackgroundJob::ImageReady => self.poll_images(),
+            BackgroundJob::Rediffed => self.poll_rediffs(),
+            BackgroundJob::Outline => self.poll_outline(),
+            BackgroundJob::FilesChanged => self.files_changed(),
+            BackgroundJob::StdinRead => self.poll_stdin(),
         }
     }
 

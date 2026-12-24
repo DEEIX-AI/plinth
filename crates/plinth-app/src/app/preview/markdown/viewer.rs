@@ -14,7 +14,7 @@ use plinth_render::{Color, Rect};
 use plinth_typeset::Item;
 use winit::keyboard::{Key, NamedKey};
 
-use crate::app::{App, UserEvent};
+use crate::app::{App, BackgroundJob};
 use crate::theme::VIEWER_GAP;
 
 /// 缩放倍数的下限（相对预览正文中图的默认字号）。
@@ -374,7 +374,7 @@ impl App {
                 .is_ok()
                 && let Some(proxy) = proxy
             {
-                let _ = proxy.send_event(UserEvent::ImageReady);
+                let _ = proxy.send_event(BackgroundJob::ImageReady.into());
             }
         };
         if remote {
@@ -528,7 +528,7 @@ impl App {
                     .is_ok()
                     && let Some(proxy) = proxy
                 {
-                    let _ = proxy.send_event(UserEvent::ImageReady);
+                    let _ = proxy.send_event(BackgroundJob::ImageReady.into());
                 }
             };
             if remote {

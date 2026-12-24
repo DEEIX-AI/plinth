@@ -26,7 +26,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use crate::app::App;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::app::UserEvent;
+use crate::app::BackgroundJob;
 use crate::app::animation::{Clock, PDF_MOTION};
 
 mod tools;
@@ -418,7 +418,7 @@ impl App {
             );
             let notify = move || {
                 if let Some(proxy) = &proxy {
-                    let _ = proxy.send_event(UserEvent::ImageReady);
+                    let _ = proxy.send_event(BackgroundJob::ImageReady.into());
                 }
             };
             // 目录直接读文件，与系统的渲染器无关：另开一个线程，不耽误第一页的渲染。

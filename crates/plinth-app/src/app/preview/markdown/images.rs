@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::sync::Weak;
 
 use super::*;
+use crate::app::BackgroundJob;
 use crate::app::preview::images::Raster;
 use plinth_preview::links::wiki_embed_name;
 
@@ -824,7 +825,7 @@ impl App {
             if sender.send(Done::Loaded(path, scope, probe())).is_ok()
                 && let Some(proxy) = proxy
             {
-                let _ = proxy.send_event(UserEvent::ImageReady);
+                let _ = proxy.send_event(BackgroundJob::ImageReady.into());
             }
         };
         // 网络图片由 `curl` 下载，最长等待 `REMOTE_TIMEOUT`；
@@ -990,7 +991,7 @@ impl App {
             if sender.send(done).is_ok()
                 && let Some(proxy) = proxy
             {
-                let _ = proxy.send_event(UserEvent::ImageReady);
+                let _ = proxy.send_event(BackgroundJob::ImageReady.into());
             }
         };
         // 重新读取网址的图片可能要再次下载，与首次读取相同，在单独的线程上等待。

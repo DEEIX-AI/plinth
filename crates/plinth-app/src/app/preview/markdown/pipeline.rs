@@ -1,6 +1,7 @@
 //! Markdown 预览后台解析、格式转换、增量重解析与图片加载调度管线。
 
 use super::*;
+use crate::app::BackgroundJob;
 
 /// docx、EPUB 包中的图片：Markdown 中引用的地址和图片文件的内容。
 type Media = Vec<(String, Arc<[u8]>)>;
@@ -393,7 +394,7 @@ impl App {
                 if sender.send(Done::Converted(id, revision, result)).is_ok()
                     && let Some(proxy) = proxy
                 {
-                    let _ = proxy.send_event(UserEvent::ImageReady);
+                    let _ = proxy.send_event(BackgroundJob::ImageReady.into());
                 }
             });
             return;
@@ -441,7 +442,7 @@ impl App {
             if sender.send(done).is_ok()
                 && let Some(proxy) = proxy
             {
-                let _ = proxy.send_event(UserEvent::ImageReady);
+                let _ = proxy.send_event(BackgroundJob::ImageReady.into());
             }
         });
     }

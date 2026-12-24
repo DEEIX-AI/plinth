@@ -28,7 +28,7 @@ use plinth_render::Rect;
 use winit::keyboard::{Key, NamedKey};
 
 use super::animation::{Clock, FOLD_ANIMATION};
-use super::{App, ConflictAction, Focus, ScrollArea, UserEvent, sticky_limit};
+use super::{App, BackgroundJob, ConflictAction, Focus, ScrollArea, sticky_limit};
 use crate::keymap::Action;
 use crate::layout::{Scrollbar, hscrollbar_thumb};
 use crate::theme::SCROLLBAR_HIT;
@@ -475,7 +475,7 @@ impl App {
                 revision,
                 compared,
             });
-            let _ = proxy.send_event(UserEvent::Rediffed);
+            let _ = proxy.send_event(BackgroundJob::Rediffed.into());
         });
     }
 

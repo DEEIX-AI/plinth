@@ -8,7 +8,7 @@ use plinth_editor::{DocumentId, PreviewKind, PreviewMode};
 use plinth_render::Rect;
 use winit::event::MouseScrollDelta;
 
-use crate::app::{App, Drag, Focus, UserEvent};
+use crate::app::{App, BackgroundJob, Drag, Focus};
 use plinth_preview::json::{self, Error, Graph};
 
 mod layout;
@@ -289,7 +289,7 @@ impl App {
             if sender.send((key, result)).is_ok()
                 && let Some(proxy) = proxy
             {
-                let _ = proxy.send_event(UserEvent::ImageReady);
+                let _ = proxy.send_event(BackgroundJob::ImageReady.into());
             }
         });
     }

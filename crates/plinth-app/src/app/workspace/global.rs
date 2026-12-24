@@ -683,7 +683,7 @@ impl App {
         let proxy = self.link.proxy.clone();
         let wake = move || {
             if let Some(proxy) = &proxy {
-                let _ = proxy.send_event(UserEvent::Searched);
+                let _ = proxy.send_event(BackgroundJob::Searched.into());
             }
         };
 

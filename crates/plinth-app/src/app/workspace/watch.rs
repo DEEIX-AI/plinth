@@ -114,7 +114,7 @@ impl App {
         // 监视启动失败（例如超出系统允许的监视数量）时 `watcher` 为 `None`，
         // 由 `check_disk` 在窗口重新获得焦点时检查文档并重读文件树。
         self.disk.watcher = Watcher::start(&root, move || {
-            let _ = proxy.send_event(UserEvent::FilesChanged);
+            let _ = proxy.send_event(BackgroundJob::FilesChanged.into());
         })
         .ok();
         self.index_folder();
@@ -168,7 +168,7 @@ impl App {
                 self.disk.single_watch = None;
             } else if let Some(proxy) = self.link.proxy.clone() {
                 self.watch_single_file(move || {
-                    let _ = proxy.send_event(UserEvent::FilesChanged);
+                    let _ = proxy.send_event(BackgroundJob::FilesChanged.into());
                 });
             }
         }
@@ -230,7 +230,7 @@ impl App {
             }
             let proxy = proxy.clone();
             let started = Watcher::start(&folder, move || {
-                let _ = proxy.send_event(UserEvent::FilesChanged);
+                let _ = proxy.send_event(BackgroundJob::FilesChanged.into());
             });
             self.disk.extra_watchers.extend(started);
         }

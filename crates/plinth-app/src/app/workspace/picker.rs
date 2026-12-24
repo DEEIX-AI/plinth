@@ -1078,7 +1078,7 @@ impl App {
         }
     }
 
-    /// 在后台为 `root` 建立文件表，建好后发送 [`UserEvent::Indexed`]。
+    /// 在后台为 `root` 建立文件表，建好后发送 [`BackgroundJob::Indexed`]。
     ///
     /// 已有旧表时保留旧表，新表建好之前面板仍可使用，不会变空。测试中没有事件循环，同步建立。
     fn build_index(&mut self, root: &Path) {
@@ -1091,7 +1091,7 @@ impl App {
             self.overlays.picker.index.refresh();
         } else {
             self.overlays.picker.index = FileIndex::spawn_with(root, &extra, move || {
-                let _ = proxy.send_event(UserEvent::Indexed);
+                let _ = proxy.send_event(BackgroundJob::Indexed.into());
             });
         }
     }
