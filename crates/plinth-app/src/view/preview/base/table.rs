@@ -134,6 +134,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
     let hover = app.pointer.hover;
     let visible_row_w = total_w.max(table_body.w);
 
+    let mut layout = std::mem::take(&mut app.preview.base.layout);
     for (g_idx, group) in eval.groups.iter().enumerate() {
         let key = group.key.clone().unwrap_or_default();
         let is_collapsed = eval.active_group.is_some() && collapsed.contains(&key);
@@ -152,6 +153,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
                         count: group.rows.len(),
                         collapsed: is_collapsed,
                     },
+                    &mut layout.hits,
                 );
                 frame.rect_clipped(
                     Rect::new(grow.x, grow.bottom() - 1.0, grow.w, 1.0),
@@ -197,6 +199,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
                             record_index: row.record_index,
                             col_index: col_idx,
                         },
+                        &mut layout,
                     );
                     frame.rect_clipped(
                         Rect::new(crect.right() - 1.0, crect.y, 1.0, crect.h),
@@ -216,6 +219,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
         }
     }
 
+    app.preview.base.layout = layout;
     // Sticky bottom summary bar.
     if summary_bar.h > 0.0 {
         draw_table_summary_bar(app, frame, eval, summary_bar, &edges, &aligns, vis_sx);

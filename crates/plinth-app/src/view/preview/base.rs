@@ -87,7 +87,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         ViewKind::List => draw_list(app, frame, body, &eval),
     }
 
-    draw_active_cell_edit(app, frame, body);
+    if let Some(mut edit) = app.preview.base.cell_edit.take() {
+        let caret = draw_active_cell_edit(app, frame, body, &mut edit);
+        if app.focus == Focus::BaseCell {
+            app.ime.cursor = caret;
+        }
+        app.preview.base.cell_edit = Some(edit);
+    }
     popovers::draw_active_popover(app, frame, area);
 }
 
@@ -643,6 +649,7 @@ fn draw_list(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &EvaluatedV
     let content_x = body.x + 20.0;
     let content_w = (body.w - 40.0).max(0.0);
 
+    let mut layout = std::mem::take(&mut app.preview.base.layout);
     for (g_idx, group) in eval.groups.iter().enumerate() {
         let key = group.key.clone().unwrap_or_default();
         let is_collapsed = eval.active_group.is_some() && collapsed.contains(&key);
@@ -660,6 +667,7 @@ fn draw_list(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &EvaluatedV
                         count: group.rows.len(),
                         collapsed: is_collapsed,
                     },
+                    &mut layout.hits,
                 );
             }
             y += GROUP_H;
@@ -757,6 +765,7 @@ fn draw_list(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &EvaluatedV
                             record_index: row.record_index,
                             col_index: col_idx,
                         },
+                        &mut layout,
                     );
                     mx = crect.right() + 8.0;
                 }
@@ -770,6 +779,7 @@ fn draw_list(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &EvaluatedV
             y += LIST_ROW_H;
         }
     }
+    app.preview.base.layout = layout;
 
     draw_vertical_scrollbar(app, frame, body, sy, max_y as f32);
 }
@@ -782,11 +792,12 @@ pub(super) struct GroupHeader<'a> {
 }
 
 pub(super) fn draw_group_header(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     row: Rect,
     clip: Rect,
     group: GroupHeader<'_>,
+    hits: &mut Vec<(Rect, Target)>,
 ) {
     let GroupHeader {
         index: group_idx,
@@ -825,11 +836,7 @@ pub(super) fn draw_group_header(
     let end_x = ui_text(frame, app, row.x + 24.0, row, &title, title_color, clip);
     let count_str = count.to_string();
     ui_text_small(frame, app, end_x + 8.0, row, &count_str, p.text_dim, clip);
-    app.preview
-        .base
-        .layout
-        .hits
-        .push((row, Target::GroupToggle(group_idx)));
+    hits.push((row, Target::GroupToggle(group_idx)));
 }
 
 pub(super) struct CellSpec<'a> {
@@ -841,11 +848,12 @@ pub(super) struct CellSpec<'a> {
 }
 
 pub(super) fn draw_cell_content(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     cell: Rect,
     clip: Rect,
     spec: CellSpec<'_>,
+    layout: &mut crate::app::preview::base::BaseLayout,
 ) {
     let CellSpec {
         col,
@@ -864,11 +872,7 @@ pub(super) fn draw_cell_content(
     }
 
     if is_note {
-        app.preview
-            .base
-            .layout
-            .cell_rects
-            .push((record_index, col_index, cell));
+        layout.cell_rects.push((record_index, col_index, cell));
     }
 
     if matches!(
@@ -882,29 +886,21 @@ pub(super) fn draw_cell_content(
         let color = if hovered { p.accent } else { p.text };
         let fitted = ellipsize(frame, text, app.fonts.ui, (cell.w - 20.0).max(0.0));
         ui_text(frame, app, cell.x + 10.0, cell, &fitted, color, cell_clip);
-        app.preview
-            .base
-            .layout
-            .hits
-            .push((cell, Target::NoteLink(record_index)));
+        layout.hits.push((cell, Target::NoteLink(record_index)));
         return;
     }
 
     if is_note && is_checkbox {
         let checked = matches!(value, CellValue::Bool(true));
         draw_checkbox(frame, p, cell, checked, cell_clip);
-        app.preview
-            .base
-            .layout
+        layout
             .hits
             .push((cell, Target::CellCheckbox(record_index, col_index)));
         return;
     }
 
     if is_note {
-        app.preview
-            .base
-            .layout
+        layout
             .hits
             .push((cell, Target::CellEdit(record_index, col_index)));
     }
@@ -1039,10 +1035,12 @@ fn draw_pills(app: &App, frame: &mut Frame<'_>, cell: Rect, clip: Rect, items: &
     }
 }
 
-fn draw_active_cell_edit(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
-    let Some(mut edit) = app.preview.base.cell_edit.take() else {
-        return;
-    };
+fn draw_active_cell_edit(
+    app: &App,
+    frame: &mut Frame<'_>,
+    body: Rect,
+    edit: &mut crate::app::preview::base::CellEdit,
+) -> Option<Rect> {
     let Some(live_rect) = app
         .preview
         .base
@@ -1052,11 +1050,10 @@ fn draw_active_cell_edit(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
         .find(|&&(r, c, _)| r == edit.record_index && c == edit.col_index)
         .map(|&(_, _, rect)| rect)
     else {
-        app.preview.base.cell_edit = Some(edit);
-        return;
+        return None;
     };
     edit.anchor = live_rect;
-    let p = &app.palette.clone();
+    let p = &app.palette;
     let focused = app.focus == Focus::BaseCell;
     let x = live_rect.x - 1.0;
     let max_w = (body.right() - 6.0 - x).max(48.0);
@@ -1083,9 +1080,6 @@ fn draw_active_cell_edit(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
     );
     let inner = box_rect.inset(7.0, 2.0);
     let caret = draw_bar_field(app, frame, inner, &mut edit.field, "", focused);
-    if focused {
-        app.ime.cursor = caret;
-    }
 
     edit.choice_hits.clear();
     edit.popover_rect = Rect::default();
@@ -1120,7 +1114,7 @@ fn draw_active_cell_edit(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
         edit.popover_rect = pop;
     }
 
-    app.preview.base.cell_edit = Some(edit);
+    caret
 }
 
 pub(super) fn draw_vertical_scrollbar(

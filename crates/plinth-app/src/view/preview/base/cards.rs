@@ -85,6 +85,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
 
     let mut y = body.y + OUTER_PAD - sy;
     let start_x = body.x + OUTER_PAD;
+    let mut layout = std::mem::take(&mut app.preview.base.layout);
 
     for (g_idx, group) in eval.groups.iter().enumerate() {
         let key = group.key.clone().unwrap_or_default();
@@ -103,6 +104,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
                         count: group.rows.len(),
                         collapsed: is_collapsed,
                     },
+                    &mut layout.hits,
                 );
             }
             y += GROUP_H + 8.0;
@@ -232,6 +234,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
                                 record_index: row.record_index,
                                 col_index: col_idx,
                             },
+                            &mut layout,
                         );
                         py += PROP_ROW_H;
                     }
@@ -244,5 +247,6 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
         }
     }
 
+    app.preview.base.layout = layout;
     draw_vertical_scrollbar(app, frame, body, raw_sy, max_y as f32);
 }

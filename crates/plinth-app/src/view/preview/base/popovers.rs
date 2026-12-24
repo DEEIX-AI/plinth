@@ -15,28 +15,34 @@ use crate::view::{
 
 pub(super) fn draw_active_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let pop_state = std::mem::take(&mut app.preview.base.popover);
+    let mut layout = std::mem::take(&mut app.preview.base.layout);
     match pop_state {
         BasePopover::None => {}
         BasePopover::Filter(mut state) => {
-            draw_filter_popover(app, frame, area, &mut state);
+            let caret = draw_filter_popover(app, frame, area, &mut state, &mut layout);
+            if let Some(c) = caret {
+                app.ime.cursor = Some(c);
+            }
             app.preview.base.popover = BasePopover::Filter(state);
         }
         BasePopover::Properties(state) => {
-            draw_properties_popover(app, frame, area, &state);
+            draw_properties_popover(app, frame, area, &state, &mut layout);
             app.preview.base.popover = BasePopover::Properties(state);
         }
     }
+    app.preview.base.layout = layout;
 }
 
 fn draw_filter_popover(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     area: Rect,
     state: &mut crate::app::preview::base::FilterPopoverState,
-) {
-    let p = &app.palette.clone();
+    layout: &mut crate::app::preview::base::BaseLayout,
+) -> Option<Rect> {
+    let p = &app.palette;
     let size = app.fonts.ui_small;
-    let anchor = app.preview.base.layout.filter_btn_rect;
+    let anchor = layout.filter_btn_rect;
     let pop_w = (area.w - 24.0).clamp(260.0, 448.0);
     let row_h = 34.0;
     let header_h = 34.0;
@@ -66,7 +72,8 @@ fn draw_filter_popover(
     let pop = Rect::new(pop_x, pop_y, pop_w, pop_h);
 
     draw_floating_bar(frame, p, pop, area);
-    app.preview.base.layout.popover_rect = pop;
+    layout.popover_rect = pop;
+    let mut ime_cursor = None;
 
     let hover = app.pointer.hover;
     let pad = 12.0;
@@ -104,9 +111,7 @@ fn draw_filter_popover(
         comb_colors.foreground,
         pop,
     );
-    app.preview
-        .base
-        .layout
+    layout
         .popover_hits
         .push((comb_rect, Target::FilterCombinator));
 
@@ -126,9 +131,7 @@ fn draw_filter_popover(
             p.text_muted,
             pop,
         );
-        app.preview
-            .base
-            .layout
+        layout
             .popover_hits
             .push((clear_rect, Target::FilterClearAll));
     }
@@ -189,11 +192,9 @@ fn draw_filter_popover(
                     focused,
                 );
                 if focused {
-                    app.ime.cursor = caret;
+                    ime_cursor = caret;
                 }
-                app.preview
-                    .base
-                    .layout
+                layout
                     .popover_hits
                     .push((val_rect, Target::FilterValue(idx)));
             } else {
@@ -220,9 +221,7 @@ fn draw_filter_popover(
                     prop_colors.foreground,
                     pop,
                 );
-                app.preview
-                    .base
-                    .layout
+                layout
                     .popover_hits
                     .push((prop_rect, Target::FilterProp(idx)));
 
@@ -239,11 +238,7 @@ fn draw_filter_popover(
                     op_colors.foreground,
                     pop,
                 );
-                app.preview
-                    .base
-                    .layout
-                    .popover_hits
-                    .push((op_rect, Target::FilterOp(idx)));
+                layout.popover_hits.push((op_rect, Target::FilterOp(idx)));
 
                 if row.op.needs_value() {
                     let vx = op_rect.right() + 6.0;
@@ -267,11 +262,9 @@ fn draw_filter_popover(
                         focused,
                     );
                     if focused {
-                        app.ime.cursor = caret;
+                        ime_cursor = caret;
                     }
-                    app.preview
-                        .base
-                        .layout
+                    layout
                         .popover_hits
                         .push((val_rect, Target::FilterValue(idx)));
                 }
@@ -291,9 +284,7 @@ fn draw_filter_popover(
                 if rm_hover { p.text } else { p.text_dim },
                 pop,
             );
-            app.preview
-                .base
-                .layout
+            layout
                 .popover_hits
                 .push((rm_rect, Target::FilterRemove(idx)));
 
@@ -321,22 +312,20 @@ fn draw_filter_popover(
         add_colors.foreground,
         pop,
     );
-    app.preview
-        .base
-        .layout
-        .popover_hits
-        .push((add_rect, Target::FilterAdd));
+    layout.popover_hits.push((add_rect, Target::FilterAdd));
+    ime_cursor
 }
 
 fn draw_properties_popover(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     area: Rect,
     state: &crate::app::preview::base::PropertiesPopoverState,
+    layout: &mut crate::app::preview::base::BaseLayout,
 ) {
-    let p = &app.palette.clone();
+    let p = &app.palette;
     let size = app.fonts.ui_small;
-    let anchor = app.preview.base.layout.props_btn_rect;
+    let anchor = layout.props_btn_rect;
     let pop_w = (area.w - 24.0).clamp(210.0, 268.0);
     let row_h = 28.0;
     let header_h = 30.0;
@@ -361,7 +350,7 @@ fn draw_properties_popover(
     let pop = Rect::new(pop_x, pop_y, pop_w, pop_h);
 
     draw_floating_bar(frame, p, pop, area);
-    app.preview.base.layout.popover_rect = pop;
+    layout.popover_rect = pop;
 
     let hover = app.pointer.hover;
     let hdr = Rect::new(pop.x + 12.0, pop.y + 4.0, pop.w - 24.0, header_h - 4.0);
@@ -407,11 +396,7 @@ fn draw_properties_popover(
             if item.visible { p.text } else { p.text_muted },
             pop,
         );
-        app.preview
-            .base
-            .layout
-            .popover_hits
-            .push((row, Target::PropertyToggle(idx)));
+        layout.popover_hits.push((row, Target::PropertyToggle(idx)));
 
         if item.visible {
             let can_up = idx > 0;
@@ -434,9 +419,7 @@ fn draw_properties_popover(
                     if uh { p.text } else { p.text_dim },
                     pop,
                 );
-                app.preview
-                    .base
-                    .layout
+                layout
                     .popover_hits
                     .push((up_rect, Target::PropertyMoveUp(idx)));
             }
@@ -456,9 +439,7 @@ fn draw_properties_popover(
                     if dh { p.text } else { p.text_dim },
                     pop,
                 );
-                app.preview
-                    .base
-                    .layout
+                layout
                     .popover_hits
                     .push((dn_rect, Target::PropertyMoveDown(idx)));
             }

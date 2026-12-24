@@ -79,12 +79,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     let numbers_w =
         frame.measure(FontKind::Ui, size, &sheet.row_count().max(1).to_string()) + 2.0 * PAD;
     let numbers_w = numbers_w.max(40.0).round();
+    let mut widths_cache = app.preview.table_layout.widths.take();
     let widths = column_widths(
         app,
         frame,
         (id, Arc::as_ptr(&table) as usize, sheet_index),
         sheet,
+        &mut widths_cache,
     );
+    app.preview.table_layout.widths = widths_cache;
     let mut edges = Vec::with_capacity(widths.len() + 1);
     edges.push(0.0);
     for w in &widths {
@@ -307,7 +310,17 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
             sheet_index,
             (current.top, current.left),
         );
-        draw_cell_card(app, frame, (body, cell), (id, key), text, card_scroll);
+        let mut layout = std::mem::take(&mut app.preview.table_layout);
+        draw_cell_card(
+            app,
+            frame,
+            (body, cell),
+            (id, key),
+            text,
+            card_scroll,
+            &mut layout,
+        );
+        app.preview.table_layout = layout;
     }
 
     let content = (body.w + max_scroll.0, body.h + max_scroll.1 as f32);
@@ -324,7 +337,28 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     app.preview.table_layout.sheets.clear();
     app.preview.table_layout.tab_strip = Rect::default();
     if let Some(bar) = bar {
-        draw_bar(app, frame, bar, &table, sheet_index);
+        let mut layout = std::mem::take(&mut app.preview.table_layout);
+        let mut tab_scroll = app
+            .editor
+            .active()
+            .and_then(|doc| doc.table.as_deref())
+            .map_or(0.0, |view| view.tab_scroll);
+        if draw_bar(
+            app,
+            frame,
+            bar,
+            &table,
+            sheet_index,
+            &mut tab_scroll,
+            &mut layout,
+        ) && let Some(view) = app
+            .editor
+            .active_mut()
+            .and_then(|doc| doc.table.as_deref_mut())
+        {
+            view.tab_scroll = tab_scroll;
+        }
+        app.preview.table_layout = layout;
     }
 }
 
@@ -372,12 +406,13 @@ fn draw_label(
 /// 高过 [`CARD_MAX_H`] 时在卡片中按 `scroll` 滚动。第四个参数是（文档，（表格的 `Arc` 指针
 /// 地址，工作表序号，单元格））：同一格、同一宽度下换行的结果缓存起来，不必每帧重新量文字。
 fn draw_cell_card(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     (body, cell): (Rect, Rect),
     (id, (table, sheet, at)): (DocumentId, (usize, usize, (usize, usize))),
     text: &str,
     scroll: f32,
+    layout: &mut crate::app::preview::tables::TableLayout,
 ) {
     let p = &app.palette;
     let size = app.fonts.ui;
@@ -388,7 +423,7 @@ fn draw_cell_card(
         return;
     }
     let key = (id, table, sheet, at, w.to_bits(), size.to_bits());
-    let lines = match app.preview.table_layout.card_lines.take() {
+    let lines = match layout.card_lines.take() {
         Some((cached, lines)) if cached == key => lines,
         _ => wrap(frame, text, size, w - 2.0 * CARD_PAD),
     };
@@ -408,8 +443,8 @@ fn draw_cell_card(
     let card = Rect::new(x.round(), y.round(), w.round(), h);
     let max_scroll = (content - (h - 2.0 * CARD_PAD)).max(0.0);
     let scroll = scroll.clamp(0.0, max_scroll);
-    app.preview.table_layout.card = card;
-    app.preview.table_layout.card_max = max_scroll;
+    layout.card = card;
+    layout.card_max = max_scroll;
 
     super::draw_floating_bar(frame, p, card, body);
     let clip = card.inset(1.0, CARD_PAD - 4.0).intersect(body);
@@ -430,7 +465,7 @@ fn draw_cell_card(
         let thumb = Rect::new(track.right() - 3.0, y, 3.0, thumb_h);
         frame.rect_clipped(thumb, p.scrollbar, 1.5, card);
     }
-    app.preview.table_layout.card_lines = Some((key, lines));
+    layout.card_lines = Some((key, lines));
 }
 
 /// 单元格 `cell` 中的文字 `text` 是否没有显示全：有多行，或者第一行放不下。
@@ -528,7 +563,15 @@ fn draw_cell(app: &App, frame: &mut Frame<'_>, cell: Rect, text: &str, clip: Rec
 }
 
 /// 绘制底部一栏：左边各张工作表的标签（当前的一张有底色），右边说明表格是否被截断。
-fn draw_bar(app: &mut App, frame: &mut Frame<'_>, bar: Rect, table: &Table, current: usize) {
+fn draw_bar(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    table: &Table,
+    current: usize,
+    tab_scroll: &mut f32,
+    layout: &mut crate::app::preview::tables::TableLayout,
+) -> bool {
     let p = &app.palette;
     let size = app.fonts.ui_small;
     frame.rect(bar, p.sidebar_bg);
@@ -562,15 +605,16 @@ fn draw_bar(app: &mut App, frame: &mut Frame<'_>, bar: Rect, table: &Table, curr
         .collect();
     let content = 12.0 + labels.iter().map(|(_, w)| w + 4.0).sum::<f32>();
     let max = (content - clip.w).max(0.0);
-    let Some(view) = app
+    if app
         .editor
-        .active_mut()
-        .and_then(|doc| doc.table.as_deref_mut())
-    else {
-        return;
-    };
-    view.tab_scroll = view.tab_scroll.clamp(0.0, max);
-    let scroll = view.tab_scroll;
+        .active()
+        .and_then(|doc| doc.table.as_deref())
+        .is_none()
+    {
+        return false;
+    }
+    *tab_scroll = tab_scroll.clamp(0.0, max);
+    let scroll = *tab_scroll;
     let mut x = bar.x + 8.0 - scroll;
     let mut tabs = Vec::with_capacity(labels.len());
     for (index, (name, w)) in labels.into_iter().enumerate() {
@@ -603,9 +647,10 @@ fn draw_bar(app: &mut App, frame: &mut Frame<'_>, bar: Rect, table: &Table, curr
             clip,
         );
     }
-    app.preview.table_layout.sheets = tabs;
-    app.preview.table_layout.tab_strip = clip;
-    app.preview.table_layout.tab_scroll_max = max;
+    layout.sheets = tabs;
+    layout.tab_strip = clip;
+    layout.tab_scroll_max = max;
+    true
 }
 
 /// 返回各列的宽度（逻辑像素），按前 [`MEASURED_ROWS`] 行中最宽的文字确定。
@@ -613,12 +658,13 @@ fn draw_bar(app: &mut App, frame: &mut Frame<'_>, bar: Rect, table: &Table, curr
 /// 宽度限制在 [`COLUMN_MIN`] 到 [`COLUMN_MAX`] 之间；横向合并的格不参与测量（标题常跨多列）。
 /// 同一张表只测量一次，结果缓存在 `table_layout` 中。
 fn column_widths(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     key: (DocumentId, usize, usize),
     sheet: &Sheet,
+    cache: &mut Option<((DocumentId, usize, usize), Vec<f32>)>,
 ) -> Vec<f32> {
-    if let Some((cached, widths)) = &app.preview.table_layout.widths
+    if let Some((cached, widths)) = cache.as_ref()
         && *cached == key
     {
         return widths.clone();
@@ -636,7 +682,7 @@ fn column_widths(
             widths[column] = widths[column].max(w.min(COLUMN_MAX).ceil());
         }
     }
-    app.preview.table_layout.widths = Some((key, widths.clone()));
+    *cache = Some((key, widths.clone()));
     widths
 }
 
