@@ -1058,7 +1058,7 @@ fn resolve(program: &[u8], env: &[(Vec<u8>, Vec<u8>)]) -> Option<Vec<u8>> {
             .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
     };
     let names: Vec<String> = if std::path::Path::new(&program).extension().is_some() {
-        vec![program.clone()]
+        vec![program]
     } else {
         let pathext = var("PATHEXT").unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into());
         (pathext.split(';'))

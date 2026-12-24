@@ -93,7 +93,7 @@ fn resolve_name(name: &str) -> Option<FontFile> {
     if let Some(found) = super::fontconfig::lookup(name, false, false) {
         return Some(found.file);
     }
-    let family = || find_family(name).map(|family| family.file.clone());
+    let family = || find_family(name).map(|family| family.file);
     if super::fontconfig::available() {
         return family();
     }
