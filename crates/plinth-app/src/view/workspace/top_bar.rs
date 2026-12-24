@@ -1311,19 +1311,27 @@ pub(in crate::view) fn draw_connected_tab_fill(
 /// 标签的底（编辑区和终端面板的标签共用），都不带边：当前的是一块实底，颜色由主题定，带一点
 /// 强调色；悬停只铺浅色。
 ///
+#[derive(Clone, Copy)]
+pub(in crate::view) struct TabFillState {
+    pub active: bool,
+    pub hovered: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::view) struct TabCloseState {
+    pub active: bool,
+    pub hovered: bool,
+}
+
 /// 选中与悬停的区分依靠实底与浅色，而非两种相近的灰色。
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
 pub(in crate::view) fn draw_tab_fill(
     frame: &mut Frame<'_>,
     p: &Palette,
     tab: Rect,
-    active: bool,
-    hovered: bool,
+    state: TabFillState,
     clip: Rect,
 ) {
+    let TabFillState { active, hovered } = state;
     if active {
         frame.rect_clipped(tab, p.tab_fill, p.tab_radius, clip);
     } else if hovered {
@@ -1337,21 +1345,20 @@ pub(in crate::view) fn tab_close(tab: Rect) -> Rect {
     Rect::new(tab.right() - 6.0 - 16.0, y, 16.0, 16.0)
 }
 
-/// 绘制关闭按钮；`on` 为真（鼠标在按钮上）时垫一个圆底。
+/// 绘制关闭按钮；鼠标悬停在按钮上时垫一个圆底。
 ///
 /// 按钮的圆形直径为 16 逻辑像素，比其他按钮小，与标签的胶囊形状协调。
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
 pub(in crate::view) fn draw_tab_close(
     frame: &mut Frame<'_>,
     p: &Palette,
     close: Rect,
-    active: bool,
-    on: bool,
+    state: TabCloseState,
     clip: Rect,
 ) {
+    let TabCloseState {
+        active,
+        hovered: on,
+    } = state;
     let tabs = &p.controls().tab;
     let action = if active {
         tabs.selected_action

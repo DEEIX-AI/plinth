@@ -439,6 +439,14 @@ pub struct Plinth {
     pending_activations: Vec<(AsyncRequestSerial, ActivationTarget)>,
 }
 
+struct NewWindowOptions {
+    folder: Option<PathBuf>,
+    token: Option<String>,
+    cascade: bool,
+    explicit_position: Option<(f64, f64)>,
+    restore_saved_files: bool,
+}
+
 impl Plinth {
     /// 创建还没有窗口的应用；`proxy` 是事件循环的代理（测试中为 `None`），`template` 是新建
     /// 窗口用的（没有时不能新建窗口）。
@@ -970,7 +978,16 @@ impl Plinth {
                             slot.app.config.effective_startup_behavior()
                                 == plinth_config::StartupBehavior::RestoreFilesAndFolders
                         });
-                        self.new_window_with(event_loop, Some(folder), None, false, restore_files);
+                        self.new_window_at(
+                            event_loop,
+                            NewWindowOptions {
+                                folder: Some(folder),
+                                token: None,
+                                cascade: false,
+                                explicit_position: None,
+                                restore_saved_files: restore_files,
+                            },
+                        );
                     }
                     Request::Focus(key) => {
                         let need_activation = self
@@ -1112,9 +1129,16 @@ impl Plinth {
                 let restore_files = self.active_external_file_open()
                     != plinth_config::ExternalFileOpen::Standalone
                     || targets.iter().any(|t| plinth_backend::fs::is_dir(&t.path));
-                let Some(key) =
-                    self.new_window_with(event_loop, folder, token.take(), true, restore_files)
-                else {
+                let Some(key) = self.new_window_at(
+                    event_loop,
+                    NewWindowOptions {
+                        folder,
+                        token: token.take(),
+                        cascade: true,
+                        explicit_position: None,
+                        restore_saved_files: restore_files,
+                    },
+                ) else {
                     return;
                 };
                 key
@@ -1282,44 +1306,30 @@ impl Plinth {
         token: Option<String>,
         cascade: bool,
     ) -> Option<WindowKey> {
-        self.new_window_with(event_loop, folder, token, cascade, true)
-    }
-
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
-    fn new_window_with(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        folder: Option<PathBuf>,
-        token: Option<String>,
-        cascade: bool,
-        restore_saved_files: bool,
-    ) -> Option<WindowKey> {
         self.new_window_at(
             event_loop,
-            folder,
-            token,
-            cascade,
-            None,
-            restore_saved_files,
+            NewWindowOptions {
+                folder,
+                token,
+                cascade,
+                explicit_position: None,
+                restore_saved_files: true,
+            },
         )
     }
 
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
     fn new_window_at(
         &mut self,
         event_loop: &ActiveEventLoop,
-        folder: Option<PathBuf>,
-        token: Option<String>,
-        cascade: bool,
-        explicit_position: Option<(f64, f64)>,
-        restore_saved_files: bool,
+        options: NewWindowOptions,
     ) -> Option<WindowKey> {
+        let NewWindowOptions {
+            folder,
+            token,
+            cascade,
+            explicit_position,
+            restore_saved_files,
+        } = options;
         let folder = folder.map(|f| plinth_config::files::canonicalize(&f).unwrap_or(f));
         if let Some(key) = folder
             .as_ref()
@@ -1465,7 +1475,16 @@ impl Plinth {
             return;
         }
         let pos = position.map(|(x, y)| (f64::from(x), f64::from(y)));
-        let Some(to) = self.new_window_at(event_loop, None, None, true, pos, false) else {
+        let Some(to) = self.new_window_at(
+            event_loop,
+            NewWindowOptions {
+                folder: None,
+                token: None,
+                cascade: true,
+                explicit_position: pos,
+                restore_saved_files: false,
+            },
+        ) else {
             return;
         };
         if to != from {

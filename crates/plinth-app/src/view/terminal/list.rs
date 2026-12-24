@@ -222,7 +222,16 @@ fn draw_row(
                 BUTTON_SMALL,
             );
             let on = app.pointer.hover == Hover::TerminalHeader(HeaderHit::Close(i));
-            workspace::top_bar::draw_tab_close(frame, p, close, active, on, clip);
+            workspace::top_bar::draw_tab_close(
+                frame,
+                p,
+                close,
+                workspace::top_bar::TabCloseState {
+                    active,
+                    hovered: on,
+                },
+                clip,
+            );
             app.hits
                 .terminal
                 .push((close.intersect(clip), HeaderHit::Close(i)));

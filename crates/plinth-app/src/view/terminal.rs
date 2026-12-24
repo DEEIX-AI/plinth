@@ -591,7 +591,16 @@ fn draw_terminal_tab(
     let p = &app.palette;
     let tab = &app.terminal.tabs[i];
     if let Some((_, field)) = rename.filter(|(id, _)| *id == tab.id) {
-        workspace::top_bar::draw_tab_fill(frame, p, rect, true, false, clip);
+        workspace::top_bar::draw_tab_fill(
+            frame,
+            p,
+            rect,
+            workspace::top_bar::TabFillState {
+                active: true,
+                hovered: false,
+            },
+            clip,
+        );
         let focused = app.focus == Focus::TerminalRename;
         let field_rect = rect.inset(3.0, 3.0);
         let area = field_rect.inset(6.0, 0.0);
@@ -627,7 +636,16 @@ fn draw_terminal_tab(
     let close = workspace::top_bar::tab_close(rect);
     if active || hovered {
         let on = app.pointer.hover == Hover::TerminalHeader(HeaderHit::Close(i));
-        workspace::top_bar::draw_tab_close(frame, p, close, active, on, clip);
+        workspace::top_bar::draw_tab_close(
+            frame,
+            p,
+            close,
+            workspace::top_bar::TabCloseState {
+                active,
+                hovered: on,
+            },
+            clip,
+        );
     }
     // 移出标签栏、被裁掉的部分无法点击。
     hits.push((close.intersect(clip), HeaderHit::Close(i)));
@@ -647,7 +665,13 @@ fn draw_tab(
     (active, hovered): (bool, bool),
     color: Color,
 ) {
-    workspace::top_bar::draw_tab_fill(frame, &app.palette, rect, active, hovered, clip);
+    workspace::top_bar::draw_tab_fill(
+        frame,
+        &app.palette,
+        rect,
+        workspace::top_bar::TabFillState { active, hovered },
+        clip,
+    );
     let text = Rect::new(rect.x + 10.0, rect.y, rect.w - 32.0, TAB_H);
     // 路径的两端都有用；命令和进程名从头读，开头足以辨认。
     let label = if label.contains(['/', '\\']) {
