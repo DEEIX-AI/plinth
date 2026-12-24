@@ -233,7 +233,9 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
                 .is_none_or(|line| line.trimmed().is_empty());
             let y = (y + if blank { 0.0 } else { lh }).min(view.bottom() - lh);
             let row = Rect::new(grid.x, y, grid.w, lh);
-            draw_end_notice(app, frame, row, view);
+            if let Some(hit) = draw_end_notice(app, frame, row, view) {
+                app.hits.terminal.push(hit);
+            }
         }
         return;
     }
@@ -712,11 +714,14 @@ fn end_note(app: &App) -> Option<(String, Color)> {
 }
 
 /// 终端结束后写在最后一行下面的一行：说明和「重新启动」按钮（↩ 也行）。
-fn draw_end_notice(app: &mut App, frame: &mut Frame<'_>, row: Rect, clip: Rect) {
+fn draw_end_notice(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    clip: Rect,
+) -> Option<(Rect, HeaderHit)> {
     let p = &app.palette;
-    let Some((note, color)) = end_note(app) else {
-        return;
-    };
+    let (note, color) = end_note(app)?;
     // 屏幕写满时写在最后一行上，盖住那一行。
     frame.rect_clipped(row, p.editor_bg, 0.0, clip);
     ui_text(frame, app, row.x, row, &note, color, clip);
@@ -739,7 +744,7 @@ fn draw_end_notice(app: &mut App, frame: &mut Frame<'_>, row: Rect, clip: Rect) 
     icons::return_key(frame, icon, p.text, clip);
     let text = button.x + 6.0 + RESTART_ICON;
     ui_text(frame, app, text, row, label, p.text, clip);
-    app.hits.terminal.push((button, HeaderHit::Restart));
+    Some((button, HeaderHit::Restart))
 }
 
 /// 在滚动条轨道上标出匹配的位置，当前匹配用强调色。匹配超过上限时等间隔取样。

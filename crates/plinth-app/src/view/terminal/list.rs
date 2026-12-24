@@ -17,7 +17,9 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
         0.0,
         clip,
     );
-    draw_new(app, frame, list, clip);
+    let mut new_hits = Vec::new();
+    draw_new(app, frame, list, clip, &mut new_hits);
+    app.hits.terminal.extend(new_hits);
     let Some(rows) = app.terminal_tab_rows() else {
         return;
     };
@@ -68,8 +70,14 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
     app.terminal.rename = rename;
 }
 
-fn draw_new(app: &mut App, frame: &mut Frame<'_>, list: Rect, clip: Rect) {
-    let p = &app.palette.clone();
+fn draw_new(
+    app: &App,
+    frame: &mut Frame<'_>,
+    list: Rect,
+    clip: Rect,
+    hits: &mut Vec<(Rect, HeaderHit)>,
+) {
+    let p = &app.palette;
     let row = Rect::new(
         list.x + TAB_GAP,
         list.y + TAB_GAP,
@@ -119,9 +127,7 @@ fn draw_new(app: &mut App, frame: &mut Frame<'_>, list: Rect, clip: Rect) {
         p.text_muted,
         text.intersect(clip),
     );
-    app.hits
-        .terminal
-        .push((new.intersect(clip), HeaderHit::New));
+    hits.push((new.intersect(clip), HeaderHit::New));
     if let Some(menu) = menu {
         if hovered || open {
             frame.rect_clipped(
@@ -139,9 +145,7 @@ fn draw_new(app: &mut App, frame: &mut Frame<'_>, list: Rect, clip: Rect) {
             p.text_muted,
             clip,
         );
-        app.hits
-            .terminal
-            .push((menu.intersect(clip), HeaderHit::ShellMenu));
+        hits.push((menu.intersect(clip), HeaderHit::ShellMenu));
     }
 }
 

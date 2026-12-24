@@ -155,7 +155,10 @@ pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
 /// 绘制一个窗格：标签栏、可选二级导航条和编辑区，以及分栏预览、合并的两侧等随标签变化的部分。
 fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
     draw_top_bar(app, frame);
-    workspace::doc_chrome::draw_view_header(app, frame, front);
+    if let Some(hits) = workspace::doc_chrome::draw_view_header(app, frame, front) {
+        app.hits.top_bar = hits.top_bar;
+        app.hits.crumbs = hits.crumbs;
+    }
     match draw_editor(app, frame) {
         editor::PaneView::Drawn => {}
         editor::PaneView::Start => app.hits.start = workspace::start::draw(app, frame),
