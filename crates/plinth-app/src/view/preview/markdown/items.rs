@@ -245,10 +245,12 @@ pub(super) fn draw_blocks(
                     laid,
                     i,
                     &shown,
-                    Rect::new(left, top, ctx.key_width, block.height),
-                    area,
-                    range,
-                    ctx.selection_color,
+                    selection::SelectionPaint {
+                        body: Rect::new(left, top, ctx.key_width, block.height),
+                        clip: area,
+                        range,
+                        color: ctx.selection_color,
+                    },
                 );
             }
             let hovered_property = if block_in_damage && i == 0 && ctx.property_hover {
@@ -649,7 +651,16 @@ pub(super) fn draw_blocks(
                     frame, p, tp, table_left, top, table_clip,
                 );
                 super::table_drag::draw_gliding_row_or_col(
-                    frame, p, md, tp, items, table_left, top, glide_clip,
+                    frame,
+                    p,
+                    md,
+                    tp,
+                    items,
+                    super::table_drag::TableGlideBounds {
+                        table_left,
+                        block_top: top,
+                        clip: glide_clip,
+                    },
                 );
             }
         });

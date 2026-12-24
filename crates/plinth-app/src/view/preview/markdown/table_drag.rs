@@ -591,21 +591,27 @@ pub(super) fn draw_floating_card(
     app.preview.markdown.table_drag_fx.card_rect = Some(card_rect);
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct TableGlideBounds {
+    pub table_left: f32,
+    pub block_top: f32,
+    pub clip: Rect,
+}
+
 /// 松手归位期间在表格上层绘制带渐消浮影的目标行或目标列。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
 pub(super) fn draw_gliding_row_or_col(
     frame: &mut Frame<'_>,
     p: &Palette,
     md: &MarkdownPreview,
     plan: &TableDragPaintPlan,
     items: &[Item],
-    table_left: f32,
-    block_top: f32,
-    clip: Rect,
+    bounds: TableGlideBounds,
 ) {
+    let TableGlideBounds {
+        table_left,
+        block_top,
+        clip,
+    } = bounds;
     let Some(glide_idx) = plan.glide_index else {
         return;
     };

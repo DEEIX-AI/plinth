@@ -8,10 +8,6 @@ pub(super) type CaretOverlayFont =
     Option<Option<(plinth_render::FontKind, plinth_render::Faux, f32)>>;
 pub(super) type LiveCaretPoint = (Point, CaretOverlayFont);
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
 pub(super) fn resolve_live_caret_point(
     laid: &Laid,
     parsed: &plinth_preview::markdown::Markdown,
