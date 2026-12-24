@@ -174,189 +174,203 @@ fn sync_group(
     motion.sync(group, entries, animate)
 }
 
-/// 绘制已同步的一组状态栏项（从 `right` 起向左排版）并收集可点击命中区域。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
-fn draw_synced_group(
-    frame: &mut Frame<'_>,
-    app: &App,
-    rows: &[StatusRow],
+/// 状态栏右侧排版的公共度量与裁剪框。
+#[derive(Clone, Copy)]
+struct StatusStrip {
+    bar: Rect,
     size: f32,
     gap: f32,
     opacity: f32,
-    bar: Rect,
-    right: &mut f32,
-    hits: &mut Vec<(Rect, StatusItem)>,
-) {
-    let p = &app.palette;
-    for row in rows.iter().rev() {
-        let w = row.width;
-        *right -= w;
-        let pad_y = if bar.h <= PILL_H + 0.5 { 2.0 } else { 4.0 };
-        let pill = Rect::new(
-            *right - CRUMB_PAD,
-            bar.y + pad_y,
-            w + 2.0 * CRUMB_PAD,
-            (bar.h - pad_y * 2.0).max(0.0),
-        );
-        // 更新按钮一直铺着底色，出现、消失时随宽度伸缩、随文字淡入淡出；图标在左端。
-        let pill_hovered = row.item.is_some() && app.shell_hovered(pill, bar);
-        if row.key == StatusKey::Update
-            && let Some(button) = update_button(app)
-        {
-            let (fill, ink) = button.colors(p, pill_hovered);
-            let alpha = row.alpha.max(row.previous.as_ref().map_or(0.0, |f| f.2)) * opacity;
-            frame.rect_clipped(pill, fill.alpha(fill.a * alpha), RADIUS_ROW, bar);
-            let clip = bar.intersect(pill);
-            let center = (*right + UPDATE_ICON / 2.0 - 2.5, bar.y + bar.h / 2.0);
-            button.draw_icon(frame, center, ink.alpha(ink.a * row.alpha * opacity), clip);
-            if let Some(item) = row.item.filter(|_| opacity >= 1.0) {
-                hits.push((pill, item));
-            }
-        } else if let Some(item) = row.item.filter(|_| opacity >= 1.0) {
-            // 可点击项与路径各段的样式相同：悬停时铺按钮底色，菜单打开时显示为按下状态。
-            draw_button(
-                frame,
-                p,
-                pill,
-                bar,
-                pill_hovered,
-                app.overlays.menu_button == Some(MenuButton::Status(item)),
-            );
-            hits.push((pill, item));
-        }
-        // 内容靠右对齐（更新按钮除外，见下）。宽度过渡途中内容可能宽于占用宽度，超出部分不绘制，
-        // 以免与左侧的项重叠。裁剪范围向左多留 `ICON_OVERHANG`：图标线条略超出内容的左边。
-        let clip = bar.intersect(Rect::new(
-            *right - ICON_OVERHANG,
-            bar.y,
-            w + ICON_OVERHANG,
-            bar.h,
-        ));
-        let start = |content: f32| {
-            if row.key == StatusKey::Update {
-                *right
-            } else {
-                *right + w - content
-            }
-        };
-        if let Some((text, content, alpha)) = &row.previous {
-            let x = start(*content);
-            draw_content(
-                frame,
-                app,
-                x,
-                size,
-                bar,
-                clip,
-                text,
-                row.key,
-                alpha * opacity,
-                pill_hovered,
-            );
-        }
-        let (text, content) = &row.text;
-        let x = start(*content);
-        draw_content(
-            frame,
-            app,
-            x,
-            size,
-            bar,
-            clip,
-            text,
-            row.key,
-            row.alpha * opacity,
-            pill_hovered,
-        );
-        *right -= gap * row.share;
-    }
 }
 
-/// 从 `right` 起向左绘制状态栏右侧的一组项，并把可点击项的命中区域追加到 `hits`。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
-fn draw_group(
-    frame: &mut Frame<'_>,
-    app: &App,
-    motion: &mut StatusMotion,
-    animate: bool,
-    group: &[StatusKey],
+struct StatusGroup<'a> {
+    keys: &'a [StatusKey],
     entries: Vec<(StatusKey, String, Option<StatusItem>)>,
-    opacity: f32,
-    bar: Rect,
-    right: &mut f32,
-    hits: &mut Vec<(Rect, StatusItem)>,
-) {
-    let size = app.fonts.ui_small;
-    let rows = sync_group(frame, motion, animate, group, entries, size);
-    draw_synced_group(
-        frame, app, &rows, size, STATUS_GAP, opacity, bar, right, hits,
-    );
+    animate: bool,
 }
 
-/// 在 `x` 处以字号 `size` 绘制 `key` 一项的内容，不透明度为 `alpha`，超出 `clip` 的部分不绘制。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
-fn draw_content(
-    frame: &mut Frame<'_>,
-    app: &App,
+struct StatusContentRun<'a> {
     x: f32,
-    size: f32,
-    bar: Rect,
     clip: Rect,
-    text: &str,
+    text: &'a str,
     key: StatusKey,
     alpha: f32,
     hovered: bool,
-) {
-    if alpha <= 0.0 {
-        return;
+}
+
+impl StatusStrip {
+    /// 绘制已同步的一组状态栏项（从 `right` 起向左排版）并收集可点击命中区域。
+    fn draw_synced_group(
+        self,
+        frame: &mut Frame<'_>,
+        app: &App,
+        rows: &[StatusRow],
+        right: &mut f32,
+        hits: &mut Vec<(Rect, StatusItem)>,
+    ) {
+        let StatusStrip {
+            bar,
+            size: _,
+            gap,
+            opacity,
+        } = self;
+        let p = &app.palette;
+        for row in rows.iter().rev() {
+            let w = row.width;
+            *right -= w;
+            let pad_y = if bar.h <= PILL_H + 0.5 { 2.0 } else { 4.0 };
+            let pill = Rect::new(
+                *right - CRUMB_PAD,
+                bar.y + pad_y,
+                w + 2.0 * CRUMB_PAD,
+                (bar.h - pad_y * 2.0).max(0.0),
+            );
+            // 更新按钮一直铺着底色，出现、消失时随宽度伸缩、随文字淡入淡出；图标在左端。
+            let pill_hovered = row.item.is_some() && app.shell_hovered(pill, bar);
+            if row.key == StatusKey::Update
+                && let Some(button) = update_button(app)
+            {
+                let (fill, ink) = button.colors(p, pill_hovered);
+                let alpha = row.alpha.max(row.previous.as_ref().map_or(0.0, |f| f.2)) * opacity;
+                frame.rect_clipped(pill, fill.alpha(fill.a * alpha), RADIUS_ROW, bar);
+                let clip = bar.intersect(pill);
+                let center = (*right + UPDATE_ICON / 2.0 - 2.5, bar.y + bar.h / 2.0);
+                button.draw_icon(frame, center, ink.alpha(ink.a * row.alpha * opacity), clip);
+                if let Some(item) = row.item.filter(|_| opacity >= 1.0) {
+                    hits.push((pill, item));
+                }
+            } else if let Some(item) = row.item.filter(|_| opacity >= 1.0) {
+                // 可点击项与路径各段的样式相同：悬停时铺按钮底色，菜单打开时显示为按下状态。
+                draw_button(
+                    frame,
+                    p,
+                    pill,
+                    bar,
+                    pill_hovered,
+                    app.overlays.menu_button == Some(MenuButton::Status(item)),
+                );
+                hits.push((pill, item));
+            }
+            // 内容靠右对齐（更新按钮除外，见下）。宽度过渡途中内容可能宽于占用宽度，超出部分不绘制，
+            // 以免与左侧的项重叠。裁剪范围向左多留 `ICON_OVERHANG`：图标线条略超出内容的左边。
+            let clip = bar.intersect(Rect::new(
+                *right - ICON_OVERHANG,
+                bar.y,
+                w + ICON_OVERHANG,
+                bar.h,
+            ));
+            let start = |content: f32| {
+                if row.key == StatusKey::Update {
+                    *right
+                } else {
+                    *right + w - content
+                }
+            };
+            if let Some((text, content, alpha)) = &row.previous {
+                self.draw_content(
+                    frame,
+                    app,
+                    StatusContentRun {
+                        x: start(*content),
+                        clip,
+                        text,
+                        key: row.key,
+                        alpha: alpha * opacity,
+                        hovered: pill_hovered,
+                    },
+                );
+            }
+            let (text, content) = &row.text;
+            self.draw_content(
+                frame,
+                app,
+                StatusContentRun {
+                    x: start(*content),
+                    clip,
+                    text,
+                    key: row.key,
+                    alpha: row.alpha * opacity,
+                    hovered: pill_hovered,
+                },
+            );
+            *right -= gap * row.share;
+        }
     }
-    let p = &app.palette;
-    let fade = |c: Color| c.alpha(c.a * alpha);
-    let ink = match (key == StatusKey::Update)
-        .then(|| update_button(app))
-        .flatten()
-    {
-        Some(button) => button.colors(p, hovered).1,
-        None => p.text_muted,
-    };
-    let icon_w = match key {
-        StatusKey::Update => UPDATE_ICON,
-        StatusKey::CreatedDate => {
-            let cy = text_icon_center_y(app, bar, size, text);
-            icons::ui(
-                frame,
-                UiIcon::Calendar,
-                (x + 5.0, cy),
-                10.0,
-                fade(p.text_dim),
-                clip,
-            );
-            DATE_ICON_W
+
+    /// 从 `right` 起向左绘制状态栏右侧的一组项，并把可点击项的命中区域追加到 `hits`。
+    fn draw_group(
+        self,
+        frame: &mut Frame<'_>,
+        app: &App,
+        motion: &mut StatusMotion,
+        group: StatusGroup<'_>,
+        right: &mut f32,
+        hits: &mut Vec<(Rect, StatusItem)>,
+    ) {
+        let rows = sync_group(
+            frame,
+            motion,
+            group.animate,
+            group.keys,
+            group.entries,
+            self.size,
+        );
+        self.draw_synced_group(frame, app, &rows, right, hits);
+    }
+
+    /// 在 `x` 处以字号 `size` 绘制 `key` 一项的内容，不透明度为 `alpha`，超出 `clip` 的部分不绘制。
+    fn draw_content(self, frame: &mut Frame<'_>, app: &App, run: StatusContentRun<'_>) {
+        let StatusStrip { bar, size, .. } = self;
+        let StatusContentRun {
+            x,
+            clip,
+            text,
+            key,
+            alpha,
+            hovered,
+        } = run;
+        if alpha <= 0.0 {
+            return;
         }
-        StatusKey::ModifiedDate => {
-            let cy = text_icon_center_y(app, bar, size, text);
-            icons::ui(
-                frame,
-                UiIcon::Pencil,
-                (x + 5.0, cy),
-                10.0,
-                fade(p.text_dim),
-                clip,
-            );
-            DATE_ICON_W
-        }
-        _ => 0.0,
-    };
-    label(frame, app, size, (x + icon_w, bar), text, fade(ink), clip);
+        let p = &app.palette;
+        let fade = |c: Color| c.alpha(c.a * alpha);
+        let ink = match (key == StatusKey::Update)
+            .then(|| update_button(app))
+            .flatten()
+        {
+            Some(button) => button.colors(p, hovered).1,
+            None => p.text_muted,
+        };
+        let icon_w = match key {
+            StatusKey::Update => UPDATE_ICON,
+            StatusKey::CreatedDate => {
+                let cy = text_icon_center_y(app, bar, size, text);
+                icons::ui(
+                    frame,
+                    UiIcon::Calendar,
+                    (x + 5.0, cy),
+                    10.0,
+                    fade(p.text_dim),
+                    clip,
+                );
+                DATE_ICON_W
+            }
+            StatusKey::ModifiedDate => {
+                let cy = text_icon_center_y(app, bar, size, text);
+                icons::ui(
+                    frame,
+                    UiIcon::Pencil,
+                    (x + 5.0, cy),
+                    10.0,
+                    fade(p.text_dim),
+                    clip,
+                );
+                DATE_ICON_W
+            }
+            _ => 0.0,
+        };
+        label(frame, app, size, (x + icon_w, bar), text, fade(ink), clip);
+    }
 }
 
 /// 状态栏上的更新按钮：按钮上写着点了会做什么，版本号、进度的细节和失败的原因在悬停提示里。
@@ -810,48 +824,54 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     // 后台检查更新找到了新版本：在右侧控件组左边放一个更新按钮（见 [`update_button`]）。
+    let strip = StatusStrip {
+        bar,
+        size: app.fonts.ui_small,
+        gap: STATUS_GAP,
+        opacity: 1.0,
+    };
     let mut items = Vec::new();
     if let Some(button) = update_button(app) {
         items.push((StatusKey::Update, button.label, Some(StatusItem::Update)));
     }
-    draw_group(
+    strip.draw_group(
         frame,
         app,
         &mut motion,
-        animate,
-        &[StatusKey::Update],
-        items,
-        1.0,
-        bar,
+        StatusGroup {
+            keys: &[StatusKey::Update],
+            entries: items,
+            animate,
+        },
         &mut right,
         &mut status_hits,
     );
 
     // 图片、SVG 预览：依次显示图片大小（像素）、文件大小、格式，以及 SVG 中未能绘制的特性。
     // 切换源代码与预览的按钮在标签栏右端（`Layout::preview`）。
-    draw_group(
+    strip.draw_group(
         frame,
         app,
         &mut motion,
-        animate,
-        PICTURE,
-        picture_status_entries(active_doc),
-        1.0,
-        bar,
+        StatusGroup {
+            keys: PICTURE,
+            entries: picture_status_entries(active_doc),
+            animate,
+        },
         &mut right,
         &mut status_hits,
     );
 
     // PDF 预览：视口中线所在的页和总页数。
-    draw_group(
+    strip.draw_group(
         frame,
         app,
         &mut motion,
-        animate,
-        PDF,
-        pdf_status_entries(app),
-        1.0,
-        bar,
+        StatusGroup {
+            keys: PDF,
+            entries: pdf_status_entries(app),
+            animate,
+        },
         &mut right,
         &mut status_hits,
     );
@@ -861,15 +881,15 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     } else {
         Vec::new()
     };
-    draw_group(
+    strip.draw_group(
         frame,
         app,
         &mut motion,
-        animate,
-        DOCUMENT,
-        items,
-        1.0,
-        bar,
+        StatusGroup {
+            keys: DOCUMENT,
+            entries: items,
+            animate,
+        },
         &mut right,
         &mut status_hits,
     );

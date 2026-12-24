@@ -151,11 +151,13 @@ fn draw_chain_section(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout,
             frame,
             entry,
             font.is_some_and(|f| f.latin),
-            x,
-            row,
-            (layout.remove.x - x - 6.).max(0.),
+            LabelBox {
+                x,
+                row,
+                max_w: (layout.remove.x - x - 6.).max(0.),
+                clip,
+            },
             widgets::title_color(p),
-            clip,
         );
         draw_chain_icon_btn(
             app,
@@ -687,10 +689,6 @@ fn draw_sample_field(
     caret
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
 fn draw_filter(
     app: &App,
     frame: &mut Frame<'_>,
@@ -736,21 +734,27 @@ fn draw_filter(
     }
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
+struct LabelBox {
+    x: f32,
+    row: Rect,
+    max_w: f32,
+    clip: Rect,
+}
+
 fn draw_family_label(
     app: &App,
     frame: &mut Frame<'_>,
     family: &str,
     use_family_font: bool,
-    x: f32,
-    row: Rect,
-    max_w: f32,
+    bounds: LabelBox,
     color: Color,
-    clip: Rect,
 ) -> f32 {
+    let LabelBox {
+        x,
+        row,
+        max_w,
+        clip,
+    } = bounds;
     let label = family;
     let shown = if label.contains(['/', '\\']) {
         ellipsize(frame, label, app.fonts.ui, max_w)
