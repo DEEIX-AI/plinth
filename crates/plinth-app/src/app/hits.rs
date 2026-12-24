@@ -22,6 +22,15 @@ pub(crate) enum TopBarHit {
     History(HistoryStep),
 }
 
+/// 右上角提示条声明式命中目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoticeHit {
+    /// 提示条卡片主体（拦截穿透点击）。
+    Card,
+    /// 提示条右侧操作按钮。
+    Button,
+}
+
 /// 本帧绘制时记录的可点击范围与位置。
 #[derive(Default)]
 pub struct Hits {
@@ -72,10 +81,8 @@ pub struct Hits {
     pub(crate) outline: Vec<(Rect, OutlineTarget)>,
     /// 标签栏上各个按钮的位置，绘制时记下。
     pub(crate) terminal: Vec<(Rect, crate::app::terminal::HeaderHit)>,
-    /// 提示条的位置，绘制时记录；提示条浮在编辑区上方，点击、悬停和右键都不穿透到下方的文字。
-    pub(crate) notice_card: Option<Rect>,
-    /// 提示条上按钮的位置，绘制时记录。
-    pub(crate) notice_button: Option<Rect>,
+    /// 右上角提示条卡片与按钮的声明式命中表。
+    pub(crate) notice: plinth_cpui::HitMap<NoticeHit>,
     /// 生成本帧命中区的 Markdown 快照。后台解析可以先于下一帧完成。
     pub(crate) markdown_version: Option<preview::markdown::MarkdownVersion>,
     /// 预览内的结构化控件，键为链接下标。
@@ -200,8 +207,7 @@ impl Hits {
             tabs,
             outline,
             terminal,
-            notice_card,
-            notice_button,
+            notice,
             markdown_version,
             markdown_links,
             markdown_direct_links,
@@ -257,8 +263,7 @@ impl Hits {
         tabs.clear();
         outline.clear();
         terminal.clear();
-        *notice_card = None;
-        *notice_button = None;
+        notice.clear();
         *markdown_version = None;
         markdown_links.clear();
         markdown_direct_links.clear();

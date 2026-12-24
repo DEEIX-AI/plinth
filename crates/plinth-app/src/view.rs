@@ -615,12 +615,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 绘制正在显示或淡出的右上角提示条，并记录卡片与按钮的命中区域。
 fn draw_notices(app: &mut App, frame: &mut Frame<'_>) {
-    (app.hits.notice_card, app.hits.notice_button) = match app.notice.text.as_deref() {
-        Some(message) => {
-            let (card, button) = draw_live_notice(app, frame, message);
-            (Some(card), button)
-        }
-        None => (None, None),
+    app.hits.notice = match app.notice.text.as_deref() {
+        Some(message) => draw_live_notice(app, frame, message),
+        None => plinth_cpui::HitMap::new(),
     };
     if let Some(ghost) = &app.notice.leaving {
         draw_notice_ghost(app, frame, ghost);

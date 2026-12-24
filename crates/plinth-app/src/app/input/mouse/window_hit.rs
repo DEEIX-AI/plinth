@@ -97,11 +97,10 @@ impl App {
         client.extend(self.hits.terminal.iter().map(|(r, _)| *r));
         client.extend(self.hits.crumbs.iter().map(|(r, _)| *r));
         client.extend(self.hits.top_bar.rects());
+        client.extend(self.hits.notice.rects());
         client.extend(self.hits.status.iter().map(|(r, _)| *r));
         client.extend(
             [
-                self.hits.notice_card,
-                self.hits.notice_button,
                 self.hits.conflict_card.as_ref().map(|(r, _)| *r),
                 self.hits.deleted_card.as_ref().map(|(r, _)| *r),
                 self.hits.tree_more,

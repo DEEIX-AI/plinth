@@ -114,15 +114,11 @@ impl App {
             return tool.map_or(Target::Blocked, Target::SelectionTool);
         }
         // 浮于编辑区之上的提示条：只响应其中的按钮，卡片的其余区域遮挡下方的部件。
-        if self.hits.notice_button.is_some_and(|b| b.contains(x, y)) {
-            return Target::NoticeButton;
-        }
-        if self
-            .hits
-            .notice_card
-            .is_some_and(|card| card.contains(x, y))
-        {
-            return Target::Blocked;
+        if let Some(&hit) = self.hits.notice.at(x, y) {
+            return match hit {
+                crate::app::hits::NoticeHit::Button => Target::NoticeButton,
+                crate::app::hits::NoticeHit::Card => Target::Blocked,
+            };
         }
         if let Some((card, buttons)) = &self.hits.conflict_card
             && card.contains(x, y)

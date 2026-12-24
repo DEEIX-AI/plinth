@@ -956,12 +956,12 @@ pub(crate) const NOTICE_TEXT_X: f32 = 30.0;
 const NOTICE_SLIDE: f32 = 6.0;
 
 /// 绘制右上角的提示条（出错、冲突、未保存等需要注意的消息），出现时从角上滑出并淡入；
-/// 返回提示条和按钮的矩形，没有按钮时后者为 `None`。
+/// 返回提示条卡片与按钮的声明式命中表。
 pub(super) fn draw_live_notice(
     app: &App,
     frame: &mut Frame<'_>,
     message: &str,
-) -> (Rect, Option<Rect>) {
+) -> ui::HitMap<crate::app::hits::NoticeHit> {
     let label = app.notice.action.as_ref().map(NoticeAction::label);
     let busy = (app.notice.action.as_ref()).is_some_and(NoticeAction::in_progress);
     let mark = if busy { None } else { Some(app.notice.kind) };
@@ -1158,7 +1158,7 @@ pub(super) fn draw_deleted(
 pub(super) fn draw_notice_ghost(app: &App, frame: &mut Frame<'_>, ghost: &NoticeGhost) {
     let t = ghost.clock.linear();
     // 进行中的提示不会到期，淡出的总是带种类图标的提示。
-    frame.with_opacity(1.0 - t * t, |frame| {
+    let ghost_hits = frame.with_opacity(1.0 - t * t, |frame| {
         draw_notice(
             app,
             frame,
@@ -1168,6 +1168,7 @@ pub(super) fn draw_notice_ghost(app: &App, frame: &mut Frame<'_>, ghost: &Notice
             0.0,
         )
     });
+    drop(ghost_hits);
 }
 
 /// 绘制提示条：靠在所在区域（[`App::overlay_area`]）的右上角，上边和右边留同样的距离；查找条
@@ -1177,7 +1178,7 @@ pub(super) fn draw_notice_ghost(app: &App, frame: &mut Frame<'_>, ghost: &Notice
 /// 图标，表示事情正在进行。
 ///
 /// 消息放不下时从中间截短，使提示条不超出所在区域。带按钮的提示（如「查看输出」）把按钮放在右侧。
-/// 返回提示条和按钮的矩形，没有按钮时后者为 `None`。
+/// 返回提示条卡片与按钮的声明式命中表。
 fn draw_notice(
     app: &App,
     frame: &mut Frame<'_>,
@@ -1185,7 +1186,8 @@ fn draw_notice(
     label: Option<&str>,
     mark: Option<NoticeKind>,
     dy: f32,
-) -> (Rect, Option<Rect>) {
+) -> ui::HitMap<crate::app::hits::NoticeHit> {
+    use crate::app::hits::NoticeHit;
     let p = &app.palette;
     let area = app.overlay_area();
     let button_w = label.map_or(0.0, |label| {
@@ -1229,6 +1231,7 @@ fn draw_notice(
         .bg(p.popup_bg)
         .rounded(RADIUS_BAR)
         .card_frame(p.card_frame())
+        .hit(NoticeHit::Card)
         .occlude()
         .child(icon_slot)
         .child(
@@ -1239,7 +1242,7 @@ fn draw_notice(
         );
     if let Some(label) = label {
         use crate::ui::{ButtonVariants, Sizable, Widget};
-        let button = crate::ui::widgets::Button::new(label, ())
+        let button = crate::ui::widgets::Button::new(label, NoticeHit::Button)
             .ghost()
             .small()
             .px(8.0)
@@ -1250,6 +1253,5 @@ fn draw_notice(
             .mr(8.0);
         tree = tree.child(ui::spacer()).child(button);
     }
-    let hits = ui::render_with_input(frame, basis, rect, tree, app.shell_ui_input());
-    (rect, hits.rect_of(&()))
+    ui::render_with_input(frame, basis, rect, tree, app.shell_ui_input())
 }

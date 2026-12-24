@@ -882,3 +882,36 @@ fn writing_window_update_on_start_page_and_app_menu_follows_progress() {
     assert!(app.is_start_home());
     assert_eq!(app.window_update(), Some(WindowUpdate::Restart));
 }
+
+#[test]
+fn notice_card_and_button_hits_come_from_hitmap() {
+    use crate::app::hits::NoticeHit;
+    let mut app = blank_app(false);
+    app.notify_with(
+        NoticeKind::Info,
+        "Saved copy ready",
+        NoticeAction::ReleaseNotes(None),
+    );
+    paint(&mut app);
+
+    let card = app.hits.notice.rect_of(&NoticeHit::Card).unwrap();
+    let button = app.hits.notice.rect_of(&NoticeHit::Button).unwrap();
+    assert!(card.contains(button.x + button.w * 0.5, button.y + button.h * 0.5));
+
+    let bx = button.x + button.w * 0.5;
+    let by = button.y + button.h * 0.5;
+    assert_eq!(app.hits.notice.at(bx, by), Some(&NoticeHit::Button));
+    app.on_mouse_move(bx, by);
+    assert_eq!(app.pointer.hover, Hover::NoticeButton);
+    assert!(app.over_corner_card(bx, by));
+
+    let cx = card.x + 12.0;
+    let cy = card.y + card.h * 0.5;
+    assert_eq!(app.hits.notice.at(cx, cy), Some(&NoticeHit::Card));
+    app.on_mouse_move(cx, cy);
+    assert_eq!(app.pointer.hover, Hover::None);
+    assert!(app.over_corner_card(cx, cy));
+
+    assert_eq!(app.hits.notice.at(card.x - 10.0, cy), None);
+    assert!(!app.over_corner_card(card.x - 10.0, cy));
+}
