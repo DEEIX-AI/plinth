@@ -17,9 +17,9 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
         0.0,
         clip,
     );
-    let mut new_hits = Vec::new();
+    let mut new_hits = plinth_cpui::HitMap::new();
     draw_new(app, frame, list, clip, &mut new_hits);
-    app.hits.terminal.extend(new_hits);
+    app.hits.terminal.merge(new_hits);
     let Some(rows) = app.terminal_tab_rows() else {
         return;
     };
@@ -75,7 +75,7 @@ fn draw_new(
     frame: &mut Frame<'_>,
     list: Rect,
     clip: Rect,
-    hits: &mut Vec<(Rect, HeaderHit)>,
+    hits: &mut plinth_cpui::HitMap<HeaderHit>,
 ) {
     let p = &app.palette;
     let row = Rect::new(
@@ -127,7 +127,7 @@ fn draw_new(
         p.text_muted,
         text.intersect(clip),
     );
-    hits.push((new.intersect(clip), HeaderHit::New));
+    hits.push(new.intersect(clip), HeaderHit::New);
     if let Some(menu) = menu {
         if hovered || open {
             frame.rect_clipped(
@@ -145,7 +145,7 @@ fn draw_new(
             p.text_muted,
             clip,
         );
-        hits.push((menu.intersect(clip), HeaderHit::ShellMenu));
+        hits.push(menu.intersect(clip), HeaderHit::ShellMenu);
     }
 }
 
@@ -159,7 +159,6 @@ fn draw_row(
 ) {
     let hit = row.intersect(clip);
     if hit.w <= 0.0 || hit.h <= 0.0 {
-        app.hits.terminal.push((hit, HeaderHit::Tab(i)));
         return;
     }
     let p = &app.palette;
@@ -176,6 +175,7 @@ fn draw_row(
         (row.w - 12.0 - BUTTON_SMALL).max(0.0),
         row.h,
     );
+    let mut close_hit = None;
     if let Some((_, field)) = rename.filter(|(id, _)| *id == tab.id) {
         let field_rect = row.inset(6.0, 2.0);
         let focused = app.focus == Focus::TerminalRename;
@@ -242,10 +242,12 @@ fn draw_row(
                 },
                 clip,
             );
-            app.hits
-                .terminal
-                .push((close.intersect(clip), HeaderHit::Close(i)));
+            close_hit = Some(close.intersect(clip));
         }
     }
-    app.hits.terminal.push((hit, HeaderHit::Tab(i)));
+    // 先追加标签再追加关闭按钮，确保 `HitMap::at` 逆序查找时关闭优先。
+    app.hits.terminal.push(hit, HeaderHit::Tab(i));
+    if let Some(close) = close_hit {
+        app.hits.terminal.push(close, HeaderHit::Close(i));
+    }
 }

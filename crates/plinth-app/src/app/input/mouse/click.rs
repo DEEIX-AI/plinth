@@ -273,8 +273,7 @@ impl App {
 
         // 中键点终端的标签：关闭它，与编辑区的标签相同。
         if button == MouseButton::Middle
-            && let Some(&(_, hit)) =
-                (self.hits.terminal.iter()).find(|(rect, _)| rect.contains(x, y))
+            && let Some(&hit) = self.hits.terminal.at(x, y)
             && let crate::app::terminal::HeaderHit::Tab(index)
             | crate::app::terminal::HeaderHit::Close(index) = hit
         {

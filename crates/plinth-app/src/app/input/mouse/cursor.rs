@@ -302,12 +302,7 @@ impl App {
             self.set_cursor_icon(CursorIcon::Pointer);
             return;
         }
-        let in_capsule = self
-            .hits
-            .status_capsules
-            .iter()
-            .any(|capsule| capsule.contains(x, y))
-            || crate::layout::hit(&self.hits.status, x, y).is_some();
+        let in_capsule = self.hits.status.at(x, y).is_some();
         let in_text = !in_capsule
             && (self.editor.active.is_some()
                 && self.active_shows_text()

@@ -17,11 +17,10 @@ fn status_restart_waits_for_save_approval() {
     *editor.link.shared.update.borrow_mut() = Some(version.clone());
     *editor.link.shared.update_state.borrow_mut() = UpdateState::Ready(version);
     paint(editor);
-    let (rect, _) = *editor
+    let rect = editor
         .hits
         .status
-        .iter()
-        .find(|(_, i)| *i == StatusItem::Update)
+        .rect_of(&crate::app::hits::StatusHit::Item(StatusItem::Update))
         .unwrap();
     click(editor, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
     assert!(!plinth.settle_for_test().1);
@@ -40,8 +39,8 @@ fn a_found_update_shows_in_the_status_bar_and_the_setting_turns_checks_off() {
     let has_update = |app: &App| {
         app.hits
             .status
-            .iter()
-            .any(|(_, i)| *i == StatusItem::Update)
+            .rect_of(&crate::app::hits::StatusHit::Item(StatusItem::Update))
+            .is_some()
     };
     assert!(!has_update(&app));
 
@@ -88,13 +87,23 @@ fn clicking_words_zoom_and_backlinks_status_pills_opens_expected_targets() {
     }
     paint(&mut app);
 
-    assert!(app.hits.status.iter().any(|(_, i)| *i == StatusItem::Words));
-    assert!(app.hits.status.iter().any(|(_, i)| *i == StatusItem::Zoom));
     assert!(
         app.hits
             .status
-            .iter()
-            .any(|(_, i)| *i == StatusItem::Backlinks)
+            .rect_of(&crate::app::hits::StatusHit::Item(StatusItem::Words))
+            .is_some()
+    );
+    assert!(
+        app.hits
+            .status
+            .rect_of(&crate::app::hits::StatusHit::Item(StatusItem::Zoom))
+            .is_some()
+    );
+    assert!(
+        app.hits
+            .status
+            .rect_of(&crate::app::hits::StatusHit::Item(StatusItem::Backlinks))
+            .is_some()
     );
 
     app.open_status_menu(StatusItem::Words);
@@ -184,26 +193,31 @@ fn status_bar_styles_reading_time_auto_fade_and_reset_defaults() {
         plinth_config::StatusBarDateFormat::Relative
     );
     assert_eq!(app.layout.status.h, 0.0);
-    assert_eq!(app.hits.status_capsules.len(), 1);
+    let capsules = |app: &App| -> Vec<Rect> {
+        app.hits
+            .status
+            .entries()
+            .filter_map(|(r, h)| matches!(h, crate::app::hits::StatusHit::Capsule).then_some(r))
+            .collect()
+    };
+    assert_eq!(capsules(&app).len(), 1);
     assert!(!app.status_bar_show_modified());
-    let floating = app.hits.status_capsules[0];
+    let floating = capsules(&app)[0];
     assert!(floating.x > app.layout.editor.x + app.layout.editor.w / 2.0);
     assert_eq!(
         app.hits
             .status
-            .iter()
-            .filter(|(_, i)| *i == StatusItem::Words)
+            .entries()
+            .filter(|(_, i)| matches!(i, crate::app::hits::StatusHit::Item(StatusItem::Words)))
             .count(),
         1
     );
     assert!(app.read_word_count().is_some_and(|words| words > 300));
     shoot(&mut app, "status-floating");
-    assert!(
-        !app.hits
-            .status
-            .iter()
-            .any(|(_, item)| matches!(item, StatusItem::EncodingEol | StatusItem::Position))
-    );
+    assert!(!app.hits.status.entries().any(|(_, item)| matches!(
+        item,
+        crate::app::hits::StatusHit::Item(StatusItem::EncodingEol | StatusItem::Position)
+    )));
     app.editor.active_mut().unwrap().selection = plinth_core::Selection::new(6, 25);
     app.track_words();
     for _ in 0..100 {
@@ -215,20 +229,27 @@ fn status_bar_styles_reading_time_auto_fade_and_reset_defaults() {
     }
     assert!(app.word_count().is_some_and(|(_, selected)| selected > 0));
     shoot(&mut app, "status-selection");
-    assert!(app.hits.status_capsules[0].w < floating.w);
+    assert!(capsules(&app)[0].w < floating.w);
     assert!(
-        !app.hits
+        app.hits
             .status
-            .iter()
-            .any(|(_, i)| *i == StatusItem::HeadingOutline)
+            .rect_of(&crate::app::hits::StatusHit::Item(
+                StatusItem::HeadingOutline
+            ))
+            .is_none()
     );
     assert!(
         app.hits
             .status
-            .iter()
-            .any(|(_, i)| *i == StatusItem::SaveState)
+            .rect_of(&crate::app::hits::StatusHit::Item(StatusItem::SaveState))
+            .is_some()
     );
-    assert!(app.hits.status.iter().any(|(_, i)| *i == StatusItem::Words));
+    assert!(
+        app.hits
+            .status
+            .rect_of(&crate::app::hits::StatusHit::Item(StatusItem::Words))
+            .is_some()
+    );
 
     app.open_status_menu(StatusItem::SaveState);
     shoot(&mut app, "status-file-details");
@@ -239,7 +260,7 @@ fn status_bar_styles_reading_time_auto_fade_and_reset_defaults() {
     app.config.ui_animations = Some(false);
     paint(&mut app);
     assert!(app.status_floating_alpha() < 0.5);
-    let capsule = app.hits.status_capsules[0];
+    let capsule = capsules(&app)[0];
     app.on_mouse_move(capsule.x + capsule.w / 2.0, capsule.y + capsule.h / 2.0);
     assert!((app.status_floating_alpha() - 1.0).abs() < 0.01);
 
@@ -265,7 +286,7 @@ fn status_bar_styles_reading_time_auto_fade_and_reset_defaults() {
     assert!(!app.status_bar_is_default());
     assert_eq!(app.status_bar_mode(), StatusBarMode::Bar);
     assert_eq!(app.layout.status.h, crate::theme::STATUS_HEIGHT);
-    assert!(app.hits.status_capsules.is_empty());
+    assert!(capsules(&app).is_empty());
 
     // Bar 模式下 AutoFade 设置行自动收起；切换回 Floating 后才出现。
     paint(&mut app);
@@ -288,7 +309,6 @@ fn status_bar_styles_reading_time_auto_fade_and_reset_defaults() {
     paint(&mut app);
     assert_eq!(app.status_bar_mode(), StatusBarMode::Hidden);
     assert!(app.hits.status.is_empty());
-    assert!(app.hits.status_capsules.is_empty());
     assert!(app.setting_dimmed(Setting::WordCountUnit));
     let layout = app.settings_layout();
     for setting in [
@@ -377,8 +397,8 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
     let save_hits = app
         .hits
         .status
-        .iter()
-        .filter(|(_, i)| *i == StatusItem::SaveState)
+        .entries()
+        .filter(|(_, i)| matches!(i, crate::app::hits::StatusHit::Item(StatusItem::SaveState)))
         .count();
     assert_eq!(save_hits, 1);
 
@@ -430,16 +450,17 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
     );
     app.relayout();
     paint(&mut app);
-    for pair in app.hits.status.windows(2) {
-        let a = pair[0].0;
-        let b = pair[1].0;
+    let status_rects: Vec<_> = app.hits.status.rects().collect();
+    for pair in status_rects.windows(2) {
+        let a = pair[0];
+        let b = pair[1];
         assert!(a.w >= 0.0 && b.w >= 0.0);
     }
     assert!(
         app.hits
             .status
-            .iter()
-            .all(|(r, _)| r.right() <= app.layout.editor.right() + 1.0)
+            .rects()
+            .all(|r| r.right() <= app.layout.editor.right() + 1.0)
     );
 
     // 7. Extremely long heading is ellipsized before layout so right-side Words stay visible.
@@ -459,12 +480,17 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
     let heading_rect = app
         .hits
         .status
-        .iter()
-        .find(|(_, i)| *i == StatusItem::HeadingOutline)
-        .map(|(r, _)| *r)
+        .rect_of(&crate::app::hits::StatusHit::Item(
+            StatusItem::HeadingOutline,
+        ))
         .expect("heading hit present");
     assert!(heading_rect.w <= 230.0);
-    assert!(app.hits.status.iter().any(|(_, i)| *i == StatusItem::Words));
+    assert!(
+        app.hits
+            .status
+            .rect_of(&crate::app::hits::StatusHit::Item(StatusItem::Words))
+            .is_some()
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

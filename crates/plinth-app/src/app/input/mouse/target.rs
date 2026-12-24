@@ -275,16 +275,11 @@ impl App {
         if l.minimap.contains(x, y) {
             return Target::Minimap;
         }
-        if let Some(item) = hit(&self.hits.status, x, y) {
-            return Target::Status(item);
-        }
-        if self
-            .hits
-            .status_capsules
-            .iter()
-            .any(|capsule| capsule.contains(x, y))
-        {
-            return Target::Blocked;
+        if let Some(&hit) = self.hits.status.at(x, y) {
+            return match hit {
+                crate::app::hits::StatusHit::Item(item) => Target::Status(item),
+                crate::app::hits::StatusHit::Capsule => Target::Blocked,
+            };
         }
         // 终端面板位于右侧时，其标签栏和分隔间距位于顶栏所在的行，需要先于「按下拖动窗口」判断。
         if l.terminal_divider.contains(x, y) {
@@ -296,7 +291,7 @@ impl App {
         if let Some(index) = self.pane_divider_at(x, y) {
             return Target::PaneDivider(index);
         }
-        if let Some(hit) = hit(&self.hits.terminal, x, y) {
+        if let Some(&hit) = self.hits.terminal.at(x, y) {
             use crate::app::terminal::HeaderHit;
             if let HeaderHit::Close(i) = hit
                 && self
@@ -615,7 +610,7 @@ impl App {
             .as_ref()
             .map(|f| (Focus::Prompt, true, f));
         let rename = self.terminal.rename.as_ref().map(|(id, field)| {
-            let shown = self.hits.terminal.iter().any(|(rect, hit)| {
+            let shown = self.hits.terminal.entries().any(|(rect, hit)| {
                 matches!(hit, crate::app::terminal::HeaderHit::Tab(index)
                     if rect.contains(x, y)
                         && self.terminal.tabs.get(*index).is_some_and(|tab| tab.id == *id))

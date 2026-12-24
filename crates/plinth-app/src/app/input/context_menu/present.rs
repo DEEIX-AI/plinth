@@ -269,7 +269,7 @@ impl App {
 
     /// 右键点在终端的标签上：它成为正在看的标签，返回它的编号。
     fn terminal_tab_context_target(&mut self, x: f32, y: f32) -> Option<u16> {
-        let index = match crate::layout::hit(&self.hits.terminal, x, y)? {
+        let index = match self.hits.terminal.at(x, y).copied()? {
             crate::app::terminal::HeaderHit::Tab(i) | crate::app::terminal::HeaderHit::Close(i) => {
                 i
             }

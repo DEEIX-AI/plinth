@@ -233,8 +233,8 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
                 .is_none_or(|line| line.trimmed().is_empty());
             let y = (y + if blank { 0.0 } else { lh }).min(view.bottom() - lh);
             let row = Rect::new(grid.x, y, grid.w, lh);
-            if let Some(hit) = draw_end_notice(app, frame, row, view) {
-                app.hits.terminal.push(hit);
+            if let Some((rect, hit)) = draw_end_notice(app, frame, row, view) {
+                app.hits.terminal.push(rect, hit);
             }
         }
         return;
@@ -528,7 +528,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             p.text_muted,
             header,
         );
-        hits.push((new, HeaderHit::New));
+        hits.push(new, HeaderHit::New);
         if shell_menu {
             use crate::app::MenuButton;
             let menu = Rect::new(new.right() + TAB_GAP, button_y, BUTTON, BUTTON);
@@ -546,7 +546,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             );
             let direction = icons::Direction::Down;
             icons::chevron(frame, center(menu), 8.0, direction, p.text_muted, header);
-            hits.push((menu, HeaderHit::ShellMenu));
+            hits.push(menu, HeaderHit::ShellMenu);
         }
     }
 
@@ -562,7 +562,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     } else {
         icons::expand(frame, center, p.text_muted, header);
     }
-    hits.push((maximize, HeaderHit::Maximize));
+    hits.push(maximize, HeaderHit::Maximize);
 
     // 切换面板的位置（编辑区右边或下面），图标绘制的是点下去以后的位置。
     if app.pointer.hover == Hover::TerminalHeader(HeaderHit::Position) {
@@ -570,7 +570,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     }
     let center = (position.x + BUTTON / 2.0, position.y + BUTTON / 2.0);
     icons::panel(frame, center, !app.terminal_right(), p.text_muted, header);
-    hits.push((position, HeaderHit::Position));
+    hits.push(position, HeaderHit::Position);
 
     // 最右端：收起面板，箭头朝面板收进去的那一边。
     if app.pointer.hover == Hover::TerminalHeader(HeaderHit::Hide) {
@@ -583,7 +583,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     };
     let center = (hide.x + BUTTON / 2.0, hide.y + BUTTON / 2.0);
     icons::collapse(frame, center, toward, p.text_muted, header);
-    hits.push((hide, HeaderHit::Hide));
+    hits.push(hide, HeaderHit::Hide);
     app.hits.terminal = hits;
 }
 
@@ -596,7 +596,7 @@ fn draw_terminal_tab(
     i: usize,
     rect: Rect,
     clip: Rect,
-    hits: &mut Vec<(Rect, HeaderHit)>,
+    hits: &mut plinth_cpui::HitMap<HeaderHit>,
     rename: Option<&mut (u16, TextField)>,
 ) -> Option<Rect> {
     let p = &app.palette;
@@ -615,7 +615,7 @@ fn draw_terminal_tab(
         let focused = app.focus == Focus::TerminalRename;
         let field_rect = rect.inset(3.0, 3.0);
         let area = field_rect.inset(6.0, 0.0);
-        hits.push((rect.intersect(clip), HeaderHit::Tab(i)));
+        hits.push(rect.intersect(clip), HeaderHit::Tab(i));
         let caret = frame.within(clip, |frame| {
             field_box(
                 app,
@@ -664,9 +664,9 @@ fn draw_terminal_tab(
             clip,
         );
     }
-    // 移出标签栏、被裁掉的部分无法点击。
-    hits.push((close.intersect(clip), HeaderHit::Close(i)));
-    hits.push((rect.intersect(clip), HeaderHit::Tab(i)));
+    // 移出标签栏、被裁掉的部分无法点击。先追加标签再追加关闭按钮，确保逆序查找时关闭优先。
+    hits.push(rect.intersect(clip), HeaderHit::Tab(i));
+    hits.push(close.intersect(clip), HeaderHit::Close(i));
     None
 }
 
@@ -897,18 +897,22 @@ fn draw_find(app: &mut App, frame: &mut Frame<'_>) {
         app.ime.cursor = caret;
     }
     app.terminal.find = Some(find);
-    // 排在命中列表最前：查找条覆盖下方内容，优先响应点击。
-    let shown = options.into_iter().filter(|_| show_options);
-    let hits = shown
-        .map(|(rect, _, part)| (rect, HeaderHit::Find(part)))
-        .chain([
-            (previous, HeaderHit::Find(FindPart::Previous)),
-            (next, HeaderHit::Find(FindPart::Next)),
-            (close, HeaderHit::Find(FindPart::Close)),
-            (bar, HeaderHit::Find(FindPart::Bar)),
-        ]);
-    let hits: Vec<_> = hits.collect();
-    app.hits.terminal.splice(0..0, hits);
+    // 查找条画在终端内容之上：先追加背景条，再追加各按钮，确保逆序查找时查找条优先且按钮覆盖背景。
+    app.hits.terminal.push(bar, HeaderHit::Find(FindPart::Bar));
+    app.hits
+        .terminal
+        .push(previous, HeaderHit::Find(FindPart::Previous));
+    app.hits
+        .terminal
+        .push(next, HeaderHit::Find(FindPart::Next));
+    app.hits
+        .terminal
+        .push(close, HeaderHit::Find(FindPart::Close));
+    if show_options {
+        for (rect, _, part) in options {
+            app.hits.terminal.push(rect, HeaderHit::Find(part));
+        }
+    }
 }
 
 #[cfg(test)]

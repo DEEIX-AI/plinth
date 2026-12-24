@@ -731,7 +731,7 @@ impl WritingStrip {
         app: &App,
         items: &[WritingItem],
         mut x: f32,
-        hits: &mut Vec<(Rect, StatusItem)>,
+        hits: &mut plinth_cpui::HitMap<crate::app::hits::StatusHit>,
     ) -> f32 {
         let Self {
             size,
@@ -772,7 +772,7 @@ impl WritingStrip {
                     } else if hovered {
                         frame.rect_clipped(slot, fade(p.hover_fill()), slot_r, container);
                     }
-                    hits.push((slot, item));
+                    hits.push(slot, crate::app::hits::StatusHit::Item(item));
                 }
             }
 
@@ -843,8 +843,7 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
     let mode = app.status_bar_mode();
     let size = writing_status_font_size(app);
     let (mut left, mut right) = collect_writing_groups(app, frame, size);
-    let mut hits = Vec::new();
-    let mut capsules = Vec::new();
+    let mut hits = plinth_cpui::HitMap::new();
 
     if mode == StatusBarMode::Bar {
         let bar = app.layout.status;
@@ -892,7 +891,6 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
         let editor = app.layout.editor;
         if editor.w <= 0.0 || editor.h <= 0.0 {
             app.hits.status.clear();
-            app.hits.status_capsules.clear();
             return;
         }
         let alpha = app.status_floating_alpha();
@@ -934,7 +932,7 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
                 pill_h,
             );
             draw_status_pill_alpha(frame, p, pill, alpha, editor);
-            capsules.push(pill);
+            hits.push(pill, crate::app::hits::StatusHit::Capsule);
             label(
                 frame,
                 app,
@@ -953,7 +951,7 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
                 pill_h,
             );
             draw_status_pill_alpha(frame, p, pill, alpha, editor);
-            capsules.push(pill);
+            hits.push(pill, crate::app::hits::StatusHit::Capsule);
             WritingStrip {
                 size,
                 gap: WRITING_STATUS_GAP,
@@ -966,5 +964,4 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
     }
 
     app.hits.status = hits;
-    app.hits.status_capsules = capsules;
 }

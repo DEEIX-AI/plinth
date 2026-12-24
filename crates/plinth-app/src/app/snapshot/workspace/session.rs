@@ -434,8 +434,10 @@ fn a_tab_set_to_read_only_refuses_edits_until_cleared() {
     assert!(!app.editor.active().unwrap().is_dirty());
     paint(&mut app);
     let chip = |app: &App| {
-        let found = (app.hits.status.iter()).find(|(_, item)| *item == StatusItem::ReadOnly);
-        found.map(|(rect, _)| *rect).expect("状态栏有只读标记")
+        app.hits
+            .status
+            .rect_of(&crate::app::hits::StatusHit::Item(StatusItem::ReadOnly))
+            .expect("状态栏有只读标记")
     };
     let listed = |app: &mut App| {
         let rect = chip(app);

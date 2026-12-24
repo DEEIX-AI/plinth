@@ -8,9 +8,9 @@ pub(super) fn draw_header_tabs(
     frame: &mut Frame<'_>,
     area: Rect,
     y: f32,
-) -> (f32, Vec<(Rect, HeaderHit)>) {
+) -> (f32, plinth_cpui::HitMap<HeaderHit>) {
     if app.terminal_tab_list().is_some() {
-        return (area.x, Vec::new());
+        return (area.x, plinth_cpui::HitMap::new());
     }
     draw_horizontal(app, frame, area, y)
 }
@@ -20,7 +20,7 @@ fn draw_horizontal(
     frame: &mut Frame<'_>,
     area: Rect,
     y: f32,
-) -> (f32, Vec<(Rect, HeaderHit)>) {
+) -> (f32, plinth_cpui::HitMap<HeaderHit>) {
     let p = &app.palette;
     let (left, room) = (area.x, area.w);
     let names: Vec<f32> = (app.terminal.tabs.iter())
@@ -66,7 +66,7 @@ fn draw_horizontal(
     let mut rename = app.terminal.rename.take();
     let mut caret = None;
     let strip = &app.terminal.strip;
-    let mut hits = Vec::new();
+    let mut hits = plinth_cpui::HitMap::new();
     let mut x = left - scroll;
     let mut lifted = None;
     // 正在看的、悬停的、拖着的标签有自己的底色，两边不绘制竖线。

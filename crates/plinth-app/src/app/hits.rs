@@ -49,6 +49,15 @@ pub(crate) enum DeletedHit {
     Action(DeletedAction),
 }
 
+/// 状态栏可交互项与悬浮胶囊底板的命中目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StatusHit {
+    /// 悬浮胶囊背景（拦截穿透点击）。
+    Capsule,
+    /// 状态栏可点击项。
+    Item(StatusItem),
+}
+
 /// 选区格式工具栏的声明式命中目标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SelectionBarHit {
@@ -87,10 +96,8 @@ pub struct Hits {
     pub(crate) sidebar_header: plinth_cpui::HitMap<SidebarHeaderHit>,
     /// 差异标签中的可点击区域（标题栏按钮、折叠的行），绘制时更新。
     pub(crate) diff: plinth_cpui::HitMap<DiffTarget>,
-    /// 状态栏可点击项的区域。
-    pub(crate) status: Vec<(Rect, StatusItem)>,
-    /// 悬浮胶囊状态栏的外框矩形，用于悬停高亮与拦截穿透点击。
-    pub(crate) status_capsules: Vec<Rect>,
+    /// 状态栏可点击项与悬浮胶囊底板的命中表。
+    pub(crate) status: plinth_cpui::HitMap<StatusHit>,
     /// 状态栏路径中各段的可点击区域，以及段序号。
     pub(crate) crumbs: plinth_cpui::HitMap<usize>,
     /// 顶栏声明式控件的命中表。
@@ -111,7 +118,7 @@ pub struct Hits {
     /// 绘制时记下的可点击位置。
     pub(crate) outline: plinth_cpui::HitMap<OutlineTarget>,
     /// 标签栏上各个按钮的位置，绘制时记下。
-    pub(crate) terminal: Vec<(Rect, crate::app::terminal::HeaderHit)>,
+    pub(crate) terminal: plinth_cpui::HitMap<crate::app::terminal::HeaderHit>,
     /// 右上角提示条卡片与按钮的声明式命中表。
     pub(crate) notice: plinth_cpui::HitMap<NoticeHit>,
     /// 生成本帧命中区的 Markdown 快照。后台解析可以先于下一帧完成。
@@ -232,7 +239,6 @@ impl Hits {
             sidebar_header,
             diff,
             status,
-            status_capsules,
             crumbs,
             top_bar,
             dialog_parts,
@@ -271,8 +277,7 @@ impl Hits {
             extensions_parts,
         } = self;
         start.clear();
-        status_capsules.clear();
-        *suggest_card = None;
+        suggest_card.take();
         *suggest_token = None;
         selection_bar.clear();
         suggest.clear();

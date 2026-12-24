@@ -352,7 +352,9 @@ impl App {
             self.status.last_visible_mode = Some(mode);
         }
         if mode != plinth_config::StatusBarMode::Floating {
-            self.hits.status_capsules.clear();
+            self.hits
+                .status
+                .retain(|hit| !matches!(hit, crate::app::hits::StatusHit::Capsule));
         }
         self.config.status_bar_mode = Some(mode);
         self.config.status_bar = Some(mode != plinth_config::StatusBarMode::Hidden);

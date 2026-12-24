@@ -99,7 +99,11 @@ impl App {
             self.settings_toggle(crate::layout::Setting::MarkdownTypewriter);
             return;
         }
-        let Some(&(rect, _)) = self.hits.status.iter().find(|&&(_, i)| i == item) else {
+        let Some(rect) = self
+            .hits
+            .status
+            .rect_of(&crate::app::hits::StatusHit::Item(item))
+        else {
             return;
         };
         let right_side = matches!(

@@ -147,7 +147,7 @@ fn a_lost_pseudo_console_stops_input_and_offers_a_restart() {
     assert!(!sent.iter().any(|m| matches!(m, ToHelper::Input { .. })));
 
     paint(&mut app);
-    let restart = |app: &App| (app.hits.terminal.iter()).any(|(_, hit)| *hit == HeaderHit::Restart);
+    let restart = |app: &App| app.hits.terminal.rect_of(&HeaderHit::Restart).is_some();
     assert!(restart(&app));
 
     // shell 随后退出了：说明换成退出码，仍然可以重新启动。

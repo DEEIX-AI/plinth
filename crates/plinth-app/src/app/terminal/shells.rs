@@ -259,8 +259,7 @@ impl App {
 
     /// 打开「+」右边的 shell 菜单。
     pub(in crate::app) fn open_terminal_shell_menu(&mut self) {
-        let menu = (self.hits.terminal.iter()).find(|(_, hit)| *hit == HeaderHit::ShellMenu);
-        let Some(&(menu, _)) = menu else {
+        let Some(menu) = self.hits.terminal.rect_of(&HeaderHit::ShellMenu) else {
             return;
         };
         let at = menu_below(menu);

@@ -93,13 +93,15 @@ impl App {
         );
         client.extend(self.sidebar_tabs().iter().map(|(r, _)| *r));
         client.extend(self.hits.sidebar_header.rects());
-        client.extend(self.hits.terminal.iter().map(|(r, _)| *r));
+        client.extend(self.hits.terminal.rects());
         client.extend(self.hits.crumbs.rects());
         client.extend(self.hits.top_bar.rects());
         client.extend(self.hits.notice.rects());
         client.extend(self.hits.conflict_card.rects());
         client.extend(self.hits.deleted_card.rects());
-        client.extend(self.hits.status.iter().map(|(r, _)| *r));
+        client.extend(self.hits.status.entries().filter_map(|(r, hit)| {
+            matches!(hit, crate::app::hits::StatusHit::Item(_)).then_some(r)
+        }));
         if self.panels.sidebar.visible {
             client.push(l.splitter);
         }

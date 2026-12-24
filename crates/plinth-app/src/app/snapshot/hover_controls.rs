@@ -66,7 +66,7 @@ fn vertical_terminal_first_click_selects_and_deliberate_close_still_works() {
     app.terminal.tabs = vec![TermTab::new(1, size), TermTab::new(2, size)];
     app.terminal.active = 1;
     paint(&mut app);
-    let rect = |app: &App, hit| app.hits.terminal.iter().find(|(_, h)| *h == hit).unwrap().0;
+    let rect = |app: &App, hit| app.hits.terminal.rect_of(&hit).unwrap();
     let row = rect(&app, HeaderHit::Tab(0));
     let pt = (row.right() - 5.0, center(row).1);
     app.on_mouse_move(pt.0, pt.1);

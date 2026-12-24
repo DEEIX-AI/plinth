@@ -525,7 +525,7 @@ fn terminal_header_tooltip(
     hit: crate::app::terminal::HeaderHit,
 ) -> Option<(Rect, String)> {
     use crate::app::terminal::{FindPart, HeaderHit};
-    let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
+    let rect = app.hits.terminal.rect_of(&hit)?;
     let label = match hit {
         HeaderHit::New => t!("terminal-new").to_owned(),
         HeaderHit::Tab(i) if app.terminal_tab_list().is_some() => {
@@ -562,7 +562,10 @@ fn terminal_header_tooltip(
 
 fn status_tooltip(app: &App, item: crate::app::StatusItem) -> Option<(Rect, String)> {
     use crate::app::StatusItem;
-    let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+    let rect = app
+        .hits
+        .status
+        .rect_of(&crate::app::hits::StatusHit::Item(item))?;
     let text = match item {
         StatusItem::ReadOnly => t!("workspace-tip-readonly").to_owned(),
         StatusItem::Update => crate::view::status::update_tooltip(app)?,

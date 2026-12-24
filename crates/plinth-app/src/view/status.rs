@@ -206,7 +206,7 @@ impl StatusStrip {
         app: &App,
         rows: &[StatusRow],
         right: &mut f32,
-        hits: &mut Vec<(Rect, StatusItem)>,
+        hits: &mut plinth_cpui::HitMap<crate::app::hits::StatusHit>,
     ) {
         let StatusStrip {
             bar,
@@ -237,7 +237,7 @@ impl StatusStrip {
                 let center = (*right + UPDATE_ICON / 2.0 - 2.5, bar.y + bar.h / 2.0);
                 button.draw_icon(frame, center, ink.alpha(ink.a * row.alpha * opacity), clip);
                 if let Some(item) = row.item.filter(|_| opacity >= 1.0) {
-                    hits.push((pill, item));
+                    hits.push(pill, crate::app::hits::StatusHit::Item(item));
                 }
             } else if let Some(item) = row.item.filter(|_| opacity >= 1.0) {
                 // 可点击项与路径各段的样式相同：悬停时铺按钮底色，菜单打开时显示为按下状态。
@@ -251,7 +251,7 @@ impl StatusStrip {
                         active: app.overlays.menu_button == Some(MenuButton::Status(item)),
                     },
                 );
-                hits.push((pill, item));
+                hits.push(pill, crate::app::hits::StatusHit::Item(item));
             }
             // 内容靠右对齐（更新按钮除外，见下）。宽度过渡途中内容可能宽于占用宽度，超出部分不绘制，
             // 以免与左侧的项重叠。裁剪范围向左多留 `ICON_OVERHANG`：图标线条略超出内容的左边。
@@ -307,7 +307,7 @@ impl StatusStrip {
         motion: &mut StatusMotion,
         group: StatusGroup<'_>,
         right: &mut f32,
-        hits: &mut Vec<(Rect, StatusItem)>,
+        hits: &mut plinth_cpui::HitMap<crate::app::hits::StatusHit>,
     ) {
         let rows = sync_group(
             frame,
@@ -752,7 +752,6 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let bar = app.layout.status;
     if !app.status_bar_shown() {
         app.hits.status.clear();
-        app.hits.status_capsules.clear();
         return;
     }
 
@@ -760,7 +759,6 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         writing::draw_writing_bar(app, frame, p);
         return;
     }
-    app.hits.status_capsules.clear();
 
     frame.rect(bar, p.status_bar_bg);
     frame.rect(Rect::new(bar.x, bar.y, bar.w, 1.0), p.chrome_border());
@@ -773,7 +771,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let shown = active_doc.filter(|d| !d.is_pending() && d.shows_text());
 
     let mut right = bar.right() - 14.0;
-    let mut status_hits = Vec::new();
+    let mut status_hits = plinth_cpui::HitMap::new();
 
     {
         let item = StatusItem::Settings;
@@ -805,7 +803,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         icons::with_emphasized(app.settings.open, || {
             icons::gear(frame, center, color, bar);
         });
-        status_hits.push((pill, item));
+        status_hits.push(pill, crate::app::hits::StatusHit::Item(item));
     }
 
     if let Some(doc) = shown.filter(|doc| doc.can_lock()) {
@@ -840,7 +838,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         icons::with_emphasized(locked, || {
             icons::status_lock(frame, center, !locked, color, bar);
         });
-        status_hits.push((pill, item));
+        status_hits.push(pill, crate::app::hits::StatusHit::Item(item));
     }
 
     // 后台检查更新找到了新版本：在右侧控件组左边放一个更新按钮（见 [`update_button`]）。

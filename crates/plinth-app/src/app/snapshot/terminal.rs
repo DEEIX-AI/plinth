@@ -139,13 +139,7 @@ fn tabs_switch_close_and_take_the_panel_with_the_last_one() {
     // 点标签栏上的标签和关闭按钮。
     paint(&mut app);
     let hit = |app: &App, want: terminal::HeaderHit| {
-        let rect = app
-            .hits
-            .terminal
-            .iter()
-            .find(|(_, h)| *h == want)
-            .unwrap()
-            .0;
+        let rect = app.hits.terminal.rect_of(&want).unwrap();
         (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
     };
     let at = hit(&app, terminal::HeaderHit::Tab(1));
@@ -469,9 +463,10 @@ fn the_shell_menu_starts_the_chosen_shell_and_remembers_it() {
     show_terminal(&mut app, "$ ");
     let log = app.attach_recording_helper(&dir);
     let has_menu = |app: &App| {
-        let hits = &app.hits.terminal;
-        hits.iter()
-            .any(|(_, h)| *h == terminal::HeaderHit::ShellMenu)
+        app.hits
+            .terminal
+            .rect_of(&terminal::HeaderHit::ShellMenu)
+            .is_some()
     };
     let choice = |name: &str| ShellChoice {
         name: name.to_owned(),
@@ -488,15 +483,17 @@ fn the_shell_menu_starts_the_chosen_shell_and_remembers_it() {
     assert!(has_menu(&app));
 
     // 菜单列出两个，第二个的副标题是启动命令。
-    let menu = (app.hits.terminal.iter())
-        .find(|(_, h)| *h == terminal::HeaderHit::ShellMenu)
-        .unwrap()
-        .0;
+    let menu = app
+        .hits
+        .terminal
+        .rect_of(&terminal::HeaderHit::ShellMenu)
+        .unwrap();
     // 尺寸和间距与标签栏上其他按钮相同。
-    let new = (app.hits.terminal.iter())
-        .find(|(_, h)| *h == terminal::HeaderHit::New)
-        .unwrap()
-        .0;
+    let new = app
+        .hits
+        .terminal
+        .rect_of(&terminal::HeaderHit::New)
+        .unwrap();
     assert_eq!(menu.w, crate::theme::BUTTON);
     assert_eq!(menu.x - new.right(), crate::theme::TAB_GAP);
     click(&mut app, (menu.x + menu.w / 2.0, menu.y + menu.h / 2.0));
