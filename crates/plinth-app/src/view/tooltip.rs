@@ -41,11 +41,19 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 SearchParts::new(app.layout.search).rect(button),
                 button.label(),
             ),
-            Hover::TreeTool(tool) => match app.hits.tree_tools.iter().find(|(_, t)| *t == tool) {
-                Some(&(button, _)) => (button, tool.label().to_owned()),
+            Hover::TreeTool(tool) => match app
+                .hits
+                .sidebar_header
+                .rect_of(&crate::app::hits::SidebarHeaderHit::Tool(tool))
+            {
+                Some(button) => (button, tool.label().to_owned()),
                 None => return,
             },
-            Hover::TreeMore => match app.hits.tree_more {
+            Hover::TreeMore => match app
+                .hits
+                .sidebar_header
+                .rect_of(&crate::app::hits::SidebarHeaderHit::More)
+            {
                 Some(button) => (button, t!("workspace-tip-more").to_owned()),
                 None => return,
             },
@@ -127,7 +135,10 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 }
             }
             Hover::SelectionTool(tool) => {
-                let Some(&(rect, _)) = app.hits.selection_tools.iter().find(|(_, t)| *t == tool)
+                let Some(rect) = app
+                    .hits
+                    .selection_bar
+                    .rect_of(&crate::app::hits::SelectionBarHit::Tool(tool))
                 else {
                     return;
                 };

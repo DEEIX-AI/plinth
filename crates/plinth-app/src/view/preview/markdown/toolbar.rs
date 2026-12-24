@@ -62,6 +62,10 @@ pub(in crate::view) fn draw_selection_toolbar(app: &mut App, frame: &mut Frame<'
         Hover::SelectionTool(tool) => Some(tool),
         _ => None,
     };
+    // 先追加卡片背景，再追加各工具按钮，确保 `HitMap::at` 逆序查找时按钮优先命中。
+    app.hits
+        .selection_bar
+        .push(card, crate::app::hits::SelectionBarHit::Card);
     draw_strip(
         frame,
         &app.palette,
@@ -69,10 +73,11 @@ pub(in crate::view) fn draw_selection_toolbar(app: &mut App, frame: &mut Frame<'
         &active,
         hovered,
         |button, tool| {
-            app.hits.selection_tools.push((button, tool));
+            app.hits
+                .selection_bar
+                .push(button, crate::app::hits::SelectionBarHit::Tool(tool));
         },
     );
-    app.hits.selection_card = Some(card);
 }
 
 pub(in crate::view) fn toolbar_size() -> (f32, f32) {

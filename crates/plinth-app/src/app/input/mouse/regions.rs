@@ -656,7 +656,7 @@ impl App {
             self.press_notebook_sidebar(target);
             return true;
         }
-        if self.hits.project.contains(x, y) {
+        if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::Project) {
             self.open_project_menu();
             return true;
         }

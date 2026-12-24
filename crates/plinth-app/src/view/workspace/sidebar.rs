@@ -33,7 +33,10 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
         } else {
             let right = app.panel_parts().tools[0].0.x - 4.0;
             let bar = ContextBar::new(app, frame);
-            app.hits.project = draw_context_bar(app, frame, &bar, right);
+            let project = draw_context_bar(app, frame, &bar, right);
+            app.hits
+                .sidebar_header
+                .push(project, crate::app::hits::SidebarHeaderHit::Project);
         }
         if let Some(caret) = panel::draw_panel(app, frame) {
             app.ime.cursor = Some(caret);

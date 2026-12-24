@@ -1347,7 +1347,11 @@ impl App {
 
     /// 在工具栏的「⋯」下方弹出系统菜单，列出收起的工具。
     pub(in crate::app) fn open_tree_tools_menu(&mut self) {
-        let Some(more) = self.hits.tree_more else {
+        let Some(more) = self
+            .hits
+            .sidebar_header
+            .rect_of(&crate::app::hits::SidebarHeaderHit::More)
+        else {
             return;
         };
         self.open_button_menu(

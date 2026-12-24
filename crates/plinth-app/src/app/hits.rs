@@ -49,6 +49,23 @@ pub(crate) enum DeletedHit {
     Action(DeletedAction),
 }
 
+/// 选区格式工具栏的声明式命中目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelectionBarHit {
+    /// 工具栏卡片主体（拦截穿透点击）。
+    Card,
+    /// 工具栏格式按钮。
+    Tool(crate::app::preview::markdown::toolbar::Tool),
+}
+
+/// 侧栏标题行（项目切换按钮、文件树工具栏与折叠菜单按钮）的命中目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SidebarHeaderHit {
+    Project,
+    Tool(crate::layout::TreeTool),
+    More,
+}
+
 /// 本帧绘制时记录的可点击范围与位置。
 #[derive(Default)]
 pub struct Hits {
@@ -66,8 +83,8 @@ pub struct Hits {
     pub(crate) conflict_card: plinth_cpui::HitMap<ConflictHit>,
     /// 磁盘已删除提示卡片及其按钮的声明式命中表；未显示时为空。
     pub(crate) deleted_card: plinth_cpui::HitMap<DeletedHit>,
-    /// 侧栏标题行项目名的可点击区域，绘制时填入。
-    pub(crate) project: Rect,
+    /// 侧栏标题行（项目名按钮、文件树工具栏与折叠「⋯」按钮）的命中表。
+    pub(crate) sidebar_header: plinth_cpui::HitMap<SidebarHeaderHit>,
     /// 差异标签中的可点击区域（标题栏按钮、折叠的行），绘制时更新。
     pub(crate) diff: plinth_cpui::HitMap<DiffTarget>,
     /// 状态栏可点击项的区域。
@@ -80,10 +97,6 @@ pub struct Hits {
     pub(crate) top_bar: plinth_cpui::HitMap<TopBarHit>,
     /// 表单对话框标题栏关闭按钮与底部按钮组的声明式命中表。
     pub(crate) dialog_parts: plinth_cpui::HitMap<crate::layout::DialogPart>,
-    /// 文件树工具栏各按钮的位置，绘制时填入，点击时使用。
-    pub(crate) tree_tools: Vec<(Rect, TreeTool)>,
-    /// 工具栏收起后「⋯」按钮的位置；所有按钮都放得下时为 `None`。
-    pub(crate) tree_more: Option<Rect>,
     /// 合并显示的目录在屏幕上的横向范围，绘制时测量。
     ///
     /// 各项依次为所在行的下标、左右边界（逻辑像素）和目录路径。
@@ -142,10 +155,8 @@ pub struct Hits {
     pub(crate) markdown_table_bar: Option<crate::app::preview::markdown::TableBar>,
     /// 上一帧绘制的可编辑表格命中区。
     pub(crate) markdown_tables: Vec<TableHit>,
-    /// 上一帧绘制的格式工具栏；没有显示时为 `None`。
-    pub(crate) selection_card: Option<Rect>,
-    /// 上一帧绘制的格式工具栏中各按钮的位置。
-    pub(crate) selection_tools: Vec<(Rect, crate::app::preview::markdown::toolbar::Tool)>,
+    /// 上一帧绘制的格式工具栏卡片与各按钮的命中表；未显示时为空。
+    pub(crate) selection_bar: plinth_cpui::HitMap<SelectionBarHit>,
     /// 上一帧绘制的链接地址补全列表的卡片；没有画出列表时为 `None`。
     pub(crate) suggest_token: Option<(
         plinth_richtext::overlay::OverlayEpoch,
@@ -166,6 +177,19 @@ pub struct Hits {
 }
 
 impl Hits {
+    pub(crate) fn project_rect(&self) -> Rect {
+        self.sidebar_header
+            .rect_of(&SidebarHeaderHit::Project)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn tree_tool_count(&self) -> usize {
+        self.sidebar_header
+            .entries()
+            .filter(|(_, hit)| matches!(hit, SidebarHeaderHit::Tool(_)))
+            .count()
+    }
+
     pub(crate) fn push_control(
         &mut self,
         rect: Rect,
@@ -205,15 +229,13 @@ impl Hits {
             long_lines,
             conflict_card,
             deleted_card,
-            project,
+            sidebar_header,
             diff,
             status,
             status_capsules,
             crumbs,
             top_bar,
             dialog_parts,
-            tree_tools,
-            tree_more,
             tree_segments,
             tree_row_actions,
             cloud_badges,
@@ -242,8 +264,7 @@ impl Hits {
             suggest_card,
             suggest_token,
             suggest,
-            selection_card,
-            selection_tools,
+            selection_bar,
             pdf_thumbs,
             pdf_tools,
             keys_parts,
@@ -253,22 +274,19 @@ impl Hits {
         status_capsules.clear();
         *suggest_card = None;
         *suggest_token = None;
-        *selection_card = None;
-        selection_tools.clear();
+        selection_bar.clear();
         suggest.clear();
         placeholder.clear();
         folded.clear();
         long_lines.clear();
         conflict_card.clear();
         deleted_card.clear();
-        *project = Rect::default();
+        sidebar_header.clear();
         diff.clear();
         status.clear();
         crumbs.clear();
         top_bar.clear();
         dialog_parts.clear();
-        tree_tools.clear();
-        *tree_more = None;
         tree_segments.clear();
         tree_row_actions.clear();
         cloud_badges.clear();

@@ -217,7 +217,13 @@ fn unsupported_selections_do_not_offer_inline_tool_buttons() {
         select(&mut app, selection);
         app.offer_selection_toolbar();
         paint(&mut app);
-        assert!(app.hits.selection_card.is_none(), "{selection}");
+        assert!(
+            app.hits
+                .selection_bar
+                .rect_of(&crate::app::hits::SelectionBarHit::Card)
+                .is_none(),
+            "{selection}"
+        );
         assert!(!app.action_available(Action::MarkdownBold), "{selection}");
         assert!(!app.run_action(Action::MarkdownBold), "{selection}");
         assert_eq!(doc_text(&app), source);
@@ -225,7 +231,12 @@ fn unsupported_selections_do_not_offer_inline_tool_buttons() {
     select(&mut app, "前文\n\n后文");
     app.offer_selection_toolbar();
     paint(&mut app);
-    assert!(app.hits.selection_card.is_some());
+    assert!(
+        app.hits
+            .selection_bar
+            .rect_of(&crate::app::hits::SelectionBarHit::Card)
+            .is_some()
+    );
     assert!(app.action_available(Action::MarkdownBold));
     assert!(app.run_action(Action::MarkdownBold));
     settle(&mut app);

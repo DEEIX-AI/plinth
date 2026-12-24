@@ -73,7 +73,6 @@ impl App {
             l.terminal_divider,
             l.split_divider,
             l.search,
-            self.hits.project,
         ];
         if l.app_menu_button.w > 0.0 && l.app_menu_button.h > 0.0 {
             client.push(l.app_menu_button);
@@ -93,7 +92,7 @@ impl App {
                 .map(|h| h.tab.intersect(self.tabs.view)),
         );
         client.extend(self.sidebar_tabs().iter().map(|(r, _)| *r));
-        client.extend(self.hits.tree_tools.iter().map(|(r, _)| *r));
+        client.extend(self.hits.sidebar_header.rects());
         client.extend(self.hits.terminal.iter().map(|(r, _)| *r));
         client.extend(self.hits.crumbs.iter().map(|(r, _)| *r));
         client.extend(self.hits.top_bar.rects());
@@ -101,7 +100,6 @@ impl App {
         client.extend(self.hits.conflict_card.rects());
         client.extend(self.hits.deleted_card.rects());
         client.extend(self.hits.status.iter().map(|(r, _)| *r));
-        client.extend(self.hits.tree_more);
         if self.panels.sidebar.visible {
             client.push(l.splitter);
         }

@@ -107,11 +107,11 @@ impl App {
         {
             return hit(&self.hits.suggest, x, y).map_or(Target::Blocked, Target::Suggest);
         }
-        if let Some(card) = self.hits.selection_card
-            && card.contains(x, y)
-        {
-            let tool = hit(&self.hits.selection_tools, x, y);
-            return tool.map_or(Target::Blocked, Target::SelectionTool);
+        if let Some(&hit) = self.hits.selection_bar.at(x, y) {
+            return match hit {
+                crate::app::hits::SelectionBarHit::Tool(tool) => Target::SelectionTool(tool),
+                crate::app::hits::SelectionBarHit::Card => Target::Blocked,
+            };
         }
         // 浮于编辑区之上的提示条：只响应其中的按钮，卡片的其余区域遮挡下方的部件。
         if let Some(&hit) = self.hits.notice.at(x, y) {
@@ -153,7 +153,7 @@ impl App {
         {
             return self.peek_sidebar_target_at(x, y);
         }
-        if self.hits.tree_more.is_some_and(|more| more.contains(x, y)) {
+        if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::More) {
             return Target::TreeMore;
         }
         // 大纲滑入和滑出时仍遮盖正文，不能点中移动的标题，也不能点穿到正文。
@@ -190,10 +190,12 @@ impl App {
         if self.panels.sidebar.visible && !over_any && l.splitter.contains(x, y) {
             return Target::Splitter;
         }
-        if let Some(tool) = hit(&self.hits.tree_tools, x, y) {
+        if let Some(&crate::app::hits::SidebarHeaderHit::Tool(tool)) =
+            self.hits.sidebar_header.at(x, y)
+        {
             return Target::TreeTool(tool);
         }
-        if self.hits.project.contains(x, y) {
+        if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::Project) {
             return Target::ProjectName;
         }
         if l.app_menu_button.contains(x, y) {
@@ -468,7 +470,7 @@ impl App {
         if self.name_input_rect().is_some_and(|r| r.contains(x, y)) {
             return Target::Prompt;
         }
-        if self.hits.tree_more.is_some_and(|more| more.contains(x, y)) {
+        if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::More) {
             return Target::TreeMore;
         }
         let over_row = self.over_tree_overflow_row(y);
@@ -483,10 +485,12 @@ impl App {
         if let Some(hover) = self.panel_hover_at(x, y) {
             return Target::Panel(hover);
         }
-        if let Some(tool) = hit(&self.hits.tree_tools, x, y) {
+        if let Some(&crate::app::hits::SidebarHeaderHit::Tool(tool)) =
+            self.hits.sidebar_header.at(x, y)
+        {
             return Target::TreeTool(tool);
         }
-        if self.hits.project.contains(x, y) {
+        if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::Project) {
             return Target::ProjectName;
         }
         if let Some(action) = self.folder_action_at(x, y) {
@@ -553,7 +557,7 @@ impl App {
             return Some(Hover::NotebookNav(target));
         }
         // 第二行的项目和分支，三个视图都一样。
-        if self.hits.project.contains(x, y) {
+        if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::Project) {
             return Some(Hover::ProjectName);
         }
 

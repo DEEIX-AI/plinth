@@ -361,7 +361,13 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         }
     }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
-    if app.hits.tree_tools.is_empty() && app.hits.tree_more.is_none() {
+    if app.hits.tree_tool_count() == 0
+        && app
+            .hits
+            .sidebar_header
+            .rect_of(&crate::app::hits::SidebarHeaderHit::More)
+            .is_none()
+    {
         app.motion.tool_fold.settle();
     }
 

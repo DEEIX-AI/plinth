@@ -1352,7 +1352,7 @@ impl App {
                 Item(TreeRefresh, true),
             ];
         }
-        crate::layout::folded_tools(self.hits.tree_tools.len())
+        crate::layout::folded_tools(self.hits.tree_tool_count())
             .iter()
             .map(|&tool| {
                 let command = match tool {
@@ -1369,7 +1369,7 @@ impl App {
 
     /// 处理对项目名的点击：在项目名下方弹出最近项目菜单。
     pub(in crate::app) fn open_project_menu(&mut self) {
-        let hit = self.hits.project;
+        let hit = self.hits.project_rect();
         self.open_button_menu(MenuButton::Project, MenuTarget::Project, menu_below(hit));
     }
 
