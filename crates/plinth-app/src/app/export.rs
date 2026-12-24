@@ -13,10 +13,12 @@ use plinth_theme::Rgba;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use desktop::ExportEvent;
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::app) use desktop::ExportSnapshot;
+#[cfg(target_os = "macos")]
+pub(in crate::app) use desktop::pdf_export_dialog_message;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(in crate::app) use desktop::run_export_job;
-#[cfg(not(target_arch = "wasm32"))]
-pub(in crate::app) use desktop::{ExportSnapshot, pdf_export_dialog_message};
 
 use crate::app::{App, NoticeKind};
 
