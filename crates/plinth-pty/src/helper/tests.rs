@@ -82,7 +82,7 @@ fn a_paste_is_kept_or_dropped_whole() {
 /// 一路传进每个终端里的 shell。
 #[cfg(unix)]
 #[test]
-#[allow(unsafe_code, reason = "调用 POSIX 伪终端原生 FFI 接口")] // 测试要自己 `dup` 一个不带 close-on-exec 的描述符
+#[allow(unsafe_code, reason = "calls native POSIX PTY FFI")] // 测试要自己 `dup` 一个不带 close-on-exec 的描述符
 fn inherited_descriptors_are_closed_on_exec() {
     use std::os::fd::AsRawFd;
     let file = std::fs::File::open("/dev/null").unwrap();

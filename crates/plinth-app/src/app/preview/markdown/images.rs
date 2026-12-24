@@ -657,7 +657,10 @@ impl ImagePool {
     }
 
     /// 供全屏图片查看器读取已缓存的尺寸、源图和首份已绘制像素。
-    #[allow(clippy::type_complexity, reason = "复杂泛型返回类型，暂保留原签名")]
+    #[allow(
+        clippy::type_complexity,
+        reason = "complex generic return type kept as-is for now"
+    )]
     pub(crate) fn snapshot_for_viewer(
         &self,
         path: &Path,
@@ -1638,7 +1641,10 @@ fn cached_remote_image<T>(
 /// 删除 `dir` 中超过 [`CACHE_AGE`] 未使用的图片，以及超过一小时未下载完成的临时文件；
 /// 剩余文件超过 [`CACHE_MAX`] 时从最久未使用的开始删除。
 #[cfg(not(target_arch = "wasm32"))]
-#[allow(clippy::disallowed_methods, reason = "只访问本机：图片缓存在本机")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "local-only: image cache lives on the local machine"
+)]
 pub(in crate::app) fn clean_cache(dir: &Path, now: web_time::SystemTime) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -1730,7 +1736,10 @@ fn probe_downloaded(path: &Path) -> Result<LoadedImage, String> {
 /// 读取下载的图片：内容为 SVG（徽章多为 SVG）时按 SVG 读取，否则按位图读取。
 ///
 /// SVG 中的文字（徽章上的字）用系统字体绘制，与直接预览 SVG 文件时相同。
-#[allow(clippy::disallowed_methods, reason = "只访问本机：图片缓存在本机")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "local-only: image cache lives on the local machine"
+)]
 pub(super) fn load_downloaded(path: &Path) -> Result<Picture, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     if looks_like_svg(&bytes) {

@@ -5,7 +5,10 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod pool {
-    #![allow(unsafe_code, reason = "无锁分片并行光栅化需要按互不重叠切片写入")]
+    #![allow(
+        unsafe_code,
+        reason = "lock-free tiled rasterization writes to disjoint slices"
+    )]
 
     use std::ops::Range;
     use std::panic::AssertUnwindSafe;

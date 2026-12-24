@@ -2,7 +2,7 @@
 //!
 //! 页面按裁切框（CropBox）显示并按页面的旋转角度转正；画进 sRGB 的位图，先铺白色底。
 
-#![allow(unsafe_code, reason = "调用 macOS 系统原生 FFI 接口")] // 位图上下文直接写入 Rust 分配的像素缓冲区，需要 `CGBitmapContextCreate`
+#![allow(unsafe_code, reason = "calls native macOS FFI")] // 位图上下文直接写入 Rust 分配的像素缓冲区，需要 `CGBitmapContextCreate`
 
 use std::path::Path;
 

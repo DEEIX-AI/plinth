@@ -168,7 +168,7 @@ impl PreviewFontCache {
     /// 获取或光栅化预览字形位图；`spec` 已在同一次绘制的 [`Self::lookup`] 中打开。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub(crate) fn rasterize(
         &mut self,

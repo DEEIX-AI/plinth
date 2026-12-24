@@ -599,7 +599,7 @@ impl SettingsLayout {
         let mut status_bar_reset = None;
         #[cfg_attr(
             target_arch = "wasm32",
-            allow(unused_mut, reason = "桌面端分支会修改该变量，wasm32 分支不修改")
+            allow(unused_mut, reason = "mutated on desktop targets, unchanged on wasm32")
         )]
         let mut sync_folders = SyncFoldersLayout::default();
 

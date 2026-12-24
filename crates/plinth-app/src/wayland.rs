@@ -5,7 +5,7 @@
 //! 本模块接入 `winit` 的 `wl_display`，在自己的事件队列上绑定 `xdg_activation_v1`。
 
 // 范围：本模块；每个 `unsafe` 块都有 `// SAFETY:` 说明。
-#![allow(unsafe_code, reason = "调用 Linux 显示服务原生 FFI 接口")] // 接入 `winit` 的 Wayland 连接和窗口表面（libwayland 指针）
+#![allow(unsafe_code, reason = "calls native Linux display server FFI")] // 接入 `winit` 的 Wayland 连接和窗口表面（libwayland 指针）
 
 use std::ffi::c_void;
 use std::ptr::NonNull;

@@ -20,7 +20,7 @@ const TOC_FLASH_RADIUS: f32 = 3.0;
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 pub(super) fn draw_post_overlays(
     app: &mut App,

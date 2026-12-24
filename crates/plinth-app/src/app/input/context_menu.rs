@@ -305,7 +305,7 @@ pub enum MenuCommand {
     /// 状态栏保存状态弹窗：在文件管理器中显示。
     #[cfg_attr(
         target_arch = "wasm32",
-        allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
     )]
     StatusRevealFile,
     /// 状态栏保存状态弹窗：切换只读状态。
@@ -1116,7 +1116,7 @@ pub enum MenuTarget {
     /// 设置页「常用文件夹与同步」的一行右键菜单。
     #[cfg_attr(
         target_arch = "wasm32",
-        allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
     )]
     SyncFolder(usize),
     /// 状态栏中一个文档的只读标记。

@@ -2,7 +2,7 @@
 
 #![cfg_attr(
     target_arch = "wasm32",
-    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
 )]
 
 use web_time::{Duration, Instant};

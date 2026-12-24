@@ -24,7 +24,7 @@ const PAD: f32 = 16.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
     target_arch = "wasm32",
-    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
 )]
 pub(crate) enum ExtButtonKind {
     Normal,
@@ -58,7 +58,10 @@ pub(crate) struct ExtActionButton {
             unix,
             any(feature = "resource-extensions", feature = "experimental-modules")
         )),
-        allow(dead_code, reason = "仅实验性或资源扩展特性启用时调用")
+        allow(
+            dead_code,
+            reason = "called only when experimental-modules or resource-extensions is enabled"
+        )
     )]
     pub(crate) part: SettingsPart,
     pub(crate) enabled: bool,

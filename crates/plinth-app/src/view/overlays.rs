@@ -290,7 +290,10 @@ pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
             );
         }
         let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
-        #[expect(clippy::let_underscore_must_use, reason = "纯展示节点，无交互命中")]
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "display-only node with no interactive hits"
+        )]
         let _ = ui::render(frame, basis, bar, row);
         caret
     };

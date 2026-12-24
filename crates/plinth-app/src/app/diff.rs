@@ -70,7 +70,7 @@ impl HunkKind {
 
 /// 正在淡出的替换颜色。
 #[derive(Debug, Clone)]
-#[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
+#[allow(dead_code, reason = "retained for cross-platform or future callers")]
 pub(crate) struct DiffFade;
 
 /// 同步重新比较的右侧行数上限（行）；超过时在后台比较。

@@ -881,7 +881,7 @@ impl Cx<'_, '_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub(crate) fn list_item_blocks(
         &mut self,
@@ -913,7 +913,7 @@ impl Cx<'_, '_> {
     /// 标记显露与任务完成态只影响文字。子块的边界、首基线与高度沿用同一套计算。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn block_sequence(
         &mut self,
@@ -1214,7 +1214,7 @@ impl Cx<'_, '_> {
     /// 按主题配置生成有序列表序号绘制项（供 `Cx::list` 与 `patch_list` 共用）。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub(crate) fn ordered_marker_item(
         &mut self,
@@ -1298,7 +1298,7 @@ impl Cx<'_, '_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn list(
         &mut self,

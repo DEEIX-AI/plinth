@@ -2,7 +2,7 @@
 
 #![cfg_attr(
     not(target_arch = "wasm32"),
-    allow(dead_code, reason = "wasm32 目标专用，桌面端不调用")
+    allow(dead_code, reason = "wasm32-only; not called on desktop")
 )]
 
 use std::collections::BTreeMap;

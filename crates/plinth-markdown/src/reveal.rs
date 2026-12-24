@@ -462,7 +462,7 @@ impl Lines {
     /// 逐块保持富文本排版，仅对光标所在块显露接触到的语法标记（`hide_syntax` 为真时仅保留富文本与位置映射）。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn reveal_blocks(
         &self,
@@ -643,7 +643,7 @@ impl Lines {
     /// 避免实时输入阶段把下一列表项揉进前一行正文。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn split_new_list_blocks(
         &self,
@@ -745,7 +745,7 @@ impl Lines {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn reveal_slice(
         &self,
@@ -1007,7 +1007,7 @@ impl Out<'_> {
     /// （标题的 `#`、转义的 `\`）。`hide_syntax` 为真时不显露语法符号，仅保留光标接触到的纯空白。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn gap(
         &mut self,

@@ -5,7 +5,7 @@
 //! 都在 fork 之前准备好。
 
 // 伪终端、fork 和信号处理只能调用 libc。
-#![allow(unsafe_code, reason = "调用 POSIX 伪终端原生 FFI 接口")]
+#![allow(unsafe_code, reason = "calls native POSIX PTY FFI")]
 
 use std::ffi::CString;
 use std::io;

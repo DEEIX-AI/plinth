@@ -234,7 +234,7 @@ impl Cx<'_, '_> {
     /// 按「定界符 `muted` + 语言名 `TokenKind::Type` + 其余属性 `muted`」排一行围栏标记。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub(super) fn layout_fence_line(
         &mut self,

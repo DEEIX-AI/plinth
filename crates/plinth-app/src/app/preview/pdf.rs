@@ -119,7 +119,7 @@ pub(crate) struct ZoomMotion {
 /// 渲染线程的请求：页号（从 0 起）、位图大小（物理像素），以及是否为缩略图。
 #[cfg_attr(
     target_arch = "wasm32",
-    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
 )]
 struct Request {
     page: usize,
@@ -131,7 +131,7 @@ struct Request {
 /// 渲染线程送回的结果，带有打开时的序号：序号与当前序号不同时说明文档已经更换，结果丢弃。
 #[cfg_attr(
     target_arch = "wasm32",
-    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
 )]
 enum Done {
     /// 打开的结果：各页大小，或失败的原因。
@@ -289,7 +289,7 @@ impl PdfPreview {
     }
 
     /// 文件 `path` 的目录：正在预览的就是它、并且已经读完时才有。
-    #[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
+    #[allow(dead_code, reason = "retained for cross-platform or future callers")]
     pub(crate) fn outline_of(&self, path: Option<&Path>) -> Option<Arc<[OutlineItem]>> {
         (self.path.as_deref() == path)
             .then(|| self.outline.clone())
@@ -297,7 +297,7 @@ impl PdfPreview {
     }
 
     /// 各页在当前倍数下的位置；文档还没打开时为 `None`。
-    #[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
+    #[allow(dead_code, reason = "retained for cross-platform or future callers")]
     fn current_rects(&self) -> Option<Vec<Rect>> {
         let Some(Ok(pages)) = self.pages.as_ref() else {
             return None;
@@ -777,7 +777,7 @@ impl App {
 
     /// 把 PDF 预览滚动到第 `page` 页（从 0 起）内比例 `top` 处（到页面上沿的距离与页高之比），
     /// 上方留出页间距；点击大纲里的书签时调用。`top` 为 0 时与点击缩略图相同。
-    #[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
+    #[allow(dead_code, reason = "retained for cross-platform or future callers")]
     pub(in crate::app) fn scroll_pdf_to_place(&mut self, page: usize, top: f32) {
         let Some(rects) = self.preview.pdf.current_rects() else {
             return;
@@ -790,7 +790,7 @@ impl App {
     /// 各位置 `marks`（页、页内比例；页为 `usize::MAX` 的不算）中已经读到的最后一项的序号：
     /// 位置不低于视口上沿（留出跳转时的页间距）。滚到底时视口里露出的都算读到，末尾的几项
     /// 滚不到上沿。
-    #[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
+    #[allow(dead_code, reason = "retained for cross-platform or future callers")]
     pub(in crate::app) fn pdf_reached(
         &self,
         marks: impl DoubleEndedIterator<Item = (usize, f32)> + ExactSizeIterator,

@@ -10,7 +10,7 @@ use crate::app::{HistoryStep, TabHit, hits::TopBarHit};
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 fn draw_cpui_icon_button<F>(
     frame: &mut Frame<'_>,
@@ -41,7 +41,7 @@ fn draw_cpui_icon_button<F>(
     frame.within(clip, |frame| {
         #[expect(
             clippy::let_underscore_must_use,
-            reason = "命中由 Hits 字段与 target.rs 判定，待迁移"
+            reason = "hit testing still handled by Hits fields and target.rs; pending HitMap migration"
         )]
         let _ = render_with_input(frame, basis, rect, btn, input);
     });
@@ -118,7 +118,7 @@ fn modified_dot_color(app: &App, doc: &plinth_editor::Document) -> Color {
 /// 在 `row` 区域绘制路径面包屑与未保存指示圆点，返回绘制结束后的水平坐标。
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 pub(super) fn draw_nav_breadcrumbs(
     app: &App,
@@ -1288,7 +1288,7 @@ pub(in crate::view) fn draw_connected_tab_fill(
 /// 选中与悬停的区分依靠实底与浅色，而非两种相近的灰色。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub(in crate::view) fn draw_tab_fill(
     frame: &mut Frame<'_>,
@@ -1316,7 +1316,7 @@ pub(in crate::view) fn tab_close(tab: Rect) -> Rect {
 /// 按钮的圆形直径为 16 逻辑像素，比其他按钮小，与标签的胶囊形状协调。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub(in crate::view) fn draw_tab_close(
     frame: &mut Frame<'_>,

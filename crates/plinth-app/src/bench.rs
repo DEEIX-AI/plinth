@@ -566,7 +566,7 @@ impl Bench {
     /// 耗时、累计帧数和期间进程消耗的 CPU 时间，返回 `true`，调用方应退出事件循环。
     #[expect(
         clippy::fn_params_excessive_bools,
-        reason = "存量多 bool 形参，待后续按语义类型化"
+        reason = "legacy multiple bool parameters; replace with semantic types later"
     )]
     pub fn on_progress(&mut self, done: bool, has_results: bool) -> bool {
         let Some((started, cpu, frames)) = &mut self.progress else {
@@ -593,7 +593,10 @@ impl Bench {
 }
 
 /// 返回进程启动以来消耗的 CPU 时间（用户态加内核态，包含所有线程）。
-#[allow(unsafe_code, reason = "调用平台进程或系统 API 需要 unsafe")] // getrusage
+#[allow(
+    unsafe_code,
+    reason = "calling platform process or OS APIs requires unsafe"
+)] // getrusage
 fn cpu_time() -> Duration {
     #[cfg(unix)]
     {

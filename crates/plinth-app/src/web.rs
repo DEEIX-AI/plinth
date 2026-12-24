@@ -4,7 +4,7 @@
 
 #![cfg_attr(
     target_arch = "wasm32",
-    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
 )]
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -47,7 +47,7 @@ pub(crate) fn curl() -> Command {
 #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
 #[cfg_attr(
     target_os = "macos",
-    allow(dead_code, reason = "仅非 macOS 平台路径调用")
+    allow(dead_code, reason = "called only on non-macOS platforms")
 )]
 pub(crate) fn wget() -> Command {
     let mut wget = command("wget");
@@ -75,7 +75,7 @@ fn revoke_best_effort() -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(
     target_os = "macos",
-    allow(dead_code, reason = "Sparkle 在 macOS 上显示自己的错误信息")
+    allow(dead_code, reason = "Sparkle displays its own error messages on macOS")
 )]
 pub enum Failure {
     /// 连不上代理服务器。
@@ -129,7 +129,7 @@ impl Failure {
     #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
     #[cfg_attr(
         target_os = "macos",
-        allow(dead_code, reason = "仅非 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on non-macOS platforms")
     )]
     fn from_wget(code: Option<i32>, stderr: &str) -> Failure {
         match code {
@@ -196,7 +196,7 @@ pub(crate) fn redact(text: &str) -> String {
 #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
 #[cfg_attr(
     target_os = "macos",
-    allow(dead_code, reason = "仅非 macOS 平台路径调用")
+    allow(dead_code, reason = "called only on non-macOS platforms")
 )]
 pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u8>, Failure> {
     use std::io::{self, Read};
@@ -306,11 +306,11 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
 #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
 #[cfg_attr(
     target_os = "macos",
-    allow(dead_code, reason = "仅非 macOS 平台路径调用")
+    allow(dead_code, reason = "called only on non-macOS platforms")
 )]
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub(crate) fn failure(output: &std::process::Output, wget: bool, proxied: bool) -> Failure {
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -375,7 +375,7 @@ pub(crate) fn fetch_public_https_bytes(
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(
     clippy::disallowed_methods,
-    reason = "通过应用私有缓存目录中的临时文件完成带体积上限的安全抓取"
+    reason = "local-only: size-bounded download via temp files in the private app cache dir"
 )]
 fn read_download(
     download: impl FnOnce(&std::path::Path) -> Result<(), String>,
@@ -397,7 +397,7 @@ fn read_download(
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(
     clippy::disallowed_methods,
-    reason = "写入调用方指定的本机缓存或临时文件"
+    reason = "writes to caller-specified local cache or temporary files"
 )]
 fn fetch_public_to_file_with<F>(
     url: &str,

@@ -1,7 +1,7 @@
 //! 把文件拖出窗口，交给系统的拖放：放进其他程序时复制，拖回 Plinth 自己的窗口时不放下。
 
 // COM 接口和 Win32 调用；每个 `unsafe` 块都有 `// SAFETY:` 说明。
-#![allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")]
+#![allow(unsafe_code, reason = "calls native Windows FFI")]
 
 use std::path::{Component, PathBuf};
 

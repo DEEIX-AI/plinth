@@ -243,7 +243,7 @@ impl Canvas<'_> {
     /// 平移 `offset` 后，以圆角 `radius`（物理像素）和整体不透明度 `opacity`（0–1）叠加到 `clip` 区域内。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub fn blend_layer_at(
         &mut self,

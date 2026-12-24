@@ -137,7 +137,7 @@ impl Laid {
     /// 当前帧条件、源码、光标状态、块级挂件指纹与保留范围是否全部命中缓存。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub fn matches_frame(
         &self,

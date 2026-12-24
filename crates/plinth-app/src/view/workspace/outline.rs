@@ -170,7 +170,7 @@ fn draw_ticks(app: &App, frame: &mut Frame<'_>, active: Option<usize>) {
 /// 绘制浮层卡片和固定停靠模式共用的标题列表与右上角固定按钮。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 fn draw_heading_list(
     app: &mut App,
@@ -276,7 +276,7 @@ fn draw_heading_list(
 /// 绘制右上角的固定/取消固定按钮图标：使用置顶（`Pin`）图标，未固定为线条风格，固定为实心填充风格。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub(in crate::view) fn draw_pin_icon(
     frame: &mut Frame<'_>,

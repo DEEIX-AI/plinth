@@ -12,7 +12,7 @@ use super::{
 impl Cx<'_, '_> {
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub(super) fn layout_embed_table(
         &mut self,

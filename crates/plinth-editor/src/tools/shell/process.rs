@@ -42,7 +42,7 @@ const SPAWN_TRIES: u32 = 5;
 /// 程序的运行结果：退出状态和捕获的输出。
 #[cfg_attr(
     target_arch = "wasm32",
-    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
 )]
 #[derive(Debug)]
 pub(crate) struct Output {
@@ -57,7 +57,7 @@ pub(crate) struct Output {
 /// 运行外部程序时的失败原因。
 #[cfg_attr(
     target_arch = "wasm32",
-    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
 )]
 #[derive(Debug)]
 pub(crate) enum RunError {
@@ -382,7 +382,10 @@ fn read_capped(
 /// 向进程组 `pid` 发送 `SIGKILL`；进程组已不存在时没有效果。
 #[cfg(unix)]
 // 本文件中唯一的 `unsafe` 是下面对 `libc::kill` 的调用，因此只在此函数上放开 `unsafe_code`。
-#[allow(unsafe_code, reason = "调用平台环境变量或进程控制 API 需要 unsafe")]
+#[allow(
+    unsafe_code,
+    reason = "calling platform environment or process control APIs requires unsafe"
+)]
 fn kill_group(pid: u32) {
     // SAFETY: `libc::kill` 的参数都是整数，不涉及指针、生命周期或对齐，
     // 任意参数值都不会造成内存不安全。`-pid` 表示向进程组发信号：程序以 `process_group(0)`

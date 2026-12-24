@@ -111,10 +111,16 @@ pub(super) struct Prepared {
     /// 已核对的本地路径：AppImage 目标文件或下载完成的安装包。
     pub(super) path: PathBuf,
     /// Unix AppImage 退出前才原子替换的暂存文件路径（切换通道时直接删除）。
-    #[cfg_attr(windows, allow(dead_code, reason = "仅非 Windows 平台路径调用"))]
+    #[cfg_attr(
+        windows,
+        allow(dead_code, reason = "called only on non-Windows platforms")
+    )]
     pub(super) staged: Option<PathBuf>,
     /// 校验通过时在内存中计算的 SHA-256 十六进制摘要（提权或替换前复核用）。
-    #[cfg_attr(not(any(windows, unix)), allow(dead_code, reason = "仅桌面端平台调用"))]
+    #[cfg_attr(
+        not(any(windows, unix)),
+        allow(dead_code, reason = "called only on desktop platforms")
+    )]
     pub(super) sha256: String,
 }
 
@@ -238,7 +244,10 @@ pub fn configure(channel: plinth_config::UpdateChannel, automatic: bool) {
     discard_prepared(discarded);
 }
 
-#[allow(clippy::disallowed_methods, reason = "只清理本机更新器暂存的安装包")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "local-only: cleans staged local updater installers"
+)]
 fn discard_prepared(prepared: Option<Prepared>) {
     #[cfg(windows)]
     if let Some(prepared) = prepared
@@ -326,7 +335,7 @@ fn effective_delivery(base: Delivery, item: Option<&Item>) -> Delivery {
 /// 是否由 Arch 的 pacman 安装：程序是 `/usr/bin/plinth`，pacman 的本地数据库里有 plinth 包。
 #[allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：程序自身和 pacman 的数据库在本机"
+    reason = "local-only: binary and pacman database live locally"
 )]
 fn from_pacman() -> bool {
     cfg!(unix)
@@ -340,7 +349,10 @@ fn from_pacman() -> bool {
 
 /// 程序 `exe` 是否由 Scoop 安装：Scoop 在所装程序的目录里留下安装记录，新版叫
 /// `scoop-install.json`，旧版叫 `install.json` 和 `manifest.json`。
-#[allow(clippy::disallowed_methods, reason = "只访问本机：程序自身所在的目录")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "local-only: inspects the executable directory"
+)]
 fn from_scoop(exe: &Path) -> bool {
     let Some(dir) = exe.parent() else {
         return false;
@@ -557,7 +569,10 @@ fn first_verified(
 }
 
 /// 两种安装方式使用相同的下载和验证步骤。传输结束后仍需核对整个文件。
-#[allow(clippy::disallowed_methods, reason = "只读取本机更新器的暂存文件")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "local-only: reads staged local updater files"
+)]
 fn download_verified(
     item: &Item,
     path: &Path,
@@ -677,7 +692,10 @@ fn download(
 /// 等下载命令 `child` 结束，期间按 `path` 的大小报告进度（见 [`download`]），返回命令的输出。
 ///
 /// 两个命令都只在出错时写标准错误，内容很少，结束前不读也不会写满管道。
-#[allow(clippy::disallowed_methods, reason = "只访问本机：更新包下载到本机")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "local-only: update packages download to local disk"
+)]
 fn watch(
     mut child: Child,
     path: &Path,

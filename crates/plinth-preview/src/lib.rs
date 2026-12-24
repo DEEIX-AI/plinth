@@ -9,7 +9,10 @@
 // 测试直接在本机的临时目录中准备和检查文件。
 #![cfg_attr(
     test,
-    allow(clippy::disallowed_methods, reason = "测试代码直接操作临时隔离目录")
+    allow(
+        clippy::disallowed_methods,
+        reason = "tests operate directly on isolated temporary directories"
+    )
 )]
 
 mod convert;

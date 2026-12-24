@@ -15,7 +15,7 @@ struct Row {
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 pub(super) fn draw(
     frame: &mut Frame<'_>,
@@ -145,7 +145,7 @@ pub(super) fn draw(
 /// 绘制落在段间/文末可编辑空行上的选区背景（包括空行上键入的空格与跨行选区）。
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 pub(super) fn draw_gaps(
     frame: &mut Frame<'_>,

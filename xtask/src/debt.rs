@@ -742,14 +742,14 @@ mod tests {
     #[test]
     fn expect_lint_handles_multiline_attributes() {
         let src = r#"
-            #[expect(clippy::let_underscore_must_use, reason = "单行")]
+            #[expect(clippy::let_underscore_must_use, reason = "single line")]
             let _ = a();
             #[expect(
                 clippy::let_underscore_must_use,
-                reason = "多行"
+                reason = "multiline"
             )]
             let _ = b();
-            #[allow(clippy::let_underscore_must_use, reason = "不是 expect")]
+            #[allow(clippy::let_underscore_must_use, reason = "not expect")]
             let _ = c();
         "#;
         assert_eq!(count_expect_lint(src, "clippy::let_underscore_must_use"), 2);

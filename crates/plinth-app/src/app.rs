@@ -90,7 +90,7 @@ pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
 pub use status::status_bar::{StatusItem, WindowUpdate, indent_label};
 pub use terminal::TerminalEvent;
-#[allow(unused_imports, reason = "向 app 子模块统一重导出")]
+#[allow(unused_imports, reason = "re-exports items to app submodules")]
 pub use workspace::file_drop::DropZone;
 pub use workspace::files::{Pick, PlaceholderAction, TabBar, TabHit};
 pub(crate) use workspace::global::{
@@ -253,7 +253,7 @@ pub enum UserEvent {
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     #[cfg_attr(
         target_arch = "wasm32",
-        allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
     )]
     Picked(Pick, Option<PathBuf>),
     /// 全局搜索产生了新结果，或已搜索完成。
@@ -265,13 +265,13 @@ pub enum UserEvent {
     /// 系统侧的退出已被取消，由事件循环按关闭窗口的规则处理。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     QuitRequested,
     /// 菜单栏的「设置…」（或 ⌘,）被触发；设置已打开时关闭设置。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     OpenSettings,
     /// macOS 应用菜单中的「检查更新…」被触发。
@@ -280,7 +280,7 @@ pub enum UserEvent {
     /// macOS 标题栏重排或全屏过渡后，校正红绿灯位置并重新布局（见 `crate::macos::TrafficLights`）。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     TrafficLightsMoved,
     /// 系统辅助功能的显示选项已变化。
@@ -290,13 +290,13 @@ pub enum UserEvent {
     /// 提示框依附于窗口。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     OfferMoveToApplications,
     /// 「移到「应用程序」文件夹」提示框中的选择：是否移动，以及是否勾选「不再询问」。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     MoveToApplications {
         /// 是否移到「应用程序」文件夹。
@@ -312,25 +312,25 @@ pub enum UserEvent {
     /// 后台检查更新发现了新版本（参数为版本号），或状态栏上的更新提示需要收起（`None`）。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     UpdateFound(Option<String>),
     /// 定时检查更新的时刻已到；设置中开启自动检查时执行检查。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     UpdateTick,
     /// 应用内更新的状态发生变化。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     UpdateState(crate::plinth::UpdateState),
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     MenuCommand(isize),
     /// An action chosen from the macOS menu bar.
@@ -346,13 +346,13 @@ pub enum UserEvent {
     /// macOS 检测到需要手动覆盖安装的正式版退回目标。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     ManualUpdatePrompt(String),
     /// 打开官方发布页以手动下载安装包。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     OpenUpdateReleases,
     /// 导出与打印子系统事件。
@@ -365,7 +365,7 @@ pub enum UserEvent {
     /// 状态栏路径的目录菜单中选中了一个文件。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     FolderItem(PathBuf),
     /// 文件树拖动后确认了「移动」。
@@ -400,7 +400,7 @@ pub enum UserEvent {
     /// 后台读到一段标准输入（`plinth -`）。
     #[cfg_attr(
         target_arch = "wasm32",
-        allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
     )]
     StdinRead,
     /// 新启动的 `plinth` 进程交来要打开的目录、文件及其激活令牌（见 [`crate::instance`]）。
@@ -413,13 +413,13 @@ pub enum UserEvent {
     /// 处理方式同 [`UserEvent::Launched`]：由应用层决定在哪个窗口打开。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     Opened(Vec<crate::cli::Target>),
     /// 程序坞菜单中选择了「新建窗口」。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     NewWindow,
     /// 保存磁盘上已被修改的文档时，提示框上选择了是否覆盖。
@@ -438,7 +438,7 @@ pub enum UserEvent {
     /// 窗口已关闭时点击了程序坞中的图标（macOS）：重新显示窗口。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     Reopen,
     /// 后台已重新比较完一个差异标签。
@@ -450,7 +450,7 @@ pub enum UserEvent {
     /// 需要授权的 `plinth` 命令安装或卸载已结束。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     ShellCommandDone(crate::shell_command::Done),
     /// 关闭前确认（`confirm_close`）的结果。
@@ -505,7 +505,7 @@ pub enum UserEvent {
     /// 一张粘贴的网络图片已结束下载，等待复核文档和保存位置。
     #[cfg_attr(
         any(target_arch = "wasm32", test),
-        allow(dead_code, reason = "仅桌面非测试构建调用")
+        allow(dead_code, reason = "called only in non-test desktop builds")
     )]
     PasteImagesLocalized,
     /// 后台已保存一个大文件。

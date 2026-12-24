@@ -221,7 +221,7 @@ pub fn preserve_single_line_list_prefix(
 /// - 否则同时生成纯文本与 HTML（[`CopyPayload::Formatted`]）。
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 pub fn plan_copy(
     rope: &Rope,

@@ -3,7 +3,7 @@
 //! 画面由 CPU 画进 `IOSurface`，设为窗口视图下一个 `CALayer` 子层的 `contents`，由窗口合成器
 //! 直接读取，不需要额外拷贝。
 
-#![allow(unsafe_code, reason = "调用 macOS 系统原生 FFI 接口")] // IOSurface 的裸指针和 Objective-C 消息发送
+#![allow(unsafe_code, reason = "calls native macOS FFI")] // IOSurface 的裸指针和 Objective-C 消息发送
 
 use web_time::{Duration, Instant};
 

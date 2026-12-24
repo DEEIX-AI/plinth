@@ -132,13 +132,13 @@ pub enum Pick {
     /// 在 Markdown 文档中插入图片或媒体文件。
     #[cfg_attr(
         target_arch = "wasm32",
-        allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
     )]
     InsertImage(DocumentId),
     /// 在 Markdown 文档中附加任意文件。
     #[cfg_attr(
         target_arch = "wasm32",
-        allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
     )]
     AttachFile(DocumentId),
 }
@@ -360,7 +360,7 @@ impl App {
 
     #[expect(
         clippy::fn_params_excessive_bools,
-        reason = "存量多 bool 形参，待后续按语义类型化"
+        reason = "legacy multiple bool parameters; replace with semantic types later"
     )]
     pub(in crate::app) fn open_file_with(
         &mut self,
@@ -1418,7 +1418,7 @@ impl App {
     /// 实际结果由 `background_save.rs` 处理。关闭和提交前必须等写完。
     #[expect(
         clippy::fn_params_excessive_bools,
-        reason = "存量多 bool 形参，待后续按语义类型化"
+        reason = "legacy multiple bool parameters; replace with semantic types later"
     )]
     pub(in crate::app) fn write_document_with(
         &mut self,
@@ -1633,7 +1633,7 @@ impl App {
     /// 同步写入或后台任务确认成功后才更新历史、索引和界面。排队不算完成。
     #[expect(
         clippy::fn_params_excessive_bools,
-        reason = "存量多 bool 形参，待后续按语义类型化"
+        reason = "legacy multiple bool parameters; replace with semantic types later"
     )]
     pub(super) fn document_saved(&mut self, id: DocumentId, name: &str, quiet: bool, edited: bool) {
         if self.editor.document(id).is_some_and(|doc| !doc.is_dirty()) {

@@ -1611,7 +1611,7 @@ pub(super) fn notebook_workspace_entries(
 
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub(super) fn table_handle_menu(
     kind: TableMenuKind,

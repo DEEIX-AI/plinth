@@ -995,7 +995,7 @@ impl App {
     /// 标签中打开：逐条查看结果时复用同一个标签；双击、回车和菜单命令在普通标签中打开。
     #[expect(
         clippy::fn_params_excessive_bools,
-        reason = "存量多 bool 形参，待后续按语义类型化"
+        reason = "legacy multiple bool parameters; replace with semantic types later"
     )]
     pub(in crate::app) fn open_result(&mut self, index: usize, focus_editor: bool, keep: bool) {
         let Some(&row) = self.panels.global.rows().get(index) else {

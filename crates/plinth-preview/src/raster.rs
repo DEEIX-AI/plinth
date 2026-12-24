@@ -6,7 +6,7 @@ use std::io::Cursor;
 use std::thread;
 
 #[cfg(target_os = "macos")]
-#[cfg_attr(test, allow(dead_code, reason = "仅非测试构建调用"))]
+#[cfg_attr(test, allow(dead_code, reason = "called only in non-test builds"))]
 pub(crate) mod imageio;
 
 /// 解码后保留的图片最大边长（像素）。

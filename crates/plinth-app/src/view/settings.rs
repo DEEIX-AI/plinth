@@ -252,7 +252,7 @@ fn draw_beta_badge(
 /// 绘制分类栏中的一项：`row` 是该项当前占的区域（底色），`full` 是整行高度的区域（折叠箭头、文字）。
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 fn draw_nav_row(
     app: &App,

@@ -549,7 +549,10 @@ fn draw_line_number(
     number: &mut String,
 ) {
     number.clear();
-    #[expect(clippy::let_underscore_must_use, reason = "写入 String 不会失败")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "writing to String is infallible"
+    )]
     let _ = write!(number, "{}", line + 1);
     let x = pane.number_end - number.chars().count() as f32 * app.metrics.cell;
     let p = &app.palette;
@@ -567,7 +570,7 @@ fn draw_line_number(
 /// 绘制两侧的代码与行号、改动的底色和带子、查找结果与选区、光标，以及勾选框和「»」按钮。
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 fn draw_body(
     app: &mut App,

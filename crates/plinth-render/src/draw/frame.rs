@@ -364,7 +364,7 @@ impl<'a> Frame<'a> {
     /// 用于进入/退出文件夹等全区域平滑过渡；缩放系数改变时不绘制。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub fn blend_snapshot_transformed(
         &mut self,
@@ -843,7 +843,7 @@ impl<'a> Frame<'a> {
     /// `x` 是起点横坐标，`baseline` 是基线的纵坐标，字号 `size` 也是逻辑像素。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub fn text(
         &mut self,
@@ -862,7 +862,7 @@ impl<'a> Frame<'a> {
     /// 回退到当前界面字体链。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub fn text_family(
         &mut self,
@@ -880,7 +880,7 @@ impl<'a> Frame<'a> {
     /// 按指定字族试排，用独立颜色标出实际由界面字体链补绘的字符。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub fn text_family_with_fallback(
         &mut self,
@@ -909,7 +909,7 @@ impl<'a> Frame<'a> {
     /// 局部试用候选字族。缺字沿用指定场景已有的字体链，不修改当前字体设置。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub fn preview_family(
         &mut self,
@@ -1024,7 +1024,7 @@ impl<'a> Frame<'a> {
     /// 与 [`Self::text`] 相同，但按 `faux` 模拟粗体、斜体。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub fn text_faux(
         &mut self,
@@ -1053,7 +1053,7 @@ impl<'a> Frame<'a> {
     /// 使中西文混排间距、标点挤压、拉丁字偶调整后的屏幕字形与光标/选区几何完全一致。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub fn text_faux_advances(
         &mut self,
@@ -1185,7 +1185,7 @@ impl<'a> Frame<'a> {
     /// 画一个由段落确定方向的文字段，使用排版阶段为同一源字符区间计算的宽度。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub fn directional_text(
         &mut self,
@@ -1234,7 +1234,7 @@ impl<'a> Frame<'a> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn paint_cluster(
         &mut self,
@@ -1265,7 +1265,7 @@ impl<'a> Frame<'a> {
     /// 序列由 emoji 字体合成；无法合成时逐个绘制其中的可见字符。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn draw_sequence(
         &mut self,
@@ -1323,7 +1323,7 @@ impl<'a> Frame<'a> {
     /// 由调用方逐字符绘制。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub fn cell_sequence(
         &mut self,
@@ -1397,7 +1397,7 @@ impl<'a> Frame<'a> {
     /// 字形比占用的格子窄时（如宽字符）水平居中。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub fn cell_char(
         &mut self,
@@ -1467,7 +1467,7 @@ impl<'a> Frame<'a> {
     /// 空白、控制字符和完全透明的颜色不光栅化。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn draw_glyph(
         &mut self,

@@ -282,7 +282,7 @@ fn segment_text(segment: &[u8]) -> String {
 #[cfg(unix)]
 #[expect(
     clippy::unnecessary_wraps,
-    reason = "与 Windows 上可能失败的实现保持相同的签名"
+    reason = "matches the fallible signature required on Windows"
 )]
 fn segment_bytes(name: &std::ffi::OsStr) -> Option<Vec<u8>> {
     Some(std::os::unix::ffi::OsStrExt::as_bytes(name).to_vec())

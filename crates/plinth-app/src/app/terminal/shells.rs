@@ -5,7 +5,7 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：列出本机安装的 shell"
+    reason = "local-only: enumerates locally installed shells"
 )]
 
 use std::path::PathBuf;
@@ -307,7 +307,7 @@ pub(crate) fn shell_quote(path: &std::path::Path) -> String {
 /// 辅助进程 `plinth-pty` 的路径：优先用环境变量 `PLINTH_PTY`，否则在主程序同目录查找。
 #[allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：辅助进程与主程序在同一目录"
+    reason = "local-only: helper binary sits next to the main executable"
 )]
 pub(super) fn helper_path() -> Option<PathBuf> {
     #[cfg(target_arch = "wasm32")]
@@ -373,7 +373,7 @@ pub(super) fn launch(shell: Option<&str>, cwd: Vec<u8>, windows: bool) -> Launch
 /// 集成脚本据此不替换默认提示符、不加载启动目录中的 Python 环境。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub(super) fn environment(prompt: bool, python: bool) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut env: Vec<_> = std::env::vars_os()

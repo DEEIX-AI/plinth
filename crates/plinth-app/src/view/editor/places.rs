@@ -234,7 +234,10 @@ fn draw_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts, view: &Place
     let mut number = String::new();
     let line_of = |number: &mut String, place: &Place| {
         number.clear();
-        #[expect(clippy::let_underscore_must_use, reason = "写入 String 不会失败")]
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "writing to String is infallible"
+        )]
         let _ = write!(number, "{}", place.line + 1);
     };
     let sizes = (app.fonts.ui, app.fonts.ui_small);

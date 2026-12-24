@@ -6,7 +6,7 @@ impl Cx<'_, '_> {
     /// 排一个 `level` 级标题；一级、二级标题下方加一道横线，并在 `out` 中记下标题的锚点。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub(super) fn heading(
         &mut self,
@@ -24,7 +24,7 @@ impl Cx<'_, '_> {
     /// 排实时编辑中的 `level` 级标题（保留纯空格文字段以便推动光标）。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub(super) fn heading_live(
         &mut self,
@@ -41,7 +41,7 @@ impl Cx<'_, '_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn heading_with_spaces(
         &mut self,
@@ -294,7 +294,7 @@ impl Cx<'_, '_> {
     /// 排一段引用：左侧一道竖线，内容缩进；`alert` 不为 `None` 时是提示块，带淡色底纹、彩色竖线与标题。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub(super) fn quote(
         &mut self,
@@ -497,7 +497,7 @@ impl Cx<'_, '_> {
     /// 排一个独占一行的公式，水平居中；`source` 是公式在原文中的位置，点击公式时光标移到那里。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub(super) fn math_block(
         &mut self,
@@ -585,7 +585,7 @@ impl Cx<'_, '_> {
     /// `id` 标识这个块，`open` 是原文中的初始状态；用户点击标题切换过时取相反的状态。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub(super) fn details(
         &mut self,
@@ -1693,7 +1693,7 @@ impl LaidBlock {
     /// 原子提交一次超大块原位修补的文字、字符数、高度、预编辑标记与空间索引更新。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub(crate) fn commit_patch(
         &mut self,

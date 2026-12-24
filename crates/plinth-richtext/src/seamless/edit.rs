@@ -318,7 +318,7 @@ pub fn plan_delete(
 /// - 否则在 `SeamlessState` 中记录/切换待输入格式（不向原文插入空 `****`）。
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 pub fn plan_format_toggle<D: Copy + Eq>(
     rope: &Rope,

@@ -169,7 +169,7 @@ impl Cx<'_, '_> {
 /// 一段里，节点在子树的高度范围内垂直居中。
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 fn place(
     i: usize,

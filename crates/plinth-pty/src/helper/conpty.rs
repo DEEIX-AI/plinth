@@ -7,7 +7,7 @@
 //! 控制台进程退出才返回，因此在后台线程上进行，事件循环不等它完成。
 
 // ConPTY、进程和作业对象只有 Win32 的接口。
-#![allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")]
+#![allow(unsafe_code, reason = "calls native Windows FFI")]
 
 #[path = "conpty/api.rs"]
 mod api;
@@ -57,7 +57,7 @@ pub struct Command<'a> {
     /// 程序的路径（已经在 `PATH` 中找好）。
     pub program: &'a [u8],
     /// 不用；命令行由 `program` 和 `args` 拼出。
-    #[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
+    #[allow(dead_code, reason = "retained for cross-platform or future callers")]
     pub argv0: &'a [u8],
     /// 参数，不含程序本身（`argv[0]`）。
     pub args: &'a [Vec<u8>],

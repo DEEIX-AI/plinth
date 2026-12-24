@@ -226,7 +226,7 @@ pub(super) fn close_button(
     frame.within(clip, |frame| {
         #[expect(
             clippy::let_underscore_must_use,
-            reason = "命中由 SettingsLayout::part_at 判定，待迁移"
+            reason = "hit testing still handled by SettingsLayout::part_at; pending HitMap migration"
         )]
         let _ = render_with_input(frame, ctx.basis, rect, node, input);
     });
@@ -275,7 +275,7 @@ fn paint_recessed_track(
 
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 fn paint_macos_slider_thumb(
     frame: &mut Frame<'_>,
@@ -541,11 +541,11 @@ pub(super) fn button(
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 fn button_with_focus(
     app: &App,
@@ -573,7 +573,7 @@ fn button_with_focus(
 /// 绘制指定字号的统一操作按钮，按 `clip` 裁剪。
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 pub(super) fn button_sized(
     app: &App,
@@ -592,11 +592,11 @@ pub(super) fn button_sized(
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 fn button_sized_with_focus(
     app: &App,
@@ -638,7 +638,7 @@ fn button_sized_with_focus(
     frame.within(clip, |frame| {
         #[expect(
             clippy::let_underscore_must_use,
-            reason = "命中由 SettingsLayout::part_at 判定，待迁移"
+            reason = "hit testing still handled by SettingsLayout::part_at; pending HitMap migration"
         )]
         let _ = render_with_input(frame, ctx.basis, rect, node, input);
     });
@@ -647,7 +647,7 @@ fn button_sized_with_focus(
 /// 绘制开关控件，支持动画进度、悬停微亮与禁用态。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub(super) fn switch(
     app: &App,
@@ -679,7 +679,7 @@ pub(super) fn switch(
     frame.within(clip, |frame| {
         #[expect(
             clippy::let_underscore_must_use,
-            reason = "命中由 SettingsLayout::part_at 判定，待迁移"
+            reason = "hit testing still handled by SettingsLayout::part_at; pending HitMap migration"
         )]
         let _ = render_with_input(frame, ctx.basis, track, node, input);
     });
@@ -751,7 +751,7 @@ pub(super) fn segmented(
 /// 绘制通用的多段胶囊选择器（被 [`segmented`]、字体筛选项与主题工作室分页共用）。
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 pub(super) fn segmented_pills(
     app: &App,
@@ -785,7 +785,7 @@ pub(super) fn segmented_pills(
 /// 绘制统一带边框的下拉选择器（Select）触发器。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub(super) fn select(
     app: &App,
@@ -813,11 +813,11 @@ pub(super) fn subpage_trigger(
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 fn picker_trigger(
     app: &App,
@@ -846,7 +846,7 @@ fn picker_trigger(
     frame.within(clip, |frame| {
         #[expect(
             clippy::let_underscore_must_use,
-            reason = "命中由 SettingsLayout::part_at 判定，待迁移"
+            reason = "hit testing still handled by SettingsLayout::part_at; pending HitMap migration"
         )]
         let _ = render_with_input(frame, ctx.basis, rect, node, input);
     });
@@ -1041,7 +1041,7 @@ pub(super) fn stepper(
     frame.within(clip, |frame| {
         #[expect(
             clippy::let_underscore_must_use,
-            reason = "命中由 SettingsLayout::part_at 判定，待迁移"
+            reason = "hit testing still handled by SettingsLayout::part_at; pending HitMap migration"
         )]
         let _ = render_with_input(frame, ctx.basis, rect, node, input);
     });

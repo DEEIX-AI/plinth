@@ -145,7 +145,10 @@ fn render_right_labels<'a>(
             .line_height(rect.h)
             .color(p.text_muted)
             .text_align(TextAlign::End);
-        #[expect(clippy::let_underscore_must_use, reason = "纯展示节点，无交互命中")]
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "display-only node with no interactive hits"
+        )]
         let _ = ui::render(frame, basis, rect, node);
     }
 }

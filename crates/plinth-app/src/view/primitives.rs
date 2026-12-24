@@ -19,7 +19,7 @@ pub(in crate::view) const CARD_SHADOW: f32 = 24.0;
 /// 各自取整后宽度在 0 到 2 个物理像素之间，宽度不一致。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub(in crate::view) fn field_box(
     app: &App,
@@ -108,7 +108,7 @@ pub(in crate::view) fn draw_empty_state(
 /// 区分。未选中但悬停的行用浅色，其余行没有底色。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub(in crate::view) fn row_color(
     p: &Palette,
@@ -210,7 +210,7 @@ pub(in crate::view) fn center(rect: Rect) -> (f32, f32) {
 /// 按下优先于悬停，与声明式图标按钮使用同一组状态。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub(in crate::view) fn draw_button(
     frame: &mut Frame<'_>,
@@ -253,7 +253,7 @@ pub(in crate::view) fn draw_cpui_close_button(
     frame.within(clip, |frame| {
         #[expect(
             clippy::let_underscore_must_use,
-            reason = "命中由调用方记录的矩形判定，待迁移"
+            reason = "hit testing still handled by caller-recorded rects; pending HitMap migration"
         )]
         let _ = plinth_cpui::render_with_input(frame, ctx.basis, rect, node, input);
     });
@@ -262,7 +262,7 @@ pub(in crate::view) fn draw_cpui_close_button(
 /// 绘制选项开关（`Aa`、`ab`、`.*`）的底色：打开时用淡强调色，悬停时再叠加一层浅色。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub(in crate::view) fn draw_toggle(
     frame: &mut Frame<'_>,
@@ -300,7 +300,7 @@ pub(in crate::view) fn draw_text_toolbar(
 /// 悬停只加深底色，已选中时保留强调色。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub(in crate::view) fn draw_toolbar_button(
     frame: &mut Frame<'_>,

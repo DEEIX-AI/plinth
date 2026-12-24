@@ -681,7 +681,7 @@ fn draw_sample_field(
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 fn draw_filter(
     app: &App,
@@ -730,7 +730,7 @@ fn draw_filter(
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 fn draw_family_label(
     app: &App,

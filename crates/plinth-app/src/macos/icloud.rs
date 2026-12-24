@@ -5,12 +5,12 @@ use super::*;
 use objc2::rc::autoreleasepool;
 
 /// 应用自有 Apple Developer 签名时启用的专属 iCloud Ubiquity Container 标识符。
-#[cfg_attr(test, allow(dead_code, reason = "仅非测试构建调用"))]
+#[cfg_attr(test, allow(dead_code, reason = "called only in non-test builds"))]
 pub(crate) const ICLOUD_CONTAINER_ID: &str = "iCloud.io.github.loosand.plinth";
 
 /// 若当前构建带有有效 iCloud Entitlements 与 Provisioning Profile，返回专属容器 `Documents/` 目录；
 /// 未签名 / ad-hoc 构建返回 `None`，由调用方回退至标准 iCloud Drive。
-#[cfg_attr(test, allow(dead_code, reason = "仅非测试构建调用"))]
+#[cfg_attr(test, allow(dead_code, reason = "called only in non-test builds"))]
 pub(crate) fn ubiquity_documents_dir() -> Option<PathBuf> {
     autoreleasepool(|_| {
         let id = super::files::ns_string(ICLOUD_CONTAINER_ID)?;

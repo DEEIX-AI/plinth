@@ -45,7 +45,7 @@ pub enum TerminalEvent {
     /// 本机可用 shell 的检测已完成。
     #[cfg_attr(
         target_arch = "wasm32",
-        allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
     )]
     Shells(Vec<shells::ShellChoice>),
     /// 退出或关闭窗口前的确认结果（终端中有程序在运行）。
@@ -769,7 +769,7 @@ impl App {
     /// 退出或关闭前终端确认框的结果；确认且勾选「不再询问」时关闭终端关闭确认设置。
     #[expect(
         clippy::fn_params_excessive_bools,
-        reason = "存量多 bool 形参，待后续按语义类型化"
+        reason = "legacy multiple bool parameters; replace with semantic types later"
     )]
     pub(in crate::app) fn terminal_quit_confirmed(&mut self, ok: bool, never_ask: bool) {
         let request = self.closing.confirming.take();

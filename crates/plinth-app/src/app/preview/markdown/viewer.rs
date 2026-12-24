@@ -949,7 +949,10 @@ fn mask_rounded_corners(px: &mut Pixels, radius_px: f32) {
 }
 
 /// 读取 `ImagePool` 中已缓存的尺寸与像素，供图片灯箱立即首帧渲染。
-#[allow(clippy::type_complexity, reason = "复杂泛型返回类型，暂保留原签名")]
+#[allow(
+    clippy::type_complexity,
+    reason = "complex generic return type kept as-is for now"
+)]
 fn viewer_image_snapshot(
     images: &super::images::ImagePool,
     path: &Path,

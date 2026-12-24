@@ -34,10 +34,10 @@ pub(crate) struct Face {
     /// 已应用可变坐标的 `skrifa::Font`，同文件的多个字面共享底层字节。
     font: Font,
     /// 字体文件的共享原始字节（按需供测试或诊断使用）。
-    #[cfg_attr(not(test), allow(dead_code, reason = "仅测试构建调用"))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "called only in test builds"))]
     data: Arc<FontData>,
     /// 所选字体在集合中的下标。
-    #[cfg_attr(not(test), allow(dead_code, reason = "仅测试构建调用"))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "called only in test builds"))]
     index: u32,
     /// 可变字体的归一化坐标：请求的是命名实例（如 `PingFangSC-Regular`）时取该实例的坐标，
     /// 否则把 `wght` 轴固定为 400 字重，再加上打开时给定的偏移；不是可变字体，或以不固定字重的
@@ -45,7 +45,7 @@ pub(crate) struct Face {
     ///
     /// 系统等宽字体 `SFNSMono.ttf` 的 `wght` 轴默认值约为 295（取自该字体的 `fvar` 表），
     /// 低于常规字重 400，因此需要固定。
-    #[cfg_attr(not(test), allow(dead_code, reason = "仅测试构建调用"))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "called only in test builds"))]
     pub(crate) coords: Vec<i16>,
     /// 字形只放在 `hvgl` 表中时，由系统提供轮廓；否则为 `None`，由 `skrifa` 读取。
     system: Option<SystemOutlines>,
@@ -335,7 +335,7 @@ pub(crate) fn name(font: &Font, id: NameId) -> Option<String> {
 /// 读取字体的本地化字族名（优先中文名称）与可用于检索/解析的别名列表。
 #[cfg_attr(
     target_arch = "wasm32",
-    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
 )]
 pub(crate) fn localized_family_names(font: &Font, primary: &str) -> (Option<String>, Vec<String>) {
     let primary_key = super::font_path::normalize(primary);
@@ -544,7 +544,7 @@ fn system_bold_instance(
 /// 可变字体的一个命名实例。
 pub(crate) struct Instance {
     /// 实例的归一化坐标。
-    #[cfg_attr(not(test), allow(dead_code, reason = "仅测试构建调用"))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "called only in test builds"))]
     pub(crate) coords: Vec<i16>,
     /// 实例在各轴上的取值，顺序与字体的轴相同。
     values: Vec<f32>,
@@ -663,7 +663,7 @@ pub(crate) fn postscript_name(font: &Font) -> Option<String> {
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(
     target_os = "macos",
-    allow(dead_code, reason = "仅非 macOS 平台路径调用")
+    allow(dead_code, reason = "called only on non-macOS platforms")
 )]
 pub(crate) fn actual_style(file: &FontFile) -> Option<(bool, bool)> {
     let data = load(&file.path)?;
@@ -746,7 +746,7 @@ pub(crate) enum FontData {
     /// 读进内存的文件内容。
     #[cfg_attr(
         not(any(unix, target_arch = "wasm32")),
-        allow(dead_code, reason = "仅 Unix 与 wasm32 目标调用")
+        allow(dead_code, reason = "called only on Unix and wasm32")
     )]
     Owned(Vec<u8>),
 }
@@ -773,7 +773,7 @@ impl std::ops::Deref for FontData {
 #[derive(PartialEq)]
 #[cfg_attr(
     target_arch = "wasm32",
-    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
 )]
 pub(super) struct Source {
     pub(super) path: PathBuf,
@@ -786,7 +786,7 @@ pub(super) struct Source {
 /// 进程中正在使用的字体文件内容：同一个文件只保留一份，各字重、各字号和各窗口共用。
 #[cfg_attr(
     target_arch = "wasm32",
-    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
 )]
 pub(super) static LOADED: Mutex<Vec<(Source, Weak<FontData>)>> = Mutex::new(Vec::new());
 
@@ -844,7 +844,7 @@ fn read(file: &File, metadata: &Metadata) -> Option<FontData> {
 const WRITABLE_BY_OTHERS: u32 = 0o022;
 
 #[cfg(unix)]
-#[allow(unsafe_code, reason = "调用系统字体库原生 FFI 接口")]
+#[allow(unsafe_code, reason = "calls native system font library FFI")]
 fn modifiable(metadata: &Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: `geteuid` 没有参数，不访问内存，总是成功。
@@ -859,7 +859,7 @@ pub(super) fn is_modifiable(owner: u32, mode: u32, user: u32) -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[allow(unsafe_code, reason = "调用系统字体库原生 FFI 接口")]
+#[allow(unsafe_code, reason = "calls native system font library FFI")]
 fn map(file: &File) -> Option<memmap2::Mmap> {
     // SAFETY: `file` 是调用方持有的有效文件句柄，映射为只读；只映射当前用户不可修改的文件。
     unsafe { memmap2::Mmap::map(file) }.ok()

@@ -266,7 +266,7 @@ fn render_choices_card(
 
     #[expect(
         clippy::let_underscore_must_use,
-        reason = "命中由 PickerParts 与 target.rs 判定，待迁移"
+        reason = "hit testing still handled by PickerParts and target.rs; pending HitMap migration"
     )]
     let _ = ui::render_with_input(frame, basis, rect, tree, frame_input);
     app.overlays.picker.input = input;

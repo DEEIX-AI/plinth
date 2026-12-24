@@ -8,7 +8,7 @@ pub const MIN_TABLE_COL_WIDTH: f32 = 48.0;
 impl Cx<'_, '_> {
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub(super) fn table(
         &mut self,
@@ -274,7 +274,7 @@ impl Cx<'_, '_> {
     /// 排版表格中的单行，返回该行总高度与第一行基线（用于整表排版与超大表原位单行修补复用）。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub(crate) fn table_row(
         &mut self,

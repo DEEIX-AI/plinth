@@ -343,7 +343,7 @@ pub struct ButtonSpec<'a, A> {
 /// 直接在 `rect` 内绘制带启用、悬停、禁用态及柔和轮廓的按钮，居中截断显示 `label`。
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 pub fn paint_button(
     frame: &mut Frame<'_>,

@@ -121,7 +121,7 @@ fn history_comes_back_on_request() {
 fn alive(pid: i32) -> bool {
     // 进程退出后可能留下僵尸进程（父进程是 sh 时由它回收）；kill(pid, 0) 返回失败说明进程
     // 已不存在。检查进程是否存在只能用 libc。
-    #[allow(unsafe_code, reason = "调用 POSIX 伪终端原生 FFI 接口")]
+    #[allow(unsafe_code, reason = "calls native POSIX PTY FFI")]
     // SAFETY: 信号 0 只检查进程在不在，不发信号。
     let result = unsafe { libc::kill(pid, 0) };
     result == 0

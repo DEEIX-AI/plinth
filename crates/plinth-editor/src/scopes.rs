@@ -124,7 +124,7 @@ pub struct Ancestry {
 /// 复用上一次在同一文档上记录的结果。
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 pub fn sticky(
     text: &impl Lines,

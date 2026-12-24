@@ -300,7 +300,10 @@ impl QuickFont {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(
     not(feature = "experimental-modules"),
-    allow(dead_code, reason = "仅实验性或资源扩展特性启用时调用")
+    allow(
+        dead_code,
+        reason = "called only when experimental-modules or resource-extensions is enabled"
+    )
 )]
 pub enum Setting {
     #[default]

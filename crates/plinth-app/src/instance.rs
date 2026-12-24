@@ -10,7 +10,7 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：本机的单实例通道和私有目录"
+    reason = "local-only: single-instance socket and private directory"
 )]
 
 use std::path::{Path, PathBuf};
@@ -372,7 +372,10 @@ fn path_tag(dir: &Path) -> u64 {
 }
 
 #[cfg(windows)]
-#[allow(unsafe_code, reason = "调用平台进程或系统 API 需要 unsafe")] // 建命名管道、重叠 I/O 等待与超时取消
+#[allow(
+    unsafe_code,
+    reason = "calling platform process or OS APIs requires unsafe"
+)] // 建命名管道、重叠 I/O 等待与超时取消
 mod imp {
     use std::fs::File;
     use std::io::{self, Read};
@@ -890,7 +893,7 @@ mod imp {
     /// 读取一条带长度前缀的消息并解码，读取失败或格式错误时返回 `None`。
     ///
     /// 长度超过 [`MESSAGE_LIMIT`] 或数据不足时同样返回 `None`。
-    #[cfg_attr(not(test), allow(dead_code, reason = "仅测试构建调用"))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "called only in test builds"))]
     pub(super) fn read_message(stream: &mut impl Read) -> Option<Launch> {
         let mut length = [0; 8];
         stream.read_exact(&mut length).ok()?;

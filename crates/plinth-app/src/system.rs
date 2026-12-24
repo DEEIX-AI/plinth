@@ -5,7 +5,7 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：读取本机的系统设置和已安装的程序"
+    reason = "local-only: reads local system settings and installed apps"
 )]
 
 use std::io;
@@ -73,7 +73,7 @@ impl SyncProvider {
     /// 是否由操作系统的云盘客户端托管；为真时禁止叠加内置后台同步。
     #[cfg_attr(
         target_arch = "wasm32",
-        allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
     )]
     pub(crate) fn is_system_managed(self) -> bool {
         !matches!(self, Self::Local)
@@ -138,7 +138,7 @@ pub(crate) fn detect_sync_provider(path: &Path) -> SyncProvider {
 /// 返回本机已登录且可访问的标准 iCloud 云盘根目录。
 #[cfg_attr(
     target_arch = "wasm32",
-    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
 )]
 pub(crate) fn icloud_drive_root() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
@@ -166,7 +166,7 @@ pub(crate) fn icloud_drive_root() -> Option<PathBuf> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
     any(target_arch = "wasm32", test),
-    allow(dead_code, reason = "仅桌面非测试构建调用")
+    allow(dead_code, reason = "called only in non-test desktop builds")
 )]
 pub(crate) enum IcloudFolderKind {
     /// Apple Developer ID + iCloud Entitlements 专属图标容器 (`iCloud.<bundle-id>/Documents`)。
@@ -179,7 +179,7 @@ pub(crate) enum IcloudFolderKind {
 /// 优先探测 macOS 专属 iCloud Ubiquity Container；未签名或无容器权限时平滑回退至标准 iCloud Drive `Plinth`。
 #[cfg_attr(
     target_arch = "wasm32",
-    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
 )]
 pub(crate) fn resolve_icloud_folder() -> Option<(PathBuf, IcloudFolderKind)> {
     #[cfg(all(target_os = "macos", not(test)))]
@@ -192,7 +192,7 @@ pub(crate) fn resolve_icloud_folder() -> Option<(PathBuf, IcloudFolderKind)> {
 /// 返回本机一键创建或接入的标准 iCloud `Plinth` 工作区路径（专属容器可用时自动升级）。
 #[cfg_attr(
     target_arch = "wasm32",
-    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
 )]
 pub(crate) fn default_icloud_folder() -> Option<PathBuf> {
     resolve_icloud_folder().map(|(path, _)| path)
@@ -409,7 +409,7 @@ fn show_items(path: &Path) -> zbus::Result<()> {
 /// 决定。
 #[cfg_attr(
     target_arch = "wasm32",
-    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
 )]
 const TERMINALS: [&str; 6] = [
     "x-terminal-emulator",
@@ -498,7 +498,10 @@ pub fn local_time() -> (i32, i32, i32, i32, i32, i32) {
 
 /// 将 Unix 秒时间戳换算为本地时间：年、月、日、时、分、秒。
 #[cfg(unix)]
-#[allow(unsafe_code, reason = "调用平台进程或系统 API 需要 unsafe")] // localtime_r
+#[allow(
+    unsafe_code,
+    reason = "calling platform process or OS APIs requires unsafe"
+)] // localtime_r
 pub fn local_time_from_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
     #[allow(
         irrefutable_let_patterns,
@@ -520,7 +523,10 @@ pub fn local_time_from_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
 
 /// 返回当前本地时间：年、月、日、时、分、秒。
 #[cfg(windows)]
-#[allow(unsafe_code, reason = "调用平台进程或系统 API 需要 unsafe")] // GetLocalTime
+#[allow(
+    unsafe_code,
+    reason = "calling platform process or OS APIs requires unsafe"
+)] // GetLocalTime
 pub fn local_time() -> (i32, i32, i32, i32, i32, i32) {
     let mut t = std::mem::MaybeUninit::zeroed();
     // SAFETY: `GetLocalTime` 只写传入的结构体，不会失败。
@@ -559,7 +565,7 @@ pub fn format_local_datetime_minutes(secs: i64) -> String {
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
 }
 
-#[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
+#[allow(dead_code, reason = "retained for cross-platform or future callers")]
 fn civil_from_unix_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);

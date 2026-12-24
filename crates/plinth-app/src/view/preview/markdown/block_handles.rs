@@ -177,7 +177,7 @@ fn item_local_center_y(item: &Item) -> Option<f32> {
 /// 在块绘制之前收集块/列表项命中框、推进拖拽与归位弹簧，并在正文底层绘制等高灰色占位槽。
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 pub(super) fn prepare(
     app: &mut App,

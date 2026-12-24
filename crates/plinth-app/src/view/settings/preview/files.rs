@@ -129,7 +129,7 @@ fn button(
         FrameInput::pointer(pressed.then(|| center(rect))).with_pressed(pressed.then_some(&()));
     #[expect(
         clippy::let_underscore_must_use,
-        reason = "预览示例按钮只接受模拟指针，无交互命中"
+        reason = "preview sample button receives synthetic pointer input only; no interactive hits"
     )]
     let _ = render_with_input(frame, ctx.basis, rect, node, input);
 }

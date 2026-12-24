@@ -293,7 +293,7 @@ fn draw_plus(
 /// （处于编辑态时绘制焦点外框并留出 `parts.value` 给宿主绘制输入框）。
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 pub fn paint_stepper_chrome(
     frame: &mut Frame<'_>,

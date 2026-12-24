@@ -58,7 +58,7 @@ impl skrifa::PathSink for GlyphPath {
 #[derive(Debug)]
 #[cfg_attr(
     not(target_os = "macos"),
-    allow(dead_code, reason = "仅 macOS 平台路径调用")
+    allow(dead_code, reason = "called only on macOS")
 )]
 pub(crate) struct Coverage {
     /// 位图左边缘相对笔位置的横向偏移（物理像素，向右为正）。
@@ -112,7 +112,7 @@ impl SystemOutlines {
 /// `// SAFETY:` 注释写明了所依赖的前提。
 #[cfg(target_os = "macos")]
 // 本模块的 `unsafe` 仅用于调用 CoreText 和 CoreGraphics，不扩散到其他模块。
-#[allow(unsafe_code, reason = "调用系统字体库原生 FFI 接口")]
+#[allow(unsafe_code, reason = "calls native system font library FFI")]
 mod macos {
     use std::ffi::c_void;
     use std::path::Path;

@@ -474,7 +474,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 fn draw_file_hit_row(
     app: &App,
@@ -680,7 +680,10 @@ fn draw_footer(
             );
         row = row.child(pair);
     }
-    #[expect(clippy::let_underscore_must_use, reason = "纯展示节点，无交互命中")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "display-only node with no interactive hits"
+    )]
     let _ = crate::ui::render(frame, ctx.basis, footer, row);
     let path = picker
         .quick_file(picker.selected)

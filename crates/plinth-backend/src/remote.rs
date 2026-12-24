@@ -553,7 +553,7 @@ const TERMINATE: Duration = Duration::from_secs(1);
 /// 请子进程自行结束（`SIGTERM`），返回是否已发出；没有这种信号的系统上返回假。
 // 本函数只有对 `libc::kill` 的一次调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
 #[cfg(unix)]
-#[allow(unsafe_code, reason = "调用平台文件系统原生 FFI 接口")]
+#[allow(unsafe_code, reason = "calls native platform filesystem FFI")]
 fn terminate(child: &Child) -> bool {
     let Ok(id) = i32::try_from(child.id()) else {
         return false;

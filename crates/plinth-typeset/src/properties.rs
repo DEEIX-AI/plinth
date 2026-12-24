@@ -306,7 +306,7 @@ impl Cx<'_, '_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn draw_header_controls(
         &mut self,
@@ -643,7 +643,7 @@ impl Cx<'_, '_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn draw_scalar_row(
         &mut self,
@@ -905,7 +905,7 @@ impl Cx<'_, '_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn property_text_font_inset(
         &mut self,

@@ -3,7 +3,7 @@
 
 mod display_link;
 // 测试中以 `TreeState::dragged_out` 代替系统的拖放。
-#[cfg_attr(test, allow(dead_code, reason = "仅非测试构建调用"))]
+#[cfg_attr(test, allow(dead_code, reason = "called only in non-test builds"))]
 mod drag;
 mod file_manager;
 mod jump_list;
@@ -11,7 +11,10 @@ mod pointer;
 mod touch;
 
 pub use display_link::DisplayLink;
-#[cfg_attr(test, allow(unused_imports, reason = "仅非测试构建使用的导入"))]
+#[cfg_attr(
+    test,
+    allow(unused_imports, reason = "import used only in non-test builds")
+)]
 pub use drag::drag_files;
 pub use file_manager::{open_path_in_default_app, reveal_in_file_manager};
 pub use jump_list::sync_jump_list;
@@ -33,7 +36,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 /// 系统设置中鼠标滚轮一格滚动的行数（竖直）和字符数（横向）。
 ///
 /// 行数设置为一次滚动一屏时为 `None`；读取失败时取系统默认值 3。
-#[allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")] // SystemParametersInfoW
+#[allow(unsafe_code, reason = "calls native Windows FFI")] // SystemParametersInfoW
 pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
     /// `WHEEL_PAGESCROLL`（`<winuser.h>`）：一次滚动一屏。
     const PAGE: u32 = u32::MAX;
@@ -59,7 +62,7 @@ pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
 /// # Errors
 ///
 /// 系统没能移动（文件正被占用、没有权限等）或用户取消时返回 `io::Error`。
-#[allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")] // SHFileOperationW
+#[allow(unsafe_code, reason = "calls native Windows FFI")] // SHFileOperationW
 pub fn move_to_recycle_bin(path: &Path) -> io::Result<()> {
     let path = std::path::absolute(path)?;
     // 可以一次给多个路径：各以 NUL 结尾，最后再多一个 NUL。
@@ -94,7 +97,7 @@ pub fn move_to_recycle_bin(path: &Path) -> io::Result<()> {
 }
 
 /// 系统有没有终端要用的伪终端接口（ConPTY，Windows 10 1809 起才有）。
-#[allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")] // GetModuleHandleW、GetProcAddress
+#[allow(unsafe_code, reason = "calls native Windows FFI")] // GetModuleHandleW、GetProcAddress
 pub fn has_conpty() -> bool {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     let name: Vec<u16> = "kernel32.dll\0".encode_utf16().collect();
@@ -107,7 +110,7 @@ pub fn has_conpty() -> bool {
 }
 
 /// 离开当前接上的控制台；没有接上控制台时没有效果。
-#[allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")] // FreeConsole
+#[allow(unsafe_code, reason = "calls native Windows FFI")] // FreeConsole
 pub fn detach_console() {
     use windows_sys::Win32::System::Console::FreeConsole;
     // SAFETY: 没有参数；未接上控制台时调用失败，没有其他影响。
@@ -115,7 +118,7 @@ pub fn detach_console() {
 }
 
 /// 允许进程 `pid` 把自己的窗口切到前台；本进程没有这项权限时没有效果。
-#[allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")] // AllowSetForegroundWindow
+#[allow(unsafe_code, reason = "calls native Windows FFI")] // AllowSetForegroundWindow
 pub fn allow_foreground(pid: u32) {
     use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
     // SAFETY: 只传入进程编号；调用失败时没有其他影响。
@@ -126,7 +129,7 @@ pub fn allow_foreground(pid: u32) {
 /// 界面启动（没有父控制台）时什么也不做。
 ///
 /// plinth 是图形界面程序（`windows_subsystem = "windows"`），系统不会为它准备控制台。
-#[allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")] // AttachConsole
+#[allow(unsafe_code, reason = "calls native Windows FFI")] // AttachConsole
 pub fn attach_console() {
     use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
     // SAFETY: 只接上父进程的控制台，失败（没有父控制台）时没有效果。
@@ -136,7 +139,7 @@ pub fn attach_console() {
 /// 返回显示器 `monitor`（`HMONITOR`）可用区域的宽度和高度（物理像素）；读取失败时返回 `None`。
 ///
 /// 可用区域是显示器减去任务栏等系统保留区域后的部分，最大化的窗口占满可用区域。
-#[allow(unsafe_code, reason = "调用 Windows 系统原生 FFI 接口")] // GetMonitorInfoW
+#[allow(unsafe_code, reason = "calls native Windows FFI")] // GetMonitorInfoW
 pub fn work_size(monitor: isize) -> Option<(f64, f64)> {
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
     // SAFETY: `MONITORINFO` 只含整数字段，全零是有效值。

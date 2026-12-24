@@ -18,7 +18,10 @@ const IGNORE_FILE: &str = "xtask/snapshot-diff-ignore.json";
 #[derive(Debug, Clone, Deserialize)]
 struct IgnoreEntry {
     file: String,
-    #[expect(dead_code, reason = "清单中的原因供人工审阅")]
+    #[expect(
+        dead_code,
+        reason = "reason field in the ignore manifest is for human review"
+    )]
     reason: String,
 }
 

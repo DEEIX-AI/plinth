@@ -54,7 +54,7 @@ pub enum DefaultMarkdownStatus {
     Default,
     #[default]
     Available,
-    #[allow(dead_code, reason = "保留供后续接入或跨平台调用")]
+    #[allow(dead_code, reason = "retained for cross-platform or future callers")]
     Unavailable,
 }
 

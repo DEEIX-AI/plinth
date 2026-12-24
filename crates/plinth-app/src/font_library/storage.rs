@@ -1,7 +1,7 @@
 //! 上游文件按长度和 SHA-256 校验后才交给解包程序和字体解析器。
 #![allow(
     clippy::disallowed_methods,
-    reason = "字体缓存只读写本机 Plinth 数据目录，不接受工作区路径"
+    reason = "local-only: font cache reads and writes only the local Plinth data directory"
 )]
 
 use super::{Asset, Failure, License, Package};

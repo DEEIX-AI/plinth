@@ -7,7 +7,7 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：备份保存在本机的数据目录中"
+    reason = "local-only: backups live in the local data directory"
 )]
 
 use std::fs;

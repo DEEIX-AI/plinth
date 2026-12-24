@@ -21,7 +21,7 @@ impl TreeColumns {
 
     #[expect(
         clippy::fn_params_excessive_bools,
-        reason = "存量多 bool 形参，待后续按语义类型化"
+        reason = "legacy multiple bool parameters; replace with semantic types later"
     )]
     pub(crate) fn new(left: f32, depth: usize, notebook: bool, icons: bool) -> Self {
         let start = left + Self::LEADING + depth as f32 * TREE_INDENT;
@@ -198,7 +198,7 @@ pub fn traffic_lights_end() -> f32 {
 /// 记录红绿灯右端的实际位置（窗口创建、摆放红绿灯后调用），返回位置是否有变化。
 #[cfg_attr(
     not(target_os = "macos"),
-    allow(dead_code, reason = "仅 macOS 平台路径调用")
+    allow(dead_code, reason = "called only on macOS")
 )]
 pub fn set_traffic_lights_end(end: f32) -> bool {
     LIGHTS_END.swap(end.to_bits(), Ordering::Relaxed) != end.to_bits()

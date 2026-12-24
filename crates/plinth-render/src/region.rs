@@ -94,7 +94,7 @@ impl Region {
     }
 
     /// 是否不包含任何像素。
-    #[cfg_attr(not(test), allow(dead_code, reason = "仅测试构建调用"))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "called only in test builds"))]
     pub(crate) fn is_empty(&self) -> bool {
         self.count == 0
     }

@@ -65,7 +65,7 @@ pub(in crate::view) fn label(
 /// 字体不做字距调整，段与段之间没有可见间隙。
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 pub(in crate::view) fn marked_label(
     frame: &mut Frame<'_>,

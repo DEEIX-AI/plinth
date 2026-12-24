@@ -6,7 +6,7 @@
 #![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
-    reason = "测试只在 Unix 上运行，直接取临时目录的真实路径"
+    reason = "Unix-only test resolving the canonical temporary directory path"
 )]
 
 use std::io;

@@ -62,7 +62,7 @@ impl ProjectSearch {
 /// 后台搜索哪些文件。
 #[cfg_attr(
     target_arch = "wasm32",
-    allow(dead_code, reason = "桌面端专用，wasm32 目标不调用")
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
 )]
 pub(super) enum Source {
     /// 遍历根目录下的全部文件，按「包含」「排除」规则过滤（整体搜索）；第二项为是否也搜索

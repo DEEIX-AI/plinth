@@ -581,7 +581,7 @@ fn draw_content(
                 frame.within(clip, |frame| {
                     #[expect(
                         clippy::let_underscore_must_use,
-                        reason = "命中由 SettingsLayout::part_at 判定，待迁移"
+                        reason = "hit testing still handled by SettingsLayout::part_at; pending HitMap migration"
                     )]
                     let _ = render_with_input(frame, ctx.basis, *track, node, input);
                 });
@@ -778,7 +778,7 @@ fn draw_two_line_label(
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 fn draw_inline_text_box(
     app: &mut App,

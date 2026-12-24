@@ -23,7 +23,7 @@ const BITMAP_PNG: usize = 4;
 ///
 /// 有 PNG 数据时原样取出；只有 TIFF 时用 `NSBitmapImageRep` 转换成 PNG（多页的 TIFF 取第一页）。
 /// 测试中由 `App` 上的字段代替剪贴板，不调用本函数。
-#[cfg_attr(test, allow(dead_code, reason = "仅非测试构建调用"))]
+#[cfg_attr(test, allow(dead_code, reason = "called only in non-test builds"))]
 pub fn pasteboard_png() -> Option<Vec<u8>> {
     // SAFETY: `general` 返回的是进程内共享、生命周期与进程相同的 NSPasteboard，不归调用方
     // 所有，不释放；指针非空时有效，满足 `png_on` 要求的前提。
@@ -56,7 +56,7 @@ pub fn set_pasteboard_png(bytes: &[u8]) -> bool {
 }
 
 /// 剪贴板中是否有图片（PNG 或 TIFF），不取出数据。
-#[cfg_attr(test, allow(dead_code, reason = "仅非测试构建调用"))]
+#[cfg_attr(test, allow(dead_code, reason = "called only in non-test builds"))]
 pub fn pasteboard_has_image() -> bool {
     // SAFETY: `general` 返回的仍是同一个共享 NSPasteboard，在进程整个生命周期内有效且不归
     // 调用方所有；它的有效指针满足 `has_image_on` 要求的前提。
@@ -82,7 +82,7 @@ pub fn pasteboard_editor_data() -> Option<String> {
 /// # Safety
 ///
 /// 返回的引用指向系统共享的对象，在进程生命周期内有效；调用方不得释放它。
-#[cfg_attr(test, allow(dead_code, reason = "仅非测试构建调用"))]
+#[cfg_attr(test, allow(dead_code, reason = "called only in non-test builds"))]
 unsafe fn general() -> Option<&'static AnyObject> {
     // SAFETY: `generalPasteboard` 是公开的类方法，返回进程内共享、一直存在的对象。
     unsafe {

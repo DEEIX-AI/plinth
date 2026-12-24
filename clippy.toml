@@ -5,6 +5,6 @@ doc-valid-idents = ["AppImage", "ConPTY", "EdDSA", ".."]
 max-fn-params-bools = 1
 # Windows 上 `std::fs::canonicalize` 返回带 `\\?\` 前缀的路径；一律用去掉了前缀的版本。
 disallowed-methods = [
-    { path = "std::fs::canonicalize", reason = "用 plinth_config::files::canonicalize：Windows 上去掉 \\\\?\\ 前缀" },
-    { path = "std::path::Path::canonicalize", reason = "用 plinth_config::files::canonicalize：Windows 上去掉 \\\\?\\ 前缀" },
+    { path = "std::fs::canonicalize", reason = "use plinth_config::files::canonicalize to strip the \\\\?\\ prefix on Windows" },
+    { path = "std::path::Path::canonicalize", reason = "use plinth_config::files::canonicalize to strip the \\\\?\\ prefix on Windows" },
 ]

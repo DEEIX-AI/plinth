@@ -220,7 +220,7 @@ impl Cx<'_, '_> {
     /// 认不出、不会画的图返回 `None`（按代码块显示）。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub(crate) fn diagram(
         &mut self,
@@ -707,7 +707,7 @@ impl Cx<'_, '_> {
     /// 为连线的序号和平滑后经过的点。方框由调用方在之后画出，盖住连线的端点。
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn boxed(
         &mut self,

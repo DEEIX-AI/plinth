@@ -41,7 +41,10 @@ pub enum PluginEvent {
     /// 用户扩展目录有变化。
     #[cfg_attr(
         not(feature = "experimental-modules"),
-        allow(dead_code, reason = "仅实验性或资源扩展特性启用时调用")
+        allow(
+            dead_code,
+            reason = "called only when experimental-modules or resource-extensions is enabled"
+        )
     )]
     FilesChanged,
     /// 选择本机目录、压缩包或 Git 源。

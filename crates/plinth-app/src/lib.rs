@@ -9,7 +9,10 @@
 // 测试直接在本机的临时目录中准备和检查文件。
 #![cfg_attr(
     test,
-    allow(clippy::disallowed_methods, reason = "测试代码直接操作临时隔离目录")
+    allow(
+        clippy::disallowed_methods,
+        reason = "tests operate directly on isolated temporary directories"
+    )
 )]
 
 mod app;
@@ -47,7 +50,7 @@ mod update_feed;
 #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
 #[cfg_attr(
     target_os = "macos",
-    allow(dead_code, reason = "仅非 macOS 平台路径调用")
+    allow(dead_code, reason = "called only on non-macOS platforms")
 )]
 mod updates;
 #[cfg(target_arch = "wasm32")]

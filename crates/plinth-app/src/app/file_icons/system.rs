@@ -18,7 +18,7 @@ const CAPACITY: usize = 128;
 
 #[cfg_attr(
     not(any(target_os = "macos", test)),
-    allow(dead_code, reason = "仅 macOS 或测试构建调用")
+    allow(dead_code, reason = "called only on macOS or in test builds")
 )]
 fn key(name: Option<&str>) -> Cow<'_, str> {
     let Some(name) = name else {

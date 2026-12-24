@@ -251,7 +251,7 @@ fn menu(app: &App, frame: &mut Frame<'_>, area: Rect, m: &Moment) {
 
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 fn menu_rows(
     app: &App,

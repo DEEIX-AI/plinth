@@ -27,7 +27,7 @@ const INCLUDE_DEPTH: usize = 16;
 /// 一段可以带通配符；嵌套不超过 [`INCLUDE_DEPTH`] 层。读不到的文件略过。
 #[allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：用户主目录中的 ssh 配置"
+    reason = "local-only: reads ssh config from the user home directory"
 )]
 fn hosts_in(
     path: &Path,
@@ -74,7 +74,7 @@ fn hosts_in(
 /// 是所在目录中名字相符的各个文件。
 #[allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：用户主目录中的 ssh 配置"
+    reason = "local-only: reads ssh config from the user home directory"
 )]
 fn matching_files(pattern: &Path) -> Vec<PathBuf> {
     let name = pattern.file_name().and_then(|name| name.to_str());

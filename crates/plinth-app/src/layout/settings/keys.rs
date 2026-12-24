@@ -124,7 +124,7 @@ impl KeysLayout {
     /// 返回 `body` 上方标题行中固定控件的位置。
     #[expect(
         clippy::fn_params_excessive_bools,
-        reason = "存量多 bool 形参，待后续按语义类型化"
+        reason = "legacy multiple bool parameters; replace with semantic types later"
     )]
     pub fn header(
         body: Rect,

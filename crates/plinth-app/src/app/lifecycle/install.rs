@@ -57,7 +57,7 @@ impl App {
     /// 启动；选择不移动并勾选「不再询问」（`never`）时记入状态，以后启动时不询问。
     #[expect(
         clippy::fn_params_excessive_bools,
-        reason = "存量多 bool 形参，待后续按语义类型化"
+        reason = "legacy multiple bool parameters; replace with semantic types later"
     )]
     pub(super) fn answer_move_to_applications(&mut self, accept: bool, never: bool) {
         if !accept {

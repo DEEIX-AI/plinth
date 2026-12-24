@@ -76,7 +76,7 @@ impl SubpixelOrder {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(
     not(target_os = "linux"),
-    allow(dead_code, reason = "仅 Linux 平台路径调用")
+    allow(dead_code, reason = "called only on Linux")
 )]
 pub(crate) enum LcdFilter {
     Default,

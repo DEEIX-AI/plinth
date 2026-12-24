@@ -81,7 +81,7 @@ impl Cx<'_, '_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn draw_scalar_chip(
         &mut self,
@@ -206,7 +206,7 @@ impl Cx<'_, '_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn draw_flow_seq(
         &mut self,
@@ -309,7 +309,7 @@ impl Cx<'_, '_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn draw_flow_map(
         &mut self,
@@ -501,7 +501,7 @@ impl Cx<'_, '_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn draw_block_subpanel<F>(
         &mut self,
@@ -574,7 +574,7 @@ impl Cx<'_, '_> {
     /// returning its consumed total vertical height (including nested children and footers).
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     pub(super) fn draw_yaml_node_row(
         &mut self,

@@ -136,7 +136,7 @@ impl Cx<'_, '_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn layout_embed_error(
         &mut self,
@@ -388,7 +388,7 @@ impl Cx<'_, '_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn push_embed_cell(
         &mut self,
@@ -537,7 +537,7 @@ impl Cx<'_, '_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn push_embed_compact_val(
         &mut self,
@@ -620,7 +620,7 @@ impl Cx<'_, '_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn push_embed_text(
         &mut self,
@@ -637,7 +637,7 @@ impl Cx<'_, '_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "参数较多，待后续按语义分组或改为方法"
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
     fn push_embed_text_font(
         &mut self,

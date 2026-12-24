@@ -8,7 +8,7 @@ pub use plinth_update::{public_key, signed_part};
 /// Resolves the channel a build can actually check without silently falling back across channels.
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub fn resolve_available_channel(
     requested: UpdateChannel,
@@ -30,7 +30,7 @@ pub fn resolve_available_channel(
 /// core version and installs normally.
 #[cfg_attr(
     not(target_os = "macos"),
-    allow(dead_code, reason = "仅 macOS 平台路径调用")
+    allow(dead_code, reason = "called only on macOS")
 )]
 pub fn is_core_downgrade(candidate: &str, current: &str) -> bool {
     plinth_config::compare_versions(candidate, current).is_lt()

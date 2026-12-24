@@ -63,7 +63,7 @@ impl FileGlyph {
     /// 在菜单里没有图标。
     #[cfg_attr(
         not(target_os = "macos"),
-        allow(dead_code, reason = "仅 macOS 平台路径调用")
+        allow(dead_code, reason = "called only on macOS")
     )]
     pub const ALL: [FileGlyph; 36] = [
         FileGlyph::Code,

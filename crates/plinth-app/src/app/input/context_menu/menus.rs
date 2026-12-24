@@ -87,7 +87,7 @@ pub fn line_ending_menu(current: LineEnding, editable: bool) -> Vec<MenuEntry> {
 /// `own` 表示文档自身已设为只读；`all` 表示窗口的全部文档已设为只读，此时文档自身的一项禁用。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub fn read_only_menu(own: bool, all: bool) -> Vec<MenuEntry> {
     vec![
@@ -99,7 +99,7 @@ pub fn read_only_menu(own: bool, all: bool) -> Vec<MenuEntry> {
 /// 返回「快捷键」页中一行的菜单项：`has_keys` 表示命令现在有快捷键，`customized` 表示改过。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub fn shortcut_menu(has_keys: bool, customized: bool) -> Vec<MenuEntry> {
     vec![
@@ -207,7 +207,7 @@ pub fn tree_selection_menu(files: usize) -> Vec<MenuEntry> {
 /// 表示是否有没有未保存修改的标签。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub fn tab_menu(
     (first, last): (usize, usize),
@@ -251,7 +251,7 @@ pub fn tab_menu(
 /// `file` 表示右键点着的是文件行。结果都来自打开的目录，因此相对路径、在文件树中显示总是可用。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub fn search_result_menu(file: bool, replace: bool) -> Vec<MenuEntry> {
     use MenuCommand::*;
@@ -284,7 +284,7 @@ pub fn search_result_menu(file: bool, replace: bool) -> Vec<MenuEntry> {
 /// 点击后说明原因。「粘贴」不检查剪贴板里有没有文字：弹出菜单不应读取其他应用复制的内容。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub fn editor_menu(editable: bool, _selected: bool, bookmarked: bool) -> Vec<MenuEntry> {
     use MenuCommand::*;
@@ -307,7 +307,7 @@ pub fn editor_menu(editable: bool, _selected: bool, bookmarked: bool) -> Vec<Men
 /// 面板，新建、关闭终端。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 pub fn terminal_menu(selected: bool, running: bool, block: Option<(bool, bool)>) -> Vec<MenuEntry> {
     use MenuCommand::*;

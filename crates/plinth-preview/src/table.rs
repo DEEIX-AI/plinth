@@ -338,7 +338,10 @@ pub fn load_delimited(path: &Path, tabs: bool) -> Result<Table, String> {
 }
 
 /// 读本机文件 `path` 开头的 `lines` 行，返回读到的字节和其后是否还有内容。
-#[allow(clippy::disallowed_methods, reason = "调用方已确认路径在本机")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "caller already verified the path is local"
+)]
 fn head_lines(path: &Path, lines: usize) -> std::io::Result<(Vec<u8>, bool)> {
     use std::io::BufRead;
     let mut reader = std::io::BufReader::new(std::fs::File::open(path)?);

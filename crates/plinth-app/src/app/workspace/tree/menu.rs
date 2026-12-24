@@ -533,7 +533,7 @@ fn notebook_tree_menu(
 /// 笔记优先（Bear 风格）单篇笔记右键菜单：高频笔记操作置顶，文件系统与路径操作折叠到最下方子菜单。
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 fn notebook_note_first_file_menu(
     can_paste: bool,
@@ -553,7 +553,7 @@ fn notebook_note_first_file_menu(
     ];
     #[cfg_attr(
         not(feature = "experimental-modules"),
-        allow(unused_mut, reason = "experimental-modules 分支会修改该变量")
+        allow(unused_mut, reason = "mutated when experimental-modules is enabled")
     )]
     let mut export = vec![
         Item(TreeExport(ExportFormat::Markdown), can_export),

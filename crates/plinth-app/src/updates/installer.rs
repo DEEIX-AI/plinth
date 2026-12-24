@@ -5,7 +5,7 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：更新包和安装标记在本机"
+    reason = "local-only: update packages and install markers live locally"
 )]
 
 use std::os::windows::process::CommandExt;

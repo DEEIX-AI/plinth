@@ -17,7 +17,7 @@ pub(crate) struct ImportOutcome {
 
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "存量多 bool 形参，待后续按语义类型化"
+    reason = "legacy multiple bool parameters; replace with semantic types later"
 )]
 fn run_import_job(
     source: &Path,

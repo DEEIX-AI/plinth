@@ -169,7 +169,7 @@ pub(super) fn segments(line: &Line) -> Vec<Segment<'_>> {
 /// `marks` 是要铺的底色（选区、查找的匹配）：（起始格，结束格，颜色）。
 #[allow(
     clippy::too_many_arguments,
-    reason = "参数较多，待后续按语义分组或改为方法"
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
 pub(super) fn draw_line(
     app: &App,
