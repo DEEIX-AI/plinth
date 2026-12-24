@@ -6,20 +6,6 @@ use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, tree_menu, tree_selection_menu};
 
 impl App {
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn finish_folder_prompt(&mut self, prompt: plinth_editor::FolderPrompt) {
-        if prompt.files == 0 {
-            self.flash(t!("workspace-prompt-no-files"));
-        } else {
-            self.set_clipboard(prompt.text, false);
-            self.flash(if prompt.limited {
-                t!("workspace-prompt-copied-limited", count = prompt.files)
-            } else {
-                t!("workspace-prompt-copied", count = prompt.files)
-            });
-        }
-    }
-
     /// 返回右键点中文件树时的菜单项；`path` 为 `None` 时作用于根目录。
     pub(in crate::app) fn tree_menu_entries(&mut self, path: Option<&Path>) -> Vec<MenuEntry> {
         let has_workspace = self.editor.workspace.is_some();
@@ -97,15 +83,7 @@ impl App {
         if kind.is_none() {
             menu.extend(self.folder_items(folder));
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        if kind != Some(EntryKind::File) {
-            menu.push(MenuEntry::Item(
-                MenuCommand::Desktop(
-                    crate::app::input::context_menu::DesktopMenuCommand::CopyFolderPrompt,
-                ),
-                true,
-            ));
-        }
+        Self::extend_desktop_tree_menu(&mut menu, kind);
         if !cfg!(target_arch = "wasm32") {
             if kind == Some(EntryKind::File) {
                 menu.insert(
@@ -161,7 +139,6 @@ impl App {
             let selection = selection.unwrap_or_default();
             match command {
                 MenuCommand::OpenFiles => self.open_tree_selection(),
-                #[cfg(not(target_arch = "wasm32"))]
                 MenuCommand::TreeMergeNotes => self.merge_selected_notes(),
                 MenuCommand::CompareFiles => {
                     if let [left, right] = &self.tree_selected_files()[..] {
@@ -288,19 +265,6 @@ impl App {
             MenuCommand::CopyImagePixels => self.copy_image_pixels(target),
             MenuCommand::CopyPath => self.copy_path(&target, false),
             MenuCommand::CopyRelativePath => self.copy_path(&target, true),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::Desktop(
-                crate::app::input::context_menu::DesktopMenuCommand::CopyFolderPrompt,
-            ) => {
-                if let Some(proxy) = self.link.proxy.clone() {
-                    plinth_editor::background::spawn(move || {
-                        let prompt = plinth_editor::folder_prompt(&target);
-                        let _ = proxy.send_event(WorkspaceEvent::CopiedFolderPrompt(prompt).into());
-                    });
-                } else {
-                    self.finish_folder_prompt(plinth_editor::folder_prompt(&target));
-                }
-            }
             MenuCommand::Rename => {
                 if path.is_some()
                     && self
@@ -313,18 +277,12 @@ impl App {
                 self.start_rename(&target);
             }
             MenuCommand::TreeExport(format) => self.start_export_path(format, target),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::TreeDuplicateNote => self.duplicate_paths(vec![target]),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::TreeMoveTo => {
-                self.pick(Pick::Desktop(crate::app::DesktopPick::MoveTo(vec![target])))
-            }
             MenuCommand::Delete => self.ask_delete(&target),
             MenuCommand::Cut => self.cut_entries(std::slice::from_ref(&target)),
             MenuCommand::Copy => self.copy_entry(&target),
             // 右键时已选中了那一行（空白处则取消选中），粘贴到的目录由选中的行决定。
             MenuCommand::Paste => self.paste_into_tree(),
-            _ => {}
+            other => self.run_desktop_tree_menu_command(other, target),
         }
     }
 
@@ -384,8 +342,56 @@ impl App {
             .filter(|p| plinth_preview::markdown::is_markdown(p))
             .collect()
     }
+}
 
-    #[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
+impl App {
+    pub(in crate::app) fn finish_folder_prompt(&mut self, prompt: plinth_editor::FolderPrompt) {
+        if prompt.files == 0 {
+            self.flash(t!("workspace-prompt-no-files"));
+        } else {
+            self.set_clipboard(prompt.text, false);
+            self.flash(if prompt.limited {
+                t!("workspace-prompt-copied-limited", count = prompt.files)
+            } else {
+                t!("workspace-prompt-copied", count = prompt.files)
+            });
+        }
+    }
+
+    fn extend_desktop_tree_menu(menu: &mut Vec<MenuEntry>, kind: Option<EntryKind>) {
+        if kind != Some(EntryKind::File) {
+            menu.push(MenuEntry::Item(
+                MenuCommand::Desktop(
+                    crate::app::input::context_menu::DesktopMenuCommand::CopyFolderPrompt,
+                ),
+                true,
+            ));
+        }
+    }
+
+    fn run_desktop_tree_menu_command(&mut self, command: MenuCommand, target: PathBuf) {
+        match command {
+            MenuCommand::Desktop(
+                crate::app::input::context_menu::DesktopMenuCommand::CopyFolderPrompt,
+            ) => {
+                if let Some(proxy) = self.link.proxy.clone() {
+                    plinth_editor::background::spawn(move || {
+                        let prompt = plinth_editor::folder_prompt(&target);
+                        let _ = proxy.send_event(WorkspaceEvent::CopiedFolderPrompt(prompt).into());
+                    });
+                } else {
+                    self.finish_folder_prompt(plinth_editor::folder_prompt(&target));
+                }
+            }
+            MenuCommand::TreeDuplicateNote => self.duplicate_paths(vec![target]),
+            MenuCommand::TreeMoveTo => {
+                self.pick(Pick::Desktop(crate::app::DesktopPick::MoveTo(vec![target])))
+            }
+            _ => {}
+        }
+    }
+
     fn merge_selected_notes(&mut self) {
         let notes = self.tree_selected_markdown_files();
         if notes.len() < 2 {
@@ -495,6 +501,13 @@ impl App {
             }
         }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl App {
+    fn extend_desktop_tree_menu(_menu: &mut Vec<MenuEntry>, _kind: Option<EntryKind>) {}
+    fn run_desktop_tree_menu_command(&mut self, _command: MenuCommand, _target: PathBuf) {}
+    fn merge_selected_notes(&mut self) {}
 }
 
 /// The notebook sidebar shows only applicable clipboard commands and keeps item actions separate.

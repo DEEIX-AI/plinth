@@ -641,10 +641,7 @@ impl App {
         }
 
         // 不需要询问、没有窗口（测试中）时直接移动。
-        #[cfg(not(target_arch = "wasm32"))]
         self.move_paths_to_dir(paths, dir);
-        #[cfg(target_arch = "wasm32")]
-        self.move_entries(&paths, &dir);
     }
 
     /// 处理提示框上的「移动」按钮。
@@ -655,10 +652,7 @@ impl App {
             self.config.confirm_drag_and_drop = Some(false);
             self.save_config();
         }
-        #[cfg(not(target_arch = "wasm32"))]
         self.move_paths_to_dir(paths.to_vec(), dir.to_path_buf());
-        #[cfg(target_arch = "wasm32")]
-        self.move_entries(paths, dir);
     }
 
     /// 把 `paths` 里的各项移入目录 `dir`，并同步更新文件树和已打开文档的路径；移动后选中移过去
@@ -757,9 +751,11 @@ impl App {
         self.relayout();
         self.request_redraw();
     }
+}
 
+#[cfg(not(target_arch = "wasm32"))]
+impl App {
     /// Creates sibling copies of `paths` with incremented names, opening the new file if one was duplicated.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn duplicate_paths(&mut self, paths: Vec<PathBuf>) {
         if paths.is_empty() {
             return;
@@ -829,7 +825,6 @@ impl App {
     }
 
     /// Duplicates the focused tree selection or the active document.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn duplicate_active_or_selected(&mut self) {
         if self.focus == Focus::Tree
             && let Some(ws) = &self.editor.workspace
@@ -860,7 +855,6 @@ impl App {
     }
 
     /// Prompts for a destination folder and moves the focused tree selection or active file there.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn move_active_or_selected(&mut self) {
         let paths = if self.focus == Focus::Tree
             && let Some(ws) = &self.editor.workspace
@@ -882,7 +876,6 @@ impl App {
     }
 
     /// Moves `paths` into `dest`, delegating workspace-internal moves to `move_entries`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn move_paths_to_dir(&mut self, paths: Vec<PathBuf>, dest: PathBuf) {
         if paths.is_empty() || !plinth_backend::fs::is_dir(&dest) {
             return;
@@ -982,6 +975,13 @@ impl App {
         }
         self.relayout();
         self.request_redraw();
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl App {
+    pub(in crate::app) fn move_paths_to_dir(&mut self, paths: Vec<PathBuf>, dest: PathBuf) {
+        self.move_entries(&paths, &dest);
     }
 }
 

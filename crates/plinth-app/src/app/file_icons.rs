@@ -72,11 +72,7 @@ pub(crate) struct Resolver<'a> {
 
 impl App {
     pub(crate) fn file_icons(&self) -> Resolver<'_> {
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.extensions_enabled()
-            && let Some(key) = self.config.ui_file_icon_theme.as_deref()
-            && let Some(pack) = self.extensions.icon_packs.iter().find(|p| p.key == key)
-        {
+        if let Some(pack) = self.desktop_icon_provider() {
             return Resolver {
                 palette: &self.palette,
                 provider: Some(pack),
@@ -123,42 +119,15 @@ impl Resolver<'_> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl Provider for plinth_plugin::IconPack {
-    fn lookup(&self, target: IconTarget<'_>, dark: bool) -> Option<Rc<Pixels>> {
-        match target {
-            IconTarget::File(name) => self.file(name, dark),
-            IconTarget::Folder { name, expanded } => self.folder(name, expanded, dark),
-        }
-    }
-}
-
 impl App {
-    pub(crate) fn icon_pack_count(&self) -> usize {
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.extensions_enabled() {
-            return self.extensions.icon_packs.len();
-        }
-        0
-    }
-
     /// 内置和系统图标沿用原设置值，扩展选择用稳定的包与主题 ID 跨重启保存。
     pub(crate) fn file_icon_choice(&self) -> usize {
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.extensions_enabled()
-            && let Some(key) = &self.config.ui_file_icon_theme
-            && let Some(index) = self
-                .extensions
-                .icon_packs
+        self.desktop_file_icon_choice().unwrap_or_else(|| {
+            BUILTIN_FILE_ICONS
                 .iter()
-                .position(|p| &p.key == key)
-        {
-            return BUILTIN_FILE_ICONS.len() + index;
-        }
-        BUILTIN_FILE_ICONS
-            .iter()
-            .position(|v| *v == self.effective_file_icons())
-            .unwrap_or_default()
+                .position(|v| *v == self.effective_file_icons())
+                .unwrap_or_default()
+        })
     }
 
     pub(crate) fn file_icon_label(&self, index: usize) -> &str {
@@ -166,14 +135,7 @@ impl App {
         match BUILTIN_FILE_ICONS.get(index) {
             Some(FileIcons::Plinth) => t!("settings-file-icons-plinth"),
             Some(FileIcons::System) => t!("settings-file-icons-system"),
-            #[cfg(not(target_arch = "wasm32"))]
-            None => self
-                .extensions
-                .icon_packs
-                .get(index - BUILTIN_FILE_ICONS.len())
-                .map_or("", |p| p.label.as_str()),
-            #[cfg(target_arch = "wasm32")]
-            None => "",
+            None => self.desktop_file_icon_label(index),
         }
     }
 
@@ -181,28 +143,106 @@ impl App {
         if let Some(&builtin) = BUILTIN_FILE_ICONS.get(index) {
             self.config.ui_file_icons = Some(builtin);
             self.config.ui_file_icon_theme = None;
-        } else {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                if !self.extensions_enabled() {
-                    return;
-                }
-                let Some(pack) = self
-                    .extensions
-                    .icon_packs
-                    .get(index - BUILTIN_FILE_ICONS.len())
-                else {
-                    return;
-                };
-                self.config.ui_file_icons = Some(FileIcons::Plinth);
-                self.config.ui_file_icon_theme = Some(pack.key.clone());
-            }
-            #[cfg(target_arch = "wasm32")]
+        } else if !self.choose_desktop_file_icons(index) {
             return;
         }
         self.settings.snapshots.invalidate_motion();
         self.save_config();
         self.request_redraw();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop {
+    use super::*;
+
+    impl Provider for plinth_plugin::IconPack {
+        fn lookup(&self, target: IconTarget<'_>, dark: bool) -> Option<Rc<Pixels>> {
+            match target {
+                IconTarget::File(name) => self.file(name, dark),
+                IconTarget::Folder { name, expanded } => self.folder(name, expanded, dark),
+            }
+        }
+    }
+
+    impl App {
+        pub(super) fn desktop_icon_provider(&self) -> Option<&dyn Provider> {
+            if self.extensions_enabled()
+                && let Some(key) = self.config.ui_file_icon_theme.as_deref()
+                && let Some(pack) = self.extensions.icon_packs.iter().find(|p| p.key == key)
+            {
+                return Some(pack);
+            }
+            None
+        }
+
+        pub(crate) fn icon_pack_count(&self) -> usize {
+            if self.extensions_enabled() {
+                self.extensions.icon_packs.len()
+            } else {
+                0
+            }
+        }
+
+        pub(super) fn desktop_file_icon_choice(&self) -> Option<usize> {
+            if self.extensions_enabled()
+                && let Some(key) = &self.config.ui_file_icon_theme
+                && let Some(index) = self
+                    .extensions
+                    .icon_packs
+                    .iter()
+                    .position(|p| &p.key == key)
+            {
+                return Some(BUILTIN_FILE_ICONS.len() + index);
+            }
+            None
+        }
+
+        pub(super) fn desktop_file_icon_label(&self, index: usize) -> &str {
+            self.extensions
+                .icon_packs
+                .get(index - BUILTIN_FILE_ICONS.len())
+                .map_or("", |p| p.label.as_str())
+        }
+
+        pub(super) fn choose_desktop_file_icons(&mut self, index: usize) -> bool {
+            if !self.extensions_enabled() {
+                return false;
+            }
+            let Some(pack) = self
+                .extensions
+                .icon_packs
+                .get(index - BUILTIN_FILE_ICONS.len())
+            else {
+                return false;
+            };
+            self.config.ui_file_icons = Some(FileIcons::Plinth);
+            self.config.ui_file_icon_theme = Some(pack.key.clone());
+            true
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl App {
+    fn desktop_icon_provider(&self) -> Option<&dyn Provider> {
+        None
+    }
+
+    pub(crate) fn icon_pack_count(&self) -> usize {
+        0
+    }
+
+    fn desktop_file_icon_choice(&self) -> Option<usize> {
+        None
+    }
+
+    fn desktop_file_icon_label(&self, _index: usize) -> &str {
+        ""
+    }
+
+    fn choose_desktop_file_icons(&mut self, _index: usize) -> bool {
+        false
     }
 }
 
