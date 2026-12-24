@@ -166,6 +166,97 @@ impl App {
             return;
         }
 
+        self.click_settings_part(part, &layout, editing, x, y);
+
+        self.request_redraw();
+    }
+
+    fn click_settings_theme_studio(
+        &mut self,
+        studio_part: crate::app::settings::theme_studio::ThemeStudioPart,
+        x: f32,
+        y: f32,
+    ) {
+        use crate::app::settings::theme_studio::{StudioColorChannel, ThemeStudioPart};
+        let studio_editing = self
+            .settings
+            .theme_studio()
+            .and_then(|s| s.editing.as_ref().map(|(f, _)| *f));
+        match studio_part {
+            ThemeStudioPart::Tab(tab) => self.theme_studio_set_tab(tab),
+            ThemeStudioPart::Shuffle => self.theme_studio_shuffle(),
+            ThemeStudioPart::Save => self.theme_studio_save(),
+            ThemeStudioPart::Reset => self.theme_studio_reset(),
+            ThemeStudioPart::SetPolarity(dark) => self.theme_studio_set_polarity(dark),
+            ThemeStudioPart::OpenInEditor => self.theme_studio_open_in_editor(),
+            ThemeStudioPart::ToggleLock(dim) => self.theme_studio_toggle_lock(dim),
+            ThemeStudioPart::RerollLayer(dim) => self.theme_studio_reroll_layer(dim),
+            ThemeStudioPart::BuiltinPreset(idx) => self.theme_studio_apply_builtin(idx),
+            ThemeStudioPart::StylePreset(id) => self.theme_studio_apply_style(id),
+            ThemeStudioPart::ToggleSection(sec) => self.theme_studio_toggle_section(sec),
+            ThemeStudioPart::SelectHeading(lvl) => self.theme_studio_select_heading(lvl),
+            ThemeStudioPart::SwatchToggle(field) => {
+                self.theme_studio_toggle_picker(field);
+            }
+            ThemeStudioPart::FieldEdit(field) => {
+                if studio_editing == Some(field) {
+                    self.focus = Focus::ThemeStudioField;
+                    self.click_field(x, y);
+                } else {
+                    self.theme_studio_start_field(field);
+                }
+            }
+            ThemeStudioPart::FieldReset(field) => self.theme_studio_clear_field(field),
+            ThemeStudioPart::PickerSv
+            | ThemeStudioPart::PickerHue
+            | ThemeStudioPart::PickerAlpha => {
+                let channel = match studio_part {
+                    ThemeStudioPart::PickerSv => StudioColorChannel::Sv,
+                    ThemeStudioPart::PickerHue => StudioColorChannel::Hue,
+                    _ => StudioColorChannel::Alpha,
+                };
+                if let Some(rect) = self
+                    .settings_layout()
+                    .theme_studio_layout
+                    .as_ref()
+                    .and_then(|s| s.picker_channel_rect(channel))
+                {
+                    self.pointer.drag = Drag::StudioColorPicker { channel, rect };
+                    self.theme_studio_picker_drag(channel, rect, x, y);
+                }
+            }
+            ThemeStudioPart::PickerSemantic(idx) => {
+                self.theme_studio_picker_apply_semantic(idx);
+            }
+            ThemeStudioPart::PickerSwatch(idx) => {
+                self.theme_studio_picker_apply_swatch(idx);
+            }
+            ThemeStudioPart::PickerClose => self.theme_studio_close_picker(),
+            ThemeStudioPart::PickerBody => {}
+            ThemeStudioPart::MetricStep(metric, delta) => {
+                self.theme_studio_step_metric(metric, delta);
+            }
+            ThemeStudioPart::ChoiceCycle(choice) => self.theme_studio_cycle_choice(choice),
+            ThemeStudioPart::FontOpen(slot) => self.open_theme_studio_font_subpage(slot),
+            ThemeStudioPart::SourceEditor => {
+                self.focus = Focus::ThemeStudioSource;
+                self.click_field(x, y);
+            }
+            ThemeStudioPart::SourceApply => {
+                self.theme_studio_apply_source();
+            }
+            ThemeStudioPart::SourceSync => self.theme_studio_sync_source_from_draft(),
+        }
+    }
+
+    fn click_settings_part(
+        &mut self,
+        part: Option<SettingsPart>,
+        layout: &crate::layout::SettingsLayout,
+        editing: Option<Setting>,
+        x: f32,
+        y: f32,
+    ) {
         match part {
             Some(SettingsPart::Preview(_) | SettingsPart::PreviewBody) => {}
             Some(SettingsPart::Close) => self.close_settings(),
@@ -333,72 +424,7 @@ impl App {
                 self.reset_theme_mix();
             }
             Some(SettingsPart::ThemeStudio(studio_part)) => {
-                use crate::app::settings::theme_studio::{StudioColorChannel, ThemeStudioPart};
-                match studio_part {
-                    ThemeStudioPart::Tab(tab) => self.theme_studio_set_tab(tab),
-                    ThemeStudioPart::Shuffle => self.theme_studio_shuffle(),
-                    ThemeStudioPart::Save => self.theme_studio_save(),
-                    ThemeStudioPart::Reset => self.theme_studio_reset(),
-                    ThemeStudioPart::SetPolarity(dark) => self.theme_studio_set_polarity(dark),
-                    ThemeStudioPart::OpenInEditor => self.theme_studio_open_in_editor(),
-                    ThemeStudioPart::ToggleLock(dim) => self.theme_studio_toggle_lock(dim),
-                    ThemeStudioPart::RerollLayer(dim) => self.theme_studio_reroll_layer(dim),
-                    ThemeStudioPart::BuiltinPreset(idx) => self.theme_studio_apply_builtin(idx),
-                    ThemeStudioPart::StylePreset(id) => self.theme_studio_apply_style(id),
-                    ThemeStudioPart::ToggleSection(sec) => self.theme_studio_toggle_section(sec),
-                    ThemeStudioPart::SelectHeading(lvl) => self.theme_studio_select_heading(lvl),
-                    ThemeStudioPart::SwatchToggle(field) => {
-                        self.theme_studio_toggle_picker(field);
-                    }
-                    ThemeStudioPart::FieldEdit(field) => {
-                        if studio_editing == Some(field) {
-                            self.focus = Focus::ThemeStudioField;
-                            self.click_field(x, y);
-                        } else {
-                            self.theme_studio_start_field(field);
-                        }
-                    }
-                    ThemeStudioPart::FieldReset(field) => self.theme_studio_clear_field(field),
-                    ThemeStudioPart::PickerSv
-                    | ThemeStudioPart::PickerHue
-                    | ThemeStudioPart::PickerAlpha => {
-                        let channel = match studio_part {
-                            ThemeStudioPart::PickerSv => StudioColorChannel::Sv,
-                            ThemeStudioPart::PickerHue => StudioColorChannel::Hue,
-                            _ => StudioColorChannel::Alpha,
-                        };
-                        if let Some(rect) = self
-                            .settings_layout()
-                            .theme_studio_layout
-                            .as_ref()
-                            .and_then(|s| s.picker_channel_rect(channel))
-                        {
-                            self.pointer.drag = Drag::StudioColorPicker { channel, rect };
-                            self.theme_studio_picker_drag(channel, rect, x, y);
-                        }
-                    }
-                    ThemeStudioPart::PickerSemantic(idx) => {
-                        self.theme_studio_picker_apply_semantic(idx);
-                    }
-                    ThemeStudioPart::PickerSwatch(idx) => {
-                        self.theme_studio_picker_apply_swatch(idx);
-                    }
-                    ThemeStudioPart::PickerClose => self.theme_studio_close_picker(),
-                    ThemeStudioPart::PickerBody => {}
-                    ThemeStudioPart::MetricStep(metric, delta) => {
-                        self.theme_studio_step_metric(metric, delta);
-                    }
-                    ThemeStudioPart::ChoiceCycle(choice) => self.theme_studio_cycle_choice(choice),
-                    ThemeStudioPart::FontOpen(slot) => self.open_theme_studio_font_subpage(slot),
-                    ThemeStudioPart::SourceEditor => {
-                        self.focus = Focus::ThemeStudioSource;
-                        self.click_field(x, y);
-                    }
-                    ThemeStudioPart::SourceApply => {
-                        self.theme_studio_apply_source();
-                    }
-                    ThemeStudioPart::SourceSync => self.theme_studio_sync_source_from_draft(),
-                }
+                self.click_settings_theme_studio(studio_part, x, y);
             }
             Some(SettingsPart::Segment(setting, index)) => {
                 self.settings.selected = setting;
@@ -512,8 +538,6 @@ impl App {
                 }
             }
         }
-
-        self.request_redraw();
     }
 
     /// 是否已处理对快速打开面板的点击。

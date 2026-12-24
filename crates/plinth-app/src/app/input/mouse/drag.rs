@@ -125,102 +125,7 @@ impl App {
             return;
         }
         if self.settings.open {
-            // 拖动滚动条时下方的设置项不高亮；滑块在拖动和悬停时加深颜色。
-            let dragging = match self.pointer.drag {
-                Drag::Scrollbar {
-                    bar: Scrollbar::Settings,
-                    grab,
-                } => {
-                    self.drag_settings_scrollbar(y, grab);
-                    true
-                }
-                Drag::FontChain { .. } => {
-                    if let Some(layout) = self.settings_layout().font_subpage_layout
-                        && let Some(sub) = self.settings.font_subpage_mut()
-                    {
-                        let r = layout.chain_card;
-                        if layout.drop_index(x, y).is_some() {
-                            let dy = if y < r.y + 10. {
-                                -8.
-                            } else if y > r.bottom() - 10. {
-                                8.
-                            } else {
-                                0.
-                            };
-                            sub.chain_scroll =
-                                (layout.chain_offset + dy).clamp(0., layout.chain_max_scroll);
-                        }
-                    }
-                    self.request_redraw();
-                    true
-                }
-                Drag::SettingsCard { grab } => {
-                    self.drag_settings_card(x, y, grab);
-                    true
-                }
-                Drag::SidebarTransparency { track, .. } => {
-                    self.drag_sidebar_transparency(track, x);
-                    true
-                }
-                Drag::SettingSlider { setting, track, .. } => {
-                    self.drag_setting_slider(setting, track, x);
-                    true
-                }
-                Drag::StudioColorPicker { channel, rect } => {
-                    self.theme_studio_picker_drag(channel, rect, x, y);
-                    true
-                }
-                _ => false,
-            };
-            let part = if dragging {
-                None
-            } else {
-                let layout = self.settings_layout();
-                let part = self.settings_part_in(&layout, x, y);
-                self.track_preview_hover(&layout, part);
-                if modality_flipped {
-                    self.request_overlay_redraw();
-                }
-                part
-            };
-            if part != self.settings.hover {
-                self.preview_colorway(part);
-                self.settings.hover = part;
-                self.request_redraw();
-            } else if !dragging
-                && !self.settings_searching()
-                && self.settings.selected.page() == Some(crate::layout::SettingsPage::About)
-                && self.clock(std::time::Duration::from_millis(1)).is_some()
-            {
-                // 「关于」页小隙眼神实时跟随鼠标位置，无空闲计时器开销。
-                self.request_redraw();
-            }
-            let on_bar = if dragging {
-                matches!(
-                    self.pointer.drag,
-                    Drag::Scrollbar {
-                        bar: Scrollbar::Settings,
-                        ..
-                    }
-                )
-            } else {
-                part.is_none() && self.settings_scrollbar_at(x, y).is_some()
-            };
-            self.set_hover(if on_bar {
-                Hover::Scrollbar(Scrollbar::Settings)
-            } else {
-                Hover::None
-            });
-
-            self.update_cursor_icon();
-
-            if self.pointer.drag == Drag::Field
-                && let Some(field) = self.focused_field()
-            {
-                let pos = field.view.position_at_point(x, y);
-                field.set_caret(pos, true);
-                self.request_redraw();
-            }
+            self.on_mouse_move_settings(x, y, modality_flipped);
             return;
         }
 
@@ -276,6 +181,109 @@ impl App {
         }
         self.update_cursor_icon();
 
+        self.update_active_drag(x, y);
+    }
+
+    fn on_mouse_move_settings(&mut self, x: f32, y: f32, modality_flipped: bool) {
+        // 拖动滚动条时下方的设置项不高亮；滑块在拖动和悬停时加深颜色。
+        let dragging = match self.pointer.drag {
+            Drag::Scrollbar {
+                bar: Scrollbar::Settings,
+                grab,
+            } => {
+                self.drag_settings_scrollbar(y, grab);
+                true
+            }
+            Drag::FontChain { .. } => {
+                if let Some(layout) = self.settings_layout().font_subpage_layout
+                    && let Some(sub) = self.settings.font_subpage_mut()
+                {
+                    let r = layout.chain_card;
+                    if layout.drop_index(x, y).is_some() {
+                        let dy = if y < r.y + 10. {
+                            -8.
+                        } else if y > r.bottom() - 10. {
+                            8.
+                        } else {
+                            0.
+                        };
+                        sub.chain_scroll =
+                            (layout.chain_offset + dy).clamp(0., layout.chain_max_scroll);
+                    }
+                }
+                self.request_redraw();
+                true
+            }
+            Drag::SettingsCard { grab } => {
+                self.drag_settings_card(x, y, grab);
+                true
+            }
+            Drag::SidebarTransparency { track, .. } => {
+                self.drag_sidebar_transparency(track, x);
+                true
+            }
+            Drag::SettingSlider { setting, track, .. } => {
+                self.drag_setting_slider(setting, track, x);
+                true
+            }
+            Drag::StudioColorPicker { channel, rect } => {
+                self.theme_studio_picker_drag(channel, rect, x, y);
+                true
+            }
+            _ => false,
+        };
+        let part = if dragging {
+            None
+        } else {
+            let layout = self.settings_layout();
+            let part = self.settings_part_in(&layout, x, y);
+            self.track_preview_hover(&layout, part);
+            if modality_flipped {
+                self.request_overlay_redraw();
+            }
+            part
+        };
+        if part != self.settings.hover {
+            self.preview_colorway(part);
+            self.settings.hover = part;
+            self.request_redraw();
+        } else if !dragging
+            && !self.settings_searching()
+            && self.settings.selected.page() == Some(crate::layout::SettingsPage::About)
+            && self.clock(std::time::Duration::from_millis(1)).is_some()
+        {
+            // 「关于」页小隙眼神实时跟随鼠标位置，无空闲计时器开销。
+            self.request_redraw();
+        }
+        let on_bar = if dragging {
+            matches!(
+                self.pointer.drag,
+                Drag::Scrollbar {
+                    bar: Scrollbar::Settings,
+                    ..
+                }
+            )
+        } else {
+            part.is_none() && self.settings_scrollbar_at(x, y).is_some()
+        };
+        self.set_hover(if on_bar {
+            Hover::Scrollbar(Scrollbar::Settings)
+        } else {
+            Hover::None
+        });
+
+        self.update_cursor_icon();
+
+        if self.pointer.drag == Drag::Field
+            && let Some(field) = self.focused_field()
+        {
+            let pos = field.view.position_at_point(x, y);
+            field.set_caret(pos, true);
+            self.request_redraw();
+        }
+    }
+
+    fn update_active_drag(&mut self, x: f32, y: f32) {
         match self.pointer.drag {
             Drag::Picture { at } => self.drag_picture(x, y, at),
             Drag::Json { at } => self.drag_json((x, y), at),

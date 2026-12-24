@@ -296,119 +296,7 @@ impl App {
             return;
         }
         if self.settings.open {
-            // 设置浮层打开时只判断浮层自身：字体名输入框、搜索框和正在编辑的输入框上显示文本光标，
-            // 可点击控件上显示手形，其余位置显示箭头。
-            let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
-            let icon = match self.settings_part_at(x, y) {
-                _ if matches!(self.pointer.drag, Drag::FontChain { .. }) => CursorIcon::Grabbing,
-                Some(SettingsPart::FontChainDrag(_)) => CursorIcon::Grab,
-                Some(SettingsPart::Field(s))
-                    if matches!(s.control(), SettingControl::Font | SettingControl::Text)
-                        || s.stepper_editable()
-                        || editing == Some(s) =>
-                {
-                    CursorIcon::Text
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                Some(SettingsPart::Plugin(crate::layout::PluginAction::Search)) => CursorIcon::Text,
-                #[cfg(not(target_arch = "wasm32"))]
-                Some(SettingsPart::ExtensionToggle(_) | SettingsPart::Plugin(_)) => {
-                    CursorIcon::Pointer
-                }
-                Some(
-                    SettingsPart::KeySearch
-                    | SettingsPart::SearchField
-                    | SettingsPart::FontCatalogSearch
-                    | SettingsPart::FontSample
-                    | SettingsPart::ThemeStudio(
-                        crate::app::settings::theme_studio::ThemeStudioPart::FieldEdit(_)
-                        | crate::app::settings::theme_studio::ThemeStudioPart::SourceEditor,
-                    ),
-                ) => CursorIcon::Text,
-                Some(SettingsPart::ThemeStudio(
-                    crate::app::settings::theme_studio::ThemeStudioPart::PickerSv
-                    | crate::app::settings::theme_studio::ThemeStudioPart::PickerHue
-                    | crate::app::settings::theme_studio::ThemeStudioPart::PickerAlpha,
-                )) => CursorIcon::Crosshair,
-                Some(SettingsPart::ThemeStudio(
-                    crate::app::settings::theme_studio::ThemeStudioPart::PickerBody,
-                )) => CursorIcon::Default,
-                Some(SettingsPart::PreviewBody) => CursorIcon::Default,
-                Some(SettingsPart::TypographyReset) => {
-                    if self.typography_is_default() {
-                        CursorIcon::Default
-                    } else {
-                        CursorIcon::Pointer
-                    }
-                }
-                Some(SettingsPart::FontCatalogRow(i))
-                    if self
-                        .settings
-                        .font_subpage()
-                        .is_some_and(|s| s.tab == crate::app::settings::FontTab::Online)
-                        && crate::font_library::PACKAGES.get(i).is_some_and(|pkg| {
-                            plinth_render::find_installed_family(pkg.family).is_none()
-                        }) =>
-                {
-                    CursorIcon::Default
-                }
-                Some(
-                    SettingsPart::Close
-                    | SettingsPart::EditActiveTheme
-                    | SettingsPart::Preview(_)
-                    | SettingsPart::SubpageBack
-                    | SettingsPart::SearchClear
-                    | SettingsPart::KeySearchClear
-                    | SettingsPart::Page(_)
-                    | SettingsPart::NavToggle(_)
-                    | SettingsPart::NavSection(..)
-                    | SettingsPart::About(_)
-                    | SettingsPart::Result(_)
-                    | SettingsPart::Switch(_)
-                    | SettingsPart::StatusBarReset
-                    | SettingsPart::MotionReset
-                    | SettingsPart::Action(_)
-                    | SettingsPart::FontMenu(_)
-                    | SettingsPart::Field(_)
-                    | SettingsPart::Segment(..)
-                    | SettingsPart::SidebarTransparency
-                    | SettingsPart::Slider(_)
-                    | SettingsPart::Decrease(_)
-                    | SettingsPart::Increase(_)
-                    | SettingsPart::Copy(_)
-                    | SettingsPart::Link(_)
-                    | SettingsPart::Record
-                    | SettingsPart::KeyRow(_)
-                    | SettingsPart::KeyClear
-                    | SettingsPart::KeyReset(_)
-                    | SettingsPart::KeyResetAll
-                    | SettingsPart::KeySave
-                    | SettingsPart::KeyCancel
-                    | SettingsPart::ThemeMixShuffle
-                    | SettingsPart::ThemeMixSave
-                    | SettingsPart::ThemeMixReset
-                    | SettingsPart::Colorway(..)
-                    | SettingsPart::ThemeStudio(_)
-                    | SettingsPart::SyncFolderOpen(_)
-                    | SettingsPart::SyncFolderRename(_)
-                    | SettingsPart::SyncFolderPin(_)
-                    | SettingsPart::SyncFolderRemove(_)
-                    | SettingsPart::FontChainReset
-                    | SettingsPart::FontChainRemove(_)
-                    | SettingsPart::FontSampleClear
-                    | SettingsPart::FontFacet(_)
-                    | SettingsPart::FontCatalogSearchClear
-                    | SettingsPart::FontFilters
-                    | SettingsPart::FontImport
-                    | SettingsPart::FontTab(_)
-                    | SettingsPart::FontPackageAction(_)
-                    | SettingsPart::FontCatalogRefresh
-                    | SettingsPart::FontCatalogFilter(_)
-                    | SettingsPart::FontCatalogRow(_),
-                ) => CursorIcon::Pointer,
-                None => CursorIcon::Default,
-            };
-            self.set_cursor_icon(icon);
+            self.set_cursor_icon(self.settings_cursor_icon(x, y));
             return;
         }
 
@@ -584,6 +472,119 @@ impl App {
         };
 
         self.set_cursor_icon(icon);
+    }
+
+    fn settings_cursor_icon(&self, x: f32, y: f32) -> CursorIcon {
+        // 设置浮层打开时只判断浮层自身：字体名输入框、搜索框和正在编辑的输入框上显示文本光标，
+        // 可点击控件上显示手形，其余位置显示箭头。
+        let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
+        match self.settings_part_at(x, y) {
+            _ if matches!(self.pointer.drag, Drag::FontChain { .. }) => CursorIcon::Grabbing,
+            Some(SettingsPart::FontChainDrag(_)) => CursorIcon::Grab,
+            Some(SettingsPart::Field(s))
+                if matches!(s.control(), SettingControl::Font | SettingControl::Text)
+                    || s.stepper_editable()
+                    || editing == Some(s) =>
+            {
+                CursorIcon::Text
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(SettingsPart::Plugin(crate::layout::PluginAction::Search)) => CursorIcon::Text,
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(SettingsPart::ExtensionToggle(_) | SettingsPart::Plugin(_)) => CursorIcon::Pointer,
+            Some(
+                SettingsPart::KeySearch
+                | SettingsPart::SearchField
+                | SettingsPart::FontCatalogSearch
+                | SettingsPart::FontSample
+                | SettingsPart::ThemeStudio(
+                    crate::app::settings::theme_studio::ThemeStudioPart::FieldEdit(_)
+                    | crate::app::settings::theme_studio::ThemeStudioPart::SourceEditor,
+                ),
+            ) => CursorIcon::Text,
+            Some(SettingsPart::ThemeStudio(
+                crate::app::settings::theme_studio::ThemeStudioPart::PickerSv
+                | crate::app::settings::theme_studio::ThemeStudioPart::PickerHue
+                | crate::app::settings::theme_studio::ThemeStudioPart::PickerAlpha,
+            )) => CursorIcon::Crosshair,
+            Some(SettingsPart::ThemeStudio(
+                crate::app::settings::theme_studio::ThemeStudioPart::PickerBody,
+            )) => CursorIcon::Default,
+            Some(SettingsPart::PreviewBody) => CursorIcon::Default,
+            Some(SettingsPart::TypographyReset) => {
+                if self.typography_is_default() {
+                    CursorIcon::Default
+                } else {
+                    CursorIcon::Pointer
+                }
+            }
+            Some(SettingsPart::FontCatalogRow(i))
+                if self
+                    .settings
+                    .font_subpage()
+                    .is_some_and(|s| s.tab == crate::app::settings::FontTab::Online)
+                    && crate::font_library::PACKAGES.get(i).is_some_and(|pkg| {
+                        plinth_render::find_installed_family(pkg.family).is_none()
+                    }) =>
+            {
+                CursorIcon::Default
+            }
+            Some(
+                SettingsPart::Close
+                | SettingsPart::EditActiveTheme
+                | SettingsPart::Preview(_)
+                | SettingsPart::SubpageBack
+                | SettingsPart::SearchClear
+                | SettingsPart::KeySearchClear
+                | SettingsPart::Page(_)
+                | SettingsPart::NavToggle(_)
+                | SettingsPart::NavSection(..)
+                | SettingsPart::About(_)
+                | SettingsPart::Result(_)
+                | SettingsPart::Switch(_)
+                | SettingsPart::StatusBarReset
+                | SettingsPart::MotionReset
+                | SettingsPart::Action(_)
+                | SettingsPart::FontMenu(_)
+                | SettingsPart::Field(_)
+                | SettingsPart::Segment(..)
+                | SettingsPart::SidebarTransparency
+                | SettingsPart::Slider(_)
+                | SettingsPart::Decrease(_)
+                | SettingsPart::Increase(_)
+                | SettingsPart::Copy(_)
+                | SettingsPart::Link(_)
+                | SettingsPart::Record
+                | SettingsPart::KeyRow(_)
+                | SettingsPart::KeyClear
+                | SettingsPart::KeyReset(_)
+                | SettingsPart::KeyResetAll
+                | SettingsPart::KeySave
+                | SettingsPart::KeyCancel
+                | SettingsPart::ThemeMixShuffle
+                | SettingsPart::ThemeMixSave
+                | SettingsPart::ThemeMixReset
+                | SettingsPart::Colorway(..)
+                | SettingsPart::ThemeStudio(_)
+                | SettingsPart::SyncFolderOpen(_)
+                | SettingsPart::SyncFolderRename(_)
+                | SettingsPart::SyncFolderPin(_)
+                | SettingsPart::SyncFolderRemove(_)
+                | SettingsPart::FontChainReset
+                | SettingsPart::FontChainRemove(_)
+                | SettingsPart::FontSampleClear
+                | SettingsPart::FontFacet(_)
+                | SettingsPart::FontCatalogSearchClear
+                | SettingsPart::FontFilters
+                | SettingsPart::FontImport
+                | SettingsPart::FontTab(_)
+                | SettingsPart::FontPackageAction(_)
+                | SettingsPart::FontCatalogRefresh
+                | SettingsPart::FontCatalogFilter(_)
+                | SettingsPart::FontCatalogRow(_),
+            ) => CursorIcon::Pointer,
+            None => CursorIcon::Default,
+        }
     }
 
     fn set_cursor_icon(&mut self, icon: CursorIcon) {

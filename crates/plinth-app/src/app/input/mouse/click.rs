@@ -115,119 +115,11 @@ impl App {
         }
         // 点在终端标签里不在前台的终端上：同样先换到前台。
         self.focus_terminal_pane_at(x, y);
-        let l = self.layout;
+        // 点在标签上改名字的输入框以外：名字照输入的算。
+        let _ = self.layout;
 
         // 鼠标侧面的两个键：后退、前进。
-        if matches!(button, MouseButton::Back | MouseButton::Forward) {
-            if !self.settings.open && self.overlays.form_dialog.is_none() {
-                self.navigate(button == MouseButton::Forward);
-            }
-            return;
-        }
-
-        // 点在标签上改名字的输入框以外：名字照输入的算。
-        if self.terminal.rename.is_some() && self.field_at(x, y) != Some(Focus::TerminalRename) {
-            self.finish_terminal_rename(true);
-        }
-
-        // 终端网格上的中键、右键：程序要了鼠标时上报给它（左键在下面按部件分发时处理）。
-        if matches!(button, MouseButton::Middle | MouseButton::Right)
-            && !self.settings.open
-            && self.overlays.form_dialog.is_none()
-            && self.terminal_view().contains(x, y)
-            && !self
-                .terminal_find_bar()
-                .is_some_and(|bar| bar.contains(x, y))
-            && self
-                .terminal
-                .tab()
-                .is_some_and(|t| plinth_pty::input::wants_mouse(t.modes))
-            && !self.pointer.modifiers.shift_key()
-        {
-            self.terminal_mouse_down(x, y, button);
-            return;
-        }
-
-        // 中键在编辑区的文字上拖动时进行列选择，效果等同于 `⇧⌥` 拖动。
-        if button == MouseButton::Middle
-            && !self.settings.open
-            && self.overlays.form_dialog.is_none()
-            && !self.overlays.picker.open
-            && l.text.contains(x, y)
-            && self.active_shows_text()
-            && self.editor.active().is_some_and(|d| d.diff.is_none())
-        {
-            self.start_column_drag(x, y);
-            return;
-        }
-        // 差异里可编辑一侧的文字上同样框出一列。
-        if button == MouseButton::Middle
-            && !self.settings.open
-            && self.overlays.form_dialog.is_none()
-            && !self.overlays.picker.open
-            && self.over_diff_editable(x, y)
-        {
-            self.start_diff_columns(x, y);
-            return;
-        }
-
-        // 中键点终端的标签：关闭它，与编辑区的标签相同。
-        if button == MouseButton::Middle
-            && let Some(&(_, hit)) =
-                (self.hits.terminal.iter()).find(|(rect, _)| rect.contains(x, y))
-            && let crate::app::terminal::HeaderHit::Tab(index)
-            | crate::app::terminal::HeaderHit::Close(index) = hit
-        {
-            self.close_terminal_tab(index);
-            return;
-        }
-
-        if button == MouseButton::Middle {
-            // 标签栏的位置取自上一帧的绘制：其间可能用快捷键关闭了标签，序号可能已不存在，
-            // 因此用 `get` 取文档。
-            self.pointer.close_pressed = self
-                .tab_at(x, y)
-                .and_then(|(index, _)| self.editor.documents.get(index))
-                .filter(|d| !d.is_pinned())
-                .map(|d| d.id);
-            return;
-        }
-
-        // 右键菜单。macOS 上 `⌃` 加单击也弹出这个菜单，这是系统约定。
-        let control_click = cfg!(target_os = "macos")
-            && button == MouseButton::Left
-            && self.pointer.modifiers.control_key();
-        if button == MouseButton::Right || control_click {
-            // 全屏查看的图上不提供右键菜单，被遮住的预览也不响应。
-            if self
-                .preview
-                .markdown
-                .diagram
-                .as_ref()
-                .is_some_and(|v| v.area.contains(x, y))
-            {
-                return;
-            }
-            if self.finish_property_picker() {
-                // 应用绘制标题栏时，顶栏空白处的右键弹出系统的窗口菜单；窗口系统不支持时没有菜单。
-                if self.window.controls && self.over_title_bar(x, y) {
-                    if self.panels.name_input.is_some()
-                        && !self.name_input_rect().is_some_and(|r| r.contains(x, y))
-                    {
-                        self.submit_name_input();
-                    }
-                    if let Some(window) = &self.window.handle {
-                        let zoom = f64::from(self.zoom());
-                        let at = winit::dpi::LogicalPosition::new(
-                            f64::from(x) * zoom,
-                            f64::from(y) * zoom,
-                        );
-                        window.show_window_menu(at);
-                    }
-                    return;
-                }
-                self.context_click(x, y);
-            }
+        if self.dispatch_non_left_mouse_down(button, x, y) {
             return;
         }
 
@@ -321,6 +213,134 @@ impl App {
         // 点击的目标由 `target_at` 决定（与悬停同一个顺序）；只有点击才有的规则写成前面的
         // 分支：快速打开面板开着时点其他位置关掉快速打开面板，正在输入名字时点其他位置
         // 先提交名字。
+        self.dispatch_mouse_target(target, x, y, native_click_count);
+    }
+
+    fn dispatch_non_left_mouse_down(&mut self, button: MouseButton, x: f32, y: f32) -> bool {
+        let l = self.layout;
+        if matches!(button, MouseButton::Back | MouseButton::Forward) {
+            if !self.settings.open && self.overlays.form_dialog.is_none() {
+                self.navigate(button == MouseButton::Forward);
+            }
+            return true;
+        }
+
+        // 点在标签上改名字的输入框以外：名字照输入的算。
+        if self.terminal.rename.is_some() && self.field_at(x, y) != Some(Focus::TerminalRename) {
+            self.finish_terminal_rename(true);
+        }
+
+        // 终端网格上的中键、右键：程序要了鼠标时上报给它（左键在下面按部件分发时处理）。
+        if matches!(button, MouseButton::Middle | MouseButton::Right)
+            && !self.settings.open
+            && self.overlays.form_dialog.is_none()
+            && self.terminal_view().contains(x, y)
+            && !self
+                .terminal_find_bar()
+                .is_some_and(|bar| bar.contains(x, y))
+            && self
+                .terminal
+                .tab()
+                .is_some_and(|t| plinth_pty::input::wants_mouse(t.modes))
+            && !self.pointer.modifiers.shift_key()
+        {
+            self.terminal_mouse_down(x, y, button);
+            return true;
+        }
+
+        // 中键在编辑区的文字上拖动时进行列选择，效果等同于 `⇧⌥` 拖动。
+        if button == MouseButton::Middle
+            && !self.settings.open
+            && self.overlays.form_dialog.is_none()
+            && !self.overlays.picker.open
+            && l.text.contains(x, y)
+            && self.active_shows_text()
+            && self.editor.active().is_some_and(|d| d.diff.is_none())
+        {
+            self.start_column_drag(x, y);
+            return true;
+        }
+        // 差异里可编辑一侧的文字上同样框出一列。
+        if button == MouseButton::Middle
+            && !self.settings.open
+            && self.overlays.form_dialog.is_none()
+            && !self.overlays.picker.open
+            && self.over_diff_editable(x, y)
+        {
+            self.start_diff_columns(x, y);
+            return true;
+        }
+
+        // 中键点终端的标签：关闭它，与编辑区的标签相同。
+        if button == MouseButton::Middle
+            && let Some(&(_, hit)) =
+                (self.hits.terminal.iter()).find(|(rect, _)| rect.contains(x, y))
+            && let crate::app::terminal::HeaderHit::Tab(index)
+            | crate::app::terminal::HeaderHit::Close(index) = hit
+        {
+            self.close_terminal_tab(index);
+            return true;
+        }
+
+        if button == MouseButton::Middle {
+            // 标签栏的位置取自上一帧的绘制：其间可能用快捷键关闭了标签，序号可能已不存在，
+            // 因此用 `get` 取文档。
+            self.pointer.close_pressed = self
+                .tab_at(x, y)
+                .and_then(|(index, _)| self.editor.documents.get(index))
+                .filter(|d| !d.is_pinned())
+                .map(|d| d.id);
+            return true;
+        }
+
+        // 右键菜单。macOS 上 `⌃` 加单击也弹出这个菜单，这是系统约定。
+        let control_click = cfg!(target_os = "macos")
+            && button == MouseButton::Left
+            && self.pointer.modifiers.control_key();
+        if button == MouseButton::Right || control_click {
+            // 全屏查看的图上不提供右键菜单，被遮住的预览也不响应。
+            if self
+                .preview
+                .markdown
+                .diagram
+                .as_ref()
+                .is_some_and(|v| v.area.contains(x, y))
+            {
+                return true;
+            }
+            if self.finish_property_picker() {
+                // 应用绘制标题栏时，顶栏空白处的右键弹出系统的窗口菜单；窗口系统不支持时没有菜单。
+                if self.window.controls && self.over_title_bar(x, y) {
+                    if self.panels.name_input.is_some()
+                        && !self.name_input_rect().is_some_and(|r| r.contains(x, y))
+                    {
+                        self.submit_name_input();
+                    }
+                    if let Some(window) = &self.window.handle {
+                        let zoom = f64::from(self.zoom());
+                        let at = winit::dpi::LogicalPosition::new(
+                            f64::from(x) * zoom,
+                            f64::from(y) * zoom,
+                        );
+                        window.show_window_menu(at);
+                    }
+                    return true;
+                }
+                self.context_click(x, y);
+            }
+            return true;
+        }
+
+        false
+    }
+
+    fn dispatch_mouse_target(
+        &mut self,
+        target: Target,
+        x: f32,
+        y: f32,
+        native_click_count: Option<u8>,
+    ) {
         match target {
             Target::Blocked | Target::None => {}
             Target::NoticeButton => self.run_notice_action(),

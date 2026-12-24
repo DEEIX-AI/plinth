@@ -328,6 +328,12 @@ impl App {
         if let Some(target) = self.tree_target_at(x, y) {
             return target;
         }
+        self.content_target_at(x, y)
+    }
+
+    /// 返回主编辑/预览区域内的命中目标（在顶栏、侧栏、终端及浮层判断之后调用）。
+    fn content_target_at(&self, x: f32, y: f32) -> Target {
+        let l = &self.layout;
         if let Some(target) = self.json_at(x, y) {
             return Target::Json(target);
         }
