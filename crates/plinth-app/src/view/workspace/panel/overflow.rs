@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use plinth_render::Color;
 
 use super::*;
+use crate::app::SidebarHover;
 use crate::app::{LabelCause, LabelView, ResultOverflow};
 use crate::view::workspace::{RowFocus, retracting_color};
 
@@ -112,7 +113,9 @@ pub(in crate::view) fn result_overflow(app: &App, frame: &mut Frame<'_>) -> Opti
         return None;
     }
     let index = match app.pointer.hover {
-        Hover::Result(i) | Hover::RowAction(i, _) => i,
+        Hover::Sidebar(SidebarHover::Result(i)) | Hover::Sidebar(SidebarHover::RowAction(i, _)) => {
+            i
+        }
         _ => return None,
     };
     let Some(&ResultRow::File(f)) = app.panels.global.rows().get(index) else {

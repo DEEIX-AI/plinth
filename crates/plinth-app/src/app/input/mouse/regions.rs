@@ -1,6 +1,7 @@
 //! 各区域的点击：全局搜索面板、设置浮层、快速打开、输入框、文件树、编辑区。
 
 use super::*;
+use crate::app::SidebarHover;
 use crate::layout::Setting;
 
 impl App {
@@ -668,9 +669,11 @@ impl App {
         }
 
         match self.panel_hover_at(x, y) {
-            Some(Hover::Panel(button)) => self.press_panel_button(button),
-            Some(Hover::RowAction(index, action)) => self.press_row_action(index, action),
-            Some(Hover::Result(index)) => {
+            Some(Hover::Sidebar(SidebarHover::Panel(button))) => self.press_panel_button(button),
+            Some(Hover::Sidebar(SidebarHover::RowAction(index, action))) => {
+                self.press_row_action(index, action)
+            }
+            Some(Hover::Sidebar(SidebarHover::Result(index))) => {
                 let double = self.click_count(x, y) == 2;
                 self.click_result(index, double);
             }

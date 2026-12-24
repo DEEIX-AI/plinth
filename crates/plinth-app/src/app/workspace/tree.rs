@@ -642,7 +642,9 @@ impl App {
             return;
         }
         let segment = match self.pointer.hover {
-            Hover::TreeRow(row) => self.tree_segment_at(row, self.pointer.mouse.0),
+            Hover::Sidebar(SidebarHover::TreeRow(row)) => {
+                self.tree_segment_at(row, self.pointer.mouse.0)
+            }
             _ => None,
         };
         if segment != self.panels.tree.hover_segment {
@@ -695,8 +697,10 @@ impl App {
     pub(crate) fn overflow_candidate(&self) -> Option<usize> {
         let idle = self.panels.sidebar.motion.is_none() && matches!(self.pointer.drag, Drag::None);
         // 拖动文件时没有悬停目标，放不下的名称同样要显示，才看得到、放得进那几级目录。
-        let pointing = matches!(self.pointer.hover, Hover::TreeRow(_) | Hover::Splitter)
-            || self.tree_dragging().is_some_and(|drag| drag.active);
+        let pointing = matches!(
+            self.pointer.hover,
+            Hover::Sidebar(SidebarHover::TreeRow(_)) | Hover::Editor(EditorHover::Splitter)
+        ) || self.tree_dragging().is_some_and(|drag| drag.active);
         let (_, y) = self.pointer.mouse;
         let tree = self.layout.tree;
 

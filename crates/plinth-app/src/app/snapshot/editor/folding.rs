@@ -57,7 +57,7 @@ fn folding_from_keys_the_gutter_and_the_dots() {
     assert_eq!(line, 3);
     let (x, y) = (chip.x + chip.w / 2.0, chip.y + chip.h / 2.0);
     app.on_mouse_move(x, y);
-    assert_eq!(app.pointer.hover, Hover::Folded(3));
+    assert_eq!(app.pointer.hover, Hover::Editor(EditorHover::Folded(3)));
     click(&mut app, (x, y));
     assert!(folded(&app).is_empty());
 
@@ -69,7 +69,7 @@ fn folding_from_keys_the_gutter_and_the_dots() {
     let arrow = column.x - app.layout.gutter.x + column.w / 2.0;
     let at = gutter_point(&app, 2, arrow);
     app.on_mouse_move(at.0, at.1);
-    assert_eq!(app.pointer.hover, Hover::Gutter);
+    assert_eq!(app.pointer.hover, Hover::Editor(EditorHover::Gutter));
     click(&mut app, at);
     assert_eq!(folded(&app), [(2, 66)]);
     click(&mut app, at);

@@ -16,6 +16,7 @@ use plinth_i18n::t;
 use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::app::SidebarHover;
 use crate::app::animation::{Card, dialog_curve, reveal};
 use crate::app::file_icons::{FileIcon, IconTarget};
 use crate::app::workspace::tab_names::{tab_folder, tab_icon_name};
@@ -344,7 +345,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 范围之外时需要清除悬停状态。
     let (x, y) = app.mouse();
     if app.panels.tree.overflow.is_none()
-        && matches!(app.pointer.hover, Hover::TreeRow(_))
+        && matches!(app.pointer.hover, Hover::Sidebar(SidebarHover::TreeRow(_)))
         && !layout.tree.contains(x, y)
     {
         app.set_hover(Hover::None);

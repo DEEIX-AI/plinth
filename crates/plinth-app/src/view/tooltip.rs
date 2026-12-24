@@ -5,6 +5,10 @@ use plinth_render::{Color, FontKind, Frame, Rect};
 
 use super::{App, Hover, Palette, TOOLTIP_DELAY, TOOLTIP_MAX_WIDTH, ui_text_small};
 use crate::app::animation::LinkTooltip;
+use crate::app::{
+    ChromeHover, EditorHover, MarkdownHover, OverlayHover, PreviewHover, SidebarHover, StatusHover,
+    TerminalHover,
+};
 use crate::layout::SearchParts;
 
 /// 鼠标在按钮上停留满 `TOOLTIP_DELAY`（500 毫秒）才显示，避免鼠标扫过时闪现。提示位于按钮
@@ -28,7 +32,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
     let (button, label): (Rect, String) = match panel_tooltip(app) {
         Some(tip) => tip,
         None => match app.pointer.hover {
-            Hover::Search(crate::layout::SearchButton::Expand) => (
+            Hover::Editor(EditorHover::Search(crate::layout::SearchButton::Expand)) => (
                 SearchParts::new(app.layout.search).rect(crate::layout::SearchButton::Expand),
                 if app.bars.find.replace_open {
                     t!("workspace-tip-hide-replace")
@@ -37,11 +41,11 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 }
                 .to_owned(),
             ),
-            Hover::Search(button) => (
+            Hover::Editor(EditorHover::Search(button)) => (
                 SearchParts::new(app.layout.search).rect(button),
                 button.label(),
             ),
-            Hover::TreeTool(tool) => match app
+            Hover::Sidebar(SidebarHover::TreeTool(tool)) => match app
                 .hits
                 .sidebar_header
                 .rect_of(&crate::app::hits::SidebarHeaderHit::Tool(tool))
@@ -49,7 +53,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 Some(button) => (button, tool.label().to_owned()),
                 None => return,
             },
-            Hover::TreeMore => match app
+            Hover::Sidebar(SidebarHover::TreeMore) => match app
                 .hits
                 .sidebar_header
                 .rect_of(&crate::app::hits::SidebarHeaderHit::More)
@@ -57,7 +61,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 Some(button) => (button, t!("workspace-tip-more").to_owned()),
                 None => return,
             },
-            Hover::TreeRowAction(row, action) => {
+            Hover::Sidebar(SidebarHover::TreeRowAction(row, action)) => {
                 match app.hits.tree_row_actions.rect_of(&(row, action)) {
                     Some(button) => {
                         let label = match action {
@@ -71,7 +75,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                     None => return,
                 }
             }
-            Hover::CloudBadge(_) => {
+            Hover::Sidebar(SidebarHover::CloudBadge(_)) => {
                 let (x, y) = app.mouse();
                 let Some(badge) = app.hits.cloud_badges.hit_rect_at(x, y) else {
                     return;
@@ -81,11 +85,11 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 };
                 (badge, status.label().to_owned())
             }
-            Hover::AppMenuButton => (
+            Hover::Chrome(ChromeHover::AppMenuButton) => (
                 app.layout.app_menu_button,
                 t!("workspace-tip-menu").to_owned(),
             ),
-            Hover::SidebarButton => {
+            Hover::Chrome(ChromeHover::SidebarButton) => {
                 let label = if app.sidebar_open() || app.panels.sidebar.peek {
                     t!("workspace-tip-collapse")
                 } else {
@@ -93,7 +97,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 };
                 (app.layout.sidebar_button, label.to_owned())
             }
-            Hover::WorkspaceHistory(step) => (
+            Hover::Chrome(ChromeHover::WorkspaceHistory(step)) => (
                 app.hits
                     .top_bar
                     .rect_of(&crate::app::hits::TopBarHit::History(step))
@@ -104,8 +108,10 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 }
                 .to_owned(),
             ),
-            Hover::Browser => (app.layout.browser, t!("preview-browser-open").to_owned()),
-            Hover::TerminalButton => {
+            Hover::Chrome(ChromeHover::Browser) => {
+                (app.layout.browser, t!("preview-browser-open").to_owned())
+            }
+            Hover::Chrome(ChromeHover::TerminalButton) => {
                 let label = if app.terminal.open {
                     t!("workspace-tip-terminal-hide")
                 } else {
@@ -113,7 +119,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 };
                 (app.layout.terminal_button, label.to_owned())
             }
-            Hover::Preview(mode) => {
+            Hover::Chrome(ChromeHover::Preview(mode)) => {
                 use plinth_editor::PreviewMode::*;
                 let [source, split, preview] = crate::layout::preview_segments(app.layout.preview);
                 match mode {
@@ -129,7 +135,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                     Preview => (preview, t!("preview-mode-preview").to_owned()),
                 }
             }
-            Hover::SelectionTool(tool) => {
+            Hover::Markdown(MarkdownHover::SelectionTool(tool)) => {
                 let Some(rect) = app
                     .hits
                     .selection_bar
@@ -141,7 +147,8 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
             }
             // Markdown 预览中的链接：提示地址，脚注的编号提示脚注的内容；可编辑的预览中另起一行
             // 说明怎样打开。
-            Hover::MarkdownLink(i) | Hover::MarkdownLinkText(i)
+            Hover::Markdown(MarkdownHover::Link(i))
+            | Hover::Markdown(MarkdownHover::LinkText(i))
                 if !app.markdown_link_is_control(i) =>
             {
                 let Some((rect, url)) = app.hits.markdown_links.get(i) else {
@@ -187,14 +194,14 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                     "Ctrl"
                 };
                 match app.pointer.hover {
-                    Hover::MarkdownLinkText(_) => {
+                    Hover::Markdown(MarkdownHover::LinkText(_)) => {
                         let hint = t!("preview-markdown-link-hint", key = key);
                         (*rect, format!("{text}\n{hint}"))
                     }
                     _ => (*rect, text),
                 }
             }
-            Hover::MarkdownLink(i)
+            Hover::Markdown(MarkdownHover::Link(i))
                 if app
                     .hits
                     .markdown_links
@@ -204,7 +211,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 let (rect, _) = &app.hits.markdown_links[i];
                 (*rect, t!("preview-code-copy").to_owned())
             }
-            Hover::MarkdownLink(i) => {
+            Hover::Markdown(MarkdownHover::Link(i)) => {
                 use plinth_preview::markdown::properties::control::{
                     NestedAction, PropertyControl, RowAction,
                 };
@@ -238,7 +245,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 };
                 (*rect, label.to_owned())
             }
-            Hover::SourceButton(button) => {
+            Hover::Markdown(MarkdownHover::SourceButton(button)) => {
                 let Some((rect, label)) = app.source_button_tooltip_rect(button) else {
                     return;
                 };
@@ -591,14 +598,14 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::app::{DiffTarget, OutlineTarget, ResultRow};
     use crate::layout::{PanelButton, PanelTool, RowAction, SearchButton};
     match app.pointer.hover {
-        Hover::Start(action @ crate::app::StartAction::Update(_)) => {
+        Hover::Overlay(OverlayHover::Start(action @ crate::app::StartAction::Update(_))) => {
             let rect = app.hits.start.rect_of(&action)?;
             Some((rect, super::status::update_tooltip(app)?))
         }
-        Hover::NotebookNav(target) => notebook_nav_tooltip(app, target),
-        Hover::TerminalHeader(hit) => terminal_header_tooltip(app, hit),
-        Hover::Status(item) => status_tooltip(app, item),
-        Hover::Outline(OutlineTarget::Pin) => {
+        Hover::Sidebar(SidebarHover::NotebookNav(target)) => notebook_nav_tooltip(app, target),
+        Hover::Terminal(TerminalHover::Header(hit)) => terminal_header_tooltip(app, hit),
+        Hover::Status(StatusHover::Item(item)) => status_tooltip(app, item),
+        Hover::Sidebar(SidebarHover::Outline(OutlineTarget::Pin)) => {
             let rect = app.hits.outline.rect_of(&OutlineTarget::Pin)?;
             let label = if app.panels.outline.pinned {
                 t!("workspace-doc-outline-unpin")
@@ -607,7 +614,7 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label.to_owned()))
         }
-        Hover::Diff(target) => {
+        Hover::Preview(PreviewHover::Diff(target)) => {
             let rect = app.hits.diff.rect_of(&target)?;
             let label = match target {
                 DiffTarget::Later(_) | DiffTarget::Resolve(..) => return None,
@@ -624,14 +631,16 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label.to_owned()))
         }
-        Hover::TabList => Some((app.tabs.list?, t!("workspace-tip-all-tabs").to_owned())),
-        Hover::NewTab => (app.tabs.new_tab.w > 0.0).then(|| {
+        Hover::Chrome(ChromeHover::TabList) => {
+            Some((app.tabs.list?, t!("workspace-tip-all-tabs").to_owned()))
+        }
+        Hover::Chrome(ChromeHover::NewTab) => (app.tabs.new_tab.w > 0.0).then(|| {
             (
                 app.tabs.new_tab,
                 t!("workspace-notebook-new-tab").to_owned(),
             )
         }),
-        Hover::DocAction(button) => {
+        Hover::Chrome(ChromeHover::DocAction(button)) => {
             use crate::app::workspace::doc_chrome::DocActionButton;
             match button {
                 #[cfg(not(target_arch = "wasm32"))]
@@ -650,11 +659,11 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
                 }),
             }
         }
-        Hover::ViewTab(view) => {
+        Hover::Sidebar(SidebarHover::ViewTab(view)) => {
             let rect = app.sidebar_tabs().into_iter().find(|(_, v)| *v == view)?.0;
             Some((rect, view.label()))
         }
-        Hover::Panel(PanelButton::Tool(tool)) => {
+        Hover::Sidebar(SidebarHover::Panel(PanelButton::Tool(tool))) => {
             let parts = app.panel_parts();
             let rect = parts.tools.iter().find(|(_, t)| *t == tool)?.0;
             let label = match tool {
@@ -667,7 +676,7 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label.to_owned()))
         }
-        Hover::Panel(PanelButton::Expand) => {
+        Hover::Sidebar(SidebarHover::Panel(PanelButton::Expand)) => {
             let label = if app.panels.global.replace_open {
                 t!("workspace-tip-hide-replace")
             } else {
@@ -675,12 +684,12 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((app.panel_parts().expand, label.to_owned()))
         }
-        Hover::Panel(
+        Hover::Sidebar(SidebarHover::Panel(
             button @ (PanelButton::Case
             | PanelButton::Word
             | PanelButton::Regex
             | PanelButton::ReplaceAll),
-        ) => {
+        )) => {
             let parts = app.panel_parts();
             let (rect, same) = match button {
                 PanelButton::Case => (parts.case_toggle, SearchButton::Case),
@@ -690,11 +699,11 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, same.label()))
         }
-        Hover::Panel(PanelButton::Ignored) => Some((
+        Hover::Sidebar(SidebarHover::Panel(PanelButton::Ignored)) => Some((
             app.panel_parts().ignored_toggle,
             t!("workspace-search-include-ignored").to_owned(),
         )),
-        Hover::Panel(PanelButton::Details) => {
+        Hover::Sidebar(SidebarHover::Panel(PanelButton::Details)) => {
             let label = if app.panels.global.details_open {
                 t!("workspace-search-hide-filters")
             } else {
@@ -702,7 +711,7 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((app.panel_parts().details, label.to_owned()))
         }
-        Hover::RowAction(index, action) => {
+        Hover::Sidebar(SidebarHover::RowAction(index, action)) => {
             let (replace, dismiss) = app.result_actions(index);
             let is_file = matches!(
                 app.panels.global.rows().get(index),

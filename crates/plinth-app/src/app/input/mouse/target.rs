@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::input::{HeaderAction, HeaderHit};
+use crate::app::{ChromeHover, SidebarHover};
 
 impl App {
     /// 在重排之前取原来的命中。保留期间，新移到指针下方的按钮不能抢走悬停和点击。
@@ -25,21 +26,21 @@ impl App {
             return;
         }
         let action = match self.hover_at(x, y) {
-            Hover::NewTab => Some(HeaderAction::NewTab),
-            Hover::TabList if right => Some(HeaderAction::TabList),
-            Hover::Preview(mode) if right => self
+            Hover::Chrome(ChromeHover::NewTab) => Some(HeaderAction::NewTab),
+            Hover::Chrome(ChromeHover::TabList) if right => Some(HeaderAction::TabList),
+            Hover::Chrome(ChromeHover::Preview(mode)) if right => self
                 .editor
                 .active()
                 .map(|doc| HeaderAction::Preview(doc.id, mode)),
-            Hover::DocAction(button) if right => self
+            Hover::Chrome(ChromeHover::DocAction(button)) if right => self
                 .editor
                 .active()
                 .map(|doc| HeaderAction::DocAction(doc.id, button)),
-            Hover::Browser if right => self
+            Hover::Chrome(ChromeHover::Browser) if right => self
                 .editor
                 .active()
                 .map(|doc| HeaderAction::Browser(doc.id)),
-            Hover::Tab(i, close) if left => {
+            Hover::Chrome(ChromeHover::Tab(i, close)) if left => {
                 self.editor.documents.get(i).map(|doc| HeaderAction::Tab {
                     index: i,
                     id: doc.id,
@@ -535,7 +536,7 @@ impl App {
                     .outline
                     .at(x, y)
                     .copied()
-                    .map_or(Hover::None, Hover::Outline),
+                    .map_or(Hover::None, |t| Hover::Sidebar(SidebarHover::Outline(t))),
             );
         }
 
@@ -547,14 +548,14 @@ impl App {
         }
 
         if let Some(view) = hit(&self.sidebar_tabs(), x, y) {
-            return Some(Hover::ViewTab(view));
+            return Some(Hover::Sidebar(SidebarHover::ViewTab(view)));
         }
         if let Some(target) = self.notebook_sidebar_at(x, y) {
-            return Some(Hover::NotebookNav(target));
+            return Some(Hover::Sidebar(SidebarHover::NotebookNav(target)));
         }
         // 第二行的项目和分支，三个视图都一样。
         if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::Project) {
-            return Some(Hover::ProjectName);
+            return Some(Hover::Sidebar(SidebarHover::ProjectName));
         }
 
         // 面板只负责顶栏以下、分隔条以左的区域；侧栏开关和分隔条由后面的判断处理。写全名的结果行
@@ -573,22 +574,22 @@ impl App {
         let g = &self.panels.global;
 
         if let Some(button) = parts.button_at(x, y, g.replace_open) {
-            return Some(Hover::Panel(button));
+            return Some(Hover::Sidebar(SidebarHover::Panel(button)));
         }
 
         if parts.results.contains(x, y) || (over_overflow && self.in_result_overflow(x, y)) {
             let index = self.result_row_at(y)?;
             if self.notebook_sidebar() && !g.replace_open {
-                return Some(Hover::Result(index));
+                return Some(Hover::Sidebar(SidebarHover::Result(index)));
             }
             let (replace, dismiss) = self.result_actions(index);
 
             return Some(if dismiss.contains(x, y) {
-                Hover::RowAction(index, RowAction::Dismiss)
+                Hover::Sidebar(SidebarHover::RowAction(index, RowAction::Dismiss))
             } else if replace.is_some_and(|r| r.contains(x, y)) {
-                Hover::RowAction(index, RowAction::Replace)
+                Hover::Sidebar(SidebarHover::RowAction(index, RowAction::Replace))
             } else {
-                Hover::Result(index)
+                Hover::Sidebar(SidebarHover::Result(index))
             });
         }
 

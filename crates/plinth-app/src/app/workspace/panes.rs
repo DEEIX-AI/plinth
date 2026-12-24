@@ -731,7 +731,7 @@ impl App {
     pub(crate) fn active_pane_divider(&self) -> Option<usize> {
         match (self.pointer.hover, &self.pointer.drag) {
             (_, Drag::PaneDivider { index }) => Some(*index),
-            (Hover::PaneDivider(index), _) => Some(index),
+            (Hover::Editor(EditorHover::PaneDivider(index)), _) => Some(index),
             _ => None,
         }
     }

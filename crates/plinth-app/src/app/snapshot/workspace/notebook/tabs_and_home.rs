@@ -584,7 +584,7 @@ fn collapsed_header_keeps_new_tab_still_on_hover() {
         paint(&mut app);
         assert_eq!(app.tabs.new_tab, plus, "pointer x={x}");
         if plus.contains(x, y) {
-            assert_eq!(app.pointer.hover, Hover::NewTab);
+            assert_eq!(app.pointer.hover, Hover::Chrome(ChromeHover::NewTab));
         }
     }
     press(&mut app, plus);
@@ -827,8 +827,8 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     assert!(back.w > 0.0);
     assert!(back.y < crate::theme::TOP_BAR_END);
 
-    // Moving cursor away from sidebar_button retracts immediately even if hover was previously Hover::SidebarButton.
-    app.set_hover(Hover::SidebarButton);
+    // Moving cursor away from sidebar_button retracts immediately even if hover was previously Hover::Chrome(ChromeHover::SidebarButton).
+    app.set_hover(Hover::Chrome(ChromeHover::SidebarButton));
     app.on_mouse_move(420.0, 200.0);
     assert_eq!(app.layout.sidebar_button.w, 0.0);
     paint(&mut app);

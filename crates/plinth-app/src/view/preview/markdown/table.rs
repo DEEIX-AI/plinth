@@ -4,6 +4,7 @@ use plinth_render::rounded_outline;
 use plinth_richtext::overlay::{ControlHandle, TableControl};
 
 use super::*;
+use crate::app::MarkdownHover;
 use crate::app::preview::markdown::TableHover;
 use crate::app::preview::markdown::table::{
     col_boundaries, col_pill_rect, col_plus_rect, corner_button_rect, row_boundaries,
@@ -426,7 +427,9 @@ pub(super) fn draw_table_col_resize_guide(app: &App, frame: &mut Frame<'_>, area
     let (block, col, dragging) = if let Some(drag) = app.preview.markdown.table_col_resize.as_ref()
     {
         (drag.block, drag.col, true)
-    } else if let crate::app::Hover::TableColResize(block, col) = app.pointer.hover {
+    } else if let crate::app::Hover::Markdown(MarkdownHover::TableColResize(block, col)) =
+        app.pointer.hover
+    {
         (block, col, false)
     } else {
         return;

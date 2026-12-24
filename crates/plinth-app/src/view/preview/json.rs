@@ -6,6 +6,7 @@ use plinth_render::{Stroke, rounded_outline};
 use plinth_syntax::TokenKind;
 use std::borrow::Cow;
 
+use crate::app::PreviewHover;
 use crate::app::preview::json::{JsonView, Layout, ROW_H, Target};
 use crate::view::{App, Color, FontKind, Frame, Hover, Palette, Rect, ellipsize};
 
@@ -213,7 +214,7 @@ fn draw_card(
         let baseline = y + (ROW_H / 2.0 + 4.0) * z;
         if let Some(child) = row.child {
             let hit = Target::Toggle { card: id, row: i };
-            if hover == Hover::Json(hit) {
+            if hover == Hover::Preview(PreviewHover::Json(hit)) {
                 frame.rect_clipped(r.inset(z, z), p.hover_fill(), radius * 0.7, clip);
             }
             hits.push((row_clip, hit));
@@ -301,7 +302,7 @@ fn toolbar(
             break;
         }
         if let Some(action) = action {
-            if hover == Hover::Json(action) {
+            if hover == Hover::Preview(PreviewHover::Json(action)) {
                 frame.rect_clipped(button, p.hover_fill(), 5.0, bar);
             }
             hits.push((button, action));

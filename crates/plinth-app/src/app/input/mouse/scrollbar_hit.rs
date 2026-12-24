@@ -1,6 +1,7 @@
 //! 各类滚动条的命中范围、滑块抓取偏移计算及激活状态判断。
 
 use super::*;
+use crate::app::EditorHover;
 use crate::app::diff::DIFF_HSCROLL;
 
 /// 计算在滑块范围 `[start, start + len)` 内点击 `pos` 时的抓取偏移；落在滑块外时取滑块中点。
@@ -156,7 +157,7 @@ impl App {
 
     /// 滚动条滑块是否以加深的颜色绘制：鼠标位于滑块上，或正在拖动滑块。
     pub(crate) fn scrollbar_active(&self, bar: Scrollbar) -> bool {
-        self.pointer.hover == Hover::Scrollbar(bar)
+        self.pointer.hover == Hover::Editor(EditorHover::Scrollbar(bar))
             || matches!(self.pointer.drag, Drag::Scrollbar { bar: dragged, .. } if dragged == bar)
     }
 

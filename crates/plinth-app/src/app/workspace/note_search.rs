@@ -719,7 +719,7 @@ impl App {
     pub(crate) fn notebook_search_selection(&self) -> usize {
         let picker = &self.overlays.picker;
         match self.pointer.hover {
-            Hover::PickerRow(i)
+            Hover::Overlay(OverlayHover::PickerRow(i))
                 if picker
                     .notebook
                     .as_ref()

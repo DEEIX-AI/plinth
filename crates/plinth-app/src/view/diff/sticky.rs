@@ -9,6 +9,7 @@ use crate::app::{StickyRow, place_sticky_rows, sticky_limit};
 use crate::theme::SCROLLBAR_HIT;
 
 use super::super::editor::{draw_pinned_rows, draw_pinned_shadow, pinned_height};
+use crate::app::PreviewHover;
 
 /// 绘制固定在顶部的行，并把它们的可点击区域追加到 `hits` 末尾。
 ///
@@ -159,8 +160,9 @@ fn draw_side(
     let tab_width = app.editor.tab_width;
     let origin_x = pane.text.x + DIFF_TEXT_PAD - scroll_x;
     let (mut chars, mut tokens, mut number) = (Vec::new(), Vec::new(), String::new());
-    let hovered =
-        |row: &StickyRow| app.pointer.hover == Hover::Diff(DiffTarget::Sticky(side, row.line));
+    let hovered = |row: &StickyRow| {
+        app.pointer.hover == Hover::Preview(PreviewHover::Diff(DiffTarget::Sticky(side, row.line)))
+    };
     draw_pinned_rows(
         app,
         frame,

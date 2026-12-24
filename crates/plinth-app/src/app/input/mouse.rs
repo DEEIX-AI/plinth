@@ -6,6 +6,7 @@
 mod click;
 mod cursor;
 mod drag;
+pub(in crate::app) mod hover;
 pub(in crate::app) mod hover_tools;
 mod regions;
 mod scrollbar_hit;

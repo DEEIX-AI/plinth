@@ -755,7 +755,7 @@ impl App {
     fn clean_editor_scroll_snapshot(&mut self, scale: f32) -> Option<TextScrollSnapshot> {
         let clean_ui = self.clean_scroll_chrome()
             && !self.markdown_focus()
-            && self.pointer.hover != Hover::Gutter
+            && self.pointer.hover != Hover::Editor(EditorHover::Gutter)
             && self.text_content_w == 0.0
             && self.sticky_rows().is_empty();
         if !clean_ui {
@@ -793,7 +793,7 @@ impl App {
         if !area.contains(mx, my) {
             return true;
         }
-        let image_passive = self.pointer.hover == Hover::MarkdownImage
+        let image_passive = self.pointer.hover == Hover::Markdown(MarkdownHover::Image)
             && self.preview.markdown.image_hover.is_none();
         if self.pointer.hover != Hover::None && !image_passive {
             return false;
@@ -861,7 +861,7 @@ impl App {
         let window_area = self.layout.window;
         let blink_visible = self.blink.visible;
         let editor_focused = self.window.focused && self.focus == Focus::Editor;
-        let hover = if self.pointer.hover == Hover::MarkdownImage
+        let hover = if self.pointer.hover == Hover::Markdown(MarkdownHover::Image)
             && self.preview.markdown.image_hover.is_none()
         {
             Hover::None

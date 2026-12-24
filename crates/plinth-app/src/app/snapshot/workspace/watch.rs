@@ -161,7 +161,7 @@ fn conflicts_wait_for_the_user_to_pick_a_side() {
     app.on_mouse_move(compare.x + 4.0, compare.y + 4.0);
     assert_eq!(
         app.pointer.hover,
-        Hover::ConflictButton(ConflictAction::Compare)
+        Hover::Chrome(ChromeHover::ConflictButton(ConflictAction::Compare))
     );
     app.on_mouse_down(MouseButton::Left);
     let diff = app.editor.active().unwrap();

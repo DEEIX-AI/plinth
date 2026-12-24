@@ -1,6 +1,7 @@
 //! 粘滞滚动：固定在编辑区顶部的若干行。
 
 use super::*;
+use crate::app::EditorHover;
 use crate::app::StickyRow;
 
 /// 绘制固定在编辑区顶部的行：覆盖在已滚出上方的代码之上，行号仍然显示，下沿的淡阴影把
@@ -37,7 +38,8 @@ pub(super) fn draw_sticky(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     let mut chars: Vec<char> = Vec::with_capacity(256);
     let mut tokens = Vec::with_capacity(32);
 
-    let hovered = |row: &StickyRow| app.pointer.hover == Hover::Sticky(row.depth);
+    let hovered =
+        |row: &StickyRow| app.pointer.hover == Hover::Editor(EditorHover::Sticky(row.depth));
     draw_pinned_shadow(app, frame, area, &rows);
     draw_pinned_rows(app, frame, area, &rows, hovered, |frame, i, baseline| {
         let row = rows[i];

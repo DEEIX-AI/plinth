@@ -13,6 +13,7 @@ use plinth_i18n::t;
 use plinth_syntax::{LineState, TokenKind, detect, highlight_line};
 
 use super::*;
+use crate::app::OverlayHover;
 use crate::app::editor::places::{Place, Places, PlacesKind};
 use crate::app::{Focus, PICKER_ICON_X, PICKER_ROW, PICKER_TEXT_X, PlacesGhost};
 use crate::layout::PickerParts;
@@ -50,7 +51,7 @@ impl<'a> PlacesView<'a> {
             hits: &app.overlays.picker.hits,
             selected: app.overlays.picker.selected,
             hovered: match app.pointer.hover {
-                Hover::PickerRow(i) => Some(i),
+                Hover::Overlay(OverlayHover::PickerRow(i)) => Some(i),
                 _ => None,
             },
             scroll: app.overlays.picker.scroll,

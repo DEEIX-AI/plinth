@@ -3,6 +3,7 @@
 use plinth_i18n::t;
 
 use super::*;
+use crate::app::OverlayHover;
 
 /// 绘制编辑区不显示文本时的说明页：正中是描边的文档图标、一句原因和可用的操作按钮。
 ///
@@ -115,7 +116,11 @@ fn draw_page(
         } else {
             &p.controls().secondary
         };
-        let pair = states.resolve(true, app.pointer.hover == Hover::Placeholder(action), false);
+        let pair = states.resolve(
+            true,
+            app.pointer.hover == Hover::Overlay(OverlayHover::Placeholder(action)),
+            false,
+        );
         frame.rect_clipped(rect, pair.background, RADIUS_ROW, editor);
         ui_text_small(
             frame,

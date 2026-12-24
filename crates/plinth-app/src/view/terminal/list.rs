@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::MenuButton;
+use crate::app::TerminalHover;
 use crate::app::terminal::strip::LIST_GAP;
 use crate::theme::TREE_ROW;
 
@@ -108,7 +109,7 @@ fn draw_new(
     );
     let hovered = matches!(
         app.pointer.hover,
-        Hover::TerminalHeader(HeaderHit::New | HeaderHit::ShellMenu)
+        Hover::Terminal(TerminalHover::Header(HeaderHit::New | HeaderHit::ShellMenu))
     );
     let open = app.overlays.menu_button == Some(MenuButton::TerminalShells);
     if hovered || open {
@@ -175,7 +176,7 @@ fn draw_row(
     let p = &app.palette;
     let tab = &app.terminal.tabs[i];
     let active = i == app.terminal.active;
-    let hovered = matches!(app.pointer.hover, Hover::TerminalHeader(HeaderHit::Tab(j) | HeaderHit::Close(j)) if i == j);
+    let hovered = matches!(app.pointer.hover, Hover::Terminal(TerminalHover::Header(HeaderHit::Tab(j) | HeaderHit::Close(j))) if i == j);
     let pair = p.controls().tab.resolve(active, hovered);
     if active || hovered {
         frame.rect_clipped(row, pair.background, RADIUS_ROW, clip);
@@ -240,7 +241,8 @@ fn draw_row(
                 BUTTON_SMALL,
                 BUTTON_SMALL,
             );
-            let on = app.pointer.hover == Hover::TerminalHeader(HeaderHit::Close(i));
+            let on =
+                app.pointer.hover == Hover::Terminal(TerminalHover::Header(HeaderHit::Close(i)));
             workspace::top_bar::draw_tab_close(
                 frame,
                 p,

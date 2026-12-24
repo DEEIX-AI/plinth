@@ -9,6 +9,7 @@ use plinth_preview::markdown::properties::Kind;
 use plinth_render::{Stroke, rounded_outline};
 
 use super::draw_floating_bar;
+use crate::app::PreviewHover;
 use crate::app::preview::base::{BasePopover, Target};
 use crate::app::{App, Focus, Hover};
 use crate::layout::{SEGMENT_H, SEGMENT_SPACING};
@@ -297,7 +298,10 @@ fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
                 search_rect.h,
             );
             let (cx, cy) = center(clear_rect);
-            let hovered = matches!(hover, Hover::Base(Target::SearchClear));
+            let hovered = matches!(
+                hover,
+                Hover::Preview(PreviewHover::Base(Target::SearchClear))
+            );
             let c = if hovered { p.text } else { p.text_dim };
             frame.stroke(
                 &[
@@ -393,7 +397,8 @@ fn draw_toolbar_view_tabs(
         segment_track(frame, p, track, p.editor_bg, active_slot, tabs_clip);
         for &(idx, name, rect) in &tab_rects {
             let active = idx == spec.active_idx;
-            let hovered = matches!(hover, Hover::Base(Target::ViewTab(i)) if i == idx);
+            let hovered =
+                matches!(hover, Hover::Preview(PreviewHover::Base(Target::ViewTab(i))) if i == idx);
             if !active && hovered {
                 frame.rect_clipped(
                     rect,
@@ -430,7 +435,7 @@ fn draw_toolbar_view_tabs(
                 spec.add_btn_w,
                 spec.add_btn_w,
             );
-            let add_hover = matches!(hover, Hover::Base(Target::AddView));
+            let add_hover = matches!(hover, Hover::Preview(PreviewHover::Base(Target::AddView)));
             if add_hover {
                 frame.rect_clipped(add_rect, p.hover_fill(), RADIUS_ROW, tabs_clip);
             }
@@ -494,7 +499,10 @@ fn draw_toolbar_action_buttons(
 
     let filter_open = matches!(app.preview.base.popover, BasePopover::Filter(_));
     let filter_active = filter_open || spec.active_filter_count > 0;
-    let filter_hover = matches!(hover, Hover::Base(Target::FilterButton));
+    let filter_hover = matches!(
+        hover,
+        Hover::Preview(PreviewHover::Base(Target::FilterButton))
+    );
     let filter_colors =
         p.controls()
             .filter_button(filter_active)
@@ -512,7 +520,10 @@ fn draw_toolbar_action_buttons(
     hits.push((spec.filter_rect, Target::FilterButton));
 
     let props_open = matches!(app.preview.base.popover, BasePopover::Properties(_));
-    let props_hover = matches!(hover, Hover::Base(Target::PropertiesButton));
+    let props_hover = matches!(
+        hover,
+        Hover::Preview(PreviewHover::Base(Target::PropertiesButton))
+    );
     let props_colors = p
         .controls()
         .filter_button(props_open)
@@ -535,7 +546,10 @@ fn draw_toolbar_action_buttons(
         .evaluated
         .as_ref()
         .is_some_and(|e| e.active_group.is_some());
-    let group_hover = matches!(hover, Hover::Base(Target::GroupButton));
+    let group_hover = matches!(
+        hover,
+        Hover::Preview(PreviewHover::Base(Target::GroupButton))
+    );
     let group_colors = p
         .controls()
         .filter_button(grouped)
@@ -552,7 +566,7 @@ fn draw_toolbar_action_buttons(
     );
     hits.push((spec.group_rect, Target::GroupButton));
 
-    let new_hover = matches!(hover, Hover::Base(Target::NewNote));
+    let new_hover = matches!(hover, Hover::Preview(PreviewHover::Base(Target::NewNote)));
     let new_colors = p.controls().primary.resolve(true, new_hover, false);
     frame.rect_clipped(spec.new_rect, new_colors.background, RADIUS_ROW, bar);
     ui_text_small(
@@ -680,7 +694,7 @@ fn draw_list(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &EvaluatedV
             if line.bottom() > body.y && line.y < body.bottom() {
                 let row_hover = matches!(
                     hover,
-                    Hover::Base(Target::NoteLink(r)) if r == row.record_index
+                    Hover::Preview(PreviewHover::Base(Target::NoteLink(r))) if r == row.record_index
                 );
                 if row_hover {
                     frame.rect_clipped(line, p.hover_fill(), RADIUS_ROW, body);
@@ -808,7 +822,7 @@ pub(super) fn draw_group_header(
     let p = &app.palette;
     let hovered = matches!(
         app.pointer.hover,
-        Hover::Base(Target::GroupToggle(idx)) if idx == group_idx
+        Hover::Preview(PreviewHover::Base(Target::GroupToggle(idx))) if idx == group_idx
     );
     if hovered {
         frame.rect_clipped(row, p.hover_fill(), RADIUS_ROW, clip);
@@ -881,7 +895,7 @@ pub(super) fn draw_cell_content(
     ) {
         let hovered = matches!(
             app.pointer.hover,
-            Hover::Base(Target::NoteLink(r)) if r == record_index
+            Hover::Preview(PreviewHover::Base(Target::NoteLink(r))) if r == record_index
         );
         let color = if hovered { p.accent } else { p.text };
         let fitted = ellipsize(frame, text, app.fonts.ui, (cell.w - 20.0).max(0.0));
@@ -908,7 +922,7 @@ pub(super) fn draw_cell_content(
     let hovered = is_note
         && matches!(
             app.pointer.hover,
-            Hover::Base(Target::CellEdit(r, c)) if r == record_index && c == col_index
+            Hover::Preview(PreviewHover::Base(Target::CellEdit(r, c))) if r == record_index && c == col_index
         );
     if hovered {
         frame.rect_clipped(cell.inset(1.0, 1.0), p.hover_fill(), 4.0, cell_clip);
@@ -1098,7 +1112,7 @@ fn draw_active_cell_edit(
             let r = Rect::new(pop.x + 4.0, ry, pop.w - 8.0, row_h);
             let hovered = matches!(
                 app.pointer.hover,
-                Hover::Base(Target::ChoiceOption(idx)) if idx == i
+                Hover::Preview(PreviewHover::Base(Target::ChoiceOption(idx))) if idx == i
             );
             if hovered {
                 frame.rect_clipped(r, p.hover_fill(), RADIUS_ROW, pop);

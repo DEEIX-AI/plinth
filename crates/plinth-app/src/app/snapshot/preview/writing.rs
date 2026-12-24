@@ -554,7 +554,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     for pt in corners {
         app.cursor_left();
         app.on_mouse_move(pt.0, pt.1);
-        assert_eq!(app.pointer.hover, Hover::MarkdownImage);
+        assert_eq!(app.pointer.hover, Hover::Markdown(MarkdownHover::Image));
         super::click(&mut app, pt);
         assert!(app.preview.markdown.diagram.is_none());
         assert!(app.preview.markdown.source_drawer.is_none());

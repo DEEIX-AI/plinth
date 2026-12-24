@@ -7,6 +7,7 @@ use plinth_editor::Entry;
 
 use super::super::*;
 use super::tree::{TreeEntryState, label_overflows, tree_entry_color};
+use crate::app::SidebarHover;
 use crate::app::{Focus, LabelView};
 use crate::layout::SidebarView;
 use crate::view::controls::list::{CHAIN_FOLD, CHAIN_GAP, CHAIN_SEPARATOR, fold_chain};
@@ -388,7 +389,7 @@ pub(super) fn draw_chain(
                 let name = plinth_editor::segment_name(path);
                 let width = frame.measure(FontKind::Ui, app.fonts.ui, &name);
                 let hovered = dropping.is_none()
-                    && matches!(app.pointer.hover, Hover::TreeRow(_))
+                    && matches!(app.pointer.hover, Hover::Sidebar(SidebarHover::TreeRow(_)))
                     && app.panels.tree.hover_segment.as_ref() == Some(path);
                 if hovered || dropping == Some(path.as_path()) {
                     let area = Rect::new(

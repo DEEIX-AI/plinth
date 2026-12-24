@@ -5,6 +5,7 @@ use plinth_render::Stroke;
 
 use super::super::draw_floating_bar;
 use super::{TOOLBAR_H, draw_checkbox};
+use crate::app::PreviewHover;
 use crate::app::preview::base::{BasePopover, Target, filter_op_label};
 use crate::app::{App, Focus, Hover};
 use crate::theme::RADIUS_ROW;
@@ -95,7 +96,10 @@ fn draw_filter_popover(
         comb_w,
         24.0,
     );
-    let comb_hover = matches!(hover, Hover::Base(Target::FilterCombinator));
+    let comb_hover = matches!(
+        hover,
+        Hover::Preview(PreviewHover::Base(Target::FilterCombinator))
+    );
     let comb_colors = p
         .popup_ui
         .controls
@@ -119,7 +123,10 @@ fn draw_filter_popover(
         let clear_lbl = t!("base-filter-clear");
         let cw = frame.measure(FontKind::Ui, size, clear_lbl) + 12.0;
         let clear_rect = Rect::new(header.right() - cw, comb_rect.y, cw, 24.0);
-        if matches!(hover, Hover::Base(Target::FilterClearAll)) {
+        if matches!(
+            hover,
+            Hover::Preview(PreviewHover::Base(Target::FilterClearAll))
+        ) {
             frame.rect_clipped(clear_rect, p.hover_fill(), RADIUS_ROW, pop);
         }
         ui_text_small(
@@ -204,7 +211,7 @@ fn draw_filter_popover(
                 let prop_rect = Rect::new(line.x, fy, prop_w, field_h);
                 let op_rect = Rect::new(prop_rect.right() + 6.0, fy, op_w, field_h);
 
-                let prop_hover = matches!(hover, Hover::Base(Target::FilterProp(r)) if r == idx);
+                let prop_hover = matches!(hover, Hover::Preview(PreviewHover::Base(Target::FilterProp(r))) if r == idx);
                 let prop_colors = p
                     .popup_ui
                     .controls
@@ -225,7 +232,7 @@ fn draw_filter_popover(
                     .popover_hits
                     .push((prop_rect, Target::FilterProp(idx)));
 
-                let op_hover = matches!(hover, Hover::Base(Target::FilterOp(r)) if r == idx);
+                let op_hover = matches!(hover, Hover::Preview(PreviewHover::Base(Target::FilterOp(r))) if r == idx);
                 let op_colors = p.popup_ui.controls.secondary.resolve(true, op_hover, false);
                 frame.rect_clipped(op_rect, op_colors.background, RADIUS_ROW, pop);
                 let op_lbl = ellipsize(frame, filter_op_label(row.op), size, op_rect.w - 14.0);
@@ -270,7 +277,7 @@ fn draw_filter_popover(
                 }
             }
 
-            let rm_hover = matches!(hover, Hover::Base(Target::FilterRemove(r)) if r == idx);
+            let rm_hover = matches!(hover, Hover::Preview(PreviewHover::Base(Target::FilterRemove(r))) if r == idx);
             if rm_hover {
                 frame.rect_clipped(rm_rect, p.hover_fill(), RADIUS_ROW, pop);
             }
@@ -296,7 +303,7 @@ fn draw_filter_popover(
     let add_lbl = t!("base-filter-add");
     let add_w = frame.measure(FontKind::Ui, size, add_lbl) + 16.0;
     let add_rect = Rect::new(pop.x + pad, ry + 4.0, add_w, 26.0);
-    let add_hover = matches!(hover, Hover::Base(Target::FilterAdd));
+    let add_hover = matches!(hover, Hover::Preview(PreviewHover::Base(Target::FilterAdd)));
     let add_colors = p
         .popup_ui
         .controls
@@ -376,7 +383,7 @@ fn draw_properties_popover(
         let row = Rect::new(pop.x + 6.0, ry, pop.w - 12.0, row_h);
         let hovered = matches!(
             hover,
-            Hover::Base(Target::PropertyToggle(i) | Target::PropertyMoveUp(i) | Target::PropertyMoveDown(i)) if i == idx
+            Hover::Preview(PreviewHover::Base(Target::PropertyToggle(i) | Target::PropertyMoveUp(i) | Target::PropertyMoveDown(i))) if i == idx
         );
         if hovered {
             frame.rect_clipped(row, p.hover_fill(), RADIUS_ROW, pop);
@@ -404,7 +411,7 @@ fn draw_properties_popover(
             let up_rect = Rect::new(row.right() - 42.0, row.y + 3.0, 18.0, row.h - 6.0);
             let dn_rect = Rect::new(row.right() - 22.0, row.y + 3.0, 18.0, row.h - 6.0);
             if can_up {
-                let uh = matches!(hover, Hover::Base(Target::PropertyMoveUp(i)) if i == idx);
+                let uh = matches!(hover, Hover::Preview(PreviewHover::Base(Target::PropertyMoveUp(i))) if i == idx);
                 if uh {
                     frame.rect_clipped(up_rect, p.current_line, 4.0, pop);
                 }
@@ -424,7 +431,7 @@ fn draw_properties_popover(
                     .push((up_rect, Target::PropertyMoveUp(idx)));
             }
             if can_down {
-                let dh = matches!(hover, Hover::Base(Target::PropertyMoveDown(i)) if i == idx);
+                let dh = matches!(hover, Hover::Preview(PreviewHover::Base(Target::PropertyMoveDown(i))) if i == idx);
                 if dh {
                     frame.rect_clipped(dn_rect, p.current_line, 4.0, pop);
                 }

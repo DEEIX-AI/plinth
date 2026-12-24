@@ -370,7 +370,10 @@ fn status_bar_changes_indentation_and_line_endings() {
     // 宽度选项在子菜单中。
     let at = status_point(&app, StatusItem::Indent);
     app.on_mouse_move(at.0, at.1);
-    assert_eq!(app.pointer.hover, Hover::Status(StatusItem::Indent));
+    assert_eq!(
+        app.pointer.hover,
+        Hover::Status(StatusHover::Item(StatusItem::Indent))
+    );
     click(&mut app, at);
     assert_eq!(
         menu_commands(&app)[..2],

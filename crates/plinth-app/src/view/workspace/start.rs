@@ -4,6 +4,7 @@ use plinth_i18n::t;
 use plinth_render::{Faux, FontKind, Frame, Rect};
 
 use super::*;
+use crate::app::OverlayHover;
 use crate::app::StartAction;
 
 const WIDTH: f32 = 404.0;
@@ -83,7 +84,7 @@ pub(in crate::view) fn draw(app: &App, frame: &mut Frame<'_>) -> plinth_cpui::Hi
         let hovered = app.shell_hovered(row, editor)
             && !matches!(
                 app.pointer.hover,
-                crate::app::Hover::Start(StartAction::Update(_))
+                crate::app::Hover::Overlay(OverlayHover::Start(StartAction::Update(_)))
             );
         if quick {
             let tint = if hovered { 0.09 } else { 0.045 };

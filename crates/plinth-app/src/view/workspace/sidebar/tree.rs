@@ -11,6 +11,7 @@ use super::overflow::{
     chain_current, chain_folded, draw_chain, draw_old_label, entry_display_label, label_key,
     label_width, part_name, split_notebook_file_badge,
 };
+use crate::app::SidebarHover;
 use crate::app::TreeSlot;
 use crate::app::animation::stage;
 use crate::app::{DropZone, Focus, LabelCause, NameInput, TreeMotion};
@@ -256,7 +257,7 @@ fn draw_tree_entry(
     let hovered = index.is_some_and(|i| {
         matches!(
             app.pointer.hover,
-            Hover::TreeRow(row) | Hover::CloudBadge(row) | Hover::TreeRowAction(row, _)
+            Hover::Sidebar(SidebarHover::TreeRow(row)) | Hover::Sidebar(SidebarHover::CloudBadge(row)) | Hover::Sidebar(SidebarHover::TreeRowAction(row, _))
                 if row == i
         ) || app.panels.tree.overflow.is_some_and(|(_, o)| o == i)
     });
@@ -690,7 +691,8 @@ fn draw_tree_row_actions(
                 icons::UiIcon::Ellipsis,
             ),
         ] {
-            let btn_hovered = app.pointer.hover == Hover::TreeRowAction(row_idx, action);
+            let btn_hovered =
+                app.pointer.hover == Hover::Sidebar(SidebarHover::TreeRowAction(row_idx, action));
             let action_colors = if flags.focused_selected {
                 p.controls().ghost.hover
             } else {

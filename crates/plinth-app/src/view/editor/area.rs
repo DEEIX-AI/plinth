@@ -11,6 +11,7 @@ use plinth_editor::Document;
 use plinth_syntax::{Language, Token};
 
 use super::*;
+use crate::app::EditorHover;
 use crate::app::FoldMotion;
 
 /// 绘制当前文档的文本区，`index` 是它在 `documents` 中的位置。
@@ -69,7 +70,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         .collect();
     app.caches.highlight_pending |= pending;
     // 鼠标在行号栏上时，所有可折叠的行都绘制箭头（已折叠的行始终绘制）。
-    let foldable: Vec<usize> = if app.pointer.hover == Hover::Gutter {
+    let foldable: Vec<usize> = if app.pointer.hover == Hover::Editor(EditorHover::Gutter) {
         let tab_width = doc.tab_width(app.editor.tab_width);
         doc.block_starts(segments.iter().flat_map(|r| r.clone()), tab_width)
     } else {

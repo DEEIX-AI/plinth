@@ -4,6 +4,7 @@ use super::*;
 
 use crate::app::ScrollTarget;
 use crate::app::scroll::set_scroll_line;
+use crate::app::{EditorHover, OverlayHover};
 use crate::layout::APP_SCROLLBAR;
 
 impl App {
@@ -160,7 +161,7 @@ impl App {
         }
         self.update_status_floating_hover(x, y);
         let hover = self.hover_here(x, y);
-        if let Hover::PickerRow(row) = hover
+        if let Hover::Overlay(OverlayHover::PickerRow(row)) = hover
             && self.state.quick_search_preview
             && self.product_search_shows_filters()
             && self.pointer.drag == Drag::None
@@ -267,7 +268,7 @@ impl App {
             part.is_none() && self.settings_scrollbar_at(x, y).is_some()
         };
         self.set_hover(if on_bar {
-            Hover::Scrollbar(Scrollbar::Settings)
+            Hover::Editor(EditorHover::Scrollbar(Scrollbar::Settings))
         } else {
             Hover::None
         });

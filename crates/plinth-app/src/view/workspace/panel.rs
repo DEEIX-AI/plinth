@@ -13,6 +13,7 @@ use crate::layout::{
 
 mod overflow;
 
+use crate::app::SidebarHover;
 use overflow::{actions_lag, draw_text, file_text, moved_back, sync_name, text_width};
 pub(in crate::view) use overflow::{
     draw_result_overflow, draw_result_overflow_closing, result_overflow,
@@ -664,7 +665,8 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
         let p = &shared.palette;
         let selected_file = cx.selected.map(ResultRow::file);
         let hovered_file = match shared.pointer.hover {
-            Hover::Result(i) | Hover::RowAction(i, _) => shared
+            Hover::Sidebar(SidebarHover::Result(i))
+            | Hover::Sidebar(SidebarHover::RowAction(i, _)) => shared
                 .panels
                 .global
                 .rows()

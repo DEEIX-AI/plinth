@@ -4,6 +4,7 @@ use plinth_render::{Frame, Rect};
 
 use crate::app::App;
 use crate::app::Hover;
+use crate::app::MarkdownHover;
 use crate::app::preview::markdown::toolbar::Tool;
 use crate::icons;
 use crate::theme::{BUTTON, RADIUS_POPUP};
@@ -67,7 +68,7 @@ pub(in crate::view) fn draw_selection_toolbar(
     let card = Rect::new(x, y.round(), w, h);
     let active = app.active_tools();
     let hovered = match app.pointer.hover {
-        Hover::SelectionTool(tool) => Some(tool),
+        Hover::Markdown(MarkdownHover::SelectionTool(tool)) => Some(tool),
         _ => None,
     };
     let mut hits = plinth_cpui::HitMap::new();

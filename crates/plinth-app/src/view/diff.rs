@@ -24,6 +24,7 @@ use super::editor::{
     hunk_shade, kind_shade, trailing_whitespace, whitespace_shown,
 };
 use super::*;
+use crate::app::PreviewHover;
 use crate::app::diff::{DIFF_HSCROLL, DiffHScroll, DiffPane};
 use crate::app::{DIFF_TEXT_PAD, DiffParts, DiffTarget, Focus, HunkKind, diff_parts};
 use crate::icons::Direction;
@@ -201,7 +202,7 @@ fn draw_header(
             p,
             rect,
             header,
-            ButtonState::hover(app.pointer.hover == Hover::Diff(target)),
+            ButtonState::hover(app.pointer.hover == Hover::Preview(PreviewHover::Diff(target))),
         );
         ui_text_small(frame, app, rect.x + 9.0, rect, text, p.text_muted, rect);
         hits.push(rect, target);
@@ -220,7 +221,7 @@ fn draw_header(
             p,
             rect,
             header,
-            ButtonState::hover(app.pointer.hover == Hover::Diff(target)),
+            ButtonState::hover(app.pointer.hover == Hover::Preview(PreviewHover::Diff(target))),
         );
         let c = center(rect);
         match target {
@@ -945,7 +946,7 @@ fn draw_diff_fold_row(
     (y, lh, gap, count): (f32, f32, usize, usize),
 ) -> Rect {
     let p = &app.palette;
-    let hovered = app.pointer.hover == Hover::Diff(DiffTarget::Fold(gap));
+    let hovered = app.pointer.hover == Hover::Preview(PreviewHover::Diff(DiffTarget::Fold(gap)));
     let fill = if hovered {
         p.hover_fill()
     } else {
@@ -973,7 +974,7 @@ fn draw_diff_refold_mark(
     let p = &app.palette;
     let pad = crate::app::diff::DIFF_GUTTER_PAD;
     let mark = Rect::new(pane.gutter.x, y, pad, lh);
-    let hovered = app.pointer.hover == Hover::Diff(target);
+    let hovered = app.pointer.hover == Hover::Preview(PreviewHover::Diff(target));
     let color = if hovered { p.text_muted } else { p.text_dim };
     // 标记略小于留白并偏向左侧，与行号之间留出间隙。
     let center = (mark.x + mark.w / 2.0 - 1.0, y + lh / 2.0);

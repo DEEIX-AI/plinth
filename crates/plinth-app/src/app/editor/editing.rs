@@ -232,7 +232,7 @@ impl App {
 
     /// 返回绘制缩略图所需的状态：最上方显示的行、滑块的位置，以及滑块是否加深。
     pub(crate) fn minimap_view(&self) -> (usize, Rect, bool) {
-        let active = self.pointer.hover == Hover::Minimap
+        let active = self.pointer.hover == Hover::Editor(EditorHover::Minimap)
             || matches!(self.pointer.drag, Drag::Minimap { .. });
         let (first, slider) = self.minimap_place();
         (first, slider, active)

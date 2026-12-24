@@ -1,6 +1,7 @@
 //! 冲突比较的悬浮操作栏。只为当前版本允许的操作注册点击区域。
 
 use super::*;
+use crate::app::PreviewHover;
 use crate::app::diff::{REVIEW_ROW_WIDTH, ReviewTab};
 use crate::app::{ConflictAction, ReviewState};
 use crate::theme::{BUTTON, BUTTON_GAP, RADIUS_BAR};
@@ -29,7 +30,8 @@ fn button(
     color: Color,
 ) {
     let focused = app.focus == Focus::Editor && app.diff.review_focus == Some(target);
-    let hovered = app.pointer.hover == Hover::Diff(target) && app.diff.review_focus.is_none();
+    let hovered = app.pointer.hover == Hover::Preview(PreviewHover::Diff(target))
+        && app.diff.review_focus.is_none();
     draw_toolbar_button(
         frame,
         &app.palette,
@@ -198,7 +200,7 @@ fn choices(
         if app.focus == Focus::Editor && app.diff.review_focus == Some(target) {
             tip = Some((rect, hint, 1.0));
         } else if app.diff.review_focus.is_none()
-            && app.pointer.hover == Hover::Diff(target)
+            && app.pointer.hover == Hover::Preview(PreviewHover::Diff(target))
             && app.overlays.tooltip.shown
         {
             tip = Some((rect, hint, app.tooltip_opacity()));

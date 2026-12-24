@@ -635,7 +635,10 @@ fn sidebar_thumb_drag_and_elastic_rows_keep_distinct_hit_targets() {
     app.on_mouse_move(x, tree.y + 100.0);
     app.on_wheel_event(pixel(-480.0), TouchPhase::Started);
     let row = app.tree_row_at(tree.y + 100.0).unwrap();
-    assert_eq!(app.pointer.hover, Hover::TreeRow(row));
+    assert_eq!(
+        app.pointer.hover,
+        Hover::Sidebar(SidebarHover::TreeRow(row))
+    );
     app.cursor_left();
     app.on_wheel_event(pixel(-20.0), TouchPhase::Moved);
     assert_eq!(app.pointer.hover, Hover::None);
@@ -648,7 +651,10 @@ fn sidebar_thumb_drag_and_elastic_rows_keep_distinct_hit_targets() {
     let mid = thumb.y + thumb.h / 2.0;
     app.on_mouse_move(tree.right() - 5.0, mid);
     shoot(&mut app, "tree-hover");
-    assert_eq!(app.pointer.hover, Hover::Scrollbar(Scrollbar::Tree));
+    assert_eq!(
+        app.pointer.hover,
+        Hover::Editor(EditorHover::Scrollbar(Scrollbar::Tree))
+    );
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_move(x, mid + 50.0);
     assert!(app.panels.tree.scroll > scroll);
@@ -662,7 +668,7 @@ fn sidebar_thumb_drag_and_elastic_rows_keep_distinct_hit_targets() {
     app.on_mouse_up(MouseButton::Left);
     assert_eq!(
         app.hover_at(app.layout.splitter.x + 1.0, mid),
-        Hover::Splitter
+        Hover::Editor(EditorHover::Splitter)
     );
     app.config.ui_animations = Some(true);
     app.config

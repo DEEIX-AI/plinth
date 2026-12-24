@@ -848,7 +848,7 @@ fn writing_window_update_moves_to_the_menu_and_clears_when_current() {
     app.on_mouse_move(at.0, at.1);
     assert_eq!(
         app.pointer.hover,
-        Hover::NotebookNav(SidebarTarget::Update(update))
+        Hover::Sidebar(SidebarHover::NotebookNav(SidebarTarget::Update(update)))
     );
     app.set_sidebar(false);
     app.on_mouse_move(490.0, 52.0);
@@ -886,7 +886,10 @@ fn writing_window_update_on_start_page_and_app_menu_follows_progress() {
         .rect_of(&StartAction::Update(action))
         .unwrap();
     app.on_mouse_move(rect.x + 10.0, rect.y + 10.0);
-    assert_eq!(app.pointer.hover, Hover::Start(StartAction::Update(action)));
+    assert_eq!(
+        app.pointer.hover,
+        Hover::Overlay(OverlayHover::Start(StartAction::Update(action)))
+    );
     assert!(app.pointer.hover.has_tooltip());
     click(&mut app, (rect.x + 10.0, rect.y + 10.0));
     assert!(!app.settings.open);
@@ -926,7 +929,7 @@ fn notice_card_and_button_hits_come_from_hitmap() {
     let by = button.y + button.h * 0.5;
     assert_eq!(app.hits.notice.at(bx, by), Some(&NoticeHit::Button));
     app.on_mouse_move(bx, by);
-    assert_eq!(app.pointer.hover, Hover::NoticeButton);
+    assert_eq!(app.pointer.hover, Hover::Chrome(ChromeHover::NoticeButton));
     assert!(app.over_corner_card(bx, by));
 
     let cx = card.x + 12.0;

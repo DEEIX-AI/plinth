@@ -148,9 +148,8 @@ use plinth_config::{Config, Session, State, ThemeChoice, resolve_font_list};
 use crate::bench::{Bench, Next};
 use crate::field::{TextField, Unit};
 use crate::layout::{
-    Layout, PanelButton, RowAction, Scrollbar, SearchButton, Setting, SettingControl,
-    SettingsLayout, SettingsPage, SettingsPart, SidebarView, THEME_CHOICES, TreeTool,
-    editor_content_height, scroll_to_show,
+    Layout, Scrollbar, SearchButton, Setting, SettingControl, SettingsLayout, SettingsPage,
+    SettingsPart, SidebarView, THEME_CHOICES, TreeTool, editor_content_height, scroll_to_show,
 };
 use crate::theme::*;
 use crate::view;
@@ -477,199 +476,10 @@ impl Focus {
     }
 }
 
-/// 鼠标悬停的目标，用于绘制悬停效果。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Hover {
-    None,
-    /// Markdown 文档大纲里的一处（标题行、固定/取消固定按钮）。
-    Outline(OutlineTarget),
-    /// 编辑区右侧的缩略图。
-    Minimap,
-    /// 应用绘制的标题栏上的窗口按钮。
-    WindowControl(WindowControl),
-    /// 可以拖动改变窗口大小的边缘，参数是方向。
-    ResizeEdge(winit::window::ResizeDirection),
-    /// 快速打开面板或位置浮窗中的一行，参数为结果的序号（从 0 起）。
-    PickerRow(usize),
-    ProjectName,
-    SidebarButton,
-    /// JSON 结构图的画布或按钮。
-    Json(preview::json::Target),
-    /// Obsidian Bases 数据库预览中的交互部件。
-    Base(preview::base::Target),
-    PickerPart(PickerPart),
-    NotebookNav(workspace::notebook::SidebarTarget),
-    WorkspaceHistory(HistoryStep),
-    NewTab,
-    /// 标签栏无法容纳全部标签时显示在最右端的「⌄」，用于列出全部标签。
-    TabList,
-    /// 标签栏右端「源代码 / 分栏 / 预览」三段切换中的一段。
-    Preview(plinth_editor::PreviewMode),
-    /// 标签栏右端「在浏览器中打开」。
-    Browser,
-    /// 顶栏右端的终端面板开关按钮。
-    TerminalButton,
-    /// 浮动/编辑区导航栏中的文档操作按钮（`⋯`）。
-    DocAction(workspace::doc_chrome::DocActionButton),
-    /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
-    MarkdownLink(usize),
-    /// A settings or retry action for an unavailable remote image.
-    RemoteImage(usize),
-    /// 链接地址补全列表的第几行。
-    Suggest(usize),
-    /// 格式工具栏中的按钮。
-    SelectionTool(crate::app::preview::markdown::toolbar::Tool),
-    /// 可编辑的 Markdown 预览中鼠标下的链接（单击放置光标，`⌘` 单击才打开）。
-    MarkdownLinkText(usize),
-    /// 顶部源码抽屉或悬停目标右上角的快捷按钮。
-    SourceButton(crate::app::hits::SourceButtonKind),
-    /// Markdown 预览中的图片主体（点击可打开全屏灯箱预览）。
-    MarkdownImage,
-    /// 悬停在 Markdown 表格列的右边界分隔线上（块序号，列序号）。
-    TableColResize(usize, usize),
-    /// 可编辑的 Markdown 预览中左侧块级手柄。
-    BlockHandle,
-    /// PDF 预览右下角工具栏上的按钮。
-    PdfTool(crate::app::preview::pdf::PdfTool),
-    Search(SearchButton),
-    TreeRow(usize),
-    /// Hovering over a directory row's `+` / `…` quick action button.
-    TreeRowAction(usize, TreeRowAction),
-    CloudBadge(usize),
-    /// 标签序号，以及是否悬停在该标签的关闭按钮上。
-    Tab(usize, bool),
-    Splitter,
-    /// 编辑区和终端面板之间的间距（拖动可调整面板大小）。
-    TerminalDivider,
-    /// 分栏预览中间的分隔线（左右拖动可调整两侧的宽度）。
-    SplitDivider,
-    /// 编辑区窗格之间的第几道分隔线（拖动可调整两侧的大小）。
-    PaneDivider(usize),
-    /// 终端面板标签栏上的标签、关闭按钮、「+」和位置按钮。
-    TerminalHeader(terminal::HeaderHit),
-    /// 终端中命令块的色带与吸顶的命令行。
-    TerminalBlock(terminal::BlockHit),
-    Placeholder(PlaceholderAction),
-    /// 开始页上的一个可点击项。
-    Start(StartAction),
-    /// 文件树工具栏上的按钮。
-    TreeTool(TreeTool),
-    /// 文件树工具栏收起后的「⋯」按钮。
-    TreeMore,
-    /// 左上角主菜单按钮（`☰`）。
-    AppMenuButton,
-    /// 侧栏顶部的「文件」「搜索」切换按钮。
-    ViewTab(SidebarView),
-    /// 搜索面板中的按钮。
-    Panel(PanelButton),
-    /// 搜索结果的行序号。
-    Result(usize),
-    /// 悬停某一行搜索结果时出现的按钮，参数依次为行序号和按钮。
-    RowAction(usize, RowAction),
-    /// 状态栏路径中的一段，参数是段序号。
-    Crumb(usize),
-    /// 状态栏右侧可点击的一项（缩进、行尾）。
-    Status(StatusItem),
-    /// 编辑区顶部钉住的一层，参数是层级。
-    Sticky(usize),
-    /// 编辑区行号栏：显示可折叠行的箭头。
-    Gutter,
-    /// 已折叠行末尾的 `⋯`，参数是行号（从 0 起）。
-    Folded(usize),
-    /// 超长行截断说明中的「显示整行」，参数是行号（从 0 起）。
-    LongLine(usize),
-    /// 滚动条的可点击区域。
-    Scrollbar(Scrollbar),
-    /// 提示条上的按钮。
-    NoticeButton,
-    /// 冲突卡片上的按钮。
-    ConflictButton(ConflictAction),
-    /// 磁盘已删除提示卡片上的按钮。
-    DeletedButton(DeletedAction),
-    /// 差异标签中的可点击目标。
-    Diff(DiffTarget),
-}
-
-impl Hover {
-    /// 是否为悬停足够久后会显示提示文字的按钮。
-    pub fn has_tooltip(self) -> bool {
-        matches!(
-            self,
-            Hover::TreeTool(_)
-                | Hover::TerminalHeader(
-                    terminal::HeaderHit::Position
-                        | terminal::HeaderHit::Maximize
-                        | terminal::HeaderHit::ShellMenu
-                        | terminal::HeaderHit::Find(_)
-                        | terminal::HeaderHit::Hide,
-                )
-                | Hover::Status(
-                    StatusItem::Settings
-                        | StatusItem::ReadOnly
-                        | StatusItem::Update
-                        | StatusItem::Words
-                        | StatusItem::Zoom
-                        | StatusItem::Backlinks,
-                )
-                | Hover::Start(StartAction::Update(_))
-                | Hover::TreeMore
-                | Hover::TreeRowAction(..)
-                | Hover::CloudBadge(_)
-                | Hover::AppMenuButton
-                | Hover::SidebarButton
-                | Hover::WorkspaceHistory(_)
-                | Hover::TabList
-                | Hover::NewTab
-                | Hover::Preview(_)
-                | Hover::Browser
-                | Hover::TerminalButton
-                | Hover::DocAction(_)
-                | Hover::ViewTab(_)
-                | Hover::NotebookNav(
-                    workspace::notebook::SidebarTarget::FilesTab
-                        | workspace::notebook::SidebarTarget::Search
-                        | workspace::notebook::SidebarTarget::NewNote
-                        | workspace::notebook::SidebarTarget::NewFolder
-                        | workspace::notebook::SidebarTarget::CollapseAll
-                        | workspace::notebook::SidebarTarget::TreeMenu
-                        | workspace::notebook::SidebarTarget::ViewModeToggle
-                        | workspace::notebook::SidebarTarget::MoreFolders
-                        | workspace::notebook::SidebarTarget::OpenFolder
-                        | workspace::notebook::SidebarTarget::Update(_)
-                        | workspace::notebook::SidebarTarget::Settings
-                )
-                | Hover::Outline(OutlineTarget::Pin)
-                | Hover::MarkdownLink(_)
-                | Hover::MarkdownLinkText(_)
-                | Hover::RemoteImage(_)
-                | Hover::SourceButton(_)
-                | Hover::Search(_)
-                | Hover::Panel(
-                    PanelButton::Tool(_)
-                        | PanelButton::Details
-                        | PanelButton::Ignored
-                        | PanelButton::Expand
-                        | PanelButton::Case
-                        | PanelButton::Word
-                        | PanelButton::Regex
-                        | PanelButton::ReplaceAll
-                )
-                | Hover::RowAction(..)
-                | Hover::Diff(
-                    DiffTarget::Previous
-                        | DiffTarget::Next
-                        | DiffTarget::Layout
-                        | DiffTarget::Collapse
-                        | DiffTarget::Resolve(
-                            _,
-                            ConflictAction::TakeDisk
-                                | ConflictAction::KeepBoth
-                                | ConflictAction::KeepMine
-                        )
-                )
-        )
-    }
-}
+pub use input::mouse::hover::{
+    ChromeHover, EditorHover, Hover, MarkdownHover, OverlayHover, PreviewHover, SidebarHover,
+    StatusHover, TerminalHover,
+};
 
 /// 正在进行的鼠标拖动。
 #[derive(Debug, Clone, PartialEq)]
@@ -1160,8 +970,14 @@ impl App {
         let is_warm =
             was_shown || (self.overlays.tooltip.warm_until).is_some_and(|until| now <= until);
 
-        let picker_only =
-            |h: Hover| matches!(h, Hover::None | Hover::PickerRow(_) | Hover::PickerPart(_));
+        let picker_only = |h: Hover| {
+            matches!(
+                h,
+                Hover::None
+                    | Hover::Overlay(OverlayHover::PickerRow(_))
+                    | Hover::Overlay(OverlayHover::PickerPart(_))
+            )
+        };
         let overlay_only = self.picker_backdrop_eligible()
             && picker_only(hover)
             && picker_only(self.pointer.hover)
@@ -1200,11 +1016,18 @@ impl App {
         }
 
         let language_hover = self.preview.markdown.suggest.code_badge.is_some()
-            && matches!((prev_hover, hover), (Hover::Suggest(_), Hover::Suggest(_)));
+            && matches!(
+                (prev_hover, hover),
+                (
+                    Hover::Markdown(MarkdownHover::Suggest(_)),
+                    Hover::Markdown(MarkdownHover::Suggest(_))
+                )
+            );
         if overlay_only || language_hover {
             self.request_overlay_redraw();
         } else {
-            let passive_image_hover = |h: Hover| matches!(h, Hover::None | Hover::MarkdownImage);
+            let passive_image_hover =
+                |h: Hover| matches!(h, Hover::None | Hover::Markdown(MarkdownHover::Image));
             if !was_shown
                 && !hover.has_tooltip()
                 && self.preview.markdown.image_hover.is_none()

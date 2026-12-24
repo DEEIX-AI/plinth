@@ -6,6 +6,7 @@ use plinth_preview::markdown::properties::Kind;
 use plinth_render::Stroke;
 
 use super::{GROUP_H, GroupHeader, draw_cell_content, draw_group_header, draw_vertical_scrollbar};
+use crate::app::PreviewHover;
 use crate::app::preview::base::Target;
 use crate::app::{App, Hover};
 use crate::layout::{drawn_scroll, hscrollbar_thumb};
@@ -173,9 +174,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
             if rrect.bottom() > table_body.y && rrect.y < table_body.bottom() {
                 let row_hovered = matches!(
                     hover,
-                    Hover::Base(
+                    Hover::Preview(PreviewHover::Base(
                         Target::NoteLink(r) | Target::CellEdit(r, _) | Target::CellCheckbox(r, _)
-                    ) if r == row.record_index
+                    )) if r == row.record_index
                 );
                 if row_hovered {
                     frame.rect_clipped(rrect, p.current_line, 0.0, table_body);
@@ -278,7 +279,7 @@ fn draw_table_header(
         let hclip = cell.intersect(header);
         let hovered = matches!(
             app.pointer.hover,
-            Hover::Base(Target::ColumnHeader(c)) if c == col_idx
+            Hover::Preview(PreviewHover::Base(Target::ColumnHeader(c))) if c == col_idx
         );
         if hovered {
             frame.rect_clipped(cell, p.hover_fill(), 0.0, hclip);
@@ -334,7 +335,7 @@ fn draw_table_header(
         let resizing = dragging_col
             || matches!(
                 app.pointer.hover,
-                Hover::Base(Target::ColumnResize(c)) if c == col_idx
+                Hover::Preview(PreviewHover::Base(Target::ColumnResize(c))) if c == col_idx
             );
         let div_color = if resizing { p.accent } else { p.separator };
         frame.rect_clipped(

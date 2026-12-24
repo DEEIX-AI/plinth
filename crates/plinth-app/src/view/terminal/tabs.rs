@@ -1,6 +1,7 @@
 //! 横向终端标签栏的排版与绘制。
 
 use super::*;
+use crate::app::TerminalHover;
 use crate::app::terminal::strip::{fit_named_tabs, tabs_narrowed};
 
 pub(super) fn draw_header_tabs(
@@ -71,7 +72,7 @@ fn draw_horizontal(
     let mut lifted = None;
     // 正在看的、悬停的、拖着的标签有自己的底色，两边不绘制竖线。
     let hovered = match app.pointer.hover {
-        Hover::TerminalHeader(HeaderHit::Tab(i) | HeaderHit::Close(i)) => Some(i),
+        Hover::Terminal(TerminalHover::Header(HeaderHit::Tab(i) | HeaderHit::Close(i))) => Some(i),
         _ => None,
     };
     let plain = |i: usize| {

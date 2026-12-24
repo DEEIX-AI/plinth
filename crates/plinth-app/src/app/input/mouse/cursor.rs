@@ -2,6 +2,10 @@
 
 use super::*;
 use crate::app::ScrollTarget;
+use crate::app::{
+    ChromeHover, EditorHover, MarkdownHover, OverlayHover, PreviewHover, SidebarHover, StatusHover,
+    TerminalHover,
+};
 
 impl App {
     /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处的悬停目标。
@@ -15,7 +19,7 @@ impl App {
         // 拖动滚动条时鼠标会经过文件树的行和编辑区，悬停保持在这根滚动条上，下方的内容不高亮。
         // 拖动文件树中的项或标签时没有悬停目标；文件树中高亮的是放置目标目录，而不是鼠标所在的行。
         match self.pointer.drag {
-            Drag::Scrollbar { bar, .. } => return Hover::Scrollbar(bar),
+            Drag::Scrollbar { bar, .. } => return Hover::Editor(EditorHover::Scrollbar(bar)),
             _ if self.tree_dragging().is_some() || self.tab_dragging() => {
                 return Hover::None;
             }
@@ -36,71 +40,75 @@ impl App {
             return Hover::None;
         }
         match self.target_at(x, y) {
-            Target::WindowControl(control) => Hover::WindowControl(control),
-            Target::ResizeEdge(direction) => Hover::ResizeEdge(direction),
-            Target::NoticeButton => Hover::NoticeButton,
-            Target::Conflict(action) => Hover::ConflictButton(action),
-            Target::Deleted(action) => Hover::DeletedButton(action),
+            Target::WindowControl(control) => Hover::Chrome(ChromeHover::WindowControl(control)),
+            Target::ResizeEdge(direction) => Hover::Chrome(ChromeHover::ResizeEdge(direction)),
+            Target::NoticeButton => Hover::Chrome(ChromeHover::NoticeButton),
+            Target::Conflict(action) => Hover::Chrome(ChromeHover::ConflictButton(action)),
+            Target::Deleted(action) => Hover::Chrome(ChromeHover::DeletedButton(action)),
             Target::Picker if let Some(&part) = self.hits.picker_parts.at(x, y) => {
-                Hover::PickerPart(part)
+                Hover::Overlay(OverlayHover::PickerPart(part))
             }
             Target::Picker => self.picker_row_hover(x, y),
-            Target::TreeMore => Hover::TreeMore,
-            Target::Scrollbar(bar, _) => Hover::Scrollbar(bar),
-            Target::Minimap => Hover::Minimap,
+            Target::TreeMore => Hover::Sidebar(SidebarHover::TreeMore),
+            Target::Scrollbar(bar, _) => Hover::Editor(EditorHover::Scrollbar(bar)),
+            Target::Minimap => Hover::Editor(EditorHover::Minimap),
             Target::Panel(hover) => hover,
             Target::Search => SearchParts::new(l.search)
                 .button_at(x, y)
-                .map_or(Hover::None, Hover::Search),
-            Target::Splitter => Hover::Splitter,
-            Target::TreeTool(tool) => Hover::TreeTool(tool),
-            Target::ProjectName => Hover::ProjectName,
-            Target::AppMenuButton => Hover::AppMenuButton,
-            Target::SidebarButton => Hover::SidebarButton,
-            Target::WorkspaceHistory(step) => Hover::WorkspaceHistory(step),
-            Target::Json(target) => Hover::Json(target),
-            Target::Base(target) => Hover::Base(target),
-            Target::NewTab => Hover::NewTab,
-            Target::TabList => Hover::TabList,
-            Target::Preview(mode) => Hover::Preview(mode),
-            Target::Browser => Hover::Browser,
-            Target::TerminalButton => Hover::TerminalButton,
-            Target::DocAction(button) => Hover::DocAction(button),
-            Target::MarkdownLink(link) => Hover::MarkdownLink(link),
-            Target::Suggest(row) => Hover::Suggest(row),
-            Target::SelectionTool(tool) => Hover::SelectionTool(tool),
-            Target::MarkdownText(Some(link)) => Hover::MarkdownLinkText(link),
-            Target::RemoteImage(index) => Hover::RemoteImage(index),
-            Target::SourceButton(button) => Hover::SourceButton(button),
-            Target::MarkdownImage(_) => Hover::MarkdownImage,
-            Target::TableColResize(block, col) => Hover::TableColResize(block, col),
-            Target::BlockHandle(_) => Hover::BlockHandle,
+                .map_or(Hover::None, |b| Hover::Editor(EditorHover::Search(b))),
+            Target::Splitter => Hover::Editor(EditorHover::Splitter),
+            Target::TreeTool(tool) => Hover::Sidebar(SidebarHover::TreeTool(tool)),
+            Target::ProjectName => Hover::Sidebar(SidebarHover::ProjectName),
+            Target::AppMenuButton => Hover::Chrome(ChromeHover::AppMenuButton),
+            Target::SidebarButton => Hover::Chrome(ChromeHover::SidebarButton),
+            Target::WorkspaceHistory(step) => Hover::Chrome(ChromeHover::WorkspaceHistory(step)),
+            Target::Json(target) => Hover::Preview(PreviewHover::Json(target)),
+            Target::Base(target) => Hover::Preview(PreviewHover::Base(target)),
+            Target::NewTab => Hover::Chrome(ChromeHover::NewTab),
+            Target::TabList => Hover::Chrome(ChromeHover::TabList),
+            Target::Preview(mode) => Hover::Chrome(ChromeHover::Preview(mode)),
+            Target::Browser => Hover::Chrome(ChromeHover::Browser),
+            Target::TerminalButton => Hover::Chrome(ChromeHover::TerminalButton),
+            Target::DocAction(button) => Hover::Chrome(ChromeHover::DocAction(button)),
+            Target::MarkdownLink(link) => Hover::Markdown(MarkdownHover::Link(link)),
+            Target::Suggest(row) => Hover::Markdown(MarkdownHover::Suggest(row)),
+            Target::SelectionTool(tool) => Hover::Markdown(MarkdownHover::SelectionTool(tool)),
+            Target::MarkdownText(Some(link)) => Hover::Markdown(MarkdownHover::LinkText(link)),
+            Target::RemoteImage(index) => Hover::Markdown(MarkdownHover::RemoteImage(index)),
+            Target::SourceButton(button) => Hover::Markdown(MarkdownHover::SourceButton(button)),
+            Target::MarkdownImage(_) => Hover::Markdown(MarkdownHover::Image),
+            Target::TableColResize(block, col) => {
+                Hover::Markdown(MarkdownHover::TableColResize(block, col))
+            }
+            Target::BlockHandle(_) => Hover::Markdown(MarkdownHover::BlockHandle),
             Target::MarkdownText(None) | Target::PdfThumb(_) | Target::Picture => Hover::None,
-            Target::PdfTool(tool) => Hover::PdfTool(tool),
-            Target::Tab(index, on_close) => Hover::Tab(index, on_close),
-            Target::Crumb(index) => Hover::Crumb(index),
-            Target::Status(item) => Hover::Status(item),
-            Target::TreeDisclosure(row) => Hover::TreeRow(row),
-            Target::TreeRowAction(row, action) => Hover::TreeRowAction(row, action),
+            Target::PdfTool(tool) => Hover::Preview(PreviewHover::PdfTool(tool)),
+            Target::Tab(index, on_close) => Hover::Chrome(ChromeHover::Tab(index, on_close)),
+            Target::Crumb(index) => Hover::Status(StatusHover::Crumb(index)),
+            Target::Status(item) => Hover::Status(StatusHover::Item(item)),
+            Target::TreeDisclosure(row) => Hover::Sidebar(SidebarHover::TreeRow(row)),
+            Target::TreeRowAction(row, action) => {
+                Hover::Sidebar(SidebarHover::TreeRowAction(row, action))
+            }
             Target::Tree(row) => row.map_or(Hover::None, |row| {
                 if self.hits.cloud_badges.at(x, y).is_some() {
-                    Hover::CloudBadge(row)
+                    Hover::Sidebar(SidebarHover::CloudBadge(row))
                 } else {
-                    Hover::TreeRow(row)
+                    Hover::Sidebar(SidebarHover::TreeRow(row))
                 }
             }),
-            Target::Placeholder(action) => Hover::Placeholder(action),
-            Target::Diff(target) => Hover::Diff(target),
-            Target::Start(action) => Hover::Start(action),
-            Target::Sticky(row) => Hover::Sticky(row.depth),
-            Target::Folded(line) => Hover::Folded(line),
-            Target::LongLine(line) => Hover::LongLine(line),
-            Target::Gutter => Hover::Gutter,
-            Target::TerminalDivider => Hover::TerminalDivider,
-            Target::SplitDivider => Hover::SplitDivider,
-            Target::PaneDivider(index) => Hover::PaneDivider(index),
-            Target::TerminalHeader(hit) => Hover::TerminalHeader(hit),
-            Target::TerminalBlock(hit) => Hover::TerminalBlock(hit),
+            Target::Placeholder(action) => Hover::Overlay(OverlayHover::Placeholder(action)),
+            Target::Diff(target) => Hover::Preview(PreviewHover::Diff(target)),
+            Target::Start(action) => Hover::Overlay(OverlayHover::Start(action)),
+            Target::Sticky(row) => Hover::Editor(EditorHover::Sticky(row.depth)),
+            Target::Folded(line) => Hover::Editor(EditorHover::Folded(line)),
+            Target::LongLine(line) => Hover::Editor(EditorHover::LongLine(line)),
+            Target::Gutter => Hover::Editor(EditorHover::Gutter),
+            Target::TerminalDivider => Hover::Editor(EditorHover::TerminalDivider),
+            Target::SplitDivider => Hover::Editor(EditorHover::SplitDivider),
+            Target::PaneDivider(index) => Hover::Editor(EditorHover::PaneDivider(index)),
+            Target::TerminalHeader(hit) => Hover::Terminal(TerminalHover::Header(hit)),
+            Target::TerminalBlock(hit) => Hover::Terminal(TerminalHover::Block(hit)),
             // 遮挡下方但没有按钮的区域，以及没有悬停效果的部件：输入条、顶栏空白、编辑区文字。
             Target::Blocked
             | Target::Prompt
@@ -128,7 +136,7 @@ impl App {
         parts
             .row_at(y, scroll)
             .filter(|&i| i < picker.hits.len())
-            .map_or(Hover::None, Hover::PickerRow)
+            .map_or(Hover::None, |i| Hover::Overlay(OverlayHover::PickerRow(i)))
     }
 
     /// 滚动时先让已有的行高亮跟上内容。依赖绘制结果的按钮、徽标等交给帧末的
@@ -142,23 +150,30 @@ impl App {
         let next = match (target, self.pointer.hover) {
             (
                 ScrollTarget::Tree,
-                Hover::TreeRow(i) | Hover::CloudBadge(i) | Hover::TreeRowAction(i, _),
+                Hover::Sidebar(SidebarHover::TreeRow(i))
+                | Hover::Sidebar(SidebarHover::CloudBadge(i))
+                | Hover::Sidebar(SidebarHover::TreeRowAction(i, _)),
             ) => {
                 let row = self.tree_row_at(y);
                 if row == Some(i) {
                     return;
                 }
-                row.map_or(Hover::None, Hover::TreeRow)
+                row.map_or(Hover::None, |r| Hover::Sidebar(SidebarHover::TreeRow(r)))
             }
-            (ScrollTarget::Tree, Hover::NotebookNav(SidebarTarget::FlatRow(_))) => {
-                self.flat_row_at(y).map_or(Hover::None, |i| {
-                    Hover::NotebookNav(SidebarTarget::FlatRow(i))
-                })
+            (
+                ScrollTarget::Tree,
+                Hover::Sidebar(SidebarHover::NotebookNav(SidebarTarget::FlatRow(_))),
+            ) => self.flat_row_at(y).map_or(Hover::None, |i| {
+                Hover::Sidebar(SidebarHover::NotebookNav(SidebarTarget::FlatRow(i)))
+            }),
+            (
+                ScrollTarget::Results,
+                Hover::Sidebar(SidebarHover::Result(_))
+                | Hover::Sidebar(SidebarHover::RowAction(..)),
+            ) => self.panel_hover_at(x, y).unwrap_or(Hover::None),
+            (ScrollTarget::Picker, Hover::Overlay(OverlayHover::PickerRow(_))) => {
+                self.picker_row_hover(x, y)
             }
-            (ScrollTarget::Results, Hover::Result(_) | Hover::RowAction(..)) => {
-                self.panel_hover_at(x, y).unwrap_or(Hover::None)
-            }
-            (ScrollTarget::Picker, Hover::PickerRow(_)) => self.picker_row_hover(x, y),
             _ => return,
         };
         self.set_hover(next);
@@ -305,7 +320,10 @@ impl App {
                 && self.active_shows_text()
                 && !matches!(
                     self.pointer.hover,
-                    Hover::TreeRow(_) | Hover::Sticky(_) | Hover::Folded(_) | Hover::LongLine(_)
+                    Hover::Sidebar(SidebarHover::TreeRow(_))
+                        | Hover::Editor(EditorHover::Sticky(_))
+                        | Hover::Editor(EditorHover::Folded(_))
+                        | Hover::Editor(EditorHover::LongLine(_))
                 )
                 && self.layout.text.contains(x, y)
                 && !self.layout.search.contains(x, y)
@@ -325,15 +343,17 @@ impl App {
             && self.overlays.picker.property.is_some()
             && self.overlays.picker.input.view.area.contains(x, y);
 
-        let icon = if let Hover::ResizeEdge(direction) = self.pointer.hover {
+        let icon = if let Hover::Chrome(ChromeHover::ResizeEdge(direction)) = self.pointer.hover {
             resize_cursor(direction)
         } else if matches!(
             self.pointer.drag,
             Drag::TableColResize | Drag::BaseColumn { .. }
         ) || matches!(
             self.pointer.hover,
-            Hover::TableColResize(..)
-                | Hover::Base(crate::app::preview::base::Target::ColumnResize(_))
+            Hover::Markdown(MarkdownHover::TableColResize(..))
+                | Hover::Preview(PreviewHover::Base(
+                    crate::app::preview::base::Target::ColumnResize(_)
+                ))
         ) {
             CursorIcon::ColResize
         } else if let Some(drag) = self.tree_dragging() {
@@ -350,7 +370,7 @@ impl App {
                 plinth_editor::panes::Axis::Column => CursorIcon::RowResize,
             }
         } else if matches!(self.pointer.drag, Drag::TerminalDivider { .. })
-            || self.pointer.hover == Hover::TerminalDivider
+            || self.pointer.hover == Hover::Editor(EditorHover::TerminalDivider)
         {
             // 面板位于下方时上下拖动，位于右侧时左右拖动。
             if self.terminal_drawn_right() {
@@ -361,19 +381,21 @@ impl App {
         } else if matches!(
             self.pointer.drag,
             Drag::Splitter { .. } | Drag::SplitDivider { .. }
-        ) || matches!(self.pointer.hover, Hover::Splitter | Hover::SplitDivider)
-        {
+        ) || matches!(
+            self.pointer.hover,
+            Hover::Editor(EditorHover::Splitter) | Hover::Editor(EditorHover::SplitDivider)
+        ) {
             CursorIcon::ColResize
         } else if matches!(self.pointer.drag, Drag::Json { .. }) {
             CursorIcon::Grabbing
-        } else if let Hover::Json(hit) = self.pointer.hover {
+        } else if let Hover::Preview(PreviewHover::Json(hit)) = self.pointer.hover {
             use crate::app::preview::json::Target;
             match hit {
                 Target::Blank => CursorIcon::Default,
                 Target::Canvas => CursorIcon::Grab,
                 _ => CursorIcon::Pointer,
             }
-        } else if let Hover::Base(hit) = self.pointer.hover {
+        } else if let Hover::Preview(PreviewHover::Base(hit)) = self.pointer.hover {
             use crate::app::preview::base::Target;
             match hit {
                 Target::Body | Target::FilterPanel | Target::PropertiesPanel => CursorIcon::Default,
@@ -398,48 +420,52 @@ impl App {
             }
         } else if matches!(self.pointer.drag, Drag::MarginMarquee) {
             CursorIcon::Default
-        } else if self.pointer.hover == Hover::BlockHandle {
+        } else if self.pointer.hover == Hover::Markdown(MarkdownHover::BlockHandle) {
             CursorIcon::Grab
         } else if matches!(
             self.pointer.hover,
-            Hover::PickerPart(
+            Hover::Overlay(OverlayHover::PickerPart(
                 crate::app::PickerPart::FolderDropdownNoop
                     | crate::app::PickerPart::DismissFolderDropdown
-            )
+            ))
         ) {
             CursorIcon::Default
         } else if matches!(
             self.pointer.hover,
-            Hover::PickerPart(crate::app::PickerPart::FolderDropdownInput)
+            Hover::Overlay(OverlayHover::PickerPart(
+                crate::app::PickerPart::FolderDropdownInput
+            ))
         ) {
             CursorIcon::Text
         } else if matches!(
             self.pointer.hover,
-            Hover::TerminalBlock(_)
-                | Hover::Diff(
+            Hover::Terminal(TerminalHover::Block(_))
+                | Hover::Preview(PreviewHover::Diff(
                     crate::app::DiffTarget::Sticky(..)
                         | crate::app::DiffTarget::Resolve(..)
                         | crate::app::DiffTarget::Later(_)
-                )
-                | Hover::MarkdownLink(_)
-                | Hover::RemoteImage(_)
-                | Hover::SourceButton(_)
-                | Hover::PickerPart(_)
-                | Hover::Start(_)
-                | Hover::Placeholder(_)
-                | Hover::DocAction(_)
-                | Hover::Crumb(_)
-                | Hover::Status(_)
-                | Hover::Scrollbar(Scrollbar::Tree | Scrollbar::Panel | Scrollbar::Outline)
-                | Hover::TreeRowAction(..)
-                | Hover::Outline(
+                ))
+                | Hover::Markdown(MarkdownHover::Link(_))
+                | Hover::Markdown(MarkdownHover::RemoteImage(_))
+                | Hover::Markdown(MarkdownHover::SourceButton(_))
+                | Hover::Overlay(OverlayHover::PickerPart(_))
+                | Hover::Overlay(OverlayHover::Start(_))
+                | Hover::Overlay(OverlayHover::Placeholder(_))
+                | Hover::Chrome(ChromeHover::DocAction(_))
+                | Hover::Status(StatusHover::Crumb(_))
+                | Hover::Status(StatusHover::Item(_))
+                | Hover::Editor(EditorHover::Scrollbar(
+                    Scrollbar::Tree | Scrollbar::Panel | Scrollbar::Outline
+                ))
+                | Hover::Sidebar(SidebarHover::TreeRowAction(..))
+                | Hover::Sidebar(SidebarHover::Outline(
                     crate::app::OutlineTarget::Row(_) | crate::app::OutlineTarget::Pin,
-                )
+                ))
         ) || self.terminal.link.is_some()
         {
             // 终端中命令块的色带和吸顶的命令行同样可点击。
             CursorIcon::Pointer
-        } else if self.pointer.hover == Hover::MarkdownImage
+        } else if self.pointer.hover == Hover::Markdown(MarkdownHover::Image)
             && !matches!(self.pointer.drag, Drag::MarkdownText)
         {
             CursorIcon::ZoomIn

@@ -416,7 +416,10 @@ fn crossing_the_rail_does_not_capture_a_checkbox_click() {
     let head = app.editor.active().unwrap().selection.head;
     click(&mut app, pos);
     assert_eq!(app.editor.active().unwrap().selection.head, head);
-    assert!(!matches!(app.pointer.hover, Hover::Outline(_)));
+    assert!(!matches!(
+        app.pointer.hover,
+        Hover::Sidebar(SidebarHover::Outline(_))
+    ));
 
     // 滑出时正文的任务框已经重新进入布局，但仍被卡片遮住。
     app.dismiss_outline_popover();
@@ -435,7 +438,7 @@ fn crossing_the_rail_does_not_capture_a_checkbox_click() {
     paint(&mut app);
     assert_eq!(
         app.hover_at(pos.0, pos.1),
-        Hover::Outline(OutlineTarget::Row(4))
+        Hover::Sidebar(SidebarHover::Outline(OutlineTarget::Row(4)))
     );
     click(&mut app, pos);
     assert_ne!(app.editor.active().unwrap().selection.head, head);

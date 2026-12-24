@@ -549,7 +549,7 @@ impl App {
 
     /// 分栏预览中间的分隔线是否正被悬停或拖动。
     pub(crate) fn split_divider_active(&self) -> bool {
-        self.pointer.hover == Hover::SplitDivider
+        self.pointer.hover == Hover::Editor(EditorHover::SplitDivider)
             || matches!(self.pointer.drag, Drag::SplitDivider { .. })
     }
 

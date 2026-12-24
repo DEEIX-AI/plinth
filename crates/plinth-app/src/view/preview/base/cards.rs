@@ -4,6 +4,7 @@ use plinth_preview::base::{CellValue, EvaluatedView, FileProp, PropRef};
 use plinth_render::rounded_outline;
 
 use super::{GROUP_H, GroupHeader, draw_cell_content, draw_group_header, draw_vertical_scrollbar};
+use crate::app::PreviewHover;
 use crate::app::preview::base::Target;
 use crate::app::{App, Hover};
 use crate::layout::drawn_scroll;
@@ -120,7 +121,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
                     let card = Rect::new(cx, y, card_w, card_h);
                     let card_hovered = matches!(
                         app.pointer.hover,
-                        Hover::Base(Target::NoteLink(r)) if r == row.record_index
+                        Hover::Preview(PreviewHover::Base(Target::NoteLink(r))) if r == row.record_index
                     );
                     let card_bg = if p.dark { p.group_bg } else { p.editor_bg };
                     frame.rect_clipped(card, card_bg, CARD_RADIUS, body);
