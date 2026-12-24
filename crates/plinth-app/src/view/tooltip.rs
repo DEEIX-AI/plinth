@@ -583,8 +583,8 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::layout::{PanelButton, PanelTool, RowAction, SearchButton};
     match app.pointer.hover {
         Hover::Start(action @ crate::app::StartAction::Update(_)) => {
-            let (rect, _) = app.hits.start.iter().find(|(_, entry)| *entry == action)?;
-            Some((*rect, super::status::update_tooltip(app)?))
+            let rect = app.hits.start.rect_of(&action)?;
+            Some((rect, super::status::update_tooltip(app)?))
         }
         Hover::NotebookNav(target) => notebook_nav_tooltip(app, target),
         Hover::TerminalHeader(hit) => terminal_header_tooltip(app, hit),

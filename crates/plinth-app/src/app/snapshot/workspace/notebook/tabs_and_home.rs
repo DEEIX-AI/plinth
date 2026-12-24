@@ -6,21 +6,14 @@ fn notebook_defaults_to_new_tab_and_restores_it_on_last_doc_close() {
     let (mut app, root) = note_app("minc-default-home-tab");
     let mint = root.join("薄荷.md");
     shoot(&mut app, "start-workspace");
-    let hit = |app: &App, entry: Entry| {
-        app.hits
-            .start
-            .iter()
-            .find(|(_, target)| *target == entry)
-            .unwrap()
-            .0
-    };
+    let hit = |app: &App, entry: Entry| app.hits.start.rect_of(&entry).unwrap();
     assert!(app.new_tab_shown());
     assert_eq!(app.editor.documents.len(), 1);
     assert!(app.hits.tabs.is_empty() && app.tabs.new_tab.w > 0.0);
     assert_eq!(
         app.hits
             .start
-            .iter()
+            .entries()
             .map(|(_, entry)| *entry)
             .collect::<Vec<_>>(),
         [
@@ -81,11 +74,7 @@ fn start_page_without_workspace_opens_recent_folders_and_new_documents() {
     app.relayout();
     shoot(&mut app, "start-empty");
     let behind = app.hits.start.clone();
-    let new_file = behind
-        .iter()
-        .find(|(_, action)| *action == Entry::NewFile)
-        .unwrap()
-        .0;
+    let new_file = behind.rect_of(&Entry::NewFile).unwrap();
     assert!(app.is_start_home());
     assert!(!app.history.start_recent_expanded);
     app.run_start_action(Entry::QuickOpen);
@@ -118,20 +107,23 @@ fn start_page_without_workspace_opens_recent_folders_and_new_documents() {
     assert_eq!(app.hits.start, behind);
     app.run_start_action(Entry::ToggleRecent);
     shoot(&mut app, "start-folders");
-    assert!(
+    let recent = app.hits.start.rect_of(&Entry::Recent(0)).unwrap();
+    let forget = app.hits.start.rect_of(&Entry::Forget(0)).unwrap();
+    assert_eq!(
         app.hits
             .start
-            .iter()
-            .any(|(_, entry)| *entry == Entry::Recent(0))
+            .at(forget.x + forget.w * 0.5, forget.y + forget.h * 0.5),
+        Some(&Entry::Forget(0))
+    );
+    assert_eq!(
+        app.hits
+            .start
+            .at(recent.x + 12.0, recent.y + recent.h * 0.5),
+        Some(&Entry::Recent(0))
     );
     app.run_start_action(Entry::ToggleRecent);
     paint(&mut app);
-    assert!(
-        !app.hits
-            .start
-            .iter()
-            .any(|(_, entry)| *entry == Entry::Recent(0))
-    );
+    assert!(app.hits.start.rect_of(&Entry::Recent(0)).is_none());
     app.run_start_action(Entry::NewFile);
     assert!(
         app.editor
@@ -306,10 +298,10 @@ fn new_tab_in_compact_windows_respects_history_and_keeps_folder_navigation() {
     app.relayout();
     shoot(&mut app, "start-compact");
     assert!(app.new_tab_shown());
-    assert!(app.hits.start.iter().all(|(rect, action)| {
+    assert!(app.hits.start.entries().all(|(rect, action)| {
         rect.w > 0.0
             && rect.h > 0.0
-            && *rect == rect.intersect(app.layout.editor)
+            && rect == rect.intersect(app.layout.editor)
             && !matches!(
                 action,
                 Entry::ToggleRecent | Entry::Recent(_) | Entry::RecentFile(_)
@@ -333,8 +325,8 @@ fn new_tab_in_compact_windows_respects_history_and_keeps_folder_navigation() {
     app.config.remember_recent_files = Some(true);
     app.history.files.push(root.join("薄荷.md"));
     shoot(&mut app, "start-compact-recent");
-    assert!(app.hits.start.iter().any(|(rect, action)| {
-        *action == Entry::RecentFile(0) && *rect == rect.intersect(app.layout.editor)
+    assert!(app.hits.start.entries().any(|(rect, action)| {
+        *action == Entry::RecentFile(0) && rect == rect.intersect(app.layout.editor)
     }));
     let folder = root.join("Recipes");
     let index = app

@@ -372,8 +372,7 @@ fn a_new_note_can_be_written_saved_and_reopened_in_the_single_view() {
     let new_document_row = app
         .hits
         .start
-        .iter()
-        .find_map(|&(r, a)| (a == crate::app::StartAction::NewFile).then_some(r))
+        .rect_of(&crate::app::StartAction::NewFile)
         .expect("New Document row on the start page");
     super::click(
         &mut app,

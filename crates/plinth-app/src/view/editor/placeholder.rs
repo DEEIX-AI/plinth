@@ -12,7 +12,7 @@ pub(super) fn draw_placeholder(
     frame: &mut Frame<'_>,
     message: String,
     actions: &[(PlaceholderAction, &str)],
-) -> Vec<(Rect, PlaceholderAction)> {
+) -> plinth_cpui::HitMap<PlaceholderAction> {
     draw_page(app, frame, &message, &message, actions, None)
 }
 
@@ -22,7 +22,7 @@ pub(super) fn draw_reading(
     frame: &mut Frame<'_>,
     name: &str,
     fraction: f32,
-) -> Vec<(Rect, PlaceholderAction)> {
+) -> plinth_cpui::HitMap<PlaceholderAction> {
     let percent = (fraction * 100.0) as u32;
     let message = t!("editor-reading-progress", name = name, percent = percent);
     // 按 100% 时的宽度居中，百分数变化时文字不左右移动。
@@ -38,7 +38,7 @@ fn draw_page(
     anchor: &str,
     actions: &[(PlaceholderAction, &str)],
     bar: Option<f32>,
-) -> Vec<(Rect, PlaceholderAction)> {
+) -> plinth_cpui::HitMap<PlaceholderAction> {
     // 图标、原因与按钮的尺寸及间距（逻辑像素）。
     const ICON: (f32, f32) = (30.0, 38.0);
     const MESSAGE_H: f32 = 20.0;
@@ -106,7 +106,7 @@ fn draw_page(
         .collect();
     let row_w = widths.iter().sum::<f32>() + GAP * widths.len().saturating_sub(1) as f32;
     let mut x = (cx - row_w / 2.0).round();
-    let mut hits = Vec::with_capacity(actions.len());
+    let mut hits = plinth_cpui::HitMap::new();
 
     for (i, (&(action, label), w)) in actions.iter().zip(widths).enumerate() {
         let rect = Rect::new(x, y, w.round(), BUTTON_H);
@@ -126,7 +126,7 @@ fn draw_page(
             pair.foreground,
             editor,
         );
-        hits.push((rect, action));
+        hits.push(rect, action);
         x = rect.right() + GAP;
     }
 

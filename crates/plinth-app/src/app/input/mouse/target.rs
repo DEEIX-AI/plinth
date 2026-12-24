@@ -340,13 +340,13 @@ impl App {
         if let Some(target) = self.base_at(x, y) {
             return Target::Base(target);
         }
-        if let Some(action) = hit(&self.hits.placeholder, x, y) {
+        if let Some(&action) = self.hits.placeholder.at(x, y) {
             return Target::Placeholder(action);
         }
         if let Some(target) = hit(&self.hits.diff, x, y) {
             return Target::Diff(target);
         }
-        if let Some(action) = hit(&self.hits.start, x, y) {
+        if let Some(&action) = self.hits.start.at(x, y) {
             return Target::Start(action);
         }
         if let Some(row) = self.sticky_at(x, y) {
@@ -418,16 +418,15 @@ impl App {
         if let Some(image) = self.image_at(x, y) {
             return Target::MarkdownImage(image);
         }
-        if let Some(tool) = hit(&self.hits.pdf_tools, x, y) {
+        if let Some(&tool) = self.hits.pdf_tools.at(x, y) {
             return Target::PdfTool(tool);
         }
         if self.preview.pdf.strip.contains(x, y) {
-            let thumb = self
+            return self
                 .hits
                 .pdf_thumbs
-                .iter()
-                .find(|(rect, _)| rect.contains(x, y));
-            return thumb.map_or(Target::Blocked, |&(_, to)| Target::PdfThumb(to));
+                .at(x, y)
+                .map_or(Target::Blocked, |&to| Target::PdfThumb(to));
         }
         // 表格或行内链接之外的块级左侧手柄。
         if let Some(handle) = self.block_handle_at(x, y) {

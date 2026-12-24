@@ -119,13 +119,7 @@ fn pdf_tools_are_clickable_only_after_fading_in() {
     let mut app = open_pdf(&path, false);
     app.reveal_pdf_tools();
     paint(&mut app);
-    let plus = app
-        .hits
-        .pdf_tools
-        .iter()
-        .find(|(_, tool)| *tool == PdfTool::ZoomIn)
-        .unwrap()
-        .0;
+    let plus = app.hits.pdf_tools.rect_of(&PdfTool::ZoomIn).unwrap();
     let pt = (plus.right() - 1.0, plus.y + plus.h / 2.0);
     let zoom = app.preview.pdf.zoom;
     app.preview.pdf.tools.motion = Some((true, Clock::stopped(POPUP_IN, POPUP_IN / 2)));
@@ -139,14 +133,7 @@ fn pdf_tools_are_clickable_only_after_fading_in() {
 
     // 百分比变化不应挪动按钮，独立的缩略图开关与还原按钮各自可点。
     paint(&mut app);
-    let button = |tool| {
-        app.hits
-            .pdf_tools
-            .iter()
-            .find(|(_, t)| *t == tool)
-            .unwrap()
-            .0
-    };
+    let button = |tool| app.hits.pdf_tools.rect_of(&tool).unwrap();
     assert_eq!(button(PdfTool::ZoomIn), plus);
     let reset = button(PdfTool::ZoomReset);
     let strip = button(PdfTool::Thumbnails);

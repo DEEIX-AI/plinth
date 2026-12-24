@@ -814,7 +814,7 @@ fn writing_window_update_moves_to_the_menu_and_clears_when_current() {
     assert!(
         !app.hits
             .start
-            .iter()
+            .entries()
             .any(|(_, a)| matches!(a, StartAction::Update(_)))
     );
     app.open_path(&path);
@@ -857,10 +857,8 @@ fn writing_window_update_on_start_page_and_app_menu_follows_progress() {
     let rect = app
         .hits
         .start
-        .iter()
-        .find(|(_, entry)| *entry == StartAction::Update(action))
-        .unwrap()
-        .0;
+        .rect_of(&StartAction::Update(action))
+        .unwrap();
     app.on_mouse_move(rect.x + 10.0, rect.y + 10.0);
     assert_eq!(app.pointer.hover, Hover::Start(StartAction::Update(action)));
     assert!(app.pointer.hover.has_tooltip());

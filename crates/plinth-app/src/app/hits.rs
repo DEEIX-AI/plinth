@@ -54,10 +54,10 @@ pub(crate) enum DeletedHit {
 pub struct Hits {
     /// 开始页上可点击的区域，绘制时记录。
     ///
-    /// 同一位置有两个区域时（最近列表的一行及其 ✕），✕ 排在前面。
-    pub(crate) start: Vec<(Rect, StartAction)>,
+    /// 同一位置有两个区域时（最近列表的一行及其 ✕，设置行及其更新按钮），后追加者优先命中。
+    pub(crate) start: plinth_cpui::HitMap<StartAction>,
     /// 无法打开的文件的占位页上，各按钮的位置。
-    pub(crate) placeholder: Vec<(Rect, PlaceholderAction)>,
+    pub(crate) placeholder: plinth_cpui::HitMap<PlaceholderAction>,
     /// 已折叠行末尾 `⋯` 的可点击区域和行号，绘制时记录，点击后展开。
     pub(crate) folded: Vec<(Rect, usize)>,
     /// 超长行截断说明中「显示整行」的可点击区域和行号，绘制时记录。
@@ -155,9 +155,9 @@ pub struct Hits {
     /// 上一帧绘制的链接地址补全列表的各行：位置和行号。
     pub(crate) suggest: Vec<(Rect, usize)>,
     /// PDF 预览缩略图栏中各页的位置，以及点击后正文滚动到的位置（逻辑像素）。
-    pub(crate) pdf_thumbs: Vec<(Rect, f32)>,
+    pub(crate) pdf_thumbs: plinth_cpui::HitMap<f32>,
     /// PDF 预览右下角工具栏上各按钮的位置。
-    pub(crate) pdf_tools: Vec<(Rect, crate::app::preview::pdf::PdfTool)>,
+    pub(crate) pdf_tools: plinth_cpui::HitMap<crate::app::preview::pdf::PdfTool>,
     /// 当前帧「快捷键」页中绘制出的按钮、链接和键帽上的 ×；位置随文字宽度而定，悬停和点击用
     /// 这里的。
     pub(crate) keys_parts: Vec<(Rect, crate::layout::SettingsPart)>,

@@ -244,7 +244,7 @@ fn cloud_failed_open_keeps_the_editor_retry_action() {
     assert!(
         app.hits
             .placeholder
-            .iter()
+            .entries()
             .any(|(_, action)| matches!(action, Retry))
     );
     assert_eq!(app.cloud_upload_issue(), None);
