@@ -184,7 +184,7 @@ fn draw_link_hover_card(
             min_height: None,
         },
     );
-    draw_card(frame, &p, card, RADIUS_POPUP, p.popup_bg);
+    draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
 
     let (mx, my) = app.mouse();
     let row_y = card.y + (HOVER_H - HOVER_ICON_BTN) * 0.5;
@@ -459,7 +459,7 @@ fn draw_math_popover(
     };
     let h = PAD * 2.0 + HDR_H + GAP + ROW_H + GAP + extra + BTN_H;
     let card = popover_card_rect(app, area, pop.span_bytes.start, CARD_W, h);
-    draw_card(frame, &p, card, RADIUS_POPUP, p.popup_bg);
+    draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
 
     let focused_editor = app.focus == Focus::Editor;
     let inner_x = card.x + PAD;

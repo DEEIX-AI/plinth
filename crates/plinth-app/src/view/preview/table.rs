@@ -140,8 +140,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
         )
     };
 
-    let (columns, first, last, visible, merges) =
-        visible_table_slice(&widths, &edges, body, (sx, sy, row_h), sheet);
+    let VisibleTableSlice {
+        columns,
+        first,
+        last,
+        merges,
+    } = visible_table_slice(&widths, &edges, body, (sx, sy, row_h), sheet);
 
     // 选中的区域：底色（当前格除外）先铺上，文字画在上面。
     let selected = sheet.cover_merges(Area::spanning(selection.0, selection.1));
@@ -334,19 +338,20 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     }
 }
 
+struct VisibleTableSlice {
+    columns: Vec<(usize, f32, f32)>,
+    first: usize,
+    last: usize,
+    merges: Vec<Area>,
+}
+
 fn visible_table_slice(
     widths: &[f32],
     edges: &[f32],
     body: Rect,
     (sx, sy, row_h): (f32, f64, f32),
     sheet: &Sheet,
-) -> (
-    Vec<(usize, f32, f32)>,
-    usize,
-    usize,
-    Option<Area>,
-    Vec<Area>,
-) {
+) -> VisibleTableSlice {
     // 可见的列：（列号，左边的横坐标，宽度）。
     let columns: Vec<(usize, f32, f32)> = widths
         .iter()
@@ -368,7 +373,12 @@ fn visible_table_slice(
         _ => None,
     };
     let merges = visible.map_or_else(Vec::new, |v| sheet.merges_overlapping(v));
-    (columns, first, last, visible, merges)
+    VisibleTableSlice {
+        columns,
+        first,
+        last,
+        merges,
+    }
 }
 
 fn draw_bar_section(
@@ -682,12 +692,14 @@ fn draw_bar(
 ///
 /// 宽度限制在 [`COLUMN_MIN`] 到 [`COLUMN_MAX`] 之间；横向合并的格不参与测量（标题常跨多列）。
 /// 同一张表只测量一次，结果缓存在 `table_layout` 中。
+type WidthsCache = Option<((DocumentId, usize, usize), Vec<f32>)>;
+
 fn column_widths(
     app: &App,
     frame: &mut Frame<'_>,
     key: (DocumentId, usize, usize),
     sheet: &Sheet,
-    cache: &mut Option<((DocumentId, usize, usize), Vec<f32>)>,
+    cache: &mut WidthsCache,
 ) -> Vec<f32> {
     if let Some((cached, widths)) = cache.as_ref()
         && *cached == key

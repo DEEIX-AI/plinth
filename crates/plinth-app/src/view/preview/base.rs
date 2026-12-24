@@ -1041,17 +1041,14 @@ fn draw_active_cell_edit(
     body: Rect,
     edit: &mut crate::app::preview::base::CellEdit,
 ) -> Option<Rect> {
-    let Some(live_rect) = app
+    let live_rect = app
         .preview
         .base
         .layout
         .cell_rects
         .iter()
         .find(|&&(r, c, _)| r == edit.record_index && c == edit.col_index)
-        .map(|&(_, _, rect)| rect)
-    else {
-        return None;
-    };
+        .map(|&(_, _, rect)| rect)?;
     edit.anchor = live_rect;
     let p = &app.palette;
     let focused = app.focus == Focus::BaseCell;
