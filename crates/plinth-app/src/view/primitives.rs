@@ -483,10 +483,10 @@ pub(in crate::view) fn draw_moving_card(
 /// 在关闭后的淡出期间绘制卡片，使用最后一帧保存的快照。
 ///
 /// 窗口尺寸或缩放倍数变化后快照与当前画面不再对应，此时不绘制。
-pub(in crate::view) fn draw_card_ghost(app: &mut App, frame: &mut Frame<'_>, card: Card) {
-    let p = &app.palette.clone();
+pub(in crate::view) fn draw_card_ghost(app: &App, frame: &mut Frame<'_>, card: Card) {
+    let p = &app.palette;
     let scale = frame.scale();
-    if let Some((clock, shot)) = app.card_fx(card).closing()
+    if let Some((clock, shot)) = app.card_fx_ref(card).closing()
         && shot.pixels.covers(shot.rect, scale)
     {
         let curve = dialog_curve(false, clock);

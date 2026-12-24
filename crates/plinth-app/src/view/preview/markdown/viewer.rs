@@ -497,7 +497,7 @@ fn draw_image_thumbnails(
 /// 计算适应查看区域的倍数，并按当前倍数排版 Mermaid 图；倍数、字号、配色和查看区域都未改变时
 /// 沿用上次的结果。
 fn lay_out_mermaid(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     mut view: DiagramView,
     base: f32,

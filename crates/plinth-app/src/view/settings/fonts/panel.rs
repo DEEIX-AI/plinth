@@ -80,12 +80,7 @@ pub(super) fn bar(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout) {
     }
 }
 
-pub(super) fn draw(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    sub: &FontSubpageLayout,
-    panel: &FontPanel,
-) {
+pub(super) fn draw(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout, panel: &FontPanel) {
     let clip = sub.body;
     let r = panel.rect;
     frame.shadow(r, 12., 16., 4., app.palette.shadow, None);

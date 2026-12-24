@@ -67,7 +67,7 @@ pub(crate) fn draw_scrolling(app: &mut App, frame: &mut Frame<'_>) -> bool {
 
 /// 设置浮层出现、消失的动画途中：有开头存下的快照时，直接拿来绘制这一帧，返回 `true`；没有
 /// 快照或窗口尺寸、缩放倍数变化时返回 `false`，照常绘制（绘制时重新保存快照）。
-pub(crate) fn draw_cached(app: &mut App, frame: &mut Frame<'_>) -> bool {
+pub(crate) fn draw_cached(app: &App, frame: &mut Frame<'_>) -> bool {
     if app.settings.motion.is_none() {
         return false;
     }
