@@ -34,7 +34,7 @@ impl App {
             std::thread::spawn(move || {
                 let outcome = shell_command::run_authorized(&placement, installing);
                 let done = Done { placement, outcome };
-                let _ = proxy.send_event(crate::app::UserEvent::ShellCommandDone(done));
+                let _ = proxy.send_event(crate::app::ShellEvent::ShellCommandDone(done).into());
             });
             return;
         }

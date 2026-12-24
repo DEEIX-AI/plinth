@@ -63,6 +63,7 @@ pub use input::context_menu::{
 pub(crate) use input::desktop_menu;
 pub use input::palette::palette;
 pub(crate) use lifecycle::BackdropLayer;
+pub use lifecycle::ShellEvent;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertLayoutKey, AlertPart, InAppAlert};
 #[cfg(not(target_arch = "wasm32"))]
 use lifecycle::appearance::forced_theme;
@@ -330,43 +331,13 @@ pub enum UserEvent {
     Plugin(PluginEvent),
     /// Native open and save file picker events.
     Pick(PickEvent),
-    /// macOS 上按下 ⌘Q（或程序坞中的「退出」）。
-    ///
-    /// 系统侧的退出已被取消，由事件循环按关闭窗口的规则处理。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    QuitRequested,
-    /// 菜单栏的「设置…」（或 ⌘,）被触发；设置已打开时关闭设置。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    OpenSettings,
+    /// Window shell, OS menu, dock, and close-confirmation events.
+    Shell(ShellEvent),
     /// Update-check, update-state, and update-channel events.
     Update(UpdateEvent),
-    /// macOS 标题栏重排或全屏过渡后，校正红绿灯位置并重新布局（见 `crate::macos::TrafficLights`）。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    TrafficLightsMoved,
-    /// 系统辅助功能的显示选项已变化。
-    #[cfg(target_os = "macos")]
-    AccessibilityDisplayChanged,
     /// macOS Applications-folder installation prompt events.
     #[cfg(target_os = "macos")]
     Install(InstallEvent),
-    /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    MenuCommand(isize),
-    /// An action chosen from the macOS menu bar.
-    #[cfg(target_os = "macos")]
-    DesktopMenuAction(crate::keymap::Action),
     /// 文件删除子系统事件。
     Delete(DeleteEvent),
     /// 本机恢复材料子系统事件。
@@ -381,12 +352,6 @@ pub enum UserEvent {
     Disk(DiskEvent),
     /// Drag-and-drop, move, paste, and copy completion events.
     WorkspaceTransfer(WorkspaceTransferEvent),
-    /// 状态栏路径的目录菜单中选中了一个文件。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    FolderItem(PathBuf),
     /// 「要在哪里打开」提示框中做了选择。
     OpenFolderIn {
         /// 目标目录。
@@ -400,42 +365,8 @@ pub enum UserEvent {
     ///
     /// 由应用层决定切换到哪个窗口或新建窗口，并经通道答复是否接收；该事件不会分发到窗口。
     Launched(crate::instance::Launch, std::sync::mpsc::Sender<bool>),
-    /// 系统交来要打开的文件和目录（拖到程序坞图标上、文件管理器中的「打开方式」、
-    /// `plinth://` 链接）。
-    ///
-    /// 处理方式同 [`UserEvent::Launched`]：由应用层决定在哪个窗口打开。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    Opened(Vec<crate::cli::Target>),
-    /// 程序坞菜单中选择了「新建窗口」。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    NewWindow,
-    /// 窗口已关闭时点击了程序坞中的图标（macOS）：重新显示窗口。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    Reopen,
     /// 终端子系统事件。
     Terminal(TerminalEvent),
-    /// 需要授权的 `plinth` 命令安装或卸载已结束。
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    ShellCommandDone(crate::shell_command::Done),
-    /// 关闭前确认（`confirm_close`）的结果。
-    CloseConfirmed {
-        /// 用户是否确认关闭。
-        decision: ConfirmDecision,
-        /// 是否继续询问。
-        ask: AskAgain,
-    },
     /// 后台已检查或重读被其他程序修改的文件。
     CopiedImage(Result<plinth_preview::image::Pixels, String>),
     #[cfg(not(target_arch = "wasm32"))]

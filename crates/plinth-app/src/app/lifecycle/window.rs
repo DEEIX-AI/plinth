@@ -135,7 +135,7 @@ impl App {
         self.place_traffic_lights();
     }
 
-    /// 点击程序坞图标重新显示关掉的窗口（`UserEvent::Reopen`）：关掉时开着目录的，重新打开该目录，
+    /// 点击程序坞图标重新显示关掉的窗口（`ShellEvent::Reopen`）：关掉时开着目录的，重新打开该目录，
     /// 标签和未保存的内容都恢复；目录已不存在或开在别的窗口里时只显示开始页。
     pub(in crate::app) fn reopen_window(&mut self) {
         let folder = self.window.reopen_folder.take();

@@ -141,7 +141,7 @@ impl App {
         !cfg!(target_os = "macos") || self.config.quit_on_last_window_close == Some(true)
     }
 
-    /// 开了关闭前确认时弹出确认框并返回真，确认后由 [`UserEvent::CloseConfirmed`] 继续
+    /// 开了关闭前确认时弹出确认框并返回真，确认后由 [`ShellEvent::CloseConfirmed`] 继续
     /// `request`；没开、窗口已隐藏时返回假。
     fn ask_before_close(&mut self, request: CloseRequest) -> bool {
         if self.closing.confirming.is_some() {
@@ -168,10 +168,13 @@ impl App {
             } else {
                 ConfirmDecision::Cancel
             };
-            Some(UserEvent::CloseConfirmed {
-                decision,
-                ask: AskAgain::from_dont_ask(never),
-            })
+            Some(
+                ShellEvent::CloseConfirmed {
+                    decision,
+                    ask: AskAgain::from_dont_ask(never),
+                }
+                .into(),
+            )
         };
         if self.show_alert(message, "", buttons, asked, done) {
             self.closing.confirming = Some(request);

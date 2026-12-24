@@ -342,7 +342,7 @@ impl App {
     /// 处理对路径第 `index` 段（从 0 起）的点击：弹出该段的目录菜单。
     ///
     /// 当前文件及其上层目录项打勾，打勾项对准被点击的段；子目录展开时才读内容。在菜单中选中
-    /// 文件时打开它：系统菜单经事件循环回到 [`UserEvent::FolderItem`]，没有系统菜单时（macOS
+    /// 文件时打开它：系统菜单经事件循环回到 [`ShellEvent::FolderItem`]，没有系统菜单时（macOS
     /// 以外的平台，以及没有窗口的测试中）在窗口中画出同样的菜单（`PopupRow::Entry`）。
     pub(in crate::app) fn open_crumb_menu(&mut self, index: usize) {
         let Some(current) = self.editor.active().and_then(|d| d.path.clone()) else {

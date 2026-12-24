@@ -173,7 +173,7 @@ impl ApplicationHandler<UserEvent> for App {
                 crate::macos::capture_left_click_count(&window);
                 self.link.display_options = self.link.proxy.clone().and_then(|proxy| {
                     crate::macos::WindowObserver::display_options(move || {
-                        let _ = proxy.send_event(UserEvent::AccessibilityDisplayChanged);
+                        let _ = proxy.send_event(ShellEvent::AccessibilityDisplayChanged.into());
                     })
                 });
                 self.window.reduce_transparency = crate::macos::reduce_transparency();
@@ -273,7 +273,7 @@ impl ApplicationHandler<UserEvent> for App {
                     f64::from(crate::theme::TRAFFIC_LIGHT_LEFT),
                     move || {
                         if let Some(proxy) = &proxy {
-                            let _ = proxy.send_event(UserEvent::TrafficLightsMoved);
+                            let _ = proxy.send_event(ShellEvent::TrafficLightsMoved.into());
                         }
                     },
                 );
@@ -509,47 +509,17 @@ impl App {
             UserEvent::Terminal(event) => self.handle_terminal_event(event),
             #[cfg(target_os = "macos")]
             UserEvent::QuickLook(event) => self.handle_quick_look_event(event),
-            UserEvent::ShellCommandDone(done) => self.shell_command_done(done),
-            UserEvent::CloseConfirmed { decision, ask } => {
-                self.close_confirmed(decision, ask);
-            }
-            UserEvent::QuitRequested => self.ask_quit(),
-            UserEvent::FolderItem(path) => self.open_path(&path),
-            UserEvent::NewWindow => self.new_window(None),
+            UserEvent::Shell(event) => self.handle_shell_event(event),
             // 应用层在将事件分发给窗口之前已处理。
             UserEvent::Launched(_, answer) => {
                 let _ = answer.send(false);
             }
-            UserEvent::Opened(_) => {}
             UserEvent::Update(event) => self.handle_update_event(event),
             UserEvent::OpenFolderIn { path, open_in, ask } => {
                 self.open_folder_in(&path, open_in, ask);
             }
-            UserEvent::Reopen => self.reopen_window(),
             #[cfg(target_os = "macos")]
             UserEvent::Install(event) => self.handle_install_event(event),
-            UserEvent::TrafficLightsMoved => {
-                self.place_traffic_lights();
-                self.relayout();
-                self.request_redraw();
-            }
-            #[cfg(target_os = "macos")]
-            UserEvent::AccessibilityDisplayChanged => {
-                self.window.reduce_transparency = crate::macos::reduce_transparency();
-                self.request_redraw();
-            }
-            UserEvent::OpenSettings => self.open_settings(),
-            #[cfg(target_os = "macos")]
-            UserEvent::DesktopMenuAction(action) => self.run_desktop_menu_action(action),
-            // 编号为所弹出菜单中的序号，按记录的菜单查找对应的命令。
-            UserEvent::MenuCommand(tag) => {
-                let command = self.overlays.context_menu.as_ref().and_then(|menu| {
-                    input::context_menu::MenuEntry::command_at(&menu.entries, tag)
-                });
-                if let Some(command) = command {
-                    self.run_menu_command(command);
-                }
-            }
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::Recovery(event) => self.handle_recovery_event(event),
             #[cfg(not(target_arch = "wasm32"))]
@@ -560,6 +530,42 @@ impl App {
             UserEvent::SyncDone(outcome) => self.finish_sync_workspace(*outcome),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ImportDone(outcome) => self.finish_import_done(*outcome),
+        }
+    }
+
+    fn handle_shell_event(&mut self, event: ShellEvent) {
+        match event {
+            ShellEvent::ShellCommandDone(done) => self.shell_command_done(done),
+            ShellEvent::CloseConfirmed { decision, ask } => {
+                self.close_confirmed(decision, ask);
+            }
+            ShellEvent::QuitRequested => self.ask_quit(),
+            ShellEvent::FolderItem(path) => self.open_path(&path),
+            ShellEvent::NewWindow => self.new_window(None),
+            ShellEvent::Opened(_) => {}
+            ShellEvent::Reopen => self.reopen_window(),
+            ShellEvent::TrafficLightsMoved => {
+                self.place_traffic_lights();
+                self.relayout();
+                self.request_redraw();
+            }
+            #[cfg(target_os = "macos")]
+            ShellEvent::AccessibilityDisplayChanged => {
+                self.window.reduce_transparency = crate::macos::reduce_transparency();
+                self.request_redraw();
+            }
+            ShellEvent::OpenSettings => self.open_settings(),
+            #[cfg(target_os = "macos")]
+            ShellEvent::DesktopMenuAction(action) => self.run_desktop_menu_action(action),
+            // Menu tag indexes the recorded entries of the open context menu.
+            ShellEvent::MenuCommand(tag) => {
+                let command = self.overlays.context_menu.as_ref().and_then(|menu| {
+                    input::context_menu::MenuEntry::command_at(&menu.entries, tag)
+                });
+                if let Some(command) = command {
+                    self.run_menu_command(command);
+                }
+            }
         }
     }
 

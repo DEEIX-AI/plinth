@@ -345,7 +345,7 @@ impl App {
         {
             let settings = proxy.clone();
             crate::macos::add_settings_menu(move || {
-                let _ = settings.send_event(UserEvent::OpenSettings);
+                let _ = settings.send_event(ShellEvent::OpenSettings.into());
             });
             let updates = proxy.clone();
             crate::macos::add_check_updates_menu(move || {
@@ -354,26 +354,26 @@ impl App {
             // 菜单在事件回调中弹出，选中结果不能在该回调内直接处理，因此转成用户事件。
             let menu = proxy.clone();
             crate::macos::on_menu_command(move |tag| {
-                let _ = menu.send_event(UserEvent::MenuCommand(tag));
+                let _ = menu.send_event(ShellEvent::MenuCommand(tag).into());
             });
             let folder = proxy.clone();
             crate::macos::on_folder_menu(status::breadcrumb::macos_folder_items, move |path| {
-                let _ = folder.send_event(UserEvent::FolderItem(path));
+                let _ = folder.send_event(ShellEvent::FolderItem(path).into());
             });
 
             let windows = proxy.clone();
             crate::macos::add_window_menus(move || {
-                let _ = windows.send_event(UserEvent::NewWindow);
+                let _ = windows.send_event(ShellEvent::NewWindow.into());
             });
 
             let desktop_menu = proxy.clone();
             crate::macos::install_desktop_menu(move |action| {
-                let _ = desktop_menu.send_event(UserEvent::DesktopMenuAction(action));
+                let _ = desktop_menu.send_event(ShellEvent::DesktopMenuAction(action).into());
             });
 
             let reopen = proxy.clone();
             crate::macos::on_reopen(move || {
-                let _ = reopen.send_event(UserEvent::Reopen);
+                let _ = reopen.send_event(ShellEvent::Reopen.into());
             });
 
             // 应用内更新：后台检查的结果和定时检查都交给应用层（`Plinth`），各窗口一起提示。
@@ -403,7 +403,7 @@ impl App {
                     return true;
                 }
 
-                let _ = proxy.send_event(UserEvent::QuitRequested);
+                let _ = proxy.send_event(ShellEvent::QuitRequested.into());
                 false
             });
         }

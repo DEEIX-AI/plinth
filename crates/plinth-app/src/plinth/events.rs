@@ -28,7 +28,7 @@ impl Plinth {
             }
             let _ = proxy.send_event(Envelope {
                 to: Recipient::Active,
-                event: UserEvent::Opened(targets),
+                event: crate::app::ShellEvent::Opened(targets).into(),
             });
         });
         if !defer {
@@ -48,7 +48,7 @@ impl Plinth {
             {
                 let _ = proxy.send_event(Envelope {
                     to: Recipient::Active,
-                    event: UserEvent::Opened(args.targets.split_off(1)),
+                    event: crate::app::ShellEvent::Opened(args.targets.split_off(1)).into(),
                 });
             }
             open(plinth, args);
@@ -113,14 +113,18 @@ impl ApplicationHandler<Envelope> for Plinth {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, envelope: Envelope) {
         match envelope.event {
             #[cfg(target_os = "macos")]
-            UserEvent::QuitRequested if self.sparkle_deadline().is_some() => {
+            UserEvent::Shell(crate::app::ShellEvent::QuitRequested)
+                if self.sparkle_deadline().is_some() =>
+            {
                 if self.restart_approved() {
                     event_loop.exit();
                 }
                 return;
             }
             UserEvent::Launched(launch, answer) => self.launched(event_loop, launch, answer),
-            UserEvent::Opened(targets) => self.opened(event_loop, &targets),
+            UserEvent::Shell(crate::app::ShellEvent::Opened(targets)) => {
+                self.opened(event_loop, &targets)
+            }
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::Settings(crate::app::SettingsEvent::FontTransfer(change)) => {
                 self.handle_font_transfer(change)
@@ -156,7 +160,7 @@ impl ApplicationHandler<Envelope> for Plinth {
             UserEvent::Update(crate::app::UpdateEvent::ManualPrompt(version)) => {
                 if let Some(app) = self.desktop_menu_window().and_then(|key| self.by_key(key)) {
                     if app.window.hidden {
-                        app.user_event(event_loop, UserEvent::Reopen);
+                        app.user_event(event_loop, crate::app::ShellEvent::Reopen.into());
                     }
                     app.user_event(
                         event_loop,
@@ -167,24 +171,28 @@ impl ApplicationHandler<Envelope> for Plinth {
                 }
             }
             #[cfg(target_os = "macos")]
-            event @ (UserEvent::DesktopMenuAction(_)
+            event @ (UserEvent::Shell(crate::app::ShellEvent::DesktopMenuAction(_))
             | UserEvent::Update(crate::app::UpdateEvent::CheckForUpdates)) => {
                 if let Some(app) = self.desktop_menu_window().and_then(|key| self.by_key(key)) {
                     if app.window.hidden
                         && !matches!(
                             event,
-                            UserEvent::DesktopMenuAction(crate::keymap::Action::NewWindow)
+                            UserEvent::Shell(crate::app::ShellEvent::DesktopMenuAction(
+                                crate::keymap::Action::NewWindow
+                            ))
                         )
                     {
-                        app.user_event(event_loop, UserEvent::Reopen);
+                        app.user_event(event_loop, crate::app::ShellEvent::Reopen.into());
                     }
                     app.user_event(event_loop, event);
                 }
             }
             event => {
                 // 发出事件的窗口已经关掉了：后台任务的结果没有窗口接收，直接丢弃。
-                let to = if matches!(event, UserEvent::MenuCommand(_))
-                    && envelope.to == Recipient::Active
+                let to = if matches!(
+                    event,
+                    UserEvent::Shell(crate::app::ShellEvent::MenuCommand(_))
+                ) && envelope.to == Recipient::Active
                 {
                     self.menu_window
                         .map_or(Recipient::Active, Recipient::Window)

@@ -27,6 +27,84 @@ pub(super) mod terminal_layout;
 pub(super) mod title_bar;
 pub(super) mod window;
 
+/// Window shell, OS menu, dock, and close-confirmation events routed through [`UserEvent`].
+#[derive(Debug)]
+pub enum ShellEvent {
+    /// macOS `Cmd+Q` or Dock Quit was intercepted for close confirmation.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    QuitRequested,
+    /// Menu bar Settings item (or `Cmd+,`) was triggered.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    OpenSettings,
+    /// macOS traffic lights need repositioning after title-bar or fullscreen changes.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    TrafficLightsMoved,
+    /// System accessibility display options changed.
+    #[cfg(target_os = "macos")]
+    AccessibilityDisplayChanged,
+    /// An item in a native context menu was selected by `AppKit` tag.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    MenuCommand(isize),
+    /// An action chosen from the macOS menu bar.
+    #[cfg(target_os = "macos")]
+    DesktopMenuAction(crate::keymap::Action),
+    /// A file was selected from a status-bar breadcrumb folder menu.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    FolderItem(PathBuf),
+    /// Files or folders handed over by the OS (Dock drop, Open With, or `plinth://` URLs).
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    Opened(Vec<crate::cli::Target>),
+    /// New Window was selected from the Dock or window menu.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    NewWindow,
+    /// Dock icon clicked on macOS while the window was closed.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    Reopen,
+    /// Privileged `plinth` CLI installation or removal finished.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    ShellCommandDone(crate::shell_command::Done),
+    /// Result of the close-confirmation alert.
+    CloseConfirmed {
+        /// Whether the user confirmed closing.
+        decision: ConfirmDecision,
+        /// Whether future confirmations remain enabled.
+        ask: AskAgain,
+    },
+}
+
+impl From<ShellEvent> for UserEvent {
+    fn from(event: ShellEvent) -> Self {
+        Self::Shell(event)
+    }
+}
+
 /// 下一帧待重绘的脏区范围。
 #[derive(Debug, Clone, Default)]
 pub(in crate::app) enum FrameDamage {
