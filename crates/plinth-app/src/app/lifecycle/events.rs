@@ -496,13 +496,11 @@ impl App {
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
             #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::Settings(event) => self.handle_settings_event(event),
+            #[cfg(not(target_arch = "wasm32"))]
             UserEvent::Theme(event) => self.handle_theme_event(event),
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ConfigFileChanged => self.reload_external_config(),
-            #[cfg(not(target_arch = "wasm32"))]
             UserEvent::Plugin(event) => self.handle_plugin_event(event),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::LanguageInstalled(result) => self.finish_language_install(result),
             UserEvent::Background(job) => self.finished(job),
             UserEvent::Disk(event) => self.handle_disk_event(event),
             UserEvent::WorkspaceTransfer(event) => self.handle_workspace_transfer_event(event),
@@ -562,8 +560,6 @@ impl App {
             UserEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::SyncDone(outcome) => self.finish_sync_workspace(*outcome),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::FontTransfer(_) => {}
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ImportDone(outcome) => self.finish_import_done(*outcome),
         }

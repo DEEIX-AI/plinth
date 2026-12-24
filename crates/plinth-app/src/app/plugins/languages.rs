@@ -84,7 +84,7 @@ impl App {
                 change.apply()?;
                 Ok(install)
             })();
-            UserEvent::LanguageInstalled(result)
+            crate::app::SettingsEvent::LanguageInstalled(result).into()
         });
     }
 

@@ -84,6 +84,8 @@ use lifecycle::window::frame_interval;
 #[cfg(not(target_arch = "wasm32"))]
 pub use plugins::PluginEvent;
 pub(crate) use scroll::ScrollTarget;
+#[cfg(not(target_arch = "wasm32"))]
+pub use settings::events::SettingsEvent;
 pub(crate) use settings::shortcuts::KeyEdit;
 #[cfg(not(target_arch = "wasm32"))]
 pub use settings::themes::{ThemeEvent, ThemeInstallSource};
@@ -317,20 +319,15 @@ pub enum UserEvent {
     /// macOS Quick Look diagnostic events.
     #[cfg(target_os = "macos")]
     QuickLook(QuickLookEvent),
+    /// Desktop settings, font transfer, and language install events.
     #[cfg(not(target_arch = "wasm32"))]
-    FontTransfer(crate::font_library::Change),
+    Settings(SettingsEvent),
     /// 主题子系统事件。
     #[cfg(not(target_arch = "wasm32"))]
     Theme(ThemeEvent),
-    /// 用户全局配置文件 `config.json` 在磁盘上发生了外部变化。
-    #[cfg(not(target_arch = "wasm32"))]
-    ConfigFileChanged,
     /// 插件与扩展子系统事件。
     #[cfg(not(target_arch = "wasm32"))]
     Plugin(PluginEvent),
-    /// 在语言菜单选择的离线语言包已经安装。
-    #[cfg(not(target_arch = "wasm32"))]
-    LanguageInstalled(Result<settings::LanguageInstall, String>),
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     #[cfg_attr(
         target_arch = "wasm32",

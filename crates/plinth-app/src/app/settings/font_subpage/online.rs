@@ -135,7 +135,7 @@ impl App {
     pub(crate) fn font_package_action(&mut self, row_index: usize) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            use crate::app::UserEvent;
+            use crate::app::SettingsEvent;
             use crate::font_library::Change;
             let Some(sub) = self.settings.font_subpage() else {
                 return;
@@ -162,7 +162,9 @@ impl App {
                 } else {
                     match self.link.shared.font_library.borrow().remove(&font.name) {
                         Ok(key) => {
-                            let _ = proxy.send_event(UserEvent::FontTransfer(Change::Removed(key)));
+                            let _ = proxy.send_event(
+                                SettingsEvent::FontTransfer(Change::Removed(key)).into(),
+                            );
                             None
                         }
                         Err(_) => Some(t!("settings-font-delete-failed")),

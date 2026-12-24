@@ -462,7 +462,7 @@ fn watch_config_file(
             while receive.recv().is_ok() {
                 while receive.recv_timeout(Duration::from_millis(150)).is_ok() {}
                 if proxy
-                    .send_event(crate::app::UserEvent::ConfigFileChanged)
+                    .send_event(crate::app::SettingsEvent::ConfigFileChanged.into())
                     .is_err()
                 {
                     break;

@@ -122,7 +122,9 @@ impl ApplicationHandler<Envelope> for Plinth {
             UserEvent::Launched(launch, answer) => self.launched(event_loop, launch, answer),
             UserEvent::Opened(targets) => self.opened(event_loop, &targets),
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::FontTransfer(change) => self.handle_font_transfer(change),
+            UserEvent::Settings(crate::app::SettingsEvent::FontTransfer(change)) => {
+                self.handle_font_transfer(change)
+            }
             UserEvent::Update(crate::app::UpdateEvent::Found(version)) => {
                 *self.shared.update.borrow_mut() = version;
                 for slot in self.windows.iter_mut().chain(&mut self.settings) {

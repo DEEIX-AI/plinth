@@ -7,6 +7,8 @@ mod actions;
 mod adopt;
 mod card;
 mod colors;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod events;
 pub(crate) mod export_subpage;
 pub(crate) mod extensions;
 mod fields;
