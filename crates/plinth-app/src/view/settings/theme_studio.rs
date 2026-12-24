@@ -8,10 +8,10 @@ use plinth_render::{FontKind, Frame, Rect};
 use super::super::*;
 use super::widgets;
 use crate::app::Focus;
-use crate::app::settings::theme_studio::ThemeStudioTab;
+use crate::app::settings::theme_studio::{ThemeStudioPart, ThemeStudioTab};
 use crate::icons::Direction;
 use crate::layout::theme_studio::{StudioRow, ThemeStudioLayout};
-use crate::layout::{Setting, SettingsLayout, settings_thumb};
+use crate::layout::{Setting, SettingsLayout, SettingsPart, settings_thumb};
 use plinth_cpui::widgets::Stepper;
 use plinth_cpui::{Sizable as _, Widget as _, render_with_input};
 
@@ -30,8 +30,9 @@ pub(super) fn draw(
         sub.full_body.w,
         (sub.scroll_body.y - sub.full_body.y).max(0.0),
     );
+    let mut hits = plinth_cpui::HitMap::new();
     frame.within(sticky_clip, |frame| {
-        draw_top_controls(app, frame, sub, sticky_clip, occluder);
+        draw_top_controls(app, frame, sub, sticky_clip, occluder, &mut hits);
     });
     if let Some(div) = sub.sticky_divider {
         frame.rect(div, widgets::hairline(&app.palette));
@@ -58,6 +59,7 @@ pub(super) fn draw(
                 editing: &mut editing,
                 source_editor: source_editor.as_mut(),
             },
+            &mut hits,
         )
     });
     if let Some(s) = app.settings.theme_studio_mut() {
@@ -81,11 +83,14 @@ pub(super) fn draw(
 
     // 3. 最顶层悬浮拾色器弹窗（裁剪到设置卡片区域以便阴影自然羽化）
     if let Some(cp) = &sub.color_picker {
+        // Occlude underlying studio controls so clicks inside the popover fall through to ThemeStudioLayout::part_at.
+        hits.push_occlude(cp.card);
         let pop_clip = layout.card;
         frame.within(pop_clip, |frame| {
-            color_picker::draw_popover(app, frame, cp, pop_clip);
+            color_picker::draw_popover(app, frame, cp, pop_clip, &mut hits);
         });
     }
+    app.hits.settings_parts.merge(hits);
 
     caret = caret.filter(|r| r.bottom() >= clip.y && r.y <= clip.bottom());
     caret
@@ -97,6 +102,7 @@ fn draw_top_controls(
     sub: &ThemeStudioLayout,
     clip: Rect,
     occluder: Option<Rect>,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) {
     let p = &app.palette.clone();
     if sub.polarity_track.bottom() >= clip.y && sub.polarity_track.y <= clip.bottom() {
@@ -118,11 +124,11 @@ fn draw_top_controls(
         );
     }
 
-    for (_part, rect, label, primary, enabled) in &sub.action_buttons {
+    for (part, rect, label, primary, enabled) in &sub.action_buttons {
         if rect.bottom() < clip.y || rect.y > clip.bottom() {
             continue;
         }
-        widgets::button_sized(
+        hits.merge(widgets::button_sized(
             app,
             frame,
             *rect,
@@ -135,9 +141,10 @@ fn draw_top_controls(
                     ButtonRole::Normal
                 },
                 enabled: *enabled,
+                action: Some(SettingsPart::ThemeStudio(*part)),
             },
             clip,
-        );
+        ));
     }
 
     if sub.tab_track.bottom() >= clip.y && sub.tab_track.y <= clip.bottom() {
@@ -190,6 +197,7 @@ fn draw_content(
     clip: Rect,
     occluder: Option<Rect>,
     drafts: &mut StudioDrafts<'_>,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) -> Option<Rect> {
     let p = &app.palette;
     for (rect, title) in &sub.headings {
@@ -211,7 +219,7 @@ fn draw_content(
             | StudioRow::StyleGrid { .. }
             | StudioRow::SectionToggle { .. }
             | StudioRow::HeadingBar { .. } => {
-                draw_studio_layer_and_grid_row(app, frame, row, clip, occluder);
+                draw_studio_layer_and_grid_row(app, frame, row, clip, occluder, hits);
             }
             StudioRow::ColorField {
                 field,
@@ -283,7 +291,15 @@ fn draw_content(
 
                 // 最右侧固定位置重置按钮槽
                 if let Some(rr) = reset_rect {
-                    draw_reset_btn(app, frame, *rr, clip, occluder);
+                    draw_reset_btn(
+                        app,
+                        frame,
+                        *rr,
+                        clip,
+                        occluder,
+                        SettingsPart::ThemeStudio(ThemeStudioPart::FieldReset(*field)),
+                        hits,
+                    );
                 }
             }
             StudioRow::TextField {
@@ -327,11 +343,19 @@ fn draw_content(
                     caret = c;
                 }
                 if let Some(rr) = reset_rect {
-                    draw_reset_btn(app, frame, *rr, clip, occluder);
+                    draw_reset_btn(
+                        app,
+                        frame,
+                        *rr,
+                        clip,
+                        occluder,
+                        SettingsPart::ThemeStudio(ThemeStudioPart::FieldReset(*field)),
+                        hits,
+                    );
                 }
             }
             StudioRow::FontLink { .. } | StudioRow::Stepper { .. } | StudioRow::Choice { .. } => {
-                draw_studio_field_and_control_row(app, frame, row, clip, occluder);
+                draw_studio_field_and_control_row(app, frame, row, clip, occluder, hits);
             }
             StudioRow::Source {
                 apply_btn,
@@ -346,7 +370,7 @@ fn draw_content(
                 } else {
                     ButtonRole::Normal
                 };
-                widgets::button_sized(
+                hits.merge(widgets::button_sized(
                     app,
                     frame,
                     *apply_btn,
@@ -355,10 +379,11 @@ fn draw_content(
                         font_size: app.fonts.ui_small,
                         role: apply_role,
                         enabled: true,
+                        action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::SourceApply)),
                     },
                     clip,
-                );
-                widgets::button_sized(
+                ));
+                hits.merge(widgets::button_sized(
                     app,
                     frame,
                     *sync_btn,
@@ -367,11 +392,12 @@ fn draw_content(
                         font_size: app.fonts.ui_small,
                         role: ButtonRole::Normal,
                         enabled: true,
+                        action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::SourceSync)),
                     },
                     clip,
-                );
+                ));
                 if let Some(ob) = open_btn {
-                    widgets::button_sized(
+                    hits.merge(widgets::button_sized(
                         app,
                         frame,
                         *ob,
@@ -380,9 +406,10 @@ fn draw_content(
                             font_size: app.fonts.ui_small,
                             role: ButtonRole::Normal,
                             enabled: true,
+                            action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::OpenInEditor)),
                         },
                         clip,
-                    );
+                    ));
                 }
                 if let Some(dr) = diag_rect {
                     let msg = app
@@ -455,11 +482,12 @@ fn draw_studio_layer_and_grid_row(
     row: &StudioRow,
     clip: Rect,
     occluder: Option<Rect>,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) {
     let p = &app.palette;
     match row {
         StudioRow::Layer {
-            dim: _,
+            dim,
             row,
             lock,
             reroll,
@@ -475,7 +503,7 @@ fn draw_studio_layer_and_grid_row(
             } else {
                 t!("settings-studio-lock")
             };
-            widgets::button_sized(
+            hits.merge(widgets::button_sized(
                 app,
                 frame,
                 *lock,
@@ -488,10 +516,11 @@ fn draw_studio_layer_and_grid_row(
                         ButtonRole::Normal
                     },
                     enabled: true,
+                    action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::ToggleLock(*dim))),
                 },
                 clip,
-            );
-            widgets::button_sized(
+            ));
+            hits.merge(widgets::button_sized(
                 app,
                 frame,
                 *reroll,
@@ -500,9 +529,12 @@ fn draw_studio_layer_and_grid_row(
                     font_size: app.fonts.ui_small,
                     role: ButtonRole::Normal,
                     enabled: true,
+                    action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::RerollLayer(
+                        *dim,
+                    ))),
                 },
                 clip,
-            );
+            ));
             let text_x = row.x + SETTINGS_INSET;
             let title_w = frame.measure(FontKind::Ui, app.fonts.ui, title);
             let room = (lock.x - 10.0 - text_x).max(0.0);
@@ -648,7 +680,7 @@ fn draw_studio_layer_and_grid_row(
                     .settings
                     .theme_studio()
                     .is_some_and(|s| s.selected_heading == *lvl);
-                widgets::button_sized(
+                hits.merge(widgets::button_sized(
                     app,
                     frame,
                     *rect,
@@ -661,9 +693,12 @@ fn draw_studio_layer_and_grid_row(
                             ButtonRole::Normal
                         },
                         enabled: true,
+                        action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::SelectHeading(
+                            *lvl,
+                        ))),
                     },
                     clip,
-                );
+                ));
             }
         }
         _ => {}
@@ -676,12 +711,13 @@ fn draw_studio_field_and_control_row(
     row: &StudioRow,
     clip: Rect,
     occluder: Option<Rect>,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) {
     let p = &app.palette;
     match row {
         StudioRow::FontLink {
             slot: _,
-            field: _,
+            field,
             row,
             chevron_rect,
             reset_rect,
@@ -743,11 +779,19 @@ fn draw_studio_field_and_control_row(
                 clip,
             );
             if let Some(rr) = reset_rect {
-                draw_reset_btn(app, frame, *rr, clip, occluder);
+                draw_reset_btn(
+                    app,
+                    frame,
+                    *rr,
+                    clip,
+                    occluder,
+                    SettingsPart::ThemeStudio(ThemeStudioPart::FieldReset(*field)),
+                    hits,
+                );
             }
         }
         StudioRow::Stepper {
-            metric: _,
+            metric,
             row,
             track,
             minus,
@@ -771,24 +815,32 @@ fn draw_studio_field_and_control_row(
             );
             let theme = p.cpui_theme();
             let ctx = app.ui_ctx(theme);
-            let node = Stepper::new(value.as_str(), ((), (), ()))
-                .small()
-                .width(track.w)
-                .height(track.h)
-                .button_width(minus.w)
-                .editable(false)
-                .build(ctx);
+            let node = Stepper::new(
+                value.as_str(),
+                (
+                    Some(SettingsPart::ThemeStudio(ThemeStudioPart::MetricStep(
+                        *metric, -1,
+                    ))),
+                    None,
+                    Some(SettingsPart::ThemeStudio(ThemeStudioPart::MetricStep(
+                        *metric, 1,
+                    ))),
+                ),
+            )
+            .small()
+            .width(track.w)
+            .height(track.h)
+            .button_width(minus.w)
+            .editable(false)
+            .build(ctx);
             let input = widgets::ui_input_excluding(app, clip, occluder);
-            frame.within(clip, |frame| {
-                #[expect(
-                    clippy::let_underscore_must_use,
-                    reason = "hit testing still handled by SettingsLayout::part_at; pending HitMap migration"
-                )]
-                let _ = render_with_input(frame, ctx.basis, *track, node, input);
+            let map = frame.within(clip, |frame| {
+                render_with_input(frame, ctx.basis, *track, node, input)
             });
+            hits.merge(widgets::clip_hits(map, clip));
         }
         StudioRow::Choice {
-            choice: _,
+            choice,
             row,
             button,
             label,
@@ -808,7 +860,7 @@ fn draw_studio_field_and_control_row(
                 widgets::title_color(p),
                 clip,
             );
-            widgets::button_sized(
+            hits.merge(widgets::button_sized(
                 app,
                 frame,
                 *button,
@@ -817,9 +869,12 @@ fn draw_studio_field_and_control_row(
                     font_size: app.fonts.ui_small,
                     role: ButtonRole::Normal,
                     enabled: true,
+                    action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::ChoiceCycle(
+                        *choice,
+                    ))),
                 },
                 clip,
-            );
+            ));
         }
         _ => {}
     }
@@ -960,6 +1015,16 @@ fn draw_reset_btn(
     rect: Rect,
     clip: Rect,
     occluder: Option<Rect>,
+    action: SettingsPart,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) {
-    widgets::close_button(app, frame, rect, 5.5, clip, occluder);
+    hits.merge(widgets::close_button(
+        app,
+        frame,
+        rect,
+        5.5,
+        clip,
+        occluder,
+        Some(action),
+    ));
 }

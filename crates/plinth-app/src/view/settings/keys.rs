@@ -15,13 +15,13 @@ use crate::layout::{KeysLayout, SettingsPart, settings_thumb};
 /// 绘制「快捷键」页，返回搜索框内光标的矩形（供输入法候选框定位）。
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
     let keys = app.keys_layout_for(layout);
+    let mut parts = plinth_cpui::HitMap::new();
     let mut query = std::mem::take(&mut app.settings.keys_query);
-    let caret = draw_header_controls(app, frame, &keys, &mut query);
+    let caret = draw_header_controls(app, frame, &keys, &mut query, &mut parts);
     app.settings.keys_query = query;
     let page = SettingsPage::Keys as u64;
     let shown = (keys.max_scroll() > 0.0).then_some(keys.list);
     let look = app.scrollbar_look(ScrollArea::Settings, page, app.settings.scroll, shown);
-    let mut parts = plinth_cpui::HitMap::new();
     frame.within(keys.list, |frame| {
         draw_list(app, frame, &keys, look, &mut parts)
     });
@@ -35,9 +35,10 @@ fn draw_header_controls(
     frame: &mut Frame<'_>,
     keys: &KeysLayout,
     field: &mut TextField,
+    parts: &mut plinth_cpui::HitMap<SettingsPart>,
 ) -> Option<Rect> {
     if let Some(reset_all) = keys.header.reset_all {
-        super::widgets::button_sized(
+        parts.merge(super::widgets::button_sized(
             app,
             frame,
             reset_all,
@@ -46,9 +47,10 @@ fn draw_header_controls(
                 font_size: app.fonts.ui_small,
                 role: ButtonRole::Normal,
                 enabled: true,
+                action: Some(SettingsPart::KeyResetAll),
             },
             reset_all,
-        );
+        ));
     }
 
     let search = keys.header.search;
@@ -404,7 +406,7 @@ fn draw_warning_bar(
     ] {
         let w = (frame.measure(FontKind::Ui, size, label) + 20.0).round();
         let button = Rect::new(right - w, y, w, KEYS_FIELD_H);
-        super::widgets::button_sized(
+        parts.merge(super::widgets::button_sized(
             app,
             frame,
             button,
@@ -413,10 +415,10 @@ fn draw_warning_bar(
                 font_size: size,
                 role,
                 enabled: true,
+                action: Some(part),
             },
             clip,
-        );
-        parts.push(button, part);
+        ));
         right = button.x - 8.0;
     }
 

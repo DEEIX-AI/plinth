@@ -9,7 +9,7 @@ use crate::app::Focus;
 use crate::app::settings::{FontFilter, FontTab, missing_count};
 use crate::icons::Direction;
 mod panel;
-use crate::layout::{FontSubpageLayout, Setting, SettingsLayout, settings_thumb};
+use crate::layout::{FontSubpageLayout, Setting, SettingsLayout, SettingsPart, settings_thumb};
 
 pub(super) fn draw(
     app: &mut App,
@@ -19,9 +19,10 @@ pub(super) fn draw(
 ) -> Option<Rect> {
     let chain = app.active_font_chain();
     let clip = sub.scroll_body;
+    let mut hits = plinth_cpui::HitMap::new();
     let caret = frame.within(sub.body, |frame| {
         if !chain.is_empty() {
-            draw_chain_section(app, frame, sub, &chain);
+            draw_chain_section(app, frame, sub, &chain, &mut hits);
         }
         let caret = if let Some(state) = app.settings.font_subpage_mut() {
             let mut search = std::mem::take(&mut state.search);
@@ -36,6 +37,7 @@ pub(super) fn draw(
                     sample: &mut sample,
                     placeholder,
                 },
+                &mut hits,
             );
             if let Some(state) = app.settings.font_subpage_mut() {
                 state.search = search;
@@ -49,15 +51,21 @@ pub(super) fn draw(
         widgets::card_surface(frame, &app.palette, sub.catalog_card, sub.body);
         if let Some(state) = app.settings.font_subpage() {
             frame.within(clip, |frame| {
-                draw_catalog_rows(app, frame, sub, state, clip)
+                draw_catalog_rows(app, frame, sub, state, clip, &mut hits)
             });
         }
         caret
     });
     if let Some(panel) = &sub.panel {
-        frame.within(sub.body, |frame| panel::draw(app, frame, sub, panel));
+        // Occlude underlying catalog buttons so clicks inside the filter popover fall through to panel.part_at.
+        hits.push_occlude(panel.rect);
+        frame.within(sub.body, |frame| {
+            panel::draw(app, frame, sub, panel, &mut hits)
+        });
+        app.hits.settings_parts.merge(hits);
         return None;
     }
+    app.hits.settings_parts.merge(hits);
     let thumb = settings_thumb(clip, app.settings.scroll, sub.max_scroll());
     let look = app.scrollbar_look(
         ScrollArea::Settings,
@@ -83,6 +91,7 @@ fn draw_inputs(
     frame: &mut Frame<'_>,
     sub: &FontSubpageLayout,
     inputs: &mut FontInputs<'_>,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) -> Option<Rect> {
     let caret = widgets::search_field(
         app,
@@ -119,11 +128,26 @@ fn draw_inputs(
         );
         caret
     } else {
-        draw_sample_field(app, frame, sub, sub.body, inputs.sample, inputs.placeholder).or(caret)
+        draw_sample_field(
+            app,
+            frame,
+            sub,
+            sub.body,
+            inputs.sample,
+            inputs.placeholder,
+            hits,
+        )
+        .or(caret)
     }
 }
 
-fn draw_chain_section(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout, chain: &[String]) {
+fn draw_chain_section(
+    app: &App,
+    frame: &mut Frame<'_>,
+    sub: &FontSubpageLayout,
+    chain: &[String],
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) {
     let p = &app.palette;
     let clip = sub.chain_card;
     let header = sub.chain_header;
@@ -142,7 +166,7 @@ fn draw_chain_section(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout,
         p.text_muted,
         sub.body,
     );
-    widgets::button_sized(
+    hits.merge(widgets::button_sized(
         app,
         frame,
         sub.reset_button,
@@ -151,9 +175,10 @@ fn draw_chain_section(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout,
             font_size: app.fonts.ui_small,
             role: ButtonRole::Normal,
             enabled: true,
+            action: Some(SettingsPart::FontChainReset),
         },
         sub.body,
-    );
+    ));
     widgets::card_surface(frame, p, clip, sub.body);
     let fonts = installed_fonts();
     let drag = app.font_chain_drag();
@@ -293,7 +318,14 @@ fn draw_specimen(frame: &mut Frame<'_>, index: usize, row: Rect, color: Color, c
     frame.pixels_scaled(rect, WIDTH as u32, HEIGHT as u32, &rgba, clip);
 }
 
-fn draw_online_row(app: &App, frame: &mut Frame<'_>, index: usize, row: Rect, clip: Rect) {
+fn draw_online_row(
+    app: &App,
+    frame: &mut Frame<'_>,
+    index: usize,
+    row: Rect,
+    clip: Rect,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) {
     use crate::font_library::{Failure, PACKAGES, Status};
     let Some(pkg) = PACKAGES.get(index) else {
         return;
@@ -403,7 +435,7 @@ fn draw_online_row(app: &App, frame: &mut Frame<'_>, index: usize, row: Rect, cl
         let shown = truncate_end(frame, &detail, app.fonts.ui_small, bottom.w);
         ui_text_small(frame, app, left, bottom, &shown, p.text_muted, clip);
     }
-    widgets::button_sized(
+    hits.merge(widgets::button_sized(
         app,
         frame,
         button,
@@ -412,9 +444,10 @@ fn draw_online_row(app: &App, frame: &mut Frame<'_>, index: usize, row: Rect, cl
             font_size: app.fonts.ui_small,
             role: ButtonRole::Normal,
             enabled: progress.is_none(),
+            action: Some(SettingsPart::FontPackageAction(index)),
         },
         clip,
-    );
+    ));
 }
 
 fn draw_catalog_rows(
@@ -423,6 +456,7 @@ fn draw_catalog_rows(
     sub: &FontSubpageLayout,
     state: &crate::app::settings::FontSubpageState,
     clip: Rect,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) {
     let p = &app.palette;
     let divider = widgets::row_divider(p);
@@ -445,7 +479,7 @@ fn draw_catalog_rows(
             empty.w,
         );
         if let Some(button) = sub.browse {
-            widgets::button_sized(
+            hits.merge(widgets::button_sized(
                 app,
                 frame,
                 button,
@@ -454,9 +488,10 @@ fn draw_catalog_rows(
                     font_size: app.fonts.ui_small,
                     role: ButtonRole::Normal,
                     enabled: true,
+                    action: Some(SettingsPart::FontTab(FontTab::Online)),
                 },
                 clip,
-            );
+            ));
         }
         let width = frame.measure(FontKind::Ui, app.fonts.ui_small, &msg);
         ui_text_small(
@@ -477,7 +512,7 @@ fn draw_catalog_rows(
             continue;
         }
         if sub.tab == FontTab::Online {
-            draw_online_row(app, frame, installed_idx, row, clip);
+            draw_online_row(app, frame, installed_idx, row, clip, hits);
             continue;
         }
         let Some(family) = installed.get(installed_idx) else {
@@ -485,7 +520,7 @@ fn draw_catalog_rows(
         };
         let row = if sub.tab == FontTab::Downloaded {
             let delete = FontSubpageLayout::package_button(row);
-            widgets::button_sized(
+            hits.merge(widgets::button_sized(
                 app,
                 frame,
                 delete,
@@ -494,9 +529,10 @@ fn draw_catalog_rows(
                     font_size: app.fonts.ui_small,
                     role: ButtonRole::Destructive,
                     enabled: true,
+                    action: Some(SettingsPart::FontPackageAction(installed_idx)),
                 },
                 clip,
-            );
+            ));
             Rect::new(row.x, row.y, delete.x - row.x - 4.0, row.h)
         } else {
             row
@@ -681,6 +717,7 @@ fn draw_sample_field(
     clip: Rect,
     field: &mut TextField,
     placeholder: &str,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) -> Option<Rect> {
     let p = &app.palette;
     let r = sub.sample;
@@ -702,7 +739,15 @@ fn draw_sample_field(
     ) + 12.0;
     let mut end = r.right() - 10.0;
     if let Some(clear) = sub.sample_clear {
-        widgets::close_button(app, frame, clear, 8.0, clip, None);
+        hits.merge(widgets::close_button(
+            app,
+            frame,
+            clear,
+            8.0,
+            clip,
+            None,
+            Some(SettingsPart::FontSampleClear),
+        ));
         end = clear.x - 4.0;
     } else if !focused {
         let hint = t!("settings-font-sample-hint");

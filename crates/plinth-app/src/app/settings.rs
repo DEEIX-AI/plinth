@@ -532,7 +532,13 @@ impl App {
         if layout.page == SettingsPage::About && !layout.searching && layout.body.contains(x, y) {
             return self.hits.settings_parts.at(x, y).copied();
         }
-        match layout.part_at(x, y)? {
+        match self
+            .hits
+            .settings_parts
+            .at(x, y)
+            .copied()
+            .or_else(|| layout.part_at(x, y))?
+        {
             #[cfg(not(target_arch = "wasm32"))]
             SettingsPart::Plugin(_) if self.plugin_transfer_active() => None,
             // 已折叠的设置仍可搜索。点击结果中的控件也回到样式选择，避免暗中修改配置。

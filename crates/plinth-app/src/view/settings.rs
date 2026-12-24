@@ -54,6 +54,8 @@ impl SettingsNavStyle {
 
 /// 绘制设置卡片：两栏、标题和当前页的内容。
 fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
+    // Clear here so direct draw_scrolling calls do not retain stale pre-scroll hit rects.
+    app.hits.settings_parts.clear();
     let p = &app.palette;
     let canvas = widgets::canvas_bg(p);
 
@@ -91,7 +93,9 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     } else {
         draw_sidebar(frame)
     };
-    draw_header(app, frame, layout);
+    let mut header_hits = plinth_cpui::HitMap::new();
+    draw_header(app, frame, layout, &mut header_hits);
+    app.hits.settings_parts.merge(header_hits);
 
     // 滚动内容被限制在标题下方的区域内：滚到上方的行不会压在标题上，滚到下方的行不会绘制到
     // 卡片之外。「快捷键」页的搜索框在标题行中，由该页自行裁剪。
@@ -327,7 +331,12 @@ fn draw_nav_row(
 }
 
 /// 绘制右栏顶部页面大标题（与右上角按钮/关闭按钮）；仿 Zed 不在主区 header 下画横线。
-fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
+fn draw_header(
+    app: &App,
+    frame: &mut Frame<'_>,
+    layout: &SettingsLayout,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) {
     let p = &app.palette;
     let header = layout.header;
     let x = header.x + SETTINGS_PAD;
@@ -377,7 +386,15 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             draw_beta_badge(app, p, frame, end + 10.0, back, header);
         }
         if !app.settings.standalone {
-            widgets::close_button(app, frame, layout.close, 7.0, layout.card, None);
+            hits.merge(widgets::close_button(
+                app,
+                frame,
+                layout.close,
+                7.0,
+                layout.card,
+                None,
+                Some(SettingsPart::Close),
+            ));
         }
         return;
     }
@@ -401,7 +418,7 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         draw_beta_badge(app, &app.palette, frame, end + 10.0, header, header);
     }
     if let Some(rect) = layout.edit_theme {
-        widgets::button_sized(
+        hits.merge(widgets::button_sized(
             app,
             frame,
             rect,
@@ -410,15 +427,16 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 font_size: app.fonts.ui_small,
                 role: ButtonRole::Normal,
                 enabled: true,
+                action: Some(SettingsPart::EditActiveTheme),
             },
             header,
-        );
+        ));
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
         let enabled = !app.plugin_transfer_active();
         if let Some(rect) = layout.ext_install {
-            widgets::button_sized(
+            let mut map = widgets::button_sized(
                 app,
                 frame,
                 rect,
@@ -427,9 +445,11 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                     font_size: app.fonts.ui_small,
                     role: ButtonRole::Normal,
                     enabled,
+                    action: None,
                 },
                 header,
             );
+            map.clear();
         }
         if let Some(rect) = layout.ext_menu {
             let hovered = enabled && widgets::hovered_rect(app, rect, header, None);
@@ -453,7 +473,16 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     }
 
     if !app.settings.standalone {
-        widgets::close_button(app, frame, layout.close, 7.0, layout.card, None);
+        let close_hits = widgets::close_button(
+            app,
+            frame,
+            layout.close,
+            7.0,
+            layout.card,
+            None,
+            Some(SettingsPart::Close),
+        );
+        hits.merge(close_hits);
     }
 }
 
@@ -537,16 +566,25 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         .and(hover.group)
         .and_then(|i| layout.groups.get(i).copied());
     let mut editing = app.settings.editing.take();
+    let mut hits = plinth_cpui::HitMap::new();
     let mut caret = None;
     for row in &layout.rows {
         if row.row.bottom() < body.y || row.row.y > body.bottom() {
             continue;
         }
-        caret = caret.or(draw_row(app, frame, layout, row, body, &mut editing));
+        caret = caret.or(draw_row(
+            app,
+            frame,
+            layout,
+            row,
+            body,
+            &mut editing,
+            &mut hits,
+        ));
         preview::draw_trigger(app, frame, row, hovered_group, body);
     }
     app.settings.editing = editing;
-    themes::draw(app, frame, layout);
+    themes::draw(app, frame, layout, &mut hits);
     if let Some(reset) = layout.status_bar_reset {
         widgets::reset_link(
             app,
@@ -557,7 +595,8 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
             body,
         );
     }
-    sync::draw(app, frame, layout);
+    sync::draw(app, frame, layout, &mut hits);
+    app.hits.settings_parts.merge(hits);
 
     // 窗口太矮、内容放不下时，右侧有一条细滚动条，滚动时或鼠标移到右边缘时显示。
     let page = layout.page as u64;
@@ -587,6 +626,7 @@ fn draw_row(
     row: &SettingRow,
     clip: Rect,
     editing_state: &mut Option<(Setting, TextField)>,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) -> Option<Rect> {
     let p = &app.palette;
     let selected = app.settings.keyboard
@@ -708,15 +748,19 @@ fn draw_row(
     }
     if row.setting == Setting::ImageBrowse {
         if let Some(spec) = app.settings_button_spec(row.setting) {
-            widgets::button(
+            hits.merge(widgets::button_sized(
                 app,
                 frame,
                 row.control,
-                spec.label,
-                spec.role,
-                spec.enabled,
+                widgets::ButtonStyle {
+                    label: spec.label,
+                    font_size: app.fonts.ui,
+                    role: spec.role,
+                    enabled: spec.enabled,
+                    action: Some(SettingsPart::Action(row.setting)),
+                },
                 clip,
-            );
+            ));
         }
         return None;
     }
@@ -772,8 +816,9 @@ fn draw_row(
         SettingControl::Command | SettingControl::Choice => {
             let text = app.settings_popup_label(row.setting);
             let enabled = true;
-            if row.setting.opens_font_subpage() || row.setting.opens_detail_subpage() {
-                widgets::subpage_trigger(app, frame, row.control, &text, enabled, clip);
+            let part = Some(SettingsPart::Action(row.setting));
+            let map = if row.setting.opens_font_subpage() || row.setting.opens_detail_subpage() {
+                widgets::subpage_trigger(app, frame, row.control, &text, enabled, part, clip)
             } else {
                 widgets::select(
                     app,
@@ -783,15 +828,17 @@ fn draw_row(
                     widgets::SelectState {
                         enabled,
                         open: app.settings_menu_open(row.setting),
+                        part,
                     },
                     clip,
-                );
-            }
+                )
+            };
+            hits.merge(map);
             None
         }
         SettingControl::Switch => {
             let on = app.switch_on(row.setting);
-            widgets::switch(
+            hits.merge(widgets::switch(
                 app,
                 frame,
                 row.control,
@@ -802,7 +849,7 @@ fn draw_row(
                         && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit()),
                 },
                 clip,
-            );
+            ));
             None
         }
         SettingControl::Search => {
@@ -816,15 +863,19 @@ fn draw_row(
         }
         SettingControl::Button => {
             if let Some(spec) = app.settings_button_spec(row.setting) {
-                widgets::button(
+                hits.merge(widgets::button_sized(
                     app,
                     frame,
                     row.control,
-                    spec.label,
-                    spec.role,
-                    spec.enabled,
+                    widgets::ButtonStyle {
+                        label: spec.label,
+                        font_size: app.fonts.ui,
+                        role: spec.role,
+                        enabled: spec.enabled,
+                        action: Some(SettingsPart::Action(row.setting)),
+                    },
                     clip,
-                );
+                ));
             }
             None
         }
@@ -839,7 +890,10 @@ fn draw_row(
             }
         }
         SettingControl::Stepper => {
-            widgets::stepper(app, frame, row.control, row.setting, clip, editing_state)
+            let (caret, map) =
+                widgets::stepper(app, frame, row.control, row.setting, clip, editing_state);
+            hits.merge(map);
+            caret
         }
         SettingControl::Segmented => {
             widgets::segmented(app, frame, row.setting, row.control, layout, clip);

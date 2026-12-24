@@ -5,9 +5,14 @@ use plinth_render::Frame;
 
 use super::*;
 use crate::layout::settings::themes::{ColorwayAction, ColorwayParts};
-use crate::layout::{SettingsLayout, SettingsPage};
+use crate::layout::{SettingsLayout, SettingsPage, SettingsPart};
 
-pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
+pub(super) fn draw(
+    app: &App,
+    frame: &mut Frame<'_>,
+    layout: &SettingsLayout,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) {
     if layout.page != SettingsPage::Appearance || layout.searching {
         return;
     }
@@ -17,36 +22,48 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         return;
     }
 
-    super::widgets::button(
+    hits.merge(super::widgets::button_sized(
         app,
         frame,
         bar.shuffle,
-        t!("settings-theme-mix-shuffle"),
-        ButtonRole::Normal,
-        true,
+        super::widgets::ButtonStyle {
+            label: t!("settings-theme-mix-shuffle"),
+            font_size: app.fonts.ui,
+            role: ButtonRole::Normal,
+            enabled: true,
+            action: Some(SettingsPart::ThemeMixShuffle),
+        },
         clip,
-    );
+    ));
     if let Some(save) = bar.save {
-        super::widgets::button(
+        hits.merge(super::widgets::button_sized(
             app,
             frame,
             save,
-            t!("settings-theme-mix-save"),
-            ButtonRole::Primary,
-            true,
+            super::widgets::ButtonStyle {
+                label: t!("settings-theme-mix-save"),
+                font_size: app.fonts.ui,
+                role: ButtonRole::Primary,
+                enabled: true,
+                action: Some(SettingsPart::ThemeMixSave),
+            },
             clip,
-        );
+        ));
     }
     if let Some(reset) = bar.reset {
-        super::widgets::button(
+        hits.merge(super::widgets::button_sized(
             app,
             frame,
             reset,
-            t!("settings-theme-mix-reset"),
-            ButtonRole::Normal,
-            true,
+            super::widgets::ButtonStyle {
+                label: t!("settings-theme-mix-reset"),
+                font_size: app.fonts.ui,
+                role: ButtonRole::Normal,
+                enabled: true,
+                action: Some(SettingsPart::ThemeMixReset),
+            },
             clip,
-        );
+        ));
     }
 }
 

@@ -6,6 +6,7 @@ use plinth_theme::{Palette, Rgba, contrast};
 use super::super::*;
 use super::widgets;
 use crate::app::settings::theme_studio::meta::hsv_to_rgba;
+use crate::layout::SettingsPart;
 use crate::layout::theme_studio::ColorPickerLayout;
 
 const WHITE: Rgba = Rgba::hex(0xFFFFFF);
@@ -38,7 +39,13 @@ pub(super) fn draw_swatch(
 }
 
 /// 在卡片最顶层绘制带软阴影的悬浮拾色器弹窗。
-pub(super) fn draw_popover(app: &App, frame: &mut Frame<'_>, cp: &ColorPickerLayout, clip: Rect) {
+pub(super) fn draw_popover(
+    app: &App,
+    frame: &mut Frame<'_>,
+    cp: &ColorPickerLayout,
+    clip: Rect,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) {
     let p = &app.palette;
     draw_card(frame, p, cp.card, SETTINGS_CARD_RADIUS, p.popup_bg);
 
@@ -53,7 +60,17 @@ pub(super) fn draw_popover(app: &App, frame: &mut Frame<'_>, cp: &ColorPickerLay
     );
     frame.stroke(&p_outline, 0.9, p.border, clip);
 
-    widgets::close_button(app, frame, cp.close_rect, 5.8, clip, None);
+    hits.merge(widgets::close_button(
+        app,
+        frame,
+        cp.close_rect,
+        5.8,
+        clip,
+        None,
+        Some(SettingsPart::ThemeStudio(
+            crate::app::settings::ThemeStudioPart::PickerClose,
+        )),
+    ));
 
     let card_c = app
         .settings
@@ -165,8 +182,8 @@ pub(super) fn draw_popover(app: &App, frame: &mut Frame<'_>, cp: &ColorPickerLay
     );
 
     // 5. 语义变量快捷绑定胶囊 (`$frame`, `$card`, `$text`, ...)
-    for &(_idx, rect, label) in &cp.semantic_rects {
-        widgets::button_sized(
+    for &(idx, rect, label) in &cp.semantic_rects {
+        hits.merge(widgets::button_sized(
             app,
             frame,
             rect,
@@ -175,9 +192,12 @@ pub(super) fn draw_popover(app: &App, frame: &mut Frame<'_>, cp: &ColorPickerLay
                 font_size: 11.0,
                 role: ButtonRole::Normal,
                 enabled: true,
+                action: Some(SettingsPart::ThemeStudio(
+                    crate::app::settings::ThemeStudioPart::PickerSemantic(idx),
+                )),
             },
             clip,
-        );
+        ));
     }
 
     // 6. 协调快速色卡

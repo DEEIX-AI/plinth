@@ -80,7 +80,13 @@ pub(super) fn bar(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout) {
     }
 }
 
-pub(super) fn draw(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout, panel: &FontPanel) {
+pub(super) fn draw(
+    app: &App,
+    frame: &mut Frame<'_>,
+    sub: &FontSubpageLayout,
+    panel: &FontPanel,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) {
     let clip = sub.body;
     let r = panel.rect;
     frame.shadow(r, 12., 16., 4., app.palette.shadow, None);
@@ -131,7 +137,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout, pa
     );
     if !crate::font_library::PACKAGES.is_empty() {
         let busy = app.link.shared.font_library.borrow().importing;
-        widgets::button_sized(
+        hits.merge(widgets::button_sized(
             app,
             frame,
             panel.import,
@@ -144,15 +150,16 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout, pa
                 font_size: app.fonts.ui_small,
                 role: ButtonRole::Normal,
                 enabled: !busy,
+                action: Some(SettingsPart::FontImport),
             },
             clip,
-        );
+        ));
         let hover = widgets::hovered_rect(app, panel.refresh, clip, None);
         let colors = p.controls().ghost.resolve(true, hover, false);
         frame.rect_clipped(panel.refresh, colors.background, RADIUS_ROW, clip);
         icons::refresh(frame, center(panel.refresh), colors.foreground, clip);
     }
-    widgets::button_sized(
+    hits.merge(widgets::button_sized(
         app,
         frame,
         panel.reset,
@@ -161,12 +168,13 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout, pa
             font_size: app.fonts.ui_small,
             role: ButtonRole::Normal,
             enabled: true,
+            action: Some(SettingsPart::FontCatalogFilter(FontFilter::All)),
         },
         clip,
-    );
+    ));
     let count = sub.catalog_rows.len();
     let done = t!("settings-font-see-results", count = count.to_string());
-    widgets::button_sized(
+    hits.merge(widgets::button_sized(
         app,
         frame,
         panel.done,
@@ -175,7 +183,8 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout, pa
             font_size: app.fonts.ui_small,
             role: ButtonRole::Primary,
             enabled: true,
+            action: Some(SettingsPart::FontFilters),
         },
         clip,
-    );
+    ));
 }

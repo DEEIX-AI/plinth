@@ -3,11 +3,16 @@
 use plinth_render::{FontKind, Frame, Rect};
 
 use super::*;
-use crate::layout::{SettingsLayout, SettingsPage, SyncFolderItem};
+use crate::layout::{SettingsLayout, SettingsPage, SettingsPart, SyncFolderItem};
 use plinth_i18n::t;
 
 /// 搜索时只显示匹配的设置项，隐藏工作区列表。
-pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
+pub(super) fn draw(
+    app: &App,
+    frame: &mut Frame<'_>,
+    layout: &SettingsLayout,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) {
     if layout.page != SettingsPage::Workspaces || layout.searching {
         return;
     }
@@ -45,7 +50,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         }
 
         let pointer = widgets::pointer_in(app, clip, None);
-        for (row, item) in sync.rows.iter().zip(items.iter()) {
+        for (i, (row, item)) in sync.rows.iter().zip(items.iter()).enumerate() {
             if row.row.bottom() < clip.y || row.row.y > clip.bottom() {
                 continue;
             }
@@ -77,39 +82,51 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             draw_info(app, frame, item, row.info, clip);
 
             if row.rename.w > 0.0 {
-                widgets::button(
+                hits.merge(widgets::button_sized(
                     app,
                     frame,
                     row.rename,
-                    t!("settings-workspace-rename-label"),
-                    ButtonRole::Normal,
-                    true,
+                    widgets::ButtonStyle {
+                        label: t!("settings-workspace-rename-label"),
+                        font_size: app.fonts.ui,
+                        role: ButtonRole::Normal,
+                        enabled: true,
+                        action: Some(SettingsPart::SyncFolderRename(i)),
+                    },
                     clip,
-                );
+                ));
             }
-            widgets::button(
+            hits.merge(widgets::button_sized(
                 app,
                 frame,
                 row.pin,
-                item.pin_label(),
-                if item.pinned {
-                    ButtonRole::Primary
-                } else {
-                    ButtonRole::Normal
+                widgets::ButtonStyle {
+                    label: item.pin_label(),
+                    font_size: app.fonts.ui,
+                    role: if item.pinned {
+                        ButtonRole::Primary
+                    } else {
+                        ButtonRole::Normal
+                    },
+                    enabled: true,
+                    action: Some(SettingsPart::SyncFolderPin(i)),
                 },
-                true,
                 clip,
-            );
+            ));
             if row.remove.w > 0.0 {
-                widgets::button(
+                hits.merge(widgets::button_sized(
                     app,
                     frame,
                     row.remove,
-                    t!("settings-sync-remove-label"),
-                    ButtonRole::Normal,
-                    !item.active,
+                    widgets::ButtonStyle {
+                        label: t!("settings-sync-remove-label"),
+                        font_size: app.fonts.ui,
+                        role: ButtonRole::Normal,
+                        enabled: !item.active,
+                        action: Some(SettingsPart::SyncFolderRemove(i)),
+                    },
                     clip,
-                );
+                ));
             }
         }
     });

@@ -700,3 +700,43 @@ fn settings_nav_reaches_last_section_and_toggles_tree_independently() {
     assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Text);
     app.overlays.context_menu = None;
 }
+
+#[test]
+fn settings_cpui_hitmap_matches_layout_part_at_on_standard_page() {
+    let mut app = blank_app(false);
+    app.open_settings_page(Some(SettingsPage::Editor));
+    paint(&mut app);
+    let layout = app.settings_layout();
+    assert!(
+        !app.hits.settings_parts.is_empty(),
+        "expected standard settings page widgets to record cpui HitMap entries"
+    );
+    assert_eq!(
+        app.hits
+            .settings_parts
+            .at(
+                layout.close.x + layout.close.w * 0.5,
+                layout.close.y + layout.close.h * 0.5
+            )
+            .copied(),
+        Some(SettingsPart::Close)
+    );
+    let mut y = layout.card.y;
+    while y <= layout.card.bottom() {
+        let mut x = layout.card.x;
+        while x <= layout.card.right() {
+            let from_hitmap = app.hits.settings_parts.at(x, y).copied();
+            if let Some(part) = from_hitmap {
+                let from_layout = layout.part_at(x, y);
+                let expected = match part {
+                    SettingsPart::Decrease(s) if app.setting_value(s).1 => None,
+                    SettingsPart::Increase(s) if app.setting_value(s).2 => None,
+                    other => Some(other),
+                };
+                assert_eq!(from_layout, expected, "mismatch at ({x}, {y})");
+            }
+            x += 4.0;
+        }
+        y += 4.0;
+    }
+}

@@ -125,7 +125,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         }
 
         if let Some((track, on)) = row.toggle {
-            widgets::switch(
+            let mut map = widgets::switch(
                 app,
                 frame,
                 track,
@@ -136,6 +136,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
                 },
                 list_clip,
             );
+            map.clear();
         }
 
         for (i, line) in row.lines.iter().enumerate() {
@@ -317,7 +318,7 @@ fn draw_actions(app: &App, frame: &mut Frame<'_>, buttons: &[ExtActionButton], c
                 );
             }
             ExtButtonKind::Primary => {
-                widgets::button_sized(
+                let mut map = widgets::button_sized(
                     app,
                     frame,
                     rect,
@@ -326,12 +327,14 @@ fn draw_actions(app: &App, frame: &mut Frame<'_>, buttons: &[ExtActionButton], c
                         font_size: app.fonts.ui_small,
                         role: ButtonRole::Primary,
                         enabled: btn.enabled,
+                        action: None,
                     },
                     clip,
                 );
+                map.clear();
             }
             ExtButtonKind::Normal => {
-                widgets::button_sized(
+                let mut map = widgets::button_sized(
                     app,
                     frame,
                     rect,
@@ -340,9 +343,11 @@ fn draw_actions(app: &App, frame: &mut Frame<'_>, buttons: &[ExtActionButton], c
                         font_size: app.fonts.ui_small,
                         role: ButtonRole::Normal,
                         enabled: btn.enabled,
+                        action: None,
                     },
                     clip,
                 );
+                map.clear();
             }
         }
     }
