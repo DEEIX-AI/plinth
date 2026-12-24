@@ -14,8 +14,6 @@ use super::{
     ColorPickerState, StudioColorChannel, ThemeStudioChoice, ThemeStudioField, ThemeStudioMetric,
     ThemeStudioSection, ThemeStudioState, ThemeStudioTab,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use crate::app::NoticeKind;
 use crate::app::settings::{ActiveSubpage, FontSubpageState};
 use crate::app::{App, Focus};
 use crate::field::TextField;
@@ -357,24 +355,12 @@ impl App {
     pub(crate) fn theme_studio_shuffle(&mut self) {
         self.theme_studio_cancel_field();
         let seed = self.next_studio_seed();
-        #[cfg(not(target_arch = "wasm32"))]
-        let installed_owned = plinth_render::installed_fonts();
-        let candidates: Vec<plinth_theme::FontCandidate<'_>> = {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.installed_font_candidates(&installed_owned)
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                Vec::new()
-            }
-        };
-        if let Some(studio) = self.settings.theme_studio_mut() {
+        self.with_studio_font_candidates(|studio, candidates| {
             let locks = studio.locks;
-            studio.draft.randomize_layers(seed, &locks, &candidates);
+            studio.draft.randomize_layers(seed, &locks, candidates);
             studio.color_picker = None;
             studio.field_error = None;
-        }
+        });
         self.theme_studio_sync_preview(true);
     }
 
@@ -388,23 +374,11 @@ impl App {
     pub(crate) fn theme_studio_reroll_layer(&mut self, dim: ThemeDimension) {
         self.theme_studio_cancel_field();
         let seed = self.next_studio_seed();
-        #[cfg(not(target_arch = "wasm32"))]
-        let installed_owned = plinth_render::installed_fonts();
-        let candidates: Vec<plinth_theme::FontCandidate<'_>> = {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.installed_font_candidates(&installed_owned)
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                Vec::new()
-            }
-        };
-        if let Some(studio) = self.settings.theme_studio_mut() {
-            studio.draft.reroll_layer(dim, seed, &candidates);
+        self.with_studio_font_candidates(|studio, candidates| {
+            studio.draft.reroll_layer(dim, seed, candidates);
             studio.color_picker = None;
             studio.field_error = None;
-        }
+        });
         self.theme_studio_sync_preview(true);
     }
 
@@ -884,9 +858,23 @@ impl App {
         }
         self.theme_studio_sync_preview(true);
     }
+}
 
-    #[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
+impl App {
+    fn with_studio_font_candidates(
+        &mut self,
+        f: impl FnOnce(&mut super::ThemeStudioState, &[plinth_theme::FontCandidate<'_>]),
+    ) {
+        let installed_owned = plinth_render::installed_fonts();
+        let candidates = self.installed_font_candidates(&installed_owned);
+        if let Some(studio) = self.settings.theme_studio_mut() {
+            f(studio, &candidates);
+        }
+    }
+
     pub(crate) fn theme_studio_save(&mut self) {
+        use crate::app::NoticeKind;
         if self
             .settings
             .theme_studio()
@@ -934,11 +922,8 @@ impl App {
         self.request_redraw();
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn theme_studio_save(&mut self) {}
-
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn theme_studio_open_in_editor(&mut self) {
+        use crate::app::NoticeKind;
         if self
             .settings
             .theme_studio()
@@ -978,7 +963,19 @@ impl App {
             }
         }
     }
+}
 
-    #[cfg(target_arch = "wasm32")]
+#[cfg(target_arch = "wasm32")]
+impl App {
+    fn with_studio_font_candidates(
+        &mut self,
+        f: impl FnOnce(&mut super::ThemeStudioState, &[plinth_theme::FontCandidate<'_>]),
+    ) {
+        if let Some(studio) = self.settings.theme_studio_mut() {
+            f(studio, &[]);
+        }
+    }
+
+    pub(crate) fn theme_studio_save(&mut self) {}
     pub(crate) fn theme_studio_open_in_editor(&mut self) {}
 }

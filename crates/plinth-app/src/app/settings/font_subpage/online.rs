@@ -1,12 +1,8 @@
 //! 在线页的下标只指向内置清单。本机和已下载页始终使用渲染器的字族下标。
-#[cfg(not(target_arch = "wasm32"))]
-use super::Setting;
 use super::{App, Focus, FontFilter, FontSubpageState};
 use crate::font_library::PACKAGES;
 use plinth_i18n::t;
 use plinth_render::find_installed_family;
-#[cfg(not(target_arch = "wasm32"))]
-use plinth_render::installed_fonts;
 use plinth_theme::font_catalog::key;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -80,7 +76,24 @@ impl App {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn font_click_catalog_row(&mut self, index: usize) {
+        let Some(sub) = self.settings.font_subpage() else {
+            return;
+        };
+        if sub.tab == FontTab::Online {
+            if let Some(package) = PACKAGES.get(index)
+                && let Some(installed) = find_installed_family(package.family)
+            {
+                self.font_subpage_toggle_family(installed);
+            }
+        } else {
+            self.font_subpage_toggle_family(index);
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl App {
     pub(crate) fn font_import(&mut self, path: std::path::PathBuf) {
         let Some(proxy) = self.link.proxy.clone() else {
             return;
@@ -101,22 +114,6 @@ impl App {
         self.request_redraw();
     }
 
-    pub(crate) fn font_click_catalog_row(&mut self, index: usize) {
-        let Some(sub) = self.settings.font_subpage() else {
-            return;
-        };
-        if sub.tab == FontTab::Online {
-            if let Some(package) = PACKAGES.get(index)
-                && let Some(installed) = find_installed_family(package.family)
-            {
-                self.font_subpage_toggle_family(installed);
-            }
-        } else {
-            self.font_subpage_toggle_family(index);
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app::settings) fn start_font_download(&self, index: usize) -> bool {
         use crate::font_library::{self, Status};
         let mut library = self.link.shared.font_library.borrow_mut();
@@ -133,55 +130,49 @@ impl App {
     }
 
     pub(crate) fn font_package_action(&mut self, row_index: usize) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            use crate::app::SettingsEvent;
-            use crate::font_library::Change;
-            let Some(sub) = self.settings.font_subpage() else {
+        use crate::app::SettingsEvent;
+        use crate::font_library::Change;
+        let Some(sub) = self.settings.font_subpage() else {
+            return;
+        };
+        let Some(proxy) = self.link.proxy.clone() else {
+            return;
+        };
+        if sub.tab == FontTab::Online {
+            let Some(pkg) = PACKAGES.get(row_index) else {
                 return;
             };
-            let Some(proxy) = self.link.proxy.clone() else {
+            if find_installed_family(pkg.family).is_some() {
+                self.font_click_catalog_row(row_index);
                 return;
-            };
-            if sub.tab == FontTab::Online {
-                let Some(pkg) = PACKAGES.get(row_index) else {
-                    return;
-                };
-                if find_installed_family(pkg.family).is_some() {
-                    self.font_click_catalog_row(row_index);
-                    return;
-                }
-                self.start_font_download(row_index);
-            } else if sub.tab == FontTab::Downloaded {
-                let families = installed_fonts();
-                let Some(font) = families.get(row_index) else {
-                    return;
-                };
-                let error = if self.font_in_use(font) {
-                    Some(t!("settings-font-protected"))
-                } else {
-                    match self.link.shared.font_library.borrow().remove(&font.name) {
-                        Ok(key) => {
-                            let _ = proxy.send_event(
-                                SettingsEvent::FontTransfer(Change::Removed(key)).into(),
-                            );
-                            None
-                        }
-                        Err(_) => Some(t!("settings-font-delete-failed")),
-                    }
-                };
-                if let Some(sub) = self.settings.font_subpage_mut() {
-                    sub.custom_error = error.map(str::to_owned);
-                }
             }
-            self.request_redraw();
+            self.start_font_download(row_index);
+        } else if sub.tab == FontTab::Downloaded {
+            let families = plinth_render::installed_fonts();
+            let Some(font) = families.get(row_index) else {
+                return;
+            };
+            let error = if self.font_in_use(font) {
+                Some(t!("settings-font-protected"))
+            } else {
+                match self.link.shared.font_library.borrow().remove(&font.name) {
+                    Ok(key) => {
+                        let _ = proxy
+                            .send_event(SettingsEvent::FontTransfer(Change::Removed(key)).into());
+                        None
+                    }
+                    Err(_) => Some(t!("settings-font-delete-failed")),
+                }
+            };
+            if let Some(sub) = self.settings.font_subpage_mut() {
+                sub.custom_error = error.map(str::to_owned);
+            }
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = row_index;
+        self.request_redraw();
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn font_in_use(&self, font: &plinth_render::FontFamily) -> bool {
+        use super::Setting;
         use plinth_render::FontSpec;
         let matches = |name: &str| {
             font.matches_name(name) || font.source_path() == std::path::Path::new(name)
@@ -213,7 +204,6 @@ impl App {
         configured || theme || draft
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn font_library_changed(
         &mut self,
         changed: bool,
@@ -249,4 +239,9 @@ impl App {
             self.request_redraw();
         }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl App {
+    pub(crate) fn font_package_action(&mut self, _row_index: usize) {}
 }
