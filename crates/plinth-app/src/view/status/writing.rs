@@ -124,407 +124,549 @@ fn collect_writing_groups(
 
     let mut left = Vec::new();
     let mut right = Vec::new();
-
-    let push_item = |list: &mut Vec<WritingItem>,
-                     frame: &mut Frame<'_>,
-                     _key: crate::app::StatusKey,
-                     icon: Option<StatusIcon>,
-                     text: String,
-                     item: Option<StatusItem>,
-                     priority: u8,
-                     accent: bool,
-                     error: bool| {
-        let width = measure_item(frame, size, icon, &text);
-        list.push(WritingItem {
-            icon,
-            text,
-            item,
-            priority,
-            accent,
-            error,
-            width,
-        });
+    let ctx = WritingItemCtx {
+        size,
+        created_date,
+        modified_date,
+        heading_summary,
+        spell_issues,
     };
 
     if let Some(doc) = active_doc.filter(|d| d.edits_text() && !d.is_pending()) {
-        let is_md = doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown);
-        let clickable = doc.title.is_none();
-
-        if is_md {
-            let source = doc.preview_mode() == plinth_editor::PreviewMode::Source;
-            if source || app.status_bar_show_position() {
-                // 保留用户明确选择的标题跳转。源码模式默认只显示行列。
-                if let Some((_, heading)) = heading_summary {
-                    let selected = if app.status_bar_show_selection() {
-                        doc.selection.to() - doc.selection.from()
-                    } else {
-                        0
-                    };
-                    let mut text = heading;
-                    if selected > 0 {
-                        text.push_str(&format!(" · {selected}"));
-                    }
-                    let max_heading_w = 200.0_f32.min((app.layout.editor.w * 0.28).max(90.0));
-                    let text = ellipsize(frame, &text, size, max_heading_w).into_owned();
-                    push_item(
-                        &mut left,
-                        frame,
-                        StatusKey::HeadingOutline,
-                        Some(StatusIcon::Icon(UiIcon::Hash)),
-                        text,
-                        Some(StatusItem::HeadingOutline),
-                        11,
-                        false,
-                        false,
-                    );
-                } else {
-                    push_item(
-                        &mut left,
-                        frame,
-                        StatusKey::Position,
-                        None,
-                        format_position_filtered(doc, app.status_bar_show_selection()),
-                        Some(StatusItem::Position),
-                        11,
-                        false,
-                        false,
-                    );
-                }
-            }
-
-            if app.status_bar_show_save_state() {
-                let (icon, text, accent) = if doc.readonly_reason().is_some() {
-                    (
-                        Some(StatusIcon::Lock),
-                        t!("workspace-status-readonly").to_owned(),
-                        false,
-                    )
-                } else if let Some(text) = pending_save_state(app, doc) {
-                    (Some(StatusIcon::Dot), text, true)
-                } else if doc.path.is_none() {
-                    (
-                        Some(StatusIcon::Dot),
-                        t!("workspace-status-unsaved").to_owned(),
-                        false,
-                    )
-                } else {
-                    (
-                        Some(StatusIcon::Check),
-                        if app.status_bar_mode() == StatusBarMode::Floating {
-                            String::new()
-                        } else {
-                            t!("workspace-status-saved").to_owned()
-                        },
-                        false,
-                    )
-                };
-                push_item(
-                    &mut left,
-                    frame,
-                    StatusKey::SaveState,
-                    icon,
-                    text,
-                    Some(StatusItem::SaveState),
-                    99,
-                    accent,
-                    false,
-                );
-            } else if doc.readonly_reason().is_some() {
-                push_item(
-                    &mut left,
-                    frame,
-                    StatusKey::SaveState,
-                    Some(StatusIcon::Lock),
-                    t!("workspace-status-readonly").to_owned(),
-                    Some(StatusItem::SaveState),
-                    13,
-                    false,
-                    false,
-                );
-            }
-            if doc.is_large() {
-                push_item(
-                    &mut left,
-                    frame,
-                    StatusKey::SaveState,
-                    None,
-                    t!("workspace-status-large-file").to_owned(),
-                    None,
-                    12,
-                    false,
-                    false,
-                );
-            }
-
-            let spell_enabled = app.config.markdown_spell_check == Some(true);
-            if app.status_bar_show_spell_check() && (spell_enabled || spell_issues > 0) {
-                let text = if spell_issues > 0 {
-                    t!("workspace-status-spell-issues", count = spell_issues)
-                } else {
-                    t!("workspace-status-spell-clean").to_owned()
-                };
-                push_item(
-                    &mut left,
-                    frame,
-                    StatusKey::SpellCheck,
-                    None,
-                    text,
-                    Some(StatusItem::SpellCheck),
-                    10,
-                    false,
-                    spell_issues > 0,
-                );
-            }
-
-            if source || app.status_bar_show_encoding() {
-                let text = format!("{} · {}", doc.encoding.label(), doc.line_ending.label());
-                push_item(
-                    &mut left,
-                    frame,
-                    StatusKey::EncodingEol,
-                    None,
-                    text,
-                    clickable.then_some(StatusItem::EncodingEol),
-                    3,
-                    false,
-                    false,
-                );
-            }
-
-            if app.status_bar_show_created()
-                && let Some(date) = created_date
-            {
-                push_item(
-                    &mut right,
-                    frame,
-                    StatusKey::CreatedDate,
-                    Some(StatusIcon::Icon(UiIcon::Calendar)),
-                    date,
-                    None,
-                    1,
-                    false,
-                    false,
-                );
-            }
-            if app.status_bar_show_modified()
-                && let Some(date) = modified_date
-            {
-                push_item(
-                    &mut right,
-                    frame,
-                    StatusKey::ModifiedDate,
-                    Some(StatusIcon::Icon(UiIcon::Pencil)),
-                    date,
-                    None,
-                    2,
-                    false,
-                    false,
-                );
-            }
-            if app.status_bar_show_backlinks()
-                && let Some(count) = app.active_backlink_count().filter(|&n| n > 0)
-            {
-                push_item(
-                    &mut right,
-                    frame,
-                    StatusKey::Backlinks,
-                    Some(StatusIcon::Icon(UiIcon::Link)),
-                    t!("workspace-status-backlinks", count = count),
-                    Some(StatusItem::Backlinks),
-                    6,
-                    false,
-                    false,
-                );
-            }
-            if let Some((total, selected)) = app.word_count() {
-                let read_words = app.read_word_count().unwrap_or(total);
-                let minutes = crate::app::status::words::reading_minutes(read_words);
-                let shown_selected = if app.status_bar_show_selection() {
-                    selected
-                } else {
-                    0
-                };
-                if app.status_bar_show_lines() {
-                    push_item(
-                        &mut right,
-                        frame,
-                        StatusKey::Lines,
-                        None,
-                        t!("workspace-status-lines", count = doc.text().line_count()),
-                        None,
-                        4,
-                        false,
-                        false,
-                    );
-                }
-                if app.status_bar_show_read_time() && doc.selection.is_empty() && minutes > 1 {
-                    push_item(
-                        &mut right,
-                        frame,
-                        StatusKey::ReadTime,
-                        None,
-                        t!("workspace-status-read-time", minutes = minutes),
-                        Some(StatusItem::Words),
-                        5,
-                        false,
-                        false,
-                    );
-                }
-                if app.status_bar_show_words() {
-                    push_item(
-                        &mut right,
-                        frame,
-                        StatusKey::Words,
-                        None,
-                        word_count_label(total, shown_selected, app.word_count_unit()),
-                        Some(StatusItem::Words),
-                        99,
-                        false,
-                        false,
-                    );
-                }
-            }
-            if app.status_bar_show_focus() {
-                let active = app.config.markdown_focus_mode() != plinth_config::FocusMode::Off;
-                push_item(
-                    &mut right,
-                    frame,
-                    StatusKey::FocusMode,
-                    Some(StatusIcon::Icon(UiIcon::Eye)),
-                    String::new(),
-                    Some(StatusItem::FocusMode),
-                    9,
-                    active,
-                    false,
-                );
-            }
-            if app.status_bar_show_typewriter() {
-                let active = app.config.markdown_typewriter == Some(true);
-                push_item(
-                    &mut right,
-                    frame,
-                    StatusKey::TypewriterMode,
-                    Some(StatusIcon::Icon(UiIcon::Rows2)),
-                    String::new(),
-                    Some(StatusItem::TypewriterMode),
-                    8,
-                    active,
-                    false,
-                );
-            }
-            if app.status_bar_show_text_direction() {
-                let dir = app.markdown_text_direction();
-                let active = dir != plinth_config::TextDirection::Auto;
-                push_item(
-                    &mut right,
-                    frame,
-                    StatusKey::TextDirection,
-                    Some(StatusIcon::Icon(UiIcon::ArrowLeftRight)),
-                    dir.name().to_uppercase(),
-                    Some(StatusItem::TextDirection),
-                    7,
-                    active,
-                    false,
-                );
-            }
+        if doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown) {
+            collect_markdown_left_items(app, frame, doc, &ctx, &mut left);
+            collect_markdown_right_items(app, frame, doc, &ctx, &mut right);
         } else {
-            push_item(
-                &mut left,
-                frame,
-                StatusKey::Position,
-                None,
-                format_position_filtered(doc, app.status_bar_show_selection()),
-                Some(StatusItem::Position),
-                11,
-                false,
-                false,
-            );
-            if let Some(state) = document_save_state(app, doc) {
-                push_item(
-                    &mut left,
-                    frame,
-                    StatusKey::SaveState,
-                    Some(StatusIcon::Dot),
-                    state,
-                    Some(StatusItem::SaveState),
-                    99,
-                    true,
-                    false,
-                );
-            }
-            push_item(
-                &mut right,
-                frame,
-                StatusKey::EncodingEol,
-                None,
-                format!("{} · {}", doc.encoding.label(), doc.line_ending.label()),
-                clickable.then_some(StatusItem::EncodingEol),
-                3,
-                false,
-                false,
-            );
-            push_item(
-                &mut right,
-                frame,
-                StatusKey::Language,
-                None,
-                doc.highlighter.language().name.to_owned(),
-                clickable.then_some(StatusItem::Language),
-                12,
-                false,
-                false,
-            );
+            collect_plain_doc_items(app, frame, doc, size, &mut left, &mut right);
         }
 
         let zoom = app.config.ui_zoom.unwrap_or(100);
         if zoom != 100 {
-            push_item(
+            push_writing_item(
                 &mut right,
                 frame,
+                size,
                 StatusKey::Zoom,
-                None,
-                format!("{zoom}%"),
-                Some(StatusItem::Zoom),
-                12,
-                false,
-                false,
+                WritingItem {
+                    icon: None,
+                    text: format!("{zoom}%"),
+                    item: Some(StatusItem::Zoom),
+                    priority: 12,
+                    accent: false,
+                    error: false,
+                    width: 0.0,
+                },
             );
         }
     } else if !picture_entries.is_empty() || !pdf_entries.is_empty() {
         for (key, text, item) in picture_entries.into_iter().chain(pdf_entries) {
-            push_item(&mut right, frame, key, None, text, item, 12, false, false);
+            push_writing_item(
+                &mut right,
+                frame,
+                size,
+                key,
+                WritingItem {
+                    icon: None,
+                    text,
+                    item,
+                    priority: 12,
+                    accent: false,
+                    error: false,
+                    width: 0.0,
+                },
+            );
         }
     } else if active_doc.is_none() {
-        push_item(
+        push_writing_item(
             &mut right,
             frame,
+            size,
             StatusKey::WorkspaceInfo,
-            None,
-            t!("workspace-status-no-document").to_owned(),
-            None,
-            99,
-            false,
-            false,
+            WritingItem {
+                icon: None,
+                text: t!("workspace-status-no-document").to_owned(),
+                item: None,
+                priority: 99,
+                accent: false,
+                error: false,
+                width: 0.0,
+            },
         );
     }
 
     if !app.sidebar_footer_present()
         && let Some(button) = update_button(app)
     {
-        push_item(
+        push_writing_item(
             &mut right,
             frame,
+            size,
             StatusKey::Update,
-            None,
-            button.label,
-            Some(StatusItem::Update),
-            99,
-            true,
-            false,
+            WritingItem {
+                icon: None,
+                text: button.label,
+                item: Some(StatusItem::Update),
+                priority: 99,
+                accent: true,
+                error: false,
+                width: 0.0,
+            },
         );
     }
 
     (left, right)
+}
+
+struct WritingItemCtx {
+    size: f32,
+    created_date: Option<String>,
+    modified_date: Option<String>,
+    heading_summary: Option<(usize, String)>,
+    spell_issues: usize,
+}
+
+fn push_writing_item(
+    list: &mut Vec<WritingItem>,
+    frame: &mut Frame<'_>,
+    size: f32,
+    _key: StatusKey,
+    mut entry: WritingItem,
+) {
+    entry.width = measure_item(frame, size, entry.icon, &entry.text);
+    list.push(entry);
+}
+
+fn collect_markdown_left_items(
+    app: &App,
+    frame: &mut Frame<'_>,
+    doc: &plinth_editor::Document,
+    ctx: &WritingItemCtx,
+    left: &mut Vec<WritingItem>,
+) {
+    let size = ctx.size;
+    let clickable = doc.title.is_none();
+    let source = doc.preview_mode() == plinth_editor::PreviewMode::Source;
+    if source || app.status_bar_show_position() {
+        // 保留用户明确选择的标题跳转。源码模式默认只显示行列。
+        if let Some((_, heading)) = &ctx.heading_summary {
+            let selected = if app.status_bar_show_selection() {
+                doc.selection.to() - doc.selection.from()
+            } else {
+                0
+            };
+            let mut text = heading.clone();
+            if selected > 0 {
+                text.push_str(&format!(" · {selected}"));
+            }
+            let max_heading_w = 200.0_f32.min((app.layout.editor.w * 0.28).max(90.0));
+            let text = ellipsize(frame, &text, size, max_heading_w).into_owned();
+            push_writing_item(
+                left,
+                frame,
+                size,
+                StatusKey::HeadingOutline,
+                WritingItem {
+                    icon: Some(StatusIcon::Icon(UiIcon::Hash)),
+                    text,
+                    item: Some(StatusItem::HeadingOutline),
+                    priority: 11,
+                    accent: false,
+                    error: false,
+                    width: 0.0,
+                },
+            );
+        } else {
+            push_writing_item(
+                left,
+                frame,
+                size,
+                StatusKey::Position,
+                WritingItem {
+                    icon: None,
+                    text: format_position_filtered(doc, app.status_bar_show_selection()),
+                    item: Some(StatusItem::Position),
+                    priority: 11,
+                    accent: false,
+                    error: false,
+                    width: 0.0,
+                },
+            );
+        }
+    }
+
+    if app.status_bar_show_save_state() {
+        let (icon, text, accent) = if doc.readonly_reason().is_some() {
+            (
+                Some(StatusIcon::Lock),
+                t!("workspace-status-readonly").to_owned(),
+                false,
+            )
+        } else if let Some(text) = pending_save_state(app, doc) {
+            (Some(StatusIcon::Dot), text, true)
+        } else if doc.path.is_none() {
+            (
+                Some(StatusIcon::Dot),
+                t!("workspace-status-unsaved").to_owned(),
+                false,
+            )
+        } else {
+            (
+                Some(StatusIcon::Check),
+                if app.status_bar_mode() == StatusBarMode::Floating {
+                    String::new()
+                } else {
+                    t!("workspace-status-saved").to_owned()
+                },
+                false,
+            )
+        };
+        push_writing_item(
+            left,
+            frame,
+            size,
+            StatusKey::SaveState,
+            WritingItem {
+                icon,
+                text,
+                item: Some(StatusItem::SaveState),
+                priority: 99,
+                accent,
+                error: false,
+                width: 0.0,
+            },
+        );
+    } else if doc.readonly_reason().is_some() {
+        push_writing_item(
+            left,
+            frame,
+            size,
+            StatusKey::SaveState,
+            WritingItem {
+                icon: Some(StatusIcon::Lock),
+                text: t!("workspace-status-readonly").to_owned(),
+                item: Some(StatusItem::SaveState),
+                priority: 13,
+                accent: false,
+                error: false,
+                width: 0.0,
+            },
+        );
+    }
+    if doc.is_large() {
+        push_writing_item(
+            left,
+            frame,
+            size,
+            StatusKey::SaveState,
+            WritingItem {
+                icon: None,
+                text: t!("workspace-status-large-file").to_owned(),
+                item: None,
+                priority: 12,
+                accent: false,
+                error: false,
+                width: 0.0,
+            },
+        );
+    }
+
+    let spell_enabled = app.config.markdown_spell_check == Some(true);
+    if app.status_bar_show_spell_check() && (spell_enabled || ctx.spell_issues > 0) {
+        let text = if ctx.spell_issues > 0 {
+            t!("workspace-status-spell-issues", count = ctx.spell_issues)
+        } else {
+            t!("workspace-status-spell-clean").to_owned()
+        };
+        push_writing_item(
+            left,
+            frame,
+            size,
+            StatusKey::SpellCheck,
+            WritingItem {
+                icon: None,
+                text,
+                item: Some(StatusItem::SpellCheck),
+                priority: 10,
+                accent: false,
+                error: ctx.spell_issues > 0,
+                width: 0.0,
+            },
+        );
+    }
+
+    if source || app.status_bar_show_encoding() {
+        let text = format!("{} · {}", doc.encoding.label(), doc.line_ending.label());
+        push_writing_item(
+            left,
+            frame,
+            size,
+            StatusKey::EncodingEol,
+            WritingItem {
+                icon: None,
+                text,
+                item: clickable.then_some(StatusItem::EncodingEol),
+                priority: 3,
+                accent: false,
+                error: false,
+                width: 0.0,
+            },
+        );
+    }
+}
+
+fn collect_markdown_right_items(
+    app: &App,
+    frame: &mut Frame<'_>,
+    doc: &plinth_editor::Document,
+    ctx: &WritingItemCtx,
+    right: &mut Vec<WritingItem>,
+) {
+    let size = ctx.size;
+    if app.status_bar_show_created()
+        && let Some(date) = &ctx.created_date
+    {
+        push_writing_item(
+            right,
+            frame,
+            size,
+            StatusKey::CreatedDate,
+            WritingItem {
+                icon: Some(StatusIcon::Icon(UiIcon::Calendar)),
+                text: date.clone(),
+                item: None,
+                priority: 1,
+                accent: false,
+                error: false,
+                width: 0.0,
+            },
+        );
+    }
+    if app.status_bar_show_modified()
+        && let Some(date) = &ctx.modified_date
+    {
+        push_writing_item(
+            right,
+            frame,
+            size,
+            StatusKey::ModifiedDate,
+            WritingItem {
+                icon: Some(StatusIcon::Icon(UiIcon::Pencil)),
+                text: date.clone(),
+                item: None,
+                priority: 2,
+                accent: false,
+                error: false,
+                width: 0.0,
+            },
+        );
+    }
+    if app.status_bar_show_backlinks()
+        && let Some(count) = app.active_backlink_count().filter(|&n| n > 0)
+    {
+        push_writing_item(
+            right,
+            frame,
+            size,
+            StatusKey::Backlinks,
+            WritingItem {
+                icon: Some(StatusIcon::Icon(UiIcon::Link)),
+                text: t!("workspace-status-backlinks", count = count),
+                item: Some(StatusItem::Backlinks),
+                priority: 6,
+                accent: false,
+                error: false,
+                width: 0.0,
+            },
+        );
+    }
+    if let Some((total, selected)) = app.word_count() {
+        let read_words = app.read_word_count().unwrap_or(total);
+        let minutes = crate::app::status::words::reading_minutes(read_words);
+        let shown_selected = if app.status_bar_show_selection() {
+            selected
+        } else {
+            0
+        };
+        if app.status_bar_show_lines() {
+            push_writing_item(
+                right,
+                frame,
+                size,
+                StatusKey::Lines,
+                WritingItem {
+                    icon: None,
+                    text: t!("workspace-status-lines", count = doc.text().line_count()),
+                    item: None,
+                    priority: 4,
+                    accent: false,
+                    error: false,
+                    width: 0.0,
+                },
+            );
+        }
+        if app.status_bar_show_read_time() && doc.selection.is_empty() && minutes > 1 {
+            push_writing_item(
+                right,
+                frame,
+                size,
+                StatusKey::ReadTime,
+                WritingItem {
+                    icon: None,
+                    text: t!("workspace-status-read-time", minutes = minutes),
+                    item: Some(StatusItem::Words),
+                    priority: 5,
+                    accent: false,
+                    error: false,
+                    width: 0.0,
+                },
+            );
+        }
+        if app.status_bar_show_words() {
+            push_writing_item(
+                right,
+                frame,
+                size,
+                StatusKey::Words,
+                WritingItem {
+                    icon: None,
+                    text: word_count_label(total, shown_selected, app.word_count_unit()),
+                    item: Some(StatusItem::Words),
+                    priority: 99,
+                    accent: false,
+                    error: false,
+                    width: 0.0,
+                },
+            );
+        }
+    }
+    if app.status_bar_show_focus() {
+        let active = app.config.markdown_focus_mode() != plinth_config::FocusMode::Off;
+        push_writing_item(
+            right,
+            frame,
+            size,
+            StatusKey::FocusMode,
+            WritingItem {
+                icon: Some(StatusIcon::Icon(UiIcon::Eye)),
+                text: String::new(),
+                item: Some(StatusItem::FocusMode),
+                priority: 9,
+                accent: active,
+                error: false,
+                width: 0.0,
+            },
+        );
+    }
+    if app.status_bar_show_typewriter() {
+        let active = app.config.markdown_typewriter == Some(true);
+        push_writing_item(
+            right,
+            frame,
+            size,
+            StatusKey::TypewriterMode,
+            WritingItem {
+                icon: Some(StatusIcon::Icon(UiIcon::Rows2)),
+                text: String::new(),
+                item: Some(StatusItem::TypewriterMode),
+                priority: 8,
+                accent: active,
+                error: false,
+                width: 0.0,
+            },
+        );
+    }
+    if app.status_bar_show_text_direction() {
+        let dir = app.markdown_text_direction();
+        let active = dir != plinth_config::TextDirection::Auto;
+        push_writing_item(
+            right,
+            frame,
+            size,
+            StatusKey::TextDirection,
+            WritingItem {
+                icon: Some(StatusIcon::Icon(UiIcon::ArrowLeftRight)),
+                text: dir.name().to_uppercase(),
+                item: Some(StatusItem::TextDirection),
+                priority: 7,
+                accent: active,
+                error: false,
+                width: 0.0,
+            },
+        );
+    }
+}
+
+fn collect_plain_doc_items(
+    app: &App,
+    frame: &mut Frame<'_>,
+    doc: &plinth_editor::Document,
+    size: f32,
+    left: &mut Vec<WritingItem>,
+    right: &mut Vec<WritingItem>,
+) {
+    let clickable = doc.title.is_none();
+    push_writing_item(
+        left,
+        frame,
+        size,
+        StatusKey::Position,
+        WritingItem {
+            icon: None,
+            text: format_position_filtered(doc, app.status_bar_show_selection()),
+            item: Some(StatusItem::Position),
+            priority: 11,
+            accent: false,
+            error: false,
+            width: 0.0,
+        },
+    );
+    if let Some(state) = document_save_state(app, doc) {
+        push_writing_item(
+            left,
+            frame,
+            size,
+            StatusKey::SaveState,
+            WritingItem {
+                icon: Some(StatusIcon::Dot),
+                text: state,
+                item: Some(StatusItem::SaveState),
+                priority: 99,
+                accent: true,
+                error: false,
+                width: 0.0,
+            },
+        );
+    }
+    push_writing_item(
+        right,
+        frame,
+        size,
+        StatusKey::EncodingEol,
+        WritingItem {
+            icon: None,
+            text: format!("{} · {}", doc.encoding.label(), doc.line_ending.label()),
+            item: clickable.then_some(StatusItem::EncodingEol),
+            priority: 3,
+            accent: false,
+            error: false,
+            width: 0.0,
+        },
+    );
+    push_writing_item(
+        right,
+        frame,
+        size,
+        StatusKey::Language,
+        WritingItem {
+            icon: None,
+            text: doc.highlighter.language().name.to_owned(),
+            item: clickable.then_some(StatusItem::Language),
+            priority: 12,
+            accent: false,
+            error: false,
+            width: 0.0,
+        },
+    );
 }
 
 fn group_width(items: &[WritingItem], gap: f32) -> f32 {

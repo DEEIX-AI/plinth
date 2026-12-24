@@ -171,213 +171,12 @@ fn draw_content(
     let mut caret = None;
     for row in &sub.rows {
         match row {
-            StudioRow::Layer {
-                dim: _,
-                row,
-                lock,
-                reroll,
-                title,
-                summary,
-                locked,
-            } => {
-                if row.bottom() < clip.y || row.y > clip.bottom() {
-                    continue;
-                }
-                let lock_label = if *locked {
-                    t!("settings-studio-locked")
-                } else {
-                    t!("settings-studio-lock")
-                };
-                widgets::button_sized(
-                    app,
-                    frame,
-                    *lock,
-                    widgets::ButtonStyle {
-                        label: lock_label,
-                        font_size: app.fonts.ui_small,
-                        role: if *locked {
-                            ButtonRole::Primary
-                        } else {
-                            ButtonRole::Normal
-                        },
-                        enabled: true,
-                    },
-                    clip,
-                );
-                widgets::button_sized(
-                    app,
-                    frame,
-                    *reroll,
-                    widgets::ButtonStyle {
-                        label: t!("settings-studio-reroll"),
-                        font_size: app.fonts.ui_small,
-                        role: ButtonRole::Normal,
-                        enabled: true,
-                    },
-                    clip,
-                );
-                let text_x = row.x + SETTINGS_INSET;
-                let title_w = frame.measure(FontKind::Ui, app.fonts.ui, title);
-                let room = (lock.x - 10.0 - text_x).max(0.0);
-                let shown_title = truncate_end(frame, title, app.fonts.ui, room);
-                let end_x = ui_text(
-                    frame,
-                    app,
-                    text_x,
-                    *row,
-                    &shown_title,
-                    widgets::title_color(p),
-                    clip,
-                );
-                let sum_x = (end_x + 10.0).max(text_x + title_w + 10.0);
-                let sum_room = (lock.x - 10.0 - sum_x).max(0.0);
-                if sum_room > 24.0 {
-                    let shown_sum = truncate_end(frame, summary, app.fonts.ui_small, sum_room);
-                    ui_text_small(frame, app, sum_x, *row, &shown_sum, p.text_muted, clip);
-                }
-            }
-            StudioRow::BuiltinGrid { items } => {
-                for (_idx, rect, name, card_c, accent_c, active) in items {
-                    if rect.bottom() < clip.y || rect.y > clip.bottom() {
-                        continue;
-                    }
-                    let hovered = widgets::hovered_rect(app, *rect, clip, occluder);
-                    let bg = if *active {
-                        p.selected
-                    } else if hovered {
-                        p.hover_fill()
-                    } else {
-                        widgets::pill_bg(p, false)
-                    };
-                    frame.rect_clipped(*rect, bg, RADIUS_ROW + 2.0, clip);
-                    let border = if *active { p.accent } else { p.border };
-                    let outline =
-                        icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW + 2.0);
-                    frame.stroke(&outline, if *active { 1.4 } else { 1.0 }, border, clip);
-
-                    let sw1 = Rect::new(rect.x + 8.0, rect.y + (rect.h - 14.0) / 2.0, 14.0, 14.0);
-                    let sw2 = Rect::new(sw1.right() + 4.0, sw1.y + 2.0, 10.0, 10.0);
-                    frame.rect_clipped(sw1, *card_c, 3.0, clip);
-                    frame.rect_clipped(sw2, *accent_c, 3.0, clip);
-                    let tx = sw2.right() + 6.0;
-                    let room = (rect.right() - 6.0 - tx).max(0.0);
-                    let shown = truncate_end(frame, name, app.fonts.ui_small, room);
-                    ui_text_small(frame, app, tx, *rect, &shown, widgets::title_color(p), clip);
-                }
-            }
-            StudioRow::StyleGrid { items } => {
-                for (_id, rect, name, desc, active) in items {
-                    if rect.bottom() < clip.y || rect.y > clip.bottom() {
-                        continue;
-                    }
-                    let hovered = widgets::hovered_rect(app, *rect, clip, occluder);
-                    let bg = if *active {
-                        p.selected
-                    } else if hovered {
-                        p.hover_fill()
-                    } else {
-                        widgets::pill_bg(p, false)
-                    };
-                    frame.rect_clipped(*rect, bg, RADIUS_ROW + 2.0, clip);
-                    let border = if *active { p.accent } else { p.border };
-                    let outline =
-                        icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW + 2.0);
-                    frame.stroke(&outline, if *active { 1.4 } else { 1.0 }, border, clip);
-                    let top = Rect::new(rect.x + 8.0, rect.y + 5.0, rect.w - 16.0, 18.0);
-                    let bot = Rect::new(rect.x + 8.0, rect.y + 23.0, rect.w - 16.0, 16.0);
-                    let t_shown = truncate_end(frame, name, app.fonts.ui_small, top.w);
-                    let d_shown = truncate_end(frame, desc, 10.5, bot.w);
-                    ui_text_small(
-                        frame,
-                        app,
-                        top.x,
-                        top,
-                        &t_shown,
-                        widgets::title_color(p),
-                        clip,
-                    );
-                    let m = frame.metrics(FontKind::Ui, 10.5);
-                    frame.text_faux(
-                        FontKind::Ui,
-                        plinth_render::Faux::default(),
-                        10.5,
-                        bot.x,
-                        baseline_in(bot, m.ascent, m.descent),
-                        &d_shown,
-                        p.text_muted,
-                        bot.intersect(clip),
-                    );
-                }
-            }
-            StudioRow::SectionToggle {
-                section: _,
-                row,
-                label,
-                count,
-                expanded,
-            } => {
-                if row.bottom() < clip.y || row.y > clip.bottom() {
-                    continue;
-                }
-                let hovered = widgets::hovered_rect(app, *row, clip, occluder);
-                if hovered {
-                    frame.rect_clipped(*row, p.hover_fill(), RADIUS_ROW, clip);
-                }
-                let dir = if *expanded {
-                    Direction::Down
-                } else {
-                    Direction::Right
-                };
-                icons::chevron(
-                    frame,
-                    (row.x + SETTINGS_INSET + 5.0, row.y + row.h / 2.0),
-                    5.5,
-                    dir,
-                    p.text_muted,
-                    clip,
-                );
-                let lx = row.x + SETTINGS_INSET + 18.0;
-                let cw = frame.measure(FontKind::Ui, app.fonts.ui_small, count);
-                let cx = row.right() - SETTINGS_INSET - cw;
-                ui_text_small(frame, app, cx, *row, count, p.text_muted, clip);
-                let room = (cx - 10.0 - lx).max(0.0);
-                let shown = truncate_end(frame, label, app.fonts.ui, room);
-                widgets::label_bold(
-                    frame,
-                    app,
-                    app.fonts.ui,
-                    (lx, *row),
-                    &shown,
-                    widgets::title_color(p),
-                    clip,
-                );
-            }
-            StudioRow::HeadingBar { rects } => {
-                for (lvl, rect, label) in rects {
-                    if rect.bottom() < clip.y || rect.y > clip.bottom() {
-                        continue;
-                    }
-                    let selected = app
-                        .settings
-                        .theme_studio()
-                        .is_some_and(|s| s.selected_heading == *lvl);
-                    widgets::button_sized(
-                        app,
-                        frame,
-                        *rect,
-                        widgets::ButtonStyle {
-                            label,
-                            font_size: app.fonts.ui_small,
-                            role: if selected {
-                                ButtonRole::Primary
-                            } else {
-                                ButtonRole::Normal
-                            },
-                            enabled: true,
-                        },
-                        clip,
-                    );
-                }
+            StudioRow::Layer { .. }
+            | StudioRow::BuiltinGrid { .. }
+            | StudioRow::StyleGrid { .. }
+            | StudioRow::SectionToggle { .. }
+            | StudioRow::HeadingBar { .. } => {
+                draw_studio_layer_and_grid_row(app, frame, row, clip, occluder);
             }
             StudioRow::ColorField {
                 field,
@@ -494,147 +293,8 @@ fn draw_content(
                     draw_reset_btn(app, frame, *rr, clip, occluder);
                 }
             }
-            StudioRow::FontLink {
-                slot: _,
-                field: _,
-                row,
-                chevron_rect,
-                reset_rect,
-                title,
-                desc,
-                value,
-                placeholder,
-                is_custom,
-            } => {
-                if row.bottom() < clip.y || row.y > clip.bottom() {
-                    continue;
-                }
-                let hovered = widgets::pointer_in(app, clip, occluder).is_some_and(|(px, py)| {
-                    row.contains(px, py) && reset_rect.is_none_or(|rr| !rr.contains(px, py))
-                });
-                if hovered {
-                    frame.rect_clipped(*row, p.hover_fill(), RADIUS_ROW, clip);
-                }
-                let val_max_x = chevron_rect.x - 6.0;
-                let shown_val = if value.is_empty() { placeholder } else { value };
-                let vw = frame
-                    .measure(FontKind::Ui, app.fonts.ui_small, shown_val)
-                    .min(168.0);
-                let vx = (val_max_x - vw).max(row.x + SETTINGS_INSET + 150.0);
-                draw_two_line_label(
-                    app,
-                    frame,
-                    *row,
-                    (vx - 12.0 - (row.x + SETTINGS_INSET)).max(0.0),
-                    title,
-                    desc,
-                    clip,
-                );
-                let val_trunc = truncate_end(
-                    frame,
-                    shown_val,
-                    app.fonts.ui_small,
-                    (val_max_x - vx).max(0.0),
-                );
-                ui_text_small(
-                    frame,
-                    app,
-                    vx,
-                    *row,
-                    &val_trunc,
-                    if *is_custom {
-                        widgets::title_color(p)
-                    } else {
-                        p.text_muted
-                    },
-                    clip,
-                );
-                icons::chevron(
-                    frame,
-                    center(*chevron_rect),
-                    5.5,
-                    Direction::Right,
-                    if hovered { p.text } else { p.text_muted },
-                    clip,
-                );
-                if let Some(rr) = reset_rect {
-                    draw_reset_btn(app, frame, *rr, clip, occluder);
-                }
-            }
-            StudioRow::Stepper {
-                metric: _,
-                row,
-                track,
-                minus,
-                plus: _,
-                label,
-                value,
-            } => {
-                if row.bottom() < clip.y || row.y > clip.bottom() {
-                    continue;
-                }
-                let room = (track.x - 10.0 - (row.x + SETTINGS_INSET)).max(0.0);
-                let shown_label = truncate_end(frame, label, app.fonts.ui, room);
-                ui_text(
-                    frame,
-                    app,
-                    row.x + SETTINGS_INSET,
-                    *row,
-                    &shown_label,
-                    widgets::title_color(p),
-                    clip,
-                );
-                let theme = p.cpui_theme();
-                let ctx = app.ui_ctx(theme);
-                let node = Stepper::new(value.as_str(), ((), (), ()))
-                    .small()
-                    .width(track.w)
-                    .height(track.h)
-                    .button_width(minus.w)
-                    .editable(false)
-                    .build(ctx);
-                let input = widgets::ui_input_excluding(app, clip, occluder);
-                frame.within(clip, |frame| {
-                    #[expect(
-                        clippy::let_underscore_must_use,
-                        reason = "hit testing still handled by SettingsLayout::part_at; pending HitMap migration"
-                    )]
-                    let _ = render_with_input(frame, ctx.basis, *track, node, input);
-                });
-            }
-            StudioRow::Choice {
-                choice: _,
-                row,
-                button,
-                label,
-                value,
-            } => {
-                if row.bottom() < clip.y || row.y > clip.bottom() {
-                    continue;
-                }
-                let room = (button.x - 10.0 - (row.x + SETTINGS_INSET)).max(0.0);
-                let shown_label = truncate_end(frame, label, app.fonts.ui, room);
-                ui_text(
-                    frame,
-                    app,
-                    row.x + SETTINGS_INSET,
-                    *row,
-                    &shown_label,
-                    widgets::title_color(p),
-                    clip,
-                );
-                widgets::button_sized(
-                    app,
-                    frame,
-                    *button,
-                    widgets::ButtonStyle {
-                        label: value,
-                        font_size: app.fonts.ui_small,
-                        role: ButtonRole::Normal,
-                        enabled: true,
-                    },
-                    clip,
-                );
+            StudioRow::FontLink { .. } | StudioRow::Stepper { .. } | StudioRow::Choice { .. } => {
+                draw_studio_field_and_control_row(app, frame, row, clip, occluder);
             }
             StudioRow::Source {
                 apply_btn,
@@ -757,6 +417,382 @@ fn draw_content(
         }
     }
     caret
+}
+
+fn draw_studio_layer_and_grid_row(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: &StudioRow,
+    clip: Rect,
+    occluder: Option<Rect>,
+) {
+    let p = &app.palette;
+    match row {
+        StudioRow::Layer {
+            dim: _,
+            row,
+            lock,
+            reroll,
+            title,
+            summary,
+            locked,
+        } => {
+            if row.bottom() < clip.y || row.y > clip.bottom() {
+                return;
+            }
+            let lock_label = if *locked {
+                t!("settings-studio-locked")
+            } else {
+                t!("settings-studio-lock")
+            };
+            widgets::button_sized(
+                app,
+                frame,
+                *lock,
+                widgets::ButtonStyle {
+                    label: lock_label,
+                    font_size: app.fonts.ui_small,
+                    role: if *locked {
+                        ButtonRole::Primary
+                    } else {
+                        ButtonRole::Normal
+                    },
+                    enabled: true,
+                },
+                clip,
+            );
+            widgets::button_sized(
+                app,
+                frame,
+                *reroll,
+                widgets::ButtonStyle {
+                    label: t!("settings-studio-reroll"),
+                    font_size: app.fonts.ui_small,
+                    role: ButtonRole::Normal,
+                    enabled: true,
+                },
+                clip,
+            );
+            let text_x = row.x + SETTINGS_INSET;
+            let title_w = frame.measure(FontKind::Ui, app.fonts.ui, title);
+            let room = (lock.x - 10.0 - text_x).max(0.0);
+            let shown_title = truncate_end(frame, title, app.fonts.ui, room);
+            let end_x = ui_text(
+                frame,
+                app,
+                text_x,
+                *row,
+                &shown_title,
+                widgets::title_color(p),
+                clip,
+            );
+            let sum_x = (end_x + 10.0).max(text_x + title_w + 10.0);
+            let sum_room = (lock.x - 10.0 - sum_x).max(0.0);
+            if sum_room > 24.0 {
+                let shown_sum = truncate_end(frame, summary, app.fonts.ui_small, sum_room);
+                ui_text_small(frame, app, sum_x, *row, &shown_sum, p.text_muted, clip);
+            }
+        }
+        StudioRow::BuiltinGrid { items } => {
+            for (_idx, rect, name, card_c, accent_c, active) in items {
+                if rect.bottom() < clip.y || rect.y > clip.bottom() {
+                    continue;
+                }
+                let hovered = widgets::hovered_rect(app, *rect, clip, occluder);
+                let bg = if *active {
+                    p.selected
+                } else if hovered {
+                    p.hover_fill()
+                } else {
+                    widgets::pill_bg(p, false)
+                };
+                frame.rect_clipped(*rect, bg, RADIUS_ROW + 2.0, clip);
+                let border = if *active { p.accent } else { p.border };
+                let outline =
+                    icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW + 2.0);
+                frame.stroke(&outline, if *active { 1.4 } else { 1.0 }, border, clip);
+
+                let sw1 = Rect::new(rect.x + 8.0, rect.y + (rect.h - 14.0) / 2.0, 14.0, 14.0);
+                let sw2 = Rect::new(sw1.right() + 4.0, sw1.y + 2.0, 10.0, 10.0);
+                frame.rect_clipped(sw1, *card_c, 3.0, clip);
+                frame.rect_clipped(sw2, *accent_c, 3.0, clip);
+                let tx = sw2.right() + 6.0;
+                let room = (rect.right() - 6.0 - tx).max(0.0);
+                let shown = truncate_end(frame, name, app.fonts.ui_small, room);
+                ui_text_small(frame, app, tx, *rect, &shown, widgets::title_color(p), clip);
+            }
+        }
+        StudioRow::StyleGrid { items } => {
+            for (_id, rect, name, desc, active) in items {
+                if rect.bottom() < clip.y || rect.y > clip.bottom() {
+                    continue;
+                }
+                let hovered = widgets::hovered_rect(app, *rect, clip, occluder);
+                let bg = if *active {
+                    p.selected
+                } else if hovered {
+                    p.hover_fill()
+                } else {
+                    widgets::pill_bg(p, false)
+                };
+                frame.rect_clipped(*rect, bg, RADIUS_ROW + 2.0, clip);
+                let border = if *active { p.accent } else { p.border };
+                let outline =
+                    icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW + 2.0);
+                frame.stroke(&outline, if *active { 1.4 } else { 1.0 }, border, clip);
+                let top = Rect::new(rect.x + 8.0, rect.y + 5.0, rect.w - 16.0, 18.0);
+                let bot = Rect::new(rect.x + 8.0, rect.y + 23.0, rect.w - 16.0, 16.0);
+                let t_shown = truncate_end(frame, name, app.fonts.ui_small, top.w);
+                let d_shown = truncate_end(frame, desc, 10.5, bot.w);
+                ui_text_small(
+                    frame,
+                    app,
+                    top.x,
+                    top,
+                    &t_shown,
+                    widgets::title_color(p),
+                    clip,
+                );
+                let m = frame.metrics(FontKind::Ui, 10.5);
+                frame.text_faux(
+                    FontKind::Ui,
+                    plinth_render::Faux::default(),
+                    10.5,
+                    bot.x,
+                    baseline_in(bot, m.ascent, m.descent),
+                    &d_shown,
+                    p.text_muted,
+                    bot.intersect(clip),
+                );
+            }
+        }
+        StudioRow::SectionToggle {
+            section: _,
+            row,
+            label,
+            count,
+            expanded,
+        } => {
+            if row.bottom() < clip.y || row.y > clip.bottom() {
+                return;
+            }
+            let hovered = widgets::hovered_rect(app, *row, clip, occluder);
+            if hovered {
+                frame.rect_clipped(*row, p.hover_fill(), RADIUS_ROW, clip);
+            }
+            let dir = if *expanded {
+                Direction::Down
+            } else {
+                Direction::Right
+            };
+            icons::chevron(
+                frame,
+                (row.x + SETTINGS_INSET + 5.0, row.y + row.h / 2.0),
+                5.5,
+                dir,
+                p.text_muted,
+                clip,
+            );
+            let lx = row.x + SETTINGS_INSET + 18.0;
+            let cw = frame.measure(FontKind::Ui, app.fonts.ui_small, count);
+            let cx = row.right() - SETTINGS_INSET - cw;
+            ui_text_small(frame, app, cx, *row, count, p.text_muted, clip);
+            let room = (cx - 10.0 - lx).max(0.0);
+            let shown = truncate_end(frame, label, app.fonts.ui, room);
+            widgets::label_bold(
+                frame,
+                app,
+                app.fonts.ui,
+                (lx, *row),
+                &shown,
+                widgets::title_color(p),
+                clip,
+            );
+        }
+        StudioRow::HeadingBar { rects } => {
+            for (lvl, rect, label) in rects {
+                if rect.bottom() < clip.y || rect.y > clip.bottom() {
+                    continue;
+                }
+                let selected = app
+                    .settings
+                    .theme_studio()
+                    .is_some_and(|s| s.selected_heading == *lvl);
+                widgets::button_sized(
+                    app,
+                    frame,
+                    *rect,
+                    widgets::ButtonStyle {
+                        label,
+                        font_size: app.fonts.ui_small,
+                        role: if selected {
+                            ButtonRole::Primary
+                        } else {
+                            ButtonRole::Normal
+                        },
+                        enabled: true,
+                    },
+                    clip,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn draw_studio_field_and_control_row(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: &StudioRow,
+    clip: Rect,
+    occluder: Option<Rect>,
+) {
+    let p = &app.palette;
+    match row {
+        StudioRow::FontLink {
+            slot: _,
+            field: _,
+            row,
+            chevron_rect,
+            reset_rect,
+            title,
+            desc,
+            value,
+            placeholder,
+            is_custom,
+        } => {
+            if row.bottom() < clip.y || row.y > clip.bottom() {
+                return;
+            }
+            let hovered = widgets::pointer_in(app, clip, occluder).is_some_and(|(px, py)| {
+                row.contains(px, py) && reset_rect.is_none_or(|rr| !rr.contains(px, py))
+            });
+            if hovered {
+                frame.rect_clipped(*row, p.hover_fill(), RADIUS_ROW, clip);
+            }
+            let val_max_x = chevron_rect.x - 6.0;
+            let shown_val = if value.is_empty() { placeholder } else { value };
+            let vw = frame
+                .measure(FontKind::Ui, app.fonts.ui_small, shown_val)
+                .min(168.0);
+            let vx = (val_max_x - vw).max(row.x + SETTINGS_INSET + 150.0);
+            draw_two_line_label(
+                app,
+                frame,
+                *row,
+                (vx - 12.0 - (row.x + SETTINGS_INSET)).max(0.0),
+                title,
+                desc,
+                clip,
+            );
+            let val_trunc = truncate_end(
+                frame,
+                shown_val,
+                app.fonts.ui_small,
+                (val_max_x - vx).max(0.0),
+            );
+            ui_text_small(
+                frame,
+                app,
+                vx,
+                *row,
+                &val_trunc,
+                if *is_custom {
+                    widgets::title_color(p)
+                } else {
+                    p.text_muted
+                },
+                clip,
+            );
+            icons::chevron(
+                frame,
+                center(*chevron_rect),
+                5.5,
+                Direction::Right,
+                if hovered { p.text } else { p.text_muted },
+                clip,
+            );
+            if let Some(rr) = reset_rect {
+                draw_reset_btn(app, frame, *rr, clip, occluder);
+            }
+        }
+        StudioRow::Stepper {
+            metric: _,
+            row,
+            track,
+            minus,
+            plus: _,
+            label,
+            value,
+        } => {
+            if row.bottom() < clip.y || row.y > clip.bottom() {
+                return;
+            }
+            let room = (track.x - 10.0 - (row.x + SETTINGS_INSET)).max(0.0);
+            let shown_label = truncate_end(frame, label, app.fonts.ui, room);
+            ui_text(
+                frame,
+                app,
+                row.x + SETTINGS_INSET,
+                *row,
+                &shown_label,
+                widgets::title_color(p),
+                clip,
+            );
+            let theme = p.cpui_theme();
+            let ctx = app.ui_ctx(theme);
+            let node = Stepper::new(value.as_str(), ((), (), ()))
+                .small()
+                .width(track.w)
+                .height(track.h)
+                .button_width(minus.w)
+                .editable(false)
+                .build(ctx);
+            let input = widgets::ui_input_excluding(app, clip, occluder);
+            frame.within(clip, |frame| {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "hit testing still handled by SettingsLayout::part_at; pending HitMap migration"
+                )]
+                let _ = render_with_input(frame, ctx.basis, *track, node, input);
+            });
+        }
+        StudioRow::Choice {
+            choice: _,
+            row,
+            button,
+            label,
+            value,
+        } => {
+            if row.bottom() < clip.y || row.y > clip.bottom() {
+                return;
+            }
+            let room = (button.x - 10.0 - (row.x + SETTINGS_INSET)).max(0.0);
+            let shown_label = truncate_end(frame, label, app.fonts.ui, room);
+            ui_text(
+                frame,
+                app,
+                row.x + SETTINGS_INSET,
+                *row,
+                &shown_label,
+                widgets::title_color(p),
+                clip,
+            );
+            widgets::button_sized(
+                app,
+                frame,
+                *button,
+                widgets::ButtonStyle {
+                    label: value,
+                    font_size: app.fonts.ui_small,
+                    role: ButtonRole::Normal,
+                    enabled: true,
+                },
+                clip,
+            );
+        }
+        _ => {}
+    }
 }
 
 fn draw_two_line_label(

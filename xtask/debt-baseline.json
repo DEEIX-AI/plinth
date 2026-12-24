@@ -6,5 +6,5 @@
   "view_mut_app_fns": 148,
   "too_many_arguments_allows": 0,
   "not_wasm32_cfgs": 441,
-  "functions_over_300_lines": 13
+  "functions_over_300_lines": 10
 }
