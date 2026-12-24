@@ -394,7 +394,7 @@ fn code_tools_keep_the_document_still_and_scroll_by_pixels() {
             .iter()
             .any(|it| matches!(it, Item::Text { text, span: None, .. } if &**text == "bash"))
     );
-    assert!(app.hits.suggest_card.is_none());
+    assert!(app.hits.suggest_card().is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

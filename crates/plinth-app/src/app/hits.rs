@@ -58,6 +58,15 @@ pub(crate) enum StatusHit {
     Item(StatusItem),
 }
 
+/// 补全建议浮层卡片与各建议行的声明式命中目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SuggestHit {
+    /// 补全卡片主体（拦截穿透点击与滚轮）。
+    Card,
+    /// 第 `usize` 条建议行。
+    Row(usize),
+}
+
 /// 选区格式工具栏的声明式命中目标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SelectionBarHit {
@@ -169,9 +178,8 @@ pub struct Hits {
         plinth_richtext::overlay::OverlayEpoch,
         plinth_richtext::overlay::TriggerId,
     )>,
-    pub(crate) suggest_card: Option<Rect>,
-    /// 上一帧绘制的链接地址补全列表的各行：位置和行号。
-    pub(crate) suggest: Vec<(Rect, usize)>,
+    /// 上一帧绘制的链接地址补全列表的卡片与各建议行。
+    pub(crate) suggest: plinth_cpui::HitMap<SuggestHit>,
     /// PDF 预览缩略图栏中各页的位置，以及点击后正文滚动到的位置（逻辑像素）。
     pub(crate) pdf_thumbs: plinth_cpui::HitMap<f32>,
     /// PDF 预览右下角工具栏上各按钮的位置。
@@ -184,6 +192,10 @@ pub struct Hits {
 }
 
 impl Hits {
+    pub(crate) fn suggest_card(&self) -> Option<Rect> {
+        self.suggest.rect_of(&SuggestHit::Card)
+    }
+
     pub(crate) fn project_rect(&self) -> Rect {
         self.sidebar_header
             .rect_of(&SidebarHeaderHit::Project)
@@ -267,7 +279,6 @@ impl Hits {
             markdown_expand,
             markdown_table_bar,
             markdown_tables,
-            suggest_card,
             suggest_token,
             suggest,
             selection_bar,
@@ -277,7 +288,6 @@ impl Hits {
             extensions_parts,
         } = self;
         start.clear();
-        suggest_card.take();
         *suggest_token = None;
         selection_bar.clear();
         suggest.clear();

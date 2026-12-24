@@ -198,7 +198,7 @@ impl App {
             || self.layout.outline_rail.contains(x, y)
             || self.overlays.context_menu.is_some()
             || self.overlays.picker.open
-            || self.hits.suggest_card.is_some_and(|c| c.contains(x, y))
+            || self.hits.suggest_card().is_some_and(|c| c.contains(x, y))
         {
             let changed = self.preview.markdown.blocks.hover_unit.take().is_some()
                 || self.preview.markdown.blocks.hover_on_handle;

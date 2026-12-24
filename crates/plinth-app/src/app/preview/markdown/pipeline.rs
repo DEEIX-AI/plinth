@@ -304,7 +304,7 @@ impl App {
         let Some(doc) = self.editor.active().filter(|_| shown) else {
             if self.preview.markdown.session.doc_id.is_some() {
                 self.preview.markdown.reset(None, None);
-                self.hits.suggest_card = None;
+                self.hits.suggest.clear();
                 self.hits.suggest_token = None;
             }
             return;
@@ -316,7 +316,7 @@ impl App {
         if md.session.doc_id != Some(id) {
             md.reset(Some(id), path);
             md.session.set_parse_options(opts);
-            self.hits.suggest_card = None;
+            self.hits.suggest.clear();
             self.hits.suggest_token = None;
         } else {
             if md.doc_path != path {

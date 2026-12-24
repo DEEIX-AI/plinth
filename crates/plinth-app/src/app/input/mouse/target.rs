@@ -102,10 +102,11 @@ impl App {
         {
             return Target::Blocked;
         }
-        if let Some(card) = self.hits.suggest_card
-            && card.contains(x, y)
-        {
-            return hit(&self.hits.suggest, x, y).map_or(Target::Blocked, Target::Suggest);
+        if let Some(&hit) = self.hits.suggest.at(x, y) {
+            return match hit {
+                crate::app::hits::SuggestHit::Row(index) => Target::Suggest(index),
+                crate::app::hits::SuggestHit::Card => Target::Blocked,
+            };
         }
         if let Some(&hit) = self.hits.selection_bar.at(x, y) {
             return match hit {

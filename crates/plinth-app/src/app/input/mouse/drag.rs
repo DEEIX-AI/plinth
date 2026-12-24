@@ -131,7 +131,7 @@ impl App {
 
         if self.pointer.drag == Drag::None
             && self.preview.markdown.suggest.code_badge.is_some()
-            && self.hits.suggest_card.is_some_and(|r| r.contains(x, y))
+            && self.hits.suggest_card().is_some_and(|r| r.contains(x, y))
         {
             let hover = self.hover_here(x, y);
             self.set_hover(hover);

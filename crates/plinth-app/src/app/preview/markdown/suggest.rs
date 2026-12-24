@@ -133,7 +133,7 @@ impl App {
         suggest.code_badge = None;
         suggest.typeahead = None;
         suggest.token = None;
-        self.hits.suggest_card = None;
+        self.hits.suggest.clear();
         self.hits.suggest_token = None;
         if matches!(md.session.overlays.active, ActiveOverlay::Trigger(_)) {
             md.session
@@ -295,7 +295,7 @@ impl App {
                     md.session
                         .dispatch(plinth_richtext::SessionInput::DismissOverlay);
                 }
-                self.hits.suggest_card = None;
+                self.hits.suggest.clear();
                 self.hits.suggest_token = None;
             } else {
                 md.suggest.token =
@@ -359,7 +359,7 @@ impl App {
                 md.session
                     .dispatch(plinth_richtext::SessionInput::DismissOverlay);
             }
-            self.hits.suggest_card = None;
+            self.hits.suggest.clear();
             self.hits.suggest_token = None;
         } else {
             md.suggest.token = Some(md.session.overlays.trigger(id, revision, CharOffset(start)));
@@ -774,7 +774,7 @@ impl App {
     pub(in crate::app) fn suggest_key(&mut self, key: &Key) -> bool {
         let m = self.pointer.modifiers;
         let modified = m.shift_key() || m.control_key() || m.alt_key() || m.super_key();
-        let shown = self.hits.suggest_card.is_some();
+        let shown = self.hits.suggest_card().is_some();
         let composing = !self.preedit_at(Focus::Editor).is_empty();
         if shown
             && self.preview.markdown.suggest.code_badge.is_some()
@@ -811,7 +811,7 @@ impl App {
             if let Some(i) = found.and_then(|hit| suggest.hits.iter().position(|h| *h == hit)) {
                 suggest.typeahead = Some((query, now));
                 suggest.selected = i;
-                suggest.reveal(self.hits.suggest_card);
+                suggest.reveal(self.hits.suggest_card());
                 self.request_overlay_redraw();
             }
             return true;
@@ -866,7 +866,7 @@ impl App {
                     suggest.selected = next;
                 }
                 // 选中项移出可见范围时滚动列表。
-                suggest.reveal(self.hits.suggest_card);
+                suggest.reveal(self.hits.suggest_card());
             }
             LiveKey::Enter | LiveKey::Tab => {
                 let selected = suggest.selected;
@@ -877,7 +877,7 @@ impl App {
         }
         // 关掉以后到下一次绘制之前，画过的列表不再接管按键。
         if self.preview.markdown.suggest.at.is_none() {
-            self.hits.suggest_card = None;
+            self.hits.suggest.clear();
         }
         if self.preview.markdown.suggest.code_badge.is_some() {
             self.request_overlay_redraw();
@@ -889,7 +889,7 @@ impl App {
 
     /// 鼠标 `(x, y)` 在列表上、项数多于可见行数时按滚轮位移 `dy` 滚动列表，返回是否已处理。
     pub(in crate::app) fn scroll_suggest(&mut self, (x, y): (f32, f32), dy: f32) -> bool {
-        let card = self.hits.suggest_card;
+        let card = self.hits.suggest_card();
         if !card.is_some_and(|r| r.contains(x, y)) {
             if self.preview.markdown.suggest.code_badge.is_some() && dy != 0.0 {
                 self.clear_markdown_trigger();

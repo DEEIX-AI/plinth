@@ -44,7 +44,7 @@ impl App {
         if self.preview.markdown.suggest.code_badge.is_some()
             && !self
                 .hits
-                .suggest_card
+                .suggest_card()
                 .is_some_and(|card| card.contains(x, y))
             && !self
                 .preview
