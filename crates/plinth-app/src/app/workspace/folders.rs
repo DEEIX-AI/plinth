@@ -8,9 +8,8 @@ use std::path::{Path, PathBuf};
 use plinth_i18n::t;
 
 use super::files::Pick;
-use crate::app::App;
-use crate::app::NoticeKind;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel};
+use crate::app::{App, AskAgain, DroppedFolderAction, NoticeKind};
 
 impl App {
     /// 是否可以添加附加的目录：打开了目录。

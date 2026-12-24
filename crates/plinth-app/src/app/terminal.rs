@@ -97,6 +97,7 @@ impl App {
 
 use shells::*;
 
+use crate::app::{AskAgain, ConfirmDecision};
 use std::path::PathBuf;
 use web_time::{Duration, Instant};
 
