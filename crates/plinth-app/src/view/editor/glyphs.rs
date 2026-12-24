@@ -173,21 +173,29 @@ pub(in crate::view) fn draw_whitespace_mark(
     }
 }
 
+/// Single-line geometry for [`draw_glyphs`].
+#[derive(Clone, Copy)]
+pub(in crate::view) struct GlyphLine {
+    pub origin_x: f32,
+    pub baseline: f32,
+    pub tab_width: usize,
+    pub clip: Rect,
+}
+
 /// 绘制一行的字符，按 `tokens` 着色，返回本行占用的格数。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
 pub(in crate::view) fn draw_glyphs(
     app: &App,
     frame: &mut Frame<'_>,
     chars: &[char],
     tokens: &[plinth_syntax::Token],
-    origin_x: f32,
-    baseline: f32,
-    tab_width: usize,
-    clip: Rect,
+    line: GlyphLine,
 ) -> usize {
+    let GlyphLine {
+        origin_x,
+        baseline,
+        tab_width,
+        clip,
+    } = line;
     draw_glyphs_dimmed(
         app,
         frame,

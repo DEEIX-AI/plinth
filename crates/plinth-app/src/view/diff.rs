@@ -20,8 +20,8 @@ use plinth_editor::diff_view::{DiffSide, DiffView, LEFT, RIGHT, SideRow};
 use plinth_i18n::t;
 
 use super::editor::{
-    HIGHLIGHT_BUDGET, caret_bar, draw_caret, draw_glyphs, draw_whitespace_mark, hunk_shade,
-    kind_shade, trailing_whitespace, whitespace_shown,
+    GlyphLine, HIGHLIGHT_BUDGET, caret_bar, draw_caret, draw_glyphs, draw_whitespace_mark,
+    hunk_shade, kind_shade, trailing_whitespace, whitespace_shown,
 };
 use super::*;
 use crate::app::diff::{DIFF_HSCROLL, DiffHScroll, DiffPane};
@@ -909,10 +909,12 @@ fn draw_body(
             frame,
             &chars,
             &tokens,
-            origin_x + lead * app.metrics.cell,
-            baseline,
-            tab_width,
-            clip,
+            GlyphLine {
+                origin_x: origin_x + lead * app.metrics.cell,
+                baseline,
+                tab_width,
+                clip,
+            },
         );
 
         // 其余光标与主光标同步闪烁；输入法组字只显示在主光标处，候选窗同样跟随主光标。

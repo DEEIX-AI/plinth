@@ -6,13 +6,30 @@ use plinth_theme::{Palette, Rgba, ThemeOption, parse_hex_rgb};
 
 const ROLES: [&str; 3] = ["background", "foreground", "accent"];
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
-fn keys(id: &str, dark: bool, saved: bool) -> [String; 3] {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InkSlot {
+    Active,
+    Saved,
+}
+
+impl InkSlot {
+    const fn from_saved(saved: bool) -> Self {
+        if saved { Self::Saved } else { Self::Active }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum ColorwayStep {
+    Previous,
+    Next,
+}
+
+fn keys(id: &str, dark: bool, slot: InkSlot) -> [String; 3] {
     let mode = if dark { "dark" } else { "light" };
-    let prefix = if saved { "saved." } else { "" };
+    let prefix = match slot {
+        InkSlot::Saved => "saved.",
+        InkSlot::Active => "",
+    };
     ROLES.map(|role| format!("{id}.{mode}.{prefix}{role}"))
 }
 
@@ -23,8 +40,8 @@ impl App {
             .theme_colors
             .remove(&format!("{id}.saved.colorway"));
         for dark in [false, true] {
-            for saved in [false, true] {
-                for key in keys(id, dark, saved) {
+            for slot in [InkSlot::Active, InkSlot::Saved] {
+                for key in keys(id, dark, slot) {
                     self.config.theme_colors.remove(&key);
                 }
             }
@@ -34,7 +51,7 @@ impl App {
     fn has_theme_inks(&self, id: &str, saved: bool) -> bool {
         !self.config.theme_colors.is_empty()
             && [false, true].into_iter().any(|dark| {
-                keys(id, dark, saved)
+                keys(id, dark, InkSlot::from_saved(saved))
                     .iter()
                     .any(|key| self.config.theme_colors.contains_key(key))
             })
@@ -58,9 +75,9 @@ impl App {
             self.config.theme_colors.insert(key, base.clone());
         }
         for dark in [false, true] {
-            for (from, to) in keys(id, dark, restore)
+            for (from, to) in keys(id, dark, InkSlot::from_saved(restore))
                 .into_iter()
-                .zip(keys(id, dark, !restore))
+                .zip(keys(id, dark, InkSlot::from_saved(!restore)))
             {
                 if let Some(value) = self.config.theme_colors.remove(&from) {
                     self.config.theme_colors.insert(to, value);
@@ -167,11 +184,7 @@ impl App {
         }
     }
 
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
-    pub(in crate::app) fn step_colorway(&mut self, dark: bool, forward: bool) {
+    pub(in crate::app) fn step_colorway(&mut self, dark: bool, step: ColorwayStep) {
         let Some(strip) = self.colorway_strips()[dark as usize] else {
             return;
         };
@@ -180,10 +193,9 @@ impl App {
             ColorwayAction::Select(i) => i,
             _ => strip.presets,
         };
-        let next = if forward {
-            (current + 1).min(strip.choices() - 1)
-        } else {
-            current.saturating_sub(1)
+        let next = match step {
+            ColorwayStep::Next => (current + 1).min(strip.choices() - 1),
+            ColorwayStep::Previous => current.saturating_sub(1),
         };
         if current != next {
             let action = if next == strip.presets {
@@ -259,7 +271,11 @@ impl App {
     }
 
     pub(crate) fn saved_swatch(&self, id: &str, p: Palette) -> [Rgba; 3] {
-        let names = keys(id, p.dark, self.has_theme_inks(id, true));
+        let names = keys(
+            id,
+            p.dark,
+            InkSlot::from_saved(self.has_theme_inks(id, true)),
+        );
         let defaults = [p.editor_bg, p.text, p.accent];
         std::array::from_fn(|i| {
             self.config
@@ -282,7 +298,7 @@ impl App {
             [None; 3]
         } else {
             let archived = preview == Some(ColorwayAction::Saved) && self.has_theme_inks(id, true);
-            keys(id, dark, archived).map(|key| {
+            keys(id, dark, InkSlot::from_saved(archived)).map(|key| {
                 self.config
                     .theme_colors
                     .get(&key)

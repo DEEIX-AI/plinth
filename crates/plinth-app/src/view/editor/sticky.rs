@@ -70,7 +70,16 @@ pub(super) fn draw_sticky(app: &mut App, frame: &mut Frame<'_>, index: usize) {
             None => tokens.clear(),
         }
         draw_glyphs(
-            app, frame, &chars, &tokens, origin_x, baseline, tab_width, clip,
+            app,
+            frame,
+            &chars,
+            &tokens,
+            GlyphLine {
+                origin_x,
+                baseline,
+                tab_width,
+                clip,
+            },
         );
     });
 }

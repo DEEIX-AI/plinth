@@ -428,7 +428,7 @@ impl App {
             Setting::LightTheme => MenuTarget::LightTheme,
             Setting::DarkTheme => MenuTarget::DarkTheme,
             Setting::ThemePalette { dark } => {
-                self.step_colorway(dark, true);
+                self.step_colorway(dark, super::colors::ColorwayStep::Next);
                 return;
             }
             Setting::ThemeOption(kind) => MenuTarget::ThemeOption(kind, self.theme_rev),

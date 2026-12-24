@@ -82,8 +82,10 @@ fn outline(app: &App, frame: &mut Frame<'_>, area: Rect, m: &Moment) {
             frame,
             p,
             center(pin),
-            dock > 0.0,
-            m.index == 2,
+            crate::view::workspace::outline::PinIconState {
+                pinned: dock > 0.0,
+                hovered: m.index == 2,
+            },
             pin,
         );
         for (i, title) in headings.into_iter().enumerate() {

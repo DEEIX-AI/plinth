@@ -38,7 +38,15 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
             app.reveal_outline_current(active);
             let show_pin = app.panels.outline.dock_hovered;
             frame.within(clip, |frame| {
-                draw_heading_list(app, frame, rect, true, show_pin, active, &mut hits);
+                draw_heading_list(
+                    app,
+                    frame,
+                    rect,
+                    OutlinePlacement::Docked,
+                    show_pin,
+                    active,
+                    &mut hits,
+                );
             });
         }
         OutlineDisplay::Popover => {
@@ -89,7 +97,15 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
                         CARD_RADIUS - 0.5,
                     );
                     frame.stroke(&border_path, 1.0, border, clip);
-                    draw_heading_list(app, frame, rect, false, show_pin, active, &mut hits);
+                    draw_heading_list(
+                        app,
+                        frame,
+                        rect,
+                        OutlinePlacement::Floating,
+                        show_pin,
+                        active,
+                        &mut hits,
+                    );
                 });
             });
             if !app.panels.outline.popover_open {
@@ -167,20 +183,23 @@ fn draw_ticks(app: &App, frame: &mut Frame<'_>, active: Option<usize>) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutlinePlacement {
+    Floating,
+    Docked,
+}
+
 /// 绘制浮层卡片和固定停靠模式共用的标题列表与右上角固定按钮。
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
 fn draw_heading_list(
     app: &mut App,
     frame: &mut Frame<'_>,
     rect: Rect,
-    docked: bool,
+    placement: OutlinePlacement,
     show_pin: bool,
     active: Option<usize>,
     hits: &mut Vec<(Rect, OutlineTarget)>,
 ) {
+    let docked = placement == OutlinePlacement::Docked;
     let p = &app.palette;
     let view = app.outline_viewport(rect);
     let list = view.clip();
@@ -196,8 +215,10 @@ fn draw_heading_list(
             frame,
             p,
             center(pin_rect),
-            app.panels.outline.pinned,
-            pin_hovered,
+            PinIconState {
+                pinned: app.panels.outline.pinned,
+                hovered: pin_hovered,
+            },
             rect,
         );
         hits.push((pin_rect.intersect(rect), OutlineTarget::Pin));
@@ -273,19 +294,21 @@ fn draw_heading_list(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::view) struct PinIconState {
+    pub pinned: bool,
+    pub hovered: bool,
+}
+
 /// 绘制右上角的固定/取消固定按钮图标：使用置顶（`Pin`）图标，未固定为线条风格，固定为实心填充风格。
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
 pub(in crate::view) fn draw_pin_icon(
     frame: &mut Frame<'_>,
     p: &Palette,
     center_pt: (f32, f32),
-    pinned: bool,
-    hovered: bool,
+    state: PinIconState,
     clip: Rect,
 ) {
+    let PinIconState { pinned, hovered } = state;
     let color = if hovered {
         p.text
     } else if pinned {

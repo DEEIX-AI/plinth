@@ -516,7 +516,12 @@ impl App {
         self.panels
             .sidebar
             .flat_notes
-            .sync(&folders, show_hidden, reverse, &pinned_notes);
+            .sync(super::flat_list::FlatNotesQuery {
+                folders: &folders,
+                show_hidden,
+                reverse,
+                pinned_notes: &pinned_notes,
+            });
     }
 
     pub(in crate::app) fn invalidate_flat_notes(&mut self) {

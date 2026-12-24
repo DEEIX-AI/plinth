@@ -174,7 +174,16 @@ fn draw_side(
                 None => tokens.clear(),
             }
             draw_glyphs(
-                app, frame, &chars, &tokens, origin_x, baseline, tab_width, pane.text,
+                app,
+                frame,
+                &chars,
+                &tokens,
+                GlyphLine {
+                    origin_x,
+                    baseline,
+                    tab_width,
+                    clip: pane.text,
+                },
             );
         },
     );
