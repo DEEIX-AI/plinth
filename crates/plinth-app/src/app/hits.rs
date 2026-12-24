@@ -112,7 +112,7 @@ pub struct Hits {
     pub(crate) tree_row_actions: plinth_cpui::HitMap<(usize, TreeRowAction)>,
     pub(crate) cloud_badges: plinth_cpui::HitMap<workspace::cloud::CloudStatus>,
     /// 选择面板本帧绘制的按钮区域，点击和悬停据此判定目标。
-    pub(crate) picker_parts: Vec<(Rect, PickerPart)>,
+    pub(crate) picker_parts: plinth_cpui::HitMap<PickerPart>,
     /// 各标签的位置，按绘制顺序排列。
     pub(crate) tabs: Vec<TabHit>,
     /// 绘制时记下的可点击位置。

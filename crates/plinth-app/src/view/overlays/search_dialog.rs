@@ -23,7 +23,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     draw_quick_open_frame(frame, p, rect, radius);
     frame.rounded(rect, p.popup_bg, radius);
 
-    let mut next_hits: Vec<(Rect, PickerPart)> = Vec::new();
+    let mut next_hits = plinth_cpui::HitMap::default();
     let mut input = std::mem::take(&mut app.overlays.picker.input);
     let mut caret = draw_search_bar(app, frame, parts.bar, &mut next_hits, &mut input);
     app.overlays.picker.input = input;
@@ -76,7 +76,7 @@ fn draw_search_bar(
     app: &App,
     frame: &mut Frame<'_>,
     bar: Rect,
-    hits: &mut Vec<(Rect, PickerPart)>,
+    hits: &mut plinth_cpui::HitMap<PickerPart>,
     field: &mut TextField,
 ) -> Option<Rect> {
     let p = &app.palette;
@@ -108,7 +108,7 @@ fn draw_search_bar(
             .rounded(cr.h * 0.5);
         let clear_hits = crate::ui::render_with_input(frame, ctx.basis, cr, btn, clear_input);
         if let Some(hit_rect) = clear_hits.rect_of(&PickerPart::ClearSearchInput) {
-            hits.push((hit_rect, PickerPart::ClearSearchInput));
+            hits.push(hit_rect, PickerPart::ClearSearchInput);
         }
         Some(cr)
     } else {
@@ -156,7 +156,7 @@ fn draw_filter_bar(
     app: &App,
     frame: &mut Frame<'_>,
     actions: Rect,
-    hits: &mut Vec<(Rect, PickerPart)>,
+    hits: &mut plinth_cpui::HitMap<PickerPart>,
 ) -> f32 {
     use crate::ui::{Disableable, Sizable, Widget};
     let p = &app.palette;
@@ -208,7 +208,7 @@ fn draw_filter_bar(
         for field in fields {
             let action = PickerPart::SearchField(field);
             if let Some(r) = track_hits.rect_of(&action) {
-                hits.push((r, action));
+                hits.push(r, action);
             }
         }
         bar.y += 36.0;
@@ -317,18 +317,20 @@ fn draw_filter_bar(
         .chain([PickerPart::ToggleSearchTypes])
     {
         if let Some(r) = bar_hits.rect_of(&action) {
-            hits.push((r, action));
+            hits.push(r, action);
         }
     }
-    // 清除按钮命中矩形先注册，优先于整个胶囊下拉触发区。
+    let pill2_x = if let Some(r) = bar_hits.rect_of(&PickerPart::ToggleFolderDropdown) {
+        hits.push(r, PickerPart::ToggleFolderDropdown);
+        r.x
+    } else {
+        fallback_pill2_x
+    };
+    // Push ClearFolderScope after ToggleFolderDropdown so it wins on overlap in HitMap::at.
     if let Some(r) = bar_hits.rect_of(&PickerPart::ClearFolderScope) {
-        hits.push((r, PickerPart::ClearFolderScope));
+        hits.push(r, PickerPart::ClearFolderScope);
     }
-    if let Some(r) = bar_hits.rect_of(&PickerPart::ToggleFolderDropdown) {
-        hits.push((r, PickerPart::ToggleFolderDropdown));
-        return r.x;
-    }
-    fallback_pill2_x
+    pill2_x
 }
 
 fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &PickerParts) {
@@ -592,7 +594,7 @@ fn draw_footer(
     app: &App,
     frame: &mut Frame<'_>,
     parts: &PickerParts,
-    hits: &mut Vec<(Rect, PickerPart)>,
+    hits: &mut plinth_cpui::HitMap<PickerPart>,
 ) {
     let footer = parts.footer;
     use crate::ui::{Sizable, Widget};
@@ -716,20 +718,19 @@ fn draw_folder_popover(
     frame: &mut Frame<'_>,
     card: Rect,
     anchor_x: f32,
-    hits: &mut Vec<(Rect, PickerPart)>,
+    hits: &mut plinth_cpui::HitMap<PickerPart>,
     folder_query: &mut TextField,
 ) -> Option<Rect> {
     let pop = app.search_dialog_folder_popover_rect(card, anchor_x);
     let p = &app.palette;
     draw_card(frame, p, pop, POPOVER_RADIUS, p.popup_bg);
 
-    let mut pop_hits: Vec<(Rect, PickerPart)> = Vec::new();
-    // 保留外层下拉触发按钮本身，使再次点击它可关闭下拉列表。
-    for &(r, part) in hits.iter() {
-        if part == PickerPart::ToggleFolderDropdown {
-            pop_hits.push((r, part));
-        }
-    }
+    // Record the pill trigger before rebuilding so we can push it last as highest priority.
+    let toggle_rect = hits.rect_of(&PickerPart::ToggleFolderDropdown);
+    let mut pop_hits = plinth_cpui::HitMap::default();
+    // Push background regions first; HitMap::at evaluates in reverse push order.
+    pop_hits.push(card, PickerPart::DismissFolderDropdown);
+    pop_hits.push(pop, PickerPart::FolderDropdownNoop);
 
     let search_bar = Rect::new(pop.x, pop.y, pop.w, FOLDER_POPOVER_HEADER_H);
     let cy = search_bar.y + search_bar.h * 0.5;
@@ -752,7 +753,7 @@ fn draw_folder_popover(
         let placeholder = t!("workspace-search-dialog-scope-search-placeholder");
         draw_bar_field(app, frame, field_rect, folder_query, placeholder, focused)
     };
-    pop_hits.push((search_bar, PickerPart::FolderDropdownInput));
+    pop_hits.push(search_bar, PickerPart::FolderDropdownInput);
 
     let p = &app.palette;
     frame.rect_clipped(
@@ -885,15 +886,16 @@ fn draw_folder_popover(
             if let Some(hit_rect) = list_hits.rect_of(&part) {
                 let clipped_hit = hit_rect.intersect(list);
                 if clipped_hit.w > 0.0 && clipped_hit.h > 0.0 {
-                    pop_hits.push((clipped_hit, part));
+                    pop_hits.push(clipped_hit, part);
                 }
             }
         }
     }
 
-    // 下拉框其余区域吸收点击，弹框其余空白处关闭下拉框。
-    pop_hits.push((pop, PickerPart::FolderDropdownNoop));
-    pop_hits.push((card, PickerPart::DismissFolderDropdown));
+    // Re-add the outer pill trigger last so clicking it again closes the dropdown.
+    if let Some(r) = toggle_rect {
+        pop_hits.push(r, PickerPart::ToggleFolderDropdown);
+    }
     *hits = pop_hits;
     caret
 }
@@ -911,13 +913,9 @@ fn draw_types(
     frame: &mut Frame<'_>,
     card: Rect,
     selected: usize,
-    hits: &mut Vec<(Rect, PickerPart)>,
+    hits: &mut plinth_cpui::HitMap<PickerPart>,
 ) {
-    let Some((anchor, _)) = hits
-        .iter()
-        .find(|(_, a)| *a == PickerPart::ToggleSearchTypes)
-        .copied()
-    else {
+    let Some(anchor) = hits.rect_of(&PickerPart::ToggleSearchTypes) else {
         return;
     };
     let p = &app.palette;
@@ -935,6 +933,8 @@ fn draw_types(
     );
     draw_card(frame, p, pop, POPOVER_RADIUS, p.popup_bg);
     hits.clear();
+    // Push the backdrop dismiss region before the menu rows so rows win on overlap.
+    hits.push(card, PickerPart::ToggleSearchTypes);
     for (i, kind) in Picker::TYPES.into_iter().enumerate() {
         let row = Rect::new(pop.x + 4.0, pop.y + 4.0 + h * i as f32, w - 8.0, h);
         if i == selected || app.picker_hovered(row, pop) {
@@ -946,16 +946,15 @@ fn draw_types(
             p.text
         };
         ui_text(frame, app, row.x + 10.0, row, type_label(kind), fg, pop);
-        hits.push((row, PickerPart::SearchType(kind)));
+        hits.push(row, PickerPart::SearchType(kind));
     }
-    hits.push((card, PickerPart::ToggleSearchTypes));
 }
 
 fn draw_sections(
     app: &App,
     frame: &mut Frame<'_>,
     parts: &PickerParts,
-    hits: &mut Vec<(Rect, PickerPart)>,
+    hits: &mut plinth_cpui::HitMap<PickerPart>,
 ) {
     let picker = &app.overlays.picker;
     let p = &app.palette;
@@ -998,10 +997,10 @@ fn draw_sections(
                 );
             }
             ui_text_small(frame, app, r.x + 8.0, r, more, p.accent, clip);
-            hits.push((
+            hits.push(
                 r.intersect(clip),
                 PickerPart::SearchType(Some(section.group)),
-            ));
+            );
         }
     }
 }

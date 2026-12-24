@@ -469,7 +469,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         let hint_x = bar.right() - 14.0 - hint_w;
         ui_text_small(frame, app_mut, hint_x, bar, &total, p.text_dim, bar);
 
-        (hint_x, Vec::new())
+        (hint_x, plinth_cpui::HitMap::default())
     };
     app.hits.picker_parts = filter_hits;
 
@@ -874,7 +874,7 @@ fn draw_folder_rows(
     app: &App,
     frame: &mut Frame<'_>,
     parts: &PickerParts,
-) -> Vec<(Rect, PickerPart)> {
+) -> plinth_cpui::HitMap<PickerPart> {
     let p = &app.palette;
     let list = parts.list;
     if app.overlays.picker.hits.is_empty() {
@@ -888,10 +888,10 @@ fn draw_folder_rows(
         let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
         let x = list.x + PICKER_TEXT_X;
         ui_text(frame, app, x, row, message, p.text_dim, list);
-        return Vec::new();
+        return plinth_cpui::HitMap::default();
     }
 
-    let mut hits = Vec::new();
+    let mut hits = plinth_cpui::HitMap::default();
     let scroll = drawn_scroll(app.overlays.picker.scroll);
     let parents = app.recent_parents(&app.state.recent);
     let file_parents = app.recent_parents(&app.state.recent_files);
@@ -944,7 +944,7 @@ fn draw_folder_rows(
         );
         if selected || hovered {
             draw_cpui_close_button(app, frame, close, 6.5, clip, app.picker_ui_input_in(clip));
-            hits.push((close, forget));
+            hits.push(close, forget);
         }
 
         // 查询命中的字用强调色标出；截短了的文字下标对不上，不标。上级目录放不下时截短，同名

@@ -560,12 +560,7 @@ impl App {
             return true;
         }
 
-        if let Some(&(_, part)) = self
-            .hits
-            .picker_parts
-            .iter()
-            .find(|(r, _)| r.contains(x, y))
-        {
+        if let Some(&part) = self.hits.picker_parts.at(x, y) {
             self.focus = Focus::Picker;
             self.press_picker_part(part);
             return true;

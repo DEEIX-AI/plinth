@@ -5,7 +5,7 @@ pub(super) fn button(
     app: &App,
     frame: &mut Frame<'_>,
     footer: Rect,
-    hits: &mut Vec<(Rect, PickerPart)>,
+    hits: &mut plinth_cpui::HitMap<PickerPart>,
 ) -> f32 {
     let p = &app.palette;
     let picker = &app.overlays.picker;
@@ -49,7 +49,7 @@ pub(super) fn button(
     );
     frame.rect_clipped(cap, p.popup_bg, 4.0, footer);
     ui_text_small(frame, app, cap.x + 4.5, cap, key, p.text_dim, footer);
-    hits.push((rect, PickerPart::ToggleQuickPreview));
+    hits.push(rect, PickerPart::ToggleQuickPreview);
     rect.x
 }
 

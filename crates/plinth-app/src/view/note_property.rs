@@ -170,7 +170,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             .as_ref()
             .expect("property popup is open");
         let hits = render_calendar(app, frame, basis, popup, parts);
-        app.hits.picker_parts.extend(hits);
+        app.hits.picker_parts = hits;
         return;
     }
 
@@ -383,7 +383,7 @@ fn render_calendar(
     basis: TextBasis,
     popup: &PropertyPopup,
     parts: PickerParts,
-) -> Vec<(Rect, PickerPart)> {
+) -> plinth_cpui::HitMap<PickerPart> {
     let p = &app.palette;
     let area = parts.list.inset(8.0, CALENDAR_PAD);
     let (year, month) = popup.month;
@@ -553,5 +553,5 @@ fn render_calendar(
     if app.popup().is_some() {
         frame_input.pointer = None;
     }
-    ui::render_with_input(frame, basis, area, tree, frame_input).into_entries()
+    ui::render_with_input(frame, basis, area, tree, frame_input)
 }
