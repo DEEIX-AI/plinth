@@ -22,7 +22,6 @@ impl App {
     /// 按当前开关与 `extensions-state.json` 同步扩展目录及全部 L0 能力。
     pub(crate) fn sync_extensions(&mut self) {
         self.settings.snapshots.invalidate_motion();
-        #[cfg(not(target_arch = "wasm32"))]
         self.desktop_reset_before_sync();
         if !self.extensions_enabled() {
             if matches!(
@@ -33,7 +32,6 @@ impl App {
                 self.settings.scroll = 0.0;
             }
             self.extensions.deactivate();
-            #[cfg(not(target_arch = "wasm32"))]
             self.desktop_deactivate_extensions();
             self.themes.set_extension_themes(Vec::new());
             self.themes.set_style_overlays(Vec::new());
@@ -48,7 +46,6 @@ impl App {
             return;
         }
 
-        #[cfg(not(target_arch = "wasm32"))]
         self.desktop_after_reload();
         if let Err(error) = self
             .extensions
@@ -57,7 +54,6 @@ impl App {
             self.notify(NoticeKind::Error, error);
         }
         crate::refresh_cjk_language();
-        #[cfg(not(target_arch = "wasm32"))]
         self.desktop_close_revoked_plugin_tabs();
 
         self.themes
@@ -85,12 +81,6 @@ impl App {
         &mut self,
         edit: impl FnOnce(&mut plinth_ext::ExtensionsState),
     ) -> bool {
-        #[cfg(target_arch = "wasm32")]
-        {
-            edit(&mut self.extensions.state);
-            true
-        }
-        #[cfg(not(target_arch = "wasm32"))]
         self.desktop_edit_extension_state(edit)
     }
 
@@ -122,5 +112,21 @@ impl App {
         }
         self.config.experimental_extensions = Some(on);
         self.sync_extensions();
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl App {
+    fn desktop_reset_before_sync(&mut self) {}
+    fn desktop_deactivate_extensions(&mut self) {}
+    fn desktop_after_reload(&mut self) {}
+    fn desktop_close_revoked_plugin_tabs(&mut self) {}
+
+    fn desktop_edit_extension_state(
+        &mut self,
+        edit: impl FnOnce(&mut plinth_ext::ExtensionsState),
+    ) -> bool {
+        edit(&mut self.extensions.state);
+        true
     }
 }

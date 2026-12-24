@@ -44,7 +44,6 @@ impl App {
     /// 辅助进程意外退出了：标签和主程序这边的最后一屏留着，标签栏上写「终端组件已退出」，按 ↩
     /// 或点「重新启动」重来（[`App::restart_terminal_tab`]）。
     pub(in crate::app) fn terminal_helper_gone(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
         self.discard_waiting_terminal();
         let t = &mut self.terminal;
         t.client = None;
@@ -139,7 +138,6 @@ impl App {
     ///
     /// 保留面板高度和检测到的 shell；后者与面板无关，设置中的「默认 Shell」菜单仍需列出。
     pub(crate) fn stop_terminal(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
         self.discard_waiting_terminal();
         self.terminal = TerminalPanel {
             height: self.terminal.height,
@@ -467,13 +465,11 @@ impl App {
             FromHelper::Hello { magic, version, .. } => {
                 if magic == MAGIC && version == VERSION {
                     t.ready = true;
-                    #[cfg(not(target_arch = "wasm32"))]
                     self.resume_plugin_terminal();
                     self.relayout();
                 } else {
                     t.client = None;
                     t.error = Some(plinth_i18n::t!("terminal-helper-version-mismatch").into());
-                    #[cfg(not(target_arch = "wasm32"))]
                     self.discard_waiting_terminal();
                 }
             }
@@ -731,4 +727,10 @@ impl App {
             self.confirmed_terminal_close(id, false)
         }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl App {
+    fn discard_waiting_terminal(&mut self) {}
+    fn resume_plugin_terminal(&mut self) {}
 }

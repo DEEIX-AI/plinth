@@ -84,7 +84,6 @@ impl App {
         self.config.export_markdown_front_matter = Some(preset.markdown_front_matter);
         self.config.export_markdown_wikilinks_to_relative =
             Some(preset.markdown_wikilinks_to_relative);
-        #[cfg(not(target_arch = "wasm32"))]
         self.save_export_presets_file();
         self.save_config();
         self.request_redraw();
@@ -98,25 +97,12 @@ impl App {
         };
         self.tasks.last_export_format = Some(format);
         let doc_id = doc.id;
-        #[cfg(not(target_arch = "wasm32"))]
         self.start_export_desktop(format, doc_id);
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (format, doc_id);
-            self.notify(NoticeKind::Warning, t!("export-web-unsupported"));
-        }
     }
 
     /// 触发文件树中指定路径 Markdown 笔记的导出：弹出系统保存面板（桌面端）。
     pub(in crate::app) fn start_export_path(&mut self, format: ExportFormat, source_path: PathBuf) {
-        #[cfg(not(target_arch = "wasm32"))]
         self.start_export_path_desktop(format, source_path);
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.tasks.last_export_format = Some(format);
-            let _ = (format, source_path);
-            self.notify(NoticeKind::Warning, t!("export-web-unsupported"));
-        }
     }
 
     /// 使用最近一次使用的导出格式与当前设置重新触发导出。
@@ -137,11 +123,6 @@ impl App {
 
     /// 渲染当前文档为 PDF 并交给系统默认 PDF 查看器/打印面板处理。
     pub(crate) fn print_active_document(&mut self) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.notify(NoticeKind::Warning, t!("print-web-unsupported"));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
         self.print_active_document_desktop();
     }
 
@@ -346,4 +327,22 @@ fn rgba_hex(color: Rgba) -> String {
         byte(color.g),
         byte(color.b)
     )
+}
+
+#[cfg(target_arch = "wasm32")]
+impl App {
+    fn save_export_presets_file(&mut self) {}
+
+    fn start_export_desktop(&mut self, _format: ExportFormat, _doc_id: plinth_editor::DocumentId) {
+        self.notify(NoticeKind::Warning, t!("export-web-unsupported"));
+    }
+
+    fn start_export_path_desktop(&mut self, format: ExportFormat, _source_path: PathBuf) {
+        self.tasks.last_export_format = Some(format);
+        self.notify(NoticeKind::Warning, t!("export-web-unsupported"));
+    }
+
+    fn print_active_document_desktop(&mut self) {
+        self.notify(NoticeKind::Warning, t!("print-web-unsupported"));
+    }
 }

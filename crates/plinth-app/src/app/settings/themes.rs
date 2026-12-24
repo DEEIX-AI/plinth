@@ -282,28 +282,12 @@ impl App {
 
     /// 若当前激活主题存在可编辑的 `theme.toml`（用户主题目录或已启用扩展主题），返回其安全路径。
     pub(crate) fn active_theme_source_path(&self) -> Option<std::path::PathBuf> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            None
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if self.theme_preview.is_some() {
-                return None;
-            }
-            let id = &self.active_theme.meta.id;
-            self.themes
-                .user_theme_toml_path(id)
-                .or_else(|| self.extensions.theme_sources.get(id).cloned())
-        }
+        self.active_theme_source_path_platform()
     }
 
     /// 在 Plinth 编辑器中直接打开当前激活主题的 `theme.toml`。
     pub(in crate::app) fn edit_active_theme_file(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(path) = self.active_theme_source_path() {
-            self.open_file_from_settings(path);
-        }
+        self.edit_active_theme_file_platform();
     }
 
     /// 返回「浅色主题 / 深色主题」下拉框当前展示的名称。
@@ -375,25 +359,7 @@ impl App {
     pub(crate) fn shuffle_theme_mix(&mut self) {
         let dark = self.palette.dark;
         let next_seed = self.next_theme_mix_seed();
-        #[cfg(not(target_arch = "wasm32"))]
-        let installed_owned = plinth_render::installed_fonts();
-        let candidates: Vec<plinth_theme::FontCandidate<'_>> = {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.installed_font_candidates(&installed_owned)
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                Vec::new()
-            }
-        };
-        let recipe = plinth_theme::generator::randomize_with_candidates(
-            next_seed,
-            dark,
-            &ThemeLocks::default(),
-            self.settings.theme_mixer.recipe.as_ref(),
-            &candidates,
-        );
+        let recipe = self.randomize_theme_mix_recipe(next_seed, dark);
         let theme = Arc::new(recipe.build_theme());
         self.settings.theme_mixer.recipe = Some(recipe);
         self.theme_preview = Some(theme);
@@ -424,13 +390,7 @@ impl App {
     pub(super) fn next_theme_mix_seed(&mut self) -> u64 {
         let state = &mut self.settings.theme_mixer.seed;
         if *state == 0 {
-            #[cfg(not(target_arch = "wasm32"))]
-            let entropy = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0x517C_C1B7_2722_0A95, |d| d.as_nanos() as u64);
-            #[cfg(target_arch = "wasm32")]
-            let entropy = 0x517C_C1B7_2722_0A95_u64;
-            *state = entropy ^ 0x9E37_79B9_7F4A_7C15;
+            *state = Self::theme_mix_entropy() ^ 0x9E37_79B9_7F4A_7C15;
         } else {
             *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         }
@@ -582,5 +542,73 @@ impl App {
         } else if let Some(index) = row.builtin_index {
             self.select_builtin_theme(row.dark, index);
         }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl App {
+    fn active_theme_source_path_platform(&self) -> Option<std::path::PathBuf> {
+        if self.theme_preview.is_some() {
+            return None;
+        }
+        let id = &self.active_theme.meta.id;
+        self.themes
+            .user_theme_toml_path(id)
+            .or_else(|| self.extensions.theme_sources.get(id).cloned())
+    }
+
+    fn edit_active_theme_file_platform(&mut self) {
+        if let Some(path) = self.active_theme_source_path() {
+            self.open_file_from_settings(path);
+        }
+    }
+
+    fn randomize_theme_mix_recipe(
+        &self,
+        next_seed: u64,
+        dark: bool,
+    ) -> plinth_theme::generator::ThemeRecipe {
+        let installed_owned = plinth_render::installed_fonts();
+        let candidates = self.installed_font_candidates(&installed_owned);
+        plinth_theme::generator::randomize_with_candidates(
+            next_seed,
+            dark,
+            &ThemeLocks::default(),
+            self.settings.theme_mixer.recipe.as_ref(),
+            &candidates,
+        )
+    }
+
+    fn theme_mix_entropy() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0x517C_C1B7_2722_0A95, |d| d.as_nanos() as u64)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl App {
+    fn active_theme_source_path_platform(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn edit_active_theme_file_platform(&mut self) {}
+
+    fn randomize_theme_mix_recipe(
+        &self,
+        next_seed: u64,
+        dark: bool,
+    ) -> plinth_theme::generator::ThemeRecipe {
+        plinth_theme::generator::randomize_with_candidates(
+            next_seed,
+            dark,
+            &ThemeLocks::default(),
+            self.settings.theme_mixer.recipe.as_ref(),
+            &[],
+        )
+    }
+
+    fn theme_mix_entropy() -> u64 {
+        0x517C_C1B7_2722_0A95_u64
     }
 }
