@@ -126,7 +126,10 @@ fn software_blink_matches_full_frames_at_both_scales() {
                 "selected" => app.open_search(false),
                 "find" => {
                     app.open_search(false);
-                    app.bars.find.input.move_to_edge(true, false);
+                    app.bars
+                        .find
+                        .input
+                        .move_to_edge(crate::field::Direction::Forward, false);
                 }
                 "replace" => {
                     app.open_search(true);

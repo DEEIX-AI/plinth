@@ -1157,7 +1157,9 @@ fn find_shortcut_selects_the_local_extension_query() {
     use winit::keyboard::{KeyCode, KeyLocation, ModifiersState, PhysicalKey};
     let (mut app, _) = manager("catalog-find");
     app.settings.extension_query.set_text("themes");
-    app.settings.extension_query.move_to_edge(true, false);
+    app.settings
+        .extension_query
+        .move_to_edge(crate::field::Direction::Forward, false);
     app.settings.scroll = 200.;
     app.pointer.modifiers = if cfg!(target_os = "macos") {
         ModifiersState::SUPER

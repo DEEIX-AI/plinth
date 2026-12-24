@@ -40,6 +40,24 @@ pub enum Unit {
     Paragraph,
 }
 
+/// 光标的横向或文档方向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// 朝文字开头方向。
+    Backward,
+    /// 朝文字末尾方向。
+    Forward,
+}
+
+/// 多行输入框中光标的纵向移动方向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Vertical {
+    /// 上移。
+    Up,
+    /// 下移。
+    Down,
+}
+
 /// 输入框的状态：文字、光标、选区、撤销栈和输入历史。
 #[derive(Debug, Clone)]
 pub struct TextField {
@@ -355,26 +373,26 @@ impl TextField {
     }
 
     /// 在多行输入框中把光标上移或下移一个显示行，见 [`Self::move_rows`]。
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
-    pub fn move_vertical(&mut self, down: bool, extend: bool) -> bool {
-        self.move_rows(if down { 1 } else { -1 }, extend)
+    pub fn move_vertical(&mut self, dir: Vertical, extend: bool) -> bool {
+        let delta = match dir {
+            Vertical::Down => 1,
+            Vertical::Up => -1,
+        };
+        self.move_rows(delta, extend)
     }
 
     /// 在多行输入框中把光标上移或下移一页：一页的行数为可见的整行数，至少一行。
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
-    pub fn move_page(&mut self, down: bool, extend: bool) -> bool {
+    pub fn move_page(&mut self, dir: Vertical, extend: bool) -> bool {
         let visible = if self.view.line_height > 0.0 {
             (self.view.area.h / self.view.line_height).floor().max(1.0) as i64
         } else {
             1
         };
-        self.move_rows(if down { visible } else { -visible }, extend)
+        let delta = match dir {
+            Vertical::Down => visible,
+            Vertical::Up => -visible,
+        };
+        self.move_rows(delta, extend)
     }
 
     /// 在多行输入框中把光标移动 `delta` 个显示行：正数向下，负数向上。
@@ -403,13 +421,12 @@ impl TextField {
         before != (self.caret, self.upstream)
     }
 
-    /// 把光标移到文字开头（`forward` 为 `false`）或末尾；`extend` 为 `true` 时扩展选区。
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
-    pub fn move_to_edge(&mut self, forward: bool, extend: bool) {
-        let pos = if forward { self.text.len() } else { 0 };
+    /// 把光标移到文字开头或末尾；`extend` 为 `true` 时扩展选区。
+    pub fn move_to_edge(&mut self, dir: Direction, extend: bool) {
+        let pos = match dir {
+            Direction::Forward => self.text.len(),
+            Direction::Backward => 0,
+        };
         self.set_caret(pos, extend);
     }
 
@@ -509,16 +526,13 @@ impl TextField {
         self.goal_x = None;
     }
 
-    /// 按 `unit` 移动光标：`forward` 为 `true` 时朝文字末尾方向，否则朝开头方向。
+    /// 按 `unit` 和 `dir` 移动光标。
     ///
     /// `extend` 为 `true` 时扩展选区。存在选区且不扩展选区时，按字符移动先把光标放到选区的
     /// 相应一端。多行输入框中按行移动以显示行为准：移到因折行而成的行尾时，光标显示在该行
     /// 末尾，不显示在下一行开头。
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
-    pub fn move_caret(&mut self, unit: Unit, forward: bool, extend: bool) {
+    pub fn move_caret(&mut self, unit: Unit, dir: Direction, extend: bool) {
+        let forward = dir == Direction::Forward;
         if unit == Unit::Line {
             let (pos, end) = self.line_edge(forward);
             self.set_caret(pos, extend);

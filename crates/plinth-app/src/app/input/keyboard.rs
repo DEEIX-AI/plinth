@@ -15,7 +15,7 @@ use plinth_core::Selection;
 use plinth_editor::{Command, EntryKind, segment_name};
 
 use crate::app::{App, Focus, ResultRow};
-use crate::field::{TextField, Unit};
+use crate::field::{Direction, TextField, Unit, Vertical};
 use crate::keymap::{self, Action, Context, Lookup, Os, Stroke};
 use crate::theme::KEYS_ROW;
 
@@ -1203,16 +1203,16 @@ impl App {
             return;
         }
 
-        let movement = |forward: bool, unit: Unit| {
+        let movement = |dir: Direction, unit: Unit| {
             move |f: &mut TextField| {
-                f.move_caret(unit, forward, shift);
+                f.move_caret(unit, dir, shift);
                 false
             }
         };
         // 移到文字的开头或末尾。
-        let edge = |forward: bool| {
+        let edge = |dir: Direction| {
             move |f: &mut TextField| {
-                f.move_to_edge(forward, shift);
+                f.move_to_edge(dir, shift);
                 false
             }
         };
@@ -1221,13 +1221,18 @@ impl App {
         // 下移、上移一行，`⌃D` `⌃H` 删除后一个、前一个字符，`⌃K` 删除到段尾。
         if mac && !cmd && self.pointer.modifiers.control_key() {
             match base {
-                "a" => return self.edit_field(movement(false, Unit::Paragraph)),
-                "e" => return self.edit_field(movement(true, Unit::Paragraph)),
-                "f" => return self.edit_field(movement(true, Unit::Char)),
-                "b" => return self.edit_field(movement(false, Unit::Char)),
+                "a" => return self.edit_field(movement(Direction::Backward, Unit::Paragraph)),
+                "e" => return self.edit_field(movement(Direction::Forward, Unit::Paragraph)),
+                "f" => return self.edit_field(movement(Direction::Forward, Unit::Char)),
+                "b" => return self.edit_field(movement(Direction::Backward, Unit::Char)),
                 "n" | "p" => {
+                    let dir = if base == "n" {
+                        Vertical::Down
+                    } else {
+                        Vertical::Up
+                    };
                     return self.edit_field(|f| {
-                        f.move_vertical(base == "n", shift);
+                        f.move_vertical(dir, shift);
                         false
                     });
                 }
@@ -1239,42 +1244,63 @@ impl App {
         }
 
         match &event.logical_key {
-            Key::Named(NamedKey::ArrowLeft) => self.edit_field(movement(false, unit)),
-            Key::Named(NamedKey::ArrowRight) => self.edit_field(movement(true, unit)),
+            Key::Named(NamedKey::ArrowLeft) => self.edit_field(movement(Direction::Backward, unit)),
+            Key::Named(NamedKey::ArrowRight) => self.edit_field(movement(Direction::Forward, unit)),
             // `⌘↑` `⌘↓`（macOS）到文字的开头、末尾。
             Key::Named(key @ (NamedKey::ArrowUp | NamedKey::ArrowDown)) if mac && cmd => {
-                self.edit_field(edge(*key == NamedKey::ArrowDown));
+                let dir = if *key == NamedKey::ArrowDown {
+                    Direction::Forward
+                } else {
+                    Direction::Backward
+                };
+                self.edit_field(edge(dir));
             }
             // `↑` `↓`：多行输入框中上移、下移一个显示行，已在第一行、最后一行时到文字的开头、
             // 末尾；单行输入框中直接到开头、末尾。
             Key::Named(key @ (NamedKey::ArrowUp | NamedKey::ArrowDown)) => {
                 let down = *key == NamedKey::ArrowDown;
+                let vertical = if down { Vertical::Down } else { Vertical::Up };
+                let horizontal = if down {
+                    Direction::Forward
+                } else {
+                    Direction::Backward
+                };
                 self.edit_field(|f| {
                     if f.is_multiline() {
-                        f.move_vertical(down, shift);
+                        f.move_vertical(vertical, shift);
                     } else {
-                        f.move_to_edge(down, shift);
+                        f.move_to_edge(horizontal, shift);
                     }
                     false
                 });
             }
             // `Home` `End` 到行首、行尾；其他平台上加 `Ctrl` 到文字的开头、末尾。
             Key::Named(key @ (NamedKey::Home | NamedKey::End)) => {
-                let forward = *key == NamedKey::End;
-                if cmd && !mac {
-                    self.edit_field(edge(forward));
+                let dir = if *key == NamedKey::End {
+                    Direction::Forward
                 } else {
-                    self.edit_field(movement(forward, Unit::Line));
+                    Direction::Backward
+                };
+                if cmd && !mac {
+                    self.edit_field(edge(dir));
+                } else {
+                    self.edit_field(movement(dir, Unit::Line));
                 }
             }
             // `PageUp` `PageDown`：多行输入框中移动一页；单行输入框中到开头、末尾。
             Key::Named(key @ (NamedKey::PageUp | NamedKey::PageDown)) => {
                 let down = *key == NamedKey::PageDown;
+                let vertical = if down { Vertical::Down } else { Vertical::Up };
+                let horizontal = if down {
+                    Direction::Forward
+                } else {
+                    Direction::Backward
+                };
                 self.edit_field(|f| {
                     if f.is_multiline() {
-                        f.move_page(down, shift);
+                        f.move_page(vertical, shift);
                     } else {
-                        f.move_to_edge(down, shift);
+                        f.move_to_edge(horizontal, shift);
                     }
                     false
                 });
