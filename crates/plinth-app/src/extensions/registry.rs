@@ -12,11 +12,7 @@ use std::sync::Arc;
 use plinth_ext::ExtensionsState;
 pub(crate) use plinth_ext::Tier;
 #[cfg(not(target_arch = "wasm32"))]
-mod contributions;
-#[cfg(not(target_arch = "wasm32"))]
 mod desktop;
-#[cfg(not(target_arch = "wasm32"))]
-mod scan;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use desktop::{LocalCommand, ToolbarIcon};
 use plinth_theme::Theme;

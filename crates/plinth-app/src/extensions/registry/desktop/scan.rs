@@ -2,8 +2,8 @@
 //! JSON labels are resolved later, after the active UI language has been selected.
 use std::path::Path;
 
-use super::desktop::PendingPlugin;
-use super::*;
+use super::super::*;
+use super::PendingPlugin;
 use plinth_ext::{LoadedExtension, Manifest, TargetOs};
 
 impl ExtensionRegistry {

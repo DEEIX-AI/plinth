@@ -1,6 +1,6 @@
 //! Resolve labels and register contributions only after language and admission are known.
-use super::desktop::PendingPlugin;
-use super::*;
+use super::super::*;
+use super::PendingPlugin;
 use plinth_plugin::Package;
 
 impl ExtensionRegistry {

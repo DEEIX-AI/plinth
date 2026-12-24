@@ -1,26 +1,14 @@
 //! 工作区 BYOS / Git / E2EE 多端同步编排与系统云盘互斥守卫。
 
 #[cfg(not(target_arch = "wasm32"))]
-mod curl;
-#[cfg(not(target_arch = "wasm32"))]
 mod desktop;
-#[cfg(not(target_arch = "wasm32"))]
-mod git;
-#[cfg(not(target_arch = "wasm32"))]
-mod github;
-#[cfg(not(target_arch = "wasm32"))]
-mod s3;
-#[cfg(not(target_arch = "wasm32"))]
-mod webdav;
 
 use std::path::Path;
 
 use plinth_i18n::t;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(in crate::app) use desktop::validate_git_binding;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use desktop::{SyncGuard, SyncOutcome};
+pub(crate) use desktop::{SyncGuard, SyncOutcome, validate_git_binding};
 
 use crate::app::App;
 

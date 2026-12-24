@@ -1,5 +1,8 @@
 //! 桌面端文档导出、打印与导出预设持久化实现。
 
+mod pandoc;
+mod raster;
+
 use std::path::{Path, PathBuf};
 
 use plinth_config::{FrontMatterExport, PdfPageSize};
@@ -9,7 +12,7 @@ use plinth_preview::export::html::{HtmlExportOptions, HtmlTheme, write_html_expo
 use plinth_preview::export::markdown::{MarkdownExportOptions, write_markdown_bundle};
 use plinth_theme::Rgba;
 
-use super::{ExportFormat, font_list_prefix, pandoc, raster, rgba_hex};
+use super::{ExportFormat, font_list_prefix, rgba_hex};
 use crate::app::workspace::files::Pick;
 use crate::app::{App, NoticeKind, UserEvent};
 use crate::theme::Palette;

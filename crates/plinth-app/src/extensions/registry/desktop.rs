@@ -1,5 +1,8 @@
 //! 桌面端扩展注册、目录监听、语言包加载与状态持久化。
 
+mod contributions;
+mod scan;
+
 use std::path::{Path, PathBuf};
 
 use super::{ExtensionEntry, ExtensionRegistry, LoadedLocalizationEntry};

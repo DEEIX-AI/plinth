@@ -2,10 +2,6 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;
-#[cfg(not(target_arch = "wasm32"))]
-mod pandoc;
-#[cfg(not(target_arch = "wasm32"))]
-mod raster;
 
 use std::borrow::Cow;
 use std::path::PathBuf;

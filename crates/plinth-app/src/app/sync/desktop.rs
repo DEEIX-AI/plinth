@@ -1,5 +1,11 @@
 //! 桌面端工作区同步编排、草稿守卫与后台任务执行。
 
+mod curl;
+mod git;
+mod github;
+mod s3;
+mod webdav;
+
 use std::path::{Path, PathBuf};
 
 use plinth_config::sync::{
@@ -8,7 +14,7 @@ use plinth_config::sync::{
 };
 use plinth_i18n::t;
 
-use super::{git, github, s3, validate_sync_binding, webdav};
+use super::validate_sync_binding;
 use crate::app::{App, NoticeKind, WorkspaceEvent};
 
 /// 后台工作区同步完成后的结果。
@@ -131,7 +137,7 @@ fn run_sync_job(job: SyncJob) -> SyncOutcome {
     }
 }
 
-pub(in crate::app) fn validate_git_binding(root: &Path) -> Result<(), String> {
+pub(crate) fn validate_git_binding(root: &Path) -> Result<(), String> {
     validate_sync_binding(root)?;
     if !git::is_git_repo(root) {
         return Err(t!("sync-git-root-required").to_owned());
