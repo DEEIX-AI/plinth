@@ -1,0 +1,67 @@
+name: Prune caches
+
+# Every lockfile or toolchain change gives the Rust caches a new key, and the old generations stay
+# until the 10 GB repository limit evicts something, often the newest release cache. Keep only the
+# newest cache of each key family on `dev` and `main`, and drop caches left on other branches.
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [dev]
+    types: [completed]
+  schedule:
+    - cron: "40 19 * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: List the caches that would be deleted without deleting them.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prune-caches
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: Prune caches
+    if: github.repository == 'DEEIX-AI/plinth'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete superseded caches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry-run == true }}
+        run: |
+          set -euo pipefail
+          # A key family is the key without its last `-` segment, the hash that changes between
+          # generations. Within each ref and family the newest cache is kept. CodeQL manages its own.
+          gh cache list --limit 1000 --json id,key,ref,createdAt,sizeInBytes > caches.json
+          jq -r '
+            map(select(.key | startswith("codeql-") | not))
+            | map(. + {family: (.key | sub("-[^-]+$"; ""))})
+            | (map(select(.ref != "refs/heads/dev" and .ref != "refs/heads/main")))
+              + (map(select(.ref == "refs/heads/dev" or .ref == "refs/heads/main"))
+                 | group_by([.ref, .family])
+                 | map(sort_by(.createdAt) | reverse | .[1:])
+                 | add // [])
+            | .[]
+            | [.id, .ref, (.sizeInBytes / 1048576 | floor), .key]
+            | @tsv
+          ' caches.json > stale.tsv
+          total=$(jq '[.[].sizeInBytes] | add // 0 | . / 1048576 | floor' caches.json)
+          stale=$(awk -F'\t' '{ s += $3 } END { print s + 0 }' stale.tsv)
+          echo "Caches: ${total} MiB in $(jq length caches.json) entries; superseded: ${stale} MiB in $(wc -l < stale.tsv) entries."
+          while IFS=$'\t' read -r id ref size key; do
+            [[ -n "$id" ]] || continue
+            echo "${ref} ${size} MiB ${key}"
+            if [[ "$DRY_RUN" != true ]]; then
+              gh cache delete "$id"
+            fi
+          done < stale.tsv
