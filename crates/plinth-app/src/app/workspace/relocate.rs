@@ -77,7 +77,7 @@ impl App {
             );
             let confirm = t!("workspace-links-confirm-button");
             self.show_confirm(&message, &detail, confirm, move |ok| {
-                ok.then(|| UserEvent::ApplyLinkRewrites(Box::new(plan.clone())))
+                ok.then(|| WorkspaceEvent::ApplyLinkRewrites(Box::new(plan.clone())).into())
             });
             return;
         }

@@ -69,11 +69,14 @@ impl App {
                     1 => OpenIn::NewWindow,
                     _ => return None,
                 };
-                Some(UserEvent::OpenFolderIn {
-                    path: target.clone(),
-                    open_in,
-                    ask: AskAgain::from_dont_ask(never),
-                })
+                Some(
+                    WorkspaceEvent::OpenFolderIn {
+                        path: target.clone(),
+                        open_in,
+                        ask: AskAgain::from_dont_ask(never),
+                    }
+                    .into(),
+                )
             });
             return;
         }

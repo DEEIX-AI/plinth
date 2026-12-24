@@ -295,7 +295,7 @@ impl App {
                 if let Some(proxy) = self.link.proxy.clone() {
                     plinth_editor::background::spawn(move || {
                         let prompt = plinth_editor::folder_prompt(&target);
-                        let _ = proxy.send_event(UserEvent::CopiedFolderPrompt(prompt));
+                        let _ = proxy.send_event(WorkspaceEvent::CopiedFolderPrompt(prompt).into());
                     });
                 } else {
                     self.finish_folder_prompt(plinth_editor::folder_prompt(&target));

@@ -180,7 +180,7 @@ impl App {
         ];
         let warning = t!("workspace-replace-all-warning");
         self.show_alert(&message, warning, buttons, None, move |index, _| {
-            (index == 0).then(|| UserEvent::ReplaceAllConfirmed(Arc::clone(&plan)))
+            (index == 0).then(|| WorkspaceEvent::ReplaceAllConfirmed(Arc::clone(&plan)).into())
         });
     }
 

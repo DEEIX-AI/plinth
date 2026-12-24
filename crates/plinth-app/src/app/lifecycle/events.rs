@@ -503,9 +503,7 @@ impl App {
             UserEvent::Disk(event) => self.handle_disk_event(event),
             UserEvent::WorkspaceTransfer(event) => self.handle_workspace_transfer_event(event),
             UserEvent::CopiedImage(pixels) => self.finish_copy_image(pixels),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::CopiedFolderPrompt(prompt) => self.finish_folder_prompt(prompt),
-            UserEvent::ReplaceAllConfirmed(plan) => self.replace_all_confirmed(&plan),
+            UserEvent::Workspace(event) => self.handle_workspace_event(event),
             UserEvent::Terminal(event) => self.handle_terminal_event(event),
             #[cfg(target_os = "macos")]
             UserEvent::QuickLook(event) => self.handle_quick_look_event(event),
@@ -515,9 +513,6 @@ impl App {
                 let _ = answer.send(false);
             }
             UserEvent::Update(event) => self.handle_update_event(event),
-            UserEvent::OpenFolderIn { path, open_in, ask } => {
-                self.open_folder_in(&path, open_in, ask);
-            }
             #[cfg(target_os = "macos")]
             UserEvent::Install(event) => self.handle_install_event(event),
             #[cfg(not(target_arch = "wasm32"))]
@@ -525,11 +520,6 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::Export(event) => self.handle_export_event(event),
             UserEvent::Delete(event) => self.handle_delete_event(event),
-            UserEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::SyncDone(outcome) => self.finish_sync_workspace(*outcome),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ImportDone(outcome) => self.finish_import_done(*outcome),
         }
     }
 

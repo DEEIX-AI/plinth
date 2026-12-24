@@ -96,6 +96,7 @@ pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
 pub use status::status_bar::{StatusItem, WindowUpdate, indent_label};
 pub use terminal::TerminalEvent;
 #[allow(unused_imports, reason = "re-exports items to app submodules")]
+pub use workspace::WorkspaceEvent;
 pub use workspace::file_drop::DropZone;
 #[cfg(not(target_arch = "wasm32"))]
 pub use workspace::files::DesktopPick;
@@ -346,21 +347,10 @@ pub enum UserEvent {
     /// 导出与打印子系统事件。
     #[cfg(not(target_arch = "wasm32"))]
     Export(ExportEvent),
-    /// 重命名确认框中确认了跨笔记内部链接改写计划。
-    ApplyLinkRewrites(Box<crate::app::workspace::link_rewrite::LinkRewritePlan>),
-    /// Disk-conflict, save-choice, and file-reload events.
-    Disk(DiskEvent),
+    /// Workspace prompt confirmations and background completion events.
+    Workspace(WorkspaceEvent),
     /// Drag-and-drop, move, paste, and copy completion events.
     WorkspaceTransfer(WorkspaceTransferEvent),
-    /// 「要在哪里打开」提示框中做了选择。
-    OpenFolderIn {
-        /// 目标目录。
-        path: PathBuf,
-        /// 打开所在窗口。
-        open_in: OpenIn,
-        /// 是否继续询问。
-        ask: AskAgain,
-    },
     /// 新启动的 `plinth` 进程交来要打开的目录、文件及其激活令牌（见 [`crate::instance`]）。
     ///
     /// 由应用层决定切换到哪个窗口或新建窗口，并经通道答复是否接收；该事件不会分发到窗口。
@@ -369,18 +359,10 @@ pub enum UserEvent {
     Terminal(TerminalEvent),
     /// 后台已检查或重读被其他程序修改的文件。
     CopiedImage(Result<plinth_preview::image::Pixels, String>),
-    #[cfg(not(target_arch = "wasm32"))]
-    CopiedFolderPrompt(plinth_editor::FolderPrompt),
-    /// 后台工作区同步完成。
-    #[cfg(not(target_arch = "wasm32"))]
-    SyncDone(Box<crate::app::sync::SyncOutcome>),
-    /// 后台批量导入完成。
-    #[cfg(not(target_arch = "wasm32"))]
-    ImportDone(Box<crate::app::import::ImportOutcome>),
+    /// Disk-conflict, save-choice, and file-reload events.
+    Disk(DiskEvent),
     /// Completion signal from a background job launched by [`App::spawn_then`].
     Background(BackgroundJob),
-    /// 确认框打开时用户看到的替换范围及搜索版本。
-    ReplaceAllConfirmed(std::sync::Arc<workspace::global::ReplacePlan>),
 }
 
 /// 编辑区顶部输入条的当前用途。

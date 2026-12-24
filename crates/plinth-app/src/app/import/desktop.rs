@@ -6,7 +6,7 @@ use plinth_i18n::t;
 use plinth_preview::import::{ImportOptions, ImportReport, ImportSource, import_path};
 
 use super::ImportFormat;
-use crate::app::{App, NoticeKind, UserEvent};
+use crate::app::{App, NoticeKind, WorkspaceEvent};
 
 /// 后台批量导入完成后的结果。
 #[derive(Debug)]
@@ -113,7 +113,7 @@ impl App {
             self.tasks.importing = true;
             self.flash(t!("import-started"));
             plinth_editor::background::spawn_blocking(move || {
-                let _ = proxy.send_event(UserEvent::ImportDone(Box::new(run())));
+                let _ = proxy.send_event(WorkspaceEvent::ImportDone(Box::new(run())).into());
             });
         } else {
             self.finish_import_done(run());

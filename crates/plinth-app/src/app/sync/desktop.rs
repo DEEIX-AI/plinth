@@ -9,7 +9,7 @@ use plinth_config::sync::{
 use plinth_i18n::t;
 
 use super::{git, github, s3, validate_sync_binding, webdav};
-use crate::app::{App, NoticeKind, UserEvent};
+use crate::app::{App, NoticeKind, WorkspaceEvent};
 
 /// 后台工作区同步完成后的结果。
 #[derive(Debug)]
@@ -279,7 +279,7 @@ impl App {
             self.flash(t!("sync-started"));
             plinth_editor::background::spawn_blocking(move || {
                 let outcome = run_sync_job(job);
-                let _ = proxy.send_event(UserEvent::SyncDone(Box::new(outcome)));
+                let _ = proxy.send_event(WorkspaceEvent::SyncDone(Box::new(outcome)).into());
             });
         } else {
             self.finish_sync_workspace(run_sync_job(job));
