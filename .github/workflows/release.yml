@@ -244,7 +244,14 @@ jobs:
             gh api "$repo/statuses/$GITHUB_SHA" -f context="$context" -f state=success \
               -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
           done
-          gh api "$repo/git/refs/heads/main" -X PATCH -f sha="$GITHUB_SHA" -F force=false
+          # Branch rules can briefly miss a status written a moment ago (HTTP 422). The update stays a
+          # fast-forward, so retrying only delays a real rejection.
+          for attempt in 1 2 3 4 5 6; do
+            gh api "$repo/git/refs/heads/main" -X PATCH -f sha="$GITHUB_SHA" -F force=false && exit 0
+            (( attempt < 6 )) || exit 1
+            echo "main did not accept $GITHUB_SHA yet (attempt $attempt); retrying."
+            sleep "${PROMOTE_RETRY_SECONDS:-10}"
+          done
 
   website:
     name: Queue website sync on main

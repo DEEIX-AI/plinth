@@ -1,0 +1,44 @@
+name: Rerun runner shortages
+
+# GitHub cancels a job when its hosted runner pool cannot pick it up, which has repeatedly hit the
+# macOS arm64 jobs. Rerun the failed jobs of CI and Release runs on this repository when every
+# failure is such a cancellation, at most twice. A real failure is left for a person.
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  rerun:
+    name: Rerun cancelled jobs
+    if: >-
+      github.repository == 'DEEIX-AI/plinth'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event.workflow_run.event)
+      && contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+      && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: release/common
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26.12.1"
+          package-manager-cache: false
+      - name: Rerun when only runner shortages failed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: node release/common/rerun-shortage.mjs

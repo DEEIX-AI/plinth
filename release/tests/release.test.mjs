@@ -11,6 +11,7 @@ import { checkSigner, publicKey, signFeed, signedAppcast, verifyFeed, verificati
 import { checkRelease } from "../common/check-release.mjs";
 import { betaBase, pinnedKeys, verifyBuild, STABLE_CHANNEL_BASE, channelBase, channelOf, msiVersion, updateChannels } from "../common/config.mjs";
 import { requireReleaseCI, mainReleaseTag } from "../common/main-release.mjs";
+import { shortageRerun } from "../common/rerun-shortage.mjs";
 import { prepareDraft, verifySourceTag, buildReleasePayload, formatReleaseChangelog, publishDraft, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "../common/publish.mjs";
 import { compareSemver, isPrerelease, parseSemver, root } from "../common/version.mjs";
 import { parsePortableChecksum, updateScoopManifest, validateScoopManifest } from "../windows/scoop.mjs";
@@ -54,6 +55,11 @@ test("stable publication needs one successful full CI run on the same source SHA
     },
   });
   assert.match(check([success]), /example.org\/42/);
+  // Full CI on dev pushes and the nightly schedule counts like a manual run.
+  for (const event of ["push", "schedule"]) assert.match(check([{ ...success, event }]), /example.org\/42/);
+  // A cancelled newer run (a superseded push, a runner shortage) does not hide an older success.
+  assert.match(check([{ ...success, id: 43, event: "push", conclusion: "cancelled" }, success]), /example.org\/42/);
+  assert.throws(() => check([{ ...success, conclusion: "cancelled" }]), /Run full/);
   assert.match(check([success]), /Intel Mac.*not recorded/);
   const oldStep = { name: "Test Intel Mac platform bindings under Rosetta", status: "completed", conclusion: "success" };
   assert.match(check([success], jobs.map(job => ({ ...job, steps: [oldStep] }))), /Intel Mac.*not recorded/);
@@ -76,6 +82,31 @@ test("stable publication needs one successful full CI run on the same source SHA
   assert.throws(() => check([success], [...jobs, jobs[0]]), /Changes/);
   for (const options of [{ version: "0.1.0-beta.7" }, { version: "0.1.0", draft: true }]) {
     assert.equal(requireReleaseCI({ ...options, read: () => assert.fail("unexpected API request") }), undefined);
+  }
+});
+
+test("only runner shortages are rerun automatically, and only twice", () => {
+  const shortage = [{ message: "The job was not acquired by Runner of type hosted even after multiple attempts" }];
+  const notes = { 1: shortage, 2: [{ message: "Process completed with exit code 101." }] };
+  const annotations = id => notes[id] ?? [];
+  const macos = { id: 1, name: "test (macOS)", conclusion: "cancelled" };
+  const summary = { id: 9, name: "CI", conclusion: "failure" };
+  const passed = { id: 3, name: "test (Linux)", conclusion: "success" };
+  const skipped = { id: 4, name: "Publish release", conclusion: "skipped" };
+  const decide = (jobs, attempt = 1) => shortageRerun({ attempt, jobs, annotations });
+  assert.equal(decide([macos, summary, passed, skipped]).rerun, true);
+  assert.equal(decide([macos, passed], 2).rerun, true);
+  assert.match(decide([macos], 3).reason, /limit/);
+  assert.equal(decide([passed, skipped]).rerun, false);
+  assert.equal(decide([summary]).rerun, false);
+  for (const real of [
+    { id: 2, name: "test (Windows)", conclusion: "failure" },
+    { id: 2, name: "test (Windows)", conclusion: "cancelled" },
+    { id: 5, name: "macOS / Build macos-arm64", conclusion: "timed_out" },
+  ]) {
+    const decision = decide([macos, real, summary]);
+    assert.equal(decision.rerun, false);
+    assert.match(decision.reason, new RegExp(real.name.replace(/[()]/g, "\\$&")));
   }
 });
 

@@ -6,6 +6,10 @@ on:
   pull_request:
     types: [opened, edited, synchronize, reopened, ready_for_review, labeled, unlabeled]
   workflow_dispatch:
+  # Pushes to dev cancel each other, so a busy day can end without one complete run. The nightly
+  # run checks the head of the default branch on every platform and counts as release evidence.
+  schedule:
+    - cron: "0 19 * * *"
 
 permissions:
   contents: read

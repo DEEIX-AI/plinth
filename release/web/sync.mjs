@@ -7,27 +7,12 @@ import { parseArgs } from "node:util";
 import { CHANGELOG, extractChangelogSection, validateChangelogSection } from "../common/check-release.mjs";
 import { releaseAssets, releasePlatforms } from "../common/collect-assets.mjs";
 import { githubOnly, MIRROR_BASE } from "../common/config.mjs";
-import { checkActiveRelease, forAssets, githubFallback, latestStable, publicJSON, publicReleases, publishedRelease } from "../distribution/published.mjs";
+import { checkActiveRelease, forAssets, githubFallback, latestStable, publicReleases, publishedRelease } from "../distribution/published.mjs";
 import { CHECKSUMS_FILE, shouldSyncBetaChannel, sourceArchive } from "../common/publish.mjs";
 import { compareSemver, root } from "../common/version.mjs";
 
 // Only the website's display keys differ from the native release plan.
 const displayNames = { nsis: "exe", portable: "zip" };
-
-// Check the existing environment before scheduling any job that could implicitly create it.
-export async function checkWebsiteEnvironment(request = fetch) {
-  const path = "environments/website";
-  const env = await publicJSON(path, request).catch(error => {
-    throw new Error(`Check the website environment before syncing: ${error.message}`, { cause: error });
-  });
-  if (!env.deployment_branch_policy?.custom_branch_policies) {
-    throw new Error("Configure the website environment for the main branch only");
-  }
-  const { total_count, branch_policies: policies } = await publicJSON(`${path}/deployment-branch-policies`, request);
-  if (total_count !== 1 || policies.length !== 1 || policies[0].type !== "branch" || policies[0].name !== "main") {
-    throw new Error("Only the main branch may deploy to the website environment");
-  }
-}
 
 async function checkWebsiteDownloads(tag, assets, request) {
   const downloads = assets.filter(asset => !asset.feed);
@@ -107,20 +92,33 @@ export async function prepareWebsite({ site, bundle, tag, expectedSha, request =
   if (syncEditor) {
     const source = "public/wasm/SOURCE.txt";
     const previous = websiteFile(site, source);
+    let notes = "";
     if (lstatSync(previous, { throwIfNoEntry: false })) {
-      const installed = /^Plinth v(\S+) /.exec(readFileSync(previous, "utf8"))?.[1];
+      const text = readFileSync(previous, "utf8");
+      const installed = /^Plinth v(\S+) /.exec(text)?.[1];
       if (!installed || compareSemver(installed, version) > 0) throw new Error("Refusing a website editor downgrade");
+      notes = websiteNotes(text, tag, release.published_at);
     }
     for (const name of browserFiles) {
       const bytes = readFileSync(websiteFile(bundle, name));
       if (!bytes.length) throw new Error(`Empty browser artifact: ${name}`);
       files.set(`public/wasm/${name}`, bytes);
     }
-    files.set(source, `Plinth ${tag} (GPL-3.0-or-later)\n${archive}\n`);
+    files.set(source, `Plinth ${tag} (GPL-3.0-or-later)\n${archive}\n${notes}`);
   }
   const writes = [...files].map(([file, bytes]) => [websiteFile(site, file), bytes]);
   for (const [path, bytes] of writes) writeFileSync(path, bytes);
   return [...files.keys()];
+}
+
+// The website may build the editor with its own changes and describe them below the source link.
+// Keep that description and move its heading to the new release.
+function websiteNotes(text, tag, publishedAt) {
+  const notes = text.replace(/\r\n/g, "\n").split("\n").slice(2).join("\n");
+  if (!notes.trim()) return "";
+  const date = /^\d{4}-\d\d-\d\d/.exec(publishedAt ?? "")?.[0];
+  return notes.replace(/^Website changes for v\S+, \d{4}-\d\d-\d\d$/m,
+    heading => date ? `Website changes for ${tag}, ${date}` : heading);
 }
 
 export function wasmBindgenVersion(lockfileText) {
