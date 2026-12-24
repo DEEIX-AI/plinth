@@ -573,117 +573,127 @@ fn degrade_for_width(
     }
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
-fn draw_writing_group(
-    frame: &mut Frame<'_>,
-    app: &App,
-    items: &[WritingItem],
+#[derive(Clone, Copy)]
+struct WritingStrip {
     size: f32,
     gap: f32,
     alpha: f32,
     floating: bool,
     container: Rect,
-    mut x: f32,
-    hits: &mut Vec<(Rect, StatusItem)>,
-) -> f32 {
-    let p = &app.palette;
-    let fade = |c: Color| c.alpha(c.a * alpha);
-    for (idx, entry) in items.iter().enumerate() {
-        let (pad_y, slot_r) = if floating {
-            let slot_h = (container.h - 6.0).max(12.0);
-            (3.0, slot_h / 2.0)
-        } else {
-            (4.0, RADIUS_ROW)
-        };
-        // 时长和字数共用一次命中与悬停反馈，窄窗仍可单独让出时长的位置。
-        if let Some(item) = entry.item
-            && (idx == 0 || items[idx - 1].item != Some(item))
-        {
-            let mut width = entry.width;
-            if let Some(next) = items.get(idx + 1).filter(|next| next.item == Some(item)) {
-                width += gap + next.width;
-            }
-            let slot = Rect::new(
-                x - CHIP_PAD_X,
-                container.y + pad_y,
-                width + CHIP_PAD_X * 2.0,
-                (container.h - pad_y * 2.0).max(12.0),
-            )
-            .intersect(container);
-            if slot.w > 0.0 {
-                let hovered = app.shell_hovered(slot, container);
-                let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
-                if pressed {
-                    frame.rect_clipped(slot, fade(p.selected), slot_r, container);
-                } else if hovered {
-                    frame.rect_clipped(slot, fade(p.hover_fill()), slot_r, container);
-                }
-                hits.push((slot, item));
-            }
-        }
+}
 
-        let ink = if entry.error {
-            fade(p.error)
-        } else if entry.accent {
-            fade(p.accent)
-        } else {
-            fade(p.text_muted)
-        };
-        let icon_ink = if entry.error {
-            fade(p.error)
-        } else if entry.accent {
-            fade(p.accent)
-        } else {
-            fade(p.text_dim)
-        };
-
-        let mut tx = x;
-        if let Some(icon) = entry.icon {
-            let cy = if entry.text.is_empty() {
-                container.y + container.h / 2.0
+impl WritingStrip {
+    fn draw_group(
+        self,
+        frame: &mut Frame<'_>,
+        app: &App,
+        items: &[WritingItem],
+        mut x: f32,
+        hits: &mut Vec<(Rect, StatusItem)>,
+    ) -> f32 {
+        let Self {
+            size,
+            gap,
+            alpha,
+            floating,
+            container,
+        } = self;
+        let p = &app.palette;
+        let fade = |c: Color| c.alpha(c.a * alpha);
+        for (idx, entry) in items.iter().enumerate() {
+            let (pad_y, slot_r) = if floating {
+                let slot_h = (container.h - 6.0).max(12.0);
+                (3.0, slot_h / 2.0)
             } else {
-                text_icon_center_y(app, container, size, &entry.text)
+                (4.0, RADIUS_ROW)
             };
-            let cx = if entry.text.is_empty() {
-                tx + entry.width / 2.0
-            } else {
-                tx + 5.0
-            };
-            match icon {
-                StatusIcon::Icon(icon) => {
-                    icons::with_emphasized(entry.accent || entry.error, || {
-                        icons::ui(frame, icon, (cx, cy), 10.0, icon_ink, container);
-                    });
+            // 时长和字数共用一次命中与悬停反馈，窄窗仍可单独让出时长的位置。
+            if let Some(item) = entry.item
+                && (idx == 0 || items[idx - 1].item != Some(item))
+            {
+                let mut width = entry.width;
+                if let Some(next) = items.get(idx + 1).filter(|next| next.item == Some(item)) {
+                    width += gap + next.width;
                 }
-                StatusIcon::Check => {
-                    icons::check(frame, (cx, cy), 4.0, icon_ink, container);
-                }
-                StatusIcon::Lock => {
-                    icons::with_emphasized(entry.accent || entry.error, || {
-                        icons::lock(frame, (cx, cy), icon_ink, container);
-                    });
-                }
-                StatusIcon::Dot => {
-                    frame.rounded(Rect::new(cx - 2.5, cy - 2.5, 5.0, 5.0), icon_ink, 2.5);
+                let slot = Rect::new(
+                    x - CHIP_PAD_X,
+                    container.y + pad_y,
+                    width + CHIP_PAD_X * 2.0,
+                    (container.h - pad_y * 2.0).max(12.0),
+                )
+                .intersect(container);
+                if slot.w > 0.0 {
+                    let hovered = app.shell_hovered(slot, container);
+                    let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
+                    if pressed {
+                        frame.rect_clipped(slot, fade(p.selected), slot_r, container);
+                    } else if hovered {
+                        frame.rect_clipped(slot, fade(p.hover_fill()), slot_r, container);
+                    }
+                    hits.push((slot, item));
                 }
             }
-            tx += STATUS_ITEM_ICON_W;
-        }
-        if !entry.text.is_empty() {
-            let room = (container.right() - tx).max(0.0);
-            let text: Cow<'_, str> = if entry.width > room + 1.0 {
-                ellipsize(frame, &entry.text, size, room)
+
+            let ink = if entry.error {
+                fade(p.error)
+            } else if entry.accent {
+                fade(p.accent)
             } else {
-                Cow::Borrowed(&entry.text)
+                fade(p.text_muted)
             };
-            label(frame, app, size, (tx, container), &text, ink, container);
+            let icon_ink = if entry.error {
+                fade(p.error)
+            } else if entry.accent {
+                fade(p.accent)
+            } else {
+                fade(p.text_dim)
+            };
+
+            let mut tx = x;
+            if let Some(icon) = entry.icon {
+                let cy = if entry.text.is_empty() {
+                    container.y + container.h / 2.0
+                } else {
+                    text_icon_center_y(app, container, size, &entry.text)
+                };
+                let cx = if entry.text.is_empty() {
+                    tx + entry.width / 2.0
+                } else {
+                    tx + 5.0
+                };
+                match icon {
+                    StatusIcon::Icon(icon) => {
+                        icons::with_emphasized(entry.accent || entry.error, || {
+                            icons::ui(frame, icon, (cx, cy), 10.0, icon_ink, container);
+                        });
+                    }
+                    StatusIcon::Check => {
+                        icons::check(frame, (cx, cy), 4.0, icon_ink, container);
+                    }
+                    StatusIcon::Lock => {
+                        icons::with_emphasized(entry.accent || entry.error, || {
+                            icons::lock(frame, (cx, cy), icon_ink, container);
+                        });
+                    }
+                    StatusIcon::Dot => {
+                        frame.rounded(Rect::new(cx - 2.5, cy - 2.5, 5.0, 5.0), icon_ink, 2.5);
+                    }
+                }
+                tx += STATUS_ITEM_ICON_W;
+            }
+            if !entry.text.is_empty() {
+                let room = (container.right() - tx).max(0.0);
+                let text: Cow<'_, str> = if entry.width > room + 1.0 {
+                    ellipsize(frame, &entry.text, size, room)
+                } else {
+                    Cow::Borrowed(&entry.text)
+                };
+                label(frame, app, size, (tx, container), &text, ink, container);
+            }
+            x += entry.width + gap;
         }
-        x += entry.width + gap;
+        x
     }
-    x
 }
 
 /// 绘制写作工作区的双模状态栏：`Bar`（底部通栏）或 `Floating`（右下角悬浮栏）。
@@ -707,32 +717,17 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
         let max_w = (bar.w - BAR_PAD_X * 2.0).max(40.0);
         degrade_for_width(&mut left, &mut right, max_w, WRITING_STATUS_GAP);
 
-        let left_end = draw_writing_group(
-            frame,
-            app,
-            &left,
+        let strip = WritingStrip {
             size,
-            WRITING_STATUS_GAP,
-            1.0,
-            false,
-            bar,
-            bar.x + BAR_PAD_X,
-            &mut hits,
-        );
+            gap: WRITING_STATUS_GAP,
+            alpha: 1.0,
+            floating: false,
+            container: bar,
+        };
+        let left_end = strip.draw_group(frame, app, &left, bar.x + BAR_PAD_X, &mut hits);
         let right_w = group_width(&right, WRITING_STATUS_GAP);
         let right_start = (bar.right() - BAR_PAD_X - right_w).max(left_end + 8.0);
-        draw_writing_group(
-            frame,
-            app,
-            &right,
-            size,
-            WRITING_STATUS_GAP,
-            1.0,
-            false,
-            bar,
-            right_start,
-            &mut hits,
-        );
+        strip.draw_group(frame, app, &right, right_start, &mut hits);
 
         let msg_left = left_end + 8.0;
         let msg_room = right_start - 12.0 - msg_left;
@@ -817,18 +812,14 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
             );
             draw_status_pill_alpha(frame, p, pill, alpha, editor);
             capsules.push(pill);
-            draw_writing_group(
-                frame,
-                app,
-                &items,
+            WritingStrip {
                 size,
-                WRITING_STATUS_GAP,
+                gap: WRITING_STATUS_GAP,
                 alpha,
-                true,
-                pill,
-                pill.x + PILL_PAD_X,
-                &mut hits,
-            );
+                floating: true,
+                container: pill,
+            }
+            .draw_group(frame, app, &items, pill.x + PILL_PAD_X, &mut hits);
         }
     }
 

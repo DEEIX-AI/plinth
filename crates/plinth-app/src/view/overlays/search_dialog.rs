@@ -451,7 +451,18 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
         draw_dialog_row_hover(app, frame, row, i, clip);
 
         if let QuickHit::File(idx) = hit {
-            draw_file_hit_row(app, frame, row, i, idx, &pinned_paths, active_path, clip);
+            draw_file_hit_row(
+                app,
+                frame,
+                row,
+                i,
+                idx,
+                FileHitContext {
+                    pinned_paths: &pinned_paths,
+                    active_path,
+                    clip,
+                },
+            );
         } else {
             draw_quick_target(app, frame, row, i, hit, clip);
         }
@@ -472,20 +483,25 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
     }
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
+struct FileHitContext<'a> {
+    pinned_paths: &'a [(std::path::PathBuf, bool)],
+    active_path: Option<&'a std::path::Path>,
+    clip: Rect,
+}
+
 fn draw_file_hit_row(
     app: &App,
     frame: &mut Frame<'_>,
     row: Rect,
     row_index: usize,
     file_index: usize,
-    pinned_paths: &[(std::path::PathBuf, bool)],
-    active_path: Option<&std::path::Path>,
-    clip: Rect,
+    ctx: FileHitContext<'_>,
 ) {
+    let FileHitContext {
+        pinned_paths,
+        active_path,
+        clip,
+    } = ctx;
     let p = &app.palette;
     let Some(file) = app.overlays.picker.index.file(file_index) else {
         return;

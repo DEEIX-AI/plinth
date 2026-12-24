@@ -135,14 +135,25 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
             hidden: m.hidden(app.fonts.line_height),
             line_height: app.fonts.line_height,
         });
-    let scroll = (scroll, shift.as_ref());
+    let scroll_state = DiffScroll {
+        scroll,
+        shift: shift.as_ref(),
+        pos,
+    };
 
     let tab = crate::app::diff::ReviewTab {
         id: doc.id,
         revision: doc.revision,
     };
-    draw_body(app, frame, &mut view, &parts, scroll, pos, &edit, &mut hits);
-    let (scroll, _) = scroll;
+    draw_body(
+        app,
+        frame,
+        &mut view,
+        &parts,
+        scroll_state,
+        &edit,
+        &mut hits,
+    );
     sticky::draw(app, frame, &mut view, &parts, scroll, pos, &mut hits);
     draw_header(app, frame, &view, &parts, pos, &mut hits, tab);
     draw_overview(app, frame, &view, &parts, index);
@@ -567,21 +578,23 @@ fn draw_line_number(
     );
 }
 
+struct DiffScroll<'a> {
+    scroll: Scroll,
+    shift: Option<&'a FoldShift>,
+    pos: f64,
+}
+
 /// 绘制两侧的代码与行号、改动的底色和带子、查找结果与选区、光标，以及勾选框和「»」按钮。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
 fn draw_body(
     app: &mut App,
     frame: &mut Frame<'_>,
     view: &mut DiffView,
     parts: &DiffParts,
-    (scroll, shift): (Scroll, Option<&FoldShift>),
-    pos: f64,
+    scroll_state: DiffScroll<'_>,
     edit: &EditState,
     hits: &mut Vec<(Rect, DiffTarget)>,
 ) {
+    let DiffScroll { scroll, shift, pos } = scroll_state;
     let p = &app.palette;
     let lh = app.fonts.line_height;
     let body = parts.body;
