@@ -8,9 +8,37 @@ use plinth_i18n::t;
 #[cfg(not(target_arch = "wasm32"))]
 use super::DesktopPick;
 use super::Pick;
-use crate::app::App;
-#[cfg(any(unix, windows))]
-use crate::app::UserEvent;
+use crate::app::{App, UserEvent};
+
+/// Events sent back from native open and save file pickers.
+#[derive(Debug)]
+pub enum PickEvent {
+    /// Open or save dialog closed (`None` when cancelled).
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
+    )]
+    Picked(Pick, Option<PathBuf>),
+    /// Portal file picker failed to open on Unix platforms outside macOS.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    Failed(Pick, Option<String>),
+}
+
+impl From<PickEvent> for UserEvent {
+    fn from(event: PickEvent) -> Self {
+        Self::Pick(event)
+    }
+}
+
+impl App {
+    pub(in crate::app) fn handle_pick_event(&mut self, event: PickEvent) {
+        match event {
+            PickEvent::Picked(kind, path) => self.on_picked(kind, path),
+            #[cfg(all(unix, not(target_os = "macos")))]
+            PickEvent::Failed(kind, error) => self.pick_failed(kind, error.as_deref()),
+        }
+    }
+}
 
 /// 从系统文件选择器插入媒体时优先筛选的图片扩展名。
 #[cfg(any(target_os = "macos", windows))]
@@ -220,7 +248,7 @@ impl App {
 
         let unshown = kind.clone();
         let shown = show_panel(&window, panel, move |path| {
-            let _ = proxy.send_event(UserEvent::Picked(kind.clone(), path));
+            let _ = proxy.send_event(PickEvent::Picked(kind.clone(), path).into());
         });
         // 没有弹出时按取消处理：关闭流程里等这次另存为的部分随之放弃，不一直等下去。
         if !self.dialog_shown(shown) {
@@ -338,7 +366,7 @@ impl App {
                     dialog.set_file_name(&name).save_file()
                 }
             };
-            let _ = proxy.send_event(UserEvent::Picked(kind, path));
+            let _ = proxy.send_event(PickEvent::Picked(kind, path).into());
         });
     }
 }
@@ -446,8 +474,8 @@ fn open_portal_panel(
     let title = title.trim_end_matches('…');
     crate::portal::choose(choose, title, move |result| {
         let event = match result {
-            Ok(path) => UserEvent::Picked(kind, path),
-            Err(error) => UserEvent::PickFailed(kind, error),
+            Ok(path) => PickEvent::Picked(kind, path).into(),
+            Err(error) => PickEvent::Failed(kind, error).into(),
         };
         let _ = proxy.send_event(event);
     });

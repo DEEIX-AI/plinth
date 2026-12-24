@@ -98,7 +98,7 @@ pub use terminal::TerminalEvent;
 pub use workspace::file_drop::DropZone;
 #[cfg(not(target_arch = "wasm32"))]
 pub use workspace::files::DesktopPick;
-pub use workspace::files::{Pick, PlaceholderAction, TabBar, TabHit};
+pub use workspace::files::{Pick, PickEvent, PlaceholderAction, TabBar, TabHit};
 pub(crate) use workspace::global::{
     CARD_PAD_BOTTOM, CARD_PAD_TOP, FILE_HEADER_H, FILE_PATH_H, ResultOverflow,
 };
@@ -328,12 +328,8 @@ pub enum UserEvent {
     /// 插件与扩展子系统事件。
     #[cfg(not(target_arch = "wasm32"))]
     Plugin(PluginEvent),
-    /// 打开或另存为面板已关闭；取消时路径为 `None`。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        allow(dead_code, reason = "desktop-only; not called on wasm32")
-    )]
-    Picked(Pick, Option<PathBuf>),
+    /// Native open and save file picker events.
+    Pick(PickEvent),
     /// macOS 上按下 ⌘Q（或程序坞中的「退出」）。
     ///
     /// 系统侧的退出已被取消，由事件循环按关闭窗口的规则处理。
@@ -362,11 +358,6 @@ pub enum UserEvent {
     /// macOS Applications-folder installation prompt events.
     #[cfg(target_os = "macos")]
     Install(InstallEvent),
-    /// 选择面板无法打开：参数为对应的选择与原因（没有桌面门户时原因为 `None`）。
-    ///
-    /// 仅出现在通过桌面门户选择文件的平台上。
-    #[cfg(all(unix, not(target_os = "macos")))]
-    PickFailed(Pick, Option<String>),
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
     #[cfg_attr(
         not(target_os = "macos"),

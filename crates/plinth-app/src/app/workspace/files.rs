@@ -17,6 +17,7 @@ use crate::system;
 mod naming;
 mod pick;
 mod picker;
+pub use picker::PickEvent;
 
 #[cfg(test)]
 pub(crate) use naming::suggested_markdown_stem;
