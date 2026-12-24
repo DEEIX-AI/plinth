@@ -1350,6 +1350,10 @@ impl App {
             };
         }
 
+        self.menu_checked_settings(command)
+    }
+
+    fn menu_checked_settings(&self, command: MenuCommand) -> bool {
         match command {
             MenuCommand::StartupBehavior(i) => {
                 plinth_config::StartupBehavior::ALL.get(i)

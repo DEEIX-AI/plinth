@@ -373,42 +373,8 @@ impl App {
         *menu = head;
     }
 
-    /// 为 `target` 生成菜单项，并在窗口坐标 `at`（逻辑像素）处弹出系统菜单。
-    ///
-    /// 目标文档已不存在时不弹出。
-    pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
-        if let MenuTarget::Editor(id) = target {
-            self.preview.markdown.menu_spell = None;
-            let editable = self
-                .editor
-                .document(id)
-                .is_some_and(|doc| doc.readonly_reason().is_none() && doc.edits_text());
-            if editable && self.spell_checkable_document() {
-                if self.config.markdown_spell_check == Some(true)
-                    || self.source_spell.visible_doc == Some(id)
-                {
-                    self.refresh_source_spell_issues(self.source_spell.visible_doc == Some(id));
-                }
-                if let Some((range, word)) = self.source_spell_issue_at_caret(id) {
-                    let suggestions = self.spell_suggestions(&word);
-                    self.preview.markdown.menu_spell =
-                        Some(crate::app::preview::markdown::spell::SpellContextMenu {
-                            range,
-                            word,
-                            suggestions,
-                        });
-                }
-            }
-        }
-        let markdown_control = matches!(
-            target,
-            MenuTarget::NoteProperty(_)
-                | MenuTarget::TableHandle { .. }
-                | MenuTarget::CalloutKind { .. }
-        );
-        let entries = match &target {
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::Desktop(desktop) => self.desktop_menu_entries(desktop),
+    fn build_settings_menu_entries(&mut self, target: &MenuTarget) -> Option<Vec<MenuEntry>> {
+        let entries = match target {
             MenuTarget::LightTheme | MenuTarget::DarkTheme => {
                 let dark = matches!(target, MenuTarget::DarkTheme);
                 let mut entries: Vec<MenuEntry> = (0
@@ -571,15 +537,180 @@ impl App {
                 Setting::QuickFont(slot) => self.quick_font_picker_entries(slot),
                 _ => menus::font_popover_entries(setting, self.font_value(setting).as_deref()),
             },
+            &MenuTarget::Shortcut(action) => {
+                let has_keys = !self.current_keys(action).is_empty();
+                shortcut_menu(ShortcutMenuState {
+                    has_keys,
+                    customized: self.shortcut_customized(action),
+                })
+            }
+            _ => return None,
+        };
+        Some(entries)
+    }
+
+    fn build_markdown_menu_entries(&self) -> Vec<MenuEntry> {
+        if self.markdown_live() {
+            let (selected, editable) = match self.editor.active() {
+                Some(doc) => (!doc.selection.is_empty(), doc.readonly_reason().is_none()),
+                None => (false, false),
+            };
+            let copy_as = vec![
+                MenuEntry::Item(MenuCommand::CopyMarkdown, selected),
+                MenuEntry::Item(MenuCommand::CopyRichText, selected),
+                MenuEntry::Item(MenuCommand::CopyPlainText, selected),
+                MenuEntry::Item(MenuCommand::CopyHtml, selected),
+            ];
+            let mut menu = Vec::new();
+            self.prepend_spell_entries(editable, &mut menu);
+            menu.extend([
+                MenuEntry::Item(MenuCommand::Cut, selected),
+                MenuEntry::Item(MenuCommand::Copy, selected),
+                MenuEntry::Item(MenuCommand::Paste, true),
+                MenuEntry::Item(MenuCommand::PastePlain, true),
+                MenuEntry::Submenu(t!("menu-copy-as-group").into(), None, copy_as),
+                MenuEntry::Separator,
+                MenuEntry::Item(MenuCommand::SelectAll, true),
+            ]);
+            self.add_link_copy_entries(&mut menu);
+            let (picture, image) = (
+                self.preview.markdown.menu_picture.is_some(),
+                self.preview.markdown.menu_image.is_some(),
+            );
+            if picture || image {
+                menu.push(MenuEntry::Separator);
+            }
+            if picture {
+                menu.push(MenuEntry::Item(MenuCommand::OpenImage, true));
+                if !cfg!(target_arch = "wasm32") {
+                    menu.push(MenuEntry::Item(MenuCommand::CopyImagePixels, true));
+                }
+            }
+            if image {
+                use crate::app::preview::markdown::resize::PRESETS;
+                let sizes = PRESETS.map(|p| MenuEntry::Item(MenuCommand::ImageWidth(p), true));
+                menu.push(MenuEntry::Submenu(
+                    t!("menu-image-size").into(),
+                    None,
+                    sizes.into(),
+                ));
+            }
+            if let Some(table) = self.live_table_menu() {
+                menu.extend([
+                    MenuEntry::Separator,
+                    MenuEntry::Submenu(
+                        t!("menu-table").into(),
+                        Some(crate::app::desktop_menu::spec::MenuAnchorIcon::Table),
+                        table,
+                    ),
+                ]);
+            }
+            if self
+                .editor
+                .active()
+                .and_then(|d| d.path.as_deref())
+                .is_some_and(|p| self.relative_path(p).is_some())
+            {
+                menu.extend([
+                    MenuEntry::Separator,
+                    MenuEntry::Item(MenuCommand::RevealInTree, true),
+                ]);
+            }
+            return menu;
+        }
+        let mut menu = vec![
+            MenuEntry::Item(MenuCommand::Copy, self.markdown_selected_text().is_some()),
+            MenuEntry::Item(MenuCommand::SelectAll, true),
+        ];
+        self.add_link_copy_entries(&mut menu);
+        if self.preview.markdown.menu_picture.is_some() {
+            menu.extend([
+                MenuEntry::Separator,
+                MenuEntry::Item(MenuCommand::OpenImage, true),
+            ]);
+            if !cfg!(target_arch = "wasm32") {
+                menu.push(MenuEntry::Item(MenuCommand::CopyImagePixels, true));
+            }
+        }
+        if self
+            .editor
+            .active()
+            .and_then(|d| d.path.as_deref())
+            .is_some_and(|p| self.relative_path(p).is_some())
+        {
+            menu.extend([
+                MenuEntry::Separator,
+                MenuEntry::Item(MenuCommand::RevealInTree, true),
+            ]);
+        }
+        menu
+    }
+
+    fn build_tab_menu_entries(&self, id: DocumentId) -> Option<Vec<MenuEntry>> {
+        let index = self
+            .editor
+            .index_of(id)
+            .filter(|&i| i < self.editor.tab_count())?;
+        let docs = self.editor.tabs();
+        let path = docs[index].path.as_deref();
+        let span = self.tab_span(id, index);
+        let selection = self.tab_selection();
+        let selected_ids = if selection.contains(&id) {
+            selection
+        } else {
+            vec![id]
+        };
+        let relative = path.is_some_and(|p| self.relative_path(p).is_some());
+        let doc = &docs[index];
+        let pinned = doc.is_pinned();
+        let mut menu = tab_menu(TabMenuState {
+            span,
+            selected: selected_ids.len(),
+            count: docs.len(),
+            has_path: path.is_some(),
+            in_workspace: relative,
+            any_saved: docs.iter().any(|d| !d.is_dirty() && !d.is_pinned()),
+            pinned,
+        });
+        let closable_other = docs
+            .iter()
+            .any(|d| !d.is_pinned() && !selected_ids.contains(&d.id));
+        let closable_left = docs[..span.0].iter().any(|d| !d.is_pinned());
+        let closable_right = docs[span.1 + 1..].iter().any(|d| !d.is_pinned());
+        let closable_any = docs.iter().any(|d| !d.is_pinned());
+        for entry in &mut menu {
+            if let MenuEntry::Item(cmd, enabled) = entry {
+                match cmd {
+                    MenuCommand::CloseOthers => *enabled = closable_other,
+                    MenuCommand::CloseLeft => *enabled = closable_left,
+                    MenuCommand::CloseRight => *enabled = closable_right,
+                    MenuCommand::CloseAll => *enabled = closable_any,
+                    _ => {}
+                }
+            }
+        }
+        if doc.can_lock() && doc.shows_text() {
+            let command = MenuCommand::ReadOnly(!doc.is_locked());
+            menu.extend([MenuEntry::Separator, MenuEntry::Item(command, true)]);
+        }
+        Some(menu)
+    }
+
+    fn build_menu_entries(&mut self, target: &MenuTarget) -> Option<Vec<MenuEntry>> {
+        if let Some(entries) = self.build_settings_menu_entries(target) {
+            return Some(entries);
+        }
+        let entries = match target {
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuTarget::Desktop(desktop) => self.desktop_menu_entries(desktop),
             MenuTarget::Project => {
                 let root = self.editor.root();
                 let current = root.and_then(|r| self.state.recent.iter().position(|p| p == r));
-                let mut menu: Vec<MenuEntry> = Vec::new();
-                menu.extend(project_menu(
+                let mut menu = project_menu(
                     self.state.recent.len().min(plinth_config::RECENT_IN_MENU),
                     current,
                     root.is_some(),
-                ));
+                );
                 self.add_folder_entries(&mut menu);
                 menu
             }
@@ -612,9 +743,7 @@ impl App {
                 menu
             }
             MenuTarget::Editor(id) => {
-                let Some(doc) = self.editor.document(*id) else {
-                    return;
-                };
+                let doc = self.editor.document(*id)?;
                 let editable = doc.readonly_reason().is_none();
                 let is_markdown = doc.preview_kind() == Some(PreviewKind::Markdown);
                 let bookmarked = doc
@@ -654,109 +783,7 @@ impl App {
                     entries
                 }
             }
-            // 可编辑的预览：选区即文档的选区，剪切、复制、粘贴按编辑区的方式处理。
-            MenuTarget::Markdown if self.markdown_live() => {
-                let (selected, editable) = match self.editor.active() {
-                    Some(doc) => {
-                        let selected = !doc.selection.is_empty();
-                        let editable = doc.readonly_reason().is_none();
-                        (selected, editable)
-                    }
-                    None => (false, false),
-                };
-                let copy_as = vec![
-                    MenuEntry::Item(MenuCommand::CopyMarkdown, selected),
-                    MenuEntry::Item(MenuCommand::CopyRichText, selected),
-                    MenuEntry::Item(MenuCommand::CopyPlainText, selected),
-                    MenuEntry::Item(MenuCommand::CopyHtml, selected),
-                ];
-                let mut menu = Vec::new();
-                self.prepend_spell_entries(editable, &mut menu);
-                menu.extend([
-                    MenuEntry::Item(MenuCommand::Cut, selected),
-                    MenuEntry::Item(MenuCommand::Copy, selected),
-                    MenuEntry::Item(MenuCommand::Paste, true),
-                    MenuEntry::Item(MenuCommand::PastePlain, true),
-                    MenuEntry::Submenu(t!("menu-copy-as-group").into(), None, copy_as),
-                    MenuEntry::Separator,
-                    MenuEntry::Item(MenuCommand::SelectAll, true),
-                ]);
-                // 右键点击图片时提供「在新标签中打开图片」和「图片大小」，两项同在一组。
-                self.add_link_copy_entries(&mut menu);
-                let (picture, image) = (
-                    self.preview.markdown.menu_picture.is_some(),
-                    self.preview.markdown.menu_image.is_some(),
-                );
-                if picture || image {
-                    menu.push(MenuEntry::Separator);
-                }
-                if picture {
-                    menu.push(MenuEntry::Item(MenuCommand::OpenImage, true));
-                    if !cfg!(target_arch = "wasm32") {
-                        menu.push(MenuEntry::Item(MenuCommand::CopyImagePixels, true));
-                    }
-                }
-                if image {
-                    use crate::app::preview::markdown::resize::PRESETS;
-                    let sizes = PRESETS.map(|p| MenuEntry::Item(MenuCommand::ImageWidth(p), true));
-                    menu.push(MenuEntry::Submenu(
-                        t!("menu-image-size").into(),
-                        None,
-                        sizes.into(),
-                    ));
-                }
-                // 光标位于表格中时提供「表格」子菜单，集中列出行、列的编辑操作。
-                if let Some(table) = self.live_table_menu() {
-                    menu.extend([
-                        MenuEntry::Separator,
-                        MenuEntry::Submenu(
-                            t!("menu-table").into(),
-                            Some(crate::app::desktop_menu::spec::MenuAnchorIcon::Table),
-                            table,
-                        ),
-                    ]);
-                }
-                if self
-                    .editor
-                    .active()
-                    .and_then(|d| d.path.as_deref())
-                    .is_some_and(|p| self.relative_path(p).is_some())
-                {
-                    menu.extend([
-                        MenuEntry::Separator,
-                        MenuEntry::Item(MenuCommand::RevealInTree, true),
-                    ]);
-                }
-                menu
-            }
-            MenuTarget::Markdown => {
-                let mut menu = vec![
-                    MenuEntry::Item(MenuCommand::Copy, self.markdown_selected_text().is_some()),
-                    MenuEntry::Item(MenuCommand::SelectAll, true),
-                ];
-                self.add_link_copy_entries(&mut menu);
-                if self.preview.markdown.menu_picture.is_some() {
-                    menu.extend([
-                        MenuEntry::Separator,
-                        MenuEntry::Item(MenuCommand::OpenImage, true),
-                    ]);
-                    if !cfg!(target_arch = "wasm32") {
-                        menu.push(MenuEntry::Item(MenuCommand::CopyImagePixels, true));
-                    }
-                }
-                if self
-                    .editor
-                    .active()
-                    .and_then(|d| d.path.as_deref())
-                    .is_some_and(|p| self.relative_path(p).is_some())
-                {
-                    menu.extend([
-                        MenuEntry::Separator,
-                        MenuEntry::Item(MenuCommand::RevealInTree, true),
-                    ]);
-                }
-                menu
-            }
+            MenuTarget::Markdown => self.build_markdown_menu_entries(),
             MenuTarget::TableHandle {
                 version,
                 block,
@@ -799,9 +826,7 @@ impl App {
                 ),
             ],
             &MenuTarget::Terminal(block) => {
-                let Some(tab) = self.terminal.tab() else {
-                    return;
-                };
+                let tab = self.terminal.tab()?;
                 let running = tab.ended.is_none() && !self.terminal.crashed;
                 let block = block.and_then(|id| {
                     let b = tab.blocks.iter().find(|b| b.id == id)?;
@@ -818,80 +843,23 @@ impl App {
             }
             &MenuTarget::Diff(id, right) => {
                 if self.editor.active().map(|d| d.id) != Some(id) {
-                    return;
+                    return None;
                 }
                 diff_menu(right)
             }
-            MenuTarget::Tab(id) => {
-                let Some(index) = self
-                    .editor
-                    .index_of(*id)
-                    .filter(|&i| i < self.editor.tab_count())
-                else {
-                    return;
-                };
-                let docs = self.editor.tabs();
-                let path = docs[index].path.as_deref();
-                let span = self.tab_span(*id, index);
-                let selection = self.tab_selection();
-                let selected_ids = if selection.contains(id) {
-                    selection
-                } else {
-                    vec![*id]
-                };
-                let relative = path.is_some_and(|p| self.relative_path(p).is_some());
-                let doc = &docs[index];
-                let pinned = doc.is_pinned();
-                let mut menu = tab_menu(TabMenuState {
-                    span,
-                    selected: selected_ids.len(),
-                    count: docs.len(),
-                    has_path: path.is_some(),
-                    in_workspace: relative,
-                    any_saved: docs.iter().any(|d| !d.is_dirty() && !d.is_pinned()),
-                    pinned,
-                });
-                let closable_other = docs
-                    .iter()
-                    .any(|d| !d.is_pinned() && !selected_ids.contains(&d.id));
-                let closable_left = docs[..span.0].iter().any(|d| !d.is_pinned());
-                let closable_right = docs[span.1 + 1..].iter().any(|d| !d.is_pinned());
-                let closable_any = docs.iter().any(|d| !d.is_pinned());
-                for entry in &mut menu {
-                    if let MenuEntry::Item(cmd, enabled) = entry {
-                        match cmd {
-                            MenuCommand::CloseOthers => *enabled = closable_other,
-                            MenuCommand::CloseLeft => *enabled = closable_left,
-                            MenuCommand::CloseRight => *enabled = closable_right,
-                            MenuCommand::CloseAll => *enabled = closable_any,
-                            _ => {}
-                        }
-                    }
-                }
-                if doc.can_lock() && doc.shows_text() {
-                    let command = MenuCommand::ReadOnly(!doc.is_locked());
-                    menu.extend([MenuEntry::Separator, MenuEntry::Item(command, true)]);
-                }
-                menu
-            }
+            MenuTarget::Tab(id) => self.build_tab_menu_entries(*id)?,
             MenuTarget::Indent(id) => {
-                let Some(doc) = self.editor.document(*id) else {
-                    return;
-                };
+                let doc = self.editor.document(*id)?;
                 let editable = doc.readonly_reason().is_none() && !doc.is_large();
                 indent_menu(indent_size_title(doc.indent()), editable)
             }
             MenuTarget::LineEnding(id) => {
-                let Some(doc) = self.editor.document(*id) else {
-                    return;
-                };
+                let doc = self.editor.document(*id)?;
                 let editable = doc.readonly_reason().is_none() && !doc.is_large();
                 line_ending_menu(doc.line_ending, editable)
             }
             MenuTarget::Encoding(id) => {
-                let Some(doc) = self.editor.document(*id) else {
-                    return;
-                };
+                let doc = self.editor.document(*id)?;
                 let large = doc.is_large();
                 let reopen = |encoding| {
                     doc.path.is_some() && (!large || encoding == plinth_editor::Encoding::Utf8)
@@ -901,18 +869,14 @@ impl App {
                 })
             }
             MenuTarget::ReopenEncoding(id) => {
-                let Some(doc) = self.editor.document(*id) else {
-                    return;
-                };
+                let doc = self.editor.document(*id)?;
                 let large = doc.is_large();
                 encoding_reopen_menu(|encoding| {
                     doc.path.is_some() && (!large || encoding == plinth_editor::Encoding::Utf8)
                 })
             }
             MenuTarget::SaveEncoding(id) => {
-                let Some(doc) = self.editor.document(*id) else {
-                    return;
-                };
+                let doc = self.editor.document(*id)?;
                 encoding_save_menu(|encoding| {
                     doc.encoding.writable() && doc.can_save_with(encoding)
                 })
@@ -926,9 +890,7 @@ impl App {
                 MenuEntry::Item(MenuCommand::OpenInNewWindow, true),
             ],
             MenuTarget::Language(id) => {
-                let Some(doc) = self.editor.document(*id) else {
-                    return;
-                };
+                let doc = self.editor.document(*id)?;
                 document_language_menu(doc.path.is_some())
             }
             MenuTarget::ReadOnly(id) => {
@@ -936,13 +898,6 @@ impl App {
                 read_only_menu(ReadOnlyMenuState {
                     own,
                     all: self.editor.all_locked(),
-                })
-            }
-            &MenuTarget::Shortcut(action) => {
-                let has_keys = !self.current_keys(action).is_empty();
-                shortcut_menu(ShortcutMenuState {
-                    has_keys,
-                    customized: self.shortcut_customized(action),
                 })
             }
             MenuTarget::SearchResult(_, m, ..) => search_result_menu(
@@ -960,53 +915,48 @@ impl App {
                 MenuEntry::Separator,
                 MenuEntry::Item(MenuCommand::NewManagedWorkspace, true),
             ],
-            MenuTarget::TabList => {
-                let count = self.editor.tab_count();
-                let mut items: Vec<MenuEntry> = (0..count)
-                    .map(|i| MenuEntry::Item(MenuCommand::ShowTab(i), true))
-                    .collect();
-                if count > 0 {
-                    let docs = self.editor.tabs();
-                    let active = self.editor.active;
-                    let active_id = active.and_then(|i| docs.get(i)).map(|d| d.id);
-                    let has_saved = docs.iter().any(|d| !d.is_dirty() && !d.is_pinned());
-                    let has_closable_other = active_id
-                        .is_some_and(|id| docs.iter().any(|d| !d.is_pinned() && d.id != id));
-                    let has_closable_right =
-                        active.is_some_and(|i| docs[i + 1..].iter().any(|d| !d.is_pinned()));
-                    let has_closable_any = docs.iter().any(|d| !d.is_pinned());
-                    items.push(MenuEntry::Separator);
-                    items.push(MenuEntry::Item(
-                        MenuCommand::CloseOthers,
-                        has_closable_other,
-                    ));
-                    items.push(MenuEntry::Item(MenuCommand::CloseRight, has_closable_right));
-                    items.push(MenuEntry::Item(MenuCommand::CloseSaved, has_saved));
-                    items.push(MenuEntry::Item(MenuCommand::CloseAll, has_closable_any));
-                }
-                items
-            }
+            MenuTarget::TabList => self.build_tab_list_menu_entries(),
             MenuTarget::TerminalShells => (0..self.terminal_shell_list().len())
                 .map(|i| MenuEntry::Item(MenuCommand::NewTerminalShell(i), true))
                 .collect(),
             // 目录菜单不经过这里（`App::open_crumb_menu`）。
-            MenuTarget::Folder => return,
+            MenuTarget::Folder => return None,
             MenuTarget::DocumentMore => self.doc_more_menu_entries(),
             MenuTarget::Base(menu) => self.base_menu_entries(menu),
-            other => {
-                if let Some(entries) = self.status_menu_entries(other) {
-                    entries
-                } else {
-                    return;
-                }
-            }
+            other => self.status_menu_entries(other)?,
         };
+        Some(entries)
+    }
 
-        #[cfg(not(target_arch = "wasm32"))]
-        let entries = self.with_plugin_menu(&target, entries);
-        // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位。
-        let app_menu = matches!(target, MenuTarget::AppMenu);
-        let context = match &target {
+    fn build_tab_list_menu_entries(&self) -> Vec<MenuEntry> {
+        let count = self.editor.tab_count();
+        let mut items: Vec<MenuEntry> = (0..count)
+            .map(|i| MenuEntry::Item(MenuCommand::ShowTab(i), true))
+            .collect();
+        if count > 0 {
+            let docs = self.editor.tabs();
+            let active = self.editor.active;
+            let active_id = active.and_then(|i| docs.get(i)).map(|d| d.id);
+            let has_saved = docs.iter().any(|d| !d.is_dirty() && !d.is_pinned());
+            let has_closable_other =
+                active_id.is_some_and(|id| docs.iter().any(|d| !d.is_pinned() && d.id != id));
+            let has_closable_right =
+                active.is_some_and(|i| docs[i + 1..].iter().any(|d| !d.is_pinned()));
+            let has_closable_any = docs.iter().any(|d| !d.is_pinned());
+            items.push(MenuEntry::Separator);
+            items.push(MenuEntry::Item(
+                MenuCommand::CloseOthers,
+                has_closable_other,
+            ));
+            items.push(MenuEntry::Item(MenuCommand::CloseRight, has_closable_right));
+            items.push(MenuEntry::Item(MenuCommand::CloseSaved, has_saved));
+            items.push(MenuEntry::Item(MenuCommand::CloseAll, has_closable_any));
+        }
+        items
+    }
+
+    fn menu_key_context(&self, target: &MenuTarget) -> Context {
+        match target {
             MenuTarget::AppMenu => self.key_context(),
             MenuTarget::Tree(_) => Context::Tree,
             MenuTarget::Editor(_)
@@ -1018,7 +968,86 @@ impl App {
             MenuTarget::Terminal(_) | MenuTarget::TerminalTab(_) => Context::Terminal,
             MenuTarget::SearchResult(..) => Context::Panel,
             _ => Context::Other,
+        }
+    }
+
+    fn menu_setting_anchor(target: &MenuTarget) -> Option<Setting> {
+        match *target {
+            MenuTarget::LightTheme => Some(Setting::LightTheme),
+            MenuTarget::DarkTheme => Some(Setting::DarkTheme),
+            MenuTarget::ThemeOption(kind, _) => Some(Setting::ThemeOption(kind)),
+            MenuTarget::ThemeGroup(group, _) => Some(Setting::ThemeGroup {
+                index: group,
+                toggle: false,
+            }),
+            MenuTarget::WordCountUnit => Some(Setting::WordCountUnit),
+            MenuTarget::MarkdownFontSize => Some(Setting::MarkdownFontSize),
+            MenuTarget::LineHeight => Some(Setting::LineHeight),
+            MenuTarget::LetterSpacing => Some(Setting::LetterSpacing),
+            MenuTarget::ContentWidth => Some(Setting::ContentWidth),
+            MenuTarget::ParagraphSpacing => Some(Setting::ParagraphSpacing),
+            MenuTarget::FirstLineIndent => Some(Setting::FirstLineIndent),
+            MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
+            MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
+            MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
+            MenuTarget::FileIconThemes => Some(Setting::FileIconThemes),
+            MenuTarget::FileTreeSortOrder => Some(Setting::FileTreeSortOrder),
+            MenuTarget::SettingsLanguage => Some(Setting::Language),
+            MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
+            MenuTarget::DropFolder => Some(Setting::DropFolder),
+            MenuTarget::ExternalFileOpen => Some(Setting::ExternalFileOpen),
+            MenuTarget::NetworkProxy => Some(Setting::NetworkProxy),
+            MenuTarget::DefaultShell => Some(Setting::TerminalShell),
+            MenuTarget::ExportPreset => Some(Setting::ExportPreset),
+            MenuTarget::ExportSubpagePreset => Some(Setting::ExportSubpagePreset),
+            MenuTarget::OptionAsMeta => Some(Setting::TerminalOptionAsMeta),
+            MenuTarget::Font(setting) => Some(setting),
+            _ => None,
+        }
+    }
+
+    /// 为 `target` 生成菜单项，并在窗口坐标 `at`（逻辑像素）处弹出系统菜单。
+    ///
+    /// 目标文档已不存在时不弹出。
+    pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
+        if let MenuTarget::Editor(id) = target {
+            self.preview.markdown.menu_spell = None;
+            let editable = self
+                .editor
+                .document(id)
+                .is_some_and(|doc| doc.readonly_reason().is_none() && doc.edits_text());
+            if editable && self.spell_checkable_document() {
+                if self.config.markdown_spell_check == Some(true)
+                    || self.source_spell.visible_doc == Some(id)
+                {
+                    self.refresh_source_spell_issues(self.source_spell.visible_doc == Some(id));
+                }
+                if let Some((range, word)) = self.source_spell_issue_at_caret(id) {
+                    let suggestions = self.spell_suggestions(&word);
+                    self.preview.markdown.menu_spell =
+                        Some(crate::app::preview::markdown::spell::SpellContextMenu {
+                            range,
+                            word,
+                            suggestions,
+                        });
+                }
+            }
+        }
+        let markdown_control = matches!(
+            target,
+            MenuTarget::NoteProperty(_)
+                | MenuTarget::TableHandle { .. }
+                | MenuTarget::CalloutKind { .. }
+        );
+        let Some(entries) = self.build_menu_entries(&target) else {
+            return;
         };
+
+        #[cfg(not(target_arch = "wasm32"))]
+        let entries = self.with_plugin_menu(&target, entries);
+        // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位。
+        let app_menu = matches!(target, MenuTarget::AppMenu);
+        let context = self.menu_key_context(&target);
         // 状态栏的菜单行为类似弹出式按钮：当前选中的项显示在被点击的位置上。
         let at_checked = matches!(target, MenuTarget::Indent(_) | MenuTarget::LineEnding(_));
         // 拆分按钮的菜单：`at` 是菜单的右上角，菜单往左展开。
@@ -1057,38 +1086,7 @@ impl App {
                 | MenuTarget::Zoom
         );
         // 设置中下拉选项的菜单不窄于弹出它的控件。
-        let control = match target {
-            MenuTarget::LightTheme => Some(Setting::LightTheme),
-            MenuTarget::DarkTheme => Some(Setting::DarkTheme),
-            MenuTarget::ThemeOption(kind, _) => Some(Setting::ThemeOption(kind)),
-            MenuTarget::ThemeGroup(group, _) => Some(Setting::ThemeGroup {
-                index: group,
-                toggle: false,
-            }),
-            MenuTarget::WordCountUnit => Some(Setting::WordCountUnit),
-            MenuTarget::MarkdownFontSize => Some(Setting::MarkdownFontSize),
-            MenuTarget::LineHeight => Some(Setting::LineHeight),
-            MenuTarget::LetterSpacing => Some(Setting::LetterSpacing),
-            MenuTarget::ContentWidth => Some(Setting::ContentWidth),
-            MenuTarget::ParagraphSpacing => Some(Setting::ParagraphSpacing),
-            MenuTarget::FirstLineIndent => Some(Setting::FirstLineIndent),
-            MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
-            MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
-            MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
-            MenuTarget::FileIconThemes => Some(Setting::FileIconThemes),
-            MenuTarget::FileTreeSortOrder => Some(Setting::FileTreeSortOrder),
-            MenuTarget::SettingsLanguage => Some(Setting::Language),
-            MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
-            MenuTarget::DropFolder => Some(Setting::DropFolder),
-            MenuTarget::ExternalFileOpen => Some(Setting::ExternalFileOpen),
-            MenuTarget::NetworkProxy => Some(Setting::NetworkProxy),
-            MenuTarget::DefaultShell => Some(Setting::TerminalShell),
-            MenuTarget::ExportPreset => Some(Setting::ExportPreset),
-            MenuTarget::ExportSubpagePreset => Some(Setting::ExportSubpagePreset),
-            MenuTarget::OptionAsMeta => Some(Setting::TerminalOptionAsMeta),
-            MenuTarget::Font(setting) => Some(setting),
-            _ => None,
-        };
+        let control = Self::menu_setting_anchor(&target);
         // 主题、语言、字体及通用/外观页的下拉菜单统一使用仿 Zed 的非原生弹出菜单。
         let theme_menu = matches!(target, MenuTarget::LightTheme | MenuTarget::DarkTheme);
         let language_menu = matches!(target, MenuTarget::SettingsLanguage);

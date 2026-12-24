@@ -6,6 +6,450 @@ use plinth_i18n::t;
 use super::*;
 
 impl App {
+    fn run_markdown_menu_command(&mut self, command: MenuCommand) {
+        match command {
+            MenuCommand::SpellReplace(i) => {
+                if let Some(spell) = self.preview.markdown.menu_spell.take()
+                    && let Some(word) = spell.suggestions.get(i)
+                {
+                    self.replace_misspelled_word(spell.range, word);
+                }
+            }
+            MenuCommand::SpellAddToDictionary => {
+                if let Some(spell) = self.preview.markdown.menu_spell.take() {
+                    self.add_spell_dictionary_word(&spell.word);
+                }
+            }
+            MenuCommand::Cut => self.copy(true),
+            MenuCommand::Copy => self.copy(false),
+            MenuCommand::Paste => self.paste(),
+            MenuCommand::SelectAll if self.markdown_live() => {
+                if !self.live_select_all() {
+                    self.run(plinth_editor::Command::SelectAll);
+                }
+            }
+            MenuCommand::SelectAll => self.markdown_select_all(),
+            MenuCommand::TextWidth(width) => self.set_markdown_text_width(width),
+            MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
+            MenuCommand::ContentWidth(Some(i)) => {
+                if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
+                    self.set_markdown_content_width(Some(v));
+                }
+            }
+            MenuCommand::ContentWidthFull => self.set_markdown_content_width_full(),
+            MenuCommand::MarkdownLineNumbers => {
+                self.settings_toggle(crate::layout::Setting::MarkdownLineNumbers);
+            }
+            MenuCommand::MarkdownCodeLineNumbers => {
+                self.settings_toggle(crate::layout::Setting::MarkdownCodeLineNumbers);
+            }
+            MenuCommand::Table(op) => {
+                self.live_table_tool(op);
+            }
+            MenuCommand::ImageWidth(percent) => self.resize_image_to(percent),
+            MenuCommand::PastePlain => self.paste_plain(),
+            MenuCommand::PropertyType(_) => {
+                if let Some(doc) = self.editor.active() {
+                    self.run_property_menu(doc.id, doc.revision, None, command);
+                }
+            }
+            MenuCommand::PropertyAddKind(kind) => self.start_add_property_kind(kind),
+            MenuCommand::PropertyImportYaml => self.paste_property_yaml(),
+            MenuCommand::CopyMarkdown => {
+                self.copy_note_selection(true);
+            }
+            MenuCommand::CopyRichText => self.copy_as_rich_text(),
+            MenuCommand::CopyPlainText => self.copy_as_plain_text(),
+            MenuCommand::CopyHtml => self.copy_as_html(),
+            MenuCommand::CopyLinkText | MenuCommand::CopyLinkAddress => {
+                if let Some((target, label)) = self.preview.markdown.menu_link.take() {
+                    let text = if command == MenuCommand::CopyLinkText {
+                        label
+                    } else {
+                        target
+                            .strip_prefix(plinth_preview::note_links::WIKI_TARGET)
+                            .unwrap_or(&target)
+                            .to_owned()
+                    };
+                    if !text.is_empty() {
+                        self.set_clipboard(text, false);
+                    }
+                }
+            }
+            MenuCommand::CopyImagePixels => {
+                if let Some(path) = self.preview.markdown.menu_picture.take() {
+                    self.copy_image_pixels(path);
+                }
+            }
+            MenuCommand::OpenImage => {
+                if let Some(path) = self.preview.markdown.menu_picture.take() {
+                    self.open_path(&path);
+                }
+            }
+            MenuCommand::RevealInTree => {
+                if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
+                    self.show_files();
+                    self.reveal_path(&path);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn run_table_handle_command(
+        &mut self,
+        version: crate::app::preview::markdown::MarkdownVersion,
+        block: usize,
+        range: std::ops::Range<usize>,
+        kind: TableMenuKind,
+        command: MenuCommand,
+    ) {
+        if let MenuCommand::Table(op) = command
+            && self.markdown_version_matches(Some(version))
+        {
+            if op == "source-table" {
+                use crate::app::hits::{SourceButtonHit, SourceButtonKind};
+                if matches!(kind, TableMenuKind::Table)
+                    && self.markdown_live()
+                    && !self.markdown_hide_syntax()
+                    && let Some(target) = self
+                        .hits
+                        .markdown_source_targets
+                        .iter()
+                        .find(|t| {
+                            t.version == Some(version)
+                                && t.kind == plinth_typeset::SourceBlockKind::Table
+                                && !t.drawer_open
+                                && t.block == block
+                                && t.range == range
+                        })
+                        .cloned()
+                {
+                    self.run_source_button(SourceButtonHit {
+                        rect: target.rect,
+                        button: SourceButtonKind::ToggleSource,
+                        target,
+                    });
+                }
+            } else if op == "reset-widths" {
+                self.reset_table_col_widths(block);
+            } else {
+                let (row, col) = match kind {
+                    TableMenuKind::Table => (0, 0),
+                    TableMenuKind::Row { row, .. } => (row, 0),
+                    TableMenuKind::Column { col, .. } => (0, col),
+                };
+                self.run_table_handle_op(range, row, col, op);
+            }
+        }
+    }
+
+    fn run_settings_menu_command(&mut self, target: MenuTarget, command: MenuCommand) -> bool {
+        match target {
+            MenuTarget::StartupBehavior => {
+                if let MenuCommand::StartupBehavior(i) = command
+                    && let Some(&choice) = plinth_config::StartupBehavior::ALL.get(i)
+                {
+                    self.set_startup_behavior(choice);
+                }
+            }
+            MenuTarget::DefaultFileLocation => match command {
+                MenuCommand::DefaultFileLocationNone => self.set_default_file_location(None),
+                MenuCommand::DefaultFileLocationPreset(i) => {
+                    if let Some((_, path)) = self.default_file_location_options().into_iter().nth(i)
+                    {
+                        self.set_default_file_location(Some(path));
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                MenuCommand::Desktop(DesktopMenuCommand::DefaultFileLocationChoose) => {
+                    self.pick(crate::app::Pick::Desktop(
+                        crate::app::DesktopPick::DefaultFileLocation,
+                    ));
+                }
+                _ => {}
+            },
+            MenuTarget::MarkdownDropFileAction => {
+                if self.panels.project_markdown.drop_file_action.is_none()
+                    && let MenuCommand::MarkdownDropFileAction(i) = command
+                    && let Some(&choice) = plinth_config::DropFileAction::ALL.get(i)
+                {
+                    self.config.markdown_drop_file_action = Some(choice);
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
+            MenuTarget::FileIconThemes => {
+                if let MenuCommand::FileIconTheme(i) = command {
+                    self.choose_file_icons(i);
+                }
+            }
+            MenuTarget::FileTreeSortOrder => {
+                if let MenuCommand::FileTreeSortOrder(i) = command
+                    && let Some(&choice) = plinth_config::FileTreeSortOrder::ALL.get(i)
+                {
+                    self.set_file_tree_sort_order(choice);
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuTarget::Desktop(desktop) => self.run_desktop_target_command(desktop, command),
+            MenuTarget::SettingsLanguage => match command {
+                MenuCommand::SettingsLanguage(choice) => self.set_settings_language(choice),
+                MenuCommand::SettingsExternalLocale(i) => self.set_external_locale(i),
+                #[cfg(not(target_arch = "wasm32"))]
+                MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(i)) => {
+                    self.install_catalog_language(i)
+                }
+                _ => {}
+            },
+            MenuTarget::OpenFolderMode => {
+                if let MenuCommand::OpenFolderMode(choice) = command {
+                    self.config.open_folder_in_new_window = choice;
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
+            MenuTarget::DropFolder => {
+                if let MenuCommand::DropFolder(i) = command
+                    && let Some(&choice) = plinth_config::FolderDrop::ALL.get(i)
+                {
+                    self.config.drop_folder = Some(choice);
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
+            MenuTarget::ExternalFileOpen => {
+                if let MenuCommand::ExternalFileOpen(i) = command
+                    && let Some(&choice) = plinth_config::ExternalFileOpen::ALL.get(i)
+                {
+                    self.config.external_file_open = Some(choice);
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
+            MenuTarget::NetworkProxy => match command {
+                MenuCommand::NetworkProxySystem => {
+                    self.config.network_proxy = None;
+                    self.config.system_proxy = Some(true);
+                    plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::ProxyMode::System);
+                    self.save_config();
+                    self.request_redraw();
+                }
+                MenuCommand::NetworkProxyDirect => {
+                    self.config.network_proxy = None;
+                    self.config.system_proxy = Some(false);
+                    plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::ProxyMode::Direct);
+                    self.save_config();
+                    self.request_redraw();
+                }
+                MenuCommand::NetworkProxyCustom => {
+                    self.settings_start_editing(Setting::NetworkProxy);
+                }
+                _ => {}
+            },
+            MenuTarget::ExportPreset => {
+                if let MenuCommand::ExportPreset(i) = command {
+                    self.select_export_preset(i);
+                }
+            }
+            MenuTarget::ExportSubpagePreset => {
+                if let MenuCommand::ExportSubpagePreset(i) = command {
+                    self.export_subpage_select_preset(i);
+                }
+            }
+            MenuTarget::DefaultShell => match command {
+                MenuCommand::DefaultShell(None) => self.set_terminal_shell(None),
+                MenuCommand::DefaultShell(Some(i)) => {
+                    if let Some(shell) = self.terminal.shells.get(i) {
+                        self.set_terminal_shell(Some(shell.command.clone()));
+                    }
+                }
+                MenuCommand::DefaultShellCustom => {
+                    self.settings_start_editing(Setting::TerminalShell)
+                }
+                _ => {}
+            },
+            MenuTarget::OptionAsMeta => {
+                if let MenuCommand::OptionAsMeta(i) = command
+                    && let Some(&choice) = plinth_config::OptionAsMeta::ALL.get(i)
+                {
+                    self.set_option_as_meta(choice);
+                }
+            }
+            MenuTarget::LightTheme | MenuTarget::DarkTheme => {
+                let dark = matches!(target, MenuTarget::DarkTheme);
+                match command {
+                    MenuCommand::ThemeBuiltin(i) => self.select_builtin_theme(dark, i),
+                    MenuCommand::ThemeCustom(index) => self.select_custom_theme(dark, index),
+                    _ => {}
+                }
+            }
+            MenuTarget::ThemeOption(kind, rev) => {
+                if let MenuCommand::ThemeOption(_, index) = command {
+                    self.select_theme_option(kind, index, rev);
+                }
+            }
+            MenuTarget::ThemeGroup(group, rev) => {
+                if let MenuCommand::ThemeGroup(_, index) = command {
+                    self.select_theme_group_choice(group, index, rev);
+                }
+            }
+            MenuTarget::WordCountUnit => {
+                if let MenuCommand::WordCountUnit(i) = command
+                    && let Some(&unit) = plinth_config::WordCountUnit::ALL.get(i)
+                {
+                    self.set_word_count_unit(unit);
+                }
+            }
+            MenuTarget::Zoom => {
+                if let MenuCommand::ZoomPercent(pct) = command {
+                    self.set_zoom(pct);
+                }
+            }
+            MenuTarget::MarkdownFontSize => match command {
+                MenuCommand::MarkdownFontSize(None) => self.set_markdown_font_size(None),
+                MenuCommand::MarkdownFontSize(Some(i)) => {
+                    if let Some(&v) = crate::layout::FONT_SIZE_OPTIONS.get(i) {
+                        self.set_markdown_font_size(Some(v));
+                    }
+                }
+                MenuCommand::MarkdownFontSizeCustom => {
+                    self.settings_start_editing(Setting::MarkdownFontSize);
+                }
+                _ => {}
+            },
+            MenuTarget::LineHeight => match command {
+                MenuCommand::LineHeight(None) => self.set_markdown_line_height(None),
+                MenuCommand::LineHeight(Some(i)) => {
+                    if let Some(&v) = crate::layout::LINE_HEIGHT_OPTIONS.get(i) {
+                        self.set_markdown_line_height(Some(v));
+                    }
+                }
+                MenuCommand::LineHeightCustom => {
+                    self.settings_start_editing(Setting::LineHeight);
+                }
+                _ => {}
+            },
+            MenuTarget::LetterSpacing => match command {
+                MenuCommand::LetterSpacing(None) => self.set_markdown_letter_spacing(None),
+                MenuCommand::LetterSpacing(Some(i)) => {
+                    if let Some(&value) = crate::layout::LETTER_SPACING_OPTIONS.get(i) {
+                        self.set_markdown_letter_spacing(Some(value));
+                    }
+                }
+                MenuCommand::LetterSpacingCustom => {
+                    self.settings_start_editing(Setting::LetterSpacing);
+                }
+                _ => {}
+            },
+            MenuTarget::ContentWidth => match command {
+                MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
+                MenuCommand::ContentWidth(Some(i)) => {
+                    if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
+                        self.set_markdown_content_width(Some(v));
+                    }
+                }
+                MenuCommand::ContentWidthFull => self.set_markdown_content_width_full(),
+                MenuCommand::ContentWidthCustom => {
+                    self.settings_start_editing(Setting::ContentWidth);
+                }
+                _ => {}
+            },
+            MenuTarget::ParagraphSpacing => match command {
+                MenuCommand::ParagraphSpacing(None) => self.set_markdown_paragraph_spacing(None),
+                MenuCommand::ParagraphSpacing(Some(i)) => {
+                    if let Some(&v) = crate::layout::PARAGRAPH_SPACING_OPTIONS.get(i) {
+                        self.set_markdown_paragraph_spacing(Some(v));
+                    }
+                }
+                MenuCommand::ParagraphSpacingCustom => {
+                    self.settings_start_editing(Setting::ParagraphSpacing);
+                }
+                _ => {}
+            },
+            MenuTarget::FirstLineIndent => {
+                if let MenuCommand::FirstLineIndent(i) = command
+                    && let Some(&chars) = crate::layout::FIRST_LINE_INDENT_OPTIONS.get(i)
+                {
+                    self.set_markdown_first_line_indent(chars);
+                }
+            }
+            MenuTarget::Font(setting) => match command {
+                MenuCommand::FontDefault => {
+                    if let Setting::QuickFont(slot) = setting {
+                        self.choose_quick_font(slot, None);
+                    } else {
+                        self.settings_choose_font(setting, None);
+                    }
+                }
+                MenuCommand::QuickFont(family, _) => {
+                    if let Setting::QuickFont(slot) = setting {
+                        self.choose_quick_font(slot, Some(family));
+                    }
+                }
+                MenuCommand::Font(i) => {
+                    if let Some(family) = plinth_render::installed_fonts().get(i) {
+                        if let Setting::QuickFont(slot) = setting {
+                            self.choose_quick_font(slot, Some(&family.name));
+                        } else {
+                            self.settings_choose_primary_font(setting, &family.name);
+                        }
+                    }
+                }
+                _ => {}
+            },
+            MenuTarget::Shortcut(action) => match command {
+                MenuCommand::ShortcutChange => self.start_key_edit(action),
+                MenuCommand::ShortcutRemove => self.remove_shortcuts(action),
+                MenuCommand::ShortcutReset => self.reset_shortcuts(action),
+                _ => {}
+            },
+            _ => return false,
+        }
+        true
+    }
+
+    fn run_tree_tools_menu_command(&mut self, command: MenuCommand) {
+        match command {
+            MenuCommand::NotebookOutline => self.show_outline(),
+            MenuCommand::NotebookShowHidden => {
+                self.settings_toggle(crate::layout::Setting::ShowHiddenFiles);
+            }
+            MenuCommand::NotebookNameOrder(_)
+            | MenuCommand::TreeModifiedOrder
+            | MenuCommand::TreeCreatedOrder => {
+                match command {
+                    MenuCommand::NotebookNameOrder(reverse) => {
+                        self.panels.sidebar.reverse_name_order = reverse;
+                        self.panels.sidebar.sort_by_modified = false;
+                        self.panels.sidebar.sort_by_created = false;
+                        self.panels.sidebar.manual_sort = false;
+                    }
+                    MenuCommand::TreeModifiedOrder => {
+                        self.panels.sidebar.sort_by_modified = true;
+                        self.panels.sidebar.sort_by_created = false;
+                        self.panels.sidebar.manual_sort = false;
+                        self.panels.sidebar.file_mode =
+                            crate::app::workspace::SidebarFileMode::Tree;
+                    }
+                    _ => {
+                        self.panels.sidebar.sort_by_created = true;
+                        self.panels.sidebar.sort_by_modified = false;
+                        self.panels.sidebar.manual_sort = false;
+                        self.panels.sidebar.file_mode =
+                            crate::app::workspace::SidebarFileMode::Tree;
+                    }
+                }
+                self.refresh_sidebar_entries();
+            }
+            _ => {
+                if let Some(tool) = tree_tool_of(command) {
+                    self.run_tree_tool(tool);
+                }
+            }
+        }
+    }
+
     /// 处理菜单中选中的命令 `command`：作用于弹出菜单时记录的目标。
     pub(in crate::app) fn run_menu_command(&mut self, command: MenuCommand) {
         let Some(menu) = self.overlays.context_menu.take() else {
@@ -168,93 +612,7 @@ impl App {
                 self.run_search_result_command(command, path, m);
             }
             MenuTarget::Editor(id) => self.run_editor_command(command, id),
-            MenuTarget::Markdown => match command {
-                MenuCommand::SpellReplace(i) => {
-                    if let Some(spell) = self.preview.markdown.menu_spell.take()
-                        && let Some(word) = spell.suggestions.get(i)
-                    {
-                        self.replace_misspelled_word(spell.range, word);
-                    }
-                }
-                MenuCommand::SpellAddToDictionary => {
-                    if let Some(spell) = self.preview.markdown.menu_spell.take() {
-                        self.add_spell_dictionary_word(&spell.word);
-                    }
-                }
-                MenuCommand::Cut => self.copy(true),
-                MenuCommand::Copy => self.copy(false),
-                MenuCommand::Paste => self.paste(),
-                MenuCommand::SelectAll if self.markdown_live() => {
-                    if !self.live_select_all() {
-                        self.run(plinth_editor::Command::SelectAll);
-                    }
-                }
-                MenuCommand::SelectAll => self.markdown_select_all(),
-                MenuCommand::TextWidth(width) => self.set_markdown_text_width(width),
-                MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
-                MenuCommand::ContentWidth(Some(i)) => {
-                    if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
-                        self.set_markdown_content_width(Some(v));
-                    }
-                }
-                MenuCommand::ContentWidthFull => self.set_markdown_content_width_full(),
-                MenuCommand::MarkdownLineNumbers => {
-                    self.settings_toggle(crate::layout::Setting::MarkdownLineNumbers);
-                }
-                MenuCommand::MarkdownCodeLineNumbers => {
-                    self.settings_toggle(crate::layout::Setting::MarkdownCodeLineNumbers);
-                }
-                MenuCommand::Table(op) => {
-                    self.live_table_tool(op);
-                }
-                MenuCommand::ImageWidth(percent) => self.resize_image_to(percent),
-                MenuCommand::PastePlain => self.paste_plain(),
-                MenuCommand::PropertyType(_) => {
-                    if let Some(doc) = self.editor.active() {
-                        self.run_property_menu(doc.id, doc.revision, None, command);
-                    }
-                }
-                MenuCommand::PropertyAddKind(kind) => self.start_add_property_kind(kind),
-                MenuCommand::PropertyImportYaml => self.paste_property_yaml(),
-                MenuCommand::CopyMarkdown => {
-                    self.copy_note_selection(true);
-                }
-                MenuCommand::CopyRichText => self.copy_as_rich_text(),
-                MenuCommand::CopyPlainText => self.copy_as_plain_text(),
-                MenuCommand::CopyHtml => self.copy_as_html(),
-                MenuCommand::CopyLinkText | MenuCommand::CopyLinkAddress => {
-                    if let Some((target, label)) = self.preview.markdown.menu_link.take() {
-                        let text = if command == MenuCommand::CopyLinkText {
-                            label
-                        } else {
-                            target
-                                .strip_prefix(plinth_preview::note_links::WIKI_TARGET)
-                                .unwrap_or(&target)
-                                .to_owned()
-                        };
-                        if !text.is_empty() {
-                            self.set_clipboard(text, false);
-                        }
-                    }
-                }
-                MenuCommand::CopyImagePixels => {
-                    if let Some(path) = self.preview.markdown.menu_picture.take() {
-                        self.copy_image_pixels(path);
-                    }
-                }
-                MenuCommand::OpenImage => {
-                    if let Some(path) = self.preview.markdown.menu_picture.take() {
-                        self.open_path(&path);
-                    }
-                }
-                MenuCommand::RevealInTree => {
-                    if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
-                        self.show_files();
-                        self.reveal_path(&path);
-                    }
-                }
-                _ => {}
-            },
+            MenuTarget::Markdown => self.run_markdown_menu_command(command),
             MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
             MenuTarget::CalloutKind {
                 doc,
@@ -271,46 +629,7 @@ impl App {
                 block,
                 range,
                 kind,
-            } => {
-                if let MenuCommand::Table(op) = command
-                    && self.markdown_version_matches(Some(version))
-                {
-                    if op == "source-table" {
-                        use crate::app::hits::{SourceButtonHit, SourceButtonKind};
-                        if matches!(kind, TableMenuKind::Table)
-                            && self.markdown_live()
-                            && !self.markdown_hide_syntax()
-                            && let Some(target) = self
-                                .hits
-                                .markdown_source_targets
-                                .iter()
-                                .find(|t| {
-                                    t.version == Some(version)
-                                        && t.kind == plinth_typeset::SourceBlockKind::Table
-                                        && !t.drawer_open
-                                        && t.block == block
-                                        && t.range == range
-                                })
-                                .cloned()
-                        {
-                            self.run_source_button(SourceButtonHit {
-                                rect: target.rect,
-                                button: SourceButtonKind::ToggleSource,
-                                target,
-                            });
-                        }
-                    } else if op == "reset-widths" {
-                        self.reset_table_col_widths(block);
-                    } else {
-                        let (row, col) = match kind {
-                            TableMenuKind::Table => (0, 0),
-                            TableMenuKind::Row { row, .. } => (row, 0),
-                            TableMenuKind::Column { col, .. } => (0, col),
-                        };
-                        self.run_table_handle_op(range, row, col, op);
-                    }
-                }
-            }
+            } => self.run_table_handle_command(version, block, range, kind, command),
             MenuTarget::Terminal(block) => self.run_terminal_command(command, block),
             MenuTarget::TerminalTab(id) => {
                 let Some(index) = self.terminal.tabs.iter().position(|t| t.id == id) else {
@@ -345,264 +664,6 @@ impl App {
                 MenuCommand::OpenGroup(i) => self.open_group(i),
                 MenuCommand::GroupFolder(i, j) => self.open_group_folder(i, j),
                 MenuCommand::CloseFolder => self.close_folder(),
-                _ => {}
-            },
-            MenuTarget::StartupBehavior => {
-                if let MenuCommand::StartupBehavior(i) = command
-                    && let Some(&choice) = plinth_config::StartupBehavior::ALL.get(i)
-                {
-                    self.set_startup_behavior(choice);
-                }
-            }
-            MenuTarget::DefaultFileLocation => match command {
-                MenuCommand::DefaultFileLocationNone => self.set_default_file_location(None),
-                MenuCommand::DefaultFileLocationPreset(i) => {
-                    if let Some((_, path)) = self.default_file_location_options().into_iter().nth(i)
-                    {
-                        self.set_default_file_location(Some(path));
-                    }
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                MenuCommand::Desktop(DesktopMenuCommand::DefaultFileLocationChoose) => {
-                    self.pick(crate::app::Pick::Desktop(
-                        crate::app::DesktopPick::DefaultFileLocation,
-                    ));
-                }
-                _ => {}
-            },
-            MenuTarget::MarkdownDropFileAction => {
-                if self.panels.project_markdown.drop_file_action.is_none()
-                    && let MenuCommand::MarkdownDropFileAction(i) = command
-                    && let Some(&choice) = plinth_config::DropFileAction::ALL.get(i)
-                {
-                    self.config.markdown_drop_file_action = Some(choice);
-                    self.save_config();
-                    self.request_redraw();
-                }
-            }
-            MenuTarget::FileIconThemes => {
-                if let MenuCommand::FileIconTheme(i) = command {
-                    self.choose_file_icons(i);
-                }
-            }
-            MenuTarget::FileTreeSortOrder => {
-                if let MenuCommand::FileTreeSortOrder(i) = command
-                    && let Some(&choice) = plinth_config::FileTreeSortOrder::ALL.get(i)
-                {
-                    self.set_file_tree_sort_order(choice);
-                }
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::Desktop(desktop) => self.run_desktop_target_command(desktop, command),
-            MenuTarget::SettingsLanguage => match command {
-                MenuCommand::SettingsLanguage(choice) => self.set_settings_language(choice),
-                MenuCommand::SettingsExternalLocale(i) => self.set_external_locale(i),
-                #[cfg(not(target_arch = "wasm32"))]
-                MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(i)) => {
-                    self.install_catalog_language(i)
-                }
-                _ => {}
-            },
-            MenuTarget::OpenFolderMode => {
-                if let MenuCommand::OpenFolderMode(choice) = command {
-                    self.config.open_folder_in_new_window = choice;
-                    self.save_config();
-                    self.request_redraw();
-                }
-            }
-            MenuTarget::DropFolder => {
-                if let MenuCommand::DropFolder(i) = command
-                    && let Some(&choice) = plinth_config::FolderDrop::ALL.get(i)
-                {
-                    self.config.drop_folder = Some(choice);
-                    self.save_config();
-                    self.request_redraw();
-                }
-            }
-            MenuTarget::ExternalFileOpen => {
-                if let MenuCommand::ExternalFileOpen(i) = command
-                    && let Some(&choice) = plinth_config::ExternalFileOpen::ALL.get(i)
-                {
-                    self.config.external_file_open = Some(choice);
-                    self.save_config();
-                    self.request_redraw();
-                }
-            }
-            MenuTarget::NetworkProxy => match command {
-                MenuCommand::NetworkProxySystem => {
-                    self.config.network_proxy = None;
-                    self.config.system_proxy = Some(true);
-                    plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::ProxyMode::System);
-                    self.save_config();
-                    self.request_redraw();
-                }
-                MenuCommand::NetworkProxyDirect => {
-                    self.config.network_proxy = None;
-                    self.config.system_proxy = Some(false);
-                    plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::ProxyMode::Direct);
-                    self.save_config();
-                    self.request_redraw();
-                }
-                MenuCommand::NetworkProxyCustom => {
-                    self.settings_start_editing(Setting::NetworkProxy);
-                }
-                _ => {}
-            },
-            MenuTarget::ExportPreset => {
-                if let MenuCommand::ExportPreset(i) = command {
-                    self.select_export_preset(i);
-                }
-            }
-            MenuTarget::ExportSubpagePreset => {
-                if let MenuCommand::ExportSubpagePreset(i) = command {
-                    self.export_subpage_select_preset(i);
-                }
-            }
-            MenuTarget::DefaultShell => match command {
-                MenuCommand::DefaultShell(None) => self.set_terminal_shell(None),
-                MenuCommand::DefaultShell(Some(i)) => {
-                    if let Some(shell) = self.terminal.shells.get(i) {
-                        self.set_terminal_shell(Some(shell.command.clone()));
-                    }
-                }
-                MenuCommand::DefaultShellCustom => {
-                    self.settings_start_editing(Setting::TerminalShell)
-                }
-                _ => {}
-            },
-            MenuTarget::OptionAsMeta => {
-                if let MenuCommand::OptionAsMeta(i) = command
-                    && let Some(&choice) = plinth_config::OptionAsMeta::ALL.get(i)
-                {
-                    self.set_option_as_meta(choice);
-                }
-            }
-            MenuTarget::LightTheme | MenuTarget::DarkTheme => {
-                let dark = matches!(menu.target, MenuTarget::DarkTheme);
-                match command {
-                    MenuCommand::ThemeBuiltin(i) => self.select_builtin_theme(dark, i),
-                    MenuCommand::ThemeCustom(index) => self.select_custom_theme(dark, index),
-                    _ => {}
-                }
-            }
-            MenuTarget::ThemeOption(kind, rev) => {
-                if let MenuCommand::ThemeOption(_, index) = command {
-                    self.select_theme_option(kind, index, rev);
-                }
-            }
-            MenuTarget::ThemeGroup(group, rev) => {
-                if let MenuCommand::ThemeGroup(_, index) = command {
-                    self.select_theme_group_choice(group, index, rev);
-                }
-            }
-            MenuTarget::WordCountUnit => {
-                if let MenuCommand::WordCountUnit(i) = command
-                    && let Some(&unit) = plinth_config::WordCountUnit::ALL.get(i)
-                {
-                    self.set_word_count_unit(unit);
-                }
-            }
-            MenuTarget::Zoom => {
-                if let MenuCommand::ZoomPercent(pct) = command {
-                    self.set_zoom(pct);
-                }
-            }
-            MenuTarget::MarkdownFontSize => match command {
-                MenuCommand::MarkdownFontSize(None) => self.set_markdown_font_size(None),
-                MenuCommand::MarkdownFontSize(Some(i)) => {
-                    if let Some(&v) = crate::layout::FONT_SIZE_OPTIONS.get(i) {
-                        self.set_markdown_font_size(Some(v));
-                    }
-                }
-                MenuCommand::MarkdownFontSizeCustom => {
-                    self.settings_start_editing(Setting::MarkdownFontSize);
-                }
-                _ => {}
-            },
-            MenuTarget::LineHeight => match command {
-                MenuCommand::LineHeight(None) => self.set_markdown_line_height(None),
-                MenuCommand::LineHeight(Some(i)) => {
-                    if let Some(&v) = crate::layout::LINE_HEIGHT_OPTIONS.get(i) {
-                        self.set_markdown_line_height(Some(v));
-                    }
-                }
-                MenuCommand::LineHeightCustom => {
-                    self.settings_start_editing(Setting::LineHeight);
-                }
-                _ => {}
-            },
-            MenuTarget::LetterSpacing => match command {
-                MenuCommand::LetterSpacing(None) => self.set_markdown_letter_spacing(None),
-                MenuCommand::LetterSpacing(Some(i)) => {
-                    if let Some(&value) = crate::layout::LETTER_SPACING_OPTIONS.get(i) {
-                        self.set_markdown_letter_spacing(Some(value));
-                    }
-                }
-                MenuCommand::LetterSpacingCustom => {
-                    self.settings_start_editing(Setting::LetterSpacing);
-                }
-                _ => {}
-            },
-            MenuTarget::ContentWidth => match command {
-                MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
-                MenuCommand::ContentWidth(Some(i)) => {
-                    if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
-                        self.set_markdown_content_width(Some(v));
-                    }
-                }
-                MenuCommand::ContentWidthFull => self.set_markdown_content_width_full(),
-                MenuCommand::ContentWidthCustom => {
-                    self.settings_start_editing(Setting::ContentWidth);
-                }
-                _ => {}
-            },
-            MenuTarget::ParagraphSpacing => match command {
-                MenuCommand::ParagraphSpacing(None) => self.set_markdown_paragraph_spacing(None),
-                MenuCommand::ParagraphSpacing(Some(i)) => {
-                    if let Some(&v) = crate::layout::PARAGRAPH_SPACING_OPTIONS.get(i) {
-                        self.set_markdown_paragraph_spacing(Some(v));
-                    }
-                }
-                MenuCommand::ParagraphSpacingCustom => {
-                    self.settings_start_editing(Setting::ParagraphSpacing);
-                }
-                _ => {}
-            },
-            MenuTarget::FirstLineIndent => {
-                if let MenuCommand::FirstLineIndent(i) = command
-                    && let Some(&chars) = crate::layout::FIRST_LINE_INDENT_OPTIONS.get(i)
-                {
-                    self.set_markdown_first_line_indent(chars);
-                }
-            }
-            MenuTarget::Font(setting) => match command {
-                MenuCommand::FontDefault => {
-                    if let Setting::QuickFont(slot) = setting {
-                        self.choose_quick_font(slot, None);
-                    } else {
-                        self.settings_choose_font(setting, None);
-                    }
-                }
-                MenuCommand::QuickFont(family, _) => {
-                    if let Setting::QuickFont(slot) = setting {
-                        self.choose_quick_font(slot, Some(family));
-                    }
-                }
-                MenuCommand::Font(i) => {
-                    if let Some(family) = plinth_render::installed_fonts().get(i) {
-                        if let Setting::QuickFont(slot) = setting {
-                            self.choose_quick_font(slot, Some(&family.name));
-                        } else {
-                            self.settings_choose_primary_font(setting, &family.name);
-                        }
-                    }
-                }
-                _ => {}
-            },
-            MenuTarget::Shortcut(action) => match command {
-                MenuCommand::ShortcutChange => self.start_key_edit(action),
-                MenuCommand::ShortcutRemove => self.remove_shortcuts(action),
-                MenuCommand::ShortcutReset => self.reset_shortcuts(action),
                 _ => {}
             },
             MenuTarget::Indent(id)
@@ -659,47 +720,13 @@ impl App {
                 MenuCommand::NewManagedWorkspace => self.create_managed_workspace(),
                 _ => {}
             },
-            MenuTarget::TreeTools => match command {
-                MenuCommand::NotebookOutline => self.show_outline(),
-                MenuCommand::NotebookShowHidden => {
-                    self.settings_toggle(crate::layout::Setting::ShowHiddenFiles);
-                }
-                MenuCommand::NotebookNameOrder(_)
-                | MenuCommand::TreeModifiedOrder
-                | MenuCommand::TreeCreatedOrder => {
-                    match command {
-                        MenuCommand::NotebookNameOrder(reverse) => {
-                            self.panels.sidebar.reverse_name_order = reverse;
-                            self.panels.sidebar.sort_by_modified = false;
-                            self.panels.sidebar.sort_by_created = false;
-                            self.panels.sidebar.manual_sort = false;
-                        }
-                        MenuCommand::TreeModifiedOrder => {
-                            self.panels.sidebar.sort_by_modified = true;
-                            self.panels.sidebar.sort_by_created = false;
-                            self.panels.sidebar.manual_sort = false;
-                            self.panels.sidebar.file_mode =
-                                crate::app::workspace::SidebarFileMode::Tree;
-                        }
-                        _ => {
-                            self.panels.sidebar.sort_by_created = true;
-                            self.panels.sidebar.sort_by_modified = false;
-                            self.panels.sidebar.manual_sort = false;
-                            self.panels.sidebar.file_mode =
-                                crate::app::workspace::SidebarFileMode::Tree;
-                        }
-                    }
-                    self.refresh_sidebar_entries();
-                }
-                _ => {
-                    if let Some(tool) = tree_tool_of(command) {
-                        self.run_tree_tool(tool);
-                    }
-                }
-            },
+            MenuTarget::TreeTools => self.run_tree_tools_menu_command(command),
             // 目录菜单没有命令，选中的文件直接打开（`PopupRow::Entry`）。
             MenuTarget::Folder => {}
             MenuTarget::Base(menu) => self.run_base_menu(menu, command),
+            target => {
+                let _ = self.run_settings_menu_command(target, command);
+            }
         }
 
         self.request_redraw();

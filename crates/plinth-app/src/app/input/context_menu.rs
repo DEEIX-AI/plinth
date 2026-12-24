@@ -495,8 +495,112 @@ const LINE_ENDINGS: [LineEnding; 3] = [LineEnding::Lf, LineEnding::CrLf, LineEnd
 pub const INDENT_SIZES: std::ops::RangeInclusive<usize> = 1..=8;
 
 impl MenuCommand {
+    fn rich_content_label(self) -> Option<&'static str> {
+        let label = match self {
+            MenuCommand::Table(op) => match op {
+                "row-above" => t!("menu-table-insert-row-above"),
+                "row" => t!("menu-table-insert-row-below"),
+                "column-left" => t!("menu-table-insert-column-left"),
+                "column" => t!("menu-table-insert-column-right"),
+                "move-row-up" => t!("menu-table-move-row-up"),
+                "move-row-down" => t!("menu-table-move-row-down"),
+                "move-col-left" => t!("menu-table-move-col-left"),
+                "move-col-right" => t!("menu-table-move-col-right"),
+                "sort-asc" => t!("menu-table-sort-asc"),
+                "sort-desc" => t!("menu-table-sort-desc"),
+                "copy-row" => t!("menu-table-copy-row"),
+                "copy-column" => t!("menu-table-copy-column"),
+                "cut-row" => t!("menu-table-cut-row"),
+                "cut-column" => t!("menu-table-cut-column"),
+                "source-table" => t!("preview-source-show"),
+                "copy-table" => t!("menu-table-copy-table"),
+                "select-table" => t!("menu-table-select-table"),
+                "delete-row" => t!("preview-table-delete-row"),
+                "delete-column" => t!("preview-table-delete-column"),
+                "left" => t!("menu-table-align-left"),
+                "center" => t!("menu-table-align-center"),
+                "right" => t!("menu-table-align-right"),
+                "reset-widths" => t!("menu-table-reset-widths"),
+                "delete" => t!("preview-table-delete"),
+                _ => "",
+            },
+            MenuCommand::EditProperty => t!("properties-edit"),
+            MenuCommand::PropertyType(kind) => {
+                crate::app::preview::markdown::properties::kind_label(kind)
+            }
+            MenuCommand::PropertyExportYaml => t!("properties-copy-yaml"),
+            MenuCommand::PropertyImportYaml => t!("properties-paste-yaml"),
+            MenuCommand::PropertyAddKind(kind) | MenuCommand::PropertyNestedType(kind) => {
+                crate::app::preview::markdown::properties::value_kind_label(kind)
+            }
+            MenuCommand::PropertyNestedToggleFlow => t!("properties-inline-flow"),
+            MenuCommand::PropertyNestedInsert(delta) if delta < 0 => t!("properties-insert-above"),
+            MenuCommand::PropertyNestedInsert(_) => t!("properties-insert-below"),
+            MenuCommand::PropertyNestedMove(delta) if delta < 0 => t!("properties-move-up"),
+            MenuCommand::PropertyNestedMove(_) => t!("properties-move-down"),
+            MenuCommand::PropertyNestedDelete => t!("properties-delete-field"),
+            MenuCommand::PropertyMoveUp => t!("properties-move-up"),
+            MenuCommand::PropertyMoveDown => t!("properties-move-down"),
+            MenuCommand::PropertyToggleListStyle => t!("properties-toggle-list-style"),
+            MenuCommand::PropertyCheck(true) => t!("properties-check"),
+            MenuCommand::PropertyCheck(false) => t!("properties-uncheck"),
+            MenuCommand::PropertyOption(_) => t!("properties-options"),
+            MenuCommand::CalloutKind(alert) => match alert {
+                plinth_preview::markdown::Alert::Note => t!("menu-callout-note"),
+                plinth_preview::markdown::Alert::Tip => t!("menu-callout-tip"),
+                plinth_preview::markdown::Alert::Important => t!("menu-callout-important"),
+                plinth_preview::markdown::Alert::Warning => t!("menu-callout-warning"),
+                plinth_preview::markdown::Alert::Caution => t!("menu-callout-caution"),
+            },
+            MenuCommand::BaseSortAsc => t!("base-sort-asc"),
+            MenuCommand::BaseSortDesc => t!("base-sort-desc"),
+            MenuCommand::BaseSortClear => t!("base-sort-clear"),
+            MenuCommand::BaseGroupColumn => t!("base-group-by"),
+            MenuCommand::BaseGroupClear => t!("base-group-none"),
+            MenuCommand::BaseGroupProperty(_) => "",
+            MenuCommand::BaseSummary(None) => t!("base-summary-none"),
+            MenuCommand::BaseSummary(Some(op)) => {
+                use plinth_preview::base::SummaryOp;
+                match op {
+                    SummaryOp::Count => t!("base-summary-count"),
+                    SummaryOp::Empty => t!("base-summary-empty"),
+                    SummaryOp::Filled => t!("base-summary-filled"),
+                    SummaryOp::Unique => t!("base-summary-unique"),
+                    SummaryOp::Sum => t!("base-summary-sum"),
+                    SummaryOp::Average => t!("base-summary-average"),
+                    SummaryOp::Min => t!("base-summary-min"),
+                    SummaryOp::Max => t!("base-summary-max"),
+                    SummaryOp::Median => t!("base-summary-median"),
+                    SummaryOp::Range => t!("base-summary-range"),
+                    SummaryOp::Checked => t!("base-summary-checked"),
+                    SummaryOp::Unchecked => t!("base-summary-unchecked"),
+                }
+            }
+            MenuCommand::BaseHideColumn => t!("base-col-hide"),
+            MenuCommand::BaseMoveColumnLeft => t!("base-col-move-left"),
+            MenuCommand::BaseMoveColumnRight => t!("base-col-move-right"),
+            MenuCommand::BaseViewKind(kind) | MenuCommand::BaseAddView(kind) => {
+                use plinth_preview::base::ViewKind;
+                match kind {
+                    ViewKind::Table => t!("base-view-table"),
+                    ViewKind::Cards => t!("base-view-cards"),
+                    ViewKind::List => t!("base-view-list"),
+                }
+            }
+            MenuCommand::BaseDuplicateView => t!("base-view-duplicate"),
+            MenuCommand::BaseDeleteView => t!("base-view-delete"),
+            MenuCommand::BaseFilterPickProp(_) => "",
+            MenuCommand::BaseFilterPickOp(op) => crate::app::preview::base::filter_op_label(op),
+            _ => return None,
+        };
+        Some(label)
+    }
+
     /// 返回菜单项的标题；带数据的项（最近的目录、工作树）由调用方给出标题，这里返回空串。
     pub fn label(self) -> &'static str {
+        if let Some(label) = self.rich_content_label() {
+            return label;
+        }
         match self {
             MenuCommand::NewFile => t!("menu-new-file"),
             MenuCommand::NewBase => t!("menu-new-base"),
@@ -607,33 +711,6 @@ impl MenuCommand {
             MenuCommand::ReplaceResult(true) => t!("cmd-replace-all"),
             MenuCommand::ReplaceResult(false) => t!("cmd-replace"),
             MenuCommand::DismissResult => t!("menu-search-dismiss"),
-            MenuCommand::Table(op) => match op {
-                "row-above" => t!("menu-table-insert-row-above"),
-                "row" => t!("menu-table-insert-row-below"),
-                "column-left" => t!("menu-table-insert-column-left"),
-                "column" => t!("menu-table-insert-column-right"),
-                "move-row-up" => t!("menu-table-move-row-up"),
-                "move-row-down" => t!("menu-table-move-row-down"),
-                "move-col-left" => t!("menu-table-move-col-left"),
-                "move-col-right" => t!("menu-table-move-col-right"),
-                "sort-asc" => t!("menu-table-sort-asc"),
-                "sort-desc" => t!("menu-table-sort-desc"),
-                "copy-row" => t!("menu-table-copy-row"),
-                "copy-column" => t!("menu-table-copy-column"),
-                "cut-row" => t!("menu-table-cut-row"),
-                "cut-column" => t!("menu-table-cut-column"),
-                "source-table" => t!("preview-source-show"),
-                "copy-table" => t!("menu-table-copy-table"),
-                "select-table" => t!("menu-table-select-table"),
-                "delete-row" => t!("preview-table-delete-row"),
-                "delete-column" => t!("preview-table-delete-column"),
-                "left" => t!("menu-table-align-left"),
-                "center" => t!("menu-table-align-center"),
-                "right" => t!("menu-table-align-right"),
-                "reset-widths" => t!("menu-table-reset-widths"),
-                "delete" => t!("preview-table-delete"),
-                _ => "",
-            },
             MenuCommand::SpellReplace(_) => "",
             MenuCommand::SpellNoSuggestions => t!("menu-spell-no-suggestions"),
             MenuCommand::SpellAddToDictionary => t!("menu-spell-add-dictionary"),
@@ -721,38 +798,10 @@ impl MenuCommand {
             MenuCommand::TreeCopyAsPlainText => t!("menu-tree-copy-as-plain-text"),
             MenuCommand::TreeDuplicateNote => t!("menu-tree-duplicate-note"),
             MenuCommand::TreeMoveTo => t!("menu-move-to"),
-            MenuCommand::EditProperty => t!("properties-edit"),
-            MenuCommand::PropertyType(kind) => {
-                crate::app::preview::markdown::properties::kind_label(kind)
-            }
-            MenuCommand::PropertyExportYaml => t!("properties-copy-yaml"),
-            MenuCommand::PropertyImportYaml => t!("properties-paste-yaml"),
-            MenuCommand::PropertyAddKind(kind) | MenuCommand::PropertyNestedType(kind) => {
-                crate::app::preview::markdown::properties::value_kind_label(kind)
-            }
-            MenuCommand::PropertyNestedToggleFlow => t!("properties-inline-flow"),
-            MenuCommand::PropertyNestedInsert(delta) if delta < 0 => t!("properties-insert-above"),
-            MenuCommand::PropertyNestedInsert(_) => t!("properties-insert-below"),
-            MenuCommand::PropertyNestedMove(delta) if delta < 0 => t!("properties-move-up"),
-            MenuCommand::PropertyNestedMove(_) => t!("properties-move-down"),
-            MenuCommand::PropertyNestedDelete => t!("properties-delete-field"),
-            MenuCommand::PropertyMoveUp => t!("properties-move-up"),
-            MenuCommand::PropertyMoveDown => t!("properties-move-down"),
-            MenuCommand::PropertyToggleListStyle => t!("properties-toggle-list-style"),
-            MenuCommand::PropertyCheck(true) => t!("properties-check"),
-            MenuCommand::PropertyCheck(false) => t!("properties-uncheck"),
-            MenuCommand::PropertyOption(_) => t!("properties-options"),
             MenuCommand::OpenImage => t!("menu-open-image"),
             MenuCommand::CopyImagePixels => t!("menu-copy-image-pixels"),
             MenuCommand::CopyLinkText => t!("menu-copy-link-text"),
             MenuCommand::CopyLinkAddress => t!("menu-copy-link-address"),
-            MenuCommand::CalloutKind(alert) => match alert {
-                plinth_preview::markdown::Alert::Note => t!("menu-callout-note"),
-                plinth_preview::markdown::Alert::Tip => t!("menu-callout-tip"),
-                plinth_preview::markdown::Alert::Important => t!("menu-callout-important"),
-                plinth_preview::markdown::Alert::Warning => t!("menu-callout-warning"),
-                plinth_preview::markdown::Alert::Caution => t!("menu-callout-caution"),
-            },
             MenuCommand::ImageWidth(percent) => match percent {
                 25 => "25%",
                 50 => "50%",
@@ -784,46 +833,41 @@ impl MenuCommand {
             MenuCommand::UseLanguage(i) => plinth_syntax::languages().get(i).map_or("", |l| l.name),
             MenuCommand::UsePlainText => plinth_syntax::detect("").name,
             MenuCommand::DetectLanguage => t!("menu-detect-language"),
-            MenuCommand::BaseSortAsc => t!("base-sort-asc"),
-            MenuCommand::BaseSortDesc => t!("base-sort-desc"),
-            MenuCommand::BaseSortClear => t!("base-sort-clear"),
-            MenuCommand::BaseGroupColumn => t!("base-group-by"),
-            MenuCommand::BaseGroupClear => t!("base-group-none"),
-            MenuCommand::BaseGroupProperty(_) => "",
-            MenuCommand::BaseSummary(None) => t!("base-summary-none"),
-            MenuCommand::BaseSummary(Some(op)) => {
-                use plinth_preview::base::SummaryOp;
-                match op {
-                    SummaryOp::Count => t!("base-summary-count"),
-                    SummaryOp::Empty => t!("base-summary-empty"),
-                    SummaryOp::Filled => t!("base-summary-filled"),
-                    SummaryOp::Unique => t!("base-summary-unique"),
-                    SummaryOp::Sum => t!("base-summary-sum"),
-                    SummaryOp::Average => t!("base-summary-average"),
-                    SummaryOp::Min => t!("base-summary-min"),
-                    SummaryOp::Max => t!("base-summary-max"),
-                    SummaryOp::Median => t!("base-summary-median"),
-                    SummaryOp::Range => t!("base-summary-range"),
-                    SummaryOp::Checked => t!("base-summary-checked"),
-                    SummaryOp::Unchecked => t!("base-summary-unchecked"),
-                }
-            }
-            MenuCommand::BaseHideColumn => t!("base-col-hide"),
-            MenuCommand::BaseMoveColumnLeft => t!("base-col-move-left"),
-            MenuCommand::BaseMoveColumnRight => t!("base-col-move-right"),
-            MenuCommand::BaseViewKind(kind) | MenuCommand::BaseAddView(kind) => {
-                use plinth_preview::base::ViewKind;
-                match kind {
-                    ViewKind::Table => t!("base-view-table"),
-                    ViewKind::Cards => t!("base-view-cards"),
-                    ViewKind::List => t!("base-view-list"),
-                }
-            }
-            MenuCommand::BaseDuplicateView => t!("base-view-duplicate"),
-            MenuCommand::BaseDeleteView => t!("base-view-delete"),
-            MenuCommand::BaseFilterPickProp(_) => "",
             MenuCommand::ZoomPercent(_) => "",
-            MenuCommand::BaseFilterPickOp(op) => crate::app::preview::base::filter_op_label(op),
+            // Handled by `rich_content_label` above.
+            MenuCommand::Table(_)
+            | MenuCommand::EditProperty
+            | MenuCommand::PropertyType(_)
+            | MenuCommand::PropertyExportYaml
+            | MenuCommand::PropertyImportYaml
+            | MenuCommand::PropertyAddKind(_)
+            | MenuCommand::PropertyNestedType(_)
+            | MenuCommand::PropertyNestedToggleFlow
+            | MenuCommand::PropertyNestedInsert(_)
+            | MenuCommand::PropertyNestedMove(_)
+            | MenuCommand::PropertyNestedDelete
+            | MenuCommand::PropertyMoveUp
+            | MenuCommand::PropertyMoveDown
+            | MenuCommand::PropertyToggleListStyle
+            | MenuCommand::PropertyCheck(_)
+            | MenuCommand::PropertyOption(_)
+            | MenuCommand::CalloutKind(_)
+            | MenuCommand::BaseSortAsc
+            | MenuCommand::BaseSortDesc
+            | MenuCommand::BaseSortClear
+            | MenuCommand::BaseGroupColumn
+            | MenuCommand::BaseGroupClear
+            | MenuCommand::BaseGroupProperty(_)
+            | MenuCommand::BaseSummary(_)
+            | MenuCommand::BaseHideColumn
+            | MenuCommand::BaseMoveColumnLeft
+            | MenuCommand::BaseMoveColumnRight
+            | MenuCommand::BaseViewKind(_)
+            | MenuCommand::BaseAddView(_)
+            | MenuCommand::BaseDuplicateView
+            | MenuCommand::BaseDeleteView
+            | MenuCommand::BaseFilterPickProp(_)
+            | MenuCommand::BaseFilterPickOp(_) => "",
         }
     }
 
