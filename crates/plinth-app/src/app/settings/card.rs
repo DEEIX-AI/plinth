@@ -89,7 +89,7 @@ impl App {
 
     /// 是否正在拖动设置卡片的标题行。
     pub(crate) fn settings_dragging(&self) -> bool {
-        matches!(self.pointer.drag, Drag::SettingsCard { .. })
+        matches!(self.pointer.drag, Drag::Settings(SettingsDrag::Card { .. }))
     }
 
     /// 滚动结束后释放快照并请求重绘，显示滚动期间浮层下方的变化；返回下一次唤醒的时刻。

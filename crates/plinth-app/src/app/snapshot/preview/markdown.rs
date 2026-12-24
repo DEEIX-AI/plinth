@@ -660,10 +660,10 @@ fn sidebar_thumb_drag_and_elastic_rows_keep_distinct_hit_targets() {
     assert!(app.panels.tree.scroll > scroll);
     assert!(matches!(
         app.pointer.drag,
-        Drag::Scrollbar {
+        Drag::Editor(EditorDrag::Scrollbar {
             bar: Scrollbar::Tree,
             ..
-        }
+        })
     ));
     app.on_mouse_up(MouseButton::Left);
     assert_eq!(

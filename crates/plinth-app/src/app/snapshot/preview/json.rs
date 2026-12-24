@@ -81,7 +81,10 @@ fn json_graph_can_fold_pan_zoom_and_fit() {
     let (x, y) = (body.x + 8.0, body.y + 8.0);
     app.on_mouse_move(x, y);
     app.on_mouse_down(MouseButton::Left);
-    assert_eq!(app.pointer.drag, Drag::Json { at: (x, y) });
+    assert_eq!(
+        app.pointer.drag,
+        Drag::Preview(PreviewDrag::Json { at: (x, y) })
+    );
     app.on_mouse_move(x + 17.0, y + 24.0);
     app.on_mouse_up(MouseButton::Left);
     assert_eq!(app.preview.json.pan, (pan.0 + 17.0, pan.1 + 24.0));

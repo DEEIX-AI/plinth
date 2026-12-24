@@ -11,6 +11,7 @@ use plinth_preview::table::{self, Area, Table};
 use plinth_render::Rect;
 use winit::keyboard::{Key, NamedKey};
 
+use crate::app::MarkdownDrag;
 use crate::app::{App, BackgroundJob, Drag, Focus};
 use crate::layout::{hscrollbar_thumb, scroll_for_thumb, scrollbar_thumb};
 
@@ -282,7 +283,7 @@ impl App {
 
     /// 是否正在表格中拖着选单元格。
     pub(crate) fn table_dragging(&self) -> bool {
-        self.pointer.drag == Drag::TableCells
+        self.pointer.drag == Drag::Markdown(MarkdownDrag::TableCells)
     }
 
     /// 处理在表格上的单击，返回是否点中了表格。
@@ -330,7 +331,7 @@ impl App {
         let start = view.selection.0;
         self.set_table_selection(if extend { start } else { anchor }, head, false);
         if matches!(hit, TableHit::Cell(..)) {
-            self.pointer.drag = Drag::TableCells;
+            self.pointer.drag = Drag::Markdown(MarkdownDrag::TableCells);
         }
         true
     }

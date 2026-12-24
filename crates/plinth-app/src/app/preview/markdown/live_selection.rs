@@ -4,6 +4,7 @@ use plinth_core::Selection;
 use plinth_editor::DocumentId;
 use plinth_richtext::selection::{SelectionTarget, SelectionUnit};
 
+use crate::app::MarkdownDrag;
 use crate::app::{App, Drag};
 
 pub(super) type LiveDrag = plinth_richtext::LiveDrag<DocumentId>;
@@ -20,7 +21,7 @@ impl App {
         let composing = !self.preedit_at(crate::app::Focus::Editor).is_empty();
         let preview = &self.preview.markdown;
         let selecting = !doc.selection.is_empty()
-            || (self.pointer.drag == Drag::MarkdownText
+            || (self.pointer.drag == Drag::Markdown(MarkdownDrag::Text)
                 && preview
                     .live_drag
                     .as_ref()
@@ -283,7 +284,7 @@ impl App {
             tail_click: tail.then_some((x, y)),
             table_anchor: clicked_cell.map(|(hit, r, c)| (hit.block, hit.range, r, c)),
         });
-        self.pointer.drag = Drag::MarkdownText;
+        self.pointer.drag = Drag::Markdown(MarkdownDrag::Text);
         if let Some(sel) = missing {
             self.set_table_selection_overlay(sel);
         }

@@ -13,6 +13,7 @@ pub const MAX_FONT_CHAIN: usize = 16;
 
 mod catalog;
 mod online;
+use crate::app::SettingsDrag;
 use crate::font_library::{
     PACKAGES,
     advice::{Advice, TagEdits},
@@ -483,7 +484,9 @@ impl App {
 
     pub(crate) fn font_chain_drag(&self) -> Option<(usize, (f32, f32))> {
         match self.pointer.drag {
-            crate::app::Drag::FontChain { from } => Some((from, self.pointer.mouse)),
+            crate::app::Drag::Settings(SettingsDrag::FontChain { from }) => {
+                Some((from, self.pointer.mouse))
+            }
             _ => None,
         }
     }

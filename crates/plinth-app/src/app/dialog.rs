@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use plinth_editor::EntryKind;
 use plinth_i18n::t;
 
+use crate::app::EditorDrag;
 use crate::app::{App, Focus, Hover, TextField};
 use crate::layout::{DialogLayout, DialogPart};
 
@@ -429,7 +430,7 @@ impl App {
             self.request_overlay_redraw();
         }
         self.update_cursor_icon();
-        if self.pointer.drag == crate::app::Drag::Field
+        if self.pointer.drag == crate::app::Drag::Editor(EditorDrag::Field)
             && let Some(field) = self.focused_field()
         {
             let pos = field.view.position_at_point(x, y);

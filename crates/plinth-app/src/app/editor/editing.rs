@@ -70,10 +70,10 @@ impl App {
             || self.terminal.grow.is_some()
             || matches!(
                 self.pointer.drag,
-                Drag::Splitter { .. }
-                    | Drag::TerminalDivider { .. }
-                    | Drag::SplitDivider { .. }
-                    | Drag::PaneDivider { .. }
+                Drag::Divider(DividerDrag::Splitter { .. })
+                    | Drag::Divider(DividerDrag::Terminal { .. })
+                    | Drag::Divider(DividerDrag::Split { .. })
+                    | Drag::Divider(DividerDrag::Pane { .. })
             )
     }
 
@@ -233,7 +233,7 @@ impl App {
     /// 返回绘制缩略图所需的状态：最上方显示的行、滑块的位置，以及滑块是否加深。
     pub(crate) fn minimap_view(&self) -> (usize, Rect, bool) {
         let active = self.pointer.hover == Hover::Editor(EditorHover::Minimap)
-            || matches!(self.pointer.drag, Drag::Minimap { .. });
+            || matches!(self.pointer.drag, Drag::Editor(EditorDrag::Minimap { .. }));
         let (first, slider) = self.minimap_place();
         (first, slider, active)
     }
@@ -249,7 +249,7 @@ impl App {
         } else {
             y
         };
-        self.pointer.drag = Drag::Minimap { from, scroll };
+        self.pointer.drag = Drag::Editor(EditorDrag::Minimap { from, scroll });
         self.drag_minimap(y, from, scroll);
     }
 

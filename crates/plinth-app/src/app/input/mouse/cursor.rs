@@ -6,6 +6,7 @@ use crate::app::{
     ChromeHover, EditorHover, MarkdownHover, OverlayHover, PreviewHover, SidebarHover, StatusHover,
     TerminalHover,
 };
+use crate::app::{DividerDrag, EditorDrag, MarkdownDrag, PreviewDrag, SettingsDrag};
 
 impl App {
     /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处的悬停目标。
@@ -19,7 +20,9 @@ impl App {
         // 拖动滚动条时鼠标会经过文件树的行和编辑区，悬停保持在这根滚动条上，下方的内容不高亮。
         // 拖动文件树中的项或标签时没有悬停目标；文件树中高亮的是放置目标目录，而不是鼠标所在的行。
         match self.pointer.drag {
-            Drag::Scrollbar { bar, .. } => return Hover::Editor(EditorHover::Scrollbar(bar)),
+            Drag::Editor(EditorDrag::Scrollbar { bar, .. }) => {
+                return Hover::Editor(EditorHover::Scrollbar(bar));
+            }
             _ if self.tree_dragging().is_some() || self.tab_dragging() => {
                 return Hover::None;
             }
@@ -332,7 +335,7 @@ impl App {
                 && x < self.layout.editor.right() - SCROLLBAR_HIT
                 || self.over_diff_text(x, y) && x < self.layout.editor.right() - SCROLLBAR_HIT);
         let in_field = self.field_at(x, y).is_some()
-            || matches!(self.pointer.drag, Drag::MarkdownText)
+            || matches!(self.pointer.drag, Drag::Markdown(MarkdownDrag::Text))
             || (!in_capsule
                 && self.preview.markdown.area.contains(x, y)
                 && self.preview.markdown.in_content_at(x, y)
@@ -347,7 +350,8 @@ impl App {
             resize_cursor(direction)
         } else if matches!(
             self.pointer.drag,
-            Drag::TableColResize | Drag::BaseColumn { .. }
+            Drag::Markdown(MarkdownDrag::TableColResize)
+                | Drag::Preview(PreviewDrag::BaseColumn { .. })
         ) || matches!(
             self.pointer.hover,
             Hover::Markdown(MarkdownHover::TableColResize(..))
@@ -369,8 +373,10 @@ impl App {
                 plinth_editor::panes::Axis::Row => CursorIcon::ColResize,
                 plinth_editor::panes::Axis::Column => CursorIcon::RowResize,
             }
-        } else if matches!(self.pointer.drag, Drag::TerminalDivider { .. })
-            || self.pointer.hover == Hover::Editor(EditorHover::TerminalDivider)
+        } else if matches!(
+            self.pointer.drag,
+            Drag::Divider(DividerDrag::Terminal { .. })
+        ) || self.pointer.hover == Hover::Editor(EditorHover::TerminalDivider)
         {
             // 面板位于下方时上下拖动，位于右侧时左右拖动。
             if self.terminal_drawn_right() {
@@ -380,13 +386,13 @@ impl App {
             }
         } else if matches!(
             self.pointer.drag,
-            Drag::Splitter { .. } | Drag::SplitDivider { .. }
+            Drag::Divider(DividerDrag::Splitter { .. }) | Drag::Divider(DividerDrag::Split { .. })
         ) || matches!(
             self.pointer.hover,
             Hover::Editor(EditorHover::Splitter) | Hover::Editor(EditorHover::SplitDivider)
         ) {
             CursorIcon::ColResize
-        } else if matches!(self.pointer.drag, Drag::Json { .. }) {
+        } else if matches!(self.pointer.drag, Drag::Preview(PreviewDrag::Json { .. })) {
             CursorIcon::Grabbing
         } else if let Hover::Preview(PreviewHover::Json(hit)) = self.pointer.hover {
             use crate::app::preview::json::Target;
@@ -405,7 +411,7 @@ impl App {
             }
         } else if in_property_field {
             CursorIcon::Text
-        } else if matches!(self.pointer.drag, Drag::BlockHandle) {
+        } else if matches!(self.pointer.drag, Drag::Markdown(MarkdownDrag::BlockHandle)) {
             if self
                 .preview
                 .markdown
@@ -418,7 +424,10 @@ impl App {
             } else {
                 CursorIcon::Grab
             }
-        } else if matches!(self.pointer.drag, Drag::MarginMarquee) {
+        } else if matches!(
+            self.pointer.drag,
+            Drag::Markdown(MarkdownDrag::MarginMarquee)
+        ) {
             CursorIcon::Default
         } else if self.pointer.hover == Hover::Markdown(MarkdownHover::BlockHandle) {
             CursorIcon::Grab
@@ -466,16 +475,19 @@ impl App {
             // 终端中命令块的色带和吸顶的命令行同样可点击。
             CursorIcon::Pointer
         } else if self.pointer.hover == Hover::Markdown(MarkdownHover::Image)
-            && !matches!(self.pointer.drag, Drag::MarkdownText)
+            && !matches!(self.pointer.drag, Drag::Markdown(MarkdownDrag::Text))
         {
             CursorIcon::ZoomIn
-        } else if matches!(self.pointer.drag, Drag::Picture { .. }) {
+        } else if matches!(
+            self.pointer.drag,
+            Drag::Preview(PreviewDrag::Picture { .. })
+        ) {
             CursorIcon::Grabbing
         } else if self.picture_pannable() && matches!(self.target_at(x, y), Target::Picture) {
             // 图片超出预览区域时可以按住拖动。
             CursorIcon::Grab
         } else if self.over_mermaid_preview(x, y)
-            && !matches!(self.pointer.drag, Drag::MarkdownText)
+            && !matches!(self.pointer.drag, Drag::Markdown(MarkdownDrag::Text))
         {
             CursorIcon::Pointer
         } else if in_text || in_field {
@@ -492,7 +504,13 @@ impl App {
         // 可点击控件上显示手形，其余位置显示箭头。
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
         match self.settings_part_at(x, y) {
-            _ if matches!(self.pointer.drag, Drag::FontChain { .. }) => CursorIcon::Grabbing,
+            _ if matches!(
+                self.pointer.drag,
+                Drag::Settings(SettingsDrag::FontChain { .. })
+            ) =>
+            {
+                CursorIcon::Grabbing
+            }
             Some(SettingsPart::FontChainDrag(_)) => CursorIcon::Grab,
             Some(SettingsPart::Field(s))
                 if matches!(s.control(), SettingControl::Font | SettingControl::Text)

@@ -530,12 +530,12 @@ impl App {
             use crate::app::Drag;
             if matches!(
                 self.pointer.drag,
-                Drag::Select { .. }
-                    | Drag::SelectLine { .. }
-                    | Drag::Columns { .. }
-                    | Drag::AddSelect { .. }
-                    | Drag::MarkdownText
-                    | Drag::MarkdownLink { .. }
+                Drag::Editor(EditorDrag::Select { .. })
+                    | Drag::Editor(EditorDrag::SelectLine { .. })
+                    | Drag::Editor(EditorDrag::Columns { .. })
+                    | Drag::Editor(EditorDrag::AddSelect { .. })
+                    | Drag::Markdown(MarkdownDrag::Text)
+                    | Drag::Markdown(MarkdownDrag::Link { .. })
             ) {
                 self.pointer.drag = Drag::None;
             }

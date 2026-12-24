@@ -2467,11 +2467,11 @@ fn typography_tick_sliders_drag_snap_and_render() {
     assert_eq!(app.config.markdown_font_size, Some(20.0));
     assert!(matches!(
         app.pointer.drag,
-        crate::app::Drag::SettingSlider {
+        crate::app::Drag::Settings(SettingsDrag::Slider {
             setting: Setting::MarkdownFontSize,
             dirty: true,
             ..
-        }
+        })
     ));
     // 在同一刻度内微移不应再次递增 config_rev。
     let rev_mid = app.store.config_rev;
@@ -2552,11 +2552,11 @@ fn typography_slider_drag_handles_right_click_standalone_bounds_and_spacing_step
     app.on_mouse_up(winit::event::MouseButton::Right);
     assert!(matches!(
         app.pointer.drag,
-        crate::app::Drag::SettingSlider {
+        crate::app::Drag::Settings(SettingsDrag::Slider {
             setting: Setting::MarkdownFontSize,
             dirty: true,
             ..
-        }
+        })
     ));
 
     // 独立设置窗口移出窗口边界（!under_cursor）仍应持续更新滑杆到最大值。

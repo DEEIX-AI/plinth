@@ -8,6 +8,7 @@ use plinth_editor::{DocumentId, PreviewKind, PreviewMode};
 use plinth_render::Rect;
 use winit::event::MouseScrollDelta;
 
+use crate::app::PreviewDrag;
 use crate::app::{App, BackgroundJob, Drag, Focus};
 use plinth_preview::json::{self, Error, Graph};
 
@@ -251,7 +252,9 @@ impl App {
     pub(super) fn advance_json_with_since(&mut self, hold_since: Option<Instant>) {
         let current = self.json_key();
         let doc = current.map(|(id, _)| id);
-        if doc != self.preview.json.doc && matches!(self.pointer.drag, Drag::Json { .. }) {
+        if doc != self.preview.json.doc
+            && matches!(self.pointer.drag, Drag::Preview(PreviewDrag::Json { .. }))
+        {
             self.pointer.drag = Drag::None;
         }
         self.preview.json.select(doc);
@@ -340,7 +343,7 @@ impl App {
     pub(in crate::app) fn click_json(&mut self, hit: Target, x: f32, y: f32) {
         self.focus = Focus::Editor;
         if hit == Target::Canvas && self.click_count(x, y) != 2 {
-            self.pointer.drag = Drag::Json { at: (x, y) };
+            self.pointer.drag = Drag::Preview(PreviewDrag::Json { at: (x, y) });
             return;
         }
         let view = &mut self.preview.json;
@@ -356,7 +359,7 @@ impl App {
     pub(in crate::app) fn drag_json(&mut self, (x, y): (f32, f32), (old_x, old_y): (f32, f32)) {
         if let Some((id, _)) = self.json_key() {
             self.pan_json(id, x - old_x, y - old_y);
-            self.pointer.drag = Drag::Json { at: (x, y) };
+            self.pointer.drag = Drag::Preview(PreviewDrag::Json { at: (x, y) });
             self.request_redraw();
         }
     }

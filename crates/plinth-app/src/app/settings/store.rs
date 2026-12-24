@@ -7,6 +7,7 @@ use plinth_i18n::t;
 
 use super::Setting;
 use super::fields::{ZOOM_STEPS, step};
+use crate::app::SettingsDrag;
 use crate::app::{App, CODE_FONT, NoticeKind};
 use crate::layout::THEME_CHOICES;
 use crate::theme::ViewFonts;
@@ -259,18 +260,18 @@ impl App {
         let snapped = spec.snap(fraction);
         let prev_dirty = matches!(
             self.pointer.drag,
-            crate::app::Drag::SettingSlider {
+            crate::app::Drag::Settings(SettingsDrag::Slider {
                 setting: s,
                 dirty: true,
                 ..
-            } if s == setting
+            }) if s == setting
         );
         let changed = self.apply_slider_preview(setting, snapped);
-        self.pointer.drag = crate::app::Drag::SettingSlider {
+        self.pointer.drag = crate::app::Drag::Settings(SettingsDrag::Slider {
             setting,
             track,
             dirty: prev_dirty || changed,
-        };
+        });
     }
 
     /// 切换主题并记住选择。

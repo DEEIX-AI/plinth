@@ -363,13 +363,17 @@ impl App {
         }
         self.cancel_key_edit();
         self.clear_theme_preview();
-        if matches!(self.pointer.drag, Drag::SettingSlider { dirty: true, .. }) {
+        if matches!(
+            self.pointer.drag,
+            Drag::Settings(SettingsDrag::Slider { dirty: true, .. })
+        ) {
             self.save_config();
         }
         if self.settings_dragging()
             || matches!(
                 self.pointer.drag,
-                Drag::SidebarTransparency { .. } | Drag::SettingSlider { .. }
+                Drag::Settings(SettingsDrag::SidebarTransparency { .. })
+                    | Drag::Settings(SettingsDrag::Slider { .. })
             )
         {
             self.pointer.drag = Drag::None;
@@ -421,7 +425,7 @@ impl App {
 
     pub(crate) fn dragged_sidebar_transparency(&self) -> Option<u8> {
         match self.pointer.drag {
-            Drag::SidebarTransparency { value, .. }
+            Drag::Settings(SettingsDrag::SidebarTransparency { value, .. })
                 if self.settings.open && self.sidebar_vibrancy_on() =>
             {
                 Some(value)
@@ -432,8 +436,10 @@ impl App {
 
     pub(crate) fn slider_dragging(&self, setting: Setting) -> bool {
         match self.pointer.drag {
-            Drag::SidebarTransparency { .. } => setting == Setting::SidebarTransparency,
-            Drag::SettingSlider { setting: s, .. } => s == setting,
+            Drag::Settings(SettingsDrag::SidebarTransparency { .. }) => {
+                setting == Setting::SidebarTransparency
+            }
+            Drag::Settings(SettingsDrag::Slider { setting: s, .. }) => s == setting,
             _ => false,
         }
     }
@@ -470,7 +476,7 @@ impl App {
         let fraction = ((x - track.x) / track.w).clamp(0.0, 1.0);
         let step = (fraction * (SIDEBAR_TRANSPARENCY_STOPS.len() - 1) as f32).round() as usize;
         let value = SIDEBAR_TRANSPARENCY_STOPS[step];
-        let drag = Drag::SidebarTransparency { track, value };
+        let drag = Drag::Settings(SettingsDrag::SidebarTransparency { track, value });
         if self.pointer.drag != drag {
             self.pointer.drag = drag;
             self.settings.snapshots.invalidate_scroll();

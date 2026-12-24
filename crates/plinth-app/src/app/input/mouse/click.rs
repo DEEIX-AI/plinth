@@ -1,6 +1,7 @@
 //! 按下鼠标：先按焦点和浮层分，再落到各区域；连击的判断。
 
 use super::*;
+use crate::app::{DividerDrag, MarkdownDrag};
 
 impl App {
     /// 处理鼠标按键 `button` 在当前鼠标位置按下。
@@ -374,10 +375,10 @@ impl App {
             // 从看到的宽度开始拖：记下的宽度可能比这个窗口放得下的大，否则开头一段拖了没有反应。
             Target::Splitter => {
                 let most = (self.layout.window.w - 320.0).max(crate::theme::MIN_PANEL_WIDTH);
-                self.pointer.drag = Drag::Splitter {
+                self.pointer.drag = Drag::Divider(DividerDrag::Splitter {
                     start_x: x,
                     start_width: self.panels.sidebar.width.min(most),
-                };
+                });
             }
             Target::TreeTool(tool) => self.run_tree_tool(tool),
             Target::TreeMore => self.open_tree_tools_menu(),
@@ -397,12 +398,12 @@ impl App {
                 self.open_markdown_link(link);
             }
             Target::MarkdownLink(link) => {
-                self.pointer.drag = Drag::MarkdownLink {
+                self.pointer.drag = Drag::Markdown(MarkdownDrag::Link {
                     version: self.hits.markdown_version,
                     url: self.hits.markdown_links[link].1.clone(),
                     start: (x, y),
                     click_count: native_click_count,
-                };
+                });
             }
             Target::TableColResize(block, col) => {
                 let count = if let Some(count) = native_click_count {
@@ -414,7 +415,7 @@ impl App {
                 if count >= 2 {
                     self.reset_table_col_widths(block);
                 } else if self.start_table_col_resize(block, col, x) {
-                    self.pointer.drag = Drag::TableColResize;
+                    self.pointer.drag = Drag::Markdown(MarkdownDrag::TableColResize);
                 }
             }
             Target::MarkdownText(_) => self.click_markdown(x, y, native_click_count),
@@ -428,11 +429,11 @@ impl App {
                 if self.markdown_live() {
                     self.click_markdown(x, y, native_click_count);
                 } else {
-                    self.pointer.drag = Drag::MarkdownImage {
+                    self.pointer.drag = Drag::Markdown(MarkdownDrag::Image {
                         image,
                         start: (x, y),
                         click_count: native_click_count,
-                    };
+                    });
                 }
             }
             Target::BlockHandle(idx) => {
@@ -574,7 +575,7 @@ impl App {
                 self.reset_pane_divider(index);
             }
             Target::PaneDivider(index) => {
-                self.pointer.drag = Drag::PaneDivider { index };
+                self.pointer.drag = Drag::Divider(DividerDrag::Pane { index });
             }
             // 双击分隔线恢复为左右各占一半，单击按住开始拖动。
             Target::SplitDivider if self.click_count(x, y) >= 2 => {
@@ -583,10 +584,10 @@ impl App {
                 self.request_redraw();
             }
             Target::SplitDivider => {
-                self.pointer.drag = Drag::SplitDivider {
+                self.pointer.drag = Drag::Divider(DividerDrag::Split {
                     start_x: x,
                     start_left: self.layout.editor.w,
-                };
+                });
             }
             Target::TerminalDivider => {
                 // 最大化、还原途中按下时停在终点，从当前大小开始拖。
@@ -597,7 +598,7 @@ impl App {
                 } else {
                     (y, l.h)
                 };
-                self.pointer.drag = Drag::TerminalDivider { start, size };
+                self.pointer.drag = Drag::Divider(DividerDrag::Terminal { start, size });
                 self.terminal_dragging(true);
             }
         }

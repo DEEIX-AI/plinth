@@ -6,6 +6,7 @@
 mod click;
 mod cursor;
 mod drag;
+pub(in crate::app) mod drag_state;
 pub(in crate::app) mod hover;
 pub(in crate::app) mod hover_tools;
 mod regions;
@@ -25,7 +26,8 @@ use plinth_core::{Lines, Selection, movement};
 use plinth_render::Renderer;
 
 use crate::app::{
-    App, Click, DOUBLE_CLICK, Drag, Focus, Hover, TreeDrag, WindowControl, resize_cursor,
+    App, Click, DOUBLE_CLICK, DividerDrag, Drag, EditorDrag, Focus, Hover, MarkdownDrag,
+    PreviewDrag, SettingsDrag, TreeDrag, WindowControl, resize_cursor,
 };
 use crate::layout::{
     RowAction, Scrollbar, SearchParts, SettingControl, SettingsPart, SidebarView, hit,
@@ -45,7 +47,7 @@ impl App {
     /// 左键按在窗口按钮上之后，松开时鼠标仍在同一个按钮上才执行该按钮。
     pub(in crate::app) fn on_mouse_up(&mut self, button: MouseButton) {
         // 拖动标签时悬停目标被清除，松开后重新判断鼠标下方的部件。
-        if let Drag::FontChain { from } = self.pointer.drag {
+        if let Drag::Settings(SettingsDrag::FontChain { from }) = self.pointer.drag {
             if button == MouseButton::Left {
                 self.pointer.drag = Drag::None;
                 let (x, y) = self.pointer.mouse;
@@ -106,50 +108,71 @@ impl App {
 
         self.terminal_mouse_up();
         self.release_terminal_tab();
-        let was_scrollbar = matches!(self.pointer.drag, Drag::Scrollbar { .. });
-        let was_studio_picker = matches!(self.pointer.drag, Drag::StudioColorPicker { .. });
+        let was_scrollbar = matches!(
+            self.pointer.drag,
+            Drag::Editor(EditorDrag::Scrollbar { .. })
+        );
+        let was_studio_picker = matches!(
+            self.pointer.drag,
+            Drag::Settings(SettingsDrag::StudioColorPicker { .. })
+        );
         let was_divider = matches!(
             self.pointer.drag,
-            Drag::Splitter { .. }
-                | Drag::TerminalDivider { .. }
-                | Drag::SplitDivider { .. }
-                | Drag::PaneDivider { .. }
+            Drag::Divider(DividerDrag::Splitter { .. })
+                | Drag::Divider(DividerDrag::Terminal { .. })
+                | Drag::Divider(DividerDrag::Split { .. })
+                | Drag::Divider(DividerDrag::Pane { .. })
         );
-        if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
+        if matches!(
+            self.pointer.drag,
+            Drag::Divider(DividerDrag::Terminal { .. })
+        ) {
             self.terminal_dragging(false);
         }
-        if matches!(button, MouseButton::Left) && matches!(self.pointer.drag, Drag::Splitter { .. })
+        if matches!(button, MouseButton::Left)
+            && matches!(
+                self.pointer.drag,
+                Drag::Divider(DividerDrag::Splitter { .. })
+            )
         {
             self.remember_panel_width();
         }
-        let finish_table_drag = matches!(self.pointer.drag, Drag::TableHandle);
-        let finish_col_resize = matches!(self.pointer.drag, Drag::TableColResize);
+        let finish_table_drag =
+            matches!(self.pointer.drag, Drag::Markdown(MarkdownDrag::TableHandle));
+        let finish_col_resize = matches!(
+            self.pointer.drag,
+            Drag::Markdown(MarkdownDrag::TableColResize)
+        );
         let finish_base_col = match self.pointer.drag {
-            Drag::BaseColumn { col_idx, .. } => Some(col_idx),
+            Drag::Preview(PreviewDrag::BaseColumn { col_idx, .. }) => Some(col_idx),
             _ => None,
         };
-        let finish_block_drag = matches!(self.pointer.drag, Drag::BlockHandle);
-        let finish_marquee = matches!(self.pointer.drag, Drag::MarginMarquee);
+        let finish_block_drag =
+            matches!(self.pointer.drag, Drag::Markdown(MarkdownDrag::BlockHandle));
+        let finish_marquee = matches!(
+            self.pointer.drag,
+            Drag::Markdown(MarkdownDrag::MarginMarquee)
+        );
         let mut pending_link = None;
         let mut pending_image = None;
         if button == MouseButton::Left {
             match self.pointer.drag {
-                Drag::MarkdownText => {
+                Drag::Markdown(MarkdownDrag::Text) => {
                     self.finish_markdown_drag();
                     self.offer_selection_toolbar();
                 }
-                Drag::MarkdownLink {
+                Drag::Markdown(MarkdownDrag::Link {
                     version,
                     ref url,
                     start,
                     ..
-                } if self.markdown_version_matches(version) => {
+                }) if self.markdown_version_matches(version) => {
                     // 滚动后相同位置的链接下标可能被另一个地址复用。
                     pending_link = self.markdown_link_at(start.0, start.1).filter(|&i| {
                         !self.markdown_link_is_control(i) && self.hits.markdown_links[i].1 == *url
                     });
                 }
-                Drag::MarkdownImage { image, .. } => {
+                Drag::Markdown(MarkdownDrag::Image { image, .. }) => {
                     pending_image = Some(image);
                 }
                 _ => {}
@@ -157,7 +180,8 @@ impl App {
         }
         let is_slider_drag = matches!(
             self.pointer.drag,
-            Drag::SidebarTransparency { .. } | Drag::SettingSlider { .. }
+            Drag::Settings(SettingsDrag::SidebarTransparency { .. })
+                | Drag::Settings(SettingsDrag::Slider { .. })
         );
         if button != MouseButton::Left && is_slider_drag {
             return;
@@ -165,10 +189,16 @@ impl App {
         let transparency = (button == MouseButton::Left)
             .then(|| self.dragged_sidebar_transparency())
             .flatten();
-        let ended_slider =
-            button == MouseButton::Left && matches!(self.pointer.drag, Drag::SettingSlider { .. });
+        let ended_slider = button == MouseButton::Left
+            && matches!(
+                self.pointer.drag,
+                Drag::Settings(SettingsDrag::Slider { .. })
+            );
         let commit_slider = button == MouseButton::Left
-            && matches!(self.pointer.drag, Drag::SettingSlider { dirty: true, .. });
+            && matches!(
+                self.pointer.drag,
+                Drag::Settings(SettingsDrag::Slider { dirty: true, .. })
+            );
         self.pointer.drag = Drag::None;
         if let Some(value) = transparency {
             self.set_sidebar_transparency(Some(value));

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::SidebarHover;
+use crate::app::{EditorDrag, SettingsDrag};
 use crate::layout::Setting;
 
 impl App {
@@ -63,7 +64,7 @@ impl App {
         // 顶部一条的空白处：拖动卡片，正在编辑的输入框保持不变。
         if !self.settings.standalone && part.is_none() && layout.title_strip().contains(x, y) {
             let grab = (x - layout.card.x, y - layout.card.y);
-            self.pointer.drag = Drag::SettingsCard { grab };
+            self.pointer.drag = Drag::Settings(SettingsDrag::Card { grab });
             return;
         }
 
@@ -222,7 +223,8 @@ impl App {
                     .as_ref()
                     .and_then(|s| s.picker_channel_rect(channel))
                 {
-                    self.pointer.drag = Drag::StudioColorPicker { channel, rect };
+                    self.pointer.drag =
+                        Drag::Settings(SettingsDrag::StudioColorPicker { channel, rect });
                     self.theme_studio_picker_drag(channel, rect, x, y);
                 }
             }
@@ -269,7 +271,7 @@ impl App {
             Some(SettingsPart::TypographyReset) => self.reset_typography_settings(),
             Some(SettingsPart::MotionReset) => self.reset_motion_settings(),
             Some(SettingsPart::FontChainDrag(from)) => {
-                self.pointer.drag = Drag::FontChain { from };
+                self.pointer.drag = Drag::Settings(SettingsDrag::FontChain { from });
                 self.focus = Focus::Settings;
                 self.update_cursor_icon();
                 self.request_redraw();
@@ -704,7 +706,7 @@ impl App {
             3 => field.select_all(),
             _ => {
                 field.set_caret(pos, shift);
-                self.pointer.drag = Drag::Field;
+                self.pointer.drag = Drag::Editor(EditorDrag::Field);
             }
         }
 
@@ -812,7 +814,7 @@ impl App {
                 // 点在已有的光标上是移除，不继续拖动。
                 let added = self.editor.active().map(|d| d.selections().0.len()) > before;
                 if added {
-                    self.pointer.drag = Drag::AddSelect { origin: pos };
+                    self.pointer.drag = Drag::Editor(EditorDrag::AddSelect { origin: pos });
                 }
             }
             return;
@@ -832,24 +834,24 @@ impl App {
             2 => {
                 let (a, b) = movement::word_at(doc.text(), pos);
                 doc.selection = Selection::new(a, b);
-                self.pointer.drag = Drag::Select {
+                self.pointer.drag = Drag::Editor(EditorDrag::Select {
                     by_word: true,
                     origin: (a, b),
-                };
+                });
             }
             3 => {
                 let (line, _) = doc.text().pos_to_line_col(pos);
                 let span = doc.text().line_span(line);
                 doc.selection = Selection::new(span.start, span.end);
-                self.pointer.drag = Drag::SelectLine { line };
+                self.pointer.drag = Drag::Editor(EditorDrag::SelectLine { line });
             }
             _ => {
                 let anchor = if shift { doc.selection.anchor } else { pos };
                 doc.selection = Selection::new(anchor, pos);
-                self.pointer.drag = Drag::Select {
+                self.pointer.drag = Drag::Editor(EditorDrag::Select {
                     by_word: false,
                     origin: (anchor, anchor),
-                };
+                });
             }
         }
     }
@@ -863,7 +865,7 @@ impl App {
             if let Some(doc) = self.editor.active_mut() {
                 doc.record_cursors();
             }
-            self.pointer.drag = Drag::Columns { anchor };
+            self.pointer.drag = Drag::Editor(EditorDrag::Columns { anchor });
             self.drag_columns(x, y, anchor);
         }
     }

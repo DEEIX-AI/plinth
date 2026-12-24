@@ -7,6 +7,7 @@ pub(crate) use plinth_richtext::table::{
 };
 
 use super::{App, DocumentId};
+use crate::app::MarkdownDrag;
 
 /// 实时表格的矩形多单元格选区（从锚点格到焦点格，行号均按视觉行计）。
 pub(crate) type TableSelection = plinth_richtext::TableSelection<DocumentId>;
@@ -130,7 +131,7 @@ impl App {
         );
     }
 
-    /// 若点中了可拖拽的表格行手柄（数据行 `row >= 1`）或列手柄，进入 `Drag::TableHandle` 准备状态。
+    /// 若点中了可拖拽的表格行手柄（数据行 `row >= 1`）或列手柄，进入 `Drag::Markdown(MarkdownDrag::TableHandle)` 准备状态。
     pub(in crate::app) fn start_table_handle_drag(
         &mut self,
         link_index: usize,
@@ -172,7 +173,7 @@ impl App {
         self.preview.markdown.table_drag_fx.clear();
         self.preview.markdown.table_drag_fx.pointer = start;
         self.preview.markdown.table_drag = Some(drag);
-        self.pointer.drag = crate::app::Drag::TableHandle;
+        self.pointer.drag = crate::app::Drag::Markdown(MarkdownDrag::TableHandle);
         true
     }
 

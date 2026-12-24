@@ -550,7 +550,7 @@ impl App {
     /// 分栏预览中间的分隔线是否正被悬停或拖动。
     pub(crate) fn split_divider_active(&self) -> bool {
         self.pointer.hover == Hover::Editor(EditorHover::SplitDivider)
-            || matches!(self.pointer.drag, Drag::SplitDivider { .. })
+            || matches!(self.pointer.drag, Drag::Divider(DividerDrag::Split { .. }))
     }
 
     /// 分栏预览：编辑区左右分开，左边是行号栏和文字，右边画预览，中间一道分隔线。

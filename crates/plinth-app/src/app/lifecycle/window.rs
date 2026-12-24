@@ -36,10 +36,10 @@ impl App {
             self.pointer.mouse = (x, y);
             if self.settings.standalone {
                 match self.pointer.drag {
-                    Drag::SidebarTransparency { track, .. } => {
+                    Drag::Settings(SettingsDrag::SidebarTransparency { track, .. }) => {
                         self.drag_sidebar_transparency(track, x);
                     }
-                    Drag::SettingSlider { setting, track, .. } => {
+                    Drag::Settings(SettingsDrag::Slider { setting, track, .. }) => {
                         self.drag_setting_slider(setting, track, x);
                     }
                     _ => {}

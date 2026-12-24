@@ -45,10 +45,10 @@ fn grabbing_a_variable_height_search_thumb_keeps_the_visible_result_still() {
     app.on_mouse_down(MouseButton::Left);
     assert!(matches!(
         app.pointer.drag,
-        Drag::Scrollbar {
+        Drag::Editor(EditorDrag::Scrollbar {
             bar: Scrollbar::Panel,
             ..
-        }
+        })
     ));
     assert!((app.panels.global.scroll - before).abs() < 0.01);
     app.on_mouse_move(x, list.bottom());
