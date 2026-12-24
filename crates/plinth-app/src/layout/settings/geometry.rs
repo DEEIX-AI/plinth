@@ -575,9 +575,23 @@ impl SettingsLayout {
         let keys_header = if page == SettingsPage::Keys {
             let reset_all_w = has_custom_shortcuts
                 .then(|| measure(SettingsMeasure::SmallText(t!("settings-keys-reset-all"))));
-            KeysLayout::header(body, standalone, keys_query_non_empty, reset_all_w)
+            KeysLayout::header(
+                body,
+                super::keys::KeysHeaderOptions {
+                    standalone,
+                    has_query: keys_query_non_empty,
+                    reset_all_text_w: reset_all_w,
+                },
+            )
         } else {
-            KeysLayout::header(body, standalone, false, None)
+            KeysLayout::header(
+                body,
+                super::keys::KeysHeaderOptions {
+                    standalone,
+                    has_query: false,
+                    reset_all_text_w: None,
+                },
+            )
         };
 
         let (x, group_w) = (
@@ -771,8 +785,10 @@ impl SettingsLayout {
                     x,
                     &mut y,
                     group_w,
-                    theme_mixer_active,
-                    !cfg!(target_arch = "wasm32"),
+                    themes::ThemeBarState {
+                        mixer_active: theme_mixer_active,
+                        native: !cfg!(target_arch = "wasm32"),
+                    },
                     &mut |text| measure(SettingsMeasure::SmallText(text)),
                 );
             }

@@ -112,19 +112,24 @@ pub struct ThemeBarLayout {
     pub reset: Option<Rect>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ThemeBarState {
+    pub mixer_active: bool,
+    pub native: bool,
+}
+
 /// 在 `(x, *y)` 处计算顶部一排主题按钮，并将 `*y` 推进到卡片顶部。
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
 pub(crate) fn compute(
     x: f32,
     y: &mut f32,
     group_w: f32,
-    mixer_active: bool,
-    native: bool,
+    state: ThemeBarState,
     measure: &mut dyn FnMut(&str) -> f32,
 ) -> ThemeBarLayout {
+    let ThemeBarState {
+        mixer_active,
+        native,
+    } = state;
     let top = *y + 2.0;
     let btn_w = |label: &str, measure: &mut dyn FnMut(&str) -> f32| {
         (measure(label) + BAR_BTN_PAD_X).max(BAR_MIN_BTN_W)
