@@ -216,115 +216,28 @@ fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
     };
 
     // Segmented view tabs on the left (mirrors top-bar & sidebar segmented control).
-    let tabs_clip = Rect::new(bar.x, bar.y, (right_edge - bar.x).max(0.0), bar.h);
     let hover = app.pointer.hover;
-    let track_y = bar.y + (bar.h - (SEGMENT_H + 4.0)) / 2.0;
-    let seg_y = track_y + 2.0;
-    let mut tab_rects: Vec<(usize, &str, Rect)> = Vec::new();
-    let mut sx = bar.x + PAD_X + 2.0;
-    for (idx, (name, _)) in views.iter().enumerate() {
-        let w = (frame.measure(FontKind::Ui, size, name) + seg_pad * 2.0).ceil();
-        if sx + w + 2.0 > right_edge {
-            break;
-        }
-        tab_rects.push((idx, name.as_str(), Rect::new(sx, seg_y, w, SEGMENT_H)));
-        sx += w + SEGMENT_SPACING;
-    }
-
-    if let (Some((_, _, first)), Some((_, _, last))) = (tab_rects.first(), tab_rects.last()) {
-        let track = Rect::new(
-            first.x - 2.0,
-            track_y,
-            last.right() - first.x + 4.0,
-            SEGMENT_H + 4.0,
-        );
-        let active_slot = tab_rects
-            .iter()
-            .find_map(|&(idx, _, rect)| (idx == active_idx).then_some(rect));
-        segment_track(frame, p, track, p.editor_bg, active_slot, tabs_clip);
-        for &(idx, name, rect) in &tab_rects {
-            let active = idx == active_idx;
-            let hovered = matches!(hover, Hover::Base(Target::ViewTab(i)) if i == idx);
-            if !active && hovered {
-                frame.rect_clipped(
-                    rect,
-                    p.controls().secondary.hover.background,
-                    RADIUS_ROW,
-                    tabs_clip,
-                );
-            }
-            let text_color = if active {
-                p.text
-            } else if hovered {
-                p.controls().secondary.hover.foreground
-            } else {
-                p.text_muted
-            };
-            ui_text_small(
-                frame,
-                app,
-                rect.x + seg_pad,
-                rect,
-                name,
-                text_color,
-                tabs_clip,
-            );
-            app.preview
-                .base
-                .layout
-                .hits
-                .push((rect, Target::ViewTab(idx)));
-            app.preview.base.layout.view_tab_hits.push((rect, idx));
-        }
-        let add_x = track.right() + 6.0;
-        let mut after_tabs_x = track.right();
-        if add_x + add_btn_w <= right_edge {
-            let add_rect = Rect::new(
-                add_x,
-                bar.y + (bar.h - add_btn_w) / 2.0,
-                add_btn_w,
-                add_btn_w,
-            );
-            let add_hover = matches!(hover, Hover::Base(Target::AddView));
-            if add_hover {
-                frame.rect_clipped(add_rect, p.hover_fill(), RADIUS_ROW, tabs_clip);
-            }
-            let (cx, cy) = center(add_rect);
-            let col = if add_hover {
-                p.controls().ghost.hover.foreground
-            } else {
-                p.text_muted
-            };
-            frame.stroke(
-                &[
-                    Stroke::Line(cx - 4.0, cy, cx + 4.0, cy),
-                    Stroke::Line(cx, cy - 4.0, cx, cy + 4.0),
-                ],
-                1.3,
-                col,
-                tabs_clip,
-            );
-            app.preview.base.layout.add_view_rect = add_rect;
-            app.preview
-                .base
-                .layout
-                .hits
-                .push((add_rect, Target::AddView));
-            after_tabs_x = add_rect.right();
-        }
-        if let Some(count) = count_text {
-            let cw = frame.measure(FontKind::Ui, size, &count);
-            let cx = after_tabs_x + 10.0;
-            if cx + cw <= right_edge {
-                ui_text_small(frame, app, cx, bar, &count, p.text_dim, tabs_clip);
-            }
-        }
-    } else if let Some(count) = count_text {
-        let cw = frame.measure(FontKind::Ui, size, &count);
-        let cx = bar.x + PAD_X;
-        if cx + cw <= right_edge {
-            ui_text_small(frame, app, cx, bar, &count, p.text_dim, tabs_clip);
-        }
+    let tabs_out = draw_toolbar_view_tabs(
+        app,
+        frame,
+        bar,
+        &ToolbarTabsSpec {
+            right_edge,
+            views: &views,
+            active_idx,
+            seg_pad,
+            add_btn_w,
+            count_text: count_text.as_deref(),
+        },
+    );
+    app.preview.base.layout.hits.extend(tabs_out.hits);
+    app.preview
+        .base
+        .layout
+        .view_tab_hits
+        .extend(tabs_out.view_tab_hits);
+    if let Some(add_rect) = tabs_out.add_view_rect {
+        app.preview.base.layout.add_view_rect = add_rect;
     }
 
     // Quick search box.
@@ -397,56 +310,219 @@ fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
         }
     }
 
-    // Filter button.
+    app.preview.base.layout.filter_btn_rect = filter_rect;
+    app.preview.base.layout.props_btn_rect = props_rect;
+    let action_hits = draw_toolbar_action_buttons(
+        app,
+        frame,
+        bar,
+        &ToolbarButtonsSpec {
+            filter_rect,
+            filter_label: &filter_label,
+            active_filter_count,
+            props_rect,
+            props_label,
+            group_rect,
+            group_label,
+            new_rect,
+            new_label,
+        },
+    );
+    app.preview.base.layout.hits.extend(action_hits);
+}
+
+struct ToolbarTabsSpec<'a> {
+    right_edge: f32,
+    views: &'a [(String, ViewKind)],
+    active_idx: usize,
+    seg_pad: f32,
+    add_btn_w: f32,
+    count_text: Option<&'a str>,
+}
+
+struct ToolbarTabsOut {
+    add_view_rect: Option<Rect>,
+    hits: Vec<(Rect, Target)>,
+    view_tab_hits: Vec<(Rect, usize)>,
+}
+
+fn draw_toolbar_view_tabs(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    spec: &ToolbarTabsSpec<'_>,
+) -> ToolbarTabsOut {
+    let p = &app.palette;
+    let size = app.fonts.ui_small;
+    let hover = app.pointer.hover;
+    let mut out = ToolbarTabsOut {
+        add_view_rect: None,
+        hits: Vec::new(),
+        view_tab_hits: Vec::new(),
+    };
+    let tabs_clip = Rect::new(bar.x, bar.y, (spec.right_edge - bar.x).max(0.0), bar.h);
+    let track_y = bar.y + (bar.h - (SEGMENT_H + 4.0)) / 2.0;
+    let seg_y = track_y + 2.0;
+    let mut tab_rects: Vec<(usize, &str, Rect)> = Vec::new();
+    let mut sx = bar.x + PAD_X + 2.0;
+    for (idx, (name, _)) in spec.views.iter().enumerate() {
+        let w = (frame.measure(FontKind::Ui, size, name) + spec.seg_pad * 2.0).ceil();
+        if sx + w + 2.0 > spec.right_edge {
+            break;
+        }
+        tab_rects.push((idx, name.as_str(), Rect::new(sx, seg_y, w, SEGMENT_H)));
+        sx += w + SEGMENT_SPACING;
+    }
+
+    if let (Some((_, _, first)), Some((_, _, last))) = (tab_rects.first(), tab_rects.last()) {
+        let track = Rect::new(
+            first.x - 2.0,
+            track_y,
+            last.right() - first.x + 4.0,
+            SEGMENT_H + 4.0,
+        );
+        let active_slot = tab_rects
+            .iter()
+            .find_map(|&(idx, _, rect)| (idx == spec.active_idx).then_some(rect));
+        segment_track(frame, p, track, p.editor_bg, active_slot, tabs_clip);
+        for &(idx, name, rect) in &tab_rects {
+            let active = idx == spec.active_idx;
+            let hovered = matches!(hover, Hover::Base(Target::ViewTab(i)) if i == idx);
+            if !active && hovered {
+                frame.rect_clipped(
+                    rect,
+                    p.controls().secondary.hover.background,
+                    RADIUS_ROW,
+                    tabs_clip,
+                );
+            }
+            let text_color = if active {
+                p.text
+            } else if hovered {
+                p.controls().secondary.hover.foreground
+            } else {
+                p.text_muted
+            };
+            ui_text_small(
+                frame,
+                app,
+                rect.x + spec.seg_pad,
+                rect,
+                name,
+                text_color,
+                tabs_clip,
+            );
+            out.hits.push((rect, Target::ViewTab(idx)));
+            out.view_tab_hits.push((rect, idx));
+        }
+        let add_x = track.right() + 6.0;
+        let mut after_tabs_x = track.right();
+        if add_x + spec.add_btn_w <= spec.right_edge {
+            let add_rect = Rect::new(
+                add_x,
+                bar.y + (bar.h - spec.add_btn_w) / 2.0,
+                spec.add_btn_w,
+                spec.add_btn_w,
+            );
+            let add_hover = matches!(hover, Hover::Base(Target::AddView));
+            if add_hover {
+                frame.rect_clipped(add_rect, p.hover_fill(), RADIUS_ROW, tabs_clip);
+            }
+            let (cx, cy) = center(add_rect);
+            let col = if add_hover {
+                p.controls().ghost.hover.foreground
+            } else {
+                p.text_muted
+            };
+            frame.stroke(
+                &[
+                    Stroke::Line(cx - 4.0, cy, cx + 4.0, cy),
+                    Stroke::Line(cx, cy - 4.0, cx, cy + 4.0),
+                ],
+                1.3,
+                col,
+                tabs_clip,
+            );
+            out.add_view_rect = Some(add_rect);
+            out.hits.push((add_rect, Target::AddView));
+            after_tabs_x = add_rect.right();
+        }
+        if let Some(count) = spec.count_text {
+            let cw = frame.measure(FontKind::Ui, size, count);
+            let cx = after_tabs_x + 10.0;
+            if cx + cw <= spec.right_edge {
+                ui_text_small(frame, app, cx, bar, count, p.text_dim, tabs_clip);
+            }
+        }
+    } else if let Some(count) = spec.count_text {
+        let cw = frame.measure(FontKind::Ui, size, count);
+        let cx = bar.x + PAD_X;
+        if cx + cw <= spec.right_edge {
+            ui_text_small(frame, app, cx, bar, count, p.text_dim, tabs_clip);
+        }
+    }
+    out
+}
+
+struct ToolbarButtonsSpec<'a> {
+    filter_rect: Rect,
+    filter_label: &'a str,
+    active_filter_count: usize,
+    props_rect: Rect,
+    props_label: &'a str,
+    group_rect: Rect,
+    group_label: &'a str,
+    new_rect: Rect,
+    new_label: &'a str,
+}
+
+fn draw_toolbar_action_buttons(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    spec: &ToolbarButtonsSpec<'_>,
+) -> Vec<(Rect, Target)> {
+    let p = &app.palette;
+    let hover = app.pointer.hover;
+    let mut hits = Vec::with_capacity(4);
+
     let filter_open = matches!(app.preview.base.popover, BasePopover::Filter(_));
-    let filter_active = filter_open || active_filter_count > 0;
+    let filter_active = filter_open || spec.active_filter_count > 0;
     let filter_hover = matches!(hover, Hover::Base(Target::FilterButton));
     let filter_colors =
         p.controls()
             .filter_button(filter_active)
             .resolve(true, filter_hover, false);
-    frame.rect_clipped(filter_rect, filter_colors.background, RADIUS_ROW, bar);
+    frame.rect_clipped(spec.filter_rect, filter_colors.background, RADIUS_ROW, bar);
     ui_text_small(
         frame,
         app,
-        filter_rect.x + BTN_PAD,
-        filter_rect,
-        &filter_label,
+        spec.filter_rect.x + BTN_PAD,
+        spec.filter_rect,
+        spec.filter_label,
         filter_colors.foreground,
         bar,
     );
-    app.preview.base.layout.filter_btn_rect = filter_rect;
-    app.preview
-        .base
-        .layout
-        .hits
-        .push((filter_rect, Target::FilterButton));
+    hits.push((spec.filter_rect, Target::FilterButton));
 
-    // Properties button.
     let props_open = matches!(app.preview.base.popover, BasePopover::Properties(_));
     let props_hover = matches!(hover, Hover::Base(Target::PropertiesButton));
     let props_colors = p
         .controls()
         .filter_button(props_open)
         .resolve(true, props_hover, false);
-    frame.rect_clipped(props_rect, props_colors.background, RADIUS_ROW, bar);
+    frame.rect_clipped(spec.props_rect, props_colors.background, RADIUS_ROW, bar);
     ui_text_small(
         frame,
         app,
-        props_rect.x + BTN_PAD,
-        props_rect,
-        props_label,
+        spec.props_rect.x + BTN_PAD,
+        spec.props_rect,
+        spec.props_label,
         props_colors.foreground,
         bar,
     );
-    app.preview.base.layout.props_btn_rect = props_rect;
-    app.preview
-        .base
-        .layout
-        .hits
-        .push((props_rect, Target::PropertiesButton));
+    hits.push((spec.props_rect, Target::PropertiesButton));
 
-    // Group button.
     let grouped = app
         .preview
         .base
@@ -458,40 +534,33 @@ fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
         .controls()
         .filter_button(grouped)
         .resolve(true, group_hover, false);
-    frame.rect_clipped(group_rect, group_colors.background, RADIUS_ROW, bar);
+    frame.rect_clipped(spec.group_rect, group_colors.background, RADIUS_ROW, bar);
     ui_text_small(
         frame,
         app,
-        group_rect.x + BTN_PAD,
-        group_rect,
-        group_label,
+        spec.group_rect.x + BTN_PAD,
+        spec.group_rect,
+        spec.group_label,
         group_colors.foreground,
         bar,
     );
-    app.preview
-        .base
-        .layout
-        .hits
-        .push((group_rect, Target::GroupButton));
+    hits.push((spec.group_rect, Target::GroupButton));
 
-    // + New button.
     let new_hover = matches!(hover, Hover::Base(Target::NewNote));
     let new_colors = p.controls().primary.resolve(true, new_hover, false);
-    frame.rect_clipped(new_rect, new_colors.background, RADIUS_ROW, bar);
+    frame.rect_clipped(spec.new_rect, new_colors.background, RADIUS_ROW, bar);
     ui_text_small(
         frame,
         app,
-        new_rect.x + BTN_PAD,
-        new_rect,
-        new_label,
+        spec.new_rect.x + BTN_PAD,
+        spec.new_rect,
+        spec.new_label,
         new_colors.foreground,
         bar,
     );
-    app.preview
-        .base
-        .layout
-        .hits
-        .push((new_rect, Target::NewNote));
+    hits.push((spec.new_rect, Target::NewNote));
+
+    hits
 }
 
 fn draw_error_state(app: &App, frame: &mut Frame<'_>, body: Rect, error: &str) {

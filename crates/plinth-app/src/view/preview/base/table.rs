@@ -107,115 +107,27 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
     let vis_sy = drawn_scroll(sy);
 
     // Sticky column header.
-    frame.rect_clipped(header, p.group_bg, 0.0, header);
-    let sort_rule = eval.active_sort.first();
-    let mut resize_seams = Vec::with_capacity(eval.columns.len());
-    for (col_idx, col) in eval.columns.iter().enumerate() {
-        let x0 = header.x + edges[col_idx] - vis_sx;
-        let w = edges[col_idx + 1] - edges[col_idx];
-        let cell = Rect::new(x0, header.y, w, header.h);
-        if cell.right() < header.x || cell.x > header.right() {
-            continue;
-        }
-        let hclip = cell.intersect(header);
-        let hovered = matches!(
-            app.pointer.hover,
-            Hover::Base(Target::ColumnHeader(c)) if c == col_idx
-        );
-        if hovered {
-            frame.rect_clipped(cell, p.hover_fill(), 0.0, hclip);
-        }
-        let sorted = sort_rule.filter(|s| {
-            plinth_preview::base::PropRef::parse(&s.property).canonical_key() == col.key
-        });
-        let arrow_w = if sorted.is_some() { 12.0 } else { 0.0 };
-        let room = (w - PAD_X * 2.0 - arrow_w).max(0.0);
-        let label = ellipsize(frame, &col.label, app.fonts.ui_small, room);
-        let tw = frame.measure(FontKind::Ui, app.fonts.ui_small, &label);
-        let label_x = match aligns[col_idx] {
-            ColAlign::Right => (cell.right() - PAD_X - arrow_w - tw).max(cell.x + PAD_X),
-            ColAlign::Center => (cell.x + (cell.w - tw - arrow_w) / 2.0).max(cell.x + PAD_X),
-            ColAlign::Left => cell.x + PAD_X,
-        };
-        let label_color = if sorted.is_some() {
-            p.accent
-        } else if hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        let end_x = ui_text_small(frame, app, label_x, cell, &label, label_color, hclip);
-        if let Some(rule) = sorted {
-            let cy = cell.y + cell.h / 2.0;
-            let ax = if aligns[col_idx] == ColAlign::Right {
-                cell.right() - PAD_X - 3.0
-            } else {
-                (end_x + 6.0).min(cell.right() - 8.0)
-            };
-            let up = rule.direction == plinth_preview::base::SortDir::Asc;
-            let strokes = if up {
-                [
-                    Stroke::Line(ax, cy + 3.5, ax, cy - 3.5),
-                    Stroke::Line(ax - 2.8, cy - 0.7, ax, cy - 3.5),
-                    Stroke::Line(ax + 2.8, cy - 0.7, ax, cy - 3.5),
-                ]
-            } else {
-                [
-                    Stroke::Line(ax, cy - 3.5, ax, cy + 3.5),
-                    Stroke::Line(ax - 2.8, cy + 0.7, ax, cy + 3.5),
-                    Stroke::Line(ax + 2.8, cy + 0.7, ax, cy + 3.5),
-                ]
-            };
-            frame.stroke(&strokes, 1.2, p.accent, hclip);
-        }
-        let dragging_col = app
-            .preview
-            .base
-            .col_width_preview
-            .is_some_and(|(c, _)| c == col_idx);
-        let resizing = dragging_col
-            || matches!(
-                app.pointer.hover,
-                Hover::Base(Target::ColumnResize(c)) if c == col_idx
-            );
-        let div_color = if resizing { p.accent } else { p.separator };
-        frame.rect_clipped(
-            Rect::new(cell.right() - 1.0, header.y + 5.0, 1.0, header.h - 10.0),
-            div_color,
-            0.0,
+    let header_out = draw_table_header(
+        app,
+        frame,
+        eval,
+        &TableHeaderSpec {
             header,
-        );
-        if dragging_col {
-            frame.rect_clipped(
-                Rect::new(cell.right() - 1.0, table_body.y, 1.0, table_body.h),
-                p.accent.alpha(if p.dark { 0.45 } else { 0.35 }),
-                0.0,
-                table_body,
-            );
-        }
-        let hit_rect = hclip;
-        app.preview
-            .base
-            .layout
-            .hits
-            .push((hit_rect, Target::ColumnHeader(col_idx)));
-        app.preview
-            .base
-            .layout
-            .header_hits
-            .push((hit_rect, col_idx));
-        let seam = Rect::new(cell.right() - 3.0, header.y, 6.0, header.h).intersect(header);
-        if seam.w > 0.0 && cell.right() >= header.x + 16.0 {
-            resize_seams.push((seam, Target::ColumnResize(col_idx)));
-        }
-    }
+            table_body,
+            edges: &edges,
+            aligns: &aligns,
+            vis_sx,
+        },
+    );
+    app.preview.base.layout.hits.extend(header_out.hits);
+    app.preview
+        .base
+        .layout
+        .header_hits
+        .extend(header_out.header_hits);
     // Push resize seams after all column headers so `.rev().find(...)` prioritizes seams over
     // neighboring `ColumnHeader` cells.
-    app.preview.base.layout.hits.extend(resize_seams);
-    frame.rect(
-        Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
-        p.separator,
-    );
+    app.preview.base.layout.hits.extend(header_out.resize_seams);
 
     // Virtualized body rows & group headers.
     let mut y = table_body.y - vis_sy;
@@ -306,70 +218,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
 
     // Sticky bottom summary bar.
     if summary_bar.h > 0.0 {
-        frame.rect_clipped(summary_bar, p.group_bg, 0.0, summary_bar);
-        frame.rect(
-            Rect::new(summary_bar.x, summary_bar.y, summary_bar.w, 1.0),
-            p.separator,
-        );
-        for (col_idx, (op, val)) in eval
-            .summary_ops
-            .iter()
-            .zip(&eval.summary_values)
-            .enumerate()
-        {
-            let Some(op) = op else { continue };
-            let Some(val) = val else { continue };
-            let x0 = summary_bar.x + edges[col_idx] - vis_sx;
-            let w = edges[col_idx + 1] - edges[col_idx];
-            let cell = Rect::new(x0, summary_bar.y, w, summary_bar.h);
-            if cell.right() < summary_bar.x || cell.x > summary_bar.right() {
-                continue;
-            }
-            let sclip = cell.intersect(summary_bar);
-            let prefix = summary_short_label(*op);
-            let size = app.fonts.ui_small;
-            let prefix_label = format!("{prefix} ");
-            let pw = frame.measure(FontKind::Ui, size, &prefix_label);
-            let vw = frame.measure(FontKind::Mono, size, val);
-            let baseline = ui_baseline(app, cell, size);
-            let total_tw = pw + vw;
-            let room = (w - PAD_X * 2.0).max(0.0);
-            if total_tw <= room + 0.5 {
-                let start_x = match aligns[col_idx] {
-                    ColAlign::Right => (cell.right() - PAD_X - total_tw).max(cell.x + PAD_X),
-                    ColAlign::Center => (cell.x + (cell.w - total_tw) / 2.0).max(cell.x + PAD_X),
-                    ColAlign::Left => cell.x + PAD_X,
-                };
-                frame.text(
-                    FontKind::Ui,
-                    size,
-                    start_x,
-                    baseline,
-                    &prefix_label,
-                    p.text_dim,
-                    sclip,
-                );
-                frame.text(
-                    FontKind::Mono,
-                    size,
-                    start_x + pw,
-                    baseline,
-                    val,
-                    p.text_muted,
-                    sclip,
-                );
-            } else {
-                let txt = format!("{prefix} {val}");
-                let fitted = ellipsize(frame, &txt, size, room);
-                let fw = frame.measure(FontKind::Ui, size, &fitted);
-                let x = match aligns[col_idx] {
-                    ColAlign::Right => (cell.right() - PAD_X - fw).max(cell.x + PAD_X),
-                    ColAlign::Center => (cell.x + (cell.w - fw) / 2.0).max(cell.x + PAD_X),
-                    ColAlign::Left => cell.x + PAD_X,
-                };
-                ui_text_small(frame, app, x, cell, &fitted, p.text_muted, sclip);
-            }
-        }
+        draw_table_summary_bar(app, frame, eval, summary_bar, &edges, &aligns, vis_sx);
     }
 
     draw_vertical_scrollbar(app, frame, table_body, sy, max_y as f32);
@@ -381,6 +230,209 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
         let look = app.scrollbar_look(area, owner, sx, thumb.map(|_| table_body));
         if let Some(thumb) = thumb {
             crate::view::draw_thumb(frame, &app.palette, thumb, look);
+        }
+    }
+}
+
+struct TableHeaderSpec<'a> {
+    header: Rect,
+    table_body: Rect,
+    edges: &'a [f32],
+    aligns: &'a [ColAlign],
+    vis_sx: f32,
+}
+
+struct TableHeaderOut {
+    hits: Vec<(Rect, Target)>,
+    header_hits: Vec<(Rect, usize)>,
+    resize_seams: Vec<(Rect, Target)>,
+}
+
+fn draw_table_header(
+    app: &App,
+    frame: &mut Frame<'_>,
+    eval: &EvaluatedView,
+    spec: &TableHeaderSpec<'_>,
+) -> TableHeaderOut {
+    let p = &app.palette;
+    let header = spec.header;
+    let table_body = spec.table_body;
+    frame.rect_clipped(header, p.group_bg, 0.0, header);
+    let sort_rule = eval.active_sort.first();
+    let mut out = TableHeaderOut {
+        hits: Vec::with_capacity(eval.columns.len()),
+        header_hits: Vec::with_capacity(eval.columns.len()),
+        resize_seams: Vec::with_capacity(eval.columns.len()),
+    };
+    for (col_idx, col) in eval.columns.iter().enumerate() {
+        let x0 = header.x + spec.edges[col_idx] - spec.vis_sx;
+        let w = spec.edges[col_idx + 1] - spec.edges[col_idx];
+        let cell = Rect::new(x0, header.y, w, header.h);
+        if cell.right() < header.x || cell.x > header.right() {
+            continue;
+        }
+        let hclip = cell.intersect(header);
+        let hovered = matches!(
+            app.pointer.hover,
+            Hover::Base(Target::ColumnHeader(c)) if c == col_idx
+        );
+        if hovered {
+            frame.rect_clipped(cell, p.hover_fill(), 0.0, hclip);
+        }
+        let sorted = sort_rule.filter(|s| {
+            plinth_preview::base::PropRef::parse(&s.property).canonical_key() == col.key
+        });
+        let arrow_w = if sorted.is_some() { 12.0 } else { 0.0 };
+        let room = (w - PAD_X * 2.0 - arrow_w).max(0.0);
+        let label = ellipsize(frame, &col.label, app.fonts.ui_small, room);
+        let tw = frame.measure(FontKind::Ui, app.fonts.ui_small, &label);
+        let label_x = match spec.aligns[col_idx] {
+            ColAlign::Right => (cell.right() - PAD_X - arrow_w - tw).max(cell.x + PAD_X),
+            ColAlign::Center => (cell.x + (cell.w - tw - arrow_w) / 2.0).max(cell.x + PAD_X),
+            ColAlign::Left => cell.x + PAD_X,
+        };
+        let label_color = if sorted.is_some() {
+            p.accent
+        } else if hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        let end_x = ui_text_small(frame, app, label_x, cell, &label, label_color, hclip);
+        if let Some(rule) = sorted {
+            let cy = cell.y + cell.h / 2.0;
+            let ax = if spec.aligns[col_idx] == ColAlign::Right {
+                cell.right() - PAD_X - 3.0
+            } else {
+                (end_x + 6.0).min(cell.right() - 8.0)
+            };
+            let up = rule.direction == plinth_preview::base::SortDir::Asc;
+            let strokes = if up {
+                [
+                    Stroke::Line(ax, cy + 3.5, ax, cy - 3.5),
+                    Stroke::Line(ax - 2.8, cy - 0.7, ax, cy - 3.5),
+                    Stroke::Line(ax + 2.8, cy - 0.7, ax, cy - 3.5),
+                ]
+            } else {
+                [
+                    Stroke::Line(ax, cy - 3.5, ax, cy + 3.5),
+                    Stroke::Line(ax - 2.8, cy + 0.7, ax, cy + 3.5),
+                    Stroke::Line(ax + 2.8, cy + 0.7, ax, cy + 3.5),
+                ]
+            };
+            frame.stroke(&strokes, 1.2, p.accent, hclip);
+        }
+        let dragging_col = app
+            .preview
+            .base
+            .col_width_preview
+            .is_some_and(|(c, _)| c == col_idx);
+        let resizing = dragging_col
+            || matches!(
+                app.pointer.hover,
+                Hover::Base(Target::ColumnResize(c)) if c == col_idx
+            );
+        let div_color = if resizing { p.accent } else { p.separator };
+        frame.rect_clipped(
+            Rect::new(cell.right() - 1.0, header.y + 5.0, 1.0, header.h - 10.0),
+            div_color,
+            0.0,
+            header,
+        );
+        if dragging_col {
+            frame.rect_clipped(
+                Rect::new(cell.right() - 1.0, table_body.y, 1.0, table_body.h),
+                p.accent.alpha(if p.dark { 0.45 } else { 0.35 }),
+                0.0,
+                table_body,
+            );
+        }
+        out.hits.push((hclip, Target::ColumnHeader(col_idx)));
+        out.header_hits.push((hclip, col_idx));
+        let seam = Rect::new(cell.right() - 3.0, header.y, 6.0, header.h).intersect(header);
+        if seam.w > 0.0 && cell.right() >= header.x + 16.0 {
+            out.resize_seams.push((seam, Target::ColumnResize(col_idx)));
+        }
+    }
+    frame.rect(
+        Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
+        p.separator,
+    );
+    out
+}
+
+fn draw_table_summary_bar(
+    app: &App,
+    frame: &mut Frame<'_>,
+    eval: &EvaluatedView,
+    summary_bar: Rect,
+    edges: &[f32],
+    aligns: &[ColAlign],
+    vis_sx: f32,
+) {
+    let p = &app.palette;
+    frame.rect_clipped(summary_bar, p.group_bg, 0.0, summary_bar);
+    frame.rect(
+        Rect::new(summary_bar.x, summary_bar.y, summary_bar.w, 1.0),
+        p.separator,
+    );
+    for (col_idx, (op, val)) in eval
+        .summary_ops
+        .iter()
+        .zip(&eval.summary_values)
+        .enumerate()
+    {
+        let Some(op) = op else { continue };
+        let Some(val) = val else { continue };
+        let x0 = summary_bar.x + edges[col_idx] - vis_sx;
+        let w = edges[col_idx + 1] - edges[col_idx];
+        let cell = Rect::new(x0, summary_bar.y, w, summary_bar.h);
+        if cell.right() < summary_bar.x || cell.x > summary_bar.right() {
+            continue;
+        }
+        let sclip = cell.intersect(summary_bar);
+        let prefix = summary_short_label(*op);
+        let size = app.fonts.ui_small;
+        let prefix_label = format!("{prefix} ");
+        let pw = frame.measure(FontKind::Ui, size, &prefix_label);
+        let vw = frame.measure(FontKind::Mono, size, val);
+        let baseline = ui_baseline(app, cell, size);
+        let total_tw = pw + vw;
+        let room = (w - PAD_X * 2.0).max(0.0);
+        if total_tw <= room + 0.5 {
+            let start_x = match aligns[col_idx] {
+                ColAlign::Right => (cell.right() - PAD_X - total_tw).max(cell.x + PAD_X),
+                ColAlign::Center => (cell.x + (cell.w - total_tw) / 2.0).max(cell.x + PAD_X),
+                ColAlign::Left => cell.x + PAD_X,
+            };
+            frame.text(
+                FontKind::Ui,
+                size,
+                start_x,
+                baseline,
+                &prefix_label,
+                p.text_dim,
+                sclip,
+            );
+            frame.text(
+                FontKind::Mono,
+                size,
+                start_x + pw,
+                baseline,
+                val,
+                p.text_muted,
+                sclip,
+            );
+        } else {
+            let txt = format!("{prefix} {val}");
+            let fitted = ellipsize(frame, &txt, size, room);
+            let fw = frame.measure(FontKind::Ui, size, &fitted);
+            let x = match aligns[col_idx] {
+                ColAlign::Right => (cell.right() - PAD_X - fw).max(cell.x + PAD_X),
+                ColAlign::Center => (cell.x + (cell.w - fw) / 2.0).max(cell.x + PAD_X),
+                ColAlign::Left => cell.x + PAD_X,
+            };
+            ui_text_small(frame, app, x, cell, &fitted, p.text_muted, sclip);
         }
     }
 }
