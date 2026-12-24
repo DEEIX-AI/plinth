@@ -274,6 +274,10 @@ impl Presenter {
     /// # Panics
     ///
     /// `IOSurfaceCreate` 失败，或基址不满足 `u32` 对齐要求时 panic（正常情况不会发生）。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub(crate) fn frame(
         &mut self,
         timed: bool,

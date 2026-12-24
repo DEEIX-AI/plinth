@@ -223,6 +223,10 @@ pub fn preserve_single_line_list_prefix(
     clippy::too_many_arguments,
     reason = "legacy signature with many parameters; group semantically or convert to a method later"
 )]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn plan_copy(
     rope: &Rope,
     selection: Selection,
@@ -434,6 +438,10 @@ pub fn plan_paste_list(selection: Selection, spot: &PasteSpot, content: &str) ->
 }
 
 /// 规划在正文中粘贴剪贴板 HTML 时的 Markdown 转换与块级分隔。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn plan_paste_html(
     spot: &PasteSpot,
     html: &str,
@@ -445,6 +453,10 @@ pub fn plan_paste_html(
 
 /// Plan pasting clipboard HTML, including stripping residual leading whitespace on blank continuation
 /// lines before block/list inserts.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn plan_paste_html_action(
     spot: &PasteSpot,
     html: &str,

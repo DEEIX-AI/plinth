@@ -297,6 +297,10 @@ pub(crate) fn unblend(on_black: u32, on_white: u32) -> u32 {
 
 /// 返回所在象限对应的圆角半径；`radii` 依次是左上、右上、右下、左下。
 #[inline(always)]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 fn corner_radius(radii: [f32; 4], left: bool, top: bool) -> f32 {
     match (left, top) {
         (true, true) => radii[0],

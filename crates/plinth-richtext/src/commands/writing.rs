@@ -574,6 +574,10 @@ pub fn plan_insert_table(rope: &Rope, selection: Selection, crlf: bool) -> EditP
 }
 
 /// 规划插入链接或图片标记（若 `clipboard_url` 是有效网址则自动填入）。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn plan_insert_link(
     rope: &Rope,
     selection: Selection,
@@ -701,6 +705,10 @@ fn plan_clear_formatting(rope: &Rope, selection: Selection, crlf: bool) -> Optio
     ))
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 fn plan_insert_paragraph(
     rope: &Rope,
     selection: Selection,
@@ -878,6 +886,10 @@ pub fn inline_link_active(segments: &[(String, Range<usize>)]) -> bool {
 }
 
 /// 直接在触发词所在行规划替换，避免先删触发词再读一次已更改的文档。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn plan_snippet(
     rope: &Rope,
     trigger: Range<usize>,

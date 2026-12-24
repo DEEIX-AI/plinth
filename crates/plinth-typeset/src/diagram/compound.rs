@@ -33,6 +33,10 @@ fn axes(r: Rect, vertical: bool) -> Rect {
 
 impl Frame {
     /// 从外框到成员边缘寻找离期望接点最近的空列。正面被挡住时从侧边接入。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     fn lane(
         &self,
         r: Rect,

@@ -514,6 +514,10 @@ pub fn drop_changes(
 
 /// 按 `pick`（参数是改动的键和两侧的行区间）逐段应用 `new` 相对 `old` 的改动；没有改动的行
 /// 在 `keep_new` 为真时取 `new` 中的写法，否则取 `old` 中的。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 fn rebuild(
     old: &str,
     new: &str,

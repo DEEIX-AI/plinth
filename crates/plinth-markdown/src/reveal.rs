@@ -48,6 +48,10 @@ pub fn reveal_blocks(
 }
 
 /// Variant of `reveal_blocks` that optionally preserves ordinary single newlines as visible breaks.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn reveal_blocks_with_line_breaks(
     text: &str,
     caret: Option<usize>,
@@ -77,6 +81,10 @@ pub fn reveal_blocks_with_options(
 
 /// [`reveal_blocks_with_options`] 的引用前缀显露控制版本；Callout 内部传入 `reveal_quote = false`，
 /// 避免光标位于行首时弹出原始 `>`。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn reveal_blocks_with_quote_reveal(
     text: &str,
     caret: Option<usize>,
@@ -464,6 +472,10 @@ impl Lines {
         clippy::too_many_arguments,
         reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     fn reveal_blocks(
         &self,
         text: &str,
@@ -645,6 +657,10 @@ impl Lines {
         clippy::too_many_arguments,
         reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     fn split_new_list_blocks(
         &self,
         text: &str,
@@ -746,6 +762,10 @@ impl Lines {
     #[allow(
         clippy::too_many_arguments,
         reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
     )]
     fn reveal_slice(
         &self,
@@ -1008,6 +1028,10 @@ impl Out<'_> {
     #[allow(
         clippy::too_many_arguments,
         reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
     )]
     fn gap(
         &mut self,

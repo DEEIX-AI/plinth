@@ -341,6 +341,10 @@ pub fn plan_leave_table(rope: &Rope, leaf: &LiveLeaf, crlf: bool) -> Option<Ente
 /// 规划在文档末尾非正文块（代码块、表格、分隔线等）之后按 ↓ 时另起一段。
 ///
 /// 文档为空或已以换行符结束时返回 `None`（光标可直接移到末尾空行）。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn plan_append_paragraph(
     rope: &Rope,
     end_prose: Option<bool>,
@@ -1378,6 +1382,10 @@ struct GapEdge {
     pos: usize,
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 fn gap_edge(
     rope: &Rope,
     parsed: &Markdown,

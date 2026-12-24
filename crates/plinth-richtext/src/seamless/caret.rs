@@ -99,6 +99,10 @@ impl<D: Copy + Eq> SeamlessState<D> {
 }
 
 /// 纯净写作模式下按左/右方向键（加 `Shift` 扩选）移动光标：一键跨越隐藏定界符与前缀，单步越过公式与图片。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn plan_horizontal_move(
     bridge: &SourceBridge<'_>,
     laid: Option<&Laid>,

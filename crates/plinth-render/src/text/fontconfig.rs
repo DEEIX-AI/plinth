@@ -99,6 +99,10 @@ mod linux {
         current().is_some()
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub(crate) fn lookup(family: &str, bold: bool, italic: bool) -> Option<Match> {
         let family = family.trim();
         if family.is_empty() {
@@ -234,6 +238,10 @@ mod linux {
         fa + (fb - fa) * (w - a) / (b - a)
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     fn request<'a>(
         config: &'a Fontconfig,
         family: &str,
@@ -608,6 +616,10 @@ mod stub {
         false
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub(crate) fn lookup(_family: &str, _bold: bool, _italic: bool) -> Option<Match> {
         None
     }

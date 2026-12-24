@@ -66,6 +66,10 @@ pub fn plan_fenced_enter(
 ///
 /// 返回 `None` 表示选区不在该围栏块内；`Some(None)` 表示按键消费但无需改动文本（如在围栏行
 /// 上或无缩进可减）；`Some(Some(plan))` 表示应应用的原子替换方案。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn plan_fenced_indent(
     rope: &Rope,
     fenced: &Fenced,

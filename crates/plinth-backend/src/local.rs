@@ -152,6 +152,10 @@ pub fn scratch_file() -> std::io::Result<std::fs::File> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 fn temporary_file(
     dir: &Path,
     name: &str,

@@ -59,6 +59,10 @@ const DEVICES: [&str; 22] = [
 /// 本机与远端之间复制时换算 Windows 路径中的一段名字 `segment`：从远端到本机时还原为远端的
 /// 原名，再改写成本机可用的名字（[`windows_name`]）；从本机到远端时转义（[`encode`]）。两侧
 /// 相同，或 `segment` 不是转义的结果时返回 `None`。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub(crate) fn carry(segment: &str, from_remote: bool, to_remote: bool) -> Option<String> {
     match (from_remote, to_remote) {
         (true, false) => Some(windows_name(&decode(segment)?)),

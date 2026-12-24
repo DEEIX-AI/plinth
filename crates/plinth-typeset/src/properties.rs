@@ -976,6 +976,10 @@ pub(super) fn draw_pastel_chip(
 }
 
 /// Borderless native Plinth switch matching `controls::switch`, with optional UI boolean label.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub(super) fn draw_toggle_switch(
     cx: &mut Cx<'_, '_>,
     (x, cy): (f32, f32),

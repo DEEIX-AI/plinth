@@ -70,6 +70,10 @@ pub(crate) struct FaceMatch {
 
 /// 按字族名和粗体、斜体查找字体文件；字族不存在时返回 `None`。
 #[cfg(target_os = "macos")]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub(crate) fn resolve_face(family: &str, bold: bool, italic: bool) -> Option<FaceMatch> {
     macos::resolve_face(family, bold, italic)
         .or_else(|| super::font_list::find_family(family).map(|found| FaceMatch::of(found.file)))
@@ -80,6 +84,10 @@ pub(crate) fn resolve_face(family: &str, bold: bool, italic: bool) -> Option<Fac
 /// Linux 上优先通过 libfontconfig 查询；无 fontconfig 时尝试「字族 Bold Italic」等文件名。
 /// 返回的实际样式读取自打开的字体文件。
 #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub(crate) fn resolve_face(family: &str, bold: bool, italic: bool) -> Option<FaceMatch> {
     if let Some(found) = super::fontconfig::lookup(family, bold, italic) {
         return Some(FaceMatch::of(found.file));
@@ -100,6 +108,10 @@ pub(crate) fn resolve_face(family: &str, bold: bool, italic: bool) -> Option<Fac
 }
 
 #[cfg(target_arch = "wasm32")]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub(crate) fn resolve_face(_family: &str, _bold: bool, _italic: bool) -> Option<FaceMatch> {
     None
 }
@@ -355,6 +367,10 @@ mod macos {
     /// 在字族存在的前提下，按粗体、斜体请求变体；字族不存在时返回 `None`。
     ///
     /// 同时要求粗体和斜体而找不到时，依次退为只要粗体、只要斜体。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub(super) fn resolve_face(family: &str, bold: bool, italic: bool) -> Option<FaceMatch> {
         let matched = lookup(family)?;
         // SAFETY: `matched` 是 `lookup` 返回的有效描述符，调用期间保持存活；矩阵参数传 null

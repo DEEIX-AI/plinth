@@ -162,6 +162,10 @@ pub fn extract_atx_headings(rope: &Rope) -> Vec<(u8, String, String)> {
 }
 
 /// 规划代码块语言候选提交的原子替换方案（包括补全后自动折入正文首行）。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn plan_accept_code_language(
     rope: &Rope,
     start_char: usize,
@@ -222,6 +226,10 @@ pub fn plan_accept_code_language(
 }
 
 /// 规划 Callout 提示块类型修改或转为普通引用的原子替换方案。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn plan_accept_callout(
     rope: &Rope,
     start_char: usize,

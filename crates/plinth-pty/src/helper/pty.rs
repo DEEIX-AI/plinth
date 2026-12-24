@@ -87,6 +87,10 @@ fn set_utf8(fd: RawFd) -> io::Result<()> {
 }
 
 /// 设置描述符的 close-on-exec 标志和非阻塞标志。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 fn set_flags(fd: RawFd, cloexec: bool, nonblock: bool) -> io::Result<()> {
     // SAFETY: `fd` 是调用方传入的、已经打开的伪终端描述符，`fcntl` 只读写它的标志位，
     // 不访问其他内存。

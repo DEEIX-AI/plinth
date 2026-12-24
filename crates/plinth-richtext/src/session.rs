@@ -411,6 +411,10 @@ impl<D: Copy + Eq> LiveState<D> {
     }
 
     /// 重排前检查是否需要保持该光标在屏幕上的位置不动，同时消费掉单次点击标记。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn allow_caret_anchor(
         &mut self,
         caret: usize,
@@ -501,6 +505,10 @@ impl<D: Copy + Eq> LiveState<D> {
     }
 
     /// 编程改写源码（任务框勾选、图片缩放）后保持原有编辑态并同步光标跟踪。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn sync_after_programmatic_edit(
         &mut self,
         was_editing: bool,
@@ -621,6 +629,10 @@ pub enum ScrollFollow {
 }
 
 /// 计算光标位置 `(y, h)` 在当前视口 `(scroll, view)` 下的纵向跟随目标。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn follow_caret_scroll(
     y: f32,
     h: f32,
@@ -956,6 +968,10 @@ pub fn vertical_move_target(
 }
 
 /// 计算水平方向（←/→）跨越隐藏标记与分隔行时的目标字符偏移；落在普通可见文字时返回 `None`。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn horizontal_move_target(
     bridge: &SourceBridge<'_>,
     laid: Option<&Laid>,
@@ -1028,6 +1044,10 @@ pub fn settle_caret_target(
 #[allow(
     clippy::too_many_arguments,
     reason = "legacy signature with many parameters; group semantically or convert to a method later"
+)]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
 )]
 pub fn line_edge_target(
     rope: &Rope,
@@ -1119,6 +1139,10 @@ pub fn is_folded_trailing_syntax_range(
 /// 解析竖直导航结果（含首末行边界回退），返回 `(target_char, upstream_line_end)`。
 ///
 /// 在首行继续向上（`moved == None && !down`）时通过 [`visible_position`] 越过首行隐藏块前缀。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn resolve_vertical_position(
     rope: &Rope,
     parsed: Option<&Markdown>,

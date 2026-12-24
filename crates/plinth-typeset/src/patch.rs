@@ -580,6 +580,10 @@ impl Cx<'_, '_> {
         clippy::too_many_arguments,
         reason = "legacy signature with many parameters; group semantically or convert to a method later"
     )]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     fn patch_table(
         &mut self,
         laid: &mut LaidBlock,

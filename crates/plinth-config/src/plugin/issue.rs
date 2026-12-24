@@ -223,6 +223,10 @@ impl Report {
 
     /// 记下位于 `steps`（从清单顶层起）的问题。位于某个贡献条目或顶层 `requires` 的一项之内时
     /// 按条目报告。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn path(&mut self, root: &Json, steps: Vec<Step>, key: bool, reason: Reason, error: bool) {
         if let [
             Step::Key(top),

@@ -126,6 +126,10 @@ fn clamp_char_boundary(text: &str, mut at: usize) -> usize {
 }
 
 /// 顶层块是否属于「点击不展开源码，改由源码抽屉编辑」的非正文类型。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub(super) fn is_source_drawer_block(
     block: &Block,
     mermaid_enabled: bool,

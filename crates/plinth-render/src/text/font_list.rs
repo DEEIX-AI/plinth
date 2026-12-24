@@ -751,6 +751,10 @@ fn is_rejected_font_path(path: &std::path::Path) -> bool {
 /// 判断字族是否适合列在字体选择目录中：要求至少覆盖基础拉丁或汉字字形，
 /// 並排除 Emoji、盲文、符号/装饰图标字体与底层兜底字体。
 #[cfg(any(not(target_arch = "wasm32"), test))]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 fn is_catalog_text_font(name: &str, latin: bool, cjk: bool) -> bool {
     (latin || cjk) && !is_rejected_catalog_name(name)
 }
