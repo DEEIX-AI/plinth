@@ -268,7 +268,8 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
     shoot(&mut app, "catalog-list");
     manage_click(&mut app, Preview(1));
     let dialog = app.overlays.form_dialog.as_ref().unwrap();
-    let FormKind::Extension(preview) = &dialog.kind else {
+    let FormKind::Desktop(crate::app::dialog::DesktopForm::Extension(preview)) = &dialog.kind
+    else {
         panic!("expected preview")
     };
     assert_eq!(preview.release.name, "Français");

@@ -59,7 +59,10 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     frame.rounded(card, p.editor_bg, p.popup_radius);
 
     #[cfg(not(target_arch = "wasm32"))]
-    let mut header_hits = if let crate::app::dialog::FormKind::Extension(preview) = &dialog.kind {
+    let mut header_hits = if let crate::app::dialog::FormKind::Desktop(
+        crate::app::dialog::DesktopForm::Extension(preview),
+    ) = &dialog.kind
+    {
         extension::draw(app, frame, layout, preview)
     } else {
         render_dialog_header(app, frame, layout.header, &view.title)

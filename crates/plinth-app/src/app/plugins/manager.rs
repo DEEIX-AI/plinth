@@ -34,7 +34,9 @@ impl App {
                         .map(|e| e.version.clone());
                     let preview = crate::app::dialog::ExtensionPreview::new(release, installed);
                     self.show_form_dialog(
-                        FormKind::Extension(Box::new(preview)),
+                        FormKind::Desktop(crate::app::dialog::DesktopForm::Extension(Box::new(
+                            preview,
+                        ))),
                         TextField::default(),
                         DialogPart::Close,
                     );
@@ -258,7 +260,7 @@ impl App {
                 folder: index == 1,
             }),
             2 if !crate::extensions::RESOURCES_ONLY => self.show_form_dialog(
-                FormKind::PluginRepository(target),
+                FormKind::Desktop(crate::app::dialog::DesktopForm::PluginRepository(target)),
                 TextField::with_text("", false),
                 DialogPart::Branch,
             ),
