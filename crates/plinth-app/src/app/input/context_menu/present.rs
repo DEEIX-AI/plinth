@@ -647,13 +647,15 @@ impl App {
                     return;
                 };
                 let editable = doc.readonly_reason().is_none();
-                let selected = !doc.selection.is_empty();
                 let is_markdown = doc.preview_kind() == Some(PreviewKind::Markdown);
                 let bookmarked = doc
                     .bookmarks()
                     .lines()
                     .contains(&doc.text().line_of(doc.selection.head));
-                let mut menu = editor_menu(editable, selected, bookmarked);
+                let mut menu = editor_menu(EditorMenuState {
+                    editable,
+                    bookmarked,
+                });
                 self.prepend_spell_entries(editable, &mut menu);
                 if is_markdown {
                     menu.push(MenuEntry::Submenu(
@@ -829,9 +831,16 @@ impl App {
                 let running = tab.ended.is_none() && !self.terminal.crashed;
                 let block = block.and_then(|id| {
                     let b = tab.blocks.iter().find(|b| b.id == id)?;
-                    Some((!b.text.is_empty(), self.terminal_can_rerun(id)))
+                    Some(TerminalBlockMenu {
+                        has_command: !b.text.is_empty(),
+                        can_rerun: self.terminal_can_rerun(id),
+                    })
                 });
-                terminal_menu(tab.selection_range().is_some(), running, block)
+                terminal_menu(TerminalMenuState {
+                    selected: tab.selection_range().is_some(),
+                    running,
+                    block,
+                })
             }
             &MenuTarget::Diff(id, right) => {
                 if self.editor.active().map(|d| d.id) != Some(id) {
@@ -859,15 +868,15 @@ impl App {
                 let relative = path.is_some_and(|p| self.relative_path(p).is_some());
                 let doc = &docs[index];
                 let pinned = doc.is_pinned();
-                let mut menu = tab_menu(
+                let mut menu = tab_menu(TabMenuState {
                     span,
-                    selected_ids.len(),
-                    docs.len(),
-                    path.is_some(),
-                    relative,
-                    docs.iter().any(|d| !d.is_dirty() && !d.is_pinned()),
+                    selected: selected_ids.len(),
+                    count: docs.len(),
+                    has_path: path.is_some(),
+                    in_workspace: relative,
+                    any_saved: docs.iter().any(|d| !d.is_dirty() && !d.is_pinned()),
                     pinned,
-                );
+                });
                 let closable_other = docs
                     .iter()
                     .any(|d| !d.is_pinned() && !selected_ids.contains(&d.id));
@@ -950,15 +959,26 @@ impl App {
             }
             MenuTarget::ReadOnly(id) => {
                 let own = self.editor.document(*id).is_some_and(|doc| doc.is_locked());
-                read_only_menu(own, self.editor.all_locked())
+                read_only_menu(ReadOnlyMenuState {
+                    own,
+                    all: self.editor.all_locked(),
+                })
             }
             &MenuTarget::Shortcut(action) => {
                 let has_keys = !self.current_keys(action).is_empty();
-                shortcut_menu(has_keys, self.shortcut_customized(action))
+                shortcut_menu(ShortcutMenuState {
+                    has_keys,
+                    customized: self.shortcut_customized(action),
+                })
             }
-            MenuTarget::SearchResult(_, m, ..) => {
-                search_result_menu(m.is_none(), self.panels.global.replace_open)
-            }
+            MenuTarget::SearchResult(_, m, ..) => search_result_menu(
+                if m.is_none() {
+                    SearchResultRowKind::File
+                } else {
+                    SearchResultRowKind::Match
+                },
+                self.panels.global.replace_open,
+            ),
             MenuTarget::TreeTools => self.tree_tools_menu(),
             MenuTarget::SidebarNew => vec![
                 MenuEntry::Item(MenuCommand::DesktopAction(Action::NewFile), true),
