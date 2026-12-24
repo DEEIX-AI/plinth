@@ -432,11 +432,13 @@ fn draw_content(
                 let c = draw_inline_text_box(
                     app,
                     frame,
-                    *field,
-                    *field_rect,
-                    value,
-                    placeholder,
-                    *is_custom,
+                    InlineTextBox {
+                        field: *field,
+                        rect: *field_rect,
+                        value,
+                        placeholder,
+                        is_custom: *is_custom,
+                    },
                     clip,
                     occluder,
                 );
@@ -475,11 +477,13 @@ fn draw_content(
                 let c = draw_inline_text_box(
                     app,
                     frame,
-                    *field,
-                    *field_rect,
-                    value,
-                    placeholder,
-                    *is_custom,
+                    InlineTextBox {
+                        field: *field,
+                        rect: *field_rect,
+                        value,
+                        placeholder,
+                        is_custom: *is_custom,
+                    },
                     clip,
                     occluder,
                 );
@@ -796,21 +800,28 @@ fn draw_two_line_label(
     );
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
+struct InlineTextBox<'a> {
+    field: crate::app::settings::theme_studio::ThemeStudioField,
+    rect: Rect,
+    value: &'a str,
+    placeholder: &'a str,
+    is_custom: bool,
+}
+
 fn draw_inline_text_box(
     app: &mut App,
     frame: &mut Frame<'_>,
-    field: crate::app::settings::theme_studio::ThemeStudioField,
-    field_rect: Rect,
-    value: &str,
-    placeholder: &str,
-    is_custom: bool,
+    input: InlineTextBox<'_>,
     clip: Rect,
     occluder: Option<Rect>,
 ) -> Option<Rect> {
+    let InlineTextBox {
+        field,
+        rect: field_rect,
+        value,
+        placeholder,
+        is_custom,
+    } = input;
     let p = &app.palette.clone();
     let editing_this = app
         .settings

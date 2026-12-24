@@ -157,7 +157,14 @@ fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout, nav: 
             };
             let full = Rect::new(row.x, row.y, row.w, layout.nav_row_height);
             frame.with_opacity(opacity, |frame| {
-                draw_nav_row(app, frame, layout, page, row, full, nav, clip);
+                draw_nav_row(
+                    app,
+                    frame,
+                    layout,
+                    page,
+                    NavRowRects { row, full, clip },
+                    nav,
+                );
             });
         }
         let mut guide: Option<(SettingsPage, f32, f32, f32)> = None;
@@ -249,21 +256,22 @@ fn draw_beta_badge(
     );
 }
 
+struct NavRowRects {
+    row: Rect,
+    full: Rect,
+    clip: Rect,
+}
+
 /// 绘制分类栏中的一项：`row` 是该项当前占的区域（底色），`full` 是整行高度的区域（折叠箭头、文字）。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
 fn draw_nav_row(
     app: &App,
     frame: &mut Frame<'_>,
     layout: &SettingsLayout,
     page: SettingsPage,
-    row: Rect,
-    full: Rect,
+    rects: NavRowRects,
     nav: &SettingsNavStyle,
-    clip: Rect,
 ) {
+    let NavRowRects { row, full, clip } = rects;
     let p = nav.palette;
     let collapsible = layout.collapsible_pages.contains(&page);
     let expanded = !layout.searching && app.settings.is_nav_expanded(page) && collapsible;

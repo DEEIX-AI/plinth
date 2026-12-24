@@ -157,7 +157,18 @@ fn draw_list(
         }
 
         draw_name(app, frame, top, action, note, left_limit, list);
-        draw_capsule(app, frame, capsule, row, active_edit, hovered, list, parts);
+        draw_capsule(
+            app,
+            frame,
+            capsule,
+            CapsuleState {
+                row,
+                edit: active_edit,
+                row_hovered: hovered,
+            },
+            list,
+            parts,
+        );
 
         if let Some(edit) = active_edit
             && edit.pending.is_some()
@@ -243,21 +254,26 @@ fn draw_name(
     }
 }
 
+struct CapsuleState<'a> {
+    row: &'a crate::keymap::Row,
+    edit: Option<&'a crate::app::KeyEdit>,
+    row_hovered: bool,
+}
+
 /// 绘制右侧等宽快捷键胶囊（正常已绑定 / 未设置 / 正在录制 / 等待确认）。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
 fn draw_capsule(
     app: &App,
     frame: &mut Frame<'_>,
     capsule: Rect,
-    row: &crate::keymap::Row,
-    edit: Option<&crate::app::KeyEdit>,
-    row_hovered: bool,
+    state: CapsuleState<'_>,
     clip: Rect,
     parts: &mut Vec<(Rect, SettingsPart)>,
 ) {
+    let CapsuleState {
+        row,
+        edit,
+        row_hovered,
+    } = state;
     let p = &app.palette;
     let size = app.fonts.ui_small;
     let r = KEYS_CAPSULE_RADIUS;

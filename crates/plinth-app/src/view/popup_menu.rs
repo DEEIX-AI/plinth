@@ -165,11 +165,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             app,
             frame,
             level,
-            l + 1 == level_count,
-            workspace,
-            lang_menu,
-            entries,
-            search,
+            LevelOptions {
+                topmost: l + 1 == level_count,
+                workspace,
+                lang_menu,
+                entries,
+                search,
+            },
         );
         level.hits = hits;
     }
@@ -788,25 +790,28 @@ fn checked_offset(rows: &[PopupRow]) -> Option<f32> {
     None
 }
 
+struct LevelOptions<'a> {
+    topmost: bool,
+    workspace: bool,
+    lang_menu: bool,
+    entries: &'a [MenuEntry],
+    search: Option<(&'a str, &'a str)>,
+}
+
 /// 使用 [`crate::ui`] 声明式布局绘制一级菜单：卡片、可见行切片、悬停底色、勾、文字、快捷键和子菜单箭头。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
 fn draw_level(
     app: &App,
     frame: &mut Frame<'_>,
     level: &PopupLevel,
-    topmost: bool,
-    workspace: bool,
-    lang_menu: bool,
-    entries: &[MenuEntry],
-    search: Option<(&str, &str)>,
+    options: LevelOptions<'_>,
 ) -> HitMap<PopupHit> {
+    let LevelOptions {
+        topmost,
+        workspace,
+        lang_menu,
+        entries,
+        search,
+    } = options;
     let p = &app.palette;
     let theme = p.cpui_theme();
     let ctx = app.ui_ctx(theme);
