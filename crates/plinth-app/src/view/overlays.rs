@@ -720,7 +720,18 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
                 draw_pick_row(app, frame, row, i, clip);
                 let marked = app.palette_matched(title);
                 let at = (row.x + PICKER_TEXT_X, row);
-                let x = marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
+                let x = marked_label(
+                    frame,
+                    app,
+                    app.fonts.ui,
+                    at,
+                    MarkedText {
+                        text: title,
+                        marked: &marked,
+                    },
+                    p.text,
+                    clip,
+                );
                 let room = (row.right() - 14.0 - x - 8.0).max(0.0);
                 if room > 20.0 {
                     let sub = ellipsize(frame, &sub, app.fonts.ui_small, room);
@@ -760,7 +771,18 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
         let title = action.title();
         let marked = app.palette_matched(title);
         let at = (row.x + PICKER_TEXT_X, row);
-        let x = marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
+        let x = marked_label(
+            frame,
+            app,
+            app.fonts.ui,
+            at,
+            MarkedText {
+                text: title,
+                marked: &marked,
+            },
+            p.text,
+            clip,
+        );
         let room = (right - x - 8.0).max(0.0);
         if room > 20.0 {
             let english = ellipsize(frame, action.english(), app.fonts.ui_small, room);
@@ -770,7 +792,18 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
                 Vec::new()
             };
             let (at, size) = ((x + 8.0, row), app.fonts.ui_small);
-            marked_label(frame, app, size, at, &english, &marked, p.text_muted, clip);
+            marked_label(
+                frame,
+                app,
+                size,
+                at,
+                MarkedText {
+                    text: &english,
+                    marked: &marked,
+                },
+                p.text_muted,
+                clip,
+            );
         }
     }
 }
@@ -927,8 +960,10 @@ fn draw_folder_rows(
             app,
             app.fonts.ui,
             (x, title),
-            &shown,
-            &marks,
+            MarkedText {
+                text: &shown,
+                marked: &marks,
+            },
             p.text,
             clip,
         );
@@ -940,7 +975,18 @@ fn draw_folder_rows(
                 Vec::new()
             };
             let (at, size) = ((x, location), app.fonts.ui_small);
-            marked_label(frame, app, size, at, &shown, &marks, p.text_muted, clip);
+            marked_label(
+                frame,
+                app,
+                size,
+                at,
+                MarkedText {
+                    text: &shown,
+                    marked: &marks,
+                },
+                p.text_muted,
+                clip,
+            );
         }
     }
     hits

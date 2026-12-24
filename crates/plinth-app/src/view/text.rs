@@ -59,24 +59,27 @@ pub(in crate::view) fn label(
     frame.text(FontKind::Ui, size, x, baseline, text, color, clip)
 }
 
-/// 与 [`label`] 相同，但把 `marked` 中的字符（字符下标，升序）用强调色绘制。
+/// Text slice paired with ascending character indices to highlight.
+#[derive(Clone, Copy)]
+pub(in crate::view) struct MarkedText<'a> {
+    pub text: &'a str,
+    pub marked: &'a [usize],
+}
+
+/// 与 [`label`] 相同，但把 `marked.marked` 中的字符（字符下标，升序）用强调色绘制。
 ///
 /// 用于在快速打开和命令面板中标出查询命中的字符。文本按是否命中分成若干段依次绘制；界面
 /// 字体不做字距调整，段与段之间没有可见间隙。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
 pub(in crate::view) fn marked_label(
     frame: &mut Frame<'_>,
     app: &App,
     size: f32,
     (x, row): (f32, Rect),
-    text: &str,
-    marked: &[usize],
+    marked: MarkedText<'_>,
     color: Color,
     clip: Rect,
 ) -> f32 {
+    let MarkedText { text, marked } = marked;
     let accent = app.palette.accent;
     let (mut x, mut start, mut on) = (x, 0, false);
     for (i, (at, _)) in text.char_indices().enumerate() {

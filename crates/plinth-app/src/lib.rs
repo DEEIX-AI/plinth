@@ -54,7 +54,7 @@ mod update_feed;
 )]
 mod updates;
 #[cfg(target_arch = "wasm32")]
-pub use app::wasm_host::WebApp;
+pub use app::wasm_host::{WebApp, WebKeyDown};
 mod view;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod wayland;

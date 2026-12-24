@@ -3,7 +3,7 @@
 pub mod demo;
 
 #[cfg(target_arch = "wasm32")]
-use plinth_app::WebApp;
+use plinth_app::{WebApp, WebKeyDown};
 #[cfg(target_arch = "wasm32")]
 use plinth_render::WebFontRole;
 #[cfg(target_arch = "wasm32")]
@@ -161,8 +161,16 @@ impl PlinthWasm {
         meta: bool,
         repeat: bool,
     ) {
-        self.inner
-            .key_down(key, code, text, shift, ctrl, alt, meta, repeat);
+        self.inner.key_down(WebKeyDown {
+            key,
+            code,
+            text,
+            shift,
+            ctrl,
+            alt,
+            meta,
+            repeat,
+        });
     }
 
     /// 转发输入法提交文字。
