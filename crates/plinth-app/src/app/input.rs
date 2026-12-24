@@ -353,16 +353,8 @@ impl App {
     /// 坐标 `(x, y)` 是否落在右上角的提示、合并或冲突卡片上。
     pub(in crate::app) fn over_corner_card(&self, x: f32, y: f32) -> bool {
         self.hits.notice.at(x, y).is_some()
-            || self
-                .hits
-                .conflict_card
-                .as_ref()
-                .is_some_and(|(card, _)| card.contains(x, y))
-            || self
-                .hits
-                .deleted_card
-                .as_ref()
-                .is_some_and(|(card, _)| card.contains(x, y))
+            || self.hits.conflict_card.at(x, y).is_some()
+            || self.hits.deleted_card.at(x, y).is_some()
     }
 }
 

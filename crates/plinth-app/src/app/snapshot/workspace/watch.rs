@@ -119,9 +119,18 @@ fn conflicts_wait_for_the_user_to_pick_a_side() {
 
     // 当前标签显示冲突卡片；另一个标签只在提示条中列出。
     paint(&mut app);
-    let (card, buttons) = app.hits.conflict_card.clone().unwrap();
-    assert_eq!(buttons.len(), 4);
-    assert!(buttons.iter().all(|(b, _)| card.contains(b.x, b.y)));
+    use crate::app::hits::ConflictHit;
+    let card = app.hits.conflict_card.rect_of(&ConflictHit::Card).unwrap();
+    let actions = ConflictAction::ALL;
+    assert_eq!(actions.len(), 4);
+    assert!(actions.iter().all(|&action| {
+        let rect = app
+            .hits
+            .conflict_card
+            .rect_of(&ConflictHit::Action(action))
+            .unwrap();
+        card.contains(rect.x, rect.y)
+    }));
     assert!(card.right() <= app.layout.editor.right());
     let notice = app.notice.text.clone().unwrap_or_default();
     assert!(
@@ -143,8 +152,10 @@ fn conflicts_wait_for_the_user_to_pick_a_side() {
 
     // 比较：打开并排的差异标签，左边是磁盘版本，右边是自己的修改。
     let button = |app: &App, action: ConflictAction| {
-        let (_, buttons) = app.hits.conflict_card.clone().unwrap();
-        buttons.iter().find(|(_, a)| *a == action).unwrap().0
+        app.hits
+            .conflict_card
+            .rect_of(&ConflictHit::Action(action))
+            .unwrap()
     };
     let compare = button(&app, ConflictAction::Compare);
     app.on_mouse_move(compare.x + 4.0, compare.y + 4.0);
@@ -172,7 +183,7 @@ fn conflicts_wait_for_the_user_to_pick_a_side() {
     assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "theirs\n");
     assert!(!doc.is_dirty() && !doc.in_conflict());
     paint(&mut app);
-    assert!(app.hits.conflict_card.is_none());
+    assert!(app.hits.conflict_card.is_empty());
     app.run(Command::Undo);
     assert!(app.editor.active().unwrap().is_dirty());
 
@@ -423,12 +434,13 @@ fn external_delete_marks_tab_shows_banner_and_confirms_recreate() {
     assert!(!note.exists(), "manual save must confirm before recreating");
 
     paint(&mut app);
-    let (_, buttons) = app.hits.deleted_card.clone().unwrap();
-    let recreate = buttons
-        .iter()
-        .find(|(_, a)| *a == DeletedAction::Recreate)
-        .unwrap()
-        .0;
+    let recreate = app
+        .hits
+        .deleted_card
+        .rect_of(&crate::app::hits::DeletedHit::Action(
+            DeletedAction::Recreate,
+        ))
+        .unwrap();
     app.on_mouse_move(recreate.x + 4.0, recreate.y + 4.0);
     app.on_mouse_down(MouseButton::Left);
 
@@ -439,12 +451,11 @@ fn external_delete_marks_tab_shows_banner_and_confirms_recreate() {
     std::fs::remove_file(&note).unwrap();
     app.apply_changes(changes(&dir, &["nested/note.md"]));
     paint(&mut app);
-    let (_, buttons) = app.hits.deleted_card.clone().unwrap();
-    let close = buttons
-        .iter()
-        .find(|(_, a)| *a == DeletedAction::Close)
-        .unwrap()
-        .0;
+    let close = app
+        .hits
+        .deleted_card
+        .rect_of(&crate::app::hits::DeletedHit::Action(DeletedAction::Close))
+        .unwrap();
     app.on_mouse_move(close.x + 4.0, close.y + 4.0);
     app.on_mouse_down(MouseButton::Left);
     assert!(app.editor.documents.is_empty());

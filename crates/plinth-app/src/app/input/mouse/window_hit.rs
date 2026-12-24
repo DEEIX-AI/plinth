@@ -98,16 +98,10 @@ impl App {
         client.extend(self.hits.crumbs.iter().map(|(r, _)| *r));
         client.extend(self.hits.top_bar.rects());
         client.extend(self.hits.notice.rects());
+        client.extend(self.hits.conflict_card.rects());
+        client.extend(self.hits.deleted_card.rects());
         client.extend(self.hits.status.iter().map(|(r, _)| *r));
-        client.extend(
-            [
-                self.hits.conflict_card.as_ref().map(|(r, _)| *r),
-                self.hits.deleted_card.as_ref().map(|(r, _)| *r),
-                self.hits.tree_more,
-            ]
-            .into_iter()
-            .flatten(),
-        );
+        client.extend(self.hits.tree_more);
         if self.panels.sidebar.visible {
             client.push(l.splitter);
         }

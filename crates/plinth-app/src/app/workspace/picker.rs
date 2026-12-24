@@ -1113,7 +1113,7 @@ impl App {
             && self.settings.motion.is_none()
             && self.notice.text.is_none()
             && self.notice.leaving.is_none()
-            && self.hits.conflict_card.is_none()
+            && self.hits.conflict_card.is_empty()
             && !self.dragging()
     }
 }

@@ -31,6 +31,24 @@ pub(crate) enum NoticeHit {
     Button,
 }
 
+/// 冲突卡片声明式命中目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConflictHit {
+    /// 冲突卡片主体（拦截穿透点击）。
+    Card,
+    /// 冲突卡片操作按钮。
+    Action(ConflictAction),
+}
+
+/// 磁盘已删除提示卡片声明式命中目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeletedHit {
+    /// 已删除提示卡片主体（拦截穿透点击）。
+    Card,
+    /// 已删除提示卡片操作按钮。
+    Action(DeletedAction),
+}
+
 /// 本帧绘制时记录的可点击范围与位置。
 #[derive(Default)]
 pub struct Hits {
@@ -44,10 +62,10 @@ pub struct Hits {
     pub(crate) folded: Vec<(Rect, usize)>,
     /// 超长行截断说明中「显示整行」的可点击区域和行号，绘制时记录。
     pub(crate) long_lines: Vec<(Rect, usize)>,
-    /// 冲突卡片及其按钮的位置，绘制时记录；当前文档没有冲突时为 `None`。
-    pub(crate) conflict_card: Option<(Rect, Vec<(Rect, ConflictAction)>)>,
-    /// 磁盘已删除提示卡片及其按钮的位置，绘制时记录；未显示时为 `None`。
-    pub(crate) deleted_card: Option<(Rect, Vec<(Rect, DeletedAction)>)>,
+    /// 冲突卡片及其按钮的声明式命中表；当前文档没有冲突时为空。
+    pub(crate) conflict_card: plinth_cpui::HitMap<ConflictHit>,
+    /// 磁盘已删除提示卡片及其按钮的声明式命中表；未显示时为空。
+    pub(crate) deleted_card: plinth_cpui::HitMap<DeletedHit>,
     /// 侧栏标题行项目名的可点击区域，绘制时填入。
     pub(crate) project: Rect,
     /// 差异标签中的可点击区域（标题栏按钮、折叠的行），绘制时更新。
@@ -246,8 +264,8 @@ impl Hits {
         placeholder.clear();
         folded.clear();
         long_lines.clear();
-        *conflict_card = None;
-        *deleted_card = None;
+        conflict_card.clear();
+        deleted_card.clear();
         *project = Rect::default();
         diff.clear();
         status.clear();

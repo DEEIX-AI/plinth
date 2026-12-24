@@ -990,13 +990,16 @@ pub(super) fn draw_live_notice(
 /// 绘制当前文档的冲突卡片：靠在右上角，左边是提醒图标和一句「已被其他程序修改」的说明，
 /// 右边依次是「比较」「使用磁盘版本」「保留当前修改」。
 ///
-/// 返回卡片和各按钮的矩形；当前文档没有冲突时不绘制，返回 `None`。卡片一直显示到用户选择
+/// 返回卡片与各按钮的声明式命中表；当前文档没有冲突时返回空表。卡片一直显示到用户选择
 /// 为止，不会自动消失。名字太长时从中间截短。
 pub(super) fn draw_conflict(
     app: &App,
     frame: &mut Frame<'_>,
-) -> Option<(Rect, Vec<(Rect, ConflictAction)>)> {
-    let name = app.active_conflict()?;
+) -> ui::HitMap<crate::app::hits::ConflictHit> {
+    use crate::app::hits::ConflictHit;
+    let Some(name) = app.active_conflict() else {
+        return ui::HitMap::new();
+    };
     let p = &app.palette;
     let area = app.overlay_area();
     let font = app.fonts.ui;
@@ -1028,7 +1031,7 @@ pub(super) fn draw_conflict(
 
     let button_nodes = ConflictAction::ALL.iter().map(|&action| {
         use crate::ui::{ButtonVariants, Sizable, Widget};
-        crate::ui::widgets::Button::new(action.label(), action)
+        crate::ui::widgets::Button::new(action.label(), ConflictHit::Action(action))
             .ghost()
             .small()
             .px(8.0)
@@ -1046,6 +1049,7 @@ pub(super) fn draw_conflict(
         .bg(p.popup_bg)
         .rounded(RADIUS_BAR)
         .card_frame(p.card_frame())
+        .hit(ConflictHit::Card)
         .occlude()
         .child(ui::custom(
             (NOTICE_TEXT_X, card.h),
@@ -1067,8 +1071,7 @@ pub(super) fn draw_conflict(
                 .flex_shrink(0.0)
                 .children(button_nodes),
         );
-    let hits = ui::render_with_input(frame, basis, card, tree, app.shell_ui_input());
-    Some((card, hits.into_entries()))
+    ui::render_with_input(frame, basis, card, tree, app.shell_ui_input())
 }
 
 /// 绘制当前文档「已从磁盘删除」的提示卡片：靠在右上角（无冲突卡片时显示），
@@ -1076,11 +1079,14 @@ pub(super) fn draw_conflict(
 pub(super) fn draw_deleted(
     app: &App,
     frame: &mut Frame<'_>,
-) -> Option<(Rect, Vec<(Rect, DeletedAction)>)> {
-    if app.hits.conflict_card.is_some() {
-        return None;
+) -> ui::HitMap<crate::app::hits::DeletedHit> {
+    use crate::app::hits::DeletedHit;
+    if !app.hits.conflict_card.is_empty() {
+        return ui::HitMap::new();
     }
-    let name = app.active_deleted()?;
+    let Some(name) = app.active_deleted() else {
+        return ui::HitMap::new();
+    };
     let p = &app.palette;
     let area = app.overlay_area();
     let font = app.fonts.ui;
@@ -1111,7 +1117,7 @@ pub(super) fn draw_deleted(
 
     let button_nodes = DeletedAction::ALL.iter().map(|&action| {
         use crate::ui::{ButtonVariants, Sizable, Widget};
-        crate::ui::widgets::Button::new(action.label(), action)
+        crate::ui::widgets::Button::new(action.label(), DeletedHit::Action(action))
             .ghost()
             .small()
             .px(8.0)
@@ -1129,6 +1135,7 @@ pub(super) fn draw_deleted(
         .bg(p.popup_bg)
         .rounded(RADIUS_BAR)
         .card_frame(p.card_frame())
+        .hit(DeletedHit::Card)
         .occlude()
         .child(ui::custom(
             (NOTICE_TEXT_X, card.h),
@@ -1150,8 +1157,7 @@ pub(super) fn draw_deleted(
                 .flex_shrink(0.0)
                 .children(button_nodes),
         );
-    let hits = ui::render_with_input(frame, basis, card, tree, app.shell_ui_input());
-    Some((card, hits.into_entries()))
+    ui::render_with_input(frame, basis, card, tree, app.shell_ui_input())
 }
 
 /// 绘制到期后正在原地淡出的提示条。
@@ -1199,10 +1205,17 @@ fn draw_notice(
     let message = ellipsize(frame, message, app.fonts.ui, room);
     let width = frame.measure(FontKind::Ui, app.fonts.ui, &message) + pad + button_w;
     // 冲突卡片或已删除卡片打开时排在其下方。
-    let top = match (&app.hits.conflict_card, &app.hits.deleted_card) {
-        (Some((card, _)), _) | (_, Some((card, _))) => card.bottom(),
-        (None, None) => app.overlay_top(),
-    } + NOTICE_MARGIN;
+    let top = app
+        .hits
+        .conflict_card
+        .rect_of(&crate::app::hits::ConflictHit::Card)
+        .or_else(|| {
+            app.hits
+                .deleted_card
+                .rect_of(&crate::app::hits::DeletedHit::Card)
+        })
+        .map_or_else(|| app.overlay_top(), Rect::bottom)
+        + NOTICE_MARGIN;
     let x = area.right() - NOTICE_MARGIN - width;
     let rect = Rect::new(x, (top + dy).round(), width, 36.0);
 

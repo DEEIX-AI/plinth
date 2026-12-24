@@ -120,21 +120,17 @@ impl App {
                 crate::app::hits::NoticeHit::Card => Target::Blocked,
             };
         }
-        if let Some((card, buttons)) = &self.hits.conflict_card
-            && card.contains(x, y)
-        {
-            return buttons
-                .iter()
-                .find(|(rect, _)| rect.contains(x, y))
-                .map_or(Target::Blocked, |&(_, action)| Target::Conflict(action));
+        if let Some(&hit) = self.hits.conflict_card.at(x, y) {
+            return match hit {
+                crate::app::hits::ConflictHit::Card => Target::Blocked,
+                crate::app::hits::ConflictHit::Action(action) => Target::Conflict(action),
+            };
         }
-        if let Some((card, buttons)) = &self.hits.deleted_card
-            && card.contains(x, y)
-        {
-            return buttons
-                .iter()
-                .find(|(rect, _)| rect.contains(x, y))
-                .map_or(Target::Blocked, |&(_, action)| Target::Deleted(action));
+        if let Some(&hit) = self.hits.deleted_card.at(x, y) {
+            return match hit {
+                crate::app::hits::DeletedHit::Card => Target::Blocked,
+                crate::app::hits::DeletedHit::Action(action) => Target::Deleted(action),
+            };
         }
         // 快速打开面板位于编辑区和侧栏之上。
         if self.overlays.picker.open && (l.picker.contains(x, y) || self.property_input_at(x, y)) {
