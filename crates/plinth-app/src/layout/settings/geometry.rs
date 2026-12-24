@@ -1135,6 +1135,17 @@ impl SettingsLayout {
     }
 
     /// 返回 `(x, y)` 处可点击的部件；落在控件之外时返回 `None`。
+    #[cfg(not(target_arch = "wasm32"))]
+    fn desktop_header_part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
+        if self.ext_menu.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::Plugin(PluginAction::PageMenu));
+        }
+        if self.ext_install.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::Plugin(PluginAction::Install));
+        }
+        None
+    }
+
     pub fn part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
         if self.close.contains(x, y) {
             return Some(SettingsPart::Close);
@@ -1143,12 +1154,8 @@ impl SettingsLayout {
             return Some(SettingsPart::EditActiveTheme);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.ext_menu.is_some_and(|r| r.contains(x, y)) {
-            return Some(SettingsPart::Plugin(PluginAction::PageMenu));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.ext_install.is_some_and(|r| r.contains(x, y)) {
-            return Some(SettingsPart::Plugin(PluginAction::Install));
+        if let Some(part) = self.desktop_header_part_at(x, y) {
+            return Some(part);
         }
         if self.subpage_back.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::SubpageBack);

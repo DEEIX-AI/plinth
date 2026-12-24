@@ -7,13 +7,11 @@
 
 use std::collections::BTreeMap;
 
-#[cfg(not(target_arch = "wasm32"))]
-use plinth_i18n::t;
-
 use super::*;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::extensions::Tier;
 use crate::keymap::{self, Custom};
+
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop;
 
 impl App {
     /// 桌面版需同时开启构建能力与用户开关。
@@ -25,7 +23,7 @@ impl App {
     pub(crate) fn sync_extensions(&mut self) {
         self.settings.snapshots.invalidate_motion();
         #[cfg(not(target_arch = "wasm32"))]
-        self.reset_plugin_runs();
+        self.desktop_reset_before_sync();
         if !self.extensions_enabled() {
             if matches!(
                 self.settings.selected,
@@ -34,11 +32,9 @@ impl App {
                 self.settings.selected = Setting::ExperimentalExtensions;
                 self.settings.scroll = 0.0;
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            self.reset_catalog();
             self.extensions.deactivate();
             #[cfg(not(target_arch = "wasm32"))]
-            self.close_revoked_plugin_tabs();
+            self.desktop_deactivate_extensions();
             self.themes.set_extension_themes(Vec::new());
             self.themes.set_style_overlays(Vec::new());
             self.apply_theme(self.theme_choice);
@@ -53,7 +49,7 @@ impl App {
         }
 
         #[cfg(not(target_arch = "wasm32"))]
-        self.extensions.ensure_watcher(self.link.proxy.as_ref());
+        self.desktop_after_reload();
         if let Err(error) = self
             .extensions
             .reload(self.config.language.unwrap_or_default())
@@ -62,7 +58,7 @@ impl App {
         }
         crate::refresh_cjk_language();
         #[cfg(not(target_arch = "wasm32"))]
-        self.close_revoked_plugin_tabs();
+        self.desktop_close_revoked_plugin_tabs();
 
         self.themes
             .set_extension_themes(self.extensions.themes.clone());
@@ -90,54 +86,12 @@ impl App {
         edit: impl FnOnce(&mut plinth_ext::ExtensionsState),
     ) -> bool {
         #[cfg(target_arch = "wasm32")]
-        edit(&mut self.extensions.state);
-        #[cfg(not(target_arch = "wasm32"))]
-        if !plinth_config::files::extensions_state_path()
-            .is_some_and(|path| self.extensions.update_state(&path, edit))
         {
-            self.sync_extensions();
-            self.flash(t!("plugin-state-save-failed"));
-            return false;
+            edit(&mut self.extensions.state);
+            true
         }
-        true
-    }
-
-    /// 切换第 `index` 个扩展的启用状态，带命令的插件单独审阅。
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn toggle_extension(&mut self, index: usize) {
-        let Some(entry) = self.extensions.entries.get(index) else {
-            return;
-        };
-        if !self.extensions_enabled() || !entry.is_valid() || !entry.platform_supported {
-            return;
-        }
-        if entry.tier == Tier::L1 {
-            #[cfg(not(target_arch = "wasm32"))]
-            self.review_plugin(&entry.id.clone(), !entry.enabled);
-            return;
-        }
-        let id = entry.id.clone();
-        let next = !entry.enabled;
-        if self.edit_extension_state(|state| state.set_enabled(&id, next)) {
-            self.sync_extensions();
-        }
-    }
-
-    /// 在系统文件管理器中打开本地扩展目录（不存在时先创建）。
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn open_extensions_dir(&mut self) {
-        let Some(dir) = self.extensions.effective_dir() else {
-            self.flash(t!(
-                "settings-link-open-failed",
-                error = "missing config directory"
-            ));
-            return;
-        };
-        let result =
-            std::fs::create_dir_all(&dir).and_then(|()| crate::system::open_with_default_app(&dir));
-        if let Err(error) = result {
-            self.flash(t!("settings-link-open-failed", error = error.to_string()));
-        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.desktop_edit_extension_state(edit)
     }
 
     /// 解析当前激活的扩展键位覆盖层（若开启且有效）。
