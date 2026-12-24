@@ -1158,6 +1158,13 @@ fn catalog_keeps_installed_controls_in_place_when_switching_categories() {
     app.select_theme(true);
     manage_click(&mut app, Search);
     shoot(&mut app, "extension-groups-dark");
+    let ext_layout = app.extensions_layout(app.settings_layout().body);
+    crate::app::snapshot::assert_same_hits(
+        ext_layout.body,
+        2.0,
+        &app.hits.extensions_parts,
+        |x, y| ext_layout.part_at(x, y),
+    );
 }
 
 #[test]

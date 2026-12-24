@@ -527,7 +527,7 @@ impl App {
             && !layout.searching
             && layout.body.contains(x, y)
         {
-            return self.extensions_layout(layout.body).part_at(x, y);
+            return self.hits.extensions_parts.at(x, y).copied();
         }
         match layout.part_at(x, y)? {
             #[cfg(not(target_arch = "wasm32"))]

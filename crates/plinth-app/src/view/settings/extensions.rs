@@ -257,8 +257,17 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
     });
 
     app.hits.extensions_parts.clear();
-    for (rect, part) in layout.parts {
-        app.hits.extensions_parts.push(rect, part);
+    for &(rect, part) in layout.parts[layout.pinned_parts_len..].iter().rev() {
+        let clipped = rect.intersect(layout.scroll_body);
+        if clipped.w > 0.0 && clipped.h > 0.0 {
+            app.hits.extensions_parts.push(clipped, part);
+        }
+    }
+    for &(rect, part) in layout.parts[..layout.pinned_parts_len].iter().rev() {
+        let clipped = rect.intersect(layout.body);
+        if clipped.w > 0.0 && clipped.h > 0.0 {
+            app.hits.extensions_parts.push(clipped, part);
+        }
     }
     caret
 }

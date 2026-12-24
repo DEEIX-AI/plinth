@@ -102,7 +102,7 @@ pub(crate) struct ExtensionsLayout {
     pub(crate) body: Rect,
     pub(crate) scroll_body: Rect,
     pub(crate) parts: Vec<(Rect, SettingsPart)>,
-    pinned_parts_len: usize,
+    pub(crate) pinned_parts_len: usize,
 }
 
 impl ExtensionsLayout {
@@ -118,6 +118,7 @@ impl ExtensionsLayout {
         })
     }
 
+    #[cfg(all(test, unix, feature = "experimental-modules"))]
     pub(crate) fn part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
         if !self.body.contains(x, y) {
             return None;
