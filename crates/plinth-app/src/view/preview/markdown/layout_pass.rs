@@ -56,20 +56,28 @@ fn compute_near(
     }
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
+struct LayoutInputArgs<'a> {
+    colors: plinth_typeset::Colors,
+    style: &'a plinth_theme::TypesetStyle,
+    preedit: &'a str,
+    properties: Option<plinth_preview::markdown::Block>,
+    base_embeds: Option<&'a dyn plinth_typeset::BaseEmbedResolver>,
+    base_embeds_rev: u64,
+}
+
 fn with_layout_input<R>(
     app: &mut App,
-    colors: plinth_typeset::Colors,
-    style: &plinth_theme::TypesetStyle,
-    preedit: &str,
-    properties: Option<plinth_preview::markdown::Block>,
-    base_embeds: Option<&dyn plinth_typeset::BaseEmbedResolver>,
-    base_embeds_rev: u64,
+    args: LayoutInputArgs<'_>,
     f: impl FnOnce(LayoutInput<'_>) -> R,
 ) -> R {
+    let LayoutInputArgs {
+        colors,
+        style,
+        preedit,
+        properties,
+        base_embeds,
+        base_embeds_rev,
+    } = args;
     let p = app.palette.clone();
     let doc_path = app.editor.active().and_then(|d| d.path.clone());
     let active_doc_id = app.editor.active().map(|d| d.id);
@@ -263,14 +271,16 @@ pub(super) fn resolve_layout(
             }
             let wanted_images = with_layout_input(
                 app,
-                colors,
-                &style,
-                &preedit,
-                properties,
-                base_resolver
-                    .as_ref()
-                    .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
-                base_embeds_rev,
+                LayoutInputArgs {
+                    colors,
+                    style: &style,
+                    preedit: &preedit,
+                    properties,
+                    base_embeds: base_resolver
+                        .as_ref()
+                        .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
+                    base_embeds_rev,
+                },
                 |input| laid.refresh_near(input, frame, parsed, live.as_ref(), near),
             );
             request_wanted_images(app, wanted_images);
@@ -356,14 +366,16 @@ pub(super) fn resolve_layout(
                 let mut candidate = old.take().unwrap();
                 let result = with_layout_input(
                     app,
-                    colors,
-                    &style,
-                    &preedit,
-                    None,
-                    base_resolver
-                        .as_ref()
-                        .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
-                    base_embeds_rev,
+                    LayoutInputArgs {
+                        colors,
+                        style: &style,
+                        preedit: &preedit,
+                        properties: None,
+                        base_embeds: base_resolver
+                            .as_ref()
+                            .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
+                        base_embeds_rev,
+                    },
                     |input| {
                         candidate.patch_edited(
                             input,
@@ -432,14 +444,16 @@ pub(super) fn resolve_layout(
                     let fresh = reuse.take().unwrap_or_default();
                     let (laid, wanted_images) = with_layout_input(
                         app,
-                        colors,
-                        &style,
-                        &preedit,
-                        properties.clone(),
-                        base_resolver
-                            .as_ref()
-                            .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
-                        base_embeds_rev,
+                        LayoutInputArgs {
+                            colors,
+                            style: &style,
+                            preedit: &preedit,
+                            properties: properties.clone(),
+                            base_embeds: base_resolver
+                                .as_ref()
+                                .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
+                            base_embeds_rev,
+                        },
                         |input| {
                             Laid::build(
                                 input,

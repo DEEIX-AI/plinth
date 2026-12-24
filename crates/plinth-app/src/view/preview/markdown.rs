@@ -199,14 +199,16 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let drag_paint = block_handles::prepare(
         app,
         frame,
-        &parsed,
-        &laid,
-        motion.as_ref(),
-        area,
-        left,
-        origin_y,
-        live_caret,
-        live_selection,
+        block_handles::PrepareDragInput {
+            parsed: &parsed,
+            laid: &laid,
+            motion: motion.as_ref(),
+            area,
+            left,
+            origin_y,
+            live_caret,
+            live_selection,
+        },
     );
     let table_drag_paint = table_drag::prepare(app, &laid, motion.as_ref(), left, origin_y);
     let selection_color = if app.focus == Focus::Editor && app.window.focused {
@@ -371,15 +373,19 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     post_pass::draw_post_overlays(
         app,
         frame,
-        area,
-        laid,
-        motion,
-        (left, origin_y, scroll, pad),
-        key,
-        live,
-        caret,
-        mouse,
-        &drawn.bars,
+        post_pass::PostOverlayInput {
+            area,
+            laid,
+            motion,
+            left,
+            origin_y,
+            scroll,
+            key,
+            live,
+            caret,
+            mouse,
+            bars: &drawn.bars,
+        },
     );
 }
 

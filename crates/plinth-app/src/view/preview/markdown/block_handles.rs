@@ -174,23 +174,33 @@ fn item_local_center_y(item: &Item) -> Option<f32> {
     }
 }
 
+pub(super) struct PrepareDragInput<'a> {
+    pub parsed: &'a Markdown,
+    pub laid: &'a Laid,
+    pub motion: Option<&'a BlockMotion>,
+    pub area: Rect,
+    pub left: f32,
+    pub origin_y: f32,
+    pub live_caret: Option<usize>,
+    pub live_selection: Option<(usize, usize)>,
+}
+
 /// 在块绘制之前收集块/列表项命中框、推进拖拽与归位弹簧，并在正文底层绘制等高灰色占位槽。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
 pub(super) fn prepare(
     app: &mut App,
     frame: &mut Frame<'_>,
-    parsed: &Markdown,
-    laid: &Laid,
-    motion: Option<&BlockMotion>,
-    area: Rect,
-    left: f32,
-    origin_y: f32,
-    live_caret: Option<usize>,
-    live_selection: Option<(usize, usize)>,
+    input: PrepareDragInput<'_>,
 ) -> Option<DragPaintPlan> {
+    let PrepareDragInput {
+        parsed,
+        laid,
+        motion,
+        area,
+        left,
+        origin_y,
+        live_caret,
+        live_selection,
+    } = input;
     if !app.markdown_live() {
         app.preview.markdown.blocks.hits.clear();
         app.preview.markdown.blocks.body_x = None;

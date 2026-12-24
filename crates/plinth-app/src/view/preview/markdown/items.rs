@@ -367,10 +367,12 @@ pub(super) fn draw_blocks(
                                 *color,
                                 span.as_ref(),
                             ),
-                            (left, top),
-                            area,
-                            row_selection.is_some(),
-                            fade_alpha,
+                            TextItemPaint {
+                                origin: (left, top),
+                                area,
+                                has_row_selection: row_selection.is_some(),
+                                fade_alpha,
+                            },
                         );
                     }
                     Item::Fill {
@@ -469,11 +471,13 @@ pub(super) fn draw_blocks(
                                     p,
                                     r,
                                     handle,
-                                    ctx.property_hover,
-                                    hovered_property,
-                                    ctx.active_property,
-                                    mouse,
-                                    area,
+                                    ControlPaint {
+                                        area,
+                                        property_hover: ctx.property_hover,
+                                        hovered_property,
+                                        active_property: ctx.active_property,
+                                        mouse,
+                                    },
                                     hits,
                                 );
                             }
@@ -483,11 +487,13 @@ pub(super) fn draw_blocks(
                                 p,
                                 r,
                                 handle,
-                                ctx.property_hover,
-                                hovered_property,
-                                ctx.active_property,
-                                mouse,
-                                area,
+                                ControlPaint {
+                                    area,
+                                    property_hover: ctx.property_hover,
+                                    hovered_property,
+                                    active_property: ctx.active_property,
+                                    mouse,
+                                },
                                 hits,
                             );
                         } else {
@@ -689,20 +695,26 @@ pub(super) fn draw_blocks(
     }
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
+struct TextItemPaint {
+    origin: (f32, f32),
+    area: Rect,
+    has_row_selection: bool,
+    fade_alpha: Option<f32>,
+}
+
 fn draw_text_item(
     frame: &mut Frame<'_>,
     ctx: &BlockDrawCtx<'_>,
     block_idx: usize,
     item: (f32, f32, &str, FontKind, Faux, f32, Color, Option<&Span>),
-    (left, top): (f32, f32),
-    area: Rect,
-    has_row_selection: bool,
-    fade_alpha: Option<f32>,
+    paint: TextItemPaint,
 ) {
+    let TextItemPaint {
+        origin: (left, top),
+        area,
+        has_row_selection,
+        fade_alpha,
+    } = paint;
     let (x, baseline, text, font, faux, size, color, span) = item;
     let p = ctx.palette;
     let laid = ctx.laid;
@@ -878,22 +890,30 @@ fn draw_text_item(
     }
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
+#[derive(Clone, Copy)]
+struct ControlPaint {
+    area: Rect,
+    property_hover: bool,
+    hovered_property: Option<usize>,
+    active_property: Option<usize>,
+    mouse: (f32, f32),
+}
+
 fn draw_control_item(
     frame: &mut Frame<'_>,
     p: &Palette,
     r: Rect,
     handle: &PropertyControl,
-    property_hover: bool,
-    hovered_property: Option<usize>,
-    active_property: Option<usize>,
-    mouse: (f32, f32),
-    area: Rect,
+    paint: ControlPaint,
     hits: &mut Hits,
 ) {
+    let ControlPaint {
+        area,
+        property_hover,
+        hovered_property,
+        active_property,
+        mouse,
+    } = paint;
     let hovered = property_hover && r.contains(mouse.0, mouse.1);
     match handle {
         PropertyControl::Row(index, RowAction::Highlight) => {

@@ -18,24 +18,38 @@ use crate::app::preview::markdown::laid::*;
 
 const TOC_FLASH_RADIUS: f32 = 3.0;
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
+pub(super) struct PostOverlayInput<'a> {
+    pub area: Rect,
+    pub laid: Laid,
+    pub motion: Option<BlockMotion>,
+    pub left: f32,
+    pub origin_y: f32,
+    pub scroll: f32,
+    pub key: Key,
+    pub live: bool,
+    pub caret: Option<Point>,
+    pub mouse: (f32, f32),
+    pub bars: &'a [TableBarEntry],
+}
+
 pub(super) fn draw_post_overlays(
     app: &mut App,
     frame: &mut Frame<'_>,
-    area: Rect,
-    laid: Laid,
-    motion: Option<BlockMotion>,
-    (left, origin_y, scroll, pad): (f32, f32, f32, f32),
-    key: Key,
-    live: bool,
-    caret: Option<Point>,
-    mouse: (f32, f32),
-    bars: &[TableBarEntry],
+    input: PostOverlayInput<'_>,
 ) {
-    let _ = pad;
+    let PostOverlayInput {
+        area,
+        laid,
+        motion,
+        left,
+        origin_y,
+        scroll,
+        key,
+        live,
+        caret,
+        mouse,
+        bars,
+    } = input;
     let p = &app.palette.clone();
     let search = &app.bars.search;
     if live
