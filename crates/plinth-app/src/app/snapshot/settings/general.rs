@@ -89,6 +89,12 @@ fn about_shows_build_and_product_links_and_keeps_diagnostics_searchable() {
             about.part_at(winc.x + winc.w / 2.0, winc.y + winc.h / 2.0),
             Some(SettingsPart::About(crate::layout::AboutAction::Winc))
         );
+        let body = about.body;
+        paint(&mut app);
+        let about = app.settings_layout().about_layout.unwrap();
+        assert_same_hits(body, 2.0, &app.hits.settings_parts, |x, y| {
+            about.part_at(x, y)
+        });
         assert_eq!(Setting::CopyDiagnostics.page(), Some(SettingsPage::General));
         assert!(Setting::found("诊断", app.settings_modules()).contains(&Setting::CopyDiagnostics));
         assert!(

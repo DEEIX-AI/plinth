@@ -529,6 +529,9 @@ impl App {
         {
             return self.hits.extensions_parts.at(x, y).copied();
         }
+        if layout.page == SettingsPage::About && !layout.searching && layout.body.contains(x, y) {
+            return self.hits.settings_parts.at(x, y).copied();
+        }
         match layout.part_at(x, y)? {
             #[cfg(not(target_arch = "wasm32"))]
             SettingsPart::Plugin(_) if self.plugin_transfer_active() => None,

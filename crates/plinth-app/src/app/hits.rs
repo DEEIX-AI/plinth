@@ -189,6 +189,8 @@ pub struct Hits {
     pub(crate) keys_parts: plinth_cpui::HitMap<crate::layout::SettingsPart>,
     /// 当前帧「扩展 (Beta)」卡片页中绘制出的按钮与开关；悬停和点击用这里的。
     pub(crate) extensions_parts: plinth_cpui::HitMap<crate::layout::SettingsPart>,
+    /// Current-frame interactive parts recorded by declarative settings views and widgets.
+    pub(crate) settings_parts: plinth_cpui::HitMap<crate::layout::SettingsPart>,
 }
 
 impl Hits {
@@ -286,6 +288,7 @@ impl Hits {
             pdf_tools,
             keys_parts,
             extensions_parts,
+            settings_parts,
         } = self;
         start.clear();
         *suggest_token = None;
@@ -331,6 +334,7 @@ impl Hits {
         pdf_tools.clear();
         keys_parts.clear();
         extensions_parts.clear();
+        settings_parts.clear();
     }
 }
 

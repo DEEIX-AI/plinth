@@ -3,7 +3,9 @@
 use plinth_i18n::t;
 
 use super::Setting;
-use super::geometry::{SettingsMeasure, SettingsPart};
+use super::geometry::SettingsMeasure;
+#[cfg(test)]
+use super::geometry::SettingsPart;
 use crate::layout::{
     SETTINGS_BOTTOM, SETTINGS_GLYPH_PAD, SETTINGS_INSET, SETTINGS_PAD, SETTINGS_TITLE,
 };
@@ -285,6 +287,7 @@ impl AboutLayout {
         (self.content_h - self.body.h).max(0.0)
     }
 
+    #[cfg(test)]
     pub fn part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
         if self.icon.contains(x, y) {
             return Some(SettingsPart::About(AboutAction::Logo));

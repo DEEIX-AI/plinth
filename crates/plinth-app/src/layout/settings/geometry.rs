@@ -838,8 +838,8 @@ impl SettingsLayout {
         if let Some(sub) = &self.theme_studio_layout {
             return sub.part_at(x, y);
         }
-        if let Some(about) = &self.about_layout {
-            return about.part_at(x, y);
+        if self.about_layout.is_some() {
+            return None;
         }
 
         if self.motion_reset.is_some_and(|r| r.contains(x, y)) {
