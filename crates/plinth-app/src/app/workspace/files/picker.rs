@@ -41,8 +41,28 @@ impl App {
         let Some(proxy) = self.link.proxy.clone() else {
             return;
         };
-        // 另存为：默认使用原来的名字，从原来所在的目录开始；新文件从已打开的目录开始。
-        let (name, dir) = match &kind {
+        let (name, default_dir) = self.pick_default_target(&kind);
+        let dir = directory.or(default_dir);
+
+        #[cfg(target_os = "macos")]
+        self.open_macos_panel(kind, &name, dir.as_deref(), proxy);
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        open_portal_panel(kind, &name, dir.as_deref(), proxy);
+
+        #[cfg(windows)]
+        self.open_windows_panel(kind, &name, dir.as_deref(), proxy);
+
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (kind, name, dir, proxy);
+            self.flash(t!("workspace-drop-to-open"));
+        }
+    }
+
+    /// 另存为默认使用原来的名字，从原来所在的目录开始；新文件从已打开的目录开始。
+    fn pick_default_target(&self, kind: &Pick) -> (String, Option<PathBuf>) {
+        match kind {
             Pick::SaveAs(id) => {
                 let doc = self.editor.document(*id);
                 let name = self.save_as_name(*id);
@@ -97,342 +117,338 @@ impl App {
             }
             Pick::Open | Pick::OpenFolder => (String::new(), self.default_file_location_dir()),
             Pick::AddFolder => (String::new(), None),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn open_macos_panel(
+        &mut self,
+        kind: Pick,
+        name: &str,
+        dir: Option<&Path>,
+        proxy: crate::plinth::WindowProxy,
+    ) {
+        use crate::macos::{Panel, show_panel};
+
+        let Some(window) = self.window.handle.clone() else {
+            return;
         };
-
-        let dir = directory.or(dir);
-
-        #[cfg(target_os = "macos")]
-        {
-            use crate::macos::{Panel, show_panel};
-
-            let Some(window) = self.window.handle.clone() else {
-                return;
-            };
-            let panel = match &kind {
-                Pick::Open => Panel::Open {
-                    files: true,
+        let panel = match &kind {
+            Pick::Open => Panel::Open {
+                files: true,
+                directories: true,
+                dir,
+                extensions: None,
+            },
+            Pick::Desktop(DesktopPick::PluginPackage { folder, .. }) => Panel::Open {
+                files: !folder,
+                directories: *folder,
+                dir: None,
+                extensions: if *folder { None } else { Some(&["zip"]) },
+            },
+            Pick::Desktop(DesktopPick::ImportFonts) => Panel::Open {
+                files: true,
+                directories: false,
+                dir: None,
+                extensions: Some(&["ttf", "otf", "zip"]),
+            },
+            Pick::Desktop(DesktopPick::InstallTheme) => Panel::Open {
+                files: true,
+                directories: true,
+                dir: None,
+                extensions: Some(&["toml"]),
+            },
+            Pick::OpenFolder
+            | Pick::AddFolder
+            | Pick::Desktop(
+                DesktopPick::AddSyncFolder
+                | DesktopPick::DefaultFileLocation
+                | DesktopPick::ImageFolder(_)
+                | DesktopPick::MoveTo(_),
+            ) => Panel::Open {
+                files: false,
+                directories: true,
+                dir,
+                extensions: None,
+            },
+            Pick::Desktop(DesktopPick::Import(format)) => match format {
+                crate::app::import::ImportFormat::MarkdownFolder => Panel::Open {
+                    files: false,
                     directories: true,
-                    dir: dir.as_deref(),
+                    dir: None,
                     extensions: None,
                 },
-                Pick::Desktop(DesktopPick::PluginPackage { folder, .. }) => Panel::Open {
-                    files: !folder,
-                    directories: *folder,
-                    dir: None,
-                    extensions: if *folder { None } else { Some(&["zip"]) },
-                },
-                Pick::Desktop(DesktopPick::ImportFonts) => Panel::Open {
+                crate::app::import::ImportFormat::Docx => Panel::Open {
                     files: true,
                     directories: false,
                     dir: None,
-                    extensions: Some(&["ttf", "otf", "zip"]),
+                    extensions: Some(&["docx", "docm"]),
                 },
-                Pick::Desktop(DesktopPick::InstallTheme) => Panel::Open {
+                _ => Panel::Open {
                     files: true,
                     directories: true,
                     dir: None,
-                    extensions: Some(&["toml"]),
+                    extensions: Some(&[
+                        "zip", "docx", "docm", "xml", "md", "markdown", "html", "htm", "epub",
+                    ]),
                 },
+            },
+            Pick::InsertImage(_) => Panel::Open {
+                files: true,
+                directories: false,
+                dir,
+                extensions: Some(IMAGE_EXTENSIONS),
+            },
+            Pick::AttachFile(_) => Panel::Open {
+                files: true,
+                directories: false,
+                dir,
+                extensions: None,
+            },
+            Pick::SaveAs(_)
+            | Pick::Desktop(DesktopPick::Export(..) | DesktopPick::ExportPath(..)) => Panel::Save {
+                name,
+                dir,
+                message: match &kind {
+                    Pick::Desktop(
+                        DesktopPick::Export(format, _) | DesktopPick::ExportPath(format, _),
+                    ) => crate::app::export::pdf_export_dialog_message(*format),
+                    _ => None,
+                },
+            },
+        };
+
+        let unshown = kind.clone();
+        let shown = show_panel(&window, panel, move |path| {
+            let _ = proxy.send_event(UserEvent::Picked(kind.clone(), path));
+        });
+        // 没有弹出时按取消处理：关闭流程里等这次另存为的部分随之放弃，不一直等下去。
+        if !self.dialog_shown(shown) {
+            self.on_picked(unshown, None);
+        }
+    }
+
+    #[cfg(windows)]
+    fn open_windows_panel(
+        &self,
+        kind: Pick,
+        name: &str,
+        dir: Option<&Path>,
+        proxy: crate::plinth::WindowProxy,
+    ) {
+        // 系统的对话框只能选文件或者只能选目录：「打开…」选文件，目录从「打开目录…」选。
+        let title = match &kind {
+            Pick::Open => t!("cmd-open-file"),
+            Pick::OpenFolder => t!("cmd-open-folder"),
+            Pick::Desktop(DesktopPick::PluginPackage { folder, .. }) => {
+                if *folder {
+                    t!("plugin-source-folder")
+                } else {
+                    t!("plugin-source-zip")
+                }
+            }
+            Pick::Desktop(DesktopPick::ImportFonts) => t!("settings-font-import"),
+            Pick::Desktop(DesktopPick::InstallTheme) => t!("settings-install-theme"),
+            Pick::AddFolder => t!("cmd-add-folder"),
+            Pick::Desktop(DesktopPick::AddSyncFolder) => t!("settings-sync-add-folder-btn"),
+            Pick::Desktop(DesktopPick::DefaultFileLocation | DesktopPick::ImageFolder(_)) => {
+                t!("settings-default-file-location-choose")
+            }
+            Pick::Desktop(DesktopPick::Import(..)) => t!("menu-import-group"),
+            Pick::SaveAs(_) => t!("cmd-save-as"),
+            Pick::Desktop(DesktopPick::Export(..) | DesktopPick::ExportPath(..)) => {
+                t!("menu-export-group")
+            }
+            Pick::InsertImage(_) => t!("preview-slash-image"),
+            Pick::AttachFile(_) => t!("preview-slash-file"),
+            Pick::Desktop(DesktopPick::MoveTo(_)) => t!("menu-move-to"),
+        };
+        // 对话框的标题不带省略号；挂在窗口上，打开期间窗口不响应。
+        let mut dialog = rfd::FileDialog::new().set_title(title.trim_end_matches('…'));
+        if matches!(kind, Pick::InsertImage(_)) {
+            dialog = dialog.add_filter("Images", IMAGE_EXTENSIONS);
+        }
+        if matches!(
+            kind,
+            Pick::Desktop(DesktopPick::PluginPackage { folder: false, .. })
+        ) {
+            dialog = dialog.add_filter("ZIP", &["zip"]);
+        }
+        if matches!(kind, Pick::Desktop(DesktopPick::ImportFonts)) {
+            dialog = dialog.add_filter("TTF, OTF, ZIP", &["ttf", "otf", "zip"]);
+        }
+        if matches!(kind, Pick::Desktop(DesktopPick::InstallTheme)) {
+            dialog = dialog.add_filter("TOML", &["toml"]);
+        }
+        if let Pick::Desktop(DesktopPick::Export(format, _) | DesktopPick::ExportPath(format, _)) =
+            kind
+        {
+            dialog = dialog.add_filter(
+                format.extension().to_ascii_uppercase(),
+                &[format.extension()],
+            );
+        }
+        if let Pick::Desktop(DesktopPick::Import(format)) = kind {
+            match format {
+                crate::app::import::ImportFormat::Docx => {
+                    dialog = dialog.add_filter("Word", &["docx", "docm"]);
+                }
+                crate::app::import::ImportFormat::MarkdownFolder => {}
+                _ => {
+                    dialog = dialog.add_filter(
+                        "Import",
+                        &[
+                            "zip", "docx", "docm", "md", "markdown", "html", "htm", "epub",
+                        ],
+                    );
+                }
+            }
+        }
+        if let Some(window) = &self.window.handle {
+            dialog = dialog.set_parent(&**window);
+        }
+        if let Some(dir) = dir {
+            dialog = dialog.set_directory(dir);
+        }
+        let name = name.to_owned();
+        // 对话框有自己的消息循环，在后台线程上等待关闭，事件循环正常运行。
+        std::thread::spawn(move || {
+            let path = match &kind {
+                Pick::Open
+                | Pick::Desktop(
+                    DesktopPick::PluginPackage { folder: false, .. }
+                    | DesktopPick::InstallTheme
+                    | DesktopPick::ImportFonts,
+                )
+                | Pick::InsertImage(_)
+                | Pick::AttachFile(_) => dialog.pick_file(),
                 Pick::OpenFolder
                 | Pick::AddFolder
                 | Pick::Desktop(
-                    DesktopPick::AddSyncFolder
+                    DesktopPick::PluginPackage { folder: true, .. }
+                    | DesktopPick::AddSyncFolder
                     | DesktopPick::DefaultFileLocation
                     | DesktopPick::ImageFolder(_)
-                    | DesktopPick::MoveTo(_),
-                ) => Panel::Open {
-                    files: false,
-                    directories: true,
-                    dir: dir.as_deref(),
-                    extensions: None,
-                },
-                Pick::Desktop(DesktopPick::Import(format)) => match format {
-                    crate::app::import::ImportFormat::MarkdownFolder => Panel::Open {
-                        files: false,
-                        directories: true,
-                        dir: None,
-                        extensions: None,
-                    },
-                    crate::app::import::ImportFormat::Docx => Panel::Open {
-                        files: true,
-                        directories: false,
-                        dir: None,
-                        extensions: Some(&["docx", "docm"]),
-                    },
-                    _ => Panel::Open {
-                        files: true,
-                        directories: true,
-                        dir: None,
-                        extensions: Some(&[
-                            "zip", "docx", "docm", "xml", "md", "markdown", "html", "htm", "epub",
-                        ]),
-                    },
-                },
-                Pick::InsertImage(_) => Panel::Open {
-                    files: true,
-                    directories: false,
-                    dir: dir.as_deref(),
-                    extensions: Some(IMAGE_EXTENSIONS),
-                },
-                Pick::AttachFile(_) => Panel::Open {
-                    files: true,
-                    directories: false,
-                    dir: dir.as_deref(),
-                    extensions: None,
-                },
+                    | DesktopPick::MoveTo(_)
+                    | DesktopPick::Import(crate::app::import::ImportFormat::MarkdownFolder),
+                ) => dialog.pick_folder(),
+                Pick::Desktop(DesktopPick::Import(_)) => dialog.pick_file(),
                 Pick::SaveAs(_)
                 | Pick::Desktop(DesktopPick::Export(..) | DesktopPick::ExportPath(..)) => {
-                    Panel::Save {
-                        name: &name,
-                        dir: dir.as_deref(),
-                        message: match &kind {
-                            Pick::Desktop(
-                                DesktopPick::Export(format, _) | DesktopPick::ExportPath(format, _),
-                            ) => crate::app::export::pdf_export_dialog_message(*format),
-                            _ => None,
-                        },
-                    }
+                    dialog.set_file_name(&name).save_file()
                 }
             };
-
-            let unshown = kind.clone();
-            let shown = show_panel(&window, panel, move |path| {
-                let _ = proxy.send_event(UserEvent::Picked(kind.clone(), path));
-            });
-            // 没有弹出时按取消处理：关闭流程里等这次另存为的部分随之放弃，不一直等下去。
-            if !self.dialog_shown(shown) {
-                self.on_picked(unshown, None);
-            }
-        }
-
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            use crate::portal::Choose;
-            // 门户的面板只能选文件或者只能选目录：「打开…」选文件，目录从「打开目录…」选。
-            let (choose, title) = match &kind {
-                Pick::Open => {
-                    let choose = Choose::Open {
-                        directory: false,
-                        dir: dir.as_deref(),
-                    };
-                    (choose, t!("cmd-open-file"))
-                }
-                Pick::InsertImage(_) => {
-                    let choose = Choose::Open {
-                        directory: false,
-                        dir: dir.as_deref(),
-                    };
-                    (choose, t!("preview-slash-image"))
-                }
-                Pick::Desktop(DesktopPick::PluginPackage { folder, .. }) => (
-                    Choose::Open {
-                        directory: *folder,
-                        dir: None,
-                    },
-                    if *folder {
-                        t!("plugin-source-folder")
-                    } else {
-                        t!("plugin-source-zip")
-                    },
-                ),
-                Pick::Desktop(DesktopPick::ImportFonts) => (
-                    Choose::Open {
-                        directory: false,
-                        dir: None,
-                    },
-                    t!("settings-font-import"),
-                ),
-                Pick::Desktop(DesktopPick::InstallTheme) => (
-                    Choose::Open {
-                        directory: false,
-                        dir: None,
-                    },
-                    t!("settings-install-theme"),
-                ),
-                Pick::AttachFile(_) => {
-                    let choose = Choose::Open {
-                        directory: false,
-                        dir: dir.as_deref(),
-                    };
-                    (choose, t!("preview-slash-file"))
-                }
-                Pick::OpenFolder | Pick::AddFolder => {
-                    let choose = Choose::Open {
-                        directory: true,
-                        dir: dir.as_deref(),
-                    };
-                    (choose, t!("cmd-open-folder"))
-                }
-                Pick::Desktop(DesktopPick::AddSyncFolder) => {
-                    let choose = Choose::Open {
-                        directory: true,
-                        dir: None,
-                    };
-                    (choose, t!("settings-sync-add-folder-btn"))
-                }
-                Pick::Desktop(DesktopPick::DefaultFileLocation | DesktopPick::ImageFolder(_)) => {
-                    let choose = Choose::Open {
-                        directory: true,
-                        dir: dir.as_deref(),
-                    };
-                    (choose, t!("settings-default-file-location-choose"))
-                }
-                Pick::Desktop(DesktopPick::MoveTo(_)) => {
-                    let choose = Choose::Open {
-                        directory: true,
-                        dir: dir.as_deref(),
-                    };
-                    (choose, t!("menu-move-to"))
-                }
-                Pick::Desktop(DesktopPick::Import(format)) => {
-                    let directory =
-                        matches!(format, crate::app::import::ImportFormat::MarkdownFolder);
-                    (
-                        Choose::Open {
-                            directory,
-                            dir: None,
-                        },
-                        t!("menu-import-group"),
-                    )
-                }
-                Pick::SaveAs(_) => (
-                    Choose::Save {
-                        name: &name,
-                        dir: dir.as_deref(),
-                    },
-                    t!("cmd-save-as"),
-                ),
-                Pick::Desktop(DesktopPick::Export(..) | DesktopPick::ExportPath(..)) => (
-                    Choose::Save {
-                        name: &name,
-                        dir: dir.as_deref(),
-                    },
-                    t!("menu-export-group"),
-                ),
-            };
-            // 面板的标题不带省略号。
-            let title = title.trim_end_matches('…');
-            crate::portal::choose(choose, title, move |result| {
-                let event = match result {
-                    Ok(path) => UserEvent::Picked(kind, path),
-                    Err(error) => UserEvent::PickFailed(kind, error),
-                };
-                let _ = proxy.send_event(event);
-            });
-        }
-
-        #[cfg(windows)]
-        {
-            // 系统的对话框只能选文件或者只能选目录：「打开…」选文件，目录从「打开目录…」选。
-            let title = match &kind {
-                Pick::Open => t!("cmd-open-file"),
-                Pick::OpenFolder => t!("cmd-open-folder"),
-                Pick::Desktop(DesktopPick::PluginPackage { folder, .. }) => {
-                    if *folder {
-                        t!("plugin-source-folder")
-                    } else {
-                        t!("plugin-source-zip")
-                    }
-                }
-                Pick::Desktop(DesktopPick::ImportFonts) => t!("settings-font-import"),
-                Pick::Desktop(DesktopPick::InstallTheme) => t!("settings-install-theme"),
-                Pick::AddFolder => t!("cmd-add-folder"),
-                Pick::Desktop(DesktopPick::AddSyncFolder) => t!("settings-sync-add-folder-btn"),
-                Pick::Desktop(DesktopPick::DefaultFileLocation | DesktopPick::ImageFolder(_)) => {
-                    t!("settings-default-file-location-choose")
-                }
-                Pick::Desktop(DesktopPick::Import(..)) => t!("menu-import-group"),
-                Pick::SaveAs(_) => t!("cmd-save-as"),
-                Pick::Desktop(DesktopPick::Export(..) | DesktopPick::ExportPath(..)) => {
-                    t!("menu-export-group")
-                }
-                Pick::InsertImage(_) => t!("preview-slash-image"),
-                Pick::AttachFile(_) => t!("preview-slash-file"),
-                Pick::Desktop(DesktopPick::MoveTo(_)) => t!("menu-move-to"),
-            };
-            // 对话框的标题不带省略号；挂在窗口上，打开期间窗口不响应。
-            let mut dialog = rfd::FileDialog::new().set_title(title.trim_end_matches('…'));
-            if matches!(kind, Pick::InsertImage(_)) {
-                dialog = dialog.add_filter("Images", IMAGE_EXTENSIONS);
-            }
-            if matches!(
-                kind,
-                Pick::Desktop(DesktopPick::PluginPackage { folder: false, .. })
-            ) {
-                dialog = dialog.add_filter("ZIP", &["zip"]);
-            }
-            if matches!(kind, Pick::Desktop(DesktopPick::ImportFonts)) {
-                dialog = dialog.add_filter("TTF, OTF, ZIP", &["ttf", "otf", "zip"]);
-            }
-            if matches!(kind, Pick::Desktop(DesktopPick::InstallTheme)) {
-                dialog = dialog.add_filter("TOML", &["toml"]);
-            }
-            if let Pick::Desktop(
-                DesktopPick::Export(format, _) | DesktopPick::ExportPath(format, _),
-            ) = kind
-            {
-                dialog = dialog.add_filter(
-                    format.extension().to_ascii_uppercase(),
-                    &[format.extension()],
-                );
-            }
-            if let Pick::Desktop(DesktopPick::Import(format)) = kind {
-                match format {
-                    crate::app::import::ImportFormat::Docx => {
-                        dialog = dialog.add_filter("Word", &["docx", "docm"]);
-                    }
-                    crate::app::import::ImportFormat::MarkdownFolder => {}
-                    _ => {
-                        dialog = dialog.add_filter(
-                            "Import",
-                            &[
-                                "zip", "docx", "docm", "md", "markdown", "html", "htm", "epub",
-                            ],
-                        );
-                    }
-                }
-            }
-            if let Some(window) = &self.window.handle {
-                dialog = dialog.set_parent(&**window);
-            }
-            if let Some(dir) = &dir {
-                dialog = dialog.set_directory(dir);
-            }
-            // 对话框有自己的消息循环，在后台线程上等待关闭，事件循环正常运行。
-            std::thread::spawn(move || {
-                let path = match &kind {
-                    Pick::Open
-                    | Pick::Desktop(
-                        DesktopPick::PluginPackage { folder: false, .. }
-                        | DesktopPick::InstallTheme
-                        | DesktopPick::ImportFonts,
-                    )
-                    | Pick::InsertImage(_)
-                    | Pick::AttachFile(_) => dialog.pick_file(),
-                    Pick::OpenFolder
-                    | Pick::AddFolder
-                    | Pick::Desktop(
-                        DesktopPick::PluginPackage { folder: true, .. }
-                        | DesktopPick::AddSyncFolder
-                        | DesktopPick::DefaultFileLocation
-                        | DesktopPick::ImageFolder(_)
-                        | DesktopPick::MoveTo(_)
-                        | DesktopPick::Import(crate::app::import::ImportFormat::MarkdownFolder),
-                    ) => dialog.pick_folder(),
-                    Pick::Desktop(DesktopPick::Import(_)) => dialog.pick_file(),
-                    Pick::SaveAs(_)
-                    | Pick::Desktop(DesktopPick::Export(..) | DesktopPick::ExportPath(..)) => {
-                        dialog.set_file_name(&name).save_file()
-                    }
-                };
-                let _ = proxy.send_event(UserEvent::Picked(kind, path));
-            });
-        }
-
-        #[cfg(not(any(unix, windows)))]
-        {
-            let _ = (kind, name, dir, proxy);
-            self.flash(t!("workspace-drop-to-open"));
-        }
+            let _ = proxy.send_event(UserEvent::Picked(kind, path));
+        });
     }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn open_portal_panel(
+    kind: Pick,
+    name: &str,
+    dir: Option<&Path>,
+    proxy: crate::plinth::WindowProxy,
+) {
+    use crate::portal::Choose;
+    // 门户的面板只能选文件或者只能选目录：「打开…」选文件，目录从「打开目录…」选。
+    let (choose, title) = match &kind {
+        Pick::Open => {
+            let choose = Choose::Open {
+                directory: false,
+                dir,
+            };
+            (choose, t!("cmd-open-file"))
+        }
+        Pick::InsertImage(_) => {
+            let choose = Choose::Open {
+                directory: false,
+                dir,
+            };
+            (choose, t!("preview-slash-image"))
+        }
+        Pick::Desktop(DesktopPick::PluginPackage { folder, .. }) => (
+            Choose::Open {
+                directory: *folder,
+                dir: None,
+            },
+            if *folder {
+                t!("plugin-source-folder")
+            } else {
+                t!("plugin-source-zip")
+            },
+        ),
+        Pick::Desktop(DesktopPick::ImportFonts) => (
+            Choose::Open {
+                directory: false,
+                dir: None,
+            },
+            t!("settings-font-import"),
+        ),
+        Pick::Desktop(DesktopPick::InstallTheme) => (
+            Choose::Open {
+                directory: false,
+                dir: None,
+            },
+            t!("settings-install-theme"),
+        ),
+        Pick::AttachFile(_) => {
+            let choose = Choose::Open {
+                directory: false,
+                dir,
+            };
+            (choose, t!("preview-slash-file"))
+        }
+        Pick::OpenFolder | Pick::AddFolder => {
+            let choose = Choose::Open {
+                directory: true,
+                dir,
+            };
+            (choose, t!("cmd-open-folder"))
+        }
+        Pick::Desktop(DesktopPick::AddSyncFolder) => {
+            let choose = Choose::Open {
+                directory: true,
+                dir: None,
+            };
+            (choose, t!("settings-sync-add-folder-btn"))
+        }
+        Pick::Desktop(DesktopPick::DefaultFileLocation | DesktopPick::ImageFolder(_)) => {
+            let choose = Choose::Open {
+                directory: true,
+                dir,
+            };
+            (choose, t!("settings-default-file-location-choose"))
+        }
+        Pick::Desktop(DesktopPick::MoveTo(_)) => {
+            let choose = Choose::Open {
+                directory: true,
+                dir,
+            };
+            (choose, t!("menu-move-to"))
+        }
+        Pick::Desktop(DesktopPick::Import(format)) => {
+            let directory = matches!(format, crate::app::import::ImportFormat::MarkdownFolder);
+            (
+                Choose::Open {
+                    directory,
+                    dir: None,
+                },
+                t!("menu-import-group"),
+            )
+        }
+        Pick::SaveAs(_) => (Choose::Save { name, dir }, t!("cmd-save-as")),
+        Pick::Desktop(DesktopPick::Export(..) | DesktopPick::ExportPath(..)) => {
+            (Choose::Save { name, dir }, t!("menu-export-group"))
+        }
+    };
+    // 面板的标题不带省略号。
+    let title = title.trim_end_matches('…');
+    crate::portal::choose(choose, title, move |result| {
+        let event = match result {
+            Ok(path) => UserEvent::Picked(kind, path),
+            Err(error) => UserEvent::PickFailed(kind, error),
+        };
+        let _ = proxy.send_event(event);
+    });
 }

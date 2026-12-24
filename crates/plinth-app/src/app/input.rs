@@ -428,6 +428,19 @@ impl App {
             }
         }
 
+        if let Some(handled) = self
+            .run_file_action(action)
+            .or_else(|| self.run_markdown_action(action))
+            .or_else(|| self.run_search_action(action, panel))
+            .or_else(|| self.run_view_action(action))
+            .or_else(|| self.run_terminal_action(action))
+        {
+            if handled {
+                self.request_redraw();
+            }
+            return handled;
+        }
+
         match action {
             ShowCommands => self.toggle_palette(),
             RecentFiles => self.open_recent_files(),
@@ -456,6 +469,169 @@ impl App {
             RecordKeys if self.settings.open => self.toggle_recording(),
             RecordKeys => return false,
 
+            Undo => editing(self, Command::Undo),
+            Redo => editing(self, Command::Redo),
+            // 文件树中剪切选中的文件或目录：粘贴到文件树时移过去。
+            Cut if self.focus == Focus::Tree => {
+                let paths = self.tree_targets();
+                if paths.is_empty() {
+                    return false;
+                }
+                self.cut_entries(&paths);
+            }
+            Cut => self.copy(true),
+            // 文件树中复制选中的文件或目录本身，可以粘贴到系统文件管理器、文件树或
+            // Markdown 文档中。
+            Copy if self.focus == Focus::Tree => {
+                let paths = self.tree_targets();
+                if paths.is_empty() {
+                    return false;
+                }
+                self.copy_entries(&paths);
+            }
+            Copy => self.copy(false),
+            Paste => self.paste(),
+            SelectAll if self.markdown_focused() => self.markdown_select_all(),
+            SelectAll if self.table_focused() => self.table_select_all(),
+            SelectAll if self.markdown_live() && self.live_select_all() => {}
+            SelectAll if self.focus == Focus::Tree => {
+                if let Some(ws) = &mut self.editor.workspace {
+                    ws.select_all();
+                }
+            }
+            SelectAll => editing(self, Command::SelectAll),
+            // 语言没有任何注释写法（纯文本、日志、CSV）：说明一声，不是没反应。
+            ToggleComment
+                if (self.editor.active()).is_some_and(|doc| {
+                    let language = doc.highlighter.language();
+                    language.line_comments.is_empty() && language.block_comments.is_empty()
+                }) =>
+            {
+                let name = self.editor.active().map(|d| d.highlighter.language().name);
+                self.flash(plinth_i18n::t!(
+                    "editor-no-comment",
+                    language = name.unwrap_or_default()
+                ));
+            }
+            ToggleComment => editing(self, Command::ToggleComment),
+            DeleteLine => editing(self, Command::DeleteLine),
+            DeleteAllLeft => editing(self, Command::DeleteToLineStart),
+            IndentLines => editing(self, Command::IndentLines),
+            OutdentLines => editing(self, Command::Outdent),
+            MoveLinesUp => editing(self, Command::MoveLines { down: false }),
+            MoveLinesDown => editing(self, Command::MoveLines { down: true }),
+            CopyLinesUp => editing(self, Command::CopyLines { down: false }),
+            CopyLinesDown => editing(self, Command::CopyLines { down: true }),
+            JoinLines => editing(self, Command::JoinLines),
+            ExpandSelection => editing(self, Command::ExpandSelection),
+            ShrinkSelection => editing(self, Command::ShrinkSelection),
+            AddCursorAbove => self.add_cursor_vertically(false),
+            AddCursorBelow => self.add_cursor_vertically(true),
+            AddNextOccurrence => self.add_next_occurrence(false),
+            SkipToNextOccurrence => self.add_next_occurrence(true),
+            SelectAllOccurrences => self.select_all_occurrences(),
+            // 只有一个光标时不处理，`Esc` 交给编辑区（关闭查找条、收起选区）。
+            // 表格上的 `Esc`：只留当前格。
+            RemoveSecondaryCursors if self.table_focused() => {
+                return self.table_key(
+                    &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+                    false,
+                );
+            }
+            RemoveSecondaryCursors => return self.remove_secondary_cursors(),
+            AddCursorsToLineEnds => self.add_cursors_to_line_ends(),
+            CursorUndo => self.step_cursors(false),
+            CursorRedo => self.step_cursors(true),
+            ColumnSelectUp => self.extend_columns(0, -1),
+            ColumnSelectDown => self.extend_columns(0, 1),
+            ColumnSelectLeft => self.extend_columns(-1, 0),
+            ColumnSelectRight => self.extend_columns(1, 0),
+            // 查找条没开着时不处理，`⌥↩` 交给编辑区（换行）。
+            SelectAllMatches => return self.select_all_matches(),
+            JumpToBracket => editing(self, Command::JumpToBracket),
+            TransformToUppercase => editing(self, Command::ChangeCase(Case::Upper)),
+            TransformToLowercase => editing(self, Command::ChangeCase(Case::Lower)),
+            TransformToTitlecase => editing(self, Command::ChangeCase(Case::Title)),
+            SortLinesAscending => editing(self, Command::SortLines { descending: false }),
+            SortLinesDescending => editing(self, Command::SortLines { descending: true }),
+            TrimTrailingWhitespace => editing(self, Command::TrimTrailingWhitespace),
+            ConvertFullHalfWidth => editing(self, Command::ConvertFullHalfWidth),
+            ToggleAutoPair => self.settings_toggle(crate::layout::Setting::MarkdownAutoPair),
+            ToggleAutoPairCjk => self.settings_toggle(crate::layout::Setting::AutoPairCjk),
+            ToggleAutoSpaceCjk => self.settings_toggle(crate::layout::Setting::AutoSpaceCjk),
+            ToggleCjkShortcuts => self.settings_toggle(crate::layout::Setting::CjkShortcuts),
+            ToggleSmartQuotes => {
+                self.settings_toggle(crate::layout::Setting::MarkdownSmartQuotes);
+            }
+            ToggleSmartDashes => {
+                self.settings_toggle(crate::layout::Setting::MarkdownSmartDashes);
+            }
+            ToggleTextReplacements => {
+                self.settings_toggle(crate::layout::Setting::MarkdownTextReplacements);
+            }
+            ToggleInsertFinalNewline => {
+                self.settings_toggle(crate::layout::Setting::FileSwitch(
+                    crate::layout::FileSwitch::InsertFinalNewline,
+                ));
+            }
+            ToggleSpellCheck => self.settings_toggle(crate::layout::Setting::SpellCheck),
+            ToggleAutoCorrectSpelling => {
+                self.settings_toggle(crate::layout::Setting::SpellAutoCorrect);
+            }
+            CheckSpellingNow => self.check_spelling_now(),
+            IndentUsingSpaces => self.use_indent(false),
+            IndentUsingTabs => self.use_indent(true),
+            ConvertIndentationToSpaces => self.convert_indentation(false),
+            ConvertIndentationToTabs => self.convert_indentation(true),
+            DetectIndentation => self.detect_indentation(),
+            ChangeEndOfLine => self.open_line_ending_menu(),
+            ChangeLanguageMode => self.open_language_menu(),
+            Fold => self.run_fold(FoldCommand::Fold),
+            Unfold => self.run_fold(FoldCommand::Unfold),
+            ToggleFold => self.run_fold(FoldCommand::Toggle),
+            FoldRecursively => self.run_fold(FoldCommand::FoldRecursively),
+            UnfoldRecursively => self.run_fold(FoldCommand::UnfoldRecursively),
+            FoldAll => self.run_fold(FoldCommand::FoldAll),
+            UnfoldAll => self.run_fold(FoldCommand::UnfoldAll),
+            FoldLevel1 => self.run_fold(FoldCommand::FoldLevel(1)),
+            FoldLevel2 => self.run_fold(FoldCommand::FoldLevel(2)),
+            FoldLevel3 => self.run_fold(FoldCommand::FoldLevel(3)),
+            FoldLevel4 => self.run_fold(FoldCommand::FoldLevel(4)),
+            FoldLevel5 => self.run_fold(FoldCommand::FoldLevel(5)),
+            FoldLevel6 => self.run_fold(FoldCommand::FoldLevel(6)),
+            FoldLevel7 => self.run_fold(FoldCommand::FoldLevel(7)),
+            ToggleBookmark => self.toggle_bookmark(),
+            NextBookmark => self.cycle_bookmark(true),
+            PreviousBookmark => self.cycle_bookmark(false),
+            ListBookmarks => self.list_bookmarks(),
+            ClearBookmarks => self.clear_bookmarks(),
+
+            RenameFile | DeleteFile | DeleteFilePermanently | FindInFolder => {
+                let Some(path) = self.shortcut_target() else {
+                    return false;
+                };
+                match action {
+                    RenameFile => self.start_rename(&path),
+                    FindInFolder => self.find_in_folder(&path),
+                    // 文件树里删除选中的各项。
+                    _ if self.focus == Focus::Tree => {
+                        let paths = self.tree_targets();
+                        self.ask_delete_all(paths, action == DeleteFilePermanently);
+                    }
+                    _ => self.ask_delete_all(vec![path], action == DeleteFilePermanently),
+                }
+            }
+            OpenSelected => self.open_selected(false),
+            PreviewSelected => self.open_selected(true),
+            _ => return false,
+        }
+        self.request_redraw();
+        true
+    }
+
+    fn run_file_action(&mut self, action: Action) -> Option<bool> {
+        use Action::*;
+        match action {
             NewFile => self.new_file(),
             NewWindow => self.new_window(None),
             MoveTabToWindow => self.move_active_to_new_window(),
@@ -584,52 +760,14 @@ impl App {
                 }
             }
             Quit => self.ask_quit(),
+            _ => return None,
+        }
+        Some(true)
+    }
 
-            Undo => editing(self, Command::Undo),
-            Redo => editing(self, Command::Redo),
-            // 文件树中剪切选中的文件或目录：粘贴到文件树时移过去。
-            Cut if self.focus == Focus::Tree => {
-                let paths = self.tree_targets();
-                if paths.is_empty() {
-                    return false;
-                }
-                self.cut_entries(&paths);
-            }
-            Cut => self.copy(true),
-            // 文件树中复制选中的文件或目录本身，可以粘贴到系统文件管理器、文件树或
-            // Markdown 文档中。
-            Copy if self.focus == Focus::Tree => {
-                let paths = self.tree_targets();
-                if paths.is_empty() {
-                    return false;
-                }
-                self.copy_entries(&paths);
-            }
-            Copy => self.copy(false),
-            Paste => self.paste(),
-            SelectAll if self.markdown_focused() => self.markdown_select_all(),
-            SelectAll if self.table_focused() => self.table_select_all(),
-            SelectAll if self.markdown_live() && self.live_select_all() => {}
-            SelectAll if self.focus == Focus::Tree => {
-                if let Some(ws) = &mut self.editor.workspace {
-                    ws.select_all();
-                }
-            }
-            SelectAll => editing(self, Command::SelectAll),
-            // 语言没有任何注释写法（纯文本、日志、CSV）：说明一声，不是没反应。
-            ToggleComment
-                if (self.editor.active()).is_some_and(|doc| {
-                    let language = doc.highlighter.language();
-                    language.line_comments.is_empty() && language.block_comments.is_empty()
-                }) =>
-            {
-                let name = self.editor.active().map(|d| d.highlighter.language().name);
-                self.flash(plinth_i18n::t!(
-                    "editor-no-comment",
-                    language = name.unwrap_or_default()
-                ));
-            }
-            ToggleComment => editing(self, Command::ToggleComment),
+    fn run_markdown_action(&mut self, action: Action) -> Option<bool> {
+        use Action::*;
+        match action {
             MarkdownBold => self.live_format("**"),
             MarkdownItalic => self.live_format("*"),
             MarkdownCode => self.live_format("`"),
@@ -720,112 +858,28 @@ impl App {
                 self.settings_toggle(crate::layout::Setting::MarkdownTypewriter);
             }
             ToggleHideMarkdownSyntax => self.toggle_markdown_hide_syntax(),
-            DeleteLine => editing(self, Command::DeleteLine),
-            DeleteAllLeft => editing(self, Command::DeleteToLineStart),
-            IndentLines => editing(self, Command::IndentLines),
-            OutdentLines => editing(self, Command::Outdent),
-            MoveLinesUp => editing(self, Command::MoveLines { down: false }),
-            MoveLinesDown => editing(self, Command::MoveLines { down: true }),
-            CopyLinesUp => editing(self, Command::CopyLines { down: false }),
-            CopyLinesDown => editing(self, Command::CopyLines { down: true }),
-            JoinLines => editing(self, Command::JoinLines),
-            ExpandSelection => editing(self, Command::ExpandSelection),
-            ShrinkSelection => editing(self, Command::ShrinkSelection),
-            AddCursorAbove => self.add_cursor_vertically(false),
-            AddCursorBelow => self.add_cursor_vertically(true),
-            AddNextOccurrence => self.add_next_occurrence(false),
-            SkipToNextOccurrence => self.add_next_occurrence(true),
-            SelectAllOccurrences => self.select_all_occurrences(),
-            // 只有一个光标时不处理，`Esc` 交给编辑区（关闭查找条、收起选区）。
-            // 表格上的 `Esc`：只留当前格。
-            RemoveSecondaryCursors if self.table_focused() => {
-                return self.table_key(
-                    &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
-                    false,
-                );
-            }
-            RemoveSecondaryCursors => return self.remove_secondary_cursors(),
-            AddCursorsToLineEnds => self.add_cursors_to_line_ends(),
-            CursorUndo => self.step_cursors(false),
-            CursorRedo => self.step_cursors(true),
-            ColumnSelectUp => self.extend_columns(0, -1),
-            ColumnSelectDown => self.extend_columns(0, 1),
-            ColumnSelectLeft => self.extend_columns(-1, 0),
-            ColumnSelectRight => self.extend_columns(1, 0),
-            // 查找条没开着时不处理，`⌥↩` 交给编辑区（换行）。
-            SelectAllMatches => return self.select_all_matches(),
-            JumpToBracket => editing(self, Command::JumpToBracket),
-            TransformToUppercase => editing(self, Command::ChangeCase(Case::Upper)),
-            TransformToLowercase => editing(self, Command::ChangeCase(Case::Lower)),
-            TransformToTitlecase => editing(self, Command::ChangeCase(Case::Title)),
-            SortLinesAscending => editing(self, Command::SortLines { descending: false }),
-            SortLinesDescending => editing(self, Command::SortLines { descending: true }),
-            TrimTrailingWhitespace => editing(self, Command::TrimTrailingWhitespace),
-            ConvertFullHalfWidth => editing(self, Command::ConvertFullHalfWidth),
-            ToggleAutoPair => self.settings_toggle(crate::layout::Setting::MarkdownAutoPair),
-            ToggleAutoPairCjk => self.settings_toggle(crate::layout::Setting::AutoPairCjk),
-            ToggleAutoSpaceCjk => self.settings_toggle(crate::layout::Setting::AutoSpaceCjk),
-            ToggleCjkShortcuts => self.settings_toggle(crate::layout::Setting::CjkShortcuts),
-            ToggleSmartQuotes => {
-                self.settings_toggle(crate::layout::Setting::MarkdownSmartQuotes);
-            }
-            ToggleSmartDashes => {
-                self.settings_toggle(crate::layout::Setting::MarkdownSmartDashes);
-            }
-            ToggleTextReplacements => {
-                self.settings_toggle(crate::layout::Setting::MarkdownTextReplacements);
-            }
-            ToggleInsertFinalNewline => {
-                self.settings_toggle(crate::layout::Setting::FileSwitch(
-                    crate::layout::FileSwitch::InsertFinalNewline,
-                ));
-            }
-            ToggleSpellCheck => self.settings_toggle(crate::layout::Setting::SpellCheck),
-            ToggleAutoCorrectSpelling => {
-                self.settings_toggle(crate::layout::Setting::SpellAutoCorrect);
-            }
-            CheckSpellingNow => self.check_spelling_now(),
-            IndentUsingSpaces => self.use_indent(false),
-            IndentUsingTabs => self.use_indent(true),
-            ConvertIndentationToSpaces => self.convert_indentation(false),
-            ConvertIndentationToTabs => self.convert_indentation(true),
-            DetectIndentation => self.detect_indentation(),
-            ChangeEndOfLine => self.open_line_ending_menu(),
-            ChangeLanguageMode => self.open_language_menu(),
-            Fold => self.run_fold(FoldCommand::Fold),
-            Unfold => self.run_fold(FoldCommand::Unfold),
-            ToggleFold => self.run_fold(FoldCommand::Toggle),
-            FoldRecursively => self.run_fold(FoldCommand::FoldRecursively),
-            UnfoldRecursively => self.run_fold(FoldCommand::UnfoldRecursively),
-            FoldAll => self.run_fold(FoldCommand::FoldAll),
-            UnfoldAll => self.run_fold(FoldCommand::UnfoldAll),
-            FoldLevel1 => self.run_fold(FoldCommand::FoldLevel(1)),
-            FoldLevel2 => self.run_fold(FoldCommand::FoldLevel(2)),
-            FoldLevel3 => self.run_fold(FoldCommand::FoldLevel(3)),
-            FoldLevel4 => self.run_fold(FoldCommand::FoldLevel(4)),
-            FoldLevel5 => self.run_fold(FoldCommand::FoldLevel(5)),
-            FoldLevel6 => self.run_fold(FoldCommand::FoldLevel(6)),
-            FoldLevel7 => self.run_fold(FoldCommand::FoldLevel(7)),
-            ToggleBookmark => self.toggle_bookmark(),
-            NextBookmark => self.cycle_bookmark(true),
-            PreviousBookmark => self.cycle_bookmark(false),
-            ListBookmarks => self.list_bookmarks(),
-            ClearBookmarks => self.clear_bookmarks(),
+            _ => return None,
+        }
+        Some(true)
+    }
 
+    fn run_search_action(&mut self, action: Action, panel: bool) -> Option<bool> {
+        use Action::*;
+        match action {
             Find => self.open_search(false),
             Replace => self.open_search(true),
             FindNext => self.find_again(false),
             FindPrevious => self.find_again(true),
-            HighlightWord => return self.toggle_word_highlight(),
+            HighlightWord => return Some(self.toggle_word_highlight()),
             // 没有高亮时不处理，`⇧Esc` 按 `Esc` 关闭查找条、收起选区。
-            ClearWordHighlights if self.word_highlights.is_empty() => return false,
+            ClearWordHighlights if self.word_highlights.is_empty() => return Some(false),
             ClearWordHighlights => {
                 self.word_highlights.clear();
                 self.request_redraw();
             }
             ReplaceOne if self.bars.find.open => self.replace_current(),
             ReplaceAll if self.bars.find.open => self.replace_all(),
-            ReplaceOne | ReplaceAll => return false,
+            ReplaceOne | ReplaceAll => return Some(false),
             ToggleCase | ToggleWord | ToggleRegex if panel => {
                 self.press_panel_button(match action {
                     ToggleCase => PanelButton::Case,
@@ -839,7 +893,7 @@ impl App {
                     ToggleWord => SearchButton::Word,
                     _ => SearchButton::Regex,
                 }),
-            ToggleCase | ToggleWord | ToggleRegex => return false,
+            ToggleCase | ToggleWord | ToggleRegex => return Some(false),
             FilterLines => {
                 if !self.bars.find.open {
                     self.open_search(false);
@@ -852,25 +906,14 @@ impl App {
             ReplaceAllInFiles => self.ask_replace_all(),
             NextResult => self.next_result(false),
             PreviousResult => self.next_result(true),
+            _ => return None,
+        }
+        Some(true)
+    }
 
-            RenameFile | DeleteFile | DeleteFilePermanently | FindInFolder => {
-                let Some(path) = self.shortcut_target() else {
-                    return false;
-                };
-                match action {
-                    RenameFile => self.start_rename(&path),
-                    FindInFolder => self.find_in_folder(&path),
-                    // 文件树里删除选中的各项。
-                    _ if self.focus == Focus::Tree => {
-                        let paths = self.tree_targets();
-                        self.ask_delete_all(paths, action == DeleteFilePermanently);
-                    }
-                    _ => self.ask_delete_all(vec![path], action == DeleteFilePermanently),
-                }
-            }
-            OpenSelected => self.open_selected(false),
-            PreviewSelected => self.open_selected(true),
-
+    fn run_view_action(&mut self, action: Action) -> Option<bool> {
+        use Action::*;
+        match action {
             ToggleSidebar => self.toggle_sidebar(),
             ToggleHiddenFiles => self.settings_toggle(crate::layout::Setting::ShowHiddenFiles),
             FocusSidebar => self.focus_sidebar(),
@@ -921,16 +964,24 @@ impl App {
                 if self.editor.active().is_some_and(|d| d.diff.is_some()) {
                     self.jump_difference(forward);
                 } else {
-                    return false;
+                    return Some(false);
                 }
             }
             ToggleDiffLayout => {
                 if !self.diff_active() {
-                    return false;
+                    return Some(false);
                 }
                 self.settings_toggle(crate::layout::Setting::DiffInline);
             }
             ShowOutline => self.show_outline(),
+            _ => return None,
+        }
+        Some(true)
+    }
+
+    fn run_terminal_action(&mut self, action: Action) -> Option<bool> {
+        use Action::*;
+        match action {
             ToggleTerminal => self.toggle_terminal(),
             ToggleTerminalPanel => self.click_terminal_button(),
             EnableTerminal => self.settings_toggle(crate::layout::Setting::TerminalModule),
@@ -950,7 +1001,7 @@ impl App {
             // 焦点在查找框里时关闭；否则打开，或者回到开着的查找框。
             FindInTerminal if self.focus == Focus::TerminalFind => self.close_terminal_find(),
             FindInTerminal if self.terminal.tab().is_some() => self.open_terminal_find(),
-            FindInTerminal => return false,
+            FindInTerminal => return Some(false),
             MaximizeTerminal => self.toggle_terminal_maximized(),
             ScrollTerminalTop => self.scroll_terminal(isize::MAX),
             ScrollTerminalBottom => self.scroll_terminal(isize::MIN),
@@ -965,9 +1016,9 @@ impl App {
             NextError => self.step_terminal_error(true),
             PreviousError => self.step_terminal_error(false),
             SendToTerminal => self.send_to_terminal(),
+            _ => return None,
         }
-        self.request_redraw();
-        true
+        Some(true)
     }
 
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。

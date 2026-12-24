@@ -214,41 +214,9 @@ impl ApplicationHandler<UserEvent> for App {
             // 配置中的字体找不到或无法绘制时仍使用默认字体启动，并提示用户；否则手动修改配置时写错
             // 字体名，用户只能看到设置未生效而不知道原因。仅在配置了字体时才解析字体。
             // 列表中的字体逐个检查，提示第一个不可用的；终端字体与编辑区字体相同时不重复提示。
-            let missing: Vec<String> = [
-                ("ui.latinFont", &self.config.ui_latin_font, true),
-                ("ui.cjkFont", &self.config.ui_cjk_font, true),
-                ("editor.latinFont", &self.config.editor_latin_font, true),
-                ("editor.cjkFont", &self.config.editor_cjk_font, true),
-                ("markdown.latinFont", &self.config.markdown_latin_font, true),
-                ("markdown.cjkFont", &self.config.markdown_cjk_font, true),
-                ("editor.font", &self.config.editor_font, true),
-                ("ui.font", &self.config.ui_font, true),
-                ("markdown.bodyFont", &self.config.markdown_body_font, true),
-                (
-                    "markdown.headingFont",
-                    &self.config.markdown_heading_font,
-                    true,
-                ),
-                (
-                    "terminal.font",
-                    &self.config.terminal_font,
-                    !terminal.is_empty(),
-                ),
-            ]
-            .into_iter()
-            .filter(|&(_, _, own)| own)
-            .filter_map(|(key, value, _)| {
-                let (_, name, _) = unusable_font(value)?;
-                Some(plinth_i18n::t!(
-                    "workspace-font-missing-item",
-                    key = key,
-                    name = name
-                ))
-            })
-            .collect();
+            let missing = self.missing_configured_fonts(&terminal);
 
             // 同一进程中新开的窗口复用来源窗口的字体和字形缓存，两者配置相同，无需重新加载。
-            #[cfg(not(target_arch = "wasm32"))]
             let renderer = match self.opening.glyphs_from.take() {
                 Some(glyphs) if self.active_theme.fonts == plinth_theme::ThemeFonts::default() => {
                     Renderer::with_glyphs(window.clone(), self.palette.frame_bg, glyphs)
@@ -273,9 +241,6 @@ impl ApplicationHandler<UserEvent> for App {
                     self.font_weight(),
                 ),
             };
-            #[cfg(target_arch = "wasm32")]
-            let renderer: Result<Renderer, std::io::Error> =
-                Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
             let renderer = match renderer {
                 Ok(renderer) => renderer,
                 Err(e) => {
@@ -313,88 +278,14 @@ impl ApplicationHandler<UserEvent> for App {
                     },
                 );
             }
-            self.sync_zoom();
-            self.place_traffic_lights();
-            if !settings {
-                // 在窗口显示后询问：提示框依附于窗口。
+            self.finish_resumed_window(
+                event_loop,
+                window,
+                settings,
+                missing,
                 #[cfg(target_os = "macos")]
-                if let Some(proxy) = &self.link.proxy {
-                    let _ = proxy.send_event(UserEvent::Install(InstallEvent::Offer));
-                }
-                self.install_system_hooks();
-                // 启动时恢复的目录在事件循环创建之前打开，此时才能开始监视、恢复终端和侧栏。
-                self.watch_folder();
-                self.restore_terminal_for_window();
-                self.restore_sidebar_for_window();
-            }
-
-            if self.editor.active.is_none()
-                && self.editor.workspace.is_some()
-                && self.panels.sidebar.visible
-            {
-                self.focus = Focus::Tree;
-            }
-
-            self.announce_readonly();
-
-            if !missing.is_empty() {
-                let fonts = missing.join(plinth_i18n::t!("workspace-list-separator"));
-                let message = match crate::keymap::shortcut(crate::keymap::Action::Settings) {
-                    Some(key) => {
-                        plinth_i18n::t!("workspace-font-missing-key", fonts = fonts, key = key)
-                    }
-                    None => plinth_i18n::t!("workspace-font-missing", fonts = fonts),
-                };
-                eprintln!("plinth: {message}");
-                self.notify(NoticeKind::Warning, message);
-            }
-
-            self.relayout();
-            // 快速搜索可在设置窗口创建前指定选项。用实际字体和窗口高度重新定位后再绘制首帧。
-            if settings && self.settings.keyboard {
-                self.settings_scroll_setting_into_view(self.settings.selected);
-            }
-            self.ensure_caret_visible();
-
-            // 先在尚未显示的窗口上绘制第一帧，再显示窗口，避免出现一帧白屏。
-            self.redraw();
-            #[cfg(windows)]
-            self.sync_window_input();
-
-            #[cfg(target_os = "macos")]
-            if let Some((display, position)) = bench_display {
-                // 测量时窗口显示但不抢占焦点（窗口已设为透明）。
-                crate::macos::show_without_focus(&window);
-                crate::bench::display::align(&window, &display, position);
-                if !crate::bench::display::report(&window, &display) {
-                    println!("PLINTH bench_display=misplaced");
-                    event_loop.exit();
-                    return;
-                }
-            } else {
-                window.set_visible(true);
-            }
-            #[cfg(not(target_os = "macos"))]
-            window.set_visible(true);
-            if std::mem::take(&mut self.opening.fullscreen) {
-                self.enter_fullscreen();
-            }
-
-            // 显示链接绑定窗口所在的屏幕，因此在窗口显示之后才创建。
-            #[cfg(target_os = "macos")]
-            self.refresh_display_link();
-            #[cfg(windows)]
-            {
-                let redraw = window.clone();
-                self.frame.display_link = crate::windows::DisplayLink::new(
-                    super::window::frame_interval(&window),
-                    move || {
-                        redraw.request_redraw();
-                    },
-                );
-            }
-
-            window.request_redraw();
+                bench_display,
+            );
         }
     }
 
@@ -1045,4 +936,141 @@ impl App {
 /// 将 `at` 并入下一次唤醒的时间，取两者中较早的一个；`at` 为 `None` 时不变。
 fn earliest(wake: &mut Option<Instant>, at: Option<Instant>) {
     *wake = (*wake).into_iter().chain(at).min();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl App {
+    fn missing_configured_fonts(&self, terminal: &[plinth_render::FontSpec]) -> Vec<String> {
+        [
+            ("ui.latinFont", &self.config.ui_latin_font, true),
+            ("ui.cjkFont", &self.config.ui_cjk_font, true),
+            ("editor.latinFont", &self.config.editor_latin_font, true),
+            ("editor.cjkFont", &self.config.editor_cjk_font, true),
+            ("markdown.latinFont", &self.config.markdown_latin_font, true),
+            ("markdown.cjkFont", &self.config.markdown_cjk_font, true),
+            ("editor.font", &self.config.editor_font, true),
+            ("ui.font", &self.config.ui_font, true),
+            ("markdown.bodyFont", &self.config.markdown_body_font, true),
+            (
+                "markdown.headingFont",
+                &self.config.markdown_heading_font,
+                true,
+            ),
+            (
+                "terminal.font",
+                &self.config.terminal_font,
+                !terminal.is_empty(),
+            ),
+        ]
+        .into_iter()
+        .filter(|&(_, _, own)| own)
+        .filter_map(|(key, value, _)| {
+            let (_, name, _) = unusable_font(value)?;
+            Some(plinth_i18n::t!(
+                "workspace-font-missing-item",
+                key = key,
+                name = name
+            ))
+        })
+        .collect()
+    }
+
+    fn finish_resumed_window(
+        &mut self,
+        #[cfg_attr(
+            not(target_os = "macos"),
+            allow(unused_variables, reason = "only used on macOS silent bench exit")
+        )]
+        event_loop: &ActiveEventLoop,
+        window: Arc<Window>,
+        settings: bool,
+        missing: Vec<String>,
+        #[cfg(target_os = "macos")] bench_display: Option<(
+            winit::monitor::MonitorHandle,
+            winit::dpi::LogicalPosition<f64>,
+        )>,
+    ) {
+        self.sync_zoom();
+        self.place_traffic_lights();
+        if !settings {
+            // 在窗口显示后询问：提示框依附于窗口。
+            #[cfg(target_os = "macos")]
+            if let Some(proxy) = &self.link.proxy {
+                let _ = proxy.send_event(UserEvent::Install(InstallEvent::Offer));
+            }
+            self.install_system_hooks();
+            // 启动时恢复的目录在事件循环创建之前打开，此时才能开始监视、恢复终端和侧栏。
+            self.watch_folder();
+            self.restore_terminal_for_window();
+            self.restore_sidebar_for_window();
+        }
+
+        if self.editor.active.is_none()
+            && self.editor.workspace.is_some()
+            && self.panels.sidebar.visible
+        {
+            self.focus = Focus::Tree;
+        }
+
+        self.announce_readonly();
+
+        if !missing.is_empty() {
+            let fonts = missing.join(plinth_i18n::t!("workspace-list-separator"));
+            let message = match crate::keymap::shortcut(crate::keymap::Action::Settings) {
+                Some(key) => {
+                    plinth_i18n::t!("workspace-font-missing-key", fonts = fonts, key = key)
+                }
+                None => plinth_i18n::t!("workspace-font-missing", fonts = fonts),
+            };
+            eprintln!("plinth: {message}");
+            self.notify(NoticeKind::Warning, message);
+        }
+
+        self.relayout();
+        // 快速搜索可在设置窗口创建前指定选项。用实际字体和窗口高度重新定位后再绘制首帧。
+        if settings && self.settings.keyboard {
+            self.settings_scroll_setting_into_view(self.settings.selected);
+        }
+        self.ensure_caret_visible();
+
+        // 先在尚未显示的窗口上绘制第一帧，再显示窗口，避免出现一帧白屏。
+        self.redraw();
+        #[cfg(windows)]
+        self.sync_window_input();
+
+        #[cfg(target_os = "macos")]
+        if let Some((display, position)) = bench_display {
+            // 测量时窗口显示但不抢占焦点（窗口已设为透明）。
+            crate::macos::show_without_focus(&window);
+            crate::bench::display::align(&window, &display, position);
+            if !crate::bench::display::report(&window, &display) {
+                println!("PLINTH bench_display=misplaced");
+                event_loop.exit();
+                return;
+            }
+        } else {
+            window.set_visible(true);
+        }
+        #[cfg(not(target_os = "macos"))]
+        window.set_visible(true);
+        if std::mem::take(&mut self.opening.fullscreen) {
+            self.enter_fullscreen();
+        }
+
+        // 显示链接绑定窗口所在的屏幕，因此在窗口显示之后才创建。
+        #[cfg(target_os = "macos")]
+        self.refresh_display_link();
+        #[cfg(windows)]
+        {
+            let redraw = window.clone();
+            self.frame.display_link = crate::windows::DisplayLink::new(
+                super::window::frame_interval(&window),
+                move || {
+                    redraw.request_redraw();
+                },
+            );
+        }
+
+        window.request_redraw();
+    }
 }
