@@ -613,31 +613,7 @@ fn draw_row(
         return None;
     }
     if row.setting == Setting::Version && !layout.searching {
-        let center = row.row.y + row.row.h / 2.0;
-        let tile = Rect::new(x, center - 22.0, 44.0, 44.0);
-        super::workspace::start::draw_app_icon(frame, tile, clip);
-        let left = tile.right() + 14.0;
-        let title = Rect::new(left, center - 24.0, row.row.w, 26.0);
-        let subtitle = Rect::new(left, center + 3.0, row.row.w, 20.0);
-        widgets::label_bold(
-            frame,
-            app,
-            app.fonts.ui + 7.0,
-            (left, title),
-            crate::layout::PRODUCT_NAME,
-            p.text,
-            clip,
-        );
-        label(
-            frame,
-            app,
-            app.fonts.ui_small,
-            (left, subtitle),
-            &crate::layout::platform_label(),
-            p.text_muted,
-            clip,
-        );
-        draw_link(app, frame, row, clip);
+        draw_version_row(app, frame, row, clip);
         return None;
     }
     let dimmed = app.setting_dimmed(row.setting);
@@ -770,83 +746,7 @@ fn draw_row(
                 ui_text_small(frame, app, at, top, &error, p.error, clip);
             }
             let bottom = Rect::new(x, bottom.y, room, bottom.h);
-            match row.setting {
-                // 更新：说明换成当前的状态，找到新版本时用强调色。
-                Setting::ImageLocation if !app.settings_searching() => {
-                    let text = ellipsize(
-                        frame,
-                        t!("settings-image-workspace-controlled"),
-                        app.fonts.ui_small,
-                        room,
-                    );
-                    ui_text_small(frame, app, x, bottom, &text, p.text_muted, clip);
-                }
-                Setting::Updates => {
-                    let (text, color) = super::status::update_status(app);
-                    let text = ellipsize(frame, &text, app.fonts.ui_small, room);
-                    ui_text_small(frame, app, x, bottom, &text, color, clip);
-                }
-                // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
-                setting => {
-                    let text = match setting {
-                        s if app.workspace_controls_attachment(s) => {
-                            t!("settings-image-workspace-controlled")
-                        }
-                        Setting::ImageName if app.panels.project_markdown.image_name.is_some() => {
-                            t!("settings-image-workspace-name")
-                        }
-                        Setting::FilesExclude
-                            if app.config.files_visibility
-                                == Some(plinth_config::FileTreeVisibility::All) =>
-                        {
-                            t!("settings-files-exclude-paused")
-                        }
-                        Setting::WorkspaceConfig if app.settings_workspace_config().is_none() => {
-                            t!("settings-workspace-config-no-folder")
-                        }
-                        Setting::DefaultMarkdownApp => match app.settings.default_markdown_status {
-                            crate::app::DefaultMarkdownStatus::Default => {
-                                t!("settings-default-markdown-app-done")
-                            }
-                            crate::app::DefaultMarkdownStatus::Available => {
-                                t!("settings-default-markdown-app-desc")
-                            }
-                            crate::app::DefaultMarkdownStatus::Unavailable => {
-                                t!("settings-default-markdown-app-missing")
-                            }
-                        },
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::ShellCommand => match crate::shell_command::placement() {
-                            Some(placement) if crate::shell_command::is_installed(&placement) => {
-                                t!("settings-shell-command-installed")
-                            }
-                            Some(_) => t!("settings-shell-command-desc"),
-                            None if cfg!(target_os = "macos") => {
-                                t!("settings-shell-command-unbundled")
-                            }
-                            None => t!("settings-shell-command-managed"),
-                        },
-                        _ => setting
-                            .description(app.extensions_enabled())
-                            .unwrap_or_default(),
-                    };
-                    let size = app.fonts.ui_small;
-                    let mut measure = |s: &str| frame.measure(FontKind::Ui, size, s);
-                    let lines = crate::layout::description_lines(setting, text, room, &mut measure);
-                    let last = lines.len().saturating_sub(1);
-                    for (i, line) in lines.into_iter().enumerate() {
-                        let line = if i == last {
-                            truncate_end(frame, line, size, room)
-                        } else {
-                            Cow::Borrowed(line)
-                        };
-                        let at =
-                            Rect::new(x, bottom.y + i as f32 * SETTINGS_DESC_LINE, room, bottom.h);
-                        let desc_color = widgets::desc_color(p);
-                        ui_text_small(frame, app, x, at, &line, desc_color, clip);
-                    }
-                }
-            }
+            draw_row_description(app, frame, row.setting, bottom, clip);
         }
         _ => {
             let end = widgets::ui_text_medium(frame, app, x, row.text, &label, label_color, clip);
@@ -937,6 +837,123 @@ fn draw_row(
         SettingControl::Segmented => {
             widgets::segmented(app, frame, row.setting, row.control, layout, clip);
             None
+        }
+    }
+}
+
+fn draw_version_row(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
+    let p = &app.palette;
+    let x = row.row.x + SETTINGS_INSET;
+    let center = row.row.y + row.row.h / 2.0;
+    let tile = Rect::new(x, center - 22.0, 44.0, 44.0);
+    super::workspace::start::draw_app_icon(frame, tile, clip);
+    let left = tile.right() + 14.0;
+    let title = Rect::new(left, center - 24.0, row.row.w, 26.0);
+    let subtitle = Rect::new(left, center + 3.0, row.row.w, 20.0);
+    widgets::label_bold(
+        frame,
+        app,
+        app.fonts.ui + 7.0,
+        (left, title),
+        crate::layout::PRODUCT_NAME,
+        p.text,
+        clip,
+    );
+    label(
+        frame,
+        app,
+        app.fonts.ui_small,
+        (left, subtitle),
+        &crate::layout::platform_label(),
+        p.text_muted,
+        clip,
+    );
+    draw_link(app, frame, row, clip);
+}
+
+fn draw_row_description(
+    app: &App,
+    frame: &mut Frame<'_>,
+    setting: Setting,
+    bottom: Rect,
+    clip: Rect,
+) {
+    let p = &app.palette;
+    let (x, room) = (bottom.x, bottom.w);
+    match setting {
+        // 更新：说明换成当前的状态，找到新版本时用强调色。
+        Setting::ImageLocation if !app.settings_searching() => {
+            let text = ellipsize(
+                frame,
+                t!("settings-image-workspace-controlled"),
+                app.fonts.ui_small,
+                room,
+            );
+            ui_text_small(frame, app, x, bottom, &text, p.text_muted, clip);
+        }
+        Setting::Updates => {
+            let (text, color) = super::status::update_status(app);
+            let text = ellipsize(frame, &text, app.fonts.ui_small, room);
+            ui_text_small(frame, app, x, bottom, &text, color, clip);
+        }
+        // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
+        setting => {
+            let text = match setting {
+                s if app.workspace_controls_attachment(s) => {
+                    t!("settings-image-workspace-controlled")
+                }
+                Setting::ImageName if app.panels.project_markdown.image_name.is_some() => {
+                    t!("settings-image-workspace-name")
+                }
+                Setting::FilesExclude
+                    if app.config.files_visibility
+                        == Some(plinth_config::FileTreeVisibility::All) =>
+                {
+                    t!("settings-files-exclude-paused")
+                }
+                Setting::WorkspaceConfig if app.settings_workspace_config().is_none() => {
+                    t!("settings-workspace-config-no-folder")
+                }
+                Setting::DefaultMarkdownApp => match app.settings.default_markdown_status {
+                    crate::app::DefaultMarkdownStatus::Default => {
+                        t!("settings-default-markdown-app-done")
+                    }
+                    crate::app::DefaultMarkdownStatus::Available => {
+                        t!("settings-default-markdown-app-desc")
+                    }
+                    crate::app::DefaultMarkdownStatus::Unavailable => {
+                        t!("settings-default-markdown-app-missing")
+                    }
+                },
+                #[cfg(not(target_arch = "wasm32"))]
+                Setting::ShellCommand => match crate::shell_command::placement() {
+                    Some(placement) if crate::shell_command::is_installed(&placement) => {
+                        t!("settings-shell-command-installed")
+                    }
+                    Some(_) => t!("settings-shell-command-desc"),
+                    None if cfg!(target_os = "macos") => {
+                        t!("settings-shell-command-unbundled")
+                    }
+                    None => t!("settings-shell-command-managed"),
+                },
+                _ => setting
+                    .description(app.extensions_enabled())
+                    .unwrap_or_default(),
+            };
+            let size = app.fonts.ui_small;
+            let mut measure = |s: &str| frame.measure(FontKind::Ui, size, s);
+            let lines = crate::layout::description_lines(setting, text, room, &mut measure);
+            let last = lines.len().saturating_sub(1);
+            for (i, line) in lines.into_iter().enumerate() {
+                let line = if i == last {
+                    truncate_end(frame, line, size, room)
+                } else {
+                    Cow::Borrowed(line)
+                };
+                let at = Rect::new(x, bottom.y + i as f32 * SETTINGS_DESC_LINE, room, bottom.h);
+                let desc_color = widgets::desc_color(p);
+                ui_text_small(frame, app, x, at, &line, desc_color, clip);
+            }
         }
     }
 }
