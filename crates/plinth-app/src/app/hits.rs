@@ -158,10 +158,6 @@ pub struct Hits {
     pub(crate) pdf_thumbs: Vec<(Rect, f32)>,
     /// PDF 预览右下角工具栏上各按钮的位置。
     pub(crate) pdf_tools: Vec<(Rect, crate::app::preview::pdf::PdfTool)>,
-    /// 当前帧绘制出的「安装方法…」链接的位置，以及链接所属的设置项。
-    ///
-    /// 文字宽度要到绘制时才知道，悬停和点击使用这里记录的位置。
-    pub(crate) install_links: Vec<(crate::layout::Setting, Rect)>,
     /// 当前帧「快捷键」页中绘制出的按钮、链接和键帽上的 ×；位置随文字宽度而定，悬停和点击用
     /// 这里的。
     pub(crate) keys_parts: Vec<(Rect, crate::layout::SettingsPart)>,
@@ -250,7 +246,6 @@ impl Hits {
             selection_tools,
             pdf_thumbs,
             pdf_tools,
-            install_links,
             keys_parts,
             extensions_parts,
         } = self;
@@ -301,7 +296,6 @@ impl Hits {
         markdown_tables.clear();
         pdf_thumbs.clear();
         pdf_tools.clear();
-        install_links.clear();
         keys_parts.clear();
         extensions_parts.clear();
     }
