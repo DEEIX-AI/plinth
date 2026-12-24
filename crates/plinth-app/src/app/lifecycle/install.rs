@@ -53,13 +53,11 @@ impl App {
         );
     }
 
-    /// 处理是否移到「应用程序」文件夹的选择：`accept` 为真时复制到该文件夹，退出后从新位置重新
-    /// 启动；选择不移动并勾选「不再询问」（`never`）时记入状态，以后启动时不询问。
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
-    pub(super) fn answer_move_to_applications(&mut self, accept: bool, never: bool) {
+    /// 处理是否移到「应用程序」文件夹的选择：确认时复制到该文件夹，退出后从新位置重新启动；
+    /// 选择不移动并勾选「不再询问」时记入状态，以后启动时不询问。
+    pub(super) fn answer_move_to_applications(&mut self, decision: ConfirmDecision, ask: AskAgain) {
+        let accept = decision.confirmed();
+        let never = ask.suppress_future();
         if !accept {
             if never {
                 self.update_state(|state| state.stay_outside_applications = true);

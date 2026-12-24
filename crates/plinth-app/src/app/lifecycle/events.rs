@@ -649,7 +649,7 @@ impl App {
             UserEvent::QuickLookChoice(request, choice) => self.quick_look_choice(request, choice),
             UserEvent::ShellCommandDone(done) => self.shell_command_done(done),
             UserEvent::CloseConfirmed { decision, ask } => {
-                self.close_confirmed(decision.confirmed(), ask.suppress_future());
+                self.close_confirmed(decision, ask);
             }
             UserEvent::FolderDropAsk(path, into) => self.ask_folder_drop(&path, into),
             UserEvent::FolderDropped {
@@ -658,12 +658,7 @@ impl App {
                 action,
                 ask,
             } => {
-                self.folder_drop_chosen(
-                    &path,
-                    into,
-                    action == DroppedFolderAction::AttachRoot,
-                    ask.suppress_future(),
-                );
+                self.folder_drop_chosen(&path, into, action, ask);
             }
             UserEvent::Indexed => self.picker_indexed(),
             UserEvent::QuitRequested => self.ask_quit(),
@@ -718,7 +713,7 @@ impl App {
             UserEvent::OfferMoveToApplications => self.offer_move_to_applications(),
             #[cfg(target_os = "macos")]
             UserEvent::MoveToApplications { decision, ask } => {
-                self.answer_move_to_applications(decision.confirmed(), ask.suppress_future());
+                self.answer_move_to_applications(decision, ask);
             }
             // 只有 macOS 发出这两个事件。
             #[cfg(not(target_os = "macos"))]
@@ -771,11 +766,7 @@ impl App {
             UserEvent::Delete(event) => self.handle_delete_event(event),
             UserEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
             UserEvent::DropFileChoice { path, action, ask } => {
-                self.finish_drop_file_choice(
-                    &path,
-                    action == DroppedFileAction::InsertLink,
-                    ask.suppress_future(),
-                );
+                self.finish_drop_file_choice(&path, action, ask);
             }
             UserEvent::StdinRead => self.poll_stdin(),
             UserEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),

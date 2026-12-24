@@ -414,19 +414,17 @@ impl App {
         });
     }
 
-    /// 按询问中的选择处理拖入的目录 `path`；`remember` 时把该方式写入设置。
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
+    /// 按询问中的选择处理拖入的目录 `path`；`ask` 为 [`AskAgain::No`] 时把该方式写入设置。
     pub(in crate::app) fn folder_drop_chosen(
         &mut self,
         path: &Path,
         into: Option<PathBuf>,
-        add: bool,
-        remember: bool,
+        action: DroppedFolderAction,
+        ask: AskAgain,
     ) {
         use plinth_config::FolderDrop;
+        let add = action == DroppedFolderAction::AttachRoot;
+        let remember = ask.suppress_future();
 
         if remember {
             self.config.drop_folder = Some(if add {

@@ -271,16 +271,14 @@ impl App {
     }
 
     /// 处理用户对拖入普通文件询问框做出的选择。
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
     pub(in crate::app) fn finish_drop_file_choice(
         &mut self,
         path: &Path,
-        insert_link: bool,
-        remember: bool,
+        action: DroppedFileAction,
+        ask: AskAgain,
     ) {
+        let insert_link = action == DroppedFileAction::InsertLink;
+        let remember = ask.suppress_future();
         if remember && self.panels.project_markdown.drop_file_action.is_none() {
             self.config.markdown_drop_file_action = Some(if insert_link {
                 plinth_config::DropFileAction::InsertLink

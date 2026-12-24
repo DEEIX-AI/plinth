@@ -35,7 +35,7 @@ fn a_dropped_folder_is_added_or_opened_as_configured() {
 
     // 询问中选择添加并记住：写入设置，之后不再询问。
     app.config.drop_folder = Some(FolderDrop::Ask);
-    app.folder_drop_chosen(&third, None, true, true);
+    app.folder_drop_chosen(&third, None, DroppedFolderAction::AttachRoot, AskAgain::No);
     assert_eq!(app.extra_folders(), [other.clone(), third.clone()]);
     assert_eq!(app.config.drop_folder, Some(FolderDrop::Add));
 
@@ -48,7 +48,12 @@ fn a_dropped_folder_is_added_or_opened_as_configured() {
     app.remove_folder(&fourth);
 
     // 询问中选择复制：复制进落点所在的目录，不成为附加目录。
-    app.folder_drop_chosen(&fourth, Some(main.clone()), false, false);
+    app.folder_drop_chosen(
+        &fourth,
+        Some(main.clone()),
+        DroppedFolderAction::HandleAtTarget,
+        AskAgain::Yes,
+    );
     assert!(main.join("folders-drop-fourth/src/main.rs").is_file());
     assert!(!app.extra_folders().contains(&fourth));
     let _ = std::fs::remove_dir_all(&fourth);

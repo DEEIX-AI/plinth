@@ -180,11 +180,9 @@ impl App {
     }
 
     /// 关闭前确认的结果：确认时继续退出或关闭窗口；勾选「不再询问」并确认时关闭关闭前确认设置。
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
-    pub(in crate::app) fn close_confirmed(&mut self, ok: bool, never_ask: bool) {
+    pub(in crate::app) fn close_confirmed(&mut self, decision: ConfirmDecision, ask: AskAgain) {
+        let ok = decision.confirmed();
+        let never_ask = ask.suppress_future();
         let request = self.closing.confirming.take();
         if ok && never_ask {
             self.config.confirm_close = Some(false);

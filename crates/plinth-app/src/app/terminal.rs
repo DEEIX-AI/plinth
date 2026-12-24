@@ -88,7 +88,7 @@ impl App {
                 self.request_redraw();
             }
             TerminalEvent::Quit { decision, ask } => {
-                self.terminal_quit_confirmed(decision.confirmed(), ask.suppress_future());
+                self.terminal_quit_confirmed(decision, ask);
             }
             TerminalEvent::Paste(id, text) => self.confirmed_terminal_paste(id, text),
         }
@@ -767,11 +767,13 @@ impl App {
     }
 
     /// 退出或关闭前终端确认框的结果；确认且勾选「不再询问」时关闭终端关闭确认设置。
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
-    pub(in crate::app) fn terminal_quit_confirmed(&mut self, ok: bool, never_ask: bool) {
+    pub(in crate::app) fn terminal_quit_confirmed(
+        &mut self,
+        decision: ConfirmDecision,
+        ask: AskAgain,
+    ) {
+        let ok = decision.confirmed();
+        let never_ask = ask.suppress_future();
         let request = self.closing.confirming.take();
         if ok && never_ask {
             self.config.terminal_confirm_close = Some(false);
