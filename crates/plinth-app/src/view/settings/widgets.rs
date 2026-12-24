@@ -273,18 +273,15 @@ fn paint_recessed_track(
     frame.stroke(&outline, 1.0, rim, clip);
 }
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
 fn paint_macos_slider_thumb(
     frame: &mut Frame<'_>,
     cx: f32,
     cy: f32,
     dragging: bool,
-    dark: bool,
+    palette: &Palette,
     clip: Rect,
 ) {
+    let dark = palette.dark;
     let (w, h) = if dragging {
         (
             crate::layout::TickSliderParts::THUMB_W + 1.5,
@@ -352,7 +349,7 @@ pub(super) fn transparency_slider(app: &App, frame: &mut Frame<'_>, rect: Rect, 
     }
 
     let dragging = app.slider_dragging(Setting::SidebarTransparency);
-    paint_macos_slider_thumb(frame, knob_x, track_cy, dragging, p.dark, clip);
+    paint_macos_slider_thumb(frame, knob_x, track_cy, dragging, p, clip);
 }
 
 /// 绘制原生 macOS `NSSlider` 风格的离散刻度滑杆：凹槽轨道、与端点齐平的胶囊滑块、
@@ -406,7 +403,7 @@ pub(super) fn tick_slider(
     }
 
     let dragging = app.slider_dragging(setting);
-    paint_macos_slider_thumb(frame, knob_x, track_cy, dragging, p.dark, clip);
+    paint_macos_slider_thumb(frame, knob_x, track_cy, dragging, p, clip);
 
     if let Some((editing_setting, mut field)) = app.settings.editing.take_if(|(s, _)| *s == setting)
     {
@@ -526,6 +523,14 @@ pub(super) fn badge_with_palette(
     );
 }
 
+/// 设置页按钮的外观与可用状态。
+pub(super) struct ButtonStyle<'a> {
+    pub label: &'a str,
+    pub font_size: f32,
+    pub role: ButtonRole,
+    pub enabled: bool,
+}
+
 /// 绘制统一操作按钮，按 `clip` 裁剪。
 pub(super) fn button(
     app: &App,
@@ -536,79 +541,46 @@ pub(super) fn button(
     enabled: bool,
     clip: Rect,
 ) {
-    button_with_focus(app, frame, rect, label, role, enabled, false, clip);
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
-fn button_with_focus(
-    app: &App,
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    label: &str,
-    role: ButtonRole,
-    enabled: bool,
-    focused: bool,
-    clip: Rect,
-) {
     button_sized_with_focus(
         app,
         frame,
         rect,
-        label,
-        app.fonts.ui,
-        role,
-        enabled,
-        focused,
+        ButtonStyle {
+            label,
+            font_size: app.fonts.ui,
+            role,
+            enabled,
+        },
+        false,
         clip,
     );
 }
 
 /// 绘制指定字号的统一操作按钮，按 `clip` 裁剪。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
 pub(super) fn button_sized(
     app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
-    label: &str,
-    font_size: f32,
-    role: ButtonRole,
-    enabled: bool,
+    style: ButtonStyle<'_>,
     clip: Rect,
 ) {
-    button_sized_with_focus(
-        app, frame, rect, label, font_size, role, enabled, false, clip,
-    );
+    button_sized_with_focus(app, frame, rect, style, false, clip);
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
 fn button_sized_with_focus(
     app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
-    label: &str,
-    font_size: f32,
-    role: ButtonRole,
-    enabled: bool,
+    style: ButtonStyle<'_>,
     focused: bool,
     clip: Rect,
 ) {
+    let ButtonStyle {
+        label,
+        font_size,
+        role,
+        enabled,
+    } = style;
     let clipped = rect.intersect(clip);
     if clipped.w <= 0.0 || clipped.h <= 0.0 {
         return;
@@ -644,20 +616,26 @@ fn button_sized_with_focus(
     });
 }
 
+/// 开关控件的当前状态。
+pub(super) struct SwitchState {
+    pub setting: Option<Setting>,
+    pub on: bool,
+    pub enabled: bool,
+}
+
 /// 绘制开关控件，支持动画进度、悬停微亮与禁用态。
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
 pub(super) fn switch(
     app: &App,
     frame: &mut Frame<'_>,
     track: Rect,
-    setting: Option<Setting>,
-    on: bool,
-    enabled: bool,
+    state: SwitchState,
     clip: Rect,
 ) {
+    let SwitchState {
+        setting,
+        on,
+        enabled,
+    } = state;
     let clipped = track.intersect(clip);
     if clipped.w <= 0.0 || clipped.h <= 0.0 {
         return;
@@ -724,11 +702,13 @@ pub(super) fn segmented(
             app,
             frame,
             track,
-            segs,
-            &["", "", ""],
-            active,
-            None,
-            slot,
+            SegmentedPills {
+                segs,
+                labels: &["", "", ""],
+                active,
+                occluder: None,
+                slot_override: slot,
+            },
             clip,
         );
         super::themes::mode_icons(app, frame, segs, active, clip);
@@ -739,31 +719,41 @@ pub(super) fn segmented(
         app,
         frame,
         track,
-        segs,
-        &resolved_labels,
-        active,
-        None,
-        slot,
+        SegmentedPills {
+            segs,
+            labels: &resolved_labels,
+            active,
+            occluder: None,
+            slot_override: slot,
+        },
         clip,
     );
 }
 
+/// 多段胶囊选择器的几何、文案与遮挡参数。
+pub(super) struct SegmentedPills<'a> {
+    pub segs: &'a [Rect],
+    pub labels: &'a [&'a str],
+    pub active: usize,
+    pub occluder: Option<Rect>,
+    pub slot_override: Option<Rect>,
+}
+
 /// 绘制通用的多段胶囊选择器（被 [`segmented`]、字体筛选项与主题工作室分页共用）。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
 pub(super) fn segmented_pills(
     app: &App,
     frame: &mut Frame<'_>,
     track: Rect,
-    segs: &[Rect],
-    labels: &[&str],
-    active: usize,
-    occluder: Option<Rect>,
-    slot_override: Option<Rect>,
+    pills: SegmentedPills<'_>,
     clip: Rect,
 ) {
+    let SegmentedPills {
+        segs,
+        labels,
+        active,
+        occluder,
+        slot_override,
+    } = pills;
     let hovered_idx = pointer_in(app, clip, occluder)
         .and_then(|(x, y)| segs.iter().position(|r| r.contains(x, y)));
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
@@ -782,21 +772,35 @@ pub(super) fn segmented_pills(
     );
 }
 
+/// 下拉选择器触发器的状态。
+pub(super) struct SelectState {
+    pub enabled: bool,
+    pub open: bool,
+}
+
+enum TriggerKind {
+    Dropdown { open: bool },
+    Subpage,
+}
+
 /// 绘制统一带边框的下拉选择器（Select）触发器。
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
 pub(super) fn select(
     app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
     text: &str,
-    enabled: bool,
-    open: bool,
+    state: SelectState,
     clip: Rect,
 ) {
-    picker_trigger(app, frame, rect, text, enabled, open, false, clip);
+    picker_trigger(
+        app,
+        frame,
+        rect,
+        text,
+        state.enabled,
+        TriggerKind::Dropdown { open: state.open },
+        clip,
+    );
 }
 
 /// 绘制打开二级设置页面的触发器（与 [`select`] 共用外观，右侧使用右向箭头）。
@@ -808,27 +812,22 @@ pub(super) fn subpage_trigger(
     enabled: bool,
     clip: Rect,
 ) {
-    picker_trigger(app, frame, rect, text, enabled, false, true, clip);
+    picker_trigger(app, frame, rect, text, enabled, TriggerKind::Subpage, clip);
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
 fn picker_trigger(
     app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
     text: &str,
     enabled: bool,
-    open: bool,
-    chevron_right: bool,
+    kind: TriggerKind,
     clip: Rect,
 ) {
+    let (open, chevron_right) = match kind {
+        TriggerKind::Dropdown { open } => (open, false),
+        TriggerKind::Subpage => (false, true),
+    };
     let clipped = rect.intersect(clip);
     if clipped.w <= 0.0 || clipped.h <= 0.0 {
         return;

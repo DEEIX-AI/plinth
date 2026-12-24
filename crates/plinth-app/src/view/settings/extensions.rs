@@ -125,7 +125,17 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         }
 
         if let Some((track, on)) = row.toggle {
-            widgets::switch(app, frame, track, None, on, true, list_clip);
+            widgets::switch(
+                app,
+                frame,
+                track,
+                widgets::SwitchState {
+                    setting: None,
+                    on,
+                    enabled: true,
+                },
+                list_clip,
+            );
         }
 
         for (i, line) in row.lines.iter().enumerate() {
@@ -194,11 +204,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
             app,
             frame,
             filters.track,
-            &filters.segments,
-            &label_refs,
-            filters.active.unwrap_or(filters.segments.len()),
-            layout.busy.then_some(body),
-            None,
+            widgets::SegmentedPills {
+                segs: &filters.segments,
+                labels: &label_refs,
+                active: filters.active.unwrap_or(filters.segments.len()),
+                occluder: layout.busy.then_some(body),
+                slot_override: None,
+            },
             body,
         );
     }
@@ -297,10 +309,12 @@ fn draw_actions(app: &App, frame: &mut Frame<'_>, buttons: &[ExtActionButton], c
                     app,
                     frame,
                     rect,
-                    btn.label,
-                    app.fonts.ui_small,
-                    ButtonRole::Primary,
-                    btn.enabled,
+                    widgets::ButtonStyle {
+                        label: btn.label,
+                        font_size: app.fonts.ui_small,
+                        role: ButtonRole::Primary,
+                        enabled: btn.enabled,
+                    },
                     clip,
                 );
             }
@@ -309,10 +323,12 @@ fn draw_actions(app: &App, frame: &mut Frame<'_>, buttons: &[ExtActionButton], c
                     app,
                     frame,
                     rect,
-                    btn.label,
-                    app.fonts.ui_small,
-                    ButtonRole::Normal,
-                    btn.enabled,
+                    widgets::ButtonStyle {
+                        label: btn.label,
+                        font_size: app.fonts.ui_small,
+                        role: ButtonRole::Normal,
+                        enabled: btn.enabled,
+                    },
                     clip,
                 );
             }

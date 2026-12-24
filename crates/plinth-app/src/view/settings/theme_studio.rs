@@ -81,11 +81,13 @@ fn draw_top_controls(
             app,
             frame,
             sub.polarity_track,
-            &segs,
-            &labels,
-            usize::from(dark),
-            occluder,
-            None,
+            widgets::SegmentedPills {
+                segs: &segs,
+                labels: &labels,
+                active: usize::from(dark),
+                occluder,
+                slot_override: None,
+            },
             clip,
         );
     }
@@ -98,14 +100,16 @@ fn draw_top_controls(
             app,
             frame,
             *rect,
-            label,
-            app.fonts.ui_small,
-            if *primary {
-                ButtonRole::Primary
-            } else {
-                ButtonRole::Normal
+            widgets::ButtonStyle {
+                label,
+                font_size: app.fonts.ui_small,
+                role: if *primary {
+                    ButtonRole::Primary
+                } else {
+                    ButtonRole::Normal
+                },
+                enabled: *enabled,
             },
-            *enabled,
             clip,
         );
     }
@@ -121,11 +125,13 @@ fn draw_top_controls(
             app,
             frame,
             sub.tab_track,
-            &segs,
-            &labels,
-            active_tab.index(),
-            occluder,
-            None,
+            widgets::SegmentedPills {
+                segs: &segs,
+                labels: &labels,
+                active: active_tab.index(),
+                occluder,
+                slot_override: None,
+            },
             clip,
         );
     }
@@ -186,24 +192,28 @@ fn draw_content(
                     app,
                     frame,
                     *lock,
-                    lock_label,
-                    app.fonts.ui_small,
-                    if *locked {
-                        ButtonRole::Primary
-                    } else {
-                        ButtonRole::Normal
+                    widgets::ButtonStyle {
+                        label: lock_label,
+                        font_size: app.fonts.ui_small,
+                        role: if *locked {
+                            ButtonRole::Primary
+                        } else {
+                            ButtonRole::Normal
+                        },
+                        enabled: true,
                     },
-                    true,
                     clip,
                 );
                 widgets::button_sized(
                     app,
                     frame,
                     *reroll,
-                    t!("settings-studio-reroll"),
-                    app.fonts.ui_small,
-                    ButtonRole::Normal,
-                    true,
+                    widgets::ButtonStyle {
+                        label: t!("settings-studio-reroll"),
+                        font_size: app.fonts.ui_small,
+                        role: ButtonRole::Normal,
+                        enabled: true,
+                    },
                     clip,
                 );
                 let text_x = row.x + SETTINGS_INSET;
@@ -355,14 +365,16 @@ fn draw_content(
                         app,
                         frame,
                         *rect,
-                        label,
-                        app.fonts.ui_small,
-                        if selected {
-                            ButtonRole::Primary
-                        } else {
-                            ButtonRole::Normal
+                        widgets::ButtonStyle {
+                            label,
+                            font_size: app.fonts.ui_small,
+                            role: if selected {
+                                ButtonRole::Primary
+                            } else {
+                                ButtonRole::Normal
+                            },
+                            enabled: true,
                         },
-                        true,
                         clip,
                     );
                 }
@@ -611,10 +623,12 @@ fn draw_content(
                     app,
                     frame,
                     *button,
-                    value,
-                    app.fonts.ui_small,
-                    ButtonRole::Normal,
-                    true,
+                    widgets::ButtonStyle {
+                        label: value,
+                        font_size: app.fonts.ui_small,
+                        role: ButtonRole::Normal,
+                        enabled: true,
+                    },
                     clip,
                 );
             }
@@ -635,20 +649,24 @@ fn draw_content(
                     app,
                     frame,
                     *apply_btn,
-                    t!("settings-studio-source-apply"),
-                    app.fonts.ui_small,
-                    apply_role,
-                    true,
+                    widgets::ButtonStyle {
+                        label: t!("settings-studio-source-apply"),
+                        font_size: app.fonts.ui_small,
+                        role: apply_role,
+                        enabled: true,
+                    },
                     clip,
                 );
                 widgets::button_sized(
                     app,
                     frame,
                     *sync_btn,
-                    t!("settings-studio-source-sync"),
-                    app.fonts.ui_small,
-                    ButtonRole::Normal,
-                    true,
+                    widgets::ButtonStyle {
+                        label: t!("settings-studio-source-sync"),
+                        font_size: app.fonts.ui_small,
+                        role: ButtonRole::Normal,
+                        enabled: true,
+                    },
                     clip,
                 );
                 if let Some(ob) = open_btn {
@@ -656,10 +674,12 @@ fn draw_content(
                         app,
                         frame,
                         *ob,
-                        t!("settings-studio-open-editor"),
-                        app.fonts.ui_small,
-                        ButtonRole::Normal,
-                        true,
+                        widgets::ButtonStyle {
+                            label: t!("settings-studio-open-editor"),
+                            font_size: app.fonts.ui_small,
+                            role: ButtonRole::Normal,
+                            enabled: true,
+                        },
                         clip,
                     );
                 }

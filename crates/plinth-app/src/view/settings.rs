@@ -397,10 +397,12 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             app,
             frame,
             rect,
-            t!("settings-theme-edit-file-btn"),
-            app.fonts.ui_small,
-            ButtonRole::Normal,
-            true,
+            widgets::ButtonStyle {
+                label: t!("settings-theme-edit-file-btn"),
+                font_size: app.fonts.ui_small,
+                role: ButtonRole::Normal,
+                enabled: true,
+            },
             header,
         );
     }
@@ -412,10 +414,12 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 app,
                 frame,
                 rect,
-                t!("plugin-choose-install"),
-                app.fonts.ui_small,
-                ButtonRole::Normal,
-                enabled,
+                widgets::ButtonStyle {
+                    label: t!("plugin-choose-install"),
+                    font_size: app.fonts.ui_small,
+                    role: ButtonRole::Normal,
+                    enabled,
+                },
                 header,
             );
         }
@@ -863,8 +867,10 @@ fn draw_row(
                     frame,
                     row.control,
                     &text,
-                    enabled,
-                    app.settings_menu_open(row.setting),
+                    widgets::SelectState {
+                        enabled,
+                        open: app.settings_menu_open(row.setting),
+                    },
                     clip,
                 );
             }
@@ -876,10 +882,12 @@ fn draw_row(
                 app,
                 frame,
                 row.control,
-                Some(row.setting),
-                on,
-                !app.setting_dimmed(row.setting)
-                    && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit()),
+                widgets::SwitchState {
+                    setting: Some(row.setting),
+                    on,
+                    enabled: !app.setting_dimmed(row.setting)
+                        && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit()),
+                },
                 clip,
             );
             None

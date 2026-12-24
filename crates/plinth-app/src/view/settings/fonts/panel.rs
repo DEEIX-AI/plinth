@@ -140,14 +140,16 @@ pub(super) fn draw(
             app,
             frame,
             panel.import,
-            if busy {
-                t!("settings-font-importing")
-            } else {
-                t!("settings-font-import")
+            widgets::ButtonStyle {
+                label: if busy {
+                    t!("settings-font-importing")
+                } else {
+                    t!("settings-font-import")
+                },
+                font_size: app.fonts.ui_small,
+                role: ButtonRole::Normal,
+                enabled: !busy,
             },
-            app.fonts.ui_small,
-            ButtonRole::Normal,
-            !busy,
             clip,
         );
         let hover = widgets::hovered_rect(app, panel.refresh, clip, None);
@@ -159,10 +161,12 @@ pub(super) fn draw(
         app,
         frame,
         panel.reset,
-        t!("settings-font-reset-filters"),
-        app.fonts.ui_small,
-        ButtonRole::Normal,
-        true,
+        widgets::ButtonStyle {
+            label: t!("settings-font-reset-filters"),
+            font_size: app.fonts.ui_small,
+            role: ButtonRole::Normal,
+            enabled: true,
+        },
         clip,
     );
     let count = sub.catalog_rows.len();
@@ -171,10 +175,12 @@ pub(super) fn draw(
         app,
         frame,
         panel.done,
-        &done,
-        app.fonts.ui_small,
-        ButtonRole::Primary,
-        true,
+        widgets::ButtonStyle {
+            label: &done,
+            font_size: app.fonts.ui_small,
+            role: ButtonRole::Primary,
+            enabled: true,
+        },
         clip,
     );
 }

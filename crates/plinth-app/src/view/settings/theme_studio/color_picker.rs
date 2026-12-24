@@ -170,10 +170,12 @@ pub(super) fn draw_popover(app: &App, frame: &mut Frame<'_>, cp: &ColorPickerLay
             app,
             frame,
             rect,
-            label,
-            11.0,
-            ButtonRole::Normal,
-            true,
+            widgets::ButtonStyle {
+                label,
+                font_size: 11.0,
+                role: ButtonRole::Normal,
+                enabled: true,
+            },
             clip,
         );
     }

@@ -34,10 +34,12 @@ fn draw_header_controls(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout)
             app,
             frame,
             reset_all,
-            t!("settings-keys-reset-all"),
-            app.fonts.ui_small,
-            ButtonRole::Normal,
-            true,
+            super::widgets::ButtonStyle {
+                label: t!("settings-keys-reset-all"),
+                font_size: app.fonts.ui_small,
+                role: ButtonRole::Normal,
+                enabled: true,
+            },
             reset_all,
         );
     }
@@ -381,7 +383,18 @@ fn draw_warning_bar(
     ] {
         let w = (frame.measure(FontKind::Ui, size, label) + 20.0).round();
         let button = Rect::new(right - w, y, w, KEYS_FIELD_H);
-        super::widgets::button_sized(app, frame, button, label, size, role, true, clip);
+        super::widgets::button_sized(
+            app,
+            frame,
+            button,
+            super::widgets::ButtonStyle {
+                label,
+                font_size: size,
+                role,
+                enabled: true,
+            },
+            clip,
+        );
         parts.push((button, part));
         right = button.x - 8.0;
     }

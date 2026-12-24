@@ -116,10 +116,12 @@ fn draw_chain_section(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout,
         app,
         frame,
         sub.reset_button,
-        t!("settings-font-reset"),
-        app.fonts.ui_small,
-        ButtonRole::Normal,
-        true,
+        widgets::ButtonStyle {
+            label: t!("settings-font-reset"),
+            font_size: app.fonts.ui_small,
+            role: ButtonRole::Normal,
+            enabled: true,
+        },
         sub.body,
     );
     widgets::card_surface(frame, p, clip, sub.body);
@@ -373,10 +375,12 @@ fn draw_online_row(app: &App, frame: &mut Frame<'_>, index: usize, row: Rect, cl
         app,
         frame,
         button,
-        &label,
-        app.fonts.ui_small,
-        ButtonRole::Normal,
-        progress.is_none(),
+        widgets::ButtonStyle {
+            label: &label,
+            font_size: app.fonts.ui_small,
+            role: ButtonRole::Normal,
+            enabled: progress.is_none(),
+        },
         clip,
     );
 }
@@ -413,10 +417,12 @@ fn draw_catalog_rows(
                 app,
                 frame,
                 button,
-                t!("settings-font-browse"),
-                app.fonts.ui_small,
-                ButtonRole::Normal,
-                true,
+                widgets::ButtonStyle {
+                    label: t!("settings-font-browse"),
+                    font_size: app.fonts.ui_small,
+                    role: ButtonRole::Normal,
+                    enabled: true,
+                },
                 clip,
             );
         }
@@ -451,10 +457,12 @@ fn draw_catalog_rows(
                 app,
                 frame,
                 delete,
-                t!("settings-font-delete"),
-                app.fonts.ui_small,
-                ButtonRole::Destructive,
-                true,
+                widgets::ButtonStyle {
+                    label: t!("settings-font-delete"),
+                    font_size: app.fonts.ui_small,
+                    role: ButtonRole::Destructive,
+                    enabled: true,
+                },
                 clip,
             );
             Rect::new(row.x, row.y, delete.x - row.x - 4.0, row.h)
