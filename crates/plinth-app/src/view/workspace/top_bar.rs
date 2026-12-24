@@ -574,22 +574,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let mut x = view.x - scroll;
     let mut lifted = None;
     let mut active_draw = None;
-    let left_pad = (TAB_FLARE_RADIUS - scroll).clamp(0.0, (view.x - app.layout.top_bar.x).max(0.0));
-    let right_limit = list
-        .map(|l| (l.x - TAB_LIST_GAP - BUTTON - 6.0).max(view.right()))
-        .unwrap_or_else(|| app.layout.top_bar.right());
-    let right_pad = if overflow {
-        (TAB_FLARE_RADIUS - (max_scroll - scroll)).clamp(0.0, (right_limit - view.right()).max(0.0))
-    } else {
-        TAB_FLARE_RADIUS.min((app.layout.top_bar.right() - view.right()).max(0.0))
-    };
-    let flare_clip = Rect::new(
-        view.x - left_pad,
-        view.y,
-        view.w + left_pad + right_pad,
-        view.h,
-    )
-    .intersect(app.layout.top_bar);
+    let flare_clip = tab_strip_flare_clip(app, view, list, overflow, (scroll, max_scroll));
     let strip = TabStrip {
         colors: p.tabs_on(strip_bg),
         flare_clip,
@@ -617,39 +602,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     };
 
     // 刚关闭的标签先绘制：内容在原宽度内淡出，宽度在淡出结束后才收起，收起途中不显示内容。
-    for ghost in &app.tabs.closing {
-        let opacity = ghost.fade.fade_out();
-        if opacity <= 0.0 {
-            continue;
-        }
-        let tab = Rect::new(view.x - scroll + ghost.left, top, ghost.width, tab_h);
-        let clip = tab.intersect(view);
-        frame.with_opacity(opacity, |frame| {
-            if ghost.active {
-                match style {
-                    plinth_config::TabStyle::Joined => {
-                        let full = Rect::new(tab.x, tab.y, ghost.width, tab.h);
-                        draw_connected_tab_fill(
-                            frame,
-                            full,
-                            p.editor_bg,
-                            p.chrome_border(),
-                            clip,
-                            flare_clip,
-                            p.tab_radius,
-                        );
-                    }
-                    plinth_config::TabStyle::Pill => {
-                        frame.rect_clipped(tab, p.tab_fill, p.pill_tab_radius, clip);
-                    }
-                }
-            }
-            let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
-            let text_x = draw_file_icon(frame, app, icon, &ghost.icon, clip) + 7.0;
-            let color = strip.colors.resolve(ghost.active, false).foreground;
-            ui_text(frame, app, text_x, tab, &ghost.name, color, clip);
-        });
-    }
+    draw_closing_tab_ghosts(app, frame, &strip, (view, top, tab_h, scroll));
 
     for (index, (doc, label)) in app.editor.tabs().iter().zip(&labels).enumerate() {
         let slot = x;
@@ -732,29 +685,127 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
 
     if let Some((index, left)) = lifted {
         let tab = Rect::new(left, top, labels[index].width, tab_h);
-        // 连体标签的底边与编辑区相接，拖动时阴影不能越过这条接缝。
-        let (lift_radius, shadow_height) = match style {
-            plinth_config::TabStyle::Joined => (7.0, area.h),
-            plinth_config::TabStyle::Pill => (PILL_TAB_RADIUS, area.h + 10.0),
-        };
-        let shadow_clip = Rect::new(area.x - 12.0, area.y, area.w + 24.0, shadow_height)
-            .intersect(app.layout.window);
-        let covered = frame.covered(tab, lift_radius);
-        let shadow_color = Color::hex(0x000000).alpha(if p.dark { 0.34 } else { 0.11 });
-        frame.within(shadow_clip, |frame| {
-            frame.shadow(tab, lift_radius, 10.0, 2.0, shadow_color, Some(covered));
-        });
-        hits.push(draw_tab(
+        hits.push(draw_lifted_tab(
             app,
             frame,
-            index,
-            tab,
-            &labels[index],
-            view,
             &strip,
+            index,
+            &labels[index],
+            (tab, view),
         ));
     }
 
+    draw_tab_strip_fades_and_buttons(
+        app,
+        frame,
+        (view, new_tab, list),
+        (scroll, max_scroll),
+        strip_bg,
+    );
+    app.hits.tabs = hits;
+}
+
+fn tab_strip_flare_clip(
+    app: &App,
+    view: Rect,
+    list: Option<Rect>,
+    overflow: bool,
+    (scroll, max_scroll): (f32, f32),
+) -> Rect {
+    let left_pad = (TAB_FLARE_RADIUS - scroll).clamp(0.0, (view.x - app.layout.top_bar.x).max(0.0));
+    let right_limit = list
+        .map(|l| (l.x - TAB_LIST_GAP - BUTTON - 6.0).max(view.right()))
+        .unwrap_or_else(|| app.layout.top_bar.right());
+    let right_pad = if overflow {
+        (TAB_FLARE_RADIUS - (max_scroll - scroll)).clamp(0.0, (right_limit - view.right()).max(0.0))
+    } else {
+        TAB_FLARE_RADIUS.min((app.layout.top_bar.right() - view.right()).max(0.0))
+    };
+    Rect::new(
+        view.x - left_pad,
+        view.y,
+        view.w + left_pad + right_pad,
+        view.h,
+    )
+    .intersect(app.layout.top_bar)
+}
+
+fn draw_closing_tab_ghosts(
+    app: &App,
+    frame: &mut Frame<'_>,
+    strip: &TabStrip<'_>,
+    (view, top, tab_h, scroll): (Rect, f32, f32, f32),
+) {
+    let p = &app.palette;
+    for ghost in &app.tabs.closing {
+        let opacity = ghost.fade.fade_out();
+        if opacity <= 0.0 {
+            continue;
+        }
+        let tab = Rect::new(view.x - scroll + ghost.left, top, ghost.width, tab_h);
+        let clip = tab.intersect(view);
+        frame.with_opacity(opacity, |frame| {
+            if ghost.active {
+                match strip.style {
+                    plinth_config::TabStyle::Joined => {
+                        let full = Rect::new(tab.x, tab.y, ghost.width, tab.h);
+                        draw_connected_tab_fill(
+                            frame,
+                            full,
+                            p.editor_bg,
+                            p.chrome_border(),
+                            clip,
+                            strip.flare_clip,
+                            p.tab_radius,
+                        );
+                    }
+                    plinth_config::TabStyle::Pill => {
+                        frame.rect_clipped(tab, p.tab_fill, p.pill_tab_radius, clip);
+                    }
+                }
+            }
+            let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
+            let text_x = draw_file_icon(frame, app, icon, &ghost.icon, clip) + 7.0;
+            let color = strip.colors.resolve(ghost.active, false).foreground;
+            ui_text(frame, app, text_x, tab, &ghost.name, color, clip);
+        });
+    }
+}
+
+fn draw_lifted_tab(
+    app: &App,
+    frame: &mut Frame<'_>,
+    strip: &TabStrip<'_>,
+    index: usize,
+    label: &TabLabel,
+    (tab, view): (Rect, Rect),
+) -> TabHit {
+    let p = &app.palette;
+    let area = app.layout.tabs;
+    // 连体标签的底边与编辑区相接，拖动时阴影不能越过这条接缝。
+    let (lift_radius, shadow_height) = match strip.style {
+        plinth_config::TabStyle::Joined => (7.0, area.h),
+        plinth_config::TabStyle::Pill => (PILL_TAB_RADIUS, area.h + 10.0),
+    };
+    let shadow_clip =
+        Rect::new(area.x - 12.0, area.y, area.w + 24.0, shadow_height).intersect(app.layout.window);
+    let covered = frame.covered(tab, lift_radius);
+    let shadow_color = Color::hex(0x000000).alpha(if p.dark { 0.34 } else { 0.11 });
+    frame.within(shadow_clip, |frame| {
+        frame.shadow(tab, lift_radius, 10.0, 2.0, shadow_color, Some(covered));
+    });
+    draw_tab(app, frame, index, tab, label, view, strip)
+}
+
+fn draw_tab_strip_fades_and_buttons(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (view, new_tab, list): (Rect, Rect, Option<Rect>),
+    (scroll, max_scroll): (f32, f32),
+    strip_bg: Color,
+) {
+    let p = &app.palette;
+    let area = app.layout.tabs;
     let fade_h = Rect::new(view.x, area.y, TAB_FADE, area.h);
 
     // 渐隐的强度随离两端的距离在 `TAB_FADE` 内线性变化，滚到两端附近时不突然出现或消失。
@@ -807,7 +858,6 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             },
         );
     }
-    app.hits.tabs = hits;
 }
 
 /// 绘制顶栏右端的终端面板开关按钮（`Layout::terminal_button`）：开启终端模块时显示，
