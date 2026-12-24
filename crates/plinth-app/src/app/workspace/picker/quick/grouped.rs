@@ -16,18 +16,21 @@ pub(super) fn explicit_file(text: &str) -> bool {
 
 const MIXED_DOCUMENTS: usize = 4;
 
+pub(super) struct LimitContext {
+    pub(super) explicit: bool,
+    pub(super) mixed: bool,
+    pub(super) exact_action: bool,
+    pub(super) filtered: bool,
+}
+
 impl SearchGroup {
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
-    pub(super) fn limit(
-        self,
-        explicit: bool,
-        mixed: bool,
-        exact_action: bool,
-        filtered: bool,
-    ) -> usize {
+    pub(super) fn limit(self, ctx: LimitContext) -> usize {
+        let LimitContext {
+            explicit,
+            mixed,
+            exact_action,
+            filtered,
+        } = ctx;
         // An exact action or workspace reserves a slot on the first screen.
         match self {
             Self::Documents if mixed && !explicit => {
@@ -293,12 +296,12 @@ impl App {
             let limit = if group == Attachments && !explicit && full_documents {
                 1
             } else {
-                group.limit(
+                group.limit(LimitContext {
                     explicit,
                     mixed,
-                    !exact.is_empty(),
-                    p.effective_type().is_some(),
-                )
+                    exact_action: !exact.is_empty(),
+                    filtered: p.effective_type().is_some(),
+                })
             };
             if group == Attachments && !explicit && p.effective_type().is_none() {
                 items.sort_by_key(Item::order);

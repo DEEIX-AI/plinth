@@ -82,7 +82,12 @@ impl App {
             let can_export = !cfg!(target_arch = "wasm32")
                 && !is_image_or_svg
                 && path.is_some_and(plinth_preview::markdown::is_markdown);
-            return notebook_note_first_file_menu(can_paste, is_image_or_svg, can_export, pinned);
+            return notebook_note_first_file_menu(NoteFirstFileMenu {
+                can_paste,
+                is_image_or_svg,
+                can_export,
+                pinned,
+            });
         }
         let mut menu = if self.notebook_sidebar() {
             notebook_tree_menu(kind, can_paste, pinned)
@@ -172,7 +177,7 @@ impl App {
 
         match command {
             MenuCommand::OpenInNewTab => {
-                self.open_file_with(&target, false, true);
+                self.open_file_with(&target, OpenTabOptions::NEW_TAB);
             }
             MenuCommand::TreePinNote(pin) => self.set_note_pinned(&target, pin),
             MenuCommand::TreeOpenSplitRight => {
@@ -530,17 +535,21 @@ fn notebook_tree_menu(
     menu
 }
 
-/// 笔记优先（Bear 风格）单篇笔记右键菜单：高频笔记操作置顶，文件系统与路径操作折叠到最下方子菜单。
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multiple bool parameters; replace with semantic types later"
-)]
-fn notebook_note_first_file_menu(
+struct NoteFirstFileMenu {
     can_paste: bool,
     is_image_or_svg: bool,
     can_export: bool,
     pinned: Option<bool>,
-) -> Vec<MenuEntry> {
+}
+
+/// 笔记优先（Bear 风格）单篇笔记右键菜单：高频笔记操作置顶，文件系统与路径操作折叠到最下方子菜单。
+fn notebook_note_first_file_menu(menu: NoteFirstFileMenu) -> Vec<MenuEntry> {
+    let NoteFirstFileMenu {
+        can_paste,
+        is_image_or_svg,
+        can_export,
+        pinned,
+    } = menu;
     use crate::app::export::ExportFormat;
     use MenuCommand::*;
     use MenuEntry::{Item, Separator, Submenu};

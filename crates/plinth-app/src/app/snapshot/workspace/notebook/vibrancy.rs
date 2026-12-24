@@ -88,7 +88,10 @@ fn vibrancy_follows_exposed_frame_and_keeps_tab_tint_in_focus_mode() {
     assert_eq!(app.layout.card, app.layout.window);
     assert!(!app.wants_sidebar_vibrancy());
 
-    app.open_file_with(&root.join("Recipes/茶.md"), false, true);
+    app.open_file_with(
+        &root.join("Recipes/茶.md"),
+        crate::app::workspace::OpenTabOptions::NEW_TAB,
+    );
     app.set_preview_mode(plinth_editor::PreviewMode::Source);
     app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
     app.config.ui_sidebar_vibrancy = Some(true);

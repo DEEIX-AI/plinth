@@ -43,6 +43,11 @@ pub(crate) mod tree_drag;
 pub(super) mod tree_label;
 pub(super) mod watch;
 
+pub(in crate::app) use files::OpenTabOptions;
+#[cfg(test)]
+pub(in crate::app) use files::SaveMode;
+pub(in crate::app) use global::ResultOpen;
+
 /// 侧栏文件区域的展示模式：层级目录树或按时间排序的平铺笔记列表。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum SidebarFileMode {

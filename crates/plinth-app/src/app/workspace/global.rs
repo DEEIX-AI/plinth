@@ -23,6 +23,25 @@ mod replace;
 pub use replace::ReplacePlan;
 use replace::ReplaceTally;
 
+/// How to open a global search result row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum ResultOpen {
+    /// Preview the match while keeping focus in the results list.
+    Preview,
+    /// Open in a regular tab and move focus to the editor.
+    FocusEditor,
+}
+
+impl ResultOpen {
+    pub(in crate::app) const fn from_commit(commit: bool) -> Self {
+        if commit {
+            Self::FocusEditor
+        } else {
+            Self::Preview
+        }
+    }
+}
+
 /// 搜索条件变化之后到开始搜索之间的等待时间。
 ///
 /// 取 300 ms（经验值）：连续键入时只在停顿之后搜索一次，避免每输入一个字符就重新搜索整个目录。
@@ -975,14 +994,14 @@ impl App {
                     || self.panels.global.file_names
                     || self.panels.global.engine.results[f].matches.is_empty() =>
             {
-                self.open_result(index, double, double);
+                self.open_result(index, ResultOpen::from_commit(double));
             }
             Some(ResultRow::File(f)) => {
                 let path = &self.panels.global.engine.results[f].path;
                 let collapse = !self.panels.global.collapsed.contains(path);
                 self.set_result_collapsed(f, collapse);
             }
-            Some(ResultRow::Match(..)) => self.open_result(index, double, double),
+            Some(ResultRow::Match(..)) => self.open_result(index, ResultOpen::from_commit(double)),
             None => {}
         }
 
@@ -991,13 +1010,11 @@ impl App {
 
     /// 打开第 `index` 个结果行所在的文件；是匹配行时选中该处并滚动到中间。
     ///
-    /// `focus_editor` 为 `false` 时焦点留在结果列表。`keep` 为 `false` 且启用了预览标签时在预览
-    /// 标签中打开：逐条查看结果时复用同一个标签；双击、回车和菜单命令在普通标签中打开。
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
-    pub(in crate::app) fn open_result(&mut self, index: usize, focus_editor: bool, keep: bool) {
+    /// [`ResultOpen::Preview`] 保持焦点在结果列表，启用了预览标签时复用同一个标签；
+    /// [`ResultOpen::FocusEditor`] 在普通标签中打开并聚焦编辑区。
+    pub(in crate::app) fn open_result(&mut self, index: usize, open: ResultOpen) {
+        let keep = open == ResultOpen::FocusEditor;
+        let focus_editor = keep;
         let Some(&row) = self.panels.global.rows().get(index) else {
             return;
         };
@@ -1071,7 +1088,7 @@ impl App {
         self.scroll_result_into_view(index);
 
         if open && matches!(self.panels.global.rows()[index], ResultRow::Match(..)) {
-            self.open_result(index, false, false);
+            self.open_result(index, ResultOpen::Preview);
         }
 
         self.request_redraw();
@@ -1136,7 +1153,7 @@ impl App {
         }
 
         if let Some(index) = self.panels.global.selected_row() {
-            self.open_result(index, false, false);
+            self.open_result(index, ResultOpen::Preview);
         }
     }
 
@@ -1181,7 +1198,7 @@ impl App {
                 // 原位置可能是下一个文件的文件行。
                 match self.panels.global.selected_row() {
                     Some(i) if matches!(self.panels.global.rows()[i], ResultRow::Match(..)) => {
-                        self.open_result(i, false, false);
+                        self.open_result(i, ResultOpen::Preview);
                     }
                     Some(_) => self.next_result(false),
                     None => {}
@@ -1208,7 +1225,7 @@ impl App {
             return;
         };
         match command {
-            MenuCommand::OpenFiles => self.open_result(index, true, true),
+            MenuCommand::OpenFiles => self.open_result(index, ResultOpen::FocusEditor),
             MenuCommand::CopyPath | MenuCommand::CopyRelativePath => {
                 self.copy_path(&path, command == MenuCommand::CopyRelativePath);
             }

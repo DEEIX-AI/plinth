@@ -293,7 +293,7 @@ fn document_tab_and_nested_close_show_two_distinct_hover_states() {
         .unwrap()
         .with_file_name("校对清单.md");
     std::fs::write(&path, "# 校对清单\n\n- [ ] 文字\n- [ ] 图片\n").unwrap();
-    app.open_file_with(&path, false, true);
+    app.open_file_with(&path, crate::app::workspace::OpenTabOptions::NEW_TAB);
     app.pointer.cursor_inside = true;
     let sample = |app: &App, x: f32, y: f32| {
         let renderer = app.frame.renderer.as_ref().unwrap();

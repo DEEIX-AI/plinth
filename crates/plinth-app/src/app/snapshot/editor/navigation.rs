@@ -513,7 +513,7 @@ fn workspace_history_arrows_survive_multi_tab_and_non_text_files() {
     assert!(!app.can_step_workspace_path(HistoryStep::Forward));
 
     // 多标签打开第二个文件后，顶栏后退按钮立即可用。
-    app.open_file_with(&b, false, true);
+    app.open_file_with(&b, crate::app::workspace::OpenTabOptions::NEW_TAB);
     assert_eq!(app.editor.documents.len(), 2);
     assert!(app.can_step_workspace_path(HistoryStep::Back));
     assert!(!app.can_step_workspace_path(HistoryStep::Forward));
@@ -538,7 +538,7 @@ fn workspace_history_arrows_survive_multi_tab_and_non_text_files() {
     assert_eq!(active_name(&app), "b.md");
 
     // 打开非文本图片标签后，后退/前进同样正常工作。
-    app.open_file_with(&img, false, true);
+    app.open_file_with(&img, crate::app::workspace::OpenTabOptions::NEW_TAB);
     assert_eq!(active_name(&app), "diagram.png");
     assert!(app.can_step_workspace_path(HistoryStep::Back));
 

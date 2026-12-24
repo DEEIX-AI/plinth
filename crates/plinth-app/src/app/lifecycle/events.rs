@@ -698,7 +698,7 @@ impl App {
                 self.confirm_move(&paths, &dir, ask.suppress_future());
             }
             UserEvent::OpenFolderIn { path, open_in, ask } => {
-                self.open_folder_in(&path, open_in == OpenIn::NewWindow, ask.suppress_future());
+                self.open_folder_in(&path, open_in, ask);
             }
             UserEvent::Pasted(done, failure, copying) => {
                 self.copy_finished(&copying);

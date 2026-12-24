@@ -81,28 +81,18 @@ impl App {
         self.switch_folder(&target);
     }
 
-    /// 处理「要在哪里打开」提示框上的选择：`new_window` 为真时在新窗口打开 `path`，否则在此
-    /// 窗口打开。
+    /// 处理「要在哪里打开」提示框上的选择：决定在新窗口还是此窗口打开 `path`。
     ///
-    /// `never_ask` 为真（勾选了「不再询问」）时把这次的选择写入配置，之后不再询问。
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
-    pub(in crate::app) fn open_folder_in(
-        &mut self,
-        path: &Path,
-        new_window: bool,
-        never_ask: bool,
-    ) {
-        if never_ask {
+    /// `ask` 为不再询问时把这次的选择写入配置，之后不再询问。
+    pub(in crate::app) fn open_folder_in(&mut self, path: &Path, open_in: OpenIn, ask: AskAgain) {
+        let new_window = open_in == OpenIn::NewWindow;
+        if ask.suppress_future() {
             self.config.open_folder_in_new_window = Some(new_window);
             self.save_config();
         }
-        if new_window {
-            self.new_window(Some(path.to_path_buf()));
-        } else {
-            self.switch_folder(path);
+        match open_in {
+            OpenIn::NewWindow => self.new_window(Some(path.to_path_buf())),
+            OpenIn::CurrentWindow => self.switch_folder(path),
         }
     }
 

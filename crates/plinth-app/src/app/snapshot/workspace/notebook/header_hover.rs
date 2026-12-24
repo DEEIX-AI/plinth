@@ -89,7 +89,10 @@ fn top_bar_history_hitmap_tracks_state_and_visibility() {
     assert!(back.right() <= fwd.x);
 
     // 启用态（切换第二个文件后可后退）
-    app.open_file_with(&root.join("青柠.md"), false, true);
+    app.open_file_with(
+        &root.join("青柠.md"),
+        crate::app::workspace::OpenTabOptions::NEW_TAB,
+    );
     app.track_navigation();
     paint(&mut app);
     assert!(app.can_step_workspace_path(HistoryStep::Back));

@@ -214,7 +214,10 @@ impl App {
             if target.line.is_none() {
                 self.open_external_file(&target.path, new_tab);
             } else {
-                self.open_file_with(&target.path, false, new_tab);
+                self.open_file_with(
+                    &target.path,
+                    crate::app::workspace::OpenTabOptions::force_new_tab(new_tab),
+                );
             }
             self.note_opened_file(&target.path);
             if let Some(line) = target.line {

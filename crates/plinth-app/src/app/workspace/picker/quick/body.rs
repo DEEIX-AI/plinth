@@ -504,12 +504,12 @@ impl App {
                     .is_some_and(|file| SearchGroup::file(file.name) == SearchGroup::Attachments)
         });
         let request = &pending.request;
-        let limit = SearchGroup::Documents.limit(
-            grouped::explicit_file(&request.text),
+        let limit = SearchGroup::Documents.limit(grouped::LimitContext {
+            explicit: grouped::explicit_file(&request.text),
             mixed,
-            false,
-            request.field == SearchField::Body || request.kind.is_some(),
-        );
+            exact_action: false,
+            filtered: request.field == SearchField::Body || request.kind.is_some(),
+        });
         let mut visible: Vec<_> = picker
             .quick
             .iter()
