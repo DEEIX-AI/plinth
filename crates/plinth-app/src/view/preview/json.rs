@@ -73,7 +73,18 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let (x, y) = view.position((rect.x, rect.y));
         let card = Rect::new(x, y, rect.w * view.zoom, rect.h * view.zoom);
         if overlaps(card, body) {
-            draw_card(frame, view, &mut hits, i, card, rows, p, hover);
+            draw_card(
+                frame,
+                view,
+                JsonCard {
+                    id: i,
+                    rect: card,
+                    rows,
+                },
+                p,
+                hover,
+                &mut hits,
+            );
         }
     }
     toolbar(frame, bar, view.zoom, size, &mut hits, p, hover);
@@ -155,20 +166,25 @@ fn card_width(frame: &mut Frame<'_>, rows: &[Row]) -> f32 {
     })
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
+struct JsonCard<'a> {
+    id: usize,
+    rect: Rect,
+    rows: &'a [Row],
+}
+
 fn draw_card(
     frame: &mut Frame<'_>,
     view: &JsonView,
-    hits: &mut Vec<(Rect, Target)>,
-    id: usize,
-    card: Rect,
-    rows: &[Row],
+    card: JsonCard<'_>,
     p: &Palette,
     hover: Hover,
+    hits: &mut Vec<(Rect, Target)>,
 ) {
+    let JsonCard {
+        id,
+        rect: card,
+        rows,
+    } = card;
     let z = view.zoom;
     let clip = view.body;
     let radius = 6.0 * z;

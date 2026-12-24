@@ -247,27 +247,29 @@ impl App {
         };
         if moved {
             if let Some(doc) = self.editor.active() {
-                let doc_id = doc.id;
-                let new_rev = doc.revision;
-                self.preview.markdown.table_drag_fx.start_drop_glide(
-                    doc_id,
-                    new_rev,
-                    drag.block,
-                    drag.is_row,
-                    drag.dest,
-                    card_origin,
-                    animate,
-                );
+                let target = super::table_drag_fx::TableDropTarget {
+                    doc: doc.id,
+                    revision: doc.revision,
+                    block: drag.block,
+                    is_row: drag.is_row,
+                    dest_index: drag.dest,
+                };
+                self.preview
+                    .markdown
+                    .table_drag_fx
+                    .start_drop_glide(target, card_origin, animate);
             } else {
                 self.preview.markdown.table_drag_fx.cancel_drag();
             }
         } else {
             self.preview.markdown.table_drag_fx.start_drop_glide(
-                drag.doc,
-                drag.revision,
-                drag.block,
-                drag.is_row,
-                drag.from,
+                super::table_drag_fx::TableDropTarget {
+                    doc: drag.doc,
+                    revision: drag.revision,
+                    block: drag.block,
+                    is_row: drag.is_row,
+                    dest_index: drag.from,
+                },
                 card_origin,
                 animate,
             );

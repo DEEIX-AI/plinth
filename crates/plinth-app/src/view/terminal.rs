@@ -184,7 +184,18 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
             }
         }
         let baseline = baseline_in(row, ascent, descent);
-        draw_line(app, frame, &colors, line, row, baseline, &marks, view);
+        draw_line(
+            app,
+            frame,
+            &colors,
+            line,
+            LinePlacement {
+                row,
+                baseline,
+                clip: view,
+            },
+            &marks,
+        );
         // 按住 ⌘ 时鼠标下的链接：强调色的下划线。
         if let Some(link) = app
             .terminal
@@ -438,7 +449,18 @@ fn draw_sticky(
     );
     match tab.sticky_line(index) {
         Some(line) => {
-            draw_line(app, frame, colors, line, row, baseline, &[], clip);
+            draw_line(
+                app,
+                frame,
+                colors,
+                line,
+                LinePlacement {
+                    row,
+                    baseline,
+                    clip,
+                },
+                &[],
+            );
             draw_outcome(app, frame, block, line, row, clip);
         }
         None => {

@@ -674,11 +674,13 @@ fn draw_list(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &EvaluatedV
                         frame,
                         crect,
                         body,
-                        col,
-                        &cell.value,
-                        &cell.text,
-                        row.record_index,
-                        col_idx,
+                        CellSpec {
+                            col,
+                            value: &cell.value,
+                            text: &cell.text,
+                            record_index: row.record_index,
+                            col_index: col_idx,
+                        },
                     );
                     mx = crect.right() + 8.0;
                 }
@@ -754,21 +756,28 @@ pub(super) fn draw_group_header(
         .push((row, Target::GroupToggle(group_idx)));
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
+pub(super) struct CellSpec<'a> {
+    pub col: &'a EvaluatedColumn,
+    pub value: &'a CellValue,
+    pub text: &'a str,
+    pub record_index: usize,
+    pub col_index: usize,
+}
+
 pub(super) fn draw_cell_content(
     app: &mut App,
     frame: &mut Frame<'_>,
     cell: Rect,
     clip: Rect,
-    col: &EvaluatedColumn,
-    value: &CellValue,
-    text: &str,
-    record_index: usize,
-    col_index: usize,
+    spec: CellSpec<'_>,
 ) {
+    let CellSpec {
+        col,
+        value,
+        text,
+        record_index,
+        col_index,
+    } = spec;
     let p = &app.palette;
     let is_note = col.prop.note_key().is_some();
     let kind = app.preview.base.prop_kind(&col.prop);

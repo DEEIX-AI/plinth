@@ -164,23 +164,29 @@ pub(super) fn segments(line: &Line) -> Vec<Segment<'_>> {
     out
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct LinePlacement {
+    pub row: Rect,
+    pub baseline: f32,
+    pub clip: Rect,
+}
+
 /// 绘制一行。
 ///
 /// `marks` 是要铺的底色（选区、查找的匹配）：（起始格，结束格，颜色）。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
 pub(super) fn draw_line(
     app: &App,
     frame: &mut Frame<'_>,
     colors: &Colors<'_>,
     line: &Line,
-    row: Rect,
-    baseline: f32,
+    place: LinePlacement,
     marks: &[(usize, usize, Color)],
-    clip: Rect,
 ) {
+    let LinePlacement {
+        row,
+        baseline,
+        clip,
+    } = place;
     let (cell, size) = (app.metrics.terminal_cell, app.fonts.terminal);
     let parts = segments(line);
     let styles: Vec<Paint> = parts.iter().map(|p| colors.style(&p.style)).collect();

@@ -225,11 +225,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
                             frame,
                             val_rect,
                             body,
-                            col,
-                            &cell.value,
-                            &cell.text,
-                            row.record_index,
-                            col_idx,
+                            super::CellSpec {
+                                col,
+                                value: &cell.value,
+                                text: &cell.text,
+                                record_index: row.record_index,
+                                col_index: col_idx,
+                            },
                         );
                         py += PROP_ROW_H;
                     }

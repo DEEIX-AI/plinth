@@ -58,6 +58,16 @@ pub(crate) struct TableDragFx {
     last_tick: Option<Instant>,
 }
 
+/// Target slot for [`TableDragFx::start_drop_glide`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TableDropTarget {
+    pub doc: DocumentId,
+    pub revision: u64,
+    pub block: usize,
+    pub is_row: bool,
+    pub dest_index: usize,
+}
+
 impl TableDragFx {
     fn drag_animating(&self) -> bool {
         self.shifts.iter().any(|s| s.moving())
@@ -115,24 +125,19 @@ impl TableDragFx {
     }
 
     /// 启动松手后的归位弹簧。
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "legacy signature with many parameters; group semantically or convert to a method later"
-    )]
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multiple bool parameters; replace with semantic types later"
-    )]
     pub(crate) fn start_drop_glide(
         &mut self,
-        doc: DocumentId,
-        revision: u64,
-        block: usize,
-        is_row: bool,
-        dest_index: usize,
+        target: TableDropTarget,
         from_origin: Option<(f32, f32)>,
         animate: bool,
     ) {
+        let TableDropTarget {
+            doc,
+            revision,
+            block,
+            is_row,
+            dest_index,
+        } = target;
         self.cancel_drag();
         if !animate {
             self.drop_glide = None;
@@ -485,7 +490,17 @@ mod tests {
         let doc = DocumentId(1);
         let hit = sample_hit();
         let mut fx = TableDragFx::default();
-        fx.start_drop_glide(doc, 6, 2, true, 3, Some((100.0, 210.0)), true);
+        fx.start_drop_glide(
+            TableDropTarget {
+                doc,
+                revision: 6,
+                block: 2,
+                is_row: true,
+                dest_index: 3,
+            },
+            Some((100.0, 210.0)),
+            true,
+        );
 
         // Old revision waits cleanly without discarding glide.
         assert!(fx.step_dt(

@@ -278,11 +278,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
                         frame,
                         crect,
                         table_body,
-                        col,
-                        &cell.value,
-                        &cell.text,
-                        row.record_index,
-                        col_idx,
+                        super::CellSpec {
+                            col,
+                            value: &cell.value,
+                            text: &cell.text,
+                            record_index: row.record_index,
+                            col_index: col_idx,
+                        },
                     );
                     frame.rect_clipped(
                         Rect::new(crect.right() - 1.0, crect.y, 1.0, crect.h),
