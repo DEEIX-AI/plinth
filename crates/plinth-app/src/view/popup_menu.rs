@@ -429,9 +429,71 @@ fn draw_picker(
     );
 
     // 列表区域（仅绘制可见行，字体选择器零 measure_family，单一中性高亮）。
-    let text_metrics = frame.metrics(FontKind::Ui, size);
     let row_right_inset = ROW_PAD_X + if max_scroll > 0.0 { 4.0 } else { 0.0 };
-    let visible_deletes: Vec<(usize, PopupHit)> = if font_picker {
+    let list_ctx = PickerListCtx {
+        rect,
+        list_clip,
+        size,
+        small,
+        max_scroll,
+        row_right_inset,
+        font_picker,
+        installed_fonts: installed_fonts.as_deref(),
+        highlight_bg,
+    };
+    draw_picker_rows(app, frame, level, &list_ctx, &mut hits);
+
+    // 底部极简无框操作行（例如「字体库与降级链…」）。
+    if let Some(footer_text) = footer_label.as_deref() {
+        let hovered = level.hovered_hit == Some(PopupHit::FooterAction);
+        draw_picker_footer(
+            app,
+            frame,
+            rect,
+            footer_text,
+            PickerFooterStyle {
+                height: FOOTER_H,
+                row_pad_x: ROW_PAD_X,
+                text_x: TEXT_X,
+                radius: ROW_RADIUS,
+                highlight_bg,
+                hovered,
+            },
+            &mut hits,
+        );
+    }
+
+    hits
+}
+
+struct PickerListCtx<'a> {
+    rect: Rect,
+    list_clip: Rect,
+    size: f32,
+    small: f32,
+    max_scroll: f32,
+    row_right_inset: f32,
+    font_picker: bool,
+    installed_fonts: Option<&'a [plinth_render::FontFamily]>,
+    highlight_bg: Color,
+}
+
+fn draw_picker_rows(
+    app: &App,
+    frame: &mut Frame<'_>,
+    level: &PopupLevel,
+    ctx: &PickerListCtx<'_>,
+    hits: &mut HitMap<PopupHit>,
+) {
+    const ROW_PAD_X: f32 = 4.0;
+    const ROW_RADIUS: f32 = 4.0;
+    const TEXT_X: f32 = 10.0;
+    let p = &app.palette;
+    let list_clip = ctx.list_clip;
+    let size = ctx.size;
+    let small = ctx.small;
+    let text_metrics = frame.metrics(FontKind::Ui, size);
+    let visible_deletes: Vec<(usize, PopupHit)> = if ctx.font_picker {
         Vec::new()
     } else {
         (1..level.rows.len())
@@ -444,6 +506,7 @@ fn draw_picker(
             })
             .collect()
     };
+    let _ = ctx.rect;
     frame.within(list_clip, |frame| {
         for i in 1..level.rows.len() {
             let row_rect = level.row_rects[i];
@@ -483,12 +546,12 @@ fn draw_picker(
                     let pill = Rect::new(
                         row_rect.x + ROW_PAD_X,
                         row_rect.y + 1.0,
-                        (row_rect.w - ROW_PAD_X - row_right_inset).max(0.0),
+                        (row_rect.w - ROW_PAD_X - ctx.row_right_inset).max(0.0),
                         (row_rect.h - 2.0).max(0.0),
                     );
                     let hovered = level.hover == Some(i);
                     if hovered {
-                        frame.rect_clipped(pill, highlight_bg, ROW_RADIUS, list_clip);
+                        frame.rect_clipped(pill, ctx.highlight_bg, ROW_RADIUS, list_clip);
                     }
 
                     let color = if *enabled { p.text } else { p.text_dim };
@@ -520,7 +583,7 @@ fn draw_picker(
                         icons::trash(frame, center(slot), icon_color, list_clip);
                         hits.push(slot, hit);
                         right_edge = slot.x - 4.0;
-                    } else if font_picker {
+                    } else if ctx.font_picker {
                         if *checked {
                             let mark = Rect::new(
                                 right_edge - 14.0,
@@ -557,10 +620,11 @@ fn draw_picker(
                     let room = (right_edge - title_x).max(0.0);
                     let text_clip =
                         Rect::new(title_x, row_rect.y, room, row_rect.h).intersect(list_clip);
-                    if let Some(family) = font_picker
+                    if let Some(family) = ctx
+                        .font_picker
                         .then_some(*preview_font)
                         .flatten()
-                        .and_then(|idx| installed_fonts.as_deref().and_then(|list| list.get(idx)))
+                        .and_then(|idx| ctx.installed_fonts.and_then(|list| list.get(idx)))
                     {
                         let baseline =
                             baseline_in(row_rect, text_metrics.ascent, text_metrics.descent);
@@ -581,47 +645,61 @@ fn draw_picker(
                 _ => {}
             }
         }
-        if let Some(mut thumb) = crate::layout::settings_thumb(list_clip, level.scroll, max_scroll)
+        if let Some(mut thumb) =
+            crate::layout::settings_thumb(list_clip, level.scroll, ctx.max_scroll)
         {
             thumb.w = 3.0;
             thumb.x = list_clip.right() - 5.0;
             frame.rounded(thumb, p.scrollbar, 1.5);
         }
     });
+}
 
-    // 底部极简无框操作行（例如「字体库与降级链…」）。
-    if let Some(footer_text) = footer_label.as_deref() {
-        let sep_y = (rect.bottom() - FOOTER_H).round();
-        frame.rect_clipped(
-            Rect::new(rect.x, sep_y, rect.w, 1.0),
-            p.separator,
-            0.0,
-            rect,
-        );
-        let footer_rect = Rect::new(
-            rect.x + ROW_PAD_X,
-            rect.bottom() - FOOTER_H + 3.0,
-            (rect.w - ROW_PAD_X * 2.0).max(0.0),
-            FOOTER_H - 6.0,
-        );
-        let hovered = level.hovered_hit == Some(PopupHit::FooterAction);
-        if hovered {
-            frame.rect_clipped(footer_rect, highlight_bg, ROW_RADIUS, rect);
-        }
-        let label_color = if hovered { p.text } else { p.text_muted };
-        ui_text_small(
-            frame,
-            app,
-            rect.x + TEXT_X,
-            footer_rect,
-            footer_text,
-            label_color,
-            footer_rect,
-        );
-        hits.push(footer_rect, PopupHit::FooterAction);
+struct PickerFooterStyle {
+    height: f32,
+    row_pad_x: f32,
+    text_x: f32,
+    radius: f32,
+    highlight_bg: Color,
+    hovered: bool,
+}
+
+fn draw_picker_footer(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    footer_text: &str,
+    style: PickerFooterStyle,
+    hits: &mut HitMap<PopupHit>,
+) {
+    let p = &app.palette;
+    let sep_y = (rect.bottom() - style.height).round();
+    frame.rect_clipped(
+        Rect::new(rect.x, sep_y, rect.w, 1.0),
+        p.separator,
+        0.0,
+        rect,
+    );
+    let footer_rect = Rect::new(
+        rect.x + style.row_pad_x,
+        rect.bottom() - style.height + 3.0,
+        (rect.w - style.row_pad_x * 2.0).max(0.0),
+        style.height - 6.0,
+    );
+    if style.hovered {
+        frame.rect_clipped(footer_rect, style.highlight_bg, style.radius, rect);
     }
-
-    hits
+    let label_color = if style.hovered { p.text } else { p.text_muted };
+    ui_text_small(
+        frame,
+        app,
+        rect.x + style.text_x,
+        footer_rect,
+        footer_text,
+        label_color,
+        footer_rect,
+    );
+    hits.push(footer_rect, PopupHit::FooterAction);
 }
 
 /// 仅在设置的主题选择器中，为本机保存的主题提供独立删除按钮。
@@ -862,115 +940,26 @@ fn draw_level(
                             .child(ui::divider(p.separator));
                     }
                     PopupRow::Query(query) => {
-                        let (placeholder, preedit) = search.unwrap_or(("", ""));
-                        // 键入的文字：搜索图标放在打勾的一列，文字与各行的名称对齐，下面一条分隔线。
-                        let search_slot = ui::custom(
-                            (check_col + icons, ROW.min(row_h - 1.0).max(0.0)),
-                            move |frame, slot, clip| {
-                                let cy = icon_center_y(app, slot, size);
-                                icons::search(frame, (slot.x + 13.0, cy), 0.75, p.text_muted, clip);
-                            },
+                        return build_level_query_row(
+                            app,
+                            query,
+                            search,
+                            (check_col + icons, row_h, size),
                         );
-                        let mut input_row = ui::hstack()
-                            .w_full()
-                            .flex_1()
-                            .items_center()
-                            .child(search_slot);
-                        if query.is_empty() && preedit.is_empty() {
-                            input_row = input_row.child(
-                                ui::text(placeholder)
-                                    .text_size(size)
-                                    .color(p.text_dim)
-                                    .flex_shrink(0.0),
-                            );
-                        } else {
-                            input_row = input_row.child(
-                                ui::text(query.as_str())
-                                    .text_size(size)
-                                    .color(p.text)
-                                    .flex_shrink(0.0),
-                            );
-                            if !preedit.is_empty() {
-                                input_row = input_row.child(
-                                    ui::text(preedit)
-                                        .text_size(size)
-                                        .color(p.text_muted)
-                                        .flex_shrink(0.0),
-                                );
-                            }
-                        }
-                        return ui::vstack()
-                            .w_full()
-                            .h(row_h)
-                            .flex_shrink(0.0)
-                            .child(input_row)
-                            .child(
-                                ui::box_()
-                                    .w_full()
-                                    .h(1.0)
-                                    .px(ROW_INSET + 6.0)
-                                    .flex_shrink(0.0)
-                                    .child(ui::divider(p.separator)),
-                            );
                     }
-                    PopupRow::Item {
-                        label,
-                        icon,
-                        key,
-                        enabled,
-                        checked,
-                        tag,
-                        destructive,
-                        ..
-                    } => (
-                        label.title.as_str(),
-                        label.detail.as_deref().filter(|_| label.subtitle.is_none()),
-                        label.subtitle.as_deref(),
-                        *icon,
-                        *checked,
-                        *enabled,
-                        *destructive,
-                        if workspace { "" } else { key.as_str() },
-                        false,
-                        Some(*tag),
-                    ),
-                    PopupRow::Submenu {
-                        label,
-                        icon,
-                        checked,
-                        ..
-                    } => (
-                        label.title.as_str(),
-                        None,
-                        None,
-                        *icon,
-                        *checked,
-                        true,
-                        false,
-                        "",
-                        true,
-                        None,
-                    ),
-                    PopupRow::Entry {
-                        name, dir, checked, ..
-                    } => {
-                        let icon = if *dir {
-                            MenuIcon::Folder
-                        } else {
-                            let (glyph, colors) = crate::theme::file_kind(name);
-                            MenuIcon::File(glyph, colors)
-                        };
+                    other => {
+                        let parts = resolve_level_item(other, workspace);
                         (
-                            name.as_str(),
-                            None,
-                            None,
-                            Some(icon),
-                            *checked,
-                            true,
-                            false,
-                            "",
-                            *dir,
-                            None,
+                            parts.title,
+                            parts.detail,
+                            parts.subtitle,
+                            parts.icon,
+                            parts.checked,
+                            parts.enabled,
+                            parts.destructive,
+                            parts.key,
+                            parts.submenu,
+                            parts.tag,
                         )
                     }
                 };
@@ -1039,118 +1028,39 @@ fn draw_level(
             let shown_subtitle =
                 subtitle.map(|sub| ellipsize(frame, sub, small, room.max(0.0)).into_owned());
 
-            let (muted_color, dim_color) = (p.text_muted, p.text_dim);
             let band_title_h = (title_h - 2.0).max(0.0);
-            let lead_slot = ui::custom(
-                ((lead_w - ROW_INSET).max(0.0), band_title_h),
-                move |frame, slot, clip| {
-                    let row_ref = Rect::new(slot.x - ROW_INSET, slot.y - 1.0, slot.w, title_h);
-                    let cy = icon_center_y(app, row_ref, size);
-                    if checked {
-                        icons::check(frame, (row_ref.x + 13.0, cy), 9.0, p.accent, clip);
-                    }
-                    if let Some(icon) = leading_icon {
-                        let (w, h) = icon.size();
-                        let x = check_col + (ICON_COLUMN - 6.0 - w) / 2.0;
-                        let at = (row_ref.x + x, cy - h / 2.0);
-                        icons::with_emphasized(hovered || checked, || {
-                            if let MenuIcon::Anchor(icon) = icon {
-                                let color = if hovered || (enabled && destructive) {
-                                    ink
-                                } else if enabled {
-                                    muted_color
-                                } else {
-                                    dim_color
-                                };
-                                icons::ui(
-                                    frame,
-                                    icon,
-                                    (at.0 + w / 2.0, at.1 + h / 2.0),
-                                    14.0,
-                                    color,
-                                    clip,
-                                );
-                            } else if let MenuIcon::Callout(alert) = icon {
-                                let color = if hovered {
-                                    ink
-                                } else if enabled {
-                                    muted_color
-                                } else {
-                                    dim_color
-                                };
-                                crate::app::draw_callout_menu_icon(
-                                    frame,
-                                    alert,
-                                    (at.0 + w / 2.0, at.1 + h / 2.0),
-                                    color,
-                                    clip,
-                                );
-                            } else {
-                                app.draw_menu_icon(frame, icon, at, clip);
-                            }
-                        });
-                    }
+            let lead_slot = build_level_lead_slot(
+                app,
+                LevelLeadSpec {
+                    lead_w,
+                    band_title_h,
+                    title_h,
+                    check_col,
+                    size,
+                    checked,
+                    hovered,
+                    enabled,
+                    destructive,
+                    ink,
+                    leading_icon,
                 },
             );
 
-            let text_col = if let Some(shown_subtitle) = shown_subtitle {
-                ui::vstack()
-                    .flex_1()
-                    .h_full()
-                    .justify_center()
-                    .child(
-                        ui::hstack().w_full().h(ROW - 6.0).items_center().child(
-                            ui::text(shown_title)
-                                .text_size(size)
-                                .color(ink)
-                                .flex_shrink(0.0),
-                        ),
-                    )
-                    .child(
-                        ui::hstack().w_full().h(ROW - 8.0).items_center().child(
-                            ui::text(shown_subtitle)
-                                .text_size(small)
-                                .color(dim)
-                                .flex_shrink(0.0),
-                        ),
-                    )
-            } else if let Some(detail) = detail {
-                let left_w = (detail_col + DETAIL_GAP).min(room.max(0.0));
-                let title_text =
-                    ellipsize(frame, title, size, (left_w - DETAIL_GAP).max(0.0)).into_owned();
-                let detail_text =
-                    ellipsize(frame, detail, size, (room - left_w).max(0.0)).into_owned();
-                ui::hstack()
-                    .flex_1()
-                    .h_full()
-                    .items_center()
-                    .child(
-                        ui::hstack()
-                            .w(left_w)
-                            .h_full()
-                            .items_center()
-                            .flex_shrink(0.0)
-                            .child(
-                                ui::text(title_text)
-                                    .text_size(size)
-                                    .color(ink)
-                                    .flex_shrink(0.0),
-                            ),
-                    )
-                    .child(
-                        ui::text(detail_text)
-                            .text_size(size)
-                            .color(dim)
-                            .flex_shrink(0.0),
-                    )
-            } else {
-                ui::hstack()
-                    .flex_1()
-                    .min_w(0.0)
-                    .h_full()
-                    .items_center()
-                    .child(ui::text(shown_title).min_w(0.0).text_size(size).color(ink))
-            };
+            let text_col = build_level_text_col(
+                frame,
+                LevelTextColSpec {
+                    title,
+                    detail,
+                    shown_title,
+                    shown_subtitle,
+                    detail_col,
+                    room,
+                    size,
+                    small,
+                    ink,
+                    dim,
+                },
+            );
 
             let mut band = ui::hstack()
                 .w_full()
@@ -1185,91 +1095,24 @@ fn draw_level(
                     );
                 }));
             }
-            if let Some(hit) = delete {
-                let hot = level.hovered_hit == Some(hit);
-                let color = if hovered { ink } else { p.text_muted };
-                band = band.child(
-                    ui::custom((24.0, band_title_h), move |frame, slot, clip| {
-                        if hot {
-                            frame.rect_clipped(slot.inset(1.0, 1.0), color.alpha(0.18), 5.0, clip);
-                        }
-                        icons::trash(frame, center(slot), color, clip);
-                    })
-                    .flex_shrink(0.0)
-                    .hit(hit),
-                );
-            } else if let Some(idx) = remove_idx {
-                let mut tail = ui::hstack()
-                    .w(24.0)
-                    .h_full()
-                    .items_center()
-                    .justify_end()
-                    .flex_shrink(0.0);
-                if workspace_pinned && !hovered {
-                    tail = tail.child(ui::custom(
-                        (16.0, band_title_h),
-                        move |frame, slot, clip| {
-                            let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, title_h);
-                            let cy = icon_center_y(app, row_ref, size);
-                            icons::with_emphasized(true, || {
-                                icons::ui(
-                                    frame,
-                                    crate::icons::UiIcon::Pin,
-                                    (slot.right() - 7.0, cy),
-                                    12.0,
-                                    dim,
-                                    clip,
-                                );
-                            });
-                        },
-                    ));
-                } else {
-                    let close_btn =
-                        crate::ui::widgets::IconButton::close(PopupHit::RemoveWorkspace(idx))
-                            .small()
-                            .button_size(20.0)
-                            .icon_size(6.5)
-                            .visible_on_group_hover("folder-row")
-                            .build(ctx);
-                    tail = tail.child(close_btn);
-                }
-                band = band.child(tail);
-            } else if tail_download {
-                let dl_color = if hovered { ink } else { p.text_muted };
-                band = band.child(ui::custom(
-                    (18.0, band_title_h),
-                    move |frame, slot, clip| {
-                        let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, title_h);
-                        let cy = icon_center_y(app, row_ref, size);
-                        icons::ui(
-                            frame,
-                            crate::icons::UiIcon::Download,
-                            (slot.right() - 7.0, cy),
-                            13.0,
-                            dl_color,
-                            clip,
-                        );
-                    },
-                ));
-            } else if workspace_pinned {
-                band = band.child(ui::custom(
-                    (16.0, band_title_h),
-                    move |frame, slot, clip| {
-                        let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, title_h);
-                        let cy = icon_center_y(app, row_ref, size);
-                        icons::with_emphasized(true, || {
-                            icons::ui(
-                                frame,
-                                crate::icons::UiIcon::Pin,
-                                (slot.right() - 7.0, cy),
-                                12.0,
-                                dim,
-                                clip,
-                            );
-                        });
-                    },
-                ));
-            }
+            band = append_level_trailing(
+                app,
+                ctx,
+                band,
+                LevelTrailingSpec {
+                    level,
+                    delete,
+                    remove_idx,
+                    tail_download,
+                    workspace_pinned,
+                    hovered,
+                    band_title_h,
+                    title_h,
+                    size,
+                    ink,
+                    dim,
+                },
+            );
 
             let mut row_node = ui::box_()
                 .w_full()
@@ -1301,4 +1144,402 @@ fn draw_level(
         }
     }
     hits
+}
+
+struct LevelRowParts<'a> {
+    title: &'a str,
+    detail: Option<&'a str>,
+    subtitle: Option<&'a str>,
+    icon: Option<MenuIcon>,
+    checked: bool,
+    enabled: bool,
+    destructive: bool,
+    key: &'a str,
+    submenu: bool,
+    tag: Option<isize>,
+}
+
+fn resolve_level_item<'a>(row: &'a PopupRow, workspace: bool) -> LevelRowParts<'a> {
+    match row {
+        PopupRow::Item {
+            label,
+            icon,
+            key,
+            enabled,
+            checked,
+            tag,
+            destructive,
+            ..
+        } => LevelRowParts {
+            title: label.title.as_str(),
+            detail: label.detail.as_deref().filter(|_| label.subtitle.is_none()),
+            subtitle: label.subtitle.as_deref(),
+            icon: *icon,
+            checked: *checked,
+            enabled: *enabled,
+            destructive: *destructive,
+            key: if workspace { "" } else { key.as_str() },
+            submenu: false,
+            tag: Some(*tag),
+        },
+        PopupRow::Submenu {
+            label,
+            icon,
+            checked,
+            ..
+        } => LevelRowParts {
+            title: label.title.as_str(),
+            detail: None,
+            subtitle: None,
+            icon: *icon,
+            checked: *checked,
+            enabled: true,
+            destructive: false,
+            key: "",
+            submenu: true,
+            tag: None,
+        },
+        PopupRow::Entry {
+            name, dir, checked, ..
+        } => {
+            let icon = if *dir {
+                MenuIcon::Folder
+            } else {
+                let (glyph, colors) = crate::theme::file_kind(name);
+                MenuIcon::File(glyph, colors)
+            };
+            LevelRowParts {
+                title: name.as_str(),
+                detail: None,
+                subtitle: None,
+                icon: Some(icon),
+                checked: *checked,
+                enabled: true,
+                destructive: false,
+                key: "",
+                submenu: *dir,
+                tag: None,
+            }
+        }
+        _ => unreachable!("heading, separator, and query handled before resolve_level_item"),
+    }
+}
+
+fn build_level_query_row<'a>(
+    app: &'a App,
+    query: &'a str,
+    search: Option<(&'a str, &'a str)>,
+    (lead_w, row_h, size): (f32, f32, f32),
+) -> Node<'a, PopupHit> {
+    let p = &app.palette;
+    let (placeholder, preedit) = search.unwrap_or(("", ""));
+    // 键入的文字：搜索图标放在打勾的一列，文字与各行的名称对齐，下面一条分隔线。
+    let search_slot = ui::custom(
+        (lead_w, ROW.min(row_h - 1.0).max(0.0)),
+        move |frame, slot, clip| {
+            let cy = icon_center_y(app, slot, size);
+            icons::search(frame, (slot.x + 13.0, cy), 0.75, p.text_muted, clip);
+        },
+    );
+    let mut input_row = ui::hstack()
+        .w_full()
+        .flex_1()
+        .items_center()
+        .child(search_slot);
+    if query.is_empty() && preedit.is_empty() {
+        input_row = input_row.child(
+            ui::text(placeholder)
+                .text_size(size)
+                .color(p.text_dim)
+                .flex_shrink(0.0),
+        );
+    } else {
+        input_row = input_row.child(
+            ui::text(query)
+                .text_size(size)
+                .color(p.text)
+                .flex_shrink(0.0),
+        );
+        if !preedit.is_empty() {
+            input_row = input_row.child(
+                ui::text(preedit)
+                    .text_size(size)
+                    .color(p.text_muted)
+                    .flex_shrink(0.0),
+            );
+        }
+    }
+    ui::vstack()
+        .w_full()
+        .h(row_h)
+        .flex_shrink(0.0)
+        .child(input_row)
+        .child(
+            ui::box_()
+                .w_full()
+                .h(1.0)
+                .px(ROW_INSET + 6.0)
+                .flex_shrink(0.0)
+                .child(ui::divider(p.separator)),
+        )
+}
+
+struct LevelLeadSpec {
+    lead_w: f32,
+    band_title_h: f32,
+    title_h: f32,
+    check_col: f32,
+    size: f32,
+    checked: bool,
+    hovered: bool,
+    enabled: bool,
+    destructive: bool,
+    ink: Color,
+    leading_icon: Option<MenuIcon>,
+}
+
+fn build_level_lead_slot<'a>(app: &'a App, spec: LevelLeadSpec) -> Node<'a, PopupHit> {
+    let p = &app.palette;
+    let (muted_color, dim_color) = (p.text_muted, p.text_dim);
+    ui::custom(
+        ((spec.lead_w - ROW_INSET).max(0.0), spec.band_title_h),
+        move |frame, slot, clip| {
+            let row_ref = Rect::new(slot.x - ROW_INSET, slot.y - 1.0, slot.w, spec.title_h);
+            let cy = icon_center_y(app, row_ref, spec.size);
+            if spec.checked {
+                icons::check(frame, (row_ref.x + 13.0, cy), 9.0, p.accent, clip);
+            }
+            if let Some(icon) = spec.leading_icon {
+                let (w, h) = icon.size();
+                let x = spec.check_col + (ICON_COLUMN - 6.0 - w) / 2.0;
+                let at = (row_ref.x + x, cy - h / 2.0);
+                icons::with_emphasized(spec.hovered || spec.checked, || {
+                    if let MenuIcon::Anchor(icon) = icon {
+                        let color = if spec.hovered || (spec.enabled && spec.destructive) {
+                            spec.ink
+                        } else if spec.enabled {
+                            muted_color
+                        } else {
+                            dim_color
+                        };
+                        icons::ui(
+                            frame,
+                            icon,
+                            (at.0 + w / 2.0, at.1 + h / 2.0),
+                            14.0,
+                            color,
+                            clip,
+                        );
+                    } else if let MenuIcon::Callout(alert) = icon {
+                        let color = if spec.hovered {
+                            spec.ink
+                        } else if spec.enabled {
+                            muted_color
+                        } else {
+                            dim_color
+                        };
+                        crate::app::draw_callout_menu_icon(
+                            frame,
+                            alert,
+                            (at.0 + w / 2.0, at.1 + h / 2.0),
+                            color,
+                            clip,
+                        );
+                    } else {
+                        app.draw_menu_icon(frame, icon, at, clip);
+                    }
+                });
+            }
+        },
+    )
+}
+
+struct LevelTrailingSpec<'a> {
+    level: &'a PopupLevel,
+    delete: Option<PopupHit>,
+    remove_idx: Option<usize>,
+    tail_download: bool,
+    workspace_pinned: bool,
+    hovered: bool,
+    band_title_h: f32,
+    title_h: f32,
+    size: f32,
+    ink: Color,
+    dim: Color,
+}
+
+struct LevelTextColSpec<'a> {
+    title: &'a str,
+    detail: Option<&'a str>,
+    shown_title: String,
+    shown_subtitle: Option<String>,
+    detail_col: f32,
+    room: f32,
+    size: f32,
+    small: f32,
+    ink: Color,
+    dim: Color,
+}
+
+fn build_level_text_col<'a>(
+    frame: &mut Frame<'_>,
+    spec: LevelTextColSpec<'a>,
+) -> Node<'a, PopupHit> {
+    if let Some(shown_subtitle) = spec.shown_subtitle {
+        ui::vstack()
+            .flex_1()
+            .h_full()
+            .justify_center()
+            .child(
+                ui::hstack().w_full().h(ROW - 6.0).items_center().child(
+                    ui::text(spec.shown_title)
+                        .text_size(spec.size)
+                        .color(spec.ink)
+                        .flex_shrink(0.0),
+                ),
+            )
+            .child(
+                ui::hstack().w_full().h(ROW - 8.0).items_center().child(
+                    ui::text(shown_subtitle)
+                        .text_size(spec.small)
+                        .color(spec.dim)
+                        .flex_shrink(0.0),
+                ),
+            )
+    } else if let Some(detail) = spec.detail {
+        let left_w = (spec.detail_col + DETAIL_GAP).min(spec.room.max(0.0));
+        let title_text =
+            ellipsize(frame, spec.title, spec.size, (left_w - DETAIL_GAP).max(0.0)).into_owned();
+        let detail_text =
+            ellipsize(frame, detail, spec.size, (spec.room - left_w).max(0.0)).into_owned();
+        ui::hstack()
+            .flex_1()
+            .h_full()
+            .items_center()
+            .child(
+                ui::hstack()
+                    .w(left_w)
+                    .h_full()
+                    .items_center()
+                    .flex_shrink(0.0)
+                    .child(
+                        ui::text(title_text)
+                            .text_size(spec.size)
+                            .color(spec.ink)
+                            .flex_shrink(0.0),
+                    ),
+            )
+            .child(
+                ui::text(detail_text)
+                    .text_size(spec.size)
+                    .color(spec.dim)
+                    .flex_shrink(0.0),
+            )
+    } else {
+        ui::hstack()
+            .flex_1()
+            .min_w(0.0)
+            .h_full()
+            .items_center()
+            .child(
+                ui::text(spec.shown_title)
+                    .min_w(0.0)
+                    .text_size(spec.size)
+                    .color(spec.ink),
+            )
+    }
+}
+
+fn append_level_trailing<'a>(
+    app: &'a App,
+    ctx: crate::ui::UiCtx<'a>,
+    mut band: Node<'a, PopupHit>,
+    spec: LevelTrailingSpec<'a>,
+) -> Node<'a, PopupHit> {
+    let p = &app.palette;
+    if let Some(hit) = spec.delete {
+        let hot = spec.level.hovered_hit == Some(hit);
+        let color = if spec.hovered { spec.ink } else { p.text_muted };
+        band = band.child(
+            ui::custom((24.0, spec.band_title_h), move |frame, slot, clip| {
+                if hot {
+                    frame.rect_clipped(slot.inset(1.0, 1.0), color.alpha(0.18), 5.0, clip);
+                }
+                icons::trash(frame, center(slot), color, clip);
+            })
+            .flex_shrink(0.0)
+            .hit(hit),
+        );
+    } else if let Some(idx) = spec.remove_idx {
+        let mut tail = ui::hstack()
+            .w(24.0)
+            .h_full()
+            .items_center()
+            .justify_end()
+            .flex_shrink(0.0);
+        if spec.workspace_pinned && !spec.hovered {
+            tail = tail.child(ui::custom(
+                (16.0, spec.band_title_h),
+                move |frame, slot, clip| {
+                    let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, spec.title_h);
+                    let cy = icon_center_y(app, row_ref, spec.size);
+                    icons::with_emphasized(true, || {
+                        icons::ui(
+                            frame,
+                            crate::icons::UiIcon::Pin,
+                            (slot.right() - 7.0, cy),
+                            12.0,
+                            spec.dim,
+                            clip,
+                        );
+                    });
+                },
+            ));
+        } else {
+            let close_btn = crate::ui::widgets::IconButton::close(PopupHit::RemoveWorkspace(idx))
+                .small()
+                .button_size(20.0)
+                .icon_size(6.5)
+                .visible_on_group_hover("folder-row")
+                .build(ctx);
+            tail = tail.child(close_btn);
+        }
+        band = band.child(tail);
+    } else if spec.tail_download {
+        let dl_color = if spec.hovered { spec.ink } else { p.text_muted };
+        band = band.child(ui::custom(
+            (18.0, spec.band_title_h),
+            move |frame, slot, clip| {
+                let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, spec.title_h);
+                let cy = icon_center_y(app, row_ref, spec.size);
+                icons::ui(
+                    frame,
+                    crate::icons::UiIcon::Download,
+                    (slot.right() - 7.0, cy),
+                    13.0,
+                    dl_color,
+                    clip,
+                );
+            },
+        ));
+    } else if spec.workspace_pinned {
+        band = band.child(ui::custom(
+            (16.0, spec.band_title_h),
+            move |frame, slot, clip| {
+                let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, spec.title_h);
+                let cy = icon_center_y(app, row_ref, spec.size);
+                icons::with_emphasized(true, || {
+                    icons::ui(
+                        frame,
+                        crate::icons::UiIcon::Pin,
+                        (slot.right() - 7.0, cy),
+                        12.0,
+                        spec.dim,
+                        clip,
+                    );
+                });
+            },
+        ));
+    }
+    band
 }

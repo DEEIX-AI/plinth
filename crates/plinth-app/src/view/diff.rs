@@ -643,58 +643,30 @@ fn draw_body(
         let baseline = baseline_in(band, ascent, descent);
         let (line, hunk, part) = match view.rows[side][row] {
             SideRow::Fold { gap, ref lines } => {
-                // 折叠的一段：绘制一条淡色底（不绘制上下边线，边线在中间一栏处会断开），行号栏中
-                // 一对朝外的小箭头表示可以展开；悬停时底色加深。
-                let hovered = app.pointer.hover == Hover::Diff(DiffTarget::Fold(gap));
-                let fill = if hovered {
-                    p.hover_fill()
-                } else {
-                    p.hover_fill().alpha(p.hover_fill().a * 0.6)
-                };
-                frame.rect_clipped(band, fill, 0.0, body);
-                let icon = (pane.number_end - app.metrics.cell / 2.0, y + lh / 2.0);
-                let color = if hovered { p.text_muted } else { p.text_dim };
-                icons::up_down(frame, icon, color, pane.gutter);
-                let label = t!("editor-diff-unchanged-lines", count = lines.len());
-                let x = pane.text.x + DIFF_TEXT_PAD;
-                ui_text_small(frame, app, x, band, &label, color, pane.text);
-                hits.push((band.intersect(body), DiffTarget::Fold(gap)));
+                let hit =
+                    draw_diff_fold_row(app, frame, &pane, band, body, (y, lh, gap, lines.len()));
+                hits.push((hit, DiffTarget::Fold(gap)));
                 continue;
             }
             SideRow::Line { line, hunk, part } => (line, hunk, part),
         };
 
         // 单栏时左右两侧的行上下排列，需要以颜色区分：删除行与新增行使用不同的颜色。
-        let row_shade = |view: &DiffView, h: usize| {
-            if unified {
-                kind_shade(
-                    p,
-                    if side == LEFT {
-                        HunkKind::Deleted
-                    } else {
-                        HunkKind::Added
-                    },
-                )
-            } else {
-                hunk_shade(p, &view.hunks[h])
-            }
-        };
-        let shade = hunk.map(|h| row_shade(view, h));
-        if let Some(shade) = shade {
-            frame.rect_clipped(band, shade.line, 0.0, body);
-            if unified && part == 0 {
-                let sign = if side == LEFT { "−" } else { "+" };
-                frame.text(
-                    FontKind::Mono,
-                    app.fonts.code,
-                    parts.signs.right(),
-                    baseline,
-                    sign,
-                    p.gutter_text,
-                    band,
-                );
-            }
-        }
+        let shade = hunk.map(|h| diff_row_shade(p, view, h, unified, side));
+        draw_diff_row_shade_and_sign(
+            app,
+            frame,
+            RowShadeSpec {
+                shade,
+                unified,
+                side,
+                part,
+                band,
+                body,
+                signs: parts.signs,
+                baseline,
+            },
+        );
         // 行号在靠近中间带子的一侧右对齐；后续各段不绘制行号。
         if part == 0 {
             if let Some(line) = old_line {
@@ -702,21 +674,15 @@ fn draw_body(
             }
             draw_line_number(app, frame, &pane, line, baseline, &mut number);
         }
-        // 已展开的未改动段：在重新折叠后第一个隐藏的行上绘制收起标记，位于右侧行号左边的留白
-        // 中；悬停时颜色加深，点击后重新折叠该段。
         if part == 0
             && side == RIGHT
             && let Ok(index) = view.open_folds.binary_search_by_key(&row, |&(_, at)| at)
         {
             let target = DiffTarget::Refold(view.open_folds[index].0);
-            let pad = crate::app::diff::DIFF_GUTTER_PAD;
-            let mark = Rect::new(pane.gutter.x, y, pad, lh);
-            let hovered = app.pointer.hover == Hover::Diff(target);
-            let color = if hovered { p.text_muted } else { p.text_dim };
-            // 标记略小于留白并偏向左侧，与行号之间留出间隙。
-            let center = (mark.x + mark.w / 2.0 - 1.0, y + lh / 2.0);
-            icons::chevron(frame, center, 5.0, Direction::Down, color, pane.gutter);
-            hits.push((mark.intersect(body), target));
+            hits.push((
+                draw_diff_refold_mark(app, frame, &pane, body, (y, lh), target),
+                target,
+            ));
         }
 
         let text_side = if side == LEFT {
@@ -756,73 +722,43 @@ fn draw_body(
         let at = |col: usize| cells(col.clamp(range.start, range.end)) as f32 + lead;
         let origin_x = pane.text.x + DIFF_TEXT_PAD - scroll.x;
 
-        // 改动的字符：行首缩进和仅含空白的部分不标记。
-        if let (Some(h), Some(shade)) = (hunk, shade)
-            && let Some(marks) = view.inline[h].as_ref()
-        {
-            let hunk = &view.hunks[h];
-            let (lines, start) = if side == LEFT {
-                (&marks.old, hunk.old.start)
-            } else {
-                (&marks.new, hunk.new.start)
-            };
-            let word = shade.word;
-            let marks = lines.get(line - start).map_or(&[][..], Vec::as_slice);
-            let marks = if plinth_editor::diff_view::marks_cover_line(&chars, marks) {
-                &[][..]
-            } else {
-                marks
-            };
-            for mark in marks {
-                let end = mark.end.min(chars.len());
-                let from = (mark.start..end)
-                    .find(|&c| !chars[c].is_whitespace())
-                    .unwrap_or(end);
-                let to = (from..end)
-                    .rev()
-                    .find(|&c| !chars[c].is_whitespace())
-                    .map_or(from, |c| c + 1);
-                if from >= to || to <= range.start || from >= range.end {
-                    continue;
-                }
-                let x0 = origin_x + at(from) * app.metrics.cell;
-                let x1 = origin_x + at(to) * app.metrics.cell;
-                let rect = Rect::new(x0, y + 2.0, (x1 - x0).max(2.0), lh - 4.0);
-                frame.rect_clipped(rect, word, 3.0, pane.text);
-            }
-        }
-
         // 单栏布局中未改动的行只按右侧绘制一次；查找左侧时按左侧行号换算字符偏移。
         let search_start = match edit.searched {
             Some(searched) if searched == side => Some(text_side.text.line_to_char(line)),
             Some(LEFT) => old_line.map(|line| view.old.text.line_to_char(line)),
             _ => None,
         };
+        draw_diff_inline_marks(
+            app,
+            frame,
+            &InlineMarksCtx {
+                view,
+                hunk,
+                shade,
+                side,
+                line,
+                chars: &chars,
+                range: &range,
+                origin_x,
+                y,
+                clip: pane.text,
+                at: &at,
+            },
+        );
         if let Some(start) = search_start {
-            let end = start + chars.len();
-            let current = app.bars.search.current_match();
-            for &(from, to) in app.bars.search.matches_in(start, end + 1) {
-                if from == end && from != to {
-                    continue;
-                }
-                let (a, b) = (from.max(start) - start, to.min(end) - start);
-                if if from == to {
-                    a < range.start || a > range.end
-                } else {
-                    b <= range.start || a >= range.end
-                } {
-                    continue;
-                }
-                let x0 = origin_x + at(a) * app.metrics.cell;
-                let x1 = origin_x + at(b) * app.metrics.cell;
-                let color = if current == Some((from, to)) {
-                    p.search_current
-                } else {
-                    p.search_match
-                };
-                let rect = Rect::new(x0, y + 1.0, (x1 - x0).max(2.0), lh - 2.0);
-                frame.rect_clipped(rect, color, 3.0, pane.text);
-            }
+            draw_diff_search_matches(
+                app,
+                frame,
+                &DiffSearchMatchCtx {
+                    start,
+                    chars_len: chars.len(),
+                    range: &range,
+                    origin_x,
+                    y,
+                    clip: pane.text,
+                    at: &at,
+                },
+            );
         }
 
         // 选区绘制在文字下方：光标在右侧时绘制右侧文档的各个选区，只读一侧绘制该侧自身的选区。
@@ -834,41 +770,25 @@ fn draw_body(
             _ => &[],
         };
         let skip = selections.partition_point(|s| s.1.0 < line);
-        for &((l0, c0), (l1, c1)) in selections[skip..].iter().take_while(|s| s.0.0 <= line) {
-            let from = if line == l0 { c0 } else { 0 };
-            let to = if line == l1 { c1 } else { chars.len() + 1 };
-            let x0 = origin_x + at(from) * app.metrics.cell;
-            let x1 = origin_x
-                + at(to) * app.metrics.cell
-                + if to > chars.len() && last {
-                    app.metrics.cell * 0.5
-                } else {
-                    0.0
-                };
-            if x1 > x0 {
-                let rect = Rect::new(x0, y, x1 - x0, lh);
-                frame.rect_clipped(rect, p.selection, 0.0, pane.text);
-            }
-        }
-
-        // 固定高亮画在选区底色上方，选中的文字仍能看到颜色。不折行时 `range` 是整行，只取
-        // 窗口中可见的列：超长的行不必逐帧整行查找。
-        let shown = if app.word_highlights.is_empty() {
-            0..0
-        } else {
-            let prefix = prefix.get_or_init(|| text::prefix_cells(&chars, tab_width));
-            let cell_at = |x: f32| ((x - origin_x) / app.metrics.cell - lead).max(0.0) as usize;
-            let (left, right) = (cell_at(pane.text.x), cell_at(pane.text.right()) + 1);
-            let first = prefix.partition_point(|&c| c <= left).saturating_sub(1);
-            let last = prefix.partition_point(|&c| c <= right);
-            first.max(range.start)..last.min(range.end).max(first.max(range.start))
-        };
-        for (from, to, color) in marked_occurrences(app, &chars, shown) {
-            let x0 = origin_x + at(from) * app.metrics.cell;
-            let x1 = origin_x + at(to) * app.metrics.cell;
-            let rect = Rect::new(x0, y + 1.0, (x1 - x0).max(2.0), lh - 2.0);
-            frame.rect_clipped(rect, color, 3.0, pane.text);
-        }
+        draw_diff_selections_and_highlights(
+            app,
+            frame,
+            &DiffLineHighlightCtx {
+                line,
+                chars: &chars,
+                range: &range,
+                last,
+                origin_x,
+                lead,
+                y,
+                clip: pane.text,
+                tab_width,
+                selections,
+                skip,
+                prefix: &prefix,
+                at: &at,
+            },
+        );
 
         // 整行从行首绘制（制表符的宽度取决于其在行内的位置），只显示本段的范围。
         let clip = if breaks.starts.is_empty() {
@@ -880,27 +800,21 @@ fn draw_body(
         };
 
         // 空白符绘制在文字下方，使用与编辑区相同的设置。
-        let whitespace = app.config.render_whitespace.unwrap_or_default();
-        if whitespace != RenderWhitespace::None {
-            let trailing = trailing_whitespace(&chars);
-            for col in range.clone() {
-                let Some(&c) = chars.get(col).filter(|c| matches!(c, ' ' | '\t')) else {
-                    continue;
-                };
-                let in_selection = || {
-                    let mut near = selections[skip..].iter().take_while(|s| s.0.0 <= line);
-                    near.any(|&(start, end)| start <= (line, col) && (line, col) < end)
-                };
-                if whitespace_shown(whitespace, col, trailing, in_selection) {
-                    let x = origin_x + at(col) * app.metrics.cell;
-                    if x > clip.right() {
-                        break;
-                    }
-                    let width = (at(col + 1) - at(col)) * app.metrics.cell;
-                    draw_whitespace_mark(app, frame, c, (x, y), width, clip);
-                }
-            }
-        }
+        draw_diff_whitespace(
+            app,
+            frame,
+            &DiffWhitespaceCtx {
+                line,
+                chars: &chars,
+                range: &range,
+                origin_x,
+                y,
+                clip,
+                selections,
+                skip,
+                at: &at,
+            },
+        );
 
         draw_glyphs(
             app,
@@ -940,6 +854,341 @@ fn draw_body(
         }
     }
 
+    if let Some(cursor) = draw_diff_trailing_carets(
+        app,
+        frame,
+        view,
+        parts,
+        &row_y,
+        TrailingCaretState {
+            scroll_x: scroll.x,
+            carets_shown,
+            caret: edit.caret,
+            read_caret,
+        },
+    ) {
+        app.ime.cursor = Some(cursor);
+    }
+    draw_diff_ribbons_and_empty(app, frame, view, parts, &row_y);
+}
+
+fn diff_row_shade(p: &Palette, view: &DiffView, h: usize, unified: bool, side: usize) -> DiffShade {
+    if unified {
+        kind_shade(
+            p,
+            if side == LEFT {
+                HunkKind::Deleted
+            } else {
+                HunkKind::Added
+            },
+        )
+    } else {
+        hunk_shade(p, &view.hunks[h])
+    }
+}
+
+struct RowShadeSpec {
+    shade: Option<DiffShade>,
+    unified: bool,
+    side: usize,
+    part: usize,
+    band: Rect,
+    body: Rect,
+    signs: Rect,
+    baseline: f32,
+}
+
+fn draw_diff_row_shade_and_sign(app: &App, frame: &mut Frame<'_>, spec: RowShadeSpec) {
+    let p = &app.palette;
+    if let Some(shade) = spec.shade {
+        frame.rect_clipped(spec.band, shade.line, 0.0, spec.body);
+        if spec.unified && spec.part == 0 {
+            let sign = if spec.side == LEFT { "−" } else { "+" };
+            frame.text(
+                FontKind::Mono,
+                app.fonts.code,
+                spec.signs.right(),
+                spec.baseline,
+                sign,
+                p.gutter_text,
+                spec.band,
+            );
+        }
+    }
+}
+
+type DiffSpan = ((usize, usize), (usize, usize));
+
+/// 折叠的一段：绘制淡色底（不画上下边线），行号栏中一对朝外小箭头表示可展开。
+fn draw_diff_fold_row(
+    app: &App,
+    frame: &mut Frame<'_>,
+    pane: &DiffPane,
+    band: Rect,
+    body: Rect,
+    (y, lh, gap, count): (f32, f32, usize, usize),
+) -> Rect {
+    let p = &app.palette;
+    let hovered = app.pointer.hover == Hover::Diff(DiffTarget::Fold(gap));
+    let fill = if hovered {
+        p.hover_fill()
+    } else {
+        p.hover_fill().alpha(p.hover_fill().a * 0.6)
+    };
+    frame.rect_clipped(band, fill, 0.0, body);
+    let icon = (pane.number_end - app.metrics.cell / 2.0, y + lh / 2.0);
+    let color = if hovered { p.text_muted } else { p.text_dim };
+    icons::up_down(frame, icon, color, pane.gutter);
+    let label = t!("editor-diff-unchanged-lines", count = count);
+    let x = pane.text.x + DIFF_TEXT_PAD;
+    ui_text_small(frame, app, x, band, &label, color, pane.text);
+    band.intersect(body)
+}
+
+/// 已展开的未改动段：在重新折叠后第一个隐藏的行上绘制收起标记。
+fn draw_diff_refold_mark(
+    app: &App,
+    frame: &mut Frame<'_>,
+    pane: &DiffPane,
+    body: Rect,
+    (y, lh): (f32, f32),
+    target: DiffTarget,
+) -> Rect {
+    let p = &app.palette;
+    let pad = crate::app::diff::DIFF_GUTTER_PAD;
+    let mark = Rect::new(pane.gutter.x, y, pad, lh);
+    let hovered = app.pointer.hover == Hover::Diff(target);
+    let color = if hovered { p.text_muted } else { p.text_dim };
+    // 标记略小于留白并偏向左侧，与行号之间留出间隙。
+    let center = (mark.x + mark.w / 2.0 - 1.0, y + lh / 2.0);
+    icons::chevron(frame, center, 5.0, Direction::Down, color, pane.gutter);
+    mark.intersect(body)
+}
+
+struct DiffSearchMatchCtx<'a> {
+    start: usize,
+    chars_len: usize,
+    range: &'a std::ops::Range<usize>,
+    origin_x: f32,
+    y: f32,
+    clip: Rect,
+    at: &'a dyn Fn(usize) -> f32,
+}
+
+fn draw_diff_search_matches(app: &App, frame: &mut Frame<'_>, ctx: &DiffSearchMatchCtx<'_>) {
+    let p = &app.palette;
+    let lh = app.fonts.line_height;
+    let end = ctx.start + ctx.chars_len;
+    let current = app.bars.search.current_match();
+    for &(from, to) in app.bars.search.matches_in(ctx.start, end + 1) {
+        if from == end && from != to {
+            continue;
+        }
+        let (a, b) = (from.max(ctx.start) - ctx.start, to.min(end) - ctx.start);
+        if if from == to {
+            a < ctx.range.start || a > ctx.range.end
+        } else {
+            b <= ctx.range.start || a >= ctx.range.end
+        } {
+            continue;
+        }
+        let x0 = ctx.origin_x + (ctx.at)(a) * app.metrics.cell;
+        let x1 = ctx.origin_x + (ctx.at)(b) * app.metrics.cell;
+        let color = if current == Some((from, to)) {
+            p.search_current
+        } else {
+            p.search_match
+        };
+        let rect = Rect::new(x0, ctx.y + 1.0, (x1 - x0).max(2.0), lh - 2.0);
+        frame.rect_clipped(rect, color, 3.0, ctx.clip);
+    }
+}
+
+struct DiffWhitespaceCtx<'a> {
+    line: usize,
+    chars: &'a [char],
+    range: &'a std::ops::Range<usize>,
+    origin_x: f32,
+    y: f32,
+    clip: Rect,
+    selections: &'a [DiffSpan],
+    skip: usize,
+    at: &'a dyn Fn(usize) -> f32,
+}
+
+fn draw_diff_whitespace(app: &App, frame: &mut Frame<'_>, ctx: &DiffWhitespaceCtx<'_>) {
+    let whitespace = app.config.render_whitespace.unwrap_or_default();
+    if whitespace == RenderWhitespace::None {
+        return;
+    }
+    let trailing = trailing_whitespace(ctx.chars);
+    for col in ctx.range.clone() {
+        let Some(&c) = ctx.chars.get(col).filter(|c| matches!(c, ' ' | '\t')) else {
+            continue;
+        };
+        let in_selection = || {
+            let mut near = ctx.selections[ctx.skip..]
+                .iter()
+                .take_while(|s| s.0.0 <= ctx.line);
+            near.any(|&(start, end)| start <= (ctx.line, col) && (ctx.line, col) < end)
+        };
+        if whitespace_shown(whitespace, col, trailing, in_selection) {
+            let x = ctx.origin_x + (ctx.at)(col) * app.metrics.cell;
+            if x > ctx.clip.right() {
+                break;
+            }
+            let width = ((ctx.at)(col + 1) - (ctx.at)(col)) * app.metrics.cell;
+            draw_whitespace_mark(app, frame, c, (x, ctx.y), width, ctx.clip);
+        }
+    }
+}
+
+struct DiffLineHighlightCtx<'a> {
+    line: usize,
+    chars: &'a [char],
+    range: &'a std::ops::Range<usize>,
+    last: bool,
+    origin_x: f32,
+    lead: f32,
+    y: f32,
+    clip: Rect,
+    tab_width: usize,
+    selections: &'a [DiffSpan],
+    skip: usize,
+    prefix: &'a std::cell::OnceCell<Vec<usize>>,
+    at: &'a dyn Fn(usize) -> f32,
+}
+
+fn draw_diff_selections_and_highlights(
+    app: &App,
+    frame: &mut Frame<'_>,
+    ctx: &DiffLineHighlightCtx<'_>,
+) {
+    let p = &app.palette;
+    let lh = app.fonts.line_height;
+    for &((l0, c0), (l1, c1)) in ctx.selections[ctx.skip..]
+        .iter()
+        .take_while(|s| s.0.0 <= ctx.line)
+    {
+        let from = if ctx.line == l0 { c0 } else { 0 };
+        let to = if ctx.line == l1 {
+            c1
+        } else {
+            ctx.chars.len() + 1
+        };
+        let x0 = ctx.origin_x + (ctx.at)(from) * app.metrics.cell;
+        let x1 = ctx.origin_x
+            + (ctx.at)(to) * app.metrics.cell
+            + if to > ctx.chars.len() && ctx.last {
+                app.metrics.cell * 0.5
+            } else {
+                0.0
+            };
+        if x1 > x0 {
+            let rect = Rect::new(x0, ctx.y, x1 - x0, lh);
+            frame.rect_clipped(rect, p.selection, 0.0, ctx.clip);
+        }
+    }
+
+    // 固定高亮画在选区底色上方，选中的文字仍能看到颜色。不折行时 `range` 是整行，只取
+    // 窗口中可见的列：超长的行不必逐帧整行查找。
+    let shown = if app.word_highlights.is_empty() {
+        0..0
+    } else {
+        let prefix = ctx
+            .prefix
+            .get_or_init(|| text::prefix_cells(ctx.chars, ctx.tab_width));
+        let cell_at = |x: f32| ((x - ctx.origin_x) / app.metrics.cell - ctx.lead).max(0.0) as usize;
+        let (left, right) = (cell_at(ctx.clip.x), cell_at(ctx.clip.right()) + 1);
+        let first = prefix.partition_point(|&c| c <= left).saturating_sub(1);
+        let last = prefix.partition_point(|&c| c <= right);
+        first.max(ctx.range.start)..last.min(ctx.range.end).max(first.max(ctx.range.start))
+    };
+    for (from, to, color) in marked_occurrences(app, ctx.chars, shown) {
+        let x0 = ctx.origin_x + (ctx.at)(from) * app.metrics.cell;
+        let x1 = ctx.origin_x + (ctx.at)(to) * app.metrics.cell;
+        let rect = Rect::new(x0, ctx.y + 1.0, (x1 - x0).max(2.0), lh - 2.0);
+        frame.rect_clipped(rect, color, 3.0, ctx.clip);
+    }
+}
+
+struct InlineMarksCtx<'a> {
+    view: &'a DiffView,
+    hunk: Option<usize>,
+    shade: Option<DiffShade>,
+    side: usize,
+    line: usize,
+    chars: &'a [char],
+    range: &'a std::ops::Range<usize>,
+    origin_x: f32,
+    y: f32,
+    clip: Rect,
+    at: &'a dyn Fn(usize) -> f32,
+}
+
+fn draw_diff_inline_marks(app: &App, frame: &mut Frame<'_>, ctx: &InlineMarksCtx<'_>) {
+    let lh = app.fonts.line_height;
+    // 改动的字符：行首缩进和仅含空白的部分不标记。
+    if let (Some(h), Some(shade)) = (ctx.hunk, ctx.shade)
+        && let Some(marks) = ctx.view.inline[h].as_ref()
+    {
+        let hunk = &ctx.view.hunks[h];
+        let (lines, start) = if ctx.side == LEFT {
+            (&marks.old, hunk.old.start)
+        } else {
+            (&marks.new, hunk.new.start)
+        };
+        let word = shade.word;
+        let marks = lines.get(ctx.line - start).map_or(&[][..], Vec::as_slice);
+        let marks = if plinth_editor::diff_view::marks_cover_line(ctx.chars, marks) {
+            &[][..]
+        } else {
+            marks
+        };
+        for mark in marks {
+            let end = mark.end.min(ctx.chars.len());
+            let from = (mark.start..end)
+                .find(|&c| !ctx.chars[c].is_whitespace())
+                .unwrap_or(end);
+            let to = (from..end)
+                .rev()
+                .find(|&c| !ctx.chars[c].is_whitespace())
+                .map_or(from, |c| c + 1);
+            if from >= to || to <= ctx.range.start || from >= ctx.range.end {
+                continue;
+            }
+            let x0 = ctx.origin_x + (ctx.at)(from) * app.metrics.cell;
+            let x1 = ctx.origin_x + (ctx.at)(to) * app.metrics.cell;
+            let rect = Rect::new(x0, ctx.y + 2.0, (x1 - x0).max(2.0), lh - 4.0);
+            frame.rect_clipped(rect, word, 3.0, ctx.clip);
+        }
+    }
+}
+
+struct TrailingCaretState {
+    scroll_x: f32,
+    carets_shown: bool,
+    caret: (usize, usize),
+    read_caret: Option<(usize, (usize, usize))>,
+}
+
+fn draw_diff_trailing_carets(
+    app: &App,
+    frame: &mut Frame<'_>,
+    view: &DiffView,
+    parts: &DiffParts,
+    row_y: &dyn Fn(usize, usize) -> f32,
+    state: TrailingCaretState,
+) -> Option<Rect> {
+    let TrailingCaretState {
+        scroll_x,
+        carets_shown,
+        caret,
+        read_caret,
+    } = state;
+    let body = parts.body;
+    let lh = app.fonts.line_height;
+    let (ascent, descent) = (app.metrics.mono.ascent, app.metrics.mono.descent);
     // 只读一侧的光标位于文件末尾换行符之后的空行时，绘制在最后一行下方。
     if let Some((side, (line, _))) = read_caret
         && view.row_of(side, line) == view.rows[side].len()
@@ -950,7 +1199,7 @@ fn draw_body(
             caret_bar(
                 app,
                 frame,
-                pane.text.x + DIFF_TEXT_PAD - scroll.x,
+                pane.text.x + DIFF_TEXT_PAD - scroll_x,
                 y,
                 pane.text,
             );
@@ -958,16 +1207,30 @@ fn draw_body(
     }
 
     // 光标位于文件末尾换行符之后的空行时，该行没有对应的显示行，绘制在最后一行下方。
-    if carets_shown && view.row_of_new(edit.caret.0) == view.row_count() {
+    if carets_shown && view.row_of_new(caret.0) == view.row_count() {
         let y = row_y(RIGHT, view.row_count());
         if y >= body.y && y < body.bottom() {
             let pane = parts.panes[RIGHT];
             let band = Rect::new(pane.text.x, y, pane.text.w, lh);
-            let x = pane.text.x + DIFF_TEXT_PAD - scroll.x;
+            let x = pane.text.x + DIFF_TEXT_PAD - scroll_x;
             let baseline = baseline_in(band, ascent, descent);
-            app.ime.cursor = Some(draw_caret(app, frame, x, y, baseline, pane.text));
+            return Some(draw_caret(app, frame, x, y, baseline, pane.text));
         }
     }
+    None
+}
+
+fn draw_diff_ribbons_and_empty(
+    app: &App,
+    frame: &mut Frame<'_>,
+    view: &DiffView,
+    parts: &DiffParts,
+    row_y: &dyn Fn(usize, usize) -> f32,
+) {
+    let p = &app.palette;
+    let lh = app.fonts.line_height;
+    let body = parts.body;
+    let unified = view.is_unified();
 
     // 一侧为空（新文件、已删除的文件）时整个文件是一处改动，带子一端为点、另一端为整个文件，
     // 绘制结果是整块颜色，因此不绘制带子，空的一侧也不绘制插入线。文件不存在或已删除时标题已注明；
