@@ -41,8 +41,7 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
                 draw_heading_list(
                     app,
                     frame,
-                    rect,
-                    clip,
+                    HeadingListBounds { rect, clip },
                     OutlinePlacement::Docked,
                     show_pin,
                     active,
@@ -101,8 +100,7 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
                     draw_heading_list(
                         app,
                         frame,
-                        rect,
-                        clip,
+                        HeadingListBounds { rect, clip },
                         OutlinePlacement::Floating,
                         show_pin,
                         active,
@@ -187,17 +185,22 @@ enum OutlinePlacement {
     Docked,
 }
 
+struct HeadingListBounds {
+    rect: Rect,
+    clip: Rect,
+}
+
 /// 绘制浮层卡片和固定停靠模式共用的标题列表与右上角固定按钮。
 fn draw_heading_list(
     app: &mut App,
     frame: &mut Frame<'_>,
-    rect: Rect,
-    clip: Rect,
+    bounds: HeadingListBounds,
     placement: OutlinePlacement,
     show_pin: bool,
     active: Option<usize>,
     hits: &mut plinth_cpui::HitMap<OutlineTarget>,
 ) {
+    let HeadingListBounds { rect, clip } = bounds;
     let docked = placement == OutlinePlacement::Docked;
     let p = &app.palette;
     let view = app.outline_viewport(rect);
