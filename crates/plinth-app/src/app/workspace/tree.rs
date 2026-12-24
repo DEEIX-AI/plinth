@@ -1438,7 +1438,7 @@ impl App {
         crate::layout::TreeColumns::new(
             left - self.panels.tree.scroll_x,
             depth,
-            crate::layout::workspace::sidebar::TreeColumnStyle {
+            crate::layout::TreeColumnStyle {
                 notebook: self.writing_tree(),
                 icons: self.file_icons().prefers_icons()
                     || self.active_theme.layout.tree_icons.unwrap_or_default(),

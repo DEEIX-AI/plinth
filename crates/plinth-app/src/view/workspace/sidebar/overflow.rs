@@ -6,7 +6,7 @@ use std::path::Path;
 use plinth_editor::Entry;
 
 use super::super::*;
-use super::tree::{label_overflows, tree_entry_color};
+use super::tree::{TreeEntryState, label_overflows, tree_entry_color};
 use crate::app::{Focus, LabelView};
 use crate::layout::SidebarView;
 use crate::view::controls::list::{CHAIN_FOLD, CHAIN_GAP, CHAIN_SEPARATOR, fold_chain};
