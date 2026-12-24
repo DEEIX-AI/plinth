@@ -878,7 +878,7 @@ impl App {
         if paths.is_empty() {
             return;
         }
-        self.pick(Pick::MoveTo(paths));
+        self.pick(Pick::Desktop(crate::app::DesktopPick::MoveTo(paths)));
     }
 
     /// Moves `paths` into `dest`, delegating workspace-internal moves to `move_entries`.

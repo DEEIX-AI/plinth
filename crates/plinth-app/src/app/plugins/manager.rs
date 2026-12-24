@@ -255,10 +255,10 @@ impl App {
             return;
         }
         match index {
-            0 | 1 => self.pick(Pick::PluginPackage {
+            0 | 1 => self.pick(Pick::Desktop(crate::app::DesktopPick::PluginPackage {
                 target,
                 folder: index == 1,
-            }),
+            })),
             2 if !crate::extensions::RESOURCES_ONLY => self.show_form_dialog(
                 FormKind::Desktop(crate::app::dialog::DesktopForm::PluginRepository(target)),
                 TextField::with_text("", false),

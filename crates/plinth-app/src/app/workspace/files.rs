@@ -116,6 +116,44 @@ impl OpenTabOptions {
     }
 }
 
+/// Desktop-only system file dialog kinds gated behind `not(target_arch = "wasm32")`.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone)]
+pub enum DesktopPick {
+    /// Install a local theme package manifest.
+    InstallTheme,
+    /// Choose a plugin directory or ZIP archive. Updates bind to the existing package ID.
+    PluginPackage {
+        /// Existing plugin ID when updating; `None` for new installs.
+        target: Option<String>,
+        /// Choose a folder when `true`, or a ZIP file when `false`.
+        folder: bool,
+    },
+    /// Import local font faces or a font ZIP archive into the private font library.
+    ImportFonts,
+    /// Export a document to the given target format and save path.
+    Export(crate::app::export::ExportFormat, DocumentId),
+    /// Export an arbitrary Markdown file path in the tree to the given target format and save path.
+    ExportPath(crate::app::export::ExportFormat, PathBuf),
+    /// Import notes from a file, archive, or folder using the specified importer mode.
+    Import(crate::app::import::ImportFormat),
+    /// Choose a destination directory for moving selected files or folders.
+    MoveTo(Vec<PathBuf>),
+    /// Choose a directory to add to the common folders and sync list.
+    AddSyncFolder,
+    /// Choose the directory for the default file location setting.
+    DefaultFileLocation,
+    /// A native directory selection belonging to one image settings request.
+    ImageFolder(u64),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl From<DesktopPick> for Pick {
+    fn from(kind: DesktopPick) -> Self {
+        Self::Desktop(kind)
+    }
+}
+
 /// 系统文件对话框的用途。
 #[derive(Debug, Clone)]
 pub enum Pick {
@@ -123,45 +161,13 @@ pub enum Pick {
     Open,
     /// 只能选择目录。
     OpenFolder,
-    /// 安装主题清单所在的本机主题包。
-    #[cfg(not(target_arch = "wasm32"))]
-    InstallTheme,
-    /// 选择插件目录或 ZIP 包。更新时绑定原包 ID。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginPackage {
-        /// 待更新的插件。新安装时为空。
-        target: Option<String>,
-        /// 选择目录，否则选择 ZIP 文件。
-        folder: bool,
-    },
-    /// 将本机字面或 ZIP 包导入应用私有字库。
-    #[cfg(not(target_arch = "wasm32"))]
-    ImportFonts,
     /// 把文档另存为，参数为要保存的文档。
     SaveAs(DocumentId),
-    /// Export a document to the given target format and save path.
-    #[cfg(not(target_arch = "wasm32"))]
-    Export(crate::app::export::ExportFormat, DocumentId),
-    /// Export an arbitrary Markdown file path in the tree to the given target format and save path.
-    #[cfg(not(target_arch = "wasm32"))]
-    ExportPath(crate::app::export::ExportFormat, PathBuf),
-    /// Import notes from a file, archive, or folder using the specified importer mode.
-    #[cfg(not(target_arch = "wasm32"))]
-    Import(crate::app::import::ImportFormat),
     /// 选择要加为附加目录的目录。
     AddFolder,
-    /// Choose a destination directory for moving selected files or folders.
+    /// Desktop-only native picker kinds.
     #[cfg(not(target_arch = "wasm32"))]
-    MoveTo(Vec<PathBuf>),
-    /// 选择要加入「常用文件夹与同步」列表的目录。
-    #[cfg(not(target_arch = "wasm32"))]
-    AddSyncFolder,
-    /// 选择「默认文件位置」设置项指向的目录。
-    #[cfg(not(target_arch = "wasm32"))]
-    DefaultFileLocation,
-    /// A native directory selection belongs to one image settings request.
-    #[cfg(not(target_arch = "wasm32"))]
-    ImageFolder(u64),
+    Desktop(DesktopPick),
     /// 在 Markdown 文档中插入图片或媒体文件。
     #[cfg_attr(
         target_arch = "wasm32",

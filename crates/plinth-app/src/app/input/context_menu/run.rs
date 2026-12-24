@@ -364,7 +364,9 @@ impl App {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 MenuCommand::DefaultFileLocationChoose => {
-                    self.pick(crate::app::Pick::DefaultFileLocation);
+                    self.pick(crate::app::Pick::Desktop(
+                        crate::app::DesktopPick::DefaultFileLocation,
+                    ));
                 }
                 _ => {}
             },

@@ -183,7 +183,7 @@ impl App {
                         },
                     );
                 } else {
-                    self.pick(Pick::InstallTheme);
+                    self.pick(Pick::Desktop(crate::app::DesktopPick::InstallTheme));
                 }
                 return;
             }
@@ -263,7 +263,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddFolder => {
                 self.settings.selected = setting;
-                self.pick(Pick::AddSyncFolder);
+                self.pick(Pick::Desktop(crate::app::DesktopPick::AddSyncFolder));
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]

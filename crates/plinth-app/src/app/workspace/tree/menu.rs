@@ -309,7 +309,9 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::TreeDuplicateNote => self.duplicate_paths(vec![target]),
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::TreeMoveTo => self.pick(Pick::MoveTo(vec![target])),
+            MenuCommand::TreeMoveTo => {
+                self.pick(Pick::Desktop(crate::app::DesktopPick::MoveTo(vec![target])))
+            }
             MenuCommand::Delete => self.ask_delete(&target),
             MenuCommand::Cut => self.cut_entries(std::slice::from_ref(&target)),
             MenuCommand::Copy => self.copy_entry(&target),

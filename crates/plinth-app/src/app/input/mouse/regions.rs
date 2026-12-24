@@ -200,7 +200,9 @@ impl App {
                 #[cfg(not(target_arch = "wasm32"))]
                 if !self.link.shared.font_library.borrow().importing {
                     self.font_toggle_filters();
-                    self.pick(crate::app::Pick::ImportFonts);
+                    self.pick(crate::app::Pick::Desktop(
+                        crate::app::DesktopPick::ImportFonts,
+                    ));
                 }
             }
             Some(SettingsPart::FontTab(tab)) => self.font_switch_tab(tab),

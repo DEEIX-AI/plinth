@@ -37,7 +37,9 @@ impl App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.pick(crate::app::workspace::files::Pick::Import(format));
+            self.pick(crate::app::Pick::Desktop(crate::app::DesktopPick::Import(
+                format,
+            )));
         }
     }
 }

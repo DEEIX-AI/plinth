@@ -752,10 +752,10 @@ fn desktop_plugin_archive_confirmation_permissions_and_recovery() {
     shoot(&mut app, "plugin-package-source");
     app.alert_key(&Key::Named(NamedKey::Escape), false);
     app.on_picked(
-        crate::app::Pick::PluginPackage {
+        crate::app::Pick::Desktop(crate::app::DesktopPick::PluginPackage {
             folder: false,
             target: None,
-        },
+        }),
         Some(archive.clone()),
     );
     let detail = &app.overlays.alert.as_ref().unwrap().detail;
@@ -801,10 +801,10 @@ fn desktop_plugin_archive_confirmation_permissions_and_recovery() {
     app.alert_key(&Key::Named(NamedKey::Escape), false);
     fs::write(local.join("plugin.json"), FORMAT.replace("1.0.0", "2.0.0")).unwrap();
     app.on_picked(
-        crate::app::Pick::PluginPackage {
+        crate::app::Pick::Desktop(crate::app::DesktopPick::PluginPackage {
             folder: true,
             target: Some("test.words".into()),
-        },
+        }),
         Some(local),
     );
     assert!(

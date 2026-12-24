@@ -247,7 +247,10 @@ impl App {
     }
 
     pub(super) fn start_export_desktop(&mut self, format: ExportFormat, doc_id: DocumentId) {
-        self.begin_export_pick(format, Pick::Export(format, doc_id));
+        self.begin_export_pick(
+            format,
+            Pick::Desktop(crate::app::DesktopPick::Export(format, doc_id)),
+        );
     }
 
     pub(super) fn start_export_path_desktop(&mut self, format: ExportFormat, source_path: PathBuf) {
@@ -256,7 +259,10 @@ impl App {
             return;
         }
         self.tasks.last_export_format = Some(format);
-        self.begin_export_pick(format, Pick::ExportPath(format, source_path));
+        self.begin_export_pick(
+            format,
+            Pick::Desktop(crate::app::DesktopPick::ExportPath(format, source_path)),
+        );
     }
 
     fn begin_export_pick(&mut self, format: ExportFormat, pick: Pick) {

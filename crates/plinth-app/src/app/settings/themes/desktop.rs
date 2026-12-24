@@ -44,7 +44,7 @@ impl App {
                 self.open_catalog_category(CatalogView::Themes);
             }
             ThemeEvent::Source(ThemeInstallSource::LocalFile) => {
-                self.pick(Pick::InstallTheme);
+                self.pick(Pick::Desktop(crate::app::DesktopPick::InstallTheme));
             }
             ThemeEvent::Replace(path) => self.replace_theme_file(&path),
             ThemeEvent::Remove(index, expected) => self.remove_custom_theme(index, &expected),
