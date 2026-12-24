@@ -51,7 +51,7 @@ pub(super) fn draw(
     review: &ConflictReview,
     top: f32,
     tab: ReviewTab,
-    hits: &mut Vec<(Rect, DiffTarget)>,
+    hits: &mut plinth_cpui::HitMap<DiffTarget>,
 ) {
     let p = &app.palette;
     let editor = app.layout.editor;
@@ -113,7 +113,7 @@ pub(super) fn draw(
             Rect::new(row.right(), panel.y, w, panel.h)
         };
         button(app, frame, rect, target, title, p.accent);
-        hits.push((rect, target));
+        hits.push(rect, target);
     }
     if stale {
         let dot = Rect::new(row.x + 9.0, center(row).1 - 3.0, 6.0, 6.0);
@@ -129,7 +129,7 @@ fn choices(
     tab: ReviewTab,
     area: Rect,
     backup: bool,
-    hits: &mut Vec<(Rect, DiffTarget)>,
+    hits: &mut plinth_cpui::HitMap<DiffTarget>,
 ) {
     let choices = [
         (
@@ -194,7 +194,7 @@ fn choices(
         };
         let target = DiffTarget::Resolve(tab, action);
         button(app, frame, rect, target, title, app.palette.text);
-        hits.push((rect, target));
+        hits.push(rect, target);
         if app.focus == Focus::Editor && app.diff.review_focus == Some(target) {
             tip = Some((rect, hint, 1.0));
         } else if app.diff.review_focus.is_none()

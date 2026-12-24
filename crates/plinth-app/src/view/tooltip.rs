@@ -590,12 +590,7 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::TerminalHeader(hit) => terminal_header_tooltip(app, hit),
         Hover::Status(item) => status_tooltip(app, item),
         Hover::Outline(OutlineTarget::Pin) => {
-            let rect = app
-                .hits
-                .outline
-                .iter()
-                .find(|(_, t)| *t == OutlineTarget::Pin)?
-                .0;
+            let rect = app.hits.outline.rect_of(&OutlineTarget::Pin)?;
             let label = if app.panels.outline.pinned {
                 t!("workspace-doc-outline-unpin")
             } else {
@@ -604,7 +599,7 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             Some((rect, label.to_owned()))
         }
         Hover::Diff(target) => {
-            let rect = app.hits.diff.iter().find(|(_, t)| *t == target)?.0;
+            let rect = app.hits.diff.rect_of(&target)?;
             let label = match target {
                 DiffTarget::Later(_) | DiffTarget::Resolve(..) => return None,
                 DiffTarget::Previous => t!("workspace-tip-previous-change"),

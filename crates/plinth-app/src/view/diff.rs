@@ -126,7 +126,7 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     };
     let rows = visible_rows(scroll.rows[RIGHT], parts.body.h, app.fonts.line_height);
     let edit = edit_state(app, &view, new_lines(&view, rows));
-    let mut hits = Vec::new();
+    let mut hits = plinth_cpui::HitMap::new();
     // 展开或折叠的过渡：滚动位置改变、该段已不处于展开状态时不再绘制过渡。
     let shift = (app.motion.diff_fold.as_ref())
         .filter(|m| m.doc == doc.id && m.scroll == doc.scroll_line && view.is_open(m.gap))
@@ -172,7 +172,7 @@ fn draw_header(
     view: &DiffView,
     parts: &DiffParts,
     scroll: f64,
-    hits: &mut Vec<(Rect, DiffTarget)>,
+    hits: &mut plinth_cpui::HitMap<DiffTarget>,
     tab: crate::app::diff::ReviewTab,
 ) {
     let p = &app.palette;
@@ -199,7 +199,7 @@ fn draw_header(
             ButtonState::hover(app.pointer.hover == Hover::Diff(target)),
         );
         ui_text_small(frame, app, rect.x + 9.0, rect, text, p.text_muted, rect);
-        hits.push((rect, target));
+        hits.push(rect, target);
         right = rect.x - 6.0;
     }
     for target in [
@@ -231,7 +231,7 @@ fn draw_header(
             _ if view.collapses() => icons::expand_all(frame, c, p.text_muted, rect),
             _ => icons::collapse_all(frame, c, p.text_muted, rect),
         }
-        hits.push((rect, target));
+        hits.push(rect, target);
     }
 
     // 冲突选择依赖两侧来源。窄窗先收起统计，再把来源并排写在左边，不能截掉右侧标题。
@@ -590,7 +590,7 @@ fn draw_body(
     parts: &DiffParts,
     scroll_state: DiffScroll<'_>,
     edit: &EditState,
-    hits: &mut Vec<(Rect, DiffTarget)>,
+    hits: &mut plinth_cpui::HitMap<DiffTarget>,
 ) {
     let DiffScroll { scroll, shift, pos } = scroll_state;
     let p = &app.palette;
@@ -645,7 +645,7 @@ fn draw_body(
             SideRow::Fold { gap, ref lines } => {
                 let hit =
                     draw_diff_fold_row(app, frame, &pane, band, body, (y, lh, gap, lines.len()));
-                hits.push((hit, DiffTarget::Fold(gap)));
+                hits.push(hit, DiffTarget::Fold(gap));
                 continue;
             }
             SideRow::Line { line, hunk, part } => (line, hunk, part),
@@ -679,10 +679,10 @@ fn draw_body(
             && let Ok(index) = view.open_folds.binary_search_by_key(&row, |&(_, at)| at)
         {
             let target = DiffTarget::Refold(view.open_folds[index].0);
-            hits.push((
+            hits.push(
                 draw_diff_refold_mark(app, frame, &pane, body, (y, lh), target),
                 target,
-            ));
+            );
         }
 
         let text_side = if side == LEFT {

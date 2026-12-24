@@ -384,12 +384,16 @@ fn in_document_outline_toggles_and_collapses_overlay_on_outside_click() {
     let hit_rect = |app: &App, target: OutlineTarget| -> Rect {
         app.hits
             .outline
-            .iter()
-            .find(|(_, t)| *t == target)
+            .rect_of(&target)
             .unwrap_or_else(|| panic!("missing outline hit target {target:?}"))
-            .0
     };
     let pin = hit_rect(&app, OutlineTarget::Pin);
+    assert_eq!(
+        app.hits
+            .outline
+            .at(pin.x + pin.w * 0.5, pin.y + pin.h * 0.5),
+        Some(&OutlineTarget::Pin)
+    );
     press(&mut app, pin);
     paint(&mut app);
     assert!(app.panels.outline.pinned);

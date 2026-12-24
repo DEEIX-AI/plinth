@@ -53,7 +53,7 @@ fn folding_from_keys_the_gutter_and_the_dots() {
 
     // 行末的 `⋯`：悬停时高亮，单击展开。
     paint(&mut app);
-    let (chip, line) = app.hits.folded[0];
+    let (chip, &line) = app.hits.folded.entries().next().unwrap();
     assert_eq!(line, 3);
     let (x, y) = (chip.x + chip.w / 2.0, chip.y + chip.h / 2.0);
     app.on_mouse_move(x, y);

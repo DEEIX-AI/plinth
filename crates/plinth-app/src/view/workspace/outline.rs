@@ -26,7 +26,7 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
     };
 
     let active = app.outline_highlight();
-    let mut hits = Vec::new();
+    let mut hits = plinth_cpui::HitMap::new();
 
     match display {
         OutlineDisplay::Docked => {
@@ -42,6 +42,7 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
                     app,
                     frame,
                     rect,
+                    clip,
                     OutlinePlacement::Docked,
                     show_pin,
                     active,
@@ -101,6 +102,7 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
                         app,
                         frame,
                         rect,
+                        clip,
                         OutlinePlacement::Floating,
                         show_pin,
                         active,
@@ -120,10 +122,6 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
         OutlineDisplay::EdgeOnly | OutlineDisplay::Hidden => {}
     }
 
-    hits.retain_mut(|(r, _)| {
-        *r = r.intersect(clip);
-        r.w > 0.0 && r.h > 0.0
-    });
     app.hits.outline = hits;
 }
 
@@ -194,10 +192,11 @@ fn draw_heading_list(
     app: &mut App,
     frame: &mut Frame<'_>,
     rect: Rect,
+    clip: Rect,
     placement: OutlinePlacement,
     show_pin: bool,
     active: Option<usize>,
-    hits: &mut Vec<(Rect, OutlineTarget)>,
+    hits: &mut plinth_cpui::HitMap<OutlineTarget>,
 ) {
     let docked = placement == OutlinePlacement::Docked;
     let p = &app.palette;
@@ -221,7 +220,6 @@ fn draw_heading_list(
             },
             rect,
         );
-        hits.push((pin_rect.intersect(rect), OutlineTarget::Pin));
     }
 
     let items = &app.panels.outline.items;
@@ -286,7 +284,12 @@ fn draw_heading_list(
             label(frame, app, size, (text_x, text_box), &text, color, list);
         }
 
-        hits.push((pill.intersect(list), OutlineTarget::Row(i)));
+        hits.push(pill.intersect(list).intersect(clip), OutlineTarget::Row(i));
+    }
+
+    // 固定按钮压在首行右上角，放在行循环之后追加以确保 `HitMap::at` 优先命中。
+    if show_pin {
+        hits.push(pin_rect.intersect(rect).intersect(clip), OutlineTarget::Pin);
     }
 
     if view.metrics().can_scroll() {

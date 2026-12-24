@@ -17,10 +17,8 @@ fn settle(app: &mut App) {
 fn hit_rect(app: &App, target: OutlineTarget) -> Rect {
     app.hits
         .outline
-        .iter()
-        .find(|(_, t)| *t == target)
+        .rect_of(&target)
         .unwrap_or_else(|| panic!("missing outline hit target {target:?}"))
-        .0
 }
 
 #[test]
@@ -249,10 +247,7 @@ fn narrow_edge_only_outline_trigger_matches_card_y_and_hides_pin() {
     assert_eq!(app.panels.outline.display, OutlineDisplay::Popover);
     assert!(app.panels.outline.popover_open);
     assert!(
-        !app.hits
-            .outline
-            .iter()
-            .any(|(_, t)| *t == OutlineTarget::Pin),
+        app.hits.outline.rect_of(&OutlineTarget::Pin).is_none(),
         "Pin button must stay hidden when outline cannot dock"
     );
     let bar_x_after = app

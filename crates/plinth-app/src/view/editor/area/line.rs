@@ -519,7 +519,7 @@ impl Screen<'_> {
                 let show = t!("editor-line-show-whole");
                 let (from, clip) = (x + 8.0, text_rect);
                 let to = frame.text(FontKind::Ui, size, from, tail_baseline, show, color, clip);
-                long_hits.push((Rect::new(from, tail_y, to - from, self.lh), row.line));
+                long_hits.push(Rect::new(from, tail_y, to - from, self.lh), row.line);
             }
         }
 
@@ -536,7 +536,7 @@ impl Screen<'_> {
                 let dot = Rect::new(chip.x + 6.0 + i as f32 * 4.0, cy, 2.0, 2.0);
                 frame.rect_clipped(dot, p.text_muted, 1.0, text_rect);
             }
-            folded_hits.push((chip, row.line));
+            folded_hits.push(chip, row.line);
         }
     }
 

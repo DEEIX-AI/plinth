@@ -343,7 +343,7 @@ impl App {
         if let Some(&action) = self.hits.placeholder.at(x, y) {
             return Target::Placeholder(action);
         }
-        if let Some(target) = hit(&self.hits.diff, x, y) {
+        if let Some(&target) = self.hits.diff.at(x, y) {
             return Target::Diff(target);
         }
         if let Some(&action) = self.hits.start.at(x, y) {
@@ -355,7 +355,7 @@ impl App {
         if let Some(line) = self.folded_at(x, y) {
             return Target::Folded(line);
         }
-        if let Some(line) = hit(&self.hits.long_lines, x, y) {
+        if let Some(&line) = self.hits.long_lines.at(x, y) {
             return Target::LongLine(line);
         }
         if self.editor.active.is_some()
@@ -530,7 +530,13 @@ impl App {
                 && self.layout.splitter.contains(x, y))
             && self.scrollbar_at(x, y).is_none()
         {
-            return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
+            return Some(
+                self.hits
+                    .outline
+                    .at(x, y)
+                    .copied()
+                    .map_or(Hover::None, Hover::Outline),
+            );
         }
 
         let sidebar = self.layout.sidebar;

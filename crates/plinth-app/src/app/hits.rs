@@ -59,9 +59,9 @@ pub struct Hits {
     /// 无法打开的文件的占位页上，各按钮的位置。
     pub(crate) placeholder: plinth_cpui::HitMap<PlaceholderAction>,
     /// 已折叠行末尾 `⋯` 的可点击区域和行号，绘制时记录，点击后展开。
-    pub(crate) folded: Vec<(Rect, usize)>,
+    pub(crate) folded: plinth_cpui::HitMap<usize>,
     /// 超长行截断说明中「显示整行」的可点击区域和行号，绘制时记录。
-    pub(crate) long_lines: Vec<(Rect, usize)>,
+    pub(crate) long_lines: plinth_cpui::HitMap<usize>,
     /// 冲突卡片及其按钮的声明式命中表；当前文档没有冲突时为空。
     pub(crate) conflict_card: plinth_cpui::HitMap<ConflictHit>,
     /// 磁盘已删除提示卡片及其按钮的声明式命中表；未显示时为空。
@@ -69,7 +69,7 @@ pub struct Hits {
     /// 侧栏标题行项目名的可点击区域，绘制时填入。
     pub(crate) project: Rect,
     /// 差异标签中的可点击区域（标题栏按钮、折叠的行），绘制时更新。
-    pub(crate) diff: Vec<(Rect, DiffTarget)>,
+    pub(crate) diff: plinth_cpui::HitMap<DiffTarget>,
     /// 状态栏可点击项的区域。
     pub(crate) status: Vec<(Rect, StatusItem)>,
     /// 悬浮胶囊状态栏的外框矩形，用于悬停高亮与拦截穿透点击。
@@ -96,7 +96,7 @@ pub struct Hits {
     /// 各标签的位置，按绘制顺序排列。
     pub(crate) tabs: Vec<TabHit>,
     /// 绘制时记下的可点击位置。
-    pub(crate) outline: Vec<(Rect, OutlineTarget)>,
+    pub(crate) outline: plinth_cpui::HitMap<OutlineTarget>,
     /// 标签栏上各个按钮的位置，绘制时记下。
     pub(crate) terminal: Vec<(Rect, crate::app::terminal::HeaderHit)>,
     /// 右上角提示条卡片与按钮的声明式命中表。

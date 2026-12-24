@@ -627,7 +627,7 @@ impl App {
             {
                 return false;
             }
-            if let Some(target) = hit(&self.hits.outline, x, y) {
+            if let Some(&target) = self.hits.outline.at(x, y) {
                 self.press_outline(target);
             } else if self.outline_list().contains(x, y) {
                 self.focus = Focus::Outline;

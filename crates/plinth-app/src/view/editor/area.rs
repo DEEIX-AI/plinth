@@ -300,7 +300,7 @@ struct Screen<'a> {
 }
 
 /// 行尾可点击的区域及其所在的行。
-type LineHits = Vec<(Rect, usize)>;
+type LineHits = plinth_cpui::HitMap<usize>;
 
 /// 逐行绘制时复用的缓冲区，以及从各行收集的结果。
 struct Scratch {
@@ -329,8 +329,8 @@ impl Scratch {
             tokens: Vec::with_capacity(32),
             number: String::new(),
             guide_indent: 0,
-            folded_hits: Vec::new(),
-            long_hits: Vec::new(),
+            folded_hits: plinth_cpui::HitMap::new(),
+            long_hits: plinth_cpui::HitMap::new(),
             ime_cursor: None,
         }
     }

@@ -10,9 +10,9 @@ use crate::theme::SCROLLBAR_HIT;
 
 use super::super::editor::{draw_pinned_rows, draw_pinned_shadow, pinned_height};
 
-/// 绘制固定在顶部的行，并把它们的可点击区域加到 `hits` 的最前面。
+/// 绘制固定在顶部的行，并把它们的可点击区域追加到 `hits` 末尾。
 ///
-/// 可点击区域按先后匹配（见 `layout::hit`），固定行盖在正文之上，因此排在正文的区域之前。
+/// `HitMap::at` 逆序查找，因此固定行在正文之后追加即可优先命中。
 /// 折叠了未改动内容、关闭了粘滞滚动或区域过矮时不绘制。
 pub(super) fn draw(
     app: &mut App,
@@ -21,7 +21,7 @@ pub(super) fn draw(
     parts: &DiffParts,
     scroll: Scroll,
     pos: f64,
-    hits: &mut Vec<(Rect, DiffTarget)>,
+    hits: &mut plinth_cpui::HitMap<DiffTarget>,
 ) {
     let max = sticky_limit((parts.body.h / app.fonts.line_height) as usize);
     if view.collapses() || app.config.sticky_scroll == Some(false) || max == 0 {
@@ -65,7 +65,10 @@ pub(super) fn draw(
     }
     // 分隔线贯穿固定区域，与正文中的位置一致；画在固定行的底色之上。
     draw_pane_rules(app, frame, view, parts, [body.y + height; 2]);
-    hits.splice(0..0, pinned);
+    // 固定行画在正文之上，后追加以确保 `HitMap::at` 逆序查找时优先命中。
+    for (band, target) in pinned {
+        hits.push(band, target);
+    }
 }
 
 /// 返回第 `side` 侧在滚动位置 `top`（并排时为该侧的显示行，单栏时为单栏的位置）上方固定的行。

@@ -695,7 +695,7 @@ impl App {
             id: doc.id,
             revision: doc.revision,
         };
-        let mut actions = self.hits.diff.iter().filter_map(|&(_, target)| {
+        let mut actions = self.hits.diff.entries().filter_map(|(_, &target)| {
             matches!(target, DiffTarget::Resolve(t, _) if t == tab).then_some(target)
         });
         let previous = self.diff.review_focus.take();
@@ -710,11 +710,12 @@ impl App {
                 .and_then(|i| choices.get(i + 1))
                 .or(choices.first())
                 .copied();
-        } else if !repeat
-            && let Some(target) = previous
-            && actions.any(|t| t == target)
-        {
-            self.press_diff(target);
+        } else if !repeat && let Some(target) = previous {
+            let allowed = actions.any(|t| t == target);
+            drop(actions);
+            if allowed {
+                self.press_diff(target);
+            }
         }
         true
     }
