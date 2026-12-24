@@ -8,20 +8,20 @@ use plinth_render::Stroke;
 use super::*;
 use crate::app::{HistoryStep, TabHit, hits::TopBarHit};
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
+struct IconButtonStyle {
+    pressed_bg: Option<Color>,
+    hover: Option<plinth_theme::ColorPair>,
+    radius: f32,
+    idle_color: Color,
+}
+
 fn draw_cpui_icon_button<F>(
     frame: &mut Frame<'_>,
     basis: TextBasis,
     rect: Rect,
     clip: Rect,
     input: FrameInput<'static, ()>,
-    pressed_bg: Option<Color>,
-    hover: Option<plinth_theme::ColorPair>,
-    radius: f32,
-    idle_color: Color,
+    style: IconButtonStyle,
     paint_icon: F,
 ) where
     F: Fn(&mut Frame<'_>, Rect, Color, Rect) + 'static,
@@ -30,14 +30,18 @@ fn draw_cpui_icon_button<F>(
     if clipped.w <= 0.0 || clipped.h <= 0.0 {
         return;
     }
-    if let Some(bg) = pressed_bg {
-        frame.rect_clipped(rect, bg, radius, clip);
+    if let Some(bg) = style.pressed_bg {
+        frame.rect_clipped(rect, bg, style.radius, clip);
     }
-    let btn = custom_tinted((rect.w, rect.h), idle_color, move |frame, r, c, color| {
-        paint_icon(frame, r, color, c);
-    })
-    .rounded(radius)
-    .when_some(hover, |n, pair| n.hit(()).hover(|s| s.colors(pair)));
+    let btn = custom_tinted(
+        (rect.w, rect.h),
+        style.idle_color,
+        move |frame, r, c, color| {
+            paint_icon(frame, r, color, c);
+        },
+    )
+    .rounded(style.radius)
+    .when_some(style.hover, |n, pair| n.hit(()).hover(|s| s.colors(pair)));
     frame.within(clip, |frame| {
         #[expect(
             clippy::let_underscore_must_use,
@@ -115,25 +119,31 @@ fn modified_dot_color(app: &App, doc: &plinth_editor::Document) -> Color {
     }
 }
 
+pub(super) struct BreadcrumbStyle {
+    pub(super) sep_w: f32,
+    pub(super) last_color: Color,
+    pub(super) other_color: Color,
+    pub(super) show_dirty: bool,
+}
+
 /// 在 `row` 区域绘制路径面包屑与未保存指示圆点，返回绘制结束后的水平坐标。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
 pub(super) fn draw_nav_breadcrumbs(
     app: &App,
     frame: &mut Frame<'_>,
     row: Rect,
     segments: &[NavCrumb],
-    sep_w: f32,
-    last_color: Color,
-    other_color: Color,
-    show_dirty: bool,
+    style: BreadcrumbStyle,
     crumb_hits: &mut Vec<(Rect, usize)>,
 ) -> f32 {
     if row.w <= 0.0 {
         return row.x;
     }
+    let BreadcrumbStyle {
+        sep_w,
+        last_color,
+        other_color,
+        show_dirty,
+    } = style;
     let p = &app.palette;
     let mut x = row.x;
     let cy = row.y + row.h * 0.5;
@@ -273,10 +283,12 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
             button,
             window,
             input,
-            None,
-            Some(hover),
-            p.control_radius,
-            p.text_muted,
+            IconButtonStyle {
+                pressed_bg: None,
+                hover: Some(hover),
+                radius: p.control_radius,
+                idle_color: p.text_muted,
+            },
             move |frame, r, color, _| {
                 let at = center(r);
                 match control {
@@ -764,10 +776,12 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         new_tab,
         area,
         app.shell_ui_input_in(area),
-        None,
-        Some(p.controls().ghost.hover),
-        RADIUS_ROW,
-        p.chrome_icon(),
+        IconButtonStyle {
+            pressed_bg: None,
+            hover: Some(p.controls().ghost.hover),
+            radius: RADIUS_ROW,
+            idle_color: p.chrome_icon(),
+        },
         move |frame, r, color, c| {
             icons::plus(frame, center(r), 9.0, color, c);
         },
@@ -782,10 +796,12 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             list,
             area,
             app.shell_ui_input_in(area),
-            open.then_some(p.sidebar_selected()),
-            Some(p.controls().ghost.hover),
-            p.control_radius,
-            idle,
+            IconButtonStyle {
+                pressed_bg: open.then_some(p.sidebar_selected()),
+                hover: Some(p.controls().ghost.hover),
+                radius: p.control_radius,
+                idle_color: idle,
+            },
             move |frame, r, color, c| {
                 icons::chevron(frame, center(r), 8.0, icons::Direction::Down, color, c);
             },
@@ -825,10 +841,12 @@ pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {
             button,
             clip,
             input,
-            pressed.then_some(p.sidebar_selected()),
-            enabled.then_some(p.controls().ghost.hover),
-            p.control_radius,
-            if open { p.text } else { p.text_muted },
+            IconButtonStyle {
+                pressed_bg: pressed.then_some(p.sidebar_selected()),
+                hover: enabled.then_some(p.controls().ghost.hover),
+                radius: p.control_radius,
+                idle_color: if open { p.text } else { p.text_muted },
+            },
             move |frame, r, color, c| {
                 icons::with_emphasized(open, || {
                     icons::terminal(frame, center(r), color, c);
@@ -869,10 +887,12 @@ fn draw_browser_button(app: &App, frame: &mut Frame<'_>) {
             button,
             app.layout.top_bar,
             input,
-            None,
-            present.then_some(p.controls().ghost.hover),
-            p.control_radius,
-            p.text_muted,
+            IconButtonStyle {
+                pressed_bg: None,
+                hover: present.then_some(p.controls().ghost.hover),
+                radius: p.control_radius,
+                idle_color: p.text_muted,
+            },
             move |frame, r, color, c| {
                 icons::globe(frame, center(r), 0.6 + 0.4 * share, color, c);
             },
@@ -924,10 +944,12 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
                 button,
                 bar_clip,
                 input,
-                None,
-                (present && !on).then_some(p.controls().ghost.hover),
-                p.control_radius,
-                p.text_muted,
+                IconButtonStyle {
+                    pressed_bg: None,
+                    hover: (present && !on).then_some(p.controls().ghost.hover),
+                    radius: p.control_radius,
+                    idle_color: p.text_muted,
+                },
                 move |frame, r, color, c| {
                     icons::with_emphasized(on, || match mode {
                         Source => icons::code_scaled(frame, center(r), k, color, c),
@@ -1127,10 +1149,12 @@ fn draw_tab(
             close,
             view,
             app.shell_ui_input_in(view),
-            None,
-            Some(action),
-            close.h / 2.0,
-            pin_idle,
+            IconButtonStyle {
+                pressed_bg: None,
+                hover: Some(action),
+                radius: close.h / 2.0,
+                idle_color: pin_idle,
+            },
             |frame, r, color, c| {
                 icons::with_emphasized(true, || {
                     icons::ui(frame, icons::UiIcon::Pin, center(r), 11.0, color, c);
@@ -1149,10 +1173,12 @@ fn draw_tab(
             close,
             view,
             app.shell_ui_input_in(view),
-            None,
-            Some(action),
-            close.h / 2.0,
-            idle,
+            IconButtonStyle {
+                pressed_bg: None,
+                hover: Some(action),
+                radius: close.h / 2.0,
+                idle_color: idle,
+            },
             |frame, r, color, c| {
                 icons::close(frame, center(r), 6.5, color, c);
             },
@@ -1409,10 +1435,12 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         frame,
         row,
         &segments,
-        14.0,
-        p.text,
-        p.text_muted,
-        true,
+        BreadcrumbStyle {
+            sep_w: 14.0,
+            last_color: p.text,
+            other_color: p.text_muted,
+            show_dirty: true,
+        },
         &mut crumb_hits,
     );
     if front {
@@ -1429,10 +1457,12 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         new_tab,
         area,
         app.shell_ui_input_in(area),
-        None,
-        Some(p.controls().ghost.hover),
-        RADIUS_ROW,
-        p.chrome_icon(),
+        IconButtonStyle {
+            pressed_bg: None,
+            hover: Some(p.controls().ghost.hover),
+            radius: RADIUS_ROW,
+            idle_color: p.chrome_icon(),
+        },
         move |frame, r, color, c| {
             icons::plus(frame, center(r), 9.0, color, c);
         },

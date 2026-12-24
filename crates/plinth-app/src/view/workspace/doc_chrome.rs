@@ -146,10 +146,12 @@ pub(in crate::view) fn draw_view_header(app: &mut App, frame: &mut Frame<'_>, fr
                 frame,
                 row,
                 &segments,
-                16.0,
-                last_color,
-                p.text_dim,
-                front,
+                super::top_bar::BreadcrumbStyle {
+                    sep_w: 16.0,
+                    last_color,
+                    other_color: p.text_dim,
+                    show_dirty: front,
+                },
                 &mut crumb_hits,
             );
         }
