@@ -5,6 +5,6 @@
   "view_let_underscore_expects": 16,
   "view_mut_app_fns": 131,
   "too_many_arguments_allows": 0,
-  "not_wasm32_cfgs": 406,
+  "not_wasm32_cfgs": 383,
   "functions_over_300_lines": 0
 }

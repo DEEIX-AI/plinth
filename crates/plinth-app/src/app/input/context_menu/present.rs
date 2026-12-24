@@ -81,43 +81,13 @@ impl App {
         if self.settings.open
             && let Some(part) = self.settings_part_at(x, y)
         {
-            match part {
-                #[cfg(not(target_arch = "wasm32"))]
-                SettingsPart::FontCatalogRow(index) | SettingsPart::FontPackageAction(index) => {
-                    if let Some((family, tags)) = self
-                        .settings
-                        .font_subpage()
-                        .and_then(|s| s.editable_tags(index))
-                    {
-                        self.open_context_menu(
-                            MenuTarget::Desktop(DesktopMenuTarget::FontTags(family, tags)),
-                            (x, y),
-                        );
-                    }
-                    return;
-                }
-                SettingsPart::KeyRow(action) => {
-                    self.cancel_key_edit();
-                    self.open_context_menu(MenuTarget::Shortcut(action), (x, y));
-                    return;
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                SettingsPart::Action(setting @ (Setting::LightTheme | Setting::DarkTheme)) => {
-                    let dark = setting == Setting::DarkTheme;
-                    if let Some(custom_index) = self.active_custom_theme_index(dark) {
-                        self.open_context_menu(
-                            MenuTarget::Desktop(DesktopMenuTarget::CustomTheme(custom_index)),
-                            (x, y),
-                        );
-                    }
-                    return;
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                SettingsPart::SyncFolderOpen(index) => {
-                    self.open_context_menu(MenuTarget::SyncFolder(index), (x, y));
-                    return;
-                }
-                _ => {}
+            if self.desktop_settings_context_click(part, x, y) {
+                return;
+            }
+            if let SettingsPart::KeyRow(action) = part {
+                self.cancel_key_edit();
+                self.open_context_menu(MenuTarget::Shortcut(action), (x, y));
+                return;
             }
         }
         if self.settings.open || self.overlays.form_dialog.is_some() || self.overlays.picker.open {
@@ -421,33 +391,19 @@ impl App {
                         }),
                     );
                 }
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    entries.push(MenuEntry::Separator);
-                    entries.push(MenuEntry::Item(
-                        MenuCommand::Desktop(DesktopMenuCommand::DefaultFileLocationChoose),
-                        true,
-                    ));
-                }
+                self.extend_default_file_location_desktop(&mut entries);
                 entries
             }
             MenuTarget::MarkdownDropFileAction => (0..plinth_config::DropFileAction::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::MarkdownDropFileAction(i), true))
                 .collect(),
             MenuTarget::FileIconThemes => {
-                let entries = (0..crate::app::file_icons::BUILTIN_FILE_ICONS.len()
+                let mut entries: Vec<_> = (0..crate::app::file_icons::BUILTIN_FILE_ICONS.len()
                     + self.icon_pack_count())
-                    .map(|i| MenuEntry::Item(MenuCommand::FileIconTheme(i), true));
-                #[cfg(not(target_arch = "wasm32"))]
-                let entries = entries.chain(self.extensions_enabled().then(|| {
-                    MenuEntry::Item(
-                        MenuCommand::Desktop(DesktopMenuCommand::MoreExtensions(
-                            crate::app::CatalogView::Icons,
-                        )),
-                        !self.plugin_transfer_active(),
-                    )
-                }));
-                entries.collect()
+                    .map(|i| MenuEntry::Item(MenuCommand::FileIconTheme(i), true))
+                    .collect();
+                self.extend_file_icon_theme_desktop(&mut entries);
+                entries
             }
             MenuTarget::FileTreeSortOrder => (0..plinth_config::FileTreeSortOrder::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::FileTreeSortOrder(i), true))
@@ -457,57 +413,7 @@ impl App {
                     .into_iter()
                     .map(|choice| MenuEntry::Item(MenuCommand::SettingsLanguage(choice), true))
                     .collect();
-                let mut extra: Vec<MenuEntry> = Vec::new();
-                if self.extensions_enabled() {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let ready = !self.plugin_transfer_active();
-                    for (ext_idx, loc) in self.extensions.localizations.iter().enumerate() {
-                        #[cfg(target_arch = "wasm32")]
-                        let _ = loc;
-                        #[cfg(not(target_arch = "wasm32"))]
-                        let update = self
-                            .extensions
-                            .entries
-                            .iter()
-                            .find(|e| {
-                                e.managed
-                                    && loc
-                                        .key
-                                        .strip_prefix(e.id.as_str())
-                                        .is_some_and(|rest| rest.starts_with(':'))
-                            })
-                            .and_then(|e| self.catalog_language_update(&e.id, &e.version));
-                        #[cfg(not(target_arch = "wasm32"))]
-                        if let Some(release_idx) = update {
-                            extra.push(MenuEntry::Item(
-                                MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(
-                                    release_idx,
-                                )),
-                                ready,
-                            ));
-                            continue;
-                        }
-                        extra.push(MenuEntry::Item(
-                            MenuCommand::SettingsExternalLocale(ext_idx),
-                            true,
-                        ));
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        if self.window.handle.is_some()
-                            && self.extension_browser().stale()
-                            && !self.plugin_transfer_active()
-                        {
-                            self.refresh_catalog();
-                        }
-                        extra.extend(self.catalog_languages_not_installed().into_iter().map(|i| {
-                            MenuEntry::Item(
-                                MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(i)),
-                                ready,
-                            )
-                        }));
-                    }
-                }
+                let extra = self.settings_language_extra_entries();
                 if !extra.is_empty() {
                     entries.push(MenuEntry::Separator);
                     entries.extend(extra);
@@ -1043,8 +949,7 @@ impl App {
             return;
         };
 
-        #[cfg(not(target_arch = "wasm32"))]
-        let entries = self.with_plugin_menu(&target, entries);
+        let entries = self.with_plugin_menu_desktop(&target, entries);
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位。
         let app_menu = matches!(target, MenuTarget::AppMenu);
         let context = self.menu_key_context(&target);
@@ -1270,13 +1175,7 @@ impl App {
             .map(|entry| match entry {
                 MenuEntry::Item(command, enabled) | MenuEntry::Alternate(command, enabled) => {
                     let icon = self.menu_icon(*command);
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let force_download = matches!(
-                        *command,
-                        MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(_))
-                    );
-                    #[cfg(target_arch = "wasm32")]
-                    let force_download = false;
+                    let force_download = Self::is_download_command(*command);
                     let sf_symbol = if force_download {
                         Some(MenuAnchorIcon::Download.sf_symbol())
                     } else if allow_anchors && icon.is_none() {
@@ -1676,5 +1575,150 @@ pub(super) fn table_handle_menu(
             item("select-table", true),
             edit("delete", true),
         ],
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl App {
+    fn desktop_settings_context_click(&mut self, part: SettingsPart, x: f32, y: f32) -> bool {
+        match part {
+            SettingsPart::FontCatalogRow(index) | SettingsPart::FontPackageAction(index) => {
+                if let Some((family, tags)) = self
+                    .settings
+                    .font_subpage()
+                    .and_then(|s| s.editable_tags(index))
+                {
+                    self.open_context_menu(
+                        MenuTarget::Desktop(DesktopMenuTarget::FontTags(family, tags)),
+                        (x, y),
+                    );
+                }
+                true
+            }
+            SettingsPart::Action(setting @ (Setting::LightTheme | Setting::DarkTheme)) => {
+                let dark = setting == Setting::DarkTheme;
+                if let Some(custom_index) = self.active_custom_theme_index(dark) {
+                    self.open_context_menu(
+                        MenuTarget::Desktop(DesktopMenuTarget::CustomTheme(custom_index)),
+                        (x, y),
+                    );
+                }
+                true
+            }
+            SettingsPart::SyncFolderOpen(index) => {
+                self.open_context_menu(MenuTarget::SyncFolder(index), (x, y));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn extend_default_file_location_desktop(&self, entries: &mut Vec<MenuEntry>) {
+        entries.push(MenuEntry::Separator);
+        entries.push(MenuEntry::Item(
+            MenuCommand::Desktop(DesktopMenuCommand::DefaultFileLocationChoose),
+            true,
+        ));
+    }
+
+    fn extend_file_icon_theme_desktop(&self, entries: &mut Vec<MenuEntry>) {
+        if self.extensions_enabled() {
+            entries.push(MenuEntry::Item(
+                MenuCommand::Desktop(DesktopMenuCommand::MoreExtensions(
+                    crate::app::CatalogView::Icons,
+                )),
+                !self.plugin_transfer_active(),
+            ));
+        }
+    }
+
+    fn settings_language_extra_entries(&mut self) -> Vec<MenuEntry> {
+        let mut extra = Vec::new();
+        if !self.extensions_enabled() {
+            return extra;
+        }
+        let ready = !self.plugin_transfer_active();
+        for (ext_idx, loc) in self.extensions.localizations.iter().enumerate() {
+            let update = self
+                .extensions
+                .entries
+                .iter()
+                .find(|e| {
+                    e.managed
+                        && loc
+                            .key
+                            .strip_prefix(e.id.as_str())
+                            .is_some_and(|rest| rest.starts_with(':'))
+                })
+                .and_then(|e| self.catalog_language_update(&e.id, &e.version));
+            if let Some(release_idx) = update {
+                extra.push(MenuEntry::Item(
+                    MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(release_idx)),
+                    ready,
+                ));
+                continue;
+            }
+            extra.push(MenuEntry::Item(
+                MenuCommand::SettingsExternalLocale(ext_idx),
+                true,
+            ));
+        }
+        if self.window.handle.is_some()
+            && self.extension_browser().stale()
+            && !self.plugin_transfer_active()
+        {
+            self.refresh_catalog();
+        }
+        extra.extend(self.catalog_languages_not_installed().into_iter().map(|i| {
+            MenuEntry::Item(
+                MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(i)),
+                ready,
+            )
+        }));
+        extra
+    }
+
+    fn with_plugin_menu_desktop(
+        &mut self,
+        target: &MenuTarget,
+        entries: Vec<MenuEntry>,
+    ) -> Vec<MenuEntry> {
+        self.with_plugin_menu(target, entries)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn is_download_command(command: MenuCommand) -> bool {
+        matches!(
+            command,
+            MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(_))
+        )
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl App {
+    fn desktop_settings_context_click(&mut self, _part: SettingsPart, _x: f32, _y: f32) -> bool {
+        false
+    }
+
+    fn extend_default_file_location_desktop(&self, _entries: &mut Vec<MenuEntry>) {}
+
+    fn extend_file_icon_theme_desktop(&self, _entries: &mut Vec<MenuEntry>) {}
+
+    fn settings_language_extra_entries(&mut self) -> Vec<MenuEntry> {
+        if !self.extensions_enabled() {
+            return Vec::new();
+        }
+        (0..self.extensions.localizations.len())
+            .map(|ext_idx| MenuEntry::Item(MenuCommand::SettingsExternalLocale(ext_idx), true))
+            .collect()
+    }
+
+    fn with_plugin_menu_desktop(
+        &mut self,
+        _target: &MenuTarget,
+        entries: Vec<MenuEntry>,
+    ) -> Vec<MenuEntry> {
+        entries
     }
 }
