@@ -64,7 +64,7 @@ impl ApplicationHandler<UserEvent> for App {
                 .with_title(title)
                 .with_inner_size(LogicalSize::new(width, height))
                 .with_min_inner_size(LogicalSize::new(min.0, min.1))
-                .with_theme(forced_theme(&self.theme_choice))
+                .with_theme(forced_theme(&self.theme.choice))
                 .with_visible(false);
             let settings_owner = self.opening.settings_owner.take();
             // 先在来源窗口所在的显示器上创建，原生边框与缩放比例确定后再按实际外框居中。
@@ -190,7 +190,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
 
             // 没有固定主题时读取系统当前的外观，此后系统切换外观时会收到 `ThemeChanged`。
-            let dark = match forced_theme(&self.theme_choice) {
+            let dark = match forced_theme(&self.theme.choice) {
                 Some(theme) => theme == Theme::Dark,
                 None => window.theme() != Some(Theme::Light),
             };
@@ -218,7 +218,7 @@ impl ApplicationHandler<UserEvent> for App {
 
             // 同一进程中新开的窗口复用来源窗口的字体和字形缓存，两者配置相同，无需重新加载。
             let renderer = match self.opening.glyphs_from.take() {
-                Some(glyphs) if self.active_theme.fonts == plinth_theme::ThemeFonts::default() => {
+                Some(glyphs) if self.theme.active.fonts == plinth_theme::ThemeFonts::default() => {
                     Renderer::with_glyphs(window.clone(), self.palette.frame_bg, glyphs)
                 }
                 _ => Renderer::new(
@@ -340,7 +340,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             // 配置中固定了主题时不跟随系统外观。
             WindowEvent::ThemeChanged(theme) => {
-                if self.theme_choice == ThemeChoice::Auto {
+                if self.theme.choice == ThemeChoice::Auto {
                     self.set_theme(theme);
                 }
             }

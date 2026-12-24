@@ -1445,7 +1445,7 @@ impl App {
             crate::layout::TreeColumnStyle {
                 notebook: self.writing_tree(),
                 icons: self.file_icons().prefers_icons()
-                    || self.active_theme.layout.tree_icons.unwrap_or_default(),
+                    || self.theme.active.layout.tree_icons.unwrap_or_default(),
             },
         )
     }
@@ -1456,8 +1456,8 @@ impl App {
             if compact {
                 23.0
             } else {
-                self.active_theme.layout.tree_row_height.map_or_else(
-                    || match self.active_theme.layout.density {
+                self.theme.active.layout.tree_row_height.map_or_else(
+                    || match self.theme.active.layout.density {
                         Some(plinth_theme::ChromeDensity::Compact) => 22.0,
                         Some(plinth_theme::ChromeDensity::Spacious) => 28.0,
                         Some(plinth_theme::ChromeDensity::Comfortable) | None => 27.0,

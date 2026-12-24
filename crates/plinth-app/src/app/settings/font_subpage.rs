@@ -301,7 +301,7 @@ impl App {
                 .and_then(|sub| sub.return_studio.as_ref())
                 .and_then(|st| super::theme_studio::font_slot_list(&st.draft, slot).cloned())
                 .unwrap_or_default();
-            let previous_preview = self.theme_preview.clone();
+            let previous_preview = self.theme.preview.clone();
             let Some(mut trial) = self
                 .settings
                 .font_subpage()
@@ -322,8 +322,8 @@ impl App {
                 studio.draft = trial;
                 studio.preview_theme = Some(std::sync::Arc::clone(&arc));
             }
-            self.theme_preview = Some(arc);
-            self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
+            self.theme.preview = Some(arc);
+            self.theme.preview_rev = self.theme.preview_rev.wrapping_add(1);
             self.select_theme(dark);
             if let Err(message) = self.apply_fonts() {
                 if let Some(studio) = self
@@ -338,7 +338,7 @@ impl App {
                     );
                     studio.preview_theme = previous_preview.clone();
                 }
-                self.theme_preview = previous_preview;
+                self.theme.preview = previous_preview;
                 self.select_theme(dark);
                 return Err(message);
             }

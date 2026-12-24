@@ -855,7 +855,7 @@ impl App {
             .flatten();
         let live_editing = self.live_editing();
         let status_mode = self.status_bar_mode();
-        let theme_rev = self.theme_rev;
+        let theme_rev = self.theme.rev;
         let font_rev = self.font_rev;
         let dark = self.palette.dark;
         let window_area = self.layout.window;

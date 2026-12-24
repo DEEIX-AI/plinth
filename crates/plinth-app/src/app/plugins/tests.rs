@@ -557,10 +557,14 @@ fn notebook_theme_slash_and_palette_selection() {
         "{:?}",
         app.extensions.entries[0].errors
     );
-    app.themes
+    app.theme
+        .registry
         .set_extension_themes(app.extensions.themes.clone());
     let id = app.extensions.themes[0].meta.id.clone();
-    assert_eq!(app.themes.select(Some(&id), false).meta.name, "Lake");
+    assert_eq!(
+        app.theme.registry.select(Some(&id), false).meta.name,
+        "Lake"
+    );
     app.select(0, 2);
     app.open_palette();
     app.overlays.picker.input.set_text(">Quote selection");
@@ -619,7 +623,7 @@ bar_color = "$accent"
 "#,
     )
     .unwrap();
-    app.themes.set_style_overlays(vec![overlay]);
+    app.theme.registry.set_style_overlays(vec![overlay]);
     app.apply_theme(plinth_config::ThemeChoice::Light);
     assert_eq!(app.theme_variant().style.line_height, 2.15);
     assert_eq!(
@@ -627,7 +631,7 @@ bar_color = "$accent"
         Some(app.theme_variant().palette.accent)
     );
 
-    app.themes.set_style_overlays(Vec::new());
+    app.theme.registry.set_style_overlays(Vec::new());
     app.apply_theme(plinth_config::ThemeChoice::Light);
     assert_eq!(app.theme_variant().style.line_height, original_line_height);
 }

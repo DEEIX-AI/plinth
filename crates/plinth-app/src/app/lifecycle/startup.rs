@@ -68,29 +68,33 @@ impl App {
                 config_watcher: None,
             },
             config,
-            #[cfg(any(test, target_arch = "wasm32"))]
-            export_presets: plinth_config::ExportPresets::defaults(),
-            #[cfg(not(any(test, target_arch = "wasm32")))]
-            export_presets: plinth_config::ExportPresets::load(),
-            #[cfg(any(test, target_arch = "wasm32"))]
-            sync_profiles: plinth_config::sync::SyncProfiles::defaults(),
-            #[cfg(not(any(test, target_arch = "wasm32")))]
-            sync_profiles: plinth_config::sync::SyncProfiles::load(),
-            #[cfg(any(test, target_arch = "wasm32"))]
-            workspaces: plinth_config::WorkspaceRegistry::default(),
-            #[cfg(not(any(test, target_arch = "wasm32")))]
-            workspaces: plinth_config::WorkspaceRegistry::load(),
-            theme_choice,
+            registries: crate::app::settings::Registries {
+                #[cfg(any(test, target_arch = "wasm32"))]
+                export_presets: plinth_config::ExportPresets::defaults(),
+                #[cfg(not(any(test, target_arch = "wasm32")))]
+                export_presets: plinth_config::ExportPresets::load(),
+                #[cfg(any(test, target_arch = "wasm32"))]
+                sync_profiles: plinth_config::sync::SyncProfiles::defaults(),
+                #[cfg(not(any(test, target_arch = "wasm32")))]
+                sync_profiles: plinth_config::sync::SyncProfiles::load(),
+                #[cfg(any(test, target_arch = "wasm32"))]
+                workspaces: plinth_config::WorkspaceRegistry::default(),
+                #[cfg(not(any(test, target_arch = "wasm32")))]
+                workspaces: plinth_config::WorkspaceRegistry::load(),
+            },
             state: State::default(),
             backup: backup::BackupState::default(),
             opened_terminal: None,
             one_off: Default::default(),
             palette: Palette::for_dark(true).clone(),
-            active_theme: std::sync::Arc::clone(&plinth_theme::builtin_themes()[0]),
-            theme_preview: None,
-            theme_preview_rev: 0,
-            theme_rev: 0,
-            themes: crate::theme::registry::ThemeRegistry::new(proxy.as_ref()),
+            theme: crate::app::lifecycle::appearance::ThemeState {
+                choice: theme_choice,
+                active: std::sync::Arc::clone(&plinth_theme::builtin_themes()[0]),
+                preview: None,
+                preview_rev: 0,
+                rev: 0,
+                registry: crate::theme::registry::ThemeRegistry::new(proxy.as_ref()),
+            },
             extensions: crate::extensions::ExtensionRegistry::default(),
             #[cfg(not(target_arch = "wasm32"))]
             plugin_runs: Default::default(),

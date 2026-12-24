@@ -270,7 +270,7 @@ impl App {
 
     /// 本窗口的字体和字形缓存，给之后新开的窗口共用；还没有渲染器时为 `None`。
     pub(crate) fn shared_glyphs(&self) -> Option<plinth_render::SharedGlyphs> {
-        if self.active_theme.fonts != plinth_theme::ThemeFonts::default() {
+        if self.theme.active.fonts != plinth_theme::ThemeFonts::default() {
             return None;
         }
         self.frame.renderer.as_ref().map(Renderer::shared_glyphs)
@@ -381,10 +381,10 @@ impl App {
     pub(crate) fn effective_tab_style(&self) -> plinth_config::TabStyle {
         self.config
             .ui_tab_style
-            .unwrap_or_else(|| match self.active_theme.layout.tab_style {
+            .unwrap_or_else(|| match self.theme.active.layout.tab_style {
                 Some(plinth_theme::ThemeTabStyle::Joined) => plinth_config::TabStyle::Joined,
                 Some(plinth_theme::ThemeTabStyle::Pill) => plinth_config::TabStyle::Pill,
-                None if self.active_theme.layout.tabs_inside == Some(true) => {
+                None if self.theme.active.layout.tabs_inside == Some(true) => {
                     plinth_config::TabStyle::Pill
                 }
                 None => plinth_config::TabStyle::default(),

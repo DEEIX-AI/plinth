@@ -162,9 +162,9 @@ fn start_locations_and_single_file_sidebar_use_the_same_workspace_paths() {
     std::fs::write(&file, "# 薄荷").unwrap();
     std::fs::write(&external, "# Memo").unwrap();
 
-    app.workspaces.workspaces.clear();
-    app.workspaces.ensure_mounted(&root);
-    assert!(app.workspaces.rename_by_path(&root, "录音手记"));
+    app.registries.workspaces.workspaces.clear();
+    app.registries.workspaces.ensure_mounted(&root);
+    assert!(app.registries.workspaces.rename_by_path(&root, "录音手记"));
     app.state.recent = vec![root.clone()];
     app.state.recent_files = vec![file.clone(), external.clone()];
     assert_eq!(app.workspace_path_label(&root), "录音手记");

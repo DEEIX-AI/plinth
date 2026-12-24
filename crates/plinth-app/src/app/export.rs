@@ -50,12 +50,12 @@ pub enum ExportFormat {
 impl App {
     /// 返回当前启用的导出预设。
     pub(crate) fn active_export_preset(&self) -> &ExportPreset {
-        self.export_presets.active()
+        self.registries.export_presets.active()
     }
 
     /// 返回设置菜单中展示的预设名称。
     pub(crate) fn export_preset_label(&self, index: usize) -> Cow<'_, str> {
-        let Some(preset) = self.export_presets.presets.get(index) else {
+        let Some(preset) = self.registries.export_presets.presets.get(index) else {
             return Cow::Borrowed("");
         };
         match preset.id.as_str() {
@@ -70,10 +70,10 @@ impl App {
 
     /// 切换当前启用的导出预设，并同步写入 `config` 中的单项导出设置。
     pub(crate) fn select_export_preset(&mut self, index: usize) {
-        let Some(preset) = self.export_presets.presets.get(index).cloned() else {
+        let Some(preset) = self.registries.export_presets.presets.get(index).cloned() else {
             return;
         };
-        if !self.export_presets.set_active(&preset.id) {
+        if !self.registries.export_presets.set_active(&preset.id) {
             return;
         }
         self.config.export_pdf_page_size = Some(preset.pdf_page_size);
@@ -248,7 +248,7 @@ impl App {
     }
 
     fn export_body_font_stack(&self) -> String {
-        let themed = font_list_prefix(&self.active_theme.fonts.body);
+        let themed = font_list_prefix(&self.theme.active.fonts.body);
         self.export_font_stack(
             self.config.markdown_body_font.as_deref(),
             self.config.markdown_latin_font.as_deref(),
@@ -258,7 +258,7 @@ impl App {
     }
 
     fn export_code_font_stack(&self) -> String {
-        let themed = font_list_prefix(&self.active_theme.fonts.mono);
+        let themed = font_list_prefix(&self.theme.active.fonts.mono);
         self.export_font_stack(
             self.config.editor_font.as_deref(),
             self.config.editor_latin_font.as_deref(),

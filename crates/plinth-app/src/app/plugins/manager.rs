@@ -85,7 +85,7 @@ impl App {
                 else {
                     return;
                 };
-                let Some(theme) = self.themes.find_custom(&tid).cloned() else {
+                let Some(theme) = self.theme.registry.find_custom(&tid).cloned() else {
                     return;
                 };
                 self.clear_theme_preview();
@@ -97,7 +97,7 @@ impl App {
                 if has_dark {
                     self.config.dark_theme = Some(tid);
                 }
-                let next_choice = match (has_light, has_dark, self.theme_choice) {
+                let next_choice = match (has_light, has_dark, self.theme.choice) {
                     (false, true, plinth_config::ThemeChoice::Light) => {
                         plinth_config::ThemeChoice::Dark
                     }

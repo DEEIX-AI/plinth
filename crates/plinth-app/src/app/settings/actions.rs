@@ -265,11 +265,11 @@ impl App {
                 self.step_colorway(dark, super::colors::ColorwayStep::Next);
                 return;
             }
-            Setting::ThemeOption(kind) => MenuTarget::ThemeOption(kind, self.theme_rev),
+            Setting::ThemeOption(kind) => MenuTarget::ThemeOption(kind, self.theme.rev),
             Setting::ThemeGroup {
                 index,
                 toggle: false,
-            } => MenuTarget::ThemeGroup(index, self.theme_rev),
+            } => MenuTarget::ThemeGroup(index, self.theme.rev),
             Setting::Language => MenuTarget::SettingsLanguage,
             Setting::OpenFolder => MenuTarget::OpenFolderMode,
             Setting::DropFolder => MenuTarget::DropFolder,
@@ -306,7 +306,7 @@ impl App {
     pub(crate) fn diagnostics_summary(&self) -> String {
         let locale = plinth_i18n::external_locale()
             .unwrap_or_else(|| plinth_i18n::locale().tag().to_owned());
-        let mode = match self.theme_choice {
+        let mode = match self.theme.choice {
             ThemeChoice::Auto => "auto",
             ThemeChoice::Light => "light",
             ThemeChoice::Dark => "dark",
@@ -329,7 +329,7 @@ impl App {
             std::env::consts::OS,
             std::env::consts::ARCH,
             locale,
-            self.active_theme.meta.id,
+            self.theme.active.meta.id,
             mode,
             modules,
             on_off(self.animations_on()),

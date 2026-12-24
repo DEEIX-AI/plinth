@@ -62,8 +62,14 @@ pub(super) fn draw_colorways(
     let (theme, scheme) = app.colorway_scheme(dark);
     let current = app.selected_colorway(&theme);
     let hovered = widgets::pointer_in(app, clip, None).and_then(|(x, y)| parts.at(x, y));
-    let shared =
-        !dark && app.themes.select(app.configured_theme(true), true).meta.id == theme.meta.id;
+    let shared = !dark
+        && app
+            .theme
+            .registry
+            .select(app.configured_theme(true), true)
+            .meta
+            .id
+            == theme.meta.id;
     let title = if shared {
         format!("{} · {}", row.setting.label(), t!("settings-theme-shared"))
     } else if app.settings_searching() {

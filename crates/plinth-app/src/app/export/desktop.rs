@@ -179,7 +179,7 @@ impl App {
 
     pub(super) fn save_export_presets_file(&mut self) {
         if let Some(path) = plinth_config::export_presets_path()
-            && let Err(error) = self.export_presets.save_to(&path)
+            && let Err(error) = self.registries.export_presets.save_to(&path)
         {
             self.notify(
                 NoticeKind::Error,
@@ -195,7 +195,7 @@ impl App {
             return;
         };
         if !self.may_be_file(&path)
-            && let Err(error) = self.export_presets.save_to(&path)
+            && let Err(error) = self.registries.export_presets.save_to(&path)
         {
             self.notify(
                 NoticeKind::Error,
@@ -416,7 +416,7 @@ impl App {
             pandoc_path: self.config.export_pandoc_path.clone(),
             palette: self.palette.clone(),
             theme_variant: self.theme_variant().clone(),
-            theme_rev: self.theme_rev,
+            theme_rev: self.theme.rev,
             font_rev: self.font_rev,
             base_size: self.markdown_base_size(),
             line_height: self.markdown_line_height(),
@@ -544,7 +544,7 @@ impl App {
     }
 
     fn export_heading_font_stack(&self) -> String {
-        let themed = font_list_prefix(&self.active_theme.fonts.heading);
+        let themed = font_list_prefix(&self.theme.active.fonts.heading);
         if themed.is_empty() {
             self.export_body_font_stack()
         } else {
@@ -553,7 +553,7 @@ impl App {
     }
 
     fn export_math_font_stack(&self) -> String {
-        let themed = font_list_prefix(&self.active_theme.fonts.math);
+        let themed = font_list_prefix(&self.theme.active.fonts.math);
         format!("{themed}\"Cambria Math\", \"STIX Two Math\", serif")
     }
 }

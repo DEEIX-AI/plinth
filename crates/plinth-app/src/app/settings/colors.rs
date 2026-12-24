@@ -87,11 +87,14 @@ impl App {
     }
 
     pub(super) fn colorway_strips(&self) -> [Option<ColorwayStrip>; 2] {
-        if self.theme_preview.is_some() {
+        if self.theme.preview.is_some() {
             return [None; 2];
         }
-        let themes =
-            [false, true].map(|dark| self.themes.select(self.configured_theme(dark), dark));
+        let themes = [false, true].map(|dark| {
+            self.theme
+                .registry
+                .select(self.configured_theme(dark), dark)
+        });
         let shared = themes[0].meta.id == themes[1].meta.id;
         [false, true].map(|dark| {
             if shared && dark {
@@ -145,8 +148,11 @@ impl App {
         &self,
         dark: bool,
     ) -> (std::sync::Arc<plinth_theme::Theme>, bool) {
-        let theme = self.themes.select(self.configured_theme(dark), dark);
-        let scheme = if theme.meta.id == self.active_theme.meta.id {
+        let theme = self
+            .theme
+            .registry
+            .select(self.configured_theme(dark), dark);
+        let scheme = if theme.meta.id == self.theme.active.meta.id {
             self.palette.dark
         } else {
             dark
@@ -170,7 +176,7 @@ impl App {
                 action @ (ColorwayAction::Select(_) | ColorwayAction::Saved),
             )) => {
                 let (theme, _) = self.colorway_scheme(dark);
-                (theme.meta.id == self.active_theme.meta.id
+                (theme.meta.id == self.theme.active.meta.id
                     && self.selected_colorway(&theme) != action)
                     .then(|| (theme.meta.id.clone(), action))
             }
@@ -178,7 +184,7 @@ impl App {
         };
         if self.settings.colorway_preview != preview {
             self.settings.colorway_preview = preview;
-            self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
+            self.theme.preview_rev = self.theme.preview_rev.wrapping_add(1);
             self.select_theme(self.palette.dark);
             self.request_redraw();
         }
@@ -188,7 +194,10 @@ impl App {
         let Some(strip) = self.colorway_strips()[dark as usize] else {
             return;
         };
-        let theme = self.themes.select(self.configured_theme(dark), dark);
+        let theme = self
+            .theme
+            .registry
+            .select(self.configured_theme(dark), dark);
         let current = match self.selected_colorway(&theme) {
             ColorwayAction::Select(i) => i,
             _ => strip.presets,
@@ -212,7 +221,10 @@ impl App {
             return;
         };
         self.settings.selected = Setting::ThemePalette { dark };
-        let theme = self.themes.select(self.configured_theme(dark), dark);
+        let theme = self
+            .theme
+            .registry
+            .select(self.configured_theme(dark), dark);
         let id = &theme.meta.id;
         match action {
             ColorwayAction::Select(i) if i < strip.presets => {
@@ -225,13 +237,16 @@ impl App {
             }
             _ => return,
         }
-        self.apply_theme(self.theme_choice);
+        self.apply_theme(self.theme.choice);
         self.save_config();
         self.request_redraw();
     }
 
     pub(in crate::app) fn preset_theme(&self, dark: bool) -> std::sync::Arc<plinth_theme::Theme> {
-        let base = self.themes.select(self.configured_theme(dark), dark);
+        let base = self
+            .theme
+            .registry
+            .select(self.configured_theme(dark), dark);
         let colorway = match self.previewed_colorway(&base.meta.id) {
             Some(ColorwayAction::Select(0)) => None,
             Some(ColorwayAction::Select(i)) => base
@@ -287,7 +302,7 @@ impl App {
     }
 
     pub(in crate::app) fn palette_for_preset(&self, id: &str, mut p: Palette) -> Palette {
-        if self.theme_preview.is_some() {
+        if self.theme.preview.is_some() {
             return p;
         }
         let dark = p.dark;

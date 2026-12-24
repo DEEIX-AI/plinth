@@ -12,7 +12,7 @@ fn live_selection_only_highlights_overlapping_code_and_table_spans() {
     let mut base = app.palette.base;
     base.selection = plinth_render::Color::hex(0xff00ff);
     app.palette =
-        crate::theme::Palette::resolve(base, app.theme_variant(), &app.active_theme.layout);
+        crate::theme::Palette::resolve(base, app.theme_variant(), &app.theme.active.layout);
 
     for selected in ["正文", "main", "右", "结尾"] {
         let start = source[..source.find(selected).unwrap()].chars().count();

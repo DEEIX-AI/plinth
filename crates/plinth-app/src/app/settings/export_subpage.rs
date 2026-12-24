@@ -21,7 +21,7 @@ impl App {
     pub(crate) fn open_export_subpage(&mut self) {
         self.prepare_settings_subpage(Setting::ExportPresetsManager);
         let return_scroll = self.settings.scroll;
-        let preset_id = self.export_presets.active_id.clone();
+        let preset_id = self.registries.export_presets.active_id.clone();
         let subpage = ActiveSubpage::Export(ExportSubpageState {
             preset_id,
             return_scroll,
@@ -34,7 +34,8 @@ impl App {
         let Some(sub) = self.settings.export_subpage() else {
             return 0;
         };
-        self.export_presets
+        self.registries
+            .export_presets
             .presets
             .iter()
             .position(|preset| preset.id == sub.preset_id)
@@ -44,7 +45,7 @@ impl App {
     /// 返回当前在二级页中被选中的导出预设。
     pub(crate) fn export_subpage_preset(&self) -> &ExportPreset {
         let idx = self.export_subpage_selected_index();
-        &self.export_presets.presets[idx]
+        &self.registries.export_presets.presets[idx]
     }
 
     /// 在二级页内切换当前正在编辑的导出预设。
@@ -53,6 +54,7 @@ impl App {
             return;
         }
         let Some(preset_id) = self
+            .registries
             .export_presets
             .presets
             .get(index)
@@ -85,6 +87,7 @@ impl App {
         let id = loop {
             let candidate = format!("custom-{seq}");
             if !self
+                .registries
                 .export_presets
                 .presets
                 .iter()
@@ -100,7 +103,7 @@ impl App {
         copy.id = id.clone();
         copy.name = name;
 
-        self.export_presets.upsert(copy);
+        self.registries.export_presets.upsert(copy);
         if let Some(sub) = self.settings.export_subpage_mut() {
             sub.preset_id = id;
         }
@@ -112,14 +115,14 @@ impl App {
     /// 删除二级页当前选中的自定义预设（内置 `default` 或唯一预设受保护）。
     pub(crate) fn export_subpage_delete(&mut self) {
         let idx = self.export_subpage_selected_index();
-        let id = self.export_presets.presets[idx].id.clone();
+        let id = self.registries.export_presets.presets[idx].id.clone();
         if !self.export_subpage_can_delete() {
             return;
         }
-        if self.export_presets.remove(&id) {
+        if self.registries.export_presets.remove(&id) {
             self.sync_active_preset_to_config();
             if let Some(sub) = self.settings.export_subpage_mut() {
-                sub.preset_id = self.export_presets.active_id.clone();
+                sub.preset_id = self.registries.export_presets.active_id.clone();
             }
             // 删除后可能切回不可删除的内置预设。焦点退到相邻的「复制」，Tab 接着进入 PDF 设置。
             if self.settings.selected == Setting::ExportSubpageDelete {
@@ -134,8 +137,8 @@ impl App {
     /// 返回当前选中的预设是否允许删除（至少保留 1 项且禁止删除内置 `default`）。
     pub(crate) fn export_subpage_can_delete(&self) -> bool {
         let idx = self.export_subpage_selected_index();
-        let preset = &self.export_presets.presets[idx];
-        self.export_presets.presets.len() > 1 && preset.id != "default"
+        let preset = &self.registries.export_presets.presets[idx];
+        self.registries.export_presets.presets.len() > 1 && preset.id != "default"
     }
 
     /// 返回「导出预设管理」二级页名称文本框的当前展示值与占位符。
@@ -207,11 +210,11 @@ impl App {
 
     fn mutate_selected_export_preset(&mut self, edit: impl FnOnce(&mut ExportPreset)) {
         let idx = self.export_subpage_selected_index();
-        let Some(preset) = self.export_presets.presets.get_mut(idx) else {
+        let Some(preset) = self.registries.export_presets.presets.get_mut(idx) else {
             return;
         };
         edit(preset);
-        let edited_active = preset.id == self.export_presets.active_id;
+        let edited_active = preset.id == self.registries.export_presets.active_id;
         if edited_active {
             self.sync_active_preset_to_config();
         }
@@ -220,7 +223,7 @@ impl App {
     }
 
     fn sync_active_preset_to_config(&mut self) {
-        let preset = self.export_presets.active().clone();
+        let preset = self.registries.export_presets.active().clone();
         self.config.export_pdf_page_size = Some(preset.pdf_page_size);
         self.config.export_pdf_include_outline = Some(preset.pdf_include_outline);
         self.config.export_pdf_header_footer = Some(preset.pdf_header_footer);
@@ -235,7 +238,7 @@ impl App {
     fn persist_export_presets(&mut self) {
         #[cfg(all(not(target_arch = "wasm32"), not(test)))]
         if let Some(path) = plinth_config::export_presets_path()
-            && let Err(error) = self.export_presets.save_to(&path)
+            && let Err(error) = self.registries.export_presets.save_to(&path)
         {
             self.notify(
                 crate::app::NoticeKind::Error,

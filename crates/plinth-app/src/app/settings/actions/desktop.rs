@@ -79,7 +79,8 @@ impl App {
             Setting::Desktop(DesktopSetting::ThemesDirectory) => {
                 self.settings.selected = setting;
                 let result = self
-                    .themes
+                    .theme
+                    .registry
                     .ensure_directory()
                     .and_then(|path| crate::system::open_with_default_app(&path));
                 if let Err(error) = result {

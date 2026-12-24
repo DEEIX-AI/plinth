@@ -596,7 +596,7 @@ impl Plinth {
         app.ask_on_quit = Arc::clone(&self.shared.ask_on_quit);
         self.active.get_or_insert(key);
         let config_rev = app.store.config_rev;
-        let preview_theme_rev = app.theme_preview_rev;
+        let preview_theme_rev = app.theme.preview_rev;
         self.windows.push(Slot {
             key,
             app,
@@ -728,19 +728,19 @@ impl Plinth {
             .windows
             .iter()
             .chain(&self.settings)
-            .find(|s| s.app.theme_preview_rev != s.preview_theme_rev)
+            .find(|s| s.app.theme.preview_rev != s.preview_theme_rev)
         else {
             return;
         };
         let key = from.key;
-        let preview = from.app.theme_preview.clone();
+        let preview = from.app.theme.preview.clone();
         let colorway = from.app.settings.colorway_preview.clone();
         for slot in self.windows.iter_mut().chain(&mut self.settings) {
             if slot.key != key {
                 slot.app.settings.colorway_preview.clone_from(&colorway);
                 slot.app.adopt_theme_preview(preview.clone());
             }
-            slot.preview_theme_rev = slot.app.theme_preview_rev;
+            slot.preview_theme_rev = slot.app.theme.preview_rev;
         }
     }
 
@@ -1654,7 +1654,7 @@ impl Plinth {
             self.settings = Some(Slot {
                 key,
                 config_rev: app.store.config_rev,
-                preview_theme_rev: app.theme_preview_rev,
+                preview_theme_rev: app.theme.preview_rev,
                 app,
             });
         }

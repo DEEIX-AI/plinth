@@ -289,7 +289,7 @@ fn settings_vibrancy_only_affects_the_navigation_column() {
         let mut base = app.palette.base;
         base.editor_bg.a = 0.5;
         app.palette =
-            crate::theme::Palette::resolve(base, app.theme_variant(), &app.active_theme.layout);
+            crate::theme::Palette::resolve(base, app.theme_variant(), &app.theme.active.layout);
         assert_eq!(app.sidebar_transparency(), if dark { 60 } else { 80 });
         for (active, value) in [
             (true, None),
@@ -443,7 +443,7 @@ fn adaptive_mix_survives_studio_edits_source_roundtrip_and_installation() {
     app.settings.theme_mixer.seed = 3_u64.wrapping_sub(0x9E37_79B9_7F4A_7C15);
     app.shuffle_theme_mix();
     app.set_theme_choice(ThemeChoice::Dark);
-    let preview = app.theme_preview.clone().unwrap();
+    let preview = app.theme.preview.clone().unwrap();
     let day = preview.variant(false).unwrap();
     app.open_theme_studio();
     assert!(app.settings.theme_studio().unwrap().draft.dark);
@@ -509,12 +509,12 @@ fn adaptive_mix_survives_studio_edits_source_roundtrip_and_installation() {
     assert!(report.passed(), "{:?}", report.errors);
     let saved = theme.unwrap();
     let draft = draft.clone();
-    assert!(app.themes.scan(&root).is_empty());
+    assert!(app.theme.registry.scan(&root).is_empty());
     app.clear_theme_preview();
     app.activate_saved_draft(&id, &draft);
     assert_eq!(app.configured_theme(false), Some(id.as_str()));
     assert_eq!(app.configured_theme(true), Some(id.as_str()));
-    assert_eq!(app.active_theme.meta.id, id);
+    assert_eq!(app.theme.active.meta.id, id);
     assert_eq!(saved.layout, preview.layout);
     assert_eq!(saved.variant(false).unwrap(), day);
     // 旧随机主题仍可原地编辑，重新导出不再写搜索布局开关。
@@ -526,9 +526,13 @@ fn adaptive_mix_survives_studio_edits_source_roundtrip_and_installation() {
         );
         assert_ne!(legacy, source);
         std::fs::write(root.join(&id).join("theme.toml"), legacy).unwrap();
-        assert!(app.themes.scan(&root).is_empty());
+        assert!(app.theme.registry.scan(&root).is_empty());
         assert_eq!(
-            app.themes.saved_draft(&id, false).unwrap().to_toml(),
+            app.theme
+                .registry
+                .saved_draft(&id, false)
+                .unwrap()
+                .to_toml(),
             source
         );
     }
@@ -924,7 +928,7 @@ fn theme_studio_polarity_floating_picker_dismiss_and_input_consistency() {
 
     assert!(app.close_theme_studio());
     assert!(app.settings.theme_studio().is_none());
-    assert!(app.theme_preview.is_none());
+    assert!(app.theme.preview.is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1064,9 +1068,9 @@ fn accent_changes_refresh_control_colors_and_reuse_unchanged_themes() {
     app.config.light_theme = Some("plinth.github".to_owned());
     app.apply_theme(ThemeChoice::Light);
     let before = app.palette.clone();
-    let rev = app.theme_rev;
+    let rev = app.theme.rev;
     app.set_accent_color(Some("#8B320F".into()));
-    assert!(app.theme_rev > rev);
+    assert!(app.theme.rev > rev);
     assert_ne!(
         app.palette.controls().primary.hover,
         before.controls().primary.hover
@@ -1180,11 +1184,11 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     click_part(&mut app, SettingsPart::Action(Setting::LightTheme));
     shoot(&mut app, "settings-catalog");
     app.run_menu_command(MenuCommand::ThemeBuiltin(pastel));
-    assert_eq!(app.active_theme.meta.id, "plinth.pastel");
+    assert_eq!(app.theme.active.meta.id, "plinth.pastel");
     assert!(Setting::found(colors.label(), app.settings_modules()).contains(&colors));
     assert!(!Setting::all(app.settings_modules()).contains(&rhythm));
     let original = app.theme_variant().backdrop;
-    let rev = app.theme_rev;
+    let rev = app.theme.rev;
     use crate::app::settings::theme_studio::{ThemeStudioField, ThemeStudioTab};
     use crate::layout::settings::themes::ColorwayAction;
     let press = |app: &mut App, action| {
@@ -1197,7 +1201,7 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     );
     press(&mut app, ColorwayAction::Select(1));
     assert_ne!(app.theme_variant().backdrop, original);
-    assert!(app.theme_rev > rev);
+    assert!(app.theme.rev > rev);
     assert_eq!(app.config.theme_colorways["plinth.pastel"], "mint");
     for index in [2, 1] {
         press(&mut app, ColorwayAction::Select(index));
@@ -1256,9 +1260,12 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
             .and_then(plinth_theme::resolve_theme)
             .unwrap(),
     );
-    app.themes.set_extension_themes(vec![external.clone()]);
+    app.theme
+        .registry
+        .set_extension_themes(vec![external.clone()]);
     let custom = app
-        .themes
+        .theme
+        .registry
         .custom_entries(false)
         .find(|(_, t)| t.meta.id == "demo.reading")
         .unwrap()
@@ -1269,7 +1276,7 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     assert_eq!(app.theme_option_index(Rhythm), 0);
     app.select_theme_option(Colorway, 2, rev);
     assert_eq!(app.theme_option_index(Colorway), 0, "stale menu");
-    app.select_theme_option(Colorway, 2, app.theme_rev);
+    app.select_theme_option(Colorway, 2, app.theme.rev);
     app.settings_scroll_setting_into_view(rhythm);
     click_part(&mut app, SettingsPart::Action(rhythm));
     app.run_menu_command(MenuCommand::ThemeOption(Rhythm, 1));
@@ -1287,16 +1294,16 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     assert_eq!(config.theme_colorways["demo.reading"], "sky");
     assert_eq!(config.theme_rhythms["demo.reading"], "relaxed");
     let mut other = blank_app(false);
-    other.themes.set_extension_themes(vec![external]);
+    other.theme.registry.set_extension_themes(vec![external]);
     other.adopt_config(config);
-    assert_eq!(other.active_theme, app.active_theme);
+    assert_eq!(other.theme.active, app.theme.active);
     other.config.markdown_line_height = Some(1.7);
     other.config.markdown_content_width = Some(750);
     other.config.markdown_paragraph_spacing = Some(0.6);
     assert_eq!(other.markdown_line_height(), 1.7);
     assert_eq!(other.markdown_content_width(), 750.0);
     assert_eq!(other.markdown_paragraph_gap(), 0.6);
-    app.select_theme_option(Colorway, 0, app.theme_rev);
+    app.select_theme_option(Colorway, 0, app.theme.rev);
     assert!(!app.config.theme_colorways.contains_key("demo.reading"));
     assert_eq!(app.theme_option_index(Rhythm), 1);
     app.select_builtin_theme(true, 0);
@@ -1318,14 +1325,14 @@ fn settings_delete_saved_themes_without_selecting_them() {
     app.store.config_path = Some(dir.join("config.json"));
     app.settings.test_theme_tools = true;
     app.config.ui_animations = Some(false);
-    assert!(app.themes.scan(&root).is_empty());
-    assert_eq!(app.themes.ensure_directory().unwrap(), root);
+    assert!(app.theme.registry.scan(&root).is_empty());
+    assert_eq!(app.theme.registry.ensure_directory().unwrap(), root);
     app.open_settings_page(Some(SettingsPage::Appearance));
 
     app.settings.theme_mixer.seed = 1234;
     click_part(&mut app, SettingsPart::ThemeMixShuffle);
     click_part(&mut app, SettingsPart::ThemeMixSave);
-    let mix = app.active_theme.meta.id.clone();
+    let mix = app.theme.active.meta.id.clone();
     assert!(mix.starts_with("custom.mix-"));
     let first = app.active_custom_theme_index(false).unwrap();
     click_part(
@@ -1334,7 +1341,7 @@ fn settings_delete_saved_themes_without_selecting_them() {
     );
     app.theme_studio_save();
     assert!(app.close_theme_studio());
-    let copy = app.active_theme.meta.id.clone();
+    let copy = app.theme.active.meta.id.clone();
     assert!(copy.starts_with("custom.palette-"));
     let second = app.active_custom_theme_index(false).unwrap();
     assert_ne!(first, second);
@@ -1397,12 +1404,12 @@ fn settings_delete_saved_themes_without_selecting_them() {
         false
     ));
     assert!(root.join(&mix).is_dir());
-    assert_eq!(app.active_theme.meta.id, copy);
+    assert_eq!(app.theme.active.meta.id, copy);
     delete(&mut app, first, Setting::LightTheme);
     confirm(&mut app);
     assert!(!root.join(&mix).exists());
-    assert!(app.themes.find_custom(&mix).is_none());
-    assert_eq!(app.active_theme.meta.id, copy);
+    assert!(app.theme.registry.find_custom(&mix).is_none());
+    assert_eq!(app.theme.active.meta.id, copy);
     assert_eq!(app.configured_theme(true), Some(copy.as_str()));
     app.config
         .theme_colorways
@@ -1414,7 +1421,7 @@ fn settings_delete_saved_themes_without_selecting_them() {
     delete(&mut app, second, Setting::DarkTheme);
     confirm(&mut app);
     assert!(!root.join(&copy).exists());
-    assert_eq!(app.active_theme.meta.id, plinth_theme::DEFAULT_THEME_ID);
+    assert_eq!(app.theme.active.meta.id, plinth_theme::DEFAULT_THEME_ID);
     assert!(app.config.light_theme.is_none() && app.config.dark_theme.is_none());
     assert!(!app.config.theme_colorways.contains_key(&copy));
     assert!(!app.config.theme_rhythms.contains_key(&copy));
@@ -2264,7 +2271,7 @@ image_fit = "tile"
     let theme = std::sync::Arc::new(theme.unwrap());
 
     let mut app = blank_app(false);
-    app.themes.set_extension_themes(vec![theme]);
+    app.theme.registry.set_extension_themes(vec![theme]);
     app.config.light_theme = Some("example.m3".to_owned());
     app.apply_theme(ThemeChoice::Light);
     app.relayout();
@@ -2332,7 +2339,7 @@ card_shadow = "none"
             .unwrap(),
     );
     let mut app = blank_app(false);
-    app.themes.set_extension_themes(vec![theme]);
+    app.theme.registry.set_extension_themes(vec![theme]);
     app.config.light_theme = Some("example.m4".to_owned());
     app.apply_theme(ThemeChoice::Light);
 
@@ -2359,7 +2366,7 @@ card_shadow = "none"
     assert_eq!(app.theme_variant().style.table_inner_border_width, 0.0);
 
     // 选择单选项并验证徽章与卡片阴影生效，再恢复默认并清理配置项。
-    let rev = app.theme_rev;
+    let rev = app.theme.rev;
     app.select_theme_group_choice(1, 1, rev);
     assert_eq!(
         app.config.theme_options.get("example.m4.heading-badge"),
@@ -2371,7 +2378,7 @@ card_shadow = "none"
     );
     assert_eq!(app.palette.card_shadow, plinth_theme::CardShadow::None);
 
-    let rev = app.theme_rev;
+    let rev = app.theme.rev;
     app.select_theme_group_choice(1, 0, rev);
     assert!(
         !app.config
@@ -2625,10 +2632,11 @@ accent = "#0969da"
     .unwrap();
 
     let mut app = blank_app(false);
-    let errors = app.themes.scan(&dir);
+    let errors = app.theme.registry.scan(&dir);
     assert!(errors.is_empty(), "unexpected scan errors: {errors:?}");
     let (index, theme) = app
-        .themes
+        .theme
+        .registry
         .custom_entries(false)
         .find(|(_, t)| t.meta.id == theme_id)
         .map(|(i, t)| (i, t.clone()))
@@ -2798,10 +2806,10 @@ fn quick_font_picker_lists_recommendations_filters_and_opens_subpage() {
 #[test]
 fn body_font_override_falls_back_heading_and_base_chain_clears_overrides() {
     let mut app = blank_app(false);
-    let mut theme = (*app.active_theme).clone();
+    let mut theme = (*app.theme.active).clone();
     theme.fonts.heading = vec!["Georgia".to_owned()];
     theme.fonts.heading_cjk = vec!["Songti SC".to_owned()];
-    app.active_theme = std::sync::Arc::new(theme);
+    app.theme.active = std::sync::Arc::new(theme);
 
     let baseline = app.font_specs();
     assert!(!baseline[4].is_empty(), "theme heading should stay active");

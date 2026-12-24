@@ -126,7 +126,8 @@ impl App {
 
         // 仅在「底部通栏」模式下占固定底栏高度；「悬浮胶囊」与「隐藏」均不压缩正文底边。
         let status_height = if self.status_bar_mode() == plinth_config::StatusBarMode::Bar {
-            self.active_theme
+            self.theme
+                .active
                 .layout
                 .status_height
                 .map_or(STATUS_HEIGHT, f32::from)
@@ -303,8 +304,8 @@ impl App {
         let l = &mut self.layout;
         let s = shown.clamp(0.0, 1.0);
         let surface = match self.config.ui_editor_surface.unwrap_or_default() {
-            plinth_config::SurfaceStyle::Theme => WritingSurface::at(&self.active_theme.layout, s),
-            plinth_config::SurfaceStyle::Flat => WritingSurface::at(&self.active_theme.layout, 0.0),
+            plinth_config::SurfaceStyle::Theme => WritingSurface::at(&self.theme.active.layout, s),
+            plinth_config::SurfaceStyle::Flat => WritingSurface::at(&self.theme.active.layout, 0.0),
             plinth_config::SurfaceStyle::Card => WritingSurface::at(&Default::default(), s),
         };
         let inset = surface.inset;

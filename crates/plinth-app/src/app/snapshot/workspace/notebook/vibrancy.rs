@@ -53,7 +53,7 @@ fn vibrancy_card_replaces_previous_pixels_even_with_translucent_theme() {
     let mut base = app.palette.base;
     base.editor_bg = Color::hex(0xffffff).alpha(0.5);
     app.palette =
-        crate::theme::Palette::resolve(base, app.theme_variant(), &app.active_theme.layout);
+        crate::theme::Palette::resolve(base, app.theme_variant(), &app.theme.active.layout);
     app.config.ui_sidebar_vibrancy = Some(true);
     app.window.vibrancy = SidebarVibrancy::Simulated;
 

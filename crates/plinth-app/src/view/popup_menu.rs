@@ -706,7 +706,7 @@ fn theme_delete_hit(app: &App, row: &PopupRow) -> Option<PopupHit> {
             crate::app::MenuTarget::LightTheme | crate::app::MenuTarget::DarkTheme
         )
         && let Some(MenuCommand::ThemeCustom(i)) = MenuEntry::command_at(&menu.entries, *tag)
-        && app.themes.is_user_theme_index(i)
+        && app.theme.registry.is_user_theme_index(i)
     {
         return Some(PopupHit::RemoveTheme(i));
     }

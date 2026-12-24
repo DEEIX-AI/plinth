@@ -353,7 +353,7 @@ fn search_keeps_unsaved_theme_edits_and_restores_the_detail_page() {
     }
     search(&mut app, "代码块");
     press(&mut app, NamedKey::Enter);
-    assert!(app.settings.subpage.is_none() && app.theme_preview.is_none());
+    assert!(app.settings.subpage.is_none() && app.theme.preview.is_none());
     assert_eq!(app.settings.selected, Setting::MarkdownCodeLineNumbers);
 }
 
@@ -398,7 +398,7 @@ fn normal_settings_never_offer_theme_editing_from_search_or_navigation() {
     app.config.ui_developer_mode = Some(!cfg!(feature = "experimental-modules"));
     for preview in [false, true] {
         if preview {
-            app.theme_preview = Some(app.active_theme.clone());
+            app.theme.preview = Some(app.theme.active.clone());
         }
         let modules = app.settings_modules();
         assert!(!Setting::all(modules).contains(&Setting::ThemeStudio));

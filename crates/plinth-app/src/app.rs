@@ -875,16 +875,10 @@ pub struct App {
     pub(crate) terminal: terminal::TerminalPanel,
     /// 当前生效的配置。
     pub config: Config,
-    /// Export preset registry (`export-presets.json`).
-    pub(crate) export_presets: plinth_config::ExportPresets,
-    /// Per-folder remote sync profile registry (`sync-profiles.json`).
-    pub(crate) sync_profiles: plinth_config::sync::SyncProfiles,
-    /// Private workspace registry (`workspaces.json`: managed & in-place mounted workspaces).
-    pub(crate) workspaces: plinth_config::WorkspaceRegistry,
+    /// Persistent registries loaded outside `config.json`.
+    pub(crate) registries: settings::Registries,
     /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
     pub(crate) store: settings::Store,
-    /// 配置中的主题选择；`Auto` 时跟随系统外观。
-    pub theme_choice: ThemeChoice,
     /// 最近打开的目录和各目录的现场。
     pub state: State,
     /// 未保存内容的备份，用于退出后恢复。
@@ -897,16 +891,8 @@ pub struct App {
     // 外观
     /// 当前主题的颜色。
     pub palette: Palette,
-    /// 当前已解析主题。
-    pub(crate) active_theme: std::sync::Arc<plinth_theme::Theme>,
-    /// 随机主题混合器生成的临时实时预览主题（未保存前生效，关闭或改选主题后清空）。
-    pub(crate) theme_preview: Option<std::sync::Arc<plinth_theme::Theme>>,
-    /// 实时预览主题的修订号：用于同步到其他主窗口。
-    pub(crate) theme_preview_rev: u64,
-    /// 排版主题的修订号。
-    pub(crate) theme_rev: u64,
-    /// 当前可选择的主题。
-    pub(crate) themes: crate::theme::registry::ThemeRegistry,
+    /// Theme selection, active theme, live preview, and registry.
+    pub theme: lifecycle::appearance::ThemeState,
     /// 已安装的扩展与活跃 L0 贡献能力（由实验性开关控制）。
     pub(crate) extensions: crate::extensions::ExtensionRegistry,
     #[cfg(not(target_arch = "wasm32"))]

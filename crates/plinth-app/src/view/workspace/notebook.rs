@@ -43,6 +43,7 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
             },
         );
         let base_name = app
+            .registries
             .workspaces
             .find_by_path(root)
             .map(|w| w.name.clone())

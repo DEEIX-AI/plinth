@@ -108,7 +108,7 @@ impl App {
                 MenuEntry::Item(MenuCommand::Desktop(DesktopMenuCommand::RevealTheme), true),
                 MenuEntry::Item(
                     MenuCommand::Desktop(DesktopMenuCommand::RemoveTheme),
-                    self.themes.is_user_theme_index(*index),
+                    self.theme.registry.is_user_theme_index(*index),
                 ),
             ],
             DesktopMenuTarget::ExtensionsPage => vec![

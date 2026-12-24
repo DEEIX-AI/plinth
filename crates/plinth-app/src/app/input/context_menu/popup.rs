@@ -1002,11 +1002,12 @@ impl App {
         };
 
         let name = self
+            .registries
             .workspaces
             .find_by_path(&path)
             .map(|w| w.name.clone())
             .unwrap_or_else(|| plinth_editor::display_name(&path).into_owned());
-        if self.workspaces.remove_by_path(&path) {
+        if self.registries.workspaces.remove_by_path(&path) {
             self.save_workspaces();
         }
         self.update_state(|state| {
@@ -1450,10 +1451,11 @@ impl App {
                 )
             }
             MenuCommand::ExportPreset(i) => self
+                .registries
                 .export_presets
                 .presets
                 .get(i)
-                .is_some_and(|p| p.id == self.export_presets.active_id),
+                .is_some_and(|p| p.id == self.registries.export_presets.active_id),
             MenuCommand::ExportSubpagePreset(i) => i == self.export_subpage_selected_index(),
             MenuCommand::DefaultShell(i) => {
                 let configured = self.configured_shell().map(|shell| shell.command);
@@ -1476,11 +1478,13 @@ impl App {
                     Some(MenuTarget::DarkTheme)
                 );
                 let previewing = self
-                    .theme_preview
+                    .theme
+                    .preview
                     .as_ref()
                     .is_some_and(|preview| preview.variant(dark).is_some());
                 let active_id = self
-                    .themes
+                    .theme
+                    .registry
                     .select(self.configured_theme(dark), dark)
                     .meta
                     .id
@@ -1496,18 +1500,21 @@ impl App {
                     Some(MenuTarget::DarkTheme)
                 );
                 let previewing = self
-                    .theme_preview
+                    .theme
+                    .preview
                     .as_ref()
                     .is_some_and(|preview| preview.variant(dark).is_some());
                 let active_id = self
-                    .themes
+                    .theme
+                    .registry
                     .select(self.configured_theme(dark), dark)
                     .meta
                     .id
                     .clone();
                 !previewing
                     && self
-                        .themes
+                        .theme
+                        .registry
                         .custom_by_index(index)
                         .is_some_and(|theme| theme.meta.id == active_id)
             }
@@ -1630,7 +1637,7 @@ impl App {
     }
 
     pub(crate) fn workspace_menu_icon_kind(&self, path: &Path) -> WorkspaceMenuIcon {
-        if self.workspaces.is_managed(path) {
+        if self.registries.workspaces.is_managed(path) {
             WorkspaceMenuIcon::Builtin
         } else if crate::system::detect_sync_provider(path).is_system_managed() {
             WorkspaceMenuIcon::Cloud

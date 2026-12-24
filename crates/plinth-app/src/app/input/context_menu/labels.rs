@@ -87,6 +87,7 @@ impl App {
                 let full = plinth_editor::display_path(path, None);
                 let title_for = |p: &Path| {
                     let raw = self
+                        .registries
                         .workspaces
                         .find_by_path(p)
                         .map(|w| w.name.clone())
@@ -203,7 +204,8 @@ impl App {
             }
             MenuCommand::ThemeCustom(index) => {
                 let raw = self
-                    .themes
+                    .theme
+                    .registry
                     .custom_by_index(index)
                     .map(|t| t.meta.name.as_str())
                     .unwrap_or_default();

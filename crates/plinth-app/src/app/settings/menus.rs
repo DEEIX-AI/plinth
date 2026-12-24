@@ -282,10 +282,11 @@ impl App {
             }
             Setting::ExportPreset => {
                 let idx = self
+                    .registries
                     .export_presets
                     .presets
                     .iter()
-                    .position(|p| p.id == self.export_presets.active_id)
+                    .position(|p| p.id == self.registries.export_presets.active_id)
                     .unwrap_or(0);
                 return self.export_preset_label(idx);
             }

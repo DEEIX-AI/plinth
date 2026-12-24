@@ -585,11 +585,12 @@ impl App {
                     if self.editor.root() != Some(path.as_path()) =>
                 {
                     let name = self
+                        .registries
                         .workspaces
                         .find_by_path(&path)
                         .map(|w| w.name.clone())
                         .unwrap_or_else(|| plinth_editor::display_name(&path).into_owned());
-                    if self.workspaces.remove_by_path(&path) {
+                    if self.registries.workspaces.remove_by_path(&path) {
                         self.save_workspaces();
                     }
                     self.update_state(|state| {

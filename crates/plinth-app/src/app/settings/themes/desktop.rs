@@ -80,7 +80,8 @@ impl App {
         let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
         let summary = recipe.summary(zh);
         let result = self
-            .themes
+            .theme
+            .registry
             .ensure_directory()
             .map_err(|e| InstallError::Io(e.to_string()))
             .and_then(|root| {
@@ -98,8 +99,8 @@ impl App {
         match result {
             Ok(id) => {
                 self.settings.theme_mixer.recipe = None;
-                self.theme_preview = None;
-                self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
+                self.theme.preview = None;
+                self.theme.preview_rev = self.theme.preview_rev.wrapping_add(1);
                 self.reload_themes();
                 self.activate_saved_draft(&id, &recipe.draft);
                 self.notify(
@@ -129,7 +130,7 @@ impl App {
         if draft.is_adaptive() || !draft.dark {
             self.config.light_theme = Some(id.to_owned());
         }
-        self.apply_theme(self.theme_choice);
+        self.apply_theme(self.theme.choice);
         self.save_config();
     }
 
@@ -137,7 +138,8 @@ impl App {
         use crate::theme::install::InstallError;
 
         let result = self
-            .themes
+            .theme
+            .registry
             .ensure_directory()
             .map_err(|e| InstallError::Io(e.to_string()))
             .and_then(|root| crate::theme::install::local(path, &root));
@@ -166,7 +168,8 @@ impl App {
         use crate::theme::install::InstallError;
 
         let result = self
-            .themes
+            .theme
+            .registry
             .ensure_directory()
             .map_err(|e| InstallError::Io(e.to_string()))
             .and_then(|root| crate::theme::install::local_replace(path, &root));
@@ -181,7 +184,7 @@ impl App {
         match result {
             Ok(id) => {
                 self.reload_themes();
-                if let Some(theme) = self.themes.find_custom(&id).cloned() {
+                if let Some(theme) = self.theme.registry.find_custom(&id).cloned() {
                     match theme.meta.scheme {
                         Scheme::Auto => {
                             self.config.light_theme = Some(id.clone());
@@ -194,7 +197,7 @@ impl App {
                             self.config.dark_theme = Some(id.clone());
                         }
                     }
-                    self.apply_theme(self.theme_choice);
+                    self.apply_theme(self.theme.choice);
                     self.save_config();
                 }
                 let notice = if replaced {
@@ -213,11 +216,12 @@ impl App {
     }
 
     pub(in crate::app) fn reveal_custom_theme(&mut self, custom_index: usize) {
-        let Some(theme) = self.themes.custom_by_index(custom_index) else {
+        let Some(theme) = self.theme.registry.custom_by_index(custom_index) else {
             return;
         };
-        let path = if self.themes.is_user_theme_index(custom_index) {
-            self.themes
+        let path = if self.theme.registry.is_user_theme_index(custom_index) {
+            self.theme
+                .registry
                 .ensure_directory()
                 .ok()
                 .map(|root| root.join(&theme.meta.id))
@@ -233,10 +237,10 @@ impl App {
     }
 
     pub(in crate::app) fn confirm_remove_theme(&mut self, index: usize) {
-        if !self.themes.is_user_theme_index(index) {
+        if !self.theme.registry.is_user_theme_index(index) {
             return;
         }
-        let Some(theme) = self.themes.custom_by_index(index).cloned() else {
+        let Some(theme) = self.theme.registry.custom_by_index(index).cloned() else {
             return;
         };
         let name = self.menu_label(MenuCommand::ThemeCustom(index)).title;
@@ -257,7 +261,7 @@ impl App {
         expected: &Arc<plinth_theme::Theme>,
     ) {
         let id = &expected.meta.id;
-        match self.themes.remove_user_theme(index, expected) {
+        match self.theme.registry.remove_user_theme(index, expected) {
             Ok(()) => {
                 if self.config.light_theme.as_deref() == Some(id.as_str()) {
                     self.config.light_theme = None;
@@ -272,7 +276,7 @@ impl App {
                 self.config
                     .theme_options
                     .retain(|key, _| !key.starts_with(&prefix));
-                self.apply_theme(self.theme_choice);
+                self.apply_theme(self.theme.choice);
                 self.save_config();
                 self.notify(NoticeKind::Done, t!("settings-theme-removed", id = id));
             }

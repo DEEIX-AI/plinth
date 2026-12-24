@@ -50,7 +50,8 @@ impl App {
     pub(crate) fn workspace_display_name(&self) -> Option<String> {
         let root = self.editor.root()?;
         Some(
-            self.workspaces
+            self.registries
+                .workspaces
                 .find_by_path(root)
                 .map(|w| w.name.clone())
                 .unwrap_or_else(|| plinth_editor::display_name(root).into_owned()),

@@ -721,7 +721,7 @@ fn editor_caret_is_drawn_at_its_target_on_the_first_frame() {
     let mut base = app.palette.base;
     base.caret = plinth_render::Color::hex(0xff00ff);
     app.palette =
-        crate::theme::Palette::resolve(base, app.theme_variant(), &app.active_theme.layout);
+        crate::theme::Palette::resolve(base, app.theme_variant(), &app.theme.active.layout);
 
     for mode in [PreviewMode::Preview, PreviewMode::Source] {
         app.set_preview_mode(mode);

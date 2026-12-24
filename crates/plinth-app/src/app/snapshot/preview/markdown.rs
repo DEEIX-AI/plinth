@@ -334,7 +334,7 @@ fn document_tab_and_nested_close_show_two_distinct_hover_states() {
 #[test]
 fn random_theme_preview_keeps_geometry_and_document_in_both_modes() {
     let mut app = theme_reading_workspace("mixer-catalog");
-    let initial = app.active_theme.meta.id.clone();
+    let initial = app.theme.active.meta.id.clone();
     for (seed, name) in [
         (4_u64, "book"),
         (1, "manual"),
@@ -363,7 +363,7 @@ fn random_theme_preview_keeps_geometry_and_document_in_both_modes() {
         for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
             app.set_theme_choice(choice);
             settle(&mut app);
-            assert_eq!(app.active_theme.meta.id, "custom.preview");
+            assert_eq!(app.theme.active.meta.id, "custom.preview");
             assert_eq!(app.palette.dark, mode == "dark");
             assert_eq!(doc_text(&app), THEME_SAMPLE);
             let current = (
@@ -376,7 +376,7 @@ fn random_theme_preview_keeps_geometry_and_document_in_both_modes() {
         }
     }
     app.reset_theme_mix();
-    assert_eq!(app.active_theme.meta.id, initial);
+    assert_eq!(app.theme.active.meta.id, initial);
 }
 
 #[test]
@@ -391,7 +391,7 @@ fn adaptive_catalog_renders_both_modes_without_changing_the_document() {
         for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
             app.apply_theme(choice);
             settle(&mut app);
-            assert_eq!(app.active_theme.meta.id, theme.meta.id);
+            assert_eq!(app.theme.active.meta.id, theme.meta.id);
             assert_eq!(app.palette.dark, mode == "dark");
             let name = theme.meta.id.trim_start_matches("plinth.");
             shoot(&mut app, &format!("{name}-{mode}"));
@@ -425,7 +425,7 @@ fn adaptive_catalog_renders_both_modes_without_changing_the_document() {
             assert_eq!(doc_text(&app), THEME_SAMPLE);
         }
         if theme.meta.id == "plinth.ignorance" {
-            app.select_theme_option(plinth_theme::ThemeOption::Colorway, 2, app.theme_rev);
+            app.select_theme_option(plinth_theme::ThemeOption::Colorway, 2, app.theme.rev);
             assert_eq!(app.config.theme_colorways["plinth.ignorance"], "book");
             for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
                 app.apply_theme(choice);
@@ -472,7 +472,7 @@ fn pastel_workspace_surfaces_follow_the_theme_without_altering_text_or_selection
     assert_eq!(app.layout.card_radius, 8.0);
     assert!(app.layout.editor.x >= card.x && app.layout.editor.right() <= card.right());
     for (index, name) in [(1, "mint"), (2, "sky"), (3, "rose")] {
-        app.select_theme_option(Colorway, index, app.theme_rev);
+        app.select_theme_option(Colorway, index, app.theme.rev);
         settle(&mut app);
         assert_eq!(app.layout.card, card);
         assert_eq!(app.preview.markdown.height, initial_height);
@@ -481,7 +481,7 @@ fn pastel_workspace_surfaces_follow_the_theme_without_altering_text_or_selection
     app.apply_theme(ThemeChoice::Dark);
     settle(&mut app);
     shoot(&mut app, "pastel-rose-dark");
-    app.select_theme_option(Colorway, 0, app.theme_rev);
+    app.select_theme_option(Colorway, 0, app.theme.rev);
     settle(&mut app);
     shoot(&mut app, "pastel-lavender-dark");
     app.set_sidebar(false);

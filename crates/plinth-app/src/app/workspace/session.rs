@@ -202,7 +202,7 @@ impl App {
             .as_ref()
             .map(|s| s.pinned_notes.clone())
             .unwrap_or_default();
-        for rel in self.workspaces.pinned_for(&root) {
+        for rel in self.registries.workspaces.pinned_for(&root) {
             let abs = root.join(rel);
             if plinth_backend::fs::exists(&abs) {
                 let key = plinth_config::files::canonicalize(&abs).unwrap_or(abs);
@@ -733,7 +733,7 @@ impl App {
 
     pub(in crate::app) fn save_workspaces(&self) {
         #[cfg(not(any(test, target_arch = "wasm32")))]
-        self.workspaces.save();
+        self.registries.workspaces.save();
     }
 
     pub(in crate::app) fn sync_workspace_pins(&mut self) {
@@ -757,13 +757,13 @@ impl App {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        self.workspaces.set_pins(&canon_root, pins);
+        self.registries.workspaces.set_pins(&canon_root, pins);
         self.save_workspaces();
     }
 
     pub(in crate::app) fn register_opened_workspace(&mut self, root: &Path) {
-        self.workspaces.ensure_mounted(root);
-        self.workspaces.mark_active(root);
+        self.registries.workspaces.ensure_mounted(root);
+        self.registries.workspaces.mark_active(root);
         self.save_workspaces();
     }
 
@@ -773,7 +773,7 @@ impl App {
             || self.frame.bench.silent()
             || self.settings.standalone
             || self.editor.root().is_some()
-            || !self.workspaces.workspaces.is_empty()
+            || !self.registries.workspaces.workspaces.is_empty()
             || !self.state.sessions.is_empty()
             || !self.state.recent.is_empty()
         {
@@ -845,7 +845,7 @@ impl App {
 
     fn activate_managed_workspace(&mut self, entry: plinth_config::WorkspaceEntry) {
         let path = entry.path.clone();
-        self.workspaces.upsert_managed(entry);
+        self.registries.workspaces.upsert_managed(entry);
         self.save_workspaces();
         // 成功切换后由 register_opened_workspace 标记为当前工作区。取消时保留原窗口。
         let welcome = path.join("Welcome.md");

@@ -114,6 +114,16 @@ pub enum DefaultMarkdownStatus {
     Unavailable,
 }
 
+/// Persistent per-user registries loaded outside `config.json`.
+pub(crate) struct Registries {
+    /// Export preset registry (`export-presets.json`).
+    pub(crate) export_presets: plinth_config::ExportPresets,
+    /// Per-folder remote sync profile registry (`sync-profiles.json`).
+    pub(crate) sync_profiles: plinth_config::sync::SyncProfiles,
+    /// Private workspace registry (`workspaces.json`: managed & in-place mounted workspaces).
+    pub(crate) workspaces: plinth_config::WorkspaceRegistry,
+}
+
 /// 暂存搜索前的页面，避免隐藏的详情页继续处理键盘事件。
 #[derive(Debug)]
 struct SearchOrigin {
@@ -748,7 +758,7 @@ impl App {
             sync_folders: &sync_folders,
             font_subpage,
             font_subpage_title,
-            theme_studio: theme_studio.map(|sub| (sub, &self.active_theme)),
+            theme_studio: theme_studio.map(|sub| (sub, &self.theme.active)),
             detail_subpage: self.detail_subpage_setting(),
             font_chain_len,
             font_catalog_indices: &font_catalog,
@@ -850,11 +860,12 @@ impl App {
     /// 返回当前设置页各功能模块的启用状态。
     pub(crate) fn settings_modules(&self) -> crate::layout::Modules {
         let has_options =
-            |kind| self.theme_preview.is_none() && self.active_theme.options.labels(kind).len() > 0;
+            |kind| self.theme.preview.is_none() && self.theme.active.options.labels(kind).len() > 0;
         let mut theme_groups = [None; 8];
-        if self.theme_preview.is_none() {
+        if self.theme.preview.is_none() {
             for (i, group) in self
-                .active_theme
+                .theme
+                .active
                 .options
                 .groups()
                 .iter()

@@ -153,7 +153,7 @@ impl App {
             return;
         };
         if !plinth_backend::fs::exists(&path)
-            && let Err(error) = self.sync_profiles.save_to(&path)
+            && let Err(error) = self.registries.sync_profiles.save_to(&path)
         {
             self.notify(
                 NoticeKind::Error,
@@ -198,7 +198,11 @@ impl App {
             return;
         };
         if self.editor.root() != Some(&guard.profile.folder)
-            || !self.sync_profiles.profiles.contains(&guard.profile)
+            || !self
+                .registries
+                .sync_profiles
+                .profiles
+                .contains(&guard.profile)
         {
             self.tasks.sync_guard = None;
             return;
@@ -237,7 +241,7 @@ impl App {
             return;
         }
 
-        let job = if let Some(profile) = self.sync_profiles.for_folder(&root).cloned() {
+        let job = if let Some(profile) = self.registries.sync_profiles.for_folder(&root).cloned() {
             if !profile.enabled {
                 self.notify(NoticeKind::Warning, t!("sync-disabled"));
                 return;
@@ -316,9 +320,9 @@ impl App {
             SyncOutcomeKind::Remote { result, .. } => {
                 // 部分成功后也可能发生错误，仍要核对已打开文档。
                 self.after_workspace_sync();
-                let Some(active) = active
-                    .filter(|g| self.sync_profiles.for_folder(&outcome.root) == Some(&g.profile))
-                else {
+                let Some(active) = active.filter(|g| {
+                    self.registries.sync_profiles.for_folder(&outcome.root) == Some(&g.profile)
+                }) else {
                     self.notify(NoticeKind::Warning, t!("sync-expired"));
                     return;
                 };
@@ -343,20 +347,20 @@ impl App {
             .duration_since(std::time::UNIX_EPOCH)
             .ok()
             .map(|d| d.as_secs());
-        let mut next = self.sync_profiles.clone();
+        let mut next = self.registries.sync_profiles.clone();
         next.upsert(profile);
         if let Some(path) = plinth_config::sync::sync_profiles_path() {
             // 设置页或另一窗口可能已修改同一文件，过期结果不得覆盖。
             let saved = plinth_config::files::write_atomic_bytes_if(
                 &path,
                 next.to_json().as_bytes(),
-                || plinth_config::sync::SyncProfiles::load() == self.sync_profiles,
+                || plinth_config::sync::SyncProfiles::load() == self.registries.sync_profiles,
             );
             if !matches!(saved, Ok(true)) {
                 return false;
             }
         }
-        self.sync_profiles = next;
+        self.registries.sync_profiles = next;
         true
     }
 
@@ -537,7 +541,7 @@ mod tests {
         let guard = app.begin_remote_sync(&profile);
         let mut latest = profile.clone();
         latest.enabled = false;
-        app.sync_profiles.upsert(latest.clone());
+        app.registries.sync_profiles.upsert(latest.clone());
         app.finish_sync_workspace(SyncOutcome {
             root: root.clone(),
             kind: SyncOutcomeKind::Remote {
@@ -545,7 +549,10 @@ mod tests {
                 result: Ok(SyncSummary::default()),
             },
         });
-        assert_eq!(app.sync_profiles.for_folder(&root), Some(&latest));
+        assert_eq!(
+            app.registries.sync_profiles.for_folder(&root),
+            Some(&latest)
+        );
     }
 
     #[cfg(any(unix, windows))]
@@ -564,7 +571,7 @@ mod tests {
         app.open_path(&note);
         app.config.auto_save = Some(plinth_config::AutoSave::Off);
         let profile = profile(&root);
-        app.sync_profiles.upsert(profile.clone());
+        app.registries.sync_profiles.upsert(profile.clone());
         let guard = app.begin_remote_sync(&profile).upgrade().unwrap();
         assert!(guard.allows(&alias));
         app.run(plinth_editor::Command::Insert("draft".into()));
@@ -586,7 +593,7 @@ mod tests {
         app.open_path(&note);
         app.config.auto_save = Some(plinth_config::AutoSave::Off);
         let profile = profile(&root);
-        app.sync_profiles.upsert(profile.clone());
+        app.registries.sync_profiles.upsert(profile.clone());
         let guard = app.begin_remote_sync(&profile);
         app.request_redraw();
         assert!(guard.upgrade().unwrap().allows(&note));
@@ -597,7 +604,7 @@ mod tests {
         assert!(!app.editor.active().unwrap().is_dirty());
         assert!(!guard.upgrade().unwrap().allows(&note));
         assert!(guard.upgrade().unwrap().allows(&root.join("other.md")));
-        app.sync_profiles.remove(&root);
+        app.registries.sync_profiles.remove(&root);
         app.request_redraw();
         assert!(guard.upgrade().is_none());
     }
@@ -609,7 +616,7 @@ mod tests {
         app.open_path(&root);
         let root = app.editor.root().unwrap().to_owned();
         let profile = profile(&root);
-        app.sync_profiles.upsert(profile.clone());
+        app.registries.sync_profiles.upsert(profile.clone());
         let guard = app.begin_remote_sync(&profile);
         app.open_path(&crate::app::snapshot::sample_folder("sync-new-root"));
         assert_ne!(app.editor.root(), Some(root.as_path()));
@@ -621,7 +628,10 @@ mod tests {
                 result: Ok(SyncSummary::default()),
             },
         });
-        assert_eq!(app.sync_profiles.for_folder(&root), Some(&profile));
+        assert_eq!(
+            app.registries.sync_profiles.for_folder(&root),
+            Some(&profile)
+        );
         assert_eq!(app.notice.text, previous);
     }
 
@@ -632,7 +642,7 @@ mod tests {
         app.open_path(&root);
         let root = app.editor.root().unwrap().to_path_buf();
         let profile = profile(&root);
-        app.sync_profiles.upsert(profile.clone());
+        app.registries.sync_profiles.upsert(profile.clone());
         let guard = app.begin_remote_sync(&profile);
         let summary = SyncSummary {
             downloaded: 1,
@@ -653,6 +663,9 @@ mod tests {
                 .as_deref()
                 .is_some_and(|s| s.contains("pending.md"))
         );
-        assert_eq!(app.sync_profiles.for_folder(&root), Some(&profile));
+        assert_eq!(
+            app.registries.sync_profiles.for_folder(&root),
+            Some(&profile)
+        );
     }
 }

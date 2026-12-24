@@ -476,7 +476,7 @@ fn markdown_hide_front_matter(app: &App, parsed: &plinth_preview::markdown::Mark
 fn build_layout_key(app: &App, area: Rect, input: LayoutKeyInput) -> Key {
     let p = &app.palette;
     Key {
-        theme_rev: app.theme_rev,
+        theme_rev: app.theme.rev,
         width: input.width,
         base: input.base,
         line_height: app.markdown_line_height(),

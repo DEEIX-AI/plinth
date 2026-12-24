@@ -27,7 +27,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 圆角边缘混有正在滚动的正文，只缓存完全不透明的内层。
     let inner = rect.inset(6.0, 6.0);
     let key = (
-        app.theme_rev,
+        app.theme.rev,
         app.font_rev,
         plinth_i18n::locale_rev(),
         monitor.revision,

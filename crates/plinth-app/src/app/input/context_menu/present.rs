@@ -352,13 +352,14 @@ impl App {
                     .map(|i| MenuEntry::Item(MenuCommand::ThemeBuiltin(i), true))
                     .collect();
                 entries.extend(
-                    self.themes
+                    self.theme
+                        .registry
                         .custom_entries(dark)
                         .map(|(index, _)| MenuEntry::Item(MenuCommand::ThemeCustom(index), true)),
                 );
                 entries
             }
-            MenuTarget::ThemeOption(kind, _) => (0..=self.active_theme.options.labels(*kind).len())
+            MenuTarget::ThemeOption(kind, _) => (0..=self.theme.active.options.labels(*kind).len())
                 .map(|index| MenuEntry::Item(MenuCommand::ThemeOption(*kind, index), true))
                 .collect(),
             MenuTarget::ThemeGroup(group, _) => (0..self.theme_group_choice_count(*group))
@@ -431,10 +432,10 @@ impl App {
                 .map(|i| MenuEntry::Item(MenuCommand::ExternalFileOpen(i), true))
                 .collect(),
             MenuTarget::NetworkProxy => menus::network_proxy_menu(),
-            MenuTarget::ExportPreset => (0..self.export_presets.presets.len())
+            MenuTarget::ExportPreset => (0..self.registries.export_presets.presets.len())
                 .map(|i| MenuEntry::Item(MenuCommand::ExportPreset(i), true))
                 .collect(),
-            MenuTarget::ExportSubpagePreset => (0..self.export_presets.presets.len())
+            MenuTarget::ExportSubpagePreset => (0..self.registries.export_presets.presets.len())
                 .map(|i| MenuEntry::Item(MenuCommand::ExportSubpagePreset(i), true))
                 .collect(),
             MenuTarget::DefaultShell => default_shell_menu(self.terminal.shells.len()),

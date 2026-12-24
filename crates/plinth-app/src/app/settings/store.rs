@@ -284,10 +284,10 @@ impl App {
         {
             self.clear_theme_preview();
         }
-        if choice != self.theme_choice {
+        if choice != self.theme.choice {
             let prev = THEME_CHOICES
                 .iter()
-                .position(|(c, _)| *c == self.theme_choice)
+                .position(|(c, _)| *c == self.theme.choice)
                 .unwrap_or(0);
             self.settings.segment_slide = self
                 .clock(crate::app::animation::VIEW_SLIDE)

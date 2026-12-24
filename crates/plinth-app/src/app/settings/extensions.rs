@@ -33,9 +33,9 @@ impl App {
             }
             self.extensions.deactivate();
             self.desktop_deactivate_extensions();
-            self.themes.set_extension_themes(Vec::new());
-            self.themes.set_style_overlays(Vec::new());
-            self.apply_theme(self.theme_choice);
+            self.theme.registry.set_extension_themes(Vec::new());
+            self.theme.registry.set_style_overlays(Vec::new());
+            self.apply_theme(self.theme.choice);
             plinth_i18n::clear_external_locale();
             crate::refresh_cjk_language();
             self.reinstall_keymap();
@@ -56,11 +56,13 @@ impl App {
         crate::refresh_cjk_language();
         self.desktop_close_revoked_plugin_tabs();
 
-        self.themes
+        self.theme
+            .registry
             .set_extension_themes(self.extensions.themes.clone());
-        self.themes
+        self.theme
+            .registry
             .set_style_overlays(self.extensions.style_overlays.clone());
-        self.apply_theme(self.theme_choice);
+        self.apply_theme(self.theme.choice);
 
         self.reinstall_keymap();
         plinth_preview::markdown::math::set_macros(self.extensions.tex_macros.clone());

@@ -328,7 +328,8 @@ fn draw_tree_entry(
     let pill = if notebook {
         (
             row.inset(TreeSelectionStyle::ROW_INSET, 1.0),
-            [app.active_theme
+            [app.theme
+                .active
                 .layout
                 .tree_radius
                 .map_or(TreeSelectionStyle::DEFAULT_RADIUS, f32::from); 4],
@@ -937,7 +938,7 @@ pub(super) fn tree_entry_color(app: &App, entry: &Entry, state: TreeEntryState) 
 
 fn draw_active_row(app: &App, frame: &mut Frame<'_>, row: Rect, clip: Rect) {
     let style = TreeSelectionStyle::resolve(
-        &app.active_theme.layout,
+        &app.theme.active.layout,
         app.theme_variant(),
         &app.palette,
         crate::view::workspace_sidebar_bg(app),

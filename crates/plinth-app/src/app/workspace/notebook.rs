@@ -144,7 +144,7 @@ impl App {
 
     /// 固定文件侧栏的绘制与点按共用同一块内收区域。浮层沿用原来的边界。
     pub(crate) fn sidebar_card(&self) -> Option<(Rect, f32)> {
-        let layout = self.active_theme.layout;
+        let layout = self.theme.active.layout;
         let (inset, radius) = match self.config.ui_sidebar_surface.unwrap_or_default() {
             plinth_config::SurfaceStyle::Flat => return None,
             plinth_config::SurfaceStyle::Card => {
@@ -460,7 +460,13 @@ impl App {
         };
         let mut unique = Vec::new();
         for path in std::iter::once(root)
-            .chain(self.workspaces.workspaces.iter().map(|w| w.path.as_path()))
+            .chain(
+                self.registries
+                    .workspaces
+                    .workspaces
+                    .iter()
+                    .map(|w| w.path.as_path()),
+            )
             .chain(self.state.notebook_workspaces.iter().map(PathBuf::as_path))
         {
             let buf = path.to_path_buf();
