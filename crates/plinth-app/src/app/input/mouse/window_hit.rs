@@ -94,7 +94,7 @@ impl App {
         client.extend(self.sidebar_tabs().iter().map(|(r, _)| *r));
         client.extend(self.hits.sidebar_header.rects());
         client.extend(self.hits.terminal.iter().map(|(r, _)| *r));
-        client.extend(self.hits.crumbs.iter().map(|(r, _)| *r));
+        client.extend(self.hits.crumbs.rects());
         client.extend(self.hits.top_bar.rects());
         client.extend(self.hits.notice.rects());
         client.extend(self.hits.conflict_card.rects());

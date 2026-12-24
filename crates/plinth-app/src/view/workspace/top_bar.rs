@@ -133,7 +133,7 @@ pub(super) fn draw_nav_breadcrumbs(
     row: Rect,
     segments: &[NavCrumb],
     style: BreadcrumbStyle,
-    crumb_hits: &mut Vec<(Rect, usize)>,
+    crumb_hits: &mut plinth_cpui::HitMap<usize>,
 ) -> f32 {
     if row.w <= 0.0 {
         return row.x;
@@ -180,7 +180,7 @@ pub(super) fn draw_nav_breadcrumbs(
                 frame.rect_clipped(pill, pair.background, RADIUS_ROW, row);
                 color = pair.foreground;
             }
-            crumb_hits.push((pill, crumb_idx));
+            crumb_hits.push(pill, crumb_idx);
         }
         x = ui_text(frame, app, x, row, &text, color, row);
         if !is_last && x + sep_w < row.right() {
@@ -1486,7 +1486,7 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
     let segments = writing_breadcrumb_items(app);
     let max_text_right = (area.right() - BUTTON - 8.0).max(text_x + 8.0);
     let row = Rect::new(text_x, area.y, (max_text_right - text_x).max(0.0), tab_h);
-    let mut crumb_hits = Vec::new();
+    let mut crumb_hits = plinth_cpui::HitMap::new();
     let x = draw_nav_breadcrumbs(
         app,
         frame,

@@ -118,7 +118,7 @@ fn plugin_symbol(name: &str) -> icons::UiIcon {
 /// Hits produced when drawing the secondary view header bar.
 pub(in crate::view) struct ViewHeaderHits {
     pub(in crate::view) top_bar: plinth_cpui::HitMap<crate::app::hits::TopBarHit>,
-    pub(in crate::view) crumbs: Vec<(Rect, usize)>,
+    pub(in crate::view) crumbs: plinth_cpui::HitMap<usize>,
 }
 
 /// 绘制编辑区上方的 Obsidian 风格二级导航条（`←` `→` · 相对路径面包屑 · `⋯`）。
@@ -135,7 +135,7 @@ pub(in crate::view) fn draw_view_header(
     let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
 
     let mut hist_hits = plinth_cpui::HitMap::new();
-    let mut crumb_hits = Vec::new();
+    let mut crumb_hits = plinth_cpui::HitMap::new();
     frame.with_opacity(dim, |frame| {
         hist_hits = super::top_bar::draw_history_buttons(app, frame, vh, vh.x + 12.0, front);
 

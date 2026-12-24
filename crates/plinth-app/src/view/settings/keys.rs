@@ -19,7 +19,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout
     let page = SettingsPage::Keys as u64;
     let shown = (keys.max_scroll() > 0.0).then_some(keys.list);
     let look = app.scrollbar_look(ScrollArea::Settings, page, app.settings.scroll, shown);
-    let mut parts = Vec::new();
+    let mut parts = plinth_cpui::HitMap::new();
     frame.within(keys.list, |frame| {
         draw_list(app, frame, &keys, look, &mut parts)
     });
@@ -90,7 +90,7 @@ fn draw_list(
     frame: &mut Frame<'_>,
     keys: &KeysLayout,
     look: ThumbLook,
-    parts: &mut Vec<(Rect, SettingsPart)>,
+    parts: &mut plinth_cpui::HitMap<SettingsPart>,
 ) {
     let p = &app.palette;
     let list = keys.list;
@@ -152,7 +152,7 @@ fn draw_list(
             frame.rect_clipped(dot, p.accent, 2.0, list);
 
             let reset = draw_reset_link(app, frame, top, capsule.x - 8.0, list);
-            parts.push((reset, SettingsPart::KeyReset(action)));
+            parts.push(reset, SettingsPart::KeyReset(action));
             left_limit = reset.x - 10.0;
         }
 
@@ -267,7 +267,7 @@ fn draw_capsule(
     capsule: Rect,
     state: CapsuleState<'_>,
     clip: Rect,
-    parts: &mut Vec<(Rect, SettingsPart)>,
+    parts: &mut plinth_cpui::HitMap<SettingsPart>,
 ) {
     let CapsuleState {
         row,
@@ -312,7 +312,7 @@ fn draw_capsule(
             }
             let icon_color = if clear_hovered { p.text } else { p.text_dim };
             icons::close(frame, center(clear), 6.5, icon_color, clip);
-            parts.push((clear, SettingsPart::KeyClear));
+            parts.push(clear, SettingsPart::KeyClear);
             Rect::new(
                 capsule.x + 6.0,
                 capsule.y,
@@ -374,7 +374,7 @@ fn draw_warning_bar(
     rect: Rect,
     edit: &crate::app::KeyEdit,
     clip: Rect,
-    parts: &mut Vec<(Rect, SettingsPart)>,
+    parts: &mut plinth_cpui::HitMap<SettingsPart>,
 ) {
     let p = &app.palette;
     let size = app.fonts.ui_small;
@@ -411,7 +411,7 @@ fn draw_warning_bar(
             },
             clip,
         );
-        parts.push((button, part));
+        parts.push(button, part);
         right = button.x - 8.0;
     }
 

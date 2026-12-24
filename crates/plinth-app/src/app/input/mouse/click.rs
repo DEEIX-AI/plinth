@@ -481,14 +481,7 @@ impl App {
                 match action {
                     crate::app::TreeRowAction::NewNote => self.start_new_entry(false),
                     crate::app::TreeRowAction::More => {
-                        if let Some(btn_rect) = self
-                            .hits
-                            .tree_row_actions
-                            .iter()
-                            .rev()
-                            .find(|&&(_, r, a)| r == row && a == action)
-                            .map(|&(rect, _, _)| rect)
-                        {
+                        if let Some(btn_rect) = self.hits.tree_row_actions.rect_of(&(row, action)) {
                             self.open_context_menu(
                                 crate::app::input::context_menu::MenuTarget::Tree(path),
                                 crate::app::input::context_menu::menu_below(btn_rect),

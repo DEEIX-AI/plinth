@@ -469,9 +469,8 @@ impl App {
                         } else {
                             self.hits
                                 .extensions_parts
-                                .iter()
-                                .find(|(_, p)| *p == SettingsPart::Plugin(action))
-                                .map_or((x, y), |(r, _)| (r.x, r.bottom() + 4.0))
+                                .rect_of(&SettingsPart::Plugin(action))
+                                .map_or((x, y), |r| (r.x, r.bottom() + 4.0))
                         };
                         self.open_context_menu(target, at);
                     }

@@ -92,7 +92,7 @@ pub struct Hits {
     /// 悬浮胶囊状态栏的外框矩形，用于悬停高亮与拦截穿透点击。
     pub(crate) status_capsules: Vec<Rect>,
     /// 状态栏路径中各段的可点击区域，以及段序号。
-    pub(crate) crumbs: Vec<(Rect, usize)>,
+    pub(crate) crumbs: plinth_cpui::HitMap<usize>,
     /// 顶栏声明式控件的命中表。
     pub(crate) top_bar: plinth_cpui::HitMap<TopBarHit>,
     /// 表单对话框标题栏关闭按钮与底部按钮组的声明式命中表。
@@ -102,8 +102,8 @@ pub struct Hits {
     /// 各项依次为所在行的下标、左右边界（逻辑像素）和目录路径。
     pub(crate) tree_segments: Vec<(usize, f32, f32, PathBuf)>,
     /// Quick action buttons (`+` / `…`) rendered on hovered directory rows.
-    pub(crate) tree_row_actions: Vec<(Rect, usize, TreeRowAction)>,
-    pub(crate) cloud_badges: Vec<(Rect, workspace::cloud::CloudStatus)>,
+    pub(crate) tree_row_actions: plinth_cpui::HitMap<(usize, TreeRowAction)>,
+    pub(crate) cloud_badges: plinth_cpui::HitMap<workspace::cloud::CloudStatus>,
     /// 选择面板本帧绘制的按钮区域，点击和悬停据此判定目标。
     pub(crate) picker_parts: Vec<(Rect, PickerPart)>,
     /// 各标签的位置，按绘制顺序排列。
@@ -171,9 +171,9 @@ pub struct Hits {
     pub(crate) pdf_tools: plinth_cpui::HitMap<crate::app::preview::pdf::PdfTool>,
     /// 当前帧「快捷键」页中绘制出的按钮、链接和键帽上的 ×；位置随文字宽度而定，悬停和点击用
     /// 这里的。
-    pub(crate) keys_parts: Vec<(Rect, crate::layout::SettingsPart)>,
+    pub(crate) keys_parts: plinth_cpui::HitMap<crate::layout::SettingsPart>,
     /// 当前帧「扩展 (Beta)」卡片页中绘制出的按钮与开关；悬停和点击用这里的。
-    pub(crate) extensions_parts: Vec<(Rect, crate::layout::SettingsPart)>,
+    pub(crate) extensions_parts: plinth_cpui::HitMap<crate::layout::SettingsPart>,
 }
 
 impl Hits {

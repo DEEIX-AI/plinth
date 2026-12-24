@@ -58,14 +58,8 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 None => return,
             },
             Hover::TreeRowAction(row, action) => {
-                match app
-                    .hits
-                    .tree_row_actions
-                    .iter()
-                    .rev()
-                    .find(|&&(_, r, a)| r == row && a == action)
-                {
-                    Some(&(button, _, _)) => {
+                match app.hits.tree_row_actions.rect_of(&(row, action)) {
+                    Some(button) => {
                         let label = match action {
                             crate::app::TreeRowAction::NewNote => {
                                 t!("workspace-tree-tool-new-file")
@@ -79,9 +73,10 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
             }
             Hover::CloudBadge(_) => {
                 let (x, y) = app.mouse();
-                let Some(&(badge, status)) =
-                    app.hits.cloud_badges.iter().find(|(r, _)| r.contains(x, y))
-                else {
+                let Some(badge) = app.hits.cloud_badges.hit_rect_at(x, y) else {
+                    return;
+                };
+                let Some(&status) = app.hits.cloud_badges.at(x, y) else {
                     return;
                 };
                 (badge, status.label().to_owned())

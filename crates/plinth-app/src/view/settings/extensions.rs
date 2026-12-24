@@ -256,7 +256,10 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         caret
     });
 
-    app.hits.extensions_parts = layout.parts;
+    app.hits.extensions_parts.clear();
+    for (rect, part) in layout.parts {
+        app.hits.extensions_parts.push(rect, part);
+    }
     caret
 }
 

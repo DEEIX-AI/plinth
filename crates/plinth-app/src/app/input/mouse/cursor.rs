@@ -86,12 +86,7 @@ impl App {
             Target::TreeDisclosure(row) => Hover::TreeRow(row),
             Target::TreeRowAction(row, action) => Hover::TreeRowAction(row, action),
             Target::Tree(row) => row.map_or(Hover::None, |row| {
-                if self
-                    .hits
-                    .cloud_badges
-                    .iter()
-                    .any(|(badge, _)| badge.contains(x, y))
-                {
+                if self.hits.cloud_badges.at(x, y).is_some() {
                     Hover::CloudBadge(row)
                 } else {
                     Hover::TreeRow(row)

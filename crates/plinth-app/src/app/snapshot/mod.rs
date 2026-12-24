@@ -573,10 +573,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::KeyClear
         | SettingsPart::KeyReset(_)
         | SettingsPart::KeySave
-        | SettingsPart::KeyCancel => {
-            let found = app.hits.keys_parts.iter().find(|(_, p)| *p == part);
-            found.expect("先绘制一帧").0
-        }
+        | SettingsPart::KeyCancel => app.hits.keys_parts.rect_of(&part).expect("先绘制一帧"),
     };
     (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
 }

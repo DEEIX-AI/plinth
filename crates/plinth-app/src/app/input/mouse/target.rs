@@ -59,10 +59,10 @@ impl App {
     fn folder_action_at(&self, x: f32, y: f32) -> Option<Target> {
         self.hits
             .tree_row_actions
-            .iter()
-            .rev()
-            .find(|(r, row, _)| r.contains(x, y) && self.folder_actions_visible(*row))
-            .map(|&(_, row, a)| Target::TreeRowAction(row, a))
+            .at(x, y)
+            .copied()
+            .filter(|&(row, _)| self.folder_actions_visible(row))
+            .map(|(row, a)| Target::TreeRowAction(row, a))
     }
 
     /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处最上层的可交互目标。
@@ -253,7 +253,7 @@ impl App {
             }
             return Target::Blocked;
         }
-        if let Some(index) = hit(&self.hits.crumbs, x, y) {
+        if let Some(&index) = self.hits.crumbs.at(x, y) {
             return Target::Crumb(index);
         }
         if l.view_header.contains(x, y) {

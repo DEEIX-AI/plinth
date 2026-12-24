@@ -173,7 +173,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     }
     // 横向滚动使缩进、图标和名称一起左移；底色的圆角矩形不动。
     let mut segments = Vec::new();
-    let mut row_actions = Vec::new();
+    let mut row_actions = plinth_cpui::HitMap::new();
 
     for v in layout.visible() {
         let (row, row_clip) = layout.row(v);
@@ -217,7 +217,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             draw_cloud_badge(app, frame, status, badge, row_clip);
             app.hits
                 .cloud_badges
-                .push((badge.intersect(row_clip), status));
+                .push(badge.intersect(row_clip), status);
         }
     }
 
@@ -246,7 +246,7 @@ fn draw_tree_entry(
     index: Option<usize>,
     (row, clip, open): (Rect, Rect, f32),
     segments: &mut Vec<(usize, f32, f32, PathBuf)>,
-    row_actions: &mut Vec<(Rect, usize, crate::app::TreeRowAction)>,
+    row_actions: &mut plinth_cpui::HitMap<(usize, crate::app::TreeRowAction)>,
 ) {
     let p = &app.palette;
     let tree = app.layout.tree;
@@ -667,7 +667,7 @@ fn draw_tree_row_actions(
     row_idx: usize,
     (row, clip, badge, label_x): (Rect, Rect, Option<Rect>, f32),
     flags: TreeEntryFlags,
-    row_actions: &mut Vec<(Rect, usize, crate::app::TreeRowAction)>,
+    row_actions: &mut plinth_cpui::HitMap<(usize, crate::app::TreeRowAction)>,
 ) {
     let p = &app.palette;
     let tree = app.layout.tree;
@@ -704,7 +704,7 @@ fn draw_tree_row_actions(
                 p.sidebar.row.hover.foreground
             };
             icons::ui(frame, icon, center(btn_rect), 13.0, icon_color, clip);
-            row_actions.push((btn_rect.intersect(clip), row_idx, action));
+            row_actions.push(btn_rect.intersect(clip), (row_idx, action));
         }
     }
 }
@@ -753,7 +753,7 @@ fn draw_sticky(
     frame: &mut Frame<'_>,
     rows: &[Entry],
     segments: &mut Vec<(usize, f32, f32, PathBuf)>,
-    row_actions: &mut Vec<(Rect, usize, crate::app::TreeRowAction)>,
+    row_actions: &mut plinth_cpui::HitMap<(usize, crate::app::TreeRowAction)>,
 ) {
     let sticky = app.tree_sticky();
     let Some(bottom) = sticky.iter().map(|s| s.rect.bottom()).reduce(f32::max) else {

@@ -971,10 +971,10 @@ pub(super) fn draw_crumbs(
     bar: Rect,
     path_width: f32,
     key_path: Option<&str>,
-) -> (f32, Vec<(Rect, usize)>) {
+) -> (f32, plinth_cpui::HitMap<usize>) {
     let p = &app.palette;
     let mut x = bar.x + 14.0;
-    let mut hits = Vec::new();
+    let mut hits = plinth_cpui::HitMap::new();
     let crumbs = app.crumbs();
     for (i, crumb) in crumbs.iter().enumerate() {
         let name = if crumbs.len() == 1 && crumb.path.is_some() {
@@ -1006,7 +1006,7 @@ pub(super) fn draw_crumbs(
                         active: app.overlays.menu_button == Some(MenuButton::Crumb(i)),
                     },
                 );
-                hits.push((pill, i));
+                hits.push(pill, i);
             }
         }
 

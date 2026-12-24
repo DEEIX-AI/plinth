@@ -23,13 +23,7 @@ fn folder_actions_do_not_replace_a_quick_click_on_the_name() {
         app.on_mouse_move(x, y);
         settle_hover(&mut app);
         paint(&mut app);
-        let rect = app
-            .hits
-            .tree_row_actions
-            .iter()
-            .find(|(_, i, a)| *i == row && *a == target)
-            .unwrap()
-            .0;
+        let rect = app.hits.tree_row_actions.rect_of(&(row, target)).unwrap();
         let pt = center(rect);
         let out = center(app.layout.editor);
         // 在下一帧前移出又进入。旧的命中矩形不能越过新一轮等待。

@@ -202,7 +202,10 @@ fn check_header(narrow: bool) {
     );
     assert_eq!(app.cloud_upload_issue(), None);
     assert_eq!(app.hits.cloud_badges.len(), 1);
-    assert_eq!(app.hits.cloud_badges[0].1, CloudStatus::OnlineOnly);
+    assert_eq!(
+        app.hits.cloud_badges.entries().next().map(|(_, &s)| s),
+        Some(CloudStatus::OnlineOnly)
+    );
     app.panels
         .tree
         .cloud
