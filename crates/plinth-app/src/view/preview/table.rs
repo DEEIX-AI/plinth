@@ -140,27 +140,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
         )
     };
 
-    // 可见的列：（列号，左边的横坐标，宽度）。
-    let columns: Vec<(usize, f32, f32)> = widths
-        .iter()
-        .enumerate()
-        .map(|(c, &w)| (c, body.x + edges[c] - sx, w))
-        .skip_while(|&(_, x, w)| x + w <= body.x)
-        .take_while(|&(_, x, _)| x < body.right())
-        .collect();
-    let (top, row) = (sy, f64::from(row_h));
-    let first = (top / row).floor() as usize;
-    let last = (((top + f64::from(body.h)) / row).ceil() as usize).min(sheet.row_count());
-    let visible = match (columns.first(), columns.last()) {
-        (Some(l), Some(r)) if first < last => Some(Area {
-            top: first,
-            left: l.0,
-            bottom: last - 1,
-            right: r.0,
-        }),
-        _ => None,
-    };
-    let merges: Vec<Area> = visible.map_or_else(Vec::new, |v| sheet.merges_overlapping(v));
+    let (columns, first, last, visible, merges) =
+        visible_table_slice(&widths, &edges, body, (sx, sy, row_h), sheet);
 
     // 选中的区域：底色（当前格除外）先铺上，文字画在上面。
     let selected = sheet.cover_merges(Area::spanning(selection.0, selection.1));
@@ -351,6 +332,43 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     {
         view.tab_scroll = tab_scroll;
     }
+}
+
+fn visible_table_slice(
+    widths: &[f32],
+    edges: &[f32],
+    body: Rect,
+    (sx, sy, row_h): (f32, f64, f32),
+    sheet: &Sheet,
+) -> (
+    Vec<(usize, f32, f32)>,
+    usize,
+    usize,
+    Option<Area>,
+    Vec<Area>,
+) {
+    // 可见的列：（列号，左边的横坐标，宽度）。
+    let columns: Vec<(usize, f32, f32)> = widths
+        .iter()
+        .enumerate()
+        .map(|(c, &w)| (c, body.x + edges[c] - sx, w))
+        .skip_while(|&(_, x, w)| x + w <= body.x)
+        .take_while(|&(_, x, _)| x < body.right())
+        .collect();
+    let (top, row) = (sy, f64::from(row_h));
+    let first = (top / row).floor() as usize;
+    let last = (((top + f64::from(body.h)) / row).ceil() as usize).min(sheet.row_count());
+    let visible = match (columns.first(), columns.last()) {
+        (Some(l), Some(r)) if first < last => Some(Area {
+            top: first,
+            left: l.0,
+            bottom: last - 1,
+            right: r.0,
+        }),
+        _ => None,
+    };
+    let merges = visible.map_or_else(Vec::new, |v| sheet.merges_overlapping(v));
+    (columns, first, last, visible, merges)
 }
 
 fn draw_bar_section(
