@@ -351,10 +351,6 @@ pub enum UserEvent {
     Workspace(WorkspaceEvent),
     /// Drag-and-drop, move, paste, and copy completion events.
     WorkspaceTransfer(WorkspaceTransferEvent),
-    /// 新启动的 `plinth` 进程交来要打开的目录、文件及其激活令牌（见 [`crate::instance`]）。
-    ///
-    /// 由应用层决定切换到哪个窗口或新建窗口，并经通道答复是否接收；该事件不会分发到窗口。
-    Launched(crate::instance::Launch, std::sync::mpsc::Sender<bool>),
     /// 终端子系统事件。
     Terminal(TerminalEvent),
     /// 后台已检查或重读被其他程序修改的文件。

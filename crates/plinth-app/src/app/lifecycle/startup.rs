@@ -312,23 +312,18 @@ impl App {
         // 其他平台：以 AppImage 运行或由安装包安装时由应用自行更新（`updates.rs`），
         // 结果同样交给应用层。
         self.sync_update_settings();
-        #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-        if let Some(proxy) = self
-            .link
-            .proxy
-            .as_ref()
-            .map(crate::plinth::WindowProxy::active)
-        {
-            let (found, state, tick) = (proxy.clone(), proxy.clone(), proxy);
+        #[cfg(not(target_os = "macos"))]
+        if let Some(proxy) = self.link.proxy.as_ref() {
+            let (found, state, tick) = (proxy.clone(), proxy.clone(), proxy.clone());
             crate::updates::start(
                 move |version| {
-                    let _ = found.send_event(UserEvent::Update(UpdateEvent::Found(version)));
+                    let _ = found.send_process(crate::plinth::ProcessEvent::UpdateFound(version));
                 },
                 move |update| {
-                    let _ = state.send_event(UserEvent::Update(UpdateEvent::State(update)));
+                    let _ = state.send_process(crate::plinth::ProcessEvent::UpdateState(update));
                 },
                 move || {
-                    let _ = tick.send_event(UserEvent::Update(UpdateEvent::Tick));
+                    let _ = tick.send_process(crate::plinth::ProcessEvent::UpdateTick);
                 },
             );
         }
@@ -383,13 +378,13 @@ impl App {
             let manual = proxy.clone();
             crate::macos::start_updates(
                 move |version| {
-                    let _ = found.send_event(UserEvent::Update(UpdateEvent::Found(version)));
+                    let _ = found.send_process(crate::plinth::ProcessEvent::UpdateFound(version));
                 },
                 move |update| {
-                    let _ = state.send_event(UserEvent::Update(UpdateEvent::State(update)));
+                    let _ = state.send_process(crate::plinth::ProcessEvent::UpdateState(update));
                 },
                 move || {
-                    let _ = tick.send_event(UserEvent::Update(UpdateEvent::Tick));
+                    let _ = tick.send_process(crate::plinth::ProcessEvent::UpdateTick);
                 },
                 move |version| {
                     let _ =

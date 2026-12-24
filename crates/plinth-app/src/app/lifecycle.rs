@@ -66,12 +66,6 @@ pub enum ShellEvent {
         allow(dead_code, reason = "called only on macOS")
     )]
     FolderItem(PathBuf),
-    /// Files or folders handed over by the OS (Dock drop, Open With, or `plinth://` URLs).
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    Opened(Vec<crate::cli::Target>),
     /// New Window was selected from the Dock or window menu.
     #[cfg_attr(
         not(target_os = "macos"),

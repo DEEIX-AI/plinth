@@ -508,10 +508,6 @@ impl App {
             #[cfg(target_os = "macos")]
             UserEvent::QuickLook(event) => self.handle_quick_look_event(event),
             UserEvent::Shell(event) => self.handle_shell_event(event),
-            // 应用层在将事件分发给窗口之前已处理。
-            UserEvent::Launched(_, answer) => {
-                let _ = answer.send(false);
-            }
             UserEvent::Update(event) => self.handle_update_event(event),
             #[cfg(target_os = "macos")]
             UserEvent::Install(event) => self.handle_install_event(event),
@@ -532,7 +528,6 @@ impl App {
             ShellEvent::QuitRequested => self.ask_quit(),
             ShellEvent::FolderItem(path) => self.open_path(&path),
             ShellEvent::NewWindow => self.new_window(None),
-            ShellEvent::Opened(_) => {}
             ShellEvent::Reopen => self.reopen_window(),
             ShellEvent::TrafficLightsMoved => {
                 self.place_traffic_lights();

@@ -46,24 +46,6 @@ pub enum UpdateEvent {
     /// macOS application menu requested a manual update check.
     #[cfg(target_os = "macos")]
     CheckForUpdates,
-    /// Background check found a newer version (`Some`) or cleared the status notice (`None`).
-    #[cfg_attr(
-        target_arch = "wasm32",
-        allow(dead_code, reason = "desktop-only; not called on wasm32")
-    )]
-    Found(Option<String>),
-    /// Scheduled automatic update check interval fired.
-    #[cfg_attr(
-        target_arch = "wasm32",
-        allow(dead_code, reason = "desktop-only; not called on wasm32")
-    )]
-    Tick,
-    /// In-app updater state changed.
-    #[cfg_attr(
-        target_arch = "wasm32",
-        allow(dead_code, reason = "desktop-only; not called on wasm32")
-    )]
-    State(crate::plinth::UpdateState),
     /// User confirmed switching the update channel.
     ConfirmChannel(plinth_config::UpdateChannel),
     /// macOS detected a release rollback that requires manual installation.
@@ -108,8 +90,6 @@ impl App {
                     ));
                 }
             }
-            // Handled at the application level before per-window dispatch.
-            UpdateEvent::Found(_) | UpdateEvent::Tick | UpdateEvent::State(_) => {}
         }
     }
 }

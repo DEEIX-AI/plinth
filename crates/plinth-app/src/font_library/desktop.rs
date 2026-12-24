@@ -145,8 +145,9 @@ pub(crate) fn import(path: std::path::PathBuf, proxy: crate::plinth::WindowProxy
         let result = storage::directory()
             .ok_or(Failure::Disk)
             .and_then(|root| imports::install(&root, &path));
-        let _ = proxy
-            .send_event(crate::app::SettingsEvent::FontTransfer(Change::Imported(result)).into());
+        let _ = proxy.send_process(crate::plinth::ProcessEvent::FontTransfer(Change::Imported(
+            result,
+        )));
     });
 }
 
@@ -159,7 +160,7 @@ impl Download {
     pub fn start(self, proxy: crate::plinth::WindowProxy) {
         plinth_editor::background::spawn_blocking(move || {
             self.run(storage::directory().as_deref(), |change| {
-                let _ = proxy.send_event(crate::app::SettingsEvent::FontTransfer(change).into());
+                let _ = proxy.send_process(crate::plinth::ProcessEvent::FontTransfer(change));
             });
         });
     }

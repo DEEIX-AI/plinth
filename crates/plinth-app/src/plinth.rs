@@ -51,13 +51,47 @@ pub enum Recipient {
     Active,
 }
 
-/// 送回事件循环的事件和它的收件窗口。
+/// Process-level events handled directly by [`Plinth`]; never routed to a single window.
 #[derive(Debug)]
-pub struct Envelope {
-    /// 交给哪个窗口。
-    pub to: Recipient,
-    /// 事件本身。
-    pub event: UserEvent,
+pub enum ProcessEvent {
+    /// Newly launched `plinth` process handed over launch targets and an ack channel.
+    Launched(crate::instance::Launch, std::sync::mpsc::Sender<bool>),
+    /// OS requested opening external files or directories (Finder / dock / file association).
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    Opened(Vec<crate::cli::Target>),
+    /// Background font library download, import, or removal finished.
+    #[cfg(not(target_arch = "wasm32"))]
+    FontTransfer(crate::font_library::Change),
+    /// Update check finished with an available version (or `None`).
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not constructed on wasm32")
+    )]
+    UpdateFound(Option<String>),
+    /// In-app updater transitioned to a new state.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not constructed on wasm32")
+    )]
+    UpdateState(UpdateState),
+    /// Periodic timer for automatic update checks fired.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not constructed on wasm32")
+    )]
+    UpdateTick,
+}
+
+/// 送回事件循环的事件及其目标（进程级或指定窗口）。
+#[derive(Debug)]
+pub enum Envelope {
+    /// Handled directly at the process level by [`Plinth`].
+    Process(ProcessEvent),
+    /// Routed to a target window ([`Recipient::Window`] or [`Recipient::Active`]).
+    Window { to: Recipient, event: UserEvent },
 }
 
 /// 一个窗口用的事件循环代理：发出的事件都带着收件窗口，用法和 `EventLoopProxy` 一样。
@@ -76,10 +110,29 @@ impl WindowProxy {
     ///
     /// 事件循环已经结束时返回 [`EventLoopClosed`]，里面是没送出去的事件。
     pub fn send_event(&self, event: UserEvent) -> Result<(), EventLoopClosed<UserEvent>> {
-        let envelope = Envelope { to: self.to, event };
+        let envelope = Envelope::Window { to: self.to, event };
+        self.inner.send_event(envelope).map_err(|err| match err.0 {
+            Envelope::Window { event, .. } => EventLoopClosed(event),
+            Envelope::Process(_) => unreachable!("sent a window envelope"),
+        })
+    }
+
+    /// Send a process-level event to [`Plinth`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventLoopClosed`] carrying the unsent event if the event loop has exited.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
+    )]
+    pub fn send_process(&self, event: ProcessEvent) -> Result<(), EventLoopClosed<ProcessEvent>> {
         self.inner
-            .send_event(envelope)
-            .map_err(|EventLoopClosed(envelope)| EventLoopClosed(envelope.event))
+            .send_event(Envelope::Process(event))
+            .map_err(|err| match err.0 {
+                Envelope::Process(event) => EventLoopClosed(event),
+                Envelope::Window { .. } => unreachable!("sent a process envelope"),
+            })
     }
 
     /// 同一个事件循环、交给当前窗口的代理：菜单栏、⌘Q、程序坞的回调用它。
@@ -487,11 +540,7 @@ impl Plinth {
             return;
         };
         let listener = Listener::bind_app(move |launch, answer| {
-            let event = UserEvent::Launched(launch, answer);
-            let _ = proxy.send_event(Envelope {
-                to: Recipient::Active,
-                event,
-            });
+            let _ = proxy.send_event(Envelope::Process(ProcessEvent::Launched(launch, answer)));
         });
         self.launches = listener.map(|listener| (listener, lock));
     }
