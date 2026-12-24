@@ -46,8 +46,8 @@ use plinth_render::{Color, Frame, Rect, Stroke, rounded_outline};
 use crate::node::{Node, custom, custom_measured, hstack, text};
 
 pub use button::{
-    Button, ButtonKind, ButtonSpec, IconButton, action_button, action_button_with, dialog_footer,
-    dialog_header, paint_button,
+    Button, ButtonKind, ButtonSpec, IconButton, action_button, dialog_footer, dialog_header,
+    paint_button,
 };
 pub use filter_pill::FilterPill;
 pub use list_item::ListItem;

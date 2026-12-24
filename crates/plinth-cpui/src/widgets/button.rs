@@ -401,29 +401,19 @@ pub fn action_button<'a, A>(
     kind: ButtonKind,
     action: A,
 ) -> Node<'a, A> {
-    action_button_with(theme, size, title, kind, true, None, action)
+    Button::new(title, action)
+        .variant(kind.into())
+        .px(14.0)
+        .build_sized(theme, theme.control_height, size)
 }
 
-/// 构造支持启用/禁用状态和可选固定宽度的圆角操作按钮。
-///
-/// 悬停与焦点环在渲染阶段自动解析，无需外部传入布尔标记。
-pub fn action_button_with<'a, A>(
-    theme: &Theme,
-    size: f32,
-    title: impl Into<Cow<'a, str>>,
-    kind: ButtonKind,
-    enabled: bool,
-    fixed_w: Option<f32>,
-    action: A,
-) -> Node<'a, A> {
-    let mut button = Button::new(title, action)
-        .variant(kind.into())
-        .disabled(!enabled)
-        .px(14.0);
-    if let Some(width) = fixed_w {
-        button = button.fixed_width(width);
-    }
-    button.build_sized(theme, theme.control_height, size)
+fn footer_button<'a, A>(theme: &Theme, size: f32, spec: ButtonSpec<'a, A>) -> Node<'a, A> {
+    Button::new(spec.label, spec.action)
+        .variant(spec.kind.into())
+        .disabled(!spec.enabled)
+        .px(14.0)
+        .fixed_width(theme.dialog_button_width)
+        .build_sized(theme, theme.control_height, size)
 }
 
 /// 构造对话框标准标题栏：左侧标题文字，右侧悬停自动高亮的关闭按钮。
@@ -487,24 +477,8 @@ pub fn dialog_footer<'a, A>(
         .gap(8.0)
         .flex_shrink(0.0)
         .items_center()
-        .child(action_button_with(
-            theme,
-            size,
-            cancel.label,
-            cancel.kind,
-            cancel.enabled,
-            Some(theme.dialog_button_width),
-            cancel.action,
-        ))
-        .child(action_button_with(
-            theme,
-            size,
-            confirm.label,
-            confirm.kind,
-            confirm.enabled,
-            Some(theme.dialog_button_width),
-            confirm.action,
-        ));
+        .child(footer_button(theme, size, cancel))
+        .child(footer_button(theme, size, confirm));
 
     hstack()
         .w_full()
