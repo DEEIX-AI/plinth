@@ -609,6 +609,7 @@ fn button_sized_with_focus(
 /// 开关控件的当前状态。
 pub(super) struct SwitchState {
     pub setting: Option<Setting>,
+    pub part: Option<SettingsPart>,
     pub on: bool,
     pub enabled: bool,
 }
@@ -623,6 +624,7 @@ pub(super) fn switch(
 ) -> plinth_cpui::HitMap<SettingsPart> {
     let SwitchState {
         setting,
+        part,
         on,
         enabled,
     } = state;
@@ -637,7 +639,7 @@ pub(super) fn switch(
     };
     let theme = app.palette.cpui_theme();
     let ctx = app.ui_ctx(theme);
-    let action = setting.map(SettingsPart::Switch);
+    let action = part.or_else(|| setting.map(SettingsPart::Switch));
     let node = Switch::new(on, action)
         .progress(t)
         .width(track.w)

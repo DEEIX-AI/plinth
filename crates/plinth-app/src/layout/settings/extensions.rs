@@ -52,17 +52,6 @@ pub(crate) struct ExtChip {
 }
 
 pub(crate) struct ExtActionButton {
-    #[cfg_attr(
-        not(all(
-            test,
-            unix,
-            any(feature = "resource-extensions", feature = "experimental-modules")
-        )),
-        allow(
-            dead_code,
-            reason = "called only when experimental-modules or resource-extensions is enabled"
-        )
-    )]
     pub(crate) part: SettingsPart,
     pub(crate) enabled: bool,
     pub(crate) rect: Rect,
@@ -81,7 +70,7 @@ pub(crate) struct ExtItemCard {
     pub(crate) desc_y: f32,
     pub(crate) desc_w: f32,
     pub(crate) footer_rect: Option<Rect>,
-    pub(crate) toggle: Option<(Rect, bool)>,
+    pub(crate) toggle: Option<(Rect, bool, SettingsPart)>,
     pub(crate) error: bool,
     pub(crate) divider: bool,
     pub(crate) preview: bool,
@@ -231,7 +220,11 @@ impl Page<'_> {
             lines,
             footer: None,
             footer_rect: None,
-            toggle: Some((toggle_rect, enabled)),
+            toggle: Some((
+                toggle_rect,
+                enabled,
+                SettingsPart::Switch(Setting::ExperimentalExtensions),
+            )),
             error: false,
             divider: y > top,
             preview: false,

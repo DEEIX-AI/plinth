@@ -1099,7 +1099,7 @@ fn catalog_keeps_installed_controls_in_place_when_switching_categories() {
     let inst = app.extensions_layout(header_layout.body);
     assert_eq!(inst.items.len(), 1);
     assert_eq!(inst.items[0].title, "Words");
-    let (switch, _) = inst.items[0].toggle.unwrap();
+    let (switch, _, _) = inst.items[0].toggle.unwrap();
     assert_eq!(
         switch.y + switch.h / 2.,
         inst.items[0].title_rect.y + inst.items[0].title_rect.h / 2.

@@ -140,7 +140,7 @@ impl Page<'_> {
             );
             self.layout.parts.push((rect, part));
             cursor_r = tx - GAP;
-            (rect, on)
+            (rect, on, part)
         });
 
         for (spec, w) in top_iter {

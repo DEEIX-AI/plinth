@@ -14,6 +14,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
     });
     let max_scroll = layout.max_scroll();
     let list_clip = layout.scroll_body;
+    let mut cpui_hits = plinth_cpui::HitMap::new();
     let p = &app.palette;
 
     // Scrollable list area (clipped beneath the sticky toolbar & category chips).
@@ -124,19 +125,19 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
             cursor_x = badge_rect.right();
         }
 
-        if let Some((track, on)) = row.toggle {
-            let mut map = widgets::switch(
+        if let Some((track, on, part)) = row.toggle {
+            cpui_hits.merge(widgets::switch(
                 app,
                 frame,
                 track,
                 widgets::SwitchState {
                     setting: None,
+                    part: Some(part),
                     on,
                     enabled: true,
                 },
                 list_clip,
-            );
-            map.clear();
+            ));
         }
 
         for (i, line) in row.lines.iter().enumerate() {
@@ -171,7 +172,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         }
     }
 
-    draw_actions(app, frame, &layout.buttons, list_clip);
+    draw_actions(app, frame, &layout.buttons, list_clip, &mut cpui_hits);
 
     let thumb = settings_thumb(list_clip, app.settings.scroll, max_scroll);
     let look = app.scrollbar_look(
@@ -264,6 +265,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
             app.hits.extensions_parts.push(clipped, part);
         }
     }
+    app.hits.extensions_parts.merge(cpui_hits);
     for &(rect, part) in layout.parts[..layout.pinned_parts_len].iter().rev() {
         let clipped = rect.intersect(layout.body);
         if clipped.w > 0.0 && clipped.h > 0.0 {
@@ -273,7 +275,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
     caret
 }
 
-fn draw_actions(app: &App, frame: &mut Frame<'_>, buttons: &[ExtActionButton], clip: Rect) {
+fn draw_actions(
+    app: &App,
+    frame: &mut Frame<'_>,
+    buttons: &[ExtActionButton],
+    clip: Rect,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) {
     for btn in buttons {
         let rect = btn.rect;
         match btn.kind {
@@ -318,7 +326,7 @@ fn draw_actions(app: &App, frame: &mut Frame<'_>, buttons: &[ExtActionButton], c
                 );
             }
             ExtButtonKind::Primary => {
-                let mut map = widgets::button_sized(
+                hits.merge(widgets::button_sized(
                     app,
                     frame,
                     rect,
@@ -327,14 +335,13 @@ fn draw_actions(app: &App, frame: &mut Frame<'_>, buttons: &[ExtActionButton], c
                         font_size: app.fonts.ui_small,
                         role: ButtonRole::Primary,
                         enabled: btn.enabled,
-                        action: None,
+                        action: Some(btn.part),
                     },
                     clip,
-                );
-                map.clear();
+                ));
             }
             ExtButtonKind::Normal => {
-                let mut map = widgets::button_sized(
+                hits.merge(widgets::button_sized(
                     app,
                     frame,
                     rect,
@@ -343,11 +350,10 @@ fn draw_actions(app: &App, frame: &mut Frame<'_>, buttons: &[ExtActionButton], c
                         font_size: app.fonts.ui_small,
                         role: ButtonRole::Normal,
                         enabled: btn.enabled,
-                        action: None,
+                        action: Some(btn.part),
                     },
                     clip,
-                );
-                map.clear();
+                ));
             }
         }
     }

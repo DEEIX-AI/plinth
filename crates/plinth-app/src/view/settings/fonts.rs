@@ -57,7 +57,8 @@ pub(super) fn draw(
         caret
     });
     if let Some(panel) = &sub.panel {
-        // Occlude underlying catalog buttons so clicks inside the filter popover fall through to panel.part_at.
+        // Keep only sample clear active behind the backdrop; clicks elsewhere outside the panel dismiss filters.
+        hits.retain(|p| matches!(p, SettingsPart::FontSampleClear));
         hits.push_occlude(panel.rect);
         frame.within(sub.body, |frame| {
             panel::draw(app, frame, sub, panel, &mut hits)

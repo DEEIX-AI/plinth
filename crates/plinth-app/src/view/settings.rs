@@ -436,7 +436,7 @@ fn draw_header(
     {
         let enabled = !app.plugin_transfer_active();
         if let Some(rect) = layout.ext_install {
-            let mut map = widgets::button_sized(
+            hits.merge(widgets::button_sized(
                 app,
                 frame,
                 rect,
@@ -445,11 +445,10 @@ fn draw_header(
                     font_size: app.fonts.ui_small,
                     role: ButtonRole::Normal,
                     enabled,
-                    action: None,
+                    action: Some(SettingsPart::Plugin(crate::layout::PluginAction::Install)),
                 },
                 header,
-            );
-            map.clear();
+            ));
         }
         if let Some(rect) = layout.ext_menu {
             let hovered = enabled && widgets::hovered_rect(app, rect, header, None);
@@ -816,7 +815,11 @@ fn draw_row(
         SettingControl::Command | SettingControl::Choice => {
             let text = app.settings_popup_label(row.setting);
             let enabled = true;
-            let part = Some(SettingsPart::Action(row.setting));
+            let part = Some(if row.setting.control() == SettingControl::Command {
+                SettingsPart::Field(row.setting)
+            } else {
+                SettingsPart::Action(row.setting)
+            });
             let map = if row.setting.opens_font_subpage() || row.setting.opens_detail_subpage() {
                 widgets::subpage_trigger(app, frame, row.control, &text, enabled, part, clip)
             } else {
@@ -844,6 +847,7 @@ fn draw_row(
                 row.control,
                 widgets::SwitchState {
                     setting: Some(row.setting),
+                    part: None,
                     on,
                     enabled: !app.setting_dimmed(row.setting)
                         && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit()),
