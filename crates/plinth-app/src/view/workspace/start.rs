@@ -161,7 +161,7 @@ fn draw_recent(
     out: &mut plinth_cpui::HitMap<StartAction>,
 ) {
     let p = &app.palette;
-    let expanded = app.start_recent_expanded();
+    let expanded = app.history.start_recent_expanded;
     let heading = Rect::new(x, y, w, SECTION_TITLE);
     let ink = if app.shell_hovered(heading, editor) {
         p.text_muted

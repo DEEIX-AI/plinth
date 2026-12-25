@@ -159,7 +159,6 @@ fn sample() -> State {
         )]),
         sidebar_outline: true,
         draft_sidebar_open: Some(false),
-        start_recent_collapsed: true,
         stay_outside_applications: true,
         panel_width: Some(360.0),
         quick_search_preview: true,
@@ -206,11 +205,6 @@ fn round_trips_through_json() {
     let true_draft = State::parse(r#"{"draftSidebarOpen": true}"#);
     assert_eq!(true_draft.draft_sidebar_open, Some(true));
     assert_eq!(State::default().draft_sidebar_open, None);
-    assert!(!State::default().start_recent_collapsed);
-    assert!(!State::default().to_json().contains("startRecentCollapsed"));
-    let collapsed_recent = State::parse(r#"{"startRecentCollapsed": true}"#);
-    assert!(collapsed_recent.start_recent_collapsed);
-    assert!(collapsed_recent.to_json().contains("startRecentCollapsed"));
 }
 
 #[test]

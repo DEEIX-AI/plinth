@@ -253,6 +253,7 @@ impl App {
                 save_all_drafts: Default::default(),
             },
             history: crate::app::workspace::History {
+                start_recent_expanded: false,
                 files: recent_files,
                 commands: Vec::new(),
                 closed: Vec::new(),
