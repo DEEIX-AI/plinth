@@ -1252,7 +1252,7 @@ impl Cx<'_, '_> {
                 } else {
                     let fence = fence.and_then(|f| u32::try_from(f).ok());
                     let diagram = (out.options.mermaid_enabled && lang == "mermaid")
-                        .then(|| self.diagram(text, fence, x, y, width, env, out))
+                        .then(|| self.diagram(text, fence, (x, y), width, env, out))
                         .flatten();
                     diagram.unwrap_or_else(|| self.code(lang, text, map, fence, x, y, width, out))
                 }
@@ -1928,6 +1928,11 @@ fn details_id(block: &Block) -> u64 {
 /// 判断 Mermaid 源码是否能被解析并绘制为受支持的图表。
 pub fn is_supported_mermaid(source: &str) -> bool {
     diagram::is_supported(source)
+}
+
+/// 返回 Mermaid 源码无法绘制时的本地化原因说明；可正常绘制时返回 `None`。
+pub fn mermaid_error_message(source: &str) -> Option<String> {
+    diagram::error_message(source)
 }
 
 pub(crate) use plinth_markdown::slug;

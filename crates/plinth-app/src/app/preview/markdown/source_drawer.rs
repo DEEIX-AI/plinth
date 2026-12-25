@@ -118,6 +118,8 @@ impl App {
             SourceButtonKind::Zoom => match btn.target.kind {
                 SourceBlockKind::Mermaid => {
                     if let Some(doc) = self.editor.active().map(|d| d.id) {
+                        self.panels.outline.dock_hovered = false;
+                        self.dismiss_outline_popover();
                         self.preview.markdown.diagram =
                             Some(DiagramView::mermaid(doc, btn.target.text));
                         self.request_redraw();

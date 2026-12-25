@@ -4,11 +4,16 @@
 
 use std::collections::HashMap;
 
-use super::{Dir, Group, MAX_EDGES, direction, label, unquote};
+use super::{Dir, Group, MAX_EDGES, MAX_NODES, ParseError, direction, label, unquote};
+
+/// 单个类图允许的最大成员总数（属性 + 方法）。
+const MAX_MEMBERS: usize = 1000;
 
 /// 类图。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Class {
+    /// YAML frontmatter 指定的标题。
+    pub title: Option<String>,
     /// 绘制方向，默认从上往下。
     pub dir: Dir,
     /// 类，按第一次出现的先后排列。
@@ -72,10 +77,11 @@ pub struct Relation {
     pub to_card: String,
 }
 
-/// 解析类图的正文；没有任何类或关系数超过上限时返回 `None`。
-pub(super) fn parse(lines: &[&str]) -> Option<Class> {
+/// 解析类图的正文；没有任何类或关系数超过上限时返回错误。
+pub(super) fn parse(lines: &[&str]) -> Result<Class, ParseError> {
     let mut b = Builder {
         class: Class {
+            title: None,
             dir: Dir::Down,
             classes: Vec::new(),
             relations: Vec::new(),
@@ -83,10 +89,18 @@ pub(super) fn parse(lines: &[&str]) -> Option<Class> {
         },
         ids: HashMap::new(),
         open: Vec::new(),
+        total_members: 0,
     };
     // 正在读取成员的类（`class A {` 之后、`}` 之前）。
     let mut body: Option<usize> = None;
     for &line in lines {
+        if b.class.classes.len() > MAX_NODES
+            || b.class.relations.len() > MAX_EDGES
+            || b.class.groups.len() > MAX_NODES
+            || b.total_members > MAX_MEMBERS
+        {
+            return Err(ParseError::LimitExceeded);
+        }
         if let Some(i) = body {
             if line == "}" {
                 body = None;
@@ -127,15 +141,22 @@ pub(super) fn parse(lines: &[&str]) -> Option<Class> {
             b.single_member(line);
         }
     }
-    if b.class.classes.is_empty() || b.class.relations.len() > MAX_EDGES {
-        return None;
+    if b.class.classes.len() > MAX_NODES
+        || b.class.relations.len() > MAX_EDGES
+        || b.class.groups.len() > MAX_NODES
+        || b.total_members > MAX_MEMBERS
+    {
+        return Err(ParseError::LimitExceeded);
+    }
+    if b.class.classes.is_empty() {
+        return Err(ParseError::InvalidSyntax);
     }
     for g in &mut b.class.groups {
         g.members.sort_unstable();
         g.members.dedup();
     }
     b.class.groups.retain(|g| !g.members.is_empty());
-    Some(b.class)
+    Ok(b.class)
 }
 
 struct Builder {
@@ -144,6 +165,8 @@ struct Builder {
     ids: HashMap<String, usize>,
     /// 尚未遇到 `}` 的 `namespace`，内容为 [`Class::groups`] 的序号。
     open: Vec<usize>,
+    /// 已解析的属性与方法总数。
+    total_members: usize,
 }
 
 impl Builder {
@@ -203,6 +226,7 @@ impl Builder {
         } else {
             class.attributes.push(text);
         }
+        self.total_members += 1;
     }
 
     /// `类名 : 成员` 这样单独一行声明的成员。

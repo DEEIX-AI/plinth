@@ -1,6 +1,6 @@
 //! 四象限图（`quadrantChart`）的解析：坐标轴标签、四个象限名称与点坐标。
 
-use super::label;
+use super::{MAX_NODES, ParseError, label, strip_kw};
 
 /// 四象限图上的一个数据点（`x`、`y` 夹取在 `0..=1`）。
 #[derive(Debug, Clone, PartialEq)]
@@ -32,8 +32,8 @@ pub struct Quadrant {
     pub points: Vec<QuadrantPoint>,
 }
 
-/// 解析四象限图正文；没有有效点或标签时返回 `None`。
-pub(super) fn parse(lines: &[&str]) -> Option<Quadrant> {
+/// 解析四象限图正文；没有有效点或标签或超出上限时返回错误。
+pub(super) fn parse(lines: &[&str]) -> Result<Quadrant, ParseError> {
     let mut q = Quadrant {
         title: None,
         x_left: String::new(),
@@ -63,19 +63,16 @@ pub(super) fn parse(lines: &[&str]) -> Option<Quadrant> {
             has_meta = true;
         } else if let Some(pt) = parse_point(line) {
             q.points.push(pt);
+            if q.points.len() > MAX_NODES {
+                return Err(ParseError::LimitExceeded);
+            }
         }
     }
 
-    (!q.points.is_empty() || has_meta).then_some(q)
-}
-
-fn strip_kw<'a>(line: &'a str, kw: &str) -> Option<&'a str> {
-    let rest = line.strip_prefix(kw)?;
-    if rest.is_empty() || rest.starts_with(char::is_whitespace) {
-        Some(rest.trim())
-    } else {
-        None
+    if q.points.is_empty() && !has_meta {
+        return Err(ParseError::InvalidSyntax);
     }
+    Ok(q)
 }
 
 fn parse_axis_pair(rest: &str) -> (String, String) {

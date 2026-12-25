@@ -1,6 +1,11 @@
 //! 雷达图（`radar-beta`）的解析：坐标轴、多条曲线与极坐标网格选项。
 
-use super::label;
+use super::{ParseError, label, strip_kw};
+
+/// 单个雷达图允许的最大维度轴数。
+const MAX_AXES: usize = 64;
+/// 单个雷达图允许的最大数据曲线数。
+const MAX_CURVES: usize = 32;
 
 /// 雷达图的一个维度轴。
 #[derive(Debug, Clone, PartialEq)]
@@ -43,8 +48,8 @@ pub struct Radar {
 
 type RawCurve = (String, Vec<(Option<String>, f64)>);
 
-/// 解析 `radar-beta`；轴少于 3 条或无曲线时返回 `None`。
-pub(super) fn parse(lines: &[&str]) -> Option<Radar> {
+/// 解析 `radar-beta`；轴少于 3 条、无曲线或超出上限时返回错误。
+pub(super) fn parse(lines: &[&str]) -> Result<Radar, ParseError> {
     let mut title = None;
     let mut axes: Vec<RadarAxis> = Vec::new();
     let mut raw_curves: Vec<RawCurve> = Vec::new();
@@ -64,11 +69,17 @@ pub(super) fn parse(lines: &[&str]) -> Option<Radar> {
         } else if let Some(rest) = strip_kw(line, "axis") {
             for item in split_top_level(rest) {
                 if let Some(ax) = parse_axis(&item) {
+                    if axes.len() >= MAX_AXES {
+                        return Err(ParseError::LimitExceeded);
+                    }
                     axes.push(ax);
                 }
             }
         } else if let Some(rest) = strip_kw(line, "curve") {
             if let Some(c) = parse_curve(rest) {
+                if raw_curves.len() >= MAX_CURVES {
+                    return Err(ParseError::LimitExceeded);
+                }
                 raw_curves.push(c);
             }
         } else if let Some(rest) = strip_kw(line, "min") {
@@ -95,7 +106,7 @@ pub(super) fn parse(lines: &[&str]) -> Option<Radar> {
     }
 
     if axes.len() < 3 || raw_curves.is_empty() {
-        return None;
+        return Err(ParseError::InvalidSyntax);
     }
 
     let curves: Vec<RadarCurve> = raw_curves
@@ -118,7 +129,7 @@ pub(super) fn parse(lines: &[&str]) -> Option<Radar> {
         })
         .collect();
 
-    Some(Radar {
+    Ok(Radar {
         title,
         axes,
         curves,
@@ -128,15 +139,6 @@ pub(super) fn parse(lines: &[&str]) -> Option<Radar> {
         circle,
         show_legend,
     })
-}
-
-fn strip_kw<'a>(line: &'a str, kw: &str) -> Option<&'a str> {
-    let rest = line.strip_prefix(kw)?;
-    if rest.is_empty() || rest.starts_with(char::is_whitespace) {
-        Some(rest.trim())
-    } else {
-        None
-    }
 }
 
 fn parse_axis(raw: &str) -> Option<RadarAxis> {

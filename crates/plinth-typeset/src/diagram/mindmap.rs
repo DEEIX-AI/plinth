@@ -102,9 +102,13 @@ impl Cx<'_, '_> {
             let mut top = -total / 2.0;
             let near = if is_left { -root.0 / 2.0 } else { root.0 / 2.0 };
             for &c in side.iter() {
-                place(
-                    c, near, top, is_left, s, &children, &extent, &depth, &mut spots,
-                );
+                let tree = PlaceTree {
+                    s,
+                    children: &children,
+                    extent: &extent,
+                    depth: &depth,
+                };
+                tree.place(c, near, top, is_left, &mut spots);
                 top += extent[c] + gap(1);
             }
         }
@@ -165,40 +169,40 @@ impl Cx<'_, '_> {
     }
 }
 
-/// 把以 `i` 为根的子树放在 `near`（左侧时为右边缘，右侧时为左边缘）外侧、上边缘为 `top` 的
-/// 一段里，节点在子树的高度范围内垂直居中。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
-fn place(
-    i: usize,
-    near: f32,
-    top: f32,
-    left: bool,
+/// 递归摆放思维导图子树时共享的只读树结构参数。
+struct PlaceTree<'a> {
     s: f32,
-    children: &[Vec<usize>],
-    extent: &[f32],
-    depth: &[usize],
-    spots: &mut [Spot],
-) {
-    let (w, h) = spots[i].size;
-    let x = if left {
-        near - s * LEVEL_GAP - w
-    } else {
-        near + s * LEVEL_GAP
-    };
-    spots[i].at = (x, top + (extent[i] - h) / 2.0);
-    spots[i].left = left;
-    let kids = &children[i];
-    let gap = if depth[i] == 0 { s } else { s * 0.5 };
-    let stacked =
-        kids.iter().map(|&c| extent[c]).sum::<f32>() + gap * kids.len().saturating_sub(1) as f32;
-    let mut y = top + (extent[i] - stacked) / 2.0;
-    let outer = if left { x } else { x + w };
-    for &c in kids {
-        place(c, outer, y, left, s, children, extent, depth, spots);
-        y += extent[c] + gap;
+    children: &'a [Vec<usize>],
+    extent: &'a [f32],
+    depth: &'a [usize],
+}
+
+impl PlaceTree<'_> {
+    /// 把以 `i` 为根的子树放在 `near`（左侧时为右边缘，右侧时为左边缘）外侧、上边缘为 `top` 的
+    /// 一段里，节点在子树的高度范围内垂直居中。
+    fn place(&self, i: usize, near: f32, top: f32, left: bool, spots: &mut [Spot]) {
+        let (w, h) = spots[i].size;
+        let x = if left {
+            near - self.s * LEVEL_GAP - w
+        } else {
+            near + self.s * LEVEL_GAP
+        };
+        spots[i].at = (x, top + (self.extent[i] - h) / 2.0);
+        spots[i].left = left;
+        let kids = &self.children[i];
+        let gap = if self.depth[i] == 0 {
+            self.s
+        } else {
+            self.s * 0.5
+        };
+        let stacked = kids.iter().map(|&c| self.extent[c]).sum::<f32>()
+            + gap * kids.len().saturating_sub(1) as f32;
+        let mut y = top + (self.extent[i] - stacked) / 2.0;
+        let outer = if left { x } else { x + w };
+        for &c in kids {
+            self.place(c, outer, y, left, spots);
+            y += self.extent[c] + gap;
+        }
     }
 }
 
