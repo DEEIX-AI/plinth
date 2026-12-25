@@ -6,6 +6,11 @@ on:
   pull_request:
     types: [opened, edited, synchronize, reopened, ready_for_review, labeled, unlabeled]
   workflow_dispatch:
+    inputs:
+      data_compat:
+        description: Run cross-version data compatibility checks.
+        type: boolean
+        default: false
   # Pushes to dev cancel each other, so a busy day can end without one complete run. The nightly
   # run checks the head of the default branch on every platform and counts as release evidence.
   schedule:
@@ -410,7 +415,8 @@ jobs:
     needs: changes
     if: >-
       needs.changes.outputs.code == 'true'
-      && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      && (github.event_name == 'schedule'
+          || (github.event_name == 'workflow_dispatch' && inputs.data_compat == true))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
