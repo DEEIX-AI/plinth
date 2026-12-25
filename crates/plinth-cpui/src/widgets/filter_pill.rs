@@ -39,7 +39,7 @@ impl<'a, A> FilterPill<'a, A> {
             height: None,
             max_width: None,
             px: 10.0,
-            gap: 6.0,
+            gap: super::space::SM,
             radius: None,
             text_size: None,
             selected: false,

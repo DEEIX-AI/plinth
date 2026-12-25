@@ -1135,3 +1135,33 @@ fn search_box_focus_ring_preserves_requested_height() {
         "focused SearchBox outer ring must stay within the requested 28px height"
     );
 }
+
+#[test]
+fn spacing_scale_is_strictly_monotonic_4px_grid() {
+    use plinth_cpui::space;
+    let ladder = [
+        space::HAIRLINE,
+        space::XS,
+        space::SM,
+        space::MD,
+        space::LG,
+        space::XL,
+        space::XXL,
+        space::SECTION,
+        space::GROUP,
+    ];
+    for pair in ladder.windows(2) {
+        assert!(pair[0] < pair[1], "spacing scale must increase strictly");
+    }
+    for v in [
+        space::XS,
+        space::MD,
+        space::LG,
+        space::XL,
+        space::XXL,
+        space::SECTION,
+        space::GROUP,
+    ] {
+        assert_eq!(v % 4.0, 0.0, "grid step {v} must be a multiple of 4px");
+    }
+}

@@ -135,8 +135,8 @@ impl<'a, A> Popover<'a, A> {
             width: None,
             min_width: None,
             max_width: None,
-            pad: 4.0,
-            gap: 2.0,
+            pad: super::space::XS,
+            gap: super::space::HAIRLINE,
             radius: None,
             children: Vec::new(),
         }

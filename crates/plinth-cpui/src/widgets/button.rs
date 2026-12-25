@@ -457,7 +457,7 @@ pub fn dialog_header<'a, A>(
         .pr(12.0)
         .items_center()
         .justify_between()
-        .gap(8.0)
+        .gap(super::space::MD)
         .child(
             text(title)
                 .min_w(0.0)
