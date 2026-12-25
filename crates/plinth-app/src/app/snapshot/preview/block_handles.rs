@@ -244,3 +244,183 @@ fn block_handle_width_stays_consistent_and_keeps_caret_safe_gap_across_widths() 
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn nested_three_level_list_drag_moves_subtree_and_resolves_shared_bottom_depth() {
+    let source = "- A\n  - B1\n    - C1\n  - B2\n- D\n";
+    let (mut app, dir) = live_doc("stage4-nested-3level-drag", source);
+    settle(&mut app);
+
+    let hits = app.preview.markdown.blocks.hits.clone();
+    assert_eq!(hits.len(), 5, "expected 5 list-item hits: {hits:?}");
+
+    // 1. 拖动 B1（携带子项 C1）到 B2 下方的第 1 层位置。
+    let b1 = &hits[1];
+    let b2 = &hits[3];
+    let (body_left, _) = app.preview.markdown.blocks.body_x.unwrap();
+    let list_indent =
+        plinth_typeset::base_list_indent(app.markdown_base_size(), &app.theme_variant().style);
+    let sx = b1.handle.x + b1.handle.w * 0.5;
+    let sy = b1.handle.y + b1.handle.h * 0.5;
+    let target_x_depth1 = body_left + list_indent;
+    let target_y = b2.rect.bottom() - 1.0;
+
+    hover_block_handle(&mut app, sx, sy);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(sx, sy + 12.0);
+    app.on_mouse_move(target_x_depth1, target_y);
+    paint(&mut app);
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+
+    assert_eq!(doc_text(&app), "- A\n  - B2\n  - B1\n    - C1\n- D\n");
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    // 2. 拖动 C1 到 B1/C1 共享底边，水平 x 靠近 body_left 时解析为 depth 1（提升到 B1 与 B2 之间）。
+    let hits = app.preview.markdown.blocks.hits.clone();
+    let c1 = &hits[2];
+    let sx = c1.handle.x + c1.handle.w * 0.5;
+    let sy = c1.handle.y + c1.handle.h * 0.5;
+    let shared_b1_c1_bottom = c1.rect.bottom();
+
+    hover_block_handle(&mut app, sx, sy);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(sx, sy + 10.0);
+    app.on_mouse_move(body_left, shared_b1_c1_bottom);
+    paint(&mut app);
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+
+    assert_eq!(doc_text(&app), "- A\n  - B1\n  - C1\n  - B2\n- D\n");
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    // 3. 拖动 C1 到 A/B2 共享底边，水平 x 靠近 body_left 时解析为 depth 0（提升为顶层项）。
+    let hits = app.preview.markdown.blocks.hits.clone();
+    let c1 = &hits[2];
+    let b2 = &hits[3];
+    let sx = c1.handle.x + c1.handle.w * 0.5;
+    let sy = c1.handle.y + c1.handle.h * 0.5;
+    let shared_a_b2_bottom = b2.rect.bottom();
+
+    hover_block_handle(&mut app, sx, sy);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(sx, sy + 10.0);
+    app.on_mouse_move(body_left, shared_a_b2_bottom);
+    paint(&mut app);
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+
+    assert_eq!(doc_text(&app), "- A\n  - B1\n  - B2\n- C1\n- D\n");
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn block_selection_batch_converts_lists_and_toggles_tasks_preserving_selection() {
+    use crate::keymap::Action;
+    let source = "Alpha\n\nBeta\n\nGamma\n";
+    let (mut app, dir) = live_doc("stage4-block-batch-convert", source);
+    settle(&mut app);
+
+    let hits = app.preview.markdown.blocks.hits.clone();
+    assert_eq!(hits.len(), 3);
+    let h0 = hits[0].handle;
+    let h2 = hits[2].handle;
+    let c0 = (h0.x + h0.w * 0.5, h0.y + h0.h * 0.5);
+    let c2 = (h2.x + h2.w * 0.5, h2.y + h2.h * 0.5);
+
+    hover_block_handle(&mut app, c0.0, c0.1);
+    super::click(&mut app, c0);
+    hover_block_handle(&mut app, c2.0, c2.1);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    super::click(&mut app, c2);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
+    paint(&mut app);
+    assert_eq!(app.active_block_selection().unwrap().ranges.len(), 3);
+
+    for (action, expected) in [
+        (Action::MarkdownBulletList, "- Alpha\n\n- Beta\n\n- Gamma\n"),
+        (
+            Action::MarkdownOrderedList,
+            "1. Alpha\n\n2. Beta\n\n3. Gamma\n",
+        ),
+        (
+            Action::MarkdownTaskList,
+            "- [ ] Alpha\n\n- [ ] Beta\n\n- [ ] Gamma\n",
+        ),
+        (
+            Action::MarkdownToggleTask,
+            "- [x] Alpha\n\n- [x] Beta\n\n- [x] Gamma\n",
+        ),
+    ] {
+        assert!(app.run_action(action));
+        settle(&mut app);
+        assert_eq!(doc_text(&app), expected, "action={action:?}");
+        assert_eq!(
+            app.active_block_selection()
+                .expect("block selection should stay active")
+                .ranges
+                .len(),
+            3,
+            "action={action:?}"
+        );
+    }
+
+    for _ in 0..4 {
+        app.run(plinth_editor::Command::Undo);
+    }
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn block_selection_tab_and_shift_tab_indent_and_outdent_selected_list_items() {
+    let source = "- a\n- b\n- c\n";
+    let (mut app, dir) = live_doc("stage4-block-tab-shift", source);
+    settle(&mut app);
+
+    let hits = app.preview.markdown.blocks.hits.clone();
+    assert_eq!(hits.len(), 3);
+    let h1 = hits[1].handle;
+    let h2 = hits[2].handle;
+    let c1 = (h1.x + h1.w * 0.5, h1.y + h1.h * 0.5);
+    let c2 = (h2.x + h2.w * 0.5, h2.y + h2.h * 0.5);
+
+    hover_block_handle(&mut app, c1.0, c1.1);
+    super::click(&mut app, c1);
+    hover_block_handle(&mut app, c2.0, c2.1);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    super::click(&mut app, c2);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
+    paint(&mut app);
+    assert_eq!(app.active_block_selection().unwrap().ranges.len(), 2);
+
+    let tab = Key::Named(NamedKey::Tab);
+    assert!(app.markdown_key(&tab, false));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "- a\n  - b\n  - c\n");
+    assert_eq!(app.active_block_selection().unwrap().ranges.len(), 2);
+
+    app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    assert!(app.markdown_key(&tab, false));
+    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "- a\n- b\n- c\n");
+    assert_eq!(app.active_block_selection().unwrap().ranges.len(), 2);
+
+    app.run(plinth_editor::Command::Undo);
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -473,16 +473,35 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return;
         };
+        let block_sel = if self.markdown_live() {
+            self.active_block_selection()
+        } else {
+            None
+        };
         let mut selected_lines = std::collections::BTreeSet::new();
         let last_line = rope.len_lines().saturating_sub(1);
-        for selection in std::iter::once(&doc.selection).chain(doc.extra_selections()) {
-            let from = rope.char_to_line(selection.from()).min(last_line);
-            let end = selection
-                .to()
-                .saturating_sub(usize::from(!selection.is_empty()));
-            let to = rope.char_to_line(end).min(last_line);
-            for line in from..=to {
-                selected_lines.insert(line);
+        if let Some(sel) = &block_sel {
+            for r in &sel.ranges {
+                let from = rope
+                    .byte_to_line(r.start.min(rope.len_bytes()))
+                    .min(last_line);
+                let to = rope
+                    .byte_to_line(r.end.saturating_sub(1).max(r.start).min(rope.len_bytes()))
+                    .min(last_line);
+                for line in from..=to {
+                    selected_lines.insert(line);
+                }
+            }
+        } else {
+            for selection in std::iter::once(&doc.selection).chain(doc.extra_selections()) {
+                let from = rope.char_to_line(selection.from()).min(last_line);
+                let end = selection
+                    .to()
+                    .saturating_sub(usize::from(!selection.is_empty()));
+                let to = rope.char_to_line(end).min(last_line);
+                for line in from..=to {
+                    selected_lines.insert(line);
+                }
             }
         }
         let mut candidates = Vec::new();
@@ -523,6 +542,16 @@ impl App {
             })
             .collect();
         self.apply_task_changes(changes);
+        if let Some(mut sel) = block_sel
+            && let Some(doc) = self.editor.active()
+            && doc.id == sel.doc
+        {
+            sel.revision = doc.revision;
+            self.preview.markdown.blocks.selection = Some(sel);
+            self.preview.markdown.session.overlays.activate(
+                plinth_richtext::overlay::ActiveOverlay::BlockSelection(doc.id),
+            );
+        }
     }
 
     /// 勾选只替换标记中的一个字符。事务的前后选区都属于用户，不能让撤销选中标记。

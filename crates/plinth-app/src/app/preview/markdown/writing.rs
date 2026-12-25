@@ -38,6 +38,9 @@ impl App {
 
     /// 把选中的各行（没有选区时是光标所在的一行）改成 `kind`。
     pub(in crate::app) fn markdown_paragraph(&mut self, kind: Kind) {
+        if self.markdown_live() && self.apply_paragraph_kind_to_block_selection(kind) {
+            return;
+        }
         self.run_writing_command(
             true,
             WritingCommand::ParagraphWithBullet {

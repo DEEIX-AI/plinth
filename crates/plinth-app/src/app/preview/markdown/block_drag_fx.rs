@@ -31,6 +31,17 @@ pub(crate) struct SectionDragVisual {
     pub(crate) heading_rect: Rect,
 }
 
+/// 块手柄拖拽步进时的布局几何参数。
+#[derive(Clone, Copy)]
+pub(crate) struct DragStepGeom {
+    pub doc_id: DocumentId,
+    pub revision: u64,
+    pub body_left: f32,
+    pub body_w: f32,
+    pub list_indent: f32,
+    pub animate: bool,
+}
+
 /// 1D 临界阻尼弹簧，用于左侧悬停手柄从零伸展与收回的归一化进度（0.0..=1.0）。
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HandleRevealSpring {
@@ -269,8 +280,14 @@ impl BlockDragFx {
         drag: Option<&BlockDrag>,
         hits: &[BlockHit],
         section_visual: Option<SectionDragVisual>,
-        (doc_id, revision, body_left, body_w, animate): (DocumentId, u64, f32, f32, bool),
+        geom: DragStepGeom,
     ) {
+        let DragStepGeom {
+            doc_id,
+            revision,
+            animate,
+            ..
+        } = geom;
         let now = Instant::now();
         let dt = self
             .last_tick
@@ -283,7 +300,7 @@ impl BlockDragFx {
             && drag.revision == revision
         {
             self.drop_glide = None;
-            self.step_active_drag(drag, hits, section_visual, (body_left, body_w), dt, animate);
+            self.step_active_drag(drag, hits, section_visual, geom, dt);
             self.last_tick = Some(now);
             return;
         }
@@ -329,10 +346,16 @@ impl BlockDragFx {
         drag: &BlockDrag,
         hits: &[BlockHit],
         section_visual: Option<SectionDragVisual>,
-        (body_left, body_w): (f32, f32),
+        geom: DragStepGeom,
         dt: f32,
-        animate: bool,
     ) {
+        let DragStepGeom {
+            body_left,
+            body_w,
+            list_indent,
+            animate,
+            ..
+        } = geom;
         let is_dragged = |r: &Range<usize>| {
             drag.ranges
                 .iter()
@@ -391,7 +414,7 @@ impl BlockDragFx {
 
         if let Some(slot) = &drag.drop {
             let insert_at = slot.target.insert_at;
-            let indent_x = (slot.indent_depth as f32 * 16.0).min(body_w * 0.35);
+            let indent_x = (slot.indent_depth as f32 * list_indent).min(body_w * 0.35);
             target_slot_x = body_left + indent_x;
             target_slot_w = (body_w - indent_x).max(20.0);
 
@@ -566,7 +589,15 @@ fn match_moved_units(
     }
     let Some(first_idx) = hits
         .iter()
-        .position(|h| h.unit.range.start <= moved_byte && moved_byte < h.unit.range.end)
+        .enumerate()
+        .filter(|(_, h)| h.unit.range.start <= moved_byte && moved_byte < h.unit.range.end)
+        .min_by_key(|(_, h)| {
+            (
+                usize::from(h.unit.range.start != moved_byte),
+                h.unit.range.len(),
+            )
+        })
+        .map(|(idx, _)| idx)
         .or_else(|| hits.iter().position(|h| h.unit.range.start >= moved_byte))
     else {
         return Vec::new();

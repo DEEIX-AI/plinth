@@ -625,7 +625,14 @@ pub(super) fn prepare(
         state.drag.as_ref(),
         &state.hits,
         section_visual,
-        (doc_id, doc_rev, body_left, body_w, animate),
+        crate::app::preview::markdown::block_drag_fx::DragStepGeom {
+            doc_id,
+            revision: doc_rev,
+            body_left,
+            body_w,
+            list_indent,
+            animate,
+        },
     );
     let dragging_now = state.drag.as_ref().is_some_and(|d| d.dragging);
     if state.handle_hover_ready() {
