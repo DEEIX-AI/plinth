@@ -193,6 +193,221 @@ pub(super) struct PrepareDragInput<'a> {
     pub live_selection: Option<(usize, usize)>,
 }
 
+struct HeadingFoldGeom {
+    area: Rect,
+    body_left: f32,
+    body_w: f32,
+    block_top: f32,
+    block_h: f32,
+    base: f32,
+    fallback_offset: f32,
+}
+
+fn build_heading_fold_hit(
+    block_index: usize,
+    lb: &plinth_typeset::LaidBlock,
+    geom: HeadingFoldGeom,
+    collapsed: bool,
+) -> HeadingFoldHit {
+    let HeadingFoldGeom {
+        area,
+        body_left,
+        body_w,
+        block_top,
+        block_h,
+        base,
+        fallback_offset,
+    } = geom;
+    let first_center_y = lb
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            Item::Text { baseline, size, .. } => Some(block_top + baseline - size * 0.36),
+            _ => None,
+        })
+        .unwrap_or(block_top + fallback_offset);
+    let mut max_bl = f32::NEG_INFINITY;
+    let mut ref_size = base;
+    for item in lb.items() {
+        if let Item::Text {
+            baseline,
+            size,
+            span: Some(_),
+            ..
+        } = item
+        {
+            let bl = block_top + baseline;
+            if bl > max_bl || ((bl - max_bl).abs() <= 0.01 && *size > ref_size) {
+                max_bl = bl;
+                ref_size = *size;
+            }
+        }
+    }
+    let (last_right, last_cy) = if max_bl.is_finite() {
+        let tol = (ref_size * 0.35).max(2.0);
+        let mut right = body_left;
+        for item in lb.items() {
+            if let Item::Text {
+                x,
+                baseline,
+                span: Some(span),
+                ..
+            } = item
+                && (block_top + baseline - max_bl).abs() <= tol
+            {
+                let w: f32 = span.advances.iter().sum();
+                right = right.max(body_left + x + w);
+            }
+        }
+        (right, max_bl - ref_size * 0.36)
+    } else {
+        (body_left + base * 4.0, first_center_y)
+    };
+    let (btn_w, btn_h) = if collapsed {
+        (FOLD_PILL_W, FOLD_PILL_H)
+    } else {
+        (FOLD_TOGGLE_SIZE, FOLD_TOGGLE_SIZE)
+    };
+    let px = (last_right + FOLD_TRAILING_GAP).min((area.right() - btn_w - 4.0).max(body_left));
+    let toggle_rect = Rect::new(px, last_cy - btn_h * 0.5, btn_w, btn_h);
+    let pill_rect = collapsed.then_some(toggle_rect);
+    let row_right = (body_left + body_w)
+        .max(toggle_rect.right() + 6.0)
+        .min(area.right());
+    let row_rect = Rect::new(
+        body_left - 4.0,
+        block_top,
+        (row_right - (body_left - 4.0)).max(20.0),
+        block_h,
+    );
+    HeadingFoldHit {
+        block_index,
+        row_rect,
+        toggle_rect,
+        pill_rect,
+        collapsed,
+    }
+}
+
+struct SectionDragGeom {
+    origin_y: f32,
+    body_left: f32,
+    body_w: f32,
+    base: f32,
+}
+
+fn compute_section_drag_visual(
+    drag: &crate::app::preview::markdown::block_ops::BlockDrag,
+    laid: &Laid,
+    motion: Option<&BlockMotion>,
+    geom: SectionDragGeom,
+) -> Option<SectionDragVisual> {
+    let sec = drag.heading_section.as_ref()?;
+    let heading_lb = laid.block_at(sec.heading_block)?;
+    let heading_top = geom.origin_y
+        + laid.top(sec.heading_block)
+        + motion.map_or(0.0, |m| m.offset(sec.heading_block));
+    let heading_h = heading_lb.height.max(geom.base * 1.4);
+    let mut last_vis = sec.heading_block;
+    for idx in (sec.heading_block..sec.end_block).rev() {
+        if !laid.is_block_hidden(idx) {
+            last_vis = idx;
+            break;
+        }
+    }
+    let last_lb = laid.block_at(last_vis)?;
+    let last_top = geom.origin_y + laid.top(last_vis) + motion.map_or(0.0, |m| m.offset(last_vis));
+    let total_height =
+        (last_top + last_lb.height.max(geom.base * 1.4) - heading_top).max(heading_h);
+    Some(SectionDragVisual {
+        total_height,
+        heading_rect: Rect::new(geom.body_left, heading_top, geom.body_w, heading_h),
+    })
+}
+
+struct DragUnderlayInput<'a> {
+    laid: &'a Laid,
+    motion: Option<&'a BlockMotion>,
+    area: Rect,
+    body_left: f32,
+    body_w: f32,
+    origin_y: f32,
+    base: f32,
+    sel_pad_y: f32,
+}
+
+fn draw_drag_underlay(
+    frame: &mut Frame<'_>,
+    palette: &Palette,
+    state: &crate::app::preview::markdown::block_ops::BlockUiState,
+    sel: Option<&crate::app::preview::markdown::block_ops::BlockSelection>,
+    input: DragUnderlayInput<'_>,
+) {
+    let dragging_now = state.drag.as_ref().is_some_and(|d| d.dragging);
+    // 1. 临时块选区柔和圆角底色（画在正文下方，不画外框和左竖条）。
+    if let Some(sel) = sel {
+        let tint = palette.accent.alpha(if palette.dark { 0.17 } else { 0.12 });
+        for hit in &state.hits {
+            let hidden_by_drag = dragging_now
+                && !state.fx.compact_section_drag
+                && state.drag.as_ref().is_some_and(|d| {
+                    d.ranges
+                        .iter()
+                        .any(|dr| dr.start <= hit.unit.range.start && hit.unit.range.end <= dr.end)
+                });
+            if sel.contains(&hit.unit.range) && !hidden_by_drag {
+                let r = hit.rect.inset(-6.0, -input.sel_pad_y);
+                frame.rect_clipped(r, tint, 6.0, input.area);
+            }
+        }
+    }
+
+    // 2. 拖拽进行中在正文下方绘制等高灰色占位槽（或长章节紧凑模式的源章节淡色底纹与竖条）。
+    if dragging_now {
+        if state.fx.compact_section_drag {
+            if let Some(drag) = &state.drag
+                && let Some(sec) = &drag.heading_section
+            {
+                let tint = palette
+                    .accent
+                    .alpha(if palette.dark { 0.08 } else { 0.055 });
+                let rail_color = palette.accent.alpha(if palette.dark { 0.55 } else { 0.45 });
+                let mut sec_y0 = f32::INFINITY;
+                let mut sec_y1 = f32::NEG_INFINITY;
+                for b in sec.heading_block..sec.end_block {
+                    if input.laid.is_block_hidden(b) {
+                        continue;
+                    }
+                    let Some(lb) = input.laid.block_at(b) else {
+                        continue;
+                    };
+                    let top = input.origin_y
+                        + input.laid.top(b)
+                        + input.motion.map_or(0.0, |m| m.offset(b));
+                    let bottom = top + lb.height.max(input.base * 1.4);
+                    sec_y0 = sec_y0.min(top);
+                    sec_y1 = sec_y1.max(bottom);
+                }
+                if sec_y0 < sec_y1 {
+                    let r = Rect::new(
+                        input.body_left - 6.0,
+                        sec_y0 - 2.0,
+                        input.body_w + 12.0,
+                        sec_y1 - sec_y0 + 4.0,
+                    );
+                    frame.rect_clipped(r, tint, 6.0, input.area);
+                    let rail = Rect::new(input.body_left - 6.0, sec_y0, 2.5, sec_y1 - sec_y0);
+                    frame.rect_clipped(rail, rail_color, 1.25, input.area);
+                }
+            }
+        } else if let Some(slot_rect) = state.fx.slot_rect() {
+            let slot_fill = palette.text.alpha(if palette.dark { 0.08 } else { 0.055 });
+            let slot_box = slot_rect.inset(-4.0, -2.0);
+            frame.rect_clipped(slot_box, slot_fill, 6.0, input.area);
+        }
+    }
+}
+
 /// 在块绘制之前收集块/列表项命中框、推进拖拽与归位弹簧，并在正文底层绘制等高灰色占位槽。
 pub(super) fn prepare(
     app: &mut App,
@@ -286,76 +501,20 @@ pub(super) fn prepare(
             && block_top + block_h >= area.y - 60.0
         {
             let collapsed = laid.is_block_hidden(b + 1);
-            let first_center_y = lb
-                .items()
-                .iter()
-                .find_map(|item| match item {
-                    Item::Text { baseline, size, .. } => Some(block_top + baseline - size * 0.36),
-                    _ => None,
-                })
-                .unwrap_or(block_top + fallback_offset);
-            let mut max_bl = f32::NEG_INFINITY;
-            let mut ref_size = base;
-            for item in lb.items() {
-                if let Item::Text {
-                    baseline,
-                    size,
-                    span: Some(_),
-                    ..
-                } = item
-                {
-                    let bl = block_top + baseline;
-                    if bl > max_bl || ((bl - max_bl).abs() <= 0.01 && *size > ref_size) {
-                        max_bl = bl;
-                        ref_size = *size;
-                    }
-                }
-            }
-            let (last_right, last_cy) = if max_bl.is_finite() {
-                let tol = (ref_size * 0.35).max(2.0);
-                let mut right = body_left;
-                for item in lb.items() {
-                    if let Item::Text {
-                        x,
-                        baseline,
-                        span: Some(span),
-                        ..
-                    } = item
-                        && (block_top + baseline - max_bl).abs() <= tol
-                    {
-                        let w: f32 = span.advances.iter().sum();
-                        right = right.max(body_left + x + w);
-                    }
-                }
-                (right, max_bl - ref_size * 0.36)
-            } else {
-                (body_left + base * 4.0, first_center_y)
-            };
-            let (btn_w, btn_h) = if collapsed {
-                (FOLD_PILL_W, FOLD_PILL_H)
-            } else {
-                (FOLD_TOGGLE_SIZE, FOLD_TOGGLE_SIZE)
-            };
-            let px =
-                (last_right + FOLD_TRAILING_GAP).min((area.right() - btn_w - 4.0).max(body_left));
-            let toggle_rect = Rect::new(px, last_cy - btn_h * 0.5, btn_w, btn_h);
-            let pill_rect = collapsed.then_some(toggle_rect);
-            let row_right = (body_left + body_w)
-                .max(toggle_rect.right() + 6.0)
-                .min(area.right());
-            let row_rect = Rect::new(
-                body_left - 4.0,
-                block_top,
-                (row_right - (body_left - 4.0)).max(20.0),
-                block_h,
-            );
-            fold_hits.push(HeadingFoldHit {
-                block_index: b,
-                row_rect,
-                toggle_rect,
-                pill_rect,
+            fold_hits.push(build_heading_fold_hit(
+                b,
+                lb,
+                HeadingFoldGeom {
+                    area,
+                    body_left,
+                    body_w,
+                    block_top,
+                    block_h,
+                    base,
+                    fallback_offset,
+                },
                 collapsed,
-            });
+            ));
         }
 
         if !is_live {
@@ -458,28 +617,17 @@ pub(super) fn prepare(
         .as_ref()
         .filter(|d| d.dragging && d.section_mode)
         .and_then(|d| {
-            let sec = d.heading_section.as_ref()?;
-            let heading_lb = laid.block_at(sec.heading_block)?;
-            let heading_top = origin_y
-                + laid.top(sec.heading_block)
-                + motion.map_or(0.0, |m| m.offset(sec.heading_block));
-            let heading_h = heading_lb.height.max(base * 1.4);
-            let mut last_vis = sec.heading_block;
-            for idx in (sec.heading_block..sec.end_block).rev() {
-                if !laid.is_block_hidden(idx) {
-                    last_vis = idx;
-                    break;
-                }
-            }
-            let last_lb = laid.block_at(last_vis)?;
-            let last_top =
-                origin_y + laid.top(last_vis) + motion.map_or(0.0, |m| m.offset(last_vis));
-            let total_height =
-                (last_top + last_lb.height.max(base * 1.4) - heading_top).max(heading_h);
-            Some(SectionDragVisual {
-                total_height,
-                heading_rect: Rect::new(body_left, heading_top, body_w, heading_h),
-            })
+            compute_section_drag_visual(
+                d,
+                laid,
+                motion,
+                SectionDragGeom {
+                    origin_y,
+                    body_left,
+                    body_w,
+                    base,
+                },
+            )
         });
     app.preview.markdown.heading_fold_hits = fold_hits;
     let state = &mut app.preview.markdown.blocks;
@@ -506,66 +654,22 @@ pub(super) fn prepare(
             animate,
         },
     );
-    // 1. 临时块选区柔和圆角底色（画在正文下方，不画外框和左竖条）。
-    if let Some(sel) = &sel {
-        let tint = palette.accent.alpha(if palette.dark { 0.17 } else { 0.12 });
-        for hit in &state.hits {
-            let hidden_by_drag = dragging_now
-                && !state.fx.compact_section_drag
-                && state.drag.as_ref().is_some_and(|d| {
-                    d.ranges
-                        .iter()
-                        .any(|dr| dr.start <= hit.unit.range.start && hit.unit.range.end <= dr.end)
-                });
-            if sel.contains(&hit.unit.range) && !hidden_by_drag {
-                let r = hit.rect.inset(-6.0, -sel_pad_y);
-                frame.rect_clipped(r, tint, 6.0, area);
-            }
-        }
-    }
-
-    // 2. 拖拽进行中在正文下方绘制等高灰色占位槽（或长章节紧凑模式的源章节淡色底纹与竖条）。
-    if dragging_now {
-        if state.fx.compact_section_drag {
-            if let Some(drag) = &state.drag
-                && let Some(sec) = &drag.heading_section
-            {
-                let tint = palette
-                    .accent
-                    .alpha(if palette.dark { 0.08 } else { 0.055 });
-                let rail_color = palette.accent.alpha(if palette.dark { 0.55 } else { 0.45 });
-                let mut sec_y0 = f32::INFINITY;
-                let mut sec_y1 = f32::NEG_INFINITY;
-                for b in sec.heading_block..sec.end_block {
-                    if laid.is_block_hidden(b) {
-                        continue;
-                    }
-                    let Some(lb) = laid.block_at(b) else {
-                        continue;
-                    };
-                    let top = origin_y + laid.top(b) + motion.map_or(0.0, |m| m.offset(b));
-                    let bottom = top + lb.height.max(base * 1.4);
-                    sec_y0 = sec_y0.min(top);
-                    sec_y1 = sec_y1.max(bottom);
-                }
-                if sec_y0 < sec_y1 {
-                    let r = Rect::new(
-                        body_left - 6.0,
-                        sec_y0 - 2.0,
-                        body_w + 12.0,
-                        sec_y1 - sec_y0 + 4.0,
-                    );
-                    frame.rect_clipped(r, tint, 6.0, area);
-                    let rail = Rect::new(body_left - 6.0, sec_y0, 2.5, sec_y1 - sec_y0);
-                    frame.rect_clipped(rail, rail_color, 1.25, area);
-                }
-            }
-        } else if let Some(slot_rect) = state.fx.slot_rect() {
-            let slot_fill = palette.text.alpha(if palette.dark { 0.08 } else { 0.055 });
-            let slot_box = slot_rect.inset(-4.0, -2.0);
-            frame.rect_clipped(slot_box, slot_fill, 6.0, area);
-        }
-    }
+    draw_drag_underlay(
+        frame,
+        &palette,
+        state,
+        sel.as_ref(),
+        DragUnderlayInput {
+            laid,
+            motion,
+            area,
+            body_left,
+            body_w,
+            origin_y,
+            base,
+            sel_pad_y,
+        },
+    );
 
     let mut paint_units = Vec::new();
     let mut any_effect = false;

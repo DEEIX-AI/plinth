@@ -56,6 +56,34 @@ fn compute_near(
     }
 }
 
+struct LayoutContext<'a> {
+    colors: plinth_typeset::Colors,
+    style: &'a plinth_theme::TypesetStyle,
+    preedit: &'a str,
+    base_embeds_rev: u64,
+    hidden_blocks_rev: u64,
+}
+
+impl<'a> LayoutContext<'a> {
+    fn args<T: plinth_typeset::BaseEmbedResolver + 'a>(
+        &self,
+        properties: Option<plinth_preview::markdown::Block>,
+        base_embeds: Option<&'a T>,
+        hidden_blocks: &'a [bool],
+    ) -> LayoutInputArgs<'a> {
+        LayoutInputArgs {
+            colors: self.colors,
+            style: self.style,
+            preedit: self.preedit,
+            properties,
+            base_embeds: base_embeds.map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
+            base_embeds_rev: self.base_embeds_rev,
+            hidden_blocks,
+            hidden_blocks_rev: self.hidden_blocks_rev,
+        }
+    }
+}
+
 struct LayoutInputArgs<'a> {
     colors: plinth_typeset::Colors,
     style: &'a plinth_theme::TypesetStyle,
@@ -229,18 +257,14 @@ pub(super) fn resolve_layout(
             }
             let wanted_images = with_layout_input(
                 app,
-                LayoutInputArgs {
+                LayoutContext {
                     colors,
                     style: &style,
                     preedit: &preedit,
-                    properties,
-                    base_embeds: base_resolver
-                        .as_ref()
-                        .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
                     base_embeds_rev,
-                    hidden_blocks: &[],
                     hidden_blocks_rev,
-                },
+                }
+                .args(properties, base_resolver.as_ref(), &[]),
                 |input| laid.refresh_near(input, frame, parsed, live.as_ref(), near),
             );
             request_wanted_images(app, wanted_images);
@@ -292,6 +316,13 @@ pub(super) fn resolve_layout(
             let properties = markdown_properties_panel(app, parsed, hide_front_matter);
             let preedit = app.preedit_at(Focus::Editor).to_owned();
             let hidden_blocks = app.active_hidden_blocks(parsed);
+            let ctx = LayoutContext {
+                colors,
+                style: &style,
+                preedit: &preedit,
+                base_embeds_rev,
+                hidden_blocks_rev,
+            };
             let mut old = old;
             let patch_eligible = before.is_none()
                 && !slide
@@ -311,18 +342,7 @@ pub(super) fn resolve_layout(
                 let mut candidate = old.take().unwrap();
                 let result = with_layout_input(
                     app,
-                    LayoutInputArgs {
-                        colors,
-                        style: &style,
-                        preedit: &preedit,
-                        properties: None,
-                        base_embeds: base_resolver
-                            .as_ref()
-                            .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
-                        base_embeds_rev,
-                        hidden_blocks: &hidden_blocks,
-                        hidden_blocks_rev,
-                    },
+                    ctx.args(None, base_resolver.as_ref(), &hidden_blocks),
                     |input| {
                         candidate.patch_edited(
                             input,
@@ -376,18 +396,7 @@ pub(super) fn resolve_layout(
                     let fresh = reuse.take().unwrap_or_default();
                     let (laid, wanted_images) = with_layout_input(
                         app,
-                        LayoutInputArgs {
-                            colors,
-                            style: &style,
-                            preedit: &preedit,
-                            properties: properties.clone(),
-                            base_embeds: base_resolver
-                                .as_ref()
-                                .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
-                            base_embeds_rev,
-                            hidden_blocks: &hidden_blocks,
-                            hidden_blocks_rev,
-                        },
+                        ctx.args(properties.clone(), base_resolver.as_ref(), &hidden_blocks),
                         |input| {
                             Laid::build(
                                 input,
