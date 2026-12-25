@@ -26,6 +26,7 @@ use winit::window::CursorIcon;
 use plinth_core::{Lines, Selection, movement};
 use plinth_render::Renderer;
 
+use crate::app::settings::FontSizeTarget;
 use crate::app::{
     App, Click, DOUBLE_CLICK, DividerDrag, Drag, EditorDrag, Focus, Hover, MarkdownDrag,
     PreviewDrag, SettingsDrag, TreeDrag, WindowControl, resize_cursor,
@@ -258,9 +259,11 @@ impl App {
         let wheel = move |app: &mut App| {
             if !app.wheel_json(delta) && !app.wheel_zoom(delta, fresh) {
                 app.scroll_by_wheel(delta, true);
-                if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                    app.scroll.wheel.release_gesture();
-                }
+            }
+            if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                app.scroll.wheel.zooming = false;
+                app.scroll.wheel.zoom = 0.0;
+                app.scroll.wheel.release_gesture();
             }
         };
         // 在前台以外的窗格上滚动：滚动或缩放那个窗格，前台不变。
@@ -277,22 +280,61 @@ impl App {
         }
     }
 
-    /// 只按住主修饰键滚动时，调整鼠标所在的编辑区或终端的字号，或缩放 PDF、图片，
-    /// 返回事件是否已处理。
+    /// 只按住主修饰键滚动时，调整鼠标所在的源码编辑区、Markdown 实时排版/预览或终端的
+    /// 字号，或缩放 PDF、图片，返回事件是否已处理。
     ///
     /// 触控板的一次手势是否调整字号在手势开始时确定：滚动途中按下修饰键仍是滚动，调整途中
     /// 松开修饰键后余下的滚动量丢弃。每个事件至多调整一档。`fresh` 表示触控板开始了新的手势。
     fn wheel_zoom(&mut self, delta: MouseScrollDelta, fresh: bool) -> bool {
+        let (x, y) = self.pointer.mouse;
+        if self.settings.open
+            || self.overlays.alert.is_some()
+            || self.overlays.form_dialog.is_some()
+            || self.popup().is_some()
+            || self
+                .preview
+                .markdown
+                .diagram
+                .as_ref()
+                .is_some_and(|view| view.area.contains(x, y))
+        {
+            self.scroll.wheel.zoom = 0.0;
+            self.scroll.wheel.zooming = false;
+            return false;
+        }
         let keys = self.pointer.modifiers;
         let held = self.command_held()
             && keys.control_key() != keys.super_key()
             && !keys.shift_key()
             && !keys.alt_key();
-        let zoomed = match self.target_at(self.pointer.mouse.0, self.pointer.mouse.1) {
+        let zoomed = match self.target_at(x, y) {
             Target::Editor if self.on_pdf_body() => Some(Zoomed::Pdf),
             Target::Picture => Some(Zoomed::Picture),
-            Target::Editor | Target::Gutter => Some(Zoomed::Editor),
-            Target::Terminal | Target::TerminalBlock(_) => Some(Zoomed::Terminal),
+            Target::MarkdownText(_)
+            | Target::MarkdownLink(_)
+            | Target::MarkdownImage(_)
+            | Target::RemoteImage(_)
+            | Target::HeadingFold(_)
+            | Target::BlockHandle(_)
+            | Target::TableColResize(_, _)
+            | Target::SourceButton(_)
+            | Target::Scrollbar(Scrollbar::Markdown, _) => Some(Zoomed::Markdown),
+            Target::Editor
+                if self
+                    .markdown_shown_area()
+                    .is_some_and(|area| area.contains(x, y)) =>
+            {
+                Some(Zoomed::Markdown)
+            }
+            Target::Editor
+            | Target::Gutter
+            | Target::Sticky(_)
+            | Target::Folded(_)
+            | Target::LongLine(_)
+            | Target::Scrollbar(Scrollbar::Editor, _) => Some(Zoomed::Editor),
+            Target::Terminal
+            | Target::TerminalBlock(_)
+            | Target::Scrollbar(Scrollbar::Terminal, _) => Some(Zoomed::Terminal),
             _ => None,
         };
         let amount = match delta {
@@ -301,8 +343,10 @@ impl App {
                     self.scroll.wheel.zoom = 0.0;
                     return false;
                 }
-                // macOS 按滚动速度给出不足一格的量，每个事件按一格计。
-                if cfg!(target_os = "macos") {
+                // macOS 按滚动速度给出不足一格的量，每个事件按一格计；横向滚轮（y == 0）忽略。
+                if y == 0.0 {
+                    0.0
+                } else if cfg!(target_os = "macos") {
                     y.signum()
                 } else {
                     y
@@ -338,17 +382,17 @@ impl App {
             match zoomed {
                 Zoomed::Pdf => drop(self.zoom_pdf(Some(up), Some(self.pointer.mouse))),
                 Zoomed::Picture => drop(self.zoom_picture(Some(up), Some(self.pointer.mouse))),
-                Zoomed::Editor | Zoomed::Terminal => {}
-            }
-            if matches!(zoomed, Zoomed::Pdf | Zoomed::Picture) {
-                return true;
-            }
-            // 调整字号会把光标滚入视野；这里保持编辑区顶部的行不变。
-            let top = self.editor.active().map(|doc| doc.scroll_line);
-            self.step_font_size_in(zoomed == Zoomed::Terminal, Some(up));
-            if let Some(top) = top {
-                self.set_active_scroll(top);
-                self.clamp_scroll();
+                Zoomed::Markdown => self.step_font_size_in(FontSizeTarget::Markdown, Some(up)),
+                Zoomed::Terminal => self.step_font_size_in(FontSizeTarget::Terminal, Some(up)),
+                Zoomed::Editor => {
+                    // 调整字号会把光标滚入视野；这里保持编辑区顶部的行不变。
+                    let top = self.editor.active().map(|doc| doc.scroll_line);
+                    self.step_font_size_in(FontSizeTarget::Editor, Some(up));
+                    if let Some(top) = top {
+                        self.set_active_scroll(top);
+                        self.clamp_scroll();
+                    }
+                }
             }
         }
         true
@@ -424,6 +468,7 @@ impl App {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Zoomed {
     Editor,
+    Markdown,
     Terminal,
     Pdf,
     Picture,

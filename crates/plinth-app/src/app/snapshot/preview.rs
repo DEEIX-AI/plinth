@@ -39,6 +39,7 @@ mod stage4_sections;
 mod tables;
 mod writing;
 mod writing_latency;
+mod zoom;
 
 /// 覆盖常用 Markdown 写法的 README 样本。
 const SAMPLE: &str = r#"<p align="center"><img src="logo.svg" width="64" alt="logo"></p>

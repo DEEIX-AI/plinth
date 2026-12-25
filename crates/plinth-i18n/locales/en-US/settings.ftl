@@ -540,10 +540,12 @@ settings-keys-press = Press shortcut…
 
 ## Font size and the configuration file.
 
-settings-font-size-limit = Editor font size is already { $size } and can’t be adjusted further
-settings-font-size = Editor font size { $size }
-settings-terminal-font-size-limit = Terminal font size is already { $size } and can’t be adjusted further
-settings-terminal-font-size = Terminal font size { $size }
+settings-font-size-limit = Source font size is already { $size }px and can’t be adjusted further
+settings-font-size = Source font size { $size }px
+settings-body-font-size-limit = Body font size is already { $size }px and can’t be adjusted further
+settings-body-font-size = Body font size { $size }px
+settings-terminal-font-size-limit = Terminal font size is already { $size }px and can’t be adjusted further
+settings-terminal-font-size = Terminal font size { $size }px
 settings-zoom-limit = Zoom is already { $zoom }% and can’t be adjusted further
 settings-zoom = Zoom { $zoom }%
 settings-config-backed-up = The configuration file couldn’t be parsed; it was saved as { $path } and the new settings were written
