@@ -89,3 +89,92 @@ fn coretext_does_not_report_a_substitute_as_a_hit() {
         assert_eq!(FontSpec::Name(name.into()).resolve(), None, "{name:?}");
     }
 }
+
+#[test]
+fn windows_known_font_aliases_resolve_localized_and_styled_faces() {
+    use super::windows_known_font_in;
+    let dir = std::env::temp_dir().join(format!("plinth-win-alias-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in [
+        "msyh.ttc",
+        "msyhbd.ttc",
+        "simsun.ttc",
+        "simhei.ttf",
+        "simkai.ttf",
+        "simfang.ttf",
+        "Deng.ttf",
+        "consola.ttf",
+        "consolab.ttf",
+        "consolai.ttf",
+        "times.ttf",
+        "timesbi.ttf",
+    ] {
+        std::fs::write(dir.join(file), b"").unwrap();
+    }
+
+    let yahei = windows_known_font_in(&dir, "微软雅黑", false, false).unwrap();
+    assert_eq!(yahei.path, dir.join("msyh.ttc"));
+    assert_eq!(yahei.index, Some(0));
+
+    let yahei_bold = windows_known_font_in(&dir, "Microsoft YaHei", true, false).unwrap();
+    assert_eq!(yahei_bold.path, dir.join("msyhbd.ttc"));
+
+    let simsun = windows_known_font_in(&dir, "宋体", false, false).unwrap();
+    assert_eq!(simsun.path, dir.join("simsun.ttc"));
+    assert_eq!(simsun.index, Some(0));
+
+    let nsimsun = windows_known_font_in(&dir, "新宋体", false, false).unwrap();
+    assert_eq!(nsimsun.path, dir.join("simsun.ttc"));
+    assert_eq!(nsimsun.index, Some(1));
+
+    assert_eq!(
+        windows_known_font_in(&dir, "黑体", false, false)
+            .unwrap()
+            .path,
+        dir.join("simhei.ttf")
+    );
+    assert_eq!(
+        windows_known_font_in(&dir, "楷体", false, false)
+            .unwrap()
+            .path,
+        dir.join("simkai.ttf")
+    );
+    assert_eq!(
+        windows_known_font_in(&dir, "仿宋", false, false)
+            .unwrap()
+            .path,
+        dir.join("simfang.ttf")
+    );
+    assert_eq!(
+        windows_known_font_in(&dir, "等线", false, false)
+            .unwrap()
+            .path,
+        dir.join("Deng.ttf")
+    );
+
+    assert_eq!(
+        windows_known_font_in(&dir, "Consolas", true, false)
+            .unwrap()
+            .path,
+        dir.join("consolab.ttf")
+    );
+    assert_eq!(
+        windows_known_font_in(&dir, "Consolas", false, true)
+            .unwrap()
+            .path,
+        dir.join("consolai.ttf")
+    );
+    assert_eq!(
+        windows_known_font_in(&dir, "Times New Roman", true, true)
+            .unwrap()
+            .path,
+        dir.join("timesbi.ttf")
+    );
+    assert_eq!(
+        windows_known_font_in(&dir, "Unknown Font", false, false),
+        None
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

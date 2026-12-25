@@ -50,8 +50,13 @@ yeslogic-fontconfig-sys = { version = "6.0", features = ["dlopen"] }
 [target.'cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))'.dependencies]
 softbuffer = { version = "0.4", optional = true }
 
-# Windows：呈现后调用 `GdiFlush`，等窗口缓冲复制到窗口。
+# Windows：呈现后调用 `GdiFlush`，等窗口缓冲复制到窗口；字体查找与枚举使用 DirectWrite。
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", default-features = false, features = [
+    "std",
+    "Win32_Foundation",
+    "Win32_Graphics_DirectWrite",
+] }
 windows-sys = { optional = true, workspace = true, features = ["Win32_Graphics_Gdi"] }
 
 # macOS：自己往 IOSurface 里画，再用 CALayer 显示。比 GPU 路径省 100–200 MB 常驻内存。

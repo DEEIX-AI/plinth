@@ -81,14 +81,26 @@ pub(crate) fn resolve_face(family: &str, bold: bool, italic: bool) -> Option<Fac
 
 /// 按字族名和粗体、斜体查找字体文件；字族不存在时返回 `None`。
 ///
-/// Linux 上优先通过 libfontconfig 查询；无 fontconfig 时尝试「字族 Bold Italic」等文件名。
-/// 返回的实际样式读取自打开的字体文件。
+/// Windows 上优先查询 DirectWrite 与内置常见字体别名表；Linux 上优先通过 libfontconfig 查询；
+/// 无系统索引时尝试「字族 Bold Italic」等文件名。返回的实际样式读取自打开的字体文件。
 #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "legacy multi-bool signature; replace when refactoring this module"
 )]
 pub(crate) fn resolve_face(family: &str, bold: bool, italic: bool) -> Option<FaceMatch> {
+    #[cfg(windows)]
+    {
+        if let Some(file) = super::dwrite::lookup(family, bold, italic)
+            .or_else(|| windows_known_font(family, bold, italic))
+        {
+            return Some(FaceMatch::of(file));
+        }
+        if super::dwrite::available() {
+            return super::font_list::find_application_family(family)
+                .map(|found| FaceMatch::of(found.file));
+        }
+    }
     if let Some(found) = super::fontconfig::lookup(family, bold, italic) {
         return Some(FaceMatch::of(found.file));
     }
@@ -253,6 +265,163 @@ pub(crate) fn windows_fonts() -> PathBuf {
         .or_else(|| std::env::var_os("windir"))
         .map_or_else(|| PathBuf::from("C:\\Windows"), PathBuf::from)
         .join("Fonts")
+}
+
+/// 在 Windows 系统字体目录中按常见本地化/西文字体别名表快速查找字体文件，避免回退全盘扫描。
+#[cfg(windows)]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "matches platform font lookup signature (family, bold, italic)"
+)]
+pub(super) fn windows_known_font(name: &str, bold: bool, italic: bool) -> Option<FontFile> {
+    windows_known_font_in(&windows_fonts(), name, bold, italic)
+}
+
+/// 在指定字体目录 `fonts_dir` 中按 Windows 常见字体别名表查找匹配的文件和集合下标。
+#[cfg(any(windows, test))]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "matches platform font lookup signature (family, bold, italic)"
+)]
+pub(super) fn windows_known_font_in(
+    fonts_dir: &std::path::Path,
+    name: &str,
+    bold: bool,
+    italic: bool,
+) -> Option<FontFile> {
+    struct Alias {
+        regular: &'static str,
+        bold: Option<&'static str>,
+        italic: Option<&'static str>,
+        bold_italic: Option<&'static str>,
+        index: Option<u32>,
+    }
+
+    const fn alias(
+        regular: &'static str,
+        bold: Option<&'static str>,
+        italic: Option<&'static str>,
+        bold_italic: Option<&'static str>,
+        index: Option<u32>,
+    ) -> Alias {
+        Alias {
+            regular,
+            bold,
+            italic,
+            bold_italic,
+            index,
+        }
+    }
+
+    let key = normalize(name);
+    let entry = match key.as_str() {
+        "微软雅黑" | "microsoftyahei" => {
+            alias("msyh.ttc", Some("msyhbd.ttc"), None, None, Some(0))
+        }
+        "微软雅黑light" | "microsoftyaheilight" => {
+            alias("msyhl.ttc", None, None, None, Some(0))
+        }
+        "宋体" | "simsun" => alias("simsun.ttc", None, None, None, Some(0)),
+        "新宋体" | "nsimsun" => alias("simsun.ttc", None, None, None, Some(1)),
+        "黑体" | "simhei" => alias("simhei.ttf", None, None, None, None),
+        "楷体" | "kaiti" | "楷体gb2312" => alias("simkai.ttf", None, None, None, None),
+        "仿宋" | "fangsong" | "仿宋gb2312" => alias("simfang.ttf", None, None, None, None),
+        "等线" | "dengxian" => alias("Deng.ttf", Some("Dengb.ttf"), None, None, None),
+        "等线light" | "dengxianlight" => alias("Dengl.ttf", None, None, None, None),
+        "微软正黑体" | "microsoftjhenghei" => {
+            alias("msjh.ttc", Some("msjhbd.ttc"), None, None, Some(0))
+        }
+        "微软正黑体light" | "microsoftjhengheilight" => {
+            alias("msjhl.ttc", None, None, None, Some(0))
+        }
+        "标楷体" | "dfkaisb" => alias("kaiu.ttf", None, None, None, None),
+        "细明体" | "mingliu" => alias("mingliu.ttc", None, None, None, Some(0)),
+        "新细明体" | "pmingliu" => alias("mingliu.ttc", None, None, None, Some(1)),
+        "consolas" => alias(
+            "consola.ttf",
+            Some("consolab.ttf"),
+            Some("consolai.ttf"),
+            Some("consolaz.ttf"),
+            None,
+        ),
+        "segoeui" => alias(
+            "segoeui.ttf",
+            Some("segoeuib.ttf"),
+            Some("segoeuii.ttf"),
+            Some("segoeuiz.ttf"),
+            None,
+        ),
+        "cascadiamono" => alias("CascadiaMono.ttf", None, None, None, None),
+        "cascadiacode" => alias("CascadiaCode.ttf", None, None, None, None),
+        "timesnewroman" => alias(
+            "times.ttf",
+            Some("timesbd.ttf"),
+            Some("timesi.ttf"),
+            Some("timesbi.ttf"),
+            None,
+        ),
+        "couriernew" => alias(
+            "cour.ttf",
+            Some("courbd.ttf"),
+            Some("couri.ttf"),
+            Some("courbi.ttf"),
+            None,
+        ),
+        "cambria" => alias(
+            "cambria.ttc",
+            Some("cambriab.ttf"),
+            Some("cambriai.ttf"),
+            Some("cambriaz.ttf"),
+            None,
+        ),
+        "calibri" => alias(
+            "calibri.ttf",
+            Some("calibrib.ttf"),
+            Some("calibrii.ttf"),
+            Some("calibriz.ttf"),
+            None,
+        ),
+        "arial" => alias(
+            "arial.ttf",
+            Some("arialbd.ttf"),
+            Some("ariali.ttf"),
+            Some("arialbi.ttf"),
+            None,
+        ),
+        "georgia" => alias(
+            "georgia.ttf",
+            Some("georgiab.ttf"),
+            Some("georgiai.ttf"),
+            Some("georgiaz.ttf"),
+            None,
+        ),
+        "verdana" => alias(
+            "verdana.ttf",
+            Some("verdanab.ttf"),
+            Some("verdanai.ttf"),
+            Some("verdanaz.ttf"),
+            None,
+        ),
+        "tahoma" => alias("tahoma.ttf", Some("tahomabd.ttf"), None, None, None),
+        _ => return None,
+    };
+    let styled = match (bold, italic) {
+        (true, true) => entry.bold_italic.or(entry.bold).or(entry.italic),
+        (true, false) => entry.bold,
+        (false, true) => entry.italic,
+        (false, false) => None,
+    };
+    let pick = |file: &str, index: Option<u32>| {
+        let path = fonts_dir.join(file);
+        path.is_file().then_some(FontFile {
+            path,
+            postscript: None,
+            index,
+        })
+    };
+    styled
+        .and_then(|file| pick(file, None))
+        .or_else(|| pick(entry.regular, entry.index))
 }
 
 /// 返回要查找的字体目录，包括系统的和当前用户的。

@@ -2532,6 +2532,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "web-time",
+ "windows",
  "windows-sys 0.59.0",
  "winit",
  "yeslogic-fontconfig-sys",
