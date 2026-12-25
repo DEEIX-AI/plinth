@@ -901,3 +901,203 @@ fn stepper_non_editable_suppresses_center_hit_and_hover_while_buttons_remain_act
     assert_eq!(inc_hits.at(inc_pt.0, inc_pt.1), Some(&"inc"));
     assert_ne!(idle_px, inc_hover_px);
 }
+
+#[test]
+fn ghost_button_preserves_custom_accent_text_color_on_hover() {
+    let theme = test_theme();
+    let mut renderer = Renderer::offscreen(180.0, 60.0, 1.0, theme.surface, None, None)
+        .expect("offscreen renderer initializes");
+    let metrics = renderer.metrics(FontKind::Ui, 13.0);
+    let basis = TextBasis {
+        ui_size: 13.0,
+        x_height: metrics.x_height,
+        cap_height: metrics.cap_height,
+    };
+    let ctx = UiCtx::new(&theme, basis, 13.0, 11.5);
+    let area = Rect::new(0.0, 0.0, 180.0, 60.0);
+
+    let build = |custom_accent: bool| {
+        let mut btn = Button::new("查看详情", "open").ghost().small().px(8.0);
+        if custom_accent {
+            btn = btn.text_color(theme.accent);
+        }
+        box_()
+            .w_full()
+            .h_full()
+            .items_center()
+            .justify_center()
+            .child(btn.build(ctx))
+    };
+
+    let mut hits = HitMap::new();
+    renderer.draw(|frame| {
+        hits = render_with_input(frame, basis, area, build(true), FrameInput::default());
+    });
+    let btn_rect = hits.rect_of(&"open").unwrap();
+    let pt = (btn_rect.x + btn_rect.w * 0.5, btn_rect.y + btn_rect.h * 0.5);
+
+    renderer.invalidate();
+    renderer.draw(|frame| {
+        let _ = render_with_input(
+            frame,
+            basis,
+            area,
+            build(true),
+            FrameInput::pointer(Some(pt)),
+        );
+    });
+    let mut accent_hover_px = Vec::new();
+    renderer.image().unwrap().write_rgba(&mut accent_hover_px);
+
+    renderer.invalidate();
+    renderer.draw(|frame| {
+        let _ = render_with_input(
+            frame,
+            basis,
+            area,
+            build(false),
+            FrameInput::pointer(Some(pt)),
+        );
+    });
+    let mut default_hover_px = Vec::new();
+    renderer.image().unwrap().write_rgba(&mut default_hover_px);
+
+    assert_ne!(
+        accent_hover_px, default_hover_px,
+        "hovering a ghost button with custom text_color should not wash out foreground to neutral"
+    );
+}
+
+#[test]
+fn text_truncate_and_widgets_ellipsize_narrow_labels() {
+    let theme = test_theme();
+    let mut renderer = Renderer::offscreen(360.0, 220.0, 1.0, theme.surface, None, None)
+        .expect("offscreen renderer initializes");
+    let metrics = renderer.metrics(FontKind::Ui, 13.0);
+    let basis = TextBasis {
+        ui_size: 13.0,
+        x_height: metrics.x_height,
+        cap_height: metrics.cap_height,
+    };
+    let ctx = UiCtx::new(&theme, basis, 13.0, 12.0);
+    let area = Rect::new(0.0, 0.0, 360.0, 220.0);
+
+    let render_case = |renderer: &mut Renderer, truncated: bool| -> Vec<u8> {
+        let label = "非常长的标签文案用于验证末尾省略号截断行为";
+        let mut node_text = text(label).min_w(0.0).text_size(13.0).color(theme.text);
+        if truncated {
+            node_text = node_text.truncate();
+        }
+        let tree = vstack()
+            .w(120.0)
+            .gap(6.0)
+            .p(8.0)
+            .child(box_().w(104.0).overflow_hidden().child(node_text))
+            .child(
+                widgets::FilterPill::new(label, "pill")
+                    .max_width(104.0)
+                    .build(ctx),
+            )
+            .child(
+                widgets::TabItem::new(label, "tab")
+                    .max_width(104.0)
+                    .selected(true)
+                    .build(ctx),
+            )
+            .child(
+                widgets::ListItem::new(label, "row")
+                    .subtitle(label)
+                    .build(ctx),
+            )
+            .child(
+                Stepper::new("128.50 px", ("dec", "edit", "inc"))
+                    .width(84.0)
+                    .build(ctx),
+            )
+            .child(box_().w(104.0).child(widgets::chip(
+                label,
+                theme.accent,
+                theme.accent.alpha(0.12),
+                12.0,
+                20.0,
+            )));
+        renderer.invalidate();
+        let mut pending = Some(tree);
+        renderer.draw(|frame| {
+            if let Some(tree) = pending.take() {
+                let _ = render_with_input(frame, basis, area, tree, FrameInput::default());
+            }
+        });
+        let mut px = Vec::new();
+        renderer.image().unwrap().write_rgba(&mut px);
+        px
+    };
+
+    let trunc_px = render_case(&mut renderer, true);
+    let plain_px = render_case(&mut renderer, false);
+    assert_ne!(
+        trunc_px, plain_px,
+        "enabling truncate() should render an ellipsis instead of hard-clipping glyphs"
+    );
+}
+
+#[test]
+fn list_item_preserves_custom_semantic_text_color_on_hover() {
+    let theme = test_theme();
+    let mut renderer = Renderer::offscreen(240.0, 60.0, 1.0, theme.surface, None, None)
+        .expect("offscreen renderer initializes");
+    let metrics = renderer.metrics(FontKind::Ui, 13.0);
+    let basis = TextBasis {
+        ui_size: 13.0,
+        x_height: metrics.x_height,
+        cap_height: metrics.cap_height,
+    };
+    let ctx = UiCtx::new(&theme, basis, 13.0, 12.0);
+    let area = Rect::new(0.0, 0.0, 240.0, 60.0);
+
+    let build = |custom_danger: bool| {
+        let mut row = widgets::ListItem::new("永久删除工作区", "delete");
+        if custom_danger {
+            row = row.text_color(theme.error);
+        }
+        vstack().w_full().h_full().p(8.0).child(row.build(ctx))
+    };
+
+    let mut hits = HitMap::new();
+    renderer.draw(|frame| {
+        hits = render_with_input(frame, basis, area, build(true), FrameInput::default());
+    });
+    let r = hits.rect_of(&"delete").unwrap();
+    let pt = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+
+    renderer.invalidate();
+    renderer.draw(|frame| {
+        let _ = render_with_input(
+            frame,
+            basis,
+            area,
+            build(true),
+            FrameInput::pointer(Some(pt)),
+        );
+    });
+    let mut danger_hover_px = Vec::new();
+    renderer.image().unwrap().write_rgba(&mut danger_hover_px);
+
+    renderer.invalidate();
+    renderer.draw(|frame| {
+        let _ = render_with_input(
+            frame,
+            basis,
+            area,
+            build(false),
+            FrameInput::pointer(Some(pt)),
+        );
+    });
+    let mut neutral_hover_px = Vec::new();
+    renderer.image().unwrap().write_rgba(&mut neutral_hover_px);
+
+    assert_ne!(
+        danger_hover_px, neutral_hover_px,
+        "hovering a ListItem with custom text_color should preserve semantic hue"
+    );
+}

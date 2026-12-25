@@ -4,7 +4,7 @@ use plinth_render::{Color, Frame, Rect, Stroke, rounded_outline};
 
 use super::traits::{Disableable, Sizable, Size, UiCtx, Widget};
 use super::{IconButton, Theme, draw_close_mark};
-use crate::node::{Node, PaintFn, custom, hstack};
+use crate::node::{Node, PaintFn, box_, custom, hstack};
 
 /// 声明式搜索框 Builder（零 `clear_hovered: bool` 参数，内建放大镜与自动悬停清除按钮）。
 pub struct SearchBox<'a, A> {
@@ -80,11 +80,10 @@ impl<'a, A> Widget<'a, A> for SearchBox<'a, A> {
             theme.surface
         };
         let border_color = if self.focused {
-            theme.border_focused.alpha(0.85)
+            theme.hairline().alpha(0.0)
         } else {
             theme.hairline()
         };
-        let border_w = if self.focused { 1.5 } else { 1.0 };
 
         let icon_slot = custom((26.0, height), move |frame, rect, clip| {
             draw_magnifier(
@@ -106,11 +105,11 @@ impl<'a, A> Widget<'a, A> for SearchBox<'a, A> {
         let mut row = hstack()
             .w_full()
             .h(height)
-            .pr(6.0)
+            .pr(4.0)
             .gap(4.0)
             .bg(fill)
             .rounded(radius)
-            .border(border_w, border_color)
+            .border(1.0, border_color)
             .items_center()
             .child(icon_slot)
             .child(input_slot);
@@ -119,13 +118,24 @@ impl<'a, A> Widget<'a, A> for SearchBox<'a, A> {
             row = row.child(
                 IconButton::close(action)
                     .size(Size::Small)
-                    .button_size(20.0)
+                    .button_size(22.0)
                     .icon_size(6.0)
                     .disabled(self.disabled)
                     .build(ctx),
             );
         }
-        row
+        // 与 `paint_search_chrome` 保持一致：聚焦环画在半透明底色外侧，避免深色底混色发灰。
+        let ring = if self.focused {
+            theme.border_focused.alpha(0.85)
+        } else {
+            Color::hex(0).alpha(0.0)
+        };
+        box_()
+            .w_full()
+            .p(1.5)
+            .rounded(radius + 1.5)
+            .border(1.5, ring)
+            .child(row)
     }
 }
 

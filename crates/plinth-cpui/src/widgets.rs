@@ -67,6 +67,11 @@ pub use traits::{
     Size, UiCtx, Widget,
 };
 
+/// 浮动卡片（弹窗、菜单、浮层）的统一外投影模糊半径（逻辑像素）。
+pub const CARD_SHADOW_BLUR: f32 = 16.0;
+/// 浮动卡片的统一外投影垂直偏移（逻辑像素）。
+pub const CARD_SHADOW_OFFSET_Y: f32 = 4.0;
+
 /// 关闭记号描边宽度（逻辑像素）。
 const ICON_STROKE: f32 = 1.25;
 /// 勾选记号描边宽度（逻辑像素）。
