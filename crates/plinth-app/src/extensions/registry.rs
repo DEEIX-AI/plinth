@@ -5,6 +5,7 @@
     reason = "extensions live in the local application configuration directory"
 )]
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
