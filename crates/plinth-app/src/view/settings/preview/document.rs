@@ -549,12 +549,7 @@ pub(super) fn heading_fold(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Mom
         if hover > 0.01 && fold < 0.5 {
             let toggle = Rect::new(area.right() - 20.0, center(h1).1 - 9.0, 20.0, 18.0);
             frame.with_opacity(hover, |frame| {
-                frame.rect_clipped(
-                    toggle,
-                    p.text.alpha(if p.dark { 0.12 } else { 0.07 }),
-                    4.5,
-                    area,
-                );
+                frame.rect_clipped(toggle, p.tint_neutral(TintTier::Hover), 4.5, area);
                 let (cx, cy) = center(toggle);
                 let mut chev = Path::new();
                 chev.move_to(cx - 3.4, cy - 1.5)
@@ -568,12 +563,7 @@ pub(super) fn heading_fold(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Mom
         if fold > 0.01 {
             let pill = Rect::new(area.right() - 34.0, center(h1).1 - 9.0, 34.0, 18.0);
             frame.with_opacity(fold, |frame| {
-                frame.rect_clipped(
-                    pill,
-                    p.text.alpha(if p.dark { 0.095 } else { 0.06 }),
-                    pill.h * 0.5,
-                    area,
-                );
+                frame.rect_clipped(pill, p.tint_neutral(TintTier::Soft), pill.h * 0.5, area);
                 frame.stroke_rounded(
                     pill,
                     pill.h * 0.5,
@@ -731,11 +721,12 @@ pub(super) fn heading_drag(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Mom
         let a_y = y0 + pitch * travel;
         let sec = Rect::new(area.x, a_y, area.w, card_h);
         if grab > 0.01 {
-            frame.rounded(sec, p.popup_bg, 8.0);
-            frame.rounded(sec, p.accent.alpha((0.08 + 0.06 * lift) * grab), 8.0);
+            let card_r = p.tab_radius;
+            frame.rounded(sec, p.popup_bg, card_r);
+            frame.rounded(sec, p.accent.alpha((0.08 + 0.06 * lift) * grab), card_r);
             frame.stroke_rounded(
                 sec,
-                8.0,
+                card_r,
                 StrokeStyle::new(1.0),
                 p.accent.alpha((0.30 + 0.16 * lift) * grab),
                 area,
@@ -758,12 +749,7 @@ pub(super) fn heading_drag(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Mom
             let bw = frame.measure(FontKind::Mono, badge_size, badge_text) + 10.0;
             let badge = Rect::new(sec.right() - bw - 8.0, sec.y + 6.0, bw, 16.0);
             frame.with_opacity(grab, |frame| {
-                frame.rect_clipped(
-                    badge,
-                    p.accent.alpha(if p.dark { 0.22 } else { 0.14 }),
-                    badge.h * 0.5,
-                    area,
-                );
+                frame.rect_clipped(badge, p.tint_accent(TintTier::Hover), badge.h * 0.5, area);
                 let bm = frame.metrics(FontKind::Mono, badge_size);
                 frame.text(
                     FontKind::Mono,

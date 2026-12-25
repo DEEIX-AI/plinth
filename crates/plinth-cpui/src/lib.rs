@@ -73,6 +73,6 @@ pub use popover::{
 pub use scroll::{ScrollMetrics, ScrollViewport, ScrollbarSpec, VisibleWindow, virtual_list};
 pub use widgets::{
     ButtonVariant, ButtonVariants, CARD_SHADOW_BLUR, CARD_SHADOW_OFFSET_Y, Disableable, Elevation,
-    FluentBuilder, Selectable, Sizable, Size, Theme, UiCtx, Widget,
+    FluentBuilder, Selectable, Sizable, Size, Theme, UiCtx, Widget, space,
 };
 pub use wrap::{fit_text, truncate_end, truncate_middle, wrap_text};

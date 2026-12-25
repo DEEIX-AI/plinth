@@ -2,7 +2,7 @@
 name: plinth-design-system
 description: "Authoritative design system for Plinth application chrome and interactive components — a calm, typography-led desktop and web writing environment rendered purely on CPU via plinth-cpui and plinth-render. Covers window shell, tabs, sidebar, start screen, settings, overlays, popovers, menus, status bars, empty states, and reusable widgets (excludes Markdown body/prose typesetting)."
 metadata:
-  version: "1.3.0"
+  version: "1.4.0"
 ---
 
 # Design like Plinth
@@ -137,13 +137,14 @@ Explicitly avoid these common AI-slop defaults in Plinth chrome and widgets:
   - **Tint Scale (`TintTier`)**: replace ad-hoc `if p.dark { 0.16 } else { 0.10 }` fills with `p.tint_neutral / p.tint_accent / p.tint_danger(Subtle | Soft | Hover | Active)` and `p.hairline_border()`.
   - **Radius Scale**: derive nested and inner arcs through `p.nested_radius(inner, pad)` (preserving `0px` for square themes) and `p.inner_radius(outer, pad)` alongside `p.control_radius`, `p.tab_radius`, `p.pill_tab_radius`, `p.bar_radius`, `p.card_radius()`, `p.tooltip_radius()`, and `p.popup_radius`.
   - **Motion Scale (`MOTION_*`)**: derive transition clocks from the shared ladder in `animation.rs` (`MOTION_INSTANT` 70ms → `MOTION_FAST` 100ms → `MOTION_SNAPPY` 120ms → `MOTION_BASE` 150ms → `MOTION_SMOOTH` 160ms → `MOTION_SLOW` 200ms → `MOTION_DELIBERATE` 220ms).
+  - **Spacing Scale (`plinth_cpui::space`)**: align chrome layouts and widget padding/gaps onto the 4px ladder — `HAIRLINE` (`2px`), `XS` (`4px`), `SM` (`6px`), `MD` (`8px`), `LG` (`12px`), `XL` (`16px`), `XXL` (`20px`), `SECTION` (`24px`), `GROUP` (`28px`).
 
 ## Foundation Values & Source of Truth
 
 | Domain | Source of Truth | Key Tokens / APIs |
 | --- | --- | --- |
 | Color palettes & contrast | `crates/plinth-theme/src/plinth.rs`, `interaction.rs` | `PLINTH_DAY`, `PLINTH_NIGHT`, `ColorPair::on`, `CONTROL_CONTRAST` (4.5) |
-| Shadow, tint & radius tokens | `crates/plinth-app/src/theme/tokens.rs`, `theme.rs` | `ShadowLevel`, `ShadowSpec`, `TintTier`, `tint_{neutral,accent,danger}`, `nested_radius`, `inner_radius`, `card_radius`, `tooltip_radius`, `CARD_SHADOW_BLUR` |
+| Shadow, tint, radius & spacing tokens | `crates/plinth-app/src/theme/tokens.rs`, `theme.rs`, `crates/plinth-cpui/src/widgets.rs` | `ShadowLevel`, `ShadowSpec`, `TintTier`, `tint_{neutral,accent,danger}`, `nested_radius`, `inner_radius`, `card_radius`, `tooltip_radius`, `CARD_SHADOW_BLUR`, `plinth_cpui::space` |
 | Desktop chrome & layout tokens | `crates/plinth-app/src/theme.rs` | `ViewFonts`, `TOP_BAR`, `SETTINGS_GROUP_GAP`, `SETTINGS_ROW*`, `Palette::resolve` |
 | Declarative UI & widgets | `crates/plinth-cpui/src/widgets/` | `Button`, `Switch`, `Segmented`, `FilterPill`, `Select`, `Stepper`, `SearchBox`, `TabItem`, `ListItem`, `Dialog`, `Popover`, `Keycap`, `Badge`, `chip` |
 | Text truncation & wrapping | `crates/plinth-cpui/src/{node,layout,wrap}.rs` | `Node::truncate()`, `truncate_end`, `truncate_middle` |

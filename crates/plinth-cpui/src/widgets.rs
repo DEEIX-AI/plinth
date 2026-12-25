@@ -67,6 +67,28 @@ pub use traits::{
     Size, UiCtx, Widget,
 };
 
+/// Unified 4px-grid spacing scale for chrome layouts and widgets (logical pixels).
+pub mod space {
+    /// 2px — tight inline binding (title-to-subtitle gap, compact button gap).
+    pub const HAIRLINE: f32 = 2.0;
+    /// 4px — micro inset and compact control padding.
+    pub const XS: f32 = 4.0;
+    /// 6px — icon-to-label gap and compact row inset.
+    pub const SM: f32 = 6.0;
+    /// 8px — standard control gap and horizontal button padding.
+    pub const MD: f32 = 8.0;
+    /// 12px — card row padding and medium group gap.
+    pub const LG: f32 = 12.0;
+    /// 16px — card horizontal inset and section inner padding.
+    pub const XL: f32 = 16.0;
+    /// 20px — dialog outer margin and panel padding.
+    pub const XXL: f32 = 20.0;
+    /// 24px — settings canvas padding and alert outer padding.
+    pub const SECTION: f32 = 24.0;
+    /// 28px — sibling settings group gap.
+    pub const GROUP: f32 = 28.0;
+}
+
 /// 浮动卡片（弹窗、菜单、浮层）的统一外投影模糊半径（逻辑像素）。
 pub const CARD_SHADOW_BLUR: f32 = 16.0;
 /// 浮动卡片的统一外投影垂直偏移（逻辑像素）。

@@ -16,7 +16,7 @@ pub(super) fn draw(
     icon_text(app, frame, note, UiIcon::FileText, ImageSource::NOTE);
     let field = Rect::new(clip.x, center(clip).1 - 19.0, clip.w, 36.0);
     let footer = row(clip, 40.0);
-    frame.rounded(field, p.text.alpha(0.045), 6.0);
+    frame.rounded(field, p.tint_neutral(TintTier::Subtle), p.control_radius);
     let result = m.stage(2);
     // 拖动的文件标签或进度条先退场，再显示引用和路径，避免两层文字相叠。
     let leaving = (1.0 - result * 2.0).max(0.0);
@@ -81,8 +81,14 @@ pub(super) fn draw(
                     w,
                     footer.h,
                 );
-                frame.rounded(chip, p.popup_bg, 6.0);
-                frame.stroke_rounded(chip, 6.0, StrokeStyle::new(1.0), p.accent.alpha(0.5), clip);
+                frame.rounded(chip, p.popup_bg, p.control_radius);
+                frame.stroke_rounded(
+                    chip,
+                    p.control_radius,
+                    StrokeStyle::new(1.0),
+                    p.accent.alpha(0.5),
+                    clip,
+                );
                 icon_text(
                     app,
                     frame,
@@ -170,7 +176,11 @@ pub(super) fn location(
         );
     });
     let code = row(clip, 36.0);
-    frame.rounded(code, app.palette.text.alpha(0.045), 6.0);
+    frame.rounded(
+        code,
+        app.palette.tint_neutral(TintTier::Subtle),
+        app.palette.control_radius,
+    );
     link(app, frame, code, "", target, m.stage(2));
 }
 
@@ -198,7 +208,7 @@ pub(super) fn name_prompt(app: &App, frame: &mut Frame<'_>, clip: Rect, target: 
     let done = m.stage(4);
     let shown = m.stage(1) * (1.0 - done);
     frame.with_opacity(shown, |frame| {
-        frame.rounded(field, p.text.alpha(0.055), 5.0);
+        frame.rounded(field, p.tint_neutral(TintTier::Subtle), 5.0);
         frame.stroke_rounded(field, 5.0, StrokeStyle::new(1.0), p.accent, clip);
         let x = field.x + 10.0;
         let selected = m.index == 1;
@@ -228,7 +238,7 @@ pub(super) fn name_prompt(app: &App, frame: &mut Frame<'_>, clip: Rect, target: 
     });
     let code = row(clip, 36.0 - done * 36.0);
     frame.with_opacity(done, |frame| {
-        frame.rounded(code, p.text.alpha(0.045), 6.0);
+        frame.rounded(code, p.tint_neutral(TintTier::Subtle), p.control_radius);
         link(app, frame, code, "", target, 1.0);
         icon_text(app, frame, row(clip, 36.0), UiIcon::Image, "bay.png");
     });

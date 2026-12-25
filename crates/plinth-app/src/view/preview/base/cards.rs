@@ -14,7 +14,6 @@ const OUTER_PAD: f32 = 20.0;
 const GRID_GAP: f32 = 16.0;
 const PROP_ROW_H: f32 = 24.0;
 const TITLE_H: f32 = 26.0;
-const CARD_RADIUS: f32 = 8.0;
 
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &EvaluatedView) {
     let p = &app.palette.clone();
@@ -124,11 +123,12 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
                         Hover::Preview(PreviewHover::Base(Target::NoteLink(r))) if r == row.record_index
                     );
                     let card_bg = if p.dark { p.group_bg } else { p.editor_bg };
-                    frame.rect_clipped(card, card_bg, CARD_RADIUS, body);
+                    let card_radius = p.tab_radius;
+                    frame.rect_clipped(card, card_bg, card_radius, body);
 
                     if cover_h > 0.0 {
                         let cover_rect = Rect::new(card.x, card.y, card.w, cover_h);
-                        frame.rect_clipped(cover_rect, p.group_bg, CARD_RADIUS, body);
+                        frame.rect_clipped(cover_rect, p.group_bg, card_radius, body);
                         let cover_clip = cover_rect.intersect(body);
                         if let Some(Some(pixels)) = row
                             .cover
@@ -148,10 +148,10 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
                             );
                         }
                         let top_strip =
-                            Rect::new(card.x, card.y, card.w, CARD_RADIUS).intersect(body);
+                            Rect::new(card.x, card.y, card.w, card_radius).intersect(body);
                         if top_strip.w > 0.0 && top_strip.h > 0.0 {
                             frame.within(top_strip, |frame| {
-                                frame.round_corners(card, CARD_RADIUS, p.editor_bg);
+                                frame.round_corners(card, card_radius, p.editor_bg);
                             });
                         }
                         frame.rect_clipped(
@@ -173,7 +173,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
                             card.y + 0.5,
                             card.w - 1.0,
                             card.h - 1.0,
-                            CARD_RADIUS,
+                            card_radius,
                         ),
                         1.0,
                         if card_hovered { p.accent } else { p.border },
@@ -212,7 +212,15 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
                         let key_rect = Rect::new(row_rect.x, row_rect.y, label_w, row_rect.h);
                         let key_txt =
                             ellipsize(frame, &col.label, app.fonts.ui_small, label_w - 4.0);
-                        ui_text_small(frame, app, key_rect.x, key_rect, &key_txt, p.text_dim, body);
+                        ui_text_small(
+                            frame,
+                            app,
+                            key_rect.x,
+                            key_rect,
+                            &key_txt,
+                            p.text_muted,
+                            body,
+                        );
                         let val_rect = Rect::new(
                             key_rect.right(),
                             row_rect.y,
