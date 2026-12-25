@@ -32,6 +32,8 @@ pub(crate) enum DropAction {
     MoveToDir,
     /// 在终端输入转义后的路径。
     TerminalPath,
+    /// 将拖入的纯文本片段插入目标编辑器。
+    InsertText,
     /// 按目录拖入规则处理（添加为附加目录、打开或复制）。
     HandleFolder,
     /// 禁止放置（如模态浮层遮挡或回拉到无效的侧栏源目录），松手不执行任何操作。
@@ -42,7 +44,7 @@ impl DropAction {
     /// 映射到系统拖放光标反馈。
     pub(crate) fn os_effect(self) -> DragEffect {
         match self {
-            Self::CopyToDir | Self::TerminalPath => DragEffect::Copy,
+            Self::CopyToDir | Self::TerminalPath | Self::InsertText => DragEffect::Copy,
             Self::MoveToDir => DragEffect::Move,
             Self::InsertLink | Self::EmbedImage => DragEffect::Link,
             Self::OpenNewTab | Self::Open | Self::Split { .. } | Self::HandleFolder => {
@@ -99,11 +101,25 @@ pub(crate) enum DropRegion {
     Forbidden,
 }
 
+/// 载荷大类：用于决定拖放时是走文件工作流还是富内容插入。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum PayloadKind {
+    #[default]
+    Files,
+    ImageBytes,
+    Url,
+    Text,
+}
+
 /// 参与决策的只读上下文快照。
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct DropContext {
+    /// 载荷类型（文件 / 图片字节 / URL / 纯文本）。
+    pub payload_kind: PayloadKind,
     /// 目标窗格当前是否可编辑 Markdown 正文。
     pub can_insert_markdown: bool,
+    /// 目标窗格当前是否可编辑任意文本文档（含纯文本与 Markdown）。
+    pub can_insert_text: bool,
     /// 载荷是否全为可嵌入图片文件。
     pub all_images: bool,
     /// 载荷是否包含目录。
@@ -184,6 +200,9 @@ pub(crate) fn resolve_drop(
     split_preview: Option<Rect>,
     option_pane: Option<PaneId>,
 ) -> DropPlan {
+    if ctx.payload_kind != PayloadKind::Files {
+        return resolve_rich_payload(region, ctx, option_pane);
+    }
     match region.clone() {
         DropRegion::Terminal => DropPlan {
             region,
@@ -331,6 +350,112 @@ pub(crate) fn resolve_drop(
             tree_dir: None,
             pane: None,
         },
+    }
+}
+
+fn resolve_rich_payload(
+    region: DropRegion,
+    ctx: DropContext,
+    option_pane: Option<PaneId>,
+) -> DropPlan {
+    let forbidden = DropPlan {
+        region: DropRegion::Forbidden,
+        primary: DropAction::Forbidden,
+        choices: Vec::new(),
+        active_choice: None,
+        os_effect: DragEffect::None,
+        hint: None,
+        header_line: None,
+        split_preview: None,
+        tree_dir: None,
+        pane: None,
+    };
+    let in_pane = matches!(
+        region,
+        DropRegion::PaneBody { .. } | DropRegion::PaneEdge { .. }
+    );
+    match ctx.payload_kind {
+        PayloadKind::Files => forbidden,
+        PayloadKind::ImageBytes => {
+            if in_pane && ctx.can_insert_markdown {
+                DropPlan {
+                    region,
+                    primary: DropAction::EmbedImage,
+                    choices: Vec::new(),
+                    active_choice: None,
+                    os_effect: DragEffect::Copy,
+                    hint: Some(DropAction::EmbedImage),
+                    header_line: None,
+                    split_preview: None,
+                    tree_dir: None,
+                    pane: option_pane,
+                }
+            } else {
+                forbidden
+            }
+        }
+        PayloadKind::Url => {
+            if matches!(region, DropRegion::Terminal) {
+                DropPlan {
+                    region,
+                    primary: DropAction::TerminalPath,
+                    choices: Vec::new(),
+                    active_choice: None,
+                    os_effect: DragEffect::Copy,
+                    hint: Some(DropAction::TerminalPath),
+                    header_line: None,
+                    split_preview: None,
+                    tree_dir: None,
+                    pane: None,
+                }
+            } else if in_pane && (ctx.can_insert_markdown || ctx.can_insert_text) {
+                DropPlan {
+                    region,
+                    primary: DropAction::InsertLink,
+                    choices: Vec::new(),
+                    active_choice: None,
+                    os_effect: DragEffect::Link,
+                    hint: Some(DropAction::InsertLink),
+                    header_line: None,
+                    split_preview: None,
+                    tree_dir: None,
+                    pane: option_pane,
+                }
+            } else {
+                forbidden
+            }
+        }
+        PayloadKind::Text => {
+            if matches!(region, DropRegion::Terminal) {
+                DropPlan {
+                    region,
+                    primary: DropAction::TerminalPath,
+                    choices: Vec::new(),
+                    active_choice: None,
+                    os_effect: DragEffect::Copy,
+                    hint: Some(DropAction::TerminalPath),
+                    header_line: None,
+                    split_preview: None,
+                    tree_dir: None,
+                    pane: None,
+                }
+            } else if in_pane && (ctx.can_insert_markdown || ctx.can_insert_text) {
+                DropPlan {
+                    region,
+                    primary: DropAction::InsertText,
+                    choices: Vec::new(),
+                    active_choice: None,
+                    os_effect: DragEffect::Copy,
+                    hint: Some(DropAction::InsertText),
+                    header_line: None,
+                    split_preview: None,
+                    tree_dir: None,
+                    pane: option_pane,
+                }
+            } else {
+                forbidden
+            }
+        }
     }
 }
 
@@ -646,5 +771,100 @@ mod tests {
         );
         assert_eq!(img.primary, DropAction::EmbedImage);
         assert!(img.choices.contains(&DropAction::EmbedImage));
+    }
+
+    #[test]
+    fn rich_payloads_resolve_for_markdown_plain_text_terminal_and_readonly() {
+        let img = resolve_drop(
+            DropOrigin::External,
+            DropRegion::PaneBody { pane: pane() },
+            DropContext {
+                payload_kind: PayloadKind::ImageBytes,
+                can_insert_markdown: true,
+                can_insert_text: true,
+                ..Default::default()
+            },
+            None,
+            Some(pane()),
+        );
+        assert_eq!(img.primary, DropAction::EmbedImage);
+        assert_eq!(img.os_effect, DragEffect::Copy);
+        assert!(img.choices.is_empty());
+
+        let img_ro = resolve_drop(
+            DropOrigin::External,
+            DropRegion::PaneBody { pane: pane() },
+            DropContext {
+                payload_kind: PayloadKind::ImageBytes,
+                can_insert_markdown: false,
+                can_insert_text: false,
+                ..Default::default()
+            },
+            None,
+            Some(pane()),
+        );
+        assert_eq!(img_ro.primary, DropAction::Forbidden);
+
+        let url_md = resolve_drop(
+            DropOrigin::External,
+            DropRegion::PaneBody { pane: pane() },
+            DropContext {
+                payload_kind: PayloadKind::Url,
+                can_insert_markdown: true,
+                can_insert_text: true,
+                ..Default::default()
+            },
+            None,
+            Some(pane()),
+        );
+        assert_eq!(url_md.primary, DropAction::InsertLink);
+        assert_eq!(url_md.os_effect, DragEffect::Link);
+
+        let text_plain = resolve_drop(
+            DropOrigin::External,
+            DropRegion::PaneBody { pane: pane() },
+            DropContext {
+                payload_kind: PayloadKind::Text,
+                can_insert_markdown: false,
+                can_insert_text: true,
+                ..Default::default()
+            },
+            None,
+            Some(pane()),
+        );
+        assert_eq!(text_plain.primary, DropAction::InsertText);
+        assert_eq!(text_plain.os_effect, DragEffect::Copy);
+
+        let url_term = resolve_drop(
+            DropOrigin::External,
+            DropRegion::Terminal,
+            DropContext {
+                payload_kind: PayloadKind::Url,
+                ..Default::default()
+            },
+            None,
+            None,
+        );
+        assert_eq!(url_term.primary, DropAction::TerminalPath);
+        assert_eq!(url_term.os_effect, DragEffect::Copy);
+
+        for kind in [PayloadKind::Text, PayloadKind::ImageBytes, PayloadKind::Url] {
+            let header = resolve_drop(
+                DropOrigin::External,
+                DropRegion::PaneHeader {
+                    pane: pane(),
+                    tab_slot: None,
+                },
+                DropContext {
+                    payload_kind: kind,
+                    can_insert_markdown: true,
+                    can_insert_text: true,
+                    ..Default::default()
+                },
+                None,
+                Some(pane()),
+            );
+            assert_eq!(header.primary, DropAction::Forbidden);
+        }
     }
 }

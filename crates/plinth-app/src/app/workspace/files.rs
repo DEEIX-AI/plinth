@@ -238,6 +238,10 @@ pub struct TabBar {
     pub revealed: Option<DocumentId>,
     /// 按住的标签的拖动状态。
     pub drag: Option<TabDrag>,
+    /// 当前向另一个窗口发送过的远端悬停目标窗口键（离开或结束拖放时用于发送清理请求）。
+    pub(crate) remote_hover_target: Option<crate::plinth::WindowKey>,
+    /// 其他窗口拖着标签悬停到本窗口时的实时落点预览。
+    pub(crate) remote_tab_drop: Option<RemoteTabDrop>,
     /// 正在滑动的标签。
     pub slides: Vec<TabSlide>,
     /// 刚关掉、正在原地淡出的标签（右边的标签同时滑过来补上它的位置）。
@@ -253,6 +257,17 @@ pub struct TabBar {
     pub marked: Vec<DocumentId>,
     /// 按 `⇧` 扩展选区时的起点。
     pub anchor: Option<DocumentId>,
+}
+
+/// 其他窗口拖着标签经过本窗口时的实时落点预览。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RemoteTabDrop {
+    pub from: crate::plinth::WindowKey,
+    pub pane: plinth_editor::panes::PaneId,
+    pub area: Rect,
+    pub in_tabs: bool,
+    pub count: usize,
+    pub copy: bool,
 }
 
 /// 刚关闭的一个标签：内容在原位淡出，之后宽度收起，右侧的标签滑入（`App::animate_tab_close`）。

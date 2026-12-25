@@ -755,8 +755,6 @@ impl App {
                         ws.select(None);
                     }
                     self.start_new_entry(false);
-                } else {
-                    self.return_to_new_tab();
                 }
             } else if let Some(ws) = &mut self.editor.workspace {
                 ws.select(None);
@@ -790,6 +788,7 @@ impl App {
         let mut drag = TreeDrag::new(ws, index, (x, y));
         drag.sticky = sticky;
         drag.keep = count == 2;
+        self.begin_exclusive_drag(drag_session::ActiveDragKind::Tree);
         self.panels.tree.drag = Some(drag);
     }
 

@@ -12,6 +12,7 @@ use objc2::runtime::Bool;
 
 use super::files::{file_url, ns_string, rust_string, url_path};
 use super::*;
+use crate::app::workspace::drag_bridge::DragPayload;
 
 /// `NSDragOperationNone`。
 const OP_NONE: usize = 0;
@@ -59,11 +60,11 @@ impl DropBridge {
 
 /// 由 `WinitView` 的 `NSDraggingDestination` 回调上报的原生拖入事件。
 #[derive(Debug, Clone)]
-pub enum MacDragEvent {
+pub(crate) enum MacDragEvent {
     /// 拖放载荷进入视图（坐标为 `AppKit` 点，原点左上角）。
     Entered {
         pos: (f32, f32),
-        paths: Vec<PathBuf>,
+        payload: DragPayload,
         from_own_window: bool,
     },
     /// 拖放指针在视图内移动。
@@ -73,10 +74,10 @@ pub enum MacDragEvent {
     },
     /// 拖放离开视图或被取消。
     Exited,
-    /// 在视图内松手，携带完整路径批次。
+    /// 在视图内松手，携带完整载荷。
     Dropped {
         pos: (f32, f32),
-        paths: Vec<PathBuf>,
+        payload: DragPayload,
         from_own_window: bool,
     },
 }
@@ -101,8 +102,8 @@ pub struct DragTarget {
 }
 
 impl DragTarget {
-    /// 在 `window` 的内容视图上注册文件拖放接收，并通过 `on_event` 推送完整批次与实时坐标。
-    pub fn new(window: &Window, on_event: impl Fn(MacDragEvent) + 'static) -> Option<Self> {
+    /// 在 `window` 的内容视图上注册文件/图片/链接/文本拖放接收，并通过 `on_event` 推送载荷与实时坐标。
+    pub(crate) fn new(window: &Window, on_event: impl Fn(MacDragEvent) + 'static) -> Option<Self> {
         let view = ns_view(window)?;
         if !install_destination(view) || !register_dragged_types(view) {
             return None;
@@ -316,17 +317,25 @@ fn install_destination(view: &AnyObject) -> bool {
 }
 
 fn register_dragged_types(view: &AnyObject) -> bool {
-    let Some(file_url_type) = ns_string("public.file-url") else {
-        return false;
-    };
-    let Some(filenames_type) = ns_string("NSFilenamesPboardType") else {
-        return false;
-    };
-    let objects: [*const AnyObject; 2] = [
-        Retained::as_ptr(&file_url_type),
-        Retained::as_ptr(&filenames_type),
+    let type_names = [
+        "public.file-url",
+        "NSFilenamesPboardType",
+        "public.png",
+        "public.tiff",
+        "public.url",
+        "public.utf8-plain-text",
     ];
-    // SAFETY: 主线程调用；`arrayWithObjects:count:` 复制并持有两个有效 NSString 常量，
+    let mut strings = Vec::with_capacity(type_names.len());
+    for name in type_names {
+        if let Some(s) = ns_string(name) {
+            strings.push(s);
+        }
+    }
+    if strings.is_empty() {
+        return false;
+    }
+    let objects: Vec<*const AnyObject> = strings.iter().map(Retained::as_ptr).collect();
+    // SAFETY: 主线程调用；`arrayWithObjects:count:` 复制并持有有效 NSString 常量，
     // `registerForDraggedTypes:` 是 `NSView` 的公开方法。
     unsafe {
         let array: *mut AnyObject = msg_send![
@@ -433,6 +442,65 @@ unsafe fn drag_paths(sender: *mut AnyObject) -> Vec<PathBuf> {
     out
 }
 
+/// 读取剪贴板上指定类型标识的 UTF-8 字符串。
+///
+/// # Safety
+///
+/// `pb` 必须在主线程调用且为有效的 `NSPasteboard` 对象。
+unsafe fn pasteboard_string(pb: &AnyObject, uti: &str) -> Option<String> {
+    let kind = ns_string(uti)?;
+    // SAFETY: `stringForType:` 是公开只读方法，返回自动释放的 NSString 或 nil。
+    unsafe {
+        let value: *mut AnyObject = msg_send![pb, stringForType: &*kind];
+        rust_string(value.as_ref()?)
+    }
+}
+
+/// 从 `NSDraggingInfo` 提取统一载荷；`include_image_bytes` 为 `false` 时悬停阶段跳过图片字节拷贝。
+///
+/// # Safety
+///
+/// `sender` 必须在主线程调用且为有效的 `NSDraggingInfo` 对象。
+unsafe fn drag_payload(sender: *mut AnyObject, include_image_bytes: bool) -> Option<DragPayload> {
+    // SAFETY: 由调用方保证 `sender` 有效。
+    let paths = unsafe { drag_paths(sender) };
+    if !paths.is_empty() {
+        return Some(DragPayload::Files(paths));
+    }
+    // SAFETY: 主线程调用；`draggingPasteboard` 返回有效的 NSPasteboard 或 nil，并在当前回调内保持存活。
+    let pb = unsafe {
+        let raw: *mut AnyObject = msg_send![sender, draggingPasteboard];
+        raw.as_ref()?
+    };
+    // SAFETY: 上方已确认 `pb` 非空且指向主线程存活的 `NSPasteboard`。
+    if unsafe { super::pasteboard::has_image_on(pb) } {
+        if !include_image_bytes {
+            return Some(DragPayload::ImagePng {
+                bytes: Vec::new(),
+                name: None,
+            });
+        }
+        // SAFETY: 上方已确认 `pb` 为主线程存活的 `NSPasteboard`。
+        if let Some(bytes) = unsafe { super::pasteboard::png_on(pb) }.filter(|b| !b.is_empty()) {
+            return Some(DragPayload::ImagePng { bytes, name: None });
+        }
+    }
+    // SAFETY: 上方已确认 `pb` 为主线程存活的 `NSPasteboard`。
+    if let Some(url) = unsafe { pasteboard_string(pb, "public.url") }
+        .map(|u| u.trim().to_owned())
+        .filter(|u| crate::app::workspace::drag_bridge::is_http_url(u))
+    {
+        // SAFETY: 上方已确认 `pb` 为主线程存活的 `NSPasteboard`。
+        let title = unsafe { pasteboard_string(pb, "public.url-name") }
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty());
+        return Some(DragPayload::Url { url, title });
+    }
+    // SAFETY: 上方已确认 `pb` 为主线程存活的 `NSPasteboard`。
+    let text = unsafe { pasteboard_string(pb, "public.utf8-plain-text")? };
+    DragPayload::from_url_or_text(text)
+}
+
 fn from_own_window(view_key: usize) -> bool {
     ACTIVE_OUTBOUND_VIEW.with(|slot| slot.get() == Some(view_key))
 }
@@ -446,10 +514,10 @@ extern "C-unwind" fn dragging_entered(
         return OP_NONE;
     }
     // SAFETY: AppKit 在主线程保证 `view` 与 `sender` 在回调期间有效。
-    let (pos, paths) = unsafe { (drag_point(view, sender), drag_paths(sender)) };
-    if paths.is_empty() {
+    let (pos, payload) = unsafe { (drag_point(view, sender), drag_payload(sender, false)) };
+    let Some(payload) = payload.filter(|p| !p.is_empty()) else {
         return OP_NONE;
-    }
+    };
     let view_key = view as usize;
     let from_own_window = from_own_window(view_key);
     let bridge = DROP_TARGETS.with(|map| map.borrow().get(&view_key).cloned());
@@ -474,7 +542,7 @@ extern "C-unwind" fn dragging_entered(
     bridge.effect_alt.store(alt_mask, Ordering::Relaxed);
     (bridge.on_event)(MacDragEvent::Entered {
         pos,
-        paths,
+        payload,
         from_own_window,
     });
     bridge.current_effect()
@@ -540,10 +608,10 @@ extern "C-unwind" fn perform_drag_operation(
         return Bool::NO;
     }
     // SAFETY: AppKit 在主线程保证 `view` 与 `sender` 在回调期间有效。
-    let (pos, paths) = unsafe { (drag_point(view, sender), drag_paths(sender)) };
-    if paths.is_empty() {
+    let (pos, payload) = unsafe { (drag_point(view, sender), drag_payload(sender, true)) };
+    let Some(payload) = payload.filter(|p| !p.is_empty()) else {
         return Bool::NO;
-    }
+    };
     let view_key = view as usize;
     let from_own_window = from_own_window(view_key);
     let bridge = DROP_TARGETS.with(|map| map.borrow().get(&view_key).cloned());
@@ -555,7 +623,7 @@ extern "C-unwind" fn perform_drag_operation(
     }
     (bridge.on_event)(MacDragEvent::Dropped {
         pos,
-        paths,
+        payload,
         from_own_window,
     });
     Bool::YES

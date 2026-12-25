@@ -18,6 +18,7 @@ pub(crate) mod drag_bridge;
 pub(crate) mod drop_plan;
 pub(super) mod file_drop;
 pub(super) mod files;
+pub(crate) use files::RemoteTabDrop;
 pub(crate) mod flat_list;
 pub(super) mod folders;
 pub(super) mod global;
@@ -272,6 +273,8 @@ pub(crate) struct Panels {
     pub(in crate::app) file_hover: Option<DropZone>,
     /// 从文件管理器等来源拖入窗口的路径（同时拖动多项时逐条收集）。
     pub(crate) file_hover_paths: Vec<PathBuf>,
+    /// 当前原生拖放会话携带的完整载荷（支持文件、PNG 图片字节、URL 与纯文本）。
+    pub(crate) file_hover_payload: Option<workspace::drag_bridge::DragPayload>,
     /// 本次拖入会话的来源（进程内同窗口回拉或外部/跨窗口）。
     pub(in crate::app) file_hover_origin: workspace::drop_plan::DropOrigin,
     /// 最近一次拖入悬停指针位置（逻辑像素）。

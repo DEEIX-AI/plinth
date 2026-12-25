@@ -42,6 +42,13 @@ pub enum SettingsTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WindowKey(u32);
 
+#[cfg(test)]
+impl WindowKey {
+    pub(crate) fn for_test(id: u32) -> Self {
+        Self(id)
+    }
+}
+
 /// 事件交给谁。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recipient {
@@ -176,6 +183,16 @@ pub enum Request {
         active: DocumentId,
         copy: bool,
     },
+    /// Show a live drop-zone preview in `to` while `from` is dragging tabs over it.
+    TabDragHover {
+        from: WindowKey,
+        to: WindowKey,
+        screen: (i32, i32),
+        count: usize,
+        copy: bool,
+    },
+    /// Clear any live remote tab drop-zone preview initiated by `from`.
+    TabDragHoverClear { from: WindowKey },
     /// Open or raise the app-wide settings window, optionally on a specific page.
     OpenSettings(WindowKey, SettingsTarget),
     /// Open release notes in a document window rather than a preferences tab.
@@ -994,6 +1011,25 @@ impl Plinth {
                         copy,
                     } => {
                         self.transfer_tabs_between_windows(from, to, &docs, active, copy);
+                        self.clear_remote_tab_hover(from);
+                    }
+                    Request::TabDragHover {
+                        from,
+                        to,
+                        screen,
+                        count,
+                        copy,
+                    } => {
+                        self.update_remote_tab_hover(
+                            from,
+                            to,
+                            (f64::from(screen.0), f64::from(screen.1)),
+                            count,
+                            copy,
+                        );
+                    }
+                    Request::TabDragHoverClear { from } => {
+                        self.clear_remote_tab_hover(from);
                     }
                     Request::OpenSettings(from, target) => {
                         let recreate_wayland = self.settings.as_ref().is_some_and(|slot| {
@@ -1565,11 +1601,51 @@ impl Plinth {
             return;
         }
         if let Some(dst) = self.by_key(to) {
+            if let Some(target_pane) = dst.tabs.remote_tab_drop.take().map(|drop| drop.pane) {
+                dst.focus_pane(target_pane);
+            }
             dst.receive_transferred_tabs(moved);
             dst.raise();
         }
         self.active = Some(to);
         self.refresh_shared();
+    }
+
+    fn update_remote_tab_hover(
+        &mut self,
+        from: WindowKey,
+        to: WindowKey,
+        screen: (f64, f64),
+        count: usize,
+        copy: bool,
+    ) {
+        let local = {
+            let bounds = self.shared.bounds.borrow();
+            bounds.iter().find(|b| b.key == to).map(|b| {
+                let scale = b.scale.max(0.01);
+                (
+                    ((screen.0 - b.outer.0) / scale) as f32,
+                    ((screen.1 - b.outer.1) / scale) as f32,
+                )
+            })
+        };
+        for slot in &mut self.windows {
+            if slot.key == to {
+                if let Some((lx, ly)) = local {
+                    let zoom = slot.app.zoom().max(0.01);
+                    slot.app
+                        .set_remote_tab_drop_hover(from, (lx / zoom, ly / zoom), count, copy);
+                }
+            } else {
+                slot.app.clear_remote_tab_drop_hover(from);
+            }
+        }
+    }
+
+    fn clear_remote_tab_hover(&mut self, from: WindowKey) {
+        for slot in &mut self.windows {
+            slot.app.clear_remote_tab_drop_hover(from);
+        }
     }
 
     /// 退出时记下其他窗口开着的目录（`State::others`），下次启动时各开一个窗口；当前窗口的是

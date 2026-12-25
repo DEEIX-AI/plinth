@@ -16,8 +16,6 @@ use crate::app::animation::DragSpring;
 use crate::app::animation::drag_spring::DRAG_MAX_DT;
 use crate::app::workspace::files::TabGhost;
 
-/// 判定为拖动的移动距离（逻辑像素，经验值）：按下后移动不足此距离时仍视为单击。
-const THRESHOLD: f32 = 4.0;
 /// 触发自动滚动的区域宽度（逻辑像素，经验值）：鼠标距标签栏左右两端不足此距离时开始滚动。
 const EDGE: f32 = 32.0;
 /// 鼠标离开标签栏这么远才算拖出了标签栏（逻辑像素，经验值）。
@@ -154,11 +152,13 @@ impl App {
         let Some(hit) = self.hits.tabs.iter().find(|h| h.index == index) else {
             return;
         };
+        let grab = x - hit.tab.x;
         // 清除该标签上次松开后尚未结束的滑动，使本次拖动不再叠加旧的滑动偏移。
         self.tabs.slides.retain(|s| s.id != id);
+        self.begin_exclusive_drag(crate::app::input::mouse::drag_session::ActiveDragKind::Tab);
         self.tabs.drag = Some(TabDrag {
             id,
-            grab: x - hit.tab.x,
+            grab,
             start: (x, y),
             moving: false,
             outside: false,
@@ -174,8 +174,9 @@ impl App {
         let Some(drag) = &mut self.tabs.drag else {
             return;
         };
-        let (dx, dy) = (x - drag.start.0, y - drag.start.1);
-        if !drag.moving && dx.abs() < THRESHOLD && dy.abs() < THRESHOLD {
+        if !drag.moving
+            && !crate::app::input::mouse::drag_session::exceeded_drag_threshold(drag.start, (x, y))
+        {
             return;
         }
         let gather = (!drag.moving && drag.grouped).then_some(drag.id);
@@ -192,11 +193,93 @@ impl App {
         self.panes.drop = None;
         if outside {
             let copy = self.pointer.modifiers.alt_key();
-            self.panes.drop = self.tab_drop_at(&self.dragged_block(drag), (x, y), copy);
+            let block = self.dragged_block(drag);
+            self.panes.drop = self.tab_drop_at(&block, (x, y), copy);
+            self.sync_remote_tab_hover(&block, (x, y), copy);
         } else {
+            self.clear_sent_remote_tab_hover();
             self.reorder_dragged_tab();
         }
         self.request_redraw();
+    }
+
+    fn sync_remote_tab_hover(&mut self, docs: &[DocumentId], (x, y): (f32, f32), copy: bool) {
+        if self.panes.drop.is_some() {
+            self.clear_sent_remote_tab_hover();
+            return;
+        }
+        if let Some(from) = self.link.key
+            && let Some(pos) = self.screen_point((x, y))
+            && let Some((to, _)) = self.link.shared.window_at_screen(pos, from)
+        {
+            self.tabs.remote_hover_target = Some(to);
+            self.link
+                .shared
+                .request(crate::plinth::Request::TabDragHover {
+                    from,
+                    to,
+                    screen: (pos.0.round() as i32, pos.1.round() as i32),
+                    count: docs.len(),
+                    copy,
+                });
+        } else {
+            self.clear_sent_remote_tab_hover();
+        }
+    }
+
+    fn clear_sent_remote_tab_hover(&mut self) {
+        if self.tabs.remote_hover_target.take().is_some()
+            && let Some(from) = self.link.key
+        {
+            self.link
+                .shared
+                .request(crate::plinth::Request::TabDragHoverClear { from });
+        }
+    }
+
+    /// 其他窗口拖着标签悬停到本窗口局部坐标 `(x, y)` 时更新实时落点预览。
+    pub(crate) fn set_remote_tab_drop_hover(
+        &mut self,
+        from: crate::plinth::WindowKey,
+        (x, y): (f32, f32),
+        count: usize,
+        copy: bool,
+    ) {
+        let (pane_id, area) = self
+            .pane_at(x, y)
+            .or_else(|| self.panes.rects.first().copied())
+            .map_or((self.editor.panes.focused, self.layout.editor), |pane| {
+                (pane.id, pane.editor)
+            });
+        if area.w <= 0.0 || area.h <= 0.0 {
+            return;
+        }
+        let in_tabs = y < area.y;
+        let next = crate::app::workspace::files::RemoteTabDrop {
+            from,
+            pane: pane_id,
+            area,
+            in_tabs,
+            count,
+            copy,
+        };
+        if self.tabs.remote_tab_drop != Some(next) {
+            self.tabs.remote_tab_drop = Some(next);
+            self.request_redraw();
+        }
+    }
+
+    /// 清除来自 `from` 窗口的远端标签落点预览。
+    pub(crate) fn clear_remote_tab_drop_hover(&mut self, from: crate::plinth::WindowKey) {
+        if self
+            .tabs
+            .remote_tab_drop
+            .as_ref()
+            .is_some_and(|drop| drop.from == from)
+        {
+            self.tabs.remote_tab_drop = None;
+            self.request_redraw();
+        }
     }
 
     /// `(x, y)` 是否离开了前台窗格的标签栏那一行：上下离开、进到另一个窗格，或在横向越出
@@ -245,9 +328,11 @@ impl App {
 
     fn finish_tab_drag(&mut self, drop_allowed: bool) {
         let Some(drag) = self.tabs.drag.take() else {
+            self.clear_sent_remote_tab_hover();
             return;
         };
         if !drag.moving {
+            self.clear_sent_remote_tab_hover();
             if drag.grouped {
                 self.tabs.marked.clear();
                 self.tabs.anchor = Some(drag.id);
@@ -260,6 +345,7 @@ impl App {
             let docs = self.dragged_block(drag);
             let copy = self.pointer.modifiers.alt_key();
             self.panes.drop = None;
+            let mut transferred_remote = false;
             if drop_allowed {
                 let (x, y) = self.pointer.mouse;
                 if docs.len() == 1
@@ -279,6 +365,8 @@ impl App {
                     if let Some(pos) = screen
                         && let Some((to, _)) = self.link.shared.window_at_screen(pos, from)
                     {
+                        transferred_remote = true;
+                        self.tabs.remote_hover_target = None;
                         self.link
                             .shared
                             .request(crate::plinth::Request::TransferTabsToWindow {
@@ -315,9 +403,13 @@ impl App {
                     }
                 }
             }
+            if !transferred_remote {
+                self.clear_sent_remote_tab_hover();
+            }
             self.request_redraw();
             return;
         }
+        self.clear_sent_remote_tab_hover();
         if let Some(index) = self.tab_index(drag.id) {
             let left = self.dragged_tab_left(index, drag.grab);
             let from = left - self.tab_slot(index);
@@ -364,16 +456,15 @@ impl App {
         self.tabs.drag.filter(|d| d.moving && !d.outside)?;
         let view = self.tabs.view;
         let x = self.pointer.mouse.0;
-        let push = if x < view.x + EDGE {
-            x - (view.x + EDGE)
-        } else if x > view.right() - EDGE {
-            x - (view.right() - EDGE)
-        } else {
-            0.0
-        };
+        let step = crate::app::input::mouse::drag_session::edge_scroll_step(
+            x,
+            view.x,
+            view.right(),
+            EDGE,
+            EDGE_SPEED,
+        );
         let max = self.tabs.max_scroll();
-        let scroll =
-            (self.tabs.scroll + push.clamp(-EDGE, EDGE) / EDGE * EDGE_SPEED).clamp(0.0, max);
+        let scroll = (self.tabs.scroll + step).clamp(0.0, max);
         if scroll == self.tabs.scroll {
             return None;
         }

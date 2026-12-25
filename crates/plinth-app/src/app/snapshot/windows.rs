@@ -402,13 +402,25 @@ fn dragging_tabs_outside_window_detaches_to_new_window_or_transfers_to_other_win
     let (requests, _) = plinth.settle_for_test();
     assert_eq!(
         requests,
-        vec![Request::TransferTabsToWindow {
-            from: a,
-            to: b,
-            docs: vec![doc_id],
-            active: doc_id,
-            copy: false,
-        }]
+        vec![
+            Request::TabDragHover {
+                from: a,
+                to: b,
+                screen: (
+                    (3050.0 * scale).round() as i32,
+                    (40.0 * scale).round() as i32
+                ),
+                count: 1,
+                copy: false,
+            },
+            Request::TransferTabsToWindow {
+                from: a,
+                to: b,
+                docs: vec![doc_id],
+                active: doc_id,
+                copy: false,
+            }
+        ]
     );
 
     // 3. 实际执行跨窗口转移并保留未保存文本和撤销历史；按住 Option 复制则保留原标签。

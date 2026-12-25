@@ -37,6 +37,7 @@ pub(super) fn action_label(action: DropAction) -> Cow<'static, str> {
         DropAction::Open => Cow::Borrowed(t!("workspace-drop-action-open")),
         DropAction::Split { .. } => Cow::Borrowed(t!("workspace-drop-action-split")),
         DropAction::HandleFolder => Cow::Borrowed(t!("workspace-drop-action-folder")),
+        DropAction::InsertText => Cow::Borrowed(t!("workspace-drop-action-insert-text")),
         DropAction::CopyToDir
         | DropAction::MoveToDir
         | DropAction::TerminalPath
@@ -57,6 +58,7 @@ fn action_icon(action: DropAction) -> Option<UiIcon> {
             axis: Axis::Column, ..
         } => Some(UiIcon::Rows2),
         DropAction::HandleFolder => Some(UiIcon::FolderOpen),
+        DropAction::InsertText => Some(UiIcon::FileText),
         DropAction::CopyToDir
         | DropAction::MoveToDir
         | DropAction::TerminalPath
@@ -65,8 +67,15 @@ fn action_icon(action: DropAction) -> Option<UiIcon> {
 }
 
 fn dragged_count(app: &App) -> usize {
-    app.tree_dragging()
-        .map_or(app.panels.file_hover_paths.len(), |d| d.paths.len())
+    app.tree_dragging().map_or_else(
+        || {
+            app.panels.file_hover_payload.as_ref().map_or(
+                app.panels.file_hover_paths.len(),
+                crate::app::workspace::drag_bridge::DragPayload::item_count,
+            )
+        },
+        |d| d.paths.len(),
+    )
 }
 
 /// 绘制当前帧的拖放覆盖层并返回悬浮选项条的命中表。
@@ -76,6 +85,9 @@ pub(crate) fn draw_drop_overlay(
 ) -> plinth_cpui::HitMap<DropOverlayHit> {
     let mut hits = plinth_cpui::HitMap::default();
     let Some(plan) = app.panels.drop_plan.as_ref() else {
+        if let Some(remote) = app.tabs.remote_tab_drop.as_ref() {
+            draw_remote_tab_drop(app, frame, remote);
+        }
         return hits;
     };
     let p = &app.palette;
@@ -260,7 +272,7 @@ fn draw_cursor_hint(app: &App, frame: &mut Frame<'_>, hint: DropAction, alpha: f
         return;
     }
     let p = &app.palette;
-    let count = app.panels.file_hover_paths.len();
+    let count = dragged_count(app);
     let label: Cow<'_, str> = if count > 1 {
         Cow::Owned(format!(
             "{base} · {}",
@@ -300,4 +312,66 @@ fn draw_cursor_hint(app: &App, frame: &mut Frame<'_>, hint: DropAction, alpha: f
         }
         ui_text_small(frame, app, text_x, rect, &label, p.text, rect);
     });
+}
+
+fn draw_remote_tab_drop(
+    app: &App,
+    frame: &mut Frame<'_>,
+    remote: &crate::app::workspace::RemoteTabDrop,
+) {
+    let area = remote.area.inset(6.0, 6.0);
+    if area.w <= 0.0 || area.h <= 0.0 {
+        return;
+    }
+    let p = &app.palette;
+    let radius = RADIUS_ISLAND - 4.0;
+    frame.rect_clipped(area, p.drop_target, radius, area);
+    let outline = icons::rounded_outline(
+        area.x + 0.75,
+        area.y + 0.75,
+        (area.w - 1.5).max(0.0),
+        (area.h - 1.5).max(0.0),
+        radius,
+    );
+    frame.stroke(&outline, 1.5, p.accent.alpha(0.38), area);
+
+    let base = if remote.copy {
+        t!("workspace-drop-action-remote-tab-copy")
+    } else {
+        t!("workspace-drop-action-remote-tab-move")
+    };
+    let label: Cow<'_, str> = if remote.count > 1 {
+        Cow::Owned(format!(
+            "{base} · {}",
+            t!("workspace-tree-drag-items", count = remote.count)
+        ))
+    } else {
+        Cow::Borrowed(base)
+    };
+    let icon_w = HINT_ICON + HINT_ICON_GAP;
+    let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &label) + icon_w + HINT_PAD_X * 2.0;
+    let pill = Rect::new(
+        area.x + (area.w - w) * 0.5,
+        area.y + (area.h - HINT_H) * 0.5,
+        w,
+        HINT_H,
+    );
+    draw_card(frame, p, pill, HINT_H * 0.5, p.popup_bg);
+    icons::ui(
+        frame,
+        UiIcon::FilePlus,
+        (pill.x + HINT_PAD_X + HINT_ICON * 0.5, pill.y + pill.h * 0.5),
+        HINT_ICON,
+        p.accent,
+        pill,
+    );
+    ui_text_small(
+        frame,
+        app,
+        pill.x + HINT_PAD_X + icon_w,
+        pill,
+        &label,
+        p.text,
+        pill,
+    );
 }

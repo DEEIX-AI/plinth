@@ -691,15 +691,14 @@ impl App {
                 let _ = self.run_action(crate::keymap::Action::Settings);
             }
             SidebarTarget::Background => {
-                if !self.command_held() && !self.pointer.modifiers.shift_key() {
-                    if self.window.standalone_doc {
-                        if let Some(ws) = self.sidebar_tree_mut() {
-                            ws.select(None);
-                        }
-                        self.request_redraw();
-                    } else {
-                        self.return_to_new_tab();
+                if !self.command_held()
+                    && !self.pointer.modifiers.shift_key()
+                    && self.window.standalone_doc
+                {
+                    if let Some(ws) = self.sidebar_tree_mut() {
+                        ws.select(None);
                     }
+                    self.request_redraw();
                 }
             }
             SidebarTarget::FlatRow(index) => {
@@ -715,6 +714,9 @@ impl App {
                 };
                 let (x, y) = self.pointer.mouse;
                 let keep = self.click_count(x, y) == 2;
+                self.begin_exclusive_drag(
+                    crate::app::input::mouse::drag_session::ActiveDragKind::Tree,
+                );
                 self.panels.tree.drag =
                     Some(super::tree_drag::TreeDrag::from_note(path, (x, y), keep));
             }
@@ -753,6 +755,9 @@ impl App {
                 if !is_dir {
                     let (x, y) = self.pointer.mouse;
                     let keep = self.click_count(x, y) == 2;
+                    self.begin_exclusive_drag(
+                        crate::app::input::mouse::drag_session::ActiveDragKind::Tree,
+                    );
                     self.panels.tree.drag =
                         Some(super::tree_drag::TreeDrag::from_note(path, (x, y), keep));
                     return;
