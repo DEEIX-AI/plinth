@@ -456,3 +456,60 @@ fn hidden_spans_match_parse_and_reveal_hidden_visible_text_corpus() {
     let padded_code = "行内代码 `` `tick` `` 与 **粗体**";
     assert_eq!(strip_hidden(padded_code), "行内代码  `tick`  与 粗体");
 }
+
+#[test]
+fn stale_mid_char_leaf_bounds_do_not_panic_during_slicing_or_navigation() {
+    let opts = ParseOptions::default();
+    let doc = "中文👨‍👩‍👧‍👦**粗体**";
+    let rope = Rope::from_str(doc);
+    let parsed = parse_with_options(doc, opts);
+
+    // 刻意构造落在多字节汉字/ZWJ emoji 内部、越界以及倒序的过期字节区间。
+    let mid_cjk = 1usize; // inside "中" (0..3)
+    let mid_emoji = "中文".len() + 2; // inside family emoji
+    let tail_mid = doc.len() - 1; // inside trailing '*' or multi-byte char
+
+    assert_eq!(
+        crate::mapping::snap_byte_range(&rope, mid_cjk..mid_emoji),
+        0.."中文".len()
+    );
+    assert_eq!(
+        crate::mapping::snap_byte_range(&rope, mid_emoji..doc.len() + 32),
+        "中文".len()..doc.len()
+    );
+    assert_eq!(
+        crate::mapping::snap_byte_range(&rope, tail_mid..mid_cjk),
+        0..0
+    );
+
+    let stale_leaf = crate::LiveLeaf {
+        block: 0,
+        range: mid_cjk..tail_mid,
+        leaf: mid_cjk..mid_emoji,
+        parsed_end: mid_emoji,
+        revision: 0,
+        fresh: false,
+        prose: true,
+        table: false,
+        parse_options: opts,
+        blank: false,
+        at: mid_cjk,
+        edge: None,
+    };
+
+    // snap_in_leaf / plan_delete / plan_backspace / visible_position 均不应因非字符边界切片 panic。
+    let snapped_fwd = caret::snap_in_leaf(&rope, mid_cjk..mid_emoji, 1, true, opts);
+    assert!(snapped_fwd <= rope.len_chars());
+    let snapped_back = caret::snap_in_leaf(&rope, mid_cjk..tail_mid, 2, false, opts);
+    assert!(snapped_back <= rope.len_chars());
+
+    let _ = plan_delete(&rope, None, Some(&stale_leaf), Selection::point(0), opts);
+    let _ = plan_backspace(&rope, None, Some(&stale_leaf), Selection::point(1), 0, opts);
+
+    let bridge = SourceBridge::new(&rope, &parsed, 2, Some(1));
+    let vis = crate::visible_position(&bridge, None, 1, true, 0);
+    assert!(vis <= rope.len_chars());
+    let vis_back = crate::visible_position(&bridge, None, 2, false, 0);
+    assert!(vis_back <= rope.len_chars());
+    assert!(crate::mapping::fenced_lines(&rope, mid_cjk..mid_emoji).is_none());
+}

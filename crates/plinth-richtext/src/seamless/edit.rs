@@ -439,13 +439,12 @@ pub fn plan_math_edit(
 }
 
 fn slice_leaf(rope: &Rope, leaf: &LiveLeaf) -> Option<(usize, usize, String)> {
-    let end = leaf.leaf.end.min(rope.len_bytes());
-    let start = leaf.leaf.start.min(end);
-    if start >= end {
+    let range = crate::mapping::snap_byte_range(rope, leaf.leaf.clone());
+    if range.start >= range.end {
         return None;
     }
-    let text = rope.byte_slice(start..end).to_string();
-    Some((start, end, text))
+    let text = rope.byte_slice(range.clone()).to_string();
+    Some((range.start, range.end, text))
 }
 
 fn expand_empty_wrappers(

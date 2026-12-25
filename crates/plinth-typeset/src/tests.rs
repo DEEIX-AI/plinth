@@ -1646,3 +1646,22 @@ fn revealing_syntax_or_preedit_freezes_upstream_paragraph_and_balanced_heading_l
         );
     });
 }
+
+#[test]
+fn line_boxes_merge_more_than_sixteen_alternating_formatted_runs() {
+    let md: String = (0..12).map(|_| "**a**b").collect();
+    let doc = plinth_markdown::parse(&md);
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let laid = cx.layout_block(&doc.blocks[0], 1000.0, env, None);
+        assert_eq!(
+            laid.lines().len(),
+            1,
+            "24 alternating inline runs on a single wide line should stay in one LineBox"
+        );
+        assert!(
+            laid.lines()[0].items.len() > 16,
+            "expected >16 items in the merged LineBox, got {}",
+            laid.lines()[0].items.len()
+        );
+    });
+}

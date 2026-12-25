@@ -193,8 +193,8 @@ pub(super) fn snap_in_leaf(
     forward: bool,
     opts: ParseOptions,
 ) -> usize {
-    let leaf_end = leaf_range.end.min(rope.len_bytes());
-    let leaf_start = leaf_range.start.min(leaf_end);
+    let range = crate::mapping::snap_byte_range(rope, leaf_range);
+    let (leaf_start, leaf_end) = (range.start, range.end);
     let byte = rope.char_to_byte(char_pos.min(rope.len_chars()));
     if byte < leaf_start || byte > leaf_end {
         return char_pos;
@@ -214,8 +214,8 @@ fn step_within_leaf(
     right: bool,
     opts: ParseOptions,
 ) -> Option<usize> {
-    let leaf_end = leaf.leaf.end.min(rope.len_bytes());
-    let leaf_start = leaf.leaf.start.min(leaf_end);
+    let range = crate::mapping::snap_byte_range(rope, leaf.leaf.clone());
+    let (leaf_start, leaf_end) = (range.start, range.end);
     let head = caret_char.min(rope.len_chars());
     let head_byte = rope.char_to_byte(head);
     if head_byte < leaf_start || head_byte > leaf_end {

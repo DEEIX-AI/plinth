@@ -41,9 +41,12 @@ fn row_owns_break_start(
         if let Some(next) = next {
             let n_start = next.start.min(len);
             if rope.byte_to_line(n_start) == rope.byte_to_line(r_end) {
-                return sel_from < n_start
+                // `laid` may be one revision behind `rope` during burst edits, so snap both ends.
+                let s = rope.char_to_byte(rope.byte_to_char(sel_from));
+                let e = rope.char_to_byte(rope.byte_to_char(n_start));
+                return s < e
                     && rope
-                        .byte_slice(sel_from..n_start)
+                        .byte_slice(s..e)
                         .bytes()
                         .any(|b| matches!(b, b' ' | b'\t'));
             }
@@ -77,12 +80,12 @@ pub(crate) fn row_rects(
             Item::Text {
                 x,
                 baseline,
-                size,
                 text,
                 span: Some(span),
                 ..
             } if span.source.is_some() && !span.advances.is_empty() => {
-                Some((*baseline, *x, *size, text, span))
+                let (row_baseline, row_size) = span.row_geometry(*baseline);
+                Some((row_baseline, *x, row_size, text, span))
             }
             _ => None,
         })
@@ -90,8 +93,8 @@ pub(crate) fn row_rects(
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
 
     let mut rows: Vec<Row> = Vec::new();
-    for (baseline, x, size, text, span) in spans {
-        let (top, height) = line_box(body.y + baseline, size);
+    for (row_baseline, x, row_size, text, span) in spans {
+        let (top, height) = line_box(body.y + row_baseline, row_size);
         let span_start = range.start + span.source.unwrap_or_default() as usize;
         let end = range.start
             + span
@@ -99,10 +102,10 @@ pub(crate) fn row_rects(
                 .unwrap_or_default();
         if rows
             .last()
-            .is_none_or(|row| (row.baseline - baseline).abs() >= 0.5)
+            .is_none_or(|row| (row.baseline - row_baseline).abs() >= 0.5)
         {
             rows.push(Row {
-                baseline,
+                baseline: row_baseline,
                 top,
                 bottom: top + height,
                 start: span_start,
@@ -207,5 +210,33 @@ pub(super) fn draw_gaps(
         if screen.bottom() > clip.y && screen.y < clip.bottom() {
             frame.rect_clipped(screen, color, 0.0, clip);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_owns_break_start_handles_stale_mid_char_offsets() {
+        let rope = ropey::Rope::from_str("abc 中文");
+        let row = Row {
+            baseline: 0.0,
+            top: 0.0,
+            bottom: 16.0,
+            start: 0,
+            end: 3,
+            selected: None,
+        };
+        let next = Row {
+            baseline: 16.0,
+            top: 16.0,
+            bottom: 32.0,
+            start: 5, // inside "中" (bytes 4..7)
+            end: 10,
+            selected: None,
+        };
+        assert!(row_owns_break_start(Some(&rope), &row, Some(&next), 3));
+        assert!(!row_owns_break_start(Some(&rope), &row, Some(&next), 5));
     }
 }
