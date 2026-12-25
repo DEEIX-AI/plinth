@@ -101,7 +101,7 @@ pub(crate) struct PositionedGlyph {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FaceRun {
     script: Script,
-    slot: u8,
+    slot: u16,
     bold: bool,
 }
 

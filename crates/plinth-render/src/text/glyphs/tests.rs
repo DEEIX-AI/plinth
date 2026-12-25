@@ -328,3 +328,50 @@ fn paint_shaped_span_supports_dimming_and_rejects_stale_revision() {
     assert_ne!(full_px, dimmed_px);
     assert!(full_px.iter().any(|&p| p != 0xffffffff));
 }
+
+#[test]
+fn advance_key_preserves_u16_slot_ids_above_255() {
+    let k1 = advance_key(256, 42, 64);
+    let k2 = advance_key(257, 42, 64);
+    let k3 = advance_key(0, 42, 64);
+    let k4 = advance_key(u16::MAX, 42, 64);
+    assert_ne!(k1, k2);
+    assert_ne!(k1, k3);
+    assert_ne!(k1, k4);
+    assert_eq!((k1 >> 48) as u16, 256);
+    assert_eq!((k2 >> 48) as u16, 257);
+    assert_eq!((k4 >> 48) as u16, u16::MAX);
+}
+
+#[test]
+fn shape_proportional_clears_oblique_flag_for_true_italic() {
+    let candidates = [
+        FontSpec::Name("Georgia".into()),
+        FontSpec::Name("Times New Roman".into()),
+        FontSpec::Name("DejaVu Serif".into()),
+    ];
+    let Some(family) = candidates.into_iter().find(|s| s.resolve().is_some()) else {
+        return;
+    };
+    let body = [family];
+    let fonts = Fonts::load_set(
+        crate::FontSet {
+            body: &body,
+            ..crate::FontSet::default()
+        },
+        400,
+    )
+    .unwrap();
+    let mut cache = GlyphCache::new(fonts);
+    let italic = Faux {
+        italic: true,
+        ..Default::default()
+    };
+    let shaped = cache.shape_proportional_in(FontKind::Body, italic, 16.0, "Italic", 0..6, true);
+    assert_eq!(shaped.advances.len(), 6);
+    assert!(!shaped.glyphs.is_empty());
+    assert!(
+        shaped.glyphs.iter().all(|g| g.flags & SHAPED_OBLIQUE == 0),
+        "true italic glyphs should not be synthetically sheared"
+    );
+}

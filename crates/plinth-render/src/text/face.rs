@@ -261,6 +261,95 @@ impl Face {
         Some(face)
     }
 
+    /// 尝试沿可变字体自身的 `ital` / `slnt` 轴打开真斜体（或粗斜体），返回 `(face, faux_bold)`。
+    ///
+    /// 系统轮廓字体（macOS `hvgl` 苹方）和不含斜体/倾斜轴的字体返回 `None`，
+    /// 由调用方改用同族斜体文件或系统字族查询。
+    pub(crate) fn open_italic_variable(
+        file: &FontFile,
+        base_shift: i16,
+        bold: bool,
+        target_weight: Option<u16>,
+    ) -> Option<(Face, bool)> {
+        let data = load(&file.path)?;
+        let selected = select(&data, file.postscript.as_deref(), file.index)?;
+        if selected.system {
+            return None;
+        }
+        let font = selected.font;
+        let ital_axis = font.axes().get_by_tag(ITAL);
+        let slnt_axis = font.axes().get_by_tag(SLNT);
+        let (slant_tag, slant_val) = if let Some(axis) = ital_axis
+            && axis.max_value() >= 1.0
+        {
+            (ITAL, 1.0_f32)
+        } else if let Some(axis) = slnt_axis
+            && axis.max_value() > axis.min_value()
+        {
+            let (min, max) = (axis.min_value(), axis.max_value());
+            let target = if min < 0.0 {
+                (-10.0_f32).clamp(min, max)
+            } else {
+                10.0_f32.clamp(min, max)
+            };
+            (SLNT, target)
+        } else {
+            return None;
+        };
+
+        let base_weight = match (selected.instance.as_ref(), target_weight) {
+            (_, Some(w)) => {
+                f32::from(w.clamp(crate::text::font::WEIGHT_MIN, crate::text::font::WEIGHT_MAX))
+            }
+            (Some(inst), None) => inst.weight(&font) + f32::from(base_shift),
+            (None, None) => REGULAR + f32::from(base_shift),
+        };
+        let wanted_weight = if target_weight.is_some() || !bold {
+            base_weight
+        } else {
+            base_weight + BOLD_STEP
+        };
+
+        let mut variations = match selected.instance.as_ref() {
+            Some(inst) => inst.variations(&font),
+            None => Vec::new(),
+        };
+        let mut set_var = |tag: Tag, val: f32| {
+            if let Some((_, existing)) = variations.iter_mut().find(|(t, _)| *t == tag) {
+                *existing = val;
+            } else {
+                variations.push((tag, val));
+            }
+        };
+        set_var(slant_tag, slant_val);
+        let faux_bold = if let Some((min, max)) = weight_range(&font) {
+            let clamped = wanted_weight.clamp(min, max);
+            set_var(WGHT, clamped);
+            bold && target_weight.is_none()
+                && (clamped - base_weight.clamp(min, max)) < MIN_BOLD_GAIN
+        } else {
+            bold && target_weight.is_none()
+        };
+
+        let built_coords = coords(
+            font.instance_builder()
+                .variations(variations.iter().copied()),
+        );
+        let (opsz_range, base_variations) = opsz_meta(&font, false, || variations);
+        let face = Face {
+            font: instance(&font, &built_coords),
+            data,
+            index: selected.index,
+            coords: built_coords,
+            system: None,
+            embolden: 0.0,
+            opsz_range,
+            base_variations,
+            opsz_cache: Mutex::new(Vec::new()),
+        };
+        Some((face, faux_bold))
+    }
+
     /// 打开字体；`shift` 为 `None` 时不固定字重，否则是字重的偏移。
     fn open_as(file: &FontFile, shift: Option<i16>) -> Option<Face> {
         let data = load(&file.path)?;
@@ -591,9 +680,7 @@ fn name_prefix(path: &Path) -> Option<String> {
 /// `wght`、`opsz`、`ital`、`slnt` 轴标签。
 const WGHT: Tag = Tag::new(b"wght");
 const OPSZ: Tag = Tag::new(b"opsz");
-#[cfg(not(target_arch = "wasm32"))]
 const ITAL: Tag = Tag::new(b"ital");
-#[cfg(not(target_arch = "wasm32"))]
 const SLNT: Tag = Tag::new(b"slnt");
 
 /// 常规体的字重。

@@ -77,7 +77,7 @@ impl ShapeLang {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Settings {
     /// 字体槽位。
-    pub(crate) slot: u8,
+    pub(crate) slot: u16,
     /// 可变光学字号坐标（来自逻辑字号，不含 `opsz` 轴时为 `0`）。
     pub(crate) optical: i16,
     /// 文本脚本。

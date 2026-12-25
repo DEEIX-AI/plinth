@@ -39,7 +39,7 @@ pub(crate) fn squeeze_for(room: i32, width: i32) -> u8 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct GlyphKey {
     /// 字体槽位（见 `Fonts`）。
-    pub(crate) slot: u8,
+    pub(crate) slot: u16,
     /// 字体内的字形 id。
     pub(crate) glyph: u16,
     /// 物理像素字号乘 4 后取整（四分之一像素精度），避免用浮点数做键。
@@ -67,7 +67,7 @@ pub(crate) struct GlyphKey {
 /// 等宽网格单字符热缓存项：一次查找同时拿到字体槽位、字形 id、前进宽度与斜切/emoji 标记。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CellGlyph {
-    pub(crate) slot: u8,
+    pub(crate) slot: u16,
     pub(crate) glyph: u16,
     pub(crate) advance: f32,
     pub(crate) oblique: bool,
@@ -75,7 +75,7 @@ pub(crate) struct CellGlyph {
 }
 
 #[inline(always)]
-fn advance_key(slot: u8, glyph: u16, size_q: u32) -> u64 {
+fn advance_key(slot: u16, glyph: u16, size_q: u32) -> u64 {
     (u64::from(slot) << 48) | (u64::from(glyph) << 32) | u64::from(size_q)
 }
 
@@ -156,8 +156,8 @@ pub(crate) struct GlyphCache {
     /// 桌面文字渲染偏好（参见 [`Self::set_desktop_settings`]）。
     desktop: DesktopTextSettings,
     /// `(slot, 物理字号 × 4)` → 系统文字渲染设置（含 fontconfig 规则结果）。
-    renderings: FastMap<(u8, u32), Rendering>,
-    last_rendering: Option<((u8, u32), Rendering)>,
+    renderings: FastMap<(u16, u32), Rendering>,
+    last_rendering: Option<((u16, u32), Rendering)>,
     /// 单调递增版本号：每次创建、更换字体或变更桌面文字渲染偏好时递增。
     revision: u64,
 }
@@ -203,7 +203,7 @@ pub struct ShapedRunGlyph {
     /// 量化后的逻辑光学字号（`opsz`）。
     pub(crate) optical: i16,
     /// 字体槽位。
-    pub(crate) slot: u8,
+    pub(crate) slot: u16,
     /// 渲染标记位（见 `SHAPED_*`）。
     pub(crate) flags: u8,
 }
@@ -386,7 +386,7 @@ impl VisualClusterCache {
 #[derive(Debug)]
 pub(crate) struct Shaped {
     /// emoji 字体的槽位。
-    pub(crate) slot: u8,
+    pub(crate) slot: u16,
     /// 各字形：（字形 id，相对笔位置的横向偏移，纵向偏移，前进宽度）。
     pub(crate) glyphs: Vec<(u16, f32, f32, f32)>,
 }
@@ -411,7 +411,7 @@ impl Shaped {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Resolved {
     /// 字体槽位（见 `Fonts`）。
-    pub(crate) slot: u8,
+    pub(crate) slot: u16,
     /// 字体内的字形 id。
     pub(crate) glyph: u16,
     /// 前进宽度（逻辑像素）。
@@ -466,7 +466,7 @@ impl GlyphCache {
     /// 下的实际光栅化格式与 hinting 开关。
     pub(crate) fn raster_for(
         &mut self,
-        slot: u8,
+        slot: u16,
         size_px: f32,
         antialias: TextAntialias,
         opaque: bool,
@@ -483,7 +483,7 @@ impl GlyphCache {
         }
     }
 
-    fn system_rendering(&mut self, slot: u8, size_px: f32) -> Rendering {
+    fn system_rendering(&mut self, slot: u16, size_px: f32) -> Rendering {
         let quarters = (size_px * 4.0).round().max(1.0) as u32;
         let key = (slot, quarters);
         if let Some((last, rendering)) = self.last_rendering
@@ -538,14 +538,14 @@ impl GlyphCache {
 
     /// 返回槽位 `slot` 在逻辑字号 `size` 下量化后的光学字号（`opsz`）。
     #[inline]
-    pub(crate) fn optical_for(&self, slot: u8, size: f32) -> i16 {
+    pub(crate) fn optical_for(&self, slot: u16, size: f32) -> i16 {
         self.fonts
             .face(slot)
             .map_or(0, |face| face.optical_quantized(size))
     }
 
     /// 槽位 `slot` 是否为 emoji 字体。
-    pub(crate) fn is_emoji_slot(&self, slot: u8) -> bool {
+    pub(crate) fn is_emoji_slot(&self, slot: u16) -> bool {
         self.fonts.is_emoji_slot(slot)
     }
 
@@ -664,7 +664,7 @@ impl GlyphCache {
         let mut pen = 0.0f32;
         let mut char_cursor = 0u32;
 
-        let mut run_slot: u8 = 0;
+        let mut run_slot: u16 = 0;
         let mut run_faux_bold = false;
         let mut run_has_cjk = false;
         let mut run_has_non_space = false;
@@ -682,7 +682,7 @@ impl GlyphCache {
         let flush_run = |cache: &mut GlyphCache,
                          out: &mut ShapedText,
                          pen: &mut f32,
-                         (slot, faux_bold, has_cjk, script): (u8, bool, bool, Script),
+                         (slot, faux_bold, has_cjk, script): (u16, bool, bool, Script),
                          chunk_range: Range<usize>,
                          first_char_idx: u32,
                          char_bytes: &[usize]| {
@@ -1026,16 +1026,8 @@ impl GlyphCache {
     }
 
     #[inline]
-    fn resolve_slot_faux(&mut self, kind: FontKind, faux: Faux, c: char) -> (u8, u16, bool) {
-        if let Some(weight) = faux.weight {
-            let (slot, glyph) = self.fonts.resolve_weight(kind, c, weight);
-            (slot, glyph, false)
-        } else if faux.bold {
-            self.fonts.resolve_bold(kind, c)
-        } else {
-            let (slot, glyph) = self.fonts.resolve(kind, c);
-            (slot, glyph, false)
-        }
+    fn resolve_slot_faux(&mut self, kind: FontKind, faux: Faux, c: char) -> (u16, u16, bool) {
+        self.fonts.resolve_styled(kind, faux, c)
     }
 
     /// 返回一段文字的宽度（逻辑像素）；emoji 序列按合成后的宽度计。
@@ -1322,21 +1314,13 @@ impl GlyphCache {
         size: f32,
         c: char,
     ) -> Resolved {
-        let (slot, glyph, faux_bold) = if let Some(weight) = faux.weight {
-            let (slot, glyph) = self.fonts.resolve_weight(kind, c, weight);
-            (slot, glyph, false)
-        } else if faux.bold {
-            self.fonts.resolve_bold(kind, c)
-        } else {
-            let (slot, glyph) = self.fonts.resolve(kind, c);
-            (slot, glyph, false)
-        };
+        let (slot, glyph, faux_bold) = self.fonts.resolve_styled(kind, faux, c);
         self.resolve_advance(slot, glyph, size, c, faux_bold)
     }
 
     fn resolve_advance(
         &mut self,
-        slot: u8,
+        slot: u16,
         glyph: u16,
         size: f32,
         c: char,
