@@ -99,7 +99,7 @@ fn draw_search_bar(
         }
     };
     let failed = status.error.is_some() || (!query.is_empty() && matches == 0 && !searching);
-    let count_color = if failed { p.error } else { p.text_dim };
+    let count_color = if failed { p.error } else { p.text_muted };
 
     // 匹配计数靠查找区域右端，为输入框保留最小可读宽度，窄窗下截断或隐藏长状态文案以免重叠。
     let field = parts.field;
@@ -286,7 +286,7 @@ pub(super) fn draw_goto(app: &App, frame: &mut Frame<'_>, field: &mut TextField)
         .gap(10.0)
         .items_center()
         .bg(p.popup_bg)
-        .rounded(RADIUS_BAR)
+        .rounded(p.bar_radius)
         .card_frame(p.card_frame())
         .child(
             ui::text(title)
@@ -299,7 +299,7 @@ pub(super) fn draw_goto(app: &App, frame: &mut Frame<'_>, field: &mut TextField)
         row = row.child(
             ui::text(hint)
                 .text_size(app.fonts.ui_small)
-                .color(p.text_dim)
+                .color(p.text_muted)
                 .flex_shrink(0.0),
         );
     }
@@ -322,7 +322,7 @@ pub(super) fn draw_pick_row(app: &App, frame: &mut Frame<'_>, row: Rect, i: usiz
         frame.rect_clipped(
             row.inset(6.0, 1.0),
             app.palette.popup_ui.controls.ghost.hover.background,
-            RADIUS_ROW,
+            app.palette.popup_ui.row_radius,
             clip,
         );
     }
@@ -363,7 +363,7 @@ fn draw_picker_selected_pill(app: &App, frame: &mut Frame<'_>, parts: &PickerPar
     frame.rect_clipped(
         selected,
         app.palette.selected_inactive,
-        RADIUS_ROW,
+        app.palette.popup_ui.row_radius,
         parts.list,
     );
 }
@@ -470,7 +470,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         };
         let hint_w = frame.measure(FontKind::Ui, app_mut.fonts.ui_small, &total);
         let hint_x = bar.right() - 14.0 - hint_w;
-        ui_text_small(frame, app_mut, hint_x, bar, &total, p.text_dim, bar);
+        ui_text_small(frame, app_mut, hint_x, bar, &total, p.text_muted, bar);
 
         (hint_x, plinth_cpui::HitMap::default())
     };
@@ -558,7 +558,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
             list.x + PICKER_TEXT_X,
             row,
             message,
-            p.text_dim,
+            p.text_muted,
             list,
         );
         return;
@@ -571,7 +571,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
             list.x + PICKER_TEXT_X,
             row,
             t!("workspace-picker-indexing"),
-            p.text_dim,
+            p.text_muted,
             list,
         );
         return;
@@ -605,7 +605,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
             list.x + PICKER_TEXT_X,
             row,
             &message,
-            p.text_dim,
+            p.text_muted,
             list,
         );
         return;
@@ -708,7 +708,7 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
             list.x + PICKER_TEXT_X,
             row,
             t!("workspace-picker-no-matching-commands"),
-            p.text_dim,
+            p.text_muted,
             list,
         );
         return;
@@ -732,7 +732,7 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
                 right,
                 row,
                 t!("workspace-picker-confirm-enter"),
-                (p.error, p.error.alpha(0.14)),
+                (p.error, p.tint_danger(TintTier::Soft)),
                 clip,
             );
             right -= 8.0;
@@ -743,7 +743,7 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
         if i == 0 && app.overlays.picker.recent > 0 {
             let label = t!("workspace-picker-recently-used");
             right -= frame.measure(FontKind::Ui, app.fonts.ui_small, label);
-            ui_text_small(frame, app, right, row, label, p.text_dim, clip);
+            ui_text_small(frame, app, right, row, label, p.text_muted, clip);
             right -= 16.0;
         }
 
@@ -809,7 +809,7 @@ pub(super) fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerP
             list.x + PICKER_TEXT_X,
             row,
             message,
-            p.text_dim,
+            p.text_muted,
             list,
         );
         return;
@@ -829,7 +829,7 @@ pub(super) fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerP
 
         let label = symbol.kind.label();
         let right = row.right() - 14.0 - frame.measure(FontKind::Ui, app.fonts.ui_small, label);
-        ui_text_small(frame, app, right, row, label, p.text_dim, clip);
+        ui_text_small(frame, app, right, row, label, p.text_muted, clip);
 
         let room = (right - row.x - PICKER_TEXT_X - 16.0).max(0.0);
         let name = ellipsize(frame, &symbol.name, app.fonts.ui, room);
@@ -839,7 +839,7 @@ pub(super) fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerP
             && room > 20.0
         {
             let container = ellipsize(frame, container, app.fonts.ui_small, room);
-            ui_text_small(frame, app, x + 8.0, row, &container, p.text_dim, clip);
+            ui_text_small(frame, app, x + 8.0, row, &container, p.text_muted, clip);
         }
     }
 }
@@ -863,7 +863,7 @@ fn draw_folder_rows(
         };
         let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
         let x = list.x + PICKER_TEXT_X;
-        ui_text(frame, app, x, row, message, p.text_dim, list);
+        ui_text(frame, app, x, row, message, p.text_muted, list);
         return plinth_cpui::HitMap::default();
     }
 
@@ -1061,7 +1061,7 @@ pub(super) fn draw_conflict(
             .ghost()
             .small()
             .px(8.0)
-            .radius(RADIUS_ROW)
+            .radius(p.popup_ui.row_radius)
             .text_size(font)
             .text_color(p.accent)
             .build(ctx)
@@ -1073,7 +1073,7 @@ pub(super) fn draw_conflict(
         .pr(8.0)
         .items_center()
         .bg(p.popup_bg)
-        .rounded(RADIUS_BAR)
+        .rounded(p.bar_radius)
         .card_frame(p.card_frame())
         .hit(ConflictHit::Card)
         .occlude()
@@ -1147,7 +1147,7 @@ pub(super) fn draw_deleted(
             .ghost()
             .small()
             .px(8.0)
-            .radius(RADIUS_ROW)
+            .radius(p.popup_ui.row_radius)
             .text_size(font)
             .text_color(p.accent)
             .build(ctx)
@@ -1159,7 +1159,7 @@ pub(super) fn draw_deleted(
         .pr(8.0)
         .items_center()
         .bg(p.popup_bg)
-        .rounded(RADIUS_BAR)
+        .rounded(p.bar_radius)
         .card_frame(p.card_frame())
         .hit(DeletedHit::Card)
         .occlude()
@@ -1268,7 +1268,7 @@ fn draw_notice(
         .h(rect.h)
         .items_center()
         .bg(p.popup_bg)
-        .rounded(RADIUS_BAR)
+        .rounded(p.bar_radius)
         .card_frame(p.card_frame())
         .hit(NoticeHit::Card)
         .occlude()
@@ -1285,7 +1285,7 @@ fn draw_notice(
             .ghost()
             .small()
             .px(8.0)
-            .radius(RADIUS_ROW)
+            .radius(p.popup_ui.row_radius)
             .text_size(size)
             .text_color(p.accent)
             .build(ctx)

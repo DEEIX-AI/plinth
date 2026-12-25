@@ -541,11 +541,7 @@ fn draw_about_footer_and_friends(app: &App, frame: &mut Frame<'_>, about: &About
         about.footer_license.x + 4.0,
         about.footer_license,
         &lic_str,
-        if lic_hovered {
-            p.text_muted
-        } else {
-            p.text_dim
-        },
+        if lic_hovered { p.text } else { p.text_muted },
         body,
     );
 
@@ -558,7 +554,7 @@ fn draw_about_footer_and_friends(app: &App, frame: &mut Frame<'_>, about: &About
         about.footer_privacy.x + (about.footer_privacy.w - priv_w) / 2.0,
         about.footer_privacy,
         priv_lbl,
-        if priv_hovered { p.accent } else { p.text_dim },
+        if priv_hovered { p.accent } else { p.text_muted },
         body,
     );
 
@@ -574,7 +570,7 @@ fn draw_about_footer_and_friends(app: &App, frame: &mut Frame<'_>, about: &About
         if contact_hovered {
             p.accent
         } else {
-            p.text_dim
+            p.text_muted
         },
         body,
     );
