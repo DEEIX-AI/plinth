@@ -495,7 +495,11 @@ impl Fonts {
     pub(crate) fn slot_scale(&mut self, kind: FontKind, slot: u16) -> f32 {
         if matches!(
             kind,
-            FontKind::Mono | FontKind::MonoItalic | FontKind::Terminal | FontKind::TerminalItalic
+            FontKind::Mono
+                | FontKind::MonoItalic
+                | FontKind::Terminal
+                | FontKind::TerminalItalic
+                | FontKind::Math
         ) || self.is_emoji_slot(slot)
         {
             return 1.0;
@@ -845,7 +849,16 @@ impl Fonts {
         target_weight: Option<u16>,
     ) -> Option<(u16, bool)> {
         if self.is_italic_slot(slot) {
-            return Some((slot, false));
+            if !bold && target_weight.is_none() {
+                return Some((slot, false));
+            }
+            if bold
+                && target_weight.is_none()
+                && let Some(bold_slot) = self.ensure_bold_slot(slot)
+            {
+                return Some((bold_slot, false));
+            }
+            return Some((slot, bold));
         }
         let key = (slot, bold, target_weight);
         if let Some(&cached) = self.italic_of.get(&key) {
@@ -880,11 +893,16 @@ impl Fonts {
         }
         // 2. 按文件名/PostScript 候选或系统字族查询独立斜体/粗斜体字面。
         // 优先尝试同目录/同集合本地候选，避免 macOS 内部 `.SF NS` 等点前缀字体名触发 CoreText 警告。
-        let candidates = italic_candidates_for(file, base_face, bold && target_weight.is_none());
+        let want_bold = bold || target_weight.is_some_and(|w| w >= 600);
+        let candidates = italic_candidates_for(file, base_face, want_bold);
         let open_candidate = |cand: &FontFile, matched_bold: bool| -> Option<(Face, bool)> {
             if let Some(w) = target_weight {
-                let shift = w.clamp(WEIGHT_MIN, WEIGHT_MAX) as i16 - REGULAR as i16;
-                Face::open_at(cand, shift).map(|f| (f, false))
+                if matched_bold {
+                    Face::open_at(cand, self.shift).map(|f| (f, false))
+                } else {
+                    let shift = w.clamp(WEIGHT_MIN, WEIGHT_MAX) as i16 - REGULAR as i16;
+                    Face::open_at(cand, shift).map(|f| (f, false))
+                }
             } else if bold && !matched_bold {
                 Face::open_bold(cand, self.shift)
                     .map(|f| (f, false))
@@ -911,8 +929,7 @@ impl Fonts {
             .or_else(|| name(base_face.font(), NameId::FAMILY_NAME));
         if let Some(family) = family_name.as_deref()
             && !family.starts_with('.')
-            && let Some(found) =
-                crate::text::font_path::resolve_face(family, bold && target_weight.is_none(), true)
+            && let Some(found) = crate::text::font_path::resolve_face(family, want_bold, true)
             && found.italic
             && let Some(opened) = open_candidate(&found.file, found.bold)
         {

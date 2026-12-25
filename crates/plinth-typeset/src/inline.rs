@@ -847,10 +847,11 @@ impl Cx<'_, '_> {
         directions
     }
 
-    /// 排版微调：中西文/数字混排自动视觉留白、连续全角标点挤压、拉丁字偶字距调整。
+    /// 排版微调：中西文/数字混排自动视觉留白与连续全角标点挤压（拉丁字偶字距已由
+    /// [`Self::apply_proportional_shaping`] 统一交给 `harfrust` 处理）。
     ///
     /// 所有调整仅体现在 `Atom::width` 与 `Span::advances` 中，绝不改写 Markdown 原文，
-    /// 并由 `Frame::text_faux_advances` 按同一份宽度绘制，确保光标、命中与选区完全精确。
+    /// 并由 `Frame::paint_shaped_span` / `Frame::text_faux_advances` 按同一份宽度绘制，确保光标、命中与选区完全精确。
     fn apply_typography(&mut self, atoms: &mut [Atom], runs: &[RunStyle]) {
         // 中西文视觉留白严格窄于当前字体的真实空格宽（上限 0.16 em、约 CSS text-autospace 的 1/7 em），
         // 既提供柔和的视觉呼吸感，又让用户可分辨是否手打了真实空格，并保证在中西文交界键入空格时光标单调右移。

@@ -420,6 +420,19 @@ fn slot_scale_preserves_unity_for_primary_mono_and_dead_zone() {
         );
     }
     assert_eq!(cache.slot_scale(FontKind::Mono, cjk_slot), 1.0);
+    assert_eq!(cache.slot_scale(FontKind::Math, cjk_slot), 1.0);
+}
+
+#[test]
+fn bold_italic_cell_never_silently_drops_bold() {
+    let fonts = Fonts::load(&[], &[], &[], &[], 400).expect("系统里有等宽字体");
+    let mut cache = GlyphCache::new(fonts);
+    let regular_italic = cache.lookup_cell_styled(FontKind::MonoItalic, false, 14.0, 'A');
+    let bold_italic = cache.lookup_cell_styled(FontKind::MonoItalic, true, 14.0, 'A');
+    assert!(
+        bold_italic.slot != regular_italic.slot || bold_italic.faux_bold,
+        "bold-italic cell must either resolve a distinct bold-italic face or set faux_bold"
+    );
 }
 
 #[test]
