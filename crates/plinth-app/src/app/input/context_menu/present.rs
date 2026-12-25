@@ -1479,12 +1479,12 @@ pub(super) fn notebook_workspace_entries(
     let mut menu: Vec<MenuEntry> = (0..roots.len())
         .map(|i| MenuEntry::Item(MenuCommand::SwitchNotebookWorkspace(i), true))
         .collect();
+    menu.push(MenuEntry::Separator);
     menu.push(MenuEntry::Item(MenuCommand::AddNotebookWorkspace, true));
-    menu.push(MenuEntry::Separator);
-    menu.push(MenuEntry::Item(MenuCommand::Reveal, has_workspace_root));
-    menu.push(MenuEntry::Separator);
     menu.push(MenuEntry::Item(MenuCommand::NewManagedWorkspace, true));
     menu.push(MenuEntry::Item(MenuCommand::ManageWorkspaces, true));
+    menu.push(MenuEntry::Separator);
+    menu.push(MenuEntry::Item(MenuCommand::Reveal, has_workspace_root));
     menu
 }
 

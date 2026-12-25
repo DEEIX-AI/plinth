@@ -8,6 +8,7 @@ fn notebook_defaults_to_new_tab_and_restores_it_on_last_doc_close() {
     shoot(&mut app, "start-workspace");
     let hit = |app: &App, entry: Entry| app.hits.start.rect_of(&entry).unwrap();
     assert!(app.new_tab_shown());
+    assert!(app.start_recent_expanded());
     assert_eq!(app.editor.documents.len(), 1);
     assert!(app.hits.tabs.is_empty() && app.tabs.new_tab.w > 0.0);
     assert_eq!(
@@ -39,11 +40,20 @@ fn notebook_defaults_to_new_tab_and_restores_it_on_last_doc_close() {
     app.close_tab(0);
     paint(&mut app);
     assert!(app.new_tab_shown());
-    let recent = hit(&app, Entry::ToggleRecent);
-    press(&mut app, recent);
-    assert!(app.history.start_recent_expanded);
+    assert!(app.start_recent_expanded());
+    assert!(app.hits.start.rect_of(&Entry::RecentFile(0)).is_some());
     assert_eq!(field, hit(&app, Entry::QuickOpen));
     shoot(&mut app, "start-recent");
+    let recent = hit(&app, Entry::ToggleRecent);
+    press(&mut app, recent);
+    assert!(!app.start_recent_expanded());
+    assert!(app.state.start_recent_collapsed);
+    assert!(app.hits.start.rect_of(&Entry::RecentFile(0)).is_none());
+    assert_eq!(field, hit(&app, Entry::QuickOpen));
+    let recent = hit(&app, Entry::ToggleRecent);
+    press(&mut app, recent);
+    assert!(app.start_recent_expanded());
+    assert!(!app.state.start_recent_collapsed);
     let file = hit(&app, Entry::RecentFile(0));
     press(&mut app, file);
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&mint));
@@ -54,10 +64,12 @@ fn notebook_defaults_to_new_tab_and_restores_it_on_last_doc_close() {
     assert!(app.new_tab_shown());
     assert_eq!(app.editor.documents.len(), 2);
     assert!(app.editor.document(doc).is_some());
+    app.pointer.last_click = None;
     click(&mut app, blank);
     assert_eq!(app.editor.documents.len(), 2);
     app.activate_tab(0);
     paint(&mut app);
+    app.pointer.last_click = None;
     click(&mut app, blank);
     assert!(app.new_tab_shown());
     assert_eq!(app.editor.documents.len(), 2);
@@ -76,7 +88,7 @@ fn start_page_without_workspace_opens_recent_folders_and_new_documents() {
     let behind = app.hits.start.clone();
     let new_file = behind.rect_of(&Entry::NewFile).unwrap();
     assert!(app.is_start_home());
-    assert!(!app.history.start_recent_expanded);
+    assert!(app.start_recent_expanded());
     app.run_start_action(Entry::QuickOpen);
     assert!(app.product_search_dialog());
     assert!(!app.product_search_shows_filters());
@@ -105,7 +117,6 @@ fn start_page_without_workspace_opens_recent_folders_and_new_documents() {
     assert!(!app.overlays.picker.open);
     assert!(app.is_start_home());
     assert_eq!(app.hits.start, behind);
-    app.run_start_action(Entry::ToggleRecent);
     shoot(&mut app, "start-folders");
     let recent = app.hits.start.rect_of(&Entry::Recent(0)).unwrap();
     let forget = app.hits.start.rect_of(&Entry::Forget(0)).unwrap();
@@ -288,7 +299,7 @@ fn new_tab_in_compact_windows_respects_history_and_keeps_folder_navigation() {
     let (mut app, root) = note_app("new-tab-compact");
     app.select_theme(true);
     app.config.remember_recent_files = Some(false);
-    app.history.start_recent_expanded = true;
+    assert!(app.start_recent_expanded());
     app.frame
         .renderer
         .as_mut()
@@ -1159,4 +1170,30 @@ fn first_tab_left_edge_aligns_with_sidebar_and_pane_dividers() {
     );
 
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn start_recent_toggle_persists_collapsed_state() {
+    use crate::app::StartAction as Entry;
+    let temp = std::env::temp_dir().join(format!(
+        "plinth-start-recent-persist-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).unwrap();
+    let state_file = temp.join("state.json");
+
+    let mut app = blank_app(false);
+    app.store.state_path = Some(state_file.clone());
+    assert!(app.start_recent_expanded());
+
+    app.run_start_action(Entry::ToggleRecent);
+    assert!(!app.start_recent_expanded());
+    assert!(plinth_config::State::load_from(&state_file).start_recent_collapsed);
+
+    app.run_start_action(Entry::ToggleRecent);
+    assert!(app.start_recent_expanded());
+    assert!(!plinth_config::State::load_from(&state_file).start_recent_collapsed);
+
+    let _ = std::fs::remove_dir_all(&temp);
 }

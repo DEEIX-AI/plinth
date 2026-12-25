@@ -695,6 +695,11 @@ impl App {
         }
     }
 
+    /// 开始页「最近」分组当前是否展开（默认展开，折叠偏好持久化在 `state.json`）。
+    pub(crate) fn start_recent_expanded(&self) -> bool {
+        !self.state.start_recent_collapsed
+    }
+
     /// 执行开始页上被点击的项 `action`。
     pub(in crate::app) fn run_start_action(&mut self, action: StartAction) {
         match action {
@@ -705,7 +710,8 @@ impl App {
                 self.run_action(crate::keymap::Action::QuickOpen);
             }
             StartAction::ToggleRecent => {
-                self.history.start_recent_expanded = !self.history.start_recent_expanded;
+                let collapsed = self.start_recent_expanded();
+                self.update_preference(|state| state.start_recent_collapsed = collapsed);
             }
             StartAction::RecentFile(index) => {
                 let path = self.recent_file_paths().nth(index).map(Path::to_owned);

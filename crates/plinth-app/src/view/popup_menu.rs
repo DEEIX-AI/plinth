@@ -16,6 +16,7 @@ pub(super) const ROW: f32 = 24.0;
 const ROW_TALL: f32 = 40.0;
 const WORKSPACE_ROW: f32 = 28.0;
 const WORKSPACE_INSET: f32 = 14.0;
+const WORKSPACE_PAD_X: f32 = 10.0;
 /// 分隔线那一行的高度（逻辑像素）。
 const SEPARATOR: f32 = 9.0;
 /// 文字右边到快捷键、箭头的最小间距（逻辑像素）。
@@ -72,17 +73,14 @@ pub(super) fn draw(
             app,
             frame,
             &popup.levels[l].rows,
-            row_base,
-            search,
-            lang_menu,
+            MeasureOptions {
+                row_base,
+                search,
+                workspace,
+                lang_menu,
+            },
         );
-        let w = if l == 0 && workspace {
-            popup.min_width
-        } else if l == 0 {
-            w.max(popup.min_width)
-        } else {
-            w
-        };
+        let w = if l == 0 { w.max(popup.min_width) } else { w };
         let card_h = if l == 0 {
             popup.max_height.map_or(content, |max| content.min(max))
         } else {
@@ -713,21 +711,41 @@ fn theme_delete_hit(app: &App, row: &PopupRow) -> Option<PopupHit> {
     None
 }
 
+struct MeasureOptions<'a> {
+    row_base: f32,
+    search: Option<(&'a str, &'a str)>,
+    workspace: bool,
+    lang_menu: bool,
+}
+
 /// 一级菜单需要的宽度和内容高度（逻辑像素）。
 fn measure(
     app: &App,
     frame: &mut Frame<'_>,
     rows: &[PopupRow],
-    row_base: f32,
-    search: Option<(&str, &str)>,
-    lang_menu: bool,
+    options: MeasureOptions<'_>,
 ) -> (f32, f32) {
+    let MeasureOptions {
+        row_base,
+        search,
+        workspace,
+        lang_menu,
+    } = options;
     let size = app.fonts.ui;
     let small = app.fonts.ui_small;
     let detail_col = detail_title_column(frame, rows, size);
     let mut w: f32 = 0.0;
     let mut h = 2.0 * POPUP_PAD;
-    let check_col = check_column(rows);
+    let check_col = if workspace {
+        WORKSPACE_PAD_X
+    } else {
+        check_column(rows)
+    };
+    let right_pad = if workspace {
+        WORKSPACE_PAD_X
+    } else {
+        RIGHT_PAD
+    };
     let lead = check_col + if lang_menu { 0.0 } else { icon_column(rows) };
     for row in rows {
         h += row_height(row, row_base);
@@ -735,17 +753,22 @@ fn measure(
             PopupRow::Separator => continue,
             PopupRow::Heading(text) => frame.measure(FontKind::Ui, small, text),
             PopupRow::Item {
-                label, icon, key, ..
+                label,
+                icon,
+                key,
+                checked,
+                ..
             } => {
-                let key = if key.is_empty() {
+                let key = if workspace || key.is_empty() {
                     0.0
                 } else {
                     KEY_GAP + frame.measure(FontKind::Ui, small, key)
                 };
                 let tail = if theme_delete_hit(app, row).is_some() {
                     24.0
-                } else if lang_menu
-                    && matches!(icon, Some(MenuIcon::Anchor(crate::icons::UiIcon::Download)))
+                } else if (lang_menu
+                    && matches!(icon, Some(MenuIcon::Anchor(crate::icons::UiIcon::Download))))
+                    || (workspace && (*checked || matches!(icon, Some(MenuIcon::Workspace { .. }))))
                 {
                     22.0
                 } else if matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. })) {
@@ -781,10 +804,17 @@ fn measure(
                 }
             }
         };
-        w = w.max(lead + text + RIGHT_PAD);
+        w = w.max(lead + text + right_pad);
     }
     let (min_w, max_w) = if search.is_some() {
         WIDTH
+    } else if workspace {
+        let cap = if app.layout.sidebar.w > 0.0 {
+            (app.layout.sidebar.w - 16.0).clamp(184.0, 224.0)
+        } else {
+            216.0
+        };
+        (168.0, cap)
     } else {
         (136.0, 260.0)
     };
@@ -885,7 +915,11 @@ fn draw_level(
     let ctx = app.ui_ctx(theme);
     let card = level.rect;
     let clip = card.inset(0.0, POPUP_PAD);
-    let check_col = check_column(&level.rows);
+    let check_col = if workspace {
+        WORKSPACE_PAD_X
+    } else {
+        check_column(&level.rows)
+    };
     let icons = if lang_menu {
         0.0
     } else {
@@ -965,9 +999,6 @@ fn draw_level(
             };
 
             let hovered = level.hover == Some(i);
-            let add_folder_action = workspace
-                && !hovered
-                && icon == Some(MenuIcon::Anchor(crate::icons::UiIcon::FolderPlus));
             let (ink, dim) = if hovered && enabled {
                 let ink = if destructive {
                     p.error
@@ -975,8 +1006,6 @@ fn draw_level(
                     p.popup_ui.controls.ghost.hover.foreground
                 };
                 (ink, p.text_muted)
-            } else if add_folder_action {
-                (p.text_muted, p.text_dim)
             } else if enabled && destructive {
                 (p.error, p.text_dim)
             } else if enabled {
@@ -990,10 +1019,11 @@ fn draw_level(
             let leading_icon = if tail_download { None } else { icon };
             let lead_w = check_col + icons;
             let right_pad = if workspace {
-                WORKSPACE_INSET
+                WORKSPACE_PAD_X
             } else {
                 RIGHT_PAD
             };
+            let workspace_check = workspace && checked;
             let mut room = card.w - lead_w - right_pad;
             if !key.is_empty() {
                 let w = frame.measure(FontKind::Ui, small, key);
@@ -1005,7 +1035,7 @@ fn draw_level(
             let workspace_pinned = matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. }));
             if remove_idx.is_some() || delete.is_some() {
                 room -= 24.0;
-            } else if tail_download {
+            } else if tail_download || workspace_check {
                 room -= 22.0;
             } else if workspace_pinned {
                 room -= 18.0;
@@ -1028,6 +1058,7 @@ fn draw_level(
                     check_col,
                     size,
                     checked,
+                    left_check: checked && !workspace,
                     hovered,
                     enabled,
                     destructive,
@@ -1052,15 +1083,18 @@ fn draw_level(
                 },
             );
 
+            let pill_radius = if workspace { 5.0 } else { 4.0 };
             let mut band = ui::hstack()
                 .w_full()
                 .h_full()
                 .pr((right_pad - ROW_INSET).max(0.0))
-                .rounded(4.0)
+                .rounded(pill_radius)
                 .child(lead_slot)
                 .child(text_col);
             if hovered && enabled {
                 band = band.bg(p.popup_ui.controls.ghost.hover.background);
+            } else if workspace_check {
+                band = band.bg(p.text.alpha(0.045));
             }
             if !key.is_empty() {
                 band = band.child(
@@ -1094,6 +1128,7 @@ fn draw_level(
                     delete,
                     remove_idx,
                     tail_download,
+                    workspace_check,
                     workspace_pinned,
                     hovered,
                     band_title_h,
@@ -1281,6 +1316,7 @@ struct LevelLeadSpec {
     check_col: f32,
     size: f32,
     checked: bool,
+    left_check: bool,
     hovered: bool,
     enabled: bool,
     destructive: bool,
@@ -1296,7 +1332,7 @@ fn build_level_lead_slot<'a>(app: &'a App, spec: LevelLeadSpec) -> Node<'a, Popu
         move |frame, slot, clip| {
             let row_ref = Rect::new(slot.x - ROW_INSET, slot.y - 1.0, slot.w, spec.title_h);
             let cy = icon_center_y(app, row_ref, spec.size);
-            if spec.checked {
+            if spec.left_check {
                 icons::check(frame, (row_ref.x + 13.0, cy), 9.0, p.accent, clip);
             }
             if let Some(icon) = spec.leading_icon {
@@ -1349,6 +1385,7 @@ struct LevelTrailingSpec<'a> {
     delete: Option<PopupHit>,
     remove_idx: Option<usize>,
     tail_download: bool,
+    workspace_check: bool,
     workspace_pinned: bool,
     hovered: bool,
     band_title_h: f32,
@@ -1510,6 +1547,15 @@ fn append_level_trailing<'a>(
                     dl_color,
                     clip,
                 );
+            },
+        ));
+    } else if spec.workspace_check {
+        band = band.child(ui::custom(
+            (18.0, spec.band_title_h),
+            move |frame, slot, clip| {
+                let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, spec.title_h);
+                let cy = icon_center_y(app, row_ref, spec.size);
+                icons::check(frame, (slot.right() - 8.0, cy), 9.5, p.accent, clip);
             },
         ));
     } else if spec.workspace_pinned {
