@@ -41,7 +41,7 @@ fn wiki_link_targets_and_callout_headers_are_detected() {
     assert_eq!(callout_kind_target("[!note"), None);
 
     let header = callout_header("> [!Tip] 自定义标题").expect("callout header");
-    assert_eq!(header.alert, super::super::Alert::Tip);
+    assert_eq!(header.alert, plinth_markdown::Alert::Tip);
     assert_eq!(header.quote_end, 2);
     assert_eq!(header.marker, 2..8);
     assert_eq!(&"> [!Tip] 自定义标题"[header.trailing], " 自定义标题");

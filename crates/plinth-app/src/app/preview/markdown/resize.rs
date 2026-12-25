@@ -119,7 +119,12 @@ impl App {
             .live
             .caret_shown_for(Some(doc.id));
         let after = plinth_core::Selection::new(keep(old.anchor), keep(old.head));
-        if !self.replace_markdown_source(a..b, &replacement, Some(after), true) {
+        if !self.replace_markdown_source(
+            plinth_richtext::CharOffset::range(a..b),
+            &replacement,
+            Some(after),
+            true,
+        ) {
             return false;
         }
         let current = self

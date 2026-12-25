@@ -8,8 +8,8 @@ use plinth_editor::DocumentId;
 use plinth_i18n::t;
 use plinth_render::Rect;
 use plinth_richtext::seamless::{
-    FormatToggleOutcome, analyze_leaf, plan_format_toggle, plan_horizontal_move, plan_insert,
-    plan_link_edit, plan_link_unlink, plan_math_edit, plan_settle_caret,
+    FormatToggleOutcome, plan_format_toggle, plan_horizontal_move, plan_insert, plan_link_edit,
+    plan_link_unlink, plan_math_edit, plan_settle_caret,
 };
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
@@ -263,7 +263,6 @@ impl App {
             .markdown
             .source_at(probe_x, probe_y)
             .or_else(|| self.preview.markdown.source_at(x, y));
-        let opts = self.markdown_parse_options();
         let mut span_bytes = None;
         let mut label = String::new();
         let mut url = raw_url;
@@ -277,7 +276,12 @@ impl App {
             let start = leaf.leaf.start.min(end);
             if byte >= start && byte <= end {
                 let leaf_text = rope.byte_slice(start..end).to_string();
-                let analysis = analyze_leaf(&leaf_text, opts);
+                let analysis = self.preview.markdown.session.leaf_analysis(
+                    doc_id,
+                    doc_rev,
+                    plinth_richtext::ByteOffset::range(start..end),
+                    &leaf_text,
+                );
                 if let Some(link) = analysis.link_at(byte - start) {
                     span_bytes = Some((start + link.full.start)..(start + link.full.end));
                     label = link.label.clone();
@@ -558,7 +562,6 @@ impl App {
         }
         self.parse_markdown_inline();
         let leaf = self.live_leaf();
-        let opts = self.markdown_parse_options();
         let clipboard = self.clipboard_text();
         let Some(doc) = self.editor.active() else {
             return false;
@@ -582,7 +585,13 @@ impl App {
             let start = leaf.leaf.start.min(end);
             if from_byte >= start && to_byte <= end {
                 let leaf_text = rope.byte_slice(start..end).to_string();
-                let analysis = analyze_leaf(&leaf_text, opts);
+                let (doc_id, doc_rev) = (doc.id, doc.revision);
+                let analysis = self.preview.markdown.session.leaf_analysis(
+                    doc_id,
+                    doc_rev,
+                    plinth_richtext::ByteOffset::range(start..end),
+                    &leaf_text,
+                );
                 if let Some(link) = analysis.link_at(from_byte - start) {
                     let mut label = TextField::with_text(&link.label, false);
                     let mut url = TextField::with_text(&link.target, false);
@@ -658,7 +667,6 @@ impl App {
         }
         self.parse_markdown_inline();
         let leaf = self.live_leaf();
-        let opts = self.markdown_parse_options();
         let Some(doc) = self.editor.active() else {
             self.close_seamless_popovers();
             return;
@@ -684,7 +692,13 @@ impl App {
             return;
         }
         let leaf_text = rope.byte_slice(start..end).to_string();
-        let analysis = analyze_leaf(&leaf_text, opts);
+        let (doc_id, doc_rev) = (doc.id, doc.revision);
+        let analysis = self.preview.markdown.session.leaf_analysis(
+            doc_id,
+            doc_rev,
+            plinth_richtext::ByteOffset::range(start..end),
+            &leaf_text,
+        );
         let rel = byte - start;
 
         if let Some(math) = analysis.math_at(rel) {

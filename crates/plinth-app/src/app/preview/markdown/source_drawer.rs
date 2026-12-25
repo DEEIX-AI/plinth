@@ -2,6 +2,7 @@
 
 use plinth_editor::DocumentId;
 use plinth_render::Rect;
+use plinth_richtext::ByteOffset;
 use plinth_typeset::SourceBlockKind;
 
 use crate::app::hits::{SourceButtonKind, SourceTargetHit};
@@ -16,18 +17,7 @@ pub(in crate::app) enum ImageSourceDelete {
 }
 
 /// 当前打开的源码抽屉（锚定在文档 UTF-8 字节范围）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OpenSourceDrawer {
-    pub(crate) doc: DocumentId,
-    pub(crate) range: std::ops::Range<usize>,
-    pub(crate) kind: SourceBlockKind,
-    /// 展开 Mermaid 抽屉期间固定的长图开合标识。
-    pub(crate) mermaid_toggle_id: Option<u64>,
-    /// 当前源码内容对应的规范长图开合标识，关闭抽屉时用于迁移展开状态。
-    pub(crate) canonical_mermaid_toggle_id: Option<u64>,
-    /// 最近一次成功解析的有效 Mermaid 源码（用于编辑出错时保留预览提示）。
-    pub(crate) last_valid_mermaid: Option<std::sync::Arc<str>>,
-}
+pub(crate) type OpenSourceDrawer = plinth_richtext::OpenSourceDrawer<DocumentId>;
 
 impl crate::app::preview::markdown::MarkdownPreview {
     /// 返回指定块类型的生效源码抽屉分栏模式（不支持分栏切换的块始终保持上下分栏）。
@@ -35,16 +25,12 @@ impl crate::app::preview::markdown::MarkdownPreview {
         &self,
         kind: SourceBlockKind,
     ) -> plinth_typeset::SourceDrawerLayout {
-        if kind.supports_split_layout() {
-            self.source_drawer_layout
-        } else {
-            plinth_typeset::SourceDrawerLayout::Stacked
-        }
+        self.session.drawer.effective_layout(kind)
     }
 
     /// 取出当前打开的源码抽屉，并在其为展开的长 Mermaid 图时迁移展开标识至规范哈希。
     pub(crate) fn take_source_drawer(&mut self) -> Option<OpenSourceDrawer> {
-        let drawer = self.source_drawer.take()?;
+        let drawer = self.session.drawer.take()?;
         if let Some(old_id) = drawer.mermaid_toggle_id
             && self.toggled.remove(&old_id)
             && let Some(canon_id) = drawer.canonical_mermaid_toggle_id
@@ -164,10 +150,12 @@ impl App {
                 if self
                     .preview
                     .markdown
-                    .source_drawer
+                    .session
+                    .drawer
                     .as_ref()
                     .is_some_and(|drawer| {
-                        drawer.kind == btn.target.kind && drawer.range == btn.target.range
+                        drawer.kind == btn.target.kind
+                            && ByteOffset::raw_range(&drawer.range) == btn.target.range
                     })
                 {
                     self.close_source_drawer();
@@ -229,9 +217,9 @@ impl App {
             return;
         };
 
-        self.preview.markdown.source_drawer = Some(OpenSourceDrawer {
+        self.preview.markdown.session.drawer.open = Some(OpenSourceDrawer {
             doc: doc_id,
-            range,
+            range: ByteOffset::range(range),
             kind,
             mermaid_toggle_id: None,
             canonical_mermaid_toggle_id: None,
@@ -287,21 +275,21 @@ impl App {
                         // 段内和容器中的图片关闭后回到图后，不能跳到另一项或文末虚拟行。
                         if drawer.kind == SourceBlockKind::Image
                             && let Some(br) = laid
-                                .block_at_source(drawer.range.start)
+                                .block_at_source(drawer.range.start.0)
                                 .and_then(|i| laid.block_range(i))
-                            && (drawer.range.start > br.start
+                            && (drawer.range.start.0 > br.start
                                 || rope
-                                    .get_byte_slice(drawer.range.end..br.end)
+                                    .get_byte_slice(drawer.range.end.0..br.end)
                                     .is_some_and(|s| s.chars().any(|c| !c.is_whitespace())))
                         {
-                            return rope.try_byte_to_char(drawer.range.end).ok();
+                            return rope.try_byte_to_char(drawer.range.end.0).ok();
                         }
                         let bridge = plinth_richtext::SourceBridge::current(rope, parsed)
                             .with_paragraph_starts(doc.paragraph_starts());
                         plinth_richtext::session::caret_outside_block(
                             &bridge,
                             laid,
-                            drawer.range,
+                            ByteOffset::raw_range(&drawer.range),
                             false,
                             body_start,
                         )
@@ -352,19 +340,21 @@ impl App {
         let already_open = self
             .preview
             .markdown
-            .source_drawer
+            .session
+            .drawer
             .as_ref()
             .is_some_and(|d| {
+                let raw = ByteOffset::raw_range(&d.range);
                 active_doc_id == Some(d.doc)
-                    && (d.range == drawer_range
-                        || (d.range.start <= target.range.start && target.range.end <= d.range.end))
+                    && (raw == drawer_range
+                        || (raw.start <= target.range.start && target.range.end <= raw.end))
             });
         if already_open {
             self.close_source_drawer();
         } else {
             self.open_source_drawer(drawer_range, target.kind, Some(target.range.clone()));
             if target.kind == SourceBlockKind::Mermaid
-                && let Some(drawer) = self.preview.markdown.source_drawer.as_mut()
+                && let Some(drawer) = self.preview.markdown.session.drawer.as_mut()
             {
                 drawer.mermaid_toggle_id = target.toggle_id;
                 drawer.canonical_mermaid_toggle_id = target.toggle_id;
@@ -376,12 +366,7 @@ impl App {
 
     /// 切换源码抽屉的排布模式（上下分栏 / 左右分栏）。
     pub(in crate::app) fn toggle_source_drawer_layout(&mut self) {
-        use plinth_typeset::SourceDrawerLayout;
-        self.preview.markdown.source_drawer_layout =
-            match self.preview.markdown.source_drawer_layout {
-                SourceDrawerLayout::Stacked => SourceDrawerLayout::SideBySide,
-                SourceDrawerLayout::SideBySide => SourceDrawerLayout::Stacked,
-            };
+        self.preview.markdown.session.drawer.toggle_layout();
         self.preview.markdown.property_layout_dirty = true;
         self.preview.markdown.slide = false;
         self.preview.markdown.suppress_caret_scroll_once = true;
@@ -406,7 +391,7 @@ impl App {
     /// 下方源码不沿用正文的光标居中策略，以免预览上下漂移。
     pub(crate) fn editing_below_preview(&self) -> bool {
         let md = &self.preview.markdown;
-        md.source_drawer.as_ref().is_some_and(|drawer| {
+        md.session.drawer.as_ref().is_some_and(|drawer| {
             drawer.kind == SourceBlockKind::Image
                 || (drawer.kind.preview_first()
                     && md.effective_source_drawer_layout(drawer.kind)
@@ -417,13 +402,14 @@ impl App {
     pub(in crate::app) fn caret_in_source_drawer(&self) -> bool {
         self.preview
             .markdown
-            .source_drawer
+            .session
+            .drawer
             .as_ref()
             .is_some_and(|drawer| {
                 self.editor.active().is_some_and(|doc| doc.id == drawer.doc)
                     && self
                         .live_caret_source()
-                        .is_some_and(|at| drawer.range.start <= at && at <= drawer.range.end)
+                        .is_some_and(|at| drawer.range.start.0 <= at && at <= drawer.range.end.0)
             })
     }
 
@@ -460,7 +446,8 @@ impl App {
         if self
             .preview
             .markdown
-            .source_drawer
+            .session
+            .drawer
             .as_ref()
             .is_none_or(|d| d.doc != doc_id)
         {
@@ -474,7 +461,8 @@ impl App {
                 && let Some(drawer) = self
                     .preview
                     .markdown
-                    .source_drawer
+                    .session
+                    .drawer
                     .as_mut()
                     .filter(|d| d.doc == doc_id)
             {
@@ -497,13 +485,14 @@ impl App {
         if !self.markdown_live() || self.markdown_hide_syntax() {
             return None;
         }
-        let drawer = self.preview.markdown.source_drawer.as_ref()?;
+        let drawer = self.preview.markdown.session.drawer.as_ref()?;
         let doc = self.editor.active()?;
-        if doc.id != drawer.doc || drawer.range.is_empty() {
+        let range = ByteOffset::raw_range(&drawer.range);
+        if doc.id != drawer.doc || range.is_empty() {
             return None;
         }
         Some(plinth_typeset::ActiveSourceDrawer {
-            range: drawer.range.clone(),
+            range,
             kind: drawer.kind,
             layout: self
                 .preview
@@ -532,7 +521,7 @@ impl App {
             }
             SourceButtonKind::Zoom => plinth_i18n::t!("preview-image-preview"),
             SourceButtonKind::ToggleSource => plinth_i18n::t!("preview-source-show"),
-            SourceButtonKind::ToggleSplit => match self.preview.markdown.source_drawer_layout {
+            SourceButtonKind::ToggleSplit => match self.preview.markdown.session.drawer.layout {
                 plinth_typeset::SourceDrawerLayout::Stacked => {
                     plinth_i18n::t!("preview-source-split-side")
                 }

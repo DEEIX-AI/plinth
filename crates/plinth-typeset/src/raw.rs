@@ -140,7 +140,7 @@ impl Raw {
 }
 
 pub(super) fn quote_blank_prefix(line: &str) -> Option<usize> {
-    let (quote, _) = plinth_markdown::enter::margins(line);
+    let (quote, _) = plinth_markdown::line_prefix::margins(line);
     (quote > 0 && line[quote..].trim().is_empty()).then_some(quote)
 }
 
@@ -150,7 +150,7 @@ fn stripped_fenced_lines(raw: &Raw) -> Option<Vec<String>> {
         text.lines()
             .map(|l| {
                 let l = l.trim_end_matches('\r');
-                let (q, _) = plinth_markdown::enter::margins(l);
+                let (q, _) = plinth_markdown::line_prefix::margins(l);
                 l[q..].to_owned()
             })
             .collect(),
@@ -798,7 +798,7 @@ impl Cx<'_, '_> {
         let depth = if fenced { raw.quote_depth } else { 0 };
         // 列表标记和开围栏前的缩进属于 Markdown 容器。原文可能刚改过，
         // 以当前开围栏的列数为上限，不能把代码自身的缩进一起 trim 掉。
-        let quote = |line: &str| plinth_markdown::enter::quote_prefix_bytes(line, depth);
+        let quote = |line: &str| plinth_markdown::line_prefix::quote_prefix_bytes(line, depth);
         let indent = if fenced {
             let before = block
                 .get(..leaf.start)
@@ -807,7 +807,7 @@ impl Cx<'_, '_> {
                 .next()
                 .unwrap_or_default();
             let spaces = text.len() - text.trim_start_matches(' ').len();
-            plinth_markdown::enter::indent_columns(&before[quote(before)..]) + spaces
+            plinth_markdown::line_prefix::indent_columns(&before[quote(before)..]) + spaces
         } else {
             0
         };

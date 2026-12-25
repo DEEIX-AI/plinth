@@ -349,8 +349,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         drawn
     };
 
-    let visible_missing: std::collections::HashSet<_> =
-        drawn.wanted.iter().map(|(path, _)| path.clone()).collect();
     let prefetch_targets = collect_image_targets_in_band(
         &laid,
         origin_y,
@@ -366,36 +364,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         app.ime.cursor = Some(c);
     }
 
-    let mut all_missing: Vec<_> = drawn.wanted.iter().map(|(path, _)| path.clone()).collect();
-    app.preview
-        .markdown
-        .images
-        .set_visible_missing(visible_missing);
-    for (path, target) in &drawn.wanted {
-        app.request_markdown_pixels(path, *target);
-    }
-    let mut active_images = drawn.images;
-    for (path, size) in prefetch_targets {
-        if !active_images.contains(&path) {
-            active_images.push(path.clone());
-        }
-        let already_wanted = drawn
-            .wanted
-            .iter()
-            .any(|(wanted_path, wanted_size)| wanted_path == &path && wanted_size.size == size);
-        if !already_wanted
-            && app
-                .preview
-                .markdown
-                .images
-                .pixels_for(&path, size)
-                .is_none()
-        {
-            all_missing.push(path.clone());
-            app.request_markdown_pixels(&path, ImageTarget::whole(size));
-        }
-    }
-    app.release_markdown_images(&active_images, &all_missing);
+    app.sync_markdown_image_requests(drawn.wanted, drawn.images, prefetch_targets);
 
     let laid = app
         .preview

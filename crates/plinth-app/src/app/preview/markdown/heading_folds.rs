@@ -1,14 +1,14 @@
 //! Collapsible Markdown headings (H1–H6) state, persistence, commands, and auto-unfold.
 
-use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 
 use plinth_config::MAX_FOLDED_HEADING_DOCS;
 use plinth_core::Selection;
 use plinth_editor::{DocumentId, FoldCommand, PreviewKind, PreviewMode};
-use plinth_preview::markdown::{Block, Markdown, blocks};
+use plinth_preview::markdown::{Block, Markdown};
 use plinth_render::Rect;
+use plinth_richtext::{ByteOffset, HeadingFoldCommand};
 
 use crate::app::{App, Focus};
 
@@ -36,10 +36,11 @@ impl App {
         let Some(doc_id) = self.editor.active().map(|d| d.id) else {
             return Vec::new();
         };
-        let Some(folded) = self.preview.markdown.folded_headings.get(&doc_id) else {
-            return Vec::new();
-        };
-        blocks::hidden_blocks_for_folds(parsed, folded)
+        self.preview
+            .markdown
+            .session
+            .folds
+            .hidden_blocks(doc_id, parsed)
     }
 
     /// Whether `block_index` is currently a collapsed heading with at least one hidden child block.
@@ -52,40 +53,23 @@ impl App {
         if !self.markdown_collapsible_headings_on() {
             return false;
         }
-        let Some(folded) = self.preview.markdown.folded_headings.get(&doc_id) else {
-            return false;
-        };
-        if folded.is_empty() {
-            return false;
-        }
-        let main_len = blocks::main_body_block_count(parsed);
-        let Some(Block::Heading(level, _)) = parsed.blocks.get(block_index) else {
-            return false;
-        };
-        let has_body = (block_index + 1..main_len).next().is_some_and(|next| {
-            !matches!(parsed.blocks[next], Block::Heading(next_level, _) if next_level <= *level)
-        });
-        if !has_body {
-            return false;
-        }
-        blocks::heading_fold_key(parsed, block_index).is_some_and(|k| folded.contains(&k))
+        self.preview
+            .markdown
+            .session
+            .folds
+            .is_folded(doc_id, parsed, block_index)
     }
 
     /// Restore persisted folded heading keys for `path` onto `doc_id` if not already loaded.
     pub(crate) fn restore_doc_heading_folds(&mut self, doc_id: DocumentId, path: &Path) {
-        if self.preview.markdown.folded_headings.contains_key(&doc_id) {
-            return;
-        }
         let Some(keys) = self.state.markdown_folded_headings.get(path) else {
             return;
         };
-        if keys.is_empty() {
-            return;
-        }
-        let set: HashSet<String> = keys.iter().cloned().collect();
-        self.preview.markdown.folded_headings.insert(doc_id, set);
-        self.preview.markdown.folded_headings_rev =
-            self.preview.markdown.folded_headings_rev.wrapping_add(1);
+        self.preview
+            .markdown
+            .session
+            .folds
+            .restore(doc_id, keys.iter().cloned());
     }
 
     /// Persist `doc_id`'s folded heading keys to `state.json` (keyed by document path).
@@ -99,14 +83,7 @@ impl App {
         else {
             return;
         };
-        let mut keys: Vec<String> = self
-            .preview
-            .markdown
-            .folded_headings
-            .get(&doc_id)
-            .map(|set| set.iter().cloned().collect())
-            .unwrap_or_default();
-        keys.sort();
+        let keys = self.preview.markdown.session.folds.sorted_keys(doc_id);
         self.update_state(|state| {
             if keys.is_empty() {
                 state.markdown_folded_headings.remove(&path);
@@ -193,46 +170,18 @@ impl App {
             return false;
         };
         let doc_id = doc.id;
-        let Some(parsed) = self.preview.markdown.parsed_for(doc_id) else {
+        let Some(parsed) = self.preview.markdown.parsed_for(doc_id).cloned() else {
             return false;
         };
-        let main_len = blocks::main_body_block_count(parsed);
-        let Some(Block::Heading(level, _)) = parsed.blocks.get(block_index) else {
-            return false;
-        };
-        let has_body = (block_index + 1..main_len).next().is_some_and(|next| {
-            !matches!(parsed.blocks[next], Block::Heading(next_level, _) if next_level <= *level)
-        });
-        if !has_body {
-            return false;
-        }
-        let Some(key) = blocks::heading_fold_key(parsed, block_index) else {
-            return false;
-        };
-        let parsed = parsed.clone();
-        let collapsed_now = {
-            let entry = self
-                .preview
+        let Some(collapsed_now) =
+            self.preview
                 .markdown
-                .folded_headings
-                .entry(doc_id)
-                .or_default();
-            if entry.remove(&key) {
-                false
-            } else {
-                entry.insert(key);
-                true
-            }
+                .session
+                .folds
+                .toggle_block(doc_id, &parsed, block_index)
+        else {
+            return false;
         };
-        if self
-            .preview
-            .markdown
-            .folded_headings
-            .get(&doc_id)
-            .is_some_and(HashSet::is_empty)
-        {
-            self.preview.markdown.folded_headings.remove(&doc_id);
-        }
         self.after_heading_fold_changed(doc_id, &parsed, collapsed_now);
         true
     }
@@ -243,18 +192,15 @@ impl App {
         parsed: &Markdown,
         collapsed_any: bool,
     ) {
-        self.preview.markdown.folded_headings_rev =
-            self.preview.markdown.folded_headings_rev.wrapping_add(1);
         self.persist_doc_heading_folds(doc_id);
 
         if collapsed_any {
             let hidden = self
                 .preview
                 .markdown
-                .folded_headings
-                .get(&doc_id)
-                .map(|set| blocks::hidden_blocks_for_folds(parsed, set))
-                .unwrap_or_default();
+                .session
+                .folds
+                .hidden_blocks(doc_id, parsed);
             if !hidden.is_empty() {
                 if let Some(doc) = self.editor.active_mut()
                     && doc.id == doc_id
@@ -290,8 +236,8 @@ impl App {
                             && sel.ranges.iter().any(|sr| {
                                 parsed.ranges.iter().enumerate().any(|(i, br)| {
                                     hidden.get(i).copied().unwrap_or(false)
-                                        && sr.start < br.end
-                                        && br.start < sr.end
+                                        && sr.start.0 < br.end
+                                        && br.start < sr.end.0
                                 })
                             })
                     })
@@ -316,65 +262,13 @@ impl App {
         let Some(parsed) = self.preview.markdown.parsed_for(doc_id).cloned() else {
             return false;
         };
-        let Some(folded) = self.preview.markdown.folded_headings.get(&doc_id) else {
-            return false;
-        };
-        if folded.is_empty() {
-            return false;
-        }
-        let main_len = blocks::main_body_block_count(&parsed);
-        let target_block = parsed
-            .ranges
-            .iter()
-            .take(main_len)
-            .position(|r| r.start <= byte && byte < r.end)
-            .or_else(|| {
-                parsed
-                    .ranges
-                    .iter()
-                    .take(main_len)
-                    .position(|r| byte <= r.end)
-            });
-        let Some(target_block) = target_block else {
-            return false;
-        };
-        let hidden = blocks::hidden_blocks_for_folds(&parsed, folded);
-        if !hidden.get(target_block).copied().unwrap_or(false) {
+        if !self.preview.markdown.session.folds.unfold_containing_byte(
+            doc_id,
+            &parsed,
+            ByteOffset(byte),
+        ) {
             return false;
         }
-        // Unfold every ancestor heading strictly above `target_block` whose level decreases monotonically.
-        let keys: HashMap<usize, (u8, String)> = blocks::heading_fold_keys(&parsed)
-            .into_iter()
-            .map(|(idx, lvl, key)| (idx, (lvl, key)))
-            .collect();
-        let mut to_remove = Vec::new();
-        let mut min_level = match parsed.blocks.get(target_block) {
-            Some(Block::Heading(lvl, _)) => *lvl,
-            _ => 7,
-        };
-        for i in (0..target_block).rev() {
-            if let Some((lvl, key)) = keys.get(&i)
-                && *lvl < min_level
-            {
-                min_level = *lvl;
-                if folded.contains(key) {
-                    to_remove.push(key.clone());
-                }
-            }
-        }
-        if to_remove.is_empty() {
-            return false;
-        }
-        if let Some(set) = self.preview.markdown.folded_headings.get_mut(&doc_id) {
-            for key in to_remove {
-                set.remove(&key);
-            }
-            if set.is_empty() {
-                self.preview.markdown.folded_headings.remove(&doc_id);
-            }
-        }
-        self.preview.markdown.folded_headings_rev =
-            self.preview.markdown.folded_headings_rev.wrapping_add(1);
         self.persist_doc_heading_folds(doc_id);
         self.preview.markdown.slide |= self.motion_on(plinth_config::Motion::Fold);
         self.request_redraw();
@@ -402,135 +296,27 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        let caret_byte = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
+        let caret_byte = ByteOffset(rope.char_to_byte(doc.selection.head.min(rope.len_chars())));
         let Some(parsed) = self.preview.markdown.parsed_for(doc_id).cloned() else {
             return false;
         };
-        let main_len = blocks::main_body_block_count(&parsed);
-        let keys = blocks::heading_fold_keys(&parsed);
-        if keys.is_empty() {
-            return false;
-        }
-        let has_body = |idx: usize, level: u8| -> bool {
-            (idx + 1..main_len).next().is_some_and(|next| {
-                !matches!(parsed.blocks[next], Block::Heading(next_level, _) if next_level <= level)
-            })
+        let cmd = match command {
+            FoldCommand::FoldAll => HeadingFoldCommand::FoldAll,
+            FoldCommand::UnfoldAll => HeadingFoldCommand::UnfoldAll,
+            FoldCommand::FoldLevel(level) => HeadingFoldCommand::FoldLevel(level),
+            FoldCommand::Fold => HeadingFoldCommand::Fold,
+            FoldCommand::Unfold => HeadingFoldCommand::Unfold,
+            FoldCommand::Toggle => HeadingFoldCommand::Toggle,
+            FoldCommand::FoldRecursively => HeadingFoldCommand::FoldRecursively,
+            FoldCommand::UnfoldRecursively => HeadingFoldCommand::UnfoldRecursively,
         };
-        let section_end = |idx: usize, level: u8| -> usize {
-            let mut end = idx + 1;
-            while end < main_len {
-                if let Block::Heading(next_level, _) = parsed.blocks[end]
-                    && next_level <= level
-                {
-                    break;
-                }
-                end += 1;
-            }
-            end
-        };
-        let enclosing = || -> Option<(usize, u8, String)> {
-            let current_block = parsed
-                .ranges
-                .iter()
-                .take(main_len)
-                .position(|r| r.start <= caret_byte && caret_byte <= r.end)
-                .or_else(|| {
-                    parsed
-                        .ranges
-                        .iter()
-                        .take(main_len)
-                        .rposition(|r| r.start <= caret_byte)
-                })?;
-            keys.iter()
-                .rev()
-                .find(|(idx, level, _)| {
-                    *idx <= current_block && current_block < section_end(*idx, *level)
-                })
-                .cloned()
-        };
-
-        let mut next = self
+        if let Some(collapsed_any) = self
             .preview
             .markdown
-            .folded_headings
-            .get(&doc_id)
-            .cloned()
-            .unwrap_or_default();
-        let before = next.clone();
-        let mut collapsed_any = false;
-
-        match command {
-            FoldCommand::FoldAll => {
-                for (idx, level, key) in &keys {
-                    if has_body(*idx, *level) {
-                        next.insert(key.clone());
-                    }
-                }
-                collapsed_any = true;
-            }
-            FoldCommand::UnfoldAll => {
-                next.clear();
-            }
-            FoldCommand::FoldLevel(target_level) => {
-                next.clear();
-                for (idx, level, key) in &keys {
-                    if usize::from(*level) >= target_level && has_body(*idx, *level) {
-                        next.insert(key.clone());
-                        collapsed_any = true;
-                    }
-                }
-            }
-            FoldCommand::Fold => {
-                if let Some((idx, level, key)) = enclosing()
-                    && has_body(idx, level)
-                {
-                    next.insert(key);
-                    collapsed_any = true;
-                }
-            }
-            FoldCommand::Unfold => {
-                if let Some((_, _, key)) = enclosing() {
-                    next.remove(&key);
-                }
-            }
-            FoldCommand::Toggle => {
-                if let Some((idx, level, key)) = enclosing()
-                    && !next.remove(&key)
-                    && has_body(idx, level)
-                {
-                    next.insert(key);
-                    collapsed_any = true;
-                }
-            }
-            FoldCommand::FoldRecursively => {
-                if let Some((start_idx, start_level, _)) = enclosing() {
-                    let end_idx = section_end(start_idx, start_level);
-                    for (idx, level, key) in &keys {
-                        if *idx >= start_idx && *idx < end_idx && has_body(*idx, *level) {
-                            next.insert(key.clone());
-                            collapsed_any = true;
-                        }
-                    }
-                }
-            }
-            FoldCommand::UnfoldRecursively => {
-                if let Some((start_idx, start_level, _)) = enclosing() {
-                    let end_idx = section_end(start_idx, start_level);
-                    for (idx, _, key) in &keys {
-                        if *idx >= start_idx && *idx < end_idx {
-                            next.remove(key);
-                        }
-                    }
-                }
-            }
-        }
-
-        if next != before {
-            if next.is_empty() {
-                self.preview.markdown.folded_headings.remove(&doc_id);
-            } else {
-                self.preview.markdown.folded_headings.insert(doc_id, next);
-            }
+            .session
+            .folds
+            .apply_command(doc_id, &parsed, caret_byte, cmd)
+        {
             self.after_heading_fold_changed(doc_id, &parsed, collapsed_any);
         }
         true
@@ -546,18 +332,13 @@ impl App {
         if !self.markdown_collapsible_headings_on() {
             return Vec::new();
         }
-        let Some(folded) = self.preview.markdown.folded_headings.get(&doc_id) else {
-            return Vec::new();
-        };
-        if folded.is_empty() {
-            return Vec::new();
-        }
-        blocks::heading_fold_keys(parsed)
+        self.preview
+            .markdown
+            .session
+            .folds
+            .capture_order(doc_id, parsed)
             .into_iter()
-            .filter_map(|(idx, _, key)| {
-                let r = parsed.ranges.get(idx)?.clone();
-                Some((r, folded.contains(&key)))
-            })
+            .map(|(r, f)| (ByteOffset::raw_range(&r), f))
             .collect()
     }
 
@@ -573,61 +354,26 @@ impl App {
         if before.is_empty() {
             return;
         }
+        let _ = before_source_len;
         self.parse_markdown_inline();
         let Some(parsed) = self.preview.markdown.parsed_for(doc_id).cloned() else {
             return;
         };
-        let keys = blocks::heading_fold_keys(&parsed);
-        let moved_len = moved_src.len();
-        let map_heading_start = |old_start: usize| -> usize {
-            if old_start >= moved_src.start && old_start < moved_src.end {
-                moved_dst_start + (old_start - moved_src.start)
-            } else if old_start < moved_src.start && old_start >= moved_dst_start {
-                old_start + moved_len
-            } else if old_start >= moved_src.end && old_start < moved_dst_start + moved_len {
-                old_start.saturating_sub(moved_len)
-            } else {
-                old_start
-            }
-        };
-        let _ = before_source_len;
-
-        let mut expected: Vec<(usize, bool)> = before
+        let typed_before: Vec<_> = before
             .iter()
-            .map(|(r, is_folded)| (map_heading_start(r.start), *is_folded))
+            .map(|(r, f)| (ByteOffset::range(r.clone()), *f))
             .collect();
-        expected.sort_by_key(|(pos, _)| *pos);
-
-        let mut next = HashSet::new();
-        if expected.len() == keys.len() {
-            for ((_, _, key), (_, is_folded)) in keys.iter().zip(expected.iter()) {
-                if *is_folded {
-                    next.insert(key.clone());
-                }
-            }
-        } else {
-            // Fallback: match each heading by closest mapped byte start.
-            for (idx, _, key) in &keys {
-                let Some(nr) = parsed.ranges.get(*idx) else {
-                    continue;
-                };
-                if let Some((_, is_folded)) = expected
-                    .iter()
-                    .min_by_key(|(pos, _)| pos.abs_diff(nr.start))
-                    && *is_folded
-                {
-                    next.insert(key.clone());
-                }
-            }
-        }
-
-        if next.is_empty() {
-            self.preview.markdown.folded_headings.remove(&doc_id);
-        } else {
-            self.preview.markdown.folded_headings.insert(doc_id, next);
-        }
-        self.preview.markdown.folded_headings_rev =
-            self.preview.markdown.folded_headings_rev.wrapping_add(1);
+        self.preview
+            .markdown
+            .session
+            .folds
+            .restore_order_after_move(
+                doc_id,
+                &parsed,
+                &typed_before,
+                ByteOffset::range(moved_src),
+                ByteOffset(moved_dst_start),
+            );
         self.persist_doc_heading_folds(doc_id);
     }
 }

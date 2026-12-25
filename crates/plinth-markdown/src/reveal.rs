@@ -10,6 +10,9 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, Tag, TagEnd};
 
+use super::syntax::{
+    InlineElement, InlineElementKind, inspect_inline_syntax, inspect_inline_syntax_events,
+};
 use super::{Block, Builder, Inline, Run, SourceMap, Style, parse_with_options};
 
 /// 编辑器核心 · 行内标记显隐：从当前段落或标题的原文 `text` 生成可编辑的排版块。
@@ -205,7 +208,7 @@ fn reveal_table_cell_with(
         Some(caret),
         insert.map(|text| (caret, text)),
         false,
-        Some(elements(text, events(), parse_options)),
+        Some(inspect_inline_syntax_events(text, events(), parse_options).elements),
         parse_options,
         hide_syntax,
         false,
@@ -222,105 +225,11 @@ pub fn include_hidden_paragraph_markers(
     Lines::strip(text, false).include_hidden_markers(selection, revealed_at, options)
 }
 
-/// 带标记的行内元素类别。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ElementKind {
-    Normal,
-    Code,
-    Image,
-}
-
-/// 带标记的行内元素在 `plain` 中的字节范围及其类别。
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Element {
-    range: Range<usize>,
-    kind: ElementKind,
-}
-
-/// 带标记的行内元素在 `plain` 中的字节范围。
-///
-/// 包括强调、粗体、删除线、高亮、链接、图片（标记为不展开原文）、行内代码、公式、HTML 标签和脚注引用。
-fn elements<'a>(
-    plain: &str,
-    events: impl Iterator<Item = (Event<'a>, Range<usize>)>,
-    opts: super::ParseOptions,
-) -> Vec<Element> {
-    let eff = opts.effective();
-    let mut elements = Vec::new();
-    // 行内代码和公式里的 `==`、`%%` 是文字。
-    let mut code = Vec::new();
-    for (event, range) in events {
-        let kind = match &event {
-            Event::Code(_) => ElementKind::Code,
-            Event::Start(Tag::Image { .. }) => ElementKind::Image,
-            _ => ElementKind::Normal,
-        };
-        match &event {
-            Event::Code(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {
-                code.push(range.clone());
-            }
-            _ => {}
-        }
-        if matches!(
-            &event,
-            Event::Start(
-                Tag::Emphasis
-                    | Tag::Strong
-                    | Tag::Strikethrough
-                    | Tag::Superscript
-                    | Tag::Subscript
-                    | Tag::Link { .. }
-                    | Tag::Image { .. }
-            ) | Event::Code(_)
-                | Event::InlineMath(_)
-                | Event::DisplayMath(_)
-                | Event::InlineHtml(_)
-                | Event::FootnoteReference(_)
-        ) {
-            elements.push(Element { range, kind });
-        }
-    }
-    code.sort_unstable_by_key(|range| range.end);
-    let inside = |at| {
-        let i = code.partition_point(|range| range.end <= at);
-        code.get(i).is_some_and(|range| range.contains(&at)) || super::mark::escaped(plain, at)
-    };
-    if eff.highlight {
-        elements.extend(
-            super::mark::pairs(plain, inside)
-                .into_iter()
-                .map(|[open, close]| Element {
-                    range: open.start..close.end,
-                    kind: ElementKind::Normal,
-                }),
-        );
-    }
-    if eff.comments {
-        elements.extend(
-            super::comment::pairs(plain, inside)
-                .into_iter()
-                .map(|range| Element {
-                    range,
-                    kind: ElementKind::Normal,
-                }),
-        );
-    }
-    elements.extend(
-        super::emphasis::pairs(plain, inside)
-            .into_iter()
-            .map(|span| Element {
-                range: span.open.start..span.close.end,
-                kind: ElementKind::Normal,
-            }),
-    );
-    elements
-}
-
 /// 原文字节对应的最内层元素只在起止边界变化。保留同样长时先遇到的元素。
-struct ElementIndex<'a>(Vec<(usize, Option<&'a Element>)>);
+struct ElementIndex<'a>(Vec<(usize, Option<&'a InlineElement>)>);
 
 impl<'a> ElementIndex<'a> {
-    fn new(ranges: &'a [Element]) -> Self {
+    fn new(ranges: &'a [InlineElement]) -> Self {
         let mut boundaries: Vec<_> = ranges
             .iter()
             .enumerate()
@@ -342,7 +251,7 @@ impl<'a> ElementIndex<'a> {
         Self(innermost)
     }
 
-    fn at(&self, at: usize) -> Option<&'a Element> {
+    fn at(&self, at: usize) -> Option<&'a InlineElement> {
         let i = self.0.partition_point(|(start, _)| *start <= at);
         self.0.get(i.checked_sub(1)?)?.1
     }
@@ -777,7 +686,7 @@ impl Lines {
         caret: Option<usize>,
         insert: Option<(usize, &str)>,
         leading_quote: bool,
-        cell_elements: Option<Vec<Element>>,
+        cell_elements: Option<Vec<InlineElement>>,
         parse_options: super::ParseOptions,
         hide_syntax: bool,
         reveal_quote: bool,
@@ -786,17 +695,14 @@ impl Lines {
         let ranges = cell_elements.unwrap_or_else(|| {
             caret.map_or_else(Vec::new, |_| {
                 let raw = &plain[slice.clone()];
-                elements(
-                    raw,
-                    super::source_events_with(raw, parse_options),
-                    parse_options,
-                )
-                .into_iter()
-                .map(|el| Element {
-                    range: slice.start + el.range.start..slice.start + el.range.end,
-                    kind: el.kind,
-                })
-                .collect()
+                inspect_inline_syntax(raw, parse_options)
+                    .elements
+                    .into_iter()
+                    .map(|el| InlineElement {
+                        range: slice.start + el.range.start..slice.start + el.range.end,
+                        kind: el.kind,
+                    })
+                    .collect()
             })
         });
         let elements = ElementIndex::new(&ranges);
@@ -823,7 +729,7 @@ impl Lines {
                 if image && !shown {
                     let img_src = elements
                         .at(gap_start)
-                        .filter(|e| e.kind == ElementKind::Image)
+                        .filter(|e| e.kind == InlineElementKind::Image)
                         .map_or(gap_start, |e| e.range.start);
                     let source = self.to_text(img_src);
                     // 图片是生成字符，copy 不会像正文那样在它前面写入待排版的组字。
@@ -1076,11 +982,11 @@ impl Out<'_> {
             }
             let at = gap.start + i;
             let (show, style) = match elements.at(at) {
-                Some(e) if e.kind == ElementKind::Image => (false, Style::default()),
+                Some(e) if e.kind == InlineElementKind::Image => (false, Style::default()),
                 Some(e) => (
                     !hide_syntax && touches(&e.range, caret),
                     Style {
-                        flags: if e.kind == ElementKind::Code {
+                        flags: if e.kind == InlineElementKind::Code {
                             Style::CODE | Style::SYNTAX
                         } else {
                             Style::SYNTAX

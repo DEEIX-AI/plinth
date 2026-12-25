@@ -277,14 +277,24 @@ impl App {
         ) else {
             return false;
         };
-        self.replace_markdown_source(plan.replace, &plan.insert, Some(plan.selection), false)
+        self.replace_markdown_source(
+            plinth_richtext::CharOffset::range(plan.replace),
+            &plan.insert,
+            Some(plan.selection),
+            false,
+        )
     }
 
     fn apply_slash(&mut self, command: Slash, start: usize) -> bool {
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        if !self.replace_markdown_source(start..doc.selection.head, "", None, false) {
+        if !self.replace_markdown_source(
+            plinth_richtext::CharOffset::range(start..doc.selection.head),
+            "",
+            None,
+            false,
+        ) {
             return false;
         }
         let Some((line, _, _)) = self.selected_lines() else {

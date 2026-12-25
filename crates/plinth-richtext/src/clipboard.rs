@@ -12,7 +12,7 @@ use std::ops::Range;
 use plinth_core::{Change, EditKind, Selection, Transaction};
 use plinth_markdown::{
     self as markdown, Block, Markdown, cells, clipboard, enter, format, from_html::from_html,
-    paragraph, reveal,
+    reveal,
 };
 use ropey::Rope;
 
@@ -316,7 +316,7 @@ pub fn plan_paste_url(rope: &Rope, selection: Selection, content: &str) -> Optio
         return None;
     }
     let text = if image { "" } else { selected.as_str() };
-    Some(paragraph::link(text, Some(url), image).0)
+    Some(crate::paragraph::link(text, Some(url), image).0)
 }
 
 /// 规划在正文中粘贴制表符分隔内容（TSV）时的 GFM 表格改写。

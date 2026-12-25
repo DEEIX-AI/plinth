@@ -35,7 +35,8 @@ impl App {
             let has_drawer = self
                 .preview
                 .markdown
-                .source_drawer
+                .session
+                .drawer
                 .as_ref()
                 .is_some_and(|d| d.doc == doc_id);
             if has_decos || has_drawer {
@@ -47,20 +48,19 @@ impl App {
                     if let Some(drawer) = self
                         .preview
                         .markdown
-                        .source_drawer
+                        .session
+                        .drawer
                         .as_mut()
                         .filter(|d| d.doc == doc_id)
                     {
-                        let mapped = seq.map_block_range(plinth_richtext::ByteOffset::range(
-                            drawer.range.clone(),
-                        ));
+                        let mapped = seq.map_block_range(drawer.range.clone());
                         let len = doc.text().rope().map_or(usize::MAX, ropey::Rope::len_bytes);
                         let s = mapped.start.0.min(len);
                         let e = mapped.end.0.min(len);
                         if s >= e {
                             self.preview.markdown.take_source_drawer();
                         } else {
-                            drawer.range = s..e;
+                            drawer.range = plinth_richtext::ByteOffset::range(s..e);
                         }
                     }
                 } else {
@@ -95,7 +95,8 @@ impl App {
             && self
                 .preview
                 .markdown
-                .source_drawer
+                .session
+                .drawer
                 .as_ref()
                 .is_some_and(|d| d.doc == doc_id)
             && let (Some(parsed), Some(rope)) = (
@@ -108,12 +109,13 @@ impl App {
             if let Some(drawer) = self
                 .preview
                 .markdown
-                .source_drawer
+                .session
+                .drawer
                 .as_mut()
                 .filter(|d| d.doc == doc_id)
             {
-                let s = drawer.range.start.min(len);
-                let e = drawer.range.end.min(len);
+                let s = drawer.range.start.0.min(len);
+                let e = drawer.range.end.0.min(len);
                 let s_ch = rope.char_to_byte(rope.byte_to_char(s));
                 let e_ch = rope.char_to_byte(rope.byte_to_char(e));
                 let trimmed_e = if s_ch < e_ch {
@@ -133,7 +135,7 @@ impl App {
                         .then_some(br)
                 });
                 if let Some(br) = matched {
-                    drawer.range = s_ch..e_ch.min(br.end);
+                    drawer.range = plinth_richtext::ByteOffset::range(s_ch..e_ch.min(br.end));
                 } else {
                     cleared = true;
                 }

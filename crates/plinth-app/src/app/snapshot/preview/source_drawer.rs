@@ -90,7 +90,7 @@ fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_pla
     let math = find_target(&app, SourceBlockKind::Math);
     super::click(&mut app, center(math.rect));
     settle(&mut app);
-    assert!(app.preview.markdown.source_drawer.is_none());
+    assert!(app.preview.markdown.session.drawer.open.is_none());
     assert_eq!(
         app.editor.active().unwrap().selection.head,
         caret_before_math
@@ -135,7 +135,7 @@ fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_pla
         let target = find_target(&app, kind);
         let source_btn = hover_and_click_source(&mut app, &target);
         assert_eq!(
-            app.preview.markdown.source_drawer.as_ref().map(|d| d.kind),
+            app.preview.markdown.session.drawer.as_ref().map(|d| d.kind),
             Some(kind),
             "expected drawer open for {kind:?}"
         );
@@ -201,7 +201,7 @@ fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_pla
             settle(&mut app);
             assert!(doc_text(&app).contains("+ 1"));
             assert_eq!(
-                app.preview.markdown.source_drawer.as_ref().map(|d| d.kind),
+                app.preview.markdown.session.drawer.as_ref().map(|d| d.kind),
                 Some(SourceBlockKind::Math)
             );
             assert!(
@@ -230,7 +230,7 @@ fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_pla
         // Escape 关闭抽屉。
         assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
         settle(&mut app);
-        assert!(app.preview.markdown.source_drawer.is_none());
+        assert!(app.preview.markdown.session.drawer.open.is_none());
     }
 
     // Callout 正文仍支持直接点击进行 WYSIWYG 编辑，不打开抽屉，也不在行首弹出原始 `>`。
@@ -245,7 +245,7 @@ fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_pla
         (callout.rect.x + 28.0, callout.rect.bottom() - 10.0),
     );
     settle(&mut app);
-    assert!(app.preview.markdown.source_drawer.is_none());
+    assert!(app.preview.markdown.session.drawer.open.is_none());
     let callout_text = app
         .preview
         .markdown
@@ -296,7 +296,7 @@ fn source_below_preview_scrolls_only_to_the_caret_and_closes_from_the_drawer() {
         .rect;
     super::click(&mut app, center(close));
     settle(&mut app);
-    assert!(app.preview.markdown.source_drawer.is_none());
+    assert!(app.preview.markdown.session.drawer.open.is_none());
     assert!(app.markdown_live());
     assert_eq!(doc_text(&app), source);
     std::fs::remove_dir_all(dir).unwrap();
@@ -339,18 +339,18 @@ fn mermaid_pointer_click_to_open_outside_close_copy_and_split_modes() {
         .rect;
     super::click(&mut app, center(copy_rect));
     assert!(app.clipboard.copied.is_some());
-    assert!(app.preview.markdown.source_drawer.is_none());
+    assert!(app.preview.markdown.session.drawer.open.is_none());
 
     // 3. 单击 Mermaid 图表主体展开源码模式（默认上下分栏）。
     let mermaid = find_target(&app, SourceBlockKind::Mermaid);
     super::click(&mut app, center(mermaid.rect));
     settle(&mut app);
     assert_eq!(
-        app.preview.markdown.source_drawer.as_ref().map(|d| d.kind),
+        app.preview.markdown.session.drawer.as_ref().map(|d| d.kind),
         Some(SourceBlockKind::Mermaid)
     );
     assert_eq!(
-        app.preview.markdown.source_drawer_layout,
+        app.preview.markdown.session.drawer.layout,
         plinth_typeset::SourceDrawerLayout::Stacked
     );
     let open = app
@@ -384,7 +384,7 @@ fn mermaid_pointer_click_to_open_outside_close_copy_and_split_modes() {
     super::click(&mut app, center(split_rect));
     settle(&mut app);
     assert_eq!(
-        app.preview.markdown.source_drawer_layout,
+        app.preview.markdown.session.drawer.layout,
         plinth_typeset::SourceDrawerLayout::SideBySide
     );
     let side = app
@@ -408,7 +408,7 @@ fn mermaid_pointer_click_to_open_outside_close_copy_and_split_modes() {
     super::click(&mut app, center(split_rect));
     settle(&mut app);
     assert_eq!(
-        app.preview.markdown.source_drawer_layout,
+        app.preview.markdown.session.drawer.layout,
         plinth_typeset::SourceDrawerLayout::Stacked
     );
 
@@ -422,13 +422,13 @@ fn mermaid_pointer_click_to_open_outside_close_copy_and_split_modes() {
         .unwrap();
     super::click(&mut app, center(open.preview_rect.unwrap()));
     settle(&mut app);
-    assert!(app.preview.markdown.source_drawer.is_none());
+    assert!(app.preview.markdown.session.drawer.open.is_none());
 
     // 7. 再次展开后单击下方普通段落，关闭源码模式并将光标留在点击的段落上。
     let mermaid = find_target(&app, SourceBlockKind::Mermaid);
     super::click(&mut app, center(mermaid.rect));
     settle(&mut app);
-    assert!(app.preview.markdown.source_drawer.is_some());
+    assert!(app.preview.markdown.session.drawer.open.is_some());
     let tail_at = source.find("后文段落").unwrap();
     let (left, (tx, ty, th)) = {
         let laid = app.preview.markdown.session.layout.as_ref().unwrap();
@@ -438,7 +438,7 @@ fn mermaid_pointer_click_to_open_outside_close_copy_and_split_modes() {
     let screen_y = app.preview.markdown.drawn.screen_y(ty + th * 0.5);
     super::click(&mut app, (screen_x, screen_y));
     settle(&mut app);
-    assert!(app.preview.markdown.source_drawer.is_none());
+    assert!(app.preview.markdown.session.drawer.open.is_none());
     let caret = app.live_caret_source().unwrap();
     assert!(caret >= tail_at, "caret={caret} tail_at={tail_at}");
 
@@ -454,8 +454,11 @@ fn image_drawer_is_scoped_to_one_image_in_a_list() {
     assert_eq!(&source[target.range.clone()], image);
     hover_and_click_source(&mut app, &target);
     shoot(&mut app, "list-image-drawer");
-    let drawer = app.preview.markdown.source_drawer.as_ref().unwrap();
-    assert_eq!(&source[drawer.range.clone()], image);
+    let drawer = app.preview.markdown.session.drawer.as_ref().unwrap();
+    assert_eq!(
+        &source[plinth_richtext::ByteOffset::raw_range(&drawer.range)],
+        image
+    );
     assert_eq!(app.live_caret_source(), Some(target.range.start + 2));
     let open = open_image(&app);
     assert_eq!(open.preview_rect, Some(target.rect));
@@ -619,7 +622,7 @@ fn image_source_editing_respects_both_edges() {
 
     named_key(&mut app, NamedKey::Escape);
     settle(&mut app);
-    assert!(app.preview.markdown.source_drawer.is_none());
+    assert!(app.preview.markdown.session.drawer.open.is_none());
     assert!(!app.virtual_tail_active());
     app.insert_typed_text("新".into());
     assert_eq!(doc_text(&app), format!("前文{image}新后文"));
@@ -701,7 +704,7 @@ fn base_embed_exposes_source_drawer_and_arrow_skips_closed_math() {
         let base_target = find_target(&app, SourceBlockKind::Base);
         hover_and_click_source(&mut app, &base_target);
         assert_eq!(
-            app.preview.markdown.source_drawer.as_ref().map(|d| d.kind),
+            app.preview.markdown.session.drawer.as_ref().map(|d| d.kind),
             Some(SourceBlockKind::Base)
         );
         let close_btn = app
@@ -713,7 +716,7 @@ fn base_embed_exposes_source_drawer_and_arrow_skips_closed_math() {
             .rect;
         super::click(&mut app, center(close_btn));
         settle(&mut app);
-        assert!(app.preview.markdown.source_drawer.is_none());
+        assert!(app.preview.markdown.session.drawer.open.is_none());
     }
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -759,17 +762,19 @@ fn source_drawer_handles_splits_inline_images_nested_images_and_inline_html() {
     let math_target = find_target(&app, SourceBlockKind::Math);
     hover_and_click_source(&mut app, &math_target);
     assert_eq!(
-        app.preview.markdown.source_drawer.as_ref().map(|d| d.kind),
+        app.preview.markdown.session.drawer.as_ref().map(|d| d.kind),
         Some(SourceBlockKind::Math)
     );
     let math_end = app
         .preview
         .markdown
-        .source_drawer
+        .session
+        .drawer
         .as_ref()
         .unwrap()
         .range
-        .end;
+        .end
+        .0;
     let end_char = app
         .editor
         .active()
@@ -782,13 +787,13 @@ fn source_drawer_handles_splits_inline_images_nested_images_and_inline_html() {
     app.run(plinth_editor::Command::Insert("\n\n新段落".to_owned()));
     settle(&mut app);
     assert!(
-        app.preview.markdown.source_drawer.is_none(),
+        app.preview.markdown.session.drawer.open.is_none(),
         "split block must close drawer instead of leaving zombie state"
     );
     let math_after = find_target(&app, SourceBlockKind::Math);
     hover_and_click_source(&mut app, &math_after);
     assert_eq!(
-        app.preview.markdown.source_drawer.as_ref().map(|d| d.kind),
+        app.preview.markdown.session.drawer.as_ref().map(|d| d.kind),
         Some(SourceBlockKind::Math)
     );
     app.close_source_drawer();
@@ -862,7 +867,9 @@ fn source_drawer_handles_splits_inline_images_nested_images_and_inline_html() {
     assert_eq!(mixed_block.preview_split().unwrap().1, 0.0);
     assert_eq!(&*open.text, "![图](a.png)");
     assert_eq!(
-        app.preview.markdown.source_drawer.as_ref().unwrap().range,
+        plinth_richtext::ByteOffset::raw_range(
+            &app.preview.markdown.session.drawer.as_ref().unwrap().range
+        ),
         mixed_img.range
     );
     assert!(mixed_block.text().contains("前文"));
@@ -1001,7 +1008,7 @@ fn closing_drawer_moves_typing_outside_hidden_source_and_pure_mode_has_no_toggle
     let target = find_target(&app, SourceBlockKind::Math);
     app.on_mouse_move(target.rect.x + 12.0, target.rect.y + 12.0);
     paint(&mut app);
-    assert!(app.preview.markdown.source_drawer.is_none());
+    assert!(app.preview.markdown.session.drawer.open.is_none());
     assert!(
         !app.hits
             .markdown_source_buttons
@@ -1090,7 +1097,7 @@ fn small_and_missing_images_have_source_controls_and_inline_edits_are_atomic() {
         assert!(app.caret_in_source_drawer());
         assert_close_at(&app, rect);
         super::click(&mut app, center(rect));
-        assert!(app.preview.markdown.source_drawer.is_none());
+        assert!(app.preview.markdown.session.drawer.open.is_none());
         settle(&mut app);
     }
     put_caret(&mut app, "before ", true);
@@ -1204,7 +1211,10 @@ fn same_point_toggles_source_without_opening_the_viewer() {
             super::click(&mut app, center(rect));
         }
         settle(&mut app);
-        assert!(app.preview.markdown.source_drawer.is_none(), "{kind:?}");
+        assert!(
+            app.preview.markdown.session.drawer.open.is_none(),
+            "{kind:?}"
+        );
         assert!(app.preview.markdown.diagram.is_none());
         assert_eq!(doc_text(&app), source);
     }
@@ -1495,7 +1505,7 @@ fn expanded_tall_mermaid_stays_open_while_editing_source_drawer_and_after_close(
 
     assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
     settle(&mut app);
-    assert!(app.preview.markdown.source_drawer.is_none());
+    assert!(app.preview.markdown.session.drawer.open.is_none());
     let after_close = diagram_block_texts(&app, block_idx);
     assert!(
         after_close.iter().any(|t| t == collapse_label)
@@ -1583,7 +1593,9 @@ fn invalid_mermaid_edit_shows_stale_preview_notice_and_clears_when_replaced() {
     assert_eq!(
         app.preview
             .markdown
-            .source_drawer
+            .session
+            .drawer
+            .open
             .as_ref()
             .and_then(|d| d.last_valid_mermaid.as_deref()),
         None,

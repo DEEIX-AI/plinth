@@ -3,7 +3,7 @@
 //!
 //! 只读选中的各行，不依赖解析结果，源代码和可编辑的预览共用。
 
-use super::enter::parse;
+use plinth_markdown::enter::parse;
 
 #[cfg(test)]
 mod tests;
@@ -309,7 +309,7 @@ pub struct CalloutHeader {
     /// `[!TYPE]` 标记的字节范围（相对行首）。
     pub marker: std::ops::Range<usize>,
     /// 识别出的提示块种类。
-    pub alert: super::Alert,
+    pub alert: plinth_markdown::Alert,
     /// `[!TYPE]` 之后同行的剩余内容字节范围（含前导空白，不含换行符）。
     pub trailing: std::ops::Range<usize>,
 }
@@ -346,7 +346,7 @@ pub fn callout_header(line: &str) -> Option<CalloutHeader> {
     let after_open = trimmed.strip_prefix("[!")?;
     let close = after_open.find(']')?;
     let tag = &after_open[..close];
-    let alert = super::Alert::from_tag(tag)?;
+    let alert = plinth_markdown::Alert::from_tag(tag)?;
     let after_close = &after_open[close + 1..];
     if !after_close.is_empty() && !after_close.starts_with(char::is_whitespace) {
         return None;
@@ -462,7 +462,7 @@ pub fn fence_language_accept(opening: &str, next: Option<&str>) -> (Option<Strin
         let prefix = format!(
             "{}{}",
             parsed.quote,
-            super::enter::list_continuation(&parsed)
+            plinth_markdown::enter::list_continuation(&parsed)
         );
         (Some(prefix), 0)
     } else {
@@ -473,7 +473,7 @@ pub fn fence_language_accept(opening: &str, next: Option<&str>) -> (Option<Strin
 
 /// 返回文中的 ATX 标题（不含围栏代码块中的）：级别、文字和锚点。
 ///
-/// 文字和锚点取自只含这些标题的解析结果（见 [`super::Markdown::headings`]），与预览相同。
+/// 文字和锚点取自只含这些标题的解析结果（见 [`plinth_markdown::Markdown::headings`]），与预览相同。
 pub fn headings<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<(u8, String, String)> {
     let mut found = String::new();
     let mut fence: Option<(u8, usize)> = None;
@@ -503,5 +503,5 @@ pub fn headings<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<(u8, String
             found.push_str("\n\n");
         }
     }
-    super::parse(&found).headings()
+    plinth_markdown::parse(&found).headings()
 }

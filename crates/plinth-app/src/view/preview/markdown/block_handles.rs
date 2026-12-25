@@ -5,6 +5,7 @@ use std::ops::Range;
 use plinth_preview::markdown::blocks::{self, BlockUnitKind, scan_block_units};
 use plinth_preview::markdown::{Block, Markdown};
 use plinth_render::{Color, FontKind, Frame, Metrics, Rect, Stroke, rounded_outline};
+use plinth_richtext::ByteOffset;
 use plinth_typeset::Item;
 
 use super::line_numbers::number_room;
@@ -353,7 +354,7 @@ fn draw_drag_underlay(
                         .iter()
                         .any(|dr| dr.start <= hit.unit.range.start && hit.unit.range.end <= dr.end)
                 });
-            if sel.contains(&hit.unit.range) && !hidden_by_drag {
+            if sel.contains_raw(&hit.unit.range) && !hidden_by_drag {
                 let r = hit.rect.inset(-6.0, -input.sel_pad_y);
                 frame.rect_clipped(r, tint, 6.0, input.area);
             }
@@ -1075,7 +1076,9 @@ pub(super) fn draw_overlays(
                 })
                 .flatten();
             let alpha_scale = (t / 0.30).clamp(0.0, 1.0);
-            let is_selected = sel.as_ref().is_some_and(|s| s.contains(&hit.unit.range));
+            let is_selected = sel
+                .as_ref()
+                .is_some_and(|s| s.contains(&ByteOffset::range(hit.unit.range.clone())));
             let base_color = if is_selected || section_hover_sec.is_some() {
                 p.accent.alpha(if p.dark { 0.85 } else { 0.78 })
             } else {

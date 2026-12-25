@@ -174,7 +174,7 @@ fn table_source_does_not_cover_scrolled_headers_and_uses_the_menu_in_narrow_wind
             assert!(close.target.rect.y >= visible.bottom());
             super::click(&mut app, center(rect));
             settle(&mut app);
-            assert!(app.preview.markdown.source_drawer.is_none());
+            assert!(app.preview.markdown.session.drawer.open.is_none());
             let hit = &app.hits.markdown_tables[0];
             let divider = plinth_richtext::table::col_boundaries(hit)
                 .into_iter()
@@ -228,7 +228,7 @@ fn table_source_does_not_cover_scrolled_headers_and_uses_the_menu_in_narrow_wind
             assert!(app.parse_markdown_inline());
             app.overlays.context_menu = delayed;
             app.run_menu_command(MenuCommand::Table("source-table"));
-            assert!(app.preview.markdown.source_drawer.is_none());
+            assert!(app.preview.markdown.session.drawer.open.is_none());
             app.run(Command::Undo);
             settle(&mut app);
         }

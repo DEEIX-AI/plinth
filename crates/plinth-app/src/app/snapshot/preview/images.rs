@@ -163,7 +163,7 @@ fn remote_images_open_settings_without_consent_or_source_edits() {
     assert_eq!(app.settings.selected, Setting::RemoteImages);
     assert!(!app.switch_on(Setting::RemoteImages));
     assert!(app.preview.markdown.images.is_empty());
-    assert!(app.preview.markdown.source_drawer.is_none());
+    assert!(app.preview.markdown.session.drawer.open.is_none());
     assert_eq!(doc_text(&app), source);
     let _ = std::fs::remove_dir_all(&dir);
 }

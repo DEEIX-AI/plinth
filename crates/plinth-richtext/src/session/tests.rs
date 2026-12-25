@@ -269,3 +269,65 @@ fn paragraph_selection_at_next_list_item_start_does_not_match_previous_item() {
     let expected_end = expected_start + "item 2".chars().count();
     assert_eq!(sel, Some(Selection::new(expected_start, expected_end)));
 }
+
+#[test]
+fn leaf_analysis_cache_hits_on_same_key_and_invalidates_on_changes() {
+    let mut session = DocumentSession::default();
+    session.reset(Some(1u64));
+    let leaf = "hello **world**";
+    let range = ByteOffset::range(0..leaf.len());
+
+    let first = session.leaf_analysis(1, 10, range.clone(), leaf);
+    let second = session.leaf_analysis(1, 10, range.clone(), leaf);
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+
+    let rev_changed = session.leaf_analysis(1, 11, range, leaf);
+    assert!(!std::sync::Arc::ptr_eq(&first, &rev_changed));
+
+    let range_changed = session.leaf_analysis(1, 11, ByteOffset::range(2..leaf.len()), leaf);
+    assert!(!std::sync::Arc::ptr_eq(&rev_changed, &range_changed));
+
+    let mut opts = markdown::ParseOptions::default();
+    opts.highlight = !opts.highlight;
+    assert!(session.set_parse_options(opts));
+    let opts_changed = session.leaf_analysis(1, 11, ByteOffset::range(2..leaf.len()), leaf);
+    assert!(!std::sync::Arc::ptr_eq(&range_changed, &opts_changed));
+
+    session.reset(Some(1));
+    let after_reset = session.leaf_analysis(1, 11, ByteOffset::range(2..leaf.len()), leaf);
+    assert!(!std::sync::Arc::ptr_eq(&opts_changed, &after_reset));
+}
+
+#[test]
+fn large_document_single_char_edit_reparses_within_small_local_window() {
+    let para = "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\n\n";
+    let mut doc = para.repeat(5_500);
+    assert!(doc.len() > 300 * 1024);
+
+    let edit_at = doc.len() / 2;
+    let edit_at = doc[..edit_at].rfind("ipsum").unwrap() + 2;
+    let mut session = DocumentSession::default();
+    session.reset(Some(1u64));
+    let initial = markdown::parse_with_options(&doc, session.parse_options());
+    session.commit_parsed(1, Some(initial));
+
+    doc.insert(edit_at, 'X');
+    let rope = Rope::from_str(&doc);
+    let ok = session.reparse(
+        &rope,
+        ByteOffset::range(edit_at..edit_at),
+        ByteOffset::range(edit_at..edit_at + 1),
+        16 * 1024,
+        true,
+    );
+    assert!(
+        ok,
+        "expected 16 KB local window reparse to succeed on >300 KB doc"
+    );
+
+    let expected = markdown::parse_with_options(&doc, session.parse_options());
+    let actual = session.parsed.as_deref().expect("parsed doc");
+    assert_eq!(actual.blocks, expected.blocks);
+    assert_eq!(actual.ranges, expected.ranges);
+    assert_eq!(actual.hashes, expected.hashes);
+}

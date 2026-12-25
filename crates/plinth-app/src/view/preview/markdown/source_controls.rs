@@ -26,7 +26,11 @@ pub(super) fn collect_source_targets(
     out: &mut Vec<SourceTargetHit>,
 ) {
     let version = md.parsed_version();
-    let open_range = md.source_drawer.as_ref().map(|d| d.range.clone());
+    let open_range = md
+        .session
+        .drawer
+        .as_ref()
+        .map(|d| plinth_richtext::ByteOffset::raw_range(&d.range));
     let parsed = md.session.parsed.as_ref();
     let mut covered_blocks: Vec<usize> = Vec::new();
     for (i, top_rel, block) in laid.visible_blocks(origin_y, area.y, area.bottom()) {
@@ -474,7 +478,7 @@ pub(super) fn paint_source_controls(
                 SourceButtonKind::Zoom => icons::diagonal_expand(f, c, col, clip),
                 SourceButtonKind::ToggleSource => icons::code_scaled(f, c, 0.85, col, clip),
                 SourceButtonKind::ToggleSplit => {
-                    let icon = match md.source_drawer_layout {
+                    let icon = match md.session.drawer.layout {
                         plinth_typeset::SourceDrawerLayout::Stacked => icons::UiIcon::Columns2,
                         plinth_typeset::SourceDrawerLayout::SideBySide => icons::UiIcon::Rows2,
                     };

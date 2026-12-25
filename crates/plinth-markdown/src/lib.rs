@@ -1411,6 +1411,14 @@ mod emphasis;
 pub mod enter;
 pub mod format;
 pub mod from_html;
+/// 行首语法前缀（引用、缩进、硬换行、ATX 标题、列表记号）的只读词法查询。
+pub mod line_prefix {
+    pub use crate::blocks::parse_list_marker_line;
+    pub use crate::enter::{
+        Marker, Prefix, advance_column, atx_heading_prefix_len, follows_hard_break, indent_columns,
+        list_continuation, margins, parse, quote_prefix_bytes,
+    };
+}
 mod front;
 mod html;
 /// 粗判并定位原文中非脚注的链接引用定义（`[id]: url`）所在行的字节范围。
@@ -1442,7 +1450,6 @@ pub use html::{named_entity, single_html_image};
 mod corpus;
 pub mod math;
 pub mod mermaid;
-pub mod paragraph;
 pub mod resize;
 pub mod reveal;
 mod sections;

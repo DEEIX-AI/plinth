@@ -1524,7 +1524,9 @@ impl Cx<'_, '_> {
             .raw
             .as_ref()
             .and_then(|raw| raw.block.get(..source))
-            .is_some_and(|before| plinth_markdown::enter::follows_hard_break(before.bytes().rev()))
+            .is_some_and(|before| {
+                plinth_markdown::line_prefix::follows_hard_break(before.bytes().rev())
+            })
         {
             gap = gap.continuing();
         }

@@ -628,7 +628,7 @@ fn build_frame_match<'a>(
             .decorations
             .block_widget_fingerprint(),
         table_widths_rev: app.preview.markdown.table_widths_rev,
-        hidden_blocks_rev: app.preview.markdown.folded_headings_rev,
+        hidden_blocks_rev: app.preview.markdown.session.folds.rev(),
     }
 }
 

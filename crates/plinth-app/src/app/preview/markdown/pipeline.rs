@@ -42,6 +42,8 @@ pub(super) enum Done {
 const INLINE_PARSE: std::time::Duration = std::time::Duration::from_millis(4);
 // 常见列表的局部重解析在此体积内通常低于时间预算。
 const INLINE_PARSE_BYTES: usize = 128 * 1024;
+// 超大文档仍先在界面线程尝试小窗口局部重解析，避免单字输入退回 source_delta 旧树平移。
+const LARGE_DOC_LOCAL_REPARSE_WINDOW_BYTES: usize = 16 * 1024;
 
 /// HTML is laid out as a read-only document using the existing Markdown blocks.
 /// Only relative image files contained in the document's directory are loaded.
@@ -329,7 +331,7 @@ impl App {
                     md.path_property_expanded.insert(new_path.clone());
                 }
                 md.doc_path = path.clone();
-                if path.is_some() && md.folded_headings.contains_key(&id) {
+                if path.is_some() && md.session.folds.contains_doc(id) {
                     persist_folds_for = Some(id);
                 }
             }
@@ -490,6 +492,11 @@ impl App {
             return false;
         };
         let bytes = rope.len_bytes();
+        let local_window_bytes = if bytes > INLINE_PARSE_BYTES {
+            LARGE_DOC_LOCAL_REPARSE_WINDOW_BYTES
+        } else {
+            INLINE_PARSE_BYTES
+        };
         let incremental_ok = crate::frame_log::time_parse(|| {
             if let Some(prev_rev) = md.session.checked_revision
                 && let Some((old_edit, new_edit)) = doc.byte_edit_since(prev_rev)
@@ -499,8 +506,13 @@ impl App {
                     .parsed
                     .as_ref()
                     .is_some_and(|parsed| parsed.len <= INLINE_PARSE_BYTES);
-                md.session
-                    .reparse(rope, old_edit, new_edit, INLINE_PARSE_BYTES, allow_clone)
+                md.session.reparse(
+                    rope,
+                    plinth_richtext::ByteOffset::range(old_edit),
+                    plinth_richtext::ByteOffset::range(new_edit),
+                    local_window_bytes,
+                    allow_clone,
+                )
             } else {
                 false
             }

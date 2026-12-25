@@ -102,6 +102,26 @@ pub struct RawImageSpan {
     pub alt: String,
 }
 
+/// 行内语法元素的揭示类别（供聚焦块标记显隐使用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InlineElementKind {
+    /// 普通成对语法或行内标签（粗体、斜体、删除线、上下标、链接、公式、高亮、注释、HTML、脚注）。
+    Normal,
+    /// 行内代码（显露反引号时保留代码胶囊样式）。
+    Code,
+    /// 行内图片（光标接触时不展开源码，由独立抽屉编辑）。
+    Image,
+}
+
+/// 行内语法元素在原文切片中的字节范围与揭示类别。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineElement {
+    /// 包含定界符在内的完整字节范围。
+    pub range: Range<usize>,
+    /// 揭示类别。
+    pub kind: InlineElementKind,
+}
+
 /// 单块正文中解析出的全部行内语法区间集合。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RawInlineSyntax {
@@ -113,6 +133,16 @@ pub struct RawInlineSyntax {
     pub maths: Vec<RawMathSpan>,
     /// 所有行内图片。
     pub images: Vec<RawImageSpan>,
+    /// 所有行内上下标元素范围。
+    pub scripts: Vec<Range<usize>>,
+    /// 所有行内 HTML 标签范围。
+    pub html: Vec<Range<usize>>,
+    /// 所有行内脚注引用范围。
+    pub footnotes: Vec<Range<usize>>,
+    /// 所有行内 `%%` 注释范围。
+    pub comments: Vec<Range<usize>>,
+    /// 供聚焦块标记显隐使用的全部行内元素范围与类别。
+    pub elements: Vec<InlineElement>,
 }
 
 struct OpenMark {
@@ -137,8 +167,17 @@ struct OpenImage {
     alt: String,
 }
 
-/// 扫描文本块 `text` 中的行内定界符、链接、公式和图片在原文中的精确字节位置。
+/// 扫描文本块 `text` 中的行内定界符、链接、公式、图片、上下标、HTML、脚注、注释及揭示元素。
 pub fn inspect_inline_syntax(text: &str, opts: ParseOptions) -> RawInlineSyntax {
+    let eff = opts.effective();
+    inspect_inline_syntax_events(text, crate::note_links::events_with(text, eff), opts)
+}
+
+pub(crate) fn inspect_inline_syntax_events<'a>(
+    text: &str,
+    events: impl Iterator<Item = (Event<'a>, Range<usize>)>,
+    opts: ParseOptions,
+) -> RawInlineSyntax {
     let eff = opts.effective();
     let mut out = RawInlineSyntax::default();
     let mut mark_stack: Vec<OpenMark> = Vec::new();
@@ -146,7 +185,7 @@ pub fn inspect_inline_syntax(text: &str, opts: ParseOptions) -> RawInlineSyntax 
     let mut image_stack: Vec<OpenImage> = Vec::new();
     let mut code_ranges: Vec<Range<usize>> = Vec::new();
 
-    for (event, range) in crate::note_links::events_with(text, eff) {
+    for (event, range) in events {
         if let Some(link) = link_stack.last_mut()
             && !matches!(event, Event::End(TagEnd::Link))
             && range.end <= link.full.end
@@ -175,7 +214,40 @@ pub fn inspect_inline_syntax(text: &str, opts: ParseOptions) -> RawInlineSyntax 
             img.alt.push_str(t);
         }
 
+        let elem_kind = match &event {
+            Event::Code(_) => Some(InlineElementKind::Code),
+            Event::Start(Tag::Image { .. }) => Some(InlineElementKind::Image),
+            Event::Start(
+                Tag::Emphasis
+                | Tag::Strong
+                | Tag::Strikethrough
+                | Tag::Superscript
+                | Tag::Subscript
+                | Tag::Link { .. },
+            )
+            | Event::InlineMath(_)
+            | Event::DisplayMath(_)
+            | Event::InlineHtml(_)
+            | Event::FootnoteReference(_) => Some(InlineElementKind::Normal),
+            _ => None,
+        };
+        if let Some(kind) = elem_kind {
+            out.elements.push(InlineElement {
+                range: range.clone(),
+                kind,
+            });
+        }
+
         match event {
+            Event::Start(Tag::Superscript | Tag::Subscript) => {
+                out.scripts.push(range);
+            }
+            Event::InlineHtml(_) => {
+                out.html.push(range);
+            }
+            Event::FootnoteReference(_) => {
+                out.footnotes.push(range);
+            }
             Event::Start(Tag::Strong | Tag::Emphasis | Tag::Strikethrough) => {
                 let kind = match event {
                     Event::Start(Tag::Strong) => MarkDelimiterKind::Bold,
@@ -363,6 +435,10 @@ pub fn inspect_inline_syntax(text: &str, opts: ParseOptions) -> RawInlineSyntax 
 
     if eff.highlight {
         for [open, close] in super::mark::pairs(text, inside_code_or_escaped) {
+            out.elements.push(InlineElement {
+                range: open.start..close.end,
+                kind: InlineElementKind::Normal,
+            });
             if !overlaps_existing(&out.marks, &open) && !overlaps_existing(&out.marks, &close) {
                 out.marks.push(RawMarkSpan {
                     kind: MarkDelimiterKind::Highlight,
@@ -373,7 +449,21 @@ pub fn inspect_inline_syntax(text: &str, opts: ParseOptions) -> RawInlineSyntax 
         }
     }
 
+    if eff.comments {
+        for range in super::comment::pairs(text, inside_code_or_escaped) {
+            out.elements.push(InlineElement {
+                range: range.clone(),
+                kind: InlineElementKind::Normal,
+            });
+            out.comments.push(range);
+        }
+    }
+
     for span in super::emphasis::pairs(text, inside_code_or_escaped) {
+        out.elements.push(InlineElement {
+            range: span.open.start..span.close.end,
+            kind: InlineElementKind::Normal,
+        });
         if overlaps_existing(&out.marks, &span.open) || overlaps_existing(&out.marks, &span.close) {
             continue;
         }
@@ -411,6 +501,10 @@ pub fn inspect_inline_syntax(text: &str, opts: ParseOptions) -> RawInlineSyntax 
     out.links.sort_unstable_by_key(|l| l.full.start);
     out.maths.sort_unstable_by_key(|m| m.full.start);
     out.images.sort_unstable_by_key(|m| m.full.start);
+    out.scripts.sort_unstable_by_key(|r| r.start);
+    out.html.sort_unstable_by_key(|r| r.start);
+    out.footnotes.sort_unstable_by_key(|r| r.start);
+    out.comments.sort_unstable_by_key(|r| r.start);
     out
 }
 
@@ -471,4 +565,46 @@ pub fn list_prefix_end(line: &str) -> Option<usize> {
         let task_bytes = if marker.task { 4 } else { 0 };
         (bullet_start + marker.bullet.len() + marker.gap.len() + task_bytes).min(line.len())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inspects_scripts_html_footnotes_comments_wiki_and_elements() {
+        let text = "a ^2^ <b>hi</b> [^1] %%note%% [[target|alias]] **bold** `code` ![alt](img.png)\n\n[^1]: note";
+        let syntax = inspect_inline_syntax(text, ParseOptions::default());
+
+        assert_eq!(syntax.scripts.len(), 1);
+        assert_eq!(&text[syntax.scripts[0].clone()], "^2^");
+
+        assert_eq!(syntax.html.len(), 2);
+        assert_eq!(&text[syntax.html[0].clone()], "<b>");
+        assert_eq!(&text[syntax.html[1].clone()], "</b>");
+
+        assert_eq!(syntax.footnotes.len(), 1);
+        assert_eq!(&text[syntax.footnotes[0].clone()], "[^1]");
+
+        assert_eq!(syntax.comments.len(), 1);
+        assert_eq!(&text[syntax.comments[0].clone()], "%%note%%");
+
+        assert_eq!(syntax.links.len(), 1);
+        assert_eq!(syntax.links[0].target, "target");
+        assert_eq!(syntax.links[0].label, "alias");
+        assert!(!syntax.links[0].editable);
+
+        assert!(
+            syntax
+                .elements
+                .iter()
+                .any(|el| el.kind == InlineElementKind::Code && &text[el.range.clone()] == "`code`")
+        );
+        assert!(syntax.elements.iter().any(|el| {
+            el.kind == InlineElementKind::Image && &text[el.range.clone()] == "![alt](img.png)"
+        }));
+        assert!(syntax.elements.iter().any(
+            |el| el.kind == InlineElementKind::Normal && &text[el.range.clone()] == "%%note%%"
+        ));
+    }
 }

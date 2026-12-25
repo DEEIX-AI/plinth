@@ -39,7 +39,7 @@ fn block_handle_hover_click_shift_range_escape_delete_and_undo() {
     super::click(&mut app, c1);
     paint(&mut app);
     assert_eq!(
-        app.active_block_selection().unwrap().ranges,
+        app.active_block_selection().unwrap().raw_ranges(),
         vec![hits[1].unit.range.clone()]
     );
 

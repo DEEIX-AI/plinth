@@ -319,7 +319,8 @@ impl App {
         let open_mermaid = self
             .preview
             .markdown
-            .source_drawer
+            .session
+            .drawer
             .as_ref()
             .is_some_and(|d| {
                 d.kind == plinth_typeset::SourceBlockKind::Mermaid

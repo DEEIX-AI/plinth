@@ -251,6 +251,7 @@ pub fn analyze_leaf(leaf_text: &str, opts: ParseOptions) -> LeafAnalysis {
         links: raw_links,
         maths: raw_maths,
         images: raw_images,
+        ..
     } = inspect_inline_syntax(leaf_text, opts);
 
     let mut marks = Vec::with_capacity(raw_marks.len());

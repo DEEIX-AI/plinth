@@ -592,7 +592,8 @@ fn scan_list_items(source: &str, block_index: usize, span: Range<usize>) -> Vec<
     units
 }
 
-pub(super) fn parse_list_marker_line(line: &str) -> Option<(usize, ListMarker, usize)> {
+/// 解析单行开头的列表记号，返回 `(缩进列数, 记号, 正文起点字节偏移)`。
+pub fn parse_list_marker_line(line: &str) -> Option<(usize, ListMarker, usize)> {
     let indent_bytes = line.len() - line.trim_start_matches([' ', '\t']).len();
     let indent = indent_cols(&line[..indent_bytes]);
     let rest = &line[indent_bytes..];

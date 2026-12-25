@@ -11,22 +11,27 @@
 //! - [`input_rules`]：可单步撤销的两段式输入规则引擎（[`InputRulePlan`]）；
 //! - [`clipboard`]：隐藏标记选区扩展、富文本复制载荷与智能粘贴改写规划器。
 
+pub mod blocks;
 pub mod cjk;
 pub mod clipboard;
 pub mod commands;
 pub mod context;
 pub mod coords;
 pub mod decorations;
+pub mod drawer;
+pub mod folds;
 pub mod input_rules;
 pub mod layout;
 pub mod mapping;
 pub mod overlay;
+pub mod paragraph;
 pub mod seamless;
 pub mod selection;
 pub mod session;
 pub mod spell;
 pub mod table;
 
+pub use blocks::{BlockSelection, DropSlot, MarginMarquee};
 pub use cjk::{
     CjkInsertOptions, format_cjk_spacing, is_cjk, plan_cjk_insert_rule, plan_cjk_pair_backspace,
     plan_cjk_pair_skip, protected_ranges, sentence_range_at,
@@ -47,6 +52,8 @@ pub use decorations::{
     Decoration, DecorationId, DecorationKind, DecorationLayer, DecorationSet, MarkStyle,
     WidgetAction, WidgetStyle,
 };
+pub use drawer::{OpenSourceDrawer, SourceDrawerState};
+pub use folds::{HeadingFoldCommand, HeadingFolds};
 pub use input_rules::{
     FenceEnterRule, InputRulePlan, is_protected_inline_prefix, plan_smart_dash_rule,
     plan_smart_quote_rule, plan_smart_quote_skip, plan_text_replacement_rule,
