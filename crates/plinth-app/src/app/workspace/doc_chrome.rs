@@ -17,9 +17,6 @@ pub(crate) const VIEW_HEADER_H: f32 = 36.0;
 pub enum DocActionButton {
     /// 打开更多操作菜单（`⋮`）。
     More,
-    /// 已授权的插件操作。
-    #[cfg(not(target_arch = "wasm32"))]
-    Plugin(usize),
 }
 
 impl App {
@@ -53,28 +50,13 @@ impl App {
         } else {
             Rect::new(area.right() - DOC_ACTIONS_W, area.y, DOC_ACTIONS_W, area.h)
         };
-        let positions = std::iter::once((more, DocActionButton::More));
-        #[cfg(not(target_arch = "wasm32"))]
-        let positions = positions.chain(self.extensions.toolbar.iter().enumerate().filter_map(
-            move |(pos, &i)| {
-                let x = area.x + pos as f32 * DOC_ACTIONS_W;
-                (more.w > 0.0 && x + DOC_ACTIONS_W <= more.x + 0.01).then(|| {
-                    (
-                        Rect::new(x, area.y, DOC_ACTIONS_W, area.h),
-                        DocActionButton::Plugin(i),
-                    )
-                })
-            },
-        ));
-        positions
+        std::iter::once((more, DocActionButton::More))
     }
 
     /// 处理点击右上角操作按钮。
     pub(in crate::app) fn click_doc_action(&mut self, button: DocActionButton) {
         match button {
             DocActionButton::More => self.open_doc_more_menu(),
-            #[cfg(not(target_arch = "wasm32"))]
-            DocActionButton::Plugin(i) => self.invoke_plugin_item(i, None),
         }
     }
 

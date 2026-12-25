@@ -21,8 +21,7 @@ use crate::app::animation::{Card, dialog_curve, reveal};
 use crate::app::file_icons::{FileIcon, IconTarget};
 use crate::app::workspace::tab_names::{tab_folder, tab_icon_name};
 use crate::app::{
-    App, BackdropLayer, DropZone, Hover, MenuButton, Parent, ScrollArea, ThumbLook,
-    WORD_HIGHLIGHT_COUNT,
+    App, BackdropLayer, Hover, MenuButton, Parent, ScrollArea, ThumbLook, WORD_HIGHLIGHT_COUNT,
 };
 use crate::field::{FieldView, TextField};
 use crate::icons;
@@ -35,6 +34,7 @@ mod backdrop;
 mod controls;
 mod dialog;
 mod diff;
+mod drag_overlay;
 mod editor;
 mod fields;
 mod note_property;
@@ -233,18 +233,31 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
         }
         None => {}
     }
-    match app.tree_dragging().and_then(|d| d.editor_drop) {
-        Some(TreeEditorDrop::Into {
-            area, line: true, ..
-        }) => {
-            frame.rect(area, app.palette.accent);
+    if app.panels.drop_plan.is_none() {
+        match app.tree_dragging().and_then(|d| d.editor_drop) {
+            Some(TreeEditorDrop::Into {
+                area, line: true, ..
+            }) => {
+                frame.rect(area, app.palette.accent);
+            }
+            Some(TreeEditorDrop::Into { area, .. }) | Some(TreeEditorDrop::Split { area, .. }) => {
+                let area = area.inset(6.0, 6.0);
+                frame.rect_clipped(area, app.palette.drop_target, RADIUS_ISLAND - 4.0, area);
+            }
+            None => {}
         }
-        Some(TreeEditorDrop::Into { area, .. }) | Some(TreeEditorDrop::Split { area, .. }) => {
-            let area = area.inset(6.0, 6.0);
-            frame.rect_clipped(area, app.palette.drop_target, RADIUS_ISLAND - 4.0, area);
-        }
-        None => {}
     }
+}
+
+fn sync_macos_drag_blocked(app: &App) {
+    #[cfg(target_os = "macos")]
+    if let Some(target) = &app.link.drag_target {
+        target.set_blocked(
+            app.settings.open || app.overlays.alert.is_some() || app.overlays.form_dialog.is_some(),
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
 }
 
 /// 绘制一帧界面，并重置、重新收集本帧的命中区域（文件树工具栏、项目名等）。
@@ -264,6 +277,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         draw_modal(app, frame);
         return;
     }
+    sync_macos_drag_blocked(app);
     // 设置浮层出现、消失的动画期间，下方的窗口和卡片内容不变，用动画开始时保存的快照绘制。
     if settings::draw_cached(app, frame) || settings::draw_scrolling(app, frame) {
         return;
@@ -420,7 +434,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             draw_sidebar_button(app, frame);
         }
     }
-    draw_file_drop(app, frame);
+    app.hits.drop_options = drag_overlay::draw_drop_overlay(app, frame);
     draw_tree_overflow_closing(app, frame);
     draw_tree_overflow(app, frame);
     workspace::panel::draw_result_overflow_closing(app, frame);
@@ -1140,27 +1154,6 @@ pub(crate) fn draw_window_frame(app: &App, frame: &mut Frame<'_>) {
     frame.window_frame(radius / zoom, 1.0 / zoom, border, transparent_corners);
 }
 
-/// 拖动文件经过窗口时，为松手后接收该文件的终端面板或编辑区（含标签栏）绘制放置目标底色。
-///
-/// 底色与文件树中放置目标的颜色相同；拖到文件树上时由文件树标出目标目录。
-fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
-    let area = match app.file_hover() {
-        Some(DropZone::Terminal) => app.layout.terminal,
-        Some(DropZone::Open(Some(drop))) => {
-            let Some(area) = app.drop_area(drop.pane, drop.edge) else {
-                return;
-            };
-            area
-        }
-        Some(DropZone::EmbedImage | DropZone::InsertLink | DropZone::Open(None)) => {
-            app.editor_card()
-        }
-        Some(DropZone::Tree(_)) | None => return,
-    };
-    let area = area.inset(6.0, 6.0);
-    frame.rect_clipped(area, app.palette.drop_target, RADIUS_ISLAND - 4.0, area);
-}
-
 /// 绘制拖动文件树条目时跟随鼠标的小卡片，位于鼠标右下方，内容为被拖动条目的图标和名称。
 ///
 /// 拖动多项时名称显示为「N 项」，图标取按下的那一项的图标。名称最多占 240 逻辑像素，超出时
@@ -1174,11 +1167,22 @@ fn draw_tree_drag(app: &App, frame: &mut Frame<'_>) {
     } else {
         &drag.name
     };
-    let name = match drag.paths.len() {
+    let action_hint = app
+        .panels
+        .drop_plan
+        .as_ref()
+        .and_then(|p| p.hint)
+        .map(drag_overlay::action_label)
+        .filter(|s| !s.is_empty());
+    let base_name = match drag.paths.len() {
         1 => ellipsize(frame, display, app.fonts.ui, 240.0),
         n => Cow::Owned(t!("workspace-tree-drag-items", count = n)),
     };
-    let (card, icon_x, cy) = draw_drag_card(app, frame, name);
+    let (name, allow_alt_copy) = match action_hint {
+        Some(hint) => (Cow::Owned(format!("{base_name} · {hint}")), false),
+        None => (base_name, app.panels.drop_plan.is_none()),
+    };
+    let (card, icon_x, cy) = draw_drag_card(app, frame, name, allow_alt_copy);
     if drag.kind == EntryKind::Dir {
         draw_folder_icon(frame, app, (icon_x, cy), &drag.name, card);
     } else {
@@ -1197,18 +1201,23 @@ fn draw_tab_drag(app: &App, frame: &mut Frame<'_>) {
         1 => ellipsize(frame, &file, app.fonts.ui, 240.0),
         n => Cow::Owned(t!("workspace-tree-drag-items", count = n)),
     };
-    let (card, icon_x, cy) = draw_drag_card(app, frame, name);
+    let (card, icon_x, cy) = draw_drag_card(app, frame, name, true);
     draw_file_icon(frame, app, (icon_x + 1.5, cy), &file, card);
 }
 
-/// 在鼠标右下方画拖动时的卡片和名称 `name`（按住 `⌥` 时注明复制），返回卡片、图标的横坐标和
+/// 在鼠标右下方画拖动时的卡片和名称 `name`（允许且按住 `⌥` 时注明复制），返回卡片、图标的横坐标和
 /// 中线。
-fn draw_drag_card(app: &App, frame: &mut Frame<'_>, name: Cow<'_, str>) -> (Rect, f32, f32) {
+fn draw_drag_card(
+    app: &App,
+    frame: &mut Frame<'_>,
+    name: Cow<'_, str>,
+    allow_alt_copy: bool,
+) -> (Rect, f32, f32) {
     let p = &app.palette;
     let window = app.layout.window;
     let (x, y) = app.mouse();
     // 按住 ⌥ 松开时执行复制。
-    let name = if app.pointer.modifiers.alt_key() {
+    let name = if allow_alt_copy && app.pointer.modifiers.alt_key() {
         Cow::Owned(t!("workspace-tree-drag-copy", name = name.as_ref()))
     } else {
         name

@@ -155,6 +155,8 @@ workspace-start-open-folder = Open…
 workspace-start-empty = No recent items
 workspace-start-version = Version { $version }
 workspace-start-section-recent = Recent
+workspace-start-recent-more = Show more
+workspace-start-recent-less = Show less
 
 ## Global search
 
@@ -646,10 +648,14 @@ workspace-local-history-count =
 workspace-history-author-human = You
 workspace-history-author-external = External
 
-workspace-drop-file-ask = Insert “{ $name }” as a link or open it?
-workspace-drop-file-ask-detail = You can change the default behavior in Settings → Workspace → Dropping Files Into Prose.
 workspace-drop-file-insert-link = Insert Relative Link
 workspace-drop-file-open = Open File
+workspace-drop-action-new-tab = Open in New Tab
+workspace-drop-action-insert-link = Insert Link
+workspace-drop-action-embed-image = Insert Image
+workspace-drop-action-open = Open
+workspace-drop-action-split = Open in Split
+workspace-drop-action-folder = Add or Open Folder
 
 workspace-picker-themes = { $count ->
         [one] { $count } theme

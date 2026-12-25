@@ -383,3 +383,499 @@ fn multi_file_split_drops_keep_every_dropped_tab_open() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn dragging_tree_file_across_editor_suppresses_ambient_hover_and_hands_off_on_right_edge() {
+    let (base, root, mut app) = writing_drag_app("drag-right-edge-hover");
+    app.open_path(&root.join("active.md"));
+    app.panels.tree.dragged_out.clear();
+    paint(&mut app);
+
+    let second_idx = row_of(&app, "second.md");
+    let (sx, sy) = tree_row_center(&app, second_idx);
+    app.on_mouse_move(sx, sy);
+    app.on_mouse_down(MouseButton::Left);
+
+    // Move across the editor and over the right-side outline rail.
+    let editor = app.layout.editor;
+    let mid_x = editor.x + editor.w * 0.5;
+    let mid_y = editor.y + editor.h * 0.5;
+    app.on_mouse_move(mid_x, mid_y);
+    assert!(app.dragging());
+    assert!(!app.panels.outline.popover_open);
+    assert!(app.preview.markdown.blocks.hover_unit.is_none());
+
+    let rail = app.layout.outline_rail;
+    if rail.w > 0.0 && rail.h > 0.0 {
+        app.on_mouse_move(rail.x + rail.w * 0.5, rail.y + rail.h * 0.5);
+        assert!(app.dragging());
+        assert!(!app.panels.outline.popover_open);
+    }
+
+    // Move past the right edge of the window: should hand off to OS drag-out.
+    app.on_mouse_move(app.layout.window.right() + 10.0, mid_y);
+    assert!(app.panels.tree.drag.is_none());
+    assert_eq!(app.panels.tree.dragged_out, vec![root.join("second.md")]);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn dropping_multiple_external_files_into_folder_copies_all_of_them() {
+    let (base, root, mut app) = writing_drag_app("drag-multi-copy-folder");
+    let ext_files = ["one.md", "two.md", "three.md"].map(|name| {
+        let path = base.join(name);
+        std::fs::write(&path, format!("# {name}\n")).unwrap();
+        path
+    });
+    paint(&mut app);
+
+    let folder_idx = row_of(&app, "folder");
+    let (fx, fy) = tree_row_center(&app, folder_idx);
+    for path in &ext_files {
+        app.drop_file_at(path, fx, fy);
+    }
+    for name in ["one.md", "two.md", "three.md"] {
+        assert!(
+            root.join("folder").join(name).is_file(),
+            "missing copied file {name}"
+        );
+    }
+    assert!(app.notice.text.is_none());
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn escape_and_drop_drags_cancel_tab_and_terminal_drags() {
+    let (base, root, mut app) = writing_drag_app("drag-cancel-tab-term");
+    app.open_external_file(&root.join("second.md"), true);
+    paint(&mut app);
+
+    let tab_hit = app.hits.tabs.first().expect("expected tab hit").tab;
+    let (tx, ty) = (tab_hit.x + tab_hit.w * 0.5, tab_hit.y + tab_hit.h * 0.5);
+    app.on_mouse_move(tx, ty);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(tx + 20.0, ty);
+    assert!(app.tab_dragging());
+    assert!(app.dragging());
+
+    assert!(app.cancel_active_drag());
+    assert!(!app.tab_dragging());
+    assert!(!app.dragging());
+
+    // Verify drop_drags cancels an active terminal strip drag.
+    app.terminal.strip.press_drag_for_test();
+    assert!(app.terminal.strip.dragging());
+    app.drop_drags();
+    assert!(!app.terminal.strip.dragging());
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn dropping_on_header_opens_new_tab_and_center_does_not_split() {
+    let (base, root, mut app) = writing_drag_app("drag-header-and-center");
+    let ext = base.join("extra.md");
+    std::fs::write(&ext, "# Extra\n").unwrap();
+    app.set_preview_mode(plinth_editor::PreviewMode::Source);
+    paint(&mut app);
+
+    // 1. Header drop always opens a new tab instead of replacing active.md.
+    let header_y = app.layout.top_bar.y + app.layout.top_bar.h * 0.5;
+    let header_x = app.layout.top_bar.x + app.layout.top_bar.w * 0.5;
+    app.on_mouse_move(header_x, header_y);
+    app.hover_file(&ext);
+    let plan = app.panels.drop_plan.as_ref().expect("expected drop plan");
+    assert_eq!(
+        plan.primary,
+        crate::app::workspace::drop_plan::DropAction::OpenNewTab
+    );
+    assert_eq!(plan.split_preview, None);
+    app.drop_file_at(&ext, header_x, header_y);
+    assert_eq!(app.editor.tab_count(), 2);
+    assert!(
+        app.editor
+            .tabs()
+            .iter()
+            .any(|d| d.path.as_deref() == Some(root.join("active.md").as_path()))
+    );
+    assert!(!app.editor.panes.is_split());
+
+    // 2. Dropping inside the editor body (even 20% from the edge) does NOT split and shows chooser pills.
+    let editor = app.layout.editor;
+    let inner_x = editor.x + editor.w * 0.2;
+    let inner_y = editor.y + editor.h * 0.5;
+    app.on_mouse_move(inner_x, inner_y);
+    app.hover_file(&root.join("second.md"));
+    let plan = app
+        .panels
+        .drop_plan
+        .as_ref()
+        .expect("expected body drop plan");
+    assert_eq!(plan.split_preview, None);
+    assert!(
+        plan.choices
+            .contains(&crate::app::workspace::drop_plan::DropAction::OpenNewTab)
+    );
+    assert!(
+        plan.choices
+            .contains(&crate::app::workspace::drop_plan::DropAction::Open)
+    );
+    app.panels.drop_dock_since = Some(web_time::Instant::now() - web_time::Duration::from_secs(1));
+    paint(&mut app);
+    let open_pill = app
+        .hits
+        .drop_options
+        .rect_of(&crate::app::workspace::drop_plan::DropOverlayHit::Option(
+            crate::app::workspace::drop_plan::DropAction::Open,
+        ))
+        .expect("expected Open pill rect");
+    let (px, py) = (
+        open_pill.x + open_pill.w * 0.5,
+        open_pill.y + open_pill.h * 0.5,
+    );
+    app.on_mouse_move(px, py);
+    app.update_file_hover();
+    assert_eq!(
+        app.panels.drop_plan.as_ref().map(|p| p.primary),
+        Some(crate::app::workspace::drop_plan::DropAction::Open)
+    );
+    app.drop_file_at(&root.join("second.md"), px, py);
+    assert!(!app.editor.panes.is_split());
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(root.join("second.md").as_path())
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn flush_pending_drops_batches_multiple_files_into_folder() {
+    let (base, root, mut app) = writing_drag_app("drag-flush-batch");
+    let files: Vec<PathBuf> = ["a.md", "b.md", "c.md"]
+        .into_iter()
+        .map(|name| {
+            let p = base.join(name);
+            std::fs::write(&p, format!("# {name}\n")).unwrap();
+            p
+        })
+        .collect();
+    paint(&mut app);
+
+    let folder_idx = row_of(&app, "folder");
+    let (fx, fy) = tree_row_center(&app, folder_idx);
+    app.panels.pending_drop_point = Some((fx, fy));
+    app.panels.pending_drops = files;
+    app.flush_pending_drops();
+
+    for name in ["a.md", "b.md", "c.md"] {
+        assert!(root.join("folder").join(name).is_file(), "missing {name}");
+    }
+    assert!(app.panels.pending_drops.is_empty());
+    assert!(app.panels.pending_drop_point.is_none());
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn option_dock_clears_bottom_split_zone_and_retains_choices_across_pill_gaps() {
+    use crate::app::workspace::drop_plan::{DropAction, DropOverlayHit};
+
+    let (base, root, mut app) = writing_drag_app("drag-dock-gap-retention");
+    app.set_preview_mode(plinth_editor::PreviewMode::Source);
+    paint(&mut app);
+
+    let editor = app.layout.editor;
+    let center = (editor.x + editor.w * 0.5, editor.y + editor.h * 0.5);
+    app.on_mouse_move(center.0, center.1);
+    app.hover_file(&root.join("second.md"));
+    paint(&mut app);
+    assert_eq!(app.drop_dock_progress(), 0.0);
+    assert!(
+        app.hits
+            .drop_options
+            .rect_of(&DropOverlayHit::Dock)
+            .is_none()
+    );
+
+    app.panels.drop_dock_since = Some(web_time::Instant::now() - web_time::Duration::from_secs(1));
+    paint(&mut app);
+    assert_eq!(app.drop_dock_progress(), 1.0);
+
+    let dock = app
+        .hits
+        .drop_options
+        .rect_of(&DropOverlayHit::Dock)
+        .expect("expected floating drop dock");
+    assert!(
+        dock.bottom() <= editor.bottom() - 48.0,
+        "dock bottom {} overlapped 48px bottom split zone (editor bottom {})",
+        dock.bottom(),
+        editor.bottom()
+    );
+
+    let new_tab = app
+        .hits
+        .drop_options
+        .rect_of(&DropOverlayHit::Option(DropAction::OpenNewTab))
+        .expect("expected OpenNewTab pill");
+    let open = app
+        .hits
+        .drop_options
+        .rect_of(&DropOverlayHit::Option(DropAction::Open))
+        .expect("expected Open pill");
+    let (ox, oy) = (open.x + open.w * 0.5, open.y + open.h * 0.5);
+    app.on_mouse_move(ox, oy);
+    app.update_file_hover();
+    assert_eq!(
+        app.panels.drop_plan.as_ref().map(|p| p.primary),
+        Some(DropAction::Open)
+    );
+
+    let gap_x = (new_tab.right() + open.x) * 0.5;
+    let gap_y = open.y + open.h * 0.75;
+    assert!(dock.contains(gap_x, gap_y));
+    assert!(!new_tab.contains(gap_x, gap_y));
+    assert!(!open.contains(gap_x, gap_y));
+    app.on_mouse_move(gap_x, gap_y);
+    app.update_file_hover();
+    let plan = app
+        .panels
+        .drop_plan
+        .as_ref()
+        .expect("expected retained plan");
+    assert!(!plan.choices.is_empty());
+    assert_eq!(plan.primary, DropAction::Open);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn sidebar_drag_of_active_doc_and_mixed_folder_selection_executes_editor_plan() {
+    use crate::app::workspace::drop_plan::{DropAction, DropOverlayHit};
+
+    let (base, root, mut app) = writing_drag_app("drag-active-and-mixed");
+    app.set_preview_mode(plinth_editor::PreviewMode::Source);
+    paint(&mut app);
+
+    // 1. Dragging the currently active file onto its own Markdown body inserts a link on release.
+    let active_idx = row_of(&app, "active.md");
+    let (ax, ay) = tree_row_center(&app, active_idx);
+    let editor = app.layout.editor;
+    let body = (editor.x + editor.w * 0.5, editor.y + editor.h * 0.5);
+    app.on_mouse_move(ax, ay);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(body.0, body.1);
+    assert_eq!(
+        app.panels.drop_plan.as_ref().map(|p| p.primary),
+        Some(DropAction::InsertLink)
+    );
+    app.on_mouse_up(MouseButton::Left);
+    let text = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(
+        text.contains("active.md"),
+        "expected inserted link to active.md, got: {text:?}"
+    );
+
+    // 2. Multi-selecting a file and a folder resolves using the file entries (not HandleFolder).
+    let second = root.join("second.md");
+    let folder = root.join("folder");
+    if let Some(ws) = &mut app.editor.workspace {
+        ws.select_paths(&[second.clone(), folder]);
+    }
+    paint(&mut app);
+    let second_idx = row_of(&app, "second.md");
+    let (sx, sy) = tree_row_center(&app, second_idx);
+    app.on_mouse_move(sx, sy);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(body.0, body.1);
+    let plan = app.panels.drop_plan.as_ref().expect("expected mixed plan");
+    assert_eq!(
+        plan.choices,
+        vec![
+            DropAction::InsertLink,
+            DropAction::OpenNewTab,
+            DropAction::Open
+        ]
+    );
+    app.panels.drop_dock_since = Some(web_time::Instant::now() - web_time::Duration::from_secs(1));
+    paint(&mut app);
+    let new_tab = app
+        .hits
+        .drop_options
+        .rect_of(&DropOverlayHit::Option(DropAction::OpenNewTab))
+        .expect("expected OpenNewTab pill");
+    app.on_mouse_move(new_tab.x + new_tab.w * 0.5, new_tab.y + new_tab.h * 0.5);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.editor.tab_count(), 2);
+    assert!(
+        app.editor
+            .tabs()
+            .iter()
+            .any(|d| d.path.as_deref() == Some(second.as_path()))
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn os_drag_preserves_window_origin_on_update_and_forbids_noop_sidebar_drag_back() {
+    use crate::app::workspace::drag_bridge::OsDragEvent;
+    use crate::app::workspace::drop_plan::DropAction;
+
+    let (base, root, mut app) = writing_drag_app("drag-os-origin-forbidden");
+    paint(&mut app);
+
+    let folder_idx = row_of(&app, "folder");
+    let (fx, fy) = tree_row_center(&app, folder_idx);
+    let second = root.join("second.md");
+    app.handle_os_drag(OsDragEvent::Entered {
+        pos: (fx, fy),
+        paths: vec![second.clone()],
+        from_own_window: false,
+    });
+    assert_eq!(
+        app.panels.drop_plan.as_ref().map(|p| p.primary),
+        Some(DropAction::CopyToDir)
+    );
+    app.handle_os_drag(OsDragEvent::Updated {
+        pos: (fx, fy),
+        from_own_window: false,
+    });
+    assert_eq!(
+        app.panels.drop_plan.as_ref().map(|p| p.primary),
+        Some(DropAction::CopyToDir)
+    );
+
+    let second_idx = row_of(&app, "second.md");
+    let (sx, sy) = tree_row_center(&app, second_idx);
+    app.handle_os_drag(OsDragEvent::Entered {
+        pos: (sx, sy),
+        paths: vec![second.clone()],
+        from_own_window: true,
+    });
+    assert_eq!(
+        app.panels.drop_plan.as_ref().map(|p| p.primary),
+        Some(DropAction::Forbidden)
+    );
+    assert_eq!(app.file_hover(), None);
+    let tabs_before = app.editor.tab_count();
+    app.handle_os_drag(OsDragEvent::Dropped {
+        pos: (sx, sy),
+        paths: vec![second],
+        from_own_window: true,
+    });
+    assert_eq!(app.editor.tab_count(), tabs_before);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn explicit_open_preference_readonly_doc_and_modal_overlay_govern_body_drops() {
+    use crate::app::workspace::drop_plan::DropAction;
+
+    let (base, root, mut app) = writing_drag_app("drag-pref-readonly-overlay");
+    app.set_preview_mode(plinth_editor::PreviewMode::Source);
+    paint(&mut app);
+
+    let editor = app.layout.editor;
+    let body = (editor.x + editor.w * 0.5, editor.y + editor.h * 0.5);
+    let second = root.join("second.md");
+    let ext = base.join("outside.md");
+    std::fs::write(&ext, "# Outside\n").unwrap();
+
+    // 1. Explicit Open preference selects Open by default while still offering InsertLink.
+    app.config.markdown_drop_file_action = Some(plinth_config::DropFileAction::Open);
+    app.on_mouse_move(body.0, body.1);
+    app.hover_file(&second);
+    let plan = app.panels.drop_plan.as_ref().expect("expected pref plan");
+    assert_eq!(plan.primary, DropAction::Open);
+    assert!(plan.choices.contains(&DropAction::InsertLink));
+
+    // 2. Read-only document disables InsertLink and defaults to OpenNewTab.
+    app.config.markdown_drop_file_action = None;
+    app.editor.active_mut().unwrap().readonly = true;
+    app.update_file_hover();
+    let plan = app
+        .panels
+        .drop_plan
+        .as_ref()
+        .expect("expected readonly plan");
+    assert_eq!(plan.primary, DropAction::OpenNewTab);
+    assert!(!plan.choices.contains(&DropAction::InsertLink));
+    app.editor.active_mut().unwrap().readonly = false;
+
+    // 3. In-window modal overlay blocks external drops from falling through to the editor.
+    app.open_settings();
+    paint(&mut app);
+    let tabs_before = app.editor.tab_count();
+    let text_before = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    app.on_mouse_move(body.0, body.1);
+    app.hover_file(&ext);
+    assert_eq!(
+        app.panels.drop_plan.as_ref().map(|p| p.primary),
+        Some(DropAction::Forbidden)
+    );
+    app.drop_file_at(&ext, body.0, body.1);
+    assert_eq!(app.editor.tab_count(), tabs_before);
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        text_before
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn double_clicking_empty_writing_tree_starts_new_file_instead_of_new_tab() {
+    let base =
+        std::env::temp_dir().join(format!("plinth-empty-writing-tree-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&root);
+    app.set_sidebar(true);
+    app.panels.sidebar.view = SidebarView::Files;
+    app.relayout();
+    paint(&mut app);
+    assert!(app.notebook_sidebar());
+
+    let (tx, ty) = (app.layout.tree.x + 60.0, app.layout.tree.y + 80.0);
+    app.on_mouse_move(tx, ty);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.panels.name_input.is_none());
+
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(
+        app.panels.name_input.is_some(),
+        "double-clicking empty writing tree should start inline new file creation"
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}

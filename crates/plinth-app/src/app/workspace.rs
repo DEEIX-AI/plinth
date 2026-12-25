@@ -14,6 +14,8 @@ pub(crate) mod cloud;
 pub(super) mod compare;
 pub(super) mod copying;
 pub(crate) mod doc_chrome;
+pub(crate) mod drag_bridge;
+pub(crate) mod drop_plan;
 pub(super) mod file_drop;
 pub(super) mod files;
 pub(crate) mod flat_list;
@@ -216,6 +218,8 @@ pub(in crate::app) struct ClosedTab {
 pub(crate) struct History {
     /// 开始页的最近项目只在本窗口中展开。
     pub(crate) start_recent_expanded: bool,
+    /// 开始页的最近项目是否已展开显示全部（默认仅预览前几条）。
+    pub(crate) start_recent_show_all: bool,
     /// 最近切换到的文件，最近的在前。
     ///
     /// 快速打开（`⌘P`）未输入查询时先列出这些文件（当前文件除外），回车即可切回上一个文件。
@@ -228,6 +232,20 @@ pub(crate) struct History {
     pub(crate) local_history_root: Option<PathBuf>,
     /// Successful checkpoints in this window, keyed by file even across tab switches.
     pub(in crate::app) recent_snapshots: HashMap<PathBuf, web_time::Instant>,
+}
+
+impl History {
+    pub(in crate::app) fn new(files: Vec<PathBuf>) -> Self {
+        Self {
+            start_recent_expanded: true,
+            start_recent_show_all: false,
+            files,
+            commands: Vec::new(),
+            closed: Vec::new(),
+            local_history_root: None,
+            recent_snapshots: HashMap::new(),
+        }
+    }
 }
 
 /// 当前工作区 `.plinth/config.json` 中的 Markdown 局部覆盖项（除已在 `Panels::project_image_folder` 中维护的目录配置外）。
@@ -252,7 +270,21 @@ pub(crate) struct Panels {
     /// 从文件管理器等来源拖动文件经过窗口时的放置位置；未在拖动时为 `None`。
     pub(in crate::app) file_hover: Option<DropZone>,
     /// 从文件管理器等来源拖入窗口的路径（同时拖动多项时逐条收集）。
-    pub(in crate::app) file_hover_paths: Vec<PathBuf>,
+    pub(crate) file_hover_paths: Vec<PathBuf>,
+    /// 本次拖入会话的来源（进程内同窗口回拉或外部/跨窗口）。
+    pub(in crate::app) file_hover_origin: workspace::drop_plan::DropOrigin,
+    /// 最近一次拖入悬停指针位置（逻辑像素）。
+    pub(crate) file_hover_pos: Option<(f32, f32)>,
+    /// 纯函数解析出的当前拖放计划（驱动光标反馈、悬浮选项条与松手执行）。
+    pub(crate) drop_plan: Option<workspace::drop_plan::DropPlan>,
+    /// 拖拽进入可弹出选择条的主区域起始时刻（悬停超过阈值后渐显悬浮选择条）。
+    pub(crate) drop_dock_since: Option<web_time::Instant>,
+    /// 悬浮选择条淡入完成后是否已触发最后一帧重绘。
+    pub(in crate::app) drop_dock_settled: bool,
+    /// Windows / Linux 回退模式下等待同帧合并的外部 `DroppedFile` 批次。
+    pub(in crate::app) pending_drops: Vec<PathBuf>,
+    /// Windows / Linux 回退模式下本批 `DroppedFile` 对应的落点坐标（逻辑像素）。
+    pub(in crate::app) pending_drop_point: Option<(f32, f32)>,
     /// 当前工作区 `.plinth/config.json` 中缓存的 `markdown.imageFolder`。
     pub(crate) project_image_folder: Option<String>,
     /// 当前工作区 `.plinth/config.json` 中缓存的其余 `markdown.*` 覆盖项。

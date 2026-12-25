@@ -14,14 +14,11 @@ pub struct Preview {
     pub from: Option<String>,
     /// Incoming version, absent on removal.
     pub to: Option<String>,
-    /// Requested permissions. Applying the change never approves them.
-    pub permissions: Vec<String>,
 }
 
 /// Dropping a pending change discards its private staging folder.
 #[derive(Debug)]
 pub struct Change {
-    resource_check: Result<(), String>,
     root: PathBuf,
     before: Option<String>,
     incoming: Option<(Staging, String)>,
@@ -54,7 +51,6 @@ impl Change {
     pub(crate) fn catalog_archive(
         root: &Path,
         data: &[u8],
-        permissions: &[serde_json::Value],
         replace: Option<&str>,
     ) -> Result<Self, String> {
         let entries = unpack_bytes(data)?;
@@ -66,9 +62,7 @@ impl Change {
             serde_json::from_slice(&manifest.bytes).map_err(|e| e.to_string())?;
         if document
             .get("permissions")
-            .map_or(!permissions.is_empty(), |v| {
-                v.as_array().map(Vec::as_slice) != Some(permissions)
-            })
+            .is_some_and(|v| v.as_array().is_none_or(|items| !items.is_empty()))
         {
             return Err(t!("catalog-invalid").to_owned());
         }
@@ -83,9 +77,7 @@ impl Change {
         replace: Option<&str>,
     ) -> Result<Self, String> {
         let id = &pkg.manifest.id;
-        if !pkg.can_activate() {
-            return Err(t!("plugin-nothing-supported", id = id.as_str()));
-        }
+        pkg.check_resources()?;
         // Keep the displayed version and its fingerprint from the same installation.
         let _lock = lock_packages(root)?;
         let (before, from) = if let Some(expected) = replace {
@@ -110,7 +102,6 @@ impl Change {
         let hash = stamp(&staging.path, id)?;
         Ok(Self {
             root: root.to_owned(),
-            resource_check: pkg.check_resources(),
             before,
             incoming: Some((staging, hash)),
             preview: Preview {
@@ -118,7 +109,6 @@ impl Change {
                 name: pkg.manifest.name,
                 from,
                 to: Some(pkg.manifest.version),
-                permissions: pkg.manifest.permissions.iter().map(|p| p.label()).collect(),
             },
         })
     }
@@ -134,23 +124,13 @@ impl Change {
             root: root.to_owned(),
             before: Some(stamp(&root.join(id), id)?),
             incoming: None,
-            resource_check: Ok(()),
             preview: Preview {
                 id: id.to_owned(),
                 name: field(&header, "name"),
                 from: Some(field(&header, "version")),
                 to: None,
-                permissions: vec![],
             },
         })
-    }
-
-    /// Check the reviewed bytes against the resource-only build policy. Removal is always allowed.
-    ///
-    /// # Errors
-    /// Returns the package diagnostic without publishing the staged change.
-    pub fn check_resources(&self) -> Result<(), String> {
-        self.resource_check.clone()
     }
 
     /// Metadata to present before consuming the change.

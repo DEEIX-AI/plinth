@@ -12,8 +12,6 @@ pub enum DesktopMenuCommand {
     CopyFolderPrompt,
     /// Open a native picker to choose the default file location.
     DefaultFileLocationChoose,
-    /// Run a contributed plugin menu item by index.
-    Plugin(usize),
     /// Refresh the remote extension catalog.
     ExtensionPageRefresh,
     /// Reload local extensions from disk.
@@ -51,8 +49,7 @@ impl DesktopMenuCommand {
             DesktopMenuCommand::DefaultFileLocationChoose => {
                 t!("settings-default-file-location-choose")
             }
-            DesktopMenuCommand::Plugin(_)
-            | DesktopMenuCommand::InstallCatalogLanguage(_)
+            DesktopMenuCommand::InstallCatalogLanguage(_)
             | DesktopMenuCommand::MoreExtensions(_) => "",
             DesktopMenuCommand::ExtensionPageRefresh => t!("catalog-refresh"),
             DesktopMenuCommand::ExtensionPageReload => t!("settings-extensions-reload"),
@@ -61,13 +58,11 @@ impl DesktopMenuCommand {
             DesktopMenuCommand::ExtensionItemAction(action) => {
                 use crate::layout::PluginAction::*;
                 match action {
-                    Options(_) => t!("catalog-options"),
                     ApplyTheme(_) => t!("plugin-use-theme"),
                     ApplyIcons(_) => t!("plugin-use-icons"),
                     EditManifest(_) => t!("plugin-edit-manifest"),
                     EditResource(_) => t!("plugin-edit-resource"),
                     Reveal(_) => t!("catalog-reveal"),
-                    Permissions(_) => t!("plugin-permissions"),
                     Update(_) => t!("plugin-choose-update"),
                     Restore(_) => t!("plugin-restore"),
                     Remove(_) => t!("plugin-remove"),

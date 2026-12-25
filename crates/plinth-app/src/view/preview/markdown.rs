@@ -50,6 +50,21 @@ mod table_drag;
 mod toolbar;
 mod viewer;
 
+#[cfg(test)]
+pub(crate) fn selection_rects_for_test(
+    laid: &Laid,
+    block: usize,
+    body: Rect,
+    range: (usize, usize),
+    rope: Option<&ropey::Rope>,
+) -> Vec<Rect> {
+    let Some(items) = laid.block_at(block).map(plinth_typeset::LaidBlock::items) else {
+        return Vec::new();
+    };
+    let shown: Vec<u32> = (0..items.len() as u32).collect();
+    selection::row_rects(laid, block, &shown, body, range, rope)
+}
+
 pub(in crate::view) use decorations::draw_items as draw_sample_items;
 pub(in crate::view) use items::draw_check as draw_task_check;
 pub(in crate::view) use toolbar::{draw_strip as draw_selection_strip, toolbar_size};
@@ -95,6 +110,19 @@ impl App {
 /// 是整个编辑区。
 ///
 /// 排版结果和光标位置写回 `app.preview.markdown`，可点击范围记入 `app.hits`；需要读取的图片记进请求，下一帧再画。
+fn active_live_selection(app: &App, block_selected: bool) -> Option<(usize, usize)> {
+    (app.markdown_live() && !block_selected)
+        .then(|| {
+            let doc = app.editor.active()?;
+            let rope = doc.text().rope()?;
+            let (a, b) = (doc.selection.from(), doc.selection.to());
+            let byte = |c: usize| rope.char_to_byte(c.min(rope.len_chars()));
+            Some((byte(a), byte(b)))
+        })
+        .flatten()
+        .filter(|(a, b)| a < b)
+}
+
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let p = &app.palette.clone();
     super::background(app, frame, area);
@@ -186,16 +214,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(source) = live_caret {
         laid.follow_caret(source);
     }
-    let live_selection = (app.markdown_live() && !block_selected)
-        .then(|| {
-            let doc = app.editor.active()?;
-            let rope = doc.text().rope()?;
-            let (a, b) = (doc.selection.from(), doc.selection.to());
-            let byte = |c: usize| rope.char_to_byte(c.min(rope.len_chars()));
-            Some((byte(a), byte(b)))
-        })
-        .flatten()
-        .filter(|(a, b)| a < b);
+    let live_selection = active_live_selection(app, block_selected);
     let drag_paint = block_handles::prepare(
         app,
         frame,
@@ -276,10 +295,16 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             && md.find_doc.is_some()
             && search_bar.document() == md.find_doc.as_ref().map(|d| d.id))
         .then(|| (search_bar, search_bar.current_match()));
+        let active_rope = app
+            .editor
+            .active()
+            .and_then(|doc| doc.text().rope())
+            .cloned();
         let ctx = items::BlockDrawCtx {
             palette: p,
             laid: &laid,
             md,
+            rope: active_rope.as_ref(),
             motion: motion.as_ref(),
             drag_paint: drag_paint.as_ref(),
             table_drag_paint: table_drag_paint.as_ref(),

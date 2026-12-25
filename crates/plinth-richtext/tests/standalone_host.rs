@@ -132,6 +132,8 @@ impl Harness {
                 base_embeds: None,
                 base_embeds_rev: 0,
                 source_drawer: None,
+                hidden_blocks: &[],
+                hidden_blocks_rev: 0,
             };
             if let Some(mut laid) = previous.take() {
                 let near = Near {
@@ -331,7 +333,7 @@ fn navigating_a_blank_run_reuses_layout_and_keeps_raw_offsets_for_edits() {
     };
     let frame_matches = |host: &Harness, mark: &str| {
         let live = host.live_leaf().unwrap().key(mark);
-        laid.matches_frame(host.key(), laid.source, Some(&live), 0, 0, &near, 520.0)
+        laid.matches_frame(host.key(), laid.source, Some(&live), 0, 0, 0, &near, 520.0)
     };
     for k in [2, 4] {
         host.selection = Selection::point(1 + k);
@@ -801,11 +803,7 @@ fn scroll_pacing_selection_keeps_only_intersecting_blank_rows() {
     assert!(laid.blank_selection_rects(mid, mid + 6).is_empty());
 }
 
-type DrawerSpec = (
-    Range<usize>,
-    plinth_typeset::SourceBlockKind,
-    plinth_typeset::SourceDrawerLayout,
-);
+type DrawerSpec = plinth_typeset::ActiveSourceDrawer;
 
 fn render_custom(
     host: &mut Harness,
@@ -850,6 +848,8 @@ fn render_custom(
             base_embeds: None,
             base_embeds_rev: 0,
             source_drawer: source_drawer.clone(),
+            hidden_blocks: &[],
+            hidden_blocks_rev: 0,
         };
         if let Some(mut laid) = previous.take() {
             let near = Near {
@@ -1057,11 +1057,13 @@ fn patch_edited_supports_open_source_drawer_and_close_transition() {
         let edit_at = doc.find(marker).unwrap() + marker.len();
         let edit_char = host.rope.byte_to_char(edit_at);
         host.selection = Selection::point(edit_char);
-        let drawer = Some((
-            start..end,
+        let drawer = Some(plinth_typeset::ActiveSourceDrawer {
+            range: start..end,
             kind,
-            plinth_typeset::SourceDrawerLayout::Stacked,
-        ));
+            layout: plinth_typeset::SourceDrawerLayout::Stacked,
+            mermaid_toggle_id: None,
+            fallback_mermaid: None,
+        });
         let initial = render_custom(&mut host, false, None, drawer, None).unwrap();
 
         host.apply(Transaction::new(
@@ -1074,11 +1076,13 @@ fn patch_edited_supports_open_source_drawer_and_close_transition() {
             Selection::point(edit_char + insert.chars().count()),
             EditKind::Typing,
         ));
-        let drawer_after = Some((
-            start..end + insert.len(),
+        let drawer_after = Some(plinth_typeset::ActiveSourceDrawer {
+            range: start..end + insert.len(),
             kind,
-            plinth_typeset::SourceDrawerLayout::Stacked,
-        ));
+            layout: plinth_typeset::SourceDrawerLayout::Stacked,
+            mermaid_toggle_id: None,
+            fallback_mermaid: None,
+        });
         let patched = render_custom(&mut host, false, None, drawer_after.clone(), Some(initial))
             .expect("typing inside open source drawer should hit patch_edited");
         host.memo = Memo::default();
@@ -1191,5 +1195,217 @@ fn patch_edited_falls_back_when_block_margin_changes() {
     assert!(
         patched.is_none(),
         "Paragraph -> Heading margin change must fall back to Laid::build"
+    );
+}
+
+#[test]
+fn superscript_subscript_and_inline_code_share_row_hit_caret_mark_and_gutter_geometry() {
+    let doc = "^2^ lead x^2^ mid H~2~O and `code` tail\n\nSecond paragraph";
+    let mut host = Harness::new(doc);
+    // Keep cursor on the second paragraph so line 0 renders with hidden script/code delimiters.
+    let second = doc.find("Second").unwrap();
+    host.selection = Selection::point(host.rope.byte_to_char(second));
+    host.layout("");
+    let laid = host.session.layout.as_ref().unwrap();
+
+    let lead_at = doc.find("lead").unwrap();
+    let sup_at = doc.find("x^2^").unwrap() + 2;
+    let sub_at = doc.find("H~2~O").unwrap() + 2;
+    let code_at = doc.find("`code`").unwrap() + 1;
+
+    let (lead_x, base_y, base_h) = laid.caret_point(lead_at).expect("lead caret");
+    assert!(lead_x > 0.0 && base_h > 0.0);
+    for (label, byte_at) in [("sup", sup_at), ("sub", sub_at), ("code", code_at)] {
+        let (_, y, h) = laid.caret_point(byte_at).expect(label);
+        assert!(
+            (y - base_y).abs() < 1e-3 && (h - base_h).abs() < 1e-3,
+            "{label} caret ({y}, {h}) drifted from canonical row ({base_y}, {base_h})"
+        );
+    }
+
+    let first_line_end = doc.find("\n\n").unwrap();
+    let marks = laid.mark_rects(0..first_line_end);
+    assert!(marks.len() >= 4);
+    for rect in &marks {
+        let rect_y_in_view = PAD + rect.y;
+        assert!(
+            (rect_y_in_view - base_y).abs() < 1e-3 && (rect.h - base_h).abs() < 1e-3,
+            "mark rect {rect:?} drifted from canonical row ({base_y}, {base_h})"
+        );
+    }
+
+    // Clicking near the bottom of the row under superscript `2` and near the top of the row
+    // above subscript `2` must still hit the script glyphs on that line.
+    let col_left = laid.column_bounds().0;
+    let sup_left_x = laid.caret_point(sup_at).unwrap().0;
+    let sup_right_x = laid.caret_point(sup_at + 1).unwrap().0;
+    let sup_mid_screen_x = col_left + (sup_left_x + sup_right_x) * 0.5;
+    let low_in_row_y = base_y + base_h - 1.5;
+    let hit_sup = laid
+        .source_at(0.0, 0.0, sup_mid_screen_x, low_in_row_y)
+        .expect("hit sup lower band");
+    assert!(
+        hit_sup == sup_at || hit_sup == sup_at + 1,
+        "expected lower-band click under x^2^ to hit script char ({sup_at}..={}), got {hit_sup}",
+        sup_at + 1
+    );
+
+    let sub_left_x = laid.caret_point(sub_at).unwrap().0;
+    let sub_right_x = laid.caret_point(sub_at + 1).unwrap().0;
+    let sub_mid_screen_x = col_left + (sub_left_x + sub_right_x) * 0.5;
+    let high_in_row_y = base_y + 1.5;
+    let hit_sub = laid
+        .source_at(0.0, 0.0, sub_mid_screen_x, high_in_row_y)
+        .expect("hit sub upper band");
+    assert!(
+        hit_sub == sub_at || hit_sub == sub_at + 1,
+        "expected upper-band click above H~2~O to hit script char ({sub_at}..={}), got {hit_sub}",
+        sub_at + 1
+    );
+
+    // Line starting with superscript `^2^` must emit exactly one gutter line entry for line 0.
+    let gutter = laid.source_lines(&host.rope, 0.0..200.0);
+    let line0_count = gutter.iter().filter(|&&(line, _)| line == 0).count();
+    assert_eq!(
+        line0_count, 1,
+        "expected single gutter baseline for line 0, got {gutter:?}"
+    );
+}
+
+#[test]
+fn grapheme_cluster_hit_testing_snaps_combining_marks_and_zwj_emoji() {
+    let doc = "A e\u{301} 👩‍💻 👨‍👩‍👧‍👦 Z";
+    let laid = layout_at(doc, 0);
+    let mut valid_bytes: Vec<usize> = plinth_core::movement::grapheme_indices(doc)
+        .map(|(b, _)| b)
+        .collect();
+    valid_bytes.push(doc.len());
+
+    let (_, row_y, row_h) = laid.caret_point(0).unwrap();
+    let probe_y = row_y + row_h * 0.5;
+    let (col_left, col_right) = laid.column_bounds();
+
+    let mut seen = Vec::new();
+    let mut sx = col_left - 4.0;
+    while sx <= col_right + 4.0 {
+        let byte = laid
+            .source_at(0.0, 0.0, sx, probe_y)
+            .expect("hit on grapheme row");
+        assert!(
+            valid_bytes.contains(&byte),
+            "source_at returned mid-cluster byte {byte} at x={sx} (valid={valid_bytes:?})"
+        );
+        if seen.last() != Some(&byte) {
+            seen.push(byte);
+        }
+        sx += 0.5;
+    }
+    assert_eq!(
+        seen, valid_bytes,
+        "horizontal sweep must visit every grapheme boundary monotonically"
+    );
+}
+
+#[test]
+fn live_reveal_and_ime_preedit_freeze_upstream_caret_coordinates() {
+    let para = "Early morning light falls gently over our quiet garden where [autumn leaves](https://example.com/very/long/path/to/autumn/leaves/article) rest.";
+    let doc = format!("# Heading\n\n{para}");
+    let mut host = Harness::new(&doc);
+    let narrow_render = |host: &mut Harness, caret_byte: usize, preedit: &str| -> Laid {
+        host.selection = Selection::point(host.rope.byte_to_char(caret_byte));
+        host.serial += 1;
+        let mut key = host.key();
+        key.width = 240.0;
+        let parsed = host.session.parsed.as_ref().unwrap().clone();
+        let live = host.live_leaf();
+        let accent = Color::hex(0x3574f0);
+        let colors = Colors::new(key.text, Color::hex(0x707070), accent, false);
+        let serial = host.serial;
+        let mut out = None;
+        host.renderer.draw(|frame| {
+            let token = |_| Color::hex(0x005cc5);
+            let image_path = |_: &str| None;
+            let input = LayoutInput {
+                paragraph_starts: &host.paragraph_starts,
+                style: &TypesetStyle::BUILTIN,
+                rope: Some(&host.rope),
+                preedit,
+                surface: key.background,
+                accent,
+                colors,
+                dark: false,
+                token: &token,
+                token_style: None,
+                images: &(),
+                image_path: &image_path,
+                memo: &mut host.memo,
+                toggled: &host.toggled,
+                editable: true,
+                checked: true,
+                properties: None,
+                decorations: Some(&host.session.decorations),
+                table_widths: None,
+                table_widths_rev: 0,
+                base_embeds: None,
+                base_embeds_rev: 0,
+                source_drawer: None,
+                hidden_blocks: &[],
+                hidden_blocks_rev: 0,
+            };
+            let (mut laid, wanted) = Laid::build(
+                input,
+                frame,
+                &parsed,
+                key,
+                serial,
+                live.as_ref(),
+                Vec::new(),
+                None,
+                None,
+            );
+            assert!(wanted.is_empty());
+            laid.place(PAD, PAD, None);
+            out = Some(laid);
+        });
+        out.unwrap()
+    };
+
+    let baseline = narrow_render(&mut host, 2, "");
+    let para_block = &baseline.block_at(1).unwrap();
+    assert!(
+        para_block.lines().len() >= 3,
+        "expected >=3 lines at width=240, got {}",
+        para_block.lines().len()
+    );
+    let para_start = doc.find("Early").unwrap();
+    let line0_probe = para_start + 6; // "morning" on line 0
+    let line1_probe =
+        para_start + para_block.lines()[1].source.as_ref().unwrap().start as usize + 2;
+    let p0 = baseline.caret_point(line0_probe).unwrap();
+    let p1 = baseline.caret_point(line1_probe).unwrap();
+    assert!(p1.1 > p0.1 + 5.0);
+
+    let link_caret = doc.find("autumn").unwrap() + 3;
+    let revealed = narrow_render(&mut host, link_caret, "");
+    let r0 = revealed.caret_point(line0_probe).unwrap();
+    let r1 = revealed.caret_point(line1_probe).unwrap();
+    assert!(
+        (r0.0 - p0.0).abs() < 1e-3
+            && (r0.1 - p0.1).abs() < 1e-3
+            && (r1.0 - p1.0).abs() < 1e-3
+            && (r1.1 - p1.1).abs() < 1e-3,
+        "revealing link on lower line shifted upstream carets: ({p0:?}, {p1:?}) -> ({r0:?}, {r1:?})"
+    );
+
+    let tail_caret = doc.len() - 2;
+    let preedited = narrow_render(&mut host, tail_caret, "longimepreeditcomposition");
+    let m0 = preedited.caret_point(line0_probe).unwrap();
+    let m1 = preedited.caret_point(line1_probe).unwrap();
+    assert!(
+        (m0.0 - p0.0).abs() < 1e-3
+            && (m0.1 - p0.1).abs() < 1e-3
+            && (m1.0 - p1.0).abs() < 1e-3
+            && (m1.1 - p1.1).abs() < 1e-3,
+        "IME preedit on lower line shifted upstream carets: ({p0:?}, {p1:?}) -> ({m0:?}, {m1:?})"
     );
 }

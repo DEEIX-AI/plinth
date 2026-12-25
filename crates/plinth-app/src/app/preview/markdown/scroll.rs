@@ -143,15 +143,49 @@ impl App {
         Some(laid.content_y(y).max(0.0))
     }
 
+    /// Unfold any collapsed heading hiding `anchor` in document `id`.
+    fn reveal_markdown_anchor(&mut self, id: DocumentId, anchor: &str) -> bool {
+        if !self.markdown_collapsible_headings_on() {
+            return false;
+        }
+        let Some(parsed) = self.preview.markdown.parsed_for(id).cloned() else {
+            return false;
+        };
+        let target = percent_decode(anchor).to_lowercase();
+        let target_slug = plinth_preview::markdown::slug(&target);
+        let main_len = plinth_preview::markdown::blocks::main_body_block_count(&parsed);
+        let Some(byte) = (0..main_len).find_map(|i| {
+            if let plinth_preview::markdown::Block::Heading(_, inline) = &parsed.blocks[i]
+                && (inline
+                    .ids
+                    .iter()
+                    .any(|hid| hid.eq_ignore_ascii_case(&target))
+                    || inline.text.trim().to_lowercase() == target
+                    || plinth_preview::markdown::slug(&inline.text) == target_slug)
+            {
+                parsed.ranges.get(i).map(|r| r.start)
+            } else {
+                None
+            }
+        }) else {
+            return false;
+        };
+        self.reveal_markdown_source(byte)
+    }
+
     /// 排版完成后，若有属于该文档的待跳转标题（见 [`App::open_markdown_file`]），滚动到该标题。
     pub(crate) fn scroll_to_pending_anchor(&mut self) {
         let md = &mut self.preview.markdown;
-        let Some((_, anchor)) = md
+        let Some((id, anchor)) = md
             .pending_anchor
             .take_if(|(id, _)| md.session.doc_id == Some(*id))
         else {
             return;
         };
+        if self.reveal_markdown_anchor(id, &anchor) {
+            self.preview.markdown.pending_anchor = Some((id, anchor));
+            return;
+        }
         match self.preview.markdown.anchor_top(&anchor) {
             Some(y) => self.scroll_markdown_to(y),
             None => self.flash(t!("preview-markdown-heading-not-found")),
@@ -179,6 +213,12 @@ impl App {
         else {
             return;
         };
+        if let Some(b) = byte
+            && self.reveal_markdown_source(b)
+        {
+            self.preview.markdown.pending_source_jump = Some((id, byte, line, flash));
+            return;
+        }
         let Some(doc) = self.editor.active().filter(|doc| doc.id == id) else {
             return;
         };
@@ -240,9 +280,11 @@ impl App {
             .session
             .live
             .advance_followed(head_byte.map(|b| (doc_id, b, revision)));
+        let unfolded = byte.is_some_and(|b| self.reveal_markdown_source(b));
         self.preview.markdown.pending_anchor = None;
 
         let layout_ready = !was_live_editing
+            && !unfolded
             && self.preview.markdown.session.doc_id == Some(doc_id)
             && self.preview.markdown.pending.is_none()
             && self
@@ -310,6 +352,12 @@ impl App {
     /// 点击标题列表一样铺一层逐渐淡出的底色，标示跳转的目标：脚注集中在文末，滚动到底之后
     /// 仅凭位置看不出是哪一条。
     pub(in crate::app) fn jump_to_anchor(&mut self, anchor: &str) {
+        if let Some(id) = self.editor.active().map(|d| d.id)
+            && self.reveal_markdown_anchor(id, anchor)
+        {
+            self.preview.markdown.pending_anchor = Some((id, anchor.to_owned()));
+            return;
+        }
         let Some((top, height)) = self.preview.markdown.anchor_box(anchor) else {
             self.flash(t!("preview-markdown-heading-not-found"));
             return;
@@ -351,6 +399,63 @@ impl App {
         }
     }
 
+    /// 若本次切换收起了位于视口上方的折叠图按钮，立即回退滚动偏移并返回 `true`。
+    pub(crate) fn maybe_anchor_collapsed_diagram_scroll(
+        &mut self,
+        laid: &super::laid::Laid,
+        toggled: Option<&str>,
+        old_toggle: Option<(f32, f32)>,
+        prev_scroll: f32,
+    ) -> bool {
+        let Some((url, (old_y, old_h))) = toggled.zip(old_toggle) else {
+            return false;
+        };
+        let Some((_, new_y, new_h)) = laid.link_box(url) else {
+            return false;
+        };
+        let dy = (new_y + new_h * 0.5) - (old_y + old_h * 0.5);
+        if dy >= -0.5 {
+            return false;
+        }
+        self.anchor_collapsed_diagram_scroll(laid, (prev_scroll + dy).max(0.0));
+        self.preview.markdown.motion = None;
+        true
+    }
+
+    /// 收起很高的折叠图后立即把滚动位置回退到对应偏移，让触发按钮和下一节停在原处。
+    pub(crate) fn anchor_collapsed_diagram_scroll(
+        &mut self,
+        laid: &super::laid::Laid,
+        target_y: f32,
+    ) {
+        self.settle_glide_of(ScrollTarget::Markdown);
+        let before = self.preview.markdown.scroll();
+        self.preview.markdown.scroll_to(target_y);
+        if (self.preview.markdown.scroll() - before).abs() > 0.01 {
+            self.preview.markdown.code_hover = None;
+            self.preview.markdown.source_hover = None;
+            self.preview.markdown.image_hover = None;
+            self.preview.markdown.link_hover = None;
+            self.preview.markdown.table_hover = None;
+            self.preview.markdown.blocks.hover_unit = None;
+            self.preview.markdown.blocks.hover_on_handle = false;
+            self.preview.markdown.blocks.hover_since = None;
+            self.preview.markdown.blocks.hover_shown = false;
+            self.preview.markdown.hover_heading_fold = None;
+            self.preview.markdown.hover_heading_row = None;
+        }
+        if self.markdown_shown_area() != Some(self.layout.split) {
+            return;
+        }
+        let max = self.max_scroll_line();
+        let y = self.preview.markdown.scroll();
+        if let Some(doc) = self.editor.active_mut() {
+            let line = laid.line_of_y(y, doc.text().line_count());
+            set_scroll_line(doc, text_row(doc, line).clamp(0.0, max.max(0.0)));
+            self.preview.markdown.synced = Some((doc.id, doc.scroll_line, laid.height()));
+        }
+    }
+
     /// 将预览滚动到 `y`；分栏时左侧的文字随之滚动到对应位置。
     pub(crate) fn scroll_markdown_to(&mut self, y: f32) {
         let before = self.preview.markdown.scroll();
@@ -365,6 +470,8 @@ impl App {
             self.preview.markdown.blocks.hover_on_handle = false;
             self.preview.markdown.blocks.hover_since = None;
             self.preview.markdown.blocks.hover_shown = false;
+            self.preview.markdown.hover_heading_fold = None;
+            self.preview.markdown.hover_heading_row = None;
         }
         self.request_redraw();
         if self.markdown_shown_area() != Some(self.layout.split) {

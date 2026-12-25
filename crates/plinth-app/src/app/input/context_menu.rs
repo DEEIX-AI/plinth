@@ -37,7 +37,7 @@ pub(crate) use popup::{
     PopupRow, WorkspaceMenuIcon, draw_callout_menu_icon, folder_rows,
 };
 
-const NOTEBOOK_MENU_WIDTH: f32 = 236.0;
+const NOTEBOOK_MENU_WIDTH: f32 = 168.0;
 
 /// 菜单项上显示的文字：标题、右侧对齐的附加数值、标题下方的一行小字，以及悬停提示。
 #[derive(Debug, Clone, PartialEq)]

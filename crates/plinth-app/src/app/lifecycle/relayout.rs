@@ -11,11 +11,8 @@ pub(in crate::app) struct ResizeWrap {
 }
 
 impl ResizeWrap {
-    pub(in crate::app) fn holds(&self, doc: &plinth_editor::Document) -> bool {
-        self.deferred
-            && self.doc == doc.id
-            && self.revision == doc.revision
-            && Instant::now() < self.until
+    pub(in crate::app) fn holds(&self, doc: &plinth_editor::Document, now: Instant) -> bool {
+        self.deferred && self.doc == doc.id && self.revision == doc.revision && now < self.until
     }
 }
 
@@ -38,7 +35,7 @@ impl App {
         {
             return;
         }
-        let now = Instant::now();
+        let now = self.frame.resize_wrap_now();
         self.frame.resize_wrap = Some(ResizeWrap {
             doc: doc.id,
             revision: doc.revision,
@@ -429,24 +426,11 @@ impl App {
                 .is_some_and(|d| d.reading.is_none() && d.diff.is_none());
         let tabbed = self.tab_strip_shown();
         let show_doc = has_doc && self.writing_workspace();
-        self.extensions.toolbar.clear();
-        #[cfg(not(target_arch = "wasm32"))]
-        if has_doc && !self.extensions.items.is_empty() {
-            let available = if show_doc && tabbed && self.layout.editor.h > 120.0 {
-                self.layout.editor.w - 96.0
-            } else {
-                self.layout.tabs.w - BUTTON
-            };
-            let limit = ((available / DOC_ACTIONS_W) as usize)
-                .saturating_sub(1)
-                .min(6);
-            self.extensions.toolbar = self.plugin_toolbar(limit);
-        }
-        let actions_w = DOC_ACTIONS_W * (self.extensions.toolbar.len() + 1) as f32;
+        let actions_w = DOC_ACTIONS_W;
         let l = &mut self.layout;
         l.view_header = Rect::default();
         l.doc_actions = Rect::default();
-        if !show_doc && self.extensions.toolbar.is_empty() {
+        if !show_doc {
             return;
         }
         if show_doc && tabbed && l.editor.h > 120.0 {

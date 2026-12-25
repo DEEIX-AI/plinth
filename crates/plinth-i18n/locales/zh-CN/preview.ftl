@@ -69,6 +69,7 @@ preview-markdown-diagram-collapse = 收起
 preview-markdown-code-plain = 纯文本
 preview-markdown-link-hint = 按住 { $key } 单击链接，或单击此卡片打开
 preview-markdown-heading-not-found = 未在文档中找到此标题
+preview-markdown-section-badge = H{ $level } · { $count } 块
 preview-markdown-link-file-not-found = 未找到链接指向的文件
 preview-markdown-link-ambiguous = 有多篇同名笔记，请在链接里加上目录
 preview-markdown-link-open-failed = 无法打开链接：{ $error }
@@ -175,6 +176,7 @@ preview-tool-highlight = 高亮
 preview-tool-link = 链接
 
 preview-mermaid-unsupported = 无法绘制这张 Mermaid 图
+preview-mermaid-stale-notice = 上次有效预览，当前修改尚未显示
 
 
 ## Obsidian Bases（.base 数据库）

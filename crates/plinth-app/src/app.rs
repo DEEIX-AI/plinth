@@ -200,15 +200,6 @@ pub enum OpenIn {
     NewWindow,
 }
 
-/// 向正文拖入普通文件时的处理方式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DroppedFileAction {
-    /// 插入相对链接。
-    InsertLink,
-    /// 直接打开该文件。
-    Open,
-}
-
 /// 关闭运行中终端时的作用范围。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalCloseScope {
@@ -795,9 +786,12 @@ impl App {
         self.pointer.mouse
     }
 
-    /// 是否正在用鼠标拖动（拖选文字、拖动分隔条等）。
+    /// 是否正在用鼠标拖动（拖选文字、拖动分隔条、文件树条目、标签或终端标签等）。
     pub(crate) fn dragging(&self) -> bool {
         self.pointer.drag != Drag::None
+            || self.tree_dragging().is_some()
+            || self.tab_dragging()
+            || self.terminal.strip.moving()
     }
 
     /// 是否按下主修饰键：macOS 上为 ⌘，其他系统上为 Ctrl（用于单击多选、比较、打开链接）。
@@ -900,6 +894,31 @@ impl App {
         }
     }
 
+    /// 取消当前正在进行的拖拽（按下 `Esc` 时调用），返回是否确实取消了某个拖拽。
+    pub(in crate::app) fn cancel_active_drag(&mut self) -> bool {
+        if self.tree_dragging().is_some() {
+            self.cancel_tree_drag();
+            return true;
+        }
+        if self.tab_dragging() {
+            self.cancel_tab_drag();
+            self.refresh_pointer_hover();
+            self.update_cursor_icon();
+            return true;
+        }
+        if self.terminal.strip.moving() {
+            self.terminal.strip.cancel_drag();
+            self.refresh_pointer_hover();
+            self.update_cursor_icon();
+            self.request_redraw();
+            return true;
+        }
+        if self.cancel_block_drag() || self.cancel_table_drag() {
+            return true;
+        }
+        false
+    }
+
     /// 结束所有进行中的拖动。
     ///
     /// 按住鼠标时切换到其他应用不会收到松开事件；若不结束拖动，切回后即使未按键，
@@ -907,6 +926,9 @@ impl App {
     fn drop_drags(&mut self) {
         self.cancel_tree_drag();
         self.cancel_tab_drag();
+        self.terminal.strip.cancel_drag();
+        self.cancel_block_drag();
+        self.cancel_table_drag();
         self.pointer.drag = Drag::None;
         self.pointer.close_pressed = None;
         self.pointer.control_pressed = None;

@@ -38,6 +38,11 @@ impl SourceBlockKind {
     pub const fn has_hover_outline(self) -> bool {
         matches!(self, Self::Mermaid | Self::Image)
     }
+
+    /// 该类型是否提供上下/左右分栏排布切换（仅 Mermaid）。
+    pub const fn supports_split_layout(self) -> bool {
+        matches!(self, Self::Mermaid)
+    }
 }
 
 /// 源码抽屉与实时预览的排布模式。
@@ -48,6 +53,21 @@ pub enum SourceDrawerLayout {
     Stacked,
     /// 左右分栏（源码在左、预览在右）。
     SideBySide,
+}
+
+/// 宿主传入排版管线的活动源码抽屉状态（文档字节范围与排布参数）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveSourceDrawer {
+    /// 抽屉对应的文档 UTF-8 字节范围。
+    pub range: std::ops::Range<usize>,
+    /// 块类型。
+    pub kind: SourceBlockKind,
+    /// 排布模式。
+    pub layout: SourceDrawerLayout,
+    /// 展开抽屉期间固定的长 Mermaid 图开合标识，避免输入时哈希变化导致自动收起。
+    pub mermaid_toggle_id: Option<u64>,
+    /// 编辑 Mermaid 出错时保留显示的最近一次有效源码。
+    pub fallback_mermaid: Option<Arc<str>>,
 }
 
 /// 传入 `plinth-typeset` 的当前打开源码抽屉描述。
@@ -61,6 +81,10 @@ pub struct SourceDrawerInput {
     pub kind: SourceBlockKind,
     /// 源码抽屉与预览的排布模式（上下分栏或左右分栏）。
     pub layout: SourceDrawerLayout,
+    /// 展开抽屉期间固定的长 Mermaid 图开合标识。
+    pub mermaid_toggle_id: Option<u64>,
+    /// 编辑 Mermaid 出错时保留显示的最近一次有效源码。
+    pub fallback_mermaid: Option<Arc<str>>,
     /// 解析实时预览使用的语法开关。
     pub parse_options: plinth_markdown::ParseOptions,
 }
@@ -80,6 +104,14 @@ pub struct SourceTarget {
     pub drawer_open: bool,
     /// 用于 `[复制]`（或 Mermaid 放大查看）的源码文本。
     pub text: Arc<str>,
+    /// 当前生效的长 Mermaid 图开合标识（展开抽屉期间可能固定为打开时的 ID）。
+    pub toggle_id: Option<u64>,
+    /// 按当前源码内容计算出的规范长 Mermaid 图开合标识，用于关闭抽屉时迁移状态。
+    pub canonical_toggle_id: Option<u64>,
+    /// 当前实时预览成功解析出的有效 Mermaid 源码。
+    pub valid_mermaid: Option<Arc<str>>,
+    /// 原 Mermaid 块已被替换为非 Mermaid 内容，应清除回退预览缓存。
+    pub clear_fallback_mermaid: bool,
 }
 
 /// 展开态源码抽屉右上角 `[复制]` + `[×]` 按钮区预留的宽度（逻辑像素）。
@@ -212,6 +244,100 @@ fn drawer_language(kind: SourceBlockKind, text: &str) -> (&'static str, bool) {
     }
 }
 
+enum MermaidPreviewState<'a> {
+    Valid(&'a str),
+    InvalidEditing(&'a str),
+    Replaced,
+}
+
+fn find_code_blocks<'a>(blocks: &'a [Block], out: &mut Vec<(&'a str, &'a str)>) {
+    for block in blocks {
+        match block {
+            Block::Code { lang, text, .. } => out.push((lang.as_str(), text.as_str())),
+            Block::Quote(_, inner)
+            | Block::Footnote(_, inner)
+            | Block::Details { blocks: inner, .. } => find_code_blocks(inner, out),
+            Block::List(_, items) => {
+                for item in items {
+                    find_code_blocks(&item.blocks, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn has_code_fence_line(full: &str) -> bool {
+    full.lines().any(|line| {
+        let mut rest = line;
+        loop {
+            let trimmed = rest.trim_start_matches([' ', '\t']);
+            if let Some(after) = trimmed.strip_prefix('>') {
+                rest = after;
+                continue;
+            }
+            if let Some(after) = trimmed
+                .strip_prefix("- ")
+                .or_else(|| trimmed.strip_prefix("* "))
+                .or_else(|| trimmed.strip_prefix("+ "))
+            {
+                rest = after;
+                continue;
+            }
+            let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+            if digits > 0
+                && let Some(after) = trimmed
+                    .get(digits..)
+                    .and_then(|s| s.strip_prefix(". ").or_else(|| s.strip_prefix(") ")))
+            {
+                rest = after;
+                continue;
+            }
+            rest = trimmed;
+            break;
+        }
+        rest.starts_with("```") || rest.starts_with("~~~")
+    })
+}
+
+fn inspect_mermaid_preview<'a>(full: &str, blocks: &'a [Block]) -> MermaidPreviewState<'a> {
+    let mut codes = Vec::new();
+    find_code_blocks(blocks, &mut codes);
+    if codes.len() == 1 && codes[0].0 == "mermaid" && diagram::is_supported(codes[0].1) {
+        return MermaidPreviewState::Valid(codes[0].1);
+    }
+    if has_code_fence_line(full) {
+        if codes.is_empty() {
+            return MermaidPreviewState::InvalidEditing("");
+        }
+        if codes.len() == 1 {
+            let (lang, text) = codes[0];
+            let lang_low = lang.to_ascii_lowercase();
+            if lang_low.is_empty() || "mermaid".starts_with(&lang_low) || lang_low == "mermaid" {
+                return MermaidPreviewState::InvalidEditing(text);
+            }
+        }
+    }
+    MermaidPreviewState::Replaced
+}
+
+fn count_mermaid_blocks(blocks: &[Block]) -> usize {
+    blocks
+        .iter()
+        .map(|block| match block {
+            Block::Code { lang, .. } if lang == "mermaid" => 1,
+            Block::Quote(_, inner)
+            | Block::Footnote(_, inner)
+            | Block::Details { blocks: inner, .. } => count_mermaid_blocks(inner),
+            Block::List(_, items) => items
+                .iter()
+                .map(|item| count_mermaid_blocks(&item.blocks))
+                .sum(),
+            _ => 0,
+        })
+        .sum()
+}
+
 impl Cx<'_, '_> {
     /// 记录一个可触发源码抽屉的渲染目标。
     pub(super) fn push_source_target(
@@ -232,6 +358,10 @@ impl Cx<'_, '_> {
             kind,
             drawer_open: false,
             text,
+            toggle_id: None,
+            canonical_toggle_id: None,
+            valid_mermaid: None,
+            clear_fallback_mermaid: false,
         });
     }
 
@@ -299,6 +429,8 @@ impl Cx<'_, '_> {
                 color: run_color,
                 span: Some(Span {
                     line: row.line(),
+                    rise: 0.0,
+                    row_size: row.size,
                     preedit: false,
                     start: run_start,
                     advances: std::mem::take(run_adv).into(),
@@ -482,6 +614,10 @@ impl Cx<'_, '_> {
             kind: drawer.kind,
             drawer_open: true,
             text: Arc::from(src_display),
+            toggle_id: drawer.mermaid_toggle_id,
+            canonical_toggle_id: None,
+            valid_mermaid: None,
+            clear_fallback_mermaid: false,
         };
         (target, first_baseline)
     }
@@ -523,6 +659,87 @@ impl Cx<'_, '_> {
         height
     }
 
+    /// 在过期 Mermaid 回退预览上方绘制一条温和的提示条，返回总高度（逻辑像素）。
+    fn layout_stale_mermaid_notice(&mut self, x: f32, y: f32, width: f32, out: &mut Out) -> f32 {
+        let mix = |a: Color, b: Color, t: f32| Color {
+            r: a.r + (b.r - a.r) * t,
+            g: a.g + (b.g - a.g) * t,
+            b: a.b + (b.b - a.b) * t,
+            a: 1.0,
+        };
+        let warn = Color::hex(0xe8b339);
+        let bg = mix(self.surface, warn, if self.dark { 0.14 } else { 0.11 });
+        let border = mix(self.surface, warn, if self.dark { 0.42 } else { 0.36 });
+        let text_color = mix(self.colors.muted, self.colors.text, 0.7);
+        let radius = self.style.code_radius.clamp(6.0, 8.0);
+        let size = (self.base * 0.8125).round();
+        let pad_x = 10.0;
+        let pad_y = 6.0;
+        let dot = 6.0;
+        let dot_gap = 7.0;
+        let text_w = (width - pad_x * 2.0 - dot - dot_gap).max(size);
+        let label = plinth_i18n::t!("preview-mermaid-stale-notice");
+        let para = Para {
+            font: FontKind::Ui,
+            weight: None,
+            size,
+            bold: false,
+            strike: false,
+            color: text_color,
+            line: 1.35,
+            letter_spacing: None,
+            align: Align::Left,
+            prose: false,
+            balance: false,
+            keep_spaces: false,
+            first_line_indent: 0.0,
+            direction: TextDirection::Auto,
+        };
+        let inline = Inline {
+            text: label.to_owned(),
+            runs: vec![plinth_markdown::Run {
+                end: label.len(),
+                style: Style::default(),
+            }],
+            ..Inline::default()
+        };
+        let piece = self.isolated(|cx, items| cx.flow_at(&inline, 0.0, 0.0, text_w, para, items));
+        let h = (piece.height + pad_y * 2.0).ceil();
+        let rect = Rect::new(x, y, width, h);
+        out.items.push(Item::Fill {
+            rect,
+            color: bg,
+            radius,
+        });
+        out.items.push(Item::Path {
+            rect,
+            strokes: plinth_render::rounded_outline(
+                rect.x + 0.5,
+                rect.y + 0.5,
+                (rect.w - 1.0).max(0.0),
+                (rect.h - 1.0).max(0.0),
+                radius,
+            )
+            .into(),
+            width: 1.0,
+            color: border,
+        });
+        let dot_y = (rect.y + (h - dot) * 0.5).round();
+        out.items.push(Item::Fill {
+            rect: Rect::new(rect.x + pad_x, dot_y, dot, dot),
+            color: warn,
+            radius: dot * 0.5,
+        });
+        self.paste(
+            &piece,
+            rect.x + pad_x + dot + dot_gap,
+            rect.y + pad_y,
+            0,
+            &mut out.items,
+        );
+        h
+    }
+
     /// 排版源码抽屉和实时预览。
     pub(super) fn layout_with_source_drawer(
         &mut self,
@@ -549,8 +766,9 @@ impl Cx<'_, '_> {
         let full = &drawer.block_text;
         let caret = saved_raw.as_ref().map(|r| r.caret);
         let gap = (self.base * 0.75).round();
-        let side_by_side =
-            drawer.layout == SourceDrawerLayout::SideBySide && width >= SIDE_BY_SIDE_MIN_WIDTH;
+        let side_by_side = drawer.kind.supports_split_layout()
+            && drawer.layout == SourceDrawerLayout::SideBySide
+            && width >= SIDE_BY_SIDE_MIN_WIDTH;
         let (drawer_w, preview_x, preview_w) = if side_by_side {
             let left_w = ((width - gap) * 0.5).floor().max(120.0);
             (left_w, left_w + gap, (width - left_w - gap).max(120.0))
@@ -570,10 +788,76 @@ impl Cx<'_, '_> {
         let saved_text_len = self.text.len();
         let saved_chars = self.chars;
         let saved_targets_len = out.source_targets.len();
+        let saved_scrolls_len = out.scrolls.len();
 
         let reparsed = plinth_markdown::parse_with_options(full, drawer.parse_options);
+        let single_mermaid =
+            drawer.kind == SourceBlockKind::Mermaid && count_mermaid_blocks(&reparsed.blocks) <= 1;
+        let prev_mermaid_override = self.mermaid_toggle_override;
+        if single_mermaid {
+            self.mermaid_toggle_override = drawer.mermaid_toggle_id;
+        }
         let mut preview_top = preview_y;
-        if reparsed.blocks.is_empty() {
+        let mut valid_mermaid: Option<Arc<str>> = None;
+        let mut clear_fallback_mermaid = false;
+        let mut stale_mermaid_source: Option<Arc<str>> = None;
+        if single_mermaid {
+            match inspect_mermaid_preview(full, &reparsed.blocks) {
+                MermaidPreviewState::Valid(live_src) => {
+                    valid_mermaid = Some(Arc::from(live_src));
+                    let mut prev_bottom: Option<f32> = None;
+                    for b in &reparsed.blocks {
+                        let (mt, mb) =
+                            themed_margins(b, self.base, self.paragraph_gap, false, self.style);
+                        if let Some(prev_mb) = prev_bottom {
+                            preview_top += prev_mb.max(mt);
+                        }
+                        let flow = self.block(b, preview_x, preview_top, preview_w, env, out);
+                        preview_top += flow.height;
+                        prev_bottom = Some(mb);
+                    }
+                }
+                MermaidPreviewState::InvalidEditing(current_src) => {
+                    if let Some(prev) = drawer
+                        .fallback_mermaid
+                        .as_deref()
+                        .filter(|s| diagram::is_supported(s))
+                    {
+                        let notice_h =
+                            self.layout_stale_mermaid_notice(preview_x, preview_y, preview_w, out);
+                        let gap_after = (self.base * 0.5).round();
+                        if let Some(flow) = self.diagram(
+                            prev,
+                            None,
+                            preview_x,
+                            preview_y + notice_h + gap_after,
+                            preview_w,
+                            env,
+                            out,
+                        ) {
+                            preview_top += notice_h + gap_after + flow.height;
+                        } else {
+                            preview_top += notice_h;
+                        }
+                        stale_mermaid_source = Some(Arc::from(current_src));
+                    }
+                }
+                MermaidPreviewState::Replaced => {
+                    clear_fallback_mermaid = true;
+                    let mut prev_bottom: Option<f32> = None;
+                    for b in &reparsed.blocks {
+                        let (mt, mb) =
+                            themed_margins(b, self.base, self.paragraph_gap, false, self.style);
+                        if let Some(prev_mb) = prev_bottom {
+                            preview_top += prev_mb.max(mt);
+                        }
+                        let flow = self.block(b, preview_x, preview_top, preview_w, env, out);
+                        preview_top += flow.height;
+                        prev_bottom = Some(mb);
+                    }
+                }
+            }
+        } else if reparsed.blocks.is_empty() {
             let flow = self.block(block, preview_x, preview_top, preview_w, env, out);
             preview_top += flow.height;
         } else {
@@ -588,6 +872,7 @@ impl Cx<'_, '_> {
                 prev_bottom = Some(mb);
             }
         }
+        self.mermaid_toggle_override = prev_mermaid_override;
         let preview_h = (preview_top - preview_y).max(0.0);
         if !side_by_side && preview_h > 0.0 && drawer.kind.preview_first() {
             // 只平移源码项，预览中的图形、图片和命中区从一开始就使用最终坐标。
@@ -621,8 +906,22 @@ impl Cx<'_, '_> {
             };
             if drop_item {
                 out.items.remove(idx);
+                let removed = idx as u32;
+                for scroller in &mut out.scrolls[saved_scrolls_len..] {
+                    if removed < scroller.items.start {
+                        scroller.items.start -= 1;
+                        scroller.items.end -= 1;
+                    } else if removed < scroller.items.end {
+                        scroller.items.end -= 1;
+                    }
+                }
             } else {
                 idx += 1;
+            }
+        }
+        if side_by_side {
+            for scroller in &mut out.scrolls[saved_scrolls_len..] {
+                scroller.clip_to_rect = true;
             }
         }
         // 抽屉打开时，光标/复制/查找文本以抽屉源码为准，避免与预览区重复拼接。
@@ -634,8 +933,12 @@ impl Cx<'_, '_> {
             .find(|t| t.kind == drawer.kind);
         target.preview_rect = preview.map(|t| t.rect).or(preview_rect);
         if let Some(preview) = preview.filter(|t| t.kind == SourceBlockKind::Mermaid) {
-            target.text = Arc::clone(&preview.text);
+            target.text = stale_mermaid_source.unwrap_or_else(|| Arc::clone(&preview.text));
+            target.toggle_id = preview.toggle_id.or(drawer.mermaid_toggle_id);
+            target.canonical_toggle_id = preview.canonical_toggle_id;
         }
+        target.valid_mermaid = valid_mermaid;
+        target.clear_fallback_mermaid = clear_fallback_mermaid;
         out.source_targets.truncate(saved_targets_len);
         out.source_targets.push(target);
 

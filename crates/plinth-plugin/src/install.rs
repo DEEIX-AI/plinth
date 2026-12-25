@@ -264,10 +264,7 @@ pub fn install_language(
         .collect();
     let (staging, pkg) = prepare_entries(root, entries)?;
     pkg.check_resources()?;
-    if pkg.manifest.id != id
-        || pkg.localizations.len() != 1
-        || pkg.localizations[0].0.locale != tag
-        || !pkg.manifest.permissions.is_empty()
+    if pkg.manifest.id != id || pkg.localizations.len() != 1 || pkg.localizations[0].0.locale != tag
     {
         return Err(format!("unexpected language package: {id}"));
     }
@@ -316,10 +313,7 @@ fn installed_header(id: &str, root: &Path) -> Result<plinth_config::Json, String
         return Err("invalid plugin id".into());
     }
     let dir = root.join(id);
-    if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
-        || !dir.join("plugin.json").is_file()
-        || dir.join("plinth-extension.toml").exists()
-    {
+    if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) || !dir.join("plugin.json").is_file() {
         return Err(format!("plugin {id} not found"));
     }
     let manifest = super::text(&dir, "plugin.json", plinth_ext::MANIFEST_MAX_BYTES)?;
@@ -374,24 +368,4 @@ fn commit_update(staging: Staging, root: &Path, id: &str) -> Result<PathBuf, Str
         return Err(e.to_string());
     }
     Ok(backup)
-}
-
-/// 在隔离的临时目录中浅克隆 HTTPS 仓库，只将根目录插件交给本地安装流程。
-///
-/// # Errors
-///
-/// 非 HTTPS 地址、凭据出现在 URL 中、克隆或校验失败时返回错误。
-pub fn from_git<T>(
-    root: &Path,
-    url: &str,
-    clone: impl FnOnce(&Path, &str, &str) -> Result<String, String>,
-    consume: impl FnOnce(&Path) -> Result<T, String>,
-) -> Result<(T, String), String> {
-    if !plinth_config::plugin::valid_git_url(url) {
-        return Err("expected HTTPS repository without credentials".into());
-    }
-    let temp = Staging::new(root)?;
-    let commit = clone(&temp.path, url, "repository")?;
-    let value = consume(&temp.path.join("repository"))?;
-    Ok((value, commit))
 }

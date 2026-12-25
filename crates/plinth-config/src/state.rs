@@ -26,6 +26,9 @@ pub const BADGE_COLORS: usize = 10;
 /// 记住的提交信息的条数上限，与输入框的输入历史相同。
 pub const MAX_COMMIT_MESSAGES: usize = 50;
 
+/// 记住的 Markdown 标题折叠状态的文档路径数上限。
+pub const MAX_FOLDED_HEADING_DOCS: usize = 128;
+
 impl State {
     /// 把提交过的信息 `message` 记为最新的一条：相同的旧条目移到最前，超过上限时丢掉最旧的。
     pub fn remember_commit_message(&mut self, message: &str) {
@@ -101,6 +104,8 @@ pub struct State {
     /// Markdown 预览左侧的标题列表是否钉住、一直展开；默认只在鼠标停留时展开。所有窗口共用，
     /// 下次启动沿用。
     pub markdown_toc_pinned: bool,
+    /// Per-document folded Markdown heading keys (`h{level}:{occ}:{title}`), capped to [`MAX_FOLDED_HEADING_DOCS`].
+    pub markdown_folded_headings: BTreeMap<PathBuf, Vec<String>>,
     /// 写作工作区侧栏是否默认显示大纲视图；`false`（默认）时显示目录视图。所有窗口共用，下次启动沿用。
     pub sidebar_outline: bool,
     /// 无文件夹（草稿）模式下侧栏是否展开；`None` 表示尚未手动切换，按默认规则决定。
@@ -674,6 +679,25 @@ impl State {
             .unwrap_or(false);
         state.markdown_toc_pinned =
             root.get("markdownTocPinned").and_then(Json::as_bool) == Some(true);
+        state.markdown_folded_headings = root
+            .get("markdownFoldedHeadings")
+            .and_then(Json::as_object)
+            .map(|map| {
+                map.iter()
+                    .filter_map(|(k, v)| {
+                        let items: Vec<String> = v
+                            .as_array()?
+                            .iter()
+                            .filter_map(Json::as_str)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .collect();
+                        (!items.is_empty()).then(|| (PathBuf::from(k), items))
+                    })
+                    .take(MAX_FOLDED_HEADING_DOCS)
+                    .collect()
+            })
+            .unwrap_or_default();
         state.sidebar_outline = root.get("sidebarOutline").and_then(Json::as_bool) == Some(true);
         state.draft_sidebar_open = root.get("draftSidebarOpen").and_then(Json::as_bool);
         state.stay_outside_applications = root
@@ -922,6 +946,21 @@ impl State {
         }
         if self.markdown_toc_pinned {
             fields.push(("markdownTocPinned", Json::Bool(true)));
+        }
+        if !self.markdown_folded_headings.is_empty() {
+            let map = self
+                .markdown_folded_headings
+                .iter()
+                .filter(|(_, items)| !items.is_empty())
+                .take(MAX_FOLDED_HEADING_DOCS)
+                .map(|(path, items)| {
+                    (
+                        path.to_string_lossy().into_owned(),
+                        Json::Array(items.iter().cloned().map(Json::String).collect()),
+                    )
+                })
+                .collect();
+            fields.push(("markdownFoldedHeadings", Json::Object(map)));
         }
         if self.sidebar_outline {
             fields.push(("sidebarOutline", Json::Bool(true)));

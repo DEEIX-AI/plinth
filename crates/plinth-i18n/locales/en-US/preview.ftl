@@ -69,6 +69,7 @@ preview-markdown-diagram-collapse = Show Less
 preview-markdown-code-plain = Plain text
 preview-markdown-link-hint = { $key }-click the link, or click here to open
 preview-markdown-heading-not-found = This heading isn’t in the document
+preview-markdown-section-badge = H{ $level } · { $count } blocks
 preview-markdown-link-file-not-found = The linked file wasn’t found
 preview-markdown-link-ambiguous = More than one note has this name. Include the folder in the link.
 preview-markdown-link-open-failed = Couldn’t open the link: { $error }
@@ -175,6 +176,7 @@ preview-tool-highlight = Highlight
 preview-tool-link = Link
 
 preview-mermaid-unsupported = This Mermaid diagram could not be rendered
+preview-mermaid-stale-notice = Last valid preview — current edits are not shown yet
 
 
 ## Obsidian Bases (.base)

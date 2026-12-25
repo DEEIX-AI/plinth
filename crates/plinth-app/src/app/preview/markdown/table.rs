@@ -202,6 +202,26 @@ impl App {
         self.request_redraw();
     }
 
+    /// 取消进行中的表格行/列手柄拖拽（不修改文档内容），返回是否确实取消了拖拽。
+    pub(in crate::app) fn cancel_table_drag(&mut self) -> bool {
+        let is_table_drag = matches!(
+            self.pointer.drag,
+            crate::app::Drag::Markdown(MarkdownDrag::TableHandle)
+        );
+        if !is_table_drag && self.preview.markdown.table_drag.is_none() {
+            return false;
+        }
+        self.preview.markdown.table_drag = None;
+        self.preview.markdown.table_drag_fx.cancel_drag();
+        if is_table_drag {
+            self.pointer.drag = crate::app::Drag::None;
+        }
+        self.refresh_pointer_hover();
+        self.update_cursor_icon();
+        self.request_redraw();
+        true
+    }
+
     /// 松开鼠标完成表格手柄拖拽：未超过拖拽阈值时按常规点击弹出菜单，否则执行重排。
     pub(in crate::app) fn finish_table_handle_drag(&mut self) {
         let Some(drag) = self.preview.markdown.table_drag.take() else {

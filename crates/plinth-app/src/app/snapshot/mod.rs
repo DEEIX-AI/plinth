@@ -75,7 +75,7 @@ std::thread_local! {
         const { std::cell::RefCell::new(ScratchDirs(Vec::new())) };
 }
 
-pub(super) fn sample_folder(name: &str) -> PathBuf {
+pub(super) fn empty_folder(name: &str) -> PathBuf {
     let parent = std::env::temp_dir().join(format!(
         "plinth-snapshot-{}-{:?}",
         std::process::id(),
@@ -85,6 +85,11 @@ pub(super) fn sample_folder(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     SCRATCH_DIRS.with(|dirs| dirs.borrow_mut().0.push((dir.clone(), parent)));
+    dir
+}
+
+pub(super) fn sample_folder(name: &str) -> PathBuf {
+    let dir = empty_folder(name);
 
     let code = "fn main() {\n    println!(\"hello\");\n}\n";
     let files = [
@@ -278,7 +283,7 @@ pub(super) fn settle_markdown(app: &mut App, max_passes: usize) {
         area: [u32; 4],
         offset: u32,
         content: u32,
-        tops: Option<(usize, Option<u32>)>,
+        tops: Option<Vec<u32>>,
         images_rev: u64,
         cursor: Option<(u32, u32)>,
     }
@@ -299,7 +304,7 @@ pub(super) fn settle_markdown(app: &mut App, max_passes: usize) {
                 .session
                 .layout
                 .as_ref()
-                .map(|l| (l.tops().len(), l.tops().last().copied().map(f32::to_bits))),
+                .map(|l| l.tops().iter().copied().map(f32::to_bits).collect()),
             images_rev: md.images.paint_rev(),
             cursor: app.ime.cursor.map(|r| (r.x.to_bits(), r.y.to_bits())),
         }

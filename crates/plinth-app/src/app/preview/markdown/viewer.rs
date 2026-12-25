@@ -985,12 +985,14 @@ fn viewer_image_snapshot(
 
 /// 按某个缩放倍数排版的图。
 pub(crate) struct DiagramLaid {
-    /// 排版依据：缩放倍数、正文字号、正文颜色、底色；任何一项改变时重新排版。
-    pub(crate) key: (f32, f32, Color, Color),
-    /// 节点上的文字是否折窄：倍数为 1 时两种折行各排版一次，取适应倍数较大的一种。
-    pub(crate) narrow: bool,
-    /// 排版得到的各项，图的左上角位于原点。
+    /// 基准（1.0x）排版依据：正文字号、正文颜色、底色；任何一项改变时重新排版。
+    pub(crate) base_key: (f32, Color, Color),
+    /// 基准（1.0x）排版得到的各项，缩放时统一从这里等比放大缩小，避免换行跳变。
+    pub(crate) base_items: Arc<[Item]>,
+    /// 当前缩放倍数下用于绘制的各项，图的左上角位于原点。
     pub(crate) items: Vec<Item>,
+    /// 当前缩放倍数下已应用的倍数。
+    pub(crate) applied_zoom: f32,
     /// 图的宽高（逻辑像素）。
     pub(crate) size: (f32, f32),
     /// 倍数为 1 时图的宽高（逻辑像素），用于计算适应查看区域的倍数。

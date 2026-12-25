@@ -1,5 +1,0 @@
-{
-  "plugin.name": "Git 状态",
-  "plugin.description": "在内置终端中显示当前仓库的分支与文件状态。",
-  "command.git-status": "查看 Git 状态"
-}

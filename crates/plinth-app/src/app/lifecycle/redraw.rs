@@ -451,6 +451,7 @@ impl App {
             || prev.font_rev != cur.font_rev
             || prev.images_paint_rev != cur.images_paint_rev
             || prev.table_widths_rev != cur.table_widths_rev
+            || prev.folded_headings_rev != cur.folded_headings_rev
             || prev.decorations_rev != cur.decorations_rev
             || prev.layout_flags_hash != cur.layout_flags_hash
             || prev.hscroll_hash != cur.hscroll_hash
@@ -941,6 +942,7 @@ impl App {
             std::mem::discriminant(&self.markdown_front_matter_view()).hash(&mut h);
             self.markdown_hide_empty_front_matter_on().hash(&mut h);
             self.markdown_hide_syntax().hash(&mut h);
+            self.markdown_collapsible_headings_on().hash(&mut h);
             self.markdown_focus().hash(&mut h);
             (self.markdown_focus_mode() == plinth_config::FocusMode::Sentence).hash(&mut h);
             self.preview.base.embed_rev.hash(&mut h);
@@ -957,6 +959,7 @@ impl App {
             font_rev,
             images_paint_rev: md.images.paint_rev(),
             table_widths_rev: md.table_widths_rev,
+            folded_headings_rev: md.folded_headings_rev,
             decorations_rev: md.session.decorations.revision(),
             layout_flags_hash,
             hscroll_hash: laid.hscroll_fingerprint(),

@@ -11,6 +11,8 @@ const WIDTH: f32 = 404.0;
 const HEADER_H: f32 = 44.0;
 const SECTION_TITLE: f32 = 26.0;
 const RECENT_ROW: f32 = 46.0;
+const PREVIEW_SHOWN: usize = 3;
+const MORE_ROW: f32 = 28.0;
 const MAX_SHOWN: usize = 8;
 
 /// 应用主图标 SVG，启动页仅在首次绘制时按 128×128 栅格化并复用。
@@ -195,8 +197,36 @@ fn draw_recent(
         return;
     }
     y += SECTION_TITLE;
-    let limit = ((editor.bottom() - y) / RECENT_ROW).floor().max(0.0) as usize;
-    let limit = limit.min(MAX_SHOWN);
+    let available_h = (editor.bottom() - y).max(0.0);
+    let max_fit = (available_h / RECENT_ROW).floor().max(0.0) as usize;
+    let total_folders = app
+        .state
+        .recent
+        .iter()
+        .filter(|path| Some(path.as_path()) != app.editor.root())
+        .count();
+    let total_files = app.recent_file_paths().count();
+    let total_available = (total_files + total_folders).min(MAX_SHOWN);
+    let (limit, toggle_more) = if app.history.start_recent_show_all {
+        if total_available > PREVIEW_SHOWN && available_h >= RECENT_ROW + MORE_ROW {
+            let fit_with_btn = ((available_h - MORE_ROW) / RECENT_ROW).floor().max(0.0) as usize;
+            let with_btn = fit_with_btn.min(MAX_SHOWN);
+            if with_btn > PREVIEW_SHOWN {
+                (with_btn, Some(false))
+            } else {
+                (max_fit.min(MAX_SHOWN), None)
+            }
+        } else {
+            (max_fit.min(MAX_SHOWN), None)
+        }
+    } else if total_available > PREVIEW_SHOWN
+        && available_h >= (PREVIEW_SHOWN as f32) * RECENT_ROW + MORE_ROW
+        && max_fit > PREVIEW_SHOWN
+    {
+        (PREVIEW_SHOWN, Some(true))
+    } else {
+        (max_fit.min(PREVIEW_SHOWN), None)
+    };
     // 同时有文件和文件夹时给两者留位置，跳过当前打开的工作区。
     let folders = app
         .state
@@ -267,6 +297,34 @@ fn draw_recent(
         }
         y += RECENT_ROW;
     }
+    if let Some(expand_more) = toggle_more {
+        let more_row = Rect::new(x, y, w, MORE_ROW);
+        let hovered = app.shell_hovered(more_row, editor);
+        if hovered {
+            frame.rect_clipped(more_row, p.hover_fill(), 8.0, editor);
+        }
+        let ink = if hovered { p.text_muted } else { p.text_dim };
+        let direction = if expand_more {
+            icons::Direction::Down
+        } else {
+            icons::Direction::Up
+        };
+        icons::chevron(
+            frame,
+            (x + 13.0, y + MORE_ROW * 0.5),
+            4.5,
+            direction,
+            ink,
+            editor,
+        );
+        let label = if expand_more {
+            t!("workspace-start-recent-more")
+        } else {
+            t!("workspace-start-recent-less")
+        };
+        ui_text_small(frame, app, x + 25.0, more_row, label, ink, editor);
+        out.push(more_row.intersect(editor), StartAction::ToggleRecentMore);
+    }
 }
 
 pub(in crate::view) fn draw_app_icon(frame: &mut Frame<'_>, tile: Rect, clip: Rect) {
@@ -332,6 +390,7 @@ fn action_icon(app: &App, frame: &mut Frame<'_>, action: StartAction, row: Rect,
         | StartAction::Recent(_)
         | StartAction::Forget(_)
         | StartAction::RecentFile(_)
-        | StartAction::ToggleRecent => {}
+        | StartAction::ToggleRecent
+        | StartAction::ToggleRecentMore => {}
     }
 }

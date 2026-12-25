@@ -222,6 +222,8 @@ fn round_trips_through_json() {
         markdown_new_doc_default_h1: Some(true),
         markdown_collapse_tall_blocks: Some(true),
         markdown_heading_shortcuts_typora: Some(true),
+        markdown_collapsible_headings: Some(true),
+        markdown_drag_heading_section: Some(true),
         markdown_selection_toolbar: Some(false),
         markdown_hide_syntax: Some(true),
         markdown_auto_pair: Some(false),

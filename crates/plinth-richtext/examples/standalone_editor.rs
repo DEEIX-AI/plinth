@@ -159,6 +159,8 @@ impl StandaloneHost {
                 base_embeds: None,
                 base_embeds_rev: 0,
                 source_drawer: None,
+                hidden_blocks: &[],
+                hidden_blocks_rev: 0,
             };
             let (mut built, _) = Laid::build(
                 input,
@@ -283,6 +285,8 @@ fn main() {
             base_embeds: None,
             base_embeds_rev: 0,
             source_drawer: None,
+            hidden_blocks: &[],
+            hidden_blocks_rev: 0,
         };
         let near = Near {
             rows: (0.0, host.height),

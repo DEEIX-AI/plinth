@@ -176,6 +176,9 @@ impl ApplicationHandler<UserEvent> for App {
                         let _ = proxy.send_event(ShellEvent::AccessibilityDisplayChanged.into());
                     })
                 });
+                if !settings {
+                    self.install_macos_drag_target(&window);
+                }
                 self.window.reduce_transparency = crate::macos::reduce_transparency();
                 self.window.vibrancy = Default::default();
             }
@@ -392,9 +395,8 @@ impl ApplicationHandler<UserEvent> for App {
                 self.set_occluded(occluded);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                if self.pointer.modifiers.alt_key() != modifiers.state().alt_key()
-                    && self.markdown_layout_guides()
-                {
+                let alt_changed = self.pointer.modifiers.alt_key() != modifiers.state().alt_key();
+                if alt_changed && self.markdown_layout_guides() {
                     self.request_redraw();
                 }
                 self.pointer.modifiers = modifiers.state();
@@ -403,6 +405,9 @@ impl ApplicationHandler<UserEvent> for App {
                     modifiers.lalt_state() == pressed,
                     modifiers.ralt_state() == pressed,
                 );
+                if alt_changed {
+                    self.sync_block_drag_modifiers();
+                }
                 if self.terminal.open {
                     self.update_terminal_link();
                 }
@@ -411,7 +416,7 @@ impl ApplicationHandler<UserEvent> for App {
                     let (x, y) = self.pointer.mouse;
                     self.drag_tree_item(x, y);
                 }
-                if self.file_hover().is_some() {
+                if !self.panels.file_hover_paths.is_empty() {
                     self.update_file_hover();
                 }
             }
@@ -487,6 +492,45 @@ impl ApplicationHandler<UserEvent> for App {
 }
 
 impl App {
+    #[cfg(target_os = "macos")]
+    fn install_macos_drag_target(&mut self, window: &Window) {
+        self.link.drag_target = self.link.proxy.clone().and_then(|proxy| {
+            crate::macos::DragTarget::new(window, move |event| {
+                use crate::app::workspace::drag_bridge::OsDragEvent;
+                let converted = match event {
+                    crate::macos::MacDragEvent::Entered {
+                        pos,
+                        paths,
+                        from_own_window,
+                    } => OsDragEvent::Entered {
+                        pos,
+                        paths,
+                        from_own_window,
+                    },
+                    crate::macos::MacDragEvent::Updated {
+                        pos,
+                        from_own_window,
+                    } => OsDragEvent::Updated {
+                        pos,
+                        from_own_window,
+                    },
+                    crate::macos::MacDragEvent::Exited => OsDragEvent::Exited,
+                    crate::macos::MacDragEvent::Dropped {
+                        pos,
+                        paths,
+                        from_own_window,
+                    } => OsDragEvent::Dropped {
+                        pos,
+                        paths,
+                        from_own_window,
+                    },
+                };
+                let _ =
+                    proxy.send_event(crate::app::WorkspaceTransferEvent::OsDrag(converted).into());
+            })
+        });
+    }
+
     /// 处理送回事件循环的事件 `event`。
     ///
     /// 提示框由窗口自行绘制时，选中按钮的事件同样直接交给此处。
@@ -710,6 +754,7 @@ impl App {
         earliest(&mut wake, self.tree_drag_tick(now));
 
         earliest(&mut wake, self.file_hover_tick(now));
+        earliest(&mut wake, self.drop_dock_tick(now));
 
         earliest(&mut wake, self.window_frame_tick(now));
 
@@ -971,14 +1016,7 @@ impl App {
         self.sync_zoom();
         self.place_traffic_lights();
         if !settings {
-            // 在窗口显示后询问：提示框依附于窗口。
-            #[cfg(target_os = "macos")]
-            if let Some(proxy) = &self.link.proxy {
-                let _ = proxy.send_event(UserEvent::Install(InstallEvent::Offer));
-            }
-            self.install_system_hooks();
-            // 启动时恢复的目录在事件循环创建之前打开，此时才能开始监视、恢复终端和侧栏。
-            self.watch_folder();
+            // 启动时恢复的目录在事件循环创建之前打开，此时先恢复影响首帧布局的终端与侧栏状态。
             self.restore_terminal_for_window();
             self.restore_sidebar_for_window();
         }
@@ -1033,6 +1071,15 @@ impl App {
         window.set_visible(true);
         if std::mem::take(&mut self.opening.fullscreen) {
             self.enter_fullscreen();
+        }
+        if !settings {
+            // 非首帧视觉必需的钩子与文件监视延后至窗口可见后再启动，缩短冷启动白等时间。
+            #[cfg(target_os = "macos")]
+            if let Some(proxy) = &self.link.proxy {
+                let _ = proxy.send_event(UserEvent::Install(InstallEvent::Offer));
+            }
+            self.install_system_hooks();
+            self.watch_folder();
         }
 
         // 显示链接绑定窗口所在的屏幕，因此在窗口显示之后才创建。

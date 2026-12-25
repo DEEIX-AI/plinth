@@ -293,17 +293,17 @@ impl App {
                         })
                         .collect();
                     if !children.is_empty() {
-                        items.push(MenuEntry::Submenu((*title).to_owned(), *icon, children));
+                        items.push(MenuEntry::Submenu(title().to_owned(), *icon, children));
                     }
                 }
                 DesktopEntry::Submenu(title, icon, raw_children) => {
                     let children = self.desktop_popup_section(raw_children);
                     if !children.is_empty() {
-                        items.push(MenuEntry::Submenu((*title).to_owned(), *icon, children));
+                        items.push(MenuEntry::Submenu(title().to_owned(), *icon, children));
                     }
                 }
                 DesktopEntry::Link(label, url) => {
-                    items.push(MenuEntry::Item(MenuCommand::OpenLink(label, url), true));
+                    items.push(MenuEntry::Item(MenuCommand::OpenLink(label(), url()), true));
                 }
                 DesktopEntry::ToggleFullscreen => {
                     let enabled = self.overlays.alert.is_none()

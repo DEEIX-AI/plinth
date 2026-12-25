@@ -127,6 +127,7 @@ pub(super) fn draw_typeset(
             table_widths: None,
             base_embeds: None,
             toggles: HashMap::new(),
+            mermaid_toggle_override: None,
         };
         if let Some(draw) = draw.take() {
             draw(
@@ -804,6 +805,146 @@ fn mermaid_edges_to_subgraphs_never_produce_duplicate_nodes() {
     );
 }
 
+const SIX_NODE_FONT_FLOW: &str = concat!(
+    "```mermaid\n",
+    "flowchart LR\n",
+    "    A[\"1. 字体文件 (.ttf / .otf / .ttc)\"] --> B[\"2. 找字体 & 读数据 (font.rs / face.rs + skrifa)\"]\n",
+    "    B --> C[\"3. 排字形 & 算间距 (shaper.rs / complex.rs + harfrust)\"]\n",
+    "    C --> D[\"4. 断行 & 排版几何 (plinth-typeset)\"]\n",
+    "    D --> E[\"5. 矢量涂成像素图 (glyphs.rs + zeno / CoreText)\"]\n",
+    "    E --> F[\"6. 叠到屏幕画布 (canvas.rs)\"]\n",
+    "```\n",
+);
+
+#[test]
+fn mermaid_zoom_keeps_text_wrapping_and_relative_layout_invariant() {
+    let raw_src = SIX_NODE_FONT_FLOW
+        .strip_prefix("```mermaid\n")
+        .unwrap()
+        .strip_suffix("```\n")
+        .unwrap();
+    let collect = |zoom: f32| {
+        let mut out = None;
+        draw_typeset(&(), 0., &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+            out = cx.diagram_alone(raw_src, zoom, false, env);
+        });
+        let (items, w, h) = out.unwrap();
+        let lines: Vec<(String, f32, f32, f32)> = items
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Text {
+                    text,
+                    x,
+                    baseline,
+                    size,
+                    ..
+                } => Some((text.to_string(), x / zoom, baseline / zoom, size / zoom)),
+                _ => None,
+            })
+            .collect();
+        (lines, w / zoom, h / zoom)
+    };
+    let (base_lines, base_w, base_h) = collect(1.0);
+    assert!(!base_lines.is_empty());
+    let mut zooms = vec![0.25, 0.5, 0.65, 1.5, 2.0, 3.0, 4.0];
+    for step in 0..=30 {
+        zooms.push(0.70 + step as f32 * 0.02);
+    }
+    for zoom in zooms {
+        let (lines, w, h) = collect(zoom);
+        assert_eq!(lines.len(), base_lines.len(), "zoom={zoom}");
+        assert!((w - base_w).abs() < 0.05, "zoom={zoom}: {w} vs {base_w}");
+        assert!((h - base_h).abs() < 0.05, "zoom={zoom}: {h} vs {base_h}");
+        for (got, exp) in lines.iter().zip(&base_lines) {
+            assert_eq!(got.0, exp.0, "zoom={zoom}");
+            assert!((got.1 - exp.1).abs() < 0.05, "zoom={zoom}: x mismatch");
+            assert!((got.2 - exp.2).abs() < 0.05, "zoom={zoom}: y mismatch");
+            assert!((got.3 - exp.3).abs() < 0.05, "zoom={zoom}: size mismatch");
+        }
+    }
+}
+
+#[test]
+fn wide_lr_flowchart_reflows_vertically_and_overflow_scrollers_clip() {
+    let style = plinth_theme::TypesetStyle::BUILTIN;
+    let initial_size = 16.0 * style.mermaid.font_scale;
+    for width in [720.0, 350.0] {
+        let laid = lay(SIX_NODE_FONT_FLOW, width);
+        let (out, _) = &laid[0];
+        assert!(
+            out.scrolls.is_empty(),
+            "width={width}: expected vertical reflow to fit without horizontal scroll"
+        );
+        let node_y = |prefix: &str| {
+            out.items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Text { text, baseline, .. } if text.starts_with(prefix) => {
+                        Some(*baseline)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let ys: Vec<f32> = ["1.", "2.", "3.", "4.", "5.", "6."]
+            .into_iter()
+            .map(node_y)
+            .collect();
+        for w in ys.windows(2) {
+            assert!(
+                w[0] < w[1],
+                "width={width}: expected top-to-bottom order, got {ys:?}"
+            );
+        }
+        let min_font = out
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { size, .. } => Some(*size),
+                _ => None,
+            })
+            .fold(f32::MAX, f32::min);
+        assert!(
+            min_font >= initial_size * 0.80 - 0.1,
+            "width={width}: font shrunk too much ({min_font} vs {})",
+            initial_size * 0.80
+        );
+    }
+
+    // Compact LR flowchart should stay horizontal at body width.
+    let compact = lay("```mermaid\nflowchart LR\nA --> B --> C\n```\n", 720.0);
+    let node_x = |label: &str| {
+        compact[0]
+            .0
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text { text, x, .. } if text.as_ref() == label => Some(*x),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert!(node_x("A") < node_x("B") && node_x("B") < node_x("C"));
+
+    // Ultra-wide sequence diagram that still overflows must clip inside its container rect.
+    let mut seq = String::from("```mermaid\nsequenceDiagram\n");
+    for i in 1..=12 {
+        seq.push_str(&format!(
+            "    participant P{i} as VeryLongServiceParticipantName{i}\n"
+        ));
+    }
+    for i in 1..12 {
+        seq.push_str(&format!("    P{i}->>P{}: message {i}\n", i + 1));
+    }
+    seq.push_str("```\n");
+    let wide = lay(&seq, 320.0);
+    assert!(!wide[0].0.scrolls.is_empty(), "expected overflow scroller");
+    assert!(
+        wide[0].0.scrolls.iter().all(|s| s.clip_to_rect),
+        "Mermaid overflow scrollers must set clip_to_rect = true"
+    );
+}
+
 #[test]
 fn unsupported_mermaid_preserves_the_editable_and_copyable_source() {
     for code in [
@@ -1284,4 +1425,224 @@ fn ink_driven_cjk_punctuation_compression_prevents_overlap() {
             );
         }
     }
+}
+
+#[test]
+fn line_boxes_unify_scripts_inline_code_and_isolate_table_cells_and_patches() {
+    let prose = "Alpha x^2^ beta H~2~O and `code`.";
+    let prose_doc = plinth_markdown::parse(prose);
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let laid = cx.layout_block(&prose_doc.blocks[0], 600.0, env, None);
+        assert_eq!(laid.lines().len(), 1);
+        let line = &laid.lines()[0];
+        assert!(line.has_text);
+        assert!((line.font_size - cx.base).abs() < 1e-3);
+        let mut text_runs = 0usize;
+        for &idx in &line.items {
+            if let Item::Text {
+                baseline,
+                span: Some(span),
+                ..
+            } = &laid.items()[idx as usize]
+            {
+                text_runs += 1;
+                let (row_base, row_size) = span.row_geometry(*baseline);
+                assert!((row_base - line.baseline).abs() < 1e-3);
+                assert!((row_size - cx.base).abs() < 1e-3);
+            }
+        }
+        assert!(
+            text_runs >= 5,
+            "expected multiple mixed runs on one LineBox"
+        );
+
+        let table_md = "| Col A | Col B |\n| - | - |\n| a^1^ | b~2~ |\n";
+        let table_doc = plinth_markdown::parse(table_md);
+        let table_laid = cx.layout_block(&table_doc.blocks[0], 600.0, env, None);
+        assert_eq!(table_laid.lines().len(), 4);
+        let cells: Vec<_> = table_laid
+            .lines()
+            .iter()
+            .map(|l| l.cell.map(|c| (c.row, c.col)))
+            .collect();
+        assert_eq!(
+            cells,
+            [Some((0, 0)), Some((0, 1)), Some((1, 0)), Some((1, 1))]
+        );
+
+        let list_src: String = (1..=70).map(|i| format!("- item {i} x^2^\n")).collect();
+        let list_doc = plinth_markdown::parse(&list_src);
+        let orig_raw = Raw::new(Arc::from(list_src.as_str()), 2..14, 14, 6, true, None);
+        let edited_src = list_src.replacen("- item 1 x^2^\n", "- edited 1 x^2^ tail\n", 1);
+        let edit_raw = Raw::new(Arc::from(edited_src.as_str()), 2..22, 14, 10, true, None);
+        let mut patched = cx.layout_block(&list_doc.blocks[0], 400.0, env, Some(&orig_raw));
+        assert!(cx.patch_block(
+            &mut patched,
+            &list_doc.blocks[0],
+            true,
+            400.0,
+            env,
+            Some(&edit_raw),
+        ));
+        let fresh = cx.layout_block(&list_doc.blocks[0], 400.0, env, Some(&edit_raw));
+        assert_eq!(patched.lines().len(), fresh.lines().len());
+        for (a, b) in patched.lines().iter().zip(fresh.lines()) {
+            assert!((a.top - b.top).abs() < 1e-3);
+            assert!((a.bottom - b.bottom).abs() < 1e-3);
+            assert!((a.baseline - b.baseline).abs() < 1e-3);
+            assert!((a.font_size - b.font_size).abs() < 1e-3);
+            assert_eq!(a.chars, b.chars);
+            assert_eq!(a.source, b.source);
+        }
+    });
+}
+
+#[test]
+fn span_cluster_helpers_respect_combining_marks_and_zwj_emoji() {
+    let sample = "e\u{301} 👨‍👩‍👧‍👦 z";
+    let doc = plinth_markdown::parse(sample);
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let laid = cx.layout_block(&doc.blocks[0], 400.0, env, None);
+        let (text, span) = laid
+            .items()
+            .iter()
+            .find_map(|it| match it {
+                Item::Text {
+                    text,
+                    span: Some(span),
+                    ..
+                } => Some((text.as_ref(), span)),
+                _ => None,
+            })
+            .expect("text span");
+        let valid = [0usize, 2, 3, 10, 11, 12];
+        assert_eq!(span.snap_char_to_cluster(text, 1), 0);
+        for intra in 4..10 {
+            assert_eq!(span.snap_char_to_cluster(text, intra), 3);
+        }
+        let mut x = -8.0_f32;
+        while x <= 200.0 {
+            let idx = span.cluster_at_x(text, x);
+            assert!(
+                valid.contains(&idx),
+                "cluster_at_x landed inside grapheme cluster at char {idx} for x={x}"
+            );
+            x += 0.5;
+        }
+    });
+}
+
+#[test]
+fn revealing_syntax_or_preedit_freezes_upstream_paragraph_and_balanced_heading_lines() {
+    let para_md = "aaaaaaa aa aaaa [aaaaaa](https://example.com/very/long/documentation/path)";
+    let para_doc = plinth_markdown::parse(para_md);
+    let plain_md = "aaaaaaa aa aaaa aaaaaa";
+    let plain_doc = plinth_markdown::parse(plain_md);
+
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let measure = plinth_markdown::parse("aaaaaaa aa");
+        let Block::Paragraph(measure_line) = &measure.blocks[0] else {
+            unreachable!()
+        };
+        let width = cx.measure(measure_line, cx.body_para(env)).1;
+
+        let line_texts = |laid: &LaidBlock| -> Vec<String> {
+            laid.lines()
+                .iter()
+                .map(|line| {
+                    let mut s = String::new();
+                    for &k in &line.items {
+                        if let Item::Text { text, .. } = &laid.items()[k as usize] {
+                            s.push_str(text);
+                        }
+                    }
+                    s
+                })
+                .collect()
+        };
+
+        let unfocused = cx.layout_block(&para_doc.blocks[0], width, env, None);
+        let unfocused_lines = line_texts(&unfocused);
+        assert_eq!(
+            &unfocused_lines[..2],
+            &["aaaaaaa ".to_owned(), "aa aaaa ".to_owned()]
+        );
+
+        let caret_in_link = para_md.find("[aaaaaa]").unwrap() + 2;
+        let reveal_raw = Raw::new(
+            Arc::from(para_md),
+            0..para_md.len(),
+            para_md.len(),
+            caret_in_link,
+            true,
+            None,
+        );
+        let revealed = cx.layout_block(&para_doc.blocks[0], width, env, Some(&reveal_raw));
+        let revealed_lines = line_texts(&revealed);
+        assert!(revealed_lines.len() >= 4);
+        assert_eq!(
+            &revealed_lines[..2],
+            &["aaaaaaa ".to_owned(), "aa aaaa ".to_owned()],
+            "revealing link on line 2 must not shift lines 0..2: {revealed_lines:?}"
+        );
+
+        let preedit_raw = Raw::new(
+            Arc::from(plain_md),
+            0..plain_md.len(),
+            plain_md.len(),
+            plain_md.len(),
+            true,
+            Some(Arc::from("verylongimecomposition")),
+        );
+        let with_preedit = cx.layout_block(&plain_doc.blocks[0], width, env, Some(&preedit_raw));
+        let preedit_lines = line_texts(&with_preedit);
+        assert_eq!(
+            &preedit_lines[..2],
+            &["aaaaaaa ".to_owned(), "aa aaaa ".to_owned()],
+            "IME preedit on line 2 must not shift lines 0..2: {preedit_lines:?}"
+        );
+
+        let h_md =
+            "# Designing Typography That [Feels Effortless](https://example.com/typography/guide)";
+        let h_doc = plinth_markdown::parse(h_md);
+        let probe_doc = plinth_markdown::parse("# Designing Typography That Feels");
+        let probe_laid = cx.layout_block(&probe_doc.blocks[0], 1000.0, env, None);
+        let h_width = probe_laid.lines()[0].right - probe_laid.lines()[0].left + 2.0;
+
+        let h_unfocused = cx.layout_block(&h_doc.blocks[0], h_width, env, None);
+        let h_unfocused_lines = line_texts(&h_unfocused);
+        assert_eq!(h_unfocused_lines.len(), 2);
+
+        let caret_on_that = h_md.find("That").unwrap() + 1;
+        let h_focus_plain = Raw::new(
+            Arc::from(h_md),
+            0..h_md.len(),
+            h_md.len(),
+            caret_on_that,
+            true,
+            None,
+        );
+        let h_focused = cx.layout_block(&h_doc.blocks[0], h_width, env, Some(&h_focus_plain));
+        assert_eq!(
+            line_texts(&h_focused),
+            h_unfocused_lines,
+            "focusing a balanced heading must not cause line breaks to jump"
+        );
+
+        let caret_on_link = h_md.find("Feels").unwrap() + 2;
+        let h_focus_link = Raw::new(
+            Arc::from(h_md),
+            0..h_md.len(),
+            h_md.len(),
+            caret_on_link,
+            true,
+            None,
+        );
+        let h_revealed = cx.layout_block(&h_doc.blocks[0], h_width, env, Some(&h_focus_link));
+        let h_revealed_lines = line_texts(&h_revealed);
+        assert_eq!(
+            h_revealed_lines[0], h_unfocused_lines[0],
+            "revealing syntax on line 1 of a balanced heading must keep line 0 frozen"
+        );
+    });
 }

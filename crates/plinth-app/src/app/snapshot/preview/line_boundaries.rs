@@ -28,17 +28,18 @@ fn table_row_h() -> f32 {
     table_line_h() + (base * s.table_padding_y.unwrap_or(0.5)).round() * 2.0
 }
 
+fn sample_with(text: &str, at: &str, configure: impl FnOnce(&mut App)) -> (App, PathBuf) {
+    live_editing_doc("line-boundary", text, at, |app| {
+        app.config.ui_animations = Some(false);
+        app.config.markdown_custom_font_size = Some(true);
+        app.config.markdown_font_size = Some(BASE);
+        app.apply_font_sizes();
+        configure(app);
+    })
+}
+
 fn sample(text: &str, at: &str) -> (App, PathBuf) {
-    let (mut app, dir) = live_doc("line-boundary", text);
-    app.config.ui_animations = Some(false);
-    app.config.markdown_custom_font_size = Some(true);
-    app.config.markdown_font_size = Some(BASE);
-    app.apply_font_sizes();
-    app.relayout();
-    put_caret(&mut app, at, true);
-    app.start_live_editing();
-    settle(&mut app);
-    (app, dir)
+    sample_with(text, at, |_| {})
 }
 
 fn enter(app: &mut App, mods: ModifiersState) {
@@ -84,7 +85,7 @@ fn check_first_input(app: &mut App, expected: f32) {
     settle(app);
     check_y(app, expected);
     assert!((caret_screen_y(app) - caret).abs() < 0.5, "{empty:?}");
-    combination_matrix::assert_parsed_matches_full(app);
+    assert_parsed_matches_full(app);
     let typed = with_caret(app);
     named_key(app, NamedKey::Backspace);
     settle(app);
@@ -311,13 +312,12 @@ fn continuation_hit_and_text_share_one_origin_across_containers() {
         "> - 甲\n> - 乙",
     ] {
         for (n, preserve) in [(1, true), (2, true), (1, false), (2, false)] {
-            let (mut app, dir) = sample(source, "甲");
-            app.config.markdown_first_line_indent = Some(2);
-            if app.markdown_preserve_line_breaks() != preserve {
-                app.settings_toggle(crate::layout::Setting::MarkdownPreserveLineBreaks);
-            }
-            app.relayout();
-            settle(&mut app);
+            let (mut app, dir) = sample_with(source, "甲", |app| {
+                app.config.markdown_first_line_indent = Some(2);
+                if app.markdown_preserve_line_breaks() != preserve {
+                    app.settings_toggle(crate::layout::Setting::MarkdownPreserveLineBreaks);
+                }
+            });
             for _ in 0..n {
                 enter(&mut app, ModifiersState::SHIFT);
             }

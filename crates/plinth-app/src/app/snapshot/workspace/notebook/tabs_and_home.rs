@@ -39,7 +39,10 @@ fn notebook_defaults_to_new_tab_and_restores_it_on_last_doc_close() {
     app.close_tab(0);
     paint(&mut app);
     assert!(app.new_tab_shown());
+    assert!(app.history.start_recent_expanded);
     let recent = hit(&app, Entry::ToggleRecent);
+    press(&mut app, recent);
+    assert!(!app.history.start_recent_expanded);
     press(&mut app, recent);
     assert!(app.history.start_recent_expanded);
     assert_eq!(field, hit(&app, Entry::QuickOpen));
@@ -54,10 +57,12 @@ fn notebook_defaults_to_new_tab_and_restores_it_on_last_doc_close() {
     assert!(app.new_tab_shown());
     assert_eq!(app.editor.documents.len(), 2);
     assert!(app.editor.document(doc).is_some());
+    app.pointer.last_click = None;
     click(&mut app, blank);
     assert_eq!(app.editor.documents.len(), 2);
     app.activate_tab(0);
     paint(&mut app);
+    app.pointer.last_click = None;
     click(&mut app, blank);
     assert!(app.new_tab_shown());
     assert_eq!(app.editor.documents.len(), 2);
@@ -76,7 +81,7 @@ fn start_page_without_workspace_opens_recent_folders_and_new_documents() {
     let behind = app.hits.start.clone();
     let new_file = behind.rect_of(&Entry::NewFile).unwrap();
     assert!(app.is_start_home());
-    assert!(!app.history.start_recent_expanded);
+    assert!(app.history.start_recent_expanded);
     app.run_start_action(Entry::QuickOpen);
     assert!(app.product_search_dialog());
     assert!(!app.product_search_shows_filters());
@@ -105,7 +110,7 @@ fn start_page_without_workspace_opens_recent_folders_and_new_documents() {
     assert!(!app.overlays.picker.open);
     assert!(app.is_start_home());
     assert_eq!(app.hits.start, behind);
-    app.run_start_action(Entry::ToggleRecent);
+    assert!(app.hits.start.rect_of(&Entry::Recent(0)).is_some());
     shoot(&mut app, "start-folders");
     let recent = app.hits.start.rect_of(&Entry::Recent(0)).unwrap();
     let forget = app.hits.start.rect_of(&Entry::Forget(0)).unwrap();
@@ -177,9 +182,7 @@ fn start_locations_and_single_file_sidebar_use_the_same_workspace_paths() {
     assert!(app.overlays.picker.hits.is_empty());
     app.close_picker();
     app.config.remember_recent_files = Some(true);
-    app.run_start_action(StartAction::ToggleRecent);
     shoot(&mut app, "start-paths");
-    app.run_start_action(StartAction::ToggleRecent);
     assert!(app.run_action(Action::QuickOpen));
     assert!(app.product_search_dialog());
     assert_eq!(
@@ -340,6 +343,122 @@ fn new_tab_in_compact_windows_respects_history_and_keeps_folder_navigation() {
     assert!(app.new_tab_shown());
     app.close_tab(0);
     assert!(app.new_tab_shown());
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn recent_files_persist_and_start_page_previews_three_with_expand_toggle() {
+    use crate::app::StartAction as Entry;
+
+    let (mut app, root) = note_app("recent-persist-preview");
+    let state_dir = root.parent().unwrap().join("state-data");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let state_path = state_dir.join("state.json");
+    app.store.state_path = Some(state_path.clone());
+    app.state.recent.clear();
+    app.state.recent_files.clear();
+
+    let mut created = Vec::new();
+    for name in ["note-1.md", "note-2.md", "note-3.md", "note-4.md"] {
+        let p = root.join(name);
+        std::fs::write(&p, format!("# {name}\n")).unwrap();
+        created.push(p);
+    }
+
+    // Open three workspace files and verify they persist to state.recent_files.
+    for path in &created[..3] {
+        app.open_path(path);
+    }
+    assert_eq!(app.state.recent_files[0], created[2]);
+    assert_eq!(app.state.recent_files[1], created[1]);
+    assert_eq!(app.state.recent_files[2], created[0]);
+
+    // Save a new document via save_as and verify it persists at the front.
+    app.new_file();
+    let id = app.editor.active().unwrap().id;
+    let saved_path = created[3].clone();
+    assert!(app.save_document(id, Some(saved_path.clone())));
+    assert_eq!(app.state.recent_files[0], saved_path);
+
+    // A fresh App loaded with persisted State shows recent files immediately by default.
+    // Note: in a writing workspace `new_file()` also creates and opens `untitled.md`.
+    let loaded_state = plinth_config::State::load_from(&state_path);
+    assert_eq!(
+        loaded_state.recent_files,
+        vec![
+            saved_path,
+            root.join("untitled.md"),
+            created[2].clone(),
+            created[1].clone(),
+            created[0].clone(),
+        ]
+    );
+    let mut fresh = blank_app(false);
+    fresh.panels.sidebar.legacy_chrome = false;
+    fresh.state = loaded_state;
+    fresh.state.recent.clear();
+    fresh
+        .frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(900.0, 760.0, SCALE);
+    fresh.measure_fonts();
+    fresh.relayout();
+    paint(&mut fresh);
+
+    assert!(fresh.history.start_recent_expanded);
+    assert!(!fresh.history.start_recent_show_all);
+    let quick_y = fresh.hits.start.rect_of(&Entry::QuickOpen).unwrap().y;
+    let count_files = |app: &App| {
+        app.hits
+            .start
+            .entries()
+            .filter(|(_, a)| matches!(a, Entry::RecentFile(_)))
+            .count()
+    };
+    assert_eq!(count_files(&fresh), 3);
+    assert!(fresh.hits.start.rect_of(&Entry::RecentFile(0)).is_some());
+    assert!(fresh.hits.start.rect_of(&Entry::ToggleRecentMore).is_some());
+
+    // Expand more -> shows all 5 items, upper button stays put.
+    fresh.run_start_action(Entry::ToggleRecentMore);
+    paint(&mut fresh);
+    assert!(fresh.history.start_recent_show_all);
+    assert_eq!(count_files(&fresh), 5);
+    assert_eq!(
+        fresh.hits.start.rect_of(&Entry::QuickOpen).unwrap().y,
+        quick_y
+    );
+
+    // Show less -> collapses back to 3 items.
+    fresh.run_start_action(Entry::ToggleRecentMore);
+    paint(&mut fresh);
+    assert!(!fresh.history.start_recent_show_all);
+    assert_eq!(count_files(&fresh), 3);
+
+    // Collapsing the whole section resets show_all and hides all rows.
+    fresh.run_start_action(Entry::ToggleRecentMore);
+    assert!(fresh.history.start_recent_show_all);
+    fresh.run_start_action(Entry::ToggleRecent);
+    paint(&mut fresh);
+    assert!(!fresh.history.start_recent_expanded);
+    assert!(!fresh.history.start_recent_show_all);
+    assert_eq!(count_files(&fresh), 0);
+    fresh.run_start_action(Entry::ToggleRecent);
+    paint(&mut fresh);
+    assert_eq!(count_files(&fresh), 3);
+
+    // Disabling remember_recent_files hides the section and stops persisting.
+    fresh.config.remember_recent_files = Some(false);
+    paint(&mut fresh);
+    assert_eq!(count_files(&fresh), 0);
+    assert!(fresh.hits.start.rect_of(&Entry::ToggleRecent).is_none());
+    let before = app.state.recent_files.clone();
+    app.config.remember_recent_files = Some(false);
+    app.remember_recent_file(&root.join("ignored.md"));
+    assert_eq!(app.state.recent_files, before);
+
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 

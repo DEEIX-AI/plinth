@@ -436,3 +436,45 @@ fn tab_appends_a_quoted_row_and_undo_keeps_the_following_paragraph() {
     assert_eq!(doc_text(&app), source);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+#[inline(never)]
+fn stale_or_readonly_table_handle_rejects_mutations() {
+    use crate::app::input::context_menu::{
+        ContextMenu, MenuCommand, MenuEntry, MenuTarget, TableMenuKind,
+    };
+
+    let md = "intro\n\n| A | B |\n|---|---|\n| 1 | 2 |\n";
+    let (mut app, dir) = live_doc("ch04-w3-stale-table", md);
+    paint(&mut app);
+
+    let table = app.hits.markdown_tables[0].clone();
+    app.overlays.context_menu = Some(ContextMenu {
+        target: MenuTarget::TableHandle {
+            version: app.hits.markdown_version.unwrap(),
+            block: table.block,
+            range: table.range,
+            kind: TableMenuKind::Table,
+        },
+        entries: vec![MenuEntry::Item(MenuCommand::Table("delete"), true)],
+        popup: None,
+    });
+
+    // Mutate document so handle revision becomes stale, then try running the deferred menu command.
+    put_caret(&mut app, "intro", true);
+    app.run(plinth_editor::Command::Insert("X".into()));
+    settle(&mut app);
+    let before = doc_text(&app);
+    app.run_menu_command(MenuCommand::Table("delete"));
+    assert_eq!(doc_text(&app), before);
+
+    // Readonly guards: mutating table handle ops must not alter text or overwrite clipboard.
+    app.set_clipboard("KEEP_CLIP".into(), false);
+    app.editor.active_mut().unwrap().readonly = true;
+    let table_now = app.hits.markdown_tables[0].clone();
+    assert!(!app.run_table_handle_op(table_now.range, 1, 0, "cut-row"));
+    assert_eq!(app.clipboard_text().as_deref(), Some("KEEP_CLIP"));
+    assert_eq!(doc_text(&app), before);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

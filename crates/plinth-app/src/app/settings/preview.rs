@@ -228,6 +228,8 @@ pub(crate) enum Scene {
     Link,
     Toolbar,
     Task,
+    HeadingFold,
+    HeadingDrag,
     Typing(Vec<Stroke>),
     Focus { paragraph: bool },
     Typewriter,
@@ -328,6 +330,8 @@ impl WritingPreview {
                 layout: None,
             }),
             PreviewExample::Task => Scene::Task,
+            PreviewExample::HeadingFold => Scene::HeadingFold,
+            PreviewExample::HeadingDrag => Scene::HeadingDrag,
             PreviewExample::Toolbar => Scene::Toolbar,
         };
         Self {
@@ -353,6 +357,8 @@ impl WritingPreview {
             Scene::Toolbar | Scene::Link | Scene::Clipboard(_) => 3720,
             Scene::Motion(_) => 3020,
             Scene::Task => 3080,
+            Scene::HeadingFold => 3920,
+            Scene::HeadingDrag => 4120,
             Scene::Focus { .. } | Scene::Typewriter => 4 * LINE_MS + FADE_OUT,
         }
     }
@@ -368,6 +374,8 @@ impl WritingPreview {
                 Setting::MarkdownTabEscape => 1100,
                 Setting::MarkdownDiagramCollapseTall => 700,
                 Setting::MarkdownTableHorizontalScroll => 1400,
+                Setting::MarkdownCollapsibleHeadings => 1900,
+                Setting::MarkdownDragHeadingSection => 1500,
                 Setting::TabBarMode => 1850,
                 Setting::ImageAskName => 1740,
                 _ if matches!(&self.scene, Scene::Files(file) if file.asks()) => 2100,
@@ -450,6 +458,32 @@ impl WritingPreview {
             }
             Scene::Toolbar => steps(&[0, 450, 1000, 1930]),
             Scene::Task => steps(&[0, 800]),
+            Scene::HeadingFold => {
+                let (index, age, next, _) = steps(&[0, 520, 1080, 2360]);
+                (
+                    index,
+                    age,
+                    next,
+                    match index {
+                        0 => 0,
+                        1 => GLIDE_MS,
+                        _ => SLIDE_MS,
+                    },
+                )
+            }
+            Scene::HeadingDrag => {
+                let (index, age, next, _) = steps(&[0, 520, 1080, 2560]);
+                (
+                    index,
+                    age,
+                    next,
+                    match index {
+                        0 => 0,
+                        2 => SLIDE_MS,
+                        _ => GLIDE_MS,
+                    },
+                )
+            }
             Scene::Bullets(second) => {
                 // 回车后先保留空标记，再按字出现。行内文本变化之间无需重绘。
                 const START: u64 = 1180;

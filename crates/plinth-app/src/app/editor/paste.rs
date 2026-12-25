@@ -639,9 +639,12 @@ impl App {
             let Some(owner) = self.workspace_folder_of(&dir) else {
                 return;
             };
+            let queue_root = owner.clone();
             let copy = move |copying: &plinth_editor::Copying| {
-                let _lock = match note_io::acquire_workspace_write_lock(Some(&owner)) {
+                let _lock = match note_io::acquire_workspace_write_lock_wait(Some(&owner), copying)
+                {
                     Ok(lock) => lock,
+                    Err(_) if copying.is_cancelled() => return (Vec::new(), None),
                     Err(error) => return (Vec::new(), Some(error)),
                 };
                 let copied = paste::copy_into(&files, &dir, copying);
@@ -658,7 +661,7 @@ impl App {
                     done, failure, copying,
                 ))
             };
-            if let Some((done, failure)) = self.spawn_copy(copy, done) {
+            if let Some((done, failure)) = self.spawn_copy_for(queue_root, copy, done) {
                 self.pasted_into_tree(done, failure);
             }
             return;

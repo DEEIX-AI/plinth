@@ -10,7 +10,6 @@ plinth-app crates/plinth-theme/testdata/plinth.han/theme.toml
 plinth-config docs/schemas/config-v1.schema.json
 plinth-config docs/schemas/plugin.schema.json
 plinth-app crates/plinth-plugin/testdata
-xtask crates/plinth-plugin/testdata/git-status
 plinth-app release/tests/appcasts/0.0.11.xml
 plinth-app release/tests/appcasts/0.1.0-beta.3.xml
 plinth-app release/tests/appcasts/0.1.0-beta.7.xml

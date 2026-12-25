@@ -141,6 +141,7 @@ pub(in crate::app) struct MarkdownScrollSnapshot {
     pub(in crate::app) font_rev: u64,
     pub(in crate::app) images_paint_rev: u64,
     pub(in crate::app) table_widths_rev: u64,
+    pub(in crate::app) folded_headings_rev: u64,
     pub(in crate::app) decorations_rev: u64,
     pub(in crate::app) layout_flags_hash: u64,
     pub(in crate::app) hscroll_hash: u64,
@@ -184,6 +185,8 @@ pub(crate) struct FrameState {
     pub(in crate::app) renderer: Option<Renderer>,
     /// 系统窗口连续变宽或变窄时暂缓长文档的全量断行。
     pub(in crate::app) resize_wrap: Option<relayout::ResizeWrap>,
+    #[cfg(test)]
+    pub(in crate::app) resize_wrap_now: Option<Instant>,
     /// 动画下一帧的绘制时刻（没有显示链接时按计时器安排）。
     pub(in crate::app) next_frame: Option<Instant>,
     /// 显示器每刷新一次触发一次回调；有动画时据此绘制下一帧（macOS 14 起、Windows）。
@@ -215,6 +218,16 @@ pub(crate) struct FrameState {
     /// 当前主题 `backdrop.image` 的解码缓存 `(规范路径, 可选像素)`。
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) backdrop_image: Option<(std::path::PathBuf, Option<plinth_preview::image::Pixels>)>,
+}
+
+impl FrameState {
+    pub(in crate::app) fn resize_wrap_now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(now) = self.resize_wrap_now {
+            return now;
+        }
+        Instant::now()
+    }
 }
 
 /// 各字体的行高、基线等尺寸和字符格的宽度（逻辑像素），随字体设置和缩放比例更新。
@@ -259,6 +272,9 @@ pub(crate) struct AppLink {
     /// 辅助功能变化时通知本窗口刷新（含独立设置窗口）。
     #[cfg(target_os = "macos")]
     display_options: Option<crate::macos::WindowObserver>,
+    /// 内容视图的原生 `NSDraggingDestination` 注册守卫。
+    #[cfg(target_os = "macos")]
+    pub(crate) drag_target: Option<crate::macos::DragTarget>,
     /// 本窗口在进程内的编号；测试中单独创建的 `App` 为 `None`。
     pub(crate) key: Option<crate::plinth::WindowKey>,
     /// 各窗口共用的状态：其他窗口打开的内容、剪切的文件，以及请求应用层执行的操作。

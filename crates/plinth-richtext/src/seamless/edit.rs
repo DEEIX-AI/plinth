@@ -178,12 +178,10 @@ pub fn plan_backspace(
         });
     }
 
-    // 若删的是不可编辑链接（如 `<https://...>` / `[[wiki]]`）尾字符，先按整块链接删除。
-    if let Some(link) = analysis
-        .links
-        .iter()
-        .find(|l| !l.editable && l.full.end == vis_end)
-    {
+    // 若删的是不可编辑链接（如 `<https://...>` / `[[wiki]]` / `[text][ref]`）尾字符，先按整块链接删除。
+    if let Some(link) = analysis.links.iter().find(|l| {
+        !l.editable && (l.full.end == vis_end || (!l.text.is_empty() && l.text.end == vis_end))
+    }) {
         let char_start = rope.byte_to_char(leaf_start + link.full.start);
         let char_end = rope.byte_to_char(leaf_start + link.full.end);
         return Some(EditPlan {
@@ -276,11 +274,10 @@ pub fn plan_delete(
         });
     }
 
-    if let Some(link) = analysis
-        .links
-        .iter()
-        .find(|l| !l.editable && l.full.start == vis_start)
-    {
+    if let Some(link) = analysis.links.iter().find(|l| {
+        !l.editable
+            && (l.full.start == vis_start || (!l.text.is_empty() && l.text.start == vis_start))
+    }) {
         let char_start = rope.byte_to_char(leaf_start + link.full.start);
         let char_end = rope.byte_to_char(leaf_start + link.full.end);
         return Some(EditPlan {
@@ -476,7 +473,10 @@ fn expand_empty_wrappers(
             continue;
         }
         for l in &analysis.links {
-            if l.editable && del_start == l.text.start && del_end == l.text.end {
+            if (!l.prefix.is_empty() || !l.suffix.is_empty())
+                && del_start == l.text.start
+                && del_end == l.text.end
+            {
                 del_start = l.full.start;
                 del_end = l.full.end;
                 touched_syntax = true;
@@ -516,11 +516,14 @@ fn plan_balanced_replace(
         replace_start = prefix.range.end;
     }
 
-    // 2. 部分落入原子公式/图片时，整段吞并该原子项。
+    // 2. 部分落入原子公式/图片/脚注或隐藏注释时，整段吞并该项。
     for h in &analysis.hidden {
         if matches!(
             h.kind,
-            super::spans::HiddenKind::MathAtomic | super::spans::HiddenKind::ImageAtomic
+            super::spans::HiddenKind::MathAtomic
+                | super::spans::HiddenKind::ImageAtomic
+                | super::spans::HiddenKind::FootnoteAtomic
+                | super::spans::HiddenKind::Comment
         ) && h.range.start < replace_end
             && replace_start < h.range.end
         {

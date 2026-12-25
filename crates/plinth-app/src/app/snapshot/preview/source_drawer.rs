@@ -1210,3 +1210,506 @@ fn same_point_toggles_source_without_opening_the_viewer() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn side_by_side_mermaid_stays_in_preview_pane_and_viewer_zoom_keeps_line_count() {
+    let dir = sample_folder("md-mermaid-split-and-zoom");
+    let source = concat!(
+        "```mermaid\n",
+        "flowchart LR\n",
+        "    A[\"1. 字体文件 (.ttf / .otf / .ttc)\"] --> B[\"2. 找字体 & 读数据 (font.rs / face.rs + skrifa)\"]\n",
+        "    B --> C[\"3. 排字形 & 算间距 (shaper.rs / complex.rs + harfrust)\"]\n",
+        "    C --> D[\"4. 断行 & 排版几何 (plinth-typeset)\"]\n",
+        "    D --> E[\"5. 矢量涂成像素图 (glyphs.rs + zeno / CoreText)\"]\n",
+        "    E --> F[\"6. 叠到屏幕画布 (canvas.rs)\"]\n",
+        "```\n",
+    );
+    let path = dir.join("TEST.md");
+    std::fs::write(&path, source).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+
+    let target = find_target(&app, SourceBlockKind::Mermaid);
+    hover_and_click_source(&mut app, &target);
+    app.toggle_source_drawer_layout();
+    settle(&mut app);
+
+    let drawer = app
+        .hits
+        .markdown_source_targets
+        .iter()
+        .find(|t| t.kind == SourceBlockKind::Mermaid && t.drawer_open)
+        .unwrap()
+        .clone();
+    let preview_rect = drawer.preview_rect.expect("side-by-side preview rect");
+    assert!(preview_rect.x > drawer.rect.right());
+
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (split_idx, _) = laid
+        .block_at(drawer.block)
+        .unwrap()
+        .preview_split()
+        .expect("preview split marker");
+    let preview_rel_x = preview_rect.x - laid.left();
+    for item in &laid.block_at(drawer.block).unwrap().items()[split_idx as usize..] {
+        let (x0, x1) = item.span_x();
+        assert!(
+            x0 >= preview_rel_x - 2.5,
+            "preview item spilled left over source drawer: span_x=({x0}, {x1}), preview_rel_x={preview_rel_x}"
+        );
+    }
+
+    // Open fullscreen Mermaid viewer and zoom repeatedly: line count must never change.
+    let zoom_btn = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::Zoom && b.target.kind == SourceBlockKind::Mermaid)
+        .unwrap()
+        .clone();
+    app.run_source_button(zoom_btn);
+    paint(&mut app);
+
+    let line_count = |app: &App| {
+        let view = app.preview.markdown.diagram.as_ref().unwrap();
+        let crate::app::preview::markdown::ViewerContent::Mermaid {
+            laid: Some(laid), ..
+        } = &view.content
+        else {
+            panic!("expected laid mermaid viewer");
+        };
+        laid.items
+            .iter()
+            .filter(|it| matches!(it, plinth_typeset::Item::Text { .. }))
+            .count()
+    };
+    let initial_lines = line_count(&app);
+    assert!(initial_lines > 0);
+    for factor in [1.25, 0.8, 0.8, 0.75, 1.5, 1.5, 1.25] {
+        app.zoom_diagram(factor, None);
+        paint(&mut app);
+        assert_eq!(line_count(&app), initial_lines, "factor={factor}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn side_by_side_mermaid_preference_does_not_leak_to_other_block_drawers() {
+    let source = concat!(
+        "```mermaid\nflowchart LR\n  A --> B\n```\n\n",
+        "| 列甲 | 列乙 |\n| --- | --- |\n| 一 | 二 |\n\n",
+        "$$\nE = mc^2\n$$\n\n",
+        "> [!NOTE]\n> 提示内容\n\n",
+        "<details>\n<summary>折叠标题</summary>\n\n折叠正文\n\n</details>\n\n",
+        "后文\n",
+    );
+    let (mut app, dir) = live_doc("md-source-drawer-split-scope", source);
+
+    let mermaid = find_target(&app, SourceBlockKind::Mermaid);
+    hover_and_click_source(&mut app, &mermaid);
+    let split_rect = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::ToggleSplit)
+        .expect("Mermaid drawer exposes split toggle")
+        .rect;
+    super::click(&mut app, center(split_rect));
+    settle(&mut app);
+    let open_mermaid = app
+        .hits
+        .markdown_source_targets
+        .iter()
+        .find(|t| t.drawer_open && t.kind == SourceBlockKind::Mermaid)
+        .cloned()
+        .unwrap();
+    let mermaid_preview = open_mermaid.preview_rect.unwrap();
+    assert!(open_mermaid.rect.right() <= mermaid_preview.x);
+    app.close_source_drawer();
+    settle(&mut app);
+
+    for kind in [
+        SourceBlockKind::Table,
+        SourceBlockKind::Math,
+        SourceBlockKind::Callout,
+        SourceBlockKind::Details,
+    ] {
+        let target = find_target(&app, kind);
+        let y =
+            (app.preview.markdown.scroll() + target.rect.y - app.preview.markdown.area.y - 40.0)
+                .max(0.0);
+        app.scroll_markdown_to(y);
+        paint(&mut app);
+        let target = find_target(&app, kind);
+        hover_and_click_source(&mut app, &target);
+
+        let open = app
+            .hits
+            .markdown_source_targets
+            .iter()
+            .find(|t| t.drawer_open && t.kind == kind)
+            .cloned()
+            .unwrap_or_else(|| panic!("expected open drawer for {kind:?}"));
+        let half_w = app.preview.markdown.area.w * 0.5;
+        assert!(
+            open.rect.w > half_w,
+            "{kind:?} drawer should stay full width, got {:?} in {:?}",
+            open.rect,
+            app.preview.markdown.area
+        );
+        if kind.preview_first() {
+            let preview = open.preview_rect.expect("preview-first drawer rect");
+            assert!(
+                open.rect.y >= preview.bottom(),
+                "{kind:?} drawer should stack below preview: drawer={:?}, preview={preview:?}",
+                open.rect
+            );
+            assert!(
+                app.editing_below_preview(),
+                "{kind:?} should report editing_below_preview() in stacked mode"
+            );
+        }
+        let drawer_btns: Vec<_> = app
+            .hits
+            .markdown_source_buttons
+            .iter()
+            .filter(|b| b.target.drawer_open && b.rect.y >= open.rect.y)
+            .map(|b| b.button)
+            .collect();
+        assert_eq!(
+            drawer_btns,
+            [SourceButtonKind::Copy, SourceButtonKind::Close],
+            "unexpected buttons for {kind:?}"
+        );
+        app.close_source_drawer();
+        settle(&mut app);
+    }
+
+    // Reopening Mermaid still remembers the user's SideBySide preference.
+    app.scroll_markdown_to(0.0);
+    paint(&mut app);
+    let mermaid = find_target(&app, SourceBlockKind::Mermaid);
+    hover_and_click_source(&mut app, &mermaid);
+    let reopened = app
+        .hits
+        .markdown_source_targets
+        .iter()
+        .find(|t| t.drawer_open && t.kind == SourceBlockKind::Mermaid)
+        .cloned()
+        .unwrap();
+    assert!(reopened.rect.right() <= reopened.preview_rect.unwrap().x);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn details_link_rect(app: &App) -> Option<(plinth_render::Rect, String)> {
+    app.hits
+        .markdown_links
+        .iter()
+        .find(|(_, url)| url.starts_with(crate::app::preview::markdown::laid::DETAILS))
+        .map(|(r, u)| (*r, u.clone()))
+}
+
+fn diagram_block_texts(app: &App, block: usize) -> Vec<String> {
+    app.preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .and_then(|laid| laid.block_at(block))
+        .map(|b| {
+            b.items()
+                .iter()
+                .filter_map(|it| match it {
+                    plinth_typeset::Item::Text { text, .. } => Some(text.to_string()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn expanded_tall_mermaid_stays_open_while_editing_source_drawer_and_after_close() {
+    let mut source = String::from("```mermaid\nflowchart TD\n");
+    for i in 1..20 {
+        source.push_str(&format!("  N{i}[步骤{i}] --> N{}\n", i + 1));
+    }
+    source.push_str("```\n\n后文\n");
+    let (mut app, dir) = live_doc("md-tall-mermaid-drawer-expand", &source);
+
+    let expand_label = plinth_i18n::t!("preview-markdown-diagram-expand");
+    let collapse_label = plinth_i18n::t!("preview-markdown-diagram-collapse");
+    let mermaid = find_target(&app, SourceBlockKind::Mermaid);
+    let block_idx = mermaid.block;
+    let initial_texts = diagram_block_texts(&app, block_idx);
+    assert!(
+        initial_texts.iter().any(|t| t == expand_label),
+        "expected tall Mermaid diagram to start collapsed: {initial_texts:?}"
+    );
+    let (expand_rect, _) = details_link_rect(&app).expect("collapsed tall Mermaid pill link");
+    super::click(&mut app, center(expand_rect));
+    settle(&mut app);
+
+    let expanded_texts = diagram_block_texts(&app, block_idx);
+    assert!(
+        expanded_texts.iter().any(|t| t == collapse_label),
+        "expected tall Mermaid diagram to expand: {expanded_texts:?}"
+    );
+
+    let mermaid = find_target(&app, SourceBlockKind::Mermaid);
+    let y = (app.preview.markdown.scroll() + mermaid.rect.y - app.preview.markdown.area.y).max(0.0);
+    app.scroll_markdown_to(y);
+    paint(&mut app);
+    let mermaid = find_target(&app, SourceBlockKind::Mermaid);
+    assert!(
+        mermaid.toggle_id.is_some(),
+        "expected toggle_id on tall Mermaid target"
+    );
+    hover_and_click_source(&mut app, &mermaid);
+
+    // Move caret inside the first node label so edits keep the Mermaid diagram valid.
+    let label_byte = doc_text(&app).find("步骤1").unwrap() + "步骤1".len();
+    let label_char = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .byte_to_char(label_byte);
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(label_char);
+
+    for edit in ["改", "动", "标", "签"] {
+        app.run(plinth_editor::Command::Insert(edit.to_owned()));
+        settle(&mut app);
+        let texts = diagram_block_texts(&app, block_idx);
+        assert!(
+            texts.iter().any(|t| t == collapse_label) && !texts.iter().any(|t| t == expand_label),
+            "diagram re-collapsed after typing {edit:?}: {texts:?}"
+        );
+    }
+
+    assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
+    settle(&mut app);
+    assert!(app.preview.markdown.source_drawer.is_none());
+    let after_close = diagram_block_texts(&app, block_idx);
+    assert!(
+        after_close.iter().any(|t| t == collapse_label)
+            && !after_close.iter().any(|t| t == expand_label),
+        "diagram re-collapsed after closing drawer: {after_close:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn invalid_mermaid_edit_shows_stale_preview_notice_and_clears_when_replaced() {
+    let source = concat!(
+        "```mermaid\n",
+        "flowchart LR\n",
+        "  A[起草] --> B[校对]\n",
+        "  B --> C[发布]\n",
+        "```\n\n后文\n",
+    );
+    let (mut app, dir) = live_doc("md-mermaid-stale-preview", source);
+
+    let stale_notice = plinth_i18n::t!("preview-mermaid-stale-notice");
+    let mermaid = find_target(&app, SourceBlockKind::Mermaid);
+    let block_idx = mermaid.block;
+    hover_and_click_source(&mut app, &mermaid);
+
+    let texts = diagram_block_texts(&app, block_idx);
+    assert!(texts.iter().any(|t| t.contains("发布")), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.contains(stale_notice)));
+
+    // 1. Temporarily break `flowchart` -> `flowchar` and change `发布` -> `归档`.
+    let replace_text = |app: &mut App, from: &str, to: &str| {
+        let current = doc_text(app);
+        let s_byte = current.find(from).unwrap();
+        let e_byte = s_byte + from.len();
+        let rope = app.editor.active().unwrap().text().rope().unwrap();
+        let s_char = rope.byte_to_char(s_byte);
+        let e_char = rope.byte_to_char(e_byte);
+        app.editor.active_mut().unwrap().selection = plinth_core::Selection::new(s_char, e_char);
+        app.run(plinth_editor::Command::Insert(to.to_owned()));
+        settle(app);
+    };
+    replace_text(&mut app, "flowchart", "flowchar");
+    replace_text(&mut app, "发布", "归档");
+
+    let stale_texts = diagram_block_texts(&app, block_idx);
+    assert!(
+        stale_texts.iter().any(|t| t.contains(stale_notice)),
+        "expected stale notice in preview: {stale_texts:?}"
+    );
+    assert!(
+        stale_texts.iter().any(|t| t.contains("发布")),
+        "expected last valid diagram node `发布` to remain visible: {stale_texts:?}"
+    );
+    // Copy must still return the current edited source.
+    let copy_btn = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::Copy && b.target.drawer_open)
+        .expect("open drawer exposes Copy button")
+        .rect;
+    super::click(&mut app, center(copy_btn));
+    let copied = app.clipboard.copied.as_deref().unwrap_or("");
+    assert!(
+        copied.contains("flowchar") && copied.contains("归档"),
+        "copy must use current edited source, got: {copied:?}"
+    );
+
+    // 2. Restore `flowchar` -> `flowchart`: notice clears and diagram updates to `归档`.
+    replace_text(&mut app, "flowchar", "flowchart");
+    let fixed_texts = diagram_block_texts(&app, block_idx);
+    assert!(
+        !fixed_texts.iter().any(|t| t.contains(stale_notice)),
+        "stale notice should clear after fix: {fixed_texts:?}"
+    );
+    assert!(
+        fixed_texts.iter().any(|t| t.contains("归档")),
+        "expected updated diagram node `归档`: {fixed_texts:?}"
+    );
+
+    // 3. Delete the fence and replace with plain prose: fallback clears so a new broken fence does not inherit `归档`.
+    let old_fence = "```mermaid\nflowchart LR\n  A[起草] --> B[校对]\n  B --> C[归档]\n```";
+    replace_text(&mut app, old_fence, "普通段落");
+    assert_eq!(
+        app.preview
+            .markdown
+            .source_drawer
+            .as_ref()
+            .and_then(|d| d.last_valid_mermaid.as_deref()),
+        None,
+        "replacing fence with prose must clear last_valid_mermaid"
+    );
+    replace_text(&mut app, "普通段落", "```mermaid\nflowchar\n```");
+    let fresh_broken = diagram_block_texts(&app, block_idx);
+    assert!(
+        !fresh_broken.iter().any(|t| t.contains("归档"))
+            && !fresh_broken.iter().any(|t| t.contains(stale_notice)),
+        "new broken diagram must not inherit replaced diagram: {fresh_broken:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn collapsing_tall_mermaid_keeps_toggle_button_and_next_section_in_place() {
+    let mut source = String::new();
+    for i in 1..=25 {
+        source.push_str(&format!("前文段落 {i} 用于提供足够的上方滚动空间。\n\n"));
+    }
+    source.push_str("```mermaid\nflowchart TD\n");
+    for i in 1..18 {
+        source.push_str(&format!("  N{i}[步骤 {i}] --> N{}\n", i + 1));
+    }
+    source.push_str("```\n\n## 下一节\n\n从这里继续阅读。\n\n");
+    for i in 1..=25 {
+        source.push_str(&format!("后文段落 {i} 用于提供足够的下方滚动空间。\n\n"));
+    }
+    let (mut app, dir) = live_doc("md-collapse-mermaid-anchor", &source);
+    let initial_rev = app.editor.active().unwrap().revision;
+
+    let find_next_heading_screen_y = |app: &App| -> f32 {
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+        let next_byte = source.find("## 下一节").unwrap();
+        let (_, y, _) = laid
+            .caret_point(next_byte)
+            .expect("next heading caret point");
+        app.preview.markdown.drawn.screen_y(y)
+    };
+
+    let scroll_button_to_center = |app: &mut App| -> (plinth_render::Rect, f32, f32) {
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+        let url = details_link_rect(app).map(|(_, u)| u).or_else(|| {
+            // Scroll near the mermaid block if the pill link is currently offscreen.
+            let at = source.find("```mermaid").unwrap();
+            let (_, y, _) = laid.caret_point(at)?;
+            let target = (y - app.preview.markdown.area.h * 0.4).max(0.0);
+            let _ = target;
+            None
+        });
+        let _ = url;
+        // Locate the active DETAILS link directly in the laid block so it works even when offscreen.
+        let (block_idx, _) = laid
+            .iter_blocks()
+            .find(|(_, _, b)| {
+                b.items().iter().any(|it| {
+                    matches!(it, plinth_typeset::Item::Link { url, .. } if url.starts_with(crate::app::preview::markdown::laid::DETAILS))
+                })
+            })
+            .map(|(i, _, _)| (i, ()))
+            .expect("tall mermaid block must expose DETAILS link");
+        let link_url = laid
+            .block_at(block_idx)
+            .unwrap()
+            .items()
+            .iter()
+            .find_map(|it| match it {
+                plinth_typeset::Item::Link { url, .. }
+                    if url.starts_with(crate::app::preview::markdown::laid::DETAILS) =>
+                {
+                    Some(url.to_string())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let (_, link_y, link_h) = laid.link_box(&link_url).unwrap();
+        let pad = laid.origin_y(0.0, 0.0);
+        let center_scroll =
+            (pad + link_y + link_h * 0.5 - app.preview.markdown.area.h * 0.5).max(0.0);
+        app.scroll_markdown_to(center_scroll);
+        paint(app);
+        let (rect, _) = details_link_rect(app).expect("DETAILS button visible after scroll");
+        let next_y = find_next_heading_screen_y(app);
+        (rect, rect.y + rect.h * 0.5, next_y)
+    };
+
+    for round in 0..4 {
+        if round == 3 {
+            app.frame
+                .renderer
+                .as_mut()
+                .unwrap()
+                .resize_offscreen(680.0, 560.0, 1.0);
+            app.relayout();
+            paint(&mut app);
+        }
+        // Expand
+        let (expand_rect, _, _) = scroll_button_to_center(&mut app);
+        super::click(&mut app, center(expand_rect));
+        settle(&mut app);
+
+        // Scroll to the bottom collapse button and record screen positions.
+        let (collapse_rect, btn_cy_before, next_y_before) = scroll_button_to_center(&mut app);
+        super::click(&mut app, center(collapse_rect));
+        settle(&mut app);
+
+        let (after_rect, _) = details_link_rect(&app).expect("expand button stays visible");
+        let btn_cy_after = after_rect.y + after_rect.h * 0.5;
+        let next_y_after = find_next_heading_screen_y(&app);
+        assert!(
+            (btn_cy_after - btn_cy_before).abs() <= 2.0,
+            "round {round}: toggle button jumped from {btn_cy_before} to {btn_cy_after}"
+        );
+        assert!(
+            (next_y_after - next_y_before).abs() <= 2.0,
+            "round {round}: next section jumped from {next_y_before} to {next_y_after}"
+        );
+    }
+
+    assert_eq!(
+        app.editor.active().unwrap().revision,
+        initial_rev,
+        "expanding/collapsing diagram must not modify document"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

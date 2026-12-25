@@ -4,16 +4,28 @@ use super::*;
 use winit::keyboard::{ModifiersState, NamedKey};
 
 fn show(app: &mut App, setting: Setting) {
+    let mut layout = app.settings_layout();
     if (setting.page() == Some(SettingsPage::Images) || setting.detail_parent().is_some())
-        && app.settings_layout().row(setting).is_none()
+        && layout.row(setting).is_none()
     {
         app.settings_open_result(setting);
+        layout = app.settings_layout();
     }
-    let layout = app.settings_layout();
-    app.settings.scroll =
-        (layout.row(setting).unwrap().row.y - layout.body.y + app.settings.scroll - 86.0)
-            .clamp(0.0, layout.max_scroll());
-    click_part(app, SettingsPart::Preview(setting));
+    let next_scroll = (layout.row(setting).unwrap().row.y - layout.body.y + app.settings.scroll
+        - 86.0)
+        .clamp(0.0, layout.max_scroll());
+    if next_scroll != app.settings.scroll {
+        app.settings.scroll = next_scroll;
+        layout = app.settings_layout();
+    }
+    let preview_rect = layout.row(setting).unwrap().preview.unwrap();
+    click(
+        app,
+        (
+            preview_rect.x + preview_rect.w / 2.0,
+            preview_rect.y + preview_rect.h / 2.0,
+        ),
+    );
     let layout = app.settings_layout();
     let panel = layout.preview(setting).unwrap();
     let row = layout.row(setting).unwrap();
@@ -211,7 +223,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         let theme = if dark { "dark" } else { "light" };
         for (page, count) in [
             (SettingsPage::Editor, 20),
-            (SettingsPage::Markdown, 23),
+            (SettingsPage::Markdown, 25),
             (SettingsPage::Files, 1),
             (SettingsPage::Workspaces, 4),
             (SettingsPage::Appearance, 1),
@@ -273,6 +285,8 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                     }
                     Setting::MarkdownSmartDashes | Setting::MarkdownTextReplacements => 1900,
                     Setting::MarkdownFocus | Setting::MarkdownTypewriter => 3160,
+                    Setting::MarkdownCollapsibleHeadings => 1850,
+                    Setting::MarkdownDragHeadingSection => 1500,
                     _ => 2470,
                 };
                 let preview = app.settings.preview.as_mut().unwrap();

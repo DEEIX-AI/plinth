@@ -769,6 +769,8 @@ impl Config {
         bool_field!("newDocumentDefaultH1", markdown_new_doc_default_h1),
         bool_field!("collapseTallBlocks", markdown_collapse_tall_blocks),
         bool_field!("typoraHeadingShortcuts", markdown_heading_shortcuts_typora),
+        bool_field!("collapsibleHeadings", markdown_collapsible_headings),
+        bool_field!("dragHeadingSection", markdown_drag_heading_section),
         bool_field!("askImageName", markdown_ask_image_name),
         bool_field!("imageHtml", markdown_image_html),
         bool_field!("imageEmptyAlt", markdown_image_empty_alt),

@@ -253,8 +253,17 @@ impl App {
         if !self.finish_property_picker() {
             return;
         }
-        // 后台在存的大文件先存完：要不要问、备份哪些，都按存完以后的样子算。
-        self.wait_for_saves();
+        // 仅在关闭涉及正在后台保存的标签、或整窗/退出/切目录时才同步等待保存完成。
+        let needs_wait = match &request {
+            CloseRequest::Tabs(ids) => ids.iter().any(|&id| self.saving(id)),
+            CloseRequest::Quit
+            | CloseRequest::CloseWindow
+            | CloseRequest::Switch(_)
+            | CloseRequest::CloseFolder => true,
+        };
+        if needs_wait {
+            self.wait_for_saves();
+        }
         // 已经在询问时（例如提示框打开期间再次按 `⌘Q`）不再询问第二次。
         if self.closing.prompt.is_some() {
             return;

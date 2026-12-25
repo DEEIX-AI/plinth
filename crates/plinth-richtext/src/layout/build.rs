@@ -62,11 +62,7 @@ pub(super) fn shift_ranges_for_live(
 pub(super) fn drawer_input_for_block(
     i: usize,
     has_properties_panel: bool,
-    source_drawer: &Option<(
-        std::ops::Range<usize>,
-        plinth_typeset::SourceBlockKind,
-        plinth_typeset::SourceDrawerLayout,
-    )>,
+    source_drawer: &Option<plinth_typeset::ActiveSourceDrawer>,
     ranges: &[std::ops::Range<usize>],
     rope: Option<&ropey::Rope>,
     parse_options: plinth_markdown::ParseOptions,
@@ -74,21 +70,27 @@ pub(super) fn drawer_input_for_block(
     if i == 0 && has_properties_panel {
         return None;
     }
-    let (dr, kind, layout) = source_drawer.as_ref()?;
+    let active = source_drawer.as_ref()?;
     let br = ranges.get(i)?;
     let rope = rope?;
-    if dr.start < br.start || dr.end > br.end || br.start >= br.end || br.end > rope.len_bytes() {
+    if active.range.start < br.start
+        || active.range.end > br.end
+        || br.start >= br.end
+        || br.end > rope.len_bytes()
+    {
         return None;
     }
     let s = rope.char_to_byte(rope.byte_to_char(br.start));
     let e = rope.char_to_byte(rope.byte_to_char(br.end));
-    (s < e && dr.start >= s && dr.end <= e).then(|| {
+    (s < e && active.range.start >= s && active.range.end <= e).then(|| {
         let text: Arc<str> = rope.byte_slice(s..e).to_string().into();
         plinth_typeset::SourceDrawerInput {
             block_text: text,
-            rel_range: (dr.start - s)..(dr.end - s),
-            kind: *kind,
-            layout: *layout,
+            rel_range: (active.range.start - s)..(active.range.end - s),
+            kind: active.kind,
+            layout: active.layout,
+            mermaid_toggle_id: active.mermaid_toggle_id,
+            fallback_mermaid: active.fallback_mermaid.clone(),
             parse_options,
         }
     })
@@ -117,6 +119,8 @@ pub(super) fn mix_live_and_drawer_hash(
                 &d.rel_range,
                 d.kind,
                 d.layout,
+                d.mermaid_toggle_id,
+                d.fallback_mermaid.as_deref(),
                 &*d.block_text,
             )
                 .hash(h);
@@ -162,6 +166,10 @@ impl Laid {
         let decorations = input.decorations;
         let table_widths = input.table_widths;
         let table_widths_rev = input.table_widths_rev;
+        let hidden_blocks = input.hidden_blocks;
+        let hidden_blocks_rev = input.hidden_blocks_rev;
+        let any_hidden = hidden_blocks.iter().any(|&h| h);
+        let empty_hidden = any_hidden.then(|| Arc::new(LaidBlock::default()));
         let source_drawer = input.source_drawer.clone();
         let continuations = Continuations::collect(parsed, rope.filter(|_| checked), paragraphs);
         let on_gap = checked
@@ -303,6 +311,14 @@ impl Laid {
                 starts.push(chars);
                 tops.push(0.0);
                 blocks.push((0, Arc::new(LaidBlock::default())));
+                continue;
+            }
+            if hidden_blocks.get(i).copied().unwrap_or(false)
+                && let Some(empty) = &empty_hidden
+            {
+                starts.push(chars);
+                tops.push(y);
+                blocks.push((0, Arc::clone(empty)));
                 continue;
             }
             let custom_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
@@ -553,6 +569,12 @@ impl Laid {
             widgets: WidgetSlots::new(widgets, widget_buckets.hash()),
             table_widths_rev,
             has_open_drawer,
+            hidden: if any_hidden {
+                hidden_blocks.to_vec()
+            } else {
+                Vec::new()
+            },
+            hidden_blocks_rev,
         };
         (laid, wanted)
     }

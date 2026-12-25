@@ -4,6 +4,7 @@ use super::*;
 pub(crate) mod antialias;
 pub(crate) mod color;
 pub(crate) mod complex;
+pub(crate) mod dwrite;
 pub(crate) mod face;
 pub(crate) mod font;
 pub(crate) mod font_list;

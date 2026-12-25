@@ -105,13 +105,7 @@ impl App {
         self.request_redraw();
         self.scroll.keyed = true;
 
-        if matches!(event.logical_key, Key::Named(NamedKey::Escape))
-            && self.tree_dragging().is_some()
-        {
-            self.cancel_tree_drag();
-            return;
-        }
-        if matches!(event.logical_key, Key::Named(NamedKey::Escape)) && self.cancel_block_drag() {
+        if matches!(event.logical_key, Key::Named(NamedKey::Escape)) && self.cancel_active_drag() {
             return;
         }
 
@@ -167,10 +161,6 @@ impl App {
 
         // 链接地址的补全列表开着时，选择、写入和关掉列表的键先给它。
         if self.suggest_key(&event.logical_key) {
-            return;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.plugin_snippet_key(&event.logical_key) {
             return;
         }
 
@@ -379,9 +369,6 @@ impl App {
                 self.request_redraw();
                 true
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            Lookup::None => self.try_plugin_shortcut(stroke),
-            #[cfg(target_arch = "wasm32")]
             Lookup::None => false,
         }
     }

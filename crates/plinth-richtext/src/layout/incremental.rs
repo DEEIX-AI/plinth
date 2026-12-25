@@ -122,6 +122,7 @@ impl Laid {
             for range in &new_ranges {
                 for i in range.clone() {
                     if (key.hide_front_matter && i == 0 && parsed.properties.is_some())
+                        || self.is_block_hidden(i)
                         || !self.blocks[i].1.is_shed()
                     {
                         continue;
@@ -150,22 +151,24 @@ impl Laid {
                         .map(|(_, r)| r);
                     cx.table_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
                     cx.drawer = if !(i == 0 && properties.is_some())
-                        && let Some((dr, kind, layout)) = &source_drawer
+                        && let Some(active) = &source_drawer
                         && let Some(br) = self.ranges.get(i)
                         && let Some(rope) = rope
-                        && dr.start >= br.start
-                        && dr.end <= br.end
+                        && active.range.start >= br.start
+                        && active.range.end <= br.end
                         && br.start < br.end
                         && br.end <= rope.len_bytes()
                     {
                         let s = rope.char_to_byte(rope.byte_to_char(br.start));
                         let e = rope.char_to_byte(rope.byte_to_char(br.end));
-                        (s < e && dr.start >= s && dr.end <= e).then(|| {
+                        (s < e && active.range.start >= s && active.range.end <= e).then(|| {
                             plinth_typeset::SourceDrawerInput {
                                 block_text: rope.byte_slice(s..e).to_string().into(),
-                                rel_range: (dr.start - s)..(dr.end - s),
-                                kind: *kind,
-                                layout: *layout,
+                                rel_range: (active.range.start - s)..(active.range.end - s),
+                                kind: active.kind,
+                                layout: active.layout,
+                                mermaid_toggle_id: active.mermaid_toggle_id,
+                                fallback_mermaid: active.fallback_mermaid.clone(),
                                 parse_options: parsed.parse_options,
                             }
                         })
@@ -265,6 +268,8 @@ impl Laid {
         if n == 0
             || n != parsed.blocks.len()
             || self.pending()
+            || self.hidden_blocks_rev != input.hidden_blocks_rev
+            || self.hidden.as_slice() != input.hidden_blocks
             || live.is_some_and(|l| l.blank)
             || (input.editable
                 && (!input.has_current_source(parsed) || live_on_blank_gap(parsed, live)))
@@ -331,8 +336,12 @@ impl Laid {
 
         // 定位打开的源码抽屉所属顶层块（至多 1 块）。
         let mut drawer_target: Option<(usize, plinth_typeset::SourceDrawerInput)> = None;
-        if let Some((dr, _, _)) = &input.source_drawer {
-            for i in source_candidates(&new_ranges, new_ordered, dr.start..=dr.end) {
+        if let Some(active) = &input.source_drawer {
+            for i in source_candidates(
+                &new_ranges,
+                new_ordered,
+                active.range.start..=active.range.end,
+            ) {
                 if front_matter_hidden && i == 0 {
                     continue;
                 }
@@ -386,7 +395,7 @@ impl Laid {
         let mut repeats: Option<HashMap<u64, u32>> = None;
         let mut block_repeats: Vec<(usize, u32)> = Vec::new();
         for i in 0..n {
-            if front_matter_hidden && i == 0 {
+            if self.is_block_hidden(i) || (front_matter_hidden && i == 0) {
                 continue;
             }
             let eff_block = if let (0, Some(panel)) = (i, input.properties.as_ref()) {
@@ -461,6 +470,7 @@ impl Laid {
         let main = parsed.blank_rows.before_len();
         for &i in &dirty {
             if i >= main
+                || self.is_block_hidden(i)
                 || (i == 0 && (front_matter_hidden || has_properties_panel))
                 || self.blocks[i].1.editing_blank_height() > 0.0
                 || !self.blocks[i].1.blank_slots().is_empty()

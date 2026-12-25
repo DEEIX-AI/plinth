@@ -14,6 +14,7 @@ pub enum StartAction {
     QuickOpen,
     OpenFolder,
     ToggleRecent,
+    ToggleRecentMore,
     RecentFile(usize),
     /// 打开最近列表中的目录，参数为列表下标（从 0 起）。
     Recent(usize),
@@ -706,6 +707,12 @@ impl App {
             }
             StartAction::ToggleRecent => {
                 self.history.start_recent_expanded = !self.history.start_recent_expanded;
+                if !self.history.start_recent_expanded {
+                    self.history.start_recent_show_all = false;
+                }
+            }
+            StartAction::ToggleRecentMore => {
+                self.history.start_recent_show_all = !self.history.start_recent_show_all;
             }
             StartAction::RecentFile(index) => {
                 let path = self.recent_file_paths().nth(index).map(Path::to_owned);

@@ -2,6 +2,30 @@
 
 use super::*;
 
+fn initial_panels(panel_visible: bool) -> crate::app::workspace::Panels {
+    crate::app::workspace::Panels {
+        tree: Default::default(),
+        sidebar: workspace::Sidebar {
+            visible: panel_visible,
+            ..Default::default()
+        },
+        file_hover: None,
+        file_hover_paths: Vec::new(),
+        file_hover_origin: workspace::drop_plan::DropOrigin::External,
+        file_hover_pos: None,
+        drop_plan: None,
+        drop_dock_since: None,
+        drop_dock_settled: false,
+        pending_drops: Vec::new(),
+        pending_drop_point: None,
+        project_image_folder: None,
+        project_markdown: Default::default(),
+        name_input: None,
+        global: GlobalSearch::default(),
+        outline: OutlineState::default(),
+    }
+}
+
 impl App {
     /// 创建应用状态：窗口、渲染器和字体度量在窗口创建后才会填入。
     ///
@@ -176,20 +200,7 @@ impl App {
             },
             release_notes: Default::default(),
             key_path: Default::default(),
-            panels: crate::app::workspace::Panels {
-                tree: Default::default(),
-                sidebar: workspace::Sidebar {
-                    visible: panel_visible,
-                    ..Default::default()
-                },
-                file_hover: None,
-                file_hover_paths: Vec::new(),
-                project_image_folder: None,
-                project_markdown: Default::default(),
-                name_input: None,
-                global: GlobalSearch::default(),
-                outline: OutlineState::default(),
-            },
+            panels: initial_panels(panel_visible),
             scroll: crate::app::scroll::ScrollState {
                 bars: Scrollbars::default(),
                 glide: None,
@@ -241,14 +252,7 @@ impl App {
                 save_all: None,
                 save_all_drafts: Default::default(),
             },
-            history: crate::app::workspace::History {
-                start_recent_expanded: false,
-                files: recent_files,
-                commands: Vec::new(),
-                closed: Vec::new(),
-                local_history_root: None,
-                recent_snapshots: Default::default(),
-            },
+            history: crate::app::workspace::History::new(recent_files),
             pending_chord: None,
             taps: Default::default(),
             settings: SettingsState::default(),
@@ -264,6 +268,8 @@ impl App {
                 renderer: None,
                 next_frame: None,
                 resize_wrap: None,
+                #[cfg(test)]
+                resize_wrap_now: None,
                 #[cfg(any(target_os = "macos", windows))]
                 display_link: None,
                 frame_interval: Duration::from_micros(16_667),
@@ -285,6 +291,8 @@ impl App {
                 traffic_lights: None,
                 #[cfg(target_os = "macos")]
                 display_options: None,
+                #[cfg(target_os = "macos")]
+                drag_target: None,
                 key: None,
                 shared: Default::default(),
             },

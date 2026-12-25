@@ -185,6 +185,26 @@ impl Strip {
         self.drag.is_some()
     }
 
+    /// 是否已超过阈值形成终端标签拖动。
+    pub(crate) fn moving(&self) -> bool {
+        self.drag.is_some_and(|d| d.moving)
+    }
+
+    /// 取消终端标签的按住或拖动状态，返回是否确实取消了进行中的拖动。
+    pub(crate) fn cancel_drag(&mut self) -> bool {
+        self.drag.take().is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn press_drag_for_test(&mut self) {
+        self.drag = Some(Drag {
+            id: 1,
+            grab: 0.0,
+            pressed: 0.0,
+            moving: true,
+        });
+    }
+
     /// 按滚轮位移 `delta`（逻辑像素）沿排列方向滚动标签栏。
     pub fn wheel(&mut self, delta: f32) {
         self.scroll = (self.scroll - delta).clamp(0.0, self.max_scroll);

@@ -10,7 +10,7 @@ use plinth_i18n::t;
 
 use super::files::Pick;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel};
-use crate::app::{App, AskAgain, DroppedFileAction, DroppedFolderAction, NoticeKind, UserEvent};
+use crate::app::{App, AskAgain, DroppedFolderAction, NoticeKind, UserEvent};
 
 /// Drag-and-drop, move, paste, and copy completion events routed through [`UserEvent`].
 #[derive(Debug)]
@@ -21,15 +21,6 @@ pub enum WorkspaceTransferEvent {
         paths: Vec<PathBuf>,
         /// Target directory.
         dir: PathBuf,
-        /// Whether to ask again in the future.
-        ask: AskAgain,
-    },
-    /// Answer to the prompt shown when dropping a regular file into the editor.
-    DropFileChoice {
-        /// Dropped file path.
-        path: PathBuf,
-        /// Chosen handling action.
-        action: DroppedFileAction,
         /// Whether to ask again in the future.
         ask: AskAgain,
     },
@@ -50,6 +41,14 @@ pub enum WorkspaceTransferEvent {
     Pasted(Vec<PathBuf>, Option<String>, Arc<plinth_editor::Copying>),
     /// Background drag-and-drop copy into the file tree finished.
     Copied(Vec<PathBuf>, Vec<String>, Arc<plinth_editor::Copying>),
+    /// Native platform drag-and-drop event with full batch and window coordinates.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "constructed by native macOS drag bridge")
+    )]
+    OsDrag(super::drag_bridge::OsDragEvent),
+    /// Flush same-tick `DroppedFile` events collected on fallback backends.
+    FlushPendingDrops,
 }
 
 impl From<WorkspaceTransferEvent> for UserEvent {
@@ -66,9 +65,6 @@ impl App {
         match event {
             WorkspaceTransferEvent::Move { paths, dir, ask } => {
                 self.confirm_move(&paths, &dir, ask.suppress_future());
-            }
-            WorkspaceTransferEvent::DropFileChoice { path, action, ask } => {
-                self.finish_drop_file_choice(&path, action, ask);
             }
             WorkspaceTransferEvent::FolderDropAsk(path, into) => {
                 self.ask_folder_drop(&path, into);
@@ -88,6 +84,12 @@ impl App {
             WorkspaceTransferEvent::Copied(copies, failures, copying) => {
                 self.copy_finished(&copying);
                 self.copied_into_tree(copies, failures);
+            }
+            WorkspaceTransferEvent::OsDrag(event) => {
+                self.handle_os_drag(event);
+            }
+            WorkspaceTransferEvent::FlushPendingDrops => {
+                self.flush_pending_drops();
             }
         }
     }

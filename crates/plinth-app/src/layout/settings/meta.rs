@@ -220,6 +220,8 @@ impl Setting {
             Setting::NewDocDefaultH1 => t!("settings-new-doc-default-h1"),
             Setting::CollapseTallBlocks => t!("settings-collapse-tall-blocks"),
             Setting::HeadingShortcutsTypora => t!("settings-heading-shortcuts-typora"),
+            Setting::MarkdownCollapsibleHeadings => t!("settings-markdown-collapsible-headings"),
+            Setting::MarkdownDragHeadingSection => t!("settings-markdown-drag-heading-section"),
             Setting::SidebarDensity => t!("settings-sidebar-density"),
             Setting::ConfirmDelete => t!("settings-confirm-delete"),
             Setting::TrashDestination => t!("settings-trash-destination"),
@@ -350,10 +352,8 @@ impl Setting {
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
             Setting::ExperimentalExtensions => Some(if !extensions_enabled {
                 t!("plugin-off-detail")
-            } else if crate::extensions::RESOURCES_ONLY {
-                plinth_i18n::trusted!("plugin-resource-mode")
             } else {
-                plinth_i18n::trusted!("settings-extensions-beta-notice")
+                t!("plugin-resource-mode")
             }),
             Setting::ExtensionsDirectory => Some(t!("settings-extensions-directory-desc")),
             Setting::ExtensionsReload => Some(t!("settings-extensions-reload-desc")),
@@ -474,6 +474,12 @@ impl Setting {
                 Some(t!("settings-heading-shortcuts-typora-desc-macos"))
             }
             Setting::HeadingShortcutsTypora => Some(t!("settings-heading-shortcuts-typora-desc")),
+            Setting::MarkdownCollapsibleHeadings => {
+                Some(t!("settings-markdown-collapsible-headings-desc"))
+            }
+            Setting::MarkdownDragHeadingSection => {
+                Some(t!("settings-markdown-drag-heading-section-desc"))
+            }
             Setting::SidebarDensity => Some(t!("settings-sidebar-density-desc")),
             Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
                 Some(t!("settings-theme-rhythm-desc"))
@@ -645,6 +651,8 @@ impl Setting {
             | Setting::NewDocDefaultH1
             | Setting::CollapseTallBlocks
             | Setting::HeadingShortcutsTypora
+            | Setting::MarkdownCollapsibleHeadings
+            | Setting::MarkdownDragHeadingSection
             | Setting::MarkdownTypewriter
             | Setting::MarkdownTypewriterSyncFocus
             | Setting::AutoSpaceCjk

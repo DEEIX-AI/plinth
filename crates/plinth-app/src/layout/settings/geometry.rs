@@ -33,8 +33,7 @@ pub enum PluginAction {
     Search,
     ClearSearch,
     Preview(usize),
-    Options(usize),
-    /// 在编辑器中打开插件清单（`plugin.json` 或 `plinth-extension.toml`）。
+    /// 在编辑器中打开插件清单（`plugin.json`）。
     EditManifest(usize),
     /// 在编辑器中打开插件的主要样式或配置资源（主题、图标主题或样式覆盖层）。
     EditResource(usize),
@@ -50,8 +49,6 @@ pub enum PluginAction {
     Update(usize),
     /// 移至备份。
     Remove(usize),
-    /// 查看权限。
-    Permissions(usize),
     /// 恢复备份。
     Restore(usize),
 }

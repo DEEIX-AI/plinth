@@ -517,7 +517,7 @@ fn double_click_on_revealed_bold_keeps_word_selection_instead_of_markers() {
 }
 
 #[test]
-fn m6_1_live_hit_test_click_and_navigation_never_split_zwj_emoji() {
+fn live_hit_test_click_and_navigation_never_split_zwj_emoji() {
     use plinth_core::movement;
     use plinth_editor::Command;
     use winit::keyboard::{Key, NamedKey};
@@ -981,4 +981,108 @@ fn backspace_on_split_trailing_backtick_list_item_restores_clean_source() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn list_triple_click_never_highlights_previous_row_tail() {
+    use winit::event::MouseButton;
+
+    let cases = [
+        (
+            "loose-inline-code",
+            "- `⌘P` ：统一命令面板\n\n- `⌘\\` ：收起或展开侧边栏\n",
+            "统一命令面板",
+            "收起或展开侧边栏",
+        ),
+        (
+            "tight-strong",
+            "- first item\n- **second** item\n",
+            "first item",
+            "second",
+        ),
+    ];
+    for hide_syntax in [false, true] {
+        for (label, source, row0_needle, row1_needle) in cases {
+            let name = format!("md-list-triple-{label}-{hide_syntax}");
+            let (mut app, dir) = live_doc(&name, source);
+            app.config.markdown_hide_syntax = Some(hide_syntax);
+            app.on_markdown_hide_syntax_changed();
+            settle(&mut app);
+
+            let row0_byte = source.find(row0_needle).unwrap();
+            let row1_byte = source.find(row1_needle).unwrap();
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+            let (_, row0_y, row0_h) = laid.caret_point(row0_byte).unwrap();
+            let (row1_x, row1_y, row1_h) = laid.caret_point(row1_byte).unwrap();
+            let origin_y = app.preview.markdown.area.y - app.preview.markdown.scroll();
+            let click_x = laid.left() + row1_x + 4.0;
+            let click_y = origin_y + row1_y + row1_h * 0.5;
+            let row0_bottom = origin_y + row0_y + row0_h;
+
+            app.on_mouse_move(click_x, click_y);
+            for count in [1u8, 2, 3] {
+                app.on_mouse_down_with_click_count(MouseButton::Left, Some(count));
+                app.on_mouse_up(MouseButton::Left);
+                settle(&mut app);
+            }
+
+            let doc = app.editor.active().unwrap();
+            let rope = doc.text().rope().unwrap();
+            let from_byte = rope.char_to_byte(doc.selection.from().min(rope.len_chars()));
+            let to_byte = rope.char_to_byte(doc.selection.to().min(rope.len_chars()));
+            assert!(
+                from_byte < to_byte,
+                "{name}: triple-click should select text"
+            );
+            let selected_text = rope.byte_slice(from_byte..to_byte).to_string();
+            assert!(
+                selected_text.contains(row1_needle) && !selected_text.contains(row0_needle),
+                "{name}: unexpected selection {selected_text:?}"
+            );
+
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+            let block = 0;
+            let top = laid.origin_y(app.preview.markdown.area.y, app.preview.markdown.scroll())
+                + laid.top(block);
+            let body = plinth_render::Rect::new(
+                laid.left(),
+                top,
+                laid.key.width,
+                laid.block_at(block).unwrap().height,
+            );
+            let rects = crate::view::preview::selection_rects_for_test(
+                laid,
+                block,
+                body,
+                (from_byte, to_byte),
+                Some(rope),
+            );
+            assert!(!rects.is_empty(), "{name}: expected selection highlight");
+            for rect in &rects {
+                assert!(
+                    rect.y > row0_bottom - 1.0,
+                    "{name}: phantom selection rect on previous row: {rect:?} (row0_bottom={row0_bottom})"
+                );
+            }
+
+            // A legitimate cross-newline selection starting at the end of row 0 must still
+            // draw the trailing break highlight on row 0 extending to body.right().
+            let row0_nl = source[row0_byte..].find('\n').unwrap() + row0_byte;
+            let cross_rects = crate::view::preview::selection_rects_for_test(
+                laid,
+                block,
+                body,
+                (row0_nl, row1_byte + row1_needle.len()),
+                Some(rope),
+            );
+            assert!(
+                cross_rects
+                    .iter()
+                    .any(|r| r.y < row0_bottom && (r.right() - body.right()).abs() < 1.0),
+                "{name}: cross-line selection should keep trailing break highlight on row 0: {cross_rects:?}, body={body:?}, row0_bottom={row0_bottom}"
+            );
+
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }

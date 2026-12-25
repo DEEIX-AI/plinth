@@ -188,3 +188,109 @@ fn property_panel_defaults_collapsed_remembers_expansion_by_path_and_auto_expand
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn yaml_properties_type_conversion_reorder_list_toggle_and_source_guard() {
+    use crate::app::input::context_menu::MenuCommand;
+    use crate::app::preview::markdown::properties::popup::PropertyInput;
+    use plinth_preview::markdown::properties::{Kind, PROPERTY, RAW};
+
+    let source = "---\ncount: \"42\"\ntags: [\"rust\", \"md\"]\nflag: \"maybe\"\n---\n\n正文\n";
+    let (mut app, dir) = live_doc("stage3-yaml", source);
+    let doc_id = app.editor.active().unwrap().id;
+    let rev = app.editor.active().unwrap().revision;
+
+    // 无损转换：第 0 行文本 `"42"` -> Number（立即生效，不弹窗）。
+    app.run_property_menu(
+        doc_id,
+        rev,
+        Some(0),
+        MenuCommand::PropertyType(Kind::Number),
+    );
+    assert!(app.overlays.form_dialog.is_none());
+    assert!(doc_text(&app).contains("count: 42"));
+
+    // 有损重置：第 2 行 `"maybe"` -> Number（弹窗并给出重置提示）。
+    let rev = app.editor.active().unwrap().revision;
+    app.run_property_menu(
+        doc_id,
+        rev,
+        Some(2),
+        MenuCommand::PropertyType(Kind::Number),
+    );
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    assert!(dialog.error.is_some());
+    app.close_form_dialog();
+
+    // 下移属性与行内↔块列表切换。
+    let rev = app.editor.active().unwrap().revision;
+    app.run_property_menu(doc_id, rev, Some(0), MenuCommand::PropertyMoveDown);
+    settle(&mut app);
+    let rev = app.editor.active().unwrap().revision;
+    app.run_property_menu(doc_id, rev, Some(0), MenuCommand::PropertyToggleListStyle);
+    settle(&mut app);
+    assert!(doc_text(&app).contains("tags:\n  - rust\n  - md"));
+
+    // 源码模式：非法 YAML 阻止退出并保留用户草稿与 `source_error`。
+    app.show_property_source(true, plinth_render::Rect::new(0.0, 0.0, 200.0, 80.0));
+    settle(&mut app);
+    let raw_idx = app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url)| url == RAW)
+        .unwrap();
+    app.open_markdown_link(raw_idx);
+    app.overlays.picker.input.set_text("broken: [");
+    app.refresh_property_picker();
+    assert!(!app.finish_property_picker());
+    let popup = app.overlays.picker.property.as_ref().unwrap();
+    assert!(matches!(popup.input, PropertyInput::Source));
+    assert!(popup.source_error.is_some());
+    assert_eq!(app.overlays.picker.input.text(), "broken: [");
+
+    // 点击切回字段模式同样被拦住，防止丢失未修正的源码草稿。
+    let fields_anchor = plinth_render::Rect::default();
+    app.show_property_source(false, fields_anchor);
+    assert_eq!(app.overlays.picker.input.text(), "broken: [");
+    let _ = PROPERTY;
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn select_span(app: &mut App, needle: &str) {
+    let at = doc_text(app).find(needle).unwrap();
+    let doc = app.editor.active_mut().unwrap();
+    let rope = doc.text().rope().unwrap();
+    let (a, b) = (rope.byte_to_char(at), rope.byte_to_char(at + needle.len()));
+    doc.selection = plinth_core::Selection::new(a, b);
+}
+
+#[test]
+#[inline(never)]
+fn deleting_intro_before_spaced_thematic_breaks_does_not_duplicate_properties_or_body() {
+    use plinth_editor::Command;
+    use winit::keyboard::{Key, NamedKey};
+
+    let src = "intro\n\n---\n\ntitle: foo\n\n---\n\nbody\n";
+    let (mut app, dir) = live_doc("md-spaced-rule-props", src);
+    select_span(&mut app, "intro\n\n");
+    let bs = Key::Named(NamedKey::Backspace);
+    if !app.markdown_key(&bs, false) {
+        app.run(Command::Backspace { word: false });
+    }
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "---\n\ntitle: foo\n\n---\n\nbody\n");
+    let parsed = app.preview.markdown.session.parsed.as_deref().unwrap();
+    assert!(parsed.properties.is_none());
+    assert_eq!(
+        app.preview.markdown.full_text().as_deref(),
+        Some("---\ntitle: foo\nbody\n")
+    );
+    put_caret(&mut app, "body", true);
+    assert_eq!(
+        app.preview.markdown.full_text().as_deref(),
+        Some("title: foo\nbody\n")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

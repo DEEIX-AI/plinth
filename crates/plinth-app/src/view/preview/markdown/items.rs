@@ -72,6 +72,7 @@ pub(super) struct BlockDrawCtx<'a> {
     pub(super) palette: &'a Palette,
     pub(super) laid: &'a Laid,
     pub(super) md: &'a MarkdownPreview,
+    pub(super) rope: Option<&'a ropey::Rope>,
     pub(super) motion: Option<&'a BlockMotion>,
     pub(super) drag_paint: Option<&'a super::block_handles::DragPaintPlan>,
     pub(super) table_drag_paint: Option<&'a super::table_drag::TableDragPaintPlan>,
@@ -97,6 +98,21 @@ pub(super) struct DrawnBlocks {
     pub(super) wanted: Vec<WantedImage>,
     pub(super) images: Vec<PathBuf>,
     pub(super) bars: Vec<TableBarEntry>,
+}
+
+fn is_toc_block(md: &MarkdownPreview, block_idx: usize) -> bool {
+    md.session.parsed.as_ref().is_some_and(|parsed| {
+        parsed.has_toc
+            && matches!(
+                parsed.blocks.get(block_idx),
+                Some(plinth_preview::markdown::Block::List(None, items))
+                    if items.first().is_some_and(|it| matches!(
+                        it.blocks.first(),
+                        Some(plinth_preview::markdown::Block::Paragraph(inline))
+                            if inline.map.is_empty() && !inline.links.is_empty()
+                    ))
+            )
+    })
 }
 
 pub(super) fn draw_blocks(
@@ -144,6 +160,9 @@ pub(super) fn draw_blocks(
     }
 
     for (i, block_top, block) in laid.iter_blocks().skip(first) {
+        if laid.is_block_hidden(i) {
+            continue;
+        }
         let opacity = if ctx.focus_active {
             if ctx.focused == Some(i) {
                 1.0
@@ -212,20 +231,6 @@ pub(super) fn draw_blocks(
         let yaml_editor = (block_in_damage && i == 0 && ctx.editing_yaml)
             .then(|| block.property_control_box(&PropertyControl::Raw))
             .flatten();
-        let is_toc_block = || {
-            md.session.parsed.as_ref().is_some_and(|parsed| {
-                parsed.has_toc
-                    && matches!(
-                        parsed.blocks.get(i),
-                        Some(plinth_preview::markdown::Block::List(None, items))
-                            if items.first().is_some_and(|it| matches!(
-                                it.blocks.first(),
-                                Some(plinth_preview::markdown::Block::Paragraph(inline))
-                                    if inline.map.is_empty() && !inline.links.is_empty()
-                            ))
-                    )
-            })
-        };
         frame.with_fade(p.editor_bg, opacity, |frame| {
             let items = block.items();
             let row_selection = if block_in_damage {
@@ -250,6 +255,7 @@ pub(super) fn draw_blocks(
                         clip: area,
                         range,
                         color: ctx.selection_color,
+                        rope: ctx.rope,
                     },
                 );
             }
@@ -339,7 +345,7 @@ pub(super) fn draw_blocks(
                         yaml_editor,
                         has_row_selection: row_selection.is_some(),
                         hovered_property,
-                        is_toc_block: is_toc_block(),
+                        is_toc_block: is_toc_block(md, i),
                     },
                     &mut draw_out,
                 );

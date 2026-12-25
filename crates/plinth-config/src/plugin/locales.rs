@@ -6,8 +6,7 @@ use plinth_i18n::{Locale, t};
 
 use crate::Json;
 
-use super::dialogs::{DialogField, DialogFooterButton};
-use super::{MAX_CONFIRM_CHARS, MAX_REQUIREMENT_MESSAGE_CHARS, Plugin, relative_path, valid_key};
+use super::{Plugin, relative_path};
 
 /// 单个语言文件的字节上限（64 KiB）。
 pub const MAX_LOCALE_BYTES: usize = 64 * 1024;
@@ -60,10 +59,6 @@ impl LocaleTables {
 }
 
 /// 按界面语言 `locale` 的回退顺序排列规范化后的语言标签 `tags`。
-///
-/// 顺序为与界面语言完全相同的标签、仅主语言的标签、同一语言的其他标签（先取文字相同的，
-/// 再取地区相同的，其余按标签顺序），最后是 `en-US` 与 `en`。其他语言的标签不在结果中，
-/// 重复的标签只保留一次。
 pub fn fallback_tags<'a>(tags: impl IntoIterator<Item = &'a str>, locale: Locale) -> Vec<&'a str> {
     fallback_for_tag(tags, locale.tag())
 }
@@ -104,7 +99,6 @@ fn fallback_for_tag<'a>(tags: impl IntoIterator<Item = &'a str>, exact: &str) ->
     order
 }
 
-/// 返回规范化标签的文字。没有写出文字时，中文按地区推断为简体或繁体，其他语言返回 `None`。
 fn script_of(tag: &str) -> Option<&str> {
     let mut parts = tag.split('-');
     let language = parts.next()?;
@@ -121,7 +115,6 @@ fn script_of(tag: &str) -> Option<&str> {
     })
 }
 
-/// 返回规范化标签的地区，没有时返回 `None`。
 fn region_of(tag: &str) -> Option<&str> {
     tag.split('-').skip(1).take(2).find(|part| {
         (part.len() == 2 && part.bytes().all(|b| b.is_ascii_uppercase()))
@@ -130,8 +123,6 @@ fn region_of(tag: &str) -> Option<&str> {
 }
 
 /// 从 `locales/` 下的文件名提取并规范化语言标签，例如 `zh-CN.json` 返回 `zh-CN`。
-///
-/// 不以 `.json` 结尾、路径不合规或主干不是有效语言标签时返回 `None`。
 pub fn locale_tag_from_file_name(name: &str) -> Option<String> {
     if name.contains('/') || relative_path(name).is_none() {
         return None;
@@ -201,9 +192,17 @@ pub fn parse_locale_tag(tag: &str) -> Option<String> {
     Some(normalized)
 }
 
+/// 校验翻译键：以 ASCII 字母开头，只含字母、数字、`.`、`-` 与 `_`。
+pub(crate) fn valid_key(key: &str) -> bool {
+    let mut bytes = key.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    first.is_ascii_alphabetic()
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
 /// 解析单个语言文件（JSONC 扁平字符串映射）。
-///
-/// 不是有效 JSONC、顶层不是对象、含有非法键或非字符串值时返回 `None`。
 pub fn parse_locale_table(text: &str) -> Option<LocaleTable> {
     let (root, _) = Json::parse_jsonc(text)?;
     let object = root.as_object()?;
@@ -224,25 +223,17 @@ pub fn locale_reference(text: &str) -> Option<&str> {
     valid_key(key).then_some(key)
 }
 
-/// 必需文字的译文要求：不能是空白，没有字符数上限。
-const REQUIRED: Option<usize> = Some(usize::MAX);
-
 pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: &str) {
     let chain = locales.chain(locale);
     let mut reported = BTreeSet::new();
-    // `required` 不为空时译文不能是空白，字符数也不能超过其中的上限，否则保留引用。
-    let mut resolve = |text: &mut String, required: Option<usize>, problems: &mut Vec<String>| {
+    let mut resolve = |text: &mut String, required: bool, problems: &mut Vec<String>| {
         let Some(key) = locale_reference(text) else {
             return;
         };
         let problem = match chain.iter().find_map(|table| table.get(key)) {
             None => t!("config-plugin-locale-missing-key", key = key),
-            Some(value) if required.is_some() && value.trim().is_empty() => {
+            Some(value) if required && value.trim().is_empty() => {
                 t!("config-plugin-locale-blank", key = key)
-            }
-            Some(value) if required.is_some_and(|limit| value.chars().count() > limit) => {
-                let limit = required.unwrap_or_default();
-                t!("config-plugin-locale-too-long", key = key, limit = limit)
             }
             Some(value) => {
                 value.clone_into(text);
@@ -255,80 +246,9 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: &str) {
     };
 
     let problems = &mut plugin.problems;
-    resolve(&mut plugin.name, REQUIRED, problems);
-    resolve(&mut plugin.description, None, problems);
+    resolve(&mut plugin.name, true, problems);
+    resolve(&mut plugin.description, false, problems);
     for theme in &mut plugin.icon_themes {
-        resolve(&mut theme.label, REQUIRED, problems);
-    }
-    let message = Some(MAX_REQUIREMENT_MESSAGE_CHARS);
-    let own = plugin
-        .commands
-        .iter_mut()
-        .flat_map(|command| &mut command.requires);
-    for requirement in plugin.requires.iter_mut().chain(own) {
-        if let Some(text) = &mut requirement.message {
-            resolve(text, message, problems);
-        }
-    }
-    for setting in &mut plugin.settings {
-        resolve(&mut setting.title, REQUIRED, problems);
-        resolve(&mut setting.description, None, problems);
-        resolve(&mut setting.placeholder, None, problems);
-        resolve(&mut setting.constraints.pattern_message, None, problems);
-        for label in &mut setting.option_labels {
-            resolve(label, None, problems);
-        }
-    }
-    for input in &mut plugin.inputs {
-        resolve(&mut input.title, REQUIRED, problems);
-        resolve(&mut input.description, None, problems);
-        resolve(&mut input.placeholder, None, problems);
-        resolve(&mut input.constraints.pattern_message, None, problems);
-        for label in &mut input.option_labels {
-            resolve(label, None, problems);
-        }
-    }
-    for command in &mut plugin.commands {
-        resolve(&mut command.run.name, REQUIRED, problems);
-        if let Some(confirm) = &mut command.confirm {
-            resolve(confirm, Some(MAX_CONFIRM_CHARS), problems);
-        }
-    }
-    for menu in &mut plugin.menus {
-        if let Some(title) = &mut menu.title {
-            resolve(title, REQUIRED, problems);
-        }
-    }
-    for button in &mut plugin.buttons {
-        resolve(&mut button.title, REQUIRED, problems);
-    }
-    for dialog in &mut plugin.dialogs {
-        resolve(&mut dialog.title, REQUIRED, problems);
-        resolve(&mut dialog.description, None, problems);
-        for field in &mut dialog.fields {
-            if let DialogField::Button(row) = field {
-                resolve(&mut row.title, REQUIRED, problems);
-                resolve(&mut row.description, None, problems);
-                resolve(&mut row.label, REQUIRED, problems);
-            }
-        }
-        if let Some(button) = &mut dialog.footer.left {
-            resolve_footer_button(button, &mut resolve, problems);
-        }
-        for button in &mut dialog.footer.right {
-            resolve_footer_button(button, &mut resolve, problems);
-        }
-    }
-}
-
-fn resolve_footer_button(
-    button: &mut DialogFooterButton,
-    resolve: &mut impl FnMut(&mut String, Option<usize>, &mut Vec<String>),
-    problems: &mut Vec<String>,
-) {
-    match button {
-        DialogFooterButton::Apply { title: Some(title) }
-        | DialogFooterButton::Command { title, .. } => resolve(title, REQUIRED, problems),
-        DialogFooterButton::Apply { title: None } => {}
+        resolve(&mut theme.label, true, problems);
     }
 }

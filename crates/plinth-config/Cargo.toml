@@ -25,7 +25,6 @@ plinth-syntax.workspace = true
 plinth-i18n.workspace = true
 unicode-normalization.workspace = true
 getrandom.workspace = true
-regex.workspace = true
 sha2.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

@@ -20,7 +20,6 @@ impl App {
                 r.official
                     && r.id == entry_id
                     && r.compatible()
-                    && !r.needs_process()
                     && CatalogView::Languages.includes(r)
                     && r.newer_than(installed_version)
             })
@@ -38,7 +37,6 @@ impl App {
             .filter(|(_, r)| {
                 r.official
                     && r.compatible()
-                    && !r.needs_process()
                     && CatalogView::Languages.includes(r)
                     && !self.extensions.entries.iter().any(|e| e.id == r.id)
             })
@@ -53,10 +51,7 @@ impl App {
         let Some(release) = self.extension_browser().releases.get(release_idx).cloned() else {
             return;
         };
-        if !release.compatible()
-            || release.needs_process()
-            || !CatalogView::Languages.includes(&release)
-        {
+        if !release.compatible() || !CatalogView::Languages.includes(&release) {
             return;
         }
         let installed = self.extensions.entries.iter().find(|e| e.id == release.id);
@@ -78,9 +73,6 @@ impl App {
                 )
                 .map_err(|_| t!("catalog-network").to_owned())?;
                 let change = release.stage(&root, &data, previous.as_deref())?;
-                if !change.preview().permissions.is_empty() {
-                    return Err(t!("plugin-awaits-grant", id = release.id.as_str()));
-                }
                 change.apply()?;
                 Ok(install)
             })();

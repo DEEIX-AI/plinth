@@ -1,32 +1,26 @@
-//! Winc 兼容的本地插件。检查和安装只读取资源，绝不启动清单中的程序。
+//! Plinth 资源扩展包（配色主题、样式覆盖层、文件图标主题与界面语言包）。
+//! 检查、扫描与安装仅读取声明式资源，绝不执行任何程序。
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::{fs, path::Path};
 
-use plinth_config::plugin::{
-    self, COMPAT_VERSION, LocaleTables, Platform, Plugin, SnippetSpec, authoring,
-};
+use plinth_config::plugin::{self, LocaleTables, Platform, Plugin, authoring};
 use plinth_ext::{
-    Diagnostics, MANIFEST_MAX_BYTES, Tier,
+    Diagnostics, MANIFEST_MAX_BYTES,
     validate::{check_package_tree, read_package_text, resolve_safe_file},
 };
 
 /// Verified release catalog for the desktop extension browser.
 pub mod catalog;
-/// 可手动调用的本机进程命令。
-pub mod commands;
-pub mod fields;
 mod icons;
 mod install;
 mod resources;
-pub use resources::check_legacy_resources;
-pub mod interface;
-pub mod snippet;
+/// 资源扩展状态文件（`extensions-state.json`）读写。
+pub mod state;
 mod themes;
-pub mod tools;
 pub use icons::{IconPack, read_icon};
 pub use install::{
-    Backup, Change, Preview, backups, from_git, install, install_language, pack, remove, update,
+    Backup, Change, Preview, backups, install, install_language, pack, remove, update,
 };
 
 use plinth_ext::PACKAGE_MAX_ENTRIES as MAX_ENTRIES;
@@ -34,11 +28,10 @@ use plinth_ext::PACKAGE_MAX_ENTRIES as MAX_ENTRIES;
 #[cfg(test)]
 mod tests;
 
-/// 校验完成的插件。清单中未接入宿主的贡献仍可由开发工具检查。
+/// 校验完成的声明式资源扩展包。
 #[derive(Debug)]
 pub struct Package {
     resource_issue: Option<String>,
-    tools: Vec<(tools::Operation, plugin::Command)>,
     /// 经过本地化的清单。
     pub manifest: Plugin,
     /// 可由宿主加载的配色主题。
@@ -47,8 +40,6 @@ pub struct Package {
     pub theme_sources: std::collections::BTreeMap<String, std::path::PathBuf>,
     /// 可叠加在任意主题之上的声明式样式覆盖层。
     pub style_overlays: Vec<plinth_theme::StyleOverlay>,
-    /// 按文件语言和单项 scope 合并适用范围的片段。空范围表示任意语言。
-    pub snippets: Vec<SnippetSpec>,
     /// 经过路径和解码检查的图标资源。
     pub icons: Vec<IconPack>,
     /// 宿主界面语言和相对内置英文目录的覆盖情况。
@@ -58,39 +49,23 @@ pub struct Package {
     )>,
     /// 不影响资源加载的提示。
     pub warnings: Vec<String>,
-    /// 本机命令授权的指纹。绑定安装位置、包内容和执行环境。
-    pub grant: Option<String>,
 }
 
 impl Package {
-    /// 带进程权限的插件使用 L1 授权，不能经由普通资源开关启动程序。
-    pub fn tier(&self) -> Tier {
-        if self.manifest.permissions.is_empty() {
-            Tier::L0
-        } else {
-            Tier::L1
-        }
-    }
-
-    /// 系统和 Winc API 基线必须同时满足。
+    /// 系统兼容性基线。
     pub fn supported(&self) -> bool {
-        self.manifest.compatible && self.manifest.platforms.contains(Platform::LOCAL)
+        self.manifest.platforms.contains(Platform::LOCAL)
     }
 
-    /// 宿主具备该插件所需的运行环境，并且当前阶段允许激活。
+    /// 宿主具备该资源包所需的运行环境且整包符合资源准入规则。
     pub fn can_activate(&self) -> bool {
-        self.supported()
-            && match self.tier() {
-                Tier::L0 => self.has_assets(),
-                Tier::L1 => self.actions().next().is_some(),
-            }
+        self.supported() && self.has_assets() && self.check_resources().is_ok()
     }
 
-    /// 本版本可激活的声明式贡献。
+    /// 本版本可激活的声明式资源贡献。
     pub fn has_assets(&self) -> bool {
         !self.localizations.is_empty()
             || !self.icons.is_empty()
-            || !self.snippets.is_empty()
             || !self.themes.is_empty()
             || !self.style_overlays.is_empty()
     }
@@ -134,7 +109,7 @@ fn locales(root: &Path) -> Result<LocaleTables, String> {
 ///
 /// # Errors
 ///
-/// 包含链接、超出体积上限、混用两种清单或资源无效时返回诊断。
+/// 包含链接、超出体积上限、清单错误或资源无效时返回诊断。
 pub fn inspect(root: &Path) -> Result<Package, String> {
     let scanned = scan(root)?;
     Ok(scanned.resolve_current())
@@ -181,7 +156,7 @@ impl ScannedPackage {
         )
     }
 
-    /// Resolve a manifest, its icon labels and derived command names together.
+    /// Resolve a manifest and its icon labels together.
     pub fn resolve(self, tag: &str) -> Package {
         let mut package = self.package;
         let manifest = &mut package.manifest;
@@ -193,7 +168,6 @@ impl ScannedPackage {
         for (icon, theme) in package.icons.iter_mut().zip(&manifest.icon_themes) {
             icon.label.clone_from(&theme.label);
         }
-        package.tools = tools::collect(manifest);
         package
     }
 }
@@ -210,14 +184,11 @@ pub fn scan(root: &Path) -> Result<ScannedPackage, String> {
     if !check_package_tree(root, &mut diagnostics) {
         return Err(diagnostics.errors.join("\n"));
     }
-    if root.join("plinth-extension.toml").exists() {
-        return Err("ambiguous plugin.json and plinth-extension.toml".into());
-    }
     let source = text(root, authoring::MANIFEST_FILE, MANIFEST_MAX_BYTES)?;
     let mut warnings = Vec::new();
     let mut errors = Vec::new();
     let missing = authoring::missing_files(&source, &|p| resolve_safe_file(root, p).is_err());
-    let (parsed, problems) = authoring::analyze(&source, COMPAT_VERSION, None);
+    let (parsed, problems) = authoring::analyze(&source);
     for problem in problems
         .into_iter()
         .chain(missing.into_iter().map(|(_, mut p)| {
@@ -241,15 +212,12 @@ pub fn scan(root: &Path) -> Result<ScannedPackage, String> {
         return Err(errors.join("\n"));
     }
     let (manifest, document) = parsed.ok_or("missing plugin manifest")?;
-    let mut resource_issue = resources::unsupported(&document, &manifest);
+    let resource_issue = resources::unsupported(&document, &manifest);
     if manifest.id.starts_with('.') || manifest.id.len() > 128 {
         return Err(format!("invalid package id {}", manifest.id));
     }
     let tables = locales(root)?;
     let mut localizations = Vec::new();
-    if !manifest.localizations.is_empty() && !manifest.permissions.is_empty() {
-        return Err("UI language packs cannot request process permissions".into());
-    }
     let mut dirs = std::collections::BTreeSet::new();
     for loc in &manifest.localizations {
         if !dirs.insert(&loc.dir) {
@@ -274,58 +242,13 @@ pub fn scan(root: &Path) -> Result<ScannedPackage, String> {
     let icons = icons::load(root, &manifest)?;
     let (themes, theme_sources) = themes::load(root, &manifest, &mut warnings)?;
     let style_overlays = themes::load_overlays(root, &manifest)?;
-    let mut snippets = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    for file in &manifest.snippets {
-        let name = file.path.to_str().ok_or("invalid snippet path")?;
-        if !seen.insert((name, file.language.as_str())) {
-            continue;
-        }
-        let data = text(root, name, MANIFEST_MAX_BYTES)?;
-        let items = plugin::parse_snippets(&data).map_err(|line| format!("{name}:{line}"))?;
-        for item in items {
-            let mut spec = item.map_err(|msg| format!("{name}: {msg}"))?;
-            for lang in &mut spec.scope {
-                if lang == "md" {
-                    *lang = "markdown".to_owned();
-                }
-            }
-            if spec.scope.iter().any(|lang| lang == "*") {
-                spec.scope.clear();
-            }
-            let lang = match file.language.as_str() {
-                "md" => "markdown",
-                id => id,
-            };
-            if lang != "*" {
-                if !spec.scope.is_empty() && !spec.scope.iter().any(|id| id == lang) {
-                    continue;
-                }
-                spec.scope = vec![lang.to_owned()];
-            }
-            let Some(parsed) = snippet::Snippet::parse_checked(&spec.body) else {
-                warnings.push(format!("{name}: invalid snippet {}", spec.name));
-                resource_issue.get_or_insert_with(|| format!("{name}: {}", spec.name));
-                continue;
-            };
-            if !parsed.is_writing_template() {
-                resource_issue.get_or_insert_with(|| format!("{name}: {}", spec.name));
-            }
-            snippets.push(spec);
-        }
-    }
     let package = Package {
         resource_issue,
-        tools: Vec::new(),
-        grant: (!manifest.permissions.is_empty())
-            .then(|| install::fingerprint(root, &source, &manifest.id))
-            .transpose()?,
         manifest,
         localizations,
         themes,
         theme_sources,
         style_overlays,
-        snippets,
         icons,
         warnings,
     };
