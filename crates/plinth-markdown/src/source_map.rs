@@ -143,6 +143,7 @@ impl BlankRows {
         local_len: usize,
         old_start: usize,
         byte_delta: isize,
+        at_eof: bool,
     ) {
         let shift_byte = |pos: usize| (pos as isize + byte_delta) as usize;
         let new_main = main - (b1 - b0) + local_len;
@@ -227,7 +228,7 @@ impl BlankRows {
             }
         }
         let after_start = offsets.len();
-        if b1 < main {
+        if !at_eof {
             let r = self.after();
             offsets.extend(self.offsets[r].iter().map(|&o| shift_byte(o)));
         } else {

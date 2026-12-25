@@ -288,7 +288,6 @@ pub(super) fn resolve_layout(
                 && loaded.is_empty()
                 && toggled.is_none()
                 && !property_changed
-                && properties.is_none()
                 && old.as_ref().is_some_and(|l| {
                     l.key == key && !l.pending() && l.block_count() == parsed.blocks.len()
                 });
@@ -304,7 +303,7 @@ pub(super) fn resolve_layout(
                         colors,
                         style: &style,
                         preedit: &preedit,
-                        properties: None,
+                        properties: properties.clone(),
                         base_embeds: base_resolver
                             .as_ref()
                             .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),

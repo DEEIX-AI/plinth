@@ -58,6 +58,73 @@ pub(super) fn shift_ranges_for_live(
     }
 }
 
+/// 为指定顶层块构造当前打开的源码抽屉输入（`Laid::build` 与 `Laid::patch_edited` 共用）。
+pub(super) fn drawer_input_for_block(
+    i: usize,
+    has_properties_panel: bool,
+    source_drawer: &Option<(
+        std::ops::Range<usize>,
+        plinth_typeset::SourceBlockKind,
+        plinth_typeset::SourceDrawerLayout,
+    )>,
+    ranges: &[std::ops::Range<usize>],
+    rope: Option<&ropey::Rope>,
+    parse_options: plinth_markdown::ParseOptions,
+) -> Option<plinth_typeset::SourceDrawerInput> {
+    if i == 0 && has_properties_panel {
+        return None;
+    }
+    let (dr, kind, layout) = source_drawer.as_ref()?;
+    let br = ranges.get(i)?;
+    let rope = rope?;
+    if dr.start < br.start || dr.end > br.end || br.start >= br.end || br.end > rope.len_bytes() {
+        return None;
+    }
+    let s = rope.char_to_byte(rope.byte_to_char(br.start));
+    let e = rope.char_to_byte(rope.byte_to_char(br.end));
+    (s < e && dr.start >= s && dr.end <= e).then(|| {
+        let text: Arc<str> = rope.byte_slice(s..e).to_string().into();
+        plinth_typeset::SourceDrawerInput {
+            block_text: text,
+            rel_range: (dr.start - s)..(dr.end - s),
+            kind: *kind,
+            layout: *layout,
+            parse_options,
+        }
+    })
+}
+
+/// 混入实时原文键与源码抽屉键（`Laid::build` 与 `Laid::patch_edited` 共用，保证哈希严格一致）。
+pub(super) fn mix_live_and_drawer_hash(
+    hash: u64,
+    has_raw: bool,
+    live_key: Option<&crate::mapping::LiveKey>,
+    drawer: Option<&plinth_typeset::SourceDrawerInput>,
+) -> u64 {
+    let hash = match (has_raw, live_key) {
+        (true, Some(lk)) => plinth_typeset::memo_key(|h| {
+            use std::hash::Hash;
+            (hash, lk).hash(h);
+        }),
+        _ => hash,
+    };
+    match drawer {
+        Some(d) => plinth_typeset::memo_key(|h| {
+            use std::hash::Hash;
+            (
+                "source_drawer",
+                hash,
+                &d.rel_range,
+                d.kind,
+                d.layout,
+                &*d.block_text,
+            )
+                .hash(h);
+        }),
+        None => hash,
+    }
+}
+
 impl Laid {
     pub(super) fn ordered_prefix(ranges: &[std::ops::Range<usize>]) -> usize {
         ranges
@@ -266,53 +333,21 @@ impl Laid {
             let raw = raw
                 .as_ref()
                 .filter(|r| r.0 == i && !(i == 0 && properties.is_some()));
-            let drawer_i = if !(i == 0 && properties.is_some())
-                && let Some((dr, kind, layout)) = &source_drawer
-                && let Some(br) = ranges.get(i)
-                && let Some(rope) = rope
-                && dr.start >= br.start
-                && dr.end <= br.end
-                && br.start < br.end
-                && br.end <= rope.len_bytes()
-            {
-                let s = rope.char_to_byte(rope.byte_to_char(br.start));
-                let e = rope.char_to_byte(rope.byte_to_char(br.end));
-                (s < e && dr.start >= s && dr.end <= e).then(|| {
-                    let text: Arc<str> = rope.byte_slice(s..e).to_string().into();
-                    plinth_typeset::SourceDrawerInput {
-                        block_text: text,
-                        rel_range: (dr.start - s)..(dr.end - s),
-                        kind: *kind,
-                        layout: *layout,
-                        parse_options: parsed.parse_options,
-                    }
-                })
-            } else {
-                None
-            };
+            let drawer_i = drawer_input_for_block(
+                i,
+                i == 0 && properties.is_some(),
+                &source_drawer,
+                &ranges,
+                rope,
+                parsed.parse_options,
+            );
             // 显示原文的块用 O(1) 的 `live_key` 区分缓存键，避免对超大块原文做全量哈希。
-            let hash = match (raw, &live_key_for_hash) {
-                (Some(_), Some(lk)) => plinth_typeset::memo_key(|h| {
-                    use std::hash::Hash;
-                    (hash, lk).hash(h);
-                }),
-                _ => hash,
-            };
-            let hash = match &drawer_i {
-                Some(d) => plinth_typeset::memo_key(|h| {
-                    use std::hash::Hash;
-                    (
-                        "source_drawer",
-                        hash,
-                        &d.rel_range,
-                        d.kind,
-                        d.layout,
-                        &*d.block_text,
-                    )
-                        .hash(h);
-                }),
-                None => hash,
-            };
+            let hash = mix_live_and_drawer_hash(
+                hash,
+                raw.is_some(),
+                live_key_for_hash.as_ref(),
+                drawer_i.as_ref(),
+            );
             let (slots, projected) =
                 block_rows(i, parsed.ranges.get(i).map_or(0, |range| range.start));
             let hash = plinth_typeset::BlockGap::layout_key(hash, &slots);

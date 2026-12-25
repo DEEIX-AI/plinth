@@ -91,6 +91,20 @@ fn block_may_affect_boundary(block: &Block) -> bool {
     )
 }
 
+fn block_has_footnote_ref(block: &Block) -> bool {
+    let mut found = false;
+    block.visit_inlines(&mut |inline| {
+        if inline
+            .runs
+            .iter()
+            .any(|r| r.style.flags & super::Style::NOTE != 0)
+        {
+            found = true;
+        }
+    });
+    found
+}
+
 fn continues_or_merges_list(window: &str, prev_ordered: bool) -> bool {
     for line in window.split('\n') {
         let content = line.trim_end_matches('\r');
@@ -150,7 +164,9 @@ fn plan_local(
         return None;
     }
     let prop_end = doc.properties.as_ref().map_or(0, |(end, _)| *end);
-    if doc.properties.is_some() && old_edit.start < prop_end {
+    if doc.properties.is_some()
+        && (old_edit.start < prop_end || doc.ranges.first().is_none_or(|r| r.end > prop_end))
+    {
         return None;
     }
     // 不允许编辑与文末脚注定义的原文范围重叠。
@@ -188,6 +204,9 @@ fn plan_local(
     }
     // 向前找到与前一块之间存在空行隔离的安全起点（含前一块为列表时先停在空行，稍后再校验首行是否续接列表）。
     while b0 > 0 {
+        if b0 == 1 && doc.properties.is_some() {
+            break;
+        }
         let gap = doc.blank_rows.before(b0);
         if !gap.is_empty() {
             let gap_start = doc.blank_rows.offsets()[gap.start];
@@ -200,8 +219,11 @@ fn plan_local(
     if b0 == 0 && doc.properties.is_some() {
         return None;
     }
+    let after_front_matter = b0 == 1 && doc.properties.is_some();
     let old_start = if b0 == 0 {
         0
+    } else if after_front_matter && doc.blank_rows.before(1).is_empty() {
+        prop_end
     } else {
         doc.blank_rows.offsets()[doc.blank_rows.before(b0).start]
     };
@@ -214,18 +236,30 @@ fn plan_local(
         }
         b1 += 1;
     }
-    // 若到达正文末尾且文末存在移位脚注，保守回退全文解析。
-    if b1 == main && main < doc.blocks.len() {
-        return None;
-    }
     let old_end = if b1 < main {
         doc.ranges[b1].start
+    } else if main < doc.blocks.len() {
+        doc.ranges[main + 1..]
+            .iter()
+            .filter(|r| !r.is_empty() && r.start > old_edit.end)
+            .map(|r| r.start)
+            .min()
+            .unwrap_or(doc.len)
     } else {
         doc.len
     };
     if old_start > old_edit.start || old_end < old_edit.end {
         return None;
     }
+    // 窗口不得覆盖任何脚注定义，否则回退全文解析。
+    if main < doc.blocks.len()
+        && doc.ranges[main + 1..]
+            .iter()
+            .any(|r| !r.is_empty() && r.start < old_end && r.end > old_start)
+    {
+        return None;
+    }
+    let at_eof = old_end == doc.len;
     let new_end = shift_byte(old_end, byte_delta);
     if new_end < old_start
         || new_end > new_len
@@ -233,10 +267,18 @@ fn plan_local(
     {
         return None;
     }
+    // 若含脚注的文档修改了已有脚注引用的块，回退全文解析以保持脚注编号与回跳一致。
+    if main < doc.blocks.len() && doc.blocks[b0..b1].iter().any(block_has_footnote_ref) {
+        return None;
+    }
     let editing_closed_fence =
         b1 == b0 + 1 && matches!(&doc.blocks[b0], Block::Code { fence: Some(_), .. });
-    // 被替换的旧块若含代码块/公式/HTML/折叠块（已闭合围栏代码块内部编辑除外），保守回退全文解析。
-    if !editing_closed_fence && doc.blocks[b0..b1].iter().any(block_may_affect_boundary) {
+    let editing_closed_math = b1 == b0 + 1
+        && matches!(&doc.blocks[b0], Block::Math(..))
+        && doc.parse_options.effective().math_enabled;
+    let editing_closed_block = editing_closed_fence || editing_closed_math;
+    // 被替换的旧块若含代码块/公式/HTML/折叠块（已闭合围栏代码块或数学块内部编辑除外），保守回退全文解析。
+    if !editing_closed_block && doc.blocks[b0..b1].iter().any(block_may_affect_boundary) {
         return None;
     }
     let old_has_heading = doc.blocks[b0..b1]
@@ -247,11 +289,18 @@ fn plan_local(
     }
 
     let window_text = slice(old_start..new_end);
-    // 局部窗口边界校验：非首块窗口必须仍以空行起头，非尾块窗口必须仍以空行结尾。
-    if b0 > 0 && !starts_with_blank_line(window_text.as_bytes()) {
+    // 局部窗口边界校验：非首块窗口必须仍以空行起头（紧接 YAML 属性头后的首块除外），非文末窗口必须仍以空行结尾。
+    if b0 > 0
+        && !starts_with_blank_line(window_text.as_bytes())
+        && !(after_front_matter
+            && old_start == prop_end
+            && !window_text
+                .trim_start_matches([' ', '\t', '\u{feff}'])
+                .starts_with("---"))
+    {
         return None;
     }
-    if b1 < main && !ends_with_blank_line(window_text.as_bytes()) {
+    if !at_eof && !ends_with_blank_line(window_text.as_bytes()) {
         return None;
     }
     if b0 > 0
@@ -267,11 +316,11 @@ fn plan_local(
     {
         return None;
     }
-    if !editing_closed_fence && has_global_or_fence_syntax(&window_text) {
+    if !editing_closed_block && has_global_or_fence_syntax(&window_text) {
         return None;
     }
     if doc.has_link_defs
-        && ((!editing_closed_fence && window_text.contains('['))
+        && ((!editing_closed_block && window_text.contains('['))
             || doc
                 .link_def_ranges
                 .iter()
@@ -303,8 +352,25 @@ fn plan_local(
         {
             return None;
         }
+    } else if editing_closed_math {
+        if local.blocks.len() != 1
+            || !matches!(local.blocks.first(), Some(Block::Math(..)))
+            || !local
+                .ranges
+                .first()
+                .and_then(|r| window_text.get(r.clone()))
+                .is_some_and(super::transient::is_closed_math_block)
+        {
+            return None;
+        }
     } else if local.blocks.iter().any(block_may_affect_boundary) {
         return None;
+    }
+    if !at_eof {
+        let local_last_end = old_start + local.ranges.last().map_or(0, |r| r.end);
+        if local_last_end > new_end {
+            return None;
+        }
     }
     if b1 < main {
         let local_last_end = old_start + local.ranges.last().map_or(0, |r| r.end);
@@ -326,6 +392,11 @@ fn plan_local(
             {
                 return None;
             }
+        }
+    } else if !at_eof {
+        let probe_end = new_len.min(new_end.saturating_add(4));
+        if slice(new_end..probe_end).starts_with([' ', '\t']) {
+            return None;
         }
     }
     if doc.has_toc && local.blocks.iter().any(|b| matches!(b, Block::Heading(..))) {
@@ -363,7 +434,7 @@ fn plan_local(
         }
         idx
     };
-    let suffix_leaves = if b1 == main {
+    let suffix_leaves = if at_eof {
         doc.leaves.len()
     } else {
         let idx = doc.leaves.partition_point(|l| l.range.start < old_end);
@@ -376,17 +447,21 @@ fn plan_local(
     };
 
     let start_line = line_of_byte(old_start);
-    let old_end_line = if b1 < main {
-        doc.lines[b1]
+    let line_delta = if b1 < main {
+        let old_end_line = doc.lines[b1];
+        let new_end_line = line_of_byte(new_end);
+        new_end_line as isize - old_end_line as isize
+    } else if main < doc.blocks.len() {
+        // `doc.lines[main..]` 记录整篇文档总换行数（`line_of_byte(doc.len)`）。
+        let old_total_lines = doc.lines[main];
+        let new_total_lines = line_of_byte(new_len);
+        new_total_lines as isize - old_total_lines as isize
     } else {
-        doc.lines.last().copied().unwrap_or(0)
+        0
     };
-    let new_end_line = line_of_byte(new_end);
-    let line_delta = new_end_line as isize - old_end_line as isize;
 
-    // 当后继块存在时，校验局部尾块与后继块之间只隔空行（`local_last_end <= new_end`），
-    // 并确保窗口以换行收尾（`new_end == next_start`）。
-    if b1 < main && !window_text.ends_with('\n') {
+    // 当后继块或文末脚注存在时，确保窗口以换行收尾（`new_end == next_start`）。
+    if !at_eof && !window_text.ends_with('\n') {
         return None;
     }
 
@@ -609,9 +684,15 @@ pub fn reparse_list_items_local(
         for item in &mut items[index + 1..] {
             shift_item(item, delta);
         }
+        let main = doc.blank_rows.before_len();
         doc.ranges[block_index].end = shift_byte(doc.ranges[block_index].end, delta);
-        for range in &mut doc.ranges[block_index + 1..] {
+        for range in &mut doc.ranges[block_index + 1..main] {
             *range = shift_range(range, delta);
+        }
+        for range in &mut doc.ranges[main..] {
+            if range.start >= old_edit.end {
+                *range = shift_range(range, delta);
+            }
         }
         for leaf in &mut doc.leaves[leaf_index + 1..] {
             leaf.range = shift_range(&leaf.range, delta);
@@ -751,6 +832,7 @@ pub fn reparse_local_bounded(
     }
 
     // 5. 更新 blank_rows：块数和局部空行段长度不变时直接就地平移 offsets，否则重建紧凑表。
+    let at_eof = old_end == doc.len;
     doc.blank_rows.splice_local(
         &local.blank_rows,
         b0,
@@ -759,6 +841,7 @@ pub fn reparse_local_bounded(
         local_len,
         old_start,
         byte_delta,
+        at_eof,
     );
 
     doc.len = new_len;
@@ -1059,5 +1142,95 @@ mod tests {
         let at = toc_doc.find("正文段落内容").unwrap();
         apply_and_check(toc_doc, at..at, "```rust\n", false);
         apply_and_check(toc_doc, at..at, "[^new]", false);
+    }
+
+    #[test]
+    fn front_matter_without_blank_line_reparses_incrementally_and_guards_hr() {
+        for nl in ["\n", "\r\n"] {
+            let doc = "---\ntitle: Note\n---\n# Heading\n\nBody text.\n".replace('\n', nl);
+            let at = doc.find("Heading").unwrap() + "Heading".len();
+            apply_and_check(&doc, at..at, " updated", true);
+
+            let at_start = doc.find("# Heading").unwrap();
+            apply_and_check(&doc, at_start..at_start, &format!("---{nl}"), false);
+        }
+    }
+
+    #[test]
+    fn footnotes_last_body_block_and_mid_doc_reparses_incrementally() {
+        let trailing = concat!(
+            "---\n",
+            "title: Note\n",
+            "---\n\n",
+            "# Title\n\n",
+            "First[^1].\n\n",
+            "Last paragraph.\n\n",
+            "[^1]: Footnote body.\n",
+        );
+        let at = trailing.find("Last paragraph").unwrap() + "Last paragraph".len();
+        apply_and_check(trailing, at..at, " extended", true);
+        apply_and_check(trailing, at..at, "\n\nSplit tail.", true);
+
+        // 删除包含脚注引用的块必须回退全文解析以重算编号。
+        let ref_start = trailing.find("First[^1].").unwrap();
+        apply_and_check(
+            trailing,
+            ref_start..ref_start + "First[^1].".len(),
+            "",
+            false,
+        );
+
+        // 编辑脚注定义自身必须回退全文解析。
+        let fn_at = trailing.find("Footnote body").unwrap();
+        apply_and_check(trailing, fn_at..fn_at, "edited ", false);
+
+        // 文中脚注定义后的正文与列表修改保持增量且逐字段一致。
+        let mid = concat!(
+            "Intro[^n]\n\n",
+            "[^n]: footnote\n\n",
+            "First\n\n",
+            "- one\n",
+            "- two\n",
+            "- three\n\n",
+            "Last\n",
+        );
+        let last_at = mid.find("Last").unwrap() + "Last".len();
+        apply_and_check(mid, last_at..last_at, " line", true);
+
+        let mut list_doc = parse(mid);
+        let item_at = mid.find("two").unwrap() + "two".len();
+        let mut mid_next = mid.to_owned();
+        mid_next.insert(item_at, 'x');
+        assert!(reparse_list_items_local(
+            &mut list_doc,
+            item_at..item_at,
+            item_at..item_at + 1,
+            mid_next.len(),
+            |r| mid_next[r].to_owned(),
+            64,
+        ));
+        assert_eq!(list_doc, parse(&mid_next));
+    }
+
+    #[test]
+    fn closed_math_blocks_reparse_incrementally_and_fallback_when_broken() {
+        let multiline = "Intro\n\n$$\nx = 1\n$$\n\nAfter.\n";
+        let at = multiline.find("x = 1").unwrap() + "x = 1".len();
+        apply_and_check(multiline, at..at, " + y", true);
+
+        let single = "Intro\n\n$$x = 1$$\n\nAfter.\n";
+        let at = single.find("x = 1").unwrap() + "x = 1".len();
+        apply_and_check(single, at..at, " + y", true);
+
+        let fenced = "Intro\n\n```math\nx = 1\n```\n\nAfter.\n";
+        let at = fenced.find("x = 1").unwrap() + "x = 1".len();
+        apply_and_check(fenced, at..at, " + y", true);
+
+        // 破坏闭合 `$$` 或清空单行公式内容时必须回退全文解析。
+        let close_at = multiline.rfind("$$").unwrap();
+        apply_and_check(multiline, close_at..close_at + 2, "", false);
+
+        let inner_start = single.find("x = 1").unwrap();
+        apply_and_check(single, inner_start..inner_start + "x = 1".len(), "", false);
     }
 }
