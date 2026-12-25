@@ -61,7 +61,7 @@ fn draw_items_inner(
                 continue;
             }
         }
-        match item {
+        match item.unwrapped() {
             Item::Fill {
                 rect,
                 color,

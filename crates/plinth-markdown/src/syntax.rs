@@ -941,12 +941,7 @@ fn math_tex_range(text: &str, full: &Range<usize>) -> Range<usize> {
 
 /// 若单行以有序/无序/任务列表记号开头，返回前缀结束（正文首个字节）在 `line` 中的偏移。
 pub fn list_prefix_end(line: &str) -> Option<usize> {
-    let parsed = super::enter::parse(line);
-    parsed.marker.as_ref().map(|marker| {
-        let bullet_start = parsed.quote.len() + parsed.indent.len();
-        let task_bytes = if marker.task { 4 } else { 0 };
-        (bullet_start + marker.bullet.len() + marker.gap.len() + task_bytes).min(line.len())
-    })
+    crate::list_syntax::parse_list_line(line).map(|p| p.body_start())
 }
 
 #[cfg(test)]

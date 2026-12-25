@@ -29,7 +29,11 @@ pub(super) fn renumber_ordered_lists(
             continue;
         };
         let from = starts[first.start].saturating_sub(2);
-        let to = starts[last.start] + lines[last.start].len() + 2;
+        let last_row = last
+            .end
+            .saturating_sub(1)
+            .min(lines.len().saturating_sub(1));
+        let to = starts[last_row] + lines[last_row].len() + 2;
         if targets.iter().any(|at| (from..=to).contains(at)) {
             for (idx, rows) in list.items.iter().enumerate() {
                 plan.renumber(&lines, rows, (idx + 1) as u64);

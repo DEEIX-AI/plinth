@@ -14,10 +14,11 @@ use plinth_render::{Faux, FontKind, Rect, Stroke};
 
 use super::block::{
     CodeBoxPatch, CodeLineSpan, ListPatch, PatchIndex, TablePatch, fenced_body, first_block_source,
-    list_item_content_hash, raw_shows_list_marker, table_row_content_hash, table_row_images,
+    list_item_content_hash, table_row_content_hash, table_row_images,
 };
 use super::{
-    Cx, Env, Item, LaidBlock, Out, Para, Raw, RawKind, is_fence, rounded_frame, trailing_blank,
+    Cx, Env, Item, LaidBlock, ListItemGeometry, Out, Para, Raw, RawKind, is_fence, rounded_frame,
+    trailing_blank,
 };
 
 /// 把新排出的项中的字符偏移统一加上 `char_offset`。
@@ -291,7 +292,7 @@ impl Cx<'_, '_> {
         let new_code_idx = (code_idx as isize + di) as usize;
         if dy != 0.0 || dc != 0 || ds != 0 {
             for item in &mut laid.items[new_end..new_tail_end] {
-                item.shift_in_place(dy, dc, ds, true);
+                item.shift_in_place(dy, dc, ds);
             }
         }
         if let Some(old_div_idx) = p.divider_item {
@@ -438,73 +439,35 @@ impl Cx<'_, '_> {
         let indent = self.list_indent(start, list_items.len());
         let content_x = indent;
         let room = (width - indent).max(1.0);
-        let inner = Env {
-            depth: env.depth + 1,
-            strike: false,
-            allow_first_line_indent: false,
-            in_list: true,
-            ..env
-        };
         let item = &list_items[k];
         let item_top = p.entries[k].top;
-        let (item_x, item_room) = if item.bare {
-            (0.0, width)
-        } else {
-            (content_x, room)
-        };
 
         let mut item_out = Out::default();
         self.raw = Some(raw.clone());
-        let flow = self.list_item_blocks(
-            &item.blocks,
-            item.task == Some(true),
-            item_x,
-            item_top,
-            item_room,
-            inner,
+        let laid_item = self.layout_list_item(
+            item,
+            k,
+            start,
+            ListItemGeometry {
+                x: 0.0,
+                content_x,
+                marker_edge: content_x,
+                width,
+                room,
+                top: item_top,
+                rtl: false,
+            },
+            env,
             &mut item_out,
         );
-        let consumed = self.raw.as_ref().is_some_and(|r| r.done);
-        if !consumed
+        if !laid_item.consumed_live
             || !item_out.anchors.is_empty()
             || !item_out.scrolls.is_empty()
             || item_out.editing_blank_height > 0.0
         {
             return false;
         }
-        let raw_shows_marker =
-            item.task.is_none() && raw_shows_list_marker(raw, &item.blocks, start.is_some());
-        let baseline = flow.marker_baseline();
-        match (item.task, start) {
-            _ if item.bare || raw_shows_marker => {}
-            (Some(checked), _) => {
-                let rect = self.checkbox_rect(content_x, false, item_top, baseline);
-                item_out.items.push(Item::Check {
-                    rect,
-                    checked,
-                    source: u32::try_from(item.task_source).unwrap_or(u32::MAX),
-                });
-            }
-            (None, Some(start)) => {
-                item_out.items.push(self.ordered_marker_item(
-                    start + k as u64,
-                    content_x,
-                    false,
-                    item_top,
-                    baseline,
-                    env.color,
-                ));
-            }
-            (None, None) => self.bullet(
-                content_x,
-                false,
-                item_top,
-                baseline,
-                env,
-                &mut item_out.items,
-            ),
-        }
-        let new_h = self.item_height(item, flow.height);
+        let new_h = laid_item.height;
 
         let old_entry = &p.entries[k];
         let old_items_range = old_entry.items.start as usize..old_entry.items.end as usize;
@@ -515,7 +478,7 @@ impl Cx<'_, '_> {
         let di = new_items_len as isize - old_items_range.len() as isize;
         let dc = self.chars as isize - old_ch.len() as isize;
         let dtb = self.text.len() as isize - old_tb.len() as isize;
-        let new_live_delta = raw.leaf.end as isize - raw.parsed_end as isize;
+        let new_live_delta = raw.source_delta;
         let ds = (new_live_delta + parsed_delta) - p.live_delta;
 
         offset_item_chars(&mut item_out.items, old_ch.start);
@@ -540,7 +503,7 @@ impl Cx<'_, '_> {
 
         if dy != 0.0 || dc != 0 || ds != 0 {
             for it in &mut laid.items[new_end..] {
-                it.shift_in_place(dy, dc, ds, false);
+                it.shift_in_place(dy, dc, ds);
             }
         }
         laid.commit_patch(
@@ -709,7 +672,7 @@ impl Cx<'_, '_> {
         }
 
         let old_col_right: f32 = p.widths[..=lc].iter().sum();
-        let new_live_delta = raw.leaf.end as isize - raw.parsed_end as isize;
+        let new_live_delta = raw.source_delta;
         let row_top = p.row_entries[lr].top;
         let mut row_items: Vec<Item> = Vec::new();
         let (new_row_h, _) = self.table_row(
@@ -782,7 +745,7 @@ impl Cx<'_, '_> {
                     it.shift_x(col_dx);
                 }
                 if dy != 0.0 || dc != 0 || ds != 0 {
-                    it.shift_in_place(dy, dc, ds, false);
+                    it.shift_in_place(dy, dc, ds);
                 }
             }
         }
@@ -812,7 +775,7 @@ impl Cx<'_, '_> {
         if dy != 0.0 {
             // 行 `lr` 之后的横线（第 `lr` 条起）向下平移 `dy`。
             for div in &mut laid.items[new_lines_start + lr..v_start] {
-                div.shift_in_place(dy, 0, 0, false);
+                div.shift_in_place(dy, 0, 0);
             }
         }
         if dy != 0.0 || widths_changed {

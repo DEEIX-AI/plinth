@@ -1,16 +1,13 @@
 //! Markdown 的写作命令适配器：通过 `plinth_richtext::commands::plan_writing` 统一分发。
 
-use std::ops::Range;
-
 use plinth_richtext::commands::ParagraphKind as Kind;
-pub(super) use plinth_richtext::line_text;
 use plinth_richtext::{WritingCommand, commands};
 
 use super::*;
 
 impl App {
     /// 可编辑的预览中光标在代码块、公式、表格等按原文显示的块里，写作命令不改动它。
-    fn in_raw_block(&mut self) -> bool {
+    pub(super) fn in_raw_block(&mut self) -> bool {
         if !self.markdown_live() {
             return false;
         }
@@ -41,6 +38,9 @@ impl App {
 
     /// 把选中的各行（没有选区时是光标所在的一行）改成 `kind`。
     pub(in crate::app) fn markdown_paragraph(&mut self, kind: Kind) {
+        if self.markdown_live() && self.apply_paragraph_kind_to_block_selection(kind) {
+            return;
+        }
         self.run_writing_command(
             true,
             WritingCommand::ParagraphWithBullet {
@@ -264,25 +264,6 @@ impl App {
             return None;
         }
         Some(commands::selected_lines(rope, doc.selection))
-    }
-
-    /// 把第 `first` 到 `last` 行（不含末行的换行符）换成 `text`，之后选中 `select`（字节偏移）。
-    pub(super) fn replace_lines(
-        &mut self,
-        first: usize,
-        last: usize,
-        text: &str,
-        select: Range<usize>,
-    ) {
-        self.run_writing_command(
-            false,
-            WritingCommand::ReplaceLines {
-                first,
-                last,
-                text,
-                select,
-            },
-        );
     }
 
     fn commit_writing_transaction(&mut self, tx: plinth_core::Transaction) -> bool {

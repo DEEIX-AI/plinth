@@ -505,7 +505,7 @@ fn text_direction_rtl_and_ltr_control_alignment_indent_and_block_mirroring() {
             let bullet_x = l_out
                 .items
                 .iter()
-                .find_map(|i| match i {
+                .find_map(|i| match i.unwrapped() {
                     Item::Fill { rect, .. } => Some(rect.x),
                     _ => None,
                 })
@@ -1148,7 +1148,7 @@ fn m1_list_multilevel_bullets_mono_ordered_and_patch_consistency() {
         assert!(
             out.items
                 .iter()
-                .any(|it| matches!(it, Item::Polygon { .. }))
+                .any(|it| matches!(it.unwrapped(), Item::Polygon { .. }))
         );
     });
 
@@ -1163,7 +1163,7 @@ fn m1_list_multilevel_bullets_mono_ordered_and_patch_consistency() {
     draw_typeset(&(), 0.0, &style, |cx, env| {
         let mut laid = cx.layout_block(&md_long.blocks[0], 400.0, env, Some(&original));
         assert!(laid.items().iter().any(|it| matches!(
-            it,
+            it.unwrapped(),
             Item::Text { text, font: FontKind::Mono, span: None, x, .. } if text.as_ref() == "01." && *x >= 0.0
         )));
         assert!(cx.patch_block(
@@ -1175,7 +1175,7 @@ fn m1_list_multilevel_bullets_mono_ordered_and_patch_consistency() {
             Some(&edited)
         ));
         assert!(laid.items().iter().any(|it| matches!(
-            it,
+            it.unwrapped(),
             Item::Text { text, font: FontKind::Mono, span: None, x, .. } if text.as_ref() == "01." && *x >= 0.0
         )));
         assert!(laid.text.contains("edit 1"));
@@ -1276,7 +1276,7 @@ fn m1_mermaid_custom_palette_and_math_box() {
 
         let mut pie_out = Out::default();
         cx.block(&doc.blocks[0], 0.0, 0.0, 480.0, env, &mut pie_out);
-        assert!(pie_out.items.iter().any(|it| match it {
+        assert!(pie_out.items.iter().any(|it| match it.unwrapped() {
             Item::Polygon { color, .. } | Item::Fill { color, .. } => *color == custom_a,
             _ => false,
         }));
@@ -1291,6 +1291,189 @@ fn m1_mermaid_custom_palette_and_math_box() {
             it,
             Item::Text { color, .. } if *color == Color::hex(0x0969da)
         )));
+    });
+}
+
+#[test]
+fn huge_task_list_live_edit_and_patch_keep_checkbox_and_marker_sources_aligned() {
+    let src: String = (1..=70).map(|i| format!("- [ ] item {i}\n")).collect();
+    let md = plinth_markdown::parse(&src);
+    let Block::List(_, items) = &md.blocks[0] else {
+        panic!("expected list block");
+    };
+    let orig_item1_task = items[1].task_source as u32;
+
+    let check_sources = |laid: &LaidBlock| -> Vec<u32> {
+        laid.items()
+            .iter()
+            .filter_map(|it| match it {
+                Item::Check { source, .. } => Some(*source),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // 1. 初始实时编辑：第 0 项插入 +5 字节（解析尚未追平），第 1 项勾选框立即同步平移 +5。
+    let edit5_src = src.replacen("item 1\n", "item 112345\n", 1);
+    let mut raw5 = Raw::new(Arc::from(edit5_src.as_str()), 6..17, 12, 17, false, None);
+    raw5.hide_syntax = true;
+    // 2. 同解析结果上继续增 +3 字节（总 +8）。
+    let edit8_src = src.replacen("item 1\n", "item 112345678\n", 1);
+    let mut raw8 = Raw::new(Arc::from(edit8_src.as_str()), 6..20, 12, 20, false, None);
+    raw8.hide_syntax = true;
+    // 3. 后台重解析完成（same_parsed = false，leaf.end == parsed_end）。
+    let md8 = plinth_markdown::parse(&edit8_src);
+    let mut raw8_synced = Raw::new(Arc::from(edit8_src.as_str()), 6..20, 20, 20, false, None);
+    raw8_synced.hide_syntax = true;
+    // 4. 再删 -2 字节（总 +6）。
+    let edit6_src = src.replacen("item 1\n", "item 1123456\n", 1);
+    let mut raw6 = Raw::new(Arc::from(edit6_src.as_str()), 6..18, 20, 18, false, None);
+    raw6.hide_syntax = true;
+
+    let style = plinth_theme::TypesetStyle::BUILTIN;
+    draw_typeset(&(), 0.0, &style, |cx, env| {
+        let mut laid = cx.layout_block(&md.blocks[0], 400.0, env, Some(&raw5));
+        assert_eq!(check_sources(&laid)[1], orig_item1_task + 5);
+
+        assert!(cx.patch_block(&mut laid, &md.blocks[0], true, 400.0, env, Some(&raw8)));
+        assert_eq!(check_sources(&laid)[1], orig_item1_task + 8);
+
+        assert!(cx.patch_block(
+            &mut laid,
+            &md8.blocks[0],
+            false,
+            400.0,
+            env,
+            Some(&raw8_synced)
+        ));
+        assert_eq!(check_sources(&laid)[1], orig_item1_task + 8);
+
+        assert!(cx.patch_block(&mut laid, &md8.blocks[0], true, 400.0, env, Some(&raw6)));
+        assert_eq!(check_sources(&laid)[1], orig_item1_task + 6);
+    });
+}
+
+#[test]
+fn list_bullets_and_ordered_markers_carry_source_ownership() {
+    let bullet_md = plinth_markdown::parse("- a\n  - b\n    - c\n");
+    let ordered_md = plinth_markdown::parse("1. a\n2. b\n");
+    let style = plinth_theme::TypesetStyle::BUILTIN;
+
+    draw_typeset(&(), 0.0, &style, |cx, env| {
+        let mut b_out = Out::default();
+        cx.block(&bullet_md.blocks[0], 0.0, 0.0, 400.0, env, &mut b_out);
+        let mut b_sources: Vec<usize> = b_out
+            .items
+            .iter()
+            .filter_map(|it| {
+                matches!(it, Item::Marker { .. })
+                    .then(|| it.source_offset())
+                    .flatten()
+            })
+            .collect();
+        b_sources.sort_unstable();
+        b_sources.dedup();
+        assert_eq!(b_sources, vec![0, 6, 14]);
+
+        let mut o_out = Out::default();
+        cx.block(&ordered_md.blocks[0], 0.0, 0.0, 400.0, env, &mut o_out);
+        let o_markers: Vec<_> = o_out
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Marker { source, inner } => Some((*source, inner.as_ref())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(o_markers.len(), 2);
+        assert_eq!(o_markers[0].0, 0);
+        assert_eq!(o_markers[1].0, 5);
+
+        let mut shifted = o_out
+            .items
+            .iter()
+            .find(|it| matches!(it, Item::Marker { .. }))
+            .unwrap()
+            .clone();
+        shifted.shift_source(4);
+        assert_eq!(shifted.source_offset(), Some(4));
+        shifted.shift_in_place(0.0, 0, 3);
+        assert_eq!(shifted.source_offset(), Some(7));
+    });
+}
+
+#[test]
+fn source_drawer_preview_unwraps_markers_and_patch_list_uses_source_delta() {
+    let src = "> [!NOTE]\n> - item\n";
+    let md = plinth_markdown::parse(src);
+    let style = plinth_theme::TypesetStyle::BUILTIN;
+    draw_typeset(&(), 0.0, &style, |cx, env| {
+        cx.drawer = Some(crate::SourceDrawerInput {
+            block_text: Arc::from(src),
+            rel_range: 0..src.len(),
+            kind: SourceBlockKind::Callout,
+            layout: crate::SourceDrawerLayout::Stacked,
+            mermaid_toggle_id: None,
+            fallback_mermaid: None,
+            parse_options: plinth_markdown::ParseOptions::default(),
+        });
+        let mut out = Out::default();
+        cx.layout_with_source_drawer(&md.blocks[0], 400.0, env, &mut out);
+        assert!(
+            out.items
+                .iter()
+                .all(|it| !matches!(it, Item::Marker { .. })),
+            "source drawer preview must unwrap Item::Marker"
+        );
+    });
+
+    // patch_list uses raw.source_delta even when different from leaf.end - parsed_end.
+    let list_src = (0..crate::block::HUGE_LIST_ITEMS)
+        .map(|i| format!("- [ ] item {i}\n"))
+        .collect::<String>();
+    let list_md = plinth_markdown::parse(&list_src);
+    let orig_1 = list_src.find("- [ ] item 1\n").unwrap() + 2;
+    let first_end = list_src.find('\n').unwrap();
+    let edited = list_src.replacen("item 0\n", "item 0x\n", 1);
+    let mut raw = Raw::new(
+        Arc::from(edited.as_str()),
+        6..(first_end + 1),
+        first_end,
+        first_end + 1,
+        false,
+        None,
+    );
+    raw.hide_syntax = true;
+    let mut raw_custom = Raw::new(
+        Arc::from(edited.as_str()),
+        6..(first_end + 1),
+        first_end,
+        first_end + 1,
+        false,
+        None,
+    );
+    raw_custom.hide_syntax = true;
+    raw_custom.source_delta = 5;
+    draw_typeset(&(), 0.0, &style, |cx, env| {
+        let mut laid = cx.layout_block(&list_md.blocks[0], 400.0, env, Some(&raw));
+        assert!(cx.patch_block(
+            &mut laid,
+            &list_md.blocks[0],
+            true,
+            400.0,
+            env,
+            Some(&raw_custom)
+        ));
+        let item1_src = laid
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Check { source, .. } => Some(*source as usize),
+                _ => None,
+            })
+            .nth(1)
+            .unwrap();
+        assert_eq!(item1_src, orig_1 + 5);
     });
 }
 

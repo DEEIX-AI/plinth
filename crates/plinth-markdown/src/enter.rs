@@ -74,89 +74,52 @@ impl Marker<'_> {
         self.bullet.len() > 1
     }
 
+    /// 返回同一层的记号（序号不变，任务框为未勾选状态）。
+    fn same(&self) -> String {
+        let task = if self.task { "[ ] " } else { "" };
+        format!("{}{}{task}", self.bullet, self.gap)
+    }
+
     /// 有序列表项的序号；无序列表项为 `None`。
     fn number(&self) -> Option<u64> {
         self.bullet[..self.bullet.len() - 1].parse().ok()
     }
 
     /// 任务框属于项内正文，计入它会把空行后的续文多缩进四格，变成代码块。
-    fn width(&self) -> usize {
-        self.bullet.len() + self.gap.len()
+    fn width_from(&self, quote_cols: usize, indent_cols: usize, rest_is_empty: bool) -> usize {
+        let start_col = quote_cols + indent_cols;
+        crate::list_syntax::content_column(
+            start_col,
+            self.bullet.len(),
+            self.gap,
+            !self.task && rest_is_empty,
+        ) - start_col
     }
 }
+
+pub use crate::list_syntax::{advance_column, indent_columns};
 
 /// 解析一行开头的块标记；不是列表项时 `marker` 为 `None`，`rest` 是第一个非缩进字符之后的
 /// 全部内容。
 pub(super) fn parse(line: &str) -> Prefix<'_> {
-    let bytes = line.as_bytes();
-    let mut at = 0;
-    // 引用：支持普通顶层缩进与列表项内缩进（含 `\t` 与 4+ 空格）之后紧跟的 `>`，`>` 后面的一个空格算在标记里。
-    loop {
-        let ws = bytes[at..]
-            .iter()
-            .take_while(|&&b| b == b' ' || b == b'\t')
-            .count();
-        if bytes.get(at + ws) != Some(&b'>') {
-            break;
-        }
-        at += ws + 1;
-        if matches!(bytes.get(at), Some(b' ' | b'\t')) {
-            at += 1;
-        }
-    }
-    let quote = &line[..at];
-    let indent_len = bytes[at..]
-        .iter()
-        .take_while(|&&b| b == b' ' || b == b'\t')
-        .count();
-    let indent = &line[at..at + indent_len];
-    let body = &line[at + indent_len..];
-    let digits = body.bytes().take_while(u8::is_ascii_digit).count();
-    let bullet_len = match body.as_bytes().first() {
-        Some(b'-' | b'*' | b'+') => 1,
-        Some(b'0'..=b'9')
-            if digits <= 9 && matches!(body.as_bytes().get(digits), Some(b'.' | b')')) =>
-        {
-            digits + 1
-        }
-        _ => 0,
-    };
-    let gap_len = body.as_bytes()[bullet_len..]
-        .iter()
-        .take_while(|&&b| b == b' ' || b == b'\t')
-        .count();
-    if bullet_len == 0 || gap_len == 0 {
+    if let Some(parsed) = crate::list_syntax::parse_list_line(line) {
         return Prefix {
-            quote,
-            rest: &line[at..],
-            ..Default::default()
+            quote: parsed.quote,
+            indent: parsed.indent,
+            marker: Some(Marker {
+                bullet: parsed.bullet,
+                gap: parsed.gap,
+                task: parsed.task.is_some(),
+                checked: parsed.task.is_some_and(|t| t.checked),
+            }),
+            rest: parsed.rest,
         };
     }
-    let after = &body[bullet_len + gap_len..];
-    let task = ["[ ] ", "[x] ", "[X] "]
-        .iter()
-        .any(|t| after.starts_with(t))
-        || ["[ ]", "[x]", "[X]"].contains(&after);
-    let checked = task
-        && after
-            .as_bytes()
-            .get(1)
-            .is_some_and(|b| b.eq_ignore_ascii_case(&b'x'));
-    let rest = if task {
-        after.get(4..).unwrap_or("")
-    } else {
-        after
-    };
+    let (quote, _) = crate::list_syntax::parse_quote_prefix(line);
     Prefix {
         quote,
-        indent,
-        marker: Some(Marker {
-            bullet: &body[..bullet_len],
-            gap: &body[bullet_len..bullet_len + gap_len],
-            task,
-            checked,
-        }),
-        rest,
+        rest: &line[quote.len()..],
+        ..Default::default()
     }
 }
 
@@ -185,21 +148,8 @@ pub enum NextLine {
     Block,
 }
 
-/// 按 `CommonMark` Tab Stop（4 列对齐）计算缩进前缀的列宽。
-pub fn indent_columns(s: &str) -> usize {
-    s.bytes().fold(0, advance_column)
-}
-
-pub(crate) fn advance_column(col: usize, b: u8) -> usize {
-    if b == b'\t' {
-        col + 4 - col % 4
-    } else {
-        col + 1
-    }
-}
-
 fn parse_fence_line(line: &str) -> Option<(char, usize, bool)> {
-    let body = line.trim_start_matches([' ', '\t', '>']).trim_end();
+    let body = line.trim_start_matches([' ', '\t']).trim_end();
     let ch = body.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let len = body.bytes().take_while(|&b| b == ch as u8).count();
     if len < 3 {
@@ -212,41 +162,196 @@ fn parse_fence_line(line: &str) -> Option<(char, usize, bool)> {
     Some((ch, len, !rest.trim().is_empty()))
 }
 
-/// 收集上方至多 `LOOKBACK` 行中位于围栏代码块之外且引用层数匹配的列表前缀（按从近到远排列）。
+enum AboveLine<'a> {
+    Normal(&'a str),
+    Fence {
+        quote_depth: usize,
+        indent_cols: usize,
+        raw_line: &'a str,
+    },
+}
+
+/// 收集上方至多 `LOOKBACK` 行中位于当前列表结构边界内、围栏代码块之外且引用层数匹配的
+/// 列表前缀（按从近到远排列）。遇到段落、标题、分隔线、同级围栏等块边界时会停止收集。
 fn active_above_items<'a>(
     above: impl Iterator<Item = &'a str>,
     target_quote_depth: usize,
 ) -> Vec<(Prefix<'a>, usize)> {
     let raw: Vec<&str> = above.take(LOOKBACK).collect();
-    let mut fence: Option<(char, usize)> = None;
-    let mut active = Vec::with_capacity(raw.len());
+    let mut fence: Option<(char, usize, usize, usize, usize)> = None;
+    let mut container_stack: Vec<(usize, usize)> = Vec::new();
+    let mut tagged = Vec::with_capacity(raw.len());
     for &line in raw.iter().rev() {
-        if let Some((open_ch, open_len)) = fence {
-            if let Some((c, len, has_info)) = parse_fence_line(line)
-                && c == open_ch
-                && len >= open_len
-                && !has_info
-            {
-                fence = None;
+        let (q_str, q_depth) = crate::list_syntax::parse_quote_prefix(line);
+        let q_cols = indent_columns(q_str);
+        let after_q = &line[q_str.len()..];
+        let trimmed = after_q.trim_start_matches([' ', '\t']);
+        let f_indent =
+            crate::list_syntax::advance_columns(q_cols, &after_q[..after_q.len() - trimmed.len()])
+                .saturating_sub(q_cols);
+        if let Some((open_ch, open_len, open_q, open_owner_col, open_indent_cols)) = fence {
+            if let Some(after_oq) = crate::list_syntax::strip_n_quotes(line, open_q) {
+                let oq_head = &line[..line.len() - after_oq.len()];
+                let oq_cols = indent_columns(oq_head);
+                let oq_trimmed = after_oq.trim_start_matches([' ', '\t']);
+                let oq_indent = crate::list_syntax::advance_columns(
+                    oq_cols,
+                    &after_oq[..after_oq.len() - oq_trimmed.len()],
+                )
+                .saturating_sub(oq_cols);
+                if oq_trimmed.is_empty() || oq_indent >= open_owner_col {
+                    tagged.push(AboveLine::Fence {
+                        quote_depth: open_q,
+                        indent_cols: open_indent_cols,
+                        raw_line: line,
+                    });
+                    if q_depth == open_q
+                        && oq_indent.saturating_sub(open_owner_col) <= 3
+                        && let Some((c, len, has_info)) = parse_fence_line(oq_trimmed)
+                        && c == open_ch
+                        && len >= open_len
+                        && !has_info
+                    {
+                        fence = None;
+                    }
+                    continue;
+                }
             }
+            fence = None;
+        }
+        if !trimmed.is_empty() {
+            while let Some(&(top_q, top_col)) = container_stack.last() {
+                let Some(after_top) = crate::list_syntax::strip_n_quotes(line, top_q) else {
+                    container_stack.pop();
+                    continue;
+                };
+                let tq_head = &line[..line.len() - after_top.len()];
+                let tq_cols = indent_columns(tq_head);
+                let top_trimmed = after_top.trim_start_matches([' ', '\t']);
+                let top_indent = crate::list_syntax::advance_columns(
+                    tq_cols,
+                    &after_top[..after_top.len() - top_trimmed.len()],
+                )
+                .saturating_sub(tq_cols);
+                if top_indent < top_col {
+                    container_stack.pop();
+                } else {
+                    break;
+                }
+            }
+        }
+        let active_owner_col = container_stack
+            .last()
+            .filter(|&&(cq, _)| cq == q_depth)
+            .map_or(0, |&(_, cc)| cc);
+        if f_indent.saturating_sub(active_owner_col) <= 3
+            && let Some((c, len, _)) = parse_fence_line(after_q)
+        {
+            fence = Some((c, len, q_depth, active_owner_col, f_indent));
+            tagged.push(AboveLine::Fence {
+                quote_depth: q_depth,
+                indent_cols: f_indent,
+                raw_line: line,
+            });
             continue;
         }
-        if let Some((c, len, _)) = parse_fence_line(line) {
-            fence = Some((c, len));
-            continue;
+        if let Some(pl) = crate::list_syntax::parse_list_line(line) {
+            let c_col = pl.content_col();
+            container_stack.push((pl.quote_depth, c_col));
+            if pl.task.is_none() {
+                let rest_trimmed = pl.rest.trim_start_matches([' ', '\t']);
+                let rest_cols = indent_columns(&pl.rest[..pl.rest.len() - rest_trimmed.len()]);
+                if rest_cols <= 3
+                    && let Some((c, len, _)) = parse_fence_line(rest_trimmed)
+                {
+                    fence = Some((c, len, pl.quote_depth, c_col, c_col));
+                }
+            }
         }
-        active.push(line);
+        tagged.push(AboveLine::Normal(line));
     }
-    active
-        .into_iter()
-        .rev()
-        .map(parse)
-        .filter(|q| q.marker.is_some() && depth(q.quote) == target_quote_depth)
-        .map(|q| {
-            let cols = indent_columns(q.indent);
-            (q, cols)
-        })
-        .collect()
+
+    let mut out = Vec::new();
+    let mut max_allowed_content_col = usize::MAX;
+    for entry in tagged.into_iter().rev() {
+        match entry {
+            AboveLine::Fence {
+                quote_depth,
+                indent_cols,
+                raw_line,
+            } => {
+                if quote_depth < target_quote_depth {
+                    break;
+                }
+                if quote_depth == target_quote_depth {
+                    max_allowed_content_col = max_allowed_content_col.min(indent_cols);
+                    if max_allowed_content_col < 2 {
+                        break;
+                    }
+                } else {
+                    let Some(after_target) =
+                        crate::list_syntax::strip_n_quotes(raw_line, target_quote_depth)
+                    else {
+                        break;
+                    };
+                    let tq_cols = indent_columns(&raw_line[..raw_line.len() - after_target.len()]);
+                    let trimmed = after_target.trim_start_matches([' ', '\t']);
+                    let cols = crate::list_syntax::advance_columns(
+                        tq_cols,
+                        &after_target[..after_target.len() - trimmed.len()],
+                    )
+                    .saturating_sub(tq_cols);
+                    max_allowed_content_col = max_allowed_content_col.min(cols);
+                    if max_allowed_content_col < 2 {
+                        break;
+                    }
+                }
+            }
+            AboveLine::Normal(line) => {
+                let Some(after_target) =
+                    crate::list_syntax::strip_n_quotes(line, target_quote_depth)
+                else {
+                    break;
+                };
+                if after_target.trim().is_empty() {
+                    continue;
+                }
+                let tq_cols = indent_columns(&line[..line.len() - after_target.len()]);
+                let trimmed = after_target.trim_start_matches([' ', '\t']);
+                let line_cols = crate::list_syntax::advance_columns(
+                    tq_cols,
+                    &after_target[..after_target.len() - trimmed.len()],
+                )
+                .saturating_sub(tq_cols);
+                if trimmed.starts_with('>') {
+                    max_allowed_content_col = max_allowed_content_col.min(line_cols);
+                    if max_allowed_content_col < 2 {
+                        break;
+                    }
+                    continue;
+                }
+                let q = parse(line);
+                if let Some(m) = &q.marker
+                    && depth(q.quote) == target_quote_depth
+                {
+                    let q_quote_cols = indent_columns(q.quote);
+                    let q_cols = crate::list_syntax::advance_columns(q_quote_cols, q.indent)
+                        .saturating_sub(q_quote_cols);
+                    let q_content_col =
+                        q_cols + m.width_from(q_quote_cols, q_cols, q.rest.trim().is_empty());
+                    if q_content_col <= max_allowed_content_col {
+                        out.push((q, q_cols));
+                    }
+                } else {
+                    max_allowed_content_col = max_allowed_content_col.min(line_cols);
+                    if max_allowed_content_col < 2 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// 回车后所在的结构。退出到正文和继续输入可以产生相同的换行文本。
@@ -276,7 +381,7 @@ pub struct Plan {
     /// 光标两侧的主编辑。
     pub edit: Edit,
     /// 插入在光标右侧的分隔符。
-    pub trailing: &'static str,
+    pub trailing: std::borrow::Cow<'static, str>,
     /// 主编辑完成后的结构变化。
     pub action: Action,
 }
@@ -286,7 +391,7 @@ impl Plan {
     pub fn new(edit: Edit, action: Action) -> Self {
         Self {
             edit,
-            trailing: "",
+            trailing: std::borrow::Cow::Borrowed(""),
             action,
         }
     }
@@ -303,7 +408,7 @@ pub fn enter<'a>(
     after: &str,
     next: NextLine,
     above: impl Iterator<Item = &'a str>,
-) -> (Edit, &'static str) {
+) -> (Edit, std::borrow::Cow<'static, str>) {
     let plan = plan(before, after, next, above);
     (plan.edit, plan.trailing)
 }
@@ -339,25 +444,43 @@ pub fn plan<'a>(
                     "{}{}{}",
                     p.quote,
                     q.indent,
-                    q.marker.as_ref().map_or_else(|| m.next(), Marker::next)
+                    q.marker.as_ref().map_or_else(|| m.same(), Marker::next)
                 ),
-                None => format!("{}{}", p.quote, m.next()),
+                None => format!("{}{}", p.quote, m.same()),
             };
             (replace_line(text), Action::Outdent)
         }
         // 空的顶层项且位于列表中间（下方紧跟另一个块/列表项）：上下各留 1 个分隔空行，
         // 光标落在中间独立空段上，直接打字即可干净拆开两段列表；
-        // 若位于文首（上方无非空行），不额外插入无意义的文首空行。
-        Some(_) if empty && p.quote.is_empty() && matches!(next, NextLine::Block) => {
-            let lead = if above.next().is_some_and(|l| !l.trim().is_empty()) {
-                "\n"
+        // 若位于文首或引用首行（上方无非空内容），不额外插入无意义的首空行。
+        Some(_) if empty && matches!(next, NextLine::Block) => {
+            if p.quote.is_empty() {
+                let lead = if above.next().is_some_and(|l| !l.trim().is_empty()) {
+                    "\n"
+                } else {
+                    ""
+                };
+                return Plan {
+                    edit: replace_line(lead.to_owned()),
+                    trailing: std::borrow::Cow::Borrowed("\n"),
+                    action: Action::ExitBlock,
+                };
+            }
+            let q_blank = p.quote.trim_end();
+            let q_depth = depth(p.quote);
+            let above_has_content = above.next().is_some_and(|l| {
+                crate::list_syntax::strip_n_quotes(l, q_depth)
+                    .is_some_and(|rest| !rest.trim().is_empty())
+            });
+            let lead = if above_has_content {
+                format!("{q_blank}\n{}", p.quote)
             } else {
-                ""
+                p.quote.to_owned()
             };
             return Plan {
-                edit: replace_line(lead.to_owned()),
-                trailing: "\n",
-                action: Action::ExitBlock,
+                edit: replace_line(lead),
+                trailing: std::borrow::Cow::Owned(format!("\n{q_blank}")),
+                action: Action::ContinueBlock,
             };
         }
         // 空的项：结束列表，另起一段。
@@ -423,7 +546,7 @@ pub fn plan<'a>(
             };
             return Plan {
                 edit,
-                trailing,
+                trailing: std::borrow::Cow::Borrowed(trailing),
                 action,
             };
         }
@@ -481,7 +604,12 @@ pub fn is_child_item(parent: &str, child: &str) -> bool {
     let next = parse(child);
     next.marker.is_some()
         && depth(next.quote) == depth(prefix.quote)
-        && continuation_lines(parent, &prefix, marker, std::iter::once(child)) == 1
+        && continuation_lines(
+            &prefix,
+            marker,
+            prefix.rest.trim().is_empty(),
+            std::iter::once(child),
+        ) == 1
 }
 
 /// Count the remaining lines of the parent before moving an empty item to its level.
@@ -503,18 +631,19 @@ pub fn outdent_continuation_lines<S: AsRef<str>>(
     {
         return 0;
     }
-    continuation_lines(replacement, &target, marker, below)
+    continuation_lines(&target, marker, false, below)
 }
 
 fn continuation_lines<S: AsRef<str>>(
-    line: &str,
     parent: &Prefix<'_>,
     marker: &Marker<'_>,
+    empty_after_gap: bool,
     below: impl Iterator<Item = S>,
 ) -> usize {
-    let marker_end =
-        parent.quote.len() + parent.indent.len() + marker.bullet.len() + marker.gap.len();
-    let required = indent_columns(&line[parent.quote.len()..marker_end]);
+    let quote_cols = indent_columns(parent.quote);
+    let p_cols =
+        crate::list_syntax::advance_columns(quote_cols, parent.indent).saturating_sub(quote_cols);
+    let required = p_cols + marker.width_from(quote_cols, p_cols, empty_after_gap);
     let quote_depth = depth(parent.quote);
     let mut last = 0;
     for (index, line) in below.enumerate() {
@@ -522,18 +651,19 @@ fn continuation_lines<S: AsRef<str>>(
         let body = if quote_depth == 0 {
             line
         } else {
-            let quote = parse(line).quote;
-            let Some((end, _)) = quote.match_indices('>').nth(quote_depth - 1) else {
+            let Some(body) = crate::list_syntax::strip_n_quotes(line, quote_depth) else {
                 break;
             };
-            let body = &line[end + 1..];
-            body.strip_prefix([' ', '\t']).unwrap_or(body)
+            body
         };
         if body.trim().is_empty() {
             continue;
         }
+        let bq_cols = indent_columns(&line[..line.len() - body.len()]);
         let indent = body.len() - body.trim_start_matches([' ', '\t']).len();
-        if indent_columns(&body[..indent]) < required {
+        let body_cols =
+            crate::list_syntax::advance_columns(bq_cols, &body[..indent]).saturating_sub(bq_cols);
+        if body_cols < required {
             break;
         }
         last = index + 1;
@@ -601,8 +731,9 @@ pub fn task(before: &str, after: &str) -> Option<Edit> {
     let (checked, close) = match (body, closer) {
         ("[]" | "[ ]" | "【】" | "【 】", _) => (false, 0),
         ("[x]" | "[X]", _) => (true, 0),
-        ("[" | "【", Some(c)) => (false, c.len_utf8()),
-        ("[x" | "[X", Some(c)) => (true, c.len_utf8()),
+        ("[", Some(']')) => (false, 1),
+        ("【", Some('】')) => (false, '】'.len_utf8()),
+        ("[x" | "[X", Some(']')) => (true, 1),
         _ => return None,
     };
     // 其后紧跟 `(`、`[`、`:` 时是链接或链接定义，不是任务框。
@@ -722,7 +853,9 @@ pub fn shift<'a>(
 ) -> Option<(std::ops::Range<usize>, String)> {
     let p = parse(line);
     let marker = p.marker.as_ref()?;
-    let p_cols = indent_columns(p.indent);
+    let quote_cols = indent_columns(p.quote);
+    let p_cols =
+        crate::list_syntax::advance_columns(quote_cols, p.indent).saturating_sub(quote_cols);
     let items = active_above_items(above, depth(p.quote));
     let (indent, number) = if outdent {
         // 上一层：向上找到的第一个缩进更少的项，移动后接在它之后。
@@ -738,8 +871,10 @@ pub fn shift<'a>(
         match items.iter().find(|(_, cols)| *cols <= p_cols) {
             Some((q, q_cols)) if *q_cols == p_cols => {
                 let m = q.marker.as_ref()?;
-                let indent = format!("{}{}", q.indent, " ".repeat(m.bullet.len() + m.gap.len()));
-                let target_cols = q_cols + m.bullet.len() + m.gap.len();
+                let m_width =
+                    m.width_from(indent_columns(q.quote), *q_cols, q.rest.trim().is_empty());
+                let indent = format!("{}{}", q.indent, " ".repeat(m_width));
+                let target_cols = q_cols + m_width;
                 // 新的一层里已有的上一项：在上一层的那一项之下、缩进列宽相同的项。
                 let sibling = items
                     .iter()
@@ -804,7 +939,11 @@ pub fn hard_break(before: &str) -> Edit {
 /// 缩进到列表项内容的起点；用于正文续行和围栏闭合。
 pub(super) fn list_continuation(p: &Prefix<'_>) -> String {
     p.marker.as_ref().map_or_else(String::new, |m| {
-        format!("{}{}", p.indent, " ".repeat(m.width()))
+        let quote_cols = indent_columns(p.quote);
+        let p_cols =
+            crate::list_syntax::advance_columns(quote_cols, p.indent).saturating_sub(quote_cols);
+        let m_width = m.width_from(quote_cols, p_cols, p.rest.trim().is_empty());
+        format!("{}{}", p.indent, " ".repeat(m_width))
     })
 }
 

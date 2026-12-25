@@ -6,7 +6,10 @@
 use std::cmp::Reverse;
 use std::ops::Range;
 
-use super::{Block, Markdown, enter::indent_columns as indent_cols};
+use super::{
+    Block, Markdown,
+    list_syntax::{ListMarkerKind, indent_columns as indent_cols, parse_list_line_no_quote},
+};
 
 mod numbering;
 use numbering::renumber_ordered_lists;
@@ -25,6 +28,13 @@ pub enum ListMarker {
     Task {
         /// Leading bullet character (`-`, `*`, or `+`).
         bullet: char,
+        /// Whether the checkbox is currently checked (`[x]`).
+        checked: bool,
+    },
+    /// Ordered task item (e.g. `1. [x]`) with delimiter (`.` or `)`) and check state.
+    OrderedTask {
+        /// Delimiter character (`.` or `)`).
+        delimiter: char,
         /// Whether the checkbox is currently checked (`[x]`).
         checked: bool,
     },
@@ -532,29 +542,66 @@ fn scan_list_items(source: &str, block_index: usize, span: Range<usize>) -> Vec<
         return Vec::new();
     }
 
-    let mut markers: Vec<(usize, usize, ListMarker)> = Vec::new();
-    let mut fence: Option<(char, usize)> = None;
+    let mut markers: Vec<(usize, usize, usize, ListMarker)> = Vec::new();
+    let mut fence: Option<(char, usize, usize)> = None;
+    let mut container_stack: Vec<usize> = Vec::new();
     for (idx, line) in lines.iter().enumerate() {
-        if let Some((fch, flen)) = fence {
-            let trimmed = line.text.trim();
-            if trimmed.starts_with(fch)
-                && trimmed.bytes().take_while(|&b| b == fch as u8).count() >= flen
-                && trimmed.trim_start_matches(fch).trim().is_empty()
-            {
-                fence = None;
-            }
-            continue;
-        }
         let body = line.text.trim_start_matches([' ', '\t']);
-        if let Some(fch) = body.chars().next().filter(|&c| c == '`' || c == '~') {
-            let flen = body.bytes().take_while(|&b| b == fch as u8).count();
-            if flen >= 3 && (fch != '`' || !body[flen..].contains('`')) {
-                fence = Some((fch, flen));
+        let line_indent = indent_cols(&line.text[..line.text.len() - body.len()]);
+        if let Some((fch, flen, owner_col)) = fence {
+            if !body.is_empty() && line_indent < owner_col {
+                fence = None;
+            } else {
+                if line_indent.saturating_sub(owner_col) <= 3
+                    && body.starts_with(fch)
+                    && body.bytes().take_while(|&b| b == fch as u8).count() >= flen
+                    && body.trim_start_matches(fch).trim().is_empty()
+                {
+                    fence = None;
+                }
                 continue;
             }
         }
-        if let Some((indent, marker, _)) = parse_list_marker_line(line.text) {
-            markers.push((idx, indent, marker));
+        if !body.is_empty() {
+            while container_stack
+                .last()
+                .is_some_and(|&parent_content_col| line_indent < parent_content_col)
+            {
+                container_stack.pop();
+            }
+        }
+        let active_content_col = container_stack.last().copied().unwrap_or(0);
+        if line_indent.saturating_sub(active_content_col) <= 3
+            && let Some(fch) = body.chars().next().filter(|&c| c == '`' || c == '~')
+        {
+            let flen = body.bytes().take_while(|&b| b == fch as u8).count();
+            if flen >= 3 && (fch != '`' || !body[flen..].contains('`')) {
+                fence = Some((fch, flen, active_content_col));
+                continue;
+            }
+        }
+        if line_indent.saturating_sub(active_content_col) <= 3
+            && let Some((indent, content_col, marker, parsed_rest, is_task)) =
+                parse_list_marker_line_with_rest(line.text)
+        {
+            container_stack.push(content_col);
+            markers.push((idx, indent, content_col, marker));
+            if !is_task {
+                let rest_trimmed = parsed_rest.trim_start_matches([' ', '\t']);
+                let rest_indent =
+                    indent_cols(&parsed_rest[..parsed_rest.len() - rest_trimmed.len()]);
+                if rest_indent <= 3
+                    && let Some(fch) = rest_trimmed
+                        .chars()
+                        .next()
+                        .filter(|&c| c == '`' || c == '~')
+                {
+                    let flen = rest_trimmed.bytes().take_while(|&b| b == fch as u8).count();
+                    if flen >= 3 && (fch != '`' || !rest_trimmed[flen..].contains('`')) {
+                        fence = Some((fch, flen, content_col));
+                    }
+                }
+            }
         }
     }
 
@@ -564,17 +611,20 @@ fn scan_list_items(source: &str, block_index: usize, span: Range<usize>) -> Vec<
 
     let mut stack: Vec<usize> = Vec::new();
     let mut units = Vec::with_capacity(markers.len());
-    for (m_pos, &(line_idx, indent, marker)) in markers.iter().enumerate() {
-        while stack.last().is_some_and(|&top| top >= indent) {
+    for (m_pos, &(line_idx, indent, content_col, marker)) in markers.iter().enumerate() {
+        while stack
+            .last()
+            .is_some_and(|&parent_content_col| indent < parent_content_col)
+        {
             stack.pop();
         }
         let list_depth = stack.len();
-        stack.push(indent);
+        stack.push(content_col);
 
         let next_boundary = markers[m_pos + 1..]
             .iter()
-            .find(|&&(_, other_indent, _)| other_indent <= indent)
-            .map_or(lines.len(), |&(next_line, _, _)| next_line);
+            .find(|&&(_, other_indent, _, _)| other_indent < content_col)
+            .map_or(lines.len(), |&(next_line, _, _, _)| next_line);
         let mut last_line = line_idx;
         for i in (line_idx..next_boundary).rev() {
             if !lines[i].text.trim().is_empty() {
@@ -592,59 +642,50 @@ fn scan_list_items(source: &str, block_index: usize, span: Range<usize>) -> Vec<
     units
 }
 
-pub(super) fn parse_list_marker_line(line: &str) -> Option<(usize, ListMarker, usize)> {
-    let indent_bytes = line.len() - line.trim_start_matches([' ', '\t']).len();
-    let indent = indent_cols(&line[..indent_bytes]);
-    let rest = &line[indent_bytes..];
-    let bytes = rest.as_bytes();
-    if let Some(&b) = bytes.first()
-        && matches!(b, b'-' | b'*' | b'+')
-        && bytes.get(1).is_some_and(|&ws| ws == b' ' || ws == b'\t')
-    {
-        let bullet = b as char;
-        let after_ws = 2;
-        if rest[after_ws..].starts_with("[ ] ") || rest[after_ws..].starts_with("[ ]\t") {
-            return Some((
-                indent,
-                ListMarker::Task {
-                    bullet,
-                    checked: false,
-                },
-                indent_bytes + after_ws + 4,
-            ));
-        }
-        if rest[after_ws..].starts_with("[x] ")
-            || rest[after_ws..].starts_with("[X] ")
-            || rest[after_ws..].starts_with("[x]\t")
-            || rest[after_ws..].starts_with("[X]\t")
-        {
-            return Some((
-                indent,
-                ListMarker::Task {
-                    bullet,
-                    checked: true,
-                },
-                indent_bytes + after_ws + 4,
-            ));
-        }
-        return Some((indent, ListMarker::Bullet(bullet), indent_bytes + after_ws));
-    }
+fn parse_list_marker_line(line: &str) -> Option<(usize, usize, ListMarker, usize)> {
+    let parsed = parse_list_line_no_quote(line)?;
+    let marker = match (parsed.kind, parsed.task) {
+        (ListMarkerKind::Bullet(bullet), Some(task)) => ListMarker::Task {
+            bullet,
+            checked: task.checked,
+        },
+        (ListMarkerKind::Bullet(bullet), None) => ListMarker::Bullet(bullet),
+        (ListMarkerKind::Ordered { delimiter, .. }, Some(task)) => ListMarker::OrderedTask {
+            delimiter,
+            checked: task.checked,
+        },
+        (ListMarkerKind::Ordered { delimiter, .. }, None) => ListMarker::Ordered(delimiter),
+    };
+    Some((
+        parsed.indent_cols,
+        parsed.content_col(),
+        marker,
+        parsed.body_start(),
+    ))
+}
 
-    let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
-    if (1..=9).contains(&digits)
-        && let Some(&delim) = bytes.get(digits)
-        && matches!(delim, b'.' | b')')
-        && bytes
-            .get(digits + 1)
-            .is_some_and(|&ws| ws == b' ' || ws == b'\t')
-    {
-        return Some((
-            indent,
-            ListMarker::Ordered(delim as char),
-            indent_bytes + digits + 2,
-        ));
-    }
-    None
+fn parse_list_marker_line_with_rest(line: &str) -> Option<(usize, usize, ListMarker, &str, bool)> {
+    let parsed = crate::list_syntax::parse_list_line_allow_bare_no_quote(line)?;
+    let is_task = parsed.task.is_some();
+    let marker = match (parsed.kind, parsed.task) {
+        (ListMarkerKind::Bullet(bullet), Some(task)) => ListMarker::Task {
+            bullet,
+            checked: task.checked,
+        },
+        (ListMarkerKind::Bullet(bullet), None) => ListMarker::Bullet(bullet),
+        (ListMarkerKind::Ordered { delimiter, .. }, Some(task)) => ListMarker::OrderedTask {
+            delimiter,
+            checked: task.checked,
+        },
+        (ListMarkerKind::Ordered { delimiter, .. }, None) => ListMarker::Ordered(delimiter),
+    };
+    Some((
+        parsed.indent_cols,
+        parsed.content_col(),
+        marker,
+        parsed.rest,
+        is_task,
+    ))
 }
 
 fn adapt_unit_text(
@@ -656,17 +697,18 @@ fn adapt_unit_text(
     let (prefix, first, delta) = match (src_list, dst_list) {
         (Some((_, src_marker)), Some((dst_indent, dst_marker))) => {
             let first = first_line(chunk).trim_end_matches('\r');
-            let content =
-                parse_list_marker_line(first).map_or(first, |(_, _, start)| &first[start..]);
+            let (content, source_cols) = parse_list_line_no_quote(first).map_or_else(
+                || {
+                    (
+                        first,
+                        indent_cols(
+                            &first[..first.len() - first.trim_start_matches([' ', '\t']).len()],
+                        ),
+                    )
+                },
+                |parsed| (parsed.rest, parsed.content_col()),
+            );
             let marker = format_adapted_marker(src_marker, dst_marker);
-            let source_marker_cols = indent_cols(&first[..first.len() - content.len()]);
-            // A checkbox is part of the paragraph, not the CommonMark container indent.
-            let source_cols = source_marker_cols
-                - if matches!(src_marker, ListMarker::Task { .. }) {
-                    4
-                } else {
-                    0
-                };
             let dest_cols = dst_indent
                 + format_new_marker(dst_marker)
                     .split_once(' ')
@@ -706,6 +748,9 @@ fn adapt_unit_text(
         } else if let Some(rest) = tail.strip_prefix('\n') {
             result.push('\n');
             tail = rest;
+        } else if let Some(rest) = tail.strip_prefix('\r') {
+            result.push('\r');
+            tail = rest;
         } else {
             result.push_str(eol);
         }
@@ -730,19 +775,23 @@ fn format_new_marker(dst: ListMarker) -> String {
         ListMarker::Bullet(c) => format!("{c} "),
         ListMarker::Ordered(d) => format!("1{d} "),
         ListMarker::Task { bullet, .. } => format!("{bullet} [ ] "),
+        ListMarker::OrderedTask { delimiter, .. } => format!("1{delimiter} [ ] "),
     }
 }
 
 fn format_adapted_marker(src: ListMarker, dst: ListMarker) -> String {
     match (src, dst) {
         (
-            ListMarker::Task { checked, .. },
+            ListMarker::Task { checked, .. } | ListMarker::OrderedTask { checked, .. },
             ListMarker::Bullet(b) | ListMarker::Task { bullet: b, .. },
         ) => {
             let check = if checked { 'x' } else { ' ' };
             format!("{b} [{check}] ")
         }
-        (ListMarker::Task { checked, .. }, ListMarker::Ordered(d)) => {
+        (
+            ListMarker::Task { checked, .. } | ListMarker::OrderedTask { checked, .. },
+            ListMarker::Ordered(d) | ListMarker::OrderedTask { delimiter: d, .. },
+        ) => {
             let check = if checked { 'x' } else { ' ' };
             format!("1{d} [{check}] ")
         }
@@ -1184,5 +1233,104 @@ mod tests {
         assert!(!h_child[keys[2].0]);
         assert!(h_child[keys[2].0 + 1]);
         assert!(!h_child[keys[3].0]);
+    }
+
+    #[test]
+    fn ordered_items_indented_below_parent_content_col_stay_siblings() {
+        let doc = "1. first\n  2. second\n     3. nested\n";
+        let parsed = parse(doc);
+        let units = scan_block_units(doc, 0, 0, &parsed.blocks[0], &parsed.ranges[0]);
+        assert_eq!(units.len(), 3);
+        assert_eq!(units[0].list_depth, 0);
+        assert_eq!(units[1].list_depth, 0);
+        assert_eq!(units[2].list_depth, 1);
+        assert_eq!(&doc[units[0].range.clone()], "1. first");
+
+        let direct = "1. first\n   2. nested\n";
+        let parsed = parse(direct);
+        let units = scan_block_units(direct, 0, 0, &parsed.blocks[0], &parsed.ranges[0]);
+        assert_eq!(units.len(), 2);
+        assert_eq!(units[0].list_depth, 0);
+        assert_eq!(units[1].list_depth, 1);
+    }
+
+    #[test]
+    fn scan_list_items_and_adapt_unit_text_handle_review_edge_cases() {
+        // Bare empty markers are kept.
+        let bare = "-\n1.\n";
+        let bare_units = scan_list_items(bare, 0, 0..bare.len());
+        assert_eq!(bare_units.len(), 2);
+
+        // Unclosed fence inside list item closes on dedent to next item.
+        let unclosed = "- a\n  ```\n  code\n- b\n";
+        let unclosed_units = scan_list_items(unclosed, 0, 0..unclosed.len());
+        assert_eq!(unclosed_units.len(), 2);
+
+        // Over-indented closing fence does not close fence; same-line fence protects interior.
+        let same_line = "- ```rust\n  - not item\n      ```\n  - still code\n  ```\n- real\n";
+        let same_line_units = scan_list_items(same_line, 0, 0..same_line.len());
+        assert_eq!(same_line_units.len(), 2);
+
+        // Indented code line inside list item is not parsed as nested item.
+        let indented_code = "- a\n\n      - code\n\n- b\n";
+        let code_units = scan_list_items(indented_code, 0, 0..indented_code.len());
+        assert_eq!(code_units.len(), 2);
+
+        // Bare \r / \r\r\n terminates without looping.
+        let adapted = adapt_unit_text(
+            "- a\r\r\n  - b\r",
+            Some((0, ListMarker::Bullet('-'))),
+            Some((0, ListMarker::Ordered('.'))),
+            "\r\n",
+        );
+        assert!(adapted.starts_with("1. a"));
+    }
+
+    #[test]
+    fn moving_ordered_task_into_task_list_preserves_single_checkbox() {
+        let doc = "- [ ] target\n\n1. [x] done\n";
+        let parsed = parse(doc);
+        let task_units = scan_block_units(doc, 0, 0, &parsed.blocks[0], &parsed.ranges[0]);
+        let ord_units = scan_block_units(doc, 0, 1, &parsed.blocks[1], &parsed.ranges[1]);
+        assert!(matches!(
+            ord_units[0].kind,
+            BlockUnitKind::ListItem {
+                marker: ListMarker::OrderedTask {
+                    delimiter: '.',
+                    checked: true
+                },
+                ..
+            }
+        ));
+        let drop = DropTarget {
+            insert_at: task_units[0].range.end,
+            list_context: Some((
+                0,
+                ListMarker::Task {
+                    bullet: '-',
+                    checked: false,
+                },
+            )),
+        };
+        let (r, rep, _) = plan_move_units(
+            doc,
+            &parsed,
+            std::slice::from_ref(&ord_units[0].range),
+            &drop,
+            false,
+        )
+        .unwrap();
+        let next = apply_plan(doc, r, &rep);
+        assert!(next.contains("- [x] done"), "got: {next:?}");
+        assert!(!next.contains("[ ] [x]"), "duplicate checkbox in: {next:?}");
+    }
+
+    #[test]
+    fn indented_code_backticks_inside_list_do_not_swallow_following_items() {
+        let doc = "- one\n\n      ```\n\n- two\n";
+        let parsed = parse(doc);
+        let units = scan_block_units(doc, 0, 0, &parsed.blocks[0], &parsed.ranges[0]);
+        assert_eq!(units.len(), 2);
+        assert_eq!(&doc[units[1].range.clone()], "- two");
     }
 }

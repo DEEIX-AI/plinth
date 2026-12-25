@@ -324,8 +324,7 @@ impl App {
             .then(|| {
                 let parsed = self.preview.markdown.parsed_for(doc_id)?;
                 let rope = doc.text().rope()?;
-                let source = rope.to_string();
-                blocks::heading_section(&source, parsed, hit.unit.block_index)
+                rope_heading_section(rope, parsed, hit.unit.block_index)
                     .filter(|s| s.block_count > 1)
             })
             .flatten();
@@ -452,11 +451,21 @@ impl App {
             return None;
         }
         let rope = doc.text().rope()?;
-        let source = rope.to_string();
         let hits = &self.preview.markdown.blocks.hits;
         if hits.is_empty() {
             return None;
         }
+        let area = self.preview.markdown.area;
+        let (body_left, body_w) = self
+            .preview
+            .markdown
+            .blocks
+            .body_x
+            .map_or((area.x, area.w), |(l, r)| (l, (r - l).max(1.0)));
+        let list_indent = plinth_typeset::base_list_indent(
+            self.markdown_base_size(),
+            &self.theme_variant().style,
+        );
 
         let norm = blocks::normalize_ranges(&drag.ranges);
         if norm.is_empty() {
@@ -500,13 +509,11 @@ impl App {
             None
         };
 
-        let contiguous = norm.windows(2).all(|w| {
-            source
-                .get(w[0].end..w[1].start)
-                .is_some_and(|s| s.trim().is_empty())
-        });
+        let contiguous = norm
+            .windows(2)
+            .all(|w| rope_gap_state(rope, w[0].end, w[1].start).is_some_and(|(blank, _)| blank));
 
-        // 光标直接悬停在正在拖拽的连续原块区域内部时，直接视作“放回原位”（不显示落点线）。
+        // 光标严格落在正在拖拽的连续原块区域内部时视作“放回原位”；落在上下边界线上允许水平调整层级。
         if contiguous {
             let mut src_top = f32::INFINITY;
             let mut src_bottom = f32::NEG_INFINITY;
@@ -519,16 +526,16 @@ impl App {
                     src_bottom = src_bottom.max(hit.rect.bottom());
                 }
             }
-            if src_top <= src_bottom && y >= src_top && y <= src_bottom {
+            if src_top <= src_bottom && y > src_top + 2.0 && y < src_bottom - 2.0 {
                 return None;
             }
         }
 
-        // 所有候选边界（含原位/自身内部 no-op）统一参与最近距离竞争，选中 no-op 则取消落点线。
-        let mut best: Option<(f32, bool, DropSlot)> = None;
+        // 所有候选边界（含原位/自身内部 no-op）统一参与最近距离竞争，共享底边按水平 x 区分层级。
+        let mut candidates: Vec<(f32, bool, DropSlot)> = Vec::new();
         let mut consider = |dist: f32, target: DropTarget, line_y: f32, indent_depth: usize| {
             let noop = is_noop_target(
-                &source,
+                rope,
                 &norm,
                 SourceSelectionShape {
                     contiguous,
@@ -537,27 +544,15 @@ impl App {
                 },
                 &target,
             );
-            let better = match &best {
-                None => true,
-                Some((best_dist, best_noop, _)) => {
-                    if (dist - *best_dist).abs() <= 1.0 {
-                        noop && !*best_noop
-                    } else {
-                        dist < *best_dist
-                    }
-                }
-            };
-            if better {
-                best = Some((
-                    dist,
-                    noop,
-                    DropSlot {
-                        target,
-                        line_y,
-                        indent_depth,
-                    },
-                ));
-            }
+            candidates.push((
+                dist,
+                noop,
+                DropSlot {
+                    target,
+                    line_y,
+                    indent_depth,
+                },
+            ));
         };
 
         let parsed_opt = self.preview.markdown.parsed_for(doc.id);
@@ -611,7 +606,7 @@ impl App {
             let bottom_insert_at = if matches!(hit.unit.kind, BlockUnitKind::TopBlock)
                 && let Some(parsed) = parsed_opt
                 && self.is_heading_folded(doc.id, parsed, hit.unit.block_index)
-                && let Some(sec) = blocks::heading_section(&source, parsed, hit.unit.block_index)
+                && let Some(sec) = rope_heading_section(rope, parsed, hit.unit.block_index)
             {
                 sec.range.end
             } else {
@@ -636,6 +631,19 @@ impl App {
                 depth,
             );
         }
+        let min_dist = candidates
+            .iter()
+            .map(|(d, _, _)| *d)
+            .min_by(f32::total_cmp)?;
+        let target_x = |d: usize| body_left + (d as f32 * list_indent).min(body_w * 0.35);
+        let best = candidates
+            .into_iter()
+            .filter(|(d, _, _)| *d <= min_dist + 1.0)
+            .min_by(|(_, a_noop, a_slot), (_, b_noop, b_slot)| {
+                let da = (x - target_x(a_slot.indent_depth)).abs();
+                let db = (x - target_x(b_slot.indent_depth)).abs();
+                da.total_cmp(&db).then_with(|| (!a_noop).cmp(&(!b_noop)))
+            });
         best.and_then(|(_, noop, slot)| (!noop).then_some(slot))
     }
 
@@ -790,7 +798,7 @@ impl App {
         {
             let lo = prev.anchor.start.min(clicked.start);
             let hi = prev.anchor.end.max(clicked.end);
-            let ranges = self
+            let mut ranges: Vec<Range<usize>> = self
                 .preview
                 .markdown
                 .blocks
@@ -798,7 +806,9 @@ impl App {
                 .iter()
                 .filter(|h| h.unit.range.start >= lo && h.unit.range.end <= hi)
                 .map(|h| h.unit.range.clone())
-                .collect::<Vec<_>>();
+                .collect();
+            ranges.push(prev.anchor.clone());
+            ranges.push(clicked.clone());
             let ranges = blocks::normalize_ranges(&ranges);
             BlockSelection {
                 doc: drag.doc,
@@ -1110,8 +1120,25 @@ impl App {
         let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
             return false;
         };
-        let source = rope.to_string();
-        let md = blocks::extract_units_markdown(&source, &sel.ranges);
+        let norm = blocks::normalize_ranges(&sel.ranges);
+        if norm.is_empty() {
+            return false;
+        }
+        let min_start = norm.first().map_or(0, |r| r.start).min(rope.len_bytes());
+        let max_end = norm.last().map_or(0, |r| r.end).min(rope.len_bytes());
+        if min_start >= max_end {
+            return false;
+        }
+        let slice = rope.byte_slice(min_start..max_end).to_string();
+        let rebased: Vec<Range<usize>> = norm
+            .into_iter()
+            .filter_map(|r| {
+                let s = r.start.checked_sub(min_start)?;
+                let e = r.end.checked_sub(min_start)?.min(slice.len());
+                (s < e).then_some(s..e)
+            })
+            .collect();
+        let md = blocks::extract_units_markdown(&slice, &rebased);
         if md.is_empty() {
             return false;
         }
@@ -1122,6 +1149,394 @@ impl App {
         }
         true
     }
+
+    /// 对当前激活的块级选区批量应用段落/列表类型转换，保持块级选区激活并支持单步撤销。
+    pub(in crate::app) fn apply_paragraph_kind_to_block_selection(
+        &mut self,
+        kind: plinth_richtext::commands::ParagraphKind,
+    ) -> bool {
+        let Some(sel) = self.active_block_selection() else {
+            return false;
+        };
+        if let Some(doc) = self.editor.active() {
+            if let Some(reason) = doc.readonly_reason() {
+                self.flash(reason);
+                return true;
+            }
+            if !doc.edits_text() {
+                return true;
+            }
+        } else {
+            return false;
+        }
+        self.parse_markdown_inline();
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let parsed_opt = self.preview.markdown.parsed_for(doc.id);
+        let norm: Vec<Range<usize>> = blocks::normalize_ranges(&sel.ranges)
+            .into_iter()
+            .filter(|r| {
+                let Some(parsed) = parsed_opt else {
+                    return true;
+                };
+                if parsed
+                    .properties
+                    .as_ref()
+                    .is_some_and(|(prop_end, _)| r.start < *prop_end)
+                {
+                    return false;
+                }
+                let Some(block_idx) = parsed
+                    .ranges
+                    .iter()
+                    .position(|br| r.start >= br.start && r.start < br.end)
+                else {
+                    return true;
+                };
+                matches!(
+                    parsed.blocks.get(block_idx),
+                    Some(
+                        plinth_preview::markdown::Block::Paragraph(..)
+                            | plinth_preview::markdown::Block::Heading(..)
+                            | plinth_preview::markdown::Block::Quote(..)
+                            | plinth_preview::markdown::Block::List(..)
+                    )
+                )
+            })
+            .collect();
+        if norm.is_empty() {
+            return true;
+        }
+        let eol = doc.line_ending.as_str();
+        let bullet = self.markdown_bullet_marker().as_char();
+
+        let mut runs: Vec<Vec<Range<usize>>> = Vec::new();
+        for r in norm {
+            let join = runs.last().and_then(|run| run.last()).is_some_and(|prev| {
+                rope_gap_state(rope, prev.end, r.start).is_some_and(|(blank, _)| blank)
+            });
+            if join {
+                if let Some(run) = runs.last_mut() {
+                    run.push(r);
+                }
+            } else {
+                runs.push(vec![r]);
+            }
+        }
+
+        let edit_first_char =
+            rope.line_to_char(rope.byte_to_line(runs[0][0].start.min(rope.len_bytes())));
+        let last_run_end = runs
+            .last()
+            .and_then(|run| run.last())
+            .map_or(0, |r| r.end)
+            .min(rope.len_bytes());
+        let edit_last_char =
+            plinth_richtext::line_end(rope, rope.byte_to_line(last_run_end.saturating_sub(1)));
+        if !doc.fits_edit(edit_first_char, edit_last_char) {
+            return true;
+        }
+
+        let mut changes = Vec::new();
+        let mut updated_ranges = Vec::new();
+        let mut running_char_delta: isize = 0;
+        let mut running_byte_delta: isize = 0;
+
+        for run in runs {
+            let run_first_byte = run[0].start.min(rope.len_bytes());
+            let run_last_byte = run
+                .last()
+                .map_or(run_first_byte, |r| r.end)
+                .saturating_sub(1)
+                .max(run_first_byte)
+                .min(rope.len_bytes());
+            let first_line = rope.byte_to_line(run_first_byte);
+            let last_line = rope.byte_to_line(run_last_byte);
+            let lines: Vec<String> = (first_line..=last_line)
+                .map(|l| plinth_richtext::line_text(rope, l))
+                .collect();
+            let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+            let changed =
+                plinth_preview::markdown::paragraph::change_with_bullet(&refs, kind, bullet);
+            let inserted = changed
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>()
+                .join(eol);
+            let char_start = rope.line_to_char(first_line);
+            let char_end = plinth_richtext::line_end(rope, last_line);
+            let removed = rope.slice(char_start..char_end).to_string();
+
+            let base_byte =
+                (rope.line_to_byte(first_line) as isize + running_byte_delta).max(0) as usize;
+            let mut cur_byte = base_byte;
+            let mut line_bounds = Vec::with_capacity(changed.len());
+            for (idx, line) in changed.iter().enumerate() {
+                if idx > 0 {
+                    cur_byte += eol.len();
+                }
+                let ls = cur_byte;
+                cur_byte += line.text.len();
+                line_bounds.push(ls..cur_byte);
+            }
+            for r in &run {
+                let s_byte = r.start.min(rope.len_bytes());
+                let e_byte = r.end.saturating_sub(1).max(s_byte).min(rope.len_bytes());
+                let l0 = rope.byte_to_line(s_byte).saturating_sub(first_line);
+                let l1 = rope
+                    .byte_to_line(e_byte)
+                    .saturating_sub(first_line)
+                    .min(line_bounds.len().saturating_sub(1));
+                let l0 = l0.min(l1);
+                updated_ranges.push(line_bounds[l0].start..line_bounds[l1].end);
+            }
+
+            if removed != inserted {
+                let adj_start = (char_start as isize + running_char_delta).max(0) as usize;
+                running_char_delta +=
+                    inserted.chars().count() as isize - removed.chars().count() as isize;
+                running_byte_delta += inserted.len() as isize - removed.len() as isize;
+                changes.push(Change {
+                    start: adj_start,
+                    removed,
+                    inserted,
+                });
+            }
+        }
+
+        if changes.is_empty() {
+            return true;
+        }
+        let before_sel = doc.selection;
+        let after_sel = Selection::point(edit_first_char);
+        let doc_id = doc.id;
+        let tx = Transaction::new(changes, before_sel, after_sel, EditKind::Other);
+        if !self.commit_live_transaction(tx, false) {
+            return true;
+        }
+        self.finish_live_edit_reset_line();
+        if let Some(doc) = self.editor.active()
+            && doc.id == doc_id
+            && let Some(anchor) = updated_ranges.first().cloned()
+        {
+            self.preview.markdown.blocks.selection = Some(BlockSelection {
+                doc: doc_id,
+                revision: doc.revision,
+                anchor,
+                ranges: updated_ranges,
+            });
+            self.preview.markdown.session.overlays.activate(
+                plinth_richtext::overlay::ActiveOverlay::BlockSelection(doc_id),
+            );
+        }
+        self.request_redraw();
+        true
+    }
+
+    /// 对当前激活的块级选区执行 Tab / ⇧Tab 缩进或反缩进，保持块级选区激活。
+    pub(in crate::app) fn shift_block_selection(&mut self, outdent: bool) -> bool {
+        let Some(sel) = self.active_block_selection() else {
+            return false;
+        };
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if let Some(reason) = doc.readonly_reason() {
+            self.flash(reason);
+            return true;
+        }
+        if !doc.edits_text() {
+            return true;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let norm = blocks::normalize_ranges(&sel.ranges);
+        if norm.is_empty() {
+            return true;
+        }
+        let doc_id = doc.id;
+        let eol = doc.line_ending.as_str();
+        let line_pairs: Vec<(usize, usize)> = norm
+            .iter()
+            .map(|r| {
+                let s = r.start.min(rope.len_bytes());
+                let e = r.end.saturating_sub(1).max(s).min(rope.len_bytes());
+                (rope.byte_to_line(s), rope.byte_to_line(e))
+            })
+            .collect();
+
+        let mut runs: Vec<Vec<Range<usize>>> = Vec::new();
+        for r in norm {
+            let join = runs.last().and_then(|run| run.last()).is_some_and(|prev| {
+                rope_gap_state(rope, prev.end, r.start).is_some_and(|(blank, _)| blank)
+            });
+            if join {
+                if let Some(run) = runs.last_mut() {
+                    run.push(r);
+                }
+            } else {
+                runs.push(vec![r]);
+            }
+        }
+
+        let mut plans = Vec::new();
+        let mut last_end_char = 0usize;
+        for run in runs {
+            let first_byte = run[0].start.min(rope.len_bytes());
+            let last_byte = run
+                .last()
+                .map_or(first_byte, |r| r.end)
+                .min(rope.len_bytes());
+            let char_sel =
+                Selection::new(rope.byte_to_char(first_byte), rope.byte_to_char(last_byte));
+            let Some(Some(plan)) = plinth_richtext::commands::plan_list_shift_in(
+                rope,
+                char_sel,
+                None,
+                outdent,
+                doc.line_ending,
+            ) else {
+                continue;
+            };
+            if plan.replace.start < last_end_char {
+                continue;
+            }
+            last_end_char = plan.replace.end;
+            plans.push(plan);
+        }
+        if plans.is_empty() {
+            return true;
+        }
+        let edit_first_char = plans[0].replace.start;
+        let edit_last_char = plans.last().map_or(edit_first_char, |p| p.replace.end);
+        if !doc.fits_edit(edit_first_char, edit_last_char) {
+            return true;
+        }
+
+        let mut changes = Vec::with_capacity(plans.len());
+        let mut running_char_delta: isize = 0;
+        for plan in plans {
+            let removed = rope.slice(plan.replace.clone()).to_string();
+            let inserted = if eol == "\n" {
+                plan.insert
+            } else {
+                plan.insert.replace('\n', eol)
+            };
+            if removed == inserted {
+                continue;
+            }
+            let adj_start = (plan.replace.start as isize + running_char_delta).max(0) as usize;
+            running_char_delta +=
+                inserted.chars().count() as isize - removed.chars().count() as isize;
+            changes.push(Change {
+                start: adj_start,
+                removed,
+                inserted,
+            });
+        }
+        if changes.is_empty() {
+            return true;
+        }
+        let tx = Transaction::new(
+            changes,
+            doc.selection,
+            Selection::point(edit_first_char),
+            EditKind::Other,
+        );
+        if self.commit_live_transaction(tx, false) {
+            self.finish_live_edit();
+        }
+        if let Some(doc) = self.editor.active()
+            && doc.id == doc_id
+            && let Some(new_rope) = doc.text().rope()
+        {
+            let max_line = new_rope.len_lines().saturating_sub(1);
+            let updated_ranges: Vec<Range<usize>> = line_pairs
+                .into_iter()
+                .map(|(l0, l1)| {
+                    let l0 = l0.min(max_line);
+                    let l1 = l1.min(max_line).max(l0);
+                    let start = new_rope.line_to_byte(l0);
+                    let end = new_rope.char_to_byte(plinth_richtext::line_end(new_rope, l1));
+                    start..end
+                })
+                .filter(|r| r.start < r.end)
+                .collect();
+            if let Some(anchor) = updated_ranges.first().cloned() {
+                self.preview.markdown.blocks.selection = Some(BlockSelection {
+                    doc: doc_id,
+                    revision: doc.revision,
+                    anchor,
+                    ranges: updated_ranges,
+                });
+                self.preview.markdown.session.overlays.activate(
+                    plinth_richtext::overlay::ActiveOverlay::BlockSelection(doc_id),
+                );
+            }
+        }
+        self.request_redraw();
+        true
+    }
+}
+
+fn rope_gap_state(rope: &ropey::Rope, start: usize, end: usize) -> Option<(bool, bool)> {
+    if start > end || end > rope.len_bytes() {
+        return None;
+    }
+    let mut prev_nl = false;
+    let mut has_double_eol = false;
+    for chunk in rope.byte_slice(start..end).chunks() {
+        for ch in chunk.chars() {
+            match ch {
+                '\n' => {
+                    if prev_nl {
+                        has_double_eol = true;
+                    }
+                    prev_nl = true;
+                }
+                '\r' | ' ' | '\t' => {}
+                c if c.is_whitespace() => {
+                    prev_nl = false;
+                }
+                _ => return Some((false, false)),
+            }
+        }
+    }
+    Some((true, has_double_eol))
+}
+
+fn rope_heading_section(
+    rope: &ropey::Rope,
+    parsed: &plinth_preview::markdown::Markdown,
+    block_index: usize,
+) -> Option<HeadingSection> {
+    let (level, end_block) = blocks::heading_section_blocks(parsed, block_index)?;
+    let heading_range = &parsed.ranges[block_index];
+    if heading_range.is_empty() || heading_range.start > rope.len_bytes() {
+        return None;
+    }
+    let start = rope.line_to_byte(rope.byte_to_line(heading_range.start));
+    let mut end = parsed.ranges[block_index..end_block]
+        .iter()
+        .filter(|r| !r.is_empty())
+        .map(|r| r.end)
+        .max()?
+        .min(rope.len_bytes());
+    while end > start && matches!(rope.byte(end - 1), b'\n' | b'\r') {
+        end -= 1;
+    }
+    (start < end).then_some(HeadingSection {
+        heading_block: block_index,
+        level,
+        end_block,
+        block_count: end_block - block_index,
+        range: start..end,
+    })
 }
 
 fn block_unit_ranges_for(
@@ -1182,7 +1597,10 @@ fn same_marker_group(a: ListMarker, b: ListMarker) -> bool {
             ListMarker::Bullet(ca) | ListMarker::Task { bullet: ca, .. },
             ListMarker::Bullet(cb) | ListMarker::Task { bullet: cb, .. },
         ) => ca == cb,
-        (ListMarker::Ordered(da), ListMarker::Ordered(db)) => da == db,
+        (
+            ListMarker::Ordered(da) | ListMarker::OrderedTask { delimiter: da, .. },
+            ListMarker::Ordered(db) | ListMarker::OrderedTask { delimiter: db, .. },
+        ) => da == db,
         _ => false,
     }
 }
@@ -1195,7 +1613,7 @@ struct SourceSelectionShape {
 }
 
 fn is_noop_target(
-    source: &str,
+    rope: &ropey::Rope,
     norm: &[Range<usize>],
     shape: SourceSelectionShape,
     target: &DropTarget,
@@ -1233,19 +1651,19 @@ fn is_noop_target(
         return target.list_context.is_none();
     }
 
-    let between = if ins < first.start {
-        source.get(ins..first.start)
+    let (gap_start, gap_end) = if ins < first.start {
+        (ins, first.start)
     } else {
-        source.get(last.end..ins)
+        (last.end, ins)
     };
-    let Some(gap) = between else {
+    let Some((is_blank, has_double_eol)) = rope_gap_state(rope, gap_start, gap_end) else {
         return false;
     };
-    if !gap.trim().is_empty() {
+    if !is_blank {
         return false;
     }
     if all_list_items {
-        !gap.contains("\n\n") && !gap.contains("\r\n\r\n") && same_list()
+        !has_double_eol && same_list()
     } else {
         target.list_context.is_none()
     }

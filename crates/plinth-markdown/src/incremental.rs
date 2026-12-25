@@ -115,16 +115,8 @@ fn continues_or_merges_list(window: &str, prev_ordered: bool) -> bool {
         if matches!(bytes.first(), Some(b' ' | b'\t')) {
             return true;
         }
-        if !prev_ordered {
-            return matches!(bytes.first(), Some(b'-' | b'*' | b'+'))
-                && bytes.get(1).is_none_or(|b| matches!(b, b' ' | b'\t'));
-        }
-        let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
-        return (1..=9).contains(&digits)
-            && matches!(bytes.get(digits), Some(b'.' | b')'))
-            && bytes
-                .get(digits + 1)
-                .is_none_or(|b| matches!(b, b' ' | b'\t'));
+        return crate::list_syntax::strip_list_prefix_allow_bare(content, Some(prev_ordered))
+            .is_some();
     }
     false
 }
@@ -504,9 +496,10 @@ pub fn reparse_local_in_place(
 pub(super) fn plain_list_content(raw: &str) -> Option<usize> {
     let first = raw.trim_end_matches(['\r', '\n']);
     // Only single-line text can be proved independent of the other items without reading them.
-    let (indent, _, content_at) = super::blocks::parse_list_marker_line(first)?;
+    let parsed = crate::list_syntax::parse_list_line_no_quote(first)?;
+    let content_at = parsed.body_start();
     let text = first.get(content_at..)?;
-    (indent == 0
+    (parsed.indent_cols == 0
         && !text.is_empty()
         && text == text.trim()
         && text.chars().all(|ch| {

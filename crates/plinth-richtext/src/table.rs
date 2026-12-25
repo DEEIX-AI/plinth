@@ -718,6 +718,8 @@ pub enum BlockSelectionKeyAction {
         /// 为真时移到末块末尾，否则移到首块开头。
         end: bool,
     },
+    /// 按 Tab / ⇧Tab 缩进或反缩进选中的列表块。
+    ShiftBlocks,
     /// 直接输入字符时先清除块选区再透传字符输入。
     ClearAndPassThrough,
 }
@@ -745,6 +747,7 @@ pub fn route_block_selection_key(
         Some(LiveKey::ArrowLeft | LiveKey::ArrowUp | LiveKey::Home | LiveKey::Enter) if !cmd => {
             Some(BlockSelectionKeyAction::MoveToEdge { end: false })
         }
+        Some(LiveKey::Tab) if !cmd && !alt && !ctrl => Some(BlockSelectionKeyAction::ShiftBlocks),
         _ if (is_character || matches!(key, Some(LiveKey::Char(_)))) && !cmd && !alt && !ctrl => {
             Some(BlockSelectionKeyAction::ClearAndPassThrough)
         }
@@ -836,6 +839,14 @@ mod tests {
         assert_eq!(
             route_block_selection_key(None, true, false, false, false),
             Some(BlockSelectionKeyAction::ClearAndPassThrough)
+        );
+        assert_eq!(
+            route_block_selection_key(Some(LiveKey::Tab), false, false, false, false),
+            Some(BlockSelectionKeyAction::ShiftBlocks)
+        );
+        assert_eq!(
+            route_block_selection_key(Some(LiveKey::Tab), false, true, false, false),
+            None
         );
     }
 }

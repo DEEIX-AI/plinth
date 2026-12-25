@@ -990,3 +990,264 @@ fn quoted_table_steps_preserve_missing_cells_line_endings_and_undo() {
         assert_eq!(rope.to_string(), source);
     }
 }
+
+#[test]
+fn unparsed_block_context_guards_enter_shift_and_backspace() {
+    let inside = "```\n- item";
+    let rope = Rope::from_str(inside);
+    let end = rope.len_chars();
+    assert!(
+        plan_enter(
+            &rope,
+            None,
+            Selection::point(end),
+            None,
+            false,
+            LineEnding::Lf
+        )
+        .is_none()
+    );
+    assert!(plan_list_shift(&rope, Selection::point(end), None, false).is_none());
+    assert!(plan_backspace(&rope, None, None, end, 1, None).is_none());
+
+    let fm = "---\ntitle: demo\n- item\n---";
+    let fm_rope = Rope::from_str(fm);
+    let fm_at = fm_rope.byte_to_char(fm.find("- item").unwrap() + "- item".len());
+    assert!(
+        plan_enter(
+            &fm_rope,
+            None,
+            Selection::point(fm_at),
+            None,
+            false,
+            LineEnding::Lf
+        )
+        .is_none()
+    );
+    assert!(plan_list_shift(&fm_rope, Selection::point(fm_at), None, false).is_none());
+
+    let closed = "```\n正文\n```";
+    let closed_rope = Rope::from_str(closed);
+    let closed_end = closed_rope.len_chars();
+    assert!(
+        plan_enter(
+            &closed_rope,
+            None,
+            Selection::point(closed_end),
+            None,
+            false,
+            LineEnding::Lf
+        )
+        .is_some()
+    );
+}
+
+#[test]
+fn list_shift_handles_multiline_digit_width_quoted_fence_and_crlf() {
+    let run_shift = |doc: &str, sel_text: &str, outdent: bool, ending: LineEnding| {
+        let rope = Rope::from_str(doc);
+        let parsed = markdown::parse(doc);
+        let a_byte = doc.find(sel_text).unwrap();
+        let b_byte = a_byte + sel_text.len();
+        let sel = Selection::new(rope.byte_to_char(a_byte), rope.byte_to_char(b_byte));
+        let leaf = SourceBridge::current(&rope, &parsed).leaf_at(a_byte);
+        let plan = plan_list_shift_in(&rope, sel, leaf.as_ref(), outdent, ending)
+            .expect("should recognize list")
+            .expect("should produce shift plan");
+        (rope, plan)
+    };
+
+    // 1. 多行有序列表缩进并重编后续项。
+    let ord = "1. a\n2. b\n3. c\n4. d\n";
+    let (rope, plan) = run_shift(ord, "2. b\n3. c", false, LineEnding::Lf);
+    assert_eq!(apply_plan(ord, &plan), "1. a\n   1. b\n   2. c\n2. d\n");
+    assert!(!rope.slice(plan.replace).to_string().is_empty());
+
+    // 2. 同时选中父子项不发生双重缩进。
+    let nested = "- a\n- b\n  - c\n";
+    let (_, plan) = run_shift(nested, "- b\n  - c", false, LineEnding::Lf);
+    assert_eq!(apply_plan(nested, &plan), "- a\n  - b\n    - c\n");
+
+    // 3. 有序列表 9. -> 10. 宽度变化时子项按 content_col 差值平移。
+    let width = "9. nine\n   1. child\n      - grandchild\n";
+    let (_, plan) = run_shift(width, "child", true, LineEnding::Lf);
+    assert_eq!(
+        apply_plan(width, &plan),
+        "9. nine\n10. child\n    - grandchild\n"
+    );
+
+    // 4. 引用内围栏代码块包含行首 `>` 时整段一起缩进。
+    let quoted_fence = "> - prev\n> - item\n>   ```\n>   > code\n>   ```\n";
+    let (_, plan) = run_shift(quoted_fence, "item", false, LineEnding::Lf);
+    assert_eq!(
+        apply_plan(quoted_fence, &plan),
+        "> - prev\n>   - item\n>     ```\n>     > code\n>     ```\n"
+    );
+
+    // 5. CRLF 文档下 insert 保持纯 LF，规范化应用后无 `\r\r\n` 且光标精确。
+    let crlf_doc = "1. a\r\n2. b\r\n3. c\r\n";
+    let (crlf_rope, plan) = run_shift(crlf_doc, "b", false, LineEnding::CrLf);
+    assert!(!plan.insert.contains('\r'), "insert={:?}", plan.insert);
+    let mut out = crlf_rope;
+    out.remove(plan.replace.clone());
+    out.insert(plan.replace.start, &plan.insert.replace('\n', "\r\n"));
+    let got = out.to_string();
+    assert_eq!(got, "1. a\r\n   1. b\r\n2. c\r\n");
+    assert_eq!(out.char(plan.selection.head), '\r');
+}
+
+#[test]
+fn seamless_backspace_delegates_lists_and_nested_quotes() {
+    let apply_bs = |marked: &str, expected: &str| {
+        let (before, after) = marked.split_once('¦').unwrap();
+        let text = format!("{before}{after}");
+        let mut rope = Rope::from_str(&text);
+        let parsed = markdown::parse(&text);
+        let caret = before.chars().count();
+        let ctx = KeyContext::new(
+            SourceBridge::current(&rope, &parsed),
+            Selection::point(caret),
+            LineEnding::Lf,
+        );
+        let decision = ctx.delete(
+            false,
+            DeleteOptions {
+                seamless: Some(Default::default()),
+                ..Default::default()
+            },
+        );
+        match decision.plan {
+            Some(KeyPlan::Replace { range, insert, .. }) => {
+                rope.remove(CharOffset::raw_range(&range));
+                rope.insert(range.start.0, &insert);
+            }
+            Some(KeyPlan::Inline(plan)) => {
+                rope.remove(plan.replace.clone());
+                rope.insert(plan.replace.start, &plan.insert);
+            }
+            other => panic!("unexpected plan for {marked:?}: {other:?}"),
+        }
+        assert_eq!(rope.to_string(), expected, "input={marked:?}");
+    };
+
+    apply_bs("- [ ] ¦todo", "- todo");
+    apply_bs("1. a\n2. ¦b\n3. c", "1. ab\n2. c");
+    apply_bs("> - ¦item", "> item");
+    apply_bs("> > ¦quote", "> quote");
+    apply_bs("- item\n    > ¦quote", "- item\n    quote");
+}
+
+#[test]
+fn review_regressions_tab_children_anchors_fences_and_writing_clamps() {
+    let run_shift = |doc: &str, needle: &str, outdent: bool| {
+        let rope = Rope::from_str(doc);
+        let at = doc.find(needle).unwrap();
+        let sel = Selection::point(rope.byte_to_char(at));
+        let plan = plan_list_shift_in(&rope, sel, None, outdent, LineEnding::Lf)
+            .expect("should handle list")
+            .expect("should produce edit");
+        apply_plan(doc, &plan)
+    };
+
+    // Tab-indented child normalizes to spaces on indent and outdent.
+    assert_eq!(
+        run_shift("- a\n  - x\n  - b\n\t- c\n", "b", false),
+        "- a\n  - x\n    - b\n      - c\n"
+    );
+    assert_eq!(
+        run_shift("- a\n  - b\n  \t- c\n", "b", true),
+        "- a\n- b\n  - c\n"
+    );
+
+    // Bullet item between ordered items does not poison removed_anchors.
+    assert_eq!(
+        run_shift("- top\n- bullet\n1. a\n2. b\n", "bullet", false),
+        "- top\n  - bullet\n1. a\n2. b\n"
+    );
+
+    // Multi-line Shift+Tab renumbers unchanged sibling line `2. b` -> `3. b`.
+    let multi = "1. a\n   1. a1\n   2. a2\n2. b\n3. c\n";
+    let multi_rope = Rope::from_str(multi);
+    let sel_start = multi_rope.byte_to_char(multi.find("2. a2").unwrap());
+    let sel_end = multi_rope.byte_to_char(multi.find("2. b").unwrap() + 4);
+    let multi_plan = plan_list_shift_in(
+        &multi_rope,
+        Selection::new(sel_start, sel_end),
+        None,
+        true,
+        LineEnding::Lf,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        apply_plan(multi, &multi_plan),
+        "1. a\n   1. a1\n2. a2\n3. b\n4. c\n"
+    );
+
+    // Shifting a list item containing a fenced code block succeeds.
+    let fenced_item = "- a\n- b\n  ```\n  code\n  ```\n";
+    let fi_rope = Rope::from_str(fenced_item);
+    let fi_sel = Selection::new(
+        fi_rope.byte_to_char(fenced_item.find("- b").unwrap()),
+        fi_rope.byte_to_char(fenced_item.len() - 1),
+    );
+    let fi_plan = plan_list_shift_in(&fi_rope, fi_sel, None, false, LineEnding::Lf)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        apply_plan(fenced_item, &fi_plan),
+        "- a\n  - b\n    ```\n    code\n    ```\n"
+    );
+
+    // Selection ending at col 0 of next line stays at col 0.
+    let map_doc = "- a\n- b\n  - child\n";
+    let map_rope = Rope::from_str(map_doc);
+    let m_sel = Selection::new(
+        map_rope.byte_to_char(map_doc.find("- b").unwrap()),
+        map_rope.byte_to_char(map_doc.find("  - child").unwrap()),
+    );
+    let m_plan = plan_list_shift_in(&map_rope, m_sel, None, false, LineEnding::Lf)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        m_plan.selection.head,
+        map_rope.byte_to_char(map_doc.find("  - child").unwrap()) + 2
+    );
+
+    // Multi-line plan_enter spanning a fenced code block returns None.
+    let enter_doc = "para\n```\ncode\n```\n";
+    let enter_rope = Rope::from_str(enter_doc);
+    let enter_sel = Selection::new(0, enter_rope.byte_to_char(enter_doc.find("code").unwrap()));
+    assert!(plan_enter(&enter_rope, None, enter_sel, None, false, LineEnding::Lf).is_none());
+
+    // Bold on "- [ ] # tag" keeps "# tag" inside bold; bold on empty "- " does not wrap marker.
+    let task_hash = Rope::from_str("- [ ] # tag");
+    let th_plan = writing::plan_inline_format_in(
+        &task_hash,
+        Selection::new(0, task_hash.len_chars()),
+        None,
+        None,
+        "**",
+        false,
+    )
+    .unwrap();
+    let mut th_buf = task_hash;
+    th_buf.remove(th_plan.replace.clone());
+    th_buf.insert(th_plan.replace.start, &th_plan.insert);
+    assert_eq!(th_buf.to_string(), "- [ ] **# tag**");
+
+    let empty_bullet = Rope::from_str("- ");
+    let eb_plan = writing::plan_inline_format_in(
+        &empty_bullet,
+        Selection::new(0, 2),
+        None,
+        None,
+        "**",
+        false,
+    )
+    .unwrap();
+    let mut eb_buf = empty_bullet;
+    eb_buf.remove(eb_plan.replace.clone());
+    eb_buf.insert(eb_plan.replace.start, &eb_plan.insert);
+    assert_eq!(eb_buf.to_string(), "- ****");
+}

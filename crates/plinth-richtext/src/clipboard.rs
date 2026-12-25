@@ -362,15 +362,15 @@ fn is_markdown_list_block(text: &str) -> bool {
     let Some(first) = lines.next() else {
         return false;
     };
-    let trimmed = first.trim_start_matches([' ', '\t']);
-    if enter::list_prefix(trimmed).is_none() {
+    let Some(first_parsed) = plinth_markdown::list_syntax::parse_list_line_no_quote(first) else {
         return false;
-    }
-    let base_indent = first.len() - trimmed.len();
+    };
+    let base_indent = first_parsed.indent_cols;
     lines.all(|line| {
         let rest = line.trim_start_matches([' ', '\t']);
-        let indent = line.len() - rest.len();
-        indent > base_indent || enter::list_prefix(rest).is_some()
+        let indent = plinth_markdown::list_syntax::indent_columns(&line[..line.len() - rest.len()]);
+        indent > base_indent
+            || plinth_markdown::list_syntax::parse_list_line_no_quote(rest).is_some()
     })
 }
 
@@ -379,22 +379,30 @@ fn dedent_common_indent(text: &str) -> String {
         .lines()
         .map(|l| l.trim_end_matches('\r'))
         .filter(|l| !l.trim().is_empty())
-        .map(|l| l.bytes().take_while(|&b| b == b' ' || b == b'\t').count())
+        .map(|l| {
+            let ws_len = l.bytes().take_while(|&b| b == b' ' || b == b'\t').count();
+            plinth_markdown::list_syntax::indent_columns(&l[..ws_len])
+        })
         .min()
         .unwrap_or(0);
     if min_indent == 0 {
         return text.to_owned();
     }
     let mut out = String::with_capacity(text.len());
-    for (i, segment) in text.split_inclusive('\n').enumerate() {
-        let _ = i;
+    for segment in text.split_inclusive('\n') {
         let line = segment.strip_suffix('\n').unwrap_or(segment);
-        let stripped = if line.trim().is_empty() {
-            line
+        if line.trim().is_empty() {
+            out.push_str(line);
         } else {
-            line.get(min_indent..).unwrap_or(line)
-        };
-        out.push_str(stripped);
+            let (body, cr) = match line.strip_suffix('\r') {
+                Some(b) => (b, "\r"),
+                None => (line, ""),
+            };
+            out.push_str(&plinth_markdown::list_syntax::strip_columns(
+                body, min_indent,
+            ));
+            out.push_str(cr);
+        }
         if segment.ends_with('\n') {
             out.push('\n');
         }
@@ -468,12 +476,11 @@ pub fn plan_paste_html_action(
     if body.is_empty() || (!converted.rich && has_plain) {
         return None;
     }
-    let starts_block = ["#", "- ", "> ", "|", "```", "---", "!["]
+    let first_line = body.lines().next().unwrap_or("");
+    let starts_block = ["#", "> ", "|", "```", "---", "!["]
         .iter()
         .any(|p| body.starts_with(p))
-        || body
-            .split_once(". ")
-            .is_some_and(|(n, _)| n.chars().all(|c| c.is_ascii_digit()));
+        || plinth_markdown::list_syntax::parse_list_line_no_quote(first_line).is_some();
     if !body.contains('\n') && !starts_block {
         return Some(PastePlan {
             replace_before: 0,
@@ -1013,5 +1020,29 @@ mod tests {
 
         let html = plan_paste_html(&spot, "<strong>重点</strong>", true, true);
         assert_eq!(html.as_deref(), Some("**重点**"));
+    }
+
+    #[test]
+    fn paste_list_dedents_mixed_tabs_and_spaces_by_columns() {
+        let spot = PasteSpot {
+            before: String::new(),
+            after: String::new(),
+            blank_above: true,
+        };
+        let plan = plan_paste_list(Selection::point(0), &spot, "\t- a\n      - b")
+            .expect("should normalize indented mixed-tab list");
+        assert_eq!(plan.text, "- a\n  - b");
+    }
+
+    #[test]
+    fn paste_html_does_not_treat_leading_dot_as_ordered_list() {
+        let spot = PasteSpot {
+            before: "前缀 ".to_owned(),
+            after: String::new(),
+            blank_above: false,
+        };
+        let plan = plan_paste_html_action(&spot, "<p>. foo</p>", false, true)
+            .expect("should return inline text");
+        assert_eq!(plan.text, ". foo");
     }
 }

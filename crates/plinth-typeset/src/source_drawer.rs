@@ -200,14 +200,9 @@ pub(super) fn raw_is_drawer_managed(raw: &Raw, options: BlockLayoutOptions) -> b
 fn drawer_language(kind: SourceBlockKind, text: &str) -> (&'static str, bool) {
     let trimmed = text.trim_start();
     // 提升到外层容器（引用 / 列表）的抽屉统一按 Markdown 高亮。
+    let first_line = trimmed.lines().next().unwrap_or_default();
     let has_list_prefix =
-        trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ") || {
-            let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
-            digits > 0
-                && trimmed
-                    .get(digits..)
-                    .is_some_and(|rest| rest.starts_with(". ") || rest.starts_with(") "))
-        };
+        plinth_markdown::list_syntax::parse_list_line_no_quote(first_line).is_some();
     if trimmed.starts_with('>') || has_list_prefix {
         return ("markdown", false);
     }
@@ -276,21 +271,8 @@ fn has_code_fence_line(full: &str) -> bool {
                 rest = after;
                 continue;
             }
-            if let Some(after) = trimmed
-                .strip_prefix("- ")
-                .or_else(|| trimmed.strip_prefix("* "))
-                .or_else(|| trimmed.strip_prefix("+ "))
-            {
-                rest = after;
-                continue;
-            }
-            let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
-            if digits > 0
-                && let Some(after) = trimmed
-                    .get(digits..)
-                    .and_then(|s| s.strip_prefix(". ").or_else(|| s.strip_prefix(") ")))
-            {
-                rest = after;
+            if let Some(parsed) = plinth_markdown::list_syntax::parse_list_line_no_quote(trimmed) {
+                rest = &trimmed[parsed.marker_end()..];
                 continue;
             }
             rest = trimmed;
@@ -892,15 +874,19 @@ impl Cx<'_, '_> {
             // 只平移源码项，预览中的图形、图片和命中区从一开始就使用最终坐标。
             target.rect.y = preview_h + gap;
             for item in &mut out.items[bg_at..first_preview] {
-                item.shift_in_place(target.rect.y, 0, 0, false);
+                item.shift_in_place(target.rect.y, 0, 0);
             }
             first_baseline = first_baseline.map(|y| y + target.rect.y);
         }
         let preview_rect =
             (preview_h > 0.0).then(|| Rect::new(preview_x, preview_y, preview_w, preview_h));
 
-        // 预览区只做可视化渲染：剥离所有 span / spot / 图片偏移及交互项，避免 truncate(saved_chars) 后产生越界或误命中。
+        // 预览区只做可视化渲染：先展开 Item::Marker，再剥离所有 span / spot / 图片偏移及交互项，
+        // 避免 truncate(saved_chars) 后产生越界或向 BlockItemIndex 泄漏虚假的 source_offset()。
         for item in &mut out.items[first_preview..] {
+            if let Item::Marker { inner, .. } = item {
+                *item = inner.unwrapped().clone();
+            }
             match item {
                 Item::Text { span, .. } => {
                     *span = None;

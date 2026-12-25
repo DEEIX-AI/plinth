@@ -463,42 +463,95 @@ pub(crate) fn percent_decode(text: &str) -> String {
 
 impl App {
     pub(in crate::app) fn toggle_selected_markdown_tasks(&mut self) {
-        let Some(doc) = self
-            .editor
-            .active()
-            .filter(|doc| doc.readonly_reason().is_none())
-        else {
+        let Some(doc) = self.editor.active() else {
             return;
         };
+        if let Some(reason) = doc.readonly_reason() {
+            self.flash(reason);
+            return;
+        }
         let Some(rope) = doc.text().rope() else {
             return;
         };
-        let lines: Vec<_> = std::iter::once(&doc.selection)
-            .chain(doc.extra_selections())
-            .map(|selection| {
-                let from = rope.char_to_line(selection.from());
+        let block_sel = if self.markdown_live() {
+            self.active_block_selection()
+        } else {
+            None
+        };
+        let mut selected_lines = std::collections::BTreeSet::new();
+        let last_line = rope.len_lines().saturating_sub(1);
+        if let Some(sel) = &block_sel {
+            for r in &sel.ranges {
+                let from = rope
+                    .byte_to_line(r.start.min(rope.len_bytes()))
+                    .min(last_line);
+                let to = rope
+                    .byte_to_line(r.end.saturating_sub(1).max(r.start).min(rope.len_bytes()))
+                    .min(last_line);
+                for line in from..=to {
+                    selected_lines.insert(line);
+                }
+            }
+        } else {
+            for selection in std::iter::once(&doc.selection).chain(doc.extra_selections()) {
+                let from = rope.char_to_line(selection.from()).min(last_line);
                 let end = selection
                     .to()
                     .saturating_sub(usize::from(!selection.is_empty()));
-                from..=rope.char_to_line(end)
-            })
-            .collect();
-        let text = rope.to_string();
-        let changes: Vec<_> = plinth_preview::markdown::task_markers(&text)
-            .filter_map(|(byte, checked)| {
-                let line = rope.byte_to_line(byte);
-                if !lines.iter().any(|range| range.contains(&line)) {
+                let to = rope.char_to_line(end).min(last_line);
+                for line in from..=to {
+                    selected_lines.insert(line);
+                }
+            }
+        }
+        let mut candidates = Vec::new();
+        let mut candidate_lines = Vec::new();
+        for line in selected_lines {
+            let line_str = plinth_richtext::line_text(rope, line);
+            let Some(parsed) = plinth_preview::markdown::list_syntax::parse_list_line(&line_str)
+            else {
+                continue;
+            };
+            let Some(task) = parsed.task else {
+                continue;
+            };
+            candidates.push((line, parsed.marker_end(), task.checked));
+            candidate_lines.push(line);
+        }
+        if candidates.is_empty() {
+            return;
+        }
+        let allowed = plinth_richtext::context::prose_task_lines(rope, &candidate_lines);
+        let changes: Vec<_> = candidates
+            .into_iter()
+            .zip(allowed)
+            .filter_map(|((line, box_rel, checked), is_prose)| {
+                if !is_prose {
                     return None;
                 }
-                let mark = text.get(byte + 1..byte + 2)?;
-                matches!(mark, " " | "x" | "X").then(|| Change {
+                let byte = rope.line_to_byte(line) + box_rel;
+                if byte + 1 >= rope.len_bytes() {
+                    return None;
+                }
+                let b = rope.byte(byte + 1);
+                matches!(b, b' ' | b'x' | b'X').then(|| Change {
                     start: rope.byte_to_char(byte) + 1,
-                    removed: mark.to_owned(),
+                    removed: (b as char).to_string(),
                     inserted: if checked { " " } else { "x" }.to_owned(),
                 })
             })
             .collect();
         self.apply_task_changes(changes);
+        if let Some(mut sel) = block_sel
+            && let Some(doc) = self.editor.active()
+            && doc.id == sel.doc
+        {
+            sel.revision = doc.revision;
+            self.preview.markdown.blocks.selection = Some(sel);
+            self.preview.markdown.session.overlays.activate(
+                plinth_richtext::overlay::ActiveOverlay::BlockSelection(doc.id),
+            );
+        }
     }
 
     /// 勾选只替换标记中的一个字符。事务的前后选区都属于用户，不能让撤销选中标记。

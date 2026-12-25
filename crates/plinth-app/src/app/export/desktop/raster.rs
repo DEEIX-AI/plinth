@@ -539,7 +539,7 @@ fn draw_slice(frame: &mut Frame<'_>, doc: &OffscreenDoc, p: &Palette, view: Slic
             if block_y0 + y1 < slice_y0 - 2.0 || block_y0 + y0 > slice_y1 + 2.0 {
                 continue;
             }
-            match item {
+            match item.unwrapped() {
                 Item::Text {
                     x,
                     baseline,
@@ -644,7 +644,8 @@ fn draw_slice(frame: &mut Frame<'_>, doc: &OffscreenDoc, p: &Palette, view: Slic
                 | Item::Control { .. }
                 | Item::Spot { .. }
                 | Item::Table { .. }
-                | Item::Code { .. } => {}
+                | Item::Code { .. }
+                | Item::Marker { .. } => {}
             }
         }
     }
