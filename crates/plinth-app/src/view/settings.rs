@@ -992,15 +992,21 @@ fn draw_row_description(
                 },
                 #[cfg(not(target_arch = "wasm32"))]
                 Setting::Desktop(crate::layout::DesktopSetting::ShellCommand) => {
-                    match crate::shell_command::placement() {
-                        Some(placement) if crate::shell_command::is_installed(&placement) => {
+                    match app.settings.shell_command_status {
+                        crate::app::settings::ShellCommandStatus::Installed => {
                             t!("settings-shell-command-installed")
                         }
-                        Some(_) => t!("settings-shell-command-desc"),
-                        None if cfg!(target_os = "macos") => {
+                        crate::app::settings::ShellCommandStatus::NotInstalled => {
+                            t!("settings-shell-command-desc")
+                        }
+                        crate::app::settings::ShellCommandStatus::Unavailable
+                            if cfg!(target_os = "macos") =>
+                        {
                             t!("settings-shell-command-unbundled")
                         }
-                        None => t!("settings-shell-command-managed"),
+                        crate::app::settings::ShellCommandStatus::Unavailable => {
+                            t!("settings-shell-command-managed")
+                        }
                     }
                 }
                 _ => setting

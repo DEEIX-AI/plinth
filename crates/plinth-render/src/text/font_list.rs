@@ -19,7 +19,7 @@ use super::face::Face;
 use super::face::{glyph, load, select};
 use super::font_path::{FontFile, normalize};
 
-#[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+#[cfg(not(target_arch = "wasm32"))]
 mod cache;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 mod pixel;
@@ -250,6 +250,16 @@ impl Catalog {
 }
 
 static FONTS: std::sync::LazyLock<RwLock<Catalog>> = std::sync::LazyLock::new(RwLock::default);
+static SCAN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// 返回系统字库目录是否已在内存中完成加载（不触发扫描）。
+pub fn installed_fonts_cached() -> bool {
+    FONTS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .combined
+        .is_some()
+}
 
 /// 解析单个应用私有字体，使用与系统目录一模一样的字形、覆盖率和别名检查。
 #[cfg(not(target_arch = "wasm32"))]
@@ -303,6 +313,15 @@ pub fn refresh_installed_fonts() -> Arc<[FontFamily]> {
 }
 
 fn load_system_fonts(use_cache: bool) -> Arc<[FontFamily]> {
+    let _scan_guard = SCAN_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    if use_cache
+        && let Some(cached) = &FONTS
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .combined
+    {
+        return Arc::clone(cached);
+    }
     let system = sorted(list_with_cache(use_cache)).into();
     let mut catalog = FONTS.write().unwrap_or_else(PoisonError::into_inner);
     catalog.system = Some(system);
@@ -377,13 +396,13 @@ fn sorted(mut families: Vec<FontFamily>) -> Vec<FontFamily> {
 
 /// 合并 CoreText 列出的字族、系统保留字族以及磁盘字体目录扫描结果；以 `.` 开头的系统保留名不列出。
 #[cfg(target_os = "macos")]
-fn list() -> Vec<FontFamily> {
+fn list_from(ct_names: Vec<String>, disk_entries: Vec<(String, PathBuf)>) -> Vec<FontFamily> {
     use std::collections::HashSet;
 
-    use super::font_path::{exact_font, font_dirs, macos_families, walk};
+    use super::font_path::exact_font;
 
     let mut seen_paths: HashSet<PathBuf> = HashSet::new();
-    let mut families: Vec<FontFamily> = macos_families()
+    let mut families: Vec<FontFamily> = ct_names
         .into_iter()
         .chain(
             [
@@ -424,10 +443,6 @@ fn list() -> Vec<FontFamily> {
         .collect();
 
     let mut seen: HashSet<String> = families.iter().map(|f| normalize(&f.name)).collect();
-    let mut disk_entries = Vec::new();
-    for dir in font_dirs() {
-        walk(&dir, &mut disk_entries, 0);
-    }
     let mut disk_paths: Vec<PathBuf> = Vec::with_capacity(disk_entries.len());
     for (_, path) in disk_entries {
         if !seen_paths.insert(path.clone()) || is_rejected_font_path(&path) {
@@ -441,6 +456,34 @@ fn list() -> Vec<FontFamily> {
         }
     }
     families
+}
+
+#[cfg(target_os = "macos")]
+fn list_with_cache(use_cache: bool) -> Vec<FontFamily> {
+    use super::font_path::{font_dirs, macos_families, walk};
+
+    let ct_names = macos_families();
+    let mut disk_entries = Vec::new();
+    for dir in font_dirs() {
+        walk(&dir, &mut disk_entries, 0);
+    }
+    if !cfg!(test)
+        && let Some(cache_path) = cache::default_cache_path()
+    {
+        let paths: Vec<PathBuf> = disk_entries
+            .iter()
+            .filter(|(_, path)| !is_rejected_font_path(path))
+            .map(|(_, path)| path.clone())
+            .collect();
+        let fp = cache::fingerprint_with_extra(&paths, &ct_names);
+        if use_cache && let Some(cached) = cache::load(&cache_path, fp) {
+            return cached;
+        }
+        let families = list_from(ct_names, disk_entries);
+        cache::save(&cache_path, fp, &families);
+        return families;
+    }
+    list_from(ct_names, disk_entries)
 }
 
 #[cfg(target_os = "macos")]
@@ -539,7 +582,7 @@ fn list() -> Vec<FontFamily> {
         .collect()
 }
 
-#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+#[cfg(target_arch = "wasm32")]
 fn list_with_cache(_use_cache: bool) -> Vec<FontFamily> {
     list()
 }

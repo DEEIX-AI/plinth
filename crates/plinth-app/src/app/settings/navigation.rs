@@ -166,7 +166,8 @@ impl App {
         if self.settings.selected.page() != Some(page) {
             self.settings.selected = page.first();
             self.settings.scroll = 0.0;
-            self.settings.error = self.broken_font(page);
+            self.settings.error = None;
+            self.schedule_broken_font_check(page);
             self.ensure_settings_nav_visible(page, None);
         }
         self.set_recording(false);
@@ -178,12 +179,11 @@ impl App {
         self.reset_blink();
         #[cfg(not(target_arch = "wasm32"))]
         if page == SettingsPage::General
-            && self.window.handle.is_some()
+            && self.link.proxy.is_some()
             && self.extensions_enabled()
-            && self.extension_browser().stale()
-            && !self.plugin_transfer_active()
+            && self.catalog_should_auto_refresh()
         {
-            self.refresh_catalog();
+            self.refresh_catalog_silent();
         }
         self.request_redraw();
     }
@@ -214,7 +214,10 @@ impl App {
         if all[next].page() != self.settings.selected.page() && !self.settings_searching() {
             self.settings.scroll = 0.0;
             self.settings.image_draft = None;
-            self.settings.error = all[next].page().and_then(|page| self.broken_font(page));
+            self.settings.error = None;
+            if let Some(page) = all[next].page() {
+                self.schedule_broken_font_check(page);
+            }
         }
         self.settings.selected = all[next];
         self.set_recording(false);

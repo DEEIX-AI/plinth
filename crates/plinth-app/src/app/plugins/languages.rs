@@ -12,8 +12,7 @@ impl App {
         if !self.extensions_enabled() {
             return None;
         }
-        self.extension_browser()
-            .releases
+        self.catalog_releases()
             .iter()
             .enumerate()
             .find(|(_, r)| {
@@ -30,8 +29,7 @@ impl App {
         if !self.extensions_enabled() {
             return Vec::new();
         }
-        self.extension_browser()
-            .releases
+        self.catalog_releases()
             .iter()
             .enumerate()
             .filter(|(_, r)| {
@@ -48,7 +46,7 @@ impl App {
         if !self.extensions_enabled() || self.plugin_transfer_active() {
             return;
         }
-        let Some(release) = self.extension_browser().releases.get(release_idx).cloned() else {
+        let Some(release) = self.catalog_releases().get(release_idx).cloned() else {
             return;
         };
         if !release.compatible() || !CatalogView::Languages.includes(&release) {

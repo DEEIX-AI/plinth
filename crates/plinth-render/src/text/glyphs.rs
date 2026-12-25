@@ -616,6 +616,22 @@ impl GlyphCache {
         self.preview.clear_all();
     }
 
+    pub(crate) fn set_async_preview_fonts(&mut self, enabled: bool) {
+        self.preview.set_async_mode(enabled);
+    }
+
+    pub(crate) fn take_pending_preview_fonts(&mut self) -> (u64, Vec<String>) {
+        self.preview.take_pending()
+    }
+
+    pub(crate) fn install_preview_faces(
+        &mut self,
+        generation: u64,
+        faces: Vec<super::preview_cache::PreparedPreviewFace>,
+    ) -> bool {
+        self.preview.install_faces(generation, faces)
+    }
+
     /// 返回槽位 `slot` 在比例字体 `kind` 下的保守视觉大小对齐系数。
     #[inline]
     pub(crate) fn slot_scale(&mut self, kind: FontKind, slot: u16) -> f32 {

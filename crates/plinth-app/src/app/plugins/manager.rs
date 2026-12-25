@@ -25,14 +25,19 @@ impl App {
             PluginAction::PageMenu | PluginAction::ItemMenu(_) => {}
             PluginAction::Refresh => self.refresh_catalog(),
             PluginAction::Preview(index) => {
-                if let Some(release) = self.extension_browser().releases.get(index) {
-                    let installed = self
-                        .extensions
-                        .entries
-                        .iter()
-                        .find(|e| e.id == release.id)
-                        .map(|e| e.version.clone());
-                    let preview = crate::app::dialog::ExtensionPreview::new(release, installed);
+                let preview = {
+                    let releases = self.catalog_releases();
+                    releases.get(index).map(|release| {
+                        let installed = self
+                            .extensions
+                            .entries
+                            .iter()
+                            .find(|e| e.id == release.id)
+                            .map(|e| e.version.clone());
+                        crate::app::dialog::ExtensionPreview::new(release, installed)
+                    })
+                };
+                if let Some(preview) = preview {
                     self.show_form_dialog(
                         FormKind::Desktop(crate::app::dialog::DesktopForm::Extension(Box::new(
                             preview,

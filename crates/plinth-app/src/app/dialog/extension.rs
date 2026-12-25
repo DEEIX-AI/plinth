@@ -111,8 +111,7 @@ impl ExtensionPreview {
             return None;
         }
         // Reordering is safe. A changed or removed release needs a fresh preview.
-        app.extension_browser()
-            .releases
+        app.catalog_releases()
             .iter()
             .position(|r| r == &self.release)
     }

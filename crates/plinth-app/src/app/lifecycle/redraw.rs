@@ -283,9 +283,30 @@ impl App {
             0.0
         };
         let moved = measure && scroll_delta.is_some() && renderer.last_frame_moved();
+        let (preview_gen, preview_specs) = renderer.take_pending_preview_fonts();
         self.end_scroll_frame(scrolled);
         let elapsed = started.elapsed();
         self.frame.renderer = Some(renderer);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !preview_specs.is_empty()
+            && let Some(proxy) = self.link.proxy.clone()
+        {
+            plinth_editor::background::spawn_blocking(move || {
+                let faces = preview_specs
+                    .into_iter()
+                    .map(|spec| plinth_render::load_preview_face(&spec))
+                    .collect();
+                let _ = proxy.send_event(
+                    crate::app::SettingsEvent::PreviewFacesLoaded {
+                        generation: preview_gen,
+                        faces,
+                    }
+                    .into(),
+                );
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = (preview_gen, preview_specs);
         let Some(present) = present else {
             crate::frame_log::cancel_frame();
             self.frame.frame_log.frame_skipped();

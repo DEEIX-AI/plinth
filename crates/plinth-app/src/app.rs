@@ -18,7 +18,7 @@ mod lifecycle;
 #[cfg(not(target_arch = "wasm32"))]
 mod plugins;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use plugins::catalog::CatalogView;
+pub(crate) use plugins::catalog::{CatalogView, SharedCatalog};
 pub(crate) mod preview;
 mod release_notes;
 pub(crate) mod scroll;

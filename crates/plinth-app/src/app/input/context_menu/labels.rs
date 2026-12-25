@@ -248,9 +248,8 @@ impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(index)) => {
-                let name = self
-                    .extension_browser()
-                    .releases
+                let releases = self.catalog_releases();
+                let name = releases
                     .get(index)
                     .map(|r| {
                         self.extensions

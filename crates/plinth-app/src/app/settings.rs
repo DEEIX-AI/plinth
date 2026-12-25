@@ -101,6 +101,26 @@ use super::*;
 use crate::keymap::{self, Os, Stroke};
 use crate::layout::{KeyRows, KeysLayout, SettingsMeasure, SettingsView};
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShellCommandStatus {
+    #[default]
+    Unavailable,
+    NotInstalled,
+    Installed,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::app) fn probe_shell_command_status() -> ShellCommandStatus {
+    match crate::shell_command::placement() {
+        Some(placement) if crate::shell_command::is_installed(&placement) => {
+            ShellCommandStatus::Installed
+        }
+        Some(_) => ShellCommandStatus::NotInstalled,
+        None => ShellCommandStatus::Unavailable,
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub use crate::macos::DefaultMarkdownStatus;
 
@@ -216,6 +236,17 @@ pub struct SettingsState {
     pub offset: (f32, f32),
     /// macOS 默认 Markdown 文档打开方式的当前状态。
     pub default_markdown_status: DefaultMarkdownStatus,
+    /// CLI 符号链接安装状态缓存（避免每帧绘制查文件系统）。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub shell_command_status: ShellCommandStatus,
+    settings_probe_request: u64,
+    font_probe_request: u64,
+    font_refresh_request: u64,
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only async font refresh")
+    )]
+    font_refreshing: bool,
     #[cfg(target_os = "macos")]
     quick_look_request: u64,
     /// 「关于」页「小隙」徽标的弹跳眨眼动效时钟。
@@ -315,31 +346,30 @@ impl App {
         self.settings.scroll = 0.0;
         self.settings.selected = Setting::default();
         self.settings.search.set_text("");
-        self.settings.error = self.broken_font(SettingsPage::default());
+        self.settings.error = None;
         self.clear_settings_subpages();
         self.settings.keyboard = false;
         self.settings.hover = None;
         self.clear_writing_preview();
-        #[cfg(all(target_os = "macos", not(test)))]
-        {
-            self.settings.default_markdown_status = crate::macos::default_markdown_status();
-        }
+        self.schedule_system_probes();
+        self.schedule_broken_font_check(SettingsPage::default());
         // 列出字体要读取字体文件，先在后台读好，打开字体菜单时不必等待；「默认 Shell」菜单中的
         // shell 同样在后台检测。
         #[cfg(not(target_arch = "wasm32"))]
-        std::thread::spawn(|| {
-            let _ = plinth_render::installed_fonts();
-        });
+        if !plinth_render::installed_fonts_cached() {
+            plinth_editor::background::spawn_blocking(|| {
+                let _ = plinth_render::installed_fonts();
+            });
+        }
         #[cfg(target_arch = "wasm32")]
         let _ = plinth_render::installed_fonts();
         self.detect_terminal_shells();
         #[cfg(not(target_arch = "wasm32"))]
-        if self.window.handle.is_some()
+        if self.link.proxy.is_some()
             && self.extensions_enabled()
-            && self.extension_browser().stale()
-            && !self.plugin_transfer_active()
+            && self.catalog_should_auto_refresh()
         {
-            self.refresh_catalog();
+            self.refresh_catalog_silent();
         }
         self.focus = Focus::Settings;
         self.set_hover(Hover::None);
@@ -379,6 +409,8 @@ impl App {
             self.pointer.drag = Drag::None;
         }
         self.settings.open = false;
+        self.settings.settings_probe_request = self.settings.settings_probe_request.wrapping_add(1);
+        self.settings.font_probe_request = self.settings.font_probe_request.wrapping_add(1);
         #[cfg(target_os = "macos")]
         {
             self.settings.quick_look_request = self.settings.quick_look_request.wrapping_add(1);
@@ -577,7 +609,7 @@ impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             SettingsPart::Action(Setting::Desktop(crate::layout::DesktopSetting::ShellCommand))
-                if crate::shell_command::placement().is_none() =>
+                if self.settings.shell_command_status == ShellCommandStatus::Unavailable =>
             {
                 None
             }
@@ -810,6 +842,128 @@ impl App {
             SettingsLayout::compute_window(self.layout.window, chrome, &view, &mut measure)
         } else {
             SettingsLayout::compute(self.layout.window, &view, &mut measure)
+        }
+    }
+
+    pub(in crate::app) fn refresh_shell_command_status(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.settings.shell_command_status = probe_shell_command_status();
+        }
+    }
+
+    pub(super) fn schedule_system_probes(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(proxy) = self.link.proxy.clone() {
+                self.settings.settings_probe_request =
+                    self.settings.settings_probe_request.wrapping_add(1);
+                let request = self.settings.settings_probe_request;
+                plinth_editor::background::spawn_blocking(move || {
+                    #[cfg(all(target_os = "macos", not(test)))]
+                    let default_markdown = crate::macos::default_markdown_status();
+                    #[cfg(not(all(target_os = "macos", not(test))))]
+                    let default_markdown = DefaultMarkdownStatus::default();
+                    let shell_command = probe_shell_command_status();
+                    let _ = proxy.send_event(
+                        SettingsEvent::SystemProbes {
+                            request,
+                            default_markdown,
+                            shell_command,
+                        }
+                        .into(),
+                    );
+                });
+                return;
+            }
+            #[cfg(all(target_os = "macos", not(test)))]
+            {
+                self.settings.default_markdown_status = crate::macos::default_markdown_status();
+            }
+            self.settings.shell_command_status = probe_shell_command_status();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn finish_system_probes(
+        &mut self,
+        request: u64,
+        default_markdown: DefaultMarkdownStatus,
+        shell_command: ShellCommandStatus,
+    ) {
+        if !self.settings.open || request != self.settings.settings_probe_request {
+            return;
+        }
+        let changed = self.settings.default_markdown_status != default_markdown
+            || self.settings.shell_command_status != shell_command;
+        self.settings.default_markdown_status = default_markdown;
+        self.settings.shell_command_status = shell_command;
+        if changed {
+            self.request_redraw();
+        }
+    }
+
+    pub(super) fn bump_font_probe(&mut self) {
+        self.settings.font_probe_request = self.settings.font_probe_request.wrapping_add(1);
+    }
+
+    pub(super) fn schedule_broken_font_check(&mut self, page: SettingsPage) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(proxy) = self.link.proxy.clone() {
+            self.settings.font_probe_request = self.settings.font_probe_request.wrapping_add(1);
+            let request = self.settings.font_probe_request;
+            let entries = self.page_font_entries(page);
+            if entries.is_empty() {
+                return;
+            }
+            plinth_editor::background::spawn_blocking(move || {
+                let error = entries.iter().find_map(|(_, display, value)| {
+                    fields::font_error(value).map(|err| (*display, err))
+                });
+                let snapshot = entries
+                    .into_iter()
+                    .map(|(source, _, value)| (source, value))
+                    .collect();
+                let _ = proxy.send_event(
+                    SettingsEvent::BrokenFontChecked {
+                        request,
+                        page,
+                        error,
+                        snapshot,
+                    }
+                    .into(),
+                );
+            });
+            return;
+        }
+        self.settings.error = self.broken_font(page);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn finish_broken_font_checked(
+        &mut self,
+        request: u64,
+        page: SettingsPage,
+        error: Option<(Setting, String)>,
+        snapshot: Vec<(Setting, Option<String>)>,
+    ) {
+        if !self.settings.open
+            || request != self.settings.font_probe_request
+            || self.settings.selected.page() != Some(page)
+            || self.settings.editing.is_some()
+            || self.settings.error.is_some()
+        {
+            return;
+        }
+        if snapshot
+            .iter()
+            .any(|(setting, expected)| self.font_value(*setting) != expected)
+        {
+            return;
+        }
+        if let Some(error) = error {
+            self.settings.error = Some(error);
+            self.request_redraw();
         }
     }
 

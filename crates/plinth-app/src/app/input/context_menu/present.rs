@@ -1649,11 +1649,8 @@ impl App {
                 true,
             ));
         }
-        if self.window.handle.is_some()
-            && self.extension_browser().stale()
-            && !self.plugin_transfer_active()
-        {
-            self.refresh_catalog();
+        if self.link.proxy.is_some() && self.catalog_should_auto_refresh() {
+            self.refresh_catalog_silent();
         }
         extra.extend(self.catalog_languages_not_installed().into_iter().map(|i| {
             MenuEntry::Item(

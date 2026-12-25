@@ -40,7 +40,13 @@ fn mix64_update(hash: &mut u64, bytes: &[u8]) {
 }
 
 /// 仅通过 `metadata` 读取路径、长度与修改时间生成指纹，不读取字体文件内容。
+#[cfg(any(not(target_os = "macos"), test))]
 pub(super) fn fingerprint(paths: &[PathBuf]) -> Fingerprint {
+    fingerprint_with_extra(paths, &[])
+}
+
+/// 生成包含磁盘字体文件元数据与额外系统字体名列表（如 macOS CoreText 字族名）的指纹。
+pub(super) fn fingerprint_with_extra(paths: &[PathBuf], extra: &[String]) -> Fingerprint {
     let mut hash_a: u64 = 0xcbf2_9ce4_8422_2325;
     let mut hash_b: u64 = 0x8422_2325_cbf2_9ce4;
     let mut sorted: Vec<(&PathBuf, String)> = paths
@@ -70,6 +76,18 @@ pub(super) fn fingerprint(paths: &[PathBuf]) -> Fingerprint {
         ] {
             fnv1a_update(&mut hash_a, chunk);
             mix64_update(&mut hash_b, chunk);
+        }
+    }
+    if !extra.is_empty() {
+        let mut names: Vec<&str> = extra.iter().map(String::as_str).collect();
+        names.sort_unstable();
+        fnv1a_update(&mut hash_a, &[1]);
+        mix64_update(&mut hash_b, &[0xfe]);
+        for name in names {
+            fnv1a_update(&mut hash_a, name.as_bytes());
+            fnv1a_update(&mut hash_a, &[0]);
+            mix64_update(&mut hash_b, name.as_bytes());
+            mix64_update(&mut hash_b, &[0xfd]);
         }
     }
     Fingerprint {
