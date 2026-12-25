@@ -759,19 +759,31 @@ pub(in crate::view) fn draw_scrollbar(
     look
 }
 
-/// 绘制滚动条的滑块：宽 6 逻辑像素（`SCROLLBAR_THUMB`）的细条，颜色和不透明度按 `look`。
-///
-/// 鼠标位于滑块的可点击区域内或滑块正在被拖动时颜色加深；宽度不随颜色变化，鼠标进出时
-/// 滑块宽度保持一致。
+/// 根据悬停/拖动热度 `heat`（`0.0..=1.0`）计算滑块从外侧固定边缘向内加宽后的矩形。
+pub(crate) fn active_thumb_rect(thumb: Rect, heat: f32) -> Rect {
+    let grow = (SCROLLBAR_THUMB_ACTIVE - SCROLLBAR_THUMB) * heat.clamp(0.0, 1.0);
+    if thumb.w <= thumb.h {
+        Rect::new(thumb.x - grow, thumb.y, thumb.w + grow, thumb.h)
+    } else {
+        Rect::new(thumb.x, thumb.y - grow, thumb.w, thumb.h + grow)
+    }
+}
+
+/// 绘制滚动条的滑块：平时宽 6 逻辑像素（`SCROLLBAR_THUMB`），悬停或拖动时随 `look.heat`
+/// 从外侧固定边缘向内平滑加宽至 `SCROLLBAR_THUMB_ACTIVE`（9 逻辑像素），仍在 `SCROLLBAR_HIT` 热区内。
 pub(in crate::view) fn draw_thumb(
     frame: &mut Frame<'_>,
     p: &Palette,
     thumb: Rect,
     look: ThumbLook,
 ) {
-    if look.opacity > 0.0 {
-        frame.rounded(thumb, look.color(p.scrollbar, p.scrollbar_active), 3.0);
+    if look.opacity <= 0.0 {
+        return;
     }
+    let heat = look.heat.clamp(0.0, 1.0);
+    let thumb = active_thumb_rect(thumb, heat);
+    let radius = thumb.w.min(thumb.h) * 0.5;
+    frame.rounded(thumb, look.color(p.scrollbar, p.scrollbar_active), radius);
 }
 
 /// 拖拽让位期间占位灰槽的填充色。
@@ -866,5 +878,34 @@ mod tests {
             assert_eq!(*line, line.trim());
             assert!(mono(line) <= 230.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod scrollbar_thumb_tests {
+    use super::*;
+
+    #[test]
+    fn active_thumb_rect_widens_inward_with_fixed_outer_edge() {
+        let vertical = Rect::new(100.0, 20.0, SCROLLBAR_THUMB, 80.0);
+        let v_rest = active_thumb_rect(vertical, 0.0);
+        let v_mid = active_thumb_rect(vertical, 0.5);
+        let v_full = active_thumb_rect(vertical, 1.0);
+        assert!((v_rest.w - 6.0).abs() < 1e-5);
+        assert!((v_mid.w - 7.5).abs() < 1e-5);
+        assert!((v_full.w - 9.0).abs() < 1e-5);
+        assert!((v_rest.right() - vertical.right()).abs() < 1e-5);
+        assert!((v_mid.right() - vertical.right()).abs() < 1e-5);
+        assert!((v_full.right() - vertical.right()).abs() < 1e-5);
+        assert!((v_full.x - 97.0).abs() < 1e-5);
+
+        let horizontal = Rect::new(10.0, 200.0, 90.0, SCROLLBAR_THUMB);
+        let h_rest = active_thumb_rect(horizontal, 0.0);
+        let h_full = active_thumb_rect(horizontal, 1.0);
+        assert!((h_rest.h - 6.0).abs() < 1e-5);
+        assert!((h_full.h - 9.0).abs() < 1e-5);
+        assert!((h_rest.bottom() - horizontal.bottom()).abs() < 1e-5);
+        assert!((h_full.bottom() - horizontal.bottom()).abs() < 1e-5);
+        assert!((h_full.y - 197.0).abs() < 1e-5);
     }
 }

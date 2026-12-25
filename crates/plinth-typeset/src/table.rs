@@ -69,6 +69,7 @@ impl Cx<'_, '_> {
             keep_spaces: false,
             first_line_indent: 0.0,
             direction,
+            flush_leading_code: false,
         };
         let live = self.caret_cell();
         // 输入领先于异步解析时，将位于当前编辑单元格之后的静态单元格源码起点按当前长度差平移，
@@ -327,6 +328,7 @@ impl Cx<'_, '_> {
             keep_spaces: false,
             first_line_indent: 0.0,
             direction,
+            flush_leading_code: false,
         };
         let mono = base * 0.85;
         let raw_row = |room: f32, cx: &mut Self| {

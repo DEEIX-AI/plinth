@@ -53,3 +53,53 @@ fn offscreen_scrollbar_holds_until_tick_clears_it() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn scrollbar_heat_activates_on_hover_and_drag_even_outside_track() {
+    use crate::layout::{Scrollbar, scrollbar_thumb};
+
+    let dir = sample_folder("scrollbar-heat-drag");
+    let content: String = (0..200)
+        .map(|i| format!("line {i} for scrollbar width\n"))
+        .collect();
+    let path = dir.join("long.txt");
+    std::fs::write(&path, content).unwrap();
+
+    let mut app = app_with(&path, false);
+    app.config.ui_animations = Some(false);
+    paint(&mut app);
+    let track = app.layout.editor;
+    let wrap_before = app.editor.active().unwrap().wrap_width();
+    let content_h = crate::layout::editor_content_height(
+        app.editor.active().unwrap().text().line_count(),
+        track.h,
+        app.fonts.line_height,
+    );
+    let thumb = scrollbar_thumb(track, 0.0, content_h).unwrap();
+
+    // Hovering inside the 12px hit lane heats the thumb to 1.0 immediately.
+    app.on_mouse_move(track.right() - 2.0, thumb.y + thumb.h * 0.5);
+    let hovered = app.scrollbar_look(ScrollArea::Editor, 1, 0.0, Some(track));
+    assert_eq!(hovered.heat, 1.0);
+
+    // Dragging outside the track keeps the thumb widened.
+    app.on_mouse_down(MouseButton::Left);
+    assert!(matches!(
+        app.pointer.drag,
+        Drag::Editor(EditorDrag::Scrollbar {
+            bar: Scrollbar::Editor,
+            ..
+        })
+    ));
+    app.on_mouse_move(track.x - 40.0, thumb.y + 40.0);
+    let dragging = app.scrollbar_look(ScrollArea::Editor, 1, 0.0, Some(track));
+    assert_eq!(dragging.heat, 1.0);
+
+    // Releasing while outside drops heat back to 0.0 without changing editor wrap width.
+    app.on_mouse_up(MouseButton::Left);
+    let released = app.scrollbar_look(ScrollArea::Editor, 1, 0.0, Some(track));
+    assert_eq!(released.heat, 0.0);
+    assert_eq!(app.editor.active().unwrap().wrap_width(), wrap_before);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

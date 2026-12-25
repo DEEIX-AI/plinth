@@ -673,6 +673,7 @@ impl Cx<'_, '_> {
             keep_spaces: false,
             first_line_indent: 0.0,
             direction,
+            flush_leading_code: false,
         };
         let (min, max) = self.apply_live_col_bounds(&p.col_bounds, cols, &live, p.pad_x, |r, c| {
             para(head && r == 0, c)

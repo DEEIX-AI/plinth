@@ -1952,3 +1952,184 @@ fn gantt_multiday_axes_label_midnight_dates_and_preserve_custom_format() {
         "explicit axisFormat must be preserved verbatim: {custom_texts:?}"
     );
 }
+
+#[test]
+fn leading_inline_code_flushes_text_left_in_top_level_paragraphs_only() {
+    let first_text_x = |items: &[Item], needle: &str| -> f32 {
+        items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text { x, text, .. } if text.as_ref().starts_with(needle) => Some(*x),
+                _ => None,
+            })
+            .unwrap_or_else(|| {
+                let seen: Vec<_> = items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Text { x, text, .. } => Some((*x, text.as_ref())),
+                        _ => None,
+                    })
+                    .collect();
+                panic!("missing text {needle:?} in {seen:?}")
+            })
+    };
+    let code_fill_x = |items: &[Item], text_x: f32| -> f32 {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Fill { rect, .. }
+                    if rect.w > 6.0 && rect.x <= text_x && text_x <= rect.right() =>
+                {
+                    Some(rect.x)
+                }
+                _ => None,
+            })
+            .next_back()
+            .expect("expected inline code background fill")
+    };
+
+    let plain = lay("./wt 说明", 500.0);
+    let plain_x = first_text_x(&plain[0].0.items, "./wt");
+
+    // 1. Non-editing top-level paragraph starting with inline code.
+    let code = lay("`./wt` 说明", 500.0);
+    let code_x = first_text_x(&code[0].0.items, "./wt");
+    let fill_x = code_fill_x(&code[0].0.items, code_x);
+    assert!(
+        (code_x - plain_x).abs() < 0.01,
+        "leading inline code text ({code_x}) should align with plain text ({plain_x})"
+    );
+    assert!(
+        fill_x < plain_x,
+        "inline code background ({fill_x}) should overflow left of body margin ({plain_x})"
+    );
+
+    // 2. Live-editing with revealed opening backtick keeps `./wt` flush with plain text.
+    let src = "`./wt` 说明";
+    let parsed = plinth_markdown::parse(src);
+    let mut edited_out = Out::default();
+    let raw = Raw::new(Arc::from(src), 0..src.len(), src.len(), 2, true, None);
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        cx.raw = Some(raw);
+        cx.block(&parsed.blocks[0], 0.0, 0.0, 500.0, env, &mut edited_out);
+    });
+    let edited_code_x = first_text_x(&edited_out.items, "./wt");
+    let bt_x = first_text_x(&edited_out.items, "`");
+    assert!(
+        (edited_code_x - plain_x).abs() < 0.01,
+        "edited inline code text ({edited_code_x}) should remain aligned with plain text ({plain_x})"
+    );
+    assert!(
+        bt_x < plain_x,
+        "revealed opening backtick ({bt_x}) should overflow left of body margin ({plain_x})"
+    );
+
+    // 3. Nested list item and blockquote must NOT overflow their container content edge.
+    let list_plain = lay("- ./wt 说明", 500.0);
+    let list_code = lay("- `./wt` 说明", 500.0);
+    let list_plain_x = first_text_x(&list_plain[0].0.items, "./wt");
+    let list_code_x = first_text_x(&list_code[0].0.items, "./wt");
+    let list_code_fill_x = code_fill_x(&list_code[0].0.items, list_code_x);
+    assert!(
+        list_code_fill_x >= list_plain_x - 0.01,
+        "list inline code fill ({list_code_fill_x}) should not overflow left of list edge ({list_plain_x})"
+    );
+
+    let quote_plain = lay("> ./wt 说明", 500.0);
+    let quote_code = lay("> `./wt` 说明", 500.0);
+    let quote_plain_x = first_text_x(&quote_plain[0].0.items, "./wt");
+    let quote_code_x = first_text_x(&quote_code[0].0.items, "./wt");
+    let quote_code_fill_x = code_fill_x(&quote_code[0].0.items, quote_code_x);
+    assert!(
+        quote_code_fill_x >= quote_plain_x - 0.01,
+        "quote inline code fill ({quote_code_fill_x}) should not overflow left of quote edge ({quote_plain_x})"
+    );
+
+    // 4. Soft-wrapped line 2 starting with inline code flushes its text left, while mid-line code keeps normal padding.
+    let wrapped = lay("prefix word `./wt` tail", 95.0);
+    let wrapped_code_x = first_text_x(&wrapped[0].0.items, "./wt");
+    let prefix_x = first_text_x(&wrapped[0].0.items, "prefix");
+    assert!(
+        (wrapped_code_x - prefix_x).abs() < 0.01,
+        "soft-wrapped leading inline code ({wrapped_code_x}) should align with line edge ({prefix_x})"
+    );
+    let inline_mid = lay("a `./wt` b", 500.0);
+    let mid_code_x = first_text_x(&inline_mid[0].0.items, "./wt");
+    let mid_fill_x = code_fill_x(&inline_mid[0].0.items, mid_code_x);
+    assert!(
+        mid_code_x > mid_fill_x + 2.0,
+        "mid-line inline code ({mid_code_x}) should keep left padding inside fill ({mid_fill_x})"
+    );
+
+    // 5. A syntax-only leading code span followed by plain text and a later inline code span
+    // must NOT steal `has_code_after` from the second span.
+    let syntax_only_inline = plinth_markdown::Inline {
+        text: "` plain second".to_owned(),
+        runs: vec![
+            plinth_markdown::Run {
+                end: 1,
+                style: plinth_markdown::Style {
+                    flags: plinth_markdown::Style::CODE | plinth_markdown::Style::SYNTAX,
+                    link: 0,
+                },
+            },
+            plinth_markdown::Run {
+                end: 8,
+                style: plinth_markdown::Style::default(),
+            },
+            plinth_markdown::Run {
+                end: 14,
+                style: plinth_markdown::Style {
+                    flags: plinth_markdown::Style::CODE,
+                    link: 0,
+                },
+            },
+        ],
+        links: vec![],
+        images: vec![],
+        align: plinth_markdown::Align::None,
+        map: Default::default(),
+        ids: vec![],
+        source: 0,
+    };
+    let mut syntax_only_out = Out::default();
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        cx.block(
+            &plinth_markdown::Block::Paragraph(syntax_only_inline),
+            0.0,
+            0.0,
+            500.0,
+            env,
+            &mut syntax_only_out,
+        );
+    });
+    let bt_syntax_only_x = first_text_x(&syntax_only_out.items, "`");
+    assert!(
+        (bt_syntax_only_x - plain_x).abs() < 0.01,
+        "syntax-only leading backtick ({bt_syntax_only_x}) must not overflow left using a later code span ({plain_x})"
+    );
+
+    // 6. Live editing on line 2 of a multi-line top-level paragraph (flow_pinned) keeps leading
+    // inline code flush with the left margin.
+    let pinned_src = "`./wt` first line content here secondword tail";
+    let pinned_doc = plinth_markdown::parse(pinned_src);
+    let caret_line2 = pinned_src.find("tail").unwrap() + 1;
+    let pinned_raw = Raw::new(
+        Arc::from(pinned_src),
+        0..pinned_src.len(),
+        pinned_src.len(),
+        caret_line2,
+        true,
+        None,
+    );
+    let mut pinned_out = Out::default();
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        cx.raw = Some(pinned_raw);
+        cx.block(&pinned_doc.blocks[0], 0.0, 0.0, 140.0, env, &mut pinned_out);
+    });
+    let pinned_code_x = first_text_x(&pinned_out.items, "./wt");
+    assert!(
+        (pinned_code_x - plain_x).abs() < 0.01,
+        "flow_pinned leading inline code ({pinned_code_x}) should stay aligned with plain text ({plain_x})"
+    );
+}
