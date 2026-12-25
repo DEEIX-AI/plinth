@@ -39,6 +39,7 @@ pub(crate) mod scan;
 pub(super) mod session;
 pub(super) mod tab_drag;
 pub(crate) mod tab_names;
+pub(crate) mod templates;
 pub(super) mod tool_fold;
 pub(super) mod tree;
 pub(crate) mod tree_drag;

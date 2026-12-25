@@ -321,3 +321,10 @@ cmd-toggle-smart-quotes = 智能标点：智能引号
 cmd-toggle-smart-dashes = 智能标点：智能破折号
 cmd-toggle-text-replacements = 智能标点：文本替换
 cmd-toggle-auto-correct-spelling = 拼写检查：自动更正拼写
+
+cmd-new-from-template = 从模板新建笔记…
+cmd-insert-template = 插入模板…
+cmd-insert-current-date = 插入当前日期
+cmd-insert-current-time = 插入当前时间
+cmd-save-as-template = 另存为模板
+cmd-open-templates-folder = 打开模板目录

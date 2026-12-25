@@ -673,11 +673,17 @@ fn list_literal(items: &[Value]) -> String {
     )
 }
 
+fn contains_template_var(text: &str) -> bool {
+    text.find("{{")
+        .is_some_and(|start| text[start + 2..].contains("}}"))
+}
+
 fn infer(value: &Value) -> Kind {
     match value {
         Value::Bool(_) => Kind::Checkbox,
         Value::Number(_) => Kind::Number,
         Value::Sequence(_) => Kind::List,
+        Value::String(s) if contains_template_var(s) => Kind::Text,
         Value::String(s) if date(s) || datetime_parts(s).is_some() => Kind::Date,
         Value::String(s) if wikilink_target(s).is_some() => Kind::Link,
         Value::String(s) if url(s) => Kind::Url,
@@ -1366,6 +1372,129 @@ pub fn move_patch(source: &str, index: usize, delta: isize) -> Option<(Range<usi
         body.start + span_lo.start..body.start + span_hi.end,
         replacement,
     ))
+}
+
+/// Result of merging a template's YAML front matter into a target Markdown note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateFrontMatterMerge {
+    /// Byte range in `doc_source` to replace (`0..0` to prepend, or `0..doc_fm_end` to replace).
+    pub front_matter_range: Range<usize>,
+    /// Serialized replacement front matter block including delimiters and trailing newline(s).
+    pub front_matter_text: String,
+    /// Remaining template body after stripping the template's front matter (and at most one blank line).
+    pub body: String,
+    /// Byte offset in `expanded_template` where `body` begins (for remapping cursor offsets).
+    pub body_start_in_template: usize,
+}
+
+fn detect_eol<'a>(primary: &str, fallback: &str) -> &'a str {
+    if primary.contains("\r\n") {
+        "\r\n"
+    } else if primary.contains('\n') {
+        "\n"
+    } else if fallback.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+fn is_empty_yaml_value(value: &Value) -> bool {
+    matches!(value, Value::Null) || matches!(value, Value::String(s) if s.is_empty())
+}
+
+fn format_front_matter_block(
+    map: &Mapping,
+    eol: &str,
+    trailing_blank_line: bool,
+) -> Option<String> {
+    let mut yaml = if map.is_empty() {
+        String::new()
+    } else {
+        let mut rendered = serde_yaml::to_string(map).ok()?;
+        if rendered == "{}\n" {
+            rendered.clear();
+        } else if eol == "\r\n" {
+            rendered = rendered.replace('\n', "\r\n");
+        }
+        rendered
+    };
+    if !yaml.is_empty() && !yaml.ends_with(eol) {
+        yaml.push_str(eol);
+    }
+    let mut block = format!("---{eol}{yaml}---{eol}");
+    if trailing_blank_line {
+        block.push_str(eol);
+    }
+    Some(block)
+}
+
+/// Merge YAML front matter from an expanded template into a Markdown document's front matter.
+///
+/// Returns `None` if the template has no valid YAML mapping front matter or if the target
+/// document has malformed/unsupported front matter (so caller falls back safely without
+/// corrupting user data).
+pub fn merge_template_front_matter(
+    doc_source: &str,
+    expanded_template: &str,
+) -> Option<TemplateFrontMatterMerge> {
+    let (tpl_body_range, tpl_end) = bounds(expanded_template).ok()??;
+    let tpl_map = mapping(&expanded_template[tpl_body_range])?;
+
+    let mut body_start = tpl_end;
+    let after = &expanded_template[body_start..];
+    if let Some(rest) = after.strip_prefix("\r\n") {
+        body_start = tpl_end + 2;
+        let _ = rest;
+    } else if let Some(rest) = after.strip_prefix('\n') {
+        body_start = tpl_end + 1;
+        let _ = rest;
+    }
+    let body = expanded_template[body_start..].to_owned();
+    let eol = detect_eol(doc_source, expanded_template);
+
+    match bounds(doc_source) {
+        Ok(Some((doc_body_range, doc_end))) => {
+            let mut merged = mapping(&doc_source[doc_body_range])?;
+            for (key, tpl_val) in tpl_map {
+                if let Some(existing) = merged.get_mut(&key) {
+                    match (existing, tpl_val) {
+                        (Value::Sequence(doc_items), Value::Sequence(tpl_items)) => {
+                            for item in tpl_items {
+                                if !doc_items.contains(&item) {
+                                    doc_items.push(item);
+                                }
+                            }
+                        }
+                        (slot, val) if is_empty_yaml_value(slot) => {
+                            *slot = val;
+                        }
+                        _ => {}
+                    }
+                } else {
+                    merged.insert(key, tpl_val);
+                }
+            }
+            let front_matter_text = format_front_matter_block(&merged, eol, false)?;
+            Some(TemplateFrontMatterMerge {
+                front_matter_range: 0..doc_end,
+                front_matter_text,
+                body,
+                body_start_in_template: body_start,
+            })
+        }
+        Ok(None) => {
+            let trailing_blank = !doc_source.is_empty() || !body.is_empty();
+            let front_matter_text = format_front_matter_block(&tpl_map, eol, trailing_blank)?;
+            Some(TemplateFrontMatterMerge {
+                front_matter_range: 0..0,
+                front_matter_text,
+                body,
+                body_start_in_template: body_start,
+            })
+        }
+        Err(()) => None,
+    }
 }
 
 #[cfg(test)]

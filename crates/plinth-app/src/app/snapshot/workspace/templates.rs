@@ -1,0 +1,256 @@
+use super::*;
+use crate::app::workspace::templates::TemplatePickerAction;
+use crate::keymap::Action;
+
+fn temp_templates_workspace(name: &str) -> PathBuf {
+    let dir = search_folder(name);
+    plinth_config::files::canonicalize(dir).unwrap()
+}
+
+#[test]
+fn new_note_from_template_expands_vars_places_cursor_and_never_overwrites() {
+    let dir = temp_templates_workspace("templates-new-note");
+    let tpl_dir = dir.join("templates");
+    let sub_dir = dir.join("Projects");
+    std::fs::create_dir_all(&tpl_dir).unwrap();
+    std::fs::create_dir_all(&sub_dir).unwrap();
+    std::fs::write(
+        tpl_dir.join("meeting.md"),
+        "---\ntitle: \"{{title}}\"\ndate: \"{{date}}\"\n---\n\n# {{title}}\n\nTime: {{time}}\n\n- {{cursor}}\n",
+    )
+    .unwrap();
+
+    let mut app = blank_app(false);
+    app.config.template_date_format = Some("YYYY/MM/DD".to_owned());
+    app.config.template_time_format = Some("HH:mm".to_owned());
+    app.open_path(&dir);
+
+    app.open_template_picker(TemplatePickerAction::NewNote {
+        target_dir: Some(sub_dir.clone()),
+    });
+    assert!(app.overlays.picker.open);
+    assert!(app.overlays.picker.is_templates());
+    assert_eq!(app.overlays.picker.hits.len(), 1);
+    paint(&mut app);
+
+    app.template_picker_accept();
+    assert!(!app.overlays.picker.open);
+    let first = sub_dir.join("meeting.md");
+    assert!(first.is_file(), "expected created note at {first:?}");
+    let content = std::fs::read_to_string(&first).unwrap();
+    assert!(content.contains("title: \"meeting\""));
+    assert!(content.contains("# meeting"));
+    assert!(!content.contains("{{cursor}}"));
+    assert!(!content.contains("{{date}}"));
+    assert!(!content.contains("{{time}}"));
+    let expected_date = crate::app::workspace::templates::format_datetime(
+        crate::system::local_time(),
+        "YYYY/MM/DD",
+    );
+    assert!(content.contains(&format!("date: \"{expected_date}\"")));
+
+    // Wait for opened tab and verify caret landed at `{{cursor}}` (right after `- `).
+    let active_text = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    let caret = app.editor.active().unwrap().selection.head;
+    assert_eq!(active_text, content);
+    let expected_caret = content.find("\n- ").unwrap() + "\n- ".len();
+    assert_eq!(caret, content[..expected_caret].chars().count());
+
+    // Creating again must NOT overwrite `meeting.md`; creates `meeting 2.md`.
+    app.open_template_picker(TemplatePickerAction::NewNote {
+        target_dir: Some(sub_dir.clone()),
+    });
+    app.template_picker_accept();
+    let second = sub_dir.join("meeting 2.md");
+    assert!(
+        second.is_file(),
+        "expected non-overwriting sibling {second:?}"
+    );
+    let second_content = std::fs::read_to_string(&second).unwrap();
+    assert!(second_content.contains("# meeting 2"));
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), content);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn insert_template_merges_yaml_front_matter_and_undoes_in_one_step() {
+    let dir = temp_templates_workspace("templates-insert-merge");
+    let tpl_dir = dir.join(".templates");
+    std::fs::create_dir_all(&tpl_dir).unwrap();
+    std::fs::write(
+        tpl_dir.join("agenda.md"),
+        "---\ntitle: Template Default\nauthor: Bob\ntags:\n  - work\n  - meeting\n---\n\n## Agenda\n\n- {{cursor}}\n",
+    )
+    .unwrap();
+    let note = dir.join("Sprint.md");
+    let original = "---\ntitle: Sprint Plan\ntags:\n  - work\n---\n\nIntro\n";
+    std::fs::write(&note, original).unwrap();
+
+    let mut app = blank_app(false);
+    app.open_path(&dir);
+    app.open_path(&note);
+    // Move cursor to end of note body.
+    let end = app.editor.active().unwrap().text().end_pos();
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end);
+
+    app.open_template_picker(TemplatePickerAction::Insert);
+    assert!(app.overlays.picker.open);
+    assert!(app.overlays.picker.is_templates());
+    assert_eq!(app.overlays.picker.hits.len(), 1);
+    app.template_picker_accept();
+
+    let after = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(
+        after.contains("title: Sprint Plan"),
+        "existing title kept: {after}"
+    );
+    assert!(after.contains("author: Bob"), "missing key added: {after}");
+    assert!(after.contains("- work"), "existing tag kept: {after}");
+    assert!(after.contains("- meeting"), "new tag merged: {after}");
+    assert_eq!(
+        after.matches("- work").count(),
+        1,
+        "tags deduplicated: {after}"
+    );
+    assert!(
+        after.contains("Intro\n## Agenda\n"),
+        "body inserted at cursor: {after}"
+    );
+    assert!(!after.contains("{{cursor}}"));
+
+    // Caret landed right after `- ` in the inserted body (not inside YAML tags).
+    let caret = app.editor.active().unwrap().selection.head;
+    let expected_byte = after.rfind("\n- ").unwrap() + "\n- ".len();
+    assert_eq!(caret, after[..expected_byte].chars().count());
+
+    // Single Undo must revert BOTH front matter merge AND body insertion cleanly.
+    assert!(app.run_action(Action::Undo));
+    let undone = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert_eq!(undone, original);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn insert_date_time_and_save_as_template_respect_legacy_dot_templates() {
+    let dir = temp_templates_workspace("templates-stamps-save");
+    let legacy = dir.join(".templates");
+    std::fs::create_dir_all(&legacy).unwrap();
+    let note = dir.join("Log.md");
+    std::fs::write(&note, "Start ").unwrap();
+
+    let mut app = blank_app(false);
+    app.config.template_date_format = Some("YYYY-MM-DD".to_owned());
+    app.config.template_time_format = Some("HH:mm".to_owned());
+    app.open_path(&dir);
+    app.open_path(&note);
+    let end = app.editor.active().unwrap().text().end_pos();
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end);
+
+    assert!(app.insert_current_date());
+    app.run_source_edit(Command::Insert(" ".to_owned()));
+    assert!(app.insert_current_time());
+    let text = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    let now = crate::system::local_time();
+    let d = crate::app::workspace::templates::format_datetime(now, "YYYY-MM-DD");
+    assert!(text.starts_with(&format!("Start {d} ")), "got: {text}");
+
+    // Save active note as template reuses existing `.templates/` without creating `templates/`.
+    let saved1 = app.save_active_as_template().expect("saved template 1");
+    assert_eq!(saved1, legacy.join("Log.md"));
+    assert!(
+        !dir.join("templates").exists(),
+        "must not shadow .templates/"
+    );
+    let saved2 = app.save_active_as_template().expect("saved template 2");
+    assert_eq!(saved2, legacy.join("Log 2.md"));
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn slash_template_deletes_trigger_and_opens_insert_picker_and_settings_validates_folder() {
+    let dir = temp_templates_workspace("templates-slash-settings");
+    let tpl_dir = dir.join("templates");
+    std::fs::create_dir_all(&tpl_dir).unwrap();
+    std::fs::write(tpl_dir.join("note.md"), "Body").unwrap();
+    let note = dir.join("Doc.md");
+    std::fs::write(&note, "Intro /template").unwrap();
+
+    let mut app = blank_app(false);
+    app.open_path(&dir);
+    app.open_path(&note);
+    let end = app.editor.active().unwrap().text().end_pos();
+    let start = end - "/template".len();
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end);
+
+    assert!(app.run_slash(crate::app::preview::markdown::slash::Slash::Template, start));
+    let after = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert_eq!(after, "Intro ");
+    assert!(app.overlays.picker.open);
+    assert!(app.overlays.picker.is_templates());
+    assert_eq!(
+        app.overlays.picker.template_picker().unwrap().action,
+        TemplatePickerAction::Insert
+    );
+
+    // Settings validation rejects parent traversal and accepts valid relative paths.
+    use crate::layout::Setting;
+    app.settings_start_editing(Setting::TemplatesFolder);
+    if let Some((_, field)) = app.settings.editing.as_mut() {
+        field.set_text("../escape");
+    }
+    app.settings_commit_field();
+    assert!(
+        matches!(&app.settings.error, Some((Setting::TemplatesFolder, _))),
+        "expected validation error for ../escape"
+    );
+
+    if let Some((_, field)) = app.settings.editing.as_mut() {
+        field.set_text("./meta/templates/");
+    }
+    app.settings_commit_field();
+    assert!(app.settings.error.is_none());
+    assert_eq!(
+        app.config.templates_folder.as_deref(),
+        Some("meta/templates")
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

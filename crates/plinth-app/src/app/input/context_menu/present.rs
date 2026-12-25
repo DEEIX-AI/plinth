@@ -818,6 +818,7 @@ impl App {
             MenuTarget::TreeTools => self.tree_tools_menu(),
             MenuTarget::SidebarNew => vec![
                 MenuEntry::Item(MenuCommand::DesktopAction(Action::NewFile), true),
+                MenuEntry::Item(MenuCommand::DesktopAction(Action::NewFromTemplate), true),
                 MenuEntry::Item(MenuCommand::NewFolder, true),
                 MenuEntry::Separator,
                 MenuEntry::Item(MenuCommand::NewManagedWorkspace, true),

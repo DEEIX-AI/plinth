@@ -364,6 +364,20 @@
           ],
           "type": "string"
         },
+        "templateDateFormat": {
+          "default": "YYYY-MM-DD",
+          "description": "Default Moment-style date format for template {{date}} and Insert Current Date. 模板日期占位符与插入当前日期的默认格式。",
+          "type": "string"
+        },
+        "templateTimeFormat": {
+          "default": "HH:mm",
+          "description": "Default Moment-style time format for template {{time}} and Insert Current Time. 模板时间占位符与插入当前时间的默认格式。",
+          "type": "string"
+        },
+        "templatesFolder": {
+          "description": "Workspace-relative folder containing Markdown templates (empty auto-detects .templates/ and templates/). 工作区内的模板目录（留空自动识别 .templates/ 和 templates/）。",
+          "type": "string"
+        },
         "trashDestination": {
           "default": "system-trash",
           "description": "Where deleted files go: system-trash, workspace-trash (.trash/), or permanent. 删除去向。",

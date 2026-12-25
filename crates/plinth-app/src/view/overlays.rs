@@ -338,6 +338,8 @@ fn draw_picker_selected_pill(app: &App, frame: &mut Frame<'_>, parts: &PickerPar
         4
     } else if picker.is_themes() {
         5
+    } else if picker.is_templates() {
+        100
     } else if app.picker_lists_commands() {
         6
     } else if app.picker_lists_symbols() {
@@ -429,6 +431,15 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
                 "workspace-picker-themes",
                 count = app_mut.overlays.picker.hits.len()
             )
+        } else if let Some(payload) = app_mut.overlays.picker.template_picker() {
+            if let Some(warning) = &payload.warning {
+                warning.clone()
+            } else {
+                t!(
+                    "workspace-picker-templates",
+                    count = app_mut.overlays.picker.hits.len()
+                )
+            }
         } else if app_mut.picker_lists_commands() {
             t!(
                 "workspace-picker-commands",
@@ -486,6 +497,15 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         t!("workspace-picker-languages-placeholder")
     } else if app.overlays.picker.is_themes() {
         t!("workspace-picker-themes-placeholder")
+    } else if let Some(payload) = app.overlays.picker.template_picker() {
+        match payload.action {
+            crate::app::workspace::templates::TemplatePickerAction::NewNote { .. } => {
+                t!("workspace-picker-templates-new-placeholder")
+            }
+            crate::app::workspace::templates::TemplatePickerAction::Insert => {
+                t!("workspace-picker-templates-insert-placeholder")
+            }
+        }
     } else {
         t!("workspace-picker-placeholder")
     };
@@ -529,6 +549,10 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.overlays.picker.is_themes() {
         draw_theme_rows(app, frame, &parts);
+        return;
+    }
+    if app.overlays.picker.is_templates() {
+        draw_template_rows(app, frame, &parts);
         return;
     }
     if app.picker_lists_commands() {

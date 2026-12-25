@@ -161,6 +161,7 @@ pub fn tree_menu(kind: Option<EntryKind>, can_paste: bool) -> Vec<MenuEntry> {
     }
     menu.extend([
         Item(NewFile, true),
+        Item(NewFromTemplate, true),
         Item(NewBase, true),
         Item(NewFolder, true),
         Separator,

@@ -23,12 +23,13 @@ pub(crate) enum Slash {
     Table,
     Divider,
     Date,
+    Template,
     Diagram,
     Math,
 }
 
 /// 列表中的命令，按分组与显示顺序排列。
-const ALL: [Slash; 17] = [
+const ALL: [Slash; 18] = [
     Slash::Heading(1),
     Slash::Heading(2),
     Slash::Heading(3),
@@ -44,6 +45,7 @@ const ALL: [Slash; 17] = [
     Slash::Table,
     Slash::Divider,
     Slash::Date,
+    Slash::Template,
     Slash::Diagram,
     Slash::Math,
 ];
@@ -67,6 +69,7 @@ impl Slash {
             Slash::Table => t!("preview-slash-table"),
             Slash::Divider => t!("preview-slash-divider"),
             Slash::Date => t!("preview-slash-date"),
+            Slash::Template => t!("preview-slash-template"),
             Slash::Diagram => t!("preview-slash-diagram"),
             Slash::Math => t!("preview-slash-math"),
         }
@@ -85,6 +88,7 @@ impl Slash {
             | Slash::Table
             | Slash::Divider
             | Slash::Date
+            | Slash::Template
             | Slash::Diagram
             | Slash::Math => 3,
         }
@@ -107,6 +111,7 @@ impl Slash {
             Slash::Table => G::Table,
             Slash::Divider => G::Divider,
             Slash::Date => G::Date,
+            Slash::Template => G::AttachFile,
             Slash::Diagram => G::Diagram,
             Slash::Math => G::Math,
         }
@@ -130,6 +135,7 @@ impl Slash {
             Slash::Table => "table biaoge bg",
             Slash::Divider => "hr divider line rule fengexian fgx",
             Slash::Date => "date today time riqi rq",
+            Slash::Template => "template tpl moban mb 模板",
             Slash::Diagram => "mermaid flowchart diagram chart tubiao tu tb",
             Slash::Math => "math latex formula block gongshi gs",
         }
@@ -148,6 +154,7 @@ impl Slash {
             Slash::Math => Action::MarkdownMathBlock,
             Slash::Table => Action::MarkdownTable,
             Slash::Image => Action::MarkdownImage,
+            Slash::Template => Action::InsertTemplate,
             _ => return None,
         })
     }
@@ -241,7 +248,26 @@ impl App {
 
     /// 执行命令 `command`：先删去已输入的 `/命令名`（从字符位置 `start` 到光标）；执行成功时
     /// 返回真。
-    pub(super) fn run_slash(&mut self, command: Slash, start: usize) -> bool {
+    pub(in crate::app) fn run_slash(&mut self, command: Slash, start: usize) -> bool {
+        if command == Slash::Date {
+            let formatted = crate::app::workspace::templates::format_datetime(
+                crate::system::local_time(),
+                self.effective_date_format(),
+            );
+            return self.apply_snippet(&format!("{formatted}\u{1}"), true, start);
+        }
+        if command == Slash::Template {
+            let Some(head) = self.editor.active().map(|d| d.selection.head) else {
+                return false;
+            };
+            if !self.replace_markdown_source(start..head, "", None, false) {
+                return false;
+            }
+            self.open_template_picker(
+                crate::app::workspace::templates::TemplatePickerAction::Insert,
+            );
+            return true;
+        }
         if let Some(text) = command.inline() {
             return self.apply_snippet(&text, true, start);
         }
