@@ -559,6 +559,18 @@ fn draw_slice(frame: &mut Frame<'_>, doc: &OffscreenDoc, p: &Palette, view: Slic
                                 *color,
                                 clip,
                             );
+                        } else if let Some(shaped) = span.shaped.as_ref()
+                            && frame.paint_shaped_span(
+                                *size,
+                                (left + x, top + baseline),
+                                &span.advances,
+                                span.lead_shift,
+                                shaped,
+                                *color,
+                                &[],
+                                clip,
+                            )
+                        {
                         } else {
                             frame.text_faux_advances(
                                 *font,

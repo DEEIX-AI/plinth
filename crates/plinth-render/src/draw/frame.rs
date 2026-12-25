@@ -788,10 +788,12 @@ impl<'a> Frame<'a> {
         let (_, hinted) = self
             .glyphs
             .raster_for(slot, size * s, self.antialias, self.opaque);
+        let optical = self.glyphs.optical_for(slot, size);
         let key = GlyphKey {
             slot,
             glyph,
             size: (size * s * 4.0) as u32,
+            optical,
             subpixel: 0,
             oblique: self.glyphs.fonts.needs_oblique(kind, slot, faux.italic),
             bold: faux_bold,
@@ -1445,16 +1447,140 @@ impl<'a> Frame<'a> {
         self.glyphs.lookup_faux(kind, faux, size, c).advance
     }
 
-    /// 返回比例字体中相邻字符 `left`、`right` 按 `faux` 绘制时的字距调整（逻辑像素）。
-    pub fn kern_faux(
+    /// 按完整 `full_text` 的上下文整形比例文本切片 `full_text[range]`，返回逐字宽度、预整形字形
+    /// 以及连写内部不可拆分的续接字符下标。
+    pub fn shape_proportional_in(
         &mut self,
         kind: FontKind,
         faux: Faux,
         size: f32,
-        left: char,
-        right: char,
-    ) -> f32 {
-        self.glyphs.kern_faux(kind, faux, size, left, right)
+        full_text: &str,
+        range: std::ops::Range<usize>,
+        ligatures: bool,
+    ) -> ShapedText {
+        self.glyphs
+            .shape_proportional_in(kind, faux, size, full_text, range, ligatures)
+    }
+
+    /// 返回当前字形缓存版本号（与 [`ShapedSpan::revision`] 对照以防字体热切换后绘制过期字形）。
+    #[inline]
+    pub fn font_revision(&self) -> u64 {
+        self.glyphs.revision()
+    }
+
+    /// 绘制排版阶段预整形的文字段（零整形、零字体解析、零上下文标点重算）。
+    ///
+    /// 若 `shaped` 的版本号已过期（字体或桌面渲染偏好发生变化），返回 `false` 供调用方回退重绘。
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
+    pub fn paint_shaped_span(
+        &mut self,
+        size: f32,
+        (x, baseline): (f32, f32),
+        advances: &[f32],
+        lead_shift: f32,
+        shaped: &ShapedSpan,
+        color: Color,
+        dimmed: &[(usize, usize, f32)],
+        clip: Rect,
+    ) -> bool {
+        if shaped.revision != self.glyphs.revision() {
+            return false;
+        }
+        let clip_px = self.text_clip_px(size, baseline, clip);
+        if clip_px.is_empty() {
+            return true;
+        }
+        if !advances.is_empty() {
+            let total: f32 = advances.iter().sum();
+            let margin = (size * self.scale * 1.8).ceil() as i32 + 4;
+            let left_px = ((x - lead_shift.max(0.0)) * self.scale).floor() as i32 - margin;
+            let right_px = ((x + total) * self.scale).ceil() as i32 + margin;
+            if left_px > clip_px.x1 || right_px < clip_px.x0 {
+                return true;
+            }
+        }
+        let base_color = self.faded(color);
+        if base_color.a <= 0.0 {
+            return true;
+        }
+        let s = self.scale;
+        let size_px = size * s;
+        let size_q = (size_px * 4.0) as u32;
+        let baseline_px = (baseline * s).round() as i32;
+        let has_dim = !dimmed.is_empty();
+        for g in shaped.glyphs.iter() {
+            if g.flags & SHAPED_SKIP_DRAW != 0 {
+                continue;
+            }
+            let draw_color = if has_dim {
+                let idx = g.char_index as usize;
+                let mut factor = 1.0_f32;
+                for &(ds, de, df) in dimmed {
+                    if idx >= ds && idx < de {
+                        factor = factor.min(df);
+                    }
+                }
+                if factor < 1.0 {
+                    base_color.alpha(base_color.a * factor)
+                } else {
+                    base_color
+                }
+            } else {
+                base_color
+            };
+            if draw_color.a <= 0.0 {
+                continue;
+            }
+            let gx = x + g.x;
+            let quarters = if g.flags & SHAPED_SNAP_WHOLE != 0 {
+                (gx * s).round() * 4.0
+            } else {
+                (gx * s * 4.0).round()
+            };
+            let snapped = (quarters / 4.0).floor();
+            let subpixel = (quarters - snapped * 4.0) as u8;
+            let (raster, hinted) =
+                self.glyphs
+                    .raster_for(g.slot, size_px, self.antialias, self.opaque);
+            let key = GlyphKey {
+                slot: g.slot,
+                glyph: g.glyph,
+                size: size_q,
+                optical: g.optical,
+                subpixel,
+                oblique: g.flags & SHAPED_OBLIQUE != 0,
+                bold: g.flags & SHAPED_FAUX_BOLD != 0,
+                dark: self.dark,
+                squeeze: 0,
+                raster,
+                hinted,
+            };
+            let Some(glyph) = self.glyphs.get(key, size_px, self.gamma) else {
+                continue;
+            };
+            let g_baseline_px = if g.y == 0.0 {
+                baseline_px
+            } else {
+                ((baseline - g.y) * s).round() as i32
+            };
+            let area = IRect::new(
+                snapped as i32 + glyph.left as i32,
+                g_baseline_px - glyph.top as i32,
+                glyph.width as i32,
+                glyph.height as i32,
+            );
+            let (data, format) = (Arc::clone(&glyph.data), glyph.format);
+            let packed = if format == GlyphFormat::Color {
+                (draw_color.a.clamp(0.0, 1.0) * 255.0) as u32
+            } else {
+                draw_color.argb()
+            };
+            self.push_glyph(area, clip_px, data, format, packed);
+        }
+        true
     }
 
     /// 返回字体 `kind` 在字号 `size`（逻辑像素）下的度量，见 [`Renderer::metrics`]。
@@ -1513,10 +1639,12 @@ impl<'a> Frame<'a> {
         let (raster, hinted) = self
             .glyphs
             .raster_for(slot, size * s, self.antialias, self.opaque);
+        let optical = self.glyphs.optical_for(slot, size);
         let key = GlyphKey {
             slot,
             glyph,
             size: (size * s * 4.0) as u32,
+            optical,
             subpixel,
             // 需要斜体但实际使用的字体不是斜体：字体没有可用的斜体，或斜体中没有该字符
             // （例如注释中的中文使用后备字体）时均做斜切，使同一行注释中的文字倾斜一致。
@@ -1552,6 +1680,10 @@ impl<'a> Frame<'a> {
 /// 这些字形是方块形，横向不到半个物理像素的偏移看不出来；按档位分别光栅化时，常用汉字有数千个，
 /// 每字最多四份位图，滚动中文时光栅化次数和字形缓存的占用都成倍增加。区间与 `plinth-core` 折行
 /// 时的宽字符相同：谚文、CJK 符号与标点、假名、汉字、全角形式。
+pub(crate) fn is_full_width(c: char) -> bool {
+    full_width(c)
+}
+
 fn full_width(c: char) -> bool {
     matches!(c as u32,
         0x1100..=0x115F | 0x2E80..=0x303E | 0x3041..=0x33FF | 0x3400..=0x4DBF

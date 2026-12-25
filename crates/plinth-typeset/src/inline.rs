@@ -275,7 +275,12 @@ impl Cx<'_, '_> {
         inline: &Inline,
         para: Para,
         room: f32,
-    ) -> (Vec<Atom>, Vec<RunStyle>, Option<Directions>) {
+    ) -> (
+        Vec<Atom>,
+        Vec<RunStyle>,
+        Option<Directions>,
+        Option<ShapedPool>,
+    ) {
         let mut atoms: Vec<Atom> = Vec::with_capacity(inline.text.len());
         let mut runs = Vec::new();
         let mut images = inline.images.iter();
@@ -633,12 +638,122 @@ impl Cx<'_, '_> {
             }
         }
         let directions = self.apply_unicode_layout(&mut atoms, &runs, para.direction);
-        self.apply_typography(&mut atoms, &runs);
         let spacing = para.letter_spacing.unwrap_or(self.letter_spacing);
+        let shaped_pool =
+            self.apply_proportional_shaping(&mut atoms, &runs, spacing == 0.0, directions.as_ref());
+        self.apply_typography(&mut atoms, &runs);
         if spacing != 0.0 {
             apply_letter_spacing(&mut atoms, &runs, spacing);
         }
-        (atoms, runs, directions)
+        (atoms, runs, directions, shaped_pool)
+    }
+
+    /// 对比例字体、非等宽、非 RTL、非复杂脚本的连续字符段执行缓存化的 `harfrust` 整形，
+    /// 同步更新原子宽度、连写不可断标记并填充旁路预整形字形池。
+    fn apply_proportional_shaping(
+        &mut self,
+        atoms: &mut [Atom],
+        runs: &[RunStyle],
+        ligatures: bool,
+        directions: Option<&Directions>,
+    ) -> Option<ShapedPool> {
+        let is_proportional_run = |st: RunStyle| {
+            st.flags & Style::CODE == 0
+                && matches!(
+                    st.font,
+                    FontKind::Body
+                        | FontKind::Heading
+                        | FontKind::BodyEmphasis
+                        | FontKind::Ui
+                        | FontKind::Math
+                )
+        };
+        let has_candidate = atoms.iter().enumerate().any(|(idx, atom)| {
+            matches!(atom.kind, AtomKind::Char(c) if !plinth_render::needs_shaping(c))
+                && is_proportional_run(runs[atom.run])
+                && directions.is_none_or(|d| !d.levels[idx].is_rtl())
+        });
+        if !has_candidate {
+            return None;
+        }
+        let mut para_text = String::with_capacity(atoms.len());
+        let mut byte_starts = Vec::with_capacity(atoms.len() + 1);
+        for atom in atoms.iter() {
+            byte_starts.push(para_text.len());
+            match atom.kind {
+                AtomKind::Char(c) => para_text.push(c),
+                AtomKind::Newline => para_text.push('\n'),
+                _ => para_text.push('\u{fffc}'),
+            }
+        }
+        byte_starts.push(para_text.len());
+
+        let mut pool = ShapedPool {
+            glyphs: Vec::with_capacity(atoms.len()),
+            atoms: vec![(ATOM_UNSHAPED, 0, 0.0); atoms.len()],
+        };
+        let mut i = 0;
+        while i < atoms.len() {
+            let AtomKind::Char(c) = atoms[i].kind else {
+                i += 1;
+                continue;
+            };
+            let run = atoms[i].run;
+            let st = runs[run];
+            let rtl = directions.is_some_and(|d| d.levels[i].is_rtl());
+            if !is_proportional_run(st) || rtl || plinth_render::needs_shaping(c) {
+                i += 1;
+                continue;
+            }
+            let mut j = i + 1;
+            while j < atoms.len() {
+                let AtomKind::Char(nc) = atoms[j].kind else {
+                    break;
+                };
+                let next_rtl = directions.is_some_and(|d| d.levels[j].is_rtl());
+                if atoms[j].run != run || next_rtl || plinth_render::needs_shaping(nc) {
+                    break;
+                }
+                j += 1;
+            }
+            let byte_range = byte_starts[i]..byte_starts[j];
+            let shaped = self.frame.shape_proportional_in(
+                st.font, st.faux, st.size, &para_text, byte_range, ligatures,
+            );
+            let count = j - i;
+            if shaped.advances.len() != count {
+                i = j;
+                continue;
+            }
+            let mut orig_x = vec![0.0f32; count];
+            let mut acc = 0.0f32;
+            for (k, &w) in shaped.advances.iter().enumerate() {
+                orig_x[k] = acc;
+                atoms[i + k].width = w;
+                acc += w;
+            }
+            for &cont in &shaped.ligature_continuations {
+                let idx = i + cont as usize;
+                if idx < j {
+                    atoms[idx].brk = false;
+                    atoms[idx].attached = true;
+                }
+            }
+            // `shaped.glyphs` 已按 `char_index` 单调递增排列。
+            let base_g = pool.glyphs.len() as u32;
+            pool.glyphs.extend(shaped.glyphs);
+            let end_g = pool.glyphs.len() as u32;
+            let mut cursor = base_g;
+            for (k, &ox) in orig_x.iter().enumerate().take(count) {
+                let start = cursor;
+                while cursor < end_g && pool.glyphs[cursor as usize].char_index as usize == k {
+                    cursor += 1;
+                }
+                pool.atoms[i + k] = (start, cursor, ox);
+            }
+            i = j;
+        }
+        Some(pool)
     }
 
     fn apply_unicode_layout(
@@ -751,21 +866,8 @@ impl Cx<'_, '_> {
             match (&atoms[i - 1].kind, &atoms[i].kind) {
                 (AtomKind::Char(a), AtomKind::Char(b)) => {
                     let (a, b) = (*a, *b);
-                    // 1. 拉丁比例字体字偶 kerning（同样式相邻西文字母/标点对）。
-                    if st0.font == st1.font
-                        && matches!(
-                            st0.font,
-                            FontKind::Body | FontKind::Heading | FontKind::BodyEmphasis
-                        )
-                        && st0.faux == st1.faux
-                        && (st0.size - st1.size).abs() < 0.01
-                    {
-                        let kern = self.frame.kern_faux(st0.font, st0.faux, st0.size, a, b);
-                        if kern != 0.0 && atoms[i - 1].width + kern > 0.5 {
-                            atoms[i - 1].width += kern;
-                        }
-                    }
-                    // 2. 中日韩文字与拉丁字母/ASCII 数字之间的自动视觉间距（仅显示层）。
+                    // 1. 中日韩文字与拉丁字母/ASCII 数字之间的自动视觉间距（仅显示层）。
+                    // 拉丁字偶调整与支持 `chws` 字体的全角标点挤压已由统一的 `harfrust` 整形完成。
                     if (is_cjk_ideograph(a) && is_latin_or_digit(b))
                         || (is_latin_or_digit(a) && is_cjk_ideograph(b))
                     {
@@ -783,7 +885,7 @@ impl Cx<'_, '_> {
                         atoms[i - 1].trailing_gap += gap;
                         continue;
                     }
-                    // 3. 连续全角标点挤压（仅针对实际宽度接近 1em 的全角字形，避免压扁比例标点）。
+                    // 2. 连续全角标点挤压降级（仅针对未由 `chws` 收紧、实际宽度仍接近 1em 的全角字形）。
                     if atoms[i - 1].width >= st0.size * 0.85 && atoms[i].width >= st1.size * 0.85 {
                         let scale = if is_cjk_close_or_stop(a) && is_cjk_close_or_stop(b) {
                             Some(0.58)
@@ -919,7 +1021,7 @@ impl Cx<'_, '_> {
             } else {
                 0.0
             };
-        let (mut atoms, runs, directions) = self.atoms(inline, para, width);
+        let (mut atoms, runs, directions, shaped_pool) = self.atoms(inline, para, width);
         let mut lines = break_lines(&atoms, width, first_indent);
         if para.prose && matches!(align, Align::None | Align::Left) {
             paragraph::optimize(&atoms, width, first_indent, &mut lines);
@@ -978,6 +1080,7 @@ impl Cx<'_, '_> {
                     .then_some(previous.source)
                     .flatten()
             });
+            let line_start = line.start;
             let atoms = &atoms[line.clone()];
             // 行高取正文的行距，图片较高时增加该行的高度；基线以下保留正文的下行高度。
             let (mut ascent, mut descent) = (main.ascent, main.descent);
@@ -1042,7 +1145,8 @@ impl Cx<'_, '_> {
                 Align::None | Align::Left => line_indent,
             };
             if let Some(directions) = &directions {
-                for mut piece in directions.line_pieces(line.start, atoms, pen) {
+                for mut piece in directions.line_pieces(line_start, atoms, pen) {
+                    let slice_base = line_start + piece.range.start;
                     self.emit_line(
                         &atoms[piece.range],
                         &runs,
@@ -1052,6 +1156,7 @@ impl Cx<'_, '_> {
                         inline,
                         para.keep_spaces,
                         piece.rtl,
+                        shaped_pool.as_ref().map(|p| (p, slice_base)),
                         out,
                     );
                 }
@@ -1065,6 +1170,7 @@ impl Cx<'_, '_> {
                     inline,
                     para.keep_spaces,
                     false,
+                    shaped_pool.as_ref().map(|p| (p, line_start)),
                     out,
                 );
             }
@@ -1086,6 +1192,7 @@ impl Cx<'_, '_> {
                         rtl: false,
                         source: Some(source),
                         jumps: None,
+                        shaped: None,
                     }),
                 });
             }
@@ -1118,8 +1225,10 @@ impl Cx<'_, '_> {
         inline: &Inline,
         keep_spaces: bool,
         rtl: bool,
+        pool: Option<(&ShapedPool, usize)>,
         out: &mut Vec<Item>,
     ) {
+        let revision = self.frame.font_revision();
         let mut code_capsule: Option<(usize, f32, f32, bool, FontKind, f32)> = None;
         let mut i = 0;
         while i < atoms.len() {
@@ -1143,7 +1252,7 @@ impl Cx<'_, '_> {
                 match &atom.kind {
                     AtomKind::Char(c) => {
                         if !text.text.is_empty() && text.source.is_some() != atom.source.is_some() {
-                            flush_text(out, &mut text, at, line, st, keep_spaces);
+                            flush_text(out, &mut text, at, line, st, keep_spaces, revision);
                         }
                         if text.text.is_empty() {
                             text.x = *pen;
@@ -1151,11 +1260,27 @@ impl Cx<'_, '_> {
                             text.lead_shift = atom.lead_shift;
                             text.source = atom.source;
                             text.rtl = rtl;
+                            text.pen_x = 0.0;
+                            text.all_shaped = !rtl && pool.is_some();
                         } else if let (Some(at), Some(source)) = (text.source, atom.source)
                             && source != text.next
                         {
                             let k = text.advances.len() as u32;
                             text.jumps.push((k, source.saturating_sub(at)));
+                        }
+                        let k = text.advances.len();
+                        if text.all_shaped
+                            && let Some((pool, base)) = pool
+                            && let Some(&(g0, g1, orig_x)) = pool.atoms.get(base + j)
+                            && g0 != ATOM_UNSHAPED
+                        {
+                            let visual_x = if k == 0 { -atom.lead_shift } else { text.pen_x };
+                            let shift_x = visual_x - orig_x;
+                            for g in &pool.glyphs[g0 as usize..g1 as usize] {
+                                text.glyphs.push(g.shifted(shift_x, k as u32));
+                            }
+                        } else {
+                            text.all_shaped = false;
                         }
                         if rtl {
                             text.x = *pen;
@@ -1163,11 +1288,12 @@ impl Cx<'_, '_> {
                         text.next = atom.source.map_or(text.next, |s| s + c.len_utf8() as u32);
                         text.text.push(*c);
                         text.advances.push(atom.width);
+                        text.pen_x += atom.width;
                         self.text.push(*c);
                         self.chars += 1;
                     }
                     AtomKind::Note { card, h } => {
-                        flush_text(out, &mut text, at, line, st, keep_spaces);
+                        flush_text(out, &mut text, at, line, st, keep_spaces, revision);
                         let r = Rect::new(*pen, baseline - st.size * 0.35 - h / 2., atom.width, *h);
                         self.draw_note_card(card, r, st.size, out);
                         if let Some(source) = atom.source {
@@ -1178,7 +1304,7 @@ impl Cx<'_, '_> {
                         }
                     }
                     AtomKind::Remote { state, alt, h } => {
-                        flush_text(out, &mut text, at, line, st, keep_spaces);
+                        flush_text(out, &mut text, at, line, st, keep_spaces, revision);
                         let rect =
                             Rect::new(*pen, baseline - st.size * 0.35 - h / 2., atom.width, *h);
                         out.push(Item::RemoteImage {
@@ -1201,7 +1327,7 @@ impl Cx<'_, '_> {
                         h,
                         source_len,
                     } => {
-                        flush_text(out, &mut text, at, line, st, keep_spaces);
+                        flush_text(out, &mut text, at, line, st, keep_spaces, revision);
                         out.push(Item::Image {
                             rect: Rect::new(*pen, baseline - h, atom.width, *h),
                             path: path.clone(),
@@ -1210,7 +1336,7 @@ impl Cx<'_, '_> {
                         });
                     }
                     AtomKind::Math { b, tex } => {
-                        flush_text(out, &mut text, at, line, st, keep_spaces);
+                        flush_text(out, &mut text, at, line, st, keep_spaces, revision);
                         let x = *pen;
                         out.extend(b.items.iter().map(|item| item.moved(x, baseline, 0)));
                         // 公式中没有可定位的字：点击公式时光标移到公式的原文处。
@@ -1245,7 +1371,7 @@ impl Cx<'_, '_> {
                         ));
                     }
                     AtomKind::Pad | AtomKind::Newline => {
-                        flush_text(out, &mut text, at, line, st, keep_spaces);
+                        flush_text(out, &mut text, at, line, st, keep_spaces, revision);
                     }
                 }
                 if !rtl {
@@ -1253,7 +1379,7 @@ impl Cx<'_, '_> {
                 }
                 j += 1;
             }
-            flush_text(out, &mut text, at, line, st, keep_spaces);
+            flush_text(out, &mut text, at, line, st, keep_spaces, revision);
             // 末尾的空格不算进底色、删除线和链接的范围。
             let trimmed_end = atoms[i..j]
                 .iter()
@@ -1418,7 +1544,7 @@ impl Cx<'_, '_> {
     /// 返回一段行内文字的测量结果：最长的不能断开的一段有多宽、整段不换行有多宽（逻辑像素），
     /// 表格按它分列宽。
     pub(crate) fn measure_raw(&mut self, inline: &Inline, para: Para) -> (f32, f32) {
-        let (atoms, _, _) = self.atoms(inline, para, f32::INFINITY);
+        let (atoms, _, _, _) = self.atoms(inline, para, f32::INFINITY);
         let (mut longest_word, mut word, mut line, mut longest_line) = (0f32, 0f32, 0f32, 0f32);
         for atom in &atoms {
             if matches!(atom.kind, AtomKind::Newline) {
@@ -1614,10 +1740,22 @@ fn end_web_link(atoms: &mut Vec<Atom>, runs: &mut Vec<RunStyle>, inline: &Inline
 }
 
 /// 一行里攒着的一段同样式的文字：文字、每个字的宽度、在块文字里的起点、横坐标。
+const ATOM_UNSHAPED: u32 = u32::MAX;
+
+/// 比例字体 Run 整形后的旁路字形池：保持 [`Atom`] 体积不变，仅在存在比例文字时分配。
+struct ShapedPool {
+    glyphs: Vec<plinth_render::ShapedRunGlyph>,
+    /// 与 `atoms` 一一对应：`(glyph_start, glyph_end, orig_x)`；未走比例整形时 `glyph_start == ATOM_UNSHAPED`。
+    atoms: Vec<(u32, u32, f32)>,
+}
+
 #[derive(Default)]
 struct Pending {
     text: String,
     advances: Vec<f32>,
+    glyphs: Vec<plinth_render::ShapedRunGlyph>,
+    pen_x: f32,
+    all_shaped: bool,
     start: usize,
     x: f32,
     /// 首字左移量（行首全角开括号挤压）。
@@ -1639,6 +1777,7 @@ fn flush_text(
     line: TextLine,
     st: RunStyle,
     keep_spaces: bool,
+    revision: u64,
 ) {
     let pending = std::mem::take(text);
     if pending.text.is_empty()
@@ -1646,6 +1785,12 @@ fn flush_text(
     {
         return;
     }
+    let shaped = (pending.all_shaped && !pending.rtl && !pending.glyphs.is_empty()).then(|| {
+        Arc::new(plinth_render::ShapedSpan {
+            revision,
+            glyphs: pending.glyphs.into_boxed_slice(),
+        })
+    });
     out.push(Item::Text {
         x: pending.x,
         baseline,
@@ -1663,6 +1808,7 @@ fn flush_text(
             rtl: pending.rtl,
             source: pending.source,
             jumps: (!pending.jumps.is_empty()).then(|| Arc::new(pending.jumps)),
+            shaped,
         }),
     });
 }

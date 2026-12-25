@@ -1175,19 +1175,44 @@ impl Candidates {
 
 /// 应用指定的、选日韩文字体用的语言；为 `None` 时按系统语言选。见 [`set_cjk_language`]。
 static CJK_LANGUAGE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// 缓存 `set_cjk_language` / 系统语言对应的整形语言标签，避免热路径反复加锁与分配字符串。
+static CJK_SHAPE_LANG: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// 设置选日韩文字体用的语言（如 `zh-cn`），使汉字按该语言的字形显示；`None` 表示按系统语言选。
+/// 设置选日韩文字体和 OpenType `locl` 整形用的语言（如 `zh-cn`），使汉字按该地区的字形显示；
+/// `None` 表示按系统语言选。
 ///
 /// 应用的界面语言是中文时传入对应的语言，使界面文字与字形一致。只有之后加载的字体（新建
 /// 渲染器、[`crate::Renderer::set_fonts`]）按新语言选。返回语言是否改变，改变时调用方应重新
-/// 加载字体。目前只有 Linux 按语言选字体，其他平台的中文字体是固定的。
+/// 加载字体。Linux 同时用它选择字体文件，全平台在整形阶段都用它驱动 `locl` 特性。
 pub fn set_cjk_language(language: Option<&str>) -> bool {
     let mut current = CJK_LANGUAGE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let changed = current.as_deref() != language;
     *current = language.map(str::to_owned);
+    if changed {
+        let resolved = match language {
+            Some(tag) => tag.to_ascii_lowercase().replace('_', "-"),
+            None => system_cjk_language(),
+        };
+        CJK_SHAPE_LANG.store(
+            crate::text::shaper::ShapeLang::from_tag(&resolved) as u8,
+            std::sync::atomic::Ordering::Release,
+        );
+    }
     changed
+}
+
+/// 返回用于 OpenType `locl` 整形的当前 CJK 语言枚举（零分配，O(1) 原子读）。
+pub(crate) fn cjk_shape_lang() -> crate::text::shaper::ShapeLang {
+    let raw = CJK_SHAPE_LANG.load(std::sync::atomic::Ordering::Acquire);
+    if raw != 0 {
+        return crate::text::shaper::ShapeLang::from_raw(raw);
+    }
+    let resolved = cjk_language();
+    let lang = crate::text::shaper::ShapeLang::from_tag(&resolved);
+    CJK_SHAPE_LANG.store(lang as u8, std::sync::atomic::Ordering::Release);
+    lang
 }
 
 /// 返回应用指定的、选日韩文字体用的语言；没有指定时返回 `None`。
@@ -1200,10 +1225,14 @@ fn app_language() -> Option<String> {
 
 /// 返回选日韩文字体用的语言：应用指定了就用它，否则按系统语言（`LC_ALL`、`LC_CTYPE`、
 /// `LANG`）选，见 [`cjk_language_of`]。
-fn cjk_language() -> String {
+pub(crate) fn cjk_language() -> String {
     if let Some(language) = app_language() {
         return language;
     }
+    system_cjk_language()
+}
+
+fn system_cjk_language() -> String {
     let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
         .iter()
         .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))

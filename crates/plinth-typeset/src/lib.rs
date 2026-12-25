@@ -382,6 +382,7 @@ impl Item {
                     preedit: s.preedit,
                     source: s.source,
                     jumps: s.jumps.clone(),
+                    shaped: s.shaped.clone(),
                 }),
             },
             Item::Fill {
@@ -537,6 +538,8 @@ pub struct Span {
     /// 其余的字在原文中紧接前一个字。
     /// 不连续时才分配。共享原来的 Vec，避免每个行内片段都携带切片长度。
     pub jumps: Option<Arc<Vec<(u32, u32)>>>,
+    /// 排版阶段生成的预整形字形（比例文本非 RTL 段）；为 `None` 时绘制期回退逐字查表。
+    pub shaped: Option<Arc<plinth_render::ShapedSpan>>,
 }
 
 impl Span {
@@ -1527,6 +1530,7 @@ impl Cx<'_, '_> {
                     rtl: false,
                     source: Some(source),
                     jumps: None,
+                    shaped: None,
                 }),
             });
             self.text.push('\n');
@@ -1563,6 +1567,7 @@ impl Cx<'_, '_> {
                         rtl: false,
                         source: Some(run_source),
                         jumps: None,
+                        shaped: None,
                     }),
                 });
                 top += line_h;
@@ -1599,6 +1604,7 @@ impl Cx<'_, '_> {
                     rtl: false,
                     source: Some(run_source),
                     jumps: None,
+                    shaped: None,
                 }),
             });
         }

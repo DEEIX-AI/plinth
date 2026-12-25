@@ -3,7 +3,8 @@
 use std::ops::Range;
 
 use harfrust::{
-    Buffer, BufferFlags, Direction, Feature, Script, ShapeOptions, ShapePlan, ShaperFont, Tag,
+    Buffer, BufferFlags, Direction, Feature, Language, Script, ShapeOptions, ShapePlan, ShaperFont,
+    Tag,
 };
 use skrifa::Font;
 use skrifa::raw::TableProvider as _;
@@ -13,21 +14,86 @@ use crate::cache::FastMap;
 /// 整形后的单个字形：（字形 id，向右偏移，向上偏移，前进宽度）。
 pub(crate) type ShapedGlyph = (u16, f32, f32, f32);
 
+/// 轻量级 OpenType `locl` 语言枚举（零分配、`Copy`，可直接存入缓存键与原子变量）。
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(crate) enum ShapeLang {
+    /// 未指定语言（使用字体默认字形）。
+    #[default]
+    Default = 1,
+    /// 简体中文（`zh-cn`）。
+    ZhHans = 2,
+    /// 繁体中文（`zh-tw`）。
+    ZhHant = 3,
+    /// 日文（`ja`）。
+    Ja = 4,
+    /// 韩文（`ko`）。
+    Ko = 5,
+}
+
+impl ShapeLang {
+    pub(crate) fn from_raw(raw: u8) -> Self {
+        match raw {
+            2 => Self::ZhHans,
+            3 => Self::ZhHant,
+            4 => Self::Ja,
+            5 => Self::Ko,
+            _ => Self::Default,
+        }
+    }
+
+    pub(crate) fn from_tag(tag: &str) -> Self {
+        let lower = tag.to_ascii_lowercase().replace('_', "-");
+        if lower.starts_with("ja") {
+            Self::Ja
+        } else if lower.starts_with("ko") {
+            Self::Ko
+        } else if lower.starts_with("zh-tw")
+            || lower.starts_with("zh-hk")
+            || lower.starts_with("zh-mo")
+            || lower.starts_with("zh-hant")
+        {
+            Self::ZhHant
+        } else if lower.starts_with("zh") {
+            Self::ZhHans
+        } else {
+            Self::Default
+        }
+    }
+
+    pub(crate) fn to_harfrust(self) -> Option<Language> {
+        let tag = match self {
+            Self::Default => return None,
+            Self::ZhHans => "zh-cn",
+            Self::ZhHant => "zh-tw",
+            Self::Ja => "ja",
+            Self::Ko => "ko",
+        };
+        tag.parse::<Language>().ok()
+    }
+}
+
 /// 除文本内容外，影响 `ShapePlan` 缓存键的全部整形参数。
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Settings {
     /// 字体槽位。
     pub(crate) slot: u8,
-    /// 可变光学字号坐标。
+    /// 可变光学字号坐标（来自逻辑字号，不含 `opsz` 轴时为 `0`）。
     pub(crate) optical: i16,
     /// 文本脚本。
     pub(crate) script: Script,
+    /// OpenType `locl` 语言标记。
+    pub(crate) lang: ShapeLang,
     /// 是否从右到左排版。
     pub(crate) rtl: bool,
     /// 是否启用 `liga` / `clig` / `calt` 连写特性。
     pub(crate) ligatures: bool,
     /// 是否启用 `kern` 字距调整特性。
     pub(crate) kerning: bool,
+    /// 是否启用 `chws` 相邻全角标点上下文挤压（不启用全局 `palt`/`halt`）。
+    pub(crate) cjk_spacing: bool,
+    /// 是否启用 `tnum` 等宽数字特性。
+    pub(crate) tabular_nums: bool,
 }
 
 /// 最多保留的整形计划数；满时整体清空。
@@ -62,12 +128,25 @@ impl Shaper {
             Direction::LeftToRight
         };
         let lig = u32::from(settings.ligatures);
-        let features = [
+        let mut features_buf = [
             Feature::new(Tag::new(b"liga"), lig, ..),
             Feature::new(Tag::new(b"clig"), lig, ..),
             Feature::new(Tag::new(b"calt"), lig, ..),
             Feature::new(Tag::new(b"kern"), u32::from(settings.kerning), ..),
+            Feature::new(Tag::new(b"chws"), 1, ..),
+            Feature::new(Tag::new(b"tnum"), 1, ..),
         ];
+        let mut feat_len = 4;
+        if settings.cjk_spacing {
+            features_buf[feat_len] = Feature::new(Tag::new(b"chws"), 1, ..);
+            feat_len += 1;
+        }
+        if settings.tabular_nums {
+            features_buf[feat_len] = Feature::new(Tag::new(b"tnum"), 1, ..);
+            feat_len += 1;
+        }
+        let features = &features_buf[..feat_len];
+        let language = settings.lang.to_harfrust();
         if self.plans.len() >= PLANS && !self.plans.contains_key(&settings) {
             self.plans.clear();
         }
@@ -75,8 +154,19 @@ impl Shaper {
         let shaper = ShaperFont::new(font).with_scale(i32::from(font.units_per_em()) * 64);
         let buffer = &mut self.buffer;
         let (plan, tracked) = self.plans.entry(settings).or_insert_with(|| {
-            let plan = ShapePlan::new(font, direction, Some(settings.script), None, &features);
-            let tracked = tracking(font, &shaper, buffer, (&plan, direction, settings.script));
+            let plan = ShapePlan::new(
+                font,
+                direction,
+                Some(settings.script),
+                language.as_ref(),
+                features,
+            );
+            let tracked = tracking(
+                font,
+                &shaper,
+                buffer,
+                (&plan, direction, settings.script, language.clone()),
+            );
             (plan, tracked)
         });
         buffer.clear();
@@ -84,7 +174,8 @@ impl Shaper {
         buffer.push_str(text);
         buffer.set_direction(direction);
         buffer.set_script(Some(settings.script));
-        let options = ShapeOptions::new().plan(Some(plan)).features(&features);
+        buffer.set_language(language);
+        let options = ShapeOptions::new().plan(Some(plan)).features(features);
         self.glyphs.clear();
         self.clusters.clear();
         if harfrust::shape(&shaper, buffer, options).is_err() {
@@ -130,7 +221,7 @@ fn tracking(
     font: &Font,
     shaper: &ShaperFont<'_, '_>,
     buffer: &mut Buffer,
-    (plan, direction, script): (&ShapePlan, Direction, Script),
+    (plan, direction, script, language): (&ShapePlan, Direction, Script, Option<Language>),
 ) -> i32 {
     if font.tables().trak().is_err() {
         return 0;
@@ -139,6 +230,7 @@ fn tracking(
     buffer.push_str(" ");
     buffer.set_direction(direction);
     buffer.set_script(Some(script));
+    buffer.set_language(language);
     let options = ShapeOptions::new().plan(Some(plan));
     if harfrust::shape(shaper, buffer, options).is_err() {
         return 0;

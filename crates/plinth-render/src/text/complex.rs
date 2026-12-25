@@ -290,18 +290,29 @@ impl GlyphCache {
         }
         let mut char_at: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
         char_at.push(text.len());
+        let optical = face.optical_quantized(size);
         let settings = Settings {
             slot: run.slot,
-            optical: 0,
+            optical,
             script: run.script,
+            lang: crate::text::shaper::ShapeLang::Default,
             rtl,
             ligatures: true,
             kerning: true,
+            cjk_spacing: false,
+            tabular_nums: false,
         };
         let scale = size / face.units_per_em();
+        let optical_font;
+        let shape_font = if optical != 0 {
+            optical_font = face.font_at_optical(optical);
+            &optical_font
+        } else {
+            face.font()
+        };
         let run_start = out.len();
         self.shaper
-            .shape(face.font(), settings, text, scale, |source, shaped| {
+            .shape(shape_font, settings, text, scale, |source, shaped| {
                 let from = char_at.partition_point(|b| *b < source.start as usize);
                 let to = char_at.partition_point(|b| *b < source.end as usize);
                 let c = text[source.start as usize..].chars().next().unwrap_or(' ');

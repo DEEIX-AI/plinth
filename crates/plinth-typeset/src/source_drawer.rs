@@ -306,6 +306,7 @@ impl Cx<'_, '_> {
                     rtl: false,
                     source: Some(run_source),
                     jumps: None,
+                    shaped: None,
                 }),
             });
         };

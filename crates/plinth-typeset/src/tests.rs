@@ -1152,3 +1152,102 @@ fn m1_mermaid_custom_palette_and_math_box() {
         )));
     });
 }
+
+#[test]
+fn proportional_markdown_spans_carry_shaped_glyphs_and_kerning() {
+    for sample in ["AV To WA", "你好 World"] {
+        let laid = lay(sample, 400.0);
+        let spans: Vec<_> = laid[0]
+            .0
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text {
+                    text,
+                    span: Some(span),
+                    ..
+                } => Some((text.as_ref(), span)),
+                _ => None,
+            })
+            .collect();
+        assert!(!spans.is_empty(), "{sample:?}");
+        for (text, span) in spans {
+            assert_eq!(span.advances.len(), text.chars().count(), "{text:?}");
+            let shaped = span.shaped.as_ref().expect("proportional span is shaped");
+            assert!(!shaped.glyphs.is_empty(), "{text:?}");
+        }
+    }
+
+    let kern_sample = "AVAVAV";
+    let mut renderer =
+        Renderer::offscreen(400.0, 120.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+    let mut unkerned = 0.0f32;
+    renderer.draw(|frame| {
+        for c in kern_sample.chars() {
+            unkerned += frame.advance_faux(FontKind::Body, Faux::default(), 16.0, c);
+        }
+    });
+    let laid = lay(kern_sample, 400.0);
+    let kerned: f32 = laid[0]
+        .0
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Text {
+                span: Some(span), ..
+            } => Some(span.advances.iter().sum::<f32>()),
+            _ => None,
+        })
+        .sum();
+    assert!(
+        kerned > 0.0 && kerned <= unkerned + 0.05,
+        "{kerned} vs {unkerned}"
+    );
+}
+
+#[test]
+fn cjk_punctuation_not_double_squeezed_and_lead_shift_aligns_shaped_glyphs() {
+    let sample = "「测试」，「继续」";
+    let laid = lay(sample, 400.0);
+    let (text, span) = laid[0]
+        .0
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Text {
+                text,
+                span: Some(span),
+                ..
+            } => Some((text.as_ref(), span)),
+            _ => None,
+        })
+        .expect("CJK punctuation span");
+    assert_eq!(span.advances.len(), text.chars().count());
+    let shaped = span.shaped.as_ref().expect("CJK span is shaped");
+    assert!(!shaped.glyphs.is_empty());
+
+    // Line-start opening bracket squeeze moves the first glyph left by `lead_shift`
+    // while keeping every punctuation advance above a sane floor (no double squeeze).
+    for (i, c) in text.chars().enumerate() {
+        if matches!(c, '「' | '」' | '，') {
+            assert!(
+                span.advances[i] >= 16.0 * 0.35,
+                "punctuation {c:?} at {i} squeezed too far: {}",
+                span.advances[i]
+            );
+        }
+    }
+    if span.lead_shift > 0.0 {
+        let first_glyph = shaped
+            .glyphs
+            .iter()
+            .find(|g| g.char_index == 0)
+            .expect("first glyph present");
+        assert!(
+            first_glyph.x <= 0.0,
+            "expected first glyph shifted left by lead_shift {}, got x={}",
+            span.lead_shift,
+            first_glyph.x
+        );
+    }
+}

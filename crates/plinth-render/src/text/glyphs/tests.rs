@@ -119,3 +119,212 @@ fn cell_painter_matches_cell_char_pixel_for_pixel() {
 
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn shape_lang_maps_cjk_tags_to_harfrust_languages() {
+    use crate::text::shaper::ShapeLang;
+
+    assert_eq!(ShapeLang::from_tag("zh-CN"), ShapeLang::ZhHans);
+    assert_eq!(ShapeLang::from_tag("zh-TW"), ShapeLang::ZhHant);
+    assert_eq!(ShapeLang::from_tag("zh_HK"), ShapeLang::ZhHant);
+    assert_eq!(ShapeLang::from_tag("ja-JP"), ShapeLang::Ja);
+    assert_eq!(ShapeLang::from_tag("ko-KR"), ShapeLang::Ko);
+    assert_eq!(ShapeLang::from_tag("en-US"), ShapeLang::Default);
+
+    for lang in [
+        ShapeLang::ZhHans,
+        ShapeLang::ZhHant,
+        ShapeLang::Ja,
+        ShapeLang::Ko,
+    ] {
+        assert!(lang.to_harfrust().is_some(), "{lang:?}");
+    }
+    assert!(ShapeLang::Default.to_harfrust().is_none());
+}
+
+#[test]
+fn opsz_uses_logical_size_and_zero_for_non_opsz_faces() {
+    let fonts = Fonts::load(&[], &[], &[], &[], 400).expect("系统里有等宽字体");
+    let mut cache = GlyphCache::new(fonts);
+    cache.fonts.prepare(FontKind::Mono);
+    let mono = cache.fonts.primary_face(FontKind::Mono).expect("mono face");
+    assert_eq!(mono.optical_quantized(14.0), 0);
+
+    cache.fonts.prepare(FontKind::Ui);
+    let ui = cache.fonts.primary_face(FontKind::Ui).expect("ui face");
+    let small = ui.optical_quantized(14.0);
+    let large = ui.optical_quantized(32.0);
+    if small != 0 || large != 0 {
+        assert_ne!(small, large);
+        let _ = ui.font_at_optical(small);
+        let _ = ui.font_at_optical(large);
+        let s1 =
+            cache.shape_proportional_in(FontKind::Ui, Faux::default(), 14.0, "Hello", 0..5, true);
+        let s2 =
+            cache.shape_proportional_in(FontKind::Ui, Faux::default(), 32.0, "Hello", 0..5, true);
+        assert_eq!(s1.advances.len(), 5);
+        assert_eq!(s2.advances.len(), 5);
+        assert!(s2.advances.iter().sum::<f32>() > s1.advances.iter().sum::<f32>());
+    }
+}
+
+#[test]
+fn proportional_run_shaper_caches_and_respects_ligatures_flag() {
+    let fonts = Fonts::load(&[], &[], &[], &[], 400).expect("系统里有等宽字体");
+    let mut cache = GlyphCache::new(fonts);
+    let text = "office workflow AV To";
+    let first = cache.shape_proportional_in(
+        FontKind::Ui,
+        Faux::default(),
+        16.0,
+        text,
+        0..text.len(),
+        true,
+    );
+    let second = cache.shape_proportional_in(
+        FontKind::Ui,
+        Faux::default(),
+        16.0,
+        text,
+        0..text.len(),
+        true,
+    );
+    assert_eq!(first.advances.len(), text.chars().count());
+    assert_eq!(first.advances, second.advances);
+    assert_eq!(first.glyphs.len(), second.glyphs.len());
+    for (a, b) in first.glyphs.iter().zip(&second.glyphs) {
+        assert_eq!(a.glyph, b.glyph);
+        assert_eq!(a.x, b.x);
+        assert_eq!(a.y, b.y);
+        assert_eq!(a.char_index, b.char_index);
+    }
+
+    let no_lig = cache.shape_proportional_in(
+        FontKind::Ui,
+        Faux::default(),
+        16.0,
+        text,
+        0..text.len(),
+        false,
+    );
+    assert_eq!(no_lig.advances.len(), text.chars().count());
+    assert!(no_lig.ligature_continuations.is_empty());
+}
+
+#[test]
+fn proportional_run_shaper_applies_punctuation_context() {
+    let fonts = Fonts::load(&[], &[], &[], &[], 400).expect("系统里有等宽字体");
+    let mut cache = GlyphCache::new(fonts);
+    let text = "中文“测试”";
+    let shaped = cache.shape_proportional_in(
+        FontKind::Ui,
+        Faux::default(),
+        16.0,
+        text,
+        0..text.len(),
+        true,
+    );
+    assert_eq!(shaped.advances.len(), text.chars().count());
+
+    let mut ctx = PunctuationContext::new(text);
+    for (byte, c) in text.char_indices() {
+        if matches!(c, '“' | '”')
+            && let Some((expected_slot, _, _)) =
+                ctx.glyph(&mut cache.fonts, FontKind::Ui, Faux::default(), byte, c)
+        {
+            let char_idx = text[..byte].chars().count() as u32;
+            let glyph = shaped
+                .glyphs
+                .iter()
+                .find(|g| g.char_index == char_idx)
+                .expect("quote glyph present");
+            assert_eq!(glyph.slot, expected_slot);
+        }
+    }
+    let measured = cache.measure_in(FontKind::Ui, Faux::default(), 16.0, text, 0..text.len());
+    assert!(measured > 0.0);
+    assert!(shaped.advances.iter().sum::<f32>() > 0.0);
+}
+
+#[test]
+fn paint_shaped_span_supports_dimming_and_rejects_stale_revision() {
+    let bg = Color::hex(0xffffff);
+    let mut renderer =
+        Renderer::offscreen(240.0, 48.0, 2.0, bg, None, None).expect("系统里有等宽字体");
+    let clip = Rect::new(0.0, 0.0, 240.0, 48.0);
+    let text = "Hello AV World";
+
+    let mut full_px = Vec::new();
+    let mut dimmed_px = Vec::new();
+    renderer.draw(|frame| {
+        let rev = frame.font_revision();
+        let shaped = frame.shape_proportional_in(
+            FontKind::Ui,
+            Faux::default(),
+            16.0,
+            text,
+            0..text.len(),
+            true,
+        );
+        let span = ShapedSpan {
+            revision: rev,
+            glyphs: shaped.glyphs.into_boxed_slice(),
+        };
+        assert!(frame.paint_shaped_span(
+            16.0,
+            (8.0, 28.0),
+            &shaped.advances,
+            0.0,
+            &span,
+            Color::hex(0x111111),
+            &[],
+            clip,
+        ));
+        full_px = frame.snapshot(clip).px;
+
+        let stale = ShapedSpan {
+            revision: rev.wrapping_add(1),
+            glyphs: span.glyphs.clone(),
+        };
+        assert!(!frame.paint_shaped_span(
+            16.0,
+            (8.0, 28.0),
+            &shaped.advances,
+            0.0,
+            &stale,
+            Color::hex(0x111111),
+            &[],
+            clip,
+        ));
+    });
+
+    renderer.draw(|frame| {
+        let rev = frame.font_revision();
+        let shaped = frame.shape_proportional_in(
+            FontKind::Ui,
+            Faux::default(),
+            16.0,
+            text,
+            0..text.len(),
+            true,
+        );
+        let span = ShapedSpan {
+            revision: rev,
+            glyphs: shaped.glyphs.into_boxed_slice(),
+        };
+        assert!(frame.paint_shaped_span(
+            16.0,
+            (8.0, 28.0),
+            &shaped.advances,
+            0.0,
+            &span,
+            Color::hex(0x111111),
+            &[(0, 5, 0.25)],
+            clip,
+        ));
+        dimmed_px = frame.snapshot(clip).px;
+    });
+
+    assert_ne!(full_px, dimmed_px);
+    assert!(full_px.iter().any(|&p| p != 0xffffffff));
+}

@@ -385,6 +385,7 @@ impl Cx<'_, '_> {
                         rtl: false,
                         source: run.5,
                         jumps: None,
+                        shaped: None,
                     }),
                 });
             }
@@ -463,6 +464,7 @@ impl Cx<'_, '_> {
                     rtl: false,
                     source,
                     jumps: None,
+                    shaped: None,
                 }),
             });
         }
