@@ -104,10 +104,11 @@ impl Cx<'_, '_> {
             .colors
             .text
             .alpha(if self.dark { 0.075 } else { 0.052 });
+        let pill_r = self.frontmatter_inner_radius(6.0);
 
         match node {
             YamlNode::Bool(b) => {
-                draw_soft_pill(rect, 6.0, soft_fill, items);
+                draw_soft_pill(rect, pill_r, soft_fill, items);
                 link(
                     rect,
                     PropertyControl::Nested(path.to_vec(), NestedAction::Bool),
@@ -117,7 +118,7 @@ impl Cx<'_, '_> {
                 return;
             }
             YamlNode::Null => {
-                draw_soft_pill(rect, 6.0, soft_fill, items);
+                draw_soft_pill(rect, pill_r, soft_fill, items);
                 self.property_text_inset(
                     empty_label,
                     body_rect,
@@ -133,7 +134,7 @@ impl Cx<'_, '_> {
                 );
             }
             YamlNode::Number(n) => {
-                draw_soft_pill(rect, 6.0, soft_fill, items);
+                draw_soft_pill(rect, pill_r, soft_fill, items);
                 self.property_mono_inset(n, body_rect, 6.0, s * 0.92, self.colors.text, items);
                 link(
                     body_rect,
@@ -143,13 +144,13 @@ impl Cx<'_, '_> {
             }
             YamlNode::Text(t) => {
                 let (txt, color) = if t.is_empty() {
-                    draw_soft_pill(rect, 6.0, soft_fill, items);
+                    draw_soft_pill(rect, pill_r, soft_fill, items);
                     (empty_label, self.colors.muted.alpha(0.45))
                 } else if pastel_text {
-                    let fg = draw_pastel_chip(self, t, rect, 6.0, items);
+                    let fg = draw_pastel_chip(self, t, rect, pill_r, items);
                     (t.as_str(), fg)
                 } else {
-                    draw_soft_pill(rect, 6.0, soft_fill, items);
+                    draw_soft_pill(rect, pill_r, soft_fill, items);
                     (t.as_str(), self.colors.text)
                 };
                 self.property_text_inset(txt, body_rect, 7.0, s, color, items);
@@ -160,7 +161,7 @@ impl Cx<'_, '_> {
                 );
             }
             YamlNode::Seq { items: seq, .. } => {
-                draw_soft_pill(rect, 6.0, soft_fill, items);
+                draw_soft_pill(rect, pill_r, soft_fill, items);
                 self.property_text_inset(
                     &format!("[{}]", seq.len()),
                     rect,
@@ -177,7 +178,7 @@ impl Cx<'_, '_> {
                 return;
             }
             YamlNode::Map { entries, .. } => {
-                draw_soft_pill(rect, 6.0, soft_fill, items);
+                draw_soft_pill(rect, pill_r, soft_fill, items);
                 self.property_text_inset(
                     &format!("{{{}}}", entries.len()),
                     rect,
@@ -249,7 +250,7 @@ impl Cx<'_, '_> {
         if add.w >= 14.0 {
             draw_soft_pill(
                 add,
-                6.0,
+                self.frontmatter_inner_radius(6.0),
                 self.colors
                     .text
                     .alpha(if self.dark { 0.055 } else { 0.042 }),
@@ -350,7 +351,7 @@ impl Cx<'_, '_> {
             let cy = pill.y + pill.h * 0.5;
 
             // Soft borderless pill surface.
-            draw_soft_pill(pill, 6.0, pill_bg, items);
+            draw_soft_pill(pill, self.frontmatter_inner_radius(6.0), pill_bg, items);
 
             let icon_r = Rect::new(pill.x + 2.0, pill.y, 16.0, pill.h);
             draw_prop_icon(
@@ -484,7 +485,7 @@ impl Cx<'_, '_> {
         let add = Rect::new(x, y + (line_h - btn_h).max(0.0) * 0.5, btn_h, btn_h);
         draw_soft_pill(
             add,
-            6.0,
+            self.frontmatter_inner_radius(6.0),
             self.colors
                 .text
                 .alpha(if self.dark { 0.055 } else { 0.042 }),
@@ -882,7 +883,7 @@ impl Cx<'_, '_> {
         );
         draw_soft_pill(
             pill,
-            5.0,
+            self.frontmatter_inner_radius(5.0),
             self.colors
                 .text
                 .alpha(if self.dark { 0.055 } else { 0.042 }),

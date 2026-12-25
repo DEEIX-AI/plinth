@@ -167,6 +167,7 @@ impl Cx<'_, '_> {
         out.items.extend(code_items);
         let code_end = out.items.len();
         let mut height = (top + fence_slot + outer_pad_y) - y;
+        let mut pushed_scroller = false;
         if !wrap && self.horizontal_scroll && max_line_w > room + 0.5 {
             height += super::SCROLL_BAR_ROOM;
             out.scrolls.push(Scroller {
@@ -176,6 +177,7 @@ impl Cx<'_, '_> {
                 content: max_line_w,
                 clip_to_rect: true,
             });
+            pushed_scroller = true;
         }
         let rect = Rect::new(x, y, width, height);
         out.items[bg_at] = Item::Fill {
@@ -183,6 +185,29 @@ impl Cx<'_, '_> {
             color: self.colors.code_block,
             radius: self.style.code_radius,
         };
+        if let Some(shadow) = self.style.code_shadow {
+            let default_shadow = if shadow.blur <= 0.5 {
+                self.colors.text
+            } else {
+                Color::hex(0x000000).alpha(if self.dark { 0.35 } else { 0.14 })
+            };
+            let mut sh = block_shadow_items(rect, self.style.code_radius, shadow, default_shadow);
+            if !sh.is_empty() && self.colors.code_block.a < 0.99 {
+                sh.push(Item::Fill {
+                    rect,
+                    color: self.colors.surface,
+                    radius: self.style.code_radius,
+                });
+            }
+            let added = sh.len() as u32;
+            if added > 0 {
+                out.items.splice(bg_at..bg_at, sh);
+                if pushed_scroller && let Some(scroller) = out.scrolls.last_mut() {
+                    scroller.items.start = scroller.items.start.saturating_add(added);
+                    scroller.items.end = scroller.items.end.saturating_add(added);
+                }
+            }
+        }
         if has_bar_header {
             let head_bg = self
                 .colors
@@ -262,16 +287,22 @@ impl Cx<'_, '_> {
     pub(super) fn code_border(&self, rect: Rect, out: &mut Vec<Item>) {
         if self.style.code_border_width > 0.0
             && (self.style.code == plinth_theme::CodeStyle::Outline
-                || self.colors.elements.code_border.is_some())
+                || self.colors.elements.code_border.is_some()
+                || self.style.code_border_style != plinth_theme::BorderStyle::Solid)
         {
-            out.push(Item::path(
-                rounded_frame(rect, self.style.code_radius),
+            push_styled_border(
+                out,
+                rect,
+                self.style.code_radius,
                 self.style.code_border_width,
+                self.style.code_border_style,
                 self.colors
                     .elements
                     .code_border
                     .unwrap_or(self.colors.border),
-            ));
+                self.colors.bevel_light,
+                self.colors.bevel_dark,
+            );
         }
     }
 

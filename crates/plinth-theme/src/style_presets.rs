@@ -92,6 +92,8 @@ const fn h(
         badge: crate::HeadingBadge::None,
         badge_height: None,
         badge_radius: 4.0,
+        border_style: crate::BorderStyle::Solid,
+        shadow: None,
     }
 }
 

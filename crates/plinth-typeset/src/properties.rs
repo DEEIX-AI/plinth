@@ -52,8 +52,24 @@ impl Cx<'_, '_> {
         env: Env,
         out: &mut Out,
     ) -> Flow {
+        let fm = self.style.frontmatter;
+        if fm.style == plinth_theme::FrontmatterStyle::Hidden {
+            return Flow::default();
+        }
+        let card_radius = fm.radius.unwrap_or(match fm.style {
+            plinth_theme::FrontmatterStyle::Pill => 10.0,
+            plinth_theme::FrontmatterStyle::Minimal
+            | plinth_theme::FrontmatterStyle::Table
+            | plinth_theme::FrontmatterStyle::Raw
+            | plinth_theme::FrontmatterStyle::Hidden => 0.0,
+        });
+        let pill_radius = card_radius.min(5.0);
         let size = self.base * 0.84;
-        let pad_x = self.base.round();
+        let pad_x = if fm.style == plinth_theme::FrontmatterStyle::Minimal {
+            0.0
+        } else {
+            self.base.round()
+        };
         let header_h = 34.0;
         let header = Rect::new(area.x, area.y, area.w, header_h);
         let card_start = out.items.len();
@@ -90,7 +106,7 @@ impl Cx<'_, '_> {
         );
 
         let disclosure = Rect::new(
-            header.x + pad_x - 3.0,
+            header.x + (pad_x - 3.0).max(0.0),
             header.y,
             16.0_f32.min(toggle.w),
             header.h,
@@ -129,12 +145,14 @@ impl Cx<'_, '_> {
                     count_pill_w,
                     pill_h,
                 );
-                draw_soft_pill(
-                    pill,
-                    5.0,
-                    self.colors.text.alpha(if self.dark { 0.065 } else { 0.05 }),
-                    &mut out.items,
-                );
+                if fm.style != plinth_theme::FrontmatterStyle::Minimal {
+                    draw_soft_pill(
+                        pill,
+                        pill_radius,
+                        self.colors.text.alpha(if self.dark { 0.065 } else { 0.05 }),
+                        &mut out.items,
+                    );
+                }
                 self.property_text_inset(
                     &count_str,
                     pill,
@@ -278,25 +296,88 @@ impl Cx<'_, '_> {
         };
 
         let card_rect = Rect::new(area.x, area.y, area.w, card_h);
-        out.items.insert(
-            card_start,
-            Item::Fill {
-                rect: card_rect,
-                color: self
+        match fm.style {
+            plinth_theme::FrontmatterStyle::Minimal => {
+                if let Some(bg) = self.colors.elements.frontmatter_bg {
+                    out.items.insert(
+                        card_start,
+                        Item::Fill {
+                            rect: card_rect,
+                            color: bg,
+                            radius: card_radius,
+                        },
+                    );
+                }
+                let bw = fm.border_width;
+                if bw > 0.0 {
+                    let rule_color = self
+                        .colors
+                        .elements
+                        .frontmatter_border
+                        .unwrap_or(self.colors.border);
+                    out.items.push(Item::Fill {
+                        rect: Rect::new(card_rect.x, card_rect.y, card_rect.w, bw),
+                        color: rule_color,
+                        radius: 0.0,
+                    });
+                    out.items.push(Item::Fill {
+                        rect: Rect::new(card_rect.x, card_rect.bottom() - bw, card_rect.w, bw),
+                        color: rule_color,
+                        radius: 0.0,
+                    });
+                }
+            }
+            plinth_theme::FrontmatterStyle::Pill
+            | plinth_theme::FrontmatterStyle::Table
+            | plinth_theme::FrontmatterStyle::Raw
+            | plinth_theme::FrontmatterStyle::Hidden => {
+                let bg = self
                     .colors
-                    .text
-                    .alpha(if self.dark { 0.036 } else { 0.026 }),
-                radius: 10.0,
-            },
-        );
-        // Ultra-subtle edge hint so the soft card holds shape without wireframe stiffness.
-        out.items.push(Item::path(
-            rounded_frame(card_rect, 10.0),
-            1.0,
-            self.colors
-                .text
-                .alpha(if self.dark { 0.055 } else { 0.045 }),
-        ));
+                    .elements
+                    .frontmatter_bg
+                    .unwrap_or_else(|| match fm.style {
+                        plinth_theme::FrontmatterStyle::Pill => self
+                            .colors
+                            .text
+                            .alpha(if self.dark { 0.036 } else { 0.026 }),
+                        plinth_theme::FrontmatterStyle::Table => self.colors.table_head,
+                        plinth_theme::FrontmatterStyle::Raw => self.colors.code_block,
+                        _ => self.colors.text.alpha(0.03),
+                    });
+                out.items.insert(
+                    card_start,
+                    Item::Fill {
+                        rect: card_rect,
+                        color: bg,
+                        radius: card_radius,
+                    },
+                );
+                let bw = fm.border_width;
+                if bw > 0.0 {
+                    let border_color =
+                        self.colors
+                            .elements
+                            .frontmatter_border
+                            .unwrap_or_else(|| match fm.style {
+                                plinth_theme::FrontmatterStyle::Pill => self
+                                    .colors
+                                    .text
+                                    .alpha(if self.dark { 0.055 } else { 0.045 }),
+                                _ => self.colors.border,
+                            });
+                    push_styled_border(
+                        &mut out.items,
+                        card_rect,
+                        card_radius,
+                        bw,
+                        fm.border_style,
+                        border_color,
+                        self.colors.bevel_light,
+                        self.colors.bevel_dark,
+                    );
+                }
+            }
+        }
 
         Flow {
             height: card_h + 12.0,
@@ -342,6 +423,19 @@ impl Cx<'_, '_> {
 
         if room >= seg_w {
             let seg = Rect::new(right_edge - seg_w, seg_y, seg_w, seg_h);
+            let seg_r = self
+                .style
+                .frontmatter
+                .radius
+                .unwrap_or(
+                    if self.style.frontmatter.style == plinth_theme::FrontmatterStyle::Pill {
+                        7.0
+                    } else {
+                        0.0
+                    },
+                )
+                .min(7.0);
+            let active_r = seg_r.min(5.5);
             // Soft borderless track matching Plinth `controls::segment_track`.
             items.push(Item::Fill {
                 rect: seg,
@@ -349,7 +443,7 @@ impl Cx<'_, '_> {
                     .colors
                     .text
                     .alpha(if self.dark { 0.075 } else { 0.052 }),
-                radius: 7.0,
+                radius: seg_r,
             });
 
             let fields_r = Rect::new(seg.x + seg_pad, seg.y + seg_pad, f_w, seg_h - seg_pad * 2.0);
@@ -366,9 +460,9 @@ impl Cx<'_, '_> {
             items.push(Item::Fill {
                 rect: active_rect,
                 color: raised,
-                radius: 5.5,
+                radius: active_r,
             });
-            items.push(Item::path(rounded_frame(active_rect, 5.5), 1.0, edge));
+            items.push(Item::path(rounded_frame(active_rect, active_r), 1.0, edge));
 
             self.property_text_inset(
                 tab_fields,
@@ -471,18 +565,19 @@ impl Cx<'_, '_> {
         let min_h = row.line_h * 3.0;
         let height = top.clamp(min_h, (max_height + 8.0).max(min_h)) + 6.0;
         let box_rect = Rect::new(area.x, area.y + 2.0, area.w, height);
+        let box_r = self.frontmatter_inner_radius(8.0);
         out.items.insert(
             first,
             Item::Fill {
                 rect: box_rect,
                 color: self.colors.text.alpha(if self.dark { 0.045 } else { 0.03 }),
-                radius: 8.0,
+                radius: box_r,
             },
         );
         out.items.insert(
             first + 1,
             Item::path(
-                rounded_frame(box_rect, 8.0),
+                rounded_frame(box_rect, box_r),
                 1.0,
                 self.colors.text.alpha(if self.dark { 0.06 } else { 0.05 }),
             ),
@@ -855,7 +950,7 @@ impl Cx<'_, '_> {
         if add.w >= 14.0 {
             draw_soft_pill(
                 add,
-                6.0,
+                self.frontmatter_inner_radius(6.0),
                 self.colors
                     .text
                     .alpha(if self.dark { 0.055 } else { 0.042 }),
@@ -866,6 +961,20 @@ impl Cx<'_, '_> {
         link(hit, PropertyControl::Row(index, RowAction::AddItem), items);
         control_icon(add, Control::Add, self.colors.muted.alpha(0.76), items);
         y - cell.y + chip_h + (cell.h - chip_h) * 0.5
+    }
+
+    pub(super) fn frontmatter_inner_radius(&self, default: f32) -> f32 {
+        self.style
+            .frontmatter
+            .radius
+            .unwrap_or(
+                if self.style.frontmatter.style == plinth_theme::FrontmatterStyle::Pill {
+                    default
+                } else {
+                    0.0
+                },
+            )
+            .min(default)
     }
 
     pub(super) fn property_text(
@@ -966,13 +1075,45 @@ pub(super) fn draw_pastel_chip(
     radius: f32,
     items: &mut Vec<Item>,
 ) -> Color {
-    let (fg, bg) = property_chip_colors(label, cx.dark);
-    items.push(Item::Fill {
-        rect,
-        color: bg,
-        radius,
-    });
-    fg
+    let fm = cx.style.frontmatter;
+    let chip_r = fm
+        .radius
+        .unwrap_or(if fm.style == plinth_theme::FrontmatterStyle::Pill {
+            radius
+        } else {
+            0.0
+        })
+        .min(radius);
+    match fm.style {
+        plinth_theme::FrontmatterStyle::Minimal => cx.colors.text.alpha(0.84),
+        plinth_theme::FrontmatterStyle::Table | plinth_theme::FrontmatterStyle::Raw => {
+            items.push(Item::Fill {
+                rect,
+                color: cx.colors.text.alpha(if cx.dark { 0.08 } else { 0.06 }),
+                radius: chip_r,
+            });
+            push_styled_border(
+                items,
+                rect,
+                chip_r,
+                1.0,
+                plinth_theme::BorderStyle::Solid,
+                cx.colors.border,
+                cx.colors.bevel_light,
+                cx.colors.bevel_dark,
+            );
+            cx.colors.text
+        }
+        _ => {
+            let (fg, bg) = property_chip_colors(label, cx.dark);
+            items.push(Item::Fill {
+                rect,
+                color: bg,
+                radius: chip_r,
+            });
+            fg
+        }
+    }
 }
 
 /// Borderless native Plinth switch matching `controls::switch`, with optional UI boolean label.
@@ -988,6 +1129,62 @@ pub(super) fn draw_toggle_switch(
     size: f32,
     items: &mut Vec<Item>,
 ) {
+    match cx.style.frontmatter.bool_style {
+        plinth_theme::FrontmatterBoolStyle::Text => {
+            let label = if checked { "true" } else { "false" };
+            let color = if checked {
+                cx.colors.text.alpha(0.84)
+            } else {
+                cx.colors.muted.alpha(0.68)
+            };
+            cx.property_text_inset(
+                label,
+                Rect::new(x, cy - 11.0, 44.0, 22.0),
+                0.0,
+                size * 0.90,
+                color,
+                items,
+            );
+            return;
+        }
+        plinth_theme::FrontmatterBoolStyle::Checkbox => {
+            let box_size = 13.0;
+            let rect = Rect::new(x, cy - box_size * 0.5, box_size, box_size);
+            let r = cx.style.frontmatter.radius.unwrap_or(0.0).min(2.0);
+            if checked {
+                items.push(Item::Fill {
+                    rect,
+                    color: cx.accent,
+                    radius: r,
+                });
+                let check = vec![
+                    Stroke::Line(rect.x + 3.0, rect.y + 6.8, rect.x + 5.4, rect.y + 9.4),
+                    Stroke::Line(rect.x + 5.4, rect.y + 9.4, rect.x + 10.2, rect.y + 3.6),
+                ];
+                items.push(Item::path(check, 1.6, Color::hex(0xffffff)));
+            } else {
+                items.push(Item::path(rounded_frame(rect, r), 1.2, cx.colors.border));
+            }
+            if show_label {
+                let label = if checked { "true" } else { "false" };
+                let color = if checked {
+                    cx.colors.text.alpha(0.78)
+                } else {
+                    cx.colors.muted.alpha(0.62)
+                };
+                cx.property_text_inset(
+                    label,
+                    Rect::new(x + box_size + 6.0, cy - 11.0, 44.0, 22.0),
+                    0.0,
+                    size * 0.90,
+                    color,
+                    items,
+                );
+            }
+            return;
+        }
+        plinth_theme::FrontmatterBoolStyle::Switch => {}
+    }
     let w = 26.0;
     let h = 15.0;
     let r = h * 0.5;
