@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// `[chrome]` 可在工作室单独调节的界面颜色字段名。
-pub const CHROME_KEYS: [&str; 37] = [
+pub const CHROME_KEYS: [&str; 41] = [
     "top_bar_bg",
     "sidebar_bg",
     "editor_bg",
@@ -27,6 +27,10 @@ pub const CHROME_KEYS: [&str; 37] = [
     "control_bg",
     "control_border",
     "border",
+    "card_border",
+    "bevel_light",
+    "bevel_dark",
+    "surface_pattern_color",
     "popup_border",
     "shadow",
     "scrim",
@@ -541,6 +545,20 @@ impl ThemeDraft {
             };
         }
 
+        let mut chrome = BTreeMap::new();
+        if let Some(c) = variant.card_border {
+            chrome.insert("card_border".to_owned(), format_color(c));
+        }
+        if let Some(c) = variant.bevel_light {
+            chrome.insert("bevel_light".to_owned(), format_color(c));
+        }
+        if let Some(c) = variant.bevel_dark {
+            chrome.insert("bevel_dark".to_owned(), format_color(c));
+        }
+        if let Some(c) = variant.surface_pattern_color {
+            chrome.insert("surface_pattern_color".to_owned(), format_color(c));
+        }
+
         Self {
             id: editable_id,
             name: editable_name,
@@ -574,7 +592,7 @@ impl ThemeDraft {
                 format_color(p.git_deleted),
                 format_color(p.git_conflict),
             ]),
-            chrome: BTreeMap::new(),
+            chrome,
             syntax,
             ansi: Some(p.ansi.map(format_color)),
             ui_font: theme.fonts.ui.clone(),

@@ -288,23 +288,95 @@
           "maximum": 40
         },
         "card_shadow": {
-          "type": "string",
-          "enum": [
-            "none",
-            "subtle",
-            "elevated"
-          ]
+          "$ref": "#/$defs/card_shadow"
         },
         "card_border_width": {
           "type": "number",
           "minimum": 0,
-          "maximum": 3
+          "maximum": 6
         },
         "tab_style": {
           "type": "string",
           "enum": [
             "joined",
             "pill"
+          ]
+        },
+        "window_frame": {
+          "enum": [
+            "islands",
+            "docked",
+            "classic"
+          ]
+        },
+        "surface_insets": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          }
+        },
+        "sidebar_border_width": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 6
+        },
+        "pane_divider_width": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 6
+        },
+        "surface_border_style": {
+          "$ref": "#/$defs/border_style"
+        },
+        "sidebar_shadow": {
+          "$ref": "#/$defs/card_shadow"
+        },
+        "scrollbar_radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "scrollbar_width": {
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 16
+        },
+        "outline_minimap": {
+          "enum": [
+            "auto",
+            "hidden"
+          ]
+        },
+        "surface_pattern": {
+          "enum": [
+            "none",
+            "dots",
+            "grid",
+            "ruled",
+            "grain",
+            "scanlines"
+          ]
+        },
+        "surface_pattern_opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "surface_pattern_scale": {
+          "type": "number",
+          "minimum": 2,
+          "maximum": 64
+        },
+        "window_controls": {
+          "enum": [
+            "macos",
+            "monochrome",
+            "classic",
+            "hidden"
           ]
         }
       }
@@ -718,7 +790,7 @@
             },
             "image": {
               "type": "string",
-              "pattern": "(?i)\\.(?:png|jpe?g|webp)$"
+              "pattern": "\\.(?:[Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg]|[Ww][Ee][Bb][Pp])$"
             },
             "image_opacity": {
               "type": "number",
@@ -873,6 +945,18 @@
           "$ref": "#/$defs/color"
         },
         "scrollbar_active": {
+          "$ref": "#/$defs/color"
+        },
+        "card_border": {
+          "$ref": "#/$defs/color"
+        },
+        "bevel_light": {
+          "$ref": "#/$defs/color"
+        },
+        "bevel_dark": {
+          "$ref": "#/$defs/color"
+        },
+        "surface_pattern_color": {
           "$ref": "#/$defs/color"
         }
       }
@@ -1043,8 +1127,8 @@
             },
             "border_width": {
               "type": "number",
-              "minimum": 0.0,
-              "maximum": 4.0
+              "minimum": 0,
+              "maximum": 6
             },
             "radius": {
               "type": "number",
@@ -1077,6 +1161,21 @@
               "type": "number",
               "minimum": 0.0,
               "maximum": 16.0
+            },
+            "border_style": {
+              "enum": [
+                "solid",
+                "double",
+                "dashed",
+                "bevel_raised",
+                "bevel_sunken"
+              ]
+            },
+            "shadow": {
+              "$ref": "#/$defs/box_shadow"
+            },
+            "uppercase": {
+              "type": "boolean"
             }
           }
         },
@@ -1163,8 +1262,8 @@
             },
             "border_width": {
               "type": "number",
-              "minimum": 0.0,
-              "maximum": 4.0
+              "minimum": 0,
+              "maximum": 6
             },
             "radius": {
               "type": "number",
@@ -1197,6 +1296,18 @@
               "type": "number",
               "minimum": 0.0,
               "maximum": 16.0
+            },
+            "border_style": {
+              "enum": [
+                "solid",
+                "double",
+                "dashed",
+                "bevel_raised",
+                "bevel_sunken"
+              ]
+            },
+            "shadow": {
+              "$ref": "#/$defs/box_shadow"
             }
           }
         },
@@ -1283,8 +1394,8 @@
             },
             "border_width": {
               "type": "number",
-              "minimum": 0.0,
-              "maximum": 4.0
+              "minimum": 0,
+              "maximum": 6
             },
             "radius": {
               "type": "number",
@@ -1317,6 +1428,18 @@
               "type": "number",
               "minimum": 0.0,
               "maximum": 16.0
+            },
+            "border_style": {
+              "enum": [
+                "solid",
+                "double",
+                "dashed",
+                "bevel_raised",
+                "bevel_sunken"
+              ]
+            },
+            "shadow": {
+              "$ref": "#/$defs/box_shadow"
             }
           }
         },
@@ -1403,8 +1526,8 @@
             },
             "border_width": {
               "type": "number",
-              "minimum": 0.0,
-              "maximum": 4.0
+              "minimum": 0,
+              "maximum": 6
             },
             "radius": {
               "type": "number",
@@ -1437,6 +1560,18 @@
               "type": "number",
               "minimum": 0.0,
               "maximum": 16.0
+            },
+            "border_style": {
+              "enum": [
+                "solid",
+                "double",
+                "dashed",
+                "bevel_raised",
+                "bevel_sunken"
+              ]
+            },
+            "shadow": {
+              "$ref": "#/$defs/box_shadow"
             }
           }
         },
@@ -1523,8 +1658,8 @@
             },
             "border_width": {
               "type": "number",
-              "minimum": 0.0,
-              "maximum": 4.0
+              "minimum": 0,
+              "maximum": 6
             },
             "radius": {
               "type": "number",
@@ -1557,6 +1692,18 @@
               "type": "number",
               "minimum": 0.0,
               "maximum": 16.0
+            },
+            "border_style": {
+              "enum": [
+                "solid",
+                "double",
+                "dashed",
+                "bevel_raised",
+                "bevel_sunken"
+              ]
+            },
+            "shadow": {
+              "$ref": "#/$defs/box_shadow"
             }
           }
         },
@@ -1643,8 +1790,8 @@
             },
             "border_width": {
               "type": "number",
-              "minimum": 0.0,
-              "maximum": 4.0
+              "minimum": 0,
+              "maximum": 6
             },
             "radius": {
               "type": "number",
@@ -1677,6 +1824,18 @@
               "type": "number",
               "minimum": 0.0,
               "maximum": 16.0
+            },
+            "border_style": {
+              "enum": [
+                "solid",
+                "double",
+                "dashed",
+                "bevel_raised",
+                "bevel_sunken"
+              ]
+            },
+            "shadow": {
+              "$ref": "#/$defs/box_shadow"
             }
           }
         },
@@ -1763,8 +1922,8 @@
             },
             "border_width": {
               "type": "number",
-              "minimum": 0.0,
-              "maximum": 4.0
+              "minimum": 0,
+              "maximum": 6
             },
             "radius": {
               "type": "number",
@@ -1797,6 +1956,18 @@
               "type": "number",
               "minimum": 0.0,
               "maximum": 16.0
+            },
+            "border_style": {
+              "enum": [
+                "solid",
+                "double",
+                "dashed",
+                "bevel_raised",
+                "bevel_sunken"
+              ]
+            },
+            "shadow": {
+              "$ref": "#/$defs/box_shadow"
             }
           }
         },
@@ -1854,6 +2025,26 @@
               "type": "number",
               "minimum": 0.0,
               "maximum": 8.0
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 6
+            },
+            "border_style": {
+              "enum": [
+                "solid",
+                "double",
+                "dashed",
+                "bevel_raised",
+                "bevel_sunken"
+              ]
+            },
+            "shadow": {
+              "$ref": "#/$defs/box_shadow"
             }
           }
         },
@@ -1930,8 +2121,8 @@
             },
             "border_width": {
               "type": "number",
-              "minimum": 0.0,
-              "maximum": 4.0
+              "minimum": 0,
+              "maximum": 6
             },
             "letter_spacing": {
               "type": "number",
@@ -1978,6 +2169,18 @@
             },
             "header_bg": {
               "$ref": "#/$defs/color"
+            },
+            "border_style": {
+              "enum": [
+                "solid",
+                "double",
+                "dashed",
+                "bevel_raised",
+                "bevel_sunken"
+              ]
+            },
+            "shadow": {
+              "$ref": "#/$defs/box_shadow"
             }
           }
         },
@@ -2071,6 +2274,21 @@
               "type": "number",
               "minimum": 0.0,
               "maximum": 8.0
+            },
+            "header_uppercase": {
+              "type": "boolean"
+            },
+            "border_style": {
+              "enum": [
+                "solid",
+                "double",
+                "dashed",
+                "bevel_raised",
+                "bevel_sunken"
+              ]
+            },
+            "shadow": {
+              "$ref": "#/$defs/box_shadow"
             }
           }
         },
@@ -2443,6 +2661,16 @@
               "items": {
                 "$ref": "#/$defs/color"
               }
+            },
+            "frame_radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 24
+            },
+            "frame_border_width": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 6
             }
           }
         },
@@ -2468,8 +2696,8 @@
             },
             "border_width": {
               "type": "number",
-              "minimum": 0.0,
-              "maximum": 4.0
+              "minimum": 0,
+              "maximum": 6
             },
             "radius": {
               "type": "number",
@@ -2498,6 +2726,113 @@
             },
             "color": {
               "$ref": "#/$defs/color"
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "border_style": {
+              "enum": [
+                "solid",
+                "double",
+                "dashed",
+                "bevel_raised",
+                "bevel_sunken"
+              ]
+            },
+            "shadow": {
+              "$ref": "#/$defs/box_shadow"
+            }
+          }
+        },
+        "callout": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "style": {
+              "enum": [
+                "tinted",
+                "outline",
+                "bar",
+                "rule",
+                "bevel"
+              ]
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 32
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 6
+            },
+            "bar_width": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 16
+            },
+            "border_style": {
+              "enum": [
+                "solid",
+                "double",
+                "dashed",
+                "bevel_raised",
+                "bevel_sunken"
+              ]
+            },
+            "shadow": {
+              "$ref": "#/$defs/box_shadow"
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            }
+          }
+        },
+        "frontmatter": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "style": {
+              "enum": [
+                "pill",
+                "minimal",
+                "table",
+                "raw",
+                "hidden"
+              ]
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 24
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 6
+            },
+            "bool_style": {
+              "enum": [
+                "switch",
+                "checkbox",
+                "text"
+              ]
+            },
+            "border_style": {
+              "enum": [
+                "solid",
+                "double",
+                "dashed",
+                "bevel_raised",
+                "bevel_sunken"
+              ]
             },
             "bg": {
               "$ref": "#/$defs/color"
@@ -2689,6 +3024,9 @@
               "$ref": "#/$defs/color"
             },
             "color": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
               "$ref": "#/$defs/color"
             }
           }
@@ -2931,6 +3269,30 @@
               "$ref": "#/$defs/color"
             }
           }
+        },
+        "callout": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            }
+          }
+        },
+        "frontmatter": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            }
+          }
         }
       }
     },
@@ -3017,6 +3379,82 @@
             },
             "italic": {
               "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "border_style": {
+      "enum": [
+        "solid",
+        "double",
+        "dashed",
+        "bevel_raised",
+        "bevel_sunken"
+      ]
+    },
+    "box_shadow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y"
+      ],
+      "properties": {
+        "x": {
+          "type": "number",
+          "minimum": -32,
+          "maximum": 32
+        },
+        "y": {
+          "type": "number",
+          "minimum": -32,
+          "maximum": 32
+        },
+        "blur": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 48
+        },
+        "color": {
+          "$ref": "#/$defs/color"
+        }
+      }
+    },
+    "card_shadow": {
+      "oneOf": [
+        {
+          "enum": [
+            "none",
+            "subtle",
+            "elevated"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "x",
+            "y"
+          ],
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": -32,
+              "maximum": 32
+            },
+            "y": {
+              "type": "number",
+              "minimum": -32,
+              "maximum": 32
+            },
+            "blur": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 48
+            },
+            "color": {
+              "$ref": "#/$defs/literal"
             }
           }
         }

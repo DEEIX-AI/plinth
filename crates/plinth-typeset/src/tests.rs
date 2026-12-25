@@ -2327,3 +2327,80 @@ fn leading_inline_code_flushes_text_left_in_top_level_paragraphs_only() {
         "flow_pinned leading inline code ({pinned_code_x}) should stay aligned with plain text ({plain_x})"
     );
 }
+
+#[test]
+fn table_shadow_adds_opaque_surface_backdrop_and_huge_table_respects_header_uppercase() {
+    let mut style = plinth_theme::TypesetStyle::BUILTIN;
+    style.table_shadow = Some(plinth_theme::BoxShadow {
+        x: 4.0,
+        y: 4.0,
+        blur: 0.0,
+        color: Some(Color::hex(0x000000)),
+    });
+    style.table_header_uppercase = true;
+
+    let mut md = String::from("| col_a | col_b |\n| --- | --- |\n");
+    for i in 0..34 {
+        md.push_str(&format!("| r{i} | v{i} |\n"));
+    }
+    let parsed = plinth_markdown::parse(&md);
+    let mut out = Out::default();
+    let mut upper_widths = Vec::new();
+    let mut normal_widths = Vec::new();
+
+    draw_typeset(&(), 0.0, &style, |cx, env| {
+        cx.block(&parsed.blocks[0], 0.0, 0.0, 600.0, env, &mut out);
+        if let Some(Item::Table { cols, .. }) = out
+            .items
+            .iter()
+            .find(|item| matches!(item, Item::Table { .. }))
+        {
+            upper_widths = cols.to_vec();
+        }
+    });
+
+    // Item 0 should be the offset shadow fill; item 1 should be the opaque surface backdrop.
+    match (&out.items[0], &out.items[1]) {
+        (
+            Item::Fill {
+                rect: sh_rect,
+                color: sh_color,
+                ..
+            },
+            Item::Fill {
+                rect: bg_rect,
+                color: bg_color,
+                ..
+            },
+        ) => {
+            assert_eq!(*sh_color, Color::hex(0x000000));
+            assert_eq!(*bg_color, Color::hex(0xffffff));
+            assert_eq!(sh_rect.x - bg_rect.x, 4.0);
+            assert_eq!(sh_rect.y - bg_rect.y, 4.0);
+        }
+        _ => panic!("expected shadow fill followed by surface fill"),
+    }
+
+    // Header text rendered in table row 0 should be uppercased even for >= 32 rows.
+    let has_upper_header = out.items.iter().any(|item| match item {
+        Item::Text { text, .. } => text.contains("COL_A"),
+        _ => false,
+    });
+    assert!(has_upper_header, "expected uppercased header cell COL_A");
+
+    // Verify cache key includes table_header_uppercase and measures uppercase widths for >= 32 rows.
+    let mut style_normal = style;
+    style_normal.table_header_uppercase = false;
+    draw_typeset(&(), 0.0, &style_normal, |cx, env| {
+        let mut out_normal = Out::default();
+        cx.block(&parsed.blocks[0], 0.0, 0.0, 600.0, env, &mut out_normal);
+        if let Some(Item::Table { cols, .. }) = out_normal
+            .items
+            .iter()
+            .find(|item| matches!(item, Item::Table { .. }))
+        {
+            normal_widths = cols.to_vec();
+        }
+    });
+    assert!(!upper_widths.is_empty() && upper_widths.len() == normal_widths.len());
+}

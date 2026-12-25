@@ -770,7 +770,7 @@ pub(crate) fn bounded<T: PartialOrd + fmt::Display>(
     Ok(value)
 }
 
-fn literal(value: &str, field: &str) -> Result<Rgba> {
+pub(crate) fn literal(value: &str, field: &str) -> Result<Rgba> {
     let parse = || {
         if let Some(hex) = value.strip_prefix('#') {
             if !matches!(hex.len(), 6 | 8) || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -857,10 +857,55 @@ pub(crate) fn validate_layout(layout: &crate::ThemeLayout) -> Result<()> {
     }
     bounded(layout.tree_row_height, "layout.tree_row_height", 24..=48)?;
     bounded(layout.status_height, "layout.status_height", 20..=40)?;
-    if let Some(w) = layout.card_border_width
-        && (!w.is_finite() || !(0.0..=3.0).contains(&w))
+    bounded(layout.scrollbar_radius, "layout.scrollbar_radius", 0..=12)?;
+    bounded(layout.scrollbar_width, "layout.scrollbar_width", 4..=16)?;
+    if let Some(insets) = layout.surface_insets {
+        for (i, v) in insets.into_iter().enumerate() {
+            bounded(Some(v), &format!("layout.surface_insets[{i}]"), 0..=32)?;
+        }
+    }
+    for (field, val) in [
+        ("layout.card_border_width", layout.card_border_width),
+        ("layout.sidebar_border_width", layout.sidebar_border_width),
+        ("layout.pane_divider_width", layout.pane_divider_width),
+    ] {
+        if let Some(w) = val
+            && (!w.is_finite() || !(0.0..=6.0).contains(&w))
+        {
+            return Err(invalid(field, "expected 0.0..=6.0"));
+        }
+    }
+    if let Some(op) = layout.surface_pattern_opacity
+        && (!op.is_finite() || !(0.0..=1.0).contains(&op))
     {
-        return Err(invalid("layout.card_border_width", "expected 0.0..=3.0"));
+        return Err(invalid(
+            "layout.surface_pattern_opacity",
+            "expected 0.0..=1.0",
+        ));
+    }
+    if let Some(sc) = layout.surface_pattern_scale
+        && (!sc.is_finite() || !(2.0..=64.0).contains(&sc))
+    {
+        return Err(invalid(
+            "layout.surface_pattern_scale",
+            "expected 2.0..=64.0",
+        ));
+    }
+    for (field, shadow) in [
+        ("layout.card_shadow", layout.card_shadow),
+        ("layout.sidebar_shadow", layout.sidebar_shadow),
+    ] {
+        if let Some(crate::CardShadow::Custom(s)) = shadow {
+            if !s.x.is_finite() || !(-32.0..=32.0).contains(&s.x) {
+                return Err(invalid(&format!("{field}.x"), "expected -32.0..=32.0"));
+            }
+            if !s.y.is_finite() || !(-32.0..=32.0).contains(&s.y) {
+                return Err(invalid(&format!("{field}.y"), "expected -32.0..=32.0"));
+            }
+            if !s.blur.is_finite() || !(0.0..=48.0).contains(&s.blur) {
+                return Err(invalid(&format!("{field}.blur"), "expected 0.0..=48.0"));
+            }
+        }
     }
     Ok(())
 }
@@ -1128,6 +1173,10 @@ impl Variant {
         let mut use_sidebar_bg = false;
         let mut tree_selected_bg = None;
         let mut tree_selected_text = None;
+        let mut card_border = None;
+        let mut bevel_light = None;
+        let mut bevel_dark = None;
+        let mut surface_pattern_color = None;
         for (key, value) in self.chrome.iter().flatten() {
             let field = format!("chrome.{key}");
             let color = if value.starts_with("$ink.") {
@@ -1179,6 +1228,22 @@ impl Variant {
                     tree_selected_text = Some(resolve(value, &field, derived_border)?);
                     continue;
                 }
+                "card_border" => {
+                    card_border = Some(resolve(value, &field, derived_border)?);
+                    continue;
+                }
+                "bevel_light" => {
+                    bevel_light = Some(resolve(value, &field, derived_border)?);
+                    continue;
+                }
+                "bevel_dark" => {
+                    bevel_dark = Some(resolve(value, &field, derived_border)?);
+                    continue;
+                }
+                "surface_pattern_color" => {
+                    surface_pattern_color = Some(resolve(value, &field, derived_border)?);
+                    continue;
+                }
                 "selected_inactive" => &mut palette.selected_inactive,
                 "selected_unfocused" => &mut palette.selected_unfocused,
                 "switch_off" => &mut palette.switch_off,
@@ -1217,6 +1282,10 @@ impl Variant {
             use_sidebar_bg,
             tree_selected_bg,
             tree_selected_text,
+            card_border,
+            bevel_light,
+            bevel_dark,
+            surface_pattern_color,
             backdrop,
             backdrop_image,
             palette,
@@ -1251,6 +1320,8 @@ pub(crate) fn apply_elements(
                 "headings"
                     | "paragraph"
                     | "blockquote"
+                    | "callout"
+                    | "frontmatter"
                     | "inline_code"
                     | "code_block"
                     | "table"
@@ -1297,6 +1368,54 @@ pub(crate) fn apply_elements(
             "prefix" => Ok(HeadingBadge::Prefix),
             "gutter" => Ok(HeadingBadge::Gutter),
             _ => Err(invalid(f, "invalid value")),
+        };
+        let parse_border_style = |s: &str, f: &str| match s {
+            "solid" => Ok(crate::BorderStyle::Solid),
+            "double" => Ok(crate::BorderStyle::Double),
+            "dashed" => Ok(crate::BorderStyle::Dashed),
+            "bevel_raised" => Ok(crate::BorderStyle::BevelRaised),
+            "bevel_sunken" => Ok(crate::BorderStyle::BevelSunken),
+            _ => Err(invalid(f, "invalid value")),
+        };
+        let parse_shadow = |v: &Value, f: &str| -> Result<Option<crate::BoxShadow>> {
+            let tbl = v
+                .as_table()
+                .ok_or_else(|| invalid(f, "expected inline table"))?;
+            for k in tbl.keys() {
+                if !matches!(k.as_str(), "x" | "y" | "blur" | "color") {
+                    return Err(invalid(&format!("{f}.{k}"), "unknown field"));
+                }
+            }
+            let num = |k: &str, default: Option<f32>, range: RangeInclusive<f32>| -> Result<f32> {
+                match tbl.get(k) {
+                    Some(Value::Float(n)) => {
+                        let n = *n as f32;
+                        bounded(Some(n), &format!("{f}.{k}"), range)?;
+                        Ok(n)
+                    }
+                    Some(Value::Integer(n)) => {
+                        let n = *n as f32;
+                        bounded(Some(n), &format!("{f}.{k}"), range)?;
+                        Ok(n)
+                    }
+                    None => default
+                        .ok_or_else(|| invalid(&format!("{f}.{k}"), "missing required field")),
+                    _ => Err(invalid(&format!("{f}.{k}"), "invalid value")),
+                }
+            };
+            let x = num("x", None, -32.0..=32.0)?;
+            let y = num("y", None, -32.0..=32.0)?;
+            let blur = num("blur", Some(0.0), 0.0..=48.0)?;
+            let color = tbl
+                .get("color")
+                .map(|cv| {
+                    let s = cv
+                        .as_str()
+                        .ok_or_else(|| invalid(&format!("{f}.color"), "invalid value"))?;
+                    parse(s, &format!("{f}.color"))
+                })
+                .transpose()?;
+            Ok(Some(crate::BoxShadow { x, y, blur, color }))
         };
         for (key, v) in table {
             let field = format!("elements.{section}.{key}");
@@ -1356,9 +1475,29 @@ pub(crate) fn apply_elements(
                     }
                 }
                 ("headings", "border_width") => {
-                    let n = number(0.0..=4.0)?;
+                    let n = number(0.0..=6.0)?;
                     for h in &mut style.headings {
                         h.border_width = n;
+                    }
+                }
+                ("headings", "border_style") => {
+                    let bs = parse_border_style(mode()?, &field)?;
+                    for h in &mut style.headings {
+                        h.border_style = bs;
+                    }
+                }
+                ("headings", "shadow") => {
+                    geom()?;
+                    let sh = parse_shadow(v, &field)?;
+                    for h in &mut style.headings {
+                        h.shadow = sh;
+                    }
+                }
+                ("headings", "uppercase") => {
+                    geom()?;
+                    let up = v.as_bool().ok_or_else(bad)?;
+                    for h in &mut style.headings {
+                        h.uppercase = up;
                     }
                 }
                 ("headings", "radius") => {
@@ -1453,6 +1592,64 @@ pub(crate) fn apply_elements(
                 ("blockquote", "color") => colors.quote_text = color()?,
                 ("blockquote", "bar_color") => colors.quote_bar = color()?,
                 ("blockquote", "bg") => colors.quote_bg = color()?,
+                ("blockquote", "border") => colors.quote_border = color()?,
+                ("blockquote", "border_width") => style.quote_border_width = number(0.0..=6.0)?,
+                ("blockquote", "border_style") => {
+                    style.quote_border_style = parse_border_style(mode()?, &field)?;
+                }
+                ("blockquote", "shadow") => {
+                    geom()?;
+                    style.quote_shadow = parse_shadow(v, &field)?;
+                }
+                ("callout", "style") => {
+                    style.callout.style = match mode()? {
+                        "tinted" => crate::CalloutStyle::Tinted,
+                        "outline" => crate::CalloutStyle::Outline,
+                        "bar" => crate::CalloutStyle::Bar,
+                        "rule" => crate::CalloutStyle::Rule,
+                        "bevel" => crate::CalloutStyle::Bevel,
+                        _ => return Err(bad()),
+                    }
+                }
+                ("callout", "radius") => style.callout.radius = Some(number(0.0..=32.0)?),
+                ("callout", "border_width") => style.callout.border_width = number(0.0..=6.0)?,
+                ("callout", "bar_width") => style.callout.bar_width = Some(number(0.0..=16.0)?),
+                ("callout", "border_style") => {
+                    style.callout.border_style = parse_border_style(mode()?, &field)?;
+                }
+                ("callout", "shadow") => {
+                    geom()?;
+                    style.callout.shadow = parse_shadow(v, &field)?;
+                }
+                ("callout", "bg") => colors.callout_bg = color()?,
+                ("callout", "border") => colors.callout_border = color()?,
+                ("frontmatter", "style") => {
+                    style.frontmatter.style = match mode()? {
+                        "pill" => crate::FrontmatterStyle::Pill,
+                        "minimal" => crate::FrontmatterStyle::Minimal,
+                        "table" => crate::FrontmatterStyle::Table,
+                        "raw" => crate::FrontmatterStyle::Raw,
+                        "hidden" => crate::FrontmatterStyle::Hidden,
+                        _ => return Err(bad()),
+                    }
+                }
+                ("frontmatter", "radius") => style.frontmatter.radius = Some(number(0.0..=24.0)?),
+                ("frontmatter", "border_width") => {
+                    style.frontmatter.border_width = number(0.0..=6.0)?;
+                }
+                ("frontmatter", "bool_style") => {
+                    style.frontmatter.bool_style = match mode()? {
+                        "switch" => crate::FrontmatterBoolStyle::Switch,
+                        "checkbox" => crate::FrontmatterBoolStyle::Checkbox,
+                        "text" => crate::FrontmatterBoolStyle::Text,
+                        _ => return Err(bad()),
+                    }
+                }
+                ("frontmatter", "border_style") => {
+                    style.frontmatter.border_style = parse_border_style(mode()?, &field)?;
+                }
+                ("frontmatter", "bg") => colors.frontmatter_bg = color()?,
+                ("frontmatter", "border") => colors.frontmatter_border = color()?,
                 ("inline_code", "color") => colors.inline_code_text = color()?,
                 ("inline_code", "bg") => colors.inline_code_bg = color()?,
                 ("inline_code", "border") => colors.inline_code_border = color()?,
@@ -1477,7 +1674,14 @@ pub(crate) fn apply_elements(
                 ("code_block", "scale") => style.code_scale = number(0.6..=1.2)?,
                 ("code_block", "line_height") => style.code_line_height = number(1.0..=2.2)?,
                 ("code_block", "radius") => style.code_radius = dim()?,
-                ("code_block", "border_width") => style.code_border_width = number(0.0..=4.0)?,
+                ("code_block", "border_width") => style.code_border_width = number(0.0..=6.0)?,
+                ("code_block", "border_style") => {
+                    style.code_border_style = parse_border_style(mode()?, &field)?;
+                }
+                ("code_block", "shadow") => {
+                    geom()?;
+                    style.code_shadow = parse_shadow(v, &field)?;
+                }
                 ("code_block", "letter_spacing") => {
                     style.code_letter_spacing = number(-0.05..=0.25)?;
                 }
@@ -1537,6 +1741,17 @@ pub(crate) fn apply_elements(
                 }
                 ("table", "margin_top") => style.table_margin_top = margin()?,
                 ("table", "margin_bottom") => style.table_margin_bottom = margin()?,
+                ("table", "header_uppercase") => {
+                    geom()?;
+                    style.table_header_uppercase = v.as_bool().ok_or_else(bad)?;
+                }
+                ("table", "border_style") => {
+                    style.table_border_style = parse_border_style(mode()?, &field)?;
+                }
+                ("table", "shadow") => {
+                    geom()?;
+                    style.table_shadow = parse_shadow(v, &field)?;
+                }
                 ("link", "external_icon") => {
                     geom()?;
                     style.external_icon = v.as_bool().ok_or_else(bad)?;
@@ -1659,6 +1874,12 @@ pub(crate) fn apply_elements(
                 ("mermaid", "edge_thick") => style.mermaid.edge_thick = number(1.0..=5.0)?,
                 ("mermaid", "margin_top") => style.mermaid.margin_top = margin()?,
                 ("mermaid", "margin_bottom") => style.mermaid.margin_bottom = margin()?,
+                ("mermaid", "frame_radius") => {
+                    style.mermaid.frame_radius = Some(number(0.0..=24.0)?);
+                }
+                ("mermaid", "frame_border_width") => {
+                    style.mermaid.frame_border_width = number(0.0..=6.0)?;
+                }
                 ("mermaid", "node_fill") => colors.mermaid.node_fill = color()?,
                 ("mermaid", "node_border") => colors.mermaid.node_border = color()?,
                 ("mermaid", "node_text") => colors.mermaid.node_text = color()?,
@@ -1695,7 +1916,14 @@ pub(crate) fn apply_elements(
                         _ => return Err(bad()),
                     })
                 }
-                ("math", "border_width") => style.math.border_width = number(0.0..=4.0)?,
+                ("math", "border_width") => style.math.border_width = number(0.0..=6.0)?,
+                ("math", "border_style") => {
+                    style.math.border_style = parse_border_style(mode()?, &field)?;
+                }
+                ("math", "shadow") => {
+                    geom()?;
+                    style.math.shadow = parse_shadow(v, &field)?;
+                }
                 ("math", "radius") => style.math.radius = number(0.0..=32.0)?,
                 ("math", "padding_x") => style.math.padding_x = number(0.0..=3.0)?,
                 ("math", "padding_y") => style.math.padding_y = number(0.0..=3.0)?,
@@ -1716,7 +1944,14 @@ pub(crate) fn apply_elements(
                         style.headings[i].letter_spacing = Some(number(-0.08..=0.30)?)
                     }
                     "rule_width" => style.headings[i].rule_width = Some(number(0.5..=8.0)?),
-                    "border_width" => style.headings[i].border_width = number(0.0..=4.0)?,
+                    "border_width" => style.headings[i].border_width = number(0.0..=6.0)?,
+                    "border_style" => {
+                        style.headings[i].border_style = parse_border_style(mode()?, &field)?;
+                    }
+                    "shadow" => {
+                        geom()?;
+                        style.headings[i].shadow = parse_shadow(v, &field)?;
+                    }
                     "radius" => style.headings[i].radius = number(0.0..=32.0)?,
                     "padding_x" => style.headings[i].padding_x = number(0.0..=3.0)?,
                     "padding_y" => style.headings[i].padding_y = number(0.0..=3.0)?,

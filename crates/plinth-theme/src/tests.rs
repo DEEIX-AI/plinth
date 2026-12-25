@@ -109,6 +109,11 @@ fn schema_element_contract_matches_resolver() {
                     "{section}.{key}"
                 );
                 assert!(test(&array(max + 1)).is_err(), "{section}.{key}");
+            } else if field["$ref"] == "#/$defs/box_shadow" {
+                test("{ x = 4, y = 4, blur = 0, color = \"$text\" }").unwrap();
+                test("{ x = -2, y = 3 }").unwrap();
+                assert!(test("{ x = 99, y = 0 }").is_err(), "{section}.{key}");
+                assert!(test("\"invalid\"").is_err(), "{section}.{key}");
             } else {
                 assert_eq!(field["$ref"], "#/$defs/color", "{section}.{key}");
                 test("\"$text\"").unwrap();
@@ -792,5 +797,172 @@ badge = 'none'\n"
         parse_manifest(&format!("{MINIMAL}\n{too_many}"))
             .and_then(resolve_theme)
             .is_err()
+    );
+}
+
+#[test]
+fn draft_roundtrip_preserves_extensibility_fields() {
+    let source = r##"
+schema_version = 1
+id = "acme.extensibility"
+name = "Extensibility"
+version = "1.0.0"
+color_scheme = "light"
+
+[layout]
+window_frame = "classic"
+surface_insets = [8, 12, 12, 8]
+surface_border_style = "bevel_sunken"
+card_shadow = { x = 5, y = 5, blur = 0, color = "#000000" }
+sidebar_shadow = { x = 3, y = 4, blur = 2, color = "#112233" }
+sidebar_border_width = 2.0
+pane_divider_width = 3.0
+scrollbar_radius = 0
+scrollbar_width = 10
+outline_minimap = "hidden"
+surface_pattern = "scanlines"
+surface_pattern_opacity = 0.12
+surface_pattern_scale = 3.0
+window_controls = "classic"
+
+[palette]
+frame = "#C0C0C0"
+card = "#FFFFFF"
+text = "#000000"
+text_muted = "#484848"
+accent = "#000080"
+
+[chrome]
+card_border = "#808080"
+bevel_light = "#FFFFFF"
+bevel_dark = "#404040"
+surface_pattern_color = "#102030"
+
+[elements.callout]
+style = "bevel"
+radius = 2.0
+border_width = 2.0
+bar_width = 6.0
+border_style = "bevel_raised"
+shadow = { x = 4, y = 4, blur = 0, color = "#000000" }
+bg = "#FFFFE1"
+border = "#808080"
+
+[elements.frontmatter]
+style = "table"
+radius = 0.0
+border_width = 2.0
+bool_style = "checkbox"
+border_style = "bevel_sunken"
+bg = "#ECECE6"
+border = "#808080"
+
+[elements.table]
+header_uppercase = true
+
+[elements.mermaid]
+frame_radius = 0.0
+frame_border_width = 2.0
+"##;
+
+    let draft = ThemeDraft::from_toml(source, false).unwrap();
+    let rt_toml = draft.to_toml();
+    let rt = parse_manifest(&rt_toml).and_then(resolve_theme).unwrap();
+
+    assert_eq!(rt.layout.window_frame, Some(WindowFrame::Classic));
+    assert_eq!(rt.layout.surface_insets, Some([8, 12, 12, 8]));
+    assert_eq!(
+        rt.layout.surface_border_style,
+        Some(BorderStyle::BevelSunken)
+    );
+    assert_eq!(
+        rt.layout.card_shadow,
+        Some(CardShadow::Custom(BoxShadow {
+            x: 5.0,
+            y: 5.0,
+            blur: 0.0,
+            color: Some(Rgba::hex(0x000000)),
+        }))
+    );
+    assert_eq!(
+        rt.layout.sidebar_shadow,
+        Some(CardShadow::Custom(BoxShadow {
+            x: 3.0,
+            y: 4.0,
+            blur: 2.0,
+            color: Some(Rgba::hex(0x112233)),
+        }))
+    );
+    assert_eq!(rt.layout.sidebar_border_width, Some(2.0));
+    assert_eq!(rt.layout.pane_divider_width, Some(3.0));
+    assert_eq!(rt.layout.scrollbar_radius, Some(0));
+    assert_eq!(rt.layout.scrollbar_width, Some(10));
+    assert_eq!(rt.layout.outline_minimap, Some(OutlineMinimap::Hidden));
+    assert_eq!(rt.layout.surface_pattern, Some(SurfacePattern::Scanlines));
+    assert_eq!(rt.layout.surface_pattern_opacity, Some(0.12));
+    assert_eq!(rt.layout.surface_pattern_scale, Some(3.0));
+    assert_eq!(
+        rt.layout.window_controls,
+        Some(WindowControlsStyle::Classic)
+    );
+
+    let v = rt.variant(false).unwrap();
+    assert_eq!(v.card_border, Some(Rgba::hex(0x808080)));
+    assert_eq!(v.bevel_light, Some(Rgba::hex(0xFFFFFF)));
+    assert_eq!(v.bevel_dark, Some(Rgba::hex(0x404040)));
+    assert_eq!(v.surface_pattern_color, Some(Rgba::hex(0x102030)));
+
+    assert_eq!(v.style.callout.style, CalloutStyle::Bevel);
+    assert_eq!(v.style.callout.radius, Some(2.0));
+    assert_eq!(v.style.callout.border_width, 2.0);
+    assert_eq!(v.style.callout.bar_width, Some(6.0));
+    assert_eq!(v.style.callout.border_style, BorderStyle::BevelRaised);
+    assert_eq!(
+        v.style.callout.shadow,
+        Some(BoxShadow {
+            x: 4.0,
+            y: 4.0,
+            blur: 0.0,
+            color: Some(Rgba::hex(0x000000)),
+        })
+    );
+    assert_eq!(v.colors.callout_bg, Some(Rgba::hex(0xFFFFE1)));
+    assert_eq!(v.colors.callout_border, Some(Rgba::hex(0x808080)));
+
+    assert_eq!(v.style.frontmatter.style, FrontmatterStyle::Table);
+    assert_eq!(v.style.frontmatter.radius, Some(0.0));
+    assert_eq!(v.style.frontmatter.border_width, 2.0);
+    assert_eq!(
+        v.style.frontmatter.bool_style,
+        FrontmatterBoolStyle::Checkbox
+    );
+    assert_eq!(v.style.frontmatter.border_style, BorderStyle::BevelSunken);
+    assert_eq!(v.colors.frontmatter_bg, Some(Rgba::hex(0xECECE6)));
+    assert_eq!(v.colors.frontmatter_border, Some(Rgba::hex(0x808080)));
+
+    assert!(v.style.table_header_uppercase);
+    assert_eq!(v.style.mermaid.frame_radius, Some(0.0));
+    assert_eq!(v.style.mermaid.frame_border_width, 2.0);
+
+    // ThemeDraft::from_theme should also carry the 4 new chrome keys.
+    let from_theme = ThemeDraft::from_theme(&rt, false);
+    assert_eq!(
+        from_theme.chrome.get("card_border").map(String::as_str),
+        Some("#808080")
+    );
+    assert_eq!(
+        from_theme.chrome.get("bevel_light").map(String::as_str),
+        Some("#FFFFFF")
+    );
+    assert_eq!(
+        from_theme.chrome.get("bevel_dark").map(String::as_str),
+        Some("#404040")
+    );
+    assert_eq!(
+        from_theme
+            .chrome
+            .get("surface_pattern_color")
+            .map(String::as_str),
+        Some("#102030")
     );
 }

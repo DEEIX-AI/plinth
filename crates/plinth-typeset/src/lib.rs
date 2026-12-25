@@ -189,6 +189,178 @@ fn rounded_frame(rect: Rect, radius: f32) -> Vec<Stroke> {
     ]
 }
 
+/// 生成块级阴影项（硬阴影绘制锐利偏移块，模糊阴影以多层渐变矩形近似）。
+pub(crate) fn block_shadow_items(
+    rect: Rect,
+    radius: f32,
+    shadow: plinth_theme::BoxShadow,
+    default_color: Color,
+) -> Vec<Item> {
+    if shadow.x == 0.0 && shadow.y == 0.0 && shadow.blur <= 0.0 {
+        return Vec::new();
+    }
+    let color = shadow.color.unwrap_or(default_color);
+    if color.a <= 0.0 {
+        return Vec::new();
+    }
+    if shadow.blur <= 0.5 {
+        vec![Item::Fill {
+            rect: Rect::new(rect.x + shadow.x, rect.y + shadow.y, rect.w, rect.h),
+            color,
+            radius,
+        }]
+    } else {
+        let mut out = Vec::with_capacity(3);
+        for (expand_ratio, alpha_scale) in [(0.70_f32, 0.16_f32), (0.40, 0.28), (0.14, 0.45)] {
+            let expand = shadow.blur * expand_ratio;
+            out.push(Item::Fill {
+                rect: Rect::new(
+                    rect.x + shadow.x - expand,
+                    rect.y + shadow.y - expand,
+                    rect.w + expand * 2.0,
+                    rect.h + expand * 2.0,
+                ),
+                color: color.alpha(color.a * alpha_scale),
+                radius: (radius + expand * 0.45).max(0.0),
+            });
+        }
+        out
+    }
+}
+
+/// 按主题 `BorderStyle` 绘制块边框（实线、双线、虚线或 3D 凸起/凹陷斜角框）。
+#[allow(
+    clippy::too_many_arguments,
+    reason = "helper centralizing border stroke primitives across block renderers"
+)]
+pub(crate) fn push_styled_border(
+    items: &mut Vec<Item>,
+    rect: Rect,
+    radius: f32,
+    width: f32,
+    style: plinth_theme::BorderStyle,
+    color: Color,
+    bevel_light: Color,
+    bevel_dark: Color,
+) {
+    if width <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
+        return;
+    }
+    match style {
+        plinth_theme::BorderStyle::Solid => {
+            items.push(Item::path(rounded_frame(rect, radius), width, color));
+        }
+        plinth_theme::BorderStyle::Double => {
+            let w = (width * 0.45).max(1.0);
+            items.push(Item::path(rounded_frame(rect, radius), w, color));
+            let gap = (width * 0.75).max(2.5);
+            if rect.w > gap * 2.0 + 2.0 && rect.h > gap * 2.0 + 2.0 {
+                let inner = Rect::new(
+                    rect.x + gap,
+                    rect.y + gap,
+                    rect.w - gap * 2.0,
+                    rect.h - gap * 2.0,
+                );
+                items.push(Item::path(
+                    rounded_frame(inner, (radius - gap).max(0.0)),
+                    w,
+                    color,
+                ));
+            }
+        }
+        plinth_theme::BorderStyle::Dashed => {
+            let (l, t) = (rect.x + 0.5, rect.y + 0.5);
+            let (r, b) = (rect.right() - 0.5, rect.bottom() - 0.5);
+            let dash = (width * 4.0).max(5.0);
+            let step = dash + (width * 3.0).max(4.0);
+            let mut strokes = Vec::new();
+            let mut x = l;
+            while x < r {
+                let nx = (x + dash).min(r);
+                strokes.push(Stroke::Line(x, t, nx, t));
+                strokes.push(Stroke::Line(x, b, nx, b));
+                x += step;
+            }
+            let mut y = t;
+            while y < b {
+                let ny = (y + dash).min(b);
+                strokes.push(Stroke::Line(l, y, l, ny));
+                strokes.push(Stroke::Line(r, y, r, ny));
+                y += step;
+            }
+            items.push(Item::path(strokes, width, color));
+        }
+        plinth_theme::BorderStyle::BevelRaised | plinth_theme::BorderStyle::BevelSunken => {
+            let raised = style == plinth_theme::BorderStyle::BevelRaised;
+            let (tl_outer, br_outer) = if raised {
+                (bevel_light, bevel_dark)
+            } else {
+                (bevel_dark, bevel_light)
+            };
+            let w1 = if width >= 2.0 {
+                (width * 0.5).floor().max(1.0)
+            } else {
+                width
+            };
+            // Top & left outer highlight/shadow
+            items.push(Item::Fill {
+                rect: Rect::new(rect.x, rect.y, rect.w, w1),
+                color: tl_outer,
+                radius: 0.0,
+            });
+            items.push(Item::Fill {
+                rect: Rect::new(rect.x, rect.y, w1, rect.h),
+                color: tl_outer,
+                radius: 0.0,
+            });
+            // Bottom & right outer shadow/highlight
+            items.push(Item::Fill {
+                rect: Rect::new(rect.x, rect.bottom() - w1, rect.w, w1),
+                color: br_outer,
+                radius: 0.0,
+            });
+            items.push(Item::Fill {
+                rect: Rect::new(rect.right() - w1, rect.y, w1, rect.h),
+                color: br_outer,
+                radius: 0.0,
+            });
+            // Inner bevel step for width >= 2.0 (classic Win95/97 2-tone bevel)
+            let w2 = width - w1;
+            if w2 > 0.25 && rect.w > width * 2.0 + 2.0 && rect.h > width * 2.0 + 2.0 {
+                let (tl_inner, br_inner) = if raised {
+                    (bevel_light.alpha(bevel_light.a * 0.65), color)
+                } else {
+                    (color, bevel_light.alpha(bevel_light.a * 0.65))
+                };
+                let ix = rect.x + w1;
+                let iy = rect.y + w1;
+                let iw = rect.w - w1 * 2.0;
+                let ih = rect.h - w1 * 2.0;
+                items.push(Item::Fill {
+                    rect: Rect::new(ix, iy, iw, w2),
+                    color: tl_inner,
+                    radius: 0.0,
+                });
+                items.push(Item::Fill {
+                    rect: Rect::new(ix, iy, w2, ih),
+                    color: tl_inner,
+                    radius: 0.0,
+                });
+                items.push(Item::Fill {
+                    rect: Rect::new(ix, iy + ih - w2, iw, w2),
+                    color: br_inner,
+                    radius: 0.0,
+                });
+                items.push(Item::Fill {
+                    rect: Rect::new(ix + iw - w2, iy, w2, ih),
+                    color: br_inner,
+                    radius: 0.0,
+                });
+            }
+        }
+    }
+}
+
 /// 可横向滚动的表格下方为滚动条留出的高度（逻辑像素）。
 pub const SCROLL_BAR_ROOM: f32 = 10.0;
 

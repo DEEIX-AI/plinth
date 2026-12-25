@@ -87,7 +87,10 @@ impl Cx<'_, '_> {
         let total: f32 = widths.iter().sum::<f32>() + 1.0;
         let default_borders = self.style.table_outer_border_width == 1.0
             && self.style.table_header_border_width == 1.0
-            && self.style.table_inner_border_width == 1.0;
+            && self.style.table_inner_border_width == 1.0
+            && self.style.table_border_style == plinth_theme::BorderStyle::Solid
+            && self.style.table_shadow.is_none()
+            && !self.style.table_header_uppercase;
         let record = record_patch
             && allow_hscroll
             && custom.is_none()
@@ -183,6 +186,25 @@ impl Cx<'_, '_> {
                 });
             }
         }
+        let table_rect = Rect::new(x, y, total, top - y + 1.0);
+        if let Some(shadow) = self.style.table_shadow {
+            let default_shadow = if shadow.blur <= 0.5 {
+                self.colors.text
+            } else {
+                Color::hex(0x000000).alpha(if self.dark { 0.35 } else { 0.14 })
+            };
+            let mut sh =
+                block_shadow_items(table_rect, self.style.table_radius, shadow, default_shadow);
+            if !sh.is_empty() {
+                // 表格主体行背景透明，在投影之上先铺一层纸面底色，只让偏移阴影露在表框外侧。
+                sh.push(Item::Fill {
+                    rect: table_rect,
+                    color: self.colors.surface,
+                    radius: self.style.table_radius,
+                });
+                out.items.splice(first_item..first_item, sh);
+            }
+        }
         if outer_w > 0.0 {
             if matches!(
                 self.style.table,
@@ -190,14 +212,16 @@ impl Cx<'_, '_> {
             ) || (self.style.table == plinth_theme::TableStyle::Horizontal
                 && self.style.table_frame)
             {
-                out.items.push(Item::path(
-                    rounded_frame(
-                        Rect::new(x, y, total, top - y + 1.0),
-                        self.style.table_radius,
-                    ),
+                push_styled_border(
+                    &mut out.items,
+                    table_rect,
+                    self.style.table_radius,
                     outer_w,
+                    self.style.table_border_style,
                     self.colors.table_frame,
-                ));
+                    self.colors.bevel_light,
+                    self.colors.bevel_dark,
+                );
             } else if self.style.table == plinth_theme::TableStyle::Horizontal {
                 for line_y in [y, top] {
                     out.items.push(Item::Fill {
@@ -211,7 +235,6 @@ impl Cx<'_, '_> {
         let col_aligns: Vec<Align> = (0..cols)
             .map(|c| aligns.get(c).copied().unwrap_or_default())
             .collect();
-        let table_rect = Rect::new(x, y, total, top - y + 1.0);
         out.items.push(Item::Table {
             rect: table_rect,
             align: live
@@ -382,18 +405,26 @@ impl Cx<'_, '_> {
                             first_marker_baseline: None,
                         }
                     }
-                    Ok(cell) => self.flow_at_source(
-                        cell,
-                        cell_source,
-                        cell_x + pad_x,
-                        top + pad_y,
-                        w - pad_x * 2.0,
-                        Para {
-                            keep_spaces: is_live,
-                            ..para(head && r == 0, c)
-                        },
-                        out,
-                    ),
+                    Ok(cell) => {
+                        let mut buf = None;
+                        let cell = maybe_uppercase_cell(
+                            cell,
+                            head && r == 0 && self.style.table_header_uppercase && !is_live,
+                            &mut buf,
+                        );
+                        self.flow_at_source(
+                            cell,
+                            cell_source,
+                            cell_x + pad_x,
+                            top + pad_y,
+                            w - pad_x * 2.0,
+                            Para {
+                                keep_spaces: is_live,
+                                ..para(head && r == 0, c)
+                            },
+                            out,
+                        )
+                    }
                 };
                 row_h = row_h.max(flow.height);
                 if r == 0 {
@@ -497,6 +528,7 @@ impl Cx<'_, '_> {
                     pad_x.to_bits().hash(h);
                     para(0, 0).size.to_bits().hash(h);
                     para(0, 0).bold.hash(h);
+                    self.style.table_header_uppercase.hash(h);
                     // 混合首尾行内容，防止内存地址复用误命中不同表格。
                     rows.first().hash(h);
                     rows.last().hash(h);
@@ -509,6 +541,12 @@ impl Cx<'_, '_> {
                     let mut max = vec![(0.0f32, usize::MAX, 0.0f32); cols];
                     for (r, row) in rows.iter().enumerate() {
                         for (c, cell) in row.iter().enumerate() {
+                            let mut buf = None;
+                            let cell = maybe_uppercase_cell(
+                                cell,
+                                r == 0 && self.style.table_header_uppercase,
+                                &mut buf,
+                            );
                             let (lo, hi) = self.measure(cell, para(r, c));
                             let (lo, hi) = (lo + pad_x * 2.0, hi + pad_x * 2.0);
                             if lo >= min[c].0 {
@@ -535,12 +573,23 @@ impl Cx<'_, '_> {
         let (mut min, mut max) = (vec![0f32; cols], vec![0f32; cols]);
         for (r, row) in rows.iter().enumerate() {
             for (c, cell) in row.iter().enumerate() {
+                let is_live = live
+                    .as_ref()
+                    .is_some_and(|(lr, lc, ..)| (*lr, *lc) == (r, c));
                 let cell = match live {
                     Some((lr, lc, _, live)) if (*lr, *lc) == (r, c) => live.as_ref(),
                     _ => Some(cell),
                 };
                 let (lo, hi) = match cell {
-                    Some(cell) => self.measure(cell, para(r, c)),
+                    Some(cell) => {
+                        let mut buf = None;
+                        let cell = maybe_uppercase_cell(
+                            cell,
+                            r == 0 && self.style.table_header_uppercase && !is_live,
+                            &mut buf,
+                        );
+                        self.measure(cell, para(r, c))
+                    }
                     None => (0.0, 0.0),
                 };
                 min[c] = min[c].max(lo + pad_x * 2.0);
@@ -711,4 +760,18 @@ fn fit_image_table(min: &[f32], max: &[f32], width: f32) -> Option<Vec<f32>> {
     };
     distribute_remainder(&mut widths, budget);
     Some(widths)
+}
+
+fn maybe_uppercase_cell<'a>(
+    cell: &'a Inline,
+    uppercase: bool,
+    buf: &'a mut Option<Inline>,
+) -> &'a Inline {
+    if uppercase && cell.text.bytes().any(|b| b.is_ascii_lowercase()) {
+        let mut display = cell.clone();
+        display.text.make_ascii_uppercase();
+        buf.insert(display)
+    } else {
+        cell
+    }
 }

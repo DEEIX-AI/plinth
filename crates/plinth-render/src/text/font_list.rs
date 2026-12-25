@@ -484,38 +484,59 @@ fn file_details(file: &FontFile, primary: &str) -> Option<FontDetails> {
 
 #[cfg(target_arch = "wasm32")]
 fn list() -> Vec<FontFamily> {
-    [
-        ("Inter", false, false, true, true, false, "web-font://ui"),
+    let mut entries: Vec<(String, bool, bool, bool, bool, bool, String)> = vec![
         (
-            "JetBrains Mono",
-            true,
+            "Inter".to_owned(),
             false,
             false,
             true,
+            true,
             false,
-            "web-font://mono",
+            "web-font://ui".to_owned(),
         ),
-    ]
-    .into_iter()
-    .filter_map(|(name, monospace, serif, system, latin, cjk, path)| {
-        let p = std::path::Path::new(path);
-        let data = super::face::web_font_data(p)?;
-        let selected = super::face::select(&data, None, None)?;
-        Some(FontFamily {
-            name: name.to_owned(),
-            localized_name: None,
-            aliases: Vec::new(),
-            monospace,
-            serif,
-            system,
-            latin,
-            cjk,
-            coverage: Coverage::read(&selected.font),
-            pixel_grid: false,
-            file: FontFile::first(p),
+        (
+            "JetBrains Mono".to_owned(),
+            true,
+            false,
+            false,
+            true,
+            false,
+            "web-font://mono".to_owned(),
+        ),
+        (
+            "Noto Sans SC".to_owned(),
+            false,
+            false,
+            false,
+            false,
+            true,
+            "web-font://cjk".to_owned(),
+        ),
+    ];
+    for (name, path, monospace, serif, cjk) in super::face::web_families() {
+        entries.push((name, monospace, serif, false, !cjk, cjk, path));
+    }
+    entries
+        .into_iter()
+        .filter_map(|(name, monospace, serif, system, latin, cjk, path)| {
+            let p = std::path::Path::new(&path);
+            let data = super::face::web_font_data(p)?;
+            let selected = super::face::select(&data, None, None)?;
+            Some(FontFamily {
+                name,
+                localized_name: None,
+                aliases: Vec::new(),
+                monospace,
+                serif,
+                system,
+                latin,
+                cjk,
+                coverage: Coverage::read(&selected.font),
+                pixel_grid: false,
+                file: FontFile::first(p),
+            })
         })
-    })
-    .collect()
+        .collect()
 }
 
 #[cfg(any(target_os = "macos", target_arch = "wasm32"))]

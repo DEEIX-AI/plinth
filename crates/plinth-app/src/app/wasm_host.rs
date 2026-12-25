@@ -17,6 +17,8 @@ use super::input::keyboard::KeyPress;
 use super::scroll::ScrollTarget;
 use crate::bench::Bench;
 
+mod theme_builder;
+
 /// 运行于浏览器 Canvas 上的无窗口 [`App`] 实例。
 pub struct WebApp {
     app: App,

@@ -76,7 +76,12 @@ impl Cx<'_, '_> {
                 }
                 SummaryToken::BoolFlag { key, checked } => {
                     let text = format!("{key}: {}", if *checked { "true" } else { "false" });
-                    (34.0 + self.fonts.measure(FontKind::Ui, chip_s, &text)).ceil()
+                    let control_w = match self.style.frontmatter.bool_style {
+                        plinth_theme::FrontmatterBoolStyle::Switch => 34.0,
+                        plinth_theme::FrontmatterBoolStyle::Checkbox => 20.0,
+                        plinth_theme::FrontmatterBoolStyle::Text => 0.0,
+                    };
+                    (control_w + self.fonts.measure(FontKind::Ui, chip_s, &text)).ceil()
                 }
             };
 
@@ -153,16 +158,45 @@ impl Cx<'_, '_> {
                 }
                 SummaryToken::BoolFlag { key, checked } => {
                     let cy = header.y + header.h * 0.5;
-                    draw_toggle_switch(self, (x + 1.0, cy), *checked, false, size * 0.80, items);
                     let label = format!("{key}: {}", if *checked { "true" } else { "false" });
                     let label_color = if *checked {
                         self.colors.text.alpha(0.82)
                     } else {
                         self.colors.muted.alpha(0.72)
                     };
+                    let text_offset = match self.style.frontmatter.bool_style {
+                        plinth_theme::FrontmatterBoolStyle::Switch => {
+                            draw_toggle_switch(
+                                self,
+                                (x + 1.0, cy),
+                                *checked,
+                                false,
+                                size * 0.80,
+                                items,
+                            );
+                            31.0
+                        }
+                        plinth_theme::FrontmatterBoolStyle::Checkbox => {
+                            draw_toggle_switch(
+                                self,
+                                (x + 1.0, cy),
+                                *checked,
+                                false,
+                                size * 0.80,
+                                items,
+                            );
+                            18.0
+                        }
+                        plinth_theme::FrontmatterBoolStyle::Text => 0.0,
+                    };
                     self.property_text_inset(
                         &label,
-                        Rect::new(x + 31.0, header.y, token_w - 27.0, header.h),
+                        Rect::new(
+                            x + text_offset,
+                            header.y,
+                            (token_w - text_offset + 4.0).max(0.0),
+                            header.h,
+                        ),
                         0.0,
                         chip_s,
                         label_color,
@@ -179,12 +213,26 @@ impl Cx<'_, '_> {
             let bw = (self.fonts.measure(FontKind::Ui, chip_s, &badge) + 12.0).ceil();
             if x + 6.0 + bw <= max_right {
                 let rect = Rect::new(x + 6.0, header.y + (header.h - chip_h) * 0.5, bw, chip_h);
-                draw_soft_pill(
-                    rect,
-                    5.0,
-                    self.colors.text.alpha(if self.dark { 0.06 } else { 0.045 }),
-                    items,
-                );
+                let pill_r = self
+                    .style
+                    .frontmatter
+                    .radius
+                    .unwrap_or(
+                        if self.style.frontmatter.style == plinth_theme::FrontmatterStyle::Pill {
+                            5.0
+                        } else {
+                            0.0
+                        },
+                    )
+                    .min(5.0);
+                if self.style.frontmatter.style != plinth_theme::FrontmatterStyle::Minimal {
+                    draw_soft_pill(
+                        rect,
+                        pill_r,
+                        self.colors.text.alpha(if self.dark { 0.06 } else { 0.045 }),
+                        items,
+                    );
+                }
                 self.property_text_inset(
                     &badge,
                     rect,

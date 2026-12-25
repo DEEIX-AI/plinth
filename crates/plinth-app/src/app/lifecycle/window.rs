@@ -474,10 +474,17 @@ impl App {
         }
         if let Some(on) = self.config.status_bar {
             return if on {
-                plinth_config::StatusBarMode::Floating
+                if self.palette.window_frame == plinth_theme::WindowFrame::Classic {
+                    plinth_config::StatusBarMode::Bar
+                } else {
+                    plinth_config::StatusBarMode::Floating
+                }
             } else {
                 plinth_config::StatusBarMode::Hidden
             };
+        }
+        if self.palette.window_frame == plinth_theme::WindowFrame::Classic {
+            return plinth_config::StatusBarMode::Bar;
         }
         if matches!(
             self.effective_layout_preset(),

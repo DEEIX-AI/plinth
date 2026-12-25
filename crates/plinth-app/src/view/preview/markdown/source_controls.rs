@@ -304,16 +304,43 @@ fn draw_icon_button(
     draw_icon: impl FnOnce(&mut Frame<'_>, (f32, f32), Color, Rect),
 ) {
     let bg = p.toolbar_bg(active).alpha(0.96);
-    frame.rect_clipped(rect, bg, crate::theme::RADIUS_ROW, area);
+    frame.rect_clipped(rect, bg, p.control_radius, area);
     let center = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
     draw_icon(frame, center, p.text_muted, area);
 }
 
-fn hover_outline_for(kind: SourceBlockKind, rect: Rect) -> (Rect, f32, f32) {
+fn hover_outline_for(kind: SourceBlockKind, rect: Rect, p: &Palette) -> (Rect, f32, f32, f32) {
     match kind {
-        SourceBlockKind::Mermaid => (rect.inset(0.5, 0.5), 8.0, 0.55),
-        SourceBlockKind::Image => (rect.inset(-2.0, -2.0).inset(0.5, 0.5), 2.0, 0.35),
-        _ => (rect, 4.0, 0.35),
+        SourceBlockKind::Mermaid => {
+            let r = p.mermaid_frame_radius.unwrap_or_else(|| {
+                if p.control_radius_explicit {
+                    p.control_radius
+                } else {
+                    8.0
+                }
+            });
+            (rect.inset(0.5, 0.5), r, 0.55, p.mermaid_frame_border_width)
+        }
+        SourceBlockKind::Image => (
+            rect.inset(-2.0, -2.0).inset(0.5, 0.5),
+            if p.control_radius_explicit {
+                p.control_radius.min(2.0)
+            } else {
+                2.0
+            },
+            0.35,
+            1.0,
+        ),
+        _ => (
+            rect,
+            if p.control_radius_explicit {
+                p.control_radius
+            } else {
+                4.0
+            },
+            0.35,
+            1.0,
+        ),
     }
 }
 
@@ -324,8 +351,9 @@ pub(super) fn prepare_source_controls(
     editable: bool,
     image_hover: Option<Rect>,
     (area, mouse): (Rect, (f32, f32)),
+    p: &Palette,
     buttons_out: &mut Vec<SourceButtonHit>,
-) -> Option<(Rect, f32, f32)> {
+) -> Option<(Rect, f32, f32, f32)> {
     for target in targets.iter().filter(|t| t.drawer_open) {
         if target.rect.y >= area.bottom() || target.rect.bottom() <= area.y {
             continue;
@@ -393,7 +421,7 @@ pub(super) fn prepare_source_controls(
         return None;
     }
     let outline = (!remote && target.kind.has_hover_outline())
-        .then(|| hover_outline_for(target.kind, preview));
+        .then(|| hover_outline_for(target.kind, preview, p));
     let zoom = target.kind.has_preview_zoom()
         && (target.kind != SourceBlockKind::Image
             || (target.image.is_some() && preview.w >= MIN_IMG_W && preview.h >= MIN_IMG_H));
@@ -450,12 +478,14 @@ pub(super) fn prepare_source_controls(
 pub(super) fn paint_source_controls(
     md: &MarkdownPreview,
     buttons: &[SourceButtonHit],
-    hover_outline: Option<(Rect, f32, f32)>,
+    hover_outline: Option<(Rect, f32, f32, f32)>,
     (area, mouse): (Rect, (f32, f32)),
     p: &Palette,
     frame: &mut Frame<'_>,
 ) {
-    if let Some((outline_rect, radius, alpha)) = hover_outline {
+    if let Some((outline_rect, radius, alpha, stroke_w)) = hover_outline
+        && stroke_w > 0.0
+    {
         let lines = icons::rounded_outline(
             outline_rect.x,
             outline_rect.y,
@@ -463,7 +493,7 @@ pub(super) fn paint_source_controls(
             outline_rect.h,
             radius,
         );
-        frame.stroke(&lines, 1.0, p.accent.alpha(p.accent.a * alpha), area);
+        frame.stroke(&lines, stroke_w, p.accent.alpha(p.accent.a * alpha), area);
     }
 
     for hit in buttons {

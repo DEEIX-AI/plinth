@@ -1043,13 +1043,107 @@ impl WebFontRole {
     }
 }
 
-static WEB_FONTS: OnceLock<Mutex<BTreeMap<&'static str, Arc<FontData>>>> = OnceLock::new();
+struct WebFamilyEntry {
+    name: String,
+    path: String,
+    monospace: bool,
+    serif: bool,
+    cjk: bool,
+}
+
+static WEB_FONTS: OnceLock<Mutex<BTreeMap<String, Arc<FontData>>>> = OnceLock::new();
+static WEB_FAMILIES: OnceLock<Mutex<Vec<WebFamilyEntry>>> = OnceLock::new();
 
 /// 向渲染器注册一份已加载到内存中的 Web 字体字节，供虚拟路径 `web-font://*` 使用。
 pub fn register_web_font(role: WebFontRole, bytes: Vec<u8>) {
     let map = WEB_FONTS.get_or_init(|| Mutex::new(BTreeMap::new()));
     let mut guard = map.lock().unwrap_or_else(PoisonError::into_inner);
-    guard.insert(role.virtual_path(), Arc::new(FontData::Owned(bytes)));
+    guard.insert(
+        role.virtual_path().to_owned(),
+        Arc::new(FontData::Owned(bytes)),
+    );
+}
+
+/// 动态注册的 Web 字族样式标记。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WebFamilyFlags {
+    /// 是否为等宽字体。
+    pub monospace: bool,
+    /// 是否为衬线字体。
+    pub serif: bool,
+    /// 是否包含中日韩字形。
+    pub cjk: bool,
+}
+
+/// 向渲染器动态注册一份按字族名引用的 Web 字体字节，并刷新已安装字族索引。
+///
+/// # Errors
+///
+/// 当字族名为空、字体数据为空或无法被字体解析器识别时返回错误说明。
+pub fn register_web_family(
+    family: &str,
+    bytes: Vec<u8>,
+    flags: WebFamilyFlags,
+) -> Result<(), String> {
+    let WebFamilyFlags {
+        monospace,
+        serif,
+        cjk,
+    } = flags;
+    let name = family.trim();
+    if name.is_empty() {
+        return Err("empty font family name".to_owned());
+    }
+    if bytes.is_empty() {
+        return Err("empty font buffer".to_owned());
+    }
+    let data = Arc::new(FontData::Owned(bytes));
+    if select(&data, None, None).is_none() {
+        return Err("unsupported font file".to_owned());
+    }
+    let norm = super::font_path::normalize(name);
+    let path = format!("web-font://family/{norm}");
+    {
+        let map = WEB_FONTS.get_or_init(|| Mutex::new(BTreeMap::new()));
+        let mut guard = map.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.insert(path.clone(), data);
+    }
+    {
+        let families = WEB_FAMILIES.get_or_init(|| Mutex::new(Vec::new()));
+        let mut guard = families.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(existing) = guard
+            .iter_mut()
+            .find(|entry| super::font_path::normalize(&entry.name) == norm)
+        {
+            existing.name = name.to_owned();
+            existing.path = path;
+            existing.monospace = monospace;
+            existing.serif = serif;
+            existing.cjk = cjk;
+        } else {
+            guard.push(WebFamilyEntry {
+                name: name.to_owned(),
+                path,
+                monospace,
+                serif,
+                cjk,
+            });
+        }
+    }
+    let _ = super::font_list::refresh_installed_fonts();
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn web_families() -> Vec<(String, String, bool, bool, bool)> {
+    let Some(families) = WEB_FAMILIES.get() else {
+        return Vec::new();
+    };
+    let guard = families.lock().unwrap_or_else(PoisonError::into_inner);
+    guard
+        .iter()
+        .map(|e| (e.name.clone(), e.path.clone(), e.monospace, e.serif, e.cjk))
+        .collect()
 }
 
 pub(crate) fn web_font_data(path: &Path) -> Option<Arc<FontData>> {

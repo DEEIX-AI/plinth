@@ -84,11 +84,12 @@ impl Cx<'_, '_> {
         let table_rect = Rect::new(area.x, area.y, area.w, total_h);
 
         let inner_rule = self.colors.text.alpha(if self.dark { 0.06 } else { 0.05 });
+        let inner_r = self.frontmatter_inner_radius(8.0);
 
         // Soft borderless inset surface.
         draw_soft_pill(
             table_rect,
-            8.0,
+            inner_r,
             self.colors
                 .text
                 .alpha(if self.dark { 0.034 } else { 0.025 }),
@@ -98,7 +99,7 @@ impl Cx<'_, '_> {
         // Subtle header tint.
         draw_soft_pill(
             Rect::new(table_rect.x, table_rect.y, table_rect.w, header_h),
-            8.0,
+            inner_r,
             self.colors
                 .text
                 .alpha(if self.dark { 0.032 } else { 0.024 }),

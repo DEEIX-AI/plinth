@@ -210,6 +210,19 @@ fn merge_layout(target: &mut crate::ThemeLayout, overlay: &crate::ThemeLayout) {
     override_opt!(card_shadow);
     override_opt!(card_border_width);
     override_opt!(tab_style);
+    override_opt!(window_frame);
+    override_opt!(surface_insets);
+    override_opt!(sidebar_border_width);
+    override_opt!(pane_divider_width);
+    override_opt!(surface_border_style);
+    override_opt!(sidebar_shadow);
+    override_opt!(scrollbar_radius);
+    override_opt!(scrollbar_width);
+    override_opt!(outline_minimap);
+    override_opt!(surface_pattern);
+    override_opt!(surface_pattern_opacity);
+    override_opt!(surface_pattern_scale);
+    override_opt!(window_controls);
 }
 
 fn merge_fonts(target: &mut ThemeFonts, overlay: &ThemeFonts) {
@@ -289,6 +302,10 @@ pub(crate) fn build_style_overlay(raw: RawStyleOverlay) -> Result<StyleOverlay, 
             use_sidebar_bg: false,
             tree_selected_bg: None,
             tree_selected_text: None,
+            card_border: None,
+            bevel_light: None,
+            bevel_dark: None,
+            surface_pattern_color: None,
             palette: *palette,
             syntax_overrides: crate::SyntaxOverrides::default(),
             colors: crate::DocColors::default(),

@@ -15,9 +15,96 @@ pub enum ChromeDensity {
     Spacious,
 }
 
-/// 浮起编辑卡片的阴影档位。
+/// 工作区窗口外壳布局形态。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum WindowFrame {
+    /// 浮起卡片孤岛（默认）。
+    #[default]
+    Islands,
+    /// 贴边一体窗口：取消四周割裂边距，以清晰分割线区分侧栏与编辑区。
+    Docked,
+    /// 经典桌面窗口：贯穿顶栏与状态栏，支持外框线与 3D 斜面。
+    Classic,
+}
+
+/// 窗口左上角 / 右上角控制按钮风格。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WindowControlsStyle {
+    /// 原生彩色红黄绿三点（默认）。
+    #[default]
+    Macos,
+    /// 跟随主题中性墨色的单色圆点（适合 CRT / 出版 / 极简风格）。
+    Monochrome,
+    /// 复古方形斜面按钮（适合 Win97 / 像素风）。
+    Classic,
+    /// 在画布壳层中隐藏窗口控制按钮。
+    Hidden,
+}
+
+/// 左侧大纲微缩导航条显示模式。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OutlineMinimap {
+    /// 按宿主默认规则自动显示（默认）。
+    #[default]
+    Auto,
+    /// 隐藏左侧悬浮大纲微缩条。
+    Hidden,
+}
+
+/// 编辑纸面的程序化表面纹理（原生与 WASM 零资源通用）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SurfacePattern {
+    /// 无纹理（默认）。
+    #[default]
+    None,
+    /// 手账点阵。
+    Dots,
+    /// 工程方格纸。
+    Grid,
+    /// 横线稿纸。
+    Ruled,
+    /// 细微纸张颗粒。
+    Grain,
+    /// 复古 CRT 水平扫描线。
+    Scanlines,
+}
+
+/// 通用边框线型（可用于窗口卡片与 Markdown 块元素）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BorderStyle {
+    /// 单线实心描边（默认）。
+    #[default]
+    Solid,
+    /// 双线描边（适合像素 RPG / 复古报纸）。
+    Double,
+    /// 虚线描边。
+    Dashed,
+    /// 经典 3D 凸起斜面（上左高光、下右阴影）。
+    BevelRaised,
+    /// 经典 3D 下凹斜面（上左阴影、下右高光）。
+    BevelSunken,
+}
+
+/// 参数化偏移投影（支持 `blur = 0` 硬偏移投影与自定义颜色）。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BoxShadow {
+    /// 水平偏移（逻辑像素，`-32.0..=32.0`）。
+    pub x: f32,
+    /// 垂直偏移（逻辑像素，`-32.0..=32.0`）。
+    pub y: f32,
+    /// 模糊半径（逻辑像素，`0.0..=48.0`；`0.0` 为硬投影）。
+    pub blur: f32,
+    /// 投影颜色；为空时回退到主题阴影色或高对比前景色。
+    pub color: Option<crate::Rgba>,
+}
+
+/// 浮起编辑卡片或侧栏卡片的阴影档位或自定义偏移投影。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum CardShadow {
     /// 无阴影。
     None,
@@ -26,6 +113,73 @@ pub enum CardShadow {
     Subtle,
     /// 明显悬浮阴影。
     Elevated,
+    /// 自定义偏移投影（支持 Neo-Brutalism / 像素风硬投影）。
+    Custom(BoxShadow),
+}
+
+impl serde::Serialize for CardShadow {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::None => serializer.serialize_str("none"),
+            Self::Subtle => serializer.serialize_str("subtle"),
+            Self::Elevated => serializer.serialize_str("elevated"),
+            Self::Custom(s) => {
+                use serde::ser::SerializeMap;
+                let mut map = serializer.serialize_map(None)?;
+                map.serialize_entry("x", &s.x)?;
+                map.serialize_entry("y", &s.y)?;
+                if s.blur != 0.0 {
+                    map.serialize_entry("blur", &s.blur)?;
+                }
+                if let Some(c) = s.color {
+                    map.serialize_entry("color", &crate::format_color(c))?;
+                }
+                map.end()
+            }
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CardShadow {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Preset(String),
+            Custom {
+                x: f32,
+                y: f32,
+                #[serde(default)]
+                blur: f32,
+                color: Option<String>,
+            },
+        }
+        match Raw::deserialize(deserializer)? {
+            Raw::Preset(s) => match s.as_str() {
+                "none" => Ok(Self::None),
+                "subtle" => Ok(Self::Subtle),
+                "elevated" => Ok(Self::Elevated),
+                _ => Err(serde::de::Error::custom(
+                    "expected \"none\", \"subtle\", \"elevated\", or { x, y, blur?, color? }",
+                )),
+            },
+            Raw::Custom { x, y, blur, color } => {
+                let parsed_color = color
+                    .as_deref()
+                    .map(|c| {
+                        crate::manifest::literal(c, "card_shadow.color")
+                            .map_err(|e| serde::de::Error::custom(e.to_string()))
+                    })
+                    .transpose()?;
+                Ok(Self::Custom(BoxShadow {
+                    x,
+                    y,
+                    blur,
+                    color: parsed_color,
+                }))
+            }
+        }
+    }
 }
 
 /// 主题声明的默认标签栏风格。
@@ -107,10 +261,36 @@ pub struct ThemeLayout {
     pub status_height: Option<u8>,
     /// 浮起编辑卡片阴影档位。
     pub card_shadow: Option<CardShadow>,
-    /// 浮起编辑卡片描边宽度（`0.0..=3.0`）。
+    /// 浮起编辑卡片描边宽度（`0.0..=6.0`）。
     pub card_border_width: Option<f32>,
     /// 默认标签栏样式（用户显式设置优先）。
     pub tab_style: Option<ThemeTabStyle>,
+    /// 窗口外壳布局形态（孤岛卡片 / 贴边一体 / 经典桌面窗框）。
+    pub window_frame: Option<WindowFrame>,
+    /// 编辑卡片四边独立留白 `[top, right, bottom, left]`（`0..=32`），优先于对称 `surface_inset`。
+    pub surface_insets: Option<[u8; 4]>,
+    /// 侧栏卡片描边宽度（`0.0..=6.0`）。
+    pub sidebar_border_width: Option<f32>,
+    /// 侧栏与编辑区/分屏分隔线宽度（`0.0..=6.0`）。
+    pub pane_divider_width: Option<f32>,
+    /// 窗口卡片与侧栏边框风格（实线 / 双线 / 虚线 / 3D 斜面）。
+    pub surface_border_style: Option<BorderStyle>,
+    /// 浮起侧栏卡片阴影档位或自定义硬投影。
+    pub sidebar_shadow: Option<CardShadow>,
+    /// 滚动条滑块圆角（`0..=12`）；为空时沿用半宽胶囊圆角。
+    pub scrollbar_radius: Option<u8>,
+    /// 滚动条滑块宽度（`4..=16`）。
+    pub scrollbar_width: Option<u8>,
+    /// 左侧大纲微缩导航条可见性。
+    pub outline_minimap: Option<OutlineMinimap>,
+    /// 编辑纸面程序化底纹（点阵 / 方格 / 横线 / 颗粒 / 扫描线）。
+    pub surface_pattern: Option<SurfacePattern>,
+    /// 表面底纹不透明度（`0.0..=1.0`）。
+    pub surface_pattern_opacity: Option<f32>,
+    /// 表面底纹网格或扫描线间距（逻辑像素，`2.0..=64.0`）。
+    pub surface_pattern_scale: Option<f32>,
+    /// 窗口控制按钮（红黄绿灯）样式。
+    pub window_controls: Option<WindowControlsStyle>,
 }
 
 /// 横跨工作区的三色线性渐变，可叠加左上角的径向柔光。
@@ -277,6 +457,10 @@ impl Theme {
                     || v.backdrop_image.is_some()
                     || v.tree_selected_bg.is_some()
                     || v.tree_selected_text.is_some()
+                    || v.card_border.is_some()
+                    || v.bevel_light.is_some()
+                    || v.bevel_dark.is_some()
+                    || v.surface_pattern_color.is_some()
                     || v.palette.interaction != crate::InteractionOverrides::default()
                     || v.palette.text_on_accent != crate::WHITE
                     || v.has_inks

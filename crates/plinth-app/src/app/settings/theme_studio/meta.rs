@@ -375,284 +375,315 @@ pub(crate) fn field_meta(field: ThemeStudioField, zh: bool) -> (&'static str, &'
     }
 }
 
+const CHROME_META_ZH: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
+    (
+        "顶部栏底色 · top_bar_bg",
+        "主窗口顶部标签栏与工具栏整条底色",
+    ),
+    ("侧栏底色 · sidebar_bg", "左侧工作区文件树与大纲侧栏背景"),
+    (
+        "编辑器背景覆写 · editor_bg",
+        "单独覆写编辑器区域底色（默认跟随 card）",
+    ),
+    (
+        "底部状态栏底色 · status_bar_bg",
+        "窗口最底部字数、行列与 Git 分支栏底色",
+    ),
+    ("激活标签填充 · tab_fill", "当前打开文件标签卡片的底色"),
+    (
+        "标签分隔竖线 · tab_divider",
+        "顶部多个未激活标签之间的细分隔线",
+    ),
+    (
+        "设置卡片底色 · group_bg",
+        "设置项分组卡片、侧栏模块卡片填充底色",
+    ),
+    (
+        "卡片与栏分隔边框 · group_border",
+        "侧栏/顶栏分界线与设置卡片外框线",
+    ),
+    (
+        "卡片行间细线 · separator",
+        "同一设置卡片内部各设置行之间的发丝线",
+    ),
+    (
+        "按钮与输入框底色 · control_bg",
+        "普通按钮、输入框、下拉触发器默认底色",
+    ),
+    (
+        "控件描边色 · control_border",
+        "普通按钮与表单输入框的常规边框线",
+    ),
+    (
+        "全局细边框 · border",
+        "通用窗口描边、表格/分割线默认引用色 `$border`",
+    ),
+    (
+        "卡片边框色 · card_border",
+        "写作主卡片与侧栏卡片外框的显式描边色",
+    ),
+    (
+        "斜角高光色 · bevel_light",
+        "3D 凸起/凹陷边框的左上高光边颜色",
+    ),
+    ("斜角暗边色 · bevel_dark", "3D 凸起/凹陷边框的右下暗边颜色"),
+    (
+        "纸面底纹色 · surface_pattern_color",
+        "编辑纸面点阵、网格、扫描线或纸纹的基础色",
+    ),
+    ("弹窗边框 · popup_border", "右键菜单与弹出面板外圈细描边"),
+    (
+        "弹窗投影色 · shadow",
+        "浮层与弹出菜单下方的软阴影 RGBA 颜色",
+    ),
+    (
+        "模态遮罩色 · scrim",
+        "打开设置/对话框时盖在主窗口上的半透明遮罩",
+    ),
+    (
+        "控件与列表悬停 · hover",
+        "鼠标移到按钮、菜单项或文件树行时的底色",
+    ),
+    (
+        "激活选中行 · selected",
+        "窗口聚焦时侧栏/菜单当前选中项的底色",
+    ),
+    (
+        "非主区选中底色 · selected_inactive",
+        "窗口未聚焦时仍保留的浅选中标记底色",
+    ),
+    (
+        "失焦编辑器选中 · selected_unfocused",
+        "焦点离开编辑器后选区文字保持的背景色",
+    ),
+    (
+        "开关关闭轨道 · switch_off",
+        "开关按钮处于关闭状态时的胶囊底色",
+    ),
+    ("开关圆形滑钮 · switch_knob", "开关胶囊内部滑动小圆点颜色"),
+    ("文件夹图标色 · folder", "文件树中目录文件夹图标的颜色"),
+    (
+        "当前行高亮 · current_line",
+        "代码编辑区光标所在整行的微妙背景底色",
+    ),
+    (
+        "缩进参考线 · indent_guide",
+        "编辑区内非激活嵌套层级的竖直对齐参考线",
+    ),
+    (
+        "当前块缩进线 · indent_guide_active",
+        "光标所在代码块层级的高亮对齐线",
+    ),
+    (
+        "配对括号高亮 · match_brace",
+        "光标紧邻括号时一对 `()`/`{}` 的提示底色",
+    ),
+    (
+        "查找命中高亮 · search_match",
+        "页面查找（⌘F）所有匹配结果的半透明标记色",
+    ),
+    (
+        "当前查找焦点 · search_current",
+        "页面查找中当前正跳到的第 N 项聚焦亮色",
+    ),
+    (
+        "输入光标颜色 · caret",
+        "编辑器与各类文本输入框闪烁竖线的颜色",
+    ),
+    (
+        "滚动条默认滑块 · scrollbar",
+        "编辑器、预览与设置面板常规状态的滚动条",
+    ),
+    (
+        "滚动条悬停激活 · scrollbar_active",
+        "鼠标移上或正在拖动滚动条滑块时的颜色",
+    ),
+    (
+        "强调色上的文字 · text_on_accent",
+        "主按钮的文字和图标，显示时自动校正对比度",
+    ),
+    (
+        "主按钮悬停 · primary_hover",
+        "留空时根据主按钮底色生成悬停色",
+    ),
+    (
+        "主按钮按下 · primary_pressed",
+        "留空时根据主按钮底色生成按下色",
+    ),
+    ("悬停文字 · hover_text", "中性控件、标签和文件行的悬停文字"),
+    ("标签悬停 · tab_hover", "未选中的文档标签悬停底色"),
+    (
+        "侧栏悬停 · sidebar_hover",
+        "工作区文件行与搜索入口的悬停底色",
+    ),
+];
+
+const CHROME_META_EN: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
+    (
+        "Top Bar Bg · top_bar_bg",
+        "Background strip of window title and tab bar",
+    ),
+    (
+        "Sidebar Bg · sidebar_bg",
+        "Left file tree and outline sidebar fill",
+    ),
+    (
+        "Editor Bg · editor_bg",
+        "Override editor canvas separately from card",
+    ),
+    (
+        "Status Bar Bg · status_bar_bg",
+        "Bottom status bar background strip",
+    ),
+    (
+        "Active Tab Fill · tab_fill",
+        "Background of the currently active tab",
+    ),
+    (
+        "Tab Divider · tab_divider",
+        "Hairline divider between inactive tabs",
+    ),
+    (
+        "Group Card Bg · group_bg",
+        "Fill color of settings cards and panel groups",
+    ),
+    (
+        "Panel Border · group_border",
+        "Border of cards, sidebar, and bar edges",
+    ),
+    (
+        "Row Separator · separator",
+        "Hairline divider between rows inside a card",
+    ),
+    (
+        "Control Bg · control_bg",
+        "Default fill for buttons, inputs, and dropdowns",
+    ),
+    (
+        "Control Border · control_border",
+        "Outline stroke on buttons and text fields",
+    ),
+    (
+        "Global Border · border",
+        "Shared hairline stroke referenced by `$border`",
+    ),
+    (
+        "Card Border · card_border",
+        "Explicit outline color for editor and sidebar cards",
+    ),
+    (
+        "Bevel Highlight · bevel_light",
+        "Top-left highlight edge for 3D bevel borders",
+    ),
+    (
+        "Bevel Shadow · bevel_dark",
+        "Bottom-right shadow edge for 3D bevel borders",
+    ),
+    (
+        "Surface Pattern · surface_pattern_color",
+        "Tint color for paper dots, grid, grain, or scanlines",
+    ),
+    (
+        "Popup Border · popup_border",
+        "Border around menus and floating popovers",
+    ),
+    (
+        "Drop Shadow · shadow",
+        "Soft shadow color under popups and cards",
+    ),
+    (
+        "Modal Scrim · scrim",
+        "Backdrop dim layer behind modal dialogs",
+    ),
+    (
+        "Hover Fill · hover",
+        "Background fill when hovering controls or rows",
+    ),
+    (
+        "Selected Row · selected",
+        "Active selection fill in trees and lists",
+    ),
+    (
+        "Inactive Selection · selected_inactive",
+        "Selection fill when pane lacks focus",
+    ),
+    (
+        "Unfocused Selection · selected_unfocused",
+        "Text selection when editor is unfocused",
+    ),
+    (
+        "Switch Track Off · switch_off",
+        "Toggle switch track when turned off",
+    ),
+    (
+        "Switch Knob · switch_knob",
+        "Circular thumb color inside toggle switches",
+    ),
+    (
+        "Folder Icon · folder",
+        "Folder glyph tint in the workspace tree",
+    ),
+    (
+        "Current Line · current_line",
+        "Subtle highlight across the caret's line",
+    ),
+    (
+        "Indent Guide · indent_guide",
+        "Vertical indentation guides in the editor",
+    ),
+    (
+        "Active Indent Guide · indent_guide_active",
+        "Highlighted indent guide for active block",
+    ),
+    (
+        "Bracket Match · match_brace",
+        "Highlight behind matching delimiters",
+    ),
+    (
+        "Search Match · search_match",
+        "Highlight color for all Find matches",
+    ),
+    (
+        "Current Match · search_current",
+        "Emphasized highlight for active Find hit",
+    ),
+    (
+        "Caret Color · caret",
+        "Text cursor color across editor and inputs",
+    ),
+    ("Scrollbar · scrollbar", "Resting scrollbar thumb color"),
+    (
+        "Active Scrollbar · scrollbar_active",
+        "Hovered or dragged scrollbar thumb color",
+    ),
+    (
+        "Text on accent · text_on_accent",
+        "Primary button text and icons, automatically adjusted for contrast",
+    ),
+    (
+        "Primary hover · primary_hover",
+        "Leave empty to derive the hover fill from the primary button",
+    ),
+    (
+        "Primary pressed · primary_pressed",
+        "Leave empty to derive the pressed fill from the primary button",
+    ),
+    (
+        "Hover text · hover_text",
+        "Text on hovered neutral controls, tabs and file rows",
+    ),
+    (
+        "Tab hover · tab_hover",
+        "Hover fill for inactive document tabs",
+    ),
+    (
+        "Sidebar hover · sidebar_hover",
+        "Hover fill for workspace file rows and search",
+    ),
+];
+
 fn chrome_meta(i: usize, zh: bool) -> (&'static str, &'static str) {
-    let zh_table: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
-        (
-            "顶部栏底色 · top_bar_bg",
-            "主窗口顶部标签栏与工具栏整条底色",
-        ),
-        ("侧栏底色 · sidebar_bg", "左侧工作区文件树与大纲侧栏背景"),
-        (
-            "编辑器背景覆写 · editor_bg",
-            "单独覆写编辑器区域底色（默认跟随 card）",
-        ),
-        (
-            "底部状态栏底色 · status_bar_bg",
-            "窗口最底部字数、行列与 Git 分支栏底色",
-        ),
-        ("激活标签填充 · tab_fill", "当前打开文件标签卡片的底色"),
-        (
-            "标签分隔竖线 · tab_divider",
-            "顶部多个未激活标签之间的细分隔线",
-        ),
-        (
-            "设置卡片底色 · group_bg",
-            "设置项分组卡片、侧栏模块卡片填充底色",
-        ),
-        (
-            "卡片与栏分隔边框 · group_border",
-            "侧栏/顶栏分界线与设置卡片外框线",
-        ),
-        (
-            "卡片行间细线 · separator",
-            "同一设置卡片内部各设置行之间的发丝线",
-        ),
-        (
-            "按钮与输入框底色 · control_bg",
-            "普通按钮、输入框、下拉触发器默认底色",
-        ),
-        (
-            "控件描边色 · control_border",
-            "普通按钮与表单输入框的常规边框线",
-        ),
-        (
-            "全局细边框 · border",
-            "通用窗口描边、表格/分割线默认引用色 `$border`",
-        ),
-        ("弹窗边框 · popup_border", "右键菜单与弹出面板外圈细描边"),
-        (
-            "弹窗投影色 · shadow",
-            "浮层与弹出菜单下方的软阴影 RGBA 颜色",
-        ),
-        (
-            "模态遮罩色 · scrim",
-            "打开设置/对话框时盖在主窗口上的半透明遮罩",
-        ),
-        (
-            "控件与列表悬停 · hover",
-            "鼠标移到按钮、菜单项或文件树行时的底色",
-        ),
-        (
-            "激活选中行 · selected",
-            "窗口聚焦时侧栏/菜单当前选中项的底色",
-        ),
-        (
-            "非主区选中底色 · selected_inactive",
-            "窗口未聚焦时仍保留的浅选中标记底色",
-        ),
-        (
-            "失焦编辑器选中 · selected_unfocused",
-            "焦点离开编辑器后选区文字保持的背景色",
-        ),
-        (
-            "开关关闭轨道 · switch_off",
-            "开关按钮处于关闭状态时的胶囊底色",
-        ),
-        ("开关圆形滑钮 · switch_knob", "开关胶囊内部滑动小圆点颜色"),
-        ("文件夹图标色 · folder", "文件树中目录文件夹图标的颜色"),
-        (
-            "当前行高亮 · current_line",
-            "代码编辑区光标所在整行的微妙背景底色",
-        ),
-        (
-            "缩进参考线 · indent_guide",
-            "编辑区内非激活嵌套层级的竖直对齐参考线",
-        ),
-        (
-            "当前块缩进线 · indent_guide_active",
-            "光标所在代码块层级的高亮对齐线",
-        ),
-        (
-            "配对括号高亮 · match_brace",
-            "光标紧邻括号时一对 `()`/`{}` 的提示底色",
-        ),
-        (
-            "查找命中高亮 · search_match",
-            "页面查找（⌘F）所有匹配结果的半透明标记色",
-        ),
-        (
-            "当前查找焦点 · search_current",
-            "页面查找中当前正跳到的第 N 项聚焦亮色",
-        ),
-        (
-            "输入光标颜色 · caret",
-            "编辑器与各类文本输入框闪烁竖线的颜色",
-        ),
-        (
-            "滚动条默认滑块 · scrollbar",
-            "编辑器、预览与设置面板常规状态的滚动条",
-        ),
-        (
-            "滚动条悬停激活 · scrollbar_active",
-            "鼠标移上或正在拖动滚动条滑块时的颜色",
-        ),
-        (
-            "强调色上的文字 · text_on_accent",
-            "主按钮的文字和图标，显示时自动校正对比度",
-        ),
-        (
-            "主按钮悬停 · primary_hover",
-            "留空时根据主按钮底色生成悬停色",
-        ),
-        (
-            "主按钮按下 · primary_pressed",
-            "留空时根据主按钮底色生成按下色",
-        ),
-        ("悬停文字 · hover_text", "中性控件、标签和文件行的悬停文字"),
-        ("标签悬停 · tab_hover", "未选中的文档标签悬停底色"),
-        (
-            "侧栏悬停 · sidebar_hover",
-            "工作区文件行与搜索入口的悬停底色",
-        ),
-    ];
-    let en_table: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
-        (
-            "Top Bar Bg · top_bar_bg",
-            "Background strip of window title and tab bar",
-        ),
-        (
-            "Sidebar Bg · sidebar_bg",
-            "Left file tree and outline sidebar fill",
-        ),
-        (
-            "Editor Bg · editor_bg",
-            "Override editor canvas separately from card",
-        ),
-        (
-            "Status Bar Bg · status_bar_bg",
-            "Bottom status bar background strip",
-        ),
-        (
-            "Active Tab Fill · tab_fill",
-            "Background of the currently active tab",
-        ),
-        (
-            "Tab Divider · tab_divider",
-            "Hairline divider between inactive tabs",
-        ),
-        (
-            "Group Card Bg · group_bg",
-            "Fill color of settings cards and panel groups",
-        ),
-        (
-            "Panel Border · group_border",
-            "Border of cards, sidebar, and bar edges",
-        ),
-        (
-            "Row Separator · separator",
-            "Hairline divider between rows inside a card",
-        ),
-        (
-            "Control Bg · control_bg",
-            "Default fill for buttons, inputs, and dropdowns",
-        ),
-        (
-            "Control Border · control_border",
-            "Outline stroke on buttons and text fields",
-        ),
-        (
-            "Global Border · border",
-            "Shared hairline stroke referenced by `$border`",
-        ),
-        (
-            "Popup Border · popup_border",
-            "Border around menus and floating popovers",
-        ),
-        (
-            "Drop Shadow · shadow",
-            "Soft shadow color under popups and cards",
-        ),
-        (
-            "Modal Scrim · scrim",
-            "Backdrop dim layer behind modal dialogs",
-        ),
-        (
-            "Hover Fill · hover",
-            "Background fill when hovering controls or rows",
-        ),
-        (
-            "Selected Row · selected",
-            "Active selection fill in trees and lists",
-        ),
-        (
-            "Inactive Selection · selected_inactive",
-            "Selection fill when pane lacks focus",
-        ),
-        (
-            "Unfocused Selection · selected_unfocused",
-            "Text selection when editor is unfocused",
-        ),
-        (
-            "Switch Track Off · switch_off",
-            "Toggle switch track when turned off",
-        ),
-        (
-            "Switch Knob · switch_knob",
-            "Circular thumb color inside toggle switches",
-        ),
-        (
-            "Folder Icon · folder",
-            "Folder glyph tint in the workspace tree",
-        ),
-        (
-            "Current Line · current_line",
-            "Subtle highlight across the caret's line",
-        ),
-        (
-            "Indent Guide · indent_guide",
-            "Vertical indentation guides in the editor",
-        ),
-        (
-            "Active Indent Guide · indent_guide_active",
-            "Highlighted indent guide for active block",
-        ),
-        (
-            "Bracket Match · match_brace",
-            "Highlight behind matching delimiters",
-        ),
-        (
-            "Search Match · search_match",
-            "Highlight color for all Find matches",
-        ),
-        (
-            "Current Match · search_current",
-            "Emphasized highlight for active Find hit",
-        ),
-        (
-            "Caret Color · caret",
-            "Text cursor color across editor and inputs",
-        ),
-        ("Scrollbar · scrollbar", "Resting scrollbar thumb color"),
-        (
-            "Active Scrollbar · scrollbar_active",
-            "Hovered or dragged scrollbar thumb color",
-        ),
-        (
-            "Text on accent · text_on_accent",
-            "Primary button text and icons, automatically adjusted for contrast",
-        ),
-        (
-            "Primary hover · primary_hover",
-            "Leave empty to derive the hover fill from the primary button",
-        ),
-        (
-            "Primary pressed · primary_pressed",
-            "Leave empty to derive the pressed fill from the primary button",
-        ),
-        (
-            "Hover text · hover_text",
-            "Text on hovered neutral controls, tabs and file rows",
-        ),
-        (
-            "Tab hover · tab_hover",
-            "Hover fill for inactive document tabs",
-        ),
-        (
-            "Sidebar hover · sidebar_hover",
-            "Hover fill for workspace file rows and search",
-        ),
-    ];
-    let table = if zh { &zh_table } else { &en_table };
+    let table = if zh { &CHROME_META_ZH } else { &CHROME_META_EN };
     table
         .get(i)
         .copied()

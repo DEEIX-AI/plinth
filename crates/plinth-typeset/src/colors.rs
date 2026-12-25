@@ -31,6 +31,12 @@ pub struct Colors {
     pub(super) table_frame: Color,
     /// 表格行之间横线的颜色：比外框更淡。
     pub(super) table_line: Color,
+    /// 文档纸面底色（供带阴影的透明块如表格遮挡底部投影）。
+    pub(super) surface: Color,
+    /// 3D 凸起/凹陷边框的高光色（左上边）。
+    pub(super) bevel_light: Color,
+    /// 3D 凸起/凹陷边框的暗边色（右下边）。
+    pub(super) bevel_dark: Color,
 }
 
 impl Colors {
@@ -49,6 +55,9 @@ impl Colors {
             table_stripe: text.alpha(if dark { 0.04 } else { 0.025 }),
             table_frame: text.alpha(if dark { 0.14 } else { 0.10 }),
             table_line: text.alpha(if dark { 0.09 } else { 0.06 }),
+            surface: Color::hex(if dark { 0x1e1e1e } else { 0xffffff }),
+            bevel_light: Color::hex(0xffffff).alpha(if dark { 0.22 } else { 0.85 }),
+            bevel_dark: Color::hex(0x000000).alpha(if dark { 0.55 } else { 0.35 }),
         }
     }
 
@@ -68,6 +77,13 @@ impl Colors {
             .unwrap_or(colors.table_stripe);
         colors.table_frame = variant.colors.table_border.unwrap_or(colors.table_frame);
         colors.table_line = variant.colors.table_line.unwrap_or(colors.table_line);
+        colors.surface = p.editor_surface();
+        if let Some(c) = variant.bevel_light {
+            colors.bevel_light = c;
+        }
+        if let Some(c) = variant.bevel_dark {
+            colors.bevel_dark = c;
+        }
         colors
     }
 

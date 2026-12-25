@@ -6,6 +6,7 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(crate) struct RawShadow {
     pub blur: f32,
+    pub offset_x: f32,
     pub offset_y: f32,
     pub color: u32,
     pub alpha: f32,
@@ -31,8 +32,13 @@ struct CardShape {
 
 #[inline(always)]
 fn shadow_opacity(distance: f32, blur: f32, alpha: f32) -> u32 {
-    let u = ((distance / blur + 1.0) / 2.0).clamp(0.0, 1.0);
-    (alpha * (1.0 - u * u * (3.0 - 2.0 * u))) as u32
+    if blur <= 0.5 {
+        let cov = (0.5 - distance).clamp(0.0, 1.0);
+        (alpha * cov) as u32
+    } else {
+        let u = ((distance / blur + 1.0) / 2.0).clamp(0.0, 1.0);
+        (alpha * (1.0 - u * u * (3.0 - 2.0 * u))) as u32
+    }
 }
 
 #[inline(always)]
@@ -85,7 +91,7 @@ fn composite_shadows(
     edge_cov: u32,
 ) -> u32 {
     for &s in shadows {
-        let d = card_union_distance(shape, px, py - s.offset_y);
+        let d = card_union_distance(shape, px - s.offset_x, py - s.offset_y);
         let op = shadow_opacity(d, s.blur, s.alpha);
         let op = if edge_cov >= 255 {
             op
@@ -441,9 +447,15 @@ impl Canvas<'_> {
         let limit = ((card.x1 - card.x0).min(card.y1 - card.y0) as f32 / 2.0).max(0.0);
         let r = radius.clamp(0.0, limit);
         let n = if r > 0.5 { r.ceil() as i32 } else { 0 };
-        let side_spread = shadows
+        let left_spread = shadows
             .iter()
-            .map(|s| s.blur.ceil() as i32)
+            .map(|s| (s.blur - s.offset_x).max(0.0).ceil() as i32)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let right_spread = shadows
+            .iter()
+            .map(|s| (s.blur + s.offset_x).max(0.0).ceil() as i32)
             .max()
             .unwrap_or(0)
             + 1;
@@ -463,9 +475,9 @@ impl Canvas<'_> {
         let shape_x1 = joined.map_or(card.x1, |t| t.x1.max(card.x1));
         let shape_top = joined.map_or(card.y0, |t| t.y0.min(card.y0));
         let outer = IRect {
-            x0: shape_x0 - side_spread,
+            x0: shape_x0 - left_spread,
             y0: shape_top - top_spread,
-            x1: shape_x1 + side_spread,
+            x1: shape_x1 + right_spread,
             y1: card.y1 + bottom_spread,
         };
         let Some(v) = self.visible(outer, clip) else {
@@ -478,7 +490,14 @@ impl Canvas<'_> {
             joined,
         };
         let outer_premul = premultiply_argb(outer_bg);
-        let flat_inset = n + side_spread;
+        let side_spread = left_spread.max(right_spread);
+        let max_abs_x = shadows
+            .iter()
+            .map(|s| (s.offset_x.abs() + s.blur).ceil() as i32)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let flat_inset = n + max_abs_x;
         let max_offset = shadows.iter().map(|s| s.offset_y).fold(0.0_f32, f32::max);
         let max_blur = shadows.iter().map(|s| s.blur).fold(0.0_f32, f32::max);
         let tab_bottom_clear =

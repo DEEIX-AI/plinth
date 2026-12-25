@@ -45,6 +45,26 @@ pub struct ResolvedPalette {
     pub(crate) selection_radius: f32,
     pub(crate) card_shadow: plinth_theme::CardShadow,
     pub(crate) card_border_width: f32,
+    pub(crate) card_border_explicit: bool,
+    pub(crate) card_border_color: Option<Color>,
+    pub(crate) surface_border_style: plinth_theme::BorderStyle,
+    pub(crate) sidebar_border_width: f32,
+    pub(crate) sidebar_shadow: Option<plinth_theme::CardShadow>,
+    pub(crate) pane_divider_width: f32,
+    pub(crate) window_frame: plinth_theme::WindowFrame,
+    pub(crate) window_controls: plinth_theme::WindowControlsStyle,
+    pub(crate) scrollbar_radius: Option<f32>,
+    pub(crate) scrollbar_width: Option<f32>,
+    pub(crate) outline_minimap: plinth_theme::OutlineMinimap,
+    pub(crate) surface_pattern: plinth_theme::SurfacePattern,
+    pub(crate) surface_pattern_color: Color,
+    pub(crate) surface_pattern_opacity: f32,
+    pub(crate) surface_pattern_scale: Option<f32>,
+    pub(crate) bevel_light: Color,
+    pub(crate) bevel_dark: Color,
+    pub(crate) mermaid_frame_radius: Option<f32>,
+    pub(crate) mermaid_frame_border_width: f32,
+    pub(crate) control_radius_explicit: bool,
     ui: plinth_cpui::Theme,
     pub(crate) sidebar: plinth_theme::SidebarColors,
     pub(crate) sidebar_tabs: plinth_theme::ItemColors,
@@ -121,6 +141,39 @@ impl Palette {
             selection_radius,
             card_shadow: layout.card_shadow.unwrap_or_default(),
             card_border_width: layout.card_border_width.unwrap_or(1.0),
+            card_border_explicit: variant.card_border.is_some()
+                || layout.card_border_width.is_some()
+                || layout.surface_border_style.is_some(),
+            card_border_color: variant.card_border.or_else(|| {
+                (layout.card_border_width.is_some() || layout.surface_border_style.is_some())
+                    .then_some(base.border)
+            }),
+            surface_border_style: layout.surface_border_style.unwrap_or_default(),
+            sidebar_border_width: layout.sidebar_border_width.unwrap_or(0.0),
+            sidebar_shadow: layout.sidebar_shadow,
+            pane_divider_width: layout.pane_divider_width.unwrap_or(1.0),
+            window_frame: layout.window_frame.unwrap_or_default(),
+            window_controls: layout.window_controls.unwrap_or_default(),
+            scrollbar_radius: layout.scrollbar_radius.map(f32::from),
+            scrollbar_width: layout.scrollbar_width.map(f32::from),
+            outline_minimap: layout.outline_minimap.unwrap_or_default(),
+            surface_pattern: layout.surface_pattern.unwrap_or_default(),
+            surface_pattern_color: variant.surface_pattern_color.unwrap_or(base.text),
+            surface_pattern_opacity: layout.surface_pattern_opacity.unwrap_or(if base.dark {
+                0.08
+            } else {
+                0.06
+            }),
+            surface_pattern_scale: layout.surface_pattern_scale,
+            bevel_light: variant
+                .bevel_light
+                .unwrap_or_else(|| Color::hex(0xffffff).alpha(if base.dark { 0.22 } else { 0.85 })),
+            bevel_dark: variant
+                .bevel_dark
+                .unwrap_or_else(|| Color::hex(0x000000).alpha(if base.dark { 0.55 } else { 0.35 })),
+            mermaid_frame_radius: variant.style.mermaid.frame_radius,
+            mermaid_frame_border_width: variant.style.mermaid.frame_border_width,
+            control_radius_explicit: layout.control_radius.is_some(),
             ui,
         }))
     }
@@ -257,8 +310,11 @@ impl Palette {
         ink.alpha(if self.dark { 0.09 } else { 0.07 })
     }
 
-    /// 浮起主编辑卡片与胶囊活页标签外沿的极淡 `1 px` 轮廓色。
+    /// 浮起主编辑卡片与胶囊活页标签外沿的轮廓色；优先使用主题显式声明的 `card_border`。
     pub(crate) fn floating_card_border(&self) -> Color {
+        if let Some(explicit) = self.card_border_color {
+            return explicit;
+        }
         let ink = if self.dark {
             Color::hex(0xFFFFFF)
         } else {

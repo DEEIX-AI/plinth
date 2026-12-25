@@ -30,7 +30,7 @@ pub use draw::vector::{Corners, FillRule, LineCap, LineJoin, Path, StrokeStyle};
 pub use font_system::{FontMeasurer, FontSystem};
 pub use text::antialias::{DesktopAntialias, DesktopTextSettings, SubpixelOrder, TextAntialias};
 pub use text::complex::{has_complex_line_breaks, line_breaks, needs_bidi, needs_shaping};
-pub use text::face::{WebFontRole, register_web_font};
+pub use text::face::{WebFamilyFlags, WebFontRole, register_web_family, register_web_font};
 pub use text::font::{FontKind, set_cjk_language};
 pub use text::font_list::{
     FontError, FontFamily, FontSpec, find_installed_family, installed_fonts,

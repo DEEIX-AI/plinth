@@ -5,18 +5,34 @@ use plinth_theme::{ThemeLayout, ThemeVariant};
 
 /// 编辑卡片随侧栏一起展开，宽度和位置取整，圆角连续过渡。
 pub(crate) struct WritingSurface {
-    pub(crate) inset: f32,
+    pub(crate) insets: [f32; 4],
     pub(crate) gap: f32,
     pub(crate) radius: f32,
 }
 
 impl WritingSurface {
     pub(crate) fn at(layout: &ThemeLayout, progress: f32) -> Self {
+        let frame = layout.window_frame.unwrap_or_default();
         let scale = progress.clamp(0.0, 1.0);
+        let default_inset = match frame {
+            plinth_theme::WindowFrame::Islands => CARD_MARGIN,
+            plinth_theme::WindowFrame::Docked | plinth_theme::WindowFrame::Classic => 0.0,
+        };
+        let default_radius = match frame {
+            plinth_theme::WindowFrame::Islands => RADIUS_ISLAND,
+            plinth_theme::WindowFrame::Docked | plinth_theme::WindowFrame::Classic => 0.0,
+        };
+        let base_inset = layout.surface_inset.map_or(default_inset, f32::from);
+        let raw_insets = layout
+            .surface_insets
+            .map(|arr| arr.map(f32::from))
+            .unwrap_or([base_inset; 4]);
+        let insets = raw_insets.map(|v| (v * scale).round());
+        let radius = layout.surface_radius.map_or(default_radius, f32::from) * scale;
         Self {
-            inset: (layout.surface_inset.map_or(CARD_MARGIN, f32::from) * scale).round(),
+            insets,
             gap: (f32::from(layout.surface_gap.unwrap_or(0)) * scale).round(),
-            radius: layout.surface_radius.map_or(RADIUS_ISLAND, f32::from) * scale,
+            radius,
         }
     }
 }

@@ -321,6 +321,117 @@ pub enum LinkUnderline {
     None,
 }
 
+/// 提示块（Callout / Alert）的视觉风格。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CalloutStyle {
+    /// 淡底色块（默认，复现内置行为）。
+    #[default]
+    Tinted,
+    /// 描边方框。
+    Outline,
+    /// 左侧强调竖条加淡底。
+    Bar,
+    /// 上下细线出版注记风格。
+    Rule,
+    /// 3D 斜面框（适合复古 OS / 像素风）。
+    Bevel,
+}
+
+/// Frontmatter 属性栏的展示风格。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FrontmatterStyle {
+    /// 现代圆角卡片与胶囊标签（默认，复现内置行为）。
+    #[default]
+    Pill,
+    /// 极简出版刊头：无外框胶囊，仅上下细线与平铺键值。
+    Minimal,
+    /// 紧凑结构化键值表（带直角或主题圆角边框）。
+    Table,
+    /// 等宽终端风格（`[KEY: VAL]`）。
+    Raw,
+    /// 隐藏默认属性卡片（写作/纯阅读流派）。
+    Hidden,
+}
+
+/// Frontmatter 布尔属性的展示形态。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FrontmatterBoolStyle {
+    /// 现代滑动开关（默认）。
+    #[default]
+    Switch,
+    /// 方形复选框（适合 Win97 / 像素 / 粗野主义）。
+    Checkbox,
+    /// 纯文本 `true` / `false`（适合出版 / 终端）。
+    Text,
+}
+
+/// 提示块（`[elements.callout]`）的几何参数。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CalloutBoxStyle {
+    /// 提示块视觉形态。
+    pub style: CalloutStyle,
+    /// 提示块圆角；`None` 保留内置 `quote_radius.max(8.0)` 兼容行为，`Some(0.0)` 可做到彻底直角。
+    pub radius: Option<f32>,
+    /// 提示块外框线宽（逻辑像素）。
+    pub border_width: f32,
+    /// 左侧强调竖条宽度（逻辑像素）；空值按正文比例。
+    pub bar_width: Option<f32>,
+    /// 外框线型（实线 / 双线 / 虚线 / 3D 斜面）。
+    pub border_style: crate::BorderStyle,
+    /// 可选块级投影（支持硬偏移阴影）。
+    pub shadow: Option<crate::BoxShadow>,
+}
+
+impl Default for CalloutBoxStyle {
+    fn default() -> Self {
+        Self::BUILTIN
+    }
+}
+
+impl CalloutBoxStyle {
+    /// 内置默认提示块几何。
+    pub const BUILTIN: Self = Self {
+        style: CalloutStyle::Tinted,
+        radius: None,
+        border_width: 0.0,
+        bar_width: None,
+        border_style: crate::BorderStyle::Solid,
+        shadow: None,
+    };
+}
+
+/// Frontmatter 属性栏（`[elements.frontmatter]`）的几何与展示参数。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrontmatterBoxStyle {
+    /// 属性栏展示风格。
+    pub style: FrontmatterStyle,
+    /// 属性栏卡片与标签圆角；`None` 保留默认 `10.0` 圆角。
+    pub radius: Option<f32>,
+    /// 外框或细线宽度（逻辑像素）。
+    pub border_width: f32,
+    /// 布尔属性渲染方式。
+    pub bool_style: FrontmatterBoolStyle,
+    /// 外框线型。
+    pub border_style: crate::BorderStyle,
+}
+
+impl Default for FrontmatterBoxStyle {
+    fn default() -> Self {
+        Self::BUILTIN
+    }
+}
+
+impl FrontmatterBoxStyle {
+    /// 内置默认属性栏几何。
+    pub const BUILTIN: Self = Self {
+        style: FrontmatterStyle::Pill,
+        radius: None,
+        border_width: 1.0,
+        bool_style: FrontmatterBoolStyle::Switch,
+        border_style: crate::BorderStyle::Solid,
+    };
+}
+
 /// 单个标题级别的几何参数。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HeadingStyle {
@@ -360,6 +471,10 @@ pub struct HeadingStyle {
     pub badge_height: Option<f32>,
     /// 标题徽章圆角（逻辑像素）。
     pub badge_radius: f32,
+    /// 标题盒边框线型。
+    pub border_style: crate::BorderStyle,
+    /// 标题盒阴影（支持硬偏移投影）。
+    pub shadow: Option<crate::BoxShadow>,
 }
 
 /// 任务列表复选框的几何参数。
@@ -394,6 +509,10 @@ pub struct MermaidStyle {
     pub margin_top: Option<f32>,
     /// 下外边距（em）；空值取引擎默认值。
     pub margin_bottom: Option<f32>,
+    /// Mermaid 外框（含悬浮外框）圆角；空值由宿主按 `control_radius` 或默认 `8.0` 决定。
+    pub frame_radius: Option<f32>,
+    /// Mermaid 外框线宽（逻辑像素）。
+    pub frame_border_width: f32,
 }
 
 /// 数学公式的几何参数。
@@ -417,6 +536,10 @@ pub struct MathStyle {
     pub margin_top: Option<f32>,
     /// 块级公式下外边距（em）；空值取引擎默认值。
     pub margin_bottom: Option<f32>,
+    /// 块级公式边框线型。
+    pub border_style: crate::BorderStyle,
+    /// 块级公式阴影。
+    pub shadow: Option<crate::BoxShadow>,
 }
 
 /// Mermaid 图表的颜色覆盖。
@@ -509,6 +632,16 @@ pub struct DocColors {
     pub quote_bg: Option<Rgba>,
     /// 引用文字。
     pub quote_text: Option<Rgba>,
+    /// 引用外框色。
+    pub quote_border: Option<Rgba>,
+    /// 提示块（Callout）覆盖底色。
+    pub callout_bg: Option<Rgba>,
+    /// 提示块（Callout）覆盖外框色。
+    pub callout_border: Option<Rgba>,
+    /// Frontmatter 属性栏底色。
+    pub frontmatter_bg: Option<Rgba>,
+    /// Frontmatter 属性栏边框/细线色。
+    pub frontmatter_border: Option<Rgba>,
     /// 行内代码文字。
     pub inline_code_text: Option<Rgba>,
     /// 行内代码背景。
@@ -608,6 +741,16 @@ pub struct TypesetStyle {
     pub quote_margin_top: Option<f32>,
     /// 引用块下外边距（em）。
     pub quote_margin_bottom: Option<f32>,
+    /// 引用块外框线宽（逻辑像素）。
+    pub quote_border_width: f32,
+    /// 引用块外框线型。
+    pub quote_border_style: crate::BorderStyle,
+    /// 引用块阴影。
+    pub quote_shadow: Option<crate::BoxShadow>,
+    /// 提示块（Callout）几何参数。
+    pub callout: CalloutBoxStyle,
+    /// Frontmatter 属性栏几何参数。
+    pub frontmatter: FrontmatterBoxStyle,
     /// 行内代码字号比例。
     pub inline_code_scale: f32,
     /// 行内代码圆角。
@@ -640,6 +783,10 @@ pub struct TypesetStyle {
     pub code_margin_bottom: Option<f32>,
     /// 代码块头部样式。
     pub code_header_style: CodeHeaderStyle,
+    /// 代码块边框线型。
+    pub code_border_style: crate::BorderStyle,
+    /// 代码块阴影。
+    pub code_shadow: Option<crate::BoxShadow>,
     /// 表格种类。
     pub table: TableStyle,
     /// 表格字体槽位。
@@ -668,6 +815,12 @@ pub struct TypesetStyle {
     pub table_margin_top: Option<f32>,
     /// 表格下外边距（em）。
     pub table_margin_bottom: Option<f32>,
+    /// 表头 ASCII 字母显示为大写。
+    pub table_header_uppercase: bool,
+    /// 表格外框线型。
+    pub table_border_style: crate::BorderStyle,
+    /// 表格块级阴影。
+    pub table_shadow: Option<crate::BoxShadow>,
     /// 网页链接是否在末尾显示外链图标。
     pub external_icon: bool,
     /// 列表首层项目符号样式。
@@ -746,6 +899,11 @@ impl TypesetStyle {
         quote_padding_y: None,
         quote_margin_top: None,
         quote_margin_bottom: None,
+        quote_border_width: 0.0,
+        quote_border_style: crate::BorderStyle::Solid,
+        quote_shadow: None,
+        callout: CalloutBoxStyle::BUILTIN,
+        frontmatter: FrontmatterBoxStyle::BUILTIN,
         inline_code_scale: 0.85,
         inline_code_radius: 4.0,
         inline_code_border_width: 1.0,
@@ -762,6 +920,8 @@ impl TypesetStyle {
         code_margin_top: None,
         code_margin_bottom: None,
         code_header_style: CodeHeaderStyle::Default,
+        code_border_style: crate::BorderStyle::Solid,
+        code_shadow: None,
         table: TableStyle::Horizontal,
         table_font: TableFont::Body,
         table_scale: 0.875,
@@ -776,6 +936,9 @@ impl TypesetStyle {
         table_inner_border_width: 1.0,
         table_margin_top: None,
         table_margin_bottom: None,
+        table_header_uppercase: false,
+        table_border_style: crate::BorderStyle::Solid,
+        table_shadow: None,
         external_icon: true,
         list_bullet: ListBullet::Disc,
         list_bullets: None,
@@ -813,6 +976,8 @@ impl TypesetStyle {
             edge_thick: 2.5,
             margin_top: None,
             margin_bottom: None,
+            frame_radius: None,
+            frame_border_width: 1.0,
         },
         math: MathStyle {
             scale: 1.1,
@@ -824,6 +989,8 @@ impl TypesetStyle {
             padding_y: 0.5,
             margin_top: None,
             margin_bottom: None,
+            border_style: crate::BorderStyle::Solid,
+            shadow: None,
         },
     };
 }
@@ -854,6 +1021,8 @@ const fn heading_tuned(
         badge: HeadingBadge::None,
         badge_height: None,
         badge_radius: 4.0,
+        border_style: crate::BorderStyle::Solid,
+        shadow: None,
     }
 }
 
@@ -879,6 +1048,14 @@ pub struct ThemeVariant {
     pub tree_selected_bg: Option<Rgba>,
     /// 文件树当前文档的文字颜色，可搭配深色选中底色使用。
     pub tree_selected_text: Option<Rgba>,
+    /// 主编辑卡片与侧栏卡片显式外框色（未设置时回退到 `[chrome].border` 或默认柔边）。
+    pub card_border: Option<Rgba>,
+    /// 3D 斜面高光边色（未设置时自动从底色提亮推导）。
+    pub bevel_light: Option<Rgba>,
+    /// 3D 斜面暗部边色（未设置时自动从底色压暗推导）。
+    pub bevel_dark: Option<Rgba>,
+    /// 表面程序化底纹（点阵/方格/扫描线等）显式颜色。
+    pub surface_pattern_color: Option<Rgba>,
     /// 窗口配色。
     pub palette: Palette,
     /// 全语义 21 词法类语法样式覆盖（颜色 + 粗斜体）。
@@ -916,6 +1093,10 @@ impl Default for Theme {
             use_sidebar_bg: false,
             tree_selected_bg: None,
             tree_selected_text: None,
+            card_border: None,
+            bevel_light: None,
+            bevel_dark: None,
+            surface_pattern_color: None,
             palette,
             syntax_overrides: SyntaxOverrides::default(),
             colors: DocColors::default(),

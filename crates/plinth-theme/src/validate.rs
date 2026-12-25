@@ -243,7 +243,10 @@ fn validate_variant(
         ));
     }
     let brightness = editor.luminance();
-    if p.dark && brightness <= 0.005 {
+    if p.dark
+        && brightness <= 0.005
+        && layout.surface_pattern != Some(crate::SurfacePattern::Scanlines)
+    {
         d.warnings
             .push(format!("{name}.editor_bg: near pure black or white"));
     }

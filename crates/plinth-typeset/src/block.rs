@@ -115,7 +115,10 @@ impl Cx<'_, '_> {
         let bar_color = self.colors.elements.heading_rules[index].unwrap_or(self.colors.link);
         let box_bg = self.colors.elements.heading_bgs[index];
         let box_border = self.colors.elements.heading_borders[index];
-        let has_box = box_bg.is_some() || box_border.is_some();
+        let has_box = box_bg.is_some()
+            || box_border.is_some()
+            || heading.shadow.is_some()
+            || heading.border_style != plinth_theme::BorderStyle::Solid;
         let pad_x = if has_box {
             base * heading.padding_x
         } else {
@@ -304,14 +307,37 @@ impl Cx<'_, '_> {
                     out.items.remove(box_start);
                 }
             }
-            if let Some(border) = box_border
-                && heading.border_width > 0.0
+            if let Some(shadow) = heading.shadow {
+                let default_shadow = if shadow.blur <= 0.5 {
+                    self.colors.text
+                } else {
+                    Color::hex(0x000000).alpha(if self.dark { 0.35 } else { 0.14 })
+                };
+                let mut sh = block_shadow_items(rect, heading.radius, shadow, default_shadow);
+                if !sh.is_empty() && box_bg.is_none_or(|c| c.a < 0.99) {
+                    sh.push(Item::Fill {
+                        rect,
+                        color: self.colors.surface,
+                        radius: heading.radius,
+                    });
+                }
+                out.items.splice(box_start..box_start, sh);
+            }
+            if heading.border_width > 0.0
+                && (box_border.is_some()
+                    || heading.border_style != plinth_theme::BorderStyle::Solid)
             {
-                out.items.push(Item::path(
-                    rounded_frame(rect, heading.radius),
+                let border = box_border.unwrap_or(self.colors.border);
+                push_styled_border(
+                    &mut out.items,
+                    rect,
+                    heading.radius,
                     heading.border_width,
+                    heading.border_style,
                     border,
-                ));
+                    self.colors.bevel_light,
+                    self.colors.bevel_dark,
+                );
             }
             flow.height = total_h;
         }
@@ -335,13 +361,26 @@ impl Cx<'_, '_> {
     ) -> Flow {
         let base = self.base;
         let para = self.body_para(env);
-        let bar = self
-            .style
-            .quote_bar_width
-            .unwrap_or_else(|| (base * 0.25).round());
-        let has_bar = alert.is_none() && self.style.quote != plinth_theme::QuoteStyle::Plain;
+        let callout = self.style.callout;
+        let bar = if alert.is_some() {
+            callout.bar_width.unwrap_or_else(|| (base * 0.25).round())
+        } else {
+            self.style
+                .quote_bar_width
+                .unwrap_or_else(|| (base * 0.25).round())
+        };
+        let has_bar = if alert.is_some() {
+            matches!(
+                callout.style,
+                plinth_theme::CalloutStyle::Bar | plinth_theme::CalloutStyle::Rule
+            ) || callout.bar_width.is_some_and(|w| w > 0.0)
+        } else {
+            self.style.quote != plinth_theme::QuoteStyle::Plain
+        };
         let card_radius = if alert.is_some() {
-            self.style.quote_radius.max(8.0)
+            callout
+                .radius
+                .unwrap_or_else(|| self.style.quote_radius.max(8.0))
         } else {
             self.style.quote_radius
         };
@@ -369,7 +408,11 @@ impl Cx<'_, '_> {
         };
         let rtl = self.text_direction == TextDirection::Rtl;
         let inset = if alert.is_some() {
-            base
+            if has_bar {
+                base.max(bar + base * 0.5)
+            } else {
+                base
+            }
         } else {
             self.style
                 .quote_indent
@@ -377,15 +420,33 @@ impl Cx<'_, '_> {
         };
         let inner = if rtl { x + pad_x } else { x + inset };
         let room = (width - inset - pad_x).max(1.0);
-        let background = self
-            .colors
-            .elements
-            .quote_bg
-            .unwrap_or_else(|| bar_color.alpha(if self.dark { 0.12 } else { 0.06 }));
-        let bg_index = (alert.is_some()
-            || self.style.quote == plinth_theme::QuoteStyle::Tinted
-            || self.colors.elements.quote_bg.is_some())
-        .then(|| {
+        let background = if alert.is_some() {
+            self.colors
+                .elements
+                .callout_bg
+                .or(self.colors.elements.quote_bg)
+                .unwrap_or_else(|| bar_color.alpha(if self.dark { 0.12 } else { 0.06 }))
+        } else {
+            self.colors
+                .elements
+                .quote_bg
+                .unwrap_or_else(|| bar_color.alpha(if self.dark { 0.12 } else { 0.06 }))
+        };
+        let has_bg = if alert.is_some() {
+            match callout.style {
+                plinth_theme::CalloutStyle::Tinted
+                | plinth_theme::CalloutStyle::Bar
+                | plinth_theme::CalloutStyle::Bevel => true,
+                plinth_theme::CalloutStyle::Outline | plinth_theme::CalloutStyle::Rule => {
+                    self.colors.elements.callout_bg.is_some()
+                }
+            }
+        } else {
+            self.style.quote == plinth_theme::QuoteStyle::Tinted
+                || self.colors.elements.quote_bg.is_some()
+        };
+        let block_start = out.items.len();
+        let bg_index = has_bg.then(|| {
             let idx = out.items.len();
             out.items.push(Item::Fill {
                 rect: Rect::default(),
@@ -469,18 +530,20 @@ impl Cx<'_, '_> {
             raw.in_callout = previous_callout;
         }
         let height = top + flow.height + pad_y - y;
+        let rect = Rect::new(x, y, width, height);
         let bar_x = if rtl { x + width - bar } else { x };
         if let Some(idx) = bg_index {
             out.items[idx] = Item::Fill {
-                rect: Rect::new(x, y, width, height),
+                rect,
                 color: background,
                 radius: card_radius,
             };
             if has_bar {
+                let bar_r = card_radius.min(4.0);
                 let radii = if rtl {
-                    [0.0, 4.0, 4.0, 0.0]
+                    [0.0, bar_r, bar_r, 0.0]
                 } else {
-                    [4.0, 0.0, 0.0, 4.0]
+                    [bar_r, 0.0, 0.0, bar_r]
                 };
                 out.items.push(Item::Corners {
                     rect: Rect::new(bar_x, y, bar, height),
@@ -494,6 +557,88 @@ impl Cx<'_, '_> {
                 color: bar_color,
                 radius: 0.0,
             });
+        }
+        if alert.is_some() {
+            if let Some(shadow) = callout.shadow {
+                let default_shadow = if shadow.blur <= 0.5 {
+                    self.colors.text
+                } else {
+                    Color::hex(0x000000).alpha(if self.dark { 0.35 } else { 0.14 })
+                };
+                let mut sh = block_shadow_items(rect, card_radius, shadow, default_shadow);
+                if !sh.is_empty() && (bg_index.is_none() || background.a < 0.99) {
+                    sh.push(Item::Fill {
+                        rect,
+                        color: self.colors.surface,
+                        radius: card_radius,
+                    });
+                }
+                out.items.splice(block_start..block_start, sh);
+            }
+            let default_bw = match callout.style {
+                plinth_theme::CalloutStyle::Outline => 1.5,
+                plinth_theme::CalloutStyle::Bevel => 2.0,
+                _ => 0.0,
+            };
+            let bw = if callout.border_width > 0.0 {
+                callout.border_width
+            } else {
+                default_bw
+            };
+            let border_style = if callout.style == plinth_theme::CalloutStyle::Bevel
+                && callout.border_style == plinth_theme::BorderStyle::Solid
+            {
+                plinth_theme::BorderStyle::BevelRaised
+            } else {
+                callout.border_style
+            };
+            if bw > 0.0 {
+                let border_color = self.colors.elements.callout_border.unwrap_or(bar_color);
+                push_styled_border(
+                    &mut out.items,
+                    rect,
+                    card_radius,
+                    bw,
+                    border_style,
+                    border_color,
+                    self.colors.bevel_light,
+                    self.colors.bevel_dark,
+                );
+            }
+        } else {
+            if let Some(shadow) = self.style.quote_shadow {
+                let default_shadow = if shadow.blur <= 0.5 {
+                    self.colors.text
+                } else {
+                    Color::hex(0x000000).alpha(if self.dark { 0.35 } else { 0.14 })
+                };
+                let mut sh = block_shadow_items(rect, card_radius, shadow, default_shadow);
+                if !sh.is_empty() && (bg_index.is_none() || background.a < 0.99) {
+                    sh.push(Item::Fill {
+                        rect,
+                        color: self.colors.surface,
+                        radius: card_radius,
+                    });
+                }
+                out.items.splice(block_start..block_start, sh);
+            }
+            if self.style.quote_border_width > 0.0 {
+                let border_color = self
+                    .colors
+                    .elements
+                    .quote_border
+                    .unwrap_or(self.colors.border);
+                push_styled_border(
+                    &mut out.items,
+                    rect,
+                    card_radius,
+                    self.style.quote_border_width,
+                    self.style.quote_border_style,
+                    border_color,
+                    self.colors.bevel_light,
+                    self.colors.bevel_dark,
+                );
+            }
         }
         if alert.is_some() {
             let rel_range = if env.depth == 0 {
@@ -564,6 +709,22 @@ impl Cx<'_, '_> {
         }
         let height = pad_y * 2.0 + b.asc + b.desc;
         let rect = Rect::new(x, y, width, height);
+        if let Some(shadow) = self.style.math.shadow {
+            let default_shadow = if shadow.blur <= 0.5 {
+                self.colors.text
+            } else {
+                Color::hex(0x000000).alpha(if self.dark { 0.35 } else { 0.14 })
+            };
+            let mut sh = block_shadow_items(rect, self.style.math.radius, shadow, default_shadow);
+            if !sh.is_empty() && math_bg.is_none_or(|c| c.a < 0.99) {
+                sh.push(Item::Fill {
+                    rect,
+                    color: self.colors.surface,
+                    radius: self.style.math.radius,
+                });
+            }
+            out.items.extend(sh);
+        }
         if let Some(bg) = math_bg {
             out.items.push(Item::Fill {
                 rect,
@@ -571,14 +732,21 @@ impl Cx<'_, '_> {
                 radius: self.style.math.radius,
             });
         }
-        if let Some(border) = math_border
-            && self.style.math.border_width > 0.0
+        if self.style.math.border_width > 0.0
+            && (math_border.is_some()
+                || self.style.math.border_style != plinth_theme::BorderStyle::Solid)
         {
-            out.items.push(Item::path(
-                rounded_frame(rect, self.style.math.radius),
+            let border = math_border.unwrap_or(self.colors.border);
+            push_styled_border(
+                &mut out.items,
+                rect,
+                self.style.math.radius,
                 self.style.math.border_width,
+                self.style.math.border_style,
                 border,
-            ));
+                self.colors.bevel_light,
+                self.colors.bevel_dark,
+            );
         }
         let dx = if out.options.math_left_align {
             x + pad_x

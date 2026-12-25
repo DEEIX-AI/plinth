@@ -241,20 +241,77 @@ pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
 /// 关掉窗口。终端面板在右边时按钮落在它的标签栏上。
 pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
     use crate::app::WindowControl;
+    let p = &app.palette;
     #[cfg(target_arch = "wasm32")]
     {
-        let lights = [0xFF5F57, 0xFEBC2E, 0x28C840];
-        let y = ISLAND_MARGIN + (TOP_BAR - 12.0) / 2.0;
-        for (i, color) in lights.into_iter().enumerate() {
-            let x = TRAFFIC_LIGHT_LEFT + i as f32 * TRAFFIC_LIGHT_SPACING + 1.0;
-            let circle = Rect::new(x, y, 12.0, 12.0);
-            frame.rect_clipped(circle, Color::hex(color), 6.0, circle);
+        match p.window_controls {
+            plinth_theme::WindowControlsStyle::Hidden => {}
+            plinth_theme::WindowControlsStyle::Macos => {
+                let lights = [0xFF5F57, 0xFEBC2E, 0x28C840];
+                let y = ISLAND_MARGIN + (TOP_BAR - 12.0) / 2.0;
+                for (i, color) in lights.into_iter().enumerate() {
+                    let x = TRAFFIC_LIGHT_LEFT + i as f32 * TRAFFIC_LIGHT_SPACING + 1.0;
+                    let circle = Rect::new(x, y, 12.0, 12.0);
+                    frame.rect_clipped(circle, Color::hex(color), 6.0, circle);
+                }
+            }
+            plinth_theme::WindowControlsStyle::Monochrome => {
+                let y = ISLAND_MARGIN + (TOP_BAR - 12.0) / 2.0;
+                let fill = p.text_muted.alpha(0.32);
+                let edge = p.text_muted.alpha(0.55);
+                for i in 0..3 {
+                    let x = TRAFFIC_LIGHT_LEFT + i as f32 * TRAFFIC_LIGHT_SPACING + 1.0;
+                    let circle = Rect::new(x, y, 12.0, 12.0);
+                    frame.rect_clipped(circle, fill, 6.0, circle);
+                    let outline = icons::rounded_outline(x + 0.5, y + 0.5, 11.0, 11.0, 5.5);
+                    frame.stroke(&outline, 1.0, edge, circle);
+                }
+            }
+            plinth_theme::WindowControlsStyle::Classic => {
+                // 经典方形斜角窗口按钮（最小化 / 最大化 / 关闭）置于右上角。
+                let size = 16.0;
+                let gap = 3.0;
+                let total_w = size * 3.0 + gap * 2.0;
+                let right = app.layout.window.right() - 10.0;
+                let y = ISLAND_MARGIN + (TOP_BAR - size) * 0.5;
+                let start_x = (right - total_w).max(8.0);
+                let fill = p.sidebar_bg;
+                for (i, kind) in [
+                    WindowControl::Minimize,
+                    WindowControl::Maximize,
+                    WindowControl::Close,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let bx = start_x + i as f32 * (size + gap);
+                    let btn = Rect::new(bx, y, size, size);
+                    frame.rect(btn, fill);
+                    frame.rect(Rect::new(btn.x, btn.y, btn.w, 1.0), p.bevel_light);
+                    frame.rect(Rect::new(btn.x, btn.y, 1.0, btn.h), p.bevel_light);
+                    frame.rect(
+                        Rect::new(btn.x, btn.bottom() - 1.0, btn.w, 1.0),
+                        p.bevel_dark,
+                    );
+                    frame.rect(
+                        Rect::new(btn.right() - 1.0, btn.y, 1.0, btn.h),
+                        p.bevel_dark,
+                    );
+                    let at = center(btn);
+                    match kind {
+                        WindowControl::Minimize => icons::minimize(frame, at, 8.0, p.text, btn),
+                        WindowControl::Maximize => {
+                            icons::maximize(frame, at, 8.0, false, p.text, btn)
+                        }
+                        WindowControl::Close => icons::close(frame, at, 7.0, p.text, btn),
+                    }
+                }
+            }
         }
     }
     if app.layout.controls.w <= 0.0 {
         return;
     }
-    let p = &app.palette;
     if app.writing_workspace()
         && [app.layout.doc_actions, app.layout.terminal_button]
             .into_iter()
@@ -272,6 +329,7 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     let window = app.layout.window;
     let maximized = app.window_maximized();
+    let classic = p.window_controls == plinth_theme::WindowControlsStyle::Classic;
     let input: FrameInput<'static, ()> = app.ui_input();
     for (button, control) in app.window_control_rects() {
         let close = control == WindowControl::Close;
@@ -287,10 +345,10 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
             window,
             input,
             IconButtonStyle {
-                pressed_bg: None,
+                pressed_bg: classic.then_some(p.sidebar_bg),
                 hover: Some(hover),
-                radius: p.control_radius,
-                idle_color: p.text_muted,
+                radius: if classic { 0.0 } else { p.control_radius },
+                idle_color: if classic { p.text } else { p.text_muted },
             },
             move |frame, r, color, _| {
                 let at = center(r);
@@ -303,6 +361,18 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
                 }
             },
         );
+        if classic {
+            frame.rect(Rect::new(button.x, button.y, button.w, 1.0), p.bevel_light);
+            frame.rect(Rect::new(button.x, button.y, 1.0, button.h), p.bevel_light);
+            frame.rect(
+                Rect::new(button.x, button.bottom() - 1.0, button.w, 1.0),
+                p.bevel_dark,
+            );
+            frame.rect(
+                Rect::new(button.right() - 1.0, button.y, 1.0, button.h),
+                p.bevel_dark,
+            );
+        }
     }
 }
 
