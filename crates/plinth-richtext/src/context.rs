@@ -132,10 +132,11 @@ impl BlockScanner {
             if let Some(rest) = Container::Quote.continuation(line) {
                 self.containers.push(Container::Quote);
                 line = rest;
-            } else if let Some(prefix) = plinth_markdown::enter::list_prefix(line) {
-                let width = plinth_markdown::enter::indent_columns(&line[..prefix.end]);
-                self.containers.push(Container::List(width));
-                line = &line[prefix.end..];
+            } else if let Some(parsed) =
+                plinth_markdown::list_syntax::parse_list_line_no_quote(line)
+            {
+                self.containers.push(Container::List(parsed.content_col()));
+                line = &line[parsed.marker_end()..];
             } else {
                 break body;
             }
@@ -630,6 +631,15 @@ mod tests {
         assert_eq!(
             ctx_at(
                 "10. item\n    ```rust\n    let x = |1;\n    ```",
+                "|",
+                false
+            ),
+            CursorContext::FencedCode
+        );
+        // 任务列表项内的围栏按 CommonMark 内容列计算（不计入 `[ ] ` 四列）。
+        assert_eq!(
+            ctx_at(
+                "10. [ ] task\n    ```rust\n    let x = |1;\n    ```",
                 "|",
                 false
             ),

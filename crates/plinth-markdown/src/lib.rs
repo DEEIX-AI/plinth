@@ -28,6 +28,7 @@ mod comment;
 pub mod convert;
 mod delims;
 mod list_numbering;
+pub mod list_syntax;
 mod math_source;
 pub mod note_links;
 mod parse_options;

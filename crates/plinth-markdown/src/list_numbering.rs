@@ -1,6 +1,6 @@
 //! 编号与子树共用同一份原文坐标。编辑命令决定从几开始编，解析器决定哪些行属于哪一项。
 
-use crate::enter::{advance_column, indent_columns};
+use crate::list_syntax::{advance_column, content_column, indent_columns};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::{collections::BTreeMap, ops::Range};
 
@@ -48,17 +48,6 @@ fn whitespace(line: &str) -> &str {
     &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
 }
 
-/// 任务框属于正文。标点后超过四列的空白属于缩进代码，只有一列算入列表前缀。
-fn content_column(indent: usize, digits: usize, gap: &str) -> usize {
-    let marker = indent + digits + 1;
-    let end = gap.bytes().fold(marker, advance_column);
-    if (1..=4).contains(&(end - marker)) {
-        end
-    } else {
-        marker + 1
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct NumberingPlan {
     edits: Vec<NumberingEdit>,
@@ -85,7 +74,7 @@ impl NumberingPlan {
             .push((rows.start, indent.len()..indent.len() + digits, value));
         if new_len != digits {
             let gap = whitespace(&body[digits + 1..]);
-            let column = |n| content_column(indent_columns(indent), n, gap);
+            let column = |n| content_column(indent_columns(indent), n + 1, gap, false);
             let old = column(digits);
             let delta = column(new_len) as isize - old as isize;
             if delta != 0 {

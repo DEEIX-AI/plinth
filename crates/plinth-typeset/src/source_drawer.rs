@@ -200,14 +200,9 @@ pub(super) fn raw_is_drawer_managed(raw: &Raw, options: BlockLayoutOptions) -> b
 fn drawer_language(kind: SourceBlockKind, text: &str) -> (&'static str, bool) {
     let trimmed = text.trim_start();
     // 提升到外层容器（引用 / 列表）的抽屉统一按 Markdown 高亮。
+    let first_line = trimmed.lines().next().unwrap_or_default();
     let has_list_prefix =
-        trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ") || {
-            let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
-            digits > 0
-                && trimmed
-                    .get(digits..)
-                    .is_some_and(|rest| rest.starts_with(". ") || rest.starts_with(") "))
-        };
+        plinth_markdown::list_syntax::parse_list_line_no_quote(first_line).is_some();
     if trimmed.starts_with('>') || has_list_prefix {
         return ("markdown", false);
     }
@@ -276,21 +271,8 @@ fn has_code_fence_line(full: &str) -> bool {
                 rest = after;
                 continue;
             }
-            if let Some(after) = trimmed
-                .strip_prefix("- ")
-                .or_else(|| trimmed.strip_prefix("* "))
-                .or_else(|| trimmed.strip_prefix("+ "))
-            {
-                rest = after;
-                continue;
-            }
-            let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
-            if digits > 0
-                && let Some(after) = trimmed
-                    .get(digits..)
-                    .and_then(|s| s.strip_prefix(". ").or_else(|| s.strip_prefix(") ")))
-            {
-                rest = after;
+            if let Some(parsed) = plinth_markdown::list_syntax::parse_list_line_no_quote(trimmed) {
+                rest = &trimmed[parsed.marker_end()..];
                 continue;
             }
             rest = trimmed;

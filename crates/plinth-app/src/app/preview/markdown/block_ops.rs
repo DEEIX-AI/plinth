@@ -1182,7 +1182,10 @@ fn same_marker_group(a: ListMarker, b: ListMarker) -> bool {
             ListMarker::Bullet(ca) | ListMarker::Task { bullet: ca, .. },
             ListMarker::Bullet(cb) | ListMarker::Task { bullet: cb, .. },
         ) => ca == cb,
-        (ListMarker::Ordered(da), ListMarker::Ordered(db)) => da == db,
+        (
+            ListMarker::Ordered(da) | ListMarker::OrderedTask { delimiter: da, .. },
+            ListMarker::Ordered(db) | ListMarker::OrderedTask { delimiter: db, .. },
+        ) => da == db,
         _ => false,
     }
 }

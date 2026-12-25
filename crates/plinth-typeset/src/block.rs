@@ -1139,21 +1139,7 @@ pub(crate) fn raw_shows_list_marker(raw: &crate::Raw, blocks: &[Block], ordered:
         return false;
     };
     let trimmed = slice.trim_start_matches([' ', '\t']);
-    let bytes = trimmed.as_bytes();
-    if ordered {
-        let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
-        if !(1..=9).contains(&digits) {
-            return false;
-        }
-        matches!(bytes.get(digits), Some(b'.' | b')'))
-            && matches!(
-                bytes.get(digits + 1),
-                None | Some(b' ' | b'\t' | b'\n' | b'\r')
-            )
-    } else {
-        matches!(bytes.first(), Some(b'-' | b'*' | b'+'))
-            && matches!(bytes.get(1), None | Some(b' ' | b'\t' | b'\n' | b'\r'))
-    }
+    plinth_markdown::list_syntax::strip_list_prefix_allow_bare(trimmed, Some(ordered)).is_some()
 }
 
 /// 对 [`Inline`] 的可视内容（不含原文偏移与源码映射）计算轻量 FNV-1a 哈希。

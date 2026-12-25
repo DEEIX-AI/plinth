@@ -85,78 +85,29 @@ impl Marker<'_> {
     }
 }
 
+pub use crate::list_syntax::{advance_column, indent_columns};
+
 /// 解析一行开头的块标记；不是列表项时 `marker` 为 `None`，`rest` 是第一个非缩进字符之后的
 /// 全部内容。
 pub(super) fn parse(line: &str) -> Prefix<'_> {
-    let bytes = line.as_bytes();
-    let mut at = 0;
-    // 引用：支持普通顶层缩进与列表项内缩进（含 `\t` 与 4+ 空格）之后紧跟的 `>`，`>` 后面的一个空格算在标记里。
-    loop {
-        let ws = bytes[at..]
-            .iter()
-            .take_while(|&&b| b == b' ' || b == b'\t')
-            .count();
-        if bytes.get(at + ws) != Some(&b'>') {
-            break;
-        }
-        at += ws + 1;
-        if matches!(bytes.get(at), Some(b' ' | b'\t')) {
-            at += 1;
-        }
-    }
-    let quote = &line[..at];
-    let indent_len = bytes[at..]
-        .iter()
-        .take_while(|&&b| b == b' ' || b == b'\t')
-        .count();
-    let indent = &line[at..at + indent_len];
-    let body = &line[at + indent_len..];
-    let digits = body.bytes().take_while(u8::is_ascii_digit).count();
-    let bullet_len = match body.as_bytes().first() {
-        Some(b'-' | b'*' | b'+') => 1,
-        Some(b'0'..=b'9')
-            if digits <= 9 && matches!(body.as_bytes().get(digits), Some(b'.' | b')')) =>
-        {
-            digits + 1
-        }
-        _ => 0,
-    };
-    let gap_len = body.as_bytes()[bullet_len..]
-        .iter()
-        .take_while(|&&b| b == b' ' || b == b'\t')
-        .count();
-    if bullet_len == 0 || gap_len == 0 {
+    if let Some(parsed) = crate::list_syntax::parse_list_line(line) {
         return Prefix {
-            quote,
-            rest: &line[at..],
-            ..Default::default()
+            quote: parsed.quote,
+            indent: parsed.indent,
+            marker: Some(Marker {
+                bullet: parsed.bullet,
+                gap: parsed.gap,
+                task: parsed.task.is_some(),
+                checked: parsed.task.is_some_and(|t| t.checked),
+            }),
+            rest: parsed.rest,
         };
     }
-    let after = &body[bullet_len + gap_len..];
-    let task = ["[ ] ", "[x] ", "[X] "]
-        .iter()
-        .any(|t| after.starts_with(t))
-        || ["[ ]", "[x]", "[X]"].contains(&after);
-    let checked = task
-        && after
-            .as_bytes()
-            .get(1)
-            .is_some_and(|b| b.eq_ignore_ascii_case(&b'x'));
-    let rest = if task {
-        after.get(4..).unwrap_or("")
-    } else {
-        after
-    };
+    let (quote, _) = crate::list_syntax::parse_quote_prefix(line);
     Prefix {
         quote,
-        indent,
-        marker: Some(Marker {
-            bullet: &body[..bullet_len],
-            gap: &body[bullet_len..bullet_len + gap_len],
-            task,
-            checked,
-        }),
-        rest,
+        rest: &line[quote.len()..],
+        ..Default::default()
     }
 }
 
@@ -183,19 +134,6 @@ pub enum NextLine {
     Continuation,
     /// 下一行已经开始了另一个块。
     Block,
-}
-
-/// 按 `CommonMark` Tab Stop（4 列对齐）计算缩进前缀的列宽。
-pub fn indent_columns(s: &str) -> usize {
-    s.bytes().fold(0, advance_column)
-}
-
-pub(crate) fn advance_column(col: usize, b: u8) -> usize {
-    if b == b'\t' {
-        col + 4 - col % 4
-    } else {
-        col + 1
-    }
 }
 
 fn parse_fence_line(line: &str) -> Option<(char, usize, bool)> {
@@ -601,8 +539,9 @@ pub fn task(before: &str, after: &str) -> Option<Edit> {
     let (checked, close) = match (body, closer) {
         ("[]" | "[ ]" | "【】" | "【 】", _) => (false, 0),
         ("[x]" | "[X]", _) => (true, 0),
-        ("[" | "【", Some(c)) => (false, c.len_utf8()),
-        ("[x" | "[X", Some(c)) => (true, c.len_utf8()),
+        ("[", Some(']')) => (false, 1),
+        ("【", Some('】')) => (false, '】'.len_utf8()),
+        ("[x" | "[X", Some(']')) => (true, 1),
         _ => return None,
     };
     // 其后紧跟 `(`、`[`、`:` 时是链接或链接定义，不是任务框。

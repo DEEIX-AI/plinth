@@ -140,20 +140,17 @@ fn fullwidth_block_prefix(before: &str) -> Option<(usize, String)> {
                 format!("{} ", ">".repeat(quote_count)),
             ));
         }
-        if matches!(
-            indent_trimmed,
-            "【】" | "-【】" | "- 【】" | "【 】" | "-【 】"
-        ) {
-            return Some((indent_trimmed.len(), "- [ ] ".to_owned()));
-        }
         if matches!(indent_trimmed, "·" | "•" | "—") {
             return Some((indent_trimmed.len(), "- ".to_owned()));
         }
     }
-    if enter::list_prefix(before).is_some() {
+    if plinth_markdown::list_syntax::parse_list_line(before).is_some() {
         return None;
     }
     let (quote_len, indent_len2) = enter::margins(before);
+    if enter::margin_columns(before).1 > 3 {
+        return None;
+    }
     let body = &before[quote_len + indent_len2..];
     let digits_len = body.bytes().take_while(u8::is_ascii_digit).count();
     if !(1..=9).contains(&digits_len) {
@@ -789,6 +786,51 @@ mod tests {
                 &rope,
                 Selection::point(2),
                 Some(&leaf),
+                LineEnding::Lf,
+                true,
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn fullwidth_task_and_ordered_rules_respect_link_and_indent_guards() {
+        // `【】(url)` is a link-like form, not a task shortcut.
+        let link = Rope::from_str("【】(url)");
+        assert!(
+            plan_space_input_rule_with(&link, Selection::point(2), None, LineEnding::Lf, true,)
+                .is_none()
+        );
+
+        // All fullwidth task shorthands still convert via `enter::task`.
+        for raw in ["【】", "-【】", "- 【】", "【 】", "-【 】"] {
+            let rope = Rope::from_str(raw);
+            let plan = plan_space_input_rule_with(
+                &rope,
+                Selection::point(rope.len_chars()),
+                None,
+                LineEnding::Lf,
+                true,
+            )
+            .unwrap_or_else(|| panic!("expected task rule for {raw:?}"));
+            let (buf, _, _) = run_rule(raw, plan);
+            assert_eq!(buf.to_string(), "- [ ] ", "unexpected output for {raw:?}");
+        }
+
+        // Mismatched ASCII/fullwidth brackets must not trigger.
+        let mismatch = Rope::from_str("[x】");
+        assert!(
+            plan_space_input_rule_with(&mismatch, Selection::point(2), None, LineEnding::Lf, true,)
+                .is_none()
+        );
+
+        // 4-space indented code blocks must not trigger fullwidth ordered list rule.
+        let indented = Rope::from_str("    1、");
+        assert!(
+            plan_space_input_rule_with(
+                &indented,
+                Selection::point(indented.len_chars()),
+                None,
                 LineEnding::Lf,
                 true,
             )
