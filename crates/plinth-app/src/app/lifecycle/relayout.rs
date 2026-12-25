@@ -285,8 +285,7 @@ impl App {
                 let sheet_x = (w - CARD_MARGIN - sheet_w).max(CARD_MARGIN);
                 let sheet_h = (sheet_bottom - sheet_top).max(0.0);
                 self.layout.right_sidebar = Rect::new(sheet_x, sheet_top, sheet_w, sheet_h);
-                self.layout.right_sidebar_header =
-                    Rect::new(sheet_x, sheet_top, sheet_w, SIDEBAR_HEADER);
+                self.layout.right_sidebar_header = Rect::new(sheet_x, sheet_top, sheet_w, TOP_BAR);
                 self.layout.right_sidebar_body = Rect::new(
                     sheet_x,
                     self.layout.right_sidebar_header.bottom(),

@@ -96,6 +96,7 @@ impl App {
         );
         client.extend(self.sidebar_tabs().iter().map(|(r, _)| *r));
         client.extend(self.hits.sidebar_header.rects());
+        client.extend(self.hits.right_sidebar.rects());
         client.extend(self.hits.terminal.rects());
         client.extend(self.hits.crumbs.rects());
         client.extend(self.hits.top_bar.rects());

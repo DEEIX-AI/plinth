@@ -397,6 +397,168 @@ fn right_sidebar_button_aligns_across_tab_modes() {
     assert!(app.caption_controls().contains(&btn));
     assert!(app.caption_controls().contains(&app.layout.right_splitter));
 
+    // Single-row top-bar tab strip: header sits in y = 0..TOP_BAR_END with both tabs left of `[◨]`.
+    assert_eq!(app.layout.right_sidebar_header.y, 0.0);
+    assert_eq!(app.layout.right_sidebar_header.h, crate::theme::TOP_BAR_END);
+    let info_tab = app
+        .hits
+        .right_sidebar
+        .rect_of(&RightSidebarHit::Tab(RightPanelId::Info))
+        .expect("Info tab in right sidebar top bar");
+    let outline_tab = app
+        .hits
+        .right_sidebar
+        .rect_of(&RightSidebarHit::Tab(RightPanelId::Outline))
+        .expect("Outline tab in right sidebar top bar");
+    assert!(info_tab.y >= 0.0 && info_tab.bottom() <= crate::theme::TOP_BAR_END);
+    assert!(outline_tab.right() <= btn.x);
+    assert!(app.caption_controls().contains(&info_tab));
+    assert!(app.caption_controls().contains(&outline_tab));
+
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn right_sidebar_tabs_switch_and_outline_collapses_and_jumps() {
+    let (mut app, root) = wide_notebook_app("right-sidebar-outline");
+    let note = root.join("大纲测试.md");
+    let body = "\
+# 顶层标题
+
+开场段落。
+
+## 第一节
+
+段落 A。
+
+### 子节 1.1
+
+段落 B。
+
+## 第二节
+
+段落 C。
+";
+    std::fs::write(&note, body).unwrap();
+    app.open_path(&note);
+    app.panels.right_sidebar.visible = true;
+    app.panels.right_sidebar.active = RightPanelId::Info;
+    settle_sidebars(&mut app);
+
+    // Click Outline tab -> switches active panel and persists panel id.
+    let outline_tab = app
+        .hits
+        .right_sidebar
+        .rect_of(&RightSidebarHit::Tab(RightPanelId::Outline))
+        .expect("Outline tab hit");
+    let (tx, ty) = rect_center(outline_tab);
+    click_at(&mut app, tx, ty);
+    settle_sidebars(&mut app);
+    assert_eq!(app.panels.right_sidebar.active, RightPanelId::Outline);
+    assert_eq!(
+        app.state.right_sidebar_panel.as_deref(),
+        Some(RightPanelId::Outline.id())
+    );
+
+    // All 4 headings should be visible, with toggles on index 0 (#) and 1 (##).
+    for idx in 0..4 {
+        assert!(
+            app.hits
+                .right_sidebar
+                .rect_of(&RightSidebarHit::OutlineRow(idx))
+                .is_some(),
+            "expected outline row {idx}"
+        );
+    }
+    let toggle_1 = app
+        .hits
+        .right_sidebar
+        .rect_of(&RightSidebarHit::OutlineToggle(1))
+        .expect("toggle chevron for section 1");
+    assert!(
+        app.hits
+            .right_sidebar
+            .rect_of(&RightSidebarHit::OutlineToggle(3))
+            .is_none(),
+        "leaf heading should not have a collapse toggle"
+    );
+
+    // Clicking toggle on index 1 hides child index 2 while keeping sibling index 3.
+    let (cx, cy) = rect_center(toggle_1);
+    click_at(&mut app, cx, cy);
+    settle_sidebars(&mut app);
+    assert!(
+        app.hits
+            .right_sidebar
+            .rect_of(&RightSidebarHit::OutlineRow(2))
+            .is_none(),
+        "child heading should be hidden while parent is collapsed"
+    );
+    assert!(
+        app.hits
+            .right_sidebar
+            .rect_of(&RightSidebarHit::OutlineRow(3))
+            .is_some(),
+        "sibling heading should remain visible"
+    );
+
+    // Clicking toggle again expands index 2 back.
+    let toggle_1 = app
+        .hits
+        .right_sidebar
+        .rect_of(&RightSidebarHit::OutlineToggle(1))
+        .expect("toggle chevron stays visible when collapsed");
+    let (cx, cy) = rect_center(toggle_1);
+    click_at(&mut app, cx, cy);
+    settle_sidebars(&mut app);
+    assert!(
+        app.hits
+            .right_sidebar
+            .rect_of(&RightSidebarHit::OutlineRow(2))
+            .is_some(),
+        "child heading should reappear after re-expanding"
+    );
+
+    // Clicking heading row 3 (`## 第二节`) moves the editor cursor to that heading's line.
+    let row_3 = app
+        .hits
+        .right_sidebar
+        .rect_of(&RightSidebarHit::OutlineRow(3))
+        .expect("outline row 3");
+    let (rx, ry) = rect_center(row_3);
+    click_at(&mut app, rx, ry);
+    settle_sidebars(&mut app);
+    let cursor_line = app
+        .editor
+        .active()
+        .map(|doc| doc.text().pos_to_line_col(doc.selection.head).0)
+        .unwrap();
+    let expected_line = app.active_document_headings()[3].line;
+    assert_eq!(cursor_line, expected_line);
+
+    // Document without headings renders empty outline cleanly.
+    let plain = root.join("无标题.md");
+    std::fs::write(&plain, "普通正文，没有任何标题。\n").unwrap();
+    app.open_path(&plain);
+    settle_sidebars(&mut app);
+    assert!(
+        app.hits
+            .right_sidebar
+            .rect_of(&RightSidebarHit::OutlineRow(0))
+            .is_none()
+    );
+
+    // Switch back to Info tab.
+    let info_tab = app
+        .hits
+        .right_sidebar
+        .rect_of(&RightSidebarHit::Tab(RightPanelId::Info))
+        .expect("Info tab hit");
+    let (ix, iy) = rect_center(info_tab);
+    click_at(&mut app, ix, iy);
+    settle_sidebars(&mut app);
+    assert_eq!(app.panels.right_sidebar.active, RightPanelId::Info);
+
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 

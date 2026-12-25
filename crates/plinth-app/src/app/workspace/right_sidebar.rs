@@ -1,5 +1,9 @@
 //! 窗口级右侧边栏宿主：对称外层壳体、可扩展面板注册、宽度拖拽记忆、窄窗 Sheet 降级与滚动状态。
 
+use std::collections::HashSet;
+
+use plinth_editor::DocumentId;
+use plinth_editor::symbols::Symbol;
 use plinth_i18n::t;
 
 use super::*;
@@ -14,19 +18,22 @@ use crate::ui::ScrollViewport;
 /// 添加对应分支，无需扩展全局 `Focus` / `ScrollTarget` / `Hits`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RightPanelId {
-    /// 当前文档的统计信息、路径与元数据。
+    /// 当前文档的元数据与统计信息。
     #[default]
     Info,
+    /// 当前文档的标题大纲。
+    Outline,
 }
 
 impl RightPanelId {
     /// 全部已注册面板（按标签页从左到右排列）。
-    pub const ALL: &'static [Self] = &[Self::Info];
+    pub const ALL: &'static [Self] = &[Self::Info, Self::Outline];
 
     /// 持久化到 `state.json` 的稳定字符串 ID。
     pub const fn id(self) -> &'static str {
         match self {
             Self::Info => "info",
+            Self::Outline => "outline",
         }
     }
 
@@ -34,6 +41,7 @@ impl RightPanelId {
     pub fn from_id(raw: &str) -> Option<Self> {
         match raw {
             "info" => Some(Self::Info),
+            "outline" => Some(Self::Outline),
             _ => None,
         }
     }
@@ -42,6 +50,7 @@ impl RightPanelId {
     pub fn label(self) -> &'static str {
         match self {
             Self::Info => t!("workspace-right-panel-info"),
+            Self::Outline => t!("workspace-right-panel-outline"),
         }
     }
 
@@ -49,6 +58,7 @@ impl RightPanelId {
     pub const fn icon(self) -> UiIcon {
         match self {
             Self::Info => UiIcon::Info,
+            Self::Outline => UiIcon::List,
         }
     }
 }
@@ -62,6 +72,10 @@ pub enum RightSidebarHit {
     CopyPath,
     /// 在系统文件管理器中显示当前文档。
     RevealFile,
+    /// 点击大纲中的某一行标题跳转。
+    OutlineRow(usize),
+    /// 点击大纲中的折叠/展开箭头（不跳转）。
+    OutlineToggle(usize),
 }
 
 /// 右侧边栏的界面状态：宽度、显隐动画、窄窗浮动 Sheet、当前面板与滚动位置。
@@ -84,6 +98,12 @@ pub struct RightSidebar {
     pub(crate) scroll: f32,
     /// 上一帧测得的当前面板内容总高度（逻辑像素）。
     pub(crate) content_h: f32,
+    /// 右侧大纲面板中当前折叠状态的标题所属文档。
+    pub(crate) outline_collapsed_doc: Option<DocumentId>,
+    /// 右侧大纲面板中被折叠的标题下标集合（按当前标题列表）。
+    pub(crate) outline_collapsed: HashSet<usize>,
+    /// 信息面板缓存的当前文档非空白字符数 `(doc_id, revision, chars)`。
+    pub(crate) info_chars: Option<(DocumentId, u64, usize)>,
 }
 
 impl Default for RightSidebar {
@@ -98,6 +118,9 @@ impl Default for RightSidebar {
             active: RightPanelId::default(),
             scroll: 0.0,
             content_h: 0.0,
+            outline_collapsed_doc: None,
+            outline_collapsed: HashSet::new(),
+            info_chars: None,
         }
     }
 }
@@ -309,6 +332,103 @@ impl App {
                 || self.right_sidebar_shown() > 0.0)
     }
 
+    /// 返回当前文档的缓存字符数（不含空白，按 `(doc.id, doc.revision)` 缓存）。
+    pub(crate) fn right_sidebar_char_count(&mut self) -> Option<usize> {
+        let doc = self.editor.active()?;
+        if doc.is_large() || !doc.holds_file_text() {
+            return None;
+        }
+        let key = (doc.id, doc.revision);
+        if let Some((id, rev, chars)) = self.panels.right_sidebar.info_chars
+            && (id, rev) == key
+        {
+            return Some(chars);
+        }
+        let chars = doc.text().rope().map(|rope| {
+            plinth_preview::markdown::words::count_unit(
+                rope.chunks(),
+                plinth_preview::markdown::words::Unit::Characters,
+            )
+        })?;
+        self.panels.right_sidebar.info_chars = Some((key.0, key.1, chars));
+        Some(chars)
+    }
+
+    /// 返回当前文档在给定标题列表中正在阅读/光标所在的标题下标。
+    pub(crate) fn right_sidebar_outline_current(&self, items: &[Symbol]) -> Option<usize> {
+        let doc = self.editor.active()?;
+        if items.is_empty() {
+            return None;
+        }
+        if doc.preview_mode() != plinth_editor::PreviewMode::Source
+            && let Some(laid) = self.preview.markdown.session.layout.as_ref()
+            && let Some(rope) = doc.text().rope()
+        {
+            let md = &self.preview.markdown;
+            let (scroll, max, area_h) = (md.scroll(), md.max_scroll(), md.area.h);
+            let probe = if max > 0.0 && scroll >= max - 1.0 {
+                scroll + area_h * 0.5
+            } else {
+                scroll + 24.0
+            };
+            let line_count = doc.text().line_count();
+            let idx = items
+                .partition_point(|item| {
+                    let line = item.line.min(line_count.saturating_sub(1));
+                    let byte = rope.line_to_byte(line);
+                    let raw = laid
+                        .source_top(byte)
+                        .unwrap_or_else(|| laid.y_of_line(line as f32, line_count));
+                    laid.content_y(raw).max(0.0) <= probe
+                })
+                .saturating_sub(1);
+            return Some(idx);
+        }
+        let line = doc.text().pos_to_line_col(doc.selection.head).0;
+        Some(
+            items
+                .partition_point(|item| item.line <= line)
+                .saturating_sub(1),
+        )
+    }
+
+    /// 切换右侧大纲面板中某个标题的折叠状态。
+    pub(in crate::app) fn toggle_right_outline_heading(&mut self, index: usize) {
+        let doc_id = self.editor.active().map(|d| d.id);
+        let rs = &mut self.panels.right_sidebar;
+        if rs.outline_collapsed_doc != doc_id {
+            rs.outline_collapsed_doc = doc_id;
+            rs.outline_collapsed.clear();
+        }
+        if !rs.outline_collapsed.remove(&index) {
+            rs.outline_collapsed.insert(index);
+        }
+        self.request_redraw();
+    }
+
+    /// 点击右侧大纲中的标题跳转到对应位置。
+    pub(in crate::app) fn jump_to_right_outline(&mut self, index: usize) {
+        let headings = self.active_document_headings();
+        let Some(symbol) = headings.get(index) else {
+            return;
+        };
+        let (line, col, len) = (symbol.line, symbol.col, symbol.name.chars().count());
+        if self.markdown_shown_area().is_some()
+            && self
+                .editor
+                .active()
+                .is_some_and(|d| d.preview_mode() != plinth_editor::PreviewMode::Source)
+        {
+            self.focus = Focus::Editor;
+            self.when_loaded(move |app| app.jump_to_markdown_heading(line, col, len));
+        } else {
+            self.jump_to(line, col, len);
+        }
+        if self.panels.right_sidebar.peek {
+            self.close_right_sidebar_sheet();
+        }
+    }
+
     /// 处理右侧边栏内的点击动作。
     pub(in crate::app) fn click_right_sidebar(&mut self, hit: RightSidebarHit) {
         match hit {
@@ -334,6 +454,8 @@ impl App {
                     self.reveal_in_file_manager(&path);
                 }
             }
+            RightSidebarHit::OutlineRow(i) => self.jump_to_right_outline(i),
+            RightSidebarHit::OutlineToggle(i) => self.toggle_right_outline_heading(i),
         }
     }
 }

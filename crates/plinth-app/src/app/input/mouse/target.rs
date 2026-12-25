@@ -210,7 +210,7 @@ impl App {
             if let Some(&hit) = self.hits.right_sidebar.at(x, y) {
                 return Target::RightSidebar(hit);
             }
-            if y < TOP_BAR_END && self.window.controls {
+            if y < TOP_BAR_END && !self.panels.right_sidebar.peek {
                 return Target::TitleBar;
             }
             return Target::Blocked;

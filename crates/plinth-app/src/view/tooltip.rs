@@ -119,6 +119,10 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                     crate::app::workspace::right_sidebar::RightSidebarHit::RevealFile => {
                         t!("common-reveal-in-finder").to_owned()
                     }
+                    crate::app::workspace::right_sidebar::RightSidebarHit::OutlineRow(_)
+                    | crate::app::workspace::right_sidebar::RightSidebarHit::OutlineToggle(_) => {
+                        return;
+                    }
                 };
                 (rect, label)
             }

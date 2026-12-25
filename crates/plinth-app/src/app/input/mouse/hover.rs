@@ -163,7 +163,11 @@ impl SidebarHover {
                         | workspace::notebook::SidebarTarget::Settings
                 )
                 | Self::Outline(OutlineTarget::Pin)
-                | Self::RightSidebar(_)
+                | Self::RightSidebar(
+                    workspace::right_sidebar::RightSidebarHit::Tab(_)
+                        | workspace::right_sidebar::RightSidebarHit::CopyPath
+                        | workspace::right_sidebar::RightSidebarHit::RevealFile,
+                )
                 | Self::Panel(
                     PanelButton::Tool(_)
                         | PanelButton::Details

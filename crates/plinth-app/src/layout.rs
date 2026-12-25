@@ -187,12 +187,7 @@ impl Layout {
             .min(right_room);
         let right_x = width - right_visible_w;
         let right_sidebar = Rect::new(right_x, 0.0, right_full_w, height);
-        let right_sidebar_header = Rect::new(
-            right_sidebar.x,
-            TOP_BAR_END,
-            right_sidebar.w,
-            SIDEBAR_HEADER,
-        );
+        let right_sidebar_header = Rect::new(right_sidebar.x, 0.0, right_sidebar.w, TOP_BAR_END);
         let right_sidebar_body = Rect::new(
             right_sidebar.x,
             right_sidebar_header.bottom(),
