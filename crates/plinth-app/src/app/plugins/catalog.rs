@@ -167,6 +167,10 @@ fn disk_cache_path() -> Option<PathBuf> {
 }
 
 #[cfg(not(test))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "local-only: caches the public extension catalog under the local cache directory"
+)]
 fn read_disk_cache() -> Option<(Vec<Release>, Duration)> {
     let path = disk_cache_path()?;
     let meta = std::fs::metadata(&path).ok()?;
@@ -185,6 +189,10 @@ fn read_disk_cache() -> Option<(Vec<Release>, Duration)> {
 }
 
 #[cfg(not(test))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "local-only: caches the public extension catalog under the local cache directory"
+)]
 fn write_disk_cache(bytes: &[u8]) {
     if bytes.len() > catalog::INDEX_LIMIT {
         return;
@@ -407,7 +415,7 @@ impl App {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix, feature = "resource-extensions"))]
     pub(in crate::app) fn finish_catalog(&mut self, result: Result<Vec<Release>, String>) {
         let request_id = self.link.shared.extension_catalog.borrow().request_id;
         self.finish_catalog_with(request_id, true, result.map(|items| (items, None)));
