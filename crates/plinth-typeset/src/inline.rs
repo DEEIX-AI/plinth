@@ -131,6 +131,216 @@ fn same_code_capsule_run(a: RunStyle, b: RunStyle) -> bool {
             || (a.flags == b.flags && a.link == b.link))
 }
 
+/// Frozen clean upstream line break above the active editing line.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PinnedBreak {
+    /// Exclusive block-relative source byte end of the last mapped atom on this clean line.
+    end_source: u32,
+    /// Number of `Style::SYNTAX` atoms present on this clean line.
+    syntax_atoms: u32,
+    /// Whether this clean line terminated at an explicit hard [`AtomKind::Newline`].
+    hard_break: bool,
+}
+
+fn atom_source_end(atom: &Atom) -> Option<u32> {
+    let start = atom.source?;
+    let len = match &atom.kind {
+        AtomKind::Char(c) => c.len_utf8() as u32,
+        AtomKind::Image { source_len, .. } => *source_len,
+        AtomKind::Newline => 1,
+        _ => 1,
+    };
+    Some(start.saturating_add(len))
+}
+
+fn apply_pinned_breaks(
+    atoms: &[Atom],
+    runs: &[RunStyle],
+    width: f32,
+    first_indent: f32,
+    align: Align,
+    para: Para,
+    pins: &[PinnedBreak],
+) -> Option<Vec<std::ops::Range<usize>>> {
+    if pins.is_empty() || atoms.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(pins.len() + 2);
+    let mut r_start = 0usize;
+    for pin in pins {
+        if r_start >= atoms.len() {
+            break;
+        }
+        if pin.hard_break {
+            let Some(nl_rel) = atoms[r_start..]
+                .iter()
+                .position(|a| matches!(a.kind, AtomKind::Newline))
+            else {
+                break;
+            };
+            let at = r_start + nl_rel;
+            let slice = &atoms[r_start..at];
+            let syntax_count = slice
+                .iter()
+                .filter(|a| runs[a.run].flags & Style::SYNTAX != 0)
+                .count() as u32;
+            let has_preedit = slice
+                .iter()
+                .any(|a| runs[a.run].flags & Style::PREEDIT != 0);
+            let inset = if r_start == 0 { first_indent } else { 0.0 };
+            if syntax_count != pin.syntax_atoms
+                || has_preedit
+                || inset + paragraph::visible_width(slice) > width + FIT_EPSILON
+            {
+                break;
+            }
+            out.push(r_start..at);
+            r_start = at + 1;
+            continue;
+        }
+        let Some(rel) = atoms[r_start..]
+            .iter()
+            .position(|a| a.source.is_some_and(|s| s >= pin.end_source))
+        else {
+            break;
+        };
+        let mut at = r_start + rel;
+        while at > r_start && atoms[at].attached && atoms[at - 1].source.is_none() {
+            at -= 1;
+        }
+        if at <= r_start {
+            break;
+        }
+        let slice = &atoms[r_start..at];
+        if slice.iter().any(|a| matches!(a.kind, AtomKind::Newline)) {
+            break;
+        }
+        let syntax_count = slice
+            .iter()
+            .filter(|a| runs[a.run].flags & Style::SYNTAX != 0)
+            .count() as u32;
+        let has_preedit = slice
+            .iter()
+            .any(|a| runs[a.run].flags & Style::PREEDIT != 0);
+        let inset = if r_start == 0 { first_indent } else { 0.0 };
+        if syntax_count != pin.syntax_atoms
+            || has_preedit
+            || inset + paragraph::visible_width(slice) > width + FIT_EPSILON
+        {
+            break;
+        }
+        out.push(r_start..at);
+        r_start = at;
+        while r_start < atoms.len() && atoms[r_start].space {
+            r_start += 1;
+        }
+    }
+    if out.is_empty() {
+        return None;
+    }
+    if r_start < atoms.len()
+        || atoms
+            .last()
+            .is_some_and(|a| matches!(a.kind, AtomKind::Newline) && a.source.is_some())
+    {
+        let tail = &atoms[r_start..];
+        let mut tail_lines = break_lines(tail, width, 0.0);
+        if para.balance && matches!(align, Align::None | Align::Left | Align::Center) {
+            paragraph::balance(tail, width, &mut tail_lines);
+        } else if para.prose && matches!(align, Align::None | Align::Left) {
+            paragraph::optimize(tail, width, 0.0, &mut tail_lines);
+        }
+        out.extend(
+            tail_lines
+                .into_iter()
+                .map(|r| (r.start + r_start)..(r.end + r_start)),
+        );
+    }
+    Some(out)
+}
+
+impl Cx<'_, '_> {
+    /// Computes frozen upstream line breaks from the clean (unrevealed, non-preedit) `Inline`
+    /// for all lines strictly above `caret` (block-relative byte offset).
+    pub(crate) fn clean_upstream_breaks(
+        &mut self,
+        clean: &Inline,
+        width: f32,
+        para: Para,
+        caret: usize,
+    ) -> Vec<PinnedBreak> {
+        let align = match para.align {
+            Align::None => clean.align,
+            align => align,
+        };
+        let first_indent =
+            if para.first_line_indent > 0.0 && matches!(align, Align::None | Align::Left) {
+                para.first_line_indent.min((width - para.size).max(0.0))
+            } else {
+                0.0
+            };
+        let (atoms, runs, _, _) = self.atoms(clean, para, width);
+        let mut lines = break_lines(&atoms, width, first_indent);
+        if para.balance && matches!(align, Align::None | Align::Left | Align::Center) {
+            paragraph::balance(&atoms, width, &mut lines);
+        } else if para.prose && matches!(align, Align::None | Align::Left) {
+            paragraph::optimize(&atoms, width, first_indent, &mut lines);
+        }
+        if lines.len() <= 1 {
+            return Vec::new();
+        }
+        let mut pins = Vec::new();
+        for m in 0..(lines.len() - 1) {
+            let range = &lines[m];
+            let hard_nl = atoms
+                .get(range.end)
+                .filter(|a| matches!(a.kind, AtomKind::Newline));
+            let end_source = if let Some(nl) = hard_nl {
+                atoms[lines[m + 1].start..]
+                    .iter()
+                    .find_map(|a| a.source)
+                    .or_else(|| nl.source.map(|s| s.saturating_add(1)))
+            } else {
+                atoms[range.clone()].iter().rev().find_map(atom_source_end)
+            };
+            let Some(end_source) = end_source else {
+                break;
+            };
+            if caret < end_source as usize {
+                break;
+            }
+            let syntax_atoms = atoms[range.clone()]
+                .iter()
+                .filter(|a| runs[a.run].flags & Style::SYNTAX != 0)
+                .count() as u32;
+            pins.push(PinnedBreak {
+                end_source,
+                syntax_atoms,
+                hard_break: hard_nl.is_some(),
+            });
+        }
+        pins
+    }
+
+    /// Lays out `inline` while pinning clean upstream line breaks strictly above the live caret.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "internal helper mirrors flow_at with explicit upstream break pins"
+    )]
+    pub(crate) fn flow_pinned(
+        &mut self,
+        inline: &Inline,
+        x: f32,
+        y: f32,
+        width: f32,
+        para: Para,
+        pins: &[PinnedBreak],
+        out: &mut Vec<Item>,
+    ) -> Flow {
+        self.flow_at_inner(inline, x, y, width, para, pins, out)
+    }
+}
+
 impl Cx<'_, '_> {
     fn style_of(&self, style: Style, para: Para, link_url: Option<&str>) -> RunStyle {
         let code = style.has(Style::CODE);
@@ -1025,6 +1235,23 @@ impl Cx<'_, '_> {
         para: Para,
         out: &mut Vec<Item>,
     ) -> Flow {
+        self.flow_at_inner(inline, x, y, width, para, &[], out)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "internal inline layout implementation shared by flow_at and flow_pinned"
+    )]
+    fn flow_at_inner(
+        &mut self,
+        inline: &Inline,
+        x: f32,
+        y: f32,
+        width: f32,
+        para: Para,
+        pins: &[PinnedBreak],
+        out: &mut Vec<Item>,
+    ) -> Flow {
         let align = match para.align {
             Align::None => inline.align,
             align => align,
@@ -1036,12 +1263,16 @@ impl Cx<'_, '_> {
                 0.0
             };
         let (mut atoms, runs, directions, shaped_pool) = self.atoms(inline, para, width);
-        let mut lines = break_lines(&atoms, width, first_indent);
-        if para.balance && matches!(align, Align::None | Align::Left | Align::Center) {
-            paragraph::balance(&atoms, width, &mut lines);
-        } else if para.prose && matches!(align, Align::None | Align::Left) {
-            paragraph::optimize(&atoms, width, first_indent, &mut lines);
-        }
+        let lines = apply_pinned_breaks(&atoms, &runs, width, first_indent, align, para, pins)
+            .unwrap_or_else(|| {
+                let mut lines = break_lines(&atoms, width, first_indent);
+                if para.balance && matches!(align, Align::None | Align::Left | Align::Center) {
+                    paragraph::balance(&atoms, width, &mut lines);
+                } else if para.prose && matches!(align, Align::None | Align::Left) {
+                    paragraph::optimize(&atoms, width, first_indent, &mut lines);
+                }
+                lines
+            });
         // 没有文字的段落（只有记号的列表项）仍记下原文位置，可编辑的预览中光标落在该行。
         // 光标所在的空段落按原文重新生成，没有对照，取段落的起点。
         let anchor = atoms
@@ -1172,7 +1403,7 @@ impl Cx<'_, '_> {
                         &runs,
                         &mut piece.pen,
                         baseline,
-                        (top, height),
+                        (top, height, para.size),
                         inline,
                         para.keep_spaces,
                         piece.rtl,
@@ -1186,7 +1417,7 @@ impl Cx<'_, '_> {
                     &runs,
                     &mut pen,
                     baseline,
-                    (top, height),
+                    (top, height, para.size),
                     inline,
                     para.keep_spaces,
                     false,
@@ -1205,6 +1436,8 @@ impl Cx<'_, '_> {
                     color: para.color,
                     span: Some(Span {
                         line: TextLine { above, below },
+                        rise: 0.0,
+                        row_size: para.size,
                         preedit: false,
                         start: self.chars,
                         advances: Arc::from([]),
@@ -1241,7 +1474,7 @@ impl Cx<'_, '_> {
         runs: &[RunStyle],
         pen: &mut f32,
         baseline: f32,
-        (top, height): (f32, f32),
+        (top, height, row_size): (f32, f32, f32),
         inline: &Inline,
         keep_spaces: bool,
         rtl: bool,
@@ -1254,6 +1487,7 @@ impl Cx<'_, '_> {
         while i < atoms.len() {
             let run = atoms[i].run;
             let st = runs[run];
+            let canonical_row_size = row_size.max(st.size);
             let group = out.len();
             let start = *pen;
             let at = baseline - st.rise;
@@ -1272,7 +1506,15 @@ impl Cx<'_, '_> {
                 match &atom.kind {
                     AtomKind::Char(c) => {
                         if !text.text.is_empty() && text.source.is_some() != atom.source.is_some() {
-                            flush_text(out, &mut text, at, line, st, keep_spaces, revision);
+                            flush_text(
+                                out,
+                                &mut text,
+                                at,
+                                (line, canonical_row_size),
+                                st,
+                                keep_spaces,
+                                revision,
+                            );
                         }
                         if text.text.is_empty() {
                             text.x = *pen;
@@ -1313,7 +1555,15 @@ impl Cx<'_, '_> {
                         self.chars += 1;
                     }
                     AtomKind::Note { card, h } => {
-                        flush_text(out, &mut text, at, line, st, keep_spaces, revision);
+                        flush_text(
+                            out,
+                            &mut text,
+                            at,
+                            (line, canonical_row_size),
+                            st,
+                            keep_spaces,
+                            revision,
+                        );
                         let r = Rect::new(*pen, baseline - st.size * 0.35 - h / 2., atom.width, *h);
                         self.draw_note_card(card, r, st.size, out);
                         if let Some(source) = atom.source {
@@ -1324,7 +1574,15 @@ impl Cx<'_, '_> {
                         }
                     }
                     AtomKind::Remote { state, alt, h } => {
-                        flush_text(out, &mut text, at, line, st, keep_spaces, revision);
+                        flush_text(
+                            out,
+                            &mut text,
+                            at,
+                            (line, canonical_row_size),
+                            st,
+                            keep_spaces,
+                            revision,
+                        );
                         let rect =
                             Rect::new(*pen, baseline - st.size * 0.35 - h / 2., atom.width, *h);
                         out.push(Item::RemoteImage {
@@ -1347,7 +1605,15 @@ impl Cx<'_, '_> {
                         h,
                         source_len,
                     } => {
-                        flush_text(out, &mut text, at, line, st, keep_spaces, revision);
+                        flush_text(
+                            out,
+                            &mut text,
+                            at,
+                            (line, canonical_row_size),
+                            st,
+                            keep_spaces,
+                            revision,
+                        );
                         out.push(Item::Image {
                             rect: Rect::new(*pen, baseline - h, atom.width, *h),
                             path: path.clone(),
@@ -1356,7 +1622,15 @@ impl Cx<'_, '_> {
                         });
                     }
                     AtomKind::Math { b, tex } => {
-                        flush_text(out, &mut text, at, line, st, keep_spaces, revision);
+                        flush_text(
+                            out,
+                            &mut text,
+                            at,
+                            (line, canonical_row_size),
+                            st,
+                            keep_spaces,
+                            revision,
+                        );
                         let x = *pen;
                         out.extend(b.items.iter().map(|item| item.moved(x, baseline, 0)));
                         // 公式中没有可定位的字：点击公式时光标移到公式的原文处。
@@ -1391,7 +1665,15 @@ impl Cx<'_, '_> {
                         ));
                     }
                     AtomKind::Pad | AtomKind::Newline => {
-                        flush_text(out, &mut text, at, line, st, keep_spaces, revision);
+                        flush_text(
+                            out,
+                            &mut text,
+                            at,
+                            (line, canonical_row_size),
+                            st,
+                            keep_spaces,
+                            revision,
+                        );
                     }
                 }
                 if !rtl {
@@ -1399,7 +1681,15 @@ impl Cx<'_, '_> {
                 }
                 j += 1;
             }
-            flush_text(out, &mut text, at, line, st, keep_spaces, revision);
+            flush_text(
+                out,
+                &mut text,
+                at,
+                (line, canonical_row_size),
+                st,
+                keep_spaces,
+                revision,
+            );
             // 末尾的空格不算进底色、删除线和链接的范围。
             let trimmed_end = atoms[i..j]
                 .iter()
@@ -1794,7 +2084,7 @@ fn flush_text(
     out: &mut Vec<Item>,
     text: &mut Pending,
     baseline: f32,
-    line: TextLine,
+    (line, row_size): (TextLine, f32),
     st: RunStyle,
     keep_spaces: bool,
     revision: u64,
@@ -1821,6 +2111,8 @@ fn flush_text(
         color: st.color,
         span: Some(Span {
             line,
+            rise: st.rise,
+            row_size,
             preedit: st.flags & Style::PREEDIT != 0,
             start: pending.start,
             advances: pending.advances.into(),

@@ -105,7 +105,7 @@ fn solve_balanced(
     }
 }
 
-fn visible_width(row: &[Atom]) -> f32 {
+pub(super) fn visible_width(row: &[Atom]) -> f32 {
     let Some(end) = row.iter().rposition(|a| !a.space) else {
         return 0.0;
     };

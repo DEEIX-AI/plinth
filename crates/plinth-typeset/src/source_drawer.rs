@@ -429,6 +429,8 @@ impl Cx<'_, '_> {
                 color: run_color,
                 span: Some(Span {
                     line: row.line(),
+                    rise: 0.0,
+                    row_size: row.size,
                     preedit: false,
                     start: run_start,
                     advances: std::mem::take(run_adv).into(),
