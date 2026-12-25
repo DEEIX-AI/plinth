@@ -176,3 +176,47 @@ fn compact_app(name: &str) -> (App, PathBuf, usize) {
     paint(&mut app);
     (app, root, row)
 }
+
+#[test]
+fn double_clicking_empty_writing_sidebar_creates_file_in_root() {
+    let dir = sample_folder("empty-writing-sidebar-dblclick");
+    let empty = dir.join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let mut app = app_with(&empty, false);
+    app.panels.sidebar.legacy_chrome = false;
+    assert!(app.notebook_sidebar());
+    assert!(app.editor.workspace.as_ref().unwrap().rows().is_empty());
+    let root = app.editor.root().unwrap().to_path_buf();
+    paint(&mut app);
+
+    let x = app.layout.tree.x + app.layout.tree.w * 0.5;
+    let y = app.layout.tree.y + app.layout.tree.h * 0.5;
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.panels.name_input.is_none());
+
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    let input = app
+        .panels
+        .name_input
+        .as_ref()
+        .expect("double-click should open new-file input in empty writing sidebar");
+    assert_eq!(input.kind, EntryKind::File);
+    assert_eq!(input.dir, root);
+    assert_eq!(app.focus, Focus::Prompt);
+    let name = input.field.text().to_owned();
+    assert!(name.ends_with(".md"), "unexpected default name: {name}");
+
+    app.submit_name_input();
+    assert!(app.panels.name_input.is_none());
+    let created = root.join(&name);
+    assert!(created.is_file(), "expected created file at {created:?}");
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(created.as_path())
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
