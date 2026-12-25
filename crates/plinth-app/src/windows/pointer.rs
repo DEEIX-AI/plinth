@@ -1,7 +1,7 @@
 //! 查询鼠标此刻在窗口中的位置：从资源管理器拖文件进来时，系统不发鼠标移动事件。
 
 // Win32 调用；只读鼠标位置和窗口坐标，不保存句柄。
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "calls native Windows FFI")]
 
 use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;

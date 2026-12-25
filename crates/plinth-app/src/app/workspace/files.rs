@@ -17,6 +17,7 @@ use crate::system;
 mod naming;
 mod pick;
 mod picker;
+pub use picker::PickEvent;
 
 #[cfg(test)]
 pub(crate) use naming::suggested_markdown_stem;
@@ -77,10 +78,81 @@ pub(in crate::app) struct SaveBatch {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SaveMode {
+pub(in crate::app) enum SaveMode {
     Sync,
     Background,
     Recreate,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SaveReport {
+    pub(super) quiet: bool,
+    pub(super) edited: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(in crate::app) struct OpenTabOptions {
+    pub(in crate::app) preview: bool,
+    pub(in crate::app) force_new_tab: bool,
+}
+
+impl OpenTabOptions {
+    pub(in crate::app) const NEW_TAB: Self = Self {
+        preview: false,
+        force_new_tab: true,
+    };
+
+    pub(in crate::app) const fn preview(preview: bool) -> Self {
+        Self {
+            preview,
+            force_new_tab: false,
+        }
+    }
+
+    pub(in crate::app) const fn force_new_tab(force_new_tab: bool) -> Self {
+        Self {
+            preview: false,
+            force_new_tab,
+        }
+    }
+}
+
+/// Desktop-only system file dialog kinds gated behind `not(target_arch = "wasm32")`.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone)]
+pub enum DesktopPick {
+    /// Install a local theme package manifest.
+    InstallTheme,
+    /// Choose a plugin directory or ZIP archive. Updates bind to the existing package ID.
+    PluginPackage {
+        /// Existing plugin ID when updating; `None` for new installs.
+        target: Option<String>,
+        /// Choose a folder when `true`, or a ZIP file when `false`.
+        folder: bool,
+    },
+    /// Import local font faces or a font ZIP archive into the private font library.
+    ImportFonts,
+    /// Export a document to the given target format and save path.
+    Export(crate::app::export::ExportFormat, DocumentId),
+    /// Export an arbitrary Markdown file path in the tree to the given target format and save path.
+    ExportPath(crate::app::export::ExportFormat, PathBuf),
+    /// Import notes from a file, archive, or folder using the specified importer mode.
+    Import(crate::app::import::ImportFormat),
+    /// Choose a destination directory for moving selected files or folders.
+    MoveTo(Vec<PathBuf>),
+    /// Choose a directory to add to the common folders and sync list.
+    AddSyncFolder,
+    /// Choose the directory for the default file location setting.
+    DefaultFileLocation,
+    /// A native directory selection belonging to one image settings request.
+    ImageFolder(u64),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl From<DesktopPick> for Pick {
+    fn from(kind: DesktopPick) -> Self {
+        Self::Desktop(kind)
+    }
 }
 
 /// 系统文件对话框的用途。
@@ -90,50 +162,24 @@ pub enum Pick {
     Open,
     /// 只能选择目录。
     OpenFolder,
-    /// 安装主题清单所在的本机主题包。
-    #[cfg(not(target_arch = "wasm32"))]
-    InstallTheme,
-    /// 选择插件目录或 ZIP 包。更新时绑定原包 ID。
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginPackage {
-        /// 待更新的插件。新安装时为空。
-        target: Option<String>,
-        /// 选择目录，否则选择 ZIP 文件。
-        folder: bool,
-    },
-    /// 将本机字面或 ZIP 包导入应用私有字库。
-    #[cfg(not(target_arch = "wasm32"))]
-    ImportFonts,
     /// 把文档另存为，参数为要保存的文档。
     SaveAs(DocumentId),
-    /// Export a document to the given target format and save path.
-    #[cfg(not(target_arch = "wasm32"))]
-    Export(crate::app::export::ExportFormat, DocumentId),
-    /// Export an arbitrary Markdown file path in the tree to the given target format and save path.
-    #[cfg(not(target_arch = "wasm32"))]
-    ExportPath(crate::app::export::ExportFormat, PathBuf),
-    /// Import notes from a file, archive, or folder using the specified importer mode.
-    #[cfg(not(target_arch = "wasm32"))]
-    Import(crate::app::import::ImportFormat),
     /// 选择要加为附加目录的目录。
     AddFolder,
-    /// Choose a destination directory for moving selected files or folders.
+    /// Desktop-only native picker kinds.
     #[cfg(not(target_arch = "wasm32"))]
-    MoveTo(Vec<PathBuf>),
-    /// 选择要加入「常用文件夹与同步」列表的目录。
-    #[cfg(not(target_arch = "wasm32"))]
-    AddSyncFolder,
-    /// 选择「默认文件位置」设置项指向的目录。
-    #[cfg(not(target_arch = "wasm32"))]
-    DefaultFileLocation,
-    /// A native directory selection belongs to one image settings request.
-    #[cfg(not(target_arch = "wasm32"))]
-    ImageFolder(u64),
+    Desktop(DesktopPick),
     /// 在 Markdown 文档中插入图片或媒体文件。
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
+    )]
     InsertImage(DocumentId),
     /// 在 Markdown 文档中附加任意文件。
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
+    )]
     AttachFile(DocumentId),
 }
 
@@ -331,7 +377,7 @@ impl App {
 
     /// 打开文件或目录 `path`；`preview` 为真时在预览标签中打开文件（见 [`Self::preview_path`]）。
     pub(in crate::app) fn open_file(&mut self, path: &Path, preview: bool) -> bool {
-        self.open_file_with(path, preview, false)
+        self.open_file_with(path, OpenTabOptions::preview(preview))
     }
 
     /// 拖入或从系统打开文件。只有新打开的 Markdown 才默认切到预览，已有标签保留编辑模式。
@@ -340,7 +386,7 @@ impl App {
             && self
                 .open_document(&plinth_editor::canonical_path(path))
                 .is_none();
-        if self.open_file_with(path, false, force_new_tab) && preview_new {
+        if self.open_file_with(path, OpenTabOptions::force_new_tab(force_new_tab)) && preview_new {
             self.when_loaded(|app| {
                 if app.editor.active().is_some_and(|doc| {
                     doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
@@ -352,12 +398,11 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn open_file_with(
-        &mut self,
-        path: &Path,
-        preview: bool,
-        force_new_tab: bool,
-    ) -> bool {
+    pub(in crate::app) fn open_file_with(&mut self, path: &Path, options: OpenTabOptions) -> bool {
+        let OpenTabOptions {
+            preview,
+            force_new_tab,
+        } = options;
         if self.is_folder(path) {
             self.open_folder(path);
             return true;
@@ -1017,7 +1062,7 @@ impl App {
                 }
                 self.picker_touched(vec![path.clone()]);
                 self.note_links_changed(false, std::slice::from_ref(&path));
-                self.open_then_with(&path, false, new_tab, |app| {
+                self.open_then_with(&path, OpenTabOptions::force_new_tab(new_tab), |app| {
                     if app.markdown_live() {
                         app.start_live_editing();
                         app.reset_blink();
@@ -1204,7 +1249,7 @@ impl App {
     ///
     /// 不检查磁盘冲突，调用方已确认可以覆盖。
     pub(in crate::app) fn save_by_id(&mut self, id: DocumentId) {
-        self.write_document_with(id, None, false, true);
+        self.write_document_with(id, None, false, SaveMode::Background);
     }
 
     pub(in crate::app) fn recreate_deleted(&mut self, id: DocumentId) {
@@ -1360,7 +1405,7 @@ impl App {
                 .document(id)
                 .is_some_and(|doc| doc.can_attempt_auto_save())
             {
-                self.write_document_with(id, None, true, true);
+                self.write_document_with(id, None, true, SaveMode::Background);
             }
         }
     }
@@ -1401,7 +1446,7 @@ impl App {
         to: Option<PathBuf>,
         quiet: bool,
     ) -> bool {
-        self.write_document_with(id, to, quiet, false)
+        self.write_document_with(id, to, quiet, SaveMode::Sync)
     }
 
     /// 同步写入返回是否成功。仅 ⌘S 和自动保存允许后台写出，此时返回是否已受理，
@@ -1411,13 +1456,8 @@ impl App {
         id: DocumentId,
         to: Option<PathBuf>,
         quiet: bool,
-        background: bool,
+        mode: SaveMode,
     ) -> bool {
-        let mode = if background {
-            SaveMode::Background
-        } else {
-            SaveMode::Sync
-        };
         self.write_document_guarded(id, to, quiet, mode, None)
     }
 
@@ -1578,13 +1618,14 @@ impl App {
         };
         let name = doc.name().into_owned();
 
+        let report = SaveReport { quiet, edited };
         match result {
             Ok(Some(job)) => {
-                self.save_in_background(id, job, quiet, edited, lock);
+                self.save_in_background(id, job, report, lock);
                 true
             }
             Ok(None) => {
-                self.document_saved(id, &name, quiet, edited);
+                self.document_saved(id, &name, report);
                 drop(lock);
                 if saved_as {
                     if let Some(other) = other {
@@ -1617,7 +1658,8 @@ impl App {
     }
 
     /// 同步写入或后台任务确认成功后才更新历史、索引和界面。排队不算完成。
-    pub(super) fn document_saved(&mut self, id: DocumentId, name: &str, quiet: bool, edited: bool) {
+    pub(super) fn document_saved(&mut self, id: DocumentId, name: &str, report: SaveReport) {
+        let SaveReport { quiet, edited } = report;
         if self.editor.document(id).is_some_and(|doc| !doc.is_dirty()) {
             self.auto_save_watch.forget(id);
             self.record_local_history(id, quiet);

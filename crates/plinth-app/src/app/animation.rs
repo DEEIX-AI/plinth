@@ -304,6 +304,16 @@ impl App {
         }
     }
 
+    /// Returns a shared reference to the animation state for `card`.
+    pub(crate) fn card_fx_ref(&self, card: Card) -> &CardFx {
+        match card {
+            Card::Picker | Card::QuickOpen => &self.overlays.picker.card,
+            Card::Bar => &self.motion.bar_card,
+            Card::Dialog => &self.motion.dialog_card,
+            Card::Alert => &self.motion.alert_card,
+        }
+    }
+
     /// 创建一段时长为 `duration` 的动画时钟，并按窗口所在显示器更新帧间隔 `frame_interval`。
     ///
     /// 没有窗口，或动态效果已关闭（见 [`App::animations_on`]）时返回 `None`，调用方应直接跳到
@@ -416,7 +426,7 @@ impl App {
         self.motion.dialog_card.settle();
         self.motion.alert_card.settle();
         if self.settings.motion.is_none() {
-            self.settings.cache = None;
+            self.settings.snapshots.invalidate_motion();
             if settings_closing && let Some(renderer) = &mut self.frame.renderer {
                 renderer.clear_preview_fonts();
             }

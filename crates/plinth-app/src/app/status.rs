@@ -304,11 +304,7 @@ impl App {
     /// 更新鼠标是否位于悬浮状态栏胶囊内；配合自动淡出在悬停时清晰显示。
     pub(in crate::app) fn update_status_floating_hover(&mut self, x: f32, y: f32) {
         let hovered = self.status_bar_mode() == StatusBarMode::Floating
-            && self
-                .hits
-                .status_capsules
-                .iter()
-                .any(|capsule| capsule.contains(x, y));
+            && self.hits.status.at(x, y).is_some();
         if hovered == self.status.floating_hover {
             return;
         }

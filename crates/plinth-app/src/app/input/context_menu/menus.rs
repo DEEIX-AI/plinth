@@ -85,15 +85,38 @@ pub fn line_ending_menu(current: LineEnding, editable: bool) -> Vec<MenuEntry> {
 /// 返回状态栏只读菜单的菜单项。
 ///
 /// `own` 表示文档自身已设为只读；`all` 表示窗口的全部文档已设为只读，此时文档自身的一项禁用。
-pub fn read_only_menu(own: bool, all: bool) -> Vec<MenuEntry> {
+/// 只读菜单所需的状态。
+#[derive(Debug, Clone, Copy)]
+pub struct ReadOnlyMenuState {
+    /// 当前文档自身是否锁定为只读。
+    pub own: bool,
+    /// 全局是否已开启全部只读。
+    pub all: bool,
+}
+
+pub fn read_only_menu(state: ReadOnlyMenuState) -> Vec<MenuEntry> {
+    let ReadOnlyMenuState { own, all } = state;
     vec![
         MenuEntry::Item(MenuCommand::ReadOnly(!own), !all),
         MenuEntry::Item(MenuCommand::ReadOnlyAll(!all), true),
     ]
 }
 
-/// 返回「快捷键」页中一行的菜单项：`has_keys` 表示命令现在有快捷键，`customized` 表示改过。
-pub fn shortcut_menu(has_keys: bool, customized: bool) -> Vec<MenuEntry> {
+/// 快捷键行菜单所需的状态。
+#[derive(Debug, Clone, Copy)]
+pub struct ShortcutMenuState {
+    /// 该命令当前是否绑定了快捷键。
+    pub has_keys: bool,
+    /// 该命令的快捷键是否经过自定义修改。
+    pub customized: bool,
+}
+
+/// 返回「快捷键」页中一行的菜单项。
+pub fn shortcut_menu(state: ShortcutMenuState) -> Vec<MenuEntry> {
+    let ShortcutMenuState {
+        has_keys,
+        customized,
+    } = state;
     vec![
         MenuEntry::Item(MenuCommand::ShortcutChange, true),
         MenuEntry::Item(MenuCommand::ShortcutRemove, has_keys),
@@ -197,15 +220,35 @@ pub fn tree_selection_menu(files: usize) -> Vec<MenuEntry> {
 ///
 /// `has_path` 表示该文档有路径，`in_workspace` 表示该文档在已打开的目录内，`any_saved`
 /// 表示是否有没有未保存修改的标签。
-pub fn tab_menu(
-    (first, last): (usize, usize),
-    selected: usize,
-    count: usize,
-    has_path: bool,
-    in_workspace: bool,
-    any_saved: bool,
-    pinned: bool,
-) -> Vec<MenuEntry> {
+/// 标签右键菜单所需的上下文状态。
+#[derive(Debug, Clone, Copy)]
+pub struct TabMenuState {
+    /// 选中标签覆盖的起止下标（闭区间）。
+    pub span: (usize, usize),
+    /// 当前选中的标签数量。
+    pub selected: usize,
+    /// 当前窗格的总标签数。
+    pub count: usize,
+    /// 目标标签是否对应磁盘路径。
+    pub has_path: bool,
+    /// 目标标签是否位于当前工作区内。
+    pub in_workspace: bool,
+    /// 是否存在可关闭的已保存未固定标签。
+    pub any_saved: bool,
+    /// 目标标签是否已固定。
+    pub pinned: bool,
+}
+
+pub fn tab_menu(state: TabMenuState) -> Vec<MenuEntry> {
+    let TabMenuState {
+        span: (first, last),
+        selected,
+        count,
+        has_path,
+        in_workspace,
+        any_saved,
+        pinned,
+    } = state;
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
@@ -233,14 +276,24 @@ pub fn tab_menu(
     ]
 }
 
+/// 全局搜索结果行的类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchResultRowKind {
+    /// 文件标题行。
+    File,
+    /// 单个匹配行。
+    Match,
+}
+
 /// 返回全局搜索结果里一行的菜单项：打开；文件行是复制路径、复制相对路径、在文件树中显示，
 /// 匹配行是复制这一行的文字；最后是替换（`replace`：替换输入展开着）和从结果中移除。
 ///
-/// `file` 表示右键点着的是文件行。结果都来自打开的目录，因此相对路径、在文件树中显示总是可用。
-pub fn search_result_menu(file: bool, replace: bool) -> Vec<MenuEntry> {
+/// 结果都来自打开的目录，因此相对路径、在文件树中显示总是可用。
+pub fn search_result_menu(kind: SearchResultRowKind, replace: bool) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
+    let file = kind == SearchResultRowKind::File;
     let mut menu = vec![Item(OpenFiles, true), Separator];
     if file {
         menu.extend([
@@ -260,13 +313,26 @@ pub fn search_result_menu(file: bool, replace: bool) -> Vec<MenuEntry> {
     menu
 }
 
+/// 编辑区右键菜单所需的状态。
+#[derive(Debug, Clone, Copy)]
+pub struct EditorMenuState {
+    /// 当前文档是否可编辑。
+    pub editable: bool,
+    /// 光标所在行是否已加书签。
+    pub bookmarked: bool,
+}
+
 /// 返回编辑区菜单的菜单项：转到定义、查找引用，添加/删除书签、列出书签，格式化（有选区时多一项
 /// 「格式化选中部分」）、修复问题，最后是剪切、复制、粘贴。
 ///
-/// `bookmarked` 决定「添加书签」「删除书签」哪个可用。没有选区时剪切、复制作用于光标所在的整行，
-/// 与 `⌘X`、`⌘C` 相同；只读的文件不能格式化、剪切、粘贴。格式化和修复总是可以点击，无法执行时
-/// 点击后说明原因。「粘贴」不检查剪贴板里有没有文字：弹出菜单不应读取其他应用复制的内容。
-pub fn editor_menu(editable: bool, _selected: bool, bookmarked: bool) -> Vec<MenuEntry> {
+/// 没有选区时剪切、复制作用于光标所在的整行，与 `⌘X`、`⌘C` 相同；只读的文件不能格式化、
+/// 剪切、粘贴。格式化和修复总是可以点击，无法执行时点击后说明原因。「粘贴」不检查剪贴板里
+/// 有没有文字：弹出菜单不应读取其他应用复制的内容。
+pub fn editor_menu(state: EditorMenuState) -> Vec<MenuEntry> {
+    let EditorMenuState {
+        editable,
+        bookmarked,
+    } = state;
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
@@ -282,18 +348,45 @@ pub fn editor_menu(editable: bool, _selected: bool, bookmarked: bool) -> Vec<Men
     ]
 }
 
-/// 返回终端里的菜单项：右键点在命令块上时（`block`：报了命令行，能不能重新运行）先是复制命令、
-/// 复制输出、重新运行；然后复制（有选区时）、粘贴（程序还在运行时）、全选，查找、清屏，最大化
-/// 面板，新建、关闭终端。
-pub fn terminal_menu(selected: bool, running: bool, block: Option<(bool, bool)>) -> Vec<MenuEntry> {
+/// 终端命令块右键菜单能力。
+#[derive(Debug, Clone, Copy)]
+pub struct TerminalBlockMenu {
+    /// 命令块是否包含可复制的命令文本。
+    pub has_command: bool,
+    /// 命令块是否支持重新运行。
+    pub can_rerun: bool,
+}
+
+/// 终端右键菜单所需的状态。
+#[derive(Debug, Clone, Copy)]
+pub struct TerminalMenuState {
+    /// 终端中是否有选区。
+    pub selected: bool,
+    /// 终端进程是否仍在运行。
+    pub running: bool,
+    /// 右键命中的命令块能力（未点中命令块时为 `None`）。
+    pub block: Option<TerminalBlockMenu>,
+}
+
+/// 返回终端里的菜单项：右键点在命令块上时先是复制命令、复制输出、重新运行；然后复制（有选区时）、
+/// 粘贴（程序还在运行时）、全选，查找、清屏，最大化面板，新建、关闭终端。
+pub fn terminal_menu(state: TerminalMenuState) -> Vec<MenuEntry> {
+    let TerminalMenuState {
+        selected,
+        running,
+        block,
+    } = state;
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
     let mut menu = match block {
-        Some((text, rerun)) => vec![
-            Item(CopyCommand, text),
+        Some(TerminalBlockMenu {
+            has_command,
+            can_rerun,
+        }) => vec![
+            Item(CopyCommand, has_command),
             Item(CopyOutput, true),
-            Item(Rerun, rerun),
+            Item(Rerun, can_rerun),
             Separator,
         ],
         None => Vec::new(),

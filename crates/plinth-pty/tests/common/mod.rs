@@ -1,6 +1,9 @@
 //! 端到端测试共用的主程序一端：启动真正的 `plinth-pty`，收发消息，按帧还原屏幕。
 
-#![allow(dead_code)] // 各个测试文件只用到这里的一部分。
+#![allow(
+    dead_code,
+    reason = "shared integration test helpers used selectively by test files"
+)] // 各个测试文件只用到这里的一部分。
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;

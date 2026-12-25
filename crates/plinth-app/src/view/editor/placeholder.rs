@@ -3,37 +3,43 @@
 use plinth_i18n::t;
 
 use super::*;
+use crate::app::OverlayHover;
 
 /// 绘制编辑区不显示文本时的说明页：正中是描边的文档图标、一句原因和可用的操作按钮。
 ///
 /// 第一个按钮是主要操作，可以没有按钮；编辑区高度不足 200 逻辑像素时不绘制图标。
 pub(super) fn draw_placeholder(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     message: String,
     actions: &[(PlaceholderAction, &str)],
-) {
-    draw_page(app, frame, &message, &message, actions, None);
+) -> plinth_cpui::HitMap<PlaceholderAction> {
+    draw_page(app, frame, &message, &message, actions, None)
 }
 
 /// 绘制正在读取的说明页：文件名 `name`、读了百分之几，下面是读了 `fraction`（0 到 1）的进度条。
-pub(super) fn draw_reading(app: &mut App, frame: &mut Frame<'_>, name: &str, fraction: f32) {
+pub(super) fn draw_reading(
+    app: &App,
+    frame: &mut Frame<'_>,
+    name: &str,
+    fraction: f32,
+) -> plinth_cpui::HitMap<PlaceholderAction> {
     let percent = (fraction * 100.0) as u32;
     let message = t!("editor-reading-progress", name = name, percent = percent);
     // 按 100% 时的宽度居中，百分数变化时文字不左右移动。
     let widest = t!("editor-reading-progress", name = name, percent = 100);
-    draw_page(app, frame, &message, &widest, &[], Some(fraction));
+    draw_page(app, frame, &message, &widest, &[], Some(fraction))
 }
 
 /// 说明页的布局：`anchor` 是决定原因居中位置的文字，`bar` 是进度条读了多少。
 fn draw_page(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     message: &str,
     anchor: &str,
     actions: &[(PlaceholderAction, &str)],
     bar: Option<f32>,
-) {
+) -> plinth_cpui::HitMap<PlaceholderAction> {
     // 图标、原因与按钮的尺寸及间距（逻辑像素）。
     const ICON: (f32, f32) = (30.0, 38.0);
     const MESSAGE_H: f32 = 20.0;
@@ -101,7 +107,7 @@ fn draw_page(
         .collect();
     let row_w = widths.iter().sum::<f32>() + GAP * widths.len().saturating_sub(1) as f32;
     let mut x = (cx - row_w / 2.0).round();
-    let mut hits = Vec::with_capacity(actions.len());
+    let mut hits = plinth_cpui::HitMap::new();
 
     for (i, (&(action, label), w)) in actions.iter().zip(widths).enumerate() {
         let rect = Rect::new(x, y, w.round(), BUTTON_H);
@@ -110,7 +116,11 @@ fn draw_page(
         } else {
             &p.controls().secondary
         };
-        let pair = states.resolve(true, app.pointer.hover == Hover::Placeholder(action), false);
+        let pair = states.resolve(
+            true,
+            app.pointer.hover == Hover::Overlay(OverlayHover::Placeholder(action)),
+            false,
+        );
         frame.rect_clipped(rect, pair.background, RADIUS_ROW, editor);
         ui_text_small(
             frame,
@@ -121,11 +131,11 @@ fn draw_page(
             pair.foreground,
             editor,
         );
-        hits.push((rect, action));
+        hits.push(rect, action);
         x = rect.right() + GAP;
     }
 
-    app.hits.placeholder = hits;
+    hits
 }
 
 /// 绘制打开了目录但没有标签时的欢迎页：几条常用操作，前面是图标，快捷键放在圆角键帽里。

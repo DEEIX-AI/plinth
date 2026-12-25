@@ -141,7 +141,7 @@ impl App {
         !cfg!(target_os = "macos") || self.config.quit_on_last_window_close == Some(true)
     }
 
-    /// 开了关闭前确认时弹出确认框并返回真，确认后由 [`UserEvent::CloseConfirmed`] 继续
+    /// 开了关闭前确认时弹出确认框并返回真，确认后由 [`ShellEvent::CloseConfirmed`] 继续
     /// `request`；没开、窗口已隐藏时返回假。
     fn ask_before_close(&mut self, request: CloseRequest) -> bool {
         if self.closing.confirming.is_some() {
@@ -162,7 +162,20 @@ impl App {
             AlertButton::cancel(t!("common-cancel")),
         ];
         let asked = Some((t!("common-dont-ask"), false));
-        let done = |i, never| Some(UserEvent::CloseConfirmed(i == 0, never));
+        let done = |i, never| {
+            let decision = if i == 0 {
+                ConfirmDecision::Confirm
+            } else {
+                ConfirmDecision::Cancel
+            };
+            Some(
+                ShellEvent::CloseConfirmed {
+                    decision,
+                    ask: AskAgain::from_dont_ask(never),
+                }
+                .into(),
+            )
+        };
         if self.show_alert(message, "", buttons, asked, done) {
             self.closing.confirming = Some(request);
         }
@@ -170,7 +183,9 @@ impl App {
     }
 
     /// 关闭前确认的结果：确认时继续退出或关闭窗口；勾选「不再询问」并确认时关闭关闭前确认设置。
-    pub(in crate::app) fn close_confirmed(&mut self, ok: bool, never_ask: bool) {
+    pub(in crate::app) fn close_confirmed(&mut self, decision: ConfirmDecision, ask: AskAgain) {
+        let ok = decision.confirmed();
+        let never_ask = ask.suppress_future();
         let request = self.closing.confirming.take();
         if ok && never_ask {
             self.config.confirm_close = Some(false);
@@ -374,7 +389,9 @@ impl App {
             },
         ];
         let shown = self.show_alert(&message, &detail, buttons, None, move |index, _| {
-            Some(UserEvent::SaveChoice(SaveChoice::from_index(index)))
+            Some(UserEvent::Disk(crate::app::DiskEvent::SaveChoice(
+                SaveChoice::from_index(index),
+            )))
         });
         // 窗口上已有其他面板，提示框没有弹出：放弃这次询问，不关闭任何内容。
         if !shown {

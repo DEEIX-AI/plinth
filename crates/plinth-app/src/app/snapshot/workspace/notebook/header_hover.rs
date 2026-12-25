@@ -44,9 +44,20 @@ fn expanded_history() -> App {
     hover(&mut app, 420.0, 200.0);
     let left = app.layout.sidebar_button.x;
     hover(&mut app, left + 8.0, 20.0);
-    let forward = app.hits.workspace_history[1];
+    let forward = app
+        .hits
+        .top_bar
+        .rect_of(&crate::app::hits::TopBarHit::History(
+            crate::app::HistoryStep::Forward,
+        ))
+        .unwrap();
     hover(&mut app, forward.x + forward.w * 0.5, 20.0);
-    assert_eq!(app.pointer.hover, Hover::WorkspaceHistory(true));
+    assert_eq!(
+        app.pointer.hover,
+        Hover::Chrome(ChromeHover::WorkspaceHistory(
+            crate::app::HistoryStep::Forward
+        ))
+    );
 
     app
 }
@@ -54,9 +65,62 @@ fn expanded_history() -> App {
 #[test]
 fn new_tab_remains_reachable_when_history_buttons_retract() {
     let mut app = expanded_history();
-    follow_and_click(&mut app, Hover::NewTab, |app| app.tabs.new_tab);
+    follow_and_click(&mut app, Hover::Chrome(ChromeHover::NewTab), |app| {
+        app.tabs.new_tab
+    });
     assert_eq!(app.editor.tab_count(), 2);
     assert!(app.new_tab_shown());
+}
+
+#[test]
+fn top_bar_history_hitmap_tracks_state_and_visibility() {
+    use crate::app::{HistoryStep, hits::TopBarHit};
+
+    // 禁用态（单文件）仍记录两个按钮，供 tooltip 与窗口客户区使用
+    let (mut app, root) = note_app("history-hitmap-state");
+    app.open_path(&root.join("薄荷.md"));
+    paint(&mut app);
+    let back = app
+        .hits
+        .top_bar
+        .rect_of(&TopBarHit::History(HistoryStep::Back))
+        .unwrap();
+    let fwd = app
+        .hits
+        .top_bar
+        .rect_of(&TopBarHit::History(HistoryStep::Forward))
+        .unwrap();
+    assert!(back.right() <= fwd.x);
+
+    // 启用态（切换第二个文件后可后退）
+    app.open_file_with(
+        &root.join("青柠.md"),
+        crate::app::workspace::OpenTabOptions::NEW_TAB,
+    );
+    app.track_navigation();
+    paint(&mut app);
+    assert!(app.can_step_workspace_path(HistoryStep::Back));
+    let back = app
+        .hits
+        .top_bar
+        .rect_of(&TopBarHit::History(HistoryStep::Back))
+        .unwrap();
+    let back_center = (back.x + back.w * 0.5, back.y + back.h * 0.5);
+    assert_eq!(
+        app.hover_at(back_center.0, back_center.1),
+        Hover::Chrome(ChromeHover::WorkspaceHistory(HistoryStep::Back))
+    );
+    click(&mut app, back_center);
+    assert_eq!(app.editor.active().unwrap().name(), "薄荷.md");
+    assert!(app.can_step_workspace_path(HistoryStep::Forward));
+
+    // 当顶栏处于收起态且无二级导航条时，命中表应为空
+    app.set_sidebar(false);
+    app.config.ui_tab_style = Some(TabStyle::Joined);
+    hover(&mut app, 420.0, 200.0);
+    if app.layout.view_header.h <= 0.0 && app.closed_header_tools_share() < 0.05 {
+        assert!(app.hits.top_bar.is_empty());
+    }
 }
 
 fn json_source() -> App {
@@ -89,9 +153,11 @@ fn preview_source(name: &str) -> App {
 #[test]
 fn split_preview_remains_reachable_after_terminal_reveal() {
     let mut app = json_source();
-    follow_and_click(&mut app, Hover::Preview(PreviewMode::Split), |app| {
-        crate::layout::preview_segments(app.layout.preview)[1]
-    });
+    follow_and_click(
+        &mut app,
+        Hover::Chrome(ChromeHover::Preview(PreviewMode::Split)),
+        |app| crate::layout::preview_segments(app.layout.preview)[1],
+    );
     assert_eq!(
         app.editor.active().unwrap().preview_mode(),
         PreviewMode::Split
@@ -138,7 +204,11 @@ fn clipped_tab_body(app: &App) -> Rect {
 fn clipped_tab_remains_reachable_after_sidebar_reveal() {
     for style in [TabStyle::Joined, TabStyle::Pill] {
         let mut app = clipped_tab(style);
-        follow_and_click(&mut app, Hover::Tab(1, false), clipped_tab_body);
+        follow_and_click(
+            &mut app,
+            Hover::Chrome(ChromeHover::Tab(1, false)),
+            clipped_tab_body,
+        );
         assert_eq!(app.editor.active, Some(1));
         assert!(app.layout.sidebar_button.w > 0.0);
         hover(&mut app, 420.0, 200.0);
@@ -162,14 +232,18 @@ fn clipped_close_button_remains_reachable_with_terminal_enabled() {
     // 将关闭按钮的右半边滚出可见区域。
     app.tabs.scroll -= app.tabs.view.right() - (last.close.x + last.close.w * 0.5);
     paint_once(&mut app);
-    follow_and_click(&mut app, Hover::Tab(last.index, true), |app| {
-        app.hits
-            .tabs
-            .iter()
-            .find(|h| h.index == last.index)
-            .map(|h| h.close.intersect(app.tabs.view))
-            .unwrap_or_default()
-    });
+    follow_and_click(
+        &mut app,
+        Hover::Chrome(ChromeHover::Tab(last.index, true)),
+        |app| {
+            app.hits
+                .tabs
+                .iter()
+                .find(|h| h.index == last.index)
+                .map(|h| h.close.intersect(app.tabs.view))
+                .unwrap_or_default()
+        },
+    );
     assert!(app.editor.document(id).is_none());
     assert_eq!(app.editor.tab_count(), count - 1);
 }
@@ -190,7 +264,7 @@ fn transition_at(app: &mut App, point: (f32, f32), target: Hover, ms: u64) {
 fn stationary_click_creates_tab_during_history_retraction() {
     let mut app = expanded_history();
     let plus = app.tabs.new_tab;
-    let point = mid_transition(&mut app, plus, Hover::NewTab, 132);
+    let point = mid_transition(&mut app, plus, Hover::Chrome(ChromeHover::NewTab), 132);
     assert!(app.motion.module_fx.closed_header_tools.moving());
     assert!(!app.tabs.new_tab.contains(point.0, point.1));
     assert!(app.shell_hovered(app.tabs.new_tab, app.layout.top_bar));
@@ -203,7 +277,12 @@ fn stationary_click_creates_tab_during_history_retraction() {
 fn stationary_click_selects_split_during_terminal_reveal() {
     let mut app = json_source();
     let split = crate::layout::preview_segments(app.layout.preview)[1];
-    let point = mid_transition(&mut app, split, Hover::Preview(PreviewMode::Split), 104);
+    let point = mid_transition(
+        &mut app,
+        split,
+        Hover::Chrome(ChromeHover::Preview(PreviewMode::Split)),
+        104,
+    );
     assert!(app.motion.module_fx.terminal_hover.moving());
     let [_, split, preview] = crate::layout::preview_segments(app.layout.preview);
     assert!(preview.contains(point.0, point.1));
@@ -221,7 +300,12 @@ fn stationary_click_selects_clipped_tab_during_sidebar_reveal() {
     for style in [TabStyle::Joined, TabStyle::Pill] {
         let mut app = clipped_tab(style);
         let tab = clipped_tab_body(&app);
-        let point = mid_transition(&mut app, tab, Hover::Tab(1, false), 110);
+        let point = mid_transition(
+            &mut app,
+            tab,
+            Hover::Chrome(ChromeHover::Tab(1, false)),
+            110,
+        );
         assert!(app.motion.module_fx.closed_header_tools.moving());
         assert!(app.layout.sidebar_button.contains(point.0, point.1));
         assert!(!app.shell_hovered(app.layout.sidebar_button, app.layout.window));
@@ -236,10 +320,18 @@ fn stationary_click_selects_clipped_tab_during_sidebar_reveal() {
 fn moving_to_another_segment_during_reveal_selects_it() {
     let mut app = json_source();
     let split = crate::layout::preview_segments(app.layout.preview)[1];
-    let point = mid_transition(&mut app, split, Hover::Preview(PreviewMode::Split), 104);
+    let point = mid_transition(
+        &mut app,
+        split,
+        Hover::Chrome(ChromeHover::Preview(PreviewMode::Split)),
+        104,
+    );
     // 主动移向右侧的预览段，再回到原落点，不能恢复原先的分栏命中。
     app.on_mouse_move(point.0 + 8.0, point.1);
-    assert_eq!(app.pointer.hover, Hover::Preview(PreviewMode::Preview));
+    assert_eq!(
+        app.pointer.hover,
+        Hover::Chrome(ChromeHover::Preview(PreviewMode::Preview))
+    );
     click(&mut app, point);
     assert_eq!(
         app.editor.active().unwrap().preview_mode(),
@@ -251,9 +343,17 @@ fn moving_to_another_segment_during_reveal_selects_it() {
 fn finished_reveal_uses_current_button_at_rest() {
     let mut app = json_source();
     let split = crate::layout::preview_segments(app.layout.preview)[1];
-    let point = mid_transition(&mut app, split, Hover::Preview(PreviewMode::Split), 200);
+    let point = mid_transition(
+        &mut app,
+        split,
+        Hover::Chrome(ChromeHover::Preview(PreviewMode::Split)),
+        200,
+    );
     assert!(!app.motion.module_fx.terminal_hover.moving());
-    assert_eq!(app.pointer.hover, Hover::Preview(PreviewMode::Preview));
+    assert_eq!(
+        app.pointer.hover,
+        Hover::Chrome(ChromeHover::Preview(PreviewMode::Preview))
+    );
     click(&mut app, point);
     assert_eq!(
         app.editor.active().unwrap().preview_mode(),
@@ -265,7 +365,12 @@ fn finished_reveal_uses_current_button_at_rest() {
 fn following_a_tab_during_reveal_then_clicking_the_sidebar_uses_current_hits() {
     let mut app = clipped_tab(TabStyle::Pill);
     let tab = clipped_tab_body(&app);
-    let point = mid_transition(&mut app, tab, Hover::Tab(1, false), 110);
+    let point = mid_transition(
+        &mut app,
+        tab,
+        Hover::Chrome(ChromeHover::Tab(1, false)),
+        110,
+    );
     let shifted = clipped_tab_body(&app);
     click(&mut app, (shifted.x + shifted.w * 0.5, point.1));
     assert_eq!(app.editor.active, Some(1));
@@ -283,7 +388,10 @@ fn crossing_the_gap_before_new_tab_still_preserves_the_click() {
     // 从前进按钮移向加号时，先越过导航热区。下一帧重绘前加号仍在原位。
     app.on_mouse_move(plus.x - 6.0, point.1);
     assert!(app.motion.module_fx.closed_header_tools.moving());
-    assert_eq!(app.hover_at(point.0, point.1), Hover::NewTab);
+    assert_eq!(
+        app.hover_at(point.0, point.1),
+        Hover::Chrome(ChromeHover::NewTab)
+    );
     hover(&mut app, point.0, point.1);
     assert!(!app.tabs.new_tab.contains(point.0, point.1));
     click(&mut app, (point.0 + 1.0, point.1));
@@ -321,7 +429,10 @@ fn preview_buttons_are_square_and_select_their_own_mode() {
         assert_eq!(rect.w, rect.h);
         assert_eq!(center(rect).1, center(group).1);
         for x in [rect.x + 0.5, rect.right() - 0.5] {
-            assert_eq!(app.hover_at(x, center(rect).1), Hover::Preview(mode));
+            assert_eq!(
+                app.hover_at(x, center(rect).1),
+                Hover::Chrome(ChromeHover::Preview(mode))
+            );
         }
     }
     for (index, name) in [(1, "split"), (2, "preview"), (0, "source")] {
@@ -351,9 +462,12 @@ fn preview_segment_edges_keep_terminal_expanded_when_followed() {
             hover(&mut app, x, y);
             let edge = segment(&app).x + 0.5;
             assert!(edge < x && app.layout.terminal_button.w > 0.0);
-            assert_eq!(app.hover_at(edge, y), Hover::Preview(mode));
+            assert_eq!(
+                app.hover_at(edge, y),
+                Hover::Chrome(ChromeHover::Preview(mode))
+            );
             hover(&mut app, edge, y);
-            assert_eq!(app.pointer.hover, Hover::Preview(mode));
+            assert_eq!(app.pointer.hover, Hover::Chrome(ChromeHover::Preview(mode)));
             assert!(app.layout.terminal_button.w > 0.0);
             hover(&mut app, 420.0, 200.0);
             assert_eq!(app.layout.terminal_button.w, 0.0);
@@ -381,9 +495,12 @@ fn clipped_close_right_edge_stays_reachable() {
         hover(&mut app, x, y);
         let edge = close_rect(&app).right() + 1.0;
         assert!(app.layout.sidebar_button.w > 0.0);
-        assert_eq!(app.hover_at(edge, y), Hover::Tab(1, true));
+        assert_eq!(
+            app.hover_at(edge, y),
+            Hover::Chrome(ChromeHover::Tab(1, true))
+        );
         hover(&mut app, edge, y);
-        assert_eq!(app.pointer.hover, Hover::Tab(1, true));
+        assert_eq!(app.pointer.hover, Hover::Chrome(ChromeHover::Tab(1, true)));
         click(&mut app, (edge, y));
         assert!(app.editor.document(id).is_none());
     }
@@ -395,9 +512,14 @@ fn close_press_survives_sidebar_reveal_until_release() {
         let mut app = left_close(style);
         let id = app.editor.documents[1].id;
         let rect = close_rect(&app);
-        let pt = mid_transition(&mut app, rect, Hover::Tab(1, true), 103);
+        let pt = mid_transition(
+            &mut app,
+            rect,
+            Hover::Chrome(ChromeHover::Tab(1, true)),
+            103,
+        );
         assert!(app.layout.sidebar_button.contains(pt.0, pt.1));
-        assert_eq!(app.pointer.hover, Hover::Tab(1, true));
+        assert_eq!(app.pointer.hover, Hover::Chrome(ChromeHover::Tab(1, true)));
         app.on_mouse_down(MouseButton::Left);
         // 按下时仍在动画中，松开时已完成让位。
         app.motion.module_fx.test_elapsed = None;
@@ -416,7 +538,12 @@ fn moving_away_after_pressing_close_cancels_the_click() {
     let mut app = left_close(TabStyle::Pill);
     let id = app.editor.documents[1].id;
     let rect = close_rect(&app);
-    mid_transition(&mut app, rect, Hover::Tab(1, true), 103);
+    mid_transition(
+        &mut app,
+        rect,
+        Hover::Chrome(ChromeHover::Tab(1, true)),
+        103,
+    );
     app.on_mouse_down(MouseButton::Left);
     assert_eq!(app.pointer.close_pressed, Some(id));
     app.on_mouse_move(420.0, 200.0);
@@ -441,11 +568,16 @@ fn both_ends_of_preview_group_keep_their_action_during_reveal() {
             paint_once(&mut app);
         }
         let rect = crate::layout::preview_segments(app.layout.preview)[index];
-        let pt = mid_transition(&mut app, rect, Hover::Preview(mode), 105);
+        let pt = mid_transition(
+            &mut app,
+            rect,
+            Hover::Chrome(ChromeHover::Preview(mode)),
+            105,
+        );
         let shifted = crate::layout::preview_segments(app.layout.preview)[index];
         assert!(!shifted.contains(pt.0, pt.1));
         assert!(app.shell_hovered(shifted, app.layout.top_bar));
-        assert_eq!(app.pointer.hover, Hover::Preview(mode));
+        assert_eq!(app.pointer.hover, Hover::Chrome(ChromeHover::Preview(mode)));
         click(&mut app, pt);
         assert_eq!(app.editor.active().unwrap().preview_mode(), mode);
         assert!(!app.terminal.open);
@@ -465,11 +597,11 @@ fn stationary_click_on_more_and_long_title_plus_during_terminal_reveal() {
         app.config.terminal_enabled = Some(true);
         hover(&mut app, 420.0, 200.0);
         let (rect, target) = if plus {
-            (app.tabs.new_tab, Hover::NewTab)
+            (app.tabs.new_tab, Hover::Chrome(ChromeHover::NewTab))
         } else {
             (
                 app.layout.doc_actions,
-                Hover::DocAction(DocActionButton::More),
+                Hover::Chrome(ChromeHover::DocAction(DocActionButton::More)),
             )
         };
         let pt = mid_transition(&mut app, rect, target, 106);
@@ -496,9 +628,9 @@ fn overflowing_plus_and_list_keep_distinct_targets_during_reveal() {
         app.window.controls = false;
         hover(&mut app, 420.0, 200.0);
         let (rect, target) = if list {
-            (app.tabs.list.unwrap(), Hover::TabList)
+            (app.tabs.list.unwrap(), Hover::Chrome(ChromeHover::TabList))
         } else {
-            (app.tabs.new_tab, Hover::NewTab)
+            (app.tabs.new_tab, Hover::Chrome(ChromeHover::NewTab))
         };
         let pt = if edge {
             (rect.right() - 0.5, rect.y + rect.h * 0.5)

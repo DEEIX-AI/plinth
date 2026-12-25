@@ -1,131 +1,97 @@
-<h1 align="center">
+<div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/brand/plinth-on-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="./.github/assets/brand/plinth-on-light.svg" />
-    <img src="./.github/assets/brand/plinth.svg" alt="Plinth" width="288" />
+    <img src="./.github/assets/brand/plinth.svg" alt="Plinth" width="240" />
   </picture>
-</h1>
 
-<p align="center">
-  <b>A local-first Markdown editor for macOS, Windows and Linux, built in Rust.</b><br />
-  Write on the typeset page or switch to source at any time. Your notes stay in the folder you choose as ordinary <code>.md</code> files.
-</p>
+  <p><b>A native, local-first Markdown editor built in Rust.</b></p>
 
-<p align="center">
-  English · <a href="./docs/zh-CN/README.md">简体中文</a>
-</p>
+  <p>
+    English ·
+    <a href="./docs/zh-CN/README.md">简体中文</a> ·
+    <a href="./docs/zh-TW/README.md">繁體中文</a> ·
+    <a href="./docs/ja/README.md">日本語</a> ·
+    <a href="./docs/ko/README.md">한국어</a>
+  </p>
 
-<p align="center">
-  <a href="https://plinthwrite.com">Website</a> ·
-  <a href="https://docs.plinthwrite.com/docs">Docs</a> ·
-  <a href="https://github.com/DEEIX-AI/plinth/releases/latest">Releases</a> ·
-  <a href="https://x.com/Loosand12345">X</a> ·
-  <a href="mailto:contact@plinthwrite.com">Contact</a>
-</p>
+  <p>
+    <a href="https://plinthwrite.com">Website</a> ·
+    <a href="https://docs.plinthwrite.com/docs">Docs</a> ·
+    <a href="https://github.com/DEEIX-AI/plinth/releases/latest">Download</a> ·
+    <a href="https://x.com/Loosand12345">X</a> ·
+    <a href="mailto:contact@plinthwrite.com">Contact</a>
+  </p>
 
-<p align="center">
-  <a href="https://github.com/DEEIX-AI/plinth/releases/latest"><img src="./.github/assets/download-en.svg" alt="Download Plinth" width="208" /></a>
-</p>
-
-<p align="center">
-  <a href="./LICENSE"><img alt="GPL-3.0-or-later" src="https://img.shields.io/badge/License-GPL--3.0--or--later-415CFE" /></a>
-  <img alt="Native rendering" src="https://img.shields.io/badge/Rust-Native-b7410e" />
-  <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Linux%20%7C%20Windows-555" />
-</p>
-
-<p align="center">
-  <a href="#why-plinth">Why Plinth</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#performance">Performance</a> ·
-  <a href="#get-started">Get Started</a> ·
-  <a href="#license--attribution">License</a>
-</p>
+  <p>
+    <a href="./LICENSE"><img alt="GPL-3.0-or-later" src="https://img.shields.io/badge/License-GPL--3.0--or--later-415CFE?style=flat-square" /></a>
+    <img alt="Rust Native" src="https://img.shields.io/badge/Rust-Native%20(No%20WebView)-b7410e?style=flat-square" />
+    <img alt="Platforms" src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-555?style=flat-square" />
+  </p>
+</div>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/readme-dark.webp" />
     <source media="(prefers-color-scheme: light)" srcset="./.github/assets/readme-home.webp" />
-    <img src="./.github/assets/readme-home.webp" width="100%" alt="Plinth live-formatted Markdown editor showing the sidebar file tree, callouts, interactive checklists, inline math, footnotes, and formatted tables." />
+    <img src="./.github/assets/readme-home.webp" width="100%" alt="Plinth live-formatted Markdown editor" />
   </picture>
 </p>
 
-## Why Plinth
-
-Open a folder of notes and start writing. Plinth parses Markdown, lays out text and draws the page locally without a WebView. The live editor, source view and split preview share one document and undo history.
-
-Open the [studio notebook](crates/plinth-web/assets/en), search for `harmonic` and jump between matches. Edit a sentence and inspect the change with Git.
-
 ## Features
 
-### Edit the text on the page
+- **Native**: Built in Rust with its own text layout and rendering engine — no Electron, no WebView.
+- **Local-first**: Your notes stay as ordinary `.md` files in any folder you choose, ready for Git, other editors, or AI tools.
+- **Seamless editing**: Write directly on the typeset page, or switch between live, source, and split views with a shared undo history.
+- **Batteries included**: Offline LaTeX math, Mermaid diagrams, tables, YAML properties, outline, pinyin-aware workspace search, and multi-format export (PDF, HTML, PNG, Markdown, DOCX, EPUB, LaTeX, RTF).
+- **Reference beside notes**: Preview images, SVG, PDF, CSV, XLSX, DOCX, and interactive JSON graphs alongside your drafts.
 
-Move the caret into a bold phrase to reveal its Markdown markers. Move away to see the formatted result. Collapse the YAML properties, jump to a heading in the outline, and work with formulas and Mermaid diagrams offline.
-
+<details>
+<summary>More screenshots</summary>
+<br />
 <p align="center">
-  <img src="./.github/assets/readme-write.webp" width="100%" alt="Plinth rendering display LaTeX align equations and a native Mermaid sequence diagram directly inside a Markdown note with zero browser runtime." />
+  <img src="./.github/assets/readme-write.webp" width="100%" alt="Offline LaTeX equations and native Mermaid diagrams" />
 </p>
-
-### Search across a folder
-
-Press `⌘P` to jump to a file by name or path. You can also use pinyin for Chinese titles. For changes across multiple notes, inspect each match in context and review the replacement preview before applying it.
-
 <p align="center">
-  <img src="./.github/assets/readme-search.webp" width="100%" alt="Plinth unified search overlay matching notes across the workspace with title-only filtering and instant navigation." />
+  <img src="./.github/assets/readme-search.webp" width="100%" alt="Unified workspace search" />
 </p>
-
-### Keep reference material beside your notes
-
-Open the [studio notebook](crates/plinth-web/assets/en) and explore the [JSON routing graph](crates/plinth-web/assets/en/studio-rig-routing.json). You can also preview images, SVG, CSV, XLSX, DOCX and PDF files. Format support varies by platform.
-
 <p align="center">
-  <img src="./.github/assets/readme-reference.webp" width="100%" alt="Plinth displaying plinth-config.json as an interactive, zoomable JSON node graph beside the workspace tree." />
+  <img src="./.github/assets/readme-reference.webp" width="100%" alt="Interactive JSON graph preview" />
 </p>
+</details>
 
-## Performance
+## Installation
 
-Run `cargo xtask bench 20 --record target/reference.jsonl` to measure startup, first input, scrolling and memory use locally. Keep the machine, display, scaling and samples fixed when comparing builds. See [Writing performance](release/README.md#writing-performance).
+Download the latest release from [GitHub Releases](https://github.com/DEEIX-AI/plinth/releases/latest) or the [download page](https://plinthwrite.com/downloads):
 
-## Get Started
-
-Choose the installer for your platform and architecture on the [latest release](https://github.com/DEEIX-AI/plinth/releases/latest) or the [download page](https://plinthwrite.com/downloads). Package availability varies by release.
-
-| Platform | Installation |
-| --- | --- |
-| macOS | Open the Apple silicon or Intel DMG and drag Plinth to Applications |
-| Windows | Choose the setup program, MSI or portable ZIP |
-| Linux | Launch the AppImage or install the Debian, RPM or Arch package for your distribution |
+- **macOS**: DMG (Apple Silicon & Intel)
+- **Windows**: Installer (`.exe` / `.msi`) or portable ZIP (`x64` & `arm64`)
+- **Linux**: AppImage, `.deb`, `.rpm`, or Arch package (`x64` & `arm64`)
 
 ### Build from source
 
-Install rustup and your platform's build tools. Run the following commands at the repository root using the [pinned toolchain](rust-toolchain.toml). Keep the `plinth-pty` helper beside the desktop binary for the integrated terminal.
+Requires `rustup` (uses the [pinned toolchain](rust-toolchain.toml)) and platform build tools.
 
 ```sh
 cargo build --locked -p plinth -p plinth-pty
-cargo run --locked -p plinth -- --version
-cargo run --locked -p plinth -- --new-instance crates/plinth-web/assets/en
+cargo run --locked -p plinth -- --new-instance
 ```
 
-### Command line
-
-Run `plinth --help` to see the available commands. On macOS, install **Launcher Command (plinth)** in **Settings → General**. For a source build, use `target/debug/plinth`. Other editors and AI assistants can open the same folder directly. Save pending edits before an external tool changes a note and review any conflicts in Plinth.
+## CLI
 
 ```sh
-plinth open notes/draft.md:12:3
-plinth workspaces
-plinth workspaces "My Notes"
-plinth config path
-plinth mv --dry-run notes/Old.md archive/New.md
-plinth mv notes/Old.md archive/New.md
+plinth open notes/draft.md:12:3        # Open a file at line:column
+plinth workspaces                      # List registered workspaces
+plinth mv --dry-run old.md new.md      # Preview safe move with link updates
+plinth --help                          # Full command reference
 ```
 
-Line and column numbers start at 1. Use the workspace ID if names repeat. Save your notes and preview the move from the workspace root before updating links. Moves preserve existing destinations. Rewrites skip ignored notes, ambiguous wiki links and files changed since the scan. Check whether the move completed before retrying. Use `plinth -- mv` to open a file named `mv`.
+## Contributing
 
-### Contribute
+Issues and pull requests are welcome. See [Contributing](.github/CONTRIBUTING.md) for guidelines and [Security](.github/SECURITY.md) for private vulnerability reports.
 
-[Issues](https://github.com/DEEIX-AI/plinth/issues/new/choose) and pull requests are welcome. For editing bugs, include a short example, the starting caret position and the keystrokes. Replace personal notes with synthetic text. Report security issues [privately](.github/SECURITY.md).
+[Changelog](docs/changelog/en.md) · [Privacy](docs/privacy.md) · [Release & Benchmarks](release/README.md)
 
-[Contributing](.github/CONTRIBUTING.md) · [Builds and releases](release/README.md) · [Privacy](docs/privacy.md) · [Changelog](docs/changelog/en.md)
+## License
 
-## License & Attribution
-
-This edition of Plinth is licensed under the [GNU GPL version 3 or later](LICENSE) (`GPL-3.0-or-later`). Earlier releases retain their original terms, including [Apache-2.0 for v0.0.8](https://github.com/DEEIX-AI/plinth/blob/v0.0.8/LICENSE). Plinth began as a derivative of [Winc](https://github.com/DEEIX-AI/Winc). See [NOTICE](NOTICE) for upstream and third-party credits.
+Licensed under [GPL-3.0-or-later](LICENSE). Earlier releases retain their original terms (including [Apache-2.0 for v0.0.8](https://github.com/DEEIX-AI/plinth/blob/v0.0.8/LICENSE)). Plinth began as a derivative of [Winc](https://github.com/DEEIX-AI/Winc); see [NOTICE](NOTICE) for credits.

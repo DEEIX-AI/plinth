@@ -171,7 +171,7 @@ impl App {
         self.panels.project_image_folder = value;
         // Wake the editor window immediately, even when workspace file watching is delayed.
         self.store.config_rev += 1;
-        self.settings.scroll_base = None;
+        self.settings.snapshots.invalidate_scroll();
         Ok(())
     }
 
@@ -218,7 +218,7 @@ impl App {
             self.image_location_row()
         };
         self.settings.error = None;
-        self.settings.scroll_base = None;
+        self.settings.snapshots.invalidate_scroll();
         self.settings_scroll_into_view();
         self.request_redraw();
     }
@@ -270,7 +270,7 @@ impl App {
                 }
             }
         }
-        self.settings.scroll_base = None;
+        self.settings.snapshots.invalidate_scroll();
         self.request_redraw();
     }
 
@@ -328,7 +328,7 @@ impl App {
             Config::save_project_image_name(root, value.as_deref()).map_err(|e| e.to_string())?;
             self.panels.project_markdown.image_name = value;
             self.store.config_rev += 1;
-            self.settings.scroll_base = None;
+            self.settings.snapshots.invalidate_scroll();
         } else {
             self.config.markdown_image_name = value;
             self.save_config();

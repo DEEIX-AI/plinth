@@ -1,6 +1,122 @@
-use super::App;
+use super::{App, FormDialog, FormPlan, QuestionInput, QuestionValue, QuestionView};
 use crate::app::CatalogView;
+use crate::layout::DialogLayout;
+use plinth_i18n::t;
 use plinth_plugin::catalog::Release;
+use plinth_render::Rect;
+
+/// Desktop-only form dialog variants gated behind `not(target_arch = "wasm32")`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DesktopForm {
+    Extension(Box<ExtensionPreview>),
+    PluginRepository(Option<String>),
+    /// Native plugin single-step input; `number` rejects stale submissions from a previous run.
+    Plugin {
+        number: u64,
+        title: String,
+        detail: String,
+    },
+}
+
+impl DesktopForm {
+    pub(super) fn view(&self) -> QuestionView {
+        match self {
+            DesktopForm::Extension(preview) => QuestionView {
+                title: preview.release.name.clone(),
+                values: vec![],
+                inputs: vec![],
+            },
+            DesktopForm::PluginRepository(_) => QuestionView {
+                title: t!("plugin-source-git").to_owned(),
+                values: vec![QuestionValue {
+                    label: t!("plugin-field-hint"),
+                    text: t!("plugin-git-hint").to_owned(),
+                }],
+                inputs: vec![QuestionInput {
+                    label: t!("plugin-git-url"),
+                    placeholder: "https://example.org/author/plugin.git",
+                }],
+            },
+            DesktopForm::Plugin { title, detail, .. } => QuestionView {
+                title: title.clone(),
+                values: if detail.is_empty() {
+                    vec![]
+                } else {
+                    vec![QuestionValue {
+                        label: t!("plugin-field-hint"),
+                        text: detail.clone(),
+                    }]
+                },
+                inputs: vec![QuestionInput {
+                    label: t!("plugin-field-value"),
+                    placeholder: "",
+                }],
+            },
+        }
+    }
+
+    pub(super) fn reading_layout(
+        &self,
+        window: Rect,
+        measure: impl FnMut(&str) -> f32,
+    ) -> Option<DialogLayout> {
+        let DesktopForm::Extension(preview) = self else {
+            return None;
+        };
+        Some(DialogLayout::reading(
+            window,
+            &preview.description,
+            preview.extra_height(),
+            measure,
+        ))
+    }
+
+    pub(super) fn plan(&self, app: &App, dialog: &FormDialog) -> FormPlan {
+        match self {
+            DesktopForm::Extension(preview) => FormPlan {
+                confirm: if preview.installed.is_some() {
+                    t!("plugin-update")
+                } else {
+                    t!("plugin-install")
+                },
+                enabled: preview.download_index(app).is_some(),
+            },
+            DesktopForm::PluginRepository(_) => FormPlan {
+                confirm: t!("plugin-inspect"),
+                enabled: plinth_config::plugin::valid_git_url(dialog.name.text().trim()),
+            },
+            DesktopForm::Plugin { .. } => FormPlan {
+                confirm: t!("plugin-field-next"),
+                enabled: true,
+            },
+        }
+    }
+}
+
+impl App {
+    pub(super) fn close_desktop_form(&mut self, form: DesktopForm) {
+        if let DesktopForm::Plugin { number, .. } = form {
+            self.plugin_form_closed(number);
+        }
+    }
+
+    pub(super) fn submit_desktop_form(&mut self, form: DesktopForm, dialog_text: String) {
+        match form {
+            DesktopForm::Extension(preview) => {
+                if let Some(index) = preview.download_index(self) {
+                    self.close_form_dialog();
+                    self.manage_plugin(crate::layout::PluginAction::Download(index));
+                }
+            }
+            DesktopForm::PluginRepository(target) => {
+                let url = dialog_text.trim().to_owned();
+                self.close_form_dialog();
+                self.prepare_git_plugin(target, url);
+            }
+            DesktopForm::Plugin { number, .. } => self.plugin_submit(number, dialog_text),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PreviewSample {

@@ -32,18 +32,20 @@ fn workspace_cards_keep_long_paths_clear_of_actions_when_resized() {
     app.settings.standalone = true;
     let cloud =
         Path::new("/Users/demo/Library/Mobile Documents/com~apple~CloudDocs/Documents/录音手记");
-    app.workspaces.ensure_mounted(cloud);
-    app.workspaces.mark_active(cloud);
+    app.registries.workspaces.ensure_mounted(cloud);
+    app.registries.workspaces.mark_active(cloud);
     app.open_settings_page(Some(SettingsPage::Workspaces));
     for (width, count, name) in [
         (705.0, 1, "workspace-card"),
         (705.0, 3, "workspace-list"),
         (520.0, 3, "workspace-narrow"),
     ] {
-        if count > app.workspaces.workspaces.len() {
-            app.workspaces
+        if count > app.registries.workspaces.workspaces.len() {
+            app.registries
+                .workspaces
                 .ensure_mounted(Path::new("/Users/demo/Documents/设计手记"));
-            app.workspaces
+            app.registries
+                .workspaces
                 .ensure_mounted(Path::new("/Users/demo/OneDrive/产品设计与用户研究长期归档"));
         }
         app.frame
@@ -145,12 +147,12 @@ fn workspaces_settings_register_mount_friendly_names_and_rename() {
     // Opening external folder mounts in-place with zero `.plinth/` dir; creating managed seeds Welcome.md.
     let mut app = app_with(&external, false);
     app.register_opened_workspace(&external);
-    assert!(!app.workspaces.is_managed(&external));
+    assert!(!app.registries.workspaces.is_managed(&external));
     assert!(!external.join(".plinth").exists());
 
     app.create_managed_workspace_in(&managed_dir, "Personal Space");
     let managed_canon = plinth_config::files::canonicalize(&managed_dir).unwrap();
-    assert!(app.workspaces.is_managed(&managed_canon));
+    assert!(app.registries.workspaces.is_managed(&managed_canon));
     assert!(managed_canon.join("Welcome.md").is_file());
 
     let items = app.sync_folder_items();
@@ -165,7 +167,7 @@ fn workspaces_settings_register_mount_friendly_names_and_rename() {
     let mut standalone = blank_app(false);
     standalone.settings.standalone = true;
     standalone.settings.open = true;
-    standalone.workspaces = app.workspaces.clone();
+    standalone.registries.workspaces = app.registries.workspaces.clone();
     assert_eq!(
         standalone.effective_active_workspace_root(),
         Some(managed_canon.as_path())
@@ -195,7 +197,11 @@ fn workspaces_settings_register_mount_friendly_names_and_rename() {
     app.submit_form_dialog();
     assert!(app.overlays.form_dialog.is_none());
     assert_eq!(
-        app.workspaces.find_by_path(&managed_canon).unwrap().name,
+        app.registries
+            .workspaces
+            .find_by_path(&managed_canon)
+            .unwrap()
+            .name,
         "My Desk"
     );
     assert_eq!(app.sync_folder_items()[active_idx].name, "My Desk");

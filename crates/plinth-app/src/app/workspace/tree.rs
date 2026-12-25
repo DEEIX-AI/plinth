@@ -642,7 +642,9 @@ impl App {
             return;
         }
         let segment = match self.pointer.hover {
-            Hover::TreeRow(row) => self.tree_segment_at(row, self.pointer.mouse.0),
+            Hover::Sidebar(SidebarHover::TreeRow(row)) => {
+                self.tree_segment_at(row, self.pointer.mouse.0)
+            }
             _ => None,
         };
         if segment != self.panels.tree.hover_segment {
@@ -695,8 +697,10 @@ impl App {
     pub(crate) fn overflow_candidate(&self) -> Option<usize> {
         let idle = self.panels.sidebar.motion.is_none() && matches!(self.pointer.drag, Drag::None);
         // 拖动文件时没有悬停目标，放不下的名称同样要显示，才看得到、放得进那几级目录。
-        let pointing = matches!(self.pointer.hover, Hover::TreeRow(_) | Hover::Splitter)
-            || self.tree_dragging().is_some_and(|drag| drag.active);
+        let pointing = matches!(
+            self.pointer.hover,
+            Hover::Sidebar(SidebarHover::TreeRow(_)) | Hover::Editor(EditorHover::Splitter)
+        ) || self.tree_dragging().is_some_and(|drag| drag.active);
         let (_, y) = self.pointer.mouse;
         let tree = self.layout.tree;
 
@@ -1347,7 +1351,11 @@ impl App {
 
     /// 在工具栏的「⋯」下方弹出系统菜单，列出收起的工具。
     pub(in crate::app) fn open_tree_tools_menu(&mut self) {
-        let Some(more) = self.hits.tree_more else {
+        let Some(more) = self
+            .hits
+            .sidebar_header
+            .rect_of(&crate::app::hits::SidebarHeaderHit::More)
+        else {
             return;
         };
         self.open_button_menu(
@@ -1438,9 +1446,11 @@ impl App {
         crate::layout::TreeColumns::new(
             left - self.panels.tree.scroll_x,
             depth,
-            self.writing_tree(),
-            self.file_icons().prefers_icons()
-                || self.active_theme.layout.tree_icons.unwrap_or_default(),
+            crate::layout::TreeColumnStyle {
+                notebook: self.writing_tree(),
+                icons: self.file_icons().prefers_icons()
+                    || self.theme.active.layout.tree_icons.unwrap_or_default(),
+            },
         )
     }
 
@@ -1450,8 +1460,8 @@ impl App {
             if compact {
                 23.0
             } else {
-                self.active_theme.layout.tree_row_height.map_or_else(
-                    || match self.active_theme.layout.density {
+                self.theme.active.layout.tree_row_height.map_or_else(
+                    || match self.theme.active.layout.density {
                         Some(plinth_theme::ChromeDensity::Compact) => 22.0,
                         Some(plinth_theme::ChromeDensity::Spacious) => 28.0,
                         Some(plinth_theme::ChromeDensity::Comfortable) | None => 27.0,

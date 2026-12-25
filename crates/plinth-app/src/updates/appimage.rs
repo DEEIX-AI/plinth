@@ -4,7 +4,7 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：更新包和程序本身在本机"
+    reason = "local-only: update packages and the binary live locally"
 )]
 
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};

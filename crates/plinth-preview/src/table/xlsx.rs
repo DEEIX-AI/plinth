@@ -503,6 +503,10 @@ pub(super) fn general(number: f64) -> String {
 /// 把序列号 `serial` 写成日期或时间，按 `date`、`time` 决定显示哪一部分。
 ///
 /// `serial` 是从 1900 年或 1904 年起算的天数，小数部分是一天中的时刻；超出范围时返回 `None`。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub(super) fn date_time(
     serial: f64,
     date1904: bool,

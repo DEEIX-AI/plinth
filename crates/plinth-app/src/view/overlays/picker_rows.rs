@@ -50,7 +50,18 @@ pub(super) fn draw_language_rows(app: &App, frame: &mut Frame<'_>, parts: &Picke
         let marked = app.language_matched(i);
         let at = (row.x + PICKER_TEXT_X, row);
         let clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h);
-        marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
+        marked_label(
+            frame,
+            app,
+            app.fonts.ui,
+            at,
+            MarkedText {
+                text: title,
+                marked: &marked,
+            },
+            p.text,
+            clip,
+        );
     }
 }
 
@@ -111,8 +122,10 @@ pub(super) fn draw_theme_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerPa
             app,
             app.fonts.ui,
             at,
-            &theme.name,
-            &marked,
+            MarkedText {
+                text: &theme.name,
+                marked: &marked,
+            },
             p.text,
             clip,
         );
@@ -168,8 +181,10 @@ pub(super) fn draw_local_history_rows(app: &App, frame: &mut Frame<'_>, parts: &
             app,
             app.fonts.ui,
             at,
-            &entry.time_label,
-            &in_time,
+            MarkedText {
+                text: &entry.time_label,
+                marked: &in_time,
+            },
             p.text,
             clip,
         );
@@ -186,8 +201,10 @@ pub(super) fn draw_local_history_rows(app: &App, frame: &mut Frame<'_>, parts: &
                 app,
                 app.fonts.ui_small,
                 (x + 10.0, row),
-                &shown,
-                &marked,
+                MarkedText {
+                    text: &shown,
+                    marked: &marked,
+                },
                 p.text_muted,
                 clip,
             );
@@ -368,8 +385,10 @@ pub(super) fn draw_indexed_file_label(
         app,
         app.fonts.ui,
         (label.x, top),
-        &shown,
-        &marks,
+        MarkedText {
+            text: &shown,
+            marked: &marks,
+        },
         app.palette.text,
         clip,
     );
@@ -386,8 +405,10 @@ pub(super) fn draw_indexed_file_label(
             app,
             app.fonts.ui_small,
             (label.x, bottom),
-            &shown,
-            &snippet.marks[..count],
+            MarkedText {
+                text: &shown,
+                marked: &snippet.marks[..count],
+            },
             app.palette.text_muted,
             clip,
         );
@@ -424,8 +445,10 @@ pub(super) fn draw_indexed_file_label(
         app,
         app.fonts.ui_small,
         (label.x, bottom),
-        &shown,
-        &marks,
+        MarkedText {
+            text: &shown,
+            marked: &marks,
+        },
         app.palette.text_muted,
         clip,
     );
@@ -524,8 +547,10 @@ pub(super) fn draw_quick_target(
         app,
         app.fonts.ui,
         (x, top),
-        &title,
-        positions,
+        MarkedText {
+            text: &title,
+            marked: positions,
+        },
         p.text,
         clip,
     );

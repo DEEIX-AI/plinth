@@ -395,7 +395,7 @@ mod tests {
         }
         let profile = Profile::new(&font, Setting::CodeFont, &TagEdits::new());
         assert!(filters.matches(&profile, &font, ""));
-        let edits = TagEdits::from([(profile.family.clone(), [(Pixel, false)].into())]);
+        let edits = TagEdits::from([(profile.family, [(Pixel, false)].into())]);
         let profile = Profile::new(&font, Setting::CodeFont, &edits);
         assert!(!filters.matches(&profile, &font, ""));
         filters.toggle(FontFilter::Tag(Pixel));

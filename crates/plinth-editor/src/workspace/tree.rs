@@ -1199,7 +1199,10 @@ struct TreeDisplay<'a> {
 ///
 /// 展开的目录如果只有一项可见且也是目录，可以合并为一行。附加文件夹根目录不合并。
 /// 收起的目录不读取内容，因此不会访问磁盘去判断能否合并。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
+)]
 fn flatten(
     cache: &mut HashMap<PathBuf, Rc<[DirEntry]>>,
     missing: &mut Missing,

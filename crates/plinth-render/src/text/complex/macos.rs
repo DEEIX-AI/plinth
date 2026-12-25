@@ -1,6 +1,6 @@
 //! Core Text handles the Apple layout tables in several system fallback fonts.
 
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "calls native macOS FFI")]
 
 use std::{collections::BTreeMap, ptr::NonNull};
 

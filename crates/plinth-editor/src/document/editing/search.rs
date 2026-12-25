@@ -64,6 +64,10 @@ impl TextSearch {
     /// # Errors
     ///
     /// 正则表达式有误时返回错误说明。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn new(
         query: &str,
         case_sensitive: bool,

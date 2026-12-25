@@ -159,6 +159,10 @@ impl<D: Copy + Eq> OverlayState<D> {
     }
 
     /// 校验候选令牌、文档版本及所有权均有效后，再决定是否由当前浮层接管该按键。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn route_trigger_key(
         &self,
         token: (OverlayEpoch, TriggerId),
@@ -202,6 +206,10 @@ impl OverlayKeyMask {
 }
 
 /// 判断此按键是否委托给候选浮层。输入法组字期间所有键透传。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn route_overlay_key(
     mask: OverlayKeyMask,
     key: LiveKey,

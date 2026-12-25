@@ -11,7 +11,7 @@ use crate::icons::{self, UiIcon};
 use crate::theme::{RADIUS_POPUP, RADIUS_ROW};
 use crate::ui::{PopoverOptions, place_below_or_above};
 use crate::view::fields::draw_bar_field;
-use crate::view::{draw_card, ellipsize, field_box, ui_text, ui_text_small};
+use crate::view::{FieldBoxState, draw_card, ellipsize, field_box, ui_text, ui_text_small};
 
 const CARD_W: f32 = 396.0;
 const PAD: f32 = 14.0;
@@ -32,16 +32,25 @@ pub(in crate::view) fn draw_seamless_popovers(app: &mut App, frame: &mut Frame<'
     if !app.markdown_live() || !app.markdown_hide_syntax() {
         return;
     }
-    if app.preview.markdown.link_popover.is_some() {
-        draw_link_popover(app, frame, area);
+    if let Some(mut pop) = app.preview.markdown.link_popover.take() {
+        let caret = draw_link_popover(app, frame, area, &mut pop);
+        app.preview.markdown.link_popover = Some(pop);
+        if caret.is_some() {
+            app.ime.cursor = caret;
+        }
         return;
     }
-    if app.preview.markdown.math_popover.is_some() {
-        draw_math_popover(app, frame, area);
+    if let Some(mut pop) = app.preview.markdown.math_popover.take() {
+        let caret = draw_math_popover(app, frame, area, &mut pop);
+        app.preview.markdown.math_popover = Some(pop);
+        if caret.is_some() {
+            app.ime.cursor = caret;
+        }
         return;
     }
-    if app.preview.markdown.link_hover.is_some() {
-        draw_link_hover_card(app, frame, area);
+    if let Some(mut hover) = app.preview.markdown.link_hover.take() {
+        draw_link_hover_card(app, frame, area, &mut hover);
+        app.preview.markdown.link_hover = Some(hover);
     }
 }
 
@@ -138,11 +147,13 @@ fn format_url_preview(url: &str) -> &str {
         .trim_end_matches('/')
 }
 
-fn draw_link_hover_card(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
-    let Some(mut hover) = app.preview.markdown.link_hover.take() else {
-        return;
-    };
-    let p = app.palette.clone();
+fn draw_link_hover_card(
+    app: &App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    hover: &mut crate::app::preview::markdown::seamless::LinkHoverCard,
+) {
+    let p = &app.palette;
     let display_raw = format_url_preview(&hover.url);
     let url_shown = ellipsize(frame, display_raw, app.fonts.ui_small, HOVER_URL_MAX_W);
     let url_tw = frame.measure(FontKind::Ui, app.fonts.ui_small, &url_shown);
@@ -173,7 +184,7 @@ fn draw_link_hover_card(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             min_height: None,
         },
     );
-    draw_card(frame, &p, card, RADIUS_POPUP, p.popup_bg);
+    draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
 
     let (mx, my) = app.mouse();
     let row_y = card.y + (HOVER_H - HOVER_ICON_BTN) * 0.5;
@@ -289,17 +300,18 @@ fn draw_link_hover_card(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
 
     hover.card = card;
     hover.buttons = buttons;
-    app.preview.markdown.link_hover = Some(hover);
 }
 
-fn draw_link_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
-    let Some(mut pop) = app.preview.markdown.link_popover.take() else {
-        return;
-    };
+fn draw_link_popover(
+    app: &App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    pop: &mut crate::app::preview::markdown::seamless::LinkPopover,
+) -> Option<Rect> {
     let h = PAD * 2.0 + HDR_H + GAP + ROW_H * 2.0 + GAP * 2.0 + BTN_H;
     let card = popover_card_rect(app, area, pop.span_bytes.start, CARD_W, h);
-    let p = app.palette.clone();
-    draw_card(frame, &p, card, RADIUS_POPUP, p.popup_bg);
+    let p = &app.palette;
+    draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
 
     let focused_editor = app.focus == Focus::Editor;
     let inner_x = card.x + PAD;
@@ -332,7 +344,13 @@ fn draw_link_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     );
     let label_rect = Rect::new(field_x, y1, field_w, ROW_H);
     let label_focused = focused_editor && pop.active == LinkPopoverField::Label;
-    field_box(app, frame, label_rect, p.popup_bg, label_focused, false);
+    field_box(
+        app,
+        frame,
+        label_rect,
+        p.popup_bg,
+        FieldBoxState::focused(label_focused),
+    );
     let label_caret = draw_bar_field(
         app,
         frame,
@@ -341,8 +359,9 @@ fn draw_link_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         "",
         label_focused,
     );
+    let mut ime_cursor = None;
     if label_focused {
-        app.ime.cursor = label_caret;
+        ime_cursor = label_caret;
     }
 
     // 行 2：链接地址
@@ -359,7 +378,13 @@ fn draw_link_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     );
     let url_rect = Rect::new(field_x, y2, field_w, ROW_H);
     let url_focused = focused_editor && pop.active == LinkPopoverField::Url;
-    field_box(app, frame, url_rect, p.popup_bg, url_focused, false);
+    field_box(
+        app,
+        frame,
+        url_rect,
+        p.popup_bg,
+        FieldBoxState::focused(url_focused),
+    );
     let url_caret = draw_bar_field(
         app,
         frame,
@@ -369,7 +394,7 @@ fn draw_link_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         url_focused,
     );
     if url_focused {
-        app.ime.cursor = url_caret;
+        ime_cursor = url_caret;
     }
 
     // 底部按钮行
@@ -410,14 +435,16 @@ fn draw_link_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     pop.label_rect = label_rect;
     pop.url_rect = url_rect;
     pop.buttons = buttons;
-    app.preview.markdown.link_popover = Some(pop);
+    ime_cursor
 }
 
-fn draw_math_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
-    let Some(mut pop) = app.preview.markdown.math_popover.take() else {
-        return;
-    };
-    let p = app.palette.clone();
+fn draw_math_popover(
+    app: &App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    pop: &mut crate::app::preview::markdown::seamless::MathPopover,
+) -> Option<Rect> {
+    let p = &app.palette;
     let base = app.markdown_base_size();
     let preview = plinth_typeset::layout_inline_math(frame, p.dark, pop.tex.text(), base, p.text);
     let preview_h = if preview.w > 0.0 && preview.asc + preview.desc > 0.0 {
@@ -432,7 +459,7 @@ fn draw_math_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     };
     let h = PAD * 2.0 + HDR_H + GAP + ROW_H + GAP + extra + BTN_H;
     let card = popover_card_rect(app, area, pop.span_bytes.start, CARD_W, h);
-    draw_card(frame, &p, card, RADIUS_POPUP, p.popup_bg);
+    draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
 
     let focused_editor = app.focus == Focus::Editor;
     let inner_x = card.x + PAD;
@@ -462,7 +489,13 @@ fn draw_math_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         card,
     );
     let field_rect = Rect::new(field_x, y1, field_w, ROW_H);
-    field_box(app, frame, field_rect, p.popup_bg, focused_editor, false);
+    field_box(
+        app,
+        frame,
+        field_rect,
+        p.popup_bg,
+        FieldBoxState::focused(focused_editor),
+    );
     let caret = draw_bar_field(
         app,
         frame,
@@ -471,9 +504,7 @@ fn draw_math_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         t!("popover-math-placeholder"),
         focused_editor,
     );
-    if focused_editor {
-        app.ime.cursor = caret;
-    }
+    let ime_cursor = focused_editor.then_some(caret).flatten();
 
     let mut next_y = y1 + ROW_H + GAP;
     if preview_h > 0.0 {
@@ -525,5 +556,5 @@ fn draw_math_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     pop.card = card;
     pop.field_rect = field_rect;
     pop.buttons = buttons;
-    app.preview.markdown.math_popover = Some(pop);
+    ime_cursor
 }

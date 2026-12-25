@@ -53,7 +53,10 @@ pub(super) fn table_cell(
 }
 
 /// 在内容坐标 `(x, y)` 处命中最近的文字字素、公式/图片锚点或空行槽位。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
+)]
 pub(super) fn hit_content(
     blocks: &[(u64, Arc<LaidBlock>)],
     tops: &[f32],
@@ -66,7 +69,22 @@ pub(super) fn hit_content(
 ) -> Option<Hit> {
     let mut best: Option<((f32, f32), Hit)> = None;
     let i = tops.partition_point(|&t| t <= y).saturating_sub(1);
-    let visible = i.saturating_sub(1)..(i + 2).min(blocks.len());
+    let mut lo = i;
+    while lo > 0 {
+        lo -= 1;
+        if !blocks[lo].1.items().is_empty() {
+            break;
+        }
+    }
+    let mut hi = (i + 1).min(blocks.len());
+    while hi < blocks.len() {
+        let non_empty = !blocks[hi].1.items().is_empty();
+        hi += 1;
+        if non_empty {
+            break;
+        }
+    }
+    let visible = lo..hi;
     let table = table_cell(blocks, tops, visible.clone(), x, y, shift);
     let mut inside: Option<((f32, f32), Hit)> = None;
     let mut row_bands: Vec<(f32, f32, f32)> = Vec::new();
@@ -265,7 +283,10 @@ fn append_mark_rects(layout: &Laid, range: Range<usize>, rects: &mut Vec<Rect>) 
 }
 
 /// 在第 `block` 块的项子区间 `items_range` 中查找块内原文偏移 `source` 的光标位置。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
+)]
 pub(super) fn point_in_items(
     laid: &LaidBlock,
     top: f32,

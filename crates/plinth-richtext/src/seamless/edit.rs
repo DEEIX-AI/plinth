@@ -316,7 +316,10 @@ pub fn plan_delete(
 /// - 有选区时复用标准包裹/取消逻辑；
 /// - 无选区且光标恰好位于闭合定界符前（如 `**word|**`）时跳出闭合定界符；
 /// - 否则在 `SeamlessState` 中记录/切换待输入格式（不向原文插入空 `****`）。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
+)]
 pub fn plan_format_toggle<D: Copy + Eq>(
     rope: &Rope,
     leaf: Option<&LiveLeaf>,

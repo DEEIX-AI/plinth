@@ -75,7 +75,7 @@ std::thread_local! {
         const { std::cell::RefCell::new(ScratchDirs(Vec::new())) };
 }
 
-pub(super) fn sample_folder(name: &str) -> PathBuf {
+pub(super) fn empty_folder(name: &str) -> PathBuf {
     let parent = std::env::temp_dir().join(format!(
         "plinth-snapshot-{}-{:?}",
         std::process::id(),
@@ -85,6 +85,11 @@ pub(super) fn sample_folder(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     SCRATCH_DIRS.with(|dirs| dirs.borrow_mut().0.push((dir.clone(), parent)));
+    dir
+}
+
+pub(super) fn sample_folder(name: &str) -> PathBuf {
+    let dir = empty_folder(name);
 
     let code = "fn main() {\n    println!(\"hello\");\n}\n";
     let files = [
@@ -257,17 +262,70 @@ fn row_of(app: &App, prefix: &str) -> usize {
 
 /// 绘制一帧。
 ///
-/// 第一次绘制会记录各可点击区域的位置，据此重新计算鼠标悬停状态；因此再绘制一次，
-/// 使第二帧带有悬停效果。与 `App::redraw` 相同，绘制前先声明底色矩形。
+/// 第一次绘制会记录各可点击区域的位置，据此重新计算鼠标悬停状态；仅当悬停目标或文件树横向
+/// 滚动位置发生变化时才补绘第二帧。与 `App::redraw` 相同，绘制前先声明底色矩形。
 pub(super) fn paint(app: &mut App) {
-    app.relayout();
-    let mut renderer = app.frame.renderer.take().unwrap();
-    app.declare_base(&mut renderer);
-    renderer.draw(|frame| view::draw(app, frame));
-    app.pointer.hover = app.hover_at(app.pointer.mouse.0, app.pointer.mouse.1);
-    app.declare_base(&mut renderer);
-    renderer.draw(|frame| view::draw(app, frame));
-    app.frame.renderer = Some(renderer);
+    let prev_hover = app.pointer.hover;
+    let prev_tree_scroll_x = app.panels.tree.scroll_x;
+    paint_once(app);
+    if app.pointer.hover != prev_hover || app.panels.tree.scroll_x != prev_tree_scroll_x {
+        let mut renderer = app.frame.renderer.take().unwrap();
+        app.declare_base(&mut renderer);
+        renderer.draw(|frame| view::draw(app, frame));
+        app.frame.renderer = Some(renderer);
+    }
+}
+
+/// 重复等待后台 Markdown 任务并绘制，直到布局与绘制状态收敛或达到 `max_passes`。
+pub(super) fn settle_markdown(app: &mut App, max_passes: usize) {
+    #[derive(PartialEq, Eq)]
+    struct SettleState {
+        area: [u32; 4],
+        offset: u32,
+        content: u32,
+        tops: Option<Vec<u32>>,
+        images_rev: u64,
+        cursor: Option<(u32, u32)>,
+    }
+
+    fn state(app: &App) -> SettleState {
+        let md = &app.preview.markdown;
+        let metrics = md.drawn.metrics();
+        SettleState {
+            area: [
+                md.area.x.to_bits(),
+                md.area.y.to_bits(),
+                md.area.w.to_bits(),
+                md.area.h.to_bits(),
+            ],
+            offset: metrics.offset.to_bits(),
+            content: metrics.content.to_bits(),
+            tops: md
+                .session
+                .layout
+                .as_ref()
+                .map(|l| l.tops().iter().copied().map(f32::to_bits).collect()),
+            images_rev: md.images.paint_rev(),
+            cursor: app.ime.cursor.map(|r| (r.x.to_bits(), r.y.to_bits())),
+        }
+    }
+
+    for _ in 0..max_passes {
+        app.wait_for_markdown();
+        let before = state(app);
+        paint(app);
+        app.advance_markdown();
+        let md = &app.preview.markdown;
+        if !md.is_busy()
+            && md.pending_anchor.is_none()
+            && md.pending_source_jump.is_none()
+            && !md.property_layout_dirty
+            && !md.animating()
+            && state(app) == before
+        {
+            break;
+        }
+    }
 }
 
 /// 绘制单帧（不重绘悬停态），用于只测布局与状态而不对比悬停像素的用例。
@@ -573,10 +631,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::KeyClear
         | SettingsPart::KeyReset(_)
         | SettingsPart::KeySave
-        | SettingsPart::KeyCancel => {
-            let found = app.hits.keys_parts.iter().find(|(_, p)| *p == part);
-            found.expect("先绘制一帧").0
-        }
+        | SettingsPart::KeyCancel => app.hits.keys_parts.rect_of(&part).expect("先绘制一帧"),
     };
     (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
 }
@@ -724,4 +779,56 @@ fn direct_app_tests_isolate_all_storage_layers_and_clean_up() {
 /// 推进到当前控件的悬停操作出现，不依赖测试机器的绘制速度。
 fn settle_hover(app: &mut App) {
     app.hover_tools_tick(web_time::Instant::now() + web_time::Duration::from_secs(1));
+}
+
+/// 在矩形 `area` 内按 `step` 逻辑像素网格采样，逐点比对声明式 `HitMap` 与旧命中判定函数的输出。
+pub(super) fn assert_same_hits<T>(
+    area: Rect,
+    step: f32,
+    new_hits: &plinth_cpui::HitMap<T>,
+    old_at: impl Fn(f32, f32) -> Option<T>,
+) where
+    T: Copy + PartialEq + std::fmt::Debug,
+{
+    assert!(step > 0.0, "step 必须为正数，实际为 {step}");
+    let mut y = area.y;
+    while y <= area.bottom() {
+        let mut x = area.x;
+        while x <= area.right() {
+            assert_eq!(new_hits.at(x, y).copied(), old_at(x, y), "({x}, {y})");
+            x += step;
+        }
+        y += step;
+    }
+}
+
+#[test]
+fn assert_same_hits_matches_entries_and_occluders() {
+    let mut hits = plinth_cpui::HitMap::new();
+    let back = Rect::new(0.0, 0.0, 40.0, 20.0);
+    let occ = Rect::new(10.0, 0.0, 10.0, 20.0);
+    let front = Rect::new(15.0, 5.0, 10.0, 10.0);
+    hits.push(back, 1u8);
+    hits.push_occlude(occ);
+    hits.push(front, 2u8);
+
+    assert_same_hits(Rect::new(0.0, 0.0, 40.0, 20.0), 2.5, &hits, |x, y| {
+        if front.contains(x, y) {
+            Some(2)
+        } else if occ.contains(x, y) {
+            None
+        } else if back.contains(x, y) {
+            Some(1)
+        } else {
+            None
+        }
+    });
+}
+
+#[test]
+#[should_panic(expected = "assertion `left == right` failed")]
+fn assert_same_hits_panics_on_mismatch() {
+    let mut hits = plinth_cpui::HitMap::new();
+    hits.push(Rect::new(0.0, 0.0, 10.0, 10.0), 1u8);
+    assert_same_hits(Rect::new(0.0, 0.0, 10.0, 10.0), 5.0, &hits, |_, _| None);
 }

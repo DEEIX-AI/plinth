@@ -5,7 +5,10 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod pool {
-    #![allow(unsafe_code)]
+    #![allow(
+        unsafe_code,
+        reason = "lock-free tiled rasterization writes to disjoint slices"
+    )]
 
     use std::ops::Range;
     use std::panic::AssertUnwindSafe;

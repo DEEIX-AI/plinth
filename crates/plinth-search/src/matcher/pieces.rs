@@ -22,6 +22,10 @@ pub struct Pieces {
 
 impl Pieces {
     /// 拆开纯文本查询 `query`，`\r\n` 与 `\n` 同样视为一处换行，不含换行符时返回 `None`。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub(super) fn new(query: &str, case_sensitive: bool, whole_word: bool) -> Option<Self> {
         if !query.contains('\n') {
             return None;

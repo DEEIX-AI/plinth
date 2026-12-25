@@ -94,6 +94,10 @@ pub struct Laid {
     table_widths_rev: u64,
     /// 当前排版中是否任意块处于源码抽屉打开态，供快路径跳过全篇块扫描。
     has_open_drawer: bool,
+    /// 被标题折叠隐藏的顶层块掩码（全部可见时为空）。
+    hidden: Vec<bool>,
+    /// 标题折叠状态版本号，用于在复用排版缓存时检测折叠变更。
+    hidden_blocks_rev: u64,
 }
 
 /// 表格列宽和上一段的续行归属都可能在当前块原文不变时改变排版。
@@ -134,8 +138,46 @@ impl Laid {
         self.near.as_ref()
     }
 
+    /// 第 `index` 个顶层块是否被标题折叠隐藏。
+    pub fn is_block_hidden(&self, index: usize) -> bool {
+        self.hidden.get(index).copied().unwrap_or(false)
+    }
+
+    /// 本次排版使用的标题折叠状态版本号。
+    pub fn hidden_blocks_rev(&self) -> u64 {
+        self.hidden_blocks_rev
+    }
+
+    fn visible_block_near(&self, mut i: usize) -> Option<usize> {
+        if self.blocks.is_empty() {
+            return None;
+        }
+        i = i.min(self.blocks.len() - 1);
+        if self.hidden.is_empty() || !self.is_block_hidden(i) {
+            return Some(i);
+        }
+        let mut back = i;
+        while back > 0 {
+            back -= 1;
+            if !self.is_block_hidden(back) {
+                return Some(back);
+            }
+        }
+        let mut fwd = i + 1;
+        while fwd < self.blocks.len() {
+            if !self.is_block_hidden(fwd) {
+                return Some(fwd);
+            }
+            fwd += 1;
+        }
+        None
+    }
+
     /// 当前帧条件、源码、光标状态、块级挂件指纹与保留范围是否全部命中缓存。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub fn matches_frame(
         &self,
         key: Key,
@@ -143,6 +185,7 @@ impl Laid {
         live: Option<&LiveKey>,
         widgets_hash: u64,
         table_widths_rev: u64,
+        hidden_blocks_rev: u64,
         near: &Near,
         view_h: f32,
     ) -> bool {
@@ -156,6 +199,7 @@ impl Laid {
                 ))
             && self.widgets.fingerprint() == widgets_hash
             && self.table_widths_rev == table_widths_rev
+            && self.hidden_blocks_rev == hidden_blocks_rev
             && !self.pending()
             && self
                 .near
@@ -163,7 +207,7 @@ impl Laid {
                 .is_none_or(|kept| kept.covers(near, view_h))
     }
 
-    /// 是否只是续排上一帧未完的块或更新保留范围（条件、源码、光标、挂件、自定义列宽均未变）。
+    /// 是否只是续排上一帧未完的块或更新保留范围（条件、源码、光标、挂件、自定义列宽、折叠状态均未变）。
     pub fn can_resume(
         &self,
         key: Key,
@@ -171,12 +215,14 @@ impl Laid {
         live: Option<&LiveKey>,
         widgets_hash: u64,
         table_widths_rev: u64,
+        hidden_blocks_rev: u64,
     ) -> bool {
         self.key == key
             && self.source == source
             && self.live.as_ref() == live
             && self.widgets.fingerprint() == widgets_hash
             && self.table_widths_rev == table_widths_rev
+            && self.hidden_blocks_rev == hidden_blocks_rev
     }
 
     /// 当前排版是否包含任意块级虚拟挂件槽位。
@@ -342,7 +388,8 @@ impl Laid {
 
     /// 返回纵坐标 `y`（相对内容顶部）所在的顶层块序号。
     pub fn block_at_y(&self, y: f32) -> Option<usize> {
-        self.tops.partition_point(|&top| top <= y).checked_sub(1)
+        let i = self.tops.partition_point(|&top| top <= y).checked_sub(1)?;
+        self.visible_block_near(i)
     }
 
     /// 第 `index` 块的上沿到下一块上沿的距离（逻辑像素）。
@@ -355,9 +402,11 @@ impl Laid {
 
     /// 返回视口顶边 `view_top` 下首个可能需要绘制的顶层块序号。
     pub fn first_visible_block(&self, origin_y: f32, view_top: f32) -> usize {
-        self.tops
+        let i = self
+            .tops
             .partition_point(|&t| origin_y + t <= view_top)
-            .saturating_sub(1)
+            .saturating_sub(1);
+        self.visible_block_near(i).unwrap_or(0)
     }
 
     /// 字符选区 `a..b` 覆盖的顶层块范围（前后各多留一块）。
@@ -418,7 +467,8 @@ impl Laid {
 
     /// 返回内容坐标 `y` 所在的顶层块，以及 `y` 到该块上边缘的距离（逻辑像素）。
     pub fn place_at(&self, y: f32) -> Option<(usize, f32)> {
-        let i = self.tops.partition_point(|&t| t <= y).checked_sub(1)?;
+        let raw = self.tops.partition_point(|&t| t <= y).checked_sub(1)?;
+        let i = self.visible_block_near(raw)?;
         Some((i, y - self.tops[i]))
     }
 

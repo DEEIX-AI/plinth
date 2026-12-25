@@ -114,7 +114,7 @@ pub(super) fn lock_original(path: &Path) -> io::Result<std::fs::File> {
 }
 
 #[cfg(windows)]
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "calls native platform filesystem FFI")]
 pub(super) fn lock_original(path: &Path) -> io::Result<std::fs::File> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::LockFile;

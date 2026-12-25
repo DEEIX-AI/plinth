@@ -445,6 +445,10 @@ impl Stream<'_> {
     ///
     /// `text` 以换行符结尾（`last` 为 `true` 时不一定），换行规则同 [`Self::run`]。一行内的
     /// 匹配在整块文本中同样会成为候选，因此从 `pos` 起第一个候选之前的行内一定没有匹配。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     fn candidates(&mut self, text: &str, large: bool, last: bool) -> ControlFlow<(), usize> {
         let bytes = text.as_bytes();
         // `pos` 之后的文本尚未检查，且总是位于一行的开头。

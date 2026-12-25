@@ -39,7 +39,10 @@ pub struct OneOff {
 }
 
 /// 后台线程送回的一段标准输入。
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
+)]
 enum Piece {
     Text(String),
     /// 读取结束；带原因时表示出错或达到 [`STDIN_LIMIT`]。
@@ -103,7 +106,7 @@ impl App {
                         return;
                     }
                     if let Some(wake) = &wake {
-                        let _ = wake.send_event(UserEvent::StdinRead);
+                        let _ = wake.send_event(BackgroundJob::StdinRead.into());
                     }
                     if total >= STDIN_LIMIT {
                         let size = STDIN_LIMIT >> 20;
@@ -115,7 +118,7 @@ impl App {
                 }
                 let _ = send.send(Piece::Done(done));
                 if let Some(wake) = &wake {
-                    let _ = wake.send_event(UserEvent::StdinRead);
+                    let _ = wake.send_event(BackgroundJob::StdinRead.into());
                 }
             });
         }
@@ -123,7 +126,7 @@ impl App {
     }
 
     /// 接收后台线程读到的标准输入，追加到标签末尾；光标原本在最后一行时随新内容下移。
-    pub(super) fn poll_stdin(&mut self) {
+    pub(in crate::app) fn poll_stdin(&mut self) {
         let Some((id, receive)) = &self.one_off.stdin else {
             return;
         };

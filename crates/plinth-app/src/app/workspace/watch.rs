@@ -114,41 +114,10 @@ impl App {
         // 监视启动失败（例如超出系统允许的监视数量）时 `watcher` 为 `None`，
         // 由 `check_disk` 在窗口重新获得焦点时检查文档并重读文件树。
         self.disk.watcher = Watcher::start(&root, move || {
-            let _ = proxy.send_event(UserEvent::FilesChanged);
+            let _ = proxy.send_event(BackgroundJob::FilesChanged.into());
         })
         .ok();
         self.index_folder();
-    }
-
-    /// 返回当前单文件窗口或冲突比较页需要额外监视的原稿路径；已被工作区监视器覆盖时返回 `None`。
-    #[cfg(not(target_arch = "wasm32"))]
-    fn single_watch_path(&self) -> Option<&PathBuf> {
-        let path = self.editor.active().and_then(|tab| {
-            let source = match tab.diff.as_ref().and_then(|diff| diff.conflict.as_ref()) {
-                Some(review) => self.editor.document(review.source.id)?,
-                None if self.window.standalone_doc => tab,
-                None => return None,
-            };
-            source.path.as_ref()
-        });
-        path.filter(|p| {
-            !plinth_backend::is_remote(p)
-                && !self
-                    .disk
-                    .watcher
-                    .iter()
-                    .chain(&self.disk.extra_watchers)
-                    .any(|watcher| p.starts_with(watcher.root()))
-        })
-    }
-
-    /// 单文件窗口没有工作区监视器。进入比较页后，继续监视原稿对应的路径。
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn watch_single_file(&mut self, wake: impl Fn() + Send + Sync + 'static) {
-        let path = self.single_watch_path();
-        if self.disk.single_watch.as_ref().map(|(p, _)| p) != path {
-            self.disk.single_watch = path.map(|p| (p.clone(), Watcher::start_file(p, wake).ok()));
-        }
     }
 
     /// 记录系统发来的目录变化通知，并在 [`SETTLE`] 之后统一处理。
@@ -162,28 +131,13 @@ impl App {
 
     /// 到达处理时间后处理已累积的变化，返回下一次需要检查的时刻；没有待处理的批次时返回 `None`。
     pub(in crate::app) fn changes_tick(&mut self, now: Instant) -> Option<Instant> {
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.disk.single_watch.as_ref().map(|(p, _)| p) != self.single_watch_path() {
-            if self.single_watch_path().is_none() {
-                self.disk.single_watch = None;
-            } else if let Some(proxy) = self.link.proxy.clone() {
-                self.watch_single_file(move || {
-                    let _ = proxy.send_event(UserEvent::FilesChanged);
-                });
-            }
-        }
+        self.sync_single_watch();
         let due = self.disk.changes_due?;
         if now < due {
             return Some(due);
         }
         self.disk.changes_due = None;
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some((path, Some(watcher))) = &self.disk.single_watch
-            && !watcher.take().is_empty()
-        {
-            let path = path.clone();
-            self.sync_documents(Some(&[path]));
-        }
+        self.poll_single_watch();
         self.preview.markdown.links.clear();
         if self.disk.watcher.as_ref().is_some_and(Watcher::take_limit) {
             let name = self.editor.root().map(plinth_editor::display_name);
@@ -230,7 +184,7 @@ impl App {
             }
             let proxy = proxy.clone();
             let started = Watcher::start(&folder, move || {
-                let _ = proxy.send_event(UserEvent::FilesChanged);
+                let _ = proxy.send_event(BackgroundJob::FilesChanged.into());
             });
             self.disk.extra_watchers.extend(started);
         }
@@ -343,7 +297,7 @@ impl App {
             return;
         }
         let sender = self.disk.rereads.results.0.clone();
-        self.spawn_then(UserEvent::Reread, move || {
+        self.spawn_then(BackgroundJob::Reread, move || {
             // 各文档的文件信息一次取回：远端路径由一次请求完成。
             let paths: Vec<&Path> = checks
                 .iter()
@@ -419,7 +373,7 @@ impl App {
             .map(|dir| self.panels.tree.scans.tickets.issue(dir.clone()))
             .collect();
         let sender = self.panels.tree.scans.results.0.clone();
-        self.spawn_then(UserEvent::TreeScanned, move || {
+        self.spawn_then(BackgroundJob::TreeScanned, move || {
             let _ = sender.send((tickets, scan.run()));
         });
     }
@@ -558,7 +512,7 @@ impl App {
         for (id, reread) in rereads {
             let ticket = self.disk.rereads.tickets.issue(id);
             let sender = self.disk.rereads.results.0.clone();
-            self.spawn_then(UserEvent::Reread, move || {
+            self.spawn_then(BackgroundJob::Reread, move || {
                 let _ = sender.send((id, ticket, DiskBack::Read(reread.read())));
             });
         }
@@ -576,12 +530,12 @@ impl App {
             use crate::app::Drag;
             if matches!(
                 self.pointer.drag,
-                Drag::Select { .. }
-                    | Drag::SelectLine { .. }
-                    | Drag::Columns { .. }
-                    | Drag::AddSelect { .. }
-                    | Drag::MarkdownText
-                    | Drag::MarkdownLink { .. }
+                Drag::Editor(EditorDrag::Select { .. })
+                    | Drag::Editor(EditorDrag::SelectLine { .. })
+                    | Drag::Editor(EditorDrag::Columns { .. })
+                    | Drag::Editor(EditorDrag::AddSelect { .. })
+                    | Drag::Markdown(MarkdownDrag::Text)
+                    | Drag::Markdown(MarkdownDrag::Link { .. })
             ) {
                 self.pointer.drag = Drag::None;
             }
@@ -654,6 +608,65 @@ impl App {
             self.flash(plinth_i18n::t!("workspace-reloaded", names = names));
         }
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl App {
+    /// 返回当前单文件窗口或冲突比较页需要额外监视的原稿路径；已被工作区监视器覆盖时返回 `None`。
+    fn single_watch_path(&self) -> Option<&PathBuf> {
+        let path = self.editor.active().and_then(|tab| {
+            let source = match tab.diff.as_ref().and_then(|diff| diff.conflict.as_ref()) {
+                Some(review) => self.editor.document(review.source.id)?,
+                None if self.window.standalone_doc => tab,
+                None => return None,
+            };
+            source.path.as_ref()
+        });
+        path.filter(|p| {
+            !plinth_backend::is_remote(p)
+                && !self
+                    .disk
+                    .watcher
+                    .iter()
+                    .chain(&self.disk.extra_watchers)
+                    .any(|watcher| p.starts_with(watcher.root()))
+        })
+    }
+
+    /// 单文件窗口没有工作区监视器。进入比较页后，继续监视原稿对应的路径。
+    pub(in crate::app) fn watch_single_file(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        let path = self.single_watch_path();
+        if self.disk.single_watch.as_ref().map(|(p, _)| p) != path {
+            self.disk.single_watch = path.map(|p| (p.clone(), Watcher::start_file(p, wake).ok()));
+        }
+    }
+
+    fn sync_single_watch(&mut self) {
+        if self.disk.single_watch.as_ref().map(|(p, _)| p) != self.single_watch_path() {
+            if self.single_watch_path().is_none() {
+                self.disk.single_watch = None;
+            } else if let Some(proxy) = self.link.proxy.clone() {
+                self.watch_single_file(move || {
+                    let _ = proxy.send_event(BackgroundJob::FilesChanged.into());
+                });
+            }
+        }
+    }
+
+    fn poll_single_watch(&mut self) {
+        if let Some((path, Some(watcher))) = &self.disk.single_watch
+            && !watcher.take().is_empty()
+        {
+            let path = path.clone();
+            self.sync_documents(Some(&[path]));
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl App {
+    fn sync_single_watch(&mut self) {}
+    fn poll_single_watch(&mut self) {}
 }
 
 /// 一批检查、重读结果中需要告知用户的内容。

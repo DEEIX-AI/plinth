@@ -1,6 +1,7 @@
 //! 冲突比较的悬浮操作栏。只为当前版本允许的操作注册点击区域。
 
 use super::*;
+use crate::app::PreviewHover;
 use crate::app::diff::{REVIEW_ROW_WIDTH, ReviewTab};
 use crate::app::{ConflictAction, ReviewState};
 use crate::theme::{BUTTON, BUTTON_GAP, RADIUS_BAR};
@@ -29,8 +30,18 @@ fn button(
     color: Color,
 ) {
     let focused = app.focus == Focus::Editor && app.diff.review_focus == Some(target);
-    let hovered = app.pointer.hover == Hover::Diff(target) && app.diff.review_focus.is_none();
-    draw_toolbar_button(frame, &app.palette, rect, rect, hovered, focused);
+    let hovered = app.pointer.hover == Hover::Preview(PreviewHover::Diff(target))
+        && app.diff.review_focus.is_none();
+    draw_toolbar_button(
+        frame,
+        &app.palette,
+        rect,
+        rect,
+        ButtonState {
+            hovered,
+            active: focused,
+        },
+    );
     let text = truncate_end(frame, title, app.fonts.ui, (rect.w - 6.0).max(0.0));
     let x = center(rect).0 - frame.measure(FontKind::Ui, app.fonts.ui, &text) / 2.0;
     ui_text(frame, app, x.round(), rect, &text, color, rect);
@@ -42,7 +53,7 @@ pub(super) fn draw(
     review: &ConflictReview,
     top: f32,
     tab: ReviewTab,
-    hits: &mut Vec<(Rect, DiffTarget)>,
+    hits: &mut plinth_cpui::HitMap<DiffTarget>,
 ) {
     let p = &app.palette;
     let editor = app.layout.editor;
@@ -104,7 +115,7 @@ pub(super) fn draw(
             Rect::new(row.right(), panel.y, w, panel.h)
         };
         button(app, frame, rect, target, title, p.accent);
-        hits.push((rect, target));
+        hits.push(rect, target);
     }
     if stale {
         let dot = Rect::new(row.x + 9.0, center(row).1 - 3.0, 6.0, 6.0);
@@ -120,7 +131,7 @@ fn choices(
     tab: ReviewTab,
     area: Rect,
     backup: bool,
-    hits: &mut Vec<(Rect, DiffTarget)>,
+    hits: &mut plinth_cpui::HitMap<DiffTarget>,
 ) {
     let choices = [
         (
@@ -185,11 +196,11 @@ fn choices(
         };
         let target = DiffTarget::Resolve(tab, action);
         button(app, frame, rect, target, title, app.palette.text);
-        hits.push((rect, target));
+        hits.push(rect, target);
         if app.focus == Focus::Editor && app.diff.review_focus == Some(target) {
             tip = Some((rect, hint, 1.0));
         } else if app.diff.review_focus.is_none()
-            && app.pointer.hover == Hover::Diff(target)
+            && app.pointer.hover == Hover::Preview(PreviewHover::Diff(target))
             && app.overlays.tooltip.shown
         {
             tip = Some((rect, hint, app.tooltip_opacity()));

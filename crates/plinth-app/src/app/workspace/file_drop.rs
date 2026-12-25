@@ -257,7 +257,18 @@ impl App {
             .then(|| (t!("workspace-tree-dont-ask"), false));
         let target = path.to_path_buf();
         self.show_alert(&message, detail, buttons, asked, move |index, never| {
-            (index < 2).then(|| UserEvent::DropFileChoice(target.clone(), index == 0, never))
+            let action = match index {
+                0 => DroppedFileAction::InsertLink,
+                1 => DroppedFileAction::Open,
+                _ => return None,
+            };
+            Some(UserEvent::WorkspaceTransfer(
+                crate::app::WorkspaceTransferEvent::DropFileChoice {
+                    path: target.clone(),
+                    action,
+                    ask: AskAgain::from_dont_ask(never),
+                },
+            ))
         });
     }
 
@@ -265,9 +276,11 @@ impl App {
     pub(in crate::app) fn finish_drop_file_choice(
         &mut self,
         path: &Path,
-        insert_link: bool,
-        remember: bool,
+        action: DroppedFileAction,
+        ask: AskAgain,
     ) {
+        let insert_link = action == DroppedFileAction::InsertLink;
+        let remember = ask.suppress_future();
         if remember && self.panels.project_markdown.drop_file_action.is_none() {
             self.config.markdown_drop_file_action = Some(if insert_link {
                 plinth_config::DropFileAction::InsertLink

@@ -21,6 +21,7 @@ use crate::app::preview::markdown::{
 };
 use crate::icons;
 use crate::theme::{BUTTON, Palette, RADIUS_ROW, VIEWER_GAP};
+use crate::view::ButtonState;
 use crate::view::editor::Placed;
 use crate::view::preview::{draw_zoom_group, zoom_group_rect};
 use crate::view::{center, draw_toolbar_button};
@@ -274,7 +275,13 @@ fn draw_image_footer(
             ),
         ] {
             let rect = Rect::new(x, bar.y, BUTTON, bar.h);
-            draw_toolbar_button(frame, p, rect, area, view.hover == Some(tool), false);
+            draw_toolbar_button(
+                frame,
+                p,
+                rect,
+                area,
+                ButtonState::hover(view.hover == Some(tool)),
+            );
             icons::chevron(frame, center(rect), 8.0, direction, p.text_muted, area);
             view.buttons.push((rect, tool));
         }
@@ -490,7 +497,7 @@ fn draw_image_thumbnails(
 /// 计算适应查看区域的倍数，并按当前倍数排版 Mermaid 图；倍数、字号、配色和查看区域都未改变时
 /// 沿用上次的结果。
 fn lay_out_mermaid(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     mut view: DiagramView,
     base: f32,

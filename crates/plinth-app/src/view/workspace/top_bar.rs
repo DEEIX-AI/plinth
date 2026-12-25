@@ -2,23 +2,26 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use plinth_cpui::{FrameInput, TextBasis, custom_tinted, render_with_input};
+use plinth_cpui::{FrameInput, HitMap, TextBasis, custom_tinted, render_with_input};
 use plinth_render::Stroke;
 
 use super::*;
-use crate::app::TabHit;
+use crate::app::{HistoryStep, TabHit, hits::TopBarHit};
 
-#[allow(clippy::too_many_arguments)]
+struct IconButtonStyle {
+    pressed_bg: Option<Color>,
+    hover: Option<plinth_theme::ColorPair>,
+    radius: f32,
+    idle_color: Color,
+}
+
 fn draw_cpui_icon_button<F>(
     frame: &mut Frame<'_>,
     basis: TextBasis,
     rect: Rect,
     clip: Rect,
     input: FrameInput<'static, ()>,
-    pressed_bg: Option<Color>,
-    hover: Option<plinth_theme::ColorPair>,
-    radius: f32,
-    idle_color: Color,
+    style: IconButtonStyle,
     paint_icon: F,
 ) where
     F: Fn(&mut Frame<'_>, Rect, Color, Rect) + 'static,
@@ -27,15 +30,23 @@ fn draw_cpui_icon_button<F>(
     if clipped.w <= 0.0 || clipped.h <= 0.0 {
         return;
     }
-    if let Some(bg) = pressed_bg {
-        frame.rect_clipped(rect, bg, radius, clip);
+    if let Some(bg) = style.pressed_bg {
+        frame.rect_clipped(rect, bg, style.radius, clip);
     }
-    let btn = custom_tinted((rect.w, rect.h), idle_color, move |frame, r, c, color| {
-        paint_icon(frame, r, color, c);
-    })
-    .rounded(radius)
-    .when_some(hover, |n, pair| n.hit(()).hover(|s| s.colors(pair)));
+    let btn = custom_tinted(
+        (rect.w, rect.h),
+        style.idle_color,
+        move |frame, r, c, color| {
+            paint_icon(frame, r, color, c);
+        },
+    )
+    .rounded(style.radius)
+    .when_some(style.hover, |n, pair| n.hit(()).hover(|s| s.colors(pair)));
     frame.within(clip, |frame| {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "hit testing still handled by Hits fields and target.rs; pending HitMap migration"
+        )]
         let _ = render_with_input(frame, basis, rect, btn, input);
     });
 }
@@ -44,27 +55,29 @@ fn disabled_input() -> FrameInput<'static, ()> {
     FrameInput::default()
 }
 
-/// 绘制后退/前进导航历史按钮，并在前台窗格记录命中区域。
+/// 绘制后退/前进导航历史按钮，返回声明式命中表。
 pub(super) fn draw_history_buttons(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     clip: Rect,
     start_x: f32,
     front: bool,
-) {
+) -> HitMap<TopBarHit> {
     let p = &app.palette;
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     let nav_y = clip.y + (clip.h - BUTTON_SMALL) * 0.5;
     let back_rect = Rect::new(start_x, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
     let fwd_rect = Rect::new(start_x + 26.0, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
-    if front {
-        app.hits.workspace_history = [back_rect, fwd_rect];
-    }
-    for (forward, rect) in [(false, back_rect), (true, fwd_rect)] {
-        if rect.w <= 0.0 {
+    let mut hits = HitMap::new();
+    for (step, rect) in [
+        (HistoryStep::Back, back_rect),
+        (HistoryStep::Forward, fwd_rect),
+    ] {
+        if rect.w <= 0.0 || rect.h <= 0.0 {
             continue;
         }
-        let enabled = front && app.can_step_workspace_path(forward);
+        let forward = step.is_forward();
+        let enabled = front && app.can_step_workspace_path(step);
         let idle = if enabled {
             p.chrome_icon()
         } else {
@@ -73,23 +86,23 @@ pub(super) fn draw_history_buttons(
         let input = if enabled {
             app.shell_ui_input_in(rect)
         } else {
-            disabled_input()
+            FrameInput::default()
         };
-        draw_cpui_icon_button(
-            frame,
-            basis,
-            rect,
-            rect,
-            input,
-            None,
-            enabled.then_some(p.controls().ghost.hover),
-            p.control_radius,
-            idle,
-            move |frame, r, color, c| {
-                icons::nav_arrow(frame, center(r), forward, color, c);
-            },
-        );
+        let hover = enabled.then_some(p.controls().ghost.hover);
+        let btn = custom_tinted((rect.w, rect.h), idle, move |frame, r, c, color| {
+            icons::nav_arrow(frame, center(r), forward, color, c);
+        })
+        .rounded(p.control_radius)
+        .hit(TopBarHit::History(step))
+        .when_some(hover, |n, pair| n.hover(|s| s.colors(pair)));
+        let part = frame.within(rect, |frame| {
+            render_with_input(frame, basis, rect, btn, input)
+        });
+        for (r, action) in part.into_entries() {
+            hits.push(r, action);
+        }
     }
+    hits
 }
 
 /// One breadcrumb segment shown in the writing-mode header or breadcrumb bar.
@@ -106,22 +119,31 @@ fn modified_dot_color(app: &App, doc: &plinth_editor::Document) -> Color {
     }
 }
 
+pub(super) struct BreadcrumbStyle {
+    pub(super) sep_w: f32,
+    pub(super) last_color: Color,
+    pub(super) other_color: Color,
+    pub(super) show_dirty: bool,
+}
+
 /// 在 `row` 区域绘制路径面包屑与未保存指示圆点，返回绘制结束后的水平坐标。
-#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_nav_breadcrumbs(
     app: &App,
     frame: &mut Frame<'_>,
     row: Rect,
     segments: &[NavCrumb],
-    sep_w: f32,
-    last_color: Color,
-    other_color: Color,
-    show_dirty: bool,
-    crumb_hits: &mut Vec<(Rect, usize)>,
+    style: BreadcrumbStyle,
+    crumb_hits: &mut plinth_cpui::HitMap<usize>,
 ) -> f32 {
     if row.w <= 0.0 {
         return row.x;
     }
+    let BreadcrumbStyle {
+        sep_w,
+        last_color,
+        other_color,
+        show_dirty,
+    } = style;
     let p = &app.palette;
     let mut x = row.x;
     let cy = row.y + row.h * 0.5;
@@ -158,7 +180,7 @@ pub(super) fn draw_nav_breadcrumbs(
                 frame.rect_clipped(pill, pair.background, RADIUS_ROW, row);
                 color = pair.foreground;
             }
-            crumb_hits.push((pill, crumb_idx));
+            crumb_hits.push(pill, crumb_idx);
         }
         x = ui_text(frame, app, x, row, &text, color, row);
         if !is_last && x + sep_w < row.right() {
@@ -188,6 +210,9 @@ pub(super) fn draw_nav_breadcrumbs(
 pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
     let draw = |app: &mut App, frame: &mut Frame<'_>| {
         draw_tabs(app, frame);
+        if app.preview_switch_available() {
+            app.motion.module_fx.preview_mode = app.editor.active().map(|d| d.preview_mode());
+        }
         draw_preview_button(app, frame);
         draw_browser_button(app, frame);
     };
@@ -261,10 +286,12 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
             button,
             window,
             input,
-            None,
-            Some(hover),
-            p.control_radius,
-            p.text_muted,
+            IconButtonStyle {
+                pressed_bg: None,
+                hover: Some(hover),
+                radius: p.control_radius,
+                idle_color: p.text_muted,
+            },
             move |frame, r, color, _| {
                 let at = center(r);
                 match control {
@@ -550,22 +577,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let mut x = view.x - scroll;
     let mut lifted = None;
     let mut active_draw = None;
-    let left_pad = (TAB_FLARE_RADIUS - scroll).clamp(0.0, (view.x - app.layout.top_bar.x).max(0.0));
-    let right_limit = list
-        .map(|l| (l.x - TAB_LIST_GAP - BUTTON - 6.0).max(view.right()))
-        .unwrap_or_else(|| app.layout.top_bar.right());
-    let right_pad = if overflow {
-        (TAB_FLARE_RADIUS - (max_scroll - scroll)).clamp(0.0, (right_limit - view.right()).max(0.0))
-    } else {
-        TAB_FLARE_RADIUS.min((app.layout.top_bar.right() - view.right()).max(0.0))
-    };
-    let flare_clip = Rect::new(
-        view.x - left_pad,
-        view.y,
-        view.w + left_pad + right_pad,
-        view.h,
-    )
-    .intersect(app.layout.top_bar);
+    let flare_clip = tab_strip_flare_clip(app, view, list, overflow, (scroll, max_scroll));
     let strip = TabStrip {
         colors: p.tabs_on(strip_bg),
         flare_clip,
@@ -593,39 +605,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     };
 
     // 刚关闭的标签先绘制：内容在原宽度内淡出，宽度在淡出结束后才收起，收起途中不显示内容。
-    for ghost in &app.tabs.closing {
-        let opacity = ghost.fade.fade_out();
-        if opacity <= 0.0 {
-            continue;
-        }
-        let tab = Rect::new(view.x - scroll + ghost.left, top, ghost.width, tab_h);
-        let clip = tab.intersect(view);
-        frame.with_opacity(opacity, |frame| {
-            if ghost.active {
-                match style {
-                    plinth_config::TabStyle::Joined => {
-                        let full = Rect::new(tab.x, tab.y, ghost.width, tab.h);
-                        draw_connected_tab_fill(
-                            frame,
-                            full,
-                            p.editor_bg,
-                            p.chrome_border(),
-                            clip,
-                            flare_clip,
-                            p.tab_radius,
-                        );
-                    }
-                    plinth_config::TabStyle::Pill => {
-                        frame.rect_clipped(tab, p.tab_fill, p.pill_tab_radius, clip);
-                    }
-                }
-            }
-            let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
-            let text_x = draw_file_icon(frame, app, icon, &ghost.icon, clip) + 7.0;
-            let color = strip.colors.resolve(ghost.active, false).foreground;
-            ui_text(frame, app, text_x, tab, &ghost.name, color, clip);
-        });
-    }
+    draw_closing_tab_ghosts(app, frame, &strip, (view, top, tab_h, scroll));
 
     for (index, (doc, label)) in app.editor.tabs().iter().zip(&labels).enumerate() {
         let slot = x;
@@ -708,29 +688,127 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
 
     if let Some((index, left)) = lifted {
         let tab = Rect::new(left, top, labels[index].width, tab_h);
-        // 连体标签的底边与编辑区相接，拖动时阴影不能越过这条接缝。
-        let (lift_radius, shadow_height) = match style {
-            plinth_config::TabStyle::Joined => (7.0, area.h),
-            plinth_config::TabStyle::Pill => (PILL_TAB_RADIUS, area.h + 10.0),
-        };
-        let shadow_clip = Rect::new(area.x - 12.0, area.y, area.w + 24.0, shadow_height)
-            .intersect(app.layout.window);
-        let covered = frame.covered(tab, lift_radius);
-        let shadow_color = Color::hex(0x000000).alpha(if p.dark { 0.34 } else { 0.11 });
-        frame.within(shadow_clip, |frame| {
-            frame.shadow(tab, lift_radius, 10.0, 2.0, shadow_color, Some(covered));
-        });
-        hits.push(draw_tab(
+        hits.push(draw_lifted_tab(
             app,
             frame,
-            index,
-            tab,
-            &labels[index],
-            view,
             &strip,
+            index,
+            &labels[index],
+            (tab, view),
         ));
     }
 
+    draw_tab_strip_fades_and_buttons(
+        app,
+        frame,
+        (view, new_tab, list),
+        (scroll, max_scroll),
+        strip_bg,
+    );
+    app.hits.tabs = hits;
+}
+
+fn tab_strip_flare_clip(
+    app: &App,
+    view: Rect,
+    list: Option<Rect>,
+    overflow: bool,
+    (scroll, max_scroll): (f32, f32),
+) -> Rect {
+    let left_pad = (TAB_FLARE_RADIUS - scroll).clamp(0.0, (view.x - app.layout.top_bar.x).max(0.0));
+    let right_limit = list
+        .map(|l| (l.x - TAB_LIST_GAP - BUTTON - 6.0).max(view.right()))
+        .unwrap_or_else(|| app.layout.top_bar.right());
+    let right_pad = if overflow {
+        (TAB_FLARE_RADIUS - (max_scroll - scroll)).clamp(0.0, (right_limit - view.right()).max(0.0))
+    } else {
+        TAB_FLARE_RADIUS.min((app.layout.top_bar.right() - view.right()).max(0.0))
+    };
+    Rect::new(
+        view.x - left_pad,
+        view.y,
+        view.w + left_pad + right_pad,
+        view.h,
+    )
+    .intersect(app.layout.top_bar)
+}
+
+fn draw_closing_tab_ghosts(
+    app: &App,
+    frame: &mut Frame<'_>,
+    strip: &TabStrip<'_>,
+    (view, top, tab_h, scroll): (Rect, f32, f32, f32),
+) {
+    let p = &app.palette;
+    for ghost in &app.tabs.closing {
+        let opacity = ghost.fade.fade_out();
+        if opacity <= 0.0 {
+            continue;
+        }
+        let tab = Rect::new(view.x - scroll + ghost.left, top, ghost.width, tab_h);
+        let clip = tab.intersect(view);
+        frame.with_opacity(opacity, |frame| {
+            if ghost.active {
+                match strip.style {
+                    plinth_config::TabStyle::Joined => {
+                        let full = Rect::new(tab.x, tab.y, ghost.width, tab.h);
+                        draw_connected_tab_fill(
+                            frame,
+                            full,
+                            p.editor_bg,
+                            p.chrome_border(),
+                            clip,
+                            strip.flare_clip,
+                            p.tab_radius,
+                        );
+                    }
+                    plinth_config::TabStyle::Pill => {
+                        frame.rect_clipped(tab, p.tab_fill, p.pill_tab_radius, clip);
+                    }
+                }
+            }
+            let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
+            let text_x = draw_file_icon(frame, app, icon, &ghost.icon, clip) + 7.0;
+            let color = strip.colors.resolve(ghost.active, false).foreground;
+            ui_text(frame, app, text_x, tab, &ghost.name, color, clip);
+        });
+    }
+}
+
+fn draw_lifted_tab(
+    app: &App,
+    frame: &mut Frame<'_>,
+    strip: &TabStrip<'_>,
+    index: usize,
+    label: &TabLabel,
+    (tab, view): (Rect, Rect),
+) -> TabHit {
+    let p = &app.palette;
+    let area = app.layout.tabs;
+    // 连体标签的底边与编辑区相接，拖动时阴影不能越过这条接缝。
+    let (lift_radius, shadow_height) = match strip.style {
+        plinth_config::TabStyle::Joined => (7.0, area.h),
+        plinth_config::TabStyle::Pill => (PILL_TAB_RADIUS, area.h + 10.0),
+    };
+    let shadow_clip =
+        Rect::new(area.x - 12.0, area.y, area.w + 24.0, shadow_height).intersect(app.layout.window);
+    let covered = frame.covered(tab, lift_radius);
+    let shadow_color = Color::hex(0x000000).alpha(if p.dark { 0.34 } else { 0.11 });
+    frame.within(shadow_clip, |frame| {
+        frame.shadow(tab, lift_radius, 10.0, 2.0, shadow_color, Some(covered));
+    });
+    draw_tab(app, frame, index, tab, label, view, strip)
+}
+
+fn draw_tab_strip_fades_and_buttons(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (view, new_tab, list): (Rect, Rect, Option<Rect>),
+    (scroll, max_scroll): (f32, f32),
+    strip_bg: Color,
+) {
+    let p = &app.palette;
+    let area = app.layout.tabs;
     let fade_h = Rect::new(view.x, area.y, TAB_FADE, area.h);
 
     // 渐隐的强度随离两端的距离在 `TAB_FADE` 内线性变化，滚到两端附近时不突然出现或消失。
@@ -752,10 +830,12 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         new_tab,
         area,
         app.shell_ui_input_in(area),
-        None,
-        Some(p.controls().ghost.hover),
-        RADIUS_ROW,
-        p.chrome_icon(),
+        IconButtonStyle {
+            pressed_bg: None,
+            hover: Some(p.controls().ghost.hover),
+            radius: RADIUS_ROW,
+            idle_color: p.chrome_icon(),
+        },
         move |frame, r, color, c| {
             icons::plus(frame, center(r), 9.0, color, c);
         },
@@ -770,16 +850,17 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             list,
             area,
             app.shell_ui_input_in(area),
-            open.then_some(p.sidebar_selected()),
-            Some(p.controls().ghost.hover),
-            p.control_radius,
-            idle,
+            IconButtonStyle {
+                pressed_bg: open.then_some(p.sidebar_selected()),
+                hover: Some(p.controls().ghost.hover),
+                radius: p.control_radius,
+                idle_color: idle,
+            },
             move |frame, r, color, c| {
                 icons::chevron(frame, center(r), 8.0, icons::Direction::Down, color, c);
             },
         );
     }
-    app.hits.tabs = hits;
 }
 
 /// 绘制顶栏右端的终端面板开关按钮（`Layout::terminal_button`）：开启终端模块时显示，
@@ -813,10 +894,12 @@ pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {
             button,
             clip,
             input,
-            pressed.then_some(p.sidebar_selected()),
-            enabled.then_some(p.controls().ghost.hover),
-            p.control_radius,
-            if open { p.text } else { p.text_muted },
+            IconButtonStyle {
+                pressed_bg: pressed.then_some(p.sidebar_selected()),
+                hover: enabled.then_some(p.controls().ghost.hover),
+                radius: p.control_radius,
+                idle_color: if open { p.text } else { p.text_muted },
+            },
             move |frame, r, color, c| {
                 icons::with_emphasized(open, || {
                     icons::terminal(frame, center(r), color, c);
@@ -857,10 +940,12 @@ fn draw_browser_button(app: &App, frame: &mut Frame<'_>) {
             button,
             app.layout.top_bar,
             input,
-            None,
-            present.then_some(p.controls().ghost.hover),
-            p.control_radius,
-            p.text_muted,
+            IconButtonStyle {
+                pressed_bg: None,
+                hover: present.then_some(p.controls().ghost.hover),
+                radius: p.control_radius,
+                idle_color: p.text_muted,
+            },
             move |frame, r, color, c| {
                 icons::globe(frame, center(r), 0.6 + 0.4 * share, color, c);
             },
@@ -873,13 +958,10 @@ fn draw_browser_button(app: &App, frame: &mut Frame<'_>) {
 /// 在可预览与不可预览的文件之间切换时（`App::track_modules`），按钮按比例收窄或展开
 /// （`Layout::preview`），图标随之淡入淡出并缩放，只绘制在按钮内；收窄途中按下状态沿用
 /// 最后一帧的模式，且不响应点击。
-fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
+fn draw_preview_button(app: &App, frame: &mut Frame<'_>) {
     use plinth_editor::PreviewMode::*;
     let group = app.layout.preview;
     let present = app.preview_switch_available();
-    if present {
-        app.motion.module_fx.preview_mode = app.editor.active().map(|d| d.preview_mode());
-    }
     let Some(current) = app.motion.module_fx.preview_mode.filter(|_| group.w > 0.0) else {
         return;
     };
@@ -912,10 +994,12 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
                 button,
                 bar_clip,
                 input,
-                None,
-                (present && !on).then_some(p.controls().ghost.hover),
-                p.control_radius,
-                p.text_muted,
+                IconButtonStyle {
+                    pressed_bg: None,
+                    hover: (present && !on).then_some(p.controls().ghost.hover),
+                    radius: p.control_radius,
+                    idle_color: p.text_muted,
+                },
                 move |frame, r, color, c| {
                     icons::with_emphasized(on, || match mode {
                         Source => icons::code_scaled(frame, center(r), k, color, c),
@@ -1115,10 +1199,12 @@ fn draw_tab(
             close,
             view,
             app.shell_ui_input_in(view),
-            None,
-            Some(action),
-            close.h / 2.0,
-            pin_idle,
+            IconButtonStyle {
+                pressed_bg: None,
+                hover: Some(action),
+                radius: close.h / 2.0,
+                idle_color: pin_idle,
+            },
             |frame, r, color, c| {
                 icons::with_emphasized(true, || {
                     icons::ui(frame, icons::UiIcon::Pin, center(r), 11.0, color, c);
@@ -1137,10 +1223,12 @@ fn draw_tab(
             close,
             view,
             app.shell_ui_input_in(view),
-            None,
-            Some(action),
-            close.h / 2.0,
-            idle,
+            IconButtonStyle {
+                pressed_bg: None,
+                hover: Some(action),
+                radius: close.h / 2.0,
+                idle_color: idle,
+            },
             |frame, r, color, c| {
                 icons::close(frame, center(r), 6.5, color, c);
             },
@@ -1273,15 +1361,27 @@ pub(in crate::view) fn draw_connected_tab_fill(
 /// 标签的底（编辑区和终端面板的标签共用），都不带边：当前的是一块实底，颜色由主题定，带一点
 /// 强调色；悬停只铺浅色。
 ///
+#[derive(Clone, Copy)]
+pub(in crate::view) struct TabFillState {
+    pub active: bool,
+    pub hovered: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::view) struct TabCloseState {
+    pub active: bool,
+    pub hovered: bool,
+}
+
 /// 选中与悬停的区分依靠实底与浅色，而非两种相近的灰色。
 pub(in crate::view) fn draw_tab_fill(
     frame: &mut Frame<'_>,
     p: &Palette,
     tab: Rect,
-    active: bool,
-    hovered: bool,
+    state: TabFillState,
     clip: Rect,
 ) {
+    let TabFillState { active, hovered } = state;
     if active {
         frame.rect_clipped(tab, p.tab_fill, p.tab_radius, clip);
     } else if hovered {
@@ -1295,17 +1395,20 @@ pub(in crate::view) fn tab_close(tab: Rect) -> Rect {
     Rect::new(tab.right() - 6.0 - 16.0, y, 16.0, 16.0)
 }
 
-/// 绘制关闭按钮；`on` 为真（鼠标在按钮上）时垫一个圆底。
+/// 绘制关闭按钮；鼠标悬停在按钮上时垫一个圆底。
 ///
 /// 按钮的圆形直径为 16 逻辑像素，比其他按钮小，与标签的胶囊形状协调。
 pub(in crate::view) fn draw_tab_close(
     frame: &mut Frame<'_>,
     p: &Palette,
     close: Rect,
-    active: bool,
-    on: bool,
+    state: TabCloseState,
     clip: Rect,
 ) {
+    let TabCloseState {
+        active,
+        hovered: on,
+    } = state;
     let tabs = &p.controls().tab;
     let action = if active {
         tabs.selected_action
@@ -1356,23 +1459,26 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         let hist_share = app.closed_header_tools_share();
         let hist_opacity = app.closed_header_tools_opacity();
         if hist_opacity > 0.005 {
-            if hist_opacity < 0.999 {
+            let hist_hits = if hist_opacity < 0.999 {
                 frame.with_opacity(hist_opacity, |frame| {
-                    draw_history_buttons(app, frame, area, area.x + 4.0, front);
-                });
+                    draw_history_buttons(app, frame, area, area.x + 4.0, front)
+                })
             } else {
-                draw_history_buttons(app, frame, area, area.x + 4.0, front);
+                draw_history_buttons(app, frame, area, area.x + 4.0, front)
+            };
+            if front {
+                app.hits.top_bar = hist_hits;
             }
         } else if front {
-            app.hits.workspace_history = [Rect::default(); 2];
+            app.hits.top_bar.clear();
         }
         if front && hist_share < 0.05 {
-            app.hits.workspace_history = [Rect::default(); 2];
+            app.hits.top_bar.clear();
         }
         area.x + 6.0 + 56.0 * hist_share
     } else {
         if front {
-            app.hits.workspace_history = [Rect::default(); 2];
+            app.hits.top_bar.clear();
         }
         area.x + 6.0
     };
@@ -1380,16 +1486,18 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
     let segments = writing_breadcrumb_items(app);
     let max_text_right = (area.right() - BUTTON - 8.0).max(text_x + 8.0);
     let row = Rect::new(text_x, area.y, (max_text_right - text_x).max(0.0), tab_h);
-    let mut crumb_hits = Vec::new();
+    let mut crumb_hits = plinth_cpui::HitMap::new();
     let x = draw_nav_breadcrumbs(
         app,
         frame,
         row,
         &segments,
-        14.0,
-        p.text,
-        p.text_muted,
-        true,
+        BreadcrumbStyle {
+            sep_w: 14.0,
+            last_color: p.text,
+            other_color: p.text_muted,
+            show_dirty: true,
+        },
         &mut crumb_hits,
     );
     if front {
@@ -1406,10 +1514,12 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         new_tab,
         area,
         app.shell_ui_input_in(area),
-        None,
-        Some(p.controls().ghost.hover),
-        RADIUS_ROW,
-        p.chrome_icon(),
+        IconButtonStyle {
+            pressed_bg: None,
+            hover: Some(p.controls().ghost.hover),
+            radius: RADIUS_ROW,
+            idle_color: p.chrome_icon(),
+        },
         move |frame, r, color, c| {
             icons::plus(frame, center(r), 9.0, color, c);
         },

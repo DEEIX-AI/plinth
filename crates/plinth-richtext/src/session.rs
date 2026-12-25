@@ -238,7 +238,10 @@ impl<D: Copy + Eq> LiveState<D> {
 
     /// 解析单/双/三击的落点原文偏移：同文档同版本下在 500ms 与容差半径内的双击
     /// 沿用初次单击的源码字节位置，避免语法标记展开后第二次点击位置发生漂移。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub fn resolve_click_source(
         &mut self,
         doc: D,
@@ -264,7 +267,10 @@ impl<D: Copy + Eq> LiveState<D> {
     }
 
     /// 供无头单测显式传入时间戳的 [`Self::resolve_click_source`] 变体。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub fn resolve_click_source_at(
         &mut self,
         doc: D,
@@ -405,6 +411,10 @@ impl<D: Copy + Eq> LiveState<D> {
     }
 
     /// 重排前检查是否需要保持该光标在屏幕上的位置不动，同时消费掉单次点击标记。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn allow_caret_anchor(
         &mut self,
         caret: usize,
@@ -495,6 +505,10 @@ impl<D: Copy + Eq> LiveState<D> {
     }
 
     /// 编程改写源码（任务框勾选、图片缩放）后保持原有编辑态并同步光标跟踪。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn sync_after_programmatic_edit(
         &mut self,
         was_editing: bool,
@@ -615,6 +629,10 @@ pub enum ScrollFollow {
 }
 
 /// 计算光标位置 `(y, h)` 在当前视口 `(scroll, view)` 下的纵向跟随目标。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn follow_caret_scroll(
     y: f32,
     h: f32,
@@ -891,7 +909,10 @@ pub fn row_affinity(laid: &Laid, source: usize, content_y: f32) -> bool {
 /// 计算竖直方向（↑/↓ 或翻页）移动后的目标原文位置（字节偏移）与折行行尾归属。
 ///
 /// 找不到更远的行（已在第一行或最后一行）时返回 `None`，由调用方回退到文档首尾或追加新段。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
+)]
 pub fn vertical_move_target(
     laid: &Laid,
     area_y: f32,
@@ -947,6 +968,10 @@ pub fn vertical_move_target(
 }
 
 /// 计算水平方向（←/→）跨越隐藏标记与分隔行时的目标字符偏移；落在普通可见文字时返回 `None`。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn horizontal_move_target(
     bridge: &SourceBridge<'_>,
     laid: Option<&Laid>,
@@ -1016,7 +1041,14 @@ pub fn settle_caret_target(
 }
 
 /// 计算将光标跳到当前显示行首/尾（`end`）后的目标字符偏移与折行行尾归属标记。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
+)]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn line_edge_target(
     rope: &Rope,
     laid: &Laid,
@@ -1107,6 +1139,10 @@ pub fn is_folded_trailing_syntax_range(
 /// 解析竖直导航结果（含首末行边界回退），返回 `(target_char, upstream_line_end)`。
 ///
 /// 在首行继续向上（`moved == None && !down`）时通过 [`visible_position`] 越过首行隐藏块前缀。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn resolve_vertical_position(
     rope: &Rope,
     parsed: Option<&Markdown>,

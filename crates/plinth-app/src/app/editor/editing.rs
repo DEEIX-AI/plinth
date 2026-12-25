@@ -70,10 +70,10 @@ impl App {
             || self.terminal.grow.is_some()
             || matches!(
                 self.pointer.drag,
-                Drag::Splitter { .. }
-                    | Drag::TerminalDivider { .. }
-                    | Drag::SplitDivider { .. }
-                    | Drag::PaneDivider { .. }
+                Drag::Divider(DividerDrag::Splitter { .. })
+                    | Drag::Divider(DividerDrag::Terminal { .. })
+                    | Drag::Divider(DividerDrag::Split { .. })
+                    | Drag::Divider(DividerDrag::Pane { .. })
             )
     }
 
@@ -102,12 +102,13 @@ impl App {
         let before = doc.wrap_width();
         // 整篇断行的耗时与行数成正比（20 万行约 115 ms），不能在宽度逐帧变化时每帧执行。此时沿用
         // 已有的断行宽度，动画结束或松开分隔条后按最终宽度重新断行一次。
+        let now = self.frame.resize_wrap_now();
         let resizing = resizing
             || self
                 .frame
                 .resize_wrap
                 .as_ref()
-                .is_some_and(|r| r.holds(doc));
+                .is_some_and(|r| r.holds(doc, now));
         let width = match (width, before) {
             (Some(_), Some((cells, _))) if resizing => Some(cells),
             _ => width,
@@ -135,7 +136,7 @@ impl App {
         }
         if let Some((id, job)) = job {
             let wraps = self.caches.wraps.clone();
-            self.spawn_blocking_then(UserEvent::Wrapped, move || {
+            self.spawn_blocking_then(BackgroundJob::Wrapped, move || {
                 let result = job.run();
                 wraps
                     .lock()
@@ -232,8 +233,8 @@ impl App {
 
     /// 返回绘制缩略图所需的状态：最上方显示的行、滑块的位置，以及滑块是否加深。
     pub(crate) fn minimap_view(&self) -> (usize, Rect, bool) {
-        let active = self.pointer.hover == Hover::Minimap
-            || matches!(self.pointer.drag, Drag::Minimap { .. });
+        let active = self.pointer.hover == Hover::Editor(EditorHover::Minimap)
+            || matches!(self.pointer.drag, Drag::Editor(EditorDrag::Minimap { .. }));
         let (first, slider) = self.minimap_place();
         (first, slider, active)
     }
@@ -249,7 +250,7 @@ impl App {
         } else {
             y
         };
-        self.pointer.drag = Drag::Minimap { from, scroll };
+        self.pointer.drag = Drag::Editor(EditorDrag::Minimap { from, scroll });
         self.drag_minimap(y, from, scroll);
     }
 

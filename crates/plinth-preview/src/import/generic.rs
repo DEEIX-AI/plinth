@@ -186,7 +186,10 @@ fn build_asset_index(tree: &SourceTree) -> HashMap<String, String> {
     map
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
+)]
 fn normalize_wiki_embeds(
     input: &str,
     doc_dir: &str,

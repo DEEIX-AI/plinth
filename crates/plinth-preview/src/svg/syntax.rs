@@ -351,6 +351,10 @@ impl PathReader<'_> {
 /// 圆弧按终点参数化：`(x1, y1)` 是起点，`(rx, ry)` 是半径，`angle` 是 x 轴旋转角（度），
 /// `large` 是大弧标志，`sweep` 是扫掠方向标志，`(x2, y2)` 是终点。起点与终点重合时不追加任何
 /// 命令；任一半径为 0 时追加一条直线。算法依据 SVG 1.1 附录 F.6。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub(super) fn arc(
     out: &mut Vec<Command>,
     (x1, y1): (f32, f32),

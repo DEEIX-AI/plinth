@@ -36,10 +36,10 @@ impl App {
             self.pointer.mouse = (x, y);
             if self.settings.standalone {
                 match self.pointer.drag {
-                    Drag::SidebarTransparency { track, .. } => {
+                    Drag::Settings(SettingsDrag::SidebarTransparency { track, .. }) => {
                         self.drag_sidebar_transparency(track, x);
                     }
-                    Drag::SettingSlider { setting, track, .. } => {
+                    Drag::Settings(SettingsDrag::Slider { setting, track, .. }) => {
                         self.drag_setting_slider(setting, track, x);
                     }
                     _ => {}
@@ -135,7 +135,7 @@ impl App {
         self.place_traffic_lights();
     }
 
-    /// 点击程序坞图标重新显示关掉的窗口（`UserEvent::Reopen`）：关掉时开着目录的，重新打开该目录，
+    /// 点击程序坞图标重新显示关掉的窗口（`ShellEvent::Reopen`）：关掉时开着目录的，重新打开该目录，
     /// 标签和未保存的内容都恢复；目录已不存在或开在别的窗口里时只显示开始页。
     pub(in crate::app) fn reopen_window(&mut self) {
         let folder = self.window.reopen_folder.take();
@@ -214,7 +214,10 @@ impl App {
             if target.line.is_none() {
                 self.open_external_file(&target.path, new_tab);
             } else {
-                self.open_file_with(&target.path, false, new_tab);
+                self.open_file_with(
+                    &target.path,
+                    crate::app::workspace::OpenTabOptions::force_new_tab(new_tab),
+                );
             }
             self.note_opened_file(&target.path);
             if let Some(line) = target.line {
@@ -267,7 +270,7 @@ impl App {
 
     /// 本窗口的字体和字形缓存，给之后新开的窗口共用；还没有渲染器时为 `None`。
     pub(crate) fn shared_glyphs(&self) -> Option<plinth_render::SharedGlyphs> {
-        if self.active_theme.fonts != plinth_theme::ThemeFonts::default() {
+        if self.theme.active.fonts != plinth_theme::ThemeFonts::default() {
             return None;
         }
         self.frame.renderer.as_ref().map(Renderer::shared_glyphs)
@@ -338,7 +341,7 @@ impl App {
         self.window.occluded = false;
         self.ime.allowed = None;
         self.ime.last_area = None;
-        self.settings.scroll_base = None;
+        self.settings.snapshots.invalidate_scroll();
     }
 
     /// 记下新启动的 plinth 交来的激活令牌 `token`（见 [`crate::instance::launch_token`]），在下一次
@@ -378,10 +381,10 @@ impl App {
     pub(crate) fn effective_tab_style(&self) -> plinth_config::TabStyle {
         self.config
             .ui_tab_style
-            .unwrap_or_else(|| match self.active_theme.layout.tab_style {
+            .unwrap_or_else(|| match self.theme.active.layout.tab_style {
                 Some(plinth_theme::ThemeTabStyle::Joined) => plinth_config::TabStyle::Joined,
                 Some(plinth_theme::ThemeTabStyle::Pill) => plinth_config::TabStyle::Pill,
-                None if self.active_theme.layout.tabs_inside == Some(true) => {
+                None if self.theme.active.layout.tabs_inside == Some(true) => {
                     plinth_config::TabStyle::Pill
                 }
                 None => plinth_config::TabStyle::default(),

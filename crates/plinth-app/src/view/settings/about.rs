@@ -376,6 +376,34 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, about: &AboutLayout) {
         );
     }
 
+    draw_about_links_and_info(app, frame, about, pill_bg, pill_hover);
+    draw_about_footer_and_friends(app, frame, about);
+    record_about_hits(&mut app.hits.settings_parts, about);
+
+    // 矮窗口下内容超出时显示滚动条
+    let max_scroll = about.max_scroll();
+    let thumb = settings_thumb(body, app.settings.scroll, max_scroll);
+    let look = app.scrollbar_look(
+        ScrollArea::Settings,
+        SettingsPage::About as u64,
+        app.settings.scroll,
+        thumb.map(|_| body),
+    );
+    if let Some(thumb) = thumb {
+        let color = look.color(p.scrollbar, p.scrollbar_active);
+        frame.rounded(thumb, color, 2.0);
+    }
+}
+
+fn draw_about_links_and_info(
+    app: &App,
+    frame: &mut Frame<'_>,
+    about: &AboutLayout,
+    pill_bg: Color,
+    pill_hover: Color,
+) {
+    let p = &app.palette;
+    let body = about.body;
     // 3. 纯文字快捷链接行：官网 / 文档 / 更新日志 / GitHub
     let links_label_rect = Rect::new(
         about.links_row.x + SETTINGS_INSET,
@@ -494,7 +522,11 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, about: &AboutLayout) {
         widgets::title_color(p),
         body,
     );
+}
 
+fn draw_about_footer_and_friends(app: &App, frame: &mut Frame<'_>, about: &AboutLayout) {
+    let p = &app.palette;
+    let body = about.body;
     // 6. 末行版权与轻量链接（隐私 / 联系）
     let lic_hovered = widgets::hovered_rect(app, about.footer_license, body, None);
     let lic_str = truncate_end(
@@ -616,18 +648,29 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, about: &AboutLayout) {
         },
         body,
     );
+}
 
-    // 矮窗口下内容超出时显示滚动条
-    let max_scroll = about.max_scroll();
-    let thumb = settings_thumb(body, app.settings.scroll, max_scroll);
-    let look = app.scrollbar_look(
-        ScrollArea::Settings,
-        SettingsPage::About as u64,
-        app.settings.scroll,
-        thumb.map(|_| body),
-    );
-    if let Some(thumb) = thumb {
-        let color = look.color(p.scrollbar, p.scrollbar_active);
-        frame.rounded(thumb, color, 2.0);
+fn record_about_hits(hits: &mut plinth_cpui::HitMap<SettingsPart>, about: &AboutLayout) {
+    let body = about.body;
+    let mut push = |rect: Rect, action: AboutAction| {
+        let clipped = rect.intersect(body);
+        if clipped.w > 0.0 && clipped.h > 0.0 {
+            hits.push(clipped, SettingsPart::About(action));
+        }
+    };
+    push(about.winc_row, AboutAction::Winc);
+    push(about.footer_license, AboutAction::License);
+    push(about.footer_contact, AboutAction::Contact);
+    push(about.footer_privacy, AboutAction::Privacy);
+    push(about.diagnostics_row, AboutAction::Diagnostics);
+    push(about.feedback_row, AboutAction::Feedback);
+    for btn in about.link_buttons.iter().rev() {
+        push(btn.rect, btn.action);
     }
+    if let Some(row) = about.update_row {
+        push(row, AboutAction::CheckUpdates);
+    }
+    // Push Version before Logo so Logo wins on overlap, matching AboutLayout::part_at.
+    push(about.version_row, AboutAction::Version);
+    push(about.icon, AboutAction::Logo);
 }

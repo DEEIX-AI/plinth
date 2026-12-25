@@ -6,9 +6,30 @@ use plinth_theme::{Palette, Rgba, ThemeOption, parse_hex_rgb};
 
 const ROLES: [&str; 3] = ["background", "foreground", "accent"];
 
-fn keys(id: &str, dark: bool, saved: bool) -> [String; 3] {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InkSlot {
+    Active,
+    Saved,
+}
+
+impl InkSlot {
+    const fn from_saved(saved: bool) -> Self {
+        if saved { Self::Saved } else { Self::Active }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum ColorwayStep {
+    Previous,
+    Next,
+}
+
+fn keys(id: &str, dark: bool, slot: InkSlot) -> [String; 3] {
     let mode = if dark { "dark" } else { "light" };
-    let prefix = if saved { "saved." } else { "" };
+    let prefix = match slot {
+        InkSlot::Saved => "saved.",
+        InkSlot::Active => "",
+    };
     ROLES.map(|role| format!("{id}.{mode}.{prefix}{role}"))
 }
 
@@ -19,8 +40,8 @@ impl App {
             .theme_colors
             .remove(&format!("{id}.saved.colorway"));
         for dark in [false, true] {
-            for saved in [false, true] {
-                for key in keys(id, dark, saved) {
+            for slot in [InkSlot::Active, InkSlot::Saved] {
+                for key in keys(id, dark, slot) {
                     self.config.theme_colors.remove(&key);
                 }
             }
@@ -30,7 +51,7 @@ impl App {
     fn has_theme_inks(&self, id: &str, saved: bool) -> bool {
         !self.config.theme_colors.is_empty()
             && [false, true].into_iter().any(|dark| {
-                keys(id, dark, saved)
+                keys(id, dark, InkSlot::from_saved(saved))
                     .iter()
                     .any(|key| self.config.theme_colors.contains_key(key))
             })
@@ -54,9 +75,9 @@ impl App {
             self.config.theme_colors.insert(key, base.clone());
         }
         for dark in [false, true] {
-            for (from, to) in keys(id, dark, restore)
+            for (from, to) in keys(id, dark, InkSlot::from_saved(restore))
                 .into_iter()
-                .zip(keys(id, dark, !restore))
+                .zip(keys(id, dark, InkSlot::from_saved(!restore)))
             {
                 if let Some(value) = self.config.theme_colors.remove(&from) {
                     self.config.theme_colors.insert(to, value);
@@ -66,11 +87,14 @@ impl App {
     }
 
     pub(super) fn colorway_strips(&self) -> [Option<ColorwayStrip>; 2] {
-        if self.theme_preview.is_some() {
+        if self.theme.preview.is_some() {
             return [None; 2];
         }
-        let themes =
-            [false, true].map(|dark| self.themes.select(self.configured_theme(dark), dark));
+        let themes = [false, true].map(|dark| {
+            self.theme
+                .registry
+                .select(self.configured_theme(dark), dark)
+        });
         let shared = themes[0].meta.id == themes[1].meta.id;
         [false, true].map(|dark| {
             if shared && dark {
@@ -124,8 +148,11 @@ impl App {
         &self,
         dark: bool,
     ) -> (std::sync::Arc<plinth_theme::Theme>, bool) {
-        let theme = self.themes.select(self.configured_theme(dark), dark);
-        let scheme = if theme.meta.id == self.active_theme.meta.id {
+        let theme = self
+            .theme
+            .registry
+            .select(self.configured_theme(dark), dark);
+        let scheme = if theme.meta.id == self.theme.active.meta.id {
             self.palette.dark
         } else {
             dark
@@ -149,7 +176,7 @@ impl App {
                 action @ (ColorwayAction::Select(_) | ColorwayAction::Saved),
             )) => {
                 let (theme, _) = self.colorway_scheme(dark);
-                (theme.meta.id == self.active_theme.meta.id
+                (theme.meta.id == self.theme.active.meta.id
                     && self.selected_colorway(&theme) != action)
                     .then(|| (theme.meta.id.clone(), action))
             }
@@ -157,25 +184,27 @@ impl App {
         };
         if self.settings.colorway_preview != preview {
             self.settings.colorway_preview = preview;
-            self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
+            self.theme.preview_rev = self.theme.preview_rev.wrapping_add(1);
             self.select_theme(self.palette.dark);
             self.request_redraw();
         }
     }
 
-    pub(in crate::app) fn step_colorway(&mut self, dark: bool, forward: bool) {
+    pub(in crate::app) fn step_colorway(&mut self, dark: bool, step: ColorwayStep) {
         let Some(strip) = self.colorway_strips()[dark as usize] else {
             return;
         };
-        let theme = self.themes.select(self.configured_theme(dark), dark);
+        let theme = self
+            .theme
+            .registry
+            .select(self.configured_theme(dark), dark);
         let current = match self.selected_colorway(&theme) {
             ColorwayAction::Select(i) => i,
             _ => strip.presets,
         };
-        let next = if forward {
-            (current + 1).min(strip.choices() - 1)
-        } else {
-            current.saturating_sub(1)
+        let next = match step {
+            ColorwayStep::Next => (current + 1).min(strip.choices() - 1),
+            ColorwayStep::Previous => current.saturating_sub(1),
         };
         if current != next {
             let action = if next == strip.presets {
@@ -192,7 +221,10 @@ impl App {
             return;
         };
         self.settings.selected = Setting::ThemePalette { dark };
-        let theme = self.themes.select(self.configured_theme(dark), dark);
+        let theme = self
+            .theme
+            .registry
+            .select(self.configured_theme(dark), dark);
         let id = &theme.meta.id;
         match action {
             ColorwayAction::Select(i) if i < strip.presets => {
@@ -205,13 +237,16 @@ impl App {
             }
             _ => return,
         }
-        self.apply_theme(self.theme_choice);
+        self.apply_theme(self.theme.choice);
         self.save_config();
         self.request_redraw();
     }
 
     pub(in crate::app) fn preset_theme(&self, dark: bool) -> std::sync::Arc<plinth_theme::Theme> {
-        let base = self.themes.select(self.configured_theme(dark), dark);
+        let base = self
+            .theme
+            .registry
+            .select(self.configured_theme(dark), dark);
         let colorway = match self.previewed_colorway(&base.meta.id) {
             Some(ColorwayAction::Select(0)) => None,
             Some(ColorwayAction::Select(i)) => base
@@ -251,7 +286,11 @@ impl App {
     }
 
     pub(crate) fn saved_swatch(&self, id: &str, p: Palette) -> [Rgba; 3] {
-        let names = keys(id, p.dark, self.has_theme_inks(id, true));
+        let names = keys(
+            id,
+            p.dark,
+            InkSlot::from_saved(self.has_theme_inks(id, true)),
+        );
         let defaults = [p.editor_bg, p.text, p.accent];
         std::array::from_fn(|i| {
             self.config
@@ -263,7 +302,7 @@ impl App {
     }
 
     pub(in crate::app) fn palette_for_preset(&self, id: &str, mut p: Palette) -> Palette {
-        if self.theme_preview.is_some() {
+        if self.theme.preview.is_some() {
             return p;
         }
         let dark = p.dark;
@@ -274,7 +313,7 @@ impl App {
             [None; 3]
         } else {
             let archived = preview == Some(ColorwayAction::Saved) && self.has_theme_inks(id, true);
-            keys(id, dark, archived).map(|key| {
+            keys(id, dark, InkSlot::from_saved(archived)).map(|key| {
                 self.config
                     .theme_colors
                     .get(&key)

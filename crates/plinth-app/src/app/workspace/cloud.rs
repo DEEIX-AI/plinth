@@ -48,10 +48,14 @@ impl App {
     /// 只在主动打开云端文件时刷新可见的进度环，窗口失焦时暂停。
     pub(in crate::app) fn cloud_badge_tick(&mut self, now: Instant) -> Option<Instant> {
         const INTERVAL: Duration = Duration::from_millis(50);
-        let transferring = |(badge, status): &(Rect, CloudStatus)| {
+        let transferring = |&(badge, status): &(Rect, &CloudStatus)| {
             badge.w > 0.0 && badge.h > 0.0 && *status == CloudStatus::Downloading
         };
-        if !self.hits.cloud_badges.iter().any(transferring)
+        if !self
+            .hits
+            .cloud_badges
+            .entries()
+            .any(|entry| transferring(&entry))
             || !self.cloud_rows_active()
             || !self.animations_on()
         {
@@ -71,11 +75,15 @@ impl App {
         *due = now + INTERVAL;
         // 其他动画已安排整帧时，不用局部重绘覆盖它。
         if !self.frame.dirty && !self.animating() {
-            for i in 0..self.hits.cloud_badges.len() {
-                let badge = self.hits.cloud_badges[i];
-                if transferring(&badge) {
-                    self.request_damage_redraw(badge.0);
-                }
+            let rects: Vec<Rect> = self
+                .hits
+                .cloud_badges
+                .entries()
+                .filter(transferring)
+                .map(|(badge, _)| badge)
+                .collect();
+            for badge in rects {
+                self.request_damage_redraw(badge);
             }
         }
         Some(now + INTERVAL)

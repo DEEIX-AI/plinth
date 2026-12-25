@@ -150,7 +150,7 @@ fn note_pinning_floats_in_tree_and_flat_list_relocates_prunes_and_persists_local
     assert!(app.is_note_pinned(&renamed));
 
     // Unpinning returns note to alphabetical order.
-    app.run_tree_command(MenuCommand::TreePinNote(false), Some(alpha.clone()));
+    app.run_tree_command(MenuCommand::TreePinNote(false), Some(alpha));
     assert!(app.is_note_pinned(&renamed));
     app.run_tree_command(MenuCommand::TreePinNote(false), Some(renamed.clone()));
     assert!(!app.is_note_pinned(&renamed));
@@ -737,7 +737,10 @@ fn single_file_tree_follows_save_as_and_close_across_directories() {
         app.sidebar_tree().unwrap().current_path(),
         Some(saved.as_path())
     );
-    app.open_file_with(&root.join("first.md"), false, true);
+    app.open_file_with(
+        &root.join("first.md"),
+        crate::app::workspace::OpenTabOptions::NEW_TAB,
+    );
     assert_eq!(app.sidebar_tree().unwrap().root, root);
     app.close_tab(app.editor.active.unwrap());
     assert_eq!(app.editor.active().unwrap().id, id);
@@ -851,7 +854,7 @@ fn single_file_auto_restored_sidebar_follows_active_tab() {
         .unwrap()
         .join("new.md");
     std::fs::write(&other, "other").unwrap();
-    app.open_file_with(&other, false, true);
+    app.open_file_with(&other, crate::app::workspace::OpenTabOptions::NEW_TAB);
     app.sync_sidebar_for_width(450.0, 1150.0);
     assert!(app.sidebar_open());
     assert_eq!(
@@ -936,7 +939,7 @@ fn single_file_last_discard_then_immediate_switch_releases_clean_slot() {
 fn single_file_moving_a_tab_updates_the_source_tree() {
     let (mut app, root) = single_file_app("single-file-transfer");
     let other = sample_folder("single-file-transfer-target").join("short.rs");
-    app.open_file_with(&other, false, true);
+    app.open_file_with(&other, crate::app::workspace::OpenTabOptions::NEW_TAB);
     let id = app.editor.active().unwrap().id;
     app.take_tab_for_window(id).unwrap();
     assert_eq!(app.sidebar_tree().unwrap().root, root);

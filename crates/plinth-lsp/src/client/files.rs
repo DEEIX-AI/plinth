@@ -193,7 +193,7 @@ fn plan(rules: &[(String, Vec<Rule>)], root: &Path) -> Vec<(PathBuf, bool)> {
 #[cfg(target_os = "macos")]
 #[allow(
     clippy::disallowed_methods,
-    reason = "macOS 的路径没有 Windows 的扩展长度前缀；按分层本 crate 不依赖 plinth-config"
+    reason = "macOS paths lack Windows extended-length prefixes and this crate does not depend on plinth-config"
 )]
 fn real_path(base: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(base).ok().filter(|real| real != base)

@@ -8,6 +8,46 @@ pub(in crate::view) use crate::ui::widgets::ButtonKind as ButtonRole;
 /// 由阴影参数决定：模糊半径 16、向下偏移 4、细边框 1 像素，合计 24。
 pub(in crate::view) const CARD_SHADOW: f32 = 24.0;
 
+/// Visual state for [`field_box`].
+#[derive(Debug, Clone, Copy, Default)]
+pub(in crate::view) struct FieldBoxState {
+    pub(in crate::view) focused: bool,
+    pub(in crate::view) error: bool,
+}
+
+impl FieldBoxState {
+    pub(in crate::view) const fn focused(focused: bool) -> Self {
+        Self {
+            focused,
+            error: false,
+        }
+    }
+}
+
+/// Visual state for [`row_color`].
+#[derive(Debug, Clone, Copy, Default)]
+pub(in crate::view) struct RowState {
+    pub(in crate::view) selected: bool,
+    pub(in crate::view) focused: bool,
+    pub(in crate::view) hovered: bool,
+}
+
+/// Interaction state for [`draw_button`], [`draw_toggle`], and [`draw_toolbar_button`].
+#[derive(Debug, Clone, Copy, Default)]
+pub(in crate::view) struct ButtonState {
+    pub(in crate::view) hovered: bool,
+    pub(in crate::view) active: bool,
+}
+
+impl ButtonState {
+    pub(in crate::view) const fn hover(hovered: bool) -> Self {
+        Self {
+            hovered,
+            active: false,
+        }
+    }
+}
+
 /// 绘制输入框的外框：平时没有边框，只在底色 `base` 上铺一层略深的中性色。
 ///
 /// 有焦点时改为编辑区底色并加一圈强调色外环，出错时外环为错误色。侧栏的搜索框、提交信息框和
@@ -22,9 +62,9 @@ pub(in crate::view) fn field_box(
     frame: &mut Frame<'_>,
     rect: Rect,
     base: Color,
-    focused: bool,
-    error: bool,
+    state: FieldBoxState,
 ) {
+    let FieldBoxState { focused, error } = state;
     let p = &app.palette;
     let ring = if error {
         Some(p.error)
@@ -102,12 +142,12 @@ pub(in crate::view) fn draw_empty_state(
 ///
 /// 选中的行在有焦点时用强调的选中色，没有焦点时用不透明度减半的选中色，以便与悬停时的浅灰
 /// 区分。未选中但悬停的行用浅色，其余行没有底色。
-pub(in crate::view) fn row_color(
-    p: &Palette,
-    selected: bool,
-    focused: bool,
-    hovered: bool,
-) -> Option<Color> {
+pub(in crate::view) fn row_color(p: &Palette, state: RowState) -> Option<Color> {
+    let RowState {
+        selected,
+        focused,
+        hovered,
+    } = state;
     match (selected, hovered) {
         (true, _) if focused => Some(p.sidebar_selected_focused()),
         (true, _) => Some(p.sidebar_selected()),
@@ -205,9 +245,12 @@ pub(in crate::view) fn draw_button(
     p: &Palette,
     rect: Rect,
     clip: Rect,
-    hovered: bool,
-    on: bool,
+    state: ButtonState,
 ) {
+    let ButtonState {
+        hovered,
+        active: on,
+    } = state;
     if on || hovered {
         let pair = p.controls().ghost.resolve(true, hovered, on);
         frame.rect_clipped(rect, pair.background, RADIUS_ROW, clip);
@@ -239,6 +282,10 @@ pub(in crate::view) fn draw_cpui_close_button(
         .w(rect.w)
         .h(rect.h);
     frame.within(clip, |frame| {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "hit testing still handled by caller-recorded rects; pending HitMap migration"
+        )]
         let _ = plinth_cpui::render_with_input(frame, ctx.basis, rect, node, input);
     });
 }
@@ -249,13 +296,16 @@ pub(in crate::view) fn draw_toggle(
     p: &Palette,
     rect: Rect,
     clip: Rect,
-    hovered: bool,
-    on: bool,
+    state: ButtonState,
 ) {
+    let ButtonState {
+        hovered,
+        active: on,
+    } = state;
     if on {
         frame.rect_clipped(rect, p.selected, RADIUS_ROW, clip);
     }
-    draw_button(frame, p, rect, clip, hovered, false);
+    draw_button(frame, p, rect, clip, ButtonState::hover(hovered));
 }
 
 /// 覆在正文上的查找条和选区工具栏只留一层浅阴影，和菜单、弹窗区分。
@@ -283,9 +333,12 @@ pub(in crate::view) fn draw_toolbar_button(
     p: &Palette,
     rect: Rect,
     clip: Rect,
-    hovered: bool,
-    on: bool,
+    state: ButtonState,
 ) {
+    let ButtonState {
+        hovered,
+        active: on,
+    } = state;
     if on || hovered {
         let mut bg = p.toolbar_bg(hovered);
         if on {
@@ -430,10 +483,10 @@ pub(in crate::view) fn draw_moving_card(
 /// 在关闭后的淡出期间绘制卡片，使用最后一帧保存的快照。
 ///
 /// 窗口尺寸或缩放倍数变化后快照与当前画面不再对应，此时不绘制。
-pub(in crate::view) fn draw_card_ghost(app: &mut App, frame: &mut Frame<'_>, card: Card) {
-    let p = &app.palette.clone();
+pub(in crate::view) fn draw_card_ghost(app: &App, frame: &mut Frame<'_>, card: Card) {
+    let p = &app.palette;
     let scale = frame.scale();
-    if let Some((clock, shot)) = app.card_fx(card).closing()
+    if let Some((clock, shot)) = app.card_fx_ref(card).closing()
         && shot.pixels.covers(shot.rect, scale)
     {
         let curve = dialog_curve(false, clock);

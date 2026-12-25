@@ -166,7 +166,14 @@ impl PreviewFontCache {
     }
 
     /// 获取或光栅化预览字形位图；`spec` 已在同一次绘制的 [`Self::lookup`] 中打开。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub(crate) fn rasterize(
         &mut self,
         hinting: bool,
@@ -197,6 +204,7 @@ impl PreviewFontCache {
             slot: 0,
             glyph,
             size: key.size,
+            optical: 0,
             subpixel,
             oblique: false,
             bold: false,

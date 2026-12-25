@@ -147,7 +147,11 @@ fn published_catalog_installs_official_resources_only_after_confirmation() {
         assert!(app.overlays.form_dialog.is_some());
         assert!(!root.join(&id).exists());
         paint(&mut app);
-        let confirm = app.dialog_layout().confirm;
+        let confirm = app
+            .hits
+            .dialog_parts
+            .rect_of(&crate::layout::DialogPart::Confirm)
+            .unwrap();
         click(
             &mut app,
             (confirm.x + confirm.w / 2., confirm.y + confirm.h / 2.),

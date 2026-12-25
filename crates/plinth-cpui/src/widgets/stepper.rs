@@ -291,7 +291,10 @@ fn draw_plus(
 
 /// 在 `rect` 内绘制步进器底座、左右减加按钮、悬停高亮、竖向分隔线以及非编辑态时的居中数值
 /// （处于编辑态时绘制焦点外框并留出 `parts.value` 给宿主绘制输入框）。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
+)]
 pub fn paint_stepper_chrome(
     frame: &mut Frame<'_>,
     theme: &Theme,

@@ -12,6 +12,30 @@ const TYPES: [&str; 3] = [
     "net.ia.markdown",
 ];
 
+/// macOS Quick Look diagnostic events routed through [`UserEvent`].
+#[derive(Debug)]
+pub enum QuickLookEvent {
+    /// Diagnostic inspection finished with formatted output.
+    Report(u64, String),
+    /// User chose an action button in the diagnostic alert.
+    Choice(u64, usize),
+}
+
+impl From<QuickLookEvent> for UserEvent {
+    fn from(event: QuickLookEvent) -> Self {
+        Self::QuickLook(event)
+    }
+}
+
+impl App {
+    pub(in crate::app) fn handle_quick_look_event(&mut self, event: QuickLookEvent) {
+        match event {
+            QuickLookEvent::Report(request, report) => self.quick_look_report(request, &report),
+            QuickLookEvent::Choice(request, choice) => self.quick_look_choice(request, choice),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Registration {
     #[default]
@@ -135,7 +159,7 @@ impl App {
                 || t!("settings-quick-look-unknown").to_owned(),
                 |p| p.description(),
             );
-            let _ = proxy.send_event(UserEvent::QuickLookReport(request, text));
+            let _ = proxy.send_event(UserEvent::QuickLook(QuickLookEvent::Report(request, text)));
         });
     }
 
@@ -159,7 +183,7 @@ impl App {
                 AlertButton::cancel(t!("common-close")),
             ],
             None,
-            move |index, _| Some(UserEvent::QuickLookChoice(request, index)),
+            move |index, _| Some(UserEvent::QuickLook(QuickLookEvent::Choice(request, index))),
         );
     }
 

@@ -153,7 +153,7 @@ impl Job {
                     Event::Diagnostics(report)
                         if push && report.uri == uri && report.version.is_none_or(|v| v == 1) =>
                     {
-                        client.did_close(uri.clone());
+                        client.did_close(uri);
                         return Ok(diagnostics(report.items));
                     }
                     Event::Response {
@@ -166,7 +166,7 @@ impl Job {
                             continue;
                         };
                         if expected == id {
-                            client.did_close(uri.clone());
+                            client.did_close(uri);
                             return self.response(
                                 result.map_err(|e| format!("{} {e:?}", invalid()))?,
                                 encoding,

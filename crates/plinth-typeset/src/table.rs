@@ -6,7 +6,14 @@ use super::*;
 pub const MIN_TABLE_COL_WIDTH: f32 = 48.0;
 
 impl Cx<'_, '_> {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub(super) fn table(
         &mut self,
         aligns: &[Align],
@@ -58,6 +65,7 @@ impl Cx<'_, '_> {
             letter_spacing: None,
             align: aligns.get(col).copied().unwrap_or(Align::None),
             prose: false,
+            balance: false,
             keep_spaces: false,
             first_line_indent: 0.0,
             direction,
@@ -82,7 +90,10 @@ impl Cx<'_, '_> {
         let record = record_patch
             && allow_hscroll
             && custom.is_none()
-            && self.style.table == plinth_theme::TableStyle::Grid
+            && matches!(
+                self.style.table,
+                plinth_theme::TableStyle::Grid | plinth_theme::TableStyle::Horizontal
+            )
             && default_borders
             && rows.len() >= block::HUGE_TABLE_ROWS
             && out.items.is_empty()
@@ -269,7 +280,10 @@ impl Cx<'_, '_> {
     }
 
     /// 排版表格中的单行，返回该行总高度与第一行基线（用于整表排版与超大表原位单行修补复用）。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(crate) fn table_row(
         &mut self,
         r: usize,
@@ -309,6 +323,7 @@ impl Cx<'_, '_> {
             letter_spacing: None,
             align: aligns.get(col).copied().unwrap_or(Align::None),
             prose: false,
+            balance: false,
             keep_spaces: false,
             first_line_indent: 0.0,
             direction,
@@ -319,7 +334,7 @@ impl Cx<'_, '_> {
             Row {
                 room: room.max(mono),
                 size: mono,
-                line_h: (base * 1.5).round(),
+                line_h: base * self.style.table_line_height,
                 ascent: m.ascent,
                 descent: m.descent,
             }
@@ -385,7 +400,7 @@ impl Cx<'_, '_> {
             }
             cell_x += w;
         }
-        let row_h = row_h.max(base * 1.5) + pad_y * 2.0;
+        let row_h = row_h.max(base * self.style.table_line_height) + pad_y * 2.0;
         // 表头铺底色（上方两角与外框同为圆角），与正文各行区分；正文各行之间只有横线。
         if head && r == 0 {
             out.insert(

@@ -101,6 +101,7 @@ impl Laid {
             for range in &new_ranges {
                 for i in range.clone() {
                     if (key.hide_front_matter && i == 0 && parsed.properties.is_some())
+                        || self.is_block_hidden(i)
                         || !self.blocks[i].1.is_shed()
                     {
                         continue;
@@ -251,6 +252,8 @@ impl Laid {
                 != 0
             || input.source_drawer.is_some()
             || self.has_open_drawer
+            || self.hidden_blocks_rev != input.hidden_blocks_rev
+            || self.hidden.as_slice() != input.hidden_blocks
             || input.properties.is_some()
             || (self.key.hide_front_matter && parsed.properties.is_some())
             || parsed.blank_rows.before_len() != n
@@ -279,6 +282,9 @@ impl Laid {
         let has_table_widths = input.table_widths.is_some_and(|m| !m.is_empty());
         let has_continuations = self.blanks.has_continuations();
         for i in 0..n {
+            if self.is_block_hidden(i) {
+                continue;
+            }
             let custom_widths = if has_table_widths {
                 input
                     .table_widths
@@ -318,7 +324,8 @@ impl Laid {
         }
         dirty.sort_unstable();
         for &i in &dirty {
-            if block_has_toggle(&parsed.blocks[i])
+            if self.is_block_hidden(i)
+                || block_has_toggle(&parsed.blocks[i])
                 || self.blocks[i].1.editing_blank_height() > 0.0
                 || !self.blocks[i].1.blank_slots().is_empty()
                 || parsed.blank_rows.in_block(i).next().is_some()

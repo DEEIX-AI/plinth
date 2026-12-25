@@ -219,6 +219,10 @@ pub fn paint_search_chrome(
 }
 
 /// 构造声明式搜索框容器节点：包含外框、左侧放大镜槽、中间自定义输入内容区与可选清除按钮。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn search_box<'a, A>(
     theme: &Theme,
     height: f32,

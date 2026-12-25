@@ -39,7 +39,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         min_w: min_w.to_bits(),
         max_w: max_w.to_bits(),
         checked: alert.checked,
-        theme_rev: app.theme_rev,
+        theme_rev: app.theme.rev,
         font_ui: app.fonts.ui.to_bits(),
         font_small: app.fonts.ui_small.to_bits(),
         scale: frame.scale().to_bits(),

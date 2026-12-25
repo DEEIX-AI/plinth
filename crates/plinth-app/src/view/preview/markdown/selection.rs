@@ -13,17 +13,27 @@ struct Row {
     selected: Option<(f32, f32)>,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct SelectionPaint {
+    pub body: Rect,
+    pub clip: Rect,
+    pub range: (usize, usize),
+    pub color: Color,
+}
+
 pub(super) fn draw(
     frame: &mut Frame<'_>,
     laid: &Laid,
     block: usize,
     shown: &[u32],
-    body: Rect,
-    clip: Rect,
-    (from, to): (usize, usize),
-    color: Color,
+    paint: SelectionPaint,
 ) {
+    let SelectionPaint {
+        body,
+        clip,
+        range: (from, to),
+        color,
+    } = paint;
     let Some(range) = laid.block_range(block) else {
         return;
     };
@@ -140,7 +150,6 @@ pub(super) fn draw(
 }
 
 /// 绘制落在段间/文末可编辑空行上的选区背景（包括空行上键入的空格与跨行选区）。
-#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_gaps(
     frame: &mut Frame<'_>,
     laid: &Laid,

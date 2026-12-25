@@ -402,12 +402,12 @@ pub(super) fn draw_displaced_dividers(
 
 /// 拖动表格行或列时，绘制跟手浮起的真实内容卡片（带阴影、圆角边框与附着手柄）。
 pub(super) fn draw_floating_card(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     area: Rect,
     left: f32,
     origin_y: f32,
-) {
+) -> Option<Option<Rect>> {
     let Some(drag) = app
         .preview
         .markdown
@@ -415,20 +415,13 @@ pub(super) fn draw_floating_card(
         .as_ref()
         .filter(|d| d.dragging)
     else {
-        app.preview.markdown.table_drag_fx.card_rect = None;
-        return;
+        return Some(None);
     };
-    let Some(laid) = app.preview.markdown.session.layout.as_ref() else {
-        return;
-    };
-    let Some(info) = find_table_info(laid, drag.block) else {
-        return;
-    };
-    let Some(block) = laid.block_at(drag.block) else {
-        return;
-    };
+    let laid = app.preview.markdown.session.layout.as_ref()?;
+    let info = find_table_info(laid, drag.block)?;
+    let block = laid.block_at(drag.block)?;
 
-    let p = app.palette.clone();
+    let p = &app.palette;
     let md = &app.preview.markdown;
     let motion_offset = md.motion.as_ref().map_or(0.0, |m| m.offset(drag.block));
     let block_top = origin_y + laid.top(drag.block) + motion_offset;
@@ -442,14 +435,12 @@ pub(super) fn draw_floating_card(
         })
         .intersect(table_screen);
     if table_visible.w <= 0.0 || table_visible.h <= 0.0 {
-        return;
+        return None;
     }
 
     let fx = &md.table_drag_fx;
     let (card_rect, draw_left, draw_top, pill_rect) = if drag.is_row {
-        let Some(&row_h) = info.rows.get(drag.from) else {
-            return;
-        };
+        let &row_h = info.rows.get(drag.from)?;
         let row_y0 = block_top + info.row_ys[drag.from];
         let grab = fx.grab_offset.unwrap_or((16.0, row_h * 0.5));
         let drift_x = ((fx.pointer.0 - drag.start.0) * 0.16).clamp(-18.0, 18.0);
@@ -469,9 +460,7 @@ pub(super) fn draw_floating_card(
         let pill = row_pill_rect(card.x, card.y + card.h * 0.5, area);
         (card, draw_left, draw_top, pill)
     } else {
-        let Some(&col_w) = info.cols.get(drag.from) else {
-            return;
-        };
+        let &col_w = info.cols.get(drag.from)?;
         let col_x0 = left - info.scroll_off + info.col_xs[drag.from];
         let grab = fx.grab_offset.unwrap_or((col_w * 0.5, 16.0));
         let drift_y = ((fx.pointer.1 - drag.start.1) * 0.12).clamp(-14.0, 14.0);
@@ -494,7 +483,7 @@ pub(super) fn draw_floating_card(
         (card, draw_left, draw_top, pill)
     };
 
-    crate::view::draw_elevated_drag_card(frame, &p, card_rect, CARD_RADIUS, 16.0, 4.0, area);
+    crate::view::draw_elevated_drag_card(frame, p, card_rect, CARD_RADIUS, 16.0, 4.0, area);
     let content_clip = card_rect.inset(1.0, 1.0).intersect(area);
 
     if !drag.is_row
@@ -578,31 +567,40 @@ pub(super) fn draw_floating_card(
     }
     replay_table_items(
         frame,
-        &p,
+        p,
         md,
         &owned_items,
         (draw_left, draw_top),
         content_clip,
     );
 
-    draw_row_col_pill_handle(frame, &p, pill_rect, drag.is_row, area);
+    draw_row_col_pill_handle(frame, p, pill_rect, drag.is_row, area);
     draw_dots(frame, pill_rect, p.text_on_accent, drag.is_row, area);
 
-    app.preview.markdown.table_drag_fx.card_rect = Some(card_rect);
+    Some(Some(card_rect))
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct TableGlideBounds {
+    pub table_left: f32,
+    pub block_top: f32,
+    pub clip: Rect,
 }
 
 /// 松手归位期间在表格上层绘制带渐消浮影的目标行或目标列。
-#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_gliding_row_or_col(
     frame: &mut Frame<'_>,
     p: &Palette,
     md: &MarkdownPreview,
     plan: &TableDragPaintPlan,
     items: &[Item],
-    table_left: f32,
-    block_top: f32,
-    clip: Rect,
+    bounds: TableGlideBounds,
 ) {
+    let TableGlideBounds {
+        table_left,
+        block_top,
+        clip,
+    } = bounds;
     let Some(glide_idx) = plan.glide_index else {
         return;
     };

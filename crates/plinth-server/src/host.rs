@@ -269,7 +269,7 @@ fn home() -> io::Result<PathBuf> {
 fn real(path: &Path) -> PathBuf {
     #[allow(
         clippy::disallowed_methods,
-        reason = "服务进程访问所在主机本身的文件，前缀随后去掉"
+        reason = "server accesses files on its own host and strips the prefix afterward"
     )]
     let real = std::fs::canonicalize(path);
     real.ok()
@@ -290,7 +290,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::disallowed_methods, reason = "测试只访问本机的临时目录")]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "tests access local temporary directories only"
+    )]
     fn resolve_reports_a_folder_a_file_or_the_nearest_folder() {
         let root =
             std::env::temp_dir().join(format!("plinth-server-resolve-{}", std::process::id()));

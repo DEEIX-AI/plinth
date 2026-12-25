@@ -20,6 +20,7 @@ use plinth_render::{Color, FontKind, Frame, Rect};
 
 use super::*;
 use crate::app::Focus;
+use crate::app::TerminalHover;
 use crate::app::terminal::strip::TAB_GAP;
 /// 终端命令块色带的宽度（逻辑像素）。
 const MARK_W: f32 = 3.0;
@@ -47,7 +48,17 @@ const MIN_SHOWN_DURATION: u32 = 50;
 /// 面板关着时什么也不绘制。
 pub(super) fn draw_terminal(app: &mut App, frame: &mut Frame<'_>) {
     draw_panel(app, frame);
-    draw_find(app, frame);
+    if let Some(bar) = app.terminal_find_bar()
+        && let Some(mut find) = app.terminal.find.take()
+    {
+        let mut find_hits = plinth_cpui::HitMap::new();
+        let caret = draw_find(app, frame, bar, &mut find, &mut find_hits);
+        app.terminal.find = Some(find);
+        app.hits.terminal.merge(find_hits);
+        if caret.is_some() {
+            app.ime.cursor = caret;
+        }
+    }
 }
 
 /// 绘制标签栏和内容区，查找条之外的部分。
@@ -184,7 +195,18 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
             }
         }
         let baseline = baseline_in(row, ascent, descent);
-        draw_line(app, frame, &colors, line, row, baseline, &marks, view);
+        draw_line(
+            app,
+            frame,
+            &colors,
+            line,
+            LinePlacement {
+                row,
+                baseline,
+                clip: view,
+            },
+            &marks,
+        );
         // 按住 ⌘ 时鼠标下的链接：强调色的下划线。
         if let Some(link) = app
             .terminal
@@ -222,7 +244,9 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
                 .is_none_or(|line| line.trimmed().is_empty());
             let y = (y + if blank { 0.0 } else { lh }).min(view.bottom() - lh);
             let row = Rect::new(grid.x, y, grid.w, lh);
-            draw_end_notice(app, frame, row, view);
+            if let Some((rect, hit)) = draw_end_notice(app, frame, row, view) {
+                app.hits.terminal.push(rect, hit);
+            }
         }
         return;
     }
@@ -289,7 +313,9 @@ fn draw_band(app: &App, frame: &mut Frame<'_>, tab: &TermTab, row: ViewRow, at: 
     };
     let top = if line == block.prompt { 2.0 } else { 0.0 };
     let bottom = if last { 2.0 } else { 0.0 };
-    let lit = index.is_some_and(|i| app.pointer.hover == Hover::TerminalBlock(BlockHit::Band(i)));
+    let lit = index.is_some_and(|i| {
+        app.pointer.hover == Hover::Terminal(TerminalHover::Block(BlockHit::Band(i)))
+    });
     let (w, color) = if lit {
         (MARK_W + 1.0, color.alpha(1.0))
     } else {
@@ -310,7 +336,7 @@ fn draw_fold(
     clip: Rect,
 ) {
     let p = &app.palette.clone();
-    let lit = app.pointer.hover == Hover::TerminalBlock(BlockHit::Band(block));
+    let lit = app.pointer.hover == Hover::Terminal(TerminalHover::Block(BlockHit::Band(block)));
     let (fill, color) = if lit {
         (p.selected, p.text)
     } else {
@@ -423,7 +449,7 @@ fn draw_sticky(
     frame.rect_clipped(band, colors.default_bg(), 0.0, card);
     let row = Rect::new(grid.x, band.bottom() - lh, grid.w, lh);
     let clip = Rect::new(grid.x, band.y, grid.w, band.h);
-    if app.pointer.hover == Hover::TerminalBlock(BlockHit::Sticky) {
+    if app.pointer.hover == Hover::Terminal(TerminalHover::Block(BlockHit::Sticky)) {
         let hover = Rect::new(grid.x - 4.0, row.y, grid.w + 4.0, lh);
         frame.rect_clipped(hover, p.hover_fill(), RADIUS_ROW, band);
     }
@@ -438,7 +464,18 @@ fn draw_sticky(
     );
     match tab.sticky_line(index) {
         Some(line) => {
-            draw_line(app, frame, colors, line, row, baseline, &[], clip);
+            draw_line(
+                app,
+                frame,
+                colors,
+                line,
+                LinePlacement {
+                    row,
+                    baseline,
+                    clip,
+                },
+                &[],
+            );
             draw_outcome(app, frame, block, line, row, clip);
         }
         None => {
@@ -494,7 +531,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let (new_x, mut hits) = tabs::draw_header_tabs(app, frame, area, y);
     if !vertical {
         let new = Rect::new(new_x, button_y, BUTTON, BUTTON);
-        if app.pointer.hover == Hover::TerminalHeader(HeaderHit::New) {
+        if app.pointer.hover == Hover::Terminal(TerminalHover::Header(HeaderHit::New)) {
             frame.rect_clipped(new, p.hover_fill(), RADIUS_ROW, header);
         }
         icons::plus(
@@ -504,21 +541,31 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             p.text_muted,
             header,
         );
-        hits.push((new, HeaderHit::New));
+        hits.push(new, HeaderHit::New);
         if shell_menu {
             use crate::app::MenuButton;
             let menu = Rect::new(new.right() + TAB_GAP, button_y, BUTTON, BUTTON);
-            let on = app.pointer.hover == Hover::TerminalHeader(HeaderHit::ShellMenu);
+            let on =
+                app.pointer.hover == Hover::Terminal(TerminalHover::Header(HeaderHit::ShellMenu));
             let open = app.overlays.menu_button == Some(MenuButton::TerminalShells);
-            draw_button(frame, p, menu, header, on, open);
+            draw_button(
+                frame,
+                p,
+                menu,
+                header,
+                ButtonState {
+                    hovered: on,
+                    active: open,
+                },
+            );
             let direction = icons::Direction::Down;
             icons::chevron(frame, center(menu), 8.0, direction, p.text_muted, header);
-            hits.push((menu, HeaderHit::ShellMenu));
+            hits.push(menu, HeaderHit::ShellMenu);
         }
     }
 
     // 右端：最大化或还原面板，图标绘制的是点下去以后的样子。
-    if app.pointer.hover == Hover::TerminalHeader(HeaderHit::Maximize) {
+    if app.pointer.hover == Hover::Terminal(TerminalHover::Header(HeaderHit::Maximize)) {
         frame.rect_clipped(maximize, p.hover_fill(), RADIUS_ROW, header);
     }
     let center = (maximize.x + BUTTON / 2.0, maximize.y + BUTTON / 2.0);
@@ -529,18 +576,18 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     } else {
         icons::expand(frame, center, p.text_muted, header);
     }
-    hits.push((maximize, HeaderHit::Maximize));
+    hits.push(maximize, HeaderHit::Maximize);
 
     // 切换面板的位置（编辑区右边或下面），图标绘制的是点下去以后的位置。
-    if app.pointer.hover == Hover::TerminalHeader(HeaderHit::Position) {
+    if app.pointer.hover == Hover::Terminal(TerminalHover::Header(HeaderHit::Position)) {
         frame.rect_clipped(position, p.hover_fill(), RADIUS_ROW, header);
     }
     let center = (position.x + BUTTON / 2.0, position.y + BUTTON / 2.0);
     icons::panel(frame, center, !app.terminal_right(), p.text_muted, header);
-    hits.push((position, HeaderHit::Position));
+    hits.push(position, HeaderHit::Position);
 
     // 最右端：收起面板，箭头朝面板收进去的那一边。
-    if app.pointer.hover == Hover::TerminalHeader(HeaderHit::Hide) {
+    if app.pointer.hover == Hover::Terminal(TerminalHover::Header(HeaderHit::Hide)) {
         frame.rect_clipped(hide, p.hover_fill(), RADIUS_ROW, header);
     }
     let toward = if app.terminal_drawn_right() {
@@ -550,7 +597,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     };
     let center = (hide.x + BUTTON / 2.0, hide.y + BUTTON / 2.0);
     icons::collapse(frame, center, toward, p.text_muted, header);
-    hits.push((hide, HeaderHit::Hide));
+    hits.push(hide, HeaderHit::Hide);
     app.hits.terminal = hits;
 }
 
@@ -563,19 +610,34 @@ fn draw_terminal_tab(
     i: usize,
     rect: Rect,
     clip: Rect,
-    hits: &mut Vec<(Rect, HeaderHit)>,
+    hits: &mut plinth_cpui::HitMap<HeaderHit>,
     rename: Option<&mut (u16, TextField)>,
 ) -> Option<Rect> {
     let p = &app.palette;
     let tab = &app.terminal.tabs[i];
     if let Some((_, field)) = rename.filter(|(id, _)| *id == tab.id) {
-        workspace::top_bar::draw_tab_fill(frame, p, rect, true, false, clip);
+        workspace::top_bar::draw_tab_fill(
+            frame,
+            p,
+            rect,
+            workspace::top_bar::TabFillState {
+                active: true,
+                hovered: false,
+            },
+            clip,
+        );
         let focused = app.focus == Focus::TerminalRename;
         let field_rect = rect.inset(3.0, 3.0);
         let area = field_rect.inset(6.0, 0.0);
-        hits.push((rect.intersect(clip), HeaderHit::Tab(i)));
+        hits.push(rect.intersect(clip), HeaderHit::Tab(i));
         let caret = frame.within(clip, |frame| {
-            field_box(app, frame, field_rect, p.tab_fill, focused, false);
+            field_box(
+                app,
+                frame,
+                field_rect,
+                p.tab_fill,
+                FieldBoxState::focused(focused),
+            );
             draw_bar_field(app, frame, area, field, "", focused)
         });
         return caret
@@ -583,7 +645,7 @@ fn draw_terminal_tab(
             .filter(|caret| caret.w > 0.0 && caret.h > 0.0);
     }
     let active = i == app.terminal.active;
-    let hovered = matches!(app.pointer.hover, Hover::TerminalHeader(HeaderHit::Tab(j) | HeaderHit::Close(j)) if j == i);
+    let hovered = matches!(app.pointer.hover, Hover::Terminal(TerminalHover::Header(HeaderHit::Tab(j) | HeaderHit::Close(j))) if j == i);
     // 字色和编辑区的标签一样：正在看的用正文色，不管焦点在不在面板上。
     let color = if tab.ended.is_some() && !hovered {
         p.text_dim
@@ -604,12 +666,21 @@ fn draw_terminal_tab(
     }
     let close = workspace::top_bar::tab_close(rect);
     if active || hovered {
-        let on = app.pointer.hover == Hover::TerminalHeader(HeaderHit::Close(i));
-        workspace::top_bar::draw_tab_close(frame, p, close, active, on, clip);
+        let on = app.pointer.hover == Hover::Terminal(TerminalHover::Header(HeaderHit::Close(i)));
+        workspace::top_bar::draw_tab_close(
+            frame,
+            p,
+            close,
+            workspace::top_bar::TabCloseState {
+                active,
+                hovered: on,
+            },
+            clip,
+        );
     }
-    // 移出标签栏、被裁掉的部分无法点击。
-    hits.push((close.intersect(clip), HeaderHit::Close(i)));
-    hits.push((rect.intersect(clip), HeaderHit::Tab(i)));
+    // 移出标签栏、被裁掉的部分无法点击。先追加标签再追加关闭按钮，确保逆序查找时关闭优先。
+    hits.push(rect.intersect(clip), HeaderHit::Tab(i));
+    hits.push(close.intersect(clip), HeaderHit::Close(i));
     None
 }
 
@@ -625,7 +696,13 @@ fn draw_tab(
     (active, hovered): (bool, bool),
     color: Color,
 ) {
-    workspace::top_bar::draw_tab_fill(frame, &app.palette, rect, active, hovered, clip);
+    workspace::top_bar::draw_tab_fill(
+        frame,
+        &app.palette,
+        rect,
+        workspace::top_bar::TabFillState { active, hovered },
+        clip,
+    );
     let text = Rect::new(rect.x + 10.0, rect.y, rect.w - 32.0, TAB_H);
     // 路径的两端都有用；命令和进程名从头读，开头足以辨认。
     let label = if label.contains(['/', '\\']) {
@@ -651,11 +728,14 @@ fn end_note(app: &App) -> Option<(String, Color)> {
 }
 
 /// 终端结束后写在最后一行下面的一行：说明和「重新启动」按钮（↩ 也行）。
-fn draw_end_notice(app: &mut App, frame: &mut Frame<'_>, row: Rect, clip: Rect) {
+fn draw_end_notice(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    clip: Rect,
+) -> Option<(Rect, HeaderHit)> {
     let p = &app.palette;
-    let Some((note, color)) = end_note(app) else {
-        return;
-    };
+    let (note, color) = end_note(app)?;
     // 屏幕写满时写在最后一行上，盖住那一行。
     frame.rect_clipped(row, p.editor_bg, 0.0, clip);
     ui_text(frame, app, row.x, row, &note, color, clip);
@@ -668,7 +748,7 @@ fn draw_end_notice(app: &mut App, frame: &mut Frame<'_>, row: Rect, clip: Rect) 
         label_w + RESTART_ICON + 12.0,
         row.h,
     );
-    let hovered = app.pointer.hover == Hover::TerminalHeader(HeaderHit::Restart);
+    let hovered = app.pointer.hover == Hover::Terminal(TerminalHover::Header(HeaderHit::Restart));
     let fill = if hovered { p.hover_fill() } else { p.tab_fill };
     frame.rect_clipped(button, fill, RADIUS_ROW, clip);
     let icon = (
@@ -678,7 +758,7 @@ fn draw_end_notice(app: &mut App, frame: &mut Frame<'_>, row: Rect, clip: Rect) 
     icons::return_key(frame, icon, p.text, clip);
     let text = button.x + 6.0 + RESTART_ICON;
     ui_text(frame, app, text, row, label, p.text, clip);
-    app.hits.terminal.push((button, HeaderHit::Restart));
+    Some((button, HeaderHit::Restart))
 }
 
 /// 在滚动条轨道上标出匹配的位置，当前匹配用强调色。匹配超过上限时等间隔取样。
@@ -721,14 +801,14 @@ fn view_clip(card: Rect, view: Rect) -> Rect {
 /// 查找条：浮在内容区右上角，与编辑区的查找条样式相同。
 ///
 /// 从左到右是输入框、第几处和共几处、三个选项、上一处、下一处、关闭；没有匹配时上一处、下一处置灰。
-fn draw_find(app: &mut App, frame: &mut Frame<'_>) {
+fn draw_find(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    find: &mut crate::app::terminal::TermFind,
+    hits: &mut plinth_cpui::HitMap<HeaderHit>,
+) -> Option<Rect> {
     let p = &app.palette;
-    let Some(bar) = app.terminal_find_bar() else {
-        return;
-    };
-    let Some(mut find) = app.terminal.find.take() else {
-        return;
-    };
     let focused = app.focus == Focus::TerminalFind;
     // 只绘制细边框：查找条紧邻标签栏，阴影会投到标签栏上。
     let covered = frame.covered(bar, RADIUS_TAB);
@@ -741,13 +821,26 @@ fn draw_find(app: &mut App, frame: &mut Frame<'_>) {
         Rect::new(x, bar.y + inset, BUTTON_SMALL, BUTTON_SMALL)
     };
     let (close, next, previous) = (button(0.0), button(1.0), button(2.0));
-    let hovered = |part| app.pointer.hover == Hover::TerminalHeader(HeaderHit::Find(part));
+    let hovered =
+        |part| app.pointer.hover == Hover::Terminal(TerminalHover::Header(HeaderHit::Find(part)));
     let can_step = !find.matches.is_empty();
     let step = if can_step { p.text_muted } else { p.text_dim };
     for (rect, part) in [(previous, FindPart::Previous), (next, FindPart::Next)] {
-        draw_button(frame, p, rect, bar, can_step && hovered(part), false);
+        draw_button(
+            frame,
+            p,
+            rect,
+            bar,
+            ButtonState::hover(can_step && hovered(part)),
+        );
     }
-    draw_button(frame, p, close, bar, hovered(FindPart::Close), false);
+    draw_button(
+        frame,
+        p,
+        close,
+        bar,
+        ButtonState::hover(hovered(FindPart::Close)),
+    );
     icons::chevron(
         frame,
         center(previous),
@@ -815,22 +908,17 @@ fn draw_find(app: &mut App, frame: &mut Frame<'_>) {
         t!("terminal-find-placeholder"),
         focused,
     );
-    if focused && caret.is_some() {
-        app.ime.cursor = caret;
+    // 查找条画在终端内容之上：先追加背景条，再追加各按钮，确保逆序查找时查找条优先且按钮覆盖背景。
+    hits.push(bar, HeaderHit::Find(FindPart::Bar));
+    hits.push(previous, HeaderHit::Find(FindPart::Previous));
+    hits.push(next, HeaderHit::Find(FindPart::Next));
+    hits.push(close, HeaderHit::Find(FindPart::Close));
+    if show_options {
+        for (rect, _, part) in options {
+            hits.push(rect, HeaderHit::Find(part));
+        }
     }
-    app.terminal.find = Some(find);
-    // 排在命中列表最前：查找条覆盖下方内容，优先响应点击。
-    let shown = options.into_iter().filter(|_| show_options);
-    let hits = shown
-        .map(|(rect, _, part)| (rect, HeaderHit::Find(part)))
-        .chain([
-            (previous, HeaderHit::Find(FindPart::Previous)),
-            (next, HeaderHit::Find(FindPart::Next)),
-            (close, HeaderHit::Find(FindPart::Close)),
-            (bar, HeaderHit::Find(FindPart::Bar)),
-        ]);
-    let hits: Vec<_> = hits.collect();
-    app.hits.terminal.splice(0..0, hits);
+    focused.then_some(caret).flatten()
 }
 
 #[cfg(test)]

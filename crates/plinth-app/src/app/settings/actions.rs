@@ -3,6 +3,9 @@
 use super::*;
 use crate::ui::widgets::ButtonKind;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop;
+
 /// 按钮类设置项的统一规格：显示文案、是否可用及按钮角色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SettingsButtonSpec {
@@ -21,11 +24,11 @@ impl App {
                 role: ButtonKind::Normal,
             })
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(spec) = self.desktop_settings_button_spec(setting) {
+            return Some(spec);
+        }
         match setting {
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ThemesDirectory => normal(t!("settings-themes-open"), true),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::InstallTheme => normal(t!("settings-install-theme"), true),
             Setting::ThemeStudio if self.theme_tools_enabled() => {
                 normal(t!("settings-theme-studio-btn"), true)
             }
@@ -38,8 +41,6 @@ impl App {
                 let label = update.unwrap_or_else(|| t!("settings-check-now"));
                 normal(label, enabled)
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ExtensionsDirectory => normal(t!("settings-extensions-open-dir"), true),
             Setting::ExtensionsReload => normal(t!("settings-extensions-reload"), true),
             Setting::WorkspaceConfig => normal(
                 t!("settings-workspace-config-open"),
@@ -58,48 +59,8 @@ impl App {
                 )
             }
             Setting::ResetWarnings => normal(t!("settings-reset-warnings-btn"), true),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ShellCommand => {
-                let (label, enabled) = match crate::shell_command::placement() {
-                    Some(placement) => {
-                        if crate::shell_command::is_installed(&placement) {
-                            (t!("settings-uninstall-cli"), true)
-                        } else {
-                            (t!("settings-install-cli"), true)
-                        }
-                    }
-                    None if cfg!(target_os = "macos") => (t!("settings-install-cli"), false),
-                    None => (t!("settings-cli-installed"), false),
-                };
-                normal(label, enabled)
-            }
             Setting::QuickLook => normal(t!("settings-quick-look-manage"), true),
             Setting::FinderService => normal(t!("settings-finder-service-btn"), true),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::WorkspaceNewManaged => normal(t!("settings-workspace-new-managed-btn"), true),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncAddICloudFolder => normal(t!("settings-sync-add-icloud-btn"), true),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncAddFolder => normal(t!("settings-sync-add-folder-btn"), true),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncNow => normal(t!("settings-sync-now-btn"), true),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncProfilesFile => normal(t!("settings-sync-profiles-file-btn"), true),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::DiscardedDraftsFolder => {
-                normal(t!("settings-discarded-drafts-folder-btn"), true)
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::FileRecoveryFolder | Setting::SyncRecoveryFolder => {
-                normal(t!("settings-open-recovery"), true)
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::CleanRecoveryCopies => normal(
-                t!("settings-review-recovery"),
-                !self.tasks.cleaning_recovery && !self.tasks.syncing,
-            ),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ExportPresetsFile => normal(t!("settings-export-presets-file-btn"), true),
             Setting::ImageScope => normal(
                 self.image_scope_label(),
                 self.workspace_config_root().is_some(),
@@ -135,11 +96,6 @@ impl App {
                 enabled: self.sync_form_can_edit() && self.sync_form_has_saved_profile(),
                 role: ButtonKind::Destructive,
             }),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::OpenLogsDirectory => normal(
-                t!("settings-open-logs-dir-btn"),
-                plinth_config::files::logs_dir().is_some(),
-            ),
             _ => None,
         }
     }
@@ -149,40 +105,11 @@ impl App {
         if self.workspace_controls_attachment(setting) {
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.desktop_settings_open_menu(setting) {
+            return;
+        }
         match setting {
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ThemesDirectory => {
-                self.settings.selected = setting;
-                let result = self
-                    .themes
-                    .ensure_directory()
-                    .and_then(|path| crate::system::open_with_default_app(&path));
-                if let Err(error) = result {
-                    self.flash(t!("settings-link-open-failed", error = error.to_string()));
-                }
-                return;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::InstallTheme => {
-                self.settings.selected = setting;
-                if self.extensions_enabled() {
-                    use crate::app::{AlertButton, UserEvent};
-                    self.show_alert(
-                        t!("settings-install-theme"),
-                        t!("catalog-source"),
-                        vec![
-                            AlertButton::new(t!("catalog-more-themes")),
-                            AlertButton::new(t!("settings-install-theme")),
-                            AlertButton::cancel(t!("common-cancel")),
-                        ],
-                        None,
-                        |i, _| (i < 2).then_some(UserEvent::ThemeSource(i == 0)),
-                    );
-                } else {
-                    self.pick(Pick::InstallTheme);
-                }
-                return;
-            }
             Setting::ThemeStudio => {
                 if self.theme_tools_enabled() {
                     self.settings.selected = setting;
@@ -195,25 +122,6 @@ impl App {
                 self.settings.selected = setting;
                 self.set_clipboard(summary, false);
                 self.flash_done(t!("settings-diagnostics-copied"));
-                return;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::OpenLogsDirectory => {
-                self.settings.selected = setting;
-                match plinth_config::files::ensure_logs_dir() {
-                    Ok(Some(dir)) => {
-                        #[cfg(not(test))]
-                        if let Err(error) = crate::system::open_with_default_app(&dir) {
-                            self.flash(t!("settings-link-open-failed", error = error.to_string()));
-                        }
-                        #[cfg(test)]
-                        let _ = dir;
-                    }
-                    Ok(None) => self.flash(t!("settings-logs-dir-unavailable")),
-                    Err(error) => {
-                        self.flash(t!("settings-link-open-failed", error = error.to_string()));
-                    }
-                }
                 return;
             }
             Setting::ExtensionsDirectory => {
@@ -242,64 +150,6 @@ impl App {
             Setting::ClearRecentFiles => {
                 self.settings.selected = setting;
                 self.clear_recent();
-                return;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::WorkspaceNewManaged => {
-                self.settings.selected = setting;
-                self.create_managed_workspace();
-                return;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncAddICloudFolder => {
-                self.settings.selected = setting;
-                self.add_icloud_sync_folder();
-                return;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncAddFolder => {
-                self.settings.selected = setting;
-                self.pick(Pick::AddSyncFolder);
-                return;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncNow => {
-                self.settings.selected = setting;
-                self.sync_active_workspace();
-                return;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncProfilesFile => {
-                self.settings.selected = setting;
-                self.open_sync_profiles_file();
-                return;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::DiscardedDraftsFolder => {
-                self.settings.selected = setting;
-                self.open_discarded_drafts_dir();
-                return;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::FileRecoveryFolder
-            | Setting::SyncRecoveryFolder
-            | Setting::CleanRecoveryCopies => {
-                self.settings.selected = setting;
-                match setting {
-                    Setting::FileRecoveryFolder => {
-                        self.open_recovery_folder(plinth_config::files::FILE_RECOVERY)
-                    }
-                    Setting::SyncRecoveryFolder => {
-                        self.open_recovery_folder(plinth_config::files::SYNC_RECOVERY)
-                    }
-                    _ => self.scan_recovery(),
-                }
-                return;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ExportPresetsFile => {
-                self.settings.selected = setting;
-                self.open_export_presets_file();
                 return;
             }
             Setting::ExportPresetsManager => {
@@ -365,18 +215,6 @@ impl App {
                 self.request_redraw();
                 return;
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ShellCommand => {
-                self.settings.selected = setting;
-                if let Some(placement) = crate::shell_command::placement() {
-                    if crate::shell_command::is_installed(&placement) {
-                        self.uninstall_shell_command();
-                    } else {
-                        self.install_shell_command();
-                    }
-                }
-                return;
-            }
             Setting::QuickLook => {
                 self.settings.selected = setting;
                 #[cfg(target_os = "macos")]
@@ -424,14 +262,14 @@ impl App {
             Setting::LightTheme => MenuTarget::LightTheme,
             Setting::DarkTheme => MenuTarget::DarkTheme,
             Setting::ThemePalette { dark } => {
-                self.step_colorway(dark, true);
+                self.step_colorway(dark, super::colors::ColorwayStep::Next);
                 return;
             }
-            Setting::ThemeOption(kind) => MenuTarget::ThemeOption(kind, self.theme_rev),
+            Setting::ThemeOption(kind) => MenuTarget::ThemeOption(kind, self.theme.rev),
             Setting::ThemeGroup {
                 index,
                 toggle: false,
-            } => MenuTarget::ThemeGroup(index, self.theme_rev),
+            } => MenuTarget::ThemeGroup(index, self.theme.rev),
             Setting::Language => MenuTarget::SettingsLanguage,
             Setting::OpenFolder => MenuTarget::OpenFolderMode,
             Setting::DropFolder => MenuTarget::DropFolder,
@@ -468,7 +306,7 @@ impl App {
     pub(crate) fn diagnostics_summary(&self) -> String {
         let locale = plinth_i18n::external_locale()
             .unwrap_or_else(|| plinth_i18n::locale().tag().to_owned());
-        let mode = match self.theme_choice {
+        let mode = match self.theme.choice {
             ThemeChoice::Auto => "auto",
             ThemeChoice::Light => "light",
             ThemeChoice::Dark => "dark",
@@ -491,7 +329,7 @@ impl App {
             std::env::consts::OS,
             std::env::consts::ARCH,
             locale,
-            self.active_theme.meta.id,
+            self.theme.active.meta.id,
             mode,
             modules,
             on_off(self.animations_on()),

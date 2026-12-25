@@ -131,7 +131,11 @@ impl App {
     pub(in crate::app) fn run_selection_tool(&mut self, tool: Tool) {
         match tool.mark() {
             Some(mark) => {
-                let left = self.hits.selection_card.map(|card| card.x);
+                let left = self
+                    .hits
+                    .selection_bar
+                    .rect_of(&crate::app::hits::SelectionBarHit::Card)
+                    .map(|card| card.x);
                 self.live_format(mark);
                 self.offer_selection_toolbar();
                 self.preview.markdown.toolbar_left = left;

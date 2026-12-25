@@ -62,10 +62,15 @@ impl App {
             return;
         }
 
-        let kept = self.hits.tree_tools.len();
+        let kept = self.hits.tree_tool_count();
         let mut target = [0.0; TOOLS + 1];
         target[..kept].fill(1.0);
-        target[TOOLS] = if self.hits.tree_more.is_some() {
+        target[TOOLS] = if self
+            .hits
+            .sidebar_header
+            .rect_of(&crate::app::hits::SidebarHeaderHit::More)
+            .is_some()
+        {
             1.0
         } else {
             0.0

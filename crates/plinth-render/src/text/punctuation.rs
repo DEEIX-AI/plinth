@@ -53,7 +53,7 @@ pub(super) fn is_cjk(c: char) -> bool {
 const SCAN_LIMIT: usize = 256;
 
 /// `(slot, glyph, faux_bold)`。
-pub(crate) type ContextGlyph = (u8, u16, bool);
+pub(crate) type ContextGlyph = (u16, u16, bool);
 
 fn line_break(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
@@ -175,15 +175,7 @@ impl<'a> PunctuationContext<'a> {
         let before = self.text[..at].chars().rev();
         let after = self.text[end..].chars();
         let mut from_font = |near: char, mark: char, other: Option<char>| {
-            let (slot, id, faux_bold) = if let Some(weight) = faux.weight {
-                let (slot, id) = fonts.resolve_weight(kind, near, weight);
-                (slot, id, false)
-            } else if faux.bold {
-                fonts.resolve_bold(kind, near)
-            } else {
-                let (slot, id) = fonts.resolve(kind, near);
-                (slot, id, false)
-            };
+            let (slot, id, faux_bold) = fonts.resolve_styled(kind, faux, near);
             if id == 0 {
                 return None;
             }

@@ -2,6 +2,7 @@
 
 use super::*;
 
+use crate::app::PreviewDrag;
 use crate::app::scroll::set_scroll_line;
 
 impl App {
@@ -190,7 +191,11 @@ impl App {
                     };
                     let range = unit.extend(&view.side(side).text, origin, pos);
                     view.read_selection = Some(ReadSelection { side, range });
-                    self.pointer.drag = crate::app::Drag::DiffSelectRead { side, unit, origin };
+                    self.pointer.drag = crate::app::Drag::Preview(PreviewDrag::DiffSelectRead {
+                        side,
+                        unit,
+                        origin,
+                    });
                 }
             }
             self.reset_blink();
@@ -252,7 +257,8 @@ impl App {
         }
         self.ime.preedit.clear();
         if drag {
-            self.pointer.drag = crate::app::Drag::DiffSelect { unit, origin, add };
+            self.pointer.drag =
+                crate::app::Drag::Preview(PreviewDrag::DiffSelect { unit, origin, add });
         }
         self.reset_blink();
         self.request_redraw();
@@ -310,7 +316,7 @@ impl App {
             view.read_selection = None;
         }
         let anchor = (spot.line, spot.cell);
-        self.pointer.drag = crate::app::Drag::DiffColumns { anchor };
+        self.pointer.drag = crate::app::Drag::Preview(PreviewDrag::DiffColumns { anchor });
         self.drag_diff_columns(x, y, anchor);
     }
 

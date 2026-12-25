@@ -82,8 +82,10 @@ fn outline(app: &App, frame: &mut Frame<'_>, area: Rect, m: &Moment) {
             frame,
             p,
             center(pin),
-            dock > 0.0,
-            m.index == 2,
+            crate::view::workspace::outline::PinIconState {
+                pinned: dock > 0.0,
+                hovered: m.index == 2,
+            },
             pin,
         );
         for (i, title) in headings.into_iter().enumerate() {
@@ -233,7 +235,16 @@ fn menu(app: &App, frame: &mut Frame<'_>, area: Rect, m: &Moment) {
     let origin = (area.x + 10.0, area.y + 33.0 - 4.0 * (1.0 - show));
     let left = Rect::new(origin.0, origin.1, w, popup_menu::ROW * 3.0 + 8.0);
     frame.with_opacity(show, |frame| {
-        menu_rows(app, frame, left, labels, note, m.index >= 2);
+        menu_rows(
+            app,
+            frame,
+            left,
+            labels,
+            MenuPreviewStyle {
+                submenu: note,
+                highlight: m.index >= 2,
+            },
+        );
         if note && m.index >= 3 {
             let sub = m.stage(3);
             let right = Rect::new(
@@ -243,10 +254,25 @@ fn menu(app: &App, frame: &mut Frame<'_>, area: Rect, m: &Moment) {
                 left.h,
             );
             frame.with_opacity(sub, |frame| {
-                menu_rows(app, frame, right, ["Markdown", "HTML", "PDF"], false, false)
+                menu_rows(
+                    app,
+                    frame,
+                    right,
+                    ["Markdown", "HTML", "PDF"],
+                    MenuPreviewStyle {
+                        submenu: false,
+                        highlight: false,
+                    },
+                )
             });
         }
     });
+}
+
+#[derive(Clone, Copy)]
+struct MenuPreviewStyle {
+    submenu: bool,
+    highlight: bool,
 }
 
 fn menu_rows(
@@ -254,9 +280,9 @@ fn menu_rows(
     frame: &mut Frame<'_>,
     area: Rect,
     labels: [&str; 3],
-    submenu: bool,
-    highlight: bool,
+    style: MenuPreviewStyle,
 ) {
+    let MenuPreviewStyle { submenu, highlight } = style;
     let p = &app.palette;
     draw_card(frame, p, area, 8.0, p.popup_bg);
     for (i, text) in labels.into_iter().enumerate() {

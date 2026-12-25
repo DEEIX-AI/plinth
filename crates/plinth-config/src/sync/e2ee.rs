@@ -497,7 +497,10 @@ fn fresh_nonce() -> Result<[u8; NONCE_LEN], String> {
 }
 
 /// 为 S3 兼容请求生成 AWS `SigV4` 认证请求头。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
+)]
 pub fn sigv4_headers(
     method: &str,
     canonical_uri: &str,

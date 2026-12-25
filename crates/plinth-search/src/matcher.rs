@@ -179,6 +179,10 @@ impl Pattern {
     /// # Errors
     ///
     /// 两种实现都无法编译时返回错误说明。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn new(pattern: &str, case_insensitive: bool, multi_line: bool) -> Result<Pattern, String> {
         let error = match RegexBuilder::new(pattern)
             .case_insensitive(case_insensitive)

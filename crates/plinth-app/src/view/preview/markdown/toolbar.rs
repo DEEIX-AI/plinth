@@ -4,6 +4,7 @@ use plinth_render::{Frame, Rect};
 
 use crate::app::App;
 use crate::app::Hover;
+use crate::app::MarkdownHover;
 use crate::app::preview::markdown::toolbar::Tool;
 use crate::icons;
 use crate::theme::{BUTTON, RADIUS_POPUP};
@@ -15,30 +16,38 @@ const SEPARATOR: f32 = 1.0;
 /// 工具栏与选区之间的距离（逻辑像素）。
 const OFFSET: f32 = 6.0;
 
-/// 绘制格式工具栏，记录卡片和各按钮的位置；选区已改变或不在视口中时不绘制。
-pub(in crate::view) fn draw_selection_toolbar(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
+pub(in crate::view) enum SelectionToolbarOutput {
+    Cleared,
+    Hidden,
+    Drawn(plinth_cpui::HitMap<crate::app::hits::SelectionBarHit>),
+}
+
+/// 绘制格式工具栏，返回命中表或显隐状态；选区已改变或不在视口中时不绘制。
+pub(in crate::view) fn draw_selection_toolbar(
+    app: &App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+) -> SelectionToolbarOutput {
     let Some(selection) = app.selection_toolbar() else {
-        app.preview.markdown.toolbar = None;
-        app.preview.markdown.toolbar_left = None;
-        return;
+        return SelectionToolbarOutput::Cleared;
     };
     let Some(rope) = app.editor.active().and_then(|d| d.text().rope()) else {
-        return;
+        return SelectionToolbarOutput::Hidden;
     };
     let chars = rope.len_chars();
     let byte = |pos: usize| rope.char_to_byte(pos.min(chars));
     let (from, to) = (byte(selection.from()), byte(selection.to()));
     let Some(laid) = app.preview.markdown.session.layout.as_ref() else {
-        return;
+        return SelectionToolbarOutput::Hidden;
     };
     let (Some(start), Some(end)) = (laid.caret_point(from), laid.caret_point(to)) else {
-        return;
+        return SelectionToolbarOutput::Hidden;
     };
     let top = app.preview.markdown.drawn.screen_y(0.0);
     let left = laid.column_bounds().0;
     let (w, h) = toolbar_size();
     if area.w < w + 16.0 {
-        return;
+        return SelectionToolbarOutput::Hidden;
     }
     let x = if (start.1 - end.1).abs() < 0.5 {
         left + (start.0 + end.0) / 2.0 - w / 2.0
@@ -54,14 +63,17 @@ pub(in crate::view) fn draw_selection_toolbar(app: &mut App, frame: &mut Frame<'
         top + end.1 + end.2 + OFFSET
     };
     if y < area.y || y + h > area.bottom() {
-        return;
+        return SelectionToolbarOutput::Hidden;
     }
     let card = Rect::new(x, y.round(), w, h);
     let active = app.active_tools();
     let hovered = match app.pointer.hover {
-        Hover::SelectionTool(tool) => Some(tool),
+        Hover::Markdown(MarkdownHover::SelectionTool(tool)) => Some(tool),
         _ => None,
     };
+    let mut hits = plinth_cpui::HitMap::new();
+    // 先追加卡片背景，再追加各工具按钮，确保 `HitMap::at` 逆序查找时按钮优先命中。
+    hits.push(card, crate::app::hits::SelectionBarHit::Card);
     draw_strip(
         frame,
         &app.palette,
@@ -69,10 +81,10 @@ pub(in crate::view) fn draw_selection_toolbar(app: &mut App, frame: &mut Frame<'
         &active,
         hovered,
         |button, tool| {
-            app.hits.selection_tools.push((button, tool));
+            hits.push(button, crate::app::hits::SelectionBarHit::Tool(tool));
         },
     );
-    app.hits.selection_card = Some(card);
+    SelectionToolbarOutput::Drawn(hits)
 }
 
 pub(in crate::view) fn toolbar_size() -> (f32, f32) {
@@ -104,7 +116,16 @@ pub(in crate::view) fn draw_strip(
         let button = Rect::new(x, card.y + GAP, BUTTON, BUTTON);
         let hovered = hovered == Some(tool);
         let on = active.contains(&tool);
-        crate::view::draw_toolbar_button(frame, p, button, card, hovered, on);
+        crate::view::draw_toolbar_button(
+            frame,
+            p,
+            button,
+            card,
+            crate::view::ButtonState {
+                hovered,
+                active: on,
+            },
+        );
         let color = if on { p.accent } else { p.text_muted };
         let center = (button.x + BUTTON / 2.0, button.y + BUTTON / 2.0);
         icons::with_emphasized(on, || {

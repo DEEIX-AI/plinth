@@ -37,7 +37,10 @@ enum Item {
 /// 是光标在其中的行号和列号；返回的屏幕正好 `rows` 行。`pending` 为真时光标停在写满的行尾
 /// 等待折行，重排后该字仍在行尾时保持等待。`history` 开头的 `cleared` 行属于清屏之前的内容，
 /// 不拉回屏幕。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
+)]
 pub(super) fn reflow(
     history: VecDeque<Line>,
     screen: Vec<Row>,

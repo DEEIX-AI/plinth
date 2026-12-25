@@ -185,313 +185,12 @@ impl SettingsPage {
 
     pub(crate) fn sections_for_platform(self, macos: bool) -> Vec<Section> {
         match self {
-            SettingsPage::General => {
-                let mut app_items = vec![
-                    Setting::Language,
-                    Setting::ExternalFileOpen,
-                    Setting::RestoreWindow,
-                ];
-                if macos {
-                    app_items.push(Setting::QuitOnLastWindowClose);
-                }
-                let mut sections = vec![
-                    group(t!("settings-section-application"), app_items),
-                    group(
-                        t!("settings-section-updates"),
-                        vec![
-                            Setting::CheckUpdates,
-                            Setting::UpdateChannel,
-                            Setting::Updates,
-                            Setting::NetworkProxy,
-                        ],
-                    ),
-                ];
-
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let mut os = Vec::new();
-                    if macos {
-                        os.extend([Setting::DefaultMarkdownApp, Setting::QuickLook]);
-                    }
-                    os.push(Setting::ShellCommand);
-                    if macos {
-                        os.push(Setting::FinderService);
-                    }
-                    sections.push(group(t!("settings-section-os"), os));
-                }
-
-                sections.push(group(None, vec![Setting::AdvancedSettings]));
-                sections
-            }
-            SettingsPage::Appearance => {
-                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-                let mut theme = vec![
-                    Setting::Theme,
-                    Setting::LightTheme,
-                    Setting::ThemePalette { dark: false },
-                    Setting::DarkTheme,
-                    Setting::ThemePalette { dark: true },
-                    Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm),
-                    Setting::ThemeStudio,
-                ];
-                #[cfg(not(target_arch = "wasm32"))]
-                if macos {
-                    theme.extend([Setting::SidebarVibrancy, Setting::SidebarTransparency]);
-                }
-                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-                let mut icons = vec![Setting::IconStyle];
-                #[cfg(not(target_arch = "wasm32"))]
-                if macos {
-                    icons.push(Setting::FileIcons);
-                }
-                vec![
-                    group(t!("settings-section-theme"), theme),
-                    group(t!("settings-section-icons"), icons),
-                    group(
-                        t!("settings-ui-font"),
-                        vec![
-                            Setting::QuickFont(QuickFont::UiLatin),
-                            Setting::QuickFont(QuickFont::UiCjk),
-                        ],
-                    ),
-                    group(
-                        t!("settings-body-font"),
-                        vec![
-                            Setting::QuickFont(QuickFont::BodyLatin),
-                            Setting::QuickFont(QuickFont::BodyCjk),
-                        ],
-                    ),
-                    group(
-                        t!("settings-code-font"),
-                        vec![
-                            Setting::QuickFont(QuickFont::CodeLatin),
-                            Setting::QuickFont(QuickFont::CodeCjk),
-                        ],
-                    ),
-                    group(
-                        t!("settings-section-typography"),
-                        vec![
-                            Setting::MarkdownFontSize,
-                            Setting::LineHeight,
-                            Setting::ParagraphSpacing,
-                            Setting::FirstLineIndent,
-                            Setting::LetterSpacing,
-                            Setting::ContentWidth,
-                            Setting::TextDirection,
-                            Setting::MarkdownLineNumbers,
-                        ],
-                    ),
-                    #[cfg(not(target_arch = "wasm32"))]
-                    beta_group(
-                        t!("settings-section-theme-files"),
-                        vec![Setting::InstallTheme, Setting::ThemesDirectory],
-                    ),
-                ]
-            }
-            SettingsPage::Interface => {
-                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-                let mut window = vec![
-                    Setting::LayoutPreset,
-                    Setting::UiZoom,
-                    Setting::EditorSurface,
-                    Setting::SidebarSurface,
-                ];
-                #[cfg(not(target_arch = "wasm32"))]
-                if !macos {
-                    window.push(Setting::AppMenuButton);
-                }
-                vec![
-                    group(t!("settings-section-interface"), window),
-                    group(
-                        t!("settings-section-tabs"),
-                        vec![
-                            Setting::TabBarMode,
-                            Setting::TabStyle,
-                            Setting::StatusBarSettings,
-                            Setting::MotionSettings,
-                        ],
-                    ),
-                ]
-            }
-            SettingsPage::Editor => vec![
-                group(
-                    t!("settings-section-writing-interaction"),
-                    vec![
-                        Setting::MarkdownHideSyntax,
-                        Setting::SelectionToolbar,
-                        Setting::MarkdownLinkClick,
-                    ],
-                ),
-                group(
-                    t!("settings-section-clipboard"),
-                    vec![
-                        Setting::MarkdownCopyAsMarkdown,
-                        Setting::MarkdownPasteHtmlAsMarkdown,
-                        Setting::MarkdownDropFileAction,
-                    ],
-                ),
-                group(
-                    t!("settings-section-input-assistance"),
-                    vec![Setting::MarkdownAutoPair, Setting::MarkdownTabEscape],
-                ),
-                group(
-                    t!("settings-section-smart-punctuation"),
-                    vec![
-                        Setting::MarkdownSmartQuotes,
-                        Setting::MarkdownSmartDashes,
-                        Setting::MarkdownTextReplacements,
-                    ],
-                ),
-                group(
-                    t!("settings-section-cjk-typography"),
-                    vec![
-                        Setting::AutoSpaceCjk,
-                        Setting::AutoPairCjk,
-                        Setting::CornerQuotes,
-                        Setting::CjkShortcuts,
-                    ],
-                ),
-                group(
-                    t!("settings-section-focus-flow"),
-                    vec![
-                        Setting::MarkdownFocus,
-                        Setting::MarkdownTypewriter,
-                        Setting::MarkdownTypewriterSyncFocus,
-                    ],
-                ),
-                group(
-                    t!("settings-section-spell-check"),
-                    vec![
-                        Setting::SpellCheck,
-                        Setting::SpellAutoCorrect,
-                        Setting::SpellCheckDictionary,
-                    ],
-                ),
-                group(
-                    t!("settings-section-source-diff"),
-                    vec![
-                        Setting::EditorSize,
-                        Setting::TabWidth,
-                        Setting::LineNumbers,
-                        Setting::WordWrap,
-                        Setting::DiffInline,
-                        Setting::MarkdownShortcuts,
-                    ],
-                ),
-            ],
-            SettingsPage::Markdown => vec![
-                group(
-                    t!("settings-section-markdown-syntax"),
-                    vec![
-                        Setting::MarkdownStrictMode,
-                        Setting::MarkdownPreserveLineBreaks,
-                        Setting::MarkdownBulletMarker,
-                        Setting::MarkdownTaskStrikethrough,
-                        Setting::NewDocDefaultH1,
-                        Setting::HeadingShortcutsTypora,
-                    ],
-                ),
-                group(
-                    t!("settings-section-markdown-front-matter"),
-                    vec![
-                        Setting::MarkdownFrontMatterView,
-                        Setting::MarkdownHideEmptyFrontMatter,
-                    ],
-                ),
-                group(
-                    t!("settings-section-markdown-extensions"),
-                    vec![
-                        Setting::MarkdownExtHighlight,
-                        Setting::MarkdownExtSuperSub,
-                        Setting::MarkdownExtComments,
-                        Setting::MarkdownExtEmoji,
-                    ],
-                ),
-                group(
-                    t!("settings-section-markdown-structure"),
-                    vec![
-                        Setting::MarkdownExtWikiLinks,
-                        Setting::MarkdownExtAutolink,
-                        Setting::MarkdownExtFootnotes,
-                        Setting::MarkdownExtCallouts,
-                        Setting::MarkdownExtToc,
-                    ],
-                ),
-                group(
-                    t!("settings-section-markdown-code-table"),
-                    vec![
-                        Setting::MarkdownCodeLineNumbers,
-                        Setting::MarkdownCodeWordWrap,
-                        Setting::MarkdownTableHorizontalScroll,
-                    ],
-                ),
-                group(
-                    t!("settings-section-markdown-math"),
-                    vec![
-                        Setting::MarkdownMathEnabled,
-                        Setting::MarkdownMathSingleDollar,
-                        Setting::MarkdownMathLatexDelimiters,
-                        Setting::MarkdownMathAlign,
-                    ],
-                ),
-                group(
-                    t!("settings-section-markdown-diagrams"),
-                    vec![
-                        Setting::MarkdownMermaidEnabled,
-                        Setting::MarkdownDiagramCollapseTall,
-                        Setting::CollapseTallBlocks,
-                    ],
-                ),
-            ],
-            SettingsPage::Files => vec![
-                beta_group(
-                    t!("settings-section-save-restore"),
-                    vec![
-                        Setting::AutoSave,
-                        Setting::SaveOnSwitch,
-                        Setting::FileSwitch(FileSwitch::HotExit),
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::DiscardedDraftsFolder,
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::FileRecoveryFolder,
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::SyncRecoveryFolder,
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::CleanRecoveryCopies,
-                    ],
-                ),
-                beta_group(
-                    t!("settings-section-new-files"),
-                    vec![
-                        Setting::DefaultFileName,
-                        Setting::DefaultFileExtension,
-                        Setting::DefaultLineEnding,
-                        Setting::FileSwitch(FileSwitch::InsertFinalNewline),
-                        Setting::FileSwitch(FileSwitch::TrimTrailingWhitespace),
-                    ],
-                ),
-                beta_group(
-                    t!("settings-section-workspace-startup"),
-                    vec![
-                        Setting::StartupBehavior,
-                        Setting::DefaultFileLocation,
-                        Setting::OpenFolder,
-                        Setting::DropFolder,
-                        Setting::FileSwitch(FileSwitch::RememberRecentFiles),
-                        Setting::ClearRecentFiles,
-                    ],
-                ),
-                group(
-                    t!("settings-section-workspace-safety"),
-                    vec![
-                        Setting::FileSwitch(FileSwitch::ConfirmClose),
-                        Setting::ConfirmDelete,
-                        Setting::FileSwitch(FileSwitch::ConfirmDragAndDrop),
-                        Setting::TrashDestination,
-                        Setting::AutoUpdateLinksOnRename,
-                    ],
-                ),
-            ],
+            SettingsPage::General => general_sections(macos),
+            SettingsPage::Appearance => appearance_sections(macos),
+            SettingsPage::Interface => interface_sections(macos),
+            SettingsPage::Editor => editor_sections(),
+            SettingsPage::Markdown => markdown_sections(),
+            SettingsPage::Files => files_sections(),
             SettingsPage::Images => vec![
                 group(
                     t!("settings-section-image-insert"),
@@ -507,103 +206,8 @@ impl SettingsPage {
                     vec![Setting::RemoteImages, Setting::ImageLocalizeRemote],
                 ),
             ],
-            SettingsPage::Workspaces => {
-                let mut folder_items = Vec::new();
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    folder_items.push(Setting::WorkspaceNewManaged);
-                    folder_items.push(Setting::SyncAddFolder);
-                    if macos || cfg!(windows) {
-                        folder_items.push(Setting::SyncAddICloudFolder);
-                    }
-                }
-                folder_items.push(Setting::WorkspaceConfig);
-                #[cfg_attr(
-                    not(all(not(target_arch = "wasm32"), feature = "experimental-modules")),
-                    allow(unused_mut)
-                )]
-                let mut sections = vec![
-                    group(t!("settings-section-sync-folders"), folder_items),
-                    group(
-                        t!("settings-section-tree-filters"),
-                        vec![
-                            Setting::FilesVisibility,
-                            Setting::ShowHiddenFiles,
-                            Setting::FilesExclude,
-                            Setting::FileTreeSortOrder,
-                        ],
-                    ),
-                    group(
-                        t!("settings-section-tree-outline"),
-                        vec![
-                            Setting::CompactFolders,
-                            Setting::HideMarkdownExt,
-                            Setting::SidebarDensity,
-                            Setting::TreeMenuStyle,
-                            Setting::Outline,
-                        ],
-                    ),
-                    group(
-                        t!("settings-section-sync-policy"),
-                        vec![Setting::SyncConflictPolicy, Setting::SyncStatusOverview],
-                    ),
-                ];
-                #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
-                sections.push(group(
-                    t!("settings-section-sync-status"),
-                    vec![
-                        Setting::SyncNow,
-                        Setting::SyncProfilesFile,
-                        Setting::SyncProfileForm,
-                    ],
-                ));
-                sections
-            }
-            SettingsPage::ImportExport => {
-                // 实验构建中导入、导出共用一页，只给导出部分标记。
-                let export_group = if self.is_beta() { group } else { beta_group };
-                #[cfg_attr(
-                    not(all(not(target_arch = "wasm32"), feature = "experimental-modules")),
-                    allow(unused_mut)
-                )]
-                let mut sections = vec![
-                    #[cfg(feature = "experimental-modules")]
-                    group(
-                        t!("settings-section-import-defaults"),
-                        vec![Setting::ImportLocalizeImages, Setting::ImportOpenAfter],
-                    ),
-                    export_group(t!("settings-section-export-defaults"), {
-                        let mut items = vec![Setting::ExportPreset, Setting::ExportAfterAction];
-                        #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
-                        items.push(Setting::ExportPresetsFile);
-                        items.push(Setting::ExportPresetsManager);
-                        items
-                    }),
-                    export_group(
-                        t!("settings-section-export-pdf-image"),
-                        vec![
-                            Setting::ExportPdfPageSize,
-                            Setting::ExportPdfOutline,
-                            Setting::ExportPdfHeaderFooter,
-                            Setting::ExportImageScale,
-                        ],
-                    ),
-                    export_group(
-                        t!("settings-section-export-html-md"),
-                        vec![
-                            Setting::ExportHtmlInlineAssets,
-                            Setting::ExportMarkdownFrontMatter,
-                            Setting::ExportMarkdownWikilinks,
-                        ],
-                    ),
-                ];
-                #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
-                sections.push(export_group(
-                    t!("settings-section-external-tools"),
-                    vec![Setting::ExportPandocPath],
-                ));
-                sections
-            }
+            SettingsPage::Workspaces => workspaces_sections(macos),
+            SettingsPage::ImportExport => self.import_export_sections(),
             SettingsPage::Extensions => vec![group(
                 t!("plugin-manager"),
                 vec![
@@ -652,6 +256,52 @@ impl SettingsPage {
         }
     }
 
+    fn import_export_sections(self) -> Vec<Section> {
+        // 实验构建中导入、导出共用一页，只给导出部分标记。
+        let export_group = if self.is_beta() { group } else { beta_group };
+        #[cfg_attr(
+            not(all(not(target_arch = "wasm32"), feature = "experimental-modules")),
+            allow(unused_mut, reason = "mutated when experimental-modules is enabled")
+        )]
+        let mut sections = vec![
+            #[cfg(feature = "experimental-modules")]
+            group(
+                t!("settings-section-import-defaults"),
+                vec![Setting::ImportLocalizeImages, Setting::ImportOpenAfter],
+            ),
+            export_group(t!("settings-section-export-defaults"), {
+                let mut items = vec![Setting::ExportPreset, Setting::ExportAfterAction];
+                #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
+                items.push(Setting::Desktop(super::DesktopSetting::ExportPresetsFile));
+                items.push(Setting::ExportPresetsManager);
+                items
+            }),
+            export_group(
+                t!("settings-section-export-pdf-image"),
+                vec![
+                    Setting::ExportPdfPageSize,
+                    Setting::ExportPdfOutline,
+                    Setting::ExportPdfHeaderFooter,
+                    Setting::ExportImageScale,
+                ],
+            ),
+            export_group(
+                t!("settings-section-export-html-md"),
+                vec![
+                    Setting::ExportHtmlInlineAssets,
+                    Setting::ExportMarkdownFrontMatter,
+                    Setting::ExportMarkdownWikilinks,
+                ],
+            ),
+        ];
+        #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
+        sections.push(export_group(
+            t!("settings-section-external-tools"),
+            vec![Setting::Desktop(super::DesktopSetting::ExportPandocPath)],
+        ));
+        sections
+    }
+
     /// 返回这一页的第一项；切换到这一页时选中第一项。
     pub fn first(self) -> Setting {
         match self {
@@ -659,6 +309,326 @@ impl SettingsPage {
             page => page.sections()[0].items[0],
         }
     }
+}
+
+fn general_sections(macos: bool) -> Vec<Section> {
+    let mut app_items = vec![
+        Setting::Language,
+        Setting::ExternalFileOpen,
+        Setting::RestoreWindow,
+    ];
+    if macos {
+        app_items.push(Setting::QuitOnLastWindowClose);
+    }
+    let mut sections = vec![
+        group(t!("settings-section-application"), app_items),
+        group(
+            t!("settings-section-updates"),
+            vec![
+                Setting::CheckUpdates,
+                Setting::UpdateChannel,
+                Setting::Updates,
+                Setting::NetworkProxy,
+            ],
+        ),
+    ];
+
+    if let Some(os) = desktop::os_section(macos) {
+        sections.push(os);
+    }
+
+    sections.push(group(None, vec![Setting::AdvancedSettings]));
+    sections
+}
+
+fn appearance_sections(macos: bool) -> Vec<Section> {
+    let mut theme = vec![
+        Setting::Theme,
+        Setting::LightTheme,
+        Setting::ThemePalette { dark: false },
+        Setting::DarkTheme,
+        Setting::ThemePalette { dark: true },
+        Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm),
+        Setting::ThemeStudio,
+    ];
+    let mut icons = vec![Setting::IconStyle];
+    desktop::extend_appearance_theme_and_icons(macos, &mut theme, &mut icons);
+    let mut sections = vec![
+        group(t!("settings-section-theme"), theme),
+        group(t!("settings-section-icons"), icons),
+        group(
+            t!("settings-ui-font"),
+            vec![
+                Setting::QuickFont(QuickFont::UiLatin),
+                Setting::QuickFont(QuickFont::UiCjk),
+            ],
+        ),
+        group(
+            t!("settings-body-font"),
+            vec![
+                Setting::QuickFont(QuickFont::BodyLatin),
+                Setting::QuickFont(QuickFont::BodyCjk),
+            ],
+        ),
+        group(
+            t!("settings-code-font"),
+            vec![
+                Setting::QuickFont(QuickFont::CodeLatin),
+                Setting::QuickFont(QuickFont::CodeCjk),
+            ],
+        ),
+        group(
+            t!("settings-section-typography"),
+            vec![
+                Setting::MarkdownFontSize,
+                Setting::LineHeight,
+                Setting::ParagraphSpacing,
+                Setting::FirstLineIndent,
+                Setting::LetterSpacing,
+                Setting::ContentWidth,
+                Setting::TextDirection,
+                Setting::MarkdownLineNumbers,
+            ],
+        ),
+    ];
+    sections.extend(desktop::theme_files_sections());
+    sections
+}
+
+fn interface_sections(macos: bool) -> Vec<Section> {
+    let mut window = vec![
+        Setting::LayoutPreset,
+        Setting::UiZoom,
+        Setting::EditorSurface,
+        Setting::SidebarSurface,
+    ];
+    desktop::extend_interface_window(macos, &mut window);
+    vec![
+        group(t!("settings-section-interface"), window),
+        group(
+            t!("settings-section-tabs"),
+            vec![
+                Setting::TabBarMode,
+                Setting::TabStyle,
+                Setting::StatusBarSettings,
+                Setting::MotionSettings,
+            ],
+        ),
+    ]
+}
+
+fn editor_sections() -> Vec<Section> {
+    vec![
+        group(
+            t!("settings-section-writing-interaction"),
+            vec![
+                Setting::MarkdownHideSyntax,
+                Setting::SelectionToolbar,
+                Setting::MarkdownLinkClick,
+            ],
+        ),
+        group(
+            t!("settings-section-clipboard"),
+            vec![
+                Setting::MarkdownCopyAsMarkdown,
+                Setting::MarkdownPasteHtmlAsMarkdown,
+                Setting::MarkdownDropFileAction,
+            ],
+        ),
+        group(
+            t!("settings-section-input-assistance"),
+            vec![Setting::MarkdownAutoPair, Setting::MarkdownTabEscape],
+        ),
+        group(
+            t!("settings-section-smart-punctuation"),
+            vec![
+                Setting::MarkdownSmartQuotes,
+                Setting::MarkdownSmartDashes,
+                Setting::MarkdownTextReplacements,
+            ],
+        ),
+        group(
+            t!("settings-section-cjk-typography"),
+            vec![
+                Setting::AutoSpaceCjk,
+                Setting::AutoPairCjk,
+                Setting::CornerQuotes,
+                Setting::CjkShortcuts,
+            ],
+        ),
+        group(
+            t!("settings-section-focus-flow"),
+            vec![
+                Setting::MarkdownFocus,
+                Setting::MarkdownTypewriter,
+                Setting::MarkdownTypewriterSyncFocus,
+            ],
+        ),
+        group(
+            t!("settings-section-spell-check"),
+            vec![
+                Setting::SpellCheck,
+                Setting::SpellAutoCorrect,
+                Setting::SpellCheckDictionary,
+            ],
+        ),
+        group(
+            t!("settings-section-source-diff"),
+            vec![
+                Setting::EditorSize,
+                Setting::TabWidth,
+                Setting::LineNumbers,
+                Setting::WordWrap,
+                Setting::DiffInline,
+                Setting::MarkdownShortcuts,
+            ],
+        ),
+    ]
+}
+
+fn markdown_sections() -> Vec<Section> {
+    vec![
+        group(
+            t!("settings-section-markdown-syntax"),
+            vec![
+                Setting::MarkdownStrictMode,
+                Setting::MarkdownPreserveLineBreaks,
+                Setting::MarkdownBulletMarker,
+                Setting::MarkdownTaskStrikethrough,
+                Setting::NewDocDefaultH1,
+                Setting::HeadingShortcutsTypora,
+                Setting::MarkdownCollapsibleHeadings,
+                Setting::MarkdownDragHeadingSection,
+            ],
+        ),
+        group(
+            t!("settings-section-markdown-front-matter"),
+            vec![
+                Setting::MarkdownFrontMatterView,
+                Setting::MarkdownHideEmptyFrontMatter,
+            ],
+        ),
+        group(
+            t!("settings-section-markdown-extensions"),
+            vec![
+                Setting::MarkdownExtHighlight,
+                Setting::MarkdownExtSuperSub,
+                Setting::MarkdownExtComments,
+                Setting::MarkdownExtEmoji,
+            ],
+        ),
+        group(
+            t!("settings-section-markdown-structure"),
+            vec![
+                Setting::MarkdownExtWikiLinks,
+                Setting::MarkdownExtAutolink,
+                Setting::MarkdownExtFootnotes,
+                Setting::MarkdownExtCallouts,
+                Setting::MarkdownExtToc,
+            ],
+        ),
+        group(
+            t!("settings-section-markdown-code-table"),
+            vec![
+                Setting::MarkdownCodeLineNumbers,
+                Setting::MarkdownCodeWordWrap,
+                Setting::MarkdownTableHorizontalScroll,
+            ],
+        ),
+        group(
+            t!("settings-section-markdown-math"),
+            vec![
+                Setting::MarkdownMathEnabled,
+                Setting::MarkdownMathSingleDollar,
+                Setting::MarkdownMathLatexDelimiters,
+                Setting::MarkdownMathAlign,
+            ],
+        ),
+        group(
+            t!("settings-section-markdown-diagrams"),
+            vec![
+                Setting::MarkdownMermaidEnabled,
+                Setting::MarkdownDiagramCollapseTall,
+                Setting::CollapseTallBlocks,
+            ],
+        ),
+    ]
+}
+
+fn files_sections() -> Vec<Section> {
+    let mut save_restore = vec![
+        Setting::AutoSave,
+        Setting::SaveOnSwitch,
+        Setting::FileSwitch(FileSwitch::HotExit),
+    ];
+    save_restore.extend(desktop::files_recovery_items());
+    vec![
+        beta_group(t!("settings-section-save-restore"), save_restore),
+        beta_group(
+            t!("settings-section-new-files"),
+            vec![
+                Setting::DefaultFileName,
+                Setting::DefaultFileExtension,
+                Setting::DefaultLineEnding,
+                Setting::FileSwitch(FileSwitch::InsertFinalNewline),
+                Setting::FileSwitch(FileSwitch::TrimTrailingWhitespace),
+            ],
+        ),
+        beta_group(
+            t!("settings-section-workspace-startup"),
+            vec![
+                Setting::StartupBehavior,
+                Setting::DefaultFileLocation,
+                Setting::OpenFolder,
+                Setting::DropFolder,
+                Setting::FileSwitch(FileSwitch::RememberRecentFiles),
+                Setting::ClearRecentFiles,
+            ],
+        ),
+        group(
+            t!("settings-section-workspace-safety"),
+            vec![
+                Setting::FileSwitch(FileSwitch::ConfirmClose),
+                Setting::ConfirmDelete,
+                Setting::FileSwitch(FileSwitch::ConfirmDragAndDrop),
+                Setting::TrashDestination,
+                Setting::AutoUpdateLinksOnRename,
+            ],
+        ),
+    ]
+}
+
+fn workspaces_sections(macos: bool) -> Vec<Section> {
+    let mut folder_items = desktop::workspace_folder_items(macos);
+    folder_items.push(Setting::WorkspaceConfig);
+    let mut sections = vec![
+        group(t!("settings-section-sync-folders"), folder_items),
+        group(
+            t!("settings-section-tree-filters"),
+            vec![
+                Setting::FilesVisibility,
+                Setting::ShowHiddenFiles,
+                Setting::FilesExclude,
+                Setting::FileTreeSortOrder,
+            ],
+        ),
+        group(
+            t!("settings-section-tree-outline"),
+            vec![
+                Setting::CompactFolders,
+                Setting::HideMarkdownExt,
+                Setting::SidebarDensity,
+                Setting::TreeMenuStyle,
+                Setting::Outline,
+            ],
+        ),
+        group(
+            t!("settings-section-sync-policy"),
+            vec![Setting::SyncConflictPolicy, Setting::SyncStatusOverview],
+        ),
+    ];
+    sections.extend(desktop::sync_status_sections());
+    sections
 }
 
 /// 返回下钻二级设置页的分组布局；非二级入口时返回空列表。
@@ -679,21 +649,12 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
                 .chain(plinth_config::Motion::ALL.map(Setting::Motion))
                 .collect(),
         )],
-        Setting::AdvancedSettings => vec![group(
-            t!("settings-section-advanced"),
-            vec![
-                #[cfg(not(target_arch = "wasm32"))]
-                Setting::TerminalModule,
-                #[cfg(not(target_arch = "wasm32"))]
-                Setting::DeveloperMode,
-                #[cfg(not(target_arch = "wasm32"))]
-                Setting::MarkdownLayoutGuides,
-                Setting::ResetWarnings,
-                Setting::CopyDiagnostics,
-                #[cfg(not(target_arch = "wasm32"))]
-                Setting::OpenLogsDirectory,
-            ],
-        )],
+        Setting::AdvancedSettings => {
+            let mut items = desktop::advanced_prefix_items();
+            items.extend([Setting::ResetWarnings, Setting::CopyDiagnostics]);
+            items.extend(desktop::advanced_suffix_items());
+            vec![group(t!("settings-section-advanced"), items)]
+        }
         Setting::ImageLocation => {
             let mut items: Vec<_> = plinth_editor::paste::ImageLocation::ALL
                 .into_iter()
@@ -988,5 +949,143 @@ mod tests {
             .collect();
         assert!(shown.contains(&Setting::UpdateChannel));
         assert!(Setting::all(modules).contains(&Setting::UpdateChannel));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop {
+    use super::super::DesktopSetting;
+    use super::{Section, Setting, beta_group, group};
+    use plinth_i18n::t;
+
+    pub(super) fn os_section(macos: bool) -> Option<Section> {
+        let mut os = Vec::new();
+        if macos {
+            os.extend([Setting::DefaultMarkdownApp, Setting::QuickLook]);
+        }
+        os.push(Setting::Desktop(DesktopSetting::ShellCommand));
+        if macos {
+            os.push(Setting::FinderService);
+        }
+        Some(group(t!("settings-section-os"), os))
+    }
+
+    pub(super) fn extend_appearance_theme_and_icons(
+        macos: bool,
+        theme: &mut Vec<Setting>,
+        icons: &mut Vec<Setting>,
+    ) {
+        if macos {
+            theme.extend([Setting::SidebarVibrancy, Setting::SidebarTransparency]);
+            icons.push(Setting::FileIcons);
+        }
+    }
+
+    pub(super) fn theme_files_sections() -> Vec<Section> {
+        vec![beta_group(
+            t!("settings-section-theme-files"),
+            vec![
+                Setting::Desktop(DesktopSetting::InstallTheme),
+                Setting::Desktop(DesktopSetting::ThemesDirectory),
+            ],
+        )]
+    }
+
+    pub(super) fn extend_interface_window(macos: bool, window: &mut Vec<Setting>) {
+        if !macos {
+            window.push(Setting::AppMenuButton);
+        }
+    }
+
+    pub(super) fn files_recovery_items() -> Vec<Setting> {
+        vec![
+            Setting::Desktop(DesktopSetting::DiscardedDraftsFolder),
+            Setting::Desktop(DesktopSetting::FileRecoveryFolder),
+            Setting::Desktop(DesktopSetting::SyncRecoveryFolder),
+            Setting::Desktop(DesktopSetting::CleanRecoveryCopies),
+        ]
+    }
+
+    pub(super) fn workspace_folder_items(macos: bool) -> Vec<Setting> {
+        let mut folder_items = vec![
+            Setting::Desktop(DesktopSetting::WorkspaceNewManaged),
+            Setting::Desktop(DesktopSetting::SyncAddFolder),
+        ];
+        if macos || cfg!(windows) {
+            folder_items.push(Setting::Desktop(DesktopSetting::SyncAddICloudFolder));
+        }
+        folder_items
+    }
+
+    pub(super) fn sync_status_sections() -> Vec<Section> {
+        #[cfg(feature = "experimental-modules")]
+        {
+            vec![group(
+                t!("settings-section-sync-status"),
+                vec![
+                    Setting::Desktop(DesktopSetting::SyncNow),
+                    Setting::Desktop(DesktopSetting::SyncProfilesFile),
+                    Setting::SyncProfileForm,
+                ],
+            )]
+        }
+        #[cfg(not(feature = "experimental-modules"))]
+        {
+            Vec::new()
+        }
+    }
+
+    pub(super) fn advanced_prefix_items() -> Vec<Setting> {
+        vec![
+            Setting::TerminalModule,
+            Setting::DeveloperMode,
+            Setting::MarkdownLayoutGuides,
+        ]
+    }
+
+    pub(super) fn advanced_suffix_items() -> Vec<Setting> {
+        vec![Setting::OpenLogsDirectory]
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod desktop {
+    use super::{Section, Setting};
+
+    pub(super) fn os_section(_macos: bool) -> Option<Section> {
+        None
+    }
+
+    pub(super) fn extend_appearance_theme_and_icons(
+        _macos: bool,
+        _theme: &mut Vec<Setting>,
+        _icons: &mut Vec<Setting>,
+    ) {
+    }
+
+    pub(super) fn theme_files_sections() -> Vec<Section> {
+        Vec::new()
+    }
+
+    pub(super) fn extend_interface_window(_macos: bool, _window: &mut Vec<Setting>) {}
+
+    pub(super) fn files_recovery_items() -> Vec<Setting> {
+        Vec::new()
+    }
+
+    pub(super) fn workspace_folder_items(_macos: bool) -> Vec<Setting> {
+        Vec::new()
+    }
+
+    pub(super) fn sync_status_sections() -> Vec<Section> {
+        Vec::new()
+    }
+
+    pub(super) fn advanced_prefix_items() -> Vec<Setting> {
+        Vec::new()
+    }
+
+    pub(super) fn advanced_suffix_items() -> Vec<Setting> {
+        Vec::new()
     }
 }

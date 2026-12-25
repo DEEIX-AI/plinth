@@ -17,7 +17,7 @@ use super::super::*;
 use super::controls::over;
 use crate::app::Focus;
 use crate::icons::Direction;
-use crate::layout::{Setting, SettingsLayout, SliderParts, StepperParts};
+use crate::layout::{Setting, SettingsLayout, SettingsPart, SliderParts, StepperParts};
 pub(super) use crate::ui::widgets::BadgeTone;
 use crate::ui::widgets::SearchChromeState;
 
@@ -202,6 +202,24 @@ pub(super) fn hovered_rect(app: &App, rect: Rect, clip: Rect, occluder: Option<R
 }
 
 /// 使用 `plinth-cpui` [`IconButton::close`] 绘制设置区关闭 / 重置图标按钮（零 `hovered` 参数）。
+/// Filter `Some(SettingsPart)` entries from a `plinth-cpui` [`HitMap`] and clip them to `clip`.
+pub(super) fn clip_hits(
+    hits: plinth_cpui::HitMap<Option<SettingsPart>>,
+    clip: Rect,
+) -> plinth_cpui::HitMap<SettingsPart> {
+    let mut out = plinth_cpui::HitMap::new();
+    for (rect, action) in hits.entries() {
+        let Some(part) = *action else {
+            continue;
+        };
+        let clipped = rect.intersect(clip);
+        if clipped.w > 0.0 && clipped.h > 0.0 {
+            out.push(clipped, part);
+        }
+    }
+    out
+}
+
 pub(super) fn close_button(
     app: &App,
     frame: &mut Frame<'_>,
@@ -209,23 +227,25 @@ pub(super) fn close_button(
     icon_size: f32,
     clip: Rect,
     occluder: Option<Rect>,
-) {
+    action: Option<SettingsPart>,
+) -> plinth_cpui::HitMap<SettingsPart> {
     let clipped = rect.intersect(clip);
     if clipped.w <= 0.0 || clipped.h <= 0.0 {
-        return;
+        return plinth_cpui::HitMap::new();
     }
     let theme = app.palette.cpui_theme();
     let ctx = app.ui_ctx(theme);
-    let node = IconButton::close(())
+    let node = IconButton::close(action)
         .button_size(rect.w.min(rect.h))
         .icon_size(icon_size)
         .build(ctx)
         .w(rect.w)
         .h(rect.h);
     let input = ui_input_excluding(app, clip, occluder);
-    frame.within(clip, |frame| {
-        let _ = render_with_input(frame, ctx.basis, rect, node, input);
+    let hits = frame.within(clip, |frame| {
+        render_with_input(frame, ctx.basis, rect, node, input)
     });
+    clip_hits(hits, clip)
 }
 
 /// 滑块和命中测试共用轨道坐标，读数区宽度固定，避免数字变化带动滑块跳动。
@@ -274,9 +294,10 @@ fn paint_macos_slider_thumb(
     cx: f32,
     cy: f32,
     dragging: bool,
-    dark: bool,
+    palette: &Palette,
     clip: Rect,
 ) {
+    let dark = palette.dark;
     let (w, h) = if dragging {
         (
             crate::layout::TickSliderParts::THUMB_W + 1.5,
@@ -344,17 +365,18 @@ pub(super) fn transparency_slider(app: &App, frame: &mut Frame<'_>, rect: Rect, 
     }
 
     let dragging = app.slider_dragging(Setting::SidebarTransparency);
-    paint_macos_slider_thumb(frame, knob_x, track_cy, dragging, p.dark, clip);
+    paint_macos_slider_thumb(frame, knob_x, track_cy, dragging, p, clip);
 }
 
 /// 绘制原生 macOS `NSSlider` 风格的离散刻度滑杆：凹槽轨道、与端点齐平的胶囊滑块、
 /// 真实高斯双层阴影、轨道下方刻度圆点以及右对齐读数（支持点击内联键入精确值）。
 pub(super) fn tick_slider(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
     setting: Setting,
     clip: Rect,
+    editing: &mut Option<(Setting, TextField)>,
 ) -> Option<Rect> {
     let clipped = rect.intersect(clip);
     if clipped.w <= 0.0 || clipped.h <= 0.0 {
@@ -398,10 +420,9 @@ pub(super) fn tick_slider(
     }
 
     let dragging = app.slider_dragging(setting);
-    paint_macos_slider_thumb(frame, knob_x, track_cy, dragging, p.dark, clip);
+    paint_macos_slider_thumb(frame, knob_x, track_cy, dragging, p, clip);
 
-    if let Some((editing_setting, mut field)) = app.settings.editing.take_if(|(s, _)| *s == setting)
-    {
+    if let Some((editing_setting, mut field)) = editing.take_if(|(s, _)| *s == setting) {
         let box_h = 22.0_f32.min(rect.h);
         let box_y = (track_cy - box_h / 2.0).clamp(rect.y, rect.bottom() - box_h);
         let box_rect = Rect::new(parts.value.x, box_y, parts.value.w, box_h);
@@ -420,7 +441,7 @@ pub(super) fn tick_slider(
                 app.fonts.ui_small,
             )
         });
-        app.settings.editing = Some((editing_setting, field));
+        *editing = Some((editing_setting, field));
         return caret;
     }
 
@@ -518,75 +539,44 @@ pub(super) fn badge_with_palette(
     );
 }
 
-/// 绘制统一操作按钮，按 `clip` 裁剪。
-pub(super) fn button(
-    app: &App,
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    label: &str,
-    role: ButtonRole,
-    enabled: bool,
-    clip: Rect,
-) {
-    button_with_focus(app, frame, rect, label, role, enabled, false, clip);
-}
-
-#[allow(clippy::too_many_arguments)]
-fn button_with_focus(
-    app: &App,
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    label: &str,
-    role: ButtonRole,
-    enabled: bool,
-    focused: bool,
-    clip: Rect,
-) {
-    button_sized_with_focus(
-        app,
-        frame,
-        rect,
-        label,
-        app.fonts.ui,
-        role,
-        enabled,
-        focused,
-        clip,
-    );
+/// 设置页按钮的外观与可用状态。
+pub(super) struct ButtonStyle<'a> {
+    pub label: &'a str,
+    pub font_size: f32,
+    pub role: ButtonRole,
+    pub enabled: bool,
+    pub action: Option<SettingsPart>,
 }
 
 /// 绘制指定字号的统一操作按钮，按 `clip` 裁剪。
-#[allow(clippy::too_many_arguments)]
 pub(super) fn button_sized(
     app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
-    label: &str,
-    font_size: f32,
-    role: ButtonRole,
-    enabled: bool,
+    style: ButtonStyle<'_>,
     clip: Rect,
-) {
-    button_sized_with_focus(
-        app, frame, rect, label, font_size, role, enabled, false, clip,
-    );
+) -> plinth_cpui::HitMap<SettingsPart> {
+    button_sized_with_focus(app, frame, rect, style, false, clip)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn button_sized_with_focus(
     app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
-    label: &str,
-    font_size: f32,
-    role: ButtonRole,
-    enabled: bool,
+    style: ButtonStyle<'_>,
     focused: bool,
     clip: Rect,
-) {
+) -> plinth_cpui::HitMap<SettingsPart> {
+    let ButtonStyle {
+        label,
+        font_size,
+        role,
+        enabled,
+        action,
+    } = style;
     let clipped = rect.intersect(clip);
     if clipped.w <= 0.0 || clipped.h <= 0.0 {
-        return;
+        return plinth_cpui::HitMap::new();
     }
     let theme = app.palette.cpui_theme();
     let ctx = app.ui_ctx(theme);
@@ -596,7 +586,7 @@ fn button_sized_with_focus(
         ButtonRole::Normal => ButtonVariant::Secondary,
         ButtonRole::Destructive => ButtonVariant::Danger,
     };
-    let node = Button::new(shown, ())
+    let node = Button::new(shown, action)
         .variant(variant)
         .fixed_width(rect.w)
         .height(rect.h)
@@ -607,12 +597,21 @@ fn button_sized_with_focus(
     let mut input = app.settings_ui_input_in(clip);
     if focused && enabled {
         input = input
-            .with_focused(Some(&()))
+            .with_focused(Some(&action))
             .with_modality(plinth_cpui::InputModality::Keyboard);
     }
-    frame.within(clip, |frame| {
-        let _ = render_with_input(frame, ctx.basis, rect, node, input);
+    let hits = frame.within(clip, |frame| {
+        render_with_input(frame, ctx.basis, rect, node, input)
     });
+    clip_hits(hits, clip)
+}
+
+/// 开关控件的当前状态。
+pub(super) struct SwitchState {
+    pub setting: Option<Setting>,
+    pub part: Option<SettingsPart>,
+    pub on: bool,
+    pub enabled: bool,
 }
 
 /// 绘制开关控件，支持动画进度、悬停微亮与禁用态。
@@ -620,14 +619,18 @@ pub(super) fn switch(
     app: &App,
     frame: &mut Frame<'_>,
     track: Rect,
-    setting: Option<Setting>,
-    on: bool,
-    enabled: bool,
+    state: SwitchState,
     clip: Rect,
-) {
+) -> plinth_cpui::HitMap<SettingsPart> {
+    let SwitchState {
+        setting,
+        part,
+        on,
+        enabled,
+    } = state;
     let clipped = track.intersect(clip);
     if clipped.w <= 0.0 || clipped.h <= 0.0 {
-        return;
+        return plinth_cpui::HitMap::new();
     }
     let target = if on { 1.0 } else { 0.0 };
     let t = match (setting, app.settings.switch_slide) {
@@ -636,16 +639,18 @@ pub(super) fn switch(
     };
     let theme = app.palette.cpui_theme();
     let ctx = app.ui_ctx(theme);
-    let node = Switch::new(on, ())
+    let action = part.or_else(|| setting.map(SettingsPart::Switch));
+    let node = Switch::new(on, action)
         .progress(t)
         .width(track.w)
         .height(track.h)
         .disabled(!enabled)
         .build(ctx);
     let input = app.settings_ui_input_in(clip);
-    frame.within(clip, |frame| {
-        let _ = render_with_input(frame, ctx.basis, track, node, input);
+    let hits = frame.within(clip, |frame| {
+        render_with_input(frame, ctx.basis, track, node, input)
     });
+    clip_hits(hits, clip)
 }
 
 /// 绘制分段控件（底槽、滑块过渡、各段悬停高亮与文字）。
@@ -687,11 +692,13 @@ pub(super) fn segmented(
             app,
             frame,
             track,
-            segs,
-            &["", "", ""],
-            active,
-            None,
-            slot,
+            SegmentedPills {
+                segs,
+                labels: &["", "", ""],
+                active,
+                occluder: None,
+                slot_override: slot,
+            },
             clip,
         );
         super::themes::mode_icons(app, frame, segs, active, clip);
@@ -702,28 +709,41 @@ pub(super) fn segmented(
         app,
         frame,
         track,
-        segs,
-        &resolved_labels,
-        active,
-        None,
-        slot,
+        SegmentedPills {
+            segs,
+            labels: &resolved_labels,
+            active,
+            occluder: None,
+            slot_override: slot,
+        },
         clip,
     );
 }
 
+/// 多段胶囊选择器的几何、文案与遮挡参数。
+pub(super) struct SegmentedPills<'a> {
+    pub segs: &'a [Rect],
+    pub labels: &'a [&'a str],
+    pub active: usize,
+    pub occluder: Option<Rect>,
+    pub slot_override: Option<Rect>,
+}
+
 /// 绘制通用的多段胶囊选择器（被 [`segmented`]、字体筛选项与主题工作室分页共用）。
-#[allow(clippy::too_many_arguments)]
 pub(super) fn segmented_pills(
     app: &App,
     frame: &mut Frame<'_>,
     track: Rect,
-    segs: &[Rect],
-    labels: &[&str],
-    active: usize,
-    occluder: Option<Rect>,
-    slot_override: Option<Rect>,
+    pills: SegmentedPills<'_>,
     clip: Rect,
 ) {
+    let SegmentedPills {
+        segs,
+        labels,
+        active,
+        occluder,
+        slot_override,
+    } = pills;
     let hovered_idx = pointer_in(app, clip, occluder)
         .and_then(|(x, y)| segs.iter().position(|r| r.contains(x, y)));
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
@@ -742,17 +762,46 @@ pub(super) fn segmented_pills(
     );
 }
 
+/// 下拉选择器触发器的状态。
+pub(super) struct SelectState {
+    pub enabled: bool,
+    pub open: bool,
+    pub part: Option<SettingsPart>,
+}
+
+enum TriggerKind {
+    Dropdown { open: bool },
+    Subpage,
+}
+
+struct TriggerSpec<'a> {
+    text: &'a str,
+    enabled: bool,
+    kind: TriggerKind,
+    part: Option<SettingsPart>,
+}
+
 /// 绘制统一带边框的下拉选择器（Select）触发器。
 pub(super) fn select(
     app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
     text: &str,
-    enabled: bool,
-    open: bool,
+    state: SelectState,
     clip: Rect,
-) {
-    picker_trigger(app, frame, rect, text, enabled, open, false, clip);
+) -> plinth_cpui::HitMap<SettingsPart> {
+    picker_trigger(
+        app,
+        frame,
+        rect,
+        TriggerSpec {
+            text,
+            enabled: state.enabled,
+            kind: TriggerKind::Dropdown { open: state.open },
+            part: state.part,
+        },
+        clip,
+    )
 }
 
 /// 绘制打开二级设置页面的触发器（与 [`select`] 共用外观，右侧使用右向箭头）。
@@ -762,29 +811,47 @@ pub(super) fn subpage_trigger(
     rect: Rect,
     text: &str,
     enabled: bool,
+    part: Option<SettingsPart>,
     clip: Rect,
-) {
-    picker_trigger(app, frame, rect, text, enabled, false, true, clip);
+) -> plinth_cpui::HitMap<SettingsPart> {
+    picker_trigger(
+        app,
+        frame,
+        rect,
+        TriggerSpec {
+            text,
+            enabled,
+            kind: TriggerKind::Subpage,
+            part,
+        },
+        clip,
+    )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn picker_trigger(
     app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
-    text: &str,
-    enabled: bool,
-    open: bool,
-    chevron_right: bool,
+    spec: TriggerSpec<'_>,
     clip: Rect,
-) {
+) -> plinth_cpui::HitMap<SettingsPart> {
+    let TriggerSpec {
+        text,
+        enabled,
+        kind,
+        part,
+    } = spec;
+    let (open, chevron_right) = match kind {
+        TriggerKind::Dropdown { open } => (open, false),
+        TriggerKind::Subpage => (false, true),
+    };
     let clipped = rect.intersect(clip);
     if clipped.w <= 0.0 || clipped.h <= 0.0 {
-        return;
+        return plinth_cpui::HitMap::new();
     }
     let theme = app.palette.cpui_theme();
     let ctx = app.ui_ctx(theme);
-    let builder = Select::new(text, ())
+    let builder = Select::new(text, part)
         .width(rect.w)
         .height(rect.h)
         .open(open)
@@ -792,9 +859,10 @@ fn picker_trigger(
         .disabled(!enabled);
     let node = builder.build(ctx);
     let input = app.settings_ui_input_in(clip);
-    frame.within(clip, |frame| {
-        let _ = render_with_input(frame, ctx.basis, rect, node, input);
+    let hits = frame.within(clip, |frame| {
+        render_with_input(frame, ctx.basis, rect, node, input)
     });
+    clip_hits(hits, clip)
 }
 
 /// 输入框（含字体组合框）绘制参数。
@@ -810,11 +878,12 @@ pub(super) struct InputState<'a> {
 
 /// 绘制统一带边框的文本输入框或字体组合框，空闲态与编辑态均左对齐，点击不产生横向跳动。
 pub(super) fn text_input(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
     state: InputState<'_>,
     clip: Rect,
+    editing: &mut Option<(Setting, TextField)>,
 ) -> Option<Rect> {
     let p = &app.palette;
     let ptr = state.enabled.then(|| pointer_in(app, clip, None)).flatten();
@@ -910,9 +979,9 @@ pub(super) fn text_input(
 
     if state.editing {
         let focused = app.focus == Focus::Setting;
-        let (setting, mut field) = app.settings.editing.take().expect("刚刚判断过在编辑");
+        let (setting, mut field) = editing.take().expect("刚刚判断过在编辑");
         let caret = draw_bar_field(app, frame, area, &mut field, state.placeholder, focused);
-        app.settings.editing = Some((setting, field));
+        *editing = Some((setting, field));
         draw_combo_button(frame);
         return caret;
     }
@@ -958,37 +1027,49 @@ pub(super) fn text_input(
 
 /// 绘制统一带边框、支持直接点击中间值键入编辑的数值步进器 `[ − | 数值 | + ]`。
 pub(super) fn stepper(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
     setting: Setting,
     clip: Rect,
-) -> Option<Rect> {
+    editing_state: &mut Option<(Setting, TextField)>,
+) -> (Option<Rect>, plinth_cpui::HitMap<SettingsPart>) {
     let clipped = rect.intersect(clip);
     if clipped.w <= 0.0 || clipped.h <= 0.0 {
-        return None;
+        return (None, plinth_cpui::HitMap::new());
     }
     let parts = StepperParts::new(rect);
     let (value, at_min, at_max) = app.setting_value(setting);
-    let editing = matches!(&app.settings.editing, Some((s, _)) if *s == setting);
+    let editing = matches!(editing_state, Some((s, _)) if *s == setting);
     let theme = app.palette.cpui_theme();
     let ctx = app.ui_ctx(theme);
-    let node = Stepper::new(value.as_str(), ((), (), ()))
-        .width(rect.w)
-        .height(rect.h)
-        .button_width(parts.minus.w)
-        .can_decrease(!at_min)
-        .can_increase(!at_max)
-        .editable(setting.stepper_editable())
-        .editing(editing)
-        .build(ctx);
+    let editable = setting.stepper_editable();
+    let node = Stepper::new(
+        value.as_str(),
+        (
+            Some(SettingsPart::Decrease(setting)),
+            editable.then_some(SettingsPart::Field(setting)),
+            Some(SettingsPart::Increase(setting)),
+        ),
+    )
+    .width(rect.w)
+    .height(rect.h)
+    .button_width(parts.minus.w)
+    .can_decrease(!at_min)
+    .can_increase(!at_max)
+    .editable(editable)
+    .editing(editing)
+    .build(ctx);
     let input = app.settings_ui_input_in(clip);
-    frame.within(clip, |frame| {
-        let _ = render_with_input(frame, ctx.basis, rect, node, input);
-    });
+    let hits = clip_hits(
+        frame.within(clip, |frame| {
+            render_with_input(frame, ctx.basis, rect, node, input)
+        }),
+        clip,
+    );
     if editing {
         let focused = app.focus == Focus::Setting;
-        let (editing_setting, mut field) = app.settings.editing.take().expect("刚刚判断过在编辑");
+        let (editing_setting, mut field) = editing_state.take().expect("刚刚判断过在编辑");
         let caret = frame.within(clip, |frame| {
             draw_bar_field_sized(
                 app,
@@ -1000,10 +1081,10 @@ pub(super) fn stepper(
                 app.fonts.ui,
             )
         });
-        app.settings.editing = Some((editing_setting, field));
-        return caret;
+        *editing_state = Some((editing_setting, field));
+        return (caret, hits);
     }
-    None
+    (None, hits)
 }
 
 /// 搜索框的底色、图标、输入文字、选区和光标必须使用同一个局部调色板。

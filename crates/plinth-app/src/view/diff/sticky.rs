@@ -9,23 +9,24 @@ use crate::app::{StickyRow, place_sticky_rows, sticky_limit};
 use crate::theme::SCROLLBAR_HIT;
 
 use super::super::editor::{draw_pinned_rows, draw_pinned_shadow, pinned_height};
+use crate::app::PreviewHover;
 
-/// 绘制固定在顶部的行，并把它们的可点击区域加到 `hits` 的最前面。
+/// 绘制固定在顶部的行，并把它们的可点击区域追加到 `hits` 末尾。
 ///
-/// 可点击区域按先后匹配（见 `layout::hit`），固定行盖在正文之上，因此排在正文的区域之前。
+/// `HitMap::at` 逆序查找，因此固定行在正文之后追加即可优先命中。
 /// 折叠了未改动内容、关闭了粘滞滚动或区域过矮时不绘制。
 pub(super) fn draw(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     view: &mut DiffView,
     parts: &DiffParts,
     scroll: Scroll,
     pos: f64,
-    hits: &mut Vec<(Rect, DiffTarget)>,
-) {
+    hits: &mut plinth_cpui::HitMap<DiffTarget>,
+) -> bool {
     let max = sticky_limit((parts.body.h / app.fonts.line_height) as usize);
     if view.collapses() || app.config.sticky_scroll == Some(false) || max == 0 {
-        return;
+        return false;
     }
     let tops: Vec<(usize, f64)> = if view.is_unified() {
         let side = view.unified_row(pos.floor() as usize).map(|(side, _)| side);
@@ -33,17 +34,21 @@ pub(super) fn draw(
     } else {
         scroll.rows.into_iter().enumerate().collect()
     };
+    let mut highlight_pending = false;
     let sides: Vec<(usize, Vec<StickyRow>)> = tops
         .into_iter()
-        .map(|(side, top)| (side, pinned_rows(app, view, side, top, max)))
-        .filter(|(_, rows)| !rows.is_empty())
+        .filter_map(|(side, top)| {
+            let (rows, pending) = pinned_rows(app, view, side, top, max);
+            highlight_pending |= pending;
+            (!rows.is_empty()).then_some((side, rows))
+        })
         .collect();
     // 两侧的固定区域合为一条：盖住中间一栏的带子，下沿取较深的一侧，阴影只有一道。
     let Some((_, deepest)) = sides.iter().max_by(|(_, a), (_, b)| {
         let height = |rows| pinned_height(app, rows).unwrap_or(0.0);
         height(a).total_cmp(&height(b))
     }) else {
-        return;
+        return highlight_pending;
     };
     let body = parts.body;
     let height = pinned_height(app, deepest).unwrap_or(0.0);
@@ -65,21 +70,26 @@ pub(super) fn draw(
     }
     // 分隔线贯穿固定区域，与正文中的位置一致；画在固定行的底色之上。
     draw_pane_rules(app, frame, view, parts, [body.y + height; 2]);
-    hits.splice(0..0, pinned);
+    // 固定行画在正文之上，后追加以确保 `HitMap::at` 逆序查找时优先命中。
+    for (band, target) in pinned {
+        hits.push(band, target);
+    }
+    highlight_pending
 }
 
-/// 返回第 `side` 侧在滚动位置 `top`（并排时为该侧的显示行，单栏时为单栏的位置）上方固定的行。
+/// 返回第 `side` 侧在滚动位置 `top`（并排时为该侧的显示行，单栏时为单栏的位置）上方固定的行，
+/// 以及语法高亮是否仍未完成。
 fn pinned_rows(
-    app: &mut App,
+    app: &App,
     view: &mut DiffView,
     side: usize,
     top: f64,
     max: usize,
-) -> Vec<StickyRow> {
+) -> (Vec<StickyRow>, bool) {
     let first = top.floor() as usize;
     let lines = screen_lines(view, side, first, max + 1);
     if lines.is_empty() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let row = if view.is_unified() {
         view.unified_row(first).map(|(_, row)| row)
@@ -95,11 +105,11 @@ fn pinned_rows(
     let (scopes, settled) = view
         .side_mut(side)
         .sticky_scopes(&lines, partial, max, tab_width);
-    app.caches.highlight_pending |= !settled;
     let lh = app.fonts.line_height;
-    place_sticky_rows(&scopes, lh, |last| {
+    let rows = place_sticky_rows(&scopes, lh, |last| {
         ((first + last) as f64 - top) as f32 * lh
-    })
+    });
+    (rows, !settled)
 }
 
 /// 返回自显示行 `first` 起最多 `count` 个显示行各自对应的第 `side` 侧的文件行。
@@ -150,8 +160,9 @@ fn draw_side(
     let tab_width = app.editor.tab_width;
     let origin_x = pane.text.x + DIFF_TEXT_PAD - scroll_x;
     let (mut chars, mut tokens, mut number) = (Vec::new(), Vec::new(), String::new());
-    let hovered =
-        |row: &StickyRow| app.pointer.hover == Hover::Diff(DiffTarget::Sticky(side, row.line));
+    let hovered = |row: &StickyRow| {
+        app.pointer.hover == Hover::Preview(PreviewHover::Diff(DiffTarget::Sticky(side, row.line)))
+    };
     draw_pinned_rows(
         app,
         frame,
@@ -174,7 +185,16 @@ fn draw_side(
                 None => tokens.clear(),
             }
             draw_glyphs(
-                app, frame, &chars, &tokens, origin_x, baseline, tab_width, pane.text,
+                app,
+                frame,
+                &chars,
+                &tokens,
+                GlyphLine {
+                    origin_x,
+                    baseline,
+                    tab_width,
+                    clip: pane.text,
+                },
             );
         },
     );

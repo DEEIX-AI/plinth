@@ -232,10 +232,7 @@ fn a_verified_download_replaces_the_appimage() {
     );
     appimage::commit(&program).unwrap();
     let mut states = reported.into_inner();
-    assert_eq!(
-        states.pop(),
-        Some(UpdateState::Verifying(item.version.clone()))
-    );
+    assert_eq!(states.pop(), Some(UpdateState::Verifying(item.version)));
     let reported: Vec<_> = states
         .into_iter()
         .map(|state| match state {

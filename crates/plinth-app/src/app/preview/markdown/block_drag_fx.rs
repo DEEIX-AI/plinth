@@ -19,6 +19,17 @@ const REVEAL_POS_EPS: f32 = 0.002;
 const REVEAL_VEL_EPS: f32 = 0.01;
 /// 悬浮卡片最大逻辑高度（超出部分在卡片内裁剪，占位槽保持原始高度）。
 pub(crate) const CARD_MAX_HEIGHT: f32 = 360.0;
+/// 超过该高度的完整章节拖拽采用紧凑模式（保持周围块静止，仅绘制细插入线与源章节边框）。
+pub(crate) const COMPACT_SECTION_MAX_HEIGHT: f32 = 240.0;
+/// 紧凑章节拖拽时悬浮卡片的最大逻辑高度。
+pub(crate) const COMPACT_CARD_MAX_HEIGHT: f32 = 152.0;
+
+/// 完整章节拖拽时的视觉几何（直接取自 `Laid`，支持长章节跨出视口）。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SectionDragVisual {
+    pub(crate) total_height: f32,
+    pub(crate) heading_rect: Rect,
+}
 
 /// 1D 临界阻尼弹簧，用于左侧悬停手柄从零伸展与收回的归一化进度（0.0..=1.0）。
 #[derive(Clone, Copy, Debug)]
@@ -78,6 +89,7 @@ pub(crate) struct DropGlide {
     pub(crate) revision: u64,
     pub(crate) moved_byte: usize,
     pub(crate) moved_count: usize,
+    pub(crate) moved_bytes: Option<usize>,
     pub(crate) from_origin: Option<(f32, f32)>,
     pub(crate) matched_ranges: Vec<Range<usize>>,
     pub(crate) dx: DragSpring,
@@ -101,10 +113,18 @@ pub(crate) struct BlockDragFx {
     pub(crate) grab_offset: Option<(f32, f32)>,
     pub(crate) src_rect: Option<Rect>,
     pub(crate) card_rect: Option<Rect>,
+    pub(crate) compact_section_drag: bool,
     pub(crate) drop_glide: Option<DropGlide>,
     pub(crate) handle_reveals: HashMap<Range<usize>, HandleRevealSpring>,
     last_tick: Option<Instant>,
     handle_last_tick: Option<Instant>,
+}
+
+/// Step flags for [`BlockDragFx::step_handle_reveals`].
+#[derive(Clone, Copy)]
+pub(crate) struct HandleRevealStep {
+    pub dragging: bool,
+    pub animate: bool,
 }
 
 impl BlockDragFx {
@@ -117,6 +137,7 @@ impl BlockDragFx {
         self.grab_offset = None;
         self.src_rect = None;
         self.card_rect = None;
+        self.compact_section_drag = false;
         self.drop_glide = None;
         self.handle_reveals.clear();
         self.last_tick = None;
@@ -132,7 +153,18 @@ impl BlockDragFx {
         self.grab_offset = None;
         self.src_rect = None;
         self.card_rect = None;
+        self.compact_section_drag = false;
         self.last_tick = None;
+    }
+
+    /// 拖拽途中切换单块/完整章节模式时重置让位与占位槽，保留抓取偏移以防卡片跳动。
+    pub(crate) fn reset_for_mode_switch(&mut self) {
+        self.shifts.clear();
+        self.slot_x = None;
+        self.slot_y = None;
+        self.slot_w = None;
+        self.slot_h = 0.0;
+        self.compact_section_drag = false;
     }
 
     fn drag_animating(&self) -> bool {
@@ -168,9 +200,9 @@ impl BlockDragFx {
     pub(crate) fn step_handle_reveals(
         &mut self,
         active: Option<&Range<usize>>,
-        dragging: bool,
-        animate: bool,
+        step: HandleRevealStep,
     ) {
+        let HandleRevealStep { dragging, animate } = step;
         if dragging {
             self.handle_reveals.clear();
             self.handle_last_tick = None;
@@ -213,6 +245,7 @@ impl BlockDragFx {
         revision: u64,
         moved_byte: usize,
         moved_count: usize,
+        moved_bytes: Option<usize>,
         card_origin: (f32, f32),
     ) {
         self.cancel_drag();
@@ -221,6 +254,7 @@ impl BlockDragFx {
             revision,
             moved_byte,
             moved_count: moved_count.max(1),
+            moved_bytes,
             from_origin: Some(card_origin),
             matched_ranges: Vec::new(),
             dx: DragSpring::new(0.0),
@@ -234,6 +268,7 @@ impl BlockDragFx {
         &mut self,
         drag: Option<&BlockDrag>,
         hits: &[BlockHit],
+        section_visual: Option<SectionDragVisual>,
         (doc_id, revision, body_left, body_w, animate): (DocumentId, u64, f32, f32, bool),
     ) {
         let now = Instant::now();
@@ -248,7 +283,7 @@ impl BlockDragFx {
             && drag.revision == revision
         {
             self.drop_glide = None;
-            self.step_active_drag(drag, hits, body_left, body_w, dt, animate);
+            self.step_active_drag(drag, hits, section_visual, (body_left, body_w), dt, animate);
             self.last_tick = Some(now);
             return;
         }
@@ -264,7 +299,8 @@ impl BlockDragFx {
                 return;
             }
             if let Some((from_x, from_y)) = glide.from_origin.take() {
-                let matched = match_moved_units(hits, glide.moved_byte, glide.moved_count);
+                let matched =
+                    match_moved_units(hits, glide.moved_byte, glide.moved_count, glide.moved_bytes);
                 if let Some(rect) = bounding_rect(&matched) {
                     glide.matched_ranges = matched.iter().map(|h| h.unit.range.clone()).collect();
                     glide.dx = DragSpring::with_target(from_x - rect.x, 0.0);
@@ -292,8 +328,8 @@ impl BlockDragFx {
         &mut self,
         drag: &BlockDrag,
         hits: &[BlockHit],
-        body_left: f32,
-        body_w: f32,
+        section_visual: Option<SectionDragVisual>,
+        (body_left, body_w): (f32, f32),
         dt: f32,
         animate: bool,
     ) {
@@ -304,10 +340,38 @@ impl BlockDragFx {
         };
         let dragged_hits: Vec<&BlockHit> =
             hits.iter().filter(|h| is_dragged(&h.unit.range)).collect();
-        if let Some(rect) = bounding_rect(&dragged_hits) {
-            self.src_rect = Some(rect);
+        if drag.section_mode
+            && let Some(vis) = section_visual
+        {
+            self.src_rect = Some(Rect::new(
+                vis.heading_rect.x,
+                vis.heading_rect.y,
+                vis.heading_rect.w,
+                vis.total_height.max(vis.heading_rect.h),
+            ));
             if self.grab_offset.is_none() {
-                self.grab_offset = Some((drag.start.0 - rect.x, drag.start.1 - rect.y));
+                self.grab_offset = Some((
+                    drag.start.0 - vis.heading_rect.x,
+                    drag.start.1 - vis.heading_rect.y,
+                ));
+            }
+            if vis.total_height > COMPACT_SECTION_MAX_HEIGHT {
+                self.compact_section_drag = true;
+                self.shifts.clear();
+                self.slot_x = None;
+                self.slot_y = None;
+                self.slot_w = None;
+                self.slot_h = 0.0;
+                return;
+            }
+            self.compact_section_drag = false;
+        } else {
+            self.compact_section_drag = false;
+            if let Some(rect) = bounding_rect(&dragged_hits) {
+                self.src_rect = Some(rect);
+                if self.grab_offset.is_none() {
+                    self.grab_offset = Some((drag.start.0 - rect.x, drag.start.1 - rect.y));
+                }
             }
         }
         let Some(src_rect) = self.src_rect else {
@@ -425,6 +489,9 @@ impl BlockDragFx {
         if let Some(drag) = drag
             && drag.dragging
         {
+            if self.compact_section_drag {
+                return (false, (0.0, 0.0));
+            }
             let hidden = drag
                 .ranges
                 .iter()
@@ -484,7 +551,19 @@ fn bounding_rect(hits: &[&BlockHit]) -> Option<Rect> {
         .then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
 }
 
-fn match_moved_units(hits: &[BlockHit], moved_byte: usize, moved_count: usize) -> Vec<&BlockHit> {
+fn match_moved_units(
+    hits: &[BlockHit],
+    moved_byte: usize,
+    moved_count: usize,
+    moved_bytes: Option<usize>,
+) -> Vec<&BlockHit> {
+    if let Some(len) = moved_bytes {
+        let end = moved_byte.saturating_add(len);
+        return hits
+            .iter()
+            .filter(|h| h.unit.range.start >= moved_byte && h.unit.range.start < end)
+            .collect();
+    }
     let Some(first_idx) = hits
         .iter()
         .position(|h| h.unit.range.start <= moved_byte && moved_byte < h.unit.range.end)

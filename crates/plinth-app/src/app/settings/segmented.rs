@@ -8,7 +8,7 @@ impl App {
         match setting {
             Setting::Theme => THEME_CHOICES
                 .iter()
-                .position(|(c, _)| *c == self.theme_choice)
+                .position(|(c, _)| *c == self.theme.choice)
                 .unwrap_or(0),
             Setting::ContentWidth => match self
                 .config

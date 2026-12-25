@@ -132,6 +132,8 @@ impl Harness {
                 base_embeds: None,
                 base_embeds_rev: 0,
                 source_drawer: None,
+                hidden_blocks: &[],
+                hidden_blocks_rev: 0,
             };
             if let Some(mut laid) = previous.take() {
                 let near = Near {
@@ -331,7 +333,7 @@ fn navigating_a_blank_run_reuses_layout_and_keeps_raw_offsets_for_edits() {
     };
     let frame_matches = |host: &Harness, mark: &str| {
         let live = host.live_leaf().unwrap().key(mark);
-        laid.matches_frame(host.key(), laid.source, Some(&live), 0, 0, &near, 520.0)
+        laid.matches_frame(host.key(), laid.source, Some(&live), 0, 0, 0, &near, 520.0)
     };
     for k in [2, 4] {
         host.selection = Selection::point(1 + k);

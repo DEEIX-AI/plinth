@@ -922,7 +922,7 @@ impl App {
             });
             // A rope snapshot is cheap to clone. Re-parse visible Markdown off the UI
             // thread so front matter, image paths and earlier hidden links cannot steal the jump.
-            app.spawn_then(UserEvent::QuickPassageLocated, move || {
+            app.spawn_then(BackgroundJob::QuickPassageLocated, move || {
                 let end = rope.byte_to_char(
                     rope.len_bytes()
                         .min(super::note_search::PER_NOTE as usize * 3),
@@ -1078,7 +1078,7 @@ impl App {
         }
     }
 
-    /// 在后台为 `root` 建立文件表，建好后发送 [`UserEvent::Indexed`]。
+    /// 在后台为 `root` 建立文件表，建好后发送 [`BackgroundJob::Indexed`]。
     ///
     /// 已有旧表时保留旧表，新表建好之前面板仍可使用，不会变空。测试中没有事件循环，同步建立。
     fn build_index(&mut self, root: &Path) {
@@ -1091,7 +1091,7 @@ impl App {
             self.overlays.picker.index.refresh();
         } else {
             self.overlays.picker.index = FileIndex::spawn_with(root, &extra, move || {
-                let _ = proxy.send_event(UserEvent::Indexed);
+                let _ = proxy.send_event(BackgroundJob::Indexed.into());
             });
         }
     }
@@ -1113,7 +1113,7 @@ impl App {
             && self.settings.motion.is_none()
             && self.notice.text.is_none()
             && self.notice.leaving.is_none()
-            && self.hits.conflict_card.is_none()
+            && self.hits.conflict_card.is_empty()
             && !self.dragging()
     }
 }

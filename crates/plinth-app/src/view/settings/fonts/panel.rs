@@ -81,10 +81,11 @@ pub(super) fn bar(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout) {
 }
 
 pub(super) fn draw(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     sub: &FontSubpageLayout,
     panel: &FontPanel,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) {
     let clip = sub.body;
     let r = panel.rect;
@@ -136,45 +137,54 @@ pub(super) fn draw(
     );
     if !crate::font_library::PACKAGES.is_empty() {
         let busy = app.link.shared.font_library.borrow().importing;
-        widgets::button_sized(
+        hits.merge(widgets::button_sized(
             app,
             frame,
             panel.import,
-            if busy {
-                t!("settings-font-importing")
-            } else {
-                t!("settings-font-import")
+            widgets::ButtonStyle {
+                label: if busy {
+                    t!("settings-font-importing")
+                } else {
+                    t!("settings-font-import")
+                },
+                font_size: app.fonts.ui_small,
+                role: ButtonRole::Normal,
+                enabled: !busy,
+                action: Some(SettingsPart::FontImport),
             },
-            app.fonts.ui_small,
-            ButtonRole::Normal,
-            !busy,
             clip,
-        );
+        ));
         let hover = widgets::hovered_rect(app, panel.refresh, clip, None);
         let colors = p.controls().ghost.resolve(true, hover, false);
         frame.rect_clipped(panel.refresh, colors.background, RADIUS_ROW, clip);
         icons::refresh(frame, center(panel.refresh), colors.foreground, clip);
     }
-    widgets::button_sized(
+    hits.merge(widgets::button_sized(
         app,
         frame,
         panel.reset,
-        t!("settings-font-reset-filters"),
-        app.fonts.ui_small,
-        ButtonRole::Normal,
-        true,
+        widgets::ButtonStyle {
+            label: t!("settings-font-reset-filters"),
+            font_size: app.fonts.ui_small,
+            role: ButtonRole::Normal,
+            enabled: true,
+            action: Some(SettingsPart::FontCatalogFilter(FontFilter::All)),
+        },
         clip,
-    );
+    ));
     let count = sub.catalog_rows.len();
     let done = t!("settings-font-see-results", count = count.to_string());
-    widgets::button_sized(
+    hits.merge(widgets::button_sized(
         app,
         frame,
         panel.done,
-        &done,
-        app.fonts.ui_small,
-        ButtonRole::Primary,
-        true,
+        widgets::ButtonStyle {
+            label: &done,
+            font_size: app.fonts.ui_small,
+            role: ButtonRole::Primary,
+            enabled: true,
+            action: Some(SettingsPart::FontFilters),
+        },
         clip,
-    );
+    ));
 }

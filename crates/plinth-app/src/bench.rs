@@ -35,6 +35,15 @@ const WHEEL_INTERVAL: Duration = Duration::from_millis(25);
 /// 远长于滚轮过渡的最长时长（125 ms），只在画面始终未停止时起作用。
 const WHEEL_SETTLE_LIMIT: Duration = Duration::from_secs(2);
 
+/// Progress flags reported to [`Bench::on_progress`].
+#[derive(Debug, Clone, Copy)]
+pub struct ProgressState {
+    /// Whether highlighting/search work has finished.
+    pub done: bool,
+    /// Whether workspace search has at least one result.
+    pub has_results: bool,
+}
+
 /// 测量模式，由环境变量 `PLINTH_BENCH` 决定。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Mode {
@@ -562,9 +571,10 @@ impl Bench {
 
     /// 记录一帧进度，返回测量是否已完成。
     ///
-    /// 查找、高亮测量使用 `done`，工作区首批命中使用 `has_results`。完成时输出从开始到当前的
+    /// 查找、高亮测量使用 `state.done`，工作区首批命中使用 `state.has_results`。完成时输出从开始到当前的
     /// 耗时、累计帧数和期间进程消耗的 CPU 时间，返回 `true`，调用方应退出事件循环。
-    pub fn on_progress(&mut self, done: bool, has_results: bool) -> bool {
+    pub fn on_progress(&mut self, state: ProgressState) -> bool {
+        let ProgressState { done, has_results } = state;
         let Some((started, cpu, frames)) = &mut self.progress else {
             return false;
         };
@@ -589,7 +599,10 @@ impl Bench {
 }
 
 /// 返回进程启动以来消耗的 CPU 时间（用户态加内核态，包含所有线程）。
-#[allow(unsafe_code)] // getrusage
+#[allow(
+    unsafe_code,
+    reason = "calling platform process or OS APIs requires unsafe"
+)] // getrusage
 fn cpu_time() -> Duration {
     #[cfg(unix)]
     {
@@ -661,9 +674,18 @@ fn first_search_ignores_find_completion_and_waits_for_matches() {
         bench.on_present(2, FramePhases::default(), false),
         Next::Search(_)
     ));
-    assert!(!bench.on_progress(true, true));
-    assert!(!bench.on_progress(true, false));
-    assert!(bench.on_progress(false, true));
+    assert!(!bench.on_progress(ProgressState {
+        done: true,
+        has_results: true,
+    }));
+    assert!(!bench.on_progress(ProgressState {
+        done: true,
+        has_results: false,
+    }));
+    assert!(bench.on_progress(ProgressState {
+        done: false,
+        has_results: true,
+    }));
 }
 
 #[test]

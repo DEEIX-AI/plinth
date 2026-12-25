@@ -126,6 +126,10 @@ fn clamp_char_boundary(text: &str, mut at: usize) -> usize {
 }
 
 /// 顶层块是否属于「点击不展开源码，改由源码抽屉编辑」的非正文类型。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub(super) fn is_source_drawer_block(
     block: &Block,
     mermaid_enabled: bool,
@@ -232,7 +236,10 @@ impl Cx<'_, '_> {
     }
 
     /// 按「定界符 `muted` + 语言名 `TokenKind::Type` + 其余属性 `muted`」排一行围栏标记。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(super) fn layout_fence_line(
         &mut self,
         line: &str,
@@ -299,6 +306,7 @@ impl Cx<'_, '_> {
                     rtl: false,
                     source: Some(run_source),
                     jumps: None,
+                    shaped: None,
                 }),
             });
         };

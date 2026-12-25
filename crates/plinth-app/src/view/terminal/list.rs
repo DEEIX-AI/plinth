@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::MenuButton;
+use crate::app::TerminalHover;
 use crate::app::terminal::strip::LIST_GAP;
 use crate::theme::TREE_ROW;
 
@@ -17,7 +18,9 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
         0.0,
         clip,
     );
-    draw_new(app, frame, list, clip);
+    let mut new_hits = plinth_cpui::HitMap::new();
+    draw_new(app, frame, list, clip, &mut new_hits);
+    app.hits.terminal.merge(new_hits);
     let Some(rows) = app.terminal_tab_rows() else {
         return;
     };
@@ -56,20 +59,36 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
         }
         let y = slot_y + app.terminal.strip.slide(id);
         let row = Rect::new(area.x, y, area.w, TREE_ROW);
-        draw_row(app, frame, i, row, clip, rename.as_mut());
+        let mut row_hits = plinth_cpui::HitMap::new();
+        let caret = draw_row(app, frame, i, row, clip, rename.as_mut(), &mut row_hits);
+        app.hits.terminal.merge(row_hits);
+        if caret.is_some() {
+            app.ime.cursor = caret;
+        }
     }
     if let Some((i, y, slot_y)) = lifted {
         let slot_rect = Rect::new(area.x, slot_y, area.w, TREE_ROW).inset(1.0, 1.0);
         frame.rect_clipped(slot_rect, crate::view::drag_slot_fill(p), RADIUS_ROW, clip);
         let row = Rect::new(area.x, y, area.w, TREE_ROW);
         crate::view::draw_elevated_drag_card(frame, p, row, RADIUS_ROW, 10.0, 2.0, clip);
-        draw_row(app, frame, i, row, clip, rename.as_mut());
+        let mut row_hits = plinth_cpui::HitMap::new();
+        let caret = draw_row(app, frame, i, row, clip, rename.as_mut(), &mut row_hits);
+        app.hits.terminal.merge(row_hits);
+        if caret.is_some() {
+            app.ime.cursor = caret;
+        }
     }
     app.terminal.rename = rename;
 }
 
-fn draw_new(app: &mut App, frame: &mut Frame<'_>, list: Rect, clip: Rect) {
-    let p = &app.palette.clone();
+fn draw_new(
+    app: &App,
+    frame: &mut Frame<'_>,
+    list: Rect,
+    clip: Rect,
+    hits: &mut plinth_cpui::HitMap<HeaderHit>,
+) {
+    let p = &app.palette;
     let row = Rect::new(
         list.x + TAB_GAP,
         list.y + TAB_GAP,
@@ -90,7 +109,7 @@ fn draw_new(app: &mut App, frame: &mut Frame<'_>, list: Rect, clip: Rect) {
     );
     let hovered = matches!(
         app.pointer.hover,
-        Hover::TerminalHeader(HeaderHit::New | HeaderHit::ShellMenu)
+        Hover::Terminal(TerminalHover::Header(HeaderHit::New | HeaderHit::ShellMenu))
     );
     let open = app.overlays.menu_button == Some(MenuButton::TerminalShells);
     if hovered || open {
@@ -119,9 +138,7 @@ fn draw_new(app: &mut App, frame: &mut Frame<'_>, list: Rect, clip: Rect) {
         p.text_muted,
         text.intersect(clip),
     );
-    app.hits
-        .terminal
-        .push((new.intersect(clip), HeaderHit::New));
+    hits.push(new.intersect(clip), HeaderHit::New);
     if let Some(menu) = menu {
         if hovered || open {
             frame.rect_clipped(
@@ -139,29 +156,27 @@ fn draw_new(app: &mut App, frame: &mut Frame<'_>, list: Rect, clip: Rect) {
             p.text_muted,
             clip,
         );
-        app.hits
-            .terminal
-            .push((menu.intersect(clip), HeaderHit::ShellMenu));
+        hits.push(menu.intersect(clip), HeaderHit::ShellMenu);
     }
 }
 
 fn draw_row(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     i: usize,
     row: Rect,
     clip: Rect,
     rename: Option<&mut (u16, TextField)>,
-) {
+    hits: &mut plinth_cpui::HitMap<HeaderHit>,
+) -> Option<Rect> {
     let hit = row.intersect(clip);
     if hit.w <= 0.0 || hit.h <= 0.0 {
-        app.hits.terminal.push((hit, HeaderHit::Tab(i)));
-        return;
+        return None;
     }
     let p = &app.palette;
     let tab = &app.terminal.tabs[i];
     let active = i == app.terminal.active;
-    let hovered = matches!(app.pointer.hover, Hover::TerminalHeader(HeaderHit::Tab(j) | HeaderHit::Close(j)) if i == j);
+    let hovered = matches!(app.pointer.hover, Hover::Terminal(TerminalHover::Header(HeaderHit::Tab(j) | HeaderHit::Close(j))) if i == j);
     let pair = p.controls().tab.resolve(active, hovered);
     if active || hovered {
         frame.rect_clipped(row, pair.background, RADIUS_ROW, clip);
@@ -172,19 +187,24 @@ fn draw_row(
         (row.w - 12.0 - BUTTON_SMALL).max(0.0),
         row.h,
     );
+    let mut close_hit = None;
+    let mut ime_cursor = None;
     if let Some((_, field)) = rename.filter(|(id, _)| *id == tab.id) {
         let field_rect = row.inset(6.0, 2.0);
         let focused = app.focus == Focus::TerminalRename;
         let caret = frame.within(clip, |frame| {
-            field_box(app, frame, field_rect, p.editor_bg, focused, false);
+            field_box(
+                app,
+                frame,
+                field_rect,
+                p.editor_bg,
+                FieldBoxState::focused(focused),
+            );
             draw_bar_field(app, frame, field_rect.inset(4.0, 0.0), field, "", focused)
         });
-        if let Some(caret) = caret
+        ime_cursor = caret
             .map(|caret| caret.intersect(clip))
-            .filter(|caret| caret.w > 0.0 && caret.h > 0.0)
-        {
-            app.ime.cursor = Some(caret);
-        }
+            .filter(|caret| caret.w > 0.0 && caret.h > 0.0);
     } else {
         let color = if tab.ended.is_some() && !hovered {
             p.text_dim
@@ -221,12 +241,25 @@ fn draw_row(
                 BUTTON_SMALL,
                 BUTTON_SMALL,
             );
-            let on = app.pointer.hover == Hover::TerminalHeader(HeaderHit::Close(i));
-            workspace::top_bar::draw_tab_close(frame, p, close, active, on, clip);
-            app.hits
-                .terminal
-                .push((close.intersect(clip), HeaderHit::Close(i)));
+            let on =
+                app.pointer.hover == Hover::Terminal(TerminalHover::Header(HeaderHit::Close(i)));
+            workspace::top_bar::draw_tab_close(
+                frame,
+                p,
+                close,
+                workspace::top_bar::TabCloseState {
+                    active,
+                    hovered: on,
+                },
+                clip,
+            );
+            close_hit = Some(close.intersect(clip));
         }
     }
-    app.hits.terminal.push((hit, HeaderHit::Tab(i)));
+    // 先追加标签再追加关闭按钮，确保 `HitMap::at` 逆序查找时关闭优先。
+    hits.push(hit, HeaderHit::Tab(i));
+    if let Some(close) = close_hit {
+        hits.push(close, HeaderHit::Close(i));
+    }
+    ime_cursor
 }

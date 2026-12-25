@@ -39,9 +39,23 @@ impl CellPainter<'_, '_> {
         argb
     }
 
-    /// 在等宽网格上绘制单个字符 `c`（占 `cells` 格）。
+    /// 在等宽网格上绘制单个字符 `c`（占 `cells` 格，常规字重）。
     #[inline]
     pub fn draw_char(&mut self, kind: FontKind, x: f32, cells: usize, c: char, color: Color) {
+        self.draw_char_styled(kind, false, x, cells, c, color);
+    }
+
+    /// 在等宽网格上绘制单个字符 `c`（占 `cells` 格，支持语法主题粗体覆盖）。
+    #[inline]
+    pub fn draw_char_styled(
+        &mut self,
+        kind: FontKind,
+        bold: bool,
+        x: f32,
+        cells: usize,
+        c: char,
+        color: Color,
+    ) {
         if self.clip_px.is_empty() || c.is_whitespace() || c.is_control() {
             return;
         }
@@ -51,7 +65,10 @@ impl CellPainter<'_, '_> {
             return;
         }
 
-        let info = self.frame.glyphs.lookup_cell(kind, self.size, c);
+        let info = self
+            .frame
+            .glyphs
+            .lookup_cell_styled(kind, bold, self.size, c);
         let width = self.cell * cells as f32;
         if info.advance > width && !joins_neighbors(c) {
             self.draw_wide_cell_char(x, width, c, info, argb, alpha);
@@ -77,9 +94,10 @@ impl CellPainter<'_, '_> {
             slot: info.slot,
             glyph: info.glyph,
             size: self.size_q,
+            optical: 0,
             subpixel,
             oblique: info.oblique,
-            bold: false,
+            bold: info.faux_bold,
             dark: self.frame.dark,
             squeeze: 0,
             raster,
@@ -135,9 +153,10 @@ impl CellPainter<'_, '_> {
             slot: info.slot,
             glyph: info.glyph,
             size: self.size_q,
+            optical: 0,
             subpixel: 0,
             oblique: info.oblique,
-            bold: false,
+            bold: info.faux_bold,
             dark: self.frame.dark,
             squeeze: 0,
             raster,

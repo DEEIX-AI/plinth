@@ -11,6 +11,7 @@ use plinth_editor::Document;
 use plinth_syntax::{Language, Token};
 
 use super::*;
+use crate::app::EditorHover;
 use crate::app::FoldMotion;
 
 /// 绘制当前文档的文本区，`index` 是它在 `documents` 中的位置。
@@ -69,13 +70,15 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         .collect();
     app.caches.highlight_pending |= pending;
     // 鼠标在行号栏上时，所有可折叠的行都绘制箭头（已折叠的行始终绘制）。
-    let foldable: Vec<usize> = if app.pointer.hover == Hover::Gutter {
+    let foldable: Vec<usize> = if app.pointer.hover == Hover::Editor(EditorHover::Gutter) {
         let tab_width = doc.tab_width(app.editor.tab_width);
         doc.block_starts(segments.iter().flat_map(|r| r.clone()), tab_width)
     } else {
         Vec::new()
     };
-    let brace = matching_brace(app, index);
+    let mut brace_cache = app.caches.brace_cache;
+    let brace = matching_brace(app, index, &mut brace_cache);
+    app.caches.brace_cache = brace_cache;
     if !app.markdown_live() {
         app.refresh_source_spell_issues(false);
     }
@@ -300,7 +303,7 @@ struct Screen<'a> {
 }
 
 /// 行尾可点击的区域及其所在的行。
-type LineHits = Vec<(Rect, usize)>;
+type LineHits = plinth_cpui::HitMap<usize>;
 
 /// 逐行绘制时复用的缓冲区，以及从各行收集的结果。
 struct Scratch {
@@ -329,8 +332,8 @@ impl Scratch {
             tokens: Vec::with_capacity(32),
             number: String::new(),
             guide_indent: 0,
-            folded_hits: Vec::new(),
-            long_hits: Vec::new(),
+            folded_hits: plinth_cpui::HitMap::new(),
+            long_hits: plinth_cpui::HitMap::new(),
             ime_cursor: None,
         }
     }

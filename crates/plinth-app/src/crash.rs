@@ -5,7 +5,7 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：崩溃记录写在本机的数据目录中"
+    reason = "local-only: crash logs are written to the local data directory"
 )]
 
 use std::fmt::Write as _;

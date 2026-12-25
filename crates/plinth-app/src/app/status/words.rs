@@ -118,7 +118,7 @@ impl App {
         self.status.words.running = Some(key);
         let sender = self.status.words.results.0.clone();
         let md_unit = self.markdown_word_unit();
-        self.spawn_then(UserEvent::Counted, move || {
+        self.spawn_then(BackgroundJob::Counted, move || {
             let (_, _, from, to) = key;
             let len = rope.len_chars();
             let total = known.unwrap_or_else(|| {

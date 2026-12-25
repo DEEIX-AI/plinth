@@ -306,7 +306,10 @@ impl<'a, A> LaidOut<'a, A> {
         hovered
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     fn paint_node<FP, FF, FH>(
         &mut self,
         index: usize,

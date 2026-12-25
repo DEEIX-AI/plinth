@@ -428,6 +428,10 @@ fn cjk_replacement(
 }
 
 /// 当光标紧贴自动补全的中文右括号/右引号左侧时，再次输入对应闭符直接向右跳过。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn plan_cjk_pair_skip(
     rope: &Rope,
     selection: Selection,

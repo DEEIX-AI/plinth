@@ -21,17 +21,13 @@ mod search_dialog;
 use picker_rows::*;
 
 /// 绘制查找条（⌘F、⌥⌘F）：浮在编辑区右上角，内含查找输入框，展开后含替换输入框。
-pub(super) fn draw_search(app: &mut App, frame: &mut Frame<'_>) {
-    // 绘制时需要更新输入框中记录的几何信息：先将输入框从 `app` 中取出，绘制后放回。
-    let mut find = std::mem::take(&mut app.bars.find.input);
-    let mut replace = std::mem::take(&mut app.bars.find.replace_input);
-    let caret = draw_search_bar(app, frame, &mut find, &mut replace);
-    app.bars.find.input = find;
-    app.bars.find.replace_input = replace;
-
-    if caret.is_some() {
-        app.ime.cursor = caret;
-    }
+pub(super) fn draw_search(
+    app: &App,
+    frame: &mut Frame<'_>,
+    find: &mut TextField,
+    replace: &mut TextField,
+) -> Option<Rect> {
+    draw_search_bar(app, frame, find, replace)
 }
 
 /// 绘制查找条的内容，返回有焦点的输入框的光标矩形（供输入法候选框定位）。
@@ -59,8 +55,7 @@ fn draw_search_bar(
         p,
         parts.expand,
         bar,
-        can_replace && hovered(SearchButton::Expand),
-        false,
+        ButtonState::hover(can_replace && hovered(SearchButton::Expand)),
     );
     let direction = if expanded {
         Direction::Down
@@ -145,7 +140,16 @@ fn draw_search_bar(
         ),
     ];
     for (rect, on, hot) in toggles {
-        draw_toolbar_button(frame, p, rect, bar, hot, on);
+        draw_toolbar_button(
+            frame,
+            p,
+            rect,
+            bar,
+            ButtonState {
+                hovered: hot,
+                active: on,
+            },
+        );
     }
     fields::draw_search_option_icons(app, frame, toggles.map(|(r, on, _)| (r, on)), bar);
 
@@ -156,7 +160,13 @@ fn draw_search_bar(
     let step = if can_step { p.text_muted } else { p.text_dim };
     for button in [SearchButton::Prev, SearchButton::Next] {
         let rect = parts.rect(button);
-        draw_toolbar_button(frame, p, rect, bar, can_step && hovered(button), false);
+        draw_toolbar_button(
+            frame,
+            p,
+            rect,
+            bar,
+            ButtonState::hover(can_step && hovered(button)),
+        );
     }
     // 「只显示匹配的行」开关：开启时与三个选项开关一样铺强调色底色。差异标签里用不了（两侧
     // 按改动对齐），预览上也用不了（没有「行」），置灰。
@@ -169,8 +179,10 @@ fn draw_search_bar(
         p,
         parts.filter,
         bar,
-        filter_usable && hovered(SearchButton::Filter),
-        on,
+        ButtonState {
+            hovered: filter_usable && hovered(SearchButton::Filter),
+            active: on,
+        },
     );
     let filter_color = match (filter_usable, on) {
         (false, _) => p.text_dim,
@@ -185,8 +197,7 @@ fn draw_search_bar(
         p,
         parts.close,
         bar,
-        hovered(SearchButton::Close),
-        false,
+        ButtonState::hover(hovered(SearchButton::Close)),
     );
     icons::close(frame, center(parts.close), 7.0, p.text_muted, bar);
     icons::chevron(frame, center(parts.prev), 8.0, Direction::Up, step, bar);
@@ -213,7 +224,13 @@ fn draw_search_bar(
     // 「替换」「全部替换」是图标按钮，位于「下一个」「关闭」的正下方；没有结果时置灰。
     for button in [SearchButton::ReplaceOne, SearchButton::ReplaceAll] {
         let rect = parts.rect(button);
-        draw_toolbar_button(frame, p, rect, bar, can_step && hovered(button), false);
+        draw_toolbar_button(
+            frame,
+            p,
+            rect,
+            bar,
+            ButtonState::hover(can_step && hovered(button)),
+        );
 
         if button == SearchButton::ReplaceOne {
             icons::replace_one(frame, center(rect), step, bar);
@@ -226,79 +243,70 @@ fn draw_search_bar(
 }
 
 /// 绘制跳转条（⌃G）：样式与查找条相同，浮在编辑区顶部居中，右端显示总行数。
-pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
-    let Some(mut field) = app.bars.goto_input.take() else {
-        return;
-    };
+pub(super) fn draw_goto(app: &App, frame: &mut Frame<'_>, field: &mut TextField) -> Option<Rect> {
+    let p = &app.palette;
+    let bar = app.prompt_bar();
 
-    let caret = {
-        let app = &*app;
-        let p = &app.palette;
-        let bar = app.prompt_bar();
-
-        // 跳转到行、储藏说明，或者输入新标签的名字。
-        let (title, placeholder, hint) = match &app.bars.prompt_kind {
-            crate::app::PromptKind::ImageName { .. } => (
-                t!("editor-image-prompt-title"),
-                "image",
-                t!("editor-image-prompt-hint").to_owned(),
-            ),
-            crate::app::PromptKind::GoTo => {
-                let total = app.editor.active().map_or(0, |d| d.text().line_count());
-                (
-                    t!("workspace-goto-title"),
-                    t!("workspace-goto-placeholder"),
-                    t!("workspace-goto-total", count = total),
-                )
-            }
-        };
-        // 右侧的说明最多占一半宽度，保证输入框留有空间。
-        let (size, max) = (app.fonts.ui_small, bar.w / 2.0);
-        let hint = super::ellipsize(frame, &hint, size, max).into_owned();
-        let focused = app.focus == Focus::Prompt;
-        let mut caret = None;
-        let field_slot: ui::Node<'_, ()> = ui::custom_measured(
-            |_, _, _| (0.0, bar.h),
-            |frame, area, _| {
-                caret = draw_bar_field(app, frame, area, &mut field, placeholder, focused);
-            },
-        )
-        .flex_1()
-        .h_full();
-        let mut row = ui::hstack()
-            .w(bar.w)
-            .h(bar.h)
-            .px(14.0)
-            .gap(10.0)
-            .items_center()
-            .bg(p.popup_bg)
-            .rounded(RADIUS_BAR)
-            .card_frame(p.card_frame())
-            .child(
-                ui::text(title)
-                    .text_size(app.fonts.ui)
-                    .color(p.text_muted)
-                    .flex_shrink(0.0),
+    // 跳转到行、储藏说明，或者输入新标签的名字。
+    let (title, placeholder, hint) = match &app.bars.prompt_kind {
+        crate::app::PromptKind::ImageName { .. } => (
+            t!("editor-image-prompt-title"),
+            "image",
+            t!("editor-image-prompt-hint").to_owned(),
+        ),
+        crate::app::PromptKind::GoTo => {
+            let total = app.editor.active().map_or(0, |d| d.text().line_count());
+            (
+                t!("workspace-goto-title"),
+                t!("workspace-goto-placeholder"),
+                t!("workspace-goto-total", count = total),
             )
-            .child(field_slot);
-        if !hint.is_empty() {
-            row = row.child(
-                ui::text(hint)
-                    .text_size(app.fonts.ui_small)
-                    .color(p.text_dim)
-                    .flex_shrink(0.0),
-            );
         }
-        let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
-        ui::render(frame, basis, bar, row);
-        caret
     };
-
-    app.bars.goto_input = Some(field);
-
-    if caret.is_some() {
-        app.ime.cursor = caret;
+    // 右侧的说明最多占一半宽度，保证输入框留有空间。
+    let (size, max) = (app.fonts.ui_small, bar.w / 2.0);
+    let hint = super::ellipsize(frame, &hint, size, max).into_owned();
+    let focused = app.focus == Focus::Prompt;
+    let mut caret = None;
+    let field_slot: ui::Node<'_, ()> = ui::custom_measured(
+        |_, _, _| (0.0, bar.h),
+        |frame, area, _| {
+            caret = draw_bar_field(app, frame, area, field, placeholder, focused);
+        },
+    )
+    .flex_1()
+    .h_full();
+    let mut row = ui::hstack()
+        .w(bar.w)
+        .h(bar.h)
+        .px(14.0)
+        .gap(10.0)
+        .items_center()
+        .bg(p.popup_bg)
+        .rounded(RADIUS_BAR)
+        .card_frame(p.card_frame())
+        .child(
+            ui::text(title)
+                .text_size(app.fonts.ui)
+                .color(p.text_muted)
+                .flex_shrink(0.0),
+        )
+        .child(field_slot);
+    if !hint.is_empty() {
+        row = row.child(
+            ui::text(hint)
+                .text_size(app.fonts.ui_small)
+                .color(p.text_dim)
+                .flex_shrink(0.0),
+        );
     }
+    let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "display-only node with no interactive hits"
+    )]
+    let _ = ui::render(frame, basis, bar, row);
+    caret
 }
 
 /// 绘制面板中第 `i` 条结果所在行 `row` 的底色：选中的那一行铺选中色，鼠标悬停的那一行铺
@@ -461,7 +469,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         let hint_x = bar.right() - 14.0 - hint_w;
         ui_text_small(frame, app_mut, hint_x, bar, &total, p.text_dim, bar);
 
-        (hint_x, Vec::new())
+        (hint_x, plinth_cpui::HitMap::default())
     };
     app.hits.picker_parts = filter_hits;
 
@@ -716,7 +724,18 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
                 draw_pick_row(app, frame, row, i, clip);
                 let marked = app.palette_matched(title);
                 let at = (row.x + PICKER_TEXT_X, row);
-                let x = marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
+                let x = marked_label(
+                    frame,
+                    app,
+                    app.fonts.ui,
+                    at,
+                    MarkedText {
+                        text: title,
+                        marked: &marked,
+                    },
+                    p.text,
+                    clip,
+                );
                 let room = (row.right() - 14.0 - x - 8.0).max(0.0);
                 if room > 20.0 {
                     let sub = ellipsize(frame, &sub, app.fonts.ui_small, room);
@@ -756,7 +775,18 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
         let title = action.title();
         let marked = app.palette_matched(title);
         let at = (row.x + PICKER_TEXT_X, row);
-        let x = marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
+        let x = marked_label(
+            frame,
+            app,
+            app.fonts.ui,
+            at,
+            MarkedText {
+                text: title,
+                marked: &marked,
+            },
+            p.text,
+            clip,
+        );
         let room = (right - x - 8.0).max(0.0);
         if room > 20.0 {
             let english = ellipsize(frame, action.english(), app.fonts.ui_small, room);
@@ -766,7 +796,18 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
                 Vec::new()
             };
             let (at, size) = ((x + 8.0, row), app.fonts.ui_small);
-            marked_label(frame, app, size, at, &english, &marked, p.text_muted, clip);
+            marked_label(
+                frame,
+                app,
+                size,
+                at,
+                MarkedText {
+                    text: &english,
+                    marked: &marked,
+                },
+                p.text_muted,
+                clip,
+            );
         }
     }
 }
@@ -833,7 +874,7 @@ fn draw_folder_rows(
     app: &App,
     frame: &mut Frame<'_>,
     parts: &PickerParts,
-) -> Vec<(Rect, PickerPart)> {
+) -> plinth_cpui::HitMap<PickerPart> {
     let p = &app.palette;
     let list = parts.list;
     if app.overlays.picker.hits.is_empty() {
@@ -847,10 +888,10 @@ fn draw_folder_rows(
         let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
         let x = list.x + PICKER_TEXT_X;
         ui_text(frame, app, x, row, message, p.text_dim, list);
-        return Vec::new();
+        return plinth_cpui::HitMap::default();
     }
 
-    let mut hits = Vec::new();
+    let mut hits = plinth_cpui::HitMap::default();
     let scroll = drawn_scroll(app.overlays.picker.scroll);
     let parents = app.recent_parents(&app.state.recent);
     let file_parents = app.recent_parents(&app.state.recent_files);
@@ -903,7 +944,7 @@ fn draw_folder_rows(
         );
         if selected || hovered {
             draw_cpui_close_button(app, frame, close, 6.5, clip, app.picker_ui_input_in(clip));
-            hits.push((close, forget));
+            hits.push(close, forget);
         }
 
         // 查询命中的字用强调色标出；截短了的文字下标对不上，不标。上级目录放不下时截短，同名
@@ -923,8 +964,10 @@ fn draw_folder_rows(
             app,
             app.fonts.ui,
             (x, title),
-            &shown,
-            &marks,
+            MarkedText {
+                text: &shown,
+                marked: &marks,
+            },
             p.text,
             clip,
         );
@@ -936,7 +979,18 @@ fn draw_folder_rows(
                 Vec::new()
             };
             let (at, size) = ((x, location), app.fonts.ui_small);
-            marked_label(frame, app, size, at, &shown, &marks, p.text_muted, clip);
+            marked_label(
+                frame,
+                app,
+                size,
+                at,
+                MarkedText {
+                    text: &shown,
+                    marked: &marks,
+                },
+                p.text_muted,
+                clip,
+            );
         }
     }
     hits
@@ -952,12 +1006,12 @@ pub(crate) const NOTICE_TEXT_X: f32 = 30.0;
 const NOTICE_SLIDE: f32 = 6.0;
 
 /// 绘制右上角的提示条（出错、冲突、未保存等需要注意的消息），出现时从角上滑出并淡入；
-/// 返回提示条和按钮的矩形，没有按钮时后者为 `None`。
+/// 返回提示条卡片与按钮的声明式命中表。
 pub(super) fn draw_live_notice(
     app: &App,
     frame: &mut Frame<'_>,
     message: &str,
-) -> (Rect, Option<Rect>) {
+) -> ui::HitMap<crate::app::hits::NoticeHit> {
     let label = app.notice.action.as_ref().map(NoticeAction::label);
     let busy = (app.notice.action.as_ref()).is_some_and(NoticeAction::in_progress);
     let mark = if busy { None } else { Some(app.notice.kind) };
@@ -986,13 +1040,16 @@ pub(super) fn draw_live_notice(
 /// 绘制当前文档的冲突卡片：靠在右上角，左边是提醒图标和一句「已被其他程序修改」的说明，
 /// 右边依次是「比较」「使用磁盘版本」「保留当前修改」。
 ///
-/// 返回卡片和各按钮的矩形；当前文档没有冲突时不绘制，返回 `None`。卡片一直显示到用户选择
+/// 返回卡片与各按钮的声明式命中表；当前文档没有冲突时返回空表。卡片一直显示到用户选择
 /// 为止，不会自动消失。名字太长时从中间截短。
 pub(super) fn draw_conflict(
     app: &App,
     frame: &mut Frame<'_>,
-) -> Option<(Rect, Vec<(Rect, ConflictAction)>)> {
-    let name = app.active_conflict()?;
+) -> ui::HitMap<crate::app::hits::ConflictHit> {
+    use crate::app::hits::ConflictHit;
+    let Some(name) = app.active_conflict() else {
+        return ui::HitMap::new();
+    };
     let p = &app.palette;
     let area = app.overlay_area();
     let font = app.fonts.ui;
@@ -1024,7 +1081,7 @@ pub(super) fn draw_conflict(
 
     let button_nodes = ConflictAction::ALL.iter().map(|&action| {
         use crate::ui::{ButtonVariants, Sizable, Widget};
-        crate::ui::widgets::Button::new(action.label(), action)
+        crate::ui::widgets::Button::new(action.label(), ConflictHit::Action(action))
             .ghost()
             .small()
             .px(8.0)
@@ -1042,6 +1099,7 @@ pub(super) fn draw_conflict(
         .bg(p.popup_bg)
         .rounded(RADIUS_BAR)
         .card_frame(p.card_frame())
+        .hit(ConflictHit::Card)
         .occlude()
         .child(ui::custom(
             (NOTICE_TEXT_X, card.h),
@@ -1063,8 +1121,7 @@ pub(super) fn draw_conflict(
                 .flex_shrink(0.0)
                 .children(button_nodes),
         );
-    let hits = ui::render_with_input(frame, basis, card, tree, app.shell_ui_input());
-    Some((card, hits.into_entries()))
+    ui::render_with_input(frame, basis, card, tree, app.shell_ui_input())
 }
 
 /// 绘制当前文档「已从磁盘删除」的提示卡片：靠在右上角（无冲突卡片时显示），
@@ -1072,11 +1129,14 @@ pub(super) fn draw_conflict(
 pub(super) fn draw_deleted(
     app: &App,
     frame: &mut Frame<'_>,
-) -> Option<(Rect, Vec<(Rect, DeletedAction)>)> {
-    if app.hits.conflict_card.is_some() {
-        return None;
+) -> ui::HitMap<crate::app::hits::DeletedHit> {
+    use crate::app::hits::DeletedHit;
+    if !app.hits.conflict_card.is_empty() {
+        return ui::HitMap::new();
     }
-    let name = app.active_deleted()?;
+    let Some(name) = app.active_deleted() else {
+        return ui::HitMap::new();
+    };
     let p = &app.palette;
     let area = app.overlay_area();
     let font = app.fonts.ui;
@@ -1107,7 +1167,7 @@ pub(super) fn draw_deleted(
 
     let button_nodes = DeletedAction::ALL.iter().map(|&action| {
         use crate::ui::{ButtonVariants, Sizable, Widget};
-        crate::ui::widgets::Button::new(action.label(), action)
+        crate::ui::widgets::Button::new(action.label(), DeletedHit::Action(action))
             .ghost()
             .small()
             .px(8.0)
@@ -1125,6 +1185,7 @@ pub(super) fn draw_deleted(
         .bg(p.popup_bg)
         .rounded(RADIUS_BAR)
         .card_frame(p.card_frame())
+        .hit(DeletedHit::Card)
         .occlude()
         .child(ui::custom(
             (NOTICE_TEXT_X, card.h),
@@ -1146,15 +1207,14 @@ pub(super) fn draw_deleted(
                 .flex_shrink(0.0)
                 .children(button_nodes),
         );
-    let hits = ui::render_with_input(frame, basis, card, tree, app.shell_ui_input());
-    Some((card, hits.into_entries()))
+    ui::render_with_input(frame, basis, card, tree, app.shell_ui_input())
 }
 
 /// 绘制到期后正在原地淡出的提示条。
 pub(super) fn draw_notice_ghost(app: &App, frame: &mut Frame<'_>, ghost: &NoticeGhost) {
     let t = ghost.clock.linear();
     // 进行中的提示不会到期，淡出的总是带种类图标的提示。
-    frame.with_opacity(1.0 - t * t, |frame| {
+    let ghost_hits = frame.with_opacity(1.0 - t * t, |frame| {
         draw_notice(
             app,
             frame,
@@ -1164,6 +1224,7 @@ pub(super) fn draw_notice_ghost(app: &App, frame: &mut Frame<'_>, ghost: &Notice
             0.0,
         )
     });
+    drop(ghost_hits);
 }
 
 /// 绘制提示条：靠在所在区域（[`App::overlay_area`]）的右上角，上边和右边留同样的距离；查找条
@@ -1173,7 +1234,7 @@ pub(super) fn draw_notice_ghost(app: &App, frame: &mut Frame<'_>, ghost: &Notice
 /// 图标，表示事情正在进行。
 ///
 /// 消息放不下时从中间截短，使提示条不超出所在区域。带按钮的提示（如「查看输出」）把按钮放在右侧。
-/// 返回提示条和按钮的矩形，没有按钮时后者为 `None`。
+/// 返回提示条卡片与按钮的声明式命中表。
 fn draw_notice(
     app: &App,
     frame: &mut Frame<'_>,
@@ -1181,7 +1242,8 @@ fn draw_notice(
     label: Option<&str>,
     mark: Option<NoticeKind>,
     dy: f32,
-) -> (Rect, Option<Rect>) {
+) -> ui::HitMap<crate::app::hits::NoticeHit> {
+    use crate::app::hits::NoticeHit;
     let p = &app.palette;
     let area = app.overlay_area();
     let button_w = label.map_or(0.0, |label| {
@@ -1193,10 +1255,17 @@ fn draw_notice(
     let message = ellipsize(frame, message, app.fonts.ui, room);
     let width = frame.measure(FontKind::Ui, app.fonts.ui, &message) + pad + button_w;
     // 冲突卡片或已删除卡片打开时排在其下方。
-    let top = match (&app.hits.conflict_card, &app.hits.deleted_card) {
-        (Some((card, _)), _) | (_, Some((card, _))) => card.bottom(),
-        (None, None) => app.overlay_top(),
-    } + NOTICE_MARGIN;
+    let top = app
+        .hits
+        .conflict_card
+        .rect_of(&crate::app::hits::ConflictHit::Card)
+        .or_else(|| {
+            app.hits
+                .deleted_card
+                .rect_of(&crate::app::hits::DeletedHit::Card)
+        })
+        .map_or_else(|| app.overlay_top(), |card| card.bottom())
+        + NOTICE_MARGIN;
     let x = area.right() - NOTICE_MARGIN - width;
     let rect = Rect::new(x, (top + dy).round(), width, 36.0);
 
@@ -1225,6 +1294,7 @@ fn draw_notice(
         .bg(p.popup_bg)
         .rounded(RADIUS_BAR)
         .card_frame(p.card_frame())
+        .hit(NoticeHit::Card)
         .occlude()
         .child(icon_slot)
         .child(
@@ -1235,7 +1305,7 @@ fn draw_notice(
         );
     if let Some(label) = label {
         use crate::ui::{ButtonVariants, Sizable, Widget};
-        let button = crate::ui::widgets::Button::new(label, ())
+        let button = crate::ui::widgets::Button::new(label, NoticeHit::Button)
             .ghost()
             .small()
             .px(8.0)
@@ -1246,6 +1316,5 @@ fn draw_notice(
             .mr(8.0);
         tree = tree.child(ui::spacer()).child(button);
     }
-    let hits = ui::render_with_input(frame, basis, rect, tree, app.shell_ui_input());
-    (rect, hits.rect_of(&()))
+    ui::render_with_input(frame, basis, rect, tree, app.shell_ui_input())
 }

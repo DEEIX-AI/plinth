@@ -86,7 +86,12 @@ impl App {
 
     /// 只查内存中的工作区和历史记录，避免绘制最近项目时逐行访问磁盘。
     pub(crate) fn workspace_path_label(&self, parent: &Path) -> String {
-        let registered = self.workspaces.workspaces.iter().map(|w| w.path.as_path());
+        let registered = self
+            .registries
+            .workspaces
+            .workspaces
+            .iter()
+            .map(|w| w.path.as_path());
         let root = self
             .editor
             .root()
@@ -109,7 +114,8 @@ impl App {
     }
 
     pub(crate) fn workspace_name(&self, path: &Path) -> String {
-        self.workspaces
+        self.registries
+            .workspaces
             .workspaces
             .iter()
             .find(|w| w.path == path)

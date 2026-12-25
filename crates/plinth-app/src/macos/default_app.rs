@@ -34,7 +34,7 @@ unsafe extern "C" {
         in_content_type: *const c_void,
         in_role: u32,
     ) -> *mut AnyObject;
-    #[cfg_attr(test, allow(dead_code))]
+    #[cfg_attr(test, allow(dead_code, reason = "called only in non-test builds"))]
     fn LSSetDefaultRoleHandlerForContentType(
         in_content_type: *const c_void,
         in_role: u32,
@@ -115,7 +115,7 @@ pub fn default_markdown_status() -> DefaultMarkdownStatus {
 /// # Errors
 ///
 /// 找不到已安装的 `Plinth.app`，或 `LaunchServices` 返回非零 `OSStatus` 时返回错误原因。
-#[cfg_attr(test, allow(dead_code))]
+#[cfg_attr(test, allow(dead_code, reason = "called only in non-test builds"))]
 pub fn set_default_markdown_app() -> Result<(), String> {
     let bundle_id = plinth_bundle_id().ok_or_else(|| "Plinth.app not found".to_owned())?;
     let ns_bundle_id =

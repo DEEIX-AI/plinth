@@ -9,7 +9,32 @@ use plinth_i18n::t;
 mod plan;
 pub(crate) use plan::{Plan, Report};
 
+/// 本机恢复材料扫描与清理事件。
+#[derive(Debug)]
+pub enum RecoveryEvent {
+    /// 完成恢复目录扫描，等待用户确认。
+    Scanned(Box<io::Result<Plan>>),
+    /// 用户确认本次预览中的副本。
+    ConfirmCleanup(Arc<Plan>),
+    /// 系统废纸篓处理结果。
+    Cleaned(Report),
+}
+
+impl From<RecoveryEvent> for UserEvent {
+    fn from(event: RecoveryEvent) -> Self {
+        Self::Recovery(event)
+    }
+}
+
 impl App {
+    pub(in crate::app) fn handle_recovery_event(&mut self, event: RecoveryEvent) {
+        match event {
+            RecoveryEvent::Scanned(result) => self.preview_recovery(*result),
+            RecoveryEvent::ConfirmCleanup(plan) => self.clean_recovery(plan),
+            RecoveryEvent::Cleaned(report) => self.finish_recovery(report),
+        }
+    }
+
     pub(in crate::app) fn open_recovery_folder(&mut self, name: &str) {
         let open = || -> io::Result<()> {
             let dir = files::state_dir()
@@ -49,7 +74,7 @@ impl App {
         if let Some(proxy) = self.link.proxy.clone() {
             self.tasks.cleaning_recovery = true;
             plinth_editor::background::spawn_blocking(move || {
-                let _ = proxy.send_event(UserEvent::RecoveryScanned(Box::new(scan())));
+                let _ = proxy.send_event(RecoveryEvent::Scanned(Box::new(scan())).into());
             });
         } else {
             self.preview_recovery(scan());
@@ -83,7 +108,7 @@ impl App {
             detail.push_str("\n…");
         }
         self.show_confirm(&title, &detail, t!("settings-recovery-trash"), move |ok| {
-            ok.then(|| UserEvent::ConfirmRecoveryCleanup(Arc::clone(&plan)))
+            ok.then(|| RecoveryEvent::ConfirmCleanup(Arc::clone(&plan)).into())
         });
     }
 
@@ -107,7 +132,7 @@ impl App {
         self.tasks.cleaning_recovery = true;
         plinth_editor::background::spawn_blocking(move || {
             let report = plan.apply(&open, crate::system::move_to_trash);
-            let _ = proxy.send_event(UserEvent::RecoveryCleaned(report));
+            let _ = proxy.send_event(RecoveryEvent::Cleaned(report).into());
         });
     }
 
