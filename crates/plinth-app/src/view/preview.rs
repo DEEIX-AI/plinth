@@ -9,6 +9,8 @@
 
 pub(in crate::view) mod base;
 pub(in crate::view) mod json;
+#[cfg(test)]
+pub(crate) use markdown::selection_rects_for_test;
 pub(in crate::view) mod markdown;
 pub(in crate::view) mod pdf;
 pub(crate) mod table;

@@ -9,39 +9,67 @@ struct Row {
     baseline: f32,
     top: f32,
     bottom: f32,
+    start: usize,
     end: usize,
     selected: Option<(f32, f32)>,
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct SelectionPaint {
+pub(super) struct SelectionPaint<'a> {
     pub body: Rect,
     pub clip: Rect,
     pub range: (usize, usize),
     pub color: Color,
+    pub rope: Option<&'a ropey::Rope>,
 }
 
-pub(super) fn draw(
-    frame: &mut Frame<'_>,
+/// Returns whether a selection starting at `from` before the next row's visible start
+/// belongs to the trailing line-break of `row` rather than the start of `next`.
+fn row_owns_break_start(
+    rope: Option<&ropey::Rope>,
+    row: &Row,
+    next: Option<&Row>,
+    from: usize,
+) -> bool {
+    if let Some(rope) = rope {
+        let len = rope.len_bytes();
+        let r_end = row.end.min(len);
+        let sel_from = from.min(len);
+        if sel_from > r_end && rope.byte_to_line(sel_from) > rope.byte_to_line(r_end) {
+            return false;
+        }
+        if let Some(next) = next {
+            let n_start = next.start.min(len);
+            if rope.byte_to_line(n_start) == rope.byte_to_line(r_end) {
+                return sel_from < n_start
+                    && rope
+                        .byte_slice(sel_from..n_start)
+                        .bytes()
+                        .any(|b| matches!(b, b' ' | b'\t'));
+            }
+        }
+        true
+    } else {
+        next.is_none_or(|n| from <= row.end || from >= n.start)
+    }
+}
+
+pub(crate) fn row_rects(
     laid: &Laid,
     block: usize,
     shown: &[u32],
-    paint: SelectionPaint,
-) {
-    let SelectionPaint {
-        body,
-        clip,
-        range: (from, to),
-        color,
-    } = paint;
+    body: Rect,
+    (from, to): (usize, usize),
+    rope: Option<&ropey::Rope>,
+) -> Vec<Rect> {
     let Some(range) = laid.block_range(block) else {
-        return;
+        return Vec::new();
     };
     if range.end < from || range.start >= to {
-        return;
+        return Vec::new();
     }
     let Some(items) = laid.block_at(block).map(plinth_typeset::LaidBlock::items) else {
-        return;
+        return Vec::new();
     };
     let mut spans: Vec<_> = shown
         .iter()
@@ -64,6 +92,7 @@ pub(super) fn draw(
     let mut rows: Vec<Row> = Vec::new();
     for (baseline, x, size, text, span) in spans {
         let (top, height) = line_box(body.y + baseline, size);
+        let span_start = range.start + span.source.unwrap_or_default() as usize;
         let end = range.start
             + span
                 .source_of(text, span.advances.len())
@@ -76,6 +105,7 @@ pub(super) fn draw(
                 baseline,
                 top,
                 bottom: top + height,
+                start: span_start,
                 end,
                 selected: None,
             });
@@ -83,6 +113,7 @@ pub(super) fn draw(
         let row = rows.last_mut().unwrap();
         row.top = row.top.min(top);
         row.bottom = row.bottom.max(top + height);
+        row.start = row.start.min(span_start);
         row.end = row.end.max(end);
 
         let a = span.chars_before(text, from.saturating_sub(range.start));
@@ -106,11 +137,15 @@ pub(super) fn draw(
     };
     let start = point(from, false);
     let end_top = point(to, true).map(|(_, top)| top);
+    let mut rects = Vec::new();
     for (i, row) in rows.iter().enumerate() {
         let continues = to > row.end && end_top.is_none_or(|top| top > row.top + 0.5);
         let selected = row.selected.or_else(|| {
             let (x, top) = start?;
-            (continues && (top - row.top).abs() < 0.5).then_some((x, x))
+            (continues
+                && (top - row.top).abs() < 0.5
+                && row_owns_break_start(rope, row, rows.get(i + 1), from))
+            .then_some((x, x))
         });
         let Some((left, mut right)) = selected else {
             continue;
@@ -140,12 +175,20 @@ pub(super) fn draw(
                 bottom = bottom.max(body.y + limit - laid.top(block));
             }
         }
-        frame.rect_clipped(
-            Rect::new(left, top, right - left, bottom - top),
-            color,
-            0.0,
-            clip,
-        );
+        rects.push(Rect::new(left, top, right - left, bottom - top));
+    }
+    rects
+}
+
+pub(super) fn draw(
+    frame: &mut Frame<'_>,
+    laid: &Laid,
+    block: usize,
+    shown: &[u32],
+    paint: SelectionPaint<'_>,
+) {
+    for rect in row_rects(laid, block, shown, paint.body, paint.range, paint.rope) {
+        frame.rect_clipped(rect, paint.color, 0.0, paint.clip);
     }
 }
 

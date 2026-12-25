@@ -638,7 +638,14 @@ impl<'a> SourceBridge<'a> {
         line_span: impl FnOnce(usize) -> Range<usize>,
     ) -> Option<Selection> {
         let revision = self.checked?;
-        let leaf = leaf_at_or_before(self.parsed, source).filter(|leaf| source <= leaf.range.end);
+        let leaf = leaf_at_or_before(self.parsed, source).filter(|leaf| {
+            let mut end = leaf.range.end.min(self.rope.len_bytes());
+            let start = leaf.range.start.min(end);
+            while end > start && matches!(self.rope.get_byte(end - 1), Some(b'\r' | b'\n')) {
+                end -= 1;
+            }
+            source <= end
+        });
         if revision != self.revision {
             // 相邻行的修改也可能改变段落结构，例如加入标题下划线。
             let unchanged = unchanged_lines(revision);

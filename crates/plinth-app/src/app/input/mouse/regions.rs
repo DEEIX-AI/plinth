@@ -736,7 +736,20 @@ impl App {
                 }
                 self.request_redraw();
             } else if self.notebook_sidebar() {
-                self.return_to_new_tab();
+                if count == 2
+                    && self
+                        .editor
+                        .workspace
+                        .as_ref()
+                        .is_some_and(|ws| ws.rows().is_empty())
+                {
+                    if let Some(ws) = &mut self.editor.workspace {
+                        ws.select(None);
+                    }
+                    self.start_new_entry(false);
+                } else {
+                    self.return_to_new_tab();
+                }
             } else if let Some(ws) = &mut self.editor.workspace {
                 ws.select(None);
                 if count == 2 {
