@@ -397,6 +397,9 @@ fn parse_color(raw: &str) -> Option<[u8; 3]> {
         return None;
     }
     if let Some(hex) = s.strip_prefix('#') {
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
         return match hex.len() {
             3 => {
                 let mut rgb = [0u8; 3];

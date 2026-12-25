@@ -203,6 +203,8 @@ pub(super) const RETIRED_MESSAGES: &[&str] = &[
     "settings-plugin-permission-invocation",
     "settings-plugin-permission-process",
     "settings-plugin-permission-program",
+    "workspace-drop-file-ask",
+    "workspace-drop-file-ask-detail",
 ];
 
 fn english() -> &'static Messages {

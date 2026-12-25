@@ -182,7 +182,7 @@ pub(crate) struct Fonts {
     /// 已尝试打开但失败的系统后备字体文件集合，避免重复探测。
     fallback_unopenable_files: FastSet<FontFile>,
     /// 彩色 emoji 字体所在的后备槽位；默认按 emoji 显示的字符先在这里找。
-    emoji: u16,
+    emoji: Option<u16>,
     /// 等宽字体、界面字体、正文字体和终端字体的列表中写在主字体之后的字体所在的槽位范围，依次尝试。
     listed: [Range<u16>; 6],
     /// 正文、标题、等宽和界面的中日韩文字优先字体槽位范围。
@@ -299,7 +299,7 @@ impl Fonts {
             heading_slot,
             pending_font(&listed[5]),
         ];
-        let emoji = FALLBACK + candidates.emoji as u16;
+        let emoji = resolve_emoji_slot(candidates.emoji);
         slots.extend(candidates.fallbacks.into_iter().map(Slot::Pending));
         let fallbacks = FALLBACK..slots.len() as u16;
         // 列表中主字体之外的字体到第一次用到时才打开。排在主字体之前的字体刚才已打不开，到时
@@ -493,7 +493,7 @@ impl Fonts {
 
     /// 槽位 `slot` 是否是彩色 emoji 字体的槽位。
     pub(crate) fn is_emoji_slot(&self, slot: u16) -> bool {
-        slot == self.emoji
+        self.emoji == Some(slot)
     }
 
     /// 返回比例字体 `kind` 下回退槽位 `slot` 的保守视觉大小对齐系数（基于 `cap_height`，
@@ -547,7 +547,7 @@ impl Fonts {
 
     /// 返回彩色 emoji 字体的槽位和字体，必要时才映射文件；系统中没有时返回 `None`。
     pub(crate) fn emoji_face(&mut self) -> Option<(u16, &Face)> {
-        let slot = self.emoji;
+        let slot = self.emoji?;
         self.ensure_loaded(slot);
         Some((slot, self.face(slot)?))
     }
@@ -660,8 +660,10 @@ impl Fonts {
         order.extend(self.fallbacks.clone());
         // 默认按 emoji 显示的字符优先使用彩色 emoji 字体：顺序在前的符号字体、
         // 中文字体和主字体常带有同一字符的单色字形。
-        if plinth_emoji::presentation(c) {
-            order.insert(0, self.emoji);
+        if plinth_emoji::presentation(c)
+            && let Some(slot) = self.emoji
+        {
+            order.insert(0, slot);
         }
 
         let mut result = (primary, 0);
@@ -1181,8 +1183,14 @@ struct Candidates {
     math: Vec<FontFile>,
     /// 每一项是一个后备槽位的候选。
     fallbacks: Vec<Choices>,
-    /// 彩色 emoji 字体在 `fallbacks` 中的下标（从 0 起）。
-    emoji: usize,
+    /// 彩色 emoji 字体在 `fallbacks` 中的下标（从 0 起），平台无默认 emoji 字体时为 `None`。
+    emoji: Option<usize>,
+}
+
+fn resolve_emoji_slot(index: Option<usize>) -> Option<u16> {
+    index
+        .and_then(|i| u16::try_from(i).ok())
+        .and_then(|i| FALLBACK.checked_add(i))
 }
 
 /// 一个后备槽位的候选：先按序尝试 fontconfig 的查询结果（有查询时），再按优先级尝试固定的字体
@@ -1274,7 +1282,7 @@ impl Candidates {
                 ui: ui_paths,
                 math: paths(&["web-font://math"]),
                 fallbacks: vec![Choices::files(paths(&["web-font://cjk"]))],
-                emoji: usize::MAX,
+                emoji: None,
             }
         } else if cfg!(target_os = "macos") {
             mono.extend(user_fonts("JetBrainsMono-Regular.ttf"));
@@ -1317,7 +1325,7 @@ impl Candidates {
                 .into_iter()
                 .map(Choices::files)
                 .collect(),
-                emoji: 3,
+                emoji: Some(3),
             }
         } else if cfg!(target_os = "windows") {
             let fonts = crate::text::font_path::windows_fonts();
@@ -1354,7 +1362,7 @@ impl Candidates {
                 .into_iter()
                 .map(Choices::files)
                 .collect(),
-                emoji: 2,
+                emoji: Some(2),
             }
         } else {
             #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
@@ -1409,7 +1417,7 @@ impl Candidates {
                         probe: Some('😀'),
                     },
                 ],
-                emoji: 1,
+                emoji: Some(1),
             }
         }
     }

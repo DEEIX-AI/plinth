@@ -403,7 +403,9 @@ fn font_lists_fall_back_in_order() {
 #[test]
 fn emoji_use_the_color_font_before_symbol_fonts() {
     let mut fonts = Fonts::load(&[], &[], &[], &[], 400).expect("系统里有等宽字体");
-    let emoji = fonts.emoji;
+    let Some(emoji) = fonts.emoji else {
+        return;
+    };
     assert!(fonts.fallbacks.contains(&emoji));
     fonts.ensure_loaded(emoji);
     // 系统中没有彩色 emoji 字体时不做比较。
@@ -743,4 +745,22 @@ fn resolve_styled_handles_bold_italic() {
     assert_ne!(glyph, 0);
     assert!(fonts.is_italic_slot(slot));
     assert!(!fonts.needs_oblique(FontKind::Body, slot, true));
+}
+
+#[test]
+fn missing_emoji_slot_does_not_overflow_or_collide_with_emphasis() {
+    assert_eq!(resolve_emoji_slot(None), None);
+    assert_eq!(resolve_emoji_slot(Some(usize::MAX)), None);
+    assert_eq!(resolve_emoji_slot(Some(3)), Some(FALLBACK + 3));
+
+    let mut fonts = Fonts::load_set(crate::FontSet::default(), 400).unwrap();
+    fonts.emoji = None;
+    for slot in 0..FALLBACK {
+        assert!(!fonts.is_emoji_slot(slot));
+    }
+    assert!(fonts.emoji_face().is_none());
+    let (slot, glyph) = fonts.resolve(FontKind::Body, '😀');
+    assert_eq!(fonts.emoji, None);
+    assert!(!fonts.is_emoji_slot(slot));
+    let _ = glyph;
 }

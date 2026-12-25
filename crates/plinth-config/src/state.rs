@@ -112,9 +112,10 @@ pub struct State {
     pub draft_sidebar_open: Option<bool>,
     /// 侧栏宽度（逻辑像素）；`None` 表示没有调整过。所有视图、窗口和仓库共用，下次启动沿用。
     pub panel_width: Option<f32>,
-    /// 各类能预览的文件打开时的显示方式：键为种类（`markdown`、`svg`、`table`、`json`），值为
-    /// `"split"`（分栏）或 `"preview"`（只看预览），没有记录的种类显示源代码。记录用户最近一次
-    /// 在标签栏右端为该类文件选择的方式，下次启动沿用。
+    /// 各类能预览的文件打开时的显示方式：键为种类（`markdown`、`table`、`json`、`svg`、
+    /// `mermaid`、`html`、`base`），值为 `"source"`（源代码）、`"split"`（分栏）或 `"preview"`
+    /// （只看预览），没有记录的种类默认进入预览。记录用户最近一次在标签栏右端为该类文件选择的方式，
+    /// 下次启动沿用。
     pub preview_modes: BTreeMap<String, String>,
     /// 快速搜索是否展开正文预览。只由用户切换，窗口过窄不改偏好。
     pub quick_search_preview: bool,

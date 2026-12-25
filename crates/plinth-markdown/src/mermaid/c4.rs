@@ -97,7 +97,7 @@ pub(super) fn parse(lines: &[&str], mut title: Option<String>) -> Result<Context
             if !matches!(kind, "Boundary" | "Enterprise_Boundary" | "System_Boundary") {
                 return Err(ParseError::InvalidSyntax);
             }
-            if open.len() >= 32 {
+            if open.len() >= 32 || flow.groups.len() >= MAX_NODES {
                 return Err(ParseError::LimitExceeded);
             }
             open.push(flow.groups.len());
