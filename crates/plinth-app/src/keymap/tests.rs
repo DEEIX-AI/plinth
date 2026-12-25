@@ -245,3 +245,109 @@ fn ime_punctuation_and_source_mode_shortcuts_resolve_across_platforms() {
         })
     );
 }
+
+#[test]
+fn font_size_and_paragraph_shortcuts_are_consistent_across_platforms() {
+    for os in ALL_OS {
+        let table = bindings(os);
+        let primary = if os == Os::Mac {
+            ModifiersState::SUPER
+        } else {
+            ModifiersState::CONTROL
+        };
+
+        let reset_font = Stroke::from_event(
+            &Key::Character("0".into()),
+            "0",
+            PhysicalKey::Code(winit::keyboard::KeyCode::Digit0),
+            KeyLocation::Standard,
+            primary,
+        )
+        .unwrap();
+        for ctx in [
+            Context::Markdown,
+            Context::Editor,
+            Context::Tree,
+            Context::Find,
+            Context::Other,
+        ] {
+            assert_eq!(
+                lookup(&table, reset_font, None, ctx),
+                Lookup::Run(vec![Action::ResetFontSize]),
+                "{os:?}: reset font size in {ctx:?}"
+            );
+        }
+        if os == Os::Mac {
+            assert_eq!(
+                lookup(&table, reset_font, None, Context::Terminal),
+                Lookup::Run(vec![Action::ResetFontSize]),
+                "{os:?}: reset font size in Terminal"
+            );
+        } else {
+            assert_eq!(
+                lookup(&table, reset_font, None, Context::Terminal),
+                Lookup::None,
+                "{os:?}: Ctrl+0 stays unassigned in Terminal"
+            );
+        }
+
+        let paragraph = Stroke::from_event(
+            &Key::Character("0".into()),
+            "0",
+            PhysicalKey::Code(winit::keyboard::KeyCode::Digit0),
+            KeyLocation::Standard,
+            primary | ModifiersState::ALT,
+        )
+        .unwrap();
+        assert_eq!(
+            lookup(&table, paragraph, None, Context::Markdown),
+            Lookup::Run(vec![Action::MarkdownParagraph]),
+            "{os:?}: MarkdownParagraph in Markdown"
+        );
+
+        let reset_zoom = Stroke::from_event(
+            &Key::Character("0".into()),
+            "0",
+            PhysicalKey::Code(winit::keyboard::KeyCode::Digit0),
+            KeyLocation::Standard,
+            primary | ModifiersState::SHIFT,
+        )
+        .unwrap();
+        for ctx in [Context::Markdown, Context::Editor, Context::Terminal] {
+            assert_eq!(
+                lookup(&table, reset_zoom, None, ctx),
+                Lookup::Run(vec![Action::ResetZoom]),
+                "{os:?}: ResetZoom in {ctx:?}"
+            );
+        }
+
+        for (ch, code, expected) in [
+            (
+                "=",
+                winit::keyboard::KeyCode::Equal,
+                Action::IncreaseFontSize,
+            ),
+            (
+                "-",
+                winit::keyboard::KeyCode::Minus,
+                Action::DecreaseFontSize,
+            ),
+        ] {
+            let stroke = Stroke::from_event(
+                &Key::Character(ch.into()),
+                ch,
+                PhysicalKey::Code(code),
+                KeyLocation::Standard,
+                primary,
+            )
+            .unwrap();
+            for ctx in [Context::Markdown, Context::Editor] {
+                assert_eq!(
+                    lookup(&table, stroke, None, ctx),
+                    Lookup::Run(vec![expected]),
+                    "{os:?}: {expected:?} in {ctx:?}"
+                );
+            }
+        }
+    }
+}

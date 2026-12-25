@@ -20,6 +20,17 @@ pub(super) fn font_error(value: &Option<String>) -> Option<String> {
 /// 100% 附近每档 10%，便于微调；更大的倍数每档 25%，较少几次即可放大到上限。
 pub(crate) const ZOOM_STEPS: [u16; 9] = [70, 80, 90, 100, 110, 125, 150, 175, 200];
 
+/// 快捷键或滚轮调整字号时的目标视图。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum FontSizeTarget {
+    /// 源码编辑区（Markdown 源码模式、普通代码与纯文本文件）。
+    Editor,
+    /// Markdown 实时排版 / 预览正文。
+    Markdown,
+    /// 终端面板。
+    Terminal,
+}
+
 /// 把 `value` 加 1（`up` 为 `true`）或减 1，结果限制在 `range` 之内。
 pub(super) fn step(value: f32, up: bool, range: RangeInclusive<f32>) -> f32 {
     let next = if up { value + 1.0 } else { value - 1.0 };
@@ -474,27 +485,60 @@ impl App {
         self.settings_choose_font(setting, Some(list.join(", ")));
     }
 
-    /// 放大或缩小字号（`⌘+` `⌘−`），`⌘0` 还原（`up` 为 `None`）。
+    /// 放大或缩小字号（`⌘+` `⌘−` / `Ctrl+` `Ctrl−`），`⌘0` / `Ctrl+0` 还原（`up` 为 `None`）。
     ///
-    /// 焦点在终端时调整终端字号，否则调整编辑区字号，两者互不影响；还原即回到默认字号。改动
-    /// 写回配置，界面字号不变。
+    /// 按当前活跃视图路由：焦点在终端时调整终端字号，在 PDF / 图片 / 仅预览 JSON 时缩放对应
+    /// 预览，在 Markdown 实时排版 / 预览（或分栏聚焦右侧预览）时调整正文字号，其余情况调整
+    /// 源码字号；互不影响，界面缩放不变。
     pub(in crate::app) fn step_font_size(&mut self, up: Option<bool>) {
-        // 当前标签是 PDF、图片或仅预览的 JSON 时缩放预览。
-        if !self.focus.in_terminal()
-            && (self.zoom_pdf(up, None) || self.zoom_picture(up, None) || self.step_json_zoom(up))
-        {
+        if self.focus.in_terminal() {
+            self.step_font_size_in(FontSizeTarget::Terminal, up);
             return;
         }
-        self.step_font_size_in(self.focus.in_terminal(), up);
+        // 当前标签是 PDF、图片或仅预览的 JSON 时缩放预览。
+        if self.zoom_pdf(up, None) || self.zoom_picture(up, None) || self.step_json_zoom(up) {
+            return;
+        }
+        let target = if self.markdown_live() || self.markdown_focused() {
+            FontSizeTarget::Markdown
+        } else {
+            FontSizeTarget::Editor
+        };
+        self.step_font_size_in(target, up);
     }
 
-    /// 同 [`Self::step_font_size`]，由 `terminal` 指定调整终端还是编辑区的字号。
-    pub(in crate::app) fn step_font_size_in(&mut self, terminal: bool, up: Option<bool>) {
+    /// 同 [`Self::step_font_size`]，由 `target` 指定调整源码、Markdown 正文还是终端的字号。
+    pub(in crate::app) fn step_font_size_in(&mut self, target: FontSizeTarget, up: Option<bool>) {
+        if target == FontSizeTarget::Markdown {
+            match up {
+                Some(up) => {
+                    let current = self.markdown_base_size().round();
+                    let next = step(current, up, Config::MARKDOWN_FONT_SIZE_RANGE).round();
+                    if next == current {
+                        self.flash(t!(
+                            "settings-body-font-size-limit",
+                            size = format!("{current:.0}")
+                        ));
+                        return;
+                    }
+                    self.set_markdown_font_size(Some(next));
+                    self.flash(t!("settings-body-font-size", size = format!("{next:.0}")));
+                }
+                None => {
+                    self.set_markdown_font_size(None);
+                    let size = format!("{:.0}", self.markdown_base_size().round());
+                    self.flash(t!("settings-body-font-size", size = size));
+                }
+            }
+            return;
+        }
+
+        let terminal = target == FontSizeTarget::Terminal;
         let pick = |fonts: ViewFonts| if terminal { fonts.terminal } else { fonts.code };
         let current = pick(ViewFonts::of(&self.config));
         let next = up.map(|up| step(current, up, Config::EDITOR_SIZE_RANGE));
         if next == Some(current) {
-            let size = current.to_string();
+            let size = format!("{current:.0}");
             self.flash(if terminal {
                 t!("settings-terminal-font-size-limit", size = size)
             } else {
@@ -508,7 +552,7 @@ impl App {
             self.config.editor_size = next;
         }
 
-        let size = pick(ViewFonts::of(&self.config)).to_string();
+        let size = format!("{:.0}", pick(ViewFonts::of(&self.config)));
         self.apply_font_sizes();
         self.save_config();
         self.flash(if terminal {

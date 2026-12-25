@@ -70,7 +70,7 @@ pub(super) const DEFAULT: &[PresetRow] = &[
     row(MarkdownHeading4, Markdown, &["cmd+4"], &["ctrl+4"]),
     row(MarkdownHeading5, Markdown, &["cmd+5"], &["ctrl+5"]),
     row(MarkdownHeading6, Markdown, &["cmd+6"], &["ctrl+6"]),
-    row(MarkdownParagraph, Markdown, &["cmd+0"], &["ctrl+0"]),
+    row(MarkdownParagraph, Markdown, &["alt+cmd+0"], &["ctrl+alt+0"]),
     row(MarkdownBold, Markdown, &["cmd+b"], &["ctrl+b"]),
     row(MarkdownItalic, Markdown, &["cmd+i"], &["ctrl+i"]),
     row(MarkdownCode, Markdown, &["cmd+e"], &["ctrl+e"]),
@@ -231,7 +231,7 @@ pub(super) const DEFAULT: &[PresetRow] = &[
     row(ShowOutline, Global, &["alt+cmd+l"], &["ctrl+alt+l"]),
     row(IncreaseFontSize, Global, &["cmd+="], &["ctrl+="]),
     row(DecreaseFontSize, Global, &["cmd+-"], &["ctrl+-"]),
-    row(ResetFontSize, Global, &["alt+cmd+0"], &["ctrl+alt+0"]),
+    row(ResetFontSize, Global, &["cmd+0"], &["ctrl+0"]),
     row(
         ZoomIn,
         Everywhere,

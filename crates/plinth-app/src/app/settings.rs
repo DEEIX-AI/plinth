@@ -15,6 +15,7 @@ mod fields;
 mod images;
 #[cfg(target_os = "macos")]
 pub(super) mod quick_look;
+pub(in crate::app) use fields::FontSizeTarget;
 pub(crate) use fields::ZOOM_STEPS;
 pub(crate) mod font_subpage;
 mod language;

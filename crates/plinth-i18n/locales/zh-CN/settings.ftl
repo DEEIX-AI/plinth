@@ -536,10 +536,12 @@ settings-keys-press = 按下快捷键…
 
 ## 字号与配置文件。
 
-settings-font-size-limit = 编辑区字号已为 { $size }，无法继续调整
-settings-font-size = 编辑区字号 { $size }
-settings-terminal-font-size-limit = 终端字号已为 { $size }，无法继续调整
-settings-terminal-font-size = 终端字号 { $size }
+settings-font-size-limit = 源码字号已为 { $size }px，无法继续调整
+settings-font-size = 源码字号 { $size }px
+settings-body-font-size-limit = 正文字号已为 { $size }px，无法继续调整
+settings-body-font-size = 正文字号 { $size }px
+settings-terminal-font-size-limit = 终端字号已为 { $size }px，无法继续调整
+settings-terminal-font-size = 终端字号 { $size }px
 settings-zoom-limit = 界面缩放已为 { $zoom }%，无法继续调整
 settings-zoom = 界面缩放 { $zoom }%
 settings-config-backed-up = 原配置文件无法解析，已另存为 { $path } 后写入新设置
