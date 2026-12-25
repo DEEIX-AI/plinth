@@ -239,13 +239,13 @@ pub struct SettingsState {
     /// CLI 符号链接安装状态缓存（避免每帧绘制查文件系统）。
     #[cfg(not(target_arch = "wasm32"))]
     pub shell_command_status: ShellCommandStatus,
-    #[cfg(not(target_arch = "wasm32"))]
     settings_probe_request: u64,
-    #[cfg(not(target_arch = "wasm32"))]
     font_probe_request: u64,
-    #[cfg(not(target_arch = "wasm32"))]
     font_refresh_request: u64,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only async font refresh")
+    )]
     font_refreshing: bool,
     #[cfg(target_os = "macos")]
     quick_look_request: u64,
@@ -409,12 +409,8 @@ impl App {
             self.pointer.drag = Drag::None;
         }
         self.settings.open = false;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.settings.settings_probe_request =
-                self.settings.settings_probe_request.wrapping_add(1);
-            self.settings.font_probe_request = self.settings.font_probe_request.wrapping_add(1);
-        }
+        self.settings.settings_probe_request = self.settings.settings_probe_request.wrapping_add(1);
+        self.settings.font_probe_request = self.settings.font_probe_request.wrapping_add(1);
         #[cfg(target_os = "macos")]
         {
             self.settings.quick_look_request = self.settings.quick_look_request.wrapping_add(1);
@@ -908,10 +904,7 @@ impl App {
     }
 
     pub(super) fn bump_font_probe(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.settings.font_probe_request = self.settings.font_probe_request.wrapping_add(1);
-        }
+        self.settings.font_probe_request = self.settings.font_probe_request.wrapping_add(1);
     }
 
     pub(super) fn schedule_broken_font_check(&mut self, page: SettingsPage) {

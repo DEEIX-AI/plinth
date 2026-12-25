@@ -378,46 +378,63 @@ fn sync_os_drag_blocked(app: &App) {
     let _ = app;
 }
 
+fn draw_peek_backdrop(app: &App, frame: &mut Frame<'_>, s: Rect) {
+    let covered = frame.covered(s, 0.0);
+    let mut spec = app.palette.shadow_spec(ShadowLevel::Dialog);
+    spec.offset_y = 0.0;
+    paint_shadow(frame, s, 0.0, spec, Some(covered));
+    frame.rect(s, app.palette.sidebar_bg);
+}
+
+fn draw_peek_frame(app: &App, frame: &mut Frame<'_>, s: Rect) {
+    frame.rect(
+        Rect::new(s.right() - 1.0, s.y, 1.0, s.h),
+        app.palette.chrome_border(),
+    );
+    draw_app_menu_button(app, frame);
+    draw_sidebar_button(app, frame);
+}
+
+fn modal_flags(app: &App) -> (bool, bool, bool, bool) {
+    let dialog_open = app.overlays.form_dialog.is_some();
+    let alert_open = app.overlays.alert.is_some();
+    let popup_open = app.popup().is_some();
+    let is_static = (dialog_open || alert_open || popup_open)
+        && app.motion.dialog_card.motion.is_none()
+        && app.motion.alert_card.motion.is_none()
+        && app.notice.leaving.is_none()
+        && !app.animating();
+    (dialog_open, alert_open, popup_open, is_static)
+}
+
 /// 绘制一帧界面，并重置、重新收集本帧的命中区域（文件树工具栏、项目名等）。
 ///
 /// 绘制顺序为：先绘制底色（[`base`]）和侧栏、顶栏、编辑区、状态栏，再绘制查找条、跳转条、
 /// 快速打开卡片、提示条等浮层；设置浮层打开时覆盖整个窗口并直接返回，其余情况最后绘制悬停提示。
 pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     icons::set_style(app.effective_icon_style());
+    let (dialog_open, alert_open, popup_open, modal_is_static) = modal_flags(app);
     if app.settings.standalone {
-        let dialog_open = app.overlays.form_dialog.is_some();
-        let alert_open = app.overlays.alert.is_some();
-        let popup_open = app.popup().is_some();
-        let modal_static = (dialog_open || alert_open || popup_open)
-            && app.motion.dialog_card.motion.is_none()
-            && app.motion.alert_card.motion.is_none()
-            && app.notice.leaving.is_none()
-            && !app.animating();
-        if modal_static
-            && app.frame.backdrop.restore(
-                frame,
-                frame.bounds(),
-                &BackdropLayer::Modal,
-                Color::hex(0).alpha(0.0),
-            )
-        {
-            if dialog_open {
-                dialog::draw(app, frame);
-            }
-            draw_modal(app, frame);
-            return;
-        }
-        if !dialog_open && !alert_open && !popup_open {
-            app.frame.backdrop.clear();
-        }
-        app.hits.clear();
-        app.begin_scrollbars();
-        settings::draw_window(app, frame);
-        app.hits.notice = draw_notices(app, frame);
-        if modal_static {
-            app.frame
+        let clear = Color::hex(0).alpha(0.0);
+        let bounds = frame.bounds();
+        let reused = modal_is_static
+            && app
+                .frame
                 .backdrop
-                .capture(frame, frame.bounds(), BackdropLayer::Modal);
+                .restore(frame, bounds, &BackdropLayer::Modal, clear);
+        if !reused {
+            if !dialog_open && !alert_open && !popup_open {
+                app.frame.backdrop.clear();
+            }
+            app.hits.clear();
+            app.begin_scrollbars();
+            settings::draw_window(app, frame);
+            app.hits.notice = draw_notices(app, frame);
+            if modal_is_static {
+                app.frame
+                    .backdrop
+                    .capture(frame, bounds, BackdropLayer::Modal);
+            }
         }
         if dialog_open {
             dialog::draw(app, frame);
@@ -432,16 +449,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
     // 模态对话框、提示框或窗口内弹出菜单稳定打开期间，若仅浮层自身状态变化（悬停、展开子菜单、
     // 勾选、滚动、输入框选区），直接恢复底下的静态主区快照，跳过侧栏、编辑区与卡片网格的 CPU 重绘。
-    let dialog_open = app.overlays.form_dialog.is_some();
-    let alert_open = app.overlays.alert.is_some();
-    let popup_open = app.popup().is_some();
-    let modal_static = (dialog_open || alert_open || popup_open)
-        && !app.settings.open
-        && app.settings.motion.is_none()
-        && app.motion.dialog_card.motion.is_none()
-        && app.motion.alert_card.motion.is_none()
-        && app.notice.leaving.is_none()
-        && !app.animating();
+    let modal_static = modal_is_static && !app.settings.open && app.settings.motion.is_none();
     let picker_static = app.picker_backdrop_eligible() && !app.animating();
     if modal_static
         && app.frame.backdrop.restore(
@@ -570,18 +578,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             });
             draw_writing_peek_border(app, frame, s);
         } else {
-            let covered = frame.covered(s, 0.0);
-            let mut spec = app.palette.shadow_spec(ShadowLevel::Dialog);
-            spec.offset_y = 0.0;
-            paint_shadow(frame, s, 0.0, spec, Some(covered));
-            frame.rect(s, app.palette.sidebar_bg);
+            draw_peek_backdrop(app, frame, s);
             draw_sidebar(app, frame);
-            frame.rect(
-                Rect::new(s.right() - 1.0, s.y, 1.0, s.h),
-                app.palette.chrome_border(),
-            );
-            draw_app_menu_button(app, frame);
-            draw_sidebar_button(app, frame);
+            draw_peek_frame(app, frame, s);
         }
     }
     app.hits.drop_options = drag_overlay::draw_drop_overlay(app, frame);

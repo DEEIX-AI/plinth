@@ -726,7 +726,10 @@ impl App {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only async font refresh")
+    )]
     pub(crate) fn finish_fonts_refreshed(&mut self, request: u64) {
         if request != self.settings.font_refresh_request {
             return;
