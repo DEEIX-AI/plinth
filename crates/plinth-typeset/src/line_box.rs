@@ -259,7 +259,7 @@ pub(crate) fn build_line_boxes(
                         .unwrap_or(s0);
                     s0..s1.max(s0)
                 });
-                let merged = builders.iter_mut().rev().take(16).find(|b| {
+                let merged = builders.iter_mut().rev().take(64).find(|b| {
                     b.owner == owner
                         && if b.has_text {
                             (b.baseline - row_baseline).abs() <= 0.5
@@ -324,7 +324,7 @@ pub(crate) fn build_line_boxes(
                 let merged = builders
                     .iter_mut()
                     .rev()
-                    .take(16)
+                    .take(64)
                     .find(|b| b.owner == owner && b.bottom > top + 0.5 && b.top < bottom - 0.5);
                 if let Some(b) = merged {
                     b.top = b.top.min(top);
@@ -374,7 +374,7 @@ pub(crate) fn build_line_boxes(
                 let merged = builders
                     .iter_mut()
                     .rev()
-                    .take(16)
+                    .take(64)
                     .find(|b| b.owner == owner && b.bottom > top + 0.5 && b.top < bottom - 0.5);
                 if let Some(b) = merged {
                     b.top = b.top.min(top);

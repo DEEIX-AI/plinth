@@ -1,6 +1,6 @@
 //! 编号与子树共用同一份原文坐标。编辑命令决定从几开始编，解析器决定哪些行属于哪一项。
 
-use crate::enter::{advance_column, indent_columns};
+use crate::list_syntax::{advance_column, content_column, indent_columns};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::{collections::BTreeMap, ops::Range};
 
@@ -48,17 +48,6 @@ fn whitespace(line: &str) -> &str {
     &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
 }
 
-/// 任务框属于正文。标点后超过四列的空白属于缩进代码，只有一列算入列表前缀。
-fn content_column(indent: usize, digits: usize, gap: &str) -> usize {
-    let marker = indent + digits + 1;
-    let end = gap.bytes().fold(marker, advance_column);
-    if (1..=4).contains(&(end - marker)) {
-        end
-    } else {
-        marker + 1
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct NumberingPlan {
     edits: Vec<NumberingEdit>,
@@ -85,7 +74,8 @@ impl NumberingPlan {
             .push((rows.start, indent.len()..indent.len() + digits, value));
         if new_len != digits {
             let gap = whitespace(&body[digits + 1..]);
-            let column = |n| content_column(indent_columns(indent), n, gap);
+            let empty_after_gap = body[digits + 1 + gap.len()..].trim().is_empty();
+            let column = |n| content_column(indent_columns(indent), n + 1, gap, empty_after_gap);
             let old = column(digits);
             let delta = column(new_len) as isize - old as isize;
             if delta != 0 {
@@ -124,5 +114,36 @@ impl NumberingPlan {
         self.edits
             .sort_unstable_by_key(|(row, span, _)| (*row, span.start, span.end));
         self.edits
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_ordered_item_with_wide_gap_keeps_children_attached() {
+        let lines = ["9.\t", "   - child"];
+        let mut plan = NumberingPlan::default();
+        assert!(plan.renumber(&lines, &(0..2), 10));
+        let edits = plan.finish(&lines);
+        // Empty item has content_col = indent + marker + 1 (3 -> 4), so child shifts +1 (minimal diff: insert " " at 3..3).
+        assert_eq!(edits.len(), 2);
+        assert_eq!(edits[0].2, "10");
+        assert!(
+            edits
+                .iter()
+                .any(|(row, span, rep)| *row == 1 && span == &(3..3) && rep == " ")
+        );
+
+        let spaced = ["9.   ", "   - child"];
+        let mut plan2 = NumberingPlan::default();
+        assert!(plan2.renumber(&spaced, &(0..2), 10));
+        let edits2 = plan2.finish(&spaced);
+        assert!(
+            edits2
+                .iter()
+                .any(|(row, span, rep)| *row == 1 && span == &(3..3) && rep == " ")
+        );
     }
 }

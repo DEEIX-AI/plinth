@@ -230,6 +230,7 @@ pub fn paint_static_item(
             return;
         }
     }
+    let item = item.unwrapped();
     let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
     match item {
         Item::Fill {
@@ -289,7 +290,8 @@ pub fn paint_static_item(
         | Item::Code { .. }
         | Item::Table { .. }
         | Item::Path { .. }
-        | Item::Polygon { .. } => {}
+        | Item::Polygon { .. }
+        | Item::Marker { .. } => {}
     }
 }
 
@@ -585,5 +587,55 @@ mod tests {
                 .any(|&px| px != 0xffffffff),
             "checkbox should be drawn when checkbox option is Some"
         );
+    }
+
+    #[test]
+    fn static_items_unwrap_marker_wrappers() {
+        let bg = Color::hex(0xffffff);
+        let clip = Rect::new(0.0, 0.0, 64.0, 64.0);
+        let plain = Item::Check {
+            rect: Rect::new(16.0, 16.0, 16.0, 16.0),
+            checked: true,
+            source: 0,
+        };
+        let wrapped = Item::Marker {
+            source: 0,
+            inner: Box::new(plain.clone()),
+        };
+        let opts = StaticPaintOptions {
+            cull_y: false,
+            cull_pad: 0.0,
+            draw_vectors: true,
+            checkbox: Some(test_checkbox()),
+        };
+
+        let mut a = Renderer::offscreen(64.0, 64.0, 1.0, bg, None, None).unwrap();
+        let fonts = a.font_system();
+        a.draw(|frame| {
+            frame.rect(clip, bg);
+            paint_static_items(
+                frame,
+                std::slice::from_ref(&plain),
+                (0.0, 0.0),
+                clip,
+                opts,
+                |_, _, _, _| {},
+            );
+        });
+
+        let mut b = Renderer::offscreen_with_font_system(64.0, 64.0, 1.0, bg, fonts);
+        b.draw(|frame| {
+            frame.rect(clip, bg);
+            paint_static_items(
+                frame,
+                std::slice::from_ref(&wrapped),
+                (0.0, 0.0),
+                clip,
+                opts,
+                |_, _, _, _| {},
+            );
+        });
+
+        assert_eq!(a.image().unwrap().pixels, b.image().unwrap().pixels);
     }
 }

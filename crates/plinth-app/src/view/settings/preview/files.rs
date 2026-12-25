@@ -229,10 +229,11 @@ fn dropped(
     if result < 1.0 {
         frame.with_opacity(1.0 - result, |frame| {
             let area = Rect::new(clip.x + 1.0, cy - 10.0, clip.w - 2.0, 58.0);
-            frame.rounded(area, p.accent.alpha(0.065 * progress), 7.0);
+            let r = p.pill_tab_radius;
+            frame.rounded(area, p.accent.alpha(0.065 * progress), r);
             frame.stroke_rounded(
                 area,
-                7.0,
+                r,
                 StrokeStyle::new(1.0),
                 widgets::card_border(p),
                 clip,
@@ -244,8 +245,8 @@ fn dropped(
                 92.0,
                 30.0,
             );
-            frame.rounded(file, p.popup_bg, 7.0);
-            frame.stroke_rounded(file, 7.0, StrokeStyle::new(1.0), p.accent.alpha(0.55), clip);
+            frame.rounded(file, p.popup_bg, r);
+            frame.stroke_rounded(file, r, StrokeStyle::new(1.0), p.accent.alpha(0.55), clip);
             icon_text(
                 app,
                 frame,
@@ -367,7 +368,7 @@ fn transform(
     emphasize: bool,
 ) {
     let p = &app.palette;
-    frame.rounded(code, p.text.alpha(0.045), 6.0);
+    frame.rounded(code, p.tint_neutral(TintTier::Subtle), p.control_radius);
     let size = app.fonts.ui + 0.5;
     let width = frame
         .measure(FontKind::Mono, size, input)

@@ -40,31 +40,219 @@ pub enum Kind {
     Task,
 }
 
-/// 把各行 `lines`（不含换行符）改成 `kind`；各行已经都是这一种时改回正文（标题、列表）、去掉
-/// 一层（引用）或去掉任务框（任务列表）。空行不变。
+/// 把各行 `lines`（不含换行符）改成 `kind`；各行已经都是这一种时改回正文（标题、列表）或去掉
+/// 一层（引用）。单空行会写入对应前缀，多行选区中的空行保持不变。
 pub fn change(lines: &[&str], kind: Kind) -> Vec<Line> {
     change_with_bullet(lines, kind, '-')
 }
 
 /// [`change`] 的扩展版本，在生成新的无序列表或任务项时使用指定的列表记号（`'-'`、`'*'` 或 `'+'`）。
 pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line> {
-    let filled = || lines.iter().filter(|l| !l.trim().is_empty());
+    if lines.len() == 1 && lines[0].trim().is_empty() {
+        let line = lines[0];
+        let cols = plinth_markdown::list_syntax::indent_columns(line);
+        let lead = if cols >= 4 { "" } else { line };
+        let text = match kind {
+            Kind::Heading(0) | Kind::PromoteHeading => line.to_owned(),
+            Kind::Heading(level) => format!("{lead}{} ", "#".repeat(usize::from(level))),
+            Kind::DemoteHeading => format!("{lead}# "),
+            Kind::Quote => "> ".to_owned(),
+            Kind::Bullet => format!("{lead}{bullet} "),
+            Kind::Ordered => format!("{lead}1. "),
+            Kind::Task => format!("{lead}{bullet} [ ] "),
+        };
+        let new_start = text.len();
+        return vec![Line {
+            text,
+            old_start: line.len(),
+            new_start,
+        }];
+    }
+
+    let is_blank_like = |line: &str| -> (bool, usize) {
+        if line.trim().is_empty() {
+            return (true, 0);
+        }
+        if lines.len() > 1 {
+            let (q_str, q_depth) = plinth_markdown::list_syntax::parse_quote_prefix(line);
+            if q_depth > 0 && line[q_str.len()..].trim().is_empty() {
+                return (true, q_depth);
+            }
+        }
+        (false, 0)
+    };
+
+    let parse_fence_opener = |trimmed: &str| -> Option<(char, usize)> {
+        let ch = trimmed.chars().next().filter(|&c| matches!(c, '`' | '~'))?;
+        let len = trimmed.bytes().take_while(|&b| b == ch as u8).count();
+        if len < 3 || (ch == '`' && trimmed[len..].contains('`')) {
+            return None;
+        }
+        Some((ch, len))
+    };
+
+    let is_list_kind = matches!(kind, Kind::Ordered | Kind::Bullet | Kind::Task);
+    let mut cont_owner: Vec<Option<(usize, usize)>> = vec![None; lines.len()];
+    if is_list_kind {
+        let mut active_stack: Vec<(usize, usize)> = Vec::new();
+        let mut fence: Option<(char, usize, usize, usize)> = None;
+        for (idx, &line) in lines.iter().enumerate() {
+            let (blank, blank_q) = is_blank_like(line);
+            if blank {
+                if blank_q > 0 {
+                    active_stack.retain(|&(eq, _)| eq <= blank_q);
+                    if let Some(&(_, _, fq, _)) = fence.as_ref()
+                        && fq > blank_q
+                    {
+                        fence = None;
+                    }
+                }
+                continue;
+            }
+            if let Some((fch, flen, fq, fcol)) = fence {
+                if let Some(after_fq) = plinth_markdown::list_syntax::strip_n_quotes(line, fq) {
+                    let q_head = &line[..line.len() - after_fq.len()];
+                    let q_cols = plinth_markdown::list_syntax::indent_columns(q_head);
+                    let trimmed = after_fq.trim_start_matches([' ', '\t']);
+                    let cols = plinth_markdown::list_syntax::advance_columns(
+                        q_cols,
+                        &after_fq[..after_fq.len() - trimmed.len()],
+                    )
+                    .saturating_sub(q_cols);
+                    if cols >= fcol {
+                        cont_owner[idx] = Some((fq, fcol));
+                        if cols.saturating_sub(fcol) <= 3
+                            && trimmed.starts_with(fch)
+                            && trimmed.bytes().take_while(|&b| b == fch as u8).count() >= flen
+                            && trimmed.trim_start_matches(fch).trim().is_empty()
+                        {
+                            fence = None;
+                        }
+                        continue;
+                    }
+                }
+                fence = None;
+            }
+
+            while let Some(&(top_q, top_col)) = active_stack.last() {
+                let Some(after_top) = plinth_markdown::list_syntax::strip_n_quotes(line, top_q)
+                else {
+                    active_stack.pop();
+                    continue;
+                };
+                let q_head = &line[..line.len() - after_top.len()];
+                let q_cols = plinth_markdown::list_syntax::indent_columns(q_head);
+                let trimmed = after_top.trim_start_matches([' ', '\t']);
+                let cols = plinth_markdown::list_syntax::advance_columns(
+                    q_cols,
+                    &after_top[..after_top.len() - trimmed.len()],
+                )
+                .saturating_sub(q_cols);
+                if cols < top_col {
+                    active_stack.pop();
+                } else {
+                    break;
+                }
+            }
+
+            if let Some(&(top_q, top_col)) = active_stack.last()
+                && let Some(after_top) = plinth_markdown::list_syntax::strip_n_quotes(line, top_q)
+            {
+                let q_head = &line[..line.len() - after_top.len()];
+                let q_cols = plinth_markdown::list_syntax::indent_columns(q_head);
+                let trimmed = after_top.trim_start_matches([' ', '\t']);
+                let cols = plinth_markdown::list_syntax::advance_columns(
+                    q_cols,
+                    &after_top[..after_top.len() - trimmed.len()],
+                )
+                .saturating_sub(q_cols);
+                if trimmed.starts_with('>') {
+                    cont_owner[idx] = Some((top_q, top_col));
+                    continue;
+                }
+                if cols.saturating_sub(top_col) <= 3
+                    && let Some((fch, flen)) = parse_fence_opener(trimmed)
+                {
+                    fence = Some((fch, flen, top_q, top_col));
+                    cont_owner[idx] = Some((top_q, top_col));
+                    continue;
+                }
+            }
+
+            if let Some(pl) = plinth_markdown::list_syntax::parse_list_line(line) {
+                let c_col = pl.content_col();
+                active_stack.push((pl.quote_depth, c_col));
+                if pl.task.is_none() {
+                    let rest_trimmed = pl.rest.trim_start_matches([' ', '\t']);
+                    let rest_cols = plinth_markdown::list_syntax::indent_columns(
+                        &pl.rest[..pl.rest.len() - rest_trimmed.len()],
+                    );
+                    if rest_cols <= 3
+                        && let Some((fch, flen)) = parse_fence_opener(rest_trimmed)
+                    {
+                        fence = Some((fch, flen, pl.quote_depth, c_col));
+                    }
+                }
+                continue;
+            }
+
+            if let Some(&(top_q, top_col)) = active_stack.last() {
+                cont_owner[idx] = Some((top_q, top_col));
+            }
+        }
+    }
+
+    let filled = || lines.iter().filter(|l| !is_blank_like(l).0);
+    let has_filled = filled().next().is_some();
+    let list_items = || {
+        lines
+            .iter()
+            .enumerate()
+            .filter(|(i, l)| !is_blank_like(l).0 && cont_owner[*i].is_none())
+            .map(|(_, l)| *l)
+    };
+    let has_list_items = list_items().next().is_some();
     let all = match kind {
         Kind::Heading(0) | Kind::PromoteHeading | Kind::DemoteHeading => false,
-        Kind::Heading(level) => filled().all(|l| heading(parse(l).rest).0 == level),
-        Kind::Quote => filled().all(|l| !parse(l).quote.is_empty()),
-        Kind::Task => filled().all(|l| parse(l).marker.is_some_and(|m| m.task)),
-        Kind::Ordered | Kind::Bullet => filled().all(|l| {
-            parse(l)
-                .marker
-                .is_some_and(|m| m.ordered() == (kind == Kind::Ordered))
-        }),
+        Kind::Heading(level) => {
+            has_filled
+                && filled()
+                    .all(|l| heading(parse(l).rest.trim_start_matches([' ', '\t'])).0 == level)
+        }
+        Kind::Quote => has_filled && filled().all(|l| !parse(l).quote.is_empty()),
+        Kind::Task => {
+            has_list_items && list_items().all(|l| parse(l).marker.is_some_and(|m| m.task))
+        }
+        Kind::Ordered => {
+            has_list_items
+                && list_items().all(|l| parse(l).marker.is_some_and(|m| m.ordered() && !m.task))
+        }
+        Kind::Bullet => {
+            has_list_items
+                && list_items().all(|l| parse(l).marker.is_some_and(|m| !m.ordered() && !m.task))
+        }
     };
-    let mut number = 0;
+
+    struct ListLevel {
+        quote_depth: usize,
+        old_indent_cols: usize,
+        old_content_col: usize,
+        new_indent_cols: usize,
+        new_content_col: usize,
+        count: usize,
+        had_marker: bool,
+    }
+
+    let mut levels: Vec<ListLevel> = Vec::new();
     lines
         .iter()
-        .map(|&line| {
-            if line.trim().is_empty() {
+        .enumerate()
+        .map(|(idx, &line)| {
+            let (blank, blank_q) = is_blank_like(line);
+            if blank {
+                if blank_q > 0 {
+                    levels.retain(|lvl| lvl.quote_depth <= blank_q);
+                }
                 let at = line.len();
                 return Line {
                     text: line.to_owned(),
@@ -76,66 +264,175 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
             // 不是列表项时缩进留在内容前面，改动写在缩进之后。
             let body = prefix.rest.trim_start_matches([' ', '\t']);
             let lead = &line[..line.len() - body.len()];
-            let (head, rest) = match kind {
-                Kind::Heading(level) => {
-                    let level = if all { 0 } else { level };
-                    let marks = "#".repeat(usize::from(level));
-                    let gap = if level > 0 { " " } else { "" };
-                    (format!("{lead}{marks}{gap}"), heading(body).1)
-                }
-                Kind::PromoteHeading => {
-                    let (cur, content) = heading(body);
-                    let next = cur.saturating_sub(1);
-                    let marks = "#".repeat(usize::from(next));
-                    let gap = if next > 0 { " " } else { "" };
-                    (format!("{lead}{marks}{gap}"), content)
-                }
-                Kind::DemoteHeading => {
-                    let (cur, content) = heading(body);
-                    let next = (cur + 1).min(6);
-                    let marks = "#".repeat(usize::from(next));
-                    (format!("{lead}{marks} "), content)
-                }
-                Kind::Quote if all => (
-                    unquote(prefix.quote) + &line[prefix.quote.len()..lead.len()],
-                    body,
-                ),
-                Kind::Quote => (format!("> {lead}"), body),
-                // 列表项保留原来的记号，其余的行改为无序列表项。
-                Kind::Task => {
-                    let item = match prefix.marker.as_ref() {
-                        Some(m) => {
-                            format!("{}{}{}{}", prefix.quote, prefix.indent, m.bullet, m.gap)
-                        }
-                        None => format!("{lead}{bullet} "),
-                    };
-                    let task = match prefix.marker.as_ref() {
-                        _ if all => "",
-                        Some(m) if m.checked => "[x] ",
-                        _ => "[ ] ",
-                    };
-                    (format!("{item}{task}"), body)
-                }
-                Kind::Ordered | Kind::Bullet => {
-                    let marker = prefix.marker.as_ref();
-                    let base = match marker {
-                        Some(_) => format!("{}{}", prefix.quote, prefix.indent),
-                        None => lead.to_owned(),
-                    };
-                    let bullet_str = if all {
-                        String::new()
-                    } else if kind == Kind::Ordered {
-                        number += 1;
-                        format!("{number}. ")
+            let (head, rest) = if is_list_kind {
+                if let Some((owner_q, owner_col)) = cont_owner[idx] {
+                    if let Some(pos) = levels.iter().rposition(|lvl| {
+                        lvl.quote_depth == owner_q && lvl.old_content_col == owner_col
+                    }) {
+                        levels.truncate(pos + 1);
+                    }
+                    let (q_head, after_q) =
+                        plinth_markdown::list_syntax::strip_n_quotes(line, owner_q)
+                            .map_or((prefix.quote, &line[prefix.quote.len()..]), |after| {
+                                (&line[..line.len() - after.len()], after)
+                            });
+                    let q_cols = plinth_markdown::list_syntax::indent_columns(q_head);
+                    let tail = after_q.trim_start_matches([' ', '\t']);
+                    let raw_indent = &after_q[..after_q.len() - tail.len()];
+                    let raw_indent_cols =
+                        plinth_markdown::list_syntax::advance_columns(q_cols, raw_indent)
+                            .saturating_sub(q_cols);
+                    let delta = levels.last().map_or(0, |lvl| {
+                        lvl.new_content_col as isize - lvl.old_content_col as isize
+                    });
+                    let new_cols = (raw_indent_cols as isize + delta).max(0) as usize;
+                    let indent_str = if new_cols == raw_indent_cols {
+                        raw_indent.to_owned()
                     } else {
-                        format!("{bullet} ")
+                        " ".repeat(new_cols)
                     };
-                    let task = match marker {
-                        Some(m) if m.task && !all && m.checked => "[x] ",
-                        Some(m) if m.task && !all => "[ ] ",
-                        _ => "",
+                    (format!("{q_head}{indent_str}"), tail)
+                } else {
+                    let parsed_list = plinth_markdown::list_syntax::parse_list_line(line);
+                    let q_depth = prefix.quote.bytes().filter(|&b| b == b'>').count();
+                    let q_cols = plinth_markdown::list_syntax::indent_columns(prefix.quote);
+                    let after_quote = &line[prefix.quote.len()..];
+                    let raw_indent = if prefix.marker.is_some() {
+                        prefix.indent
+                    } else {
+                        &after_quote[..after_quote.len() - body.len()]
                     };
-                    (format!("{base}{bullet_str}{task}"), body)
+                    let raw_indent_cols =
+                        plinth_markdown::list_syntax::advance_columns(q_cols, raw_indent)
+                            .saturating_sub(q_cols);
+                    while let Some(top) = levels.last() {
+                        if top.quote_depth != q_depth || raw_indent_cols < top.old_indent_cols {
+                            levels.pop();
+                        } else {
+                            break;
+                        }
+                    }
+                    let old_content_col =
+                        parsed_list.map_or(raw_indent_cols, |pl| pl.content_col());
+                    let parent_match = levels.last().filter(|top| {
+                        top.had_marker
+                            && top.quote_depth == q_depth
+                            && raw_indent_cols > top.old_indent_cols
+                            && raw_indent_cols >= top.old_content_col
+                    });
+                    let is_child = parent_match.is_some();
+                    let (new_indent_cols, count) = if let Some(parent) = parent_match {
+                        let parent_delta =
+                            parent.new_content_col as isize - parent.old_content_col as isize;
+                        let new_cols = (raw_indent_cols as isize + parent_delta).max(0) as usize;
+                        (new_cols, 1usize)
+                    } else if let Some(top) = levels.last()
+                        && top.quote_depth == q_depth
+                    {
+                        let parent_delta = if levels.len() >= 2 {
+                            let parent = &levels[levels.len() - 2];
+                            if parent.had_marker {
+                                parent.new_content_col as isize - parent.old_content_col as isize
+                            } else {
+                                0
+                            }
+                        } else {
+                            0
+                        };
+                        let mut new_cols =
+                            (raw_indent_cols as isize + parent_delta).max(0) as usize;
+                        if new_cols >= top.new_content_col {
+                            new_cols = top.new_indent_cols;
+                        }
+                        (new_cols, top.count + 1)
+                    } else {
+                        (raw_indent_cols, 1usize)
+                    };
+
+                    let marker_width = if all {
+                        0
+                    } else {
+                        match kind {
+                            Kind::Ordered => count.to_string().len() + 2,
+                            Kind::Bullet | Kind::Task => 2,
+                            _ => 0,
+                        }
+                    };
+                    let new_content_col = new_indent_cols + marker_width;
+                    let had_marker = parsed_list.is_some();
+
+                    if is_child || levels.is_empty() {
+                        levels.push(ListLevel {
+                            quote_depth: q_depth,
+                            old_indent_cols: raw_indent_cols,
+                            old_content_col,
+                            new_indent_cols,
+                            new_content_col,
+                            count,
+                            had_marker,
+                        });
+                    } else if let Some(top) = levels.last_mut() {
+                        top.old_content_col = old_content_col;
+                        top.new_indent_cols = new_indent_cols;
+                        top.new_content_col = new_content_col;
+                        top.count = count;
+                        top.had_marker |= had_marker;
+                    }
+
+                    let indent_str = if new_indent_cols == raw_indent_cols {
+                        raw_indent.to_owned()
+                    } else {
+                        " ".repeat(new_indent_cols)
+                    };
+                    let marker_str = if all {
+                        String::new()
+                    } else {
+                        match kind {
+                            Kind::Bullet => format!("{bullet} "),
+                            Kind::Ordered => format!("{count}. "),
+                            Kind::Task => {
+                                let b = match prefix.marker.as_ref() {
+                                    Some(m) if !m.ordered() => m.bullet.to_owned(),
+                                    _ => bullet.to_string(),
+                                };
+                                let check = match prefix.marker.as_ref() {
+                                    Some(m) if m.task && m.checked => "[x] ",
+                                    _ => "[ ] ",
+                                };
+                                format!("{b} {check}")
+                            }
+                            _ => String::new(),
+                        }
+                    };
+                    (format!("{}{indent_str}{marker_str}", prefix.quote), body)
+                }
+            } else {
+                match kind {
+                    Kind::Heading(level) => {
+                        let level = if all { 0 } else { level };
+                        let marks = "#".repeat(usize::from(level));
+                        let gap = if level > 0 { " " } else { "" };
+                        (format!("{lead}{marks}{gap}"), heading(body).1)
+                    }
+                    Kind::PromoteHeading => {
+                        let (cur, content) = heading(body);
+                        let next = cur.saturating_sub(1);
+                        let marks = "#".repeat(usize::from(next));
+                        let gap = if next > 0 { " " } else { "" };
+                        (format!("{lead}{marks}{gap}"), content)
+                    }
+                    Kind::DemoteHeading => {
+                        let (cur, content) = heading(body);
+                        let next = (cur + 1).min(6);
+                        let marks = "#".repeat(usize::from(next));
+                        (format!("{lead}{marks} "), content)
+                    }
+                    Kind::Quote if all => (
+                        unquote(prefix.quote) + &line[prefix.quote.len()..lead.len()],
+                        body,
+                    ),
+                    Kind::Quote => (format!("> {lead}"), body),
+                    _ => unreachable!(),
                 }
             };
             let old_start = line.len() - rest.len();

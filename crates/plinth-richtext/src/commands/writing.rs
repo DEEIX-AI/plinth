@@ -133,17 +133,41 @@ pub fn plan_writing(
 
 fn prose_content_start(line: &str) -> usize {
     let mut start = enter::body_start(line).min(line.len());
-    let rest = &line[start..];
-    let after_hashes = rest.trim_start_matches('#');
-    let hashes = rest.len() - after_hashes.len();
-    if (1..=6).contains(&hashes) {
-        if after_hashes.starts_with([' ', '\t']) {
-            start = line.len() - after_hashes.trim_start_matches([' ', '\t']).len();
-        } else if after_hashes.is_empty() {
-            start = line.len();
+    let has_task =
+        plinth_markdown::list_syntax::parse_list_line(line).is_some_and(|p| p.task.is_some());
+    if !has_task {
+        let rest = &line[start..];
+        let lead_spaces = rest.bytes().take_while(|&b| b == b' ').count();
+        let candidate = if lead_spaces <= 3 {
+            &rest[lead_spaces..]
+        } else {
+            rest
+        };
+        let after_hashes = candidate.trim_start_matches('#');
+        let hashes = candidate.len() - after_hashes.len();
+        if (1..=6).contains(&hashes) {
+            if after_hashes.starts_with([' ', '\t']) {
+                start = line.len() - after_hashes.trim_start_matches([' ', '\t']).len();
+            } else if after_hashes.is_empty() {
+                start = line.len();
+            }
         }
     }
     start.min(line.len())
+}
+
+fn clamp_single_line_inline(text: &str, a: usize, b: usize, is_table: bool) -> Range<usize> {
+    if !is_table && a < b {
+        let content = prose_content_start(text);
+        if a < content {
+            return if b > content {
+                content..b
+            } else {
+                content..content
+            };
+        }
+    }
+    a..b
 }
 
 fn line_looks_like_non_prose(trimmed: &str) -> bool {
@@ -240,7 +264,8 @@ pub fn inline_format_segments(
         let text = line_text(rope, line);
         let a = (rope.char_to_byte(from) - start).min(text.len());
         let b = (rope.char_to_byte(to) - start).min(text.len());
-        return Some(vec![(text, a..b)]);
+        let range = clamp_single_line_inline(&text, a, b, live_leaf.is_some_and(|l| l.table));
+        return Some(vec![(text, range)]);
     }
     let segs = multiline_inline_segments(rope, selection, parsed, live_leaf)?;
     Some(
@@ -335,7 +360,13 @@ fn plan_inline_with(
         let start = rope.line_to_byte(line);
         let text = line_text(rope, line);
         let local = |c: usize| (rope.char_to_byte(c) - start).min(text.len());
-        let toggled = delim.toggle(&text, local(from)..local(to));
+        let range = clamp_single_line_inline(
+            &text,
+            local(from),
+            local(to),
+            live_leaf.is_some_and(|l| l.table),
+        );
+        let toggled = delim.toggle(&text, range);
         let first = rope.line_to_char(line);
         let chars_to = |s: &str, byte: usize| first + s[..byte].chars().count();
         let (a, b) = (
@@ -1066,5 +1097,32 @@ mod tests {
         eof_tx.apply(&mut eof_out);
         assert_eq!(eof_out.to_string(), "Hello[^1]\n\n[^1]: ");
         assert_eq!(eof_tx.after, Selection::point(eof_out.len_chars()));
+    }
+
+    #[test]
+    fn single_line_inline_format_clamps_past_block_prefixes() {
+        for (src, expected) in [
+            ("- item", "- **item**"),
+            ("- [ ] task", "- [ ] **task**"),
+            ("  ## title", "  ## **title**"),
+        ] {
+            let rope = Rope::from_str(src);
+            let sel = Selection::new(0, rope.len_chars());
+            let plan = plan_inline_format_in(&rope, sel, None, None, "**", false).unwrap();
+            let mut out = rope;
+            out.remove(plan.replace.clone());
+            out.insert(plan.replace.start, &plan.insert);
+            assert_eq!(out.to_string(), expected, "src={src:?}");
+        }
+
+        let bold_item = Rope::from_str("- **item**");
+        let full = Selection::new(0, bold_item.len_chars());
+        let segs = inline_format_segments(&bold_item, full, None, None).unwrap();
+        assert!(inline_mark_active(&segs, "**"));
+        let unbold = plan_inline_format_in(&bold_item, full, None, None, "**", false).unwrap();
+        let mut out = bold_item;
+        out.remove(unbold.replace.clone());
+        out.insert(unbold.replace.start, &unbold.insert);
+        assert_eq!(out.to_string(), "- item");
     }
 }

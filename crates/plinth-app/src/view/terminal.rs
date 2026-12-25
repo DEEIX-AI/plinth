@@ -351,7 +351,7 @@ fn draw_fold(
     let pad = 8.0;
     let w = pad * 2.0 + widths.iter().sum::<f32>() + gaps.iter().sum::<f32>();
     let pill = Rect::new(row.x, row.y + 2.0, w, row.h - 4.0);
-    frame.rect_clipped(pill, fill, RADIUS_ROW, clip);
+    frame.rect_clipped(pill, fill, p.control_radius, clip);
     let mut x = row.x + pad;
     for ((part, width), gap) in parts.iter().zip(widths).zip(gaps) {
         ui_text(frame, app, x, row, part, color, clip);
@@ -419,7 +419,7 @@ fn draw_outcome(
         tx += code_w;
     }
     if let Some(duration) = &duration {
-        ui_text(frame, app, tx + 4.0, row, duration, p.text_dim, clip);
+        ui_text(frame, app, tx + 4.0, row, duration, p.text_muted, clip);
     }
 }
 
@@ -451,7 +451,7 @@ fn draw_sticky(
     let clip = Rect::new(grid.x, band.y, grid.w, band.h);
     if app.pointer.hover == Hover::Terminal(TerminalHover::Block(BlockHit::Sticky)) {
         let hover = Rect::new(grid.x - 4.0, row.y, grid.w + 4.0, lh);
-        frame.rect_clipped(hover, p.hover_fill(), RADIUS_ROW, band);
+        frame.rect_clipped(hover, p.hover_fill(), p.control_radius, band);
     }
     if let Some(color) = band_color(p, block) {
         let bar = Rect::new(card.x + BAND_X, row.y + 2.0, MARK_W, lh - 4.0);

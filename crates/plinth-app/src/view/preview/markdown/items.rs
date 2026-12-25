@@ -433,7 +433,7 @@ fn draw_block_item(
     let mouse = ctx.mouse;
     let (left, top, area) = (st.left, st.top, st.area);
     let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
-    match item {
+    match item.unwrapped() {
         Item::Text {
             x,
             baseline,
@@ -686,7 +686,7 @@ fn draw_block_item(
                 });
             }
         }
-        Item::Spot { .. } => {}
+        Item::Spot { .. } | Item::Marker { .. } => {}
         Item::Code {
             rect,
             text,

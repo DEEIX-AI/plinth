@@ -122,24 +122,11 @@ pub(super) fn item_unit_index(
 }
 
 fn item_source_offset(item: &Item) -> Option<usize> {
-    match item {
-        Item::Text {
-            span: Some(span), ..
-        } => span.source.map(|s| s as usize),
-        Item::Check { source, .. } => Some(*source as usize),
-        Item::Spot {
-            at: (_, source), ..
-        } => Some(*source as usize),
-        Item::Image {
-            at: Some((_, source)),
-            ..
-        } => Some(*source as usize),
-        _ => None,
-    }
+    item.source_offset()
 }
 
 fn item_local_center_y(item: &Item) -> Option<f32> {
-    match item {
+    match item.unwrapped() {
         Item::Text { baseline, size, .. } => Some(baseline - size * 0.36),
         Item::Fill { rect, .. }
         | Item::Corners { rect, .. }
@@ -177,6 +164,7 @@ fn item_local_center_y(item: &Item) -> Option<f32> {
             }
             min_y.is_finite().then_some((min_y + max_y) * 0.5)
         }
+        Item::Marker { inner, .. } => item_local_center_y(inner),
     }
 }
 
@@ -462,7 +450,7 @@ pub(super) fn prepare(
     let line_height = app.markdown_line_height();
     let body_metrics = frame.metrics(FontKind::Body, base);
     let fallback_offset = base * 0.7;
-    let list_indent = base * app.theme_variant().style.list_indent.unwrap_or(1.5);
+    let list_indent = plinth_typeset::base_list_indent(base, &app.theme_variant().style);
     let eff_gap = base
         * app
             .theme_variant()
@@ -635,7 +623,14 @@ pub(super) fn prepare(
         state.drag.as_ref(),
         &state.hits,
         section_visual,
-        (doc_id, doc_rev, body_left, body_w, animate),
+        crate::app::preview::markdown::block_drag_fx::DragStepGeom {
+            doc_id,
+            revision: doc_rev,
+            body_left,
+            body_w,
+            list_indent,
+            animate,
+        },
     );
     let dragging_now = state.drag.as_ref().is_some_and(|d| d.dragging);
     if state.handle_hover_ready() {
@@ -763,7 +758,7 @@ fn compute_unit_box(
     let first_top_center = || -> f32 {
         items
             .iter()
-            .find_map(|item| match item {
+            .find_map(|item| match item.unwrapped() {
                 Item::Text { baseline, size, .. } => Some(block_top + baseline - size * 0.36),
                 Item::Check { rect, .. } => Some(block_top + rect.y + rect.h * 0.5),
                 _ => None,
@@ -799,7 +794,7 @@ fn compute_unit_box(
             if src >= rel_end {
                 break;
             }
-            let (top, bottom, center) = match item {
+            let (top, bottom, center) = match item.unwrapped() {
                 Item::Text {
                     baseline,
                     font,
@@ -818,11 +813,17 @@ fn compute_unit_box(
                     let c = block_top + baseline - size * 0.36;
                     (t, b, c)
                 }
-                Item::Check { rect, .. } => (
-                    block_top + rect.y - 2.0,
-                    block_top + rect.bottom() + 2.0,
-                    block_top + rect.y + rect.h * 0.5,
-                ),
+                Item::Check { rect, .. }
+                | Item::Fill { rect, .. }
+                | Item::Path { rect, .. }
+                | Item::Polygon { rect, .. } => {
+                    let center = block_top + rect.y + rect.h * 0.5;
+                    let half = ((base * line_height)
+                        .max(body_metrics.ascent + body_metrics.descent)
+                        * 0.5)
+                        .max(rect.h * 0.5 + 2.0);
+                    (center - half, center + half, center)
+                }
                 Item::Spot { rect, .. } | Item::Image { rect, .. } => (
                     block_top + rect.y,
                     block_top + rect.bottom(),
@@ -1237,6 +1238,7 @@ fn draw_floating_drag_card(
                     checkbox: Some(p.checkbox_paint()),
                 };
                 for item in block.items() {
+                    let item = item.unwrapped();
                     if let Item::RemoteImage { rect, state, alt } = item {
                         let r = Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
                         super::remote_image::draw(frame, p, r, content_clip, state, alt, false);
@@ -1296,6 +1298,7 @@ fn draw_floating_drag_card(
                     if !belongs {
                         continue;
                     }
+                    let item = item.unwrapped();
                     if let Item::RemoteImage { rect, state, alt } = item {
                         let r = Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
                         super::remote_image::draw(frame, p, r, content_clip, state, alt, false);

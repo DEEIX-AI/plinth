@@ -209,6 +209,7 @@ impl Item {
             | Item::Table { rect, .. }
             | Item::Path { rect, .. }
             | Item::Polygon { rect, .. } => (rect.y, rect.bottom()),
+            Item::Marker { inner, .. } => inner.span_y(),
         }
     }
 
@@ -231,6 +232,7 @@ impl Item {
             | Item::Table { rect, .. }
             | Item::Path { rect, .. }
             | Item::Polygon { rect, .. } => (rect.x, rect.right()),
+            Item::Marker { inner, .. } => inner.span_x(),
         }
     }
 
@@ -255,12 +257,16 @@ impl Item {
             Item::Check { source, .. } => {
                 *source = shift(*source);
             }
+            Item::Marker { source, inner } => {
+                *source = shift(*source);
+                inner.shift_source(delta);
+            }
             _ => {}
         }
     }
 
     /// 原位平移该绘制项的纵坐标 `dy`、字符序号 `dc` 与原文偏移 `ds`（用于超大块局部原位修补）。
-    pub(crate) fn shift_in_place(&mut self, dy: f32, dc: isize, ds: isize, shift_check: bool) {
+    pub(crate) fn shift_in_place(&mut self, dy: f32, dc: isize, ds: isize) {
         let shift_src = |s: u32| u32::try_from((s as isize + ds).max(0)).unwrap_or(u32::MAX);
         match self {
             Item::Text { baseline, span, .. } => {
@@ -307,9 +313,15 @@ impl Item {
             }
             Item::Check { rect, source, .. } => {
                 rect.y += dy;
-                if shift_check && ds != 0 {
+                if ds != 0 {
                     *source = shift_src(*source);
                 }
+            }
+            Item::Marker { source, inner } => {
+                if ds != 0 {
+                    *source = shift_src(*source);
+                }
+                inner.shift_in_place(dy, dc, ds);
             }
             Item::Path { rect, strokes, .. } => {
                 rect.y += dy;
@@ -351,6 +363,7 @@ impl Item {
                 rect.x += dx;
                 *points = points.iter().map(|&(x, y)| (x + dx, y)).collect();
             }
+            Item::Marker { inner, .. } => inner.shift_x(dx),
         }
     }
 
@@ -452,6 +465,10 @@ impl Item {
                 rect: rect(r),
                 checked: *checked,
                 source: *source,
+            },
+            Item::Marker { source, inner } => Item::Marker {
+                source: *source,
+                inner: Box::new(inner.moved(dx, dy, dc)),
             },
             Item::Table {
                 rect: r,
@@ -1294,7 +1311,7 @@ impl Cx<'_, '_> {
                     allow_first_line_indent: false,
                     ..env
                 };
-                let indent = base * self.style.list_indent.unwrap_or(1.5);
+                let indent = base_list_indent(base, self.style);
                 // 正文里的编号链到这里（见 `plinth_markdown` 的脚注引用）。
                 out.anchors.push((format!("fn-{label}"), y));
                 let rtl = self.text_direction == TextDirection::Rtl;
@@ -1451,7 +1468,7 @@ impl Cx<'_, '_> {
 
     /// 计算列表内容缩进；有序列表会为最大序号预留足够宽度，避免零填充或等宽序号被左裁剪。
     pub(crate) fn list_indent(&mut self, start: Option<u64>, len: usize) -> f32 {
-        let base_indent = self.base * self.style.list_indent.unwrap_or(1.5);
+        let base_indent = base_list_indent(self.base, self.style);
         let Some(first) = start else {
             return base_indent;
         };
@@ -1465,6 +1482,124 @@ impl Cx<'_, '_> {
         let size = self.base * self.style.list_ordered_scale;
         let width = self.fonts.measure(font, size, &marker);
         base_indent.max(width + self.base * 0.45)
+    }
+
+    pub(crate) fn layout_list_item(
+        &mut self,
+        item: &ListItem,
+        index: usize,
+        start: Option<u64>,
+        geom: ListItemGeometry,
+        env: Env,
+        out: &mut Out,
+    ) -> ListItemLayout {
+        let inner = Env {
+            depth: env.depth + 1,
+            strike: false,
+            allow_first_line_indent: false,
+            in_list: true,
+            ..env
+        };
+        let was_done = self.raw.as_ref().is_some_and(|r| r.done);
+        // 记号之后没有空格的空项：记号按文字排在列表的左边缘，不画圆点和序号。
+        let (item_x, item_room) = if item.bare {
+            (geom.x, geom.width)
+        } else {
+            (geom.content_x, geom.room)
+        };
+        let flow = self.list_item_blocks(
+            &item.blocks,
+            item.task == Some(true),
+            item_x,
+            geom.top,
+            item_room,
+            inner,
+            out,
+        );
+        let now_done = self.raw.as_ref().is_some_and(|r| r.done);
+        let consumed_live = !was_done && now_done;
+        let raw_shows_marker = consumed_live
+            && item.task.is_none()
+            && self.raw.as_ref().is_some_and(|raw| {
+                block::raw_shows_list_marker(raw, &item.blocks, start.is_some())
+            });
+        let marker_shift = if was_done {
+            self.raw.as_ref().map_or(0, |r| r.source_delta)
+        } else {
+            0
+        };
+        let shift_u32 = |raw_offset: usize| {
+            u32::try_from((raw_offset as isize + marker_shift).max(0)).unwrap_or(u32::MAX)
+        };
+        let item_source = item
+            .meta
+            .as_ref()
+            .map(|m| m.range.start)
+            .or_else(|| block::first_block_source(&item.blocks))
+            .map(shift_u32);
+        let baseline = flow.marker_baseline();
+        match (item.task, start) {
+            _ if item.bare || raw_shows_marker => {}
+            (Some(checked), _) => {
+                let rect = self.checkbox_rect(geom.marker_edge, geom.rtl, geom.top, baseline);
+                out.items.push(Item::Check {
+                    rect,
+                    checked,
+                    source: shift_u32(item.task_source),
+                });
+            }
+            (None, Some(start)) => {
+                let marker = self.ordered_marker_item(
+                    start + index as u64,
+                    geom.marker_edge,
+                    geom.rtl,
+                    geom.top,
+                    baseline,
+                    env.color,
+                );
+                out.items.push(match item_source {
+                    Some(source) => Item::Marker {
+                        source,
+                        inner: Box::new(marker),
+                    },
+                    None => marker,
+                });
+            }
+            (None, None) => {
+                let marker_start = out.items.len();
+                self.bullet(
+                    geom.marker_edge,
+                    geom.rtl,
+                    geom.top,
+                    baseline,
+                    env,
+                    &mut out.items,
+                );
+                if let Some(source) = item_source {
+                    for slot in &mut out.items[marker_start..] {
+                        let inner = std::mem::replace(
+                            slot,
+                            Item::Fill {
+                                rect: Rect::default(),
+                                color: env.color,
+                                radius: 0.0,
+                            },
+                        );
+                        *slot = Item::Marker {
+                            source,
+                            inner: Box::new(inner),
+                        };
+                    }
+                }
+            }
+        }
+        // 空的一项也占一行。
+        let height = self.item_height(item, flow.height);
+        ListItemLayout {
+            flow,
+            height,
+            consumed_live,
+        }
     }
 
     #[allow(
@@ -1488,13 +1623,6 @@ impl Cx<'_, '_> {
         let content_x = if rtl { x } else { x + indent };
         let marker_edge = if rtl { x + width - indent } else { content_x };
         let room = (width - indent).max(1.0);
-        let inner = Env {
-            depth: env.depth + 1,
-            strike: false,
-            allow_first_line_indent: false,
-            in_list: true,
-            ..env
-        };
         let record = env.depth == 0
             && x == 0.0
             && y == 0.0
@@ -1517,62 +1645,30 @@ impl Cx<'_, '_> {
             let item_start = out.items.len() as u32;
             let tb_start = self.text.len();
             let ch_start = self.chars;
-            let was_done = self.raw.as_ref().is_some_and(|r| r.done);
-            // 记号之后没有空格的空项：记号按文字排在列表的左边缘，不画圆点和序号。
-            let (item_x, item_room) = if item.bare {
-                (x, width)
-            } else {
-                (content_x, room)
-            };
-            let flow = self.list_item_blocks(
-                &item.blocks,
-                item.task == Some(true),
-                item_x,
-                top,
-                item_room,
-                inner,
+            let laid = self.layout_list_item(
+                item,
+                i,
+                start,
+                ListItemGeometry {
+                    x,
+                    content_x,
+                    marker_edge,
+                    width,
+                    room,
+                    top,
+                    rtl,
+                },
+                env,
                 out,
             );
-            let now_done = self.raw.as_ref().is_some_and(|r| r.done);
-            let raw_shows_marker = !was_done
-                && now_done
-                && item.task.is_none()
-                && self.raw.as_ref().is_some_and(|raw| {
-                    block::raw_shows_list_marker(raw, &item.blocks, start.is_some())
-                });
-            if !was_done && now_done {
+            if laid.consumed_live {
                 live_item = Some(i);
             }
             if first_baseline.is_none() {
-                first_baseline = flow.first_baseline;
-                first_marker_baseline = flow.first_marker_baseline;
+                first_baseline = laid.flow.first_baseline;
+                first_marker_baseline = laid.flow.first_marker_baseline;
             }
-            let baseline = flow.marker_baseline();
-            match (item.task, start) {
-                _ if item.bare || raw_shows_marker => {}
-                (Some(checked), _) => {
-                    let rect = self.checkbox_rect(marker_edge, rtl, top, baseline);
-                    out.items.push(Item::Check {
-                        rect,
-                        checked,
-                        source: u32::try_from(item.task_source).unwrap_or(u32::MAX),
-                    });
-                }
-                (None, Some(start)) => {
-                    out.items.push(self.ordered_marker_item(
-                        start + i as u64,
-                        marker_edge,
-                        rtl,
-                        top,
-                        baseline,
-                        env.color,
-                    ));
-                }
-                (None, None) => self.bullet(marker_edge, rtl, top, baseline, env, &mut out.items),
-            }
-            // 空的一项也占一行。
-            let item_h = self.item_height(item, flow.height);
-            top += item_h;
+            top += laid.height;
             if record {
                 let fallback_src = entries
                     .last()
@@ -1582,7 +1678,7 @@ impl Cx<'_, '_> {
                     text_bytes: tb_start..self.text.len(),
                     chars: ch_start..self.chars,
                     top: item_top,
-                    height: item_h,
+                    height: laid.height,
                     source_start: block::first_block_source(&item.blocks).unwrap_or(fallback_src),
                     content_hash: block::list_item_content_hash(item),
                 });
@@ -1788,6 +1884,31 @@ impl Cx<'_, '_> {
         self.chars += 1;
         gap + (top - base_top) + line_h
     }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ListItemGeometry {
+    pub(crate) x: f32,
+    pub(crate) content_x: f32,
+    pub(crate) marker_edge: f32,
+    pub(crate) width: f32,
+    pub(crate) room: f32,
+    pub(crate) top: f32,
+    pub(crate) rtl: bool,
+}
+
+pub(crate) struct ListItemLayout {
+    pub(crate) flow: Flow,
+    pub(crate) height: f32,
+    pub(crate) consumed_live: bool,
+}
+
+/// 默认列表缩进倍数（em），与主题未配置 `list_indent` 时一致。
+pub const DEFAULT_LIST_INDENT: f32 = 1.5;
+
+/// 计算标准列表缩进（逻辑像素），供排版器与预览交互层共用。
+pub fn base_list_indent(base: f32, style: &plinth_theme::TypesetStyle) -> f32 {
+    base * style.list_indent.unwrap_or(DEFAULT_LIST_INDENT)
 }
 
 /// Vertical rhythm shared by prose, editable blank lines and empty lists.

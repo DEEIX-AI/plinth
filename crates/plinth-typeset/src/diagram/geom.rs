@@ -21,7 +21,7 @@ pub(super) fn bounds(items: &mut [Item], w: f32, h: f32) -> (f32, f32) {
 pub(super) fn bounds_shift(items: &mut [Item], w: f32, h: f32) -> (f32, f32, f32, f32) {
     let (mut x0, mut y0, mut x1, mut y1) = (0f32, 0f32, w, h);
     for item in items.iter() {
-        let r = match item {
+        let r = match item.unwrapped() {
             Item::Fill { rect, .. }
             | Item::Path { rect, .. }
             | Item::Polygon { rect, .. }

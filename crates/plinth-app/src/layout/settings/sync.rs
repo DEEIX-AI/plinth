@@ -8,14 +8,16 @@ use plinth_render::Rect;
 use super::SETTINGS_ROW;
 use crate::theme::SETTINGS_INSET;
 
+use plinth_cpui::space;
+
 const ICON_SIZE: f32 = 32.0;
-const ICON_GAP: f32 = 12.0;
+const ICON_GAP: f32 = space::LG;
 const INFO_HEIGHT: f32 = 38.0;
-const ROW_PADDING: f32 = 12.0;
+const ROW_PADDING: f32 = space::LG;
 const ACTION_BUTTON_SIZE: f32 = 28.0;
-const ACTION_GAP: f32 = 4.0;
+const ACTION_GAP: f32 = space::XS;
 const MIN_INFO_WIDTH: f32 = 148.0;
-const SYNC_CARD_BOTTOM_GAP: f32 = 16.0;
+const SYNC_CARD_BOTTOM_GAP: f32 = space::XL;
 
 /// 「我的工作区」列表的一条目录数据。
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -25,6 +25,14 @@ pub(crate) fn source_candidates(
     (start..end).chain(ordered..ranges.len())
 }
 
+/// 将字节区间夹紧到 `rope` 长度并向下对齐到 UTF-8 字符边界，避免过期解析区间导致切片 panic。
+pub(crate) fn snap_byte_range(rope: &Rope, range: Range<usize>) -> Range<usize> {
+    let len = rope.len_bytes();
+    let end = rope.char_to_byte(rope.byte_to_char(range.end.min(len)));
+    let start = rope.char_to_byte(rope.byte_to_char(range.start.min(end)));
+    start..end
+}
+
 /// 可编辑的预览中显示原文的块的缓存键；各字段均不变时沿用上一次的排版。
 pub type LiveKey = (usize, Range<usize>, u64, Option<usize>, String);
 
@@ -691,7 +699,7 @@ pub fn leaf_at_or_before(parsed: &Markdown, source: usize) -> Option<&LeafRange>
 /// 查找已解析围栏代码块或公式块的边界；较短或后跟代码的围栏行视为内容。
 pub fn fenced_lines(rope: &Rope, range: Range<usize>) -> Option<Fenced> {
     let len = rope.len_bytes();
-    let start = range.start.min(len);
+    let start = rope.char_to_byte(rope.byte_to_char(range.start.min(len)));
     let first = rope.byte_to_line(start);
     let opening = rope.byte_slice(start..rope.line_to_byte(first + 1));
     let opening = Cow::<str>::from(opening);

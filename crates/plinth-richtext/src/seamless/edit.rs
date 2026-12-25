@@ -128,8 +128,22 @@ pub fn plan_backspace(
     let raw_rel = from_byte - leaf_start;
     let rel = analysis.snap_visible_byte(&leaf_text, raw_rel, false);
 
-    // 1. 光标位于块级前缀之后（如 `## |标题`、`> |引用`、`- |列表`）：删去块级前缀降为普通正文。
+    // 1. 光标位于块级前缀之后（如 `## |标题`、`> |引用`）：删去块级前缀降为普通正文。
+    //    列表前缀与引用统一交由 `commands::plan_backspace` 逐层处理；
+    //    仅当光标实际位于前缀末尾（raw_rel == rel）时委派，避免误删跨行边界。
     if let Some(prefix) = analysis.block_prefix_ending_at(rel) {
+        let line_start = leaf_text[..prefix.start].rfind('\n').map_or(0, |n| n + 1);
+        let before_caret = &leaf_text[line_start..prefix.end];
+        if raw_rel == rel {
+            if plinth_markdown::enter::list_prefix(before_caret).is_some() {
+                return None;
+            }
+            let (q_len, _) = plinth_markdown::enter::margins(before_caret);
+            let q_depth = before_caret[..q_len].bytes().filter(|&b| b == b'>').count();
+            if q_depth >= 1 {
+                return None;
+            }
+        }
         let abs_start = leaf_start + prefix.start;
         let abs_end = leaf_start + prefix.end;
         let char_start = rope.byte_to_char(abs_start);
@@ -439,13 +453,12 @@ pub fn plan_math_edit(
 }
 
 fn slice_leaf(rope: &Rope, leaf: &LiveLeaf) -> Option<(usize, usize, String)> {
-    let end = leaf.leaf.end.min(rope.len_bytes());
-    let start = leaf.leaf.start.min(end);
-    if start >= end {
+    let range = crate::mapping::snap_byte_range(rope, leaf.leaf.clone());
+    if range.start >= range.end {
         return None;
     }
-    let text = rope.byte_slice(start..end).to_string();
-    Some((start, end, text))
+    let text = rope.byte_slice(range.clone()).to_string();
+    Some((range.start, range.end, text))
 }
 
 fn expand_empty_wrappers(

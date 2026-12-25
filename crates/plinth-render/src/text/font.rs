@@ -485,6 +485,12 @@ impl Fonts {
         }
     }
 
+    /// Returns whether the loaded font in `slot` exposes `calt`, `liga`, or `clig` in `GSUB`.
+    #[inline]
+    pub(crate) fn slot_has_ligatures(&self, slot: u16) -> bool {
+        self.face(slot).is_some_and(Face::has_ligatures)
+    }
+
     /// 槽位 `slot` 是否是彩色 emoji 字体的槽位。
     pub(crate) fn is_emoji_slot(&self, slot: u16) -> bool {
         slot == self.emoji

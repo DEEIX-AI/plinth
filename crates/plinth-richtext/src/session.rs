@@ -799,7 +799,7 @@ pub fn visible_position(
                         | SourceBlockKind::Html
                 ) && (target.rel_range.end == u32::MAX || leaf.leaf.contains(&start))
             }) || rope
-                .byte_slice(leaf.leaf.clone())
+                .byte_slice(crate::mapping::snap_byte_range(rope, leaf.leaf.clone()))
                 .chars()
                 .find(|c| !c.is_whitespace())
                 == Some('<'))

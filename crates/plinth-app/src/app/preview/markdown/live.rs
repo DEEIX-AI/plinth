@@ -326,6 +326,9 @@ impl App {
                     self.request_redraw();
                     return true;
                 }
+                Some(BlockSelectionKeyAction::ShiftBlocks) => {
+                    return self.shift_block_selection(self.pointer.modifiers.shift_key());
+                }
                 Some(BlockSelectionKeyAction::ClearAndPassThrough) => {
                     self.clear_block_selection_overlay();
                     return false;
