@@ -176,6 +176,7 @@ preview-tool-highlight = 高亮
 preview-tool-link = 链接
 
 preview-mermaid-unsupported = 无法绘制这张 Mermaid 图
+preview-mermaid-stale-notice = 上次有效预览，当前修改尚未显示
 
 
 ## Obsidian Bases（.base 数据库）

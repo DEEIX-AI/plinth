@@ -230,6 +230,18 @@ impl Laid {
         self.blocks.iter().map(|(_, b)| b.text()).collect()
     }
 
+    /// 返回指向 `url` 的链接所在的顶层块序号，以及它在内容坐标中的上边缘和高度（逻辑像素）。
+    pub fn link_box(&self, url: &str) -> Option<(usize, f32, f32)> {
+        self.blocks
+            .iter()
+            .zip(&self.tops)
+            .enumerate()
+            .find_map(|(i, ((_, block), top))| {
+                let (y, h) = block.link_box(url)?;
+                Some((i, top + y, h))
+            })
+    }
+
     /// 规范化（已做百分号解码并转小写）后的锚点 `anchor` 的范围：上边缘和高度。
     ///
     /// 以 `fnref-` 开头的锚点指向引用脚注的编号；脚注是整条脚注，标题是标题所在的块。

@@ -279,23 +279,25 @@ impl Laid {
                 .as_ref()
                 .filter(|r| r.0 == i && !(i == 0 && properties.is_some()));
             let drawer_i = if !(i == 0 && properties.is_some())
-                && let Some((dr, kind, layout)) = &source_drawer
+                && let Some(active) = &source_drawer
                 && let Some(br) = ranges.get(i)
                 && let Some(rope) = rope
-                && dr.start >= br.start
-                && dr.end <= br.end
+                && active.range.start >= br.start
+                && active.range.end <= br.end
                 && br.start < br.end
                 && br.end <= rope.len_bytes()
             {
                 let s = rope.char_to_byte(rope.byte_to_char(br.start));
                 let e = rope.char_to_byte(rope.byte_to_char(br.end));
-                (s < e && dr.start >= s && dr.end <= e).then(|| {
+                (s < e && active.range.start >= s && active.range.end <= e).then(|| {
                     let text: Arc<str> = rope.byte_slice(s..e).to_string().into();
                     plinth_typeset::SourceDrawerInput {
                         block_text: text,
-                        rel_range: (dr.start - s)..(dr.end - s),
-                        kind: *kind,
-                        layout: *layout,
+                        rel_range: (active.range.start - s)..(active.range.end - s),
+                        kind: active.kind,
+                        layout: active.layout,
+                        mermaid_toggle_id: active.mermaid_toggle_id,
+                        fallback_mermaid: active.fallback_mermaid.clone(),
                         parse_options: parsed.parse_options,
                     }
                 })
@@ -319,6 +321,8 @@ impl Laid {
                         &d.rel_range,
                         d.kind,
                         d.layout,
+                        d.mermaid_toggle_id,
+                        d.fallback_mermaid.as_deref(),
                         &*d.block_text,
                     )
                         .hash(h);

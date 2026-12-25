@@ -63,6 +63,7 @@ pub(super) fn collect_source_targets(
                     drawer_open: false,
                     text: std::sync::Arc::from(""),
                     image: None,
+                    toggle_id: None,
                 });
             }
         }
@@ -123,6 +124,7 @@ pub(super) fn collect_source_targets(
                 drawer_open: st.drawer_open,
                 text: std::sync::Arc::clone(&st.text),
                 image,
+                toggle_id: st.toggle_id,
             });
         }
     }
@@ -151,6 +153,7 @@ pub(super) fn collect_source_targets(
             drawer_open: false,
             text: std::sync::Arc::from(""),
             image: Some(img),
+            toggle_id: None,
         });
     }
 
@@ -222,6 +225,7 @@ pub(super) fn collect_source_targets(
                 drawer_open: false,
                 text: std::sync::Arc::from(text),
                 image: None,
+                toggle_id: None,
             });
         }
     }

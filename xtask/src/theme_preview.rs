@@ -187,6 +187,7 @@ fn render(
             table_widths: None,
             toggles: HashMap::new(),
             base_embeds: None,
+            mermaid_toggle_override: None,
         };
         let mut prior: Option<f32> = None;
         for block in &markdown.blocks {

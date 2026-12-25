@@ -636,6 +636,7 @@ pub(in crate::view) fn with_isolated_typesetter<R>(
         table_widths: None,
         base_embeds: None,
         toggles: HashMap::new(),
+        mermaid_toggle_override: None,
     };
     let env = Env {
         color: cx.colors.text,

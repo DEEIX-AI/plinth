@@ -124,7 +124,7 @@ fn with_layout_input<R>(
     };
     let token = |kind| p.token(kind);
     let token_style = |kind| p.token_style(kind);
-    let source_drawer = app.active_source_drawer_input();
+    let source_drawer = app.prepare_source_drawer_for_layout();
     let rope = app.editor.active().and_then(|d| d.text().rope());
     let md = &mut app.preview.markdown;
     let input = LayoutInput {
@@ -215,23 +215,14 @@ pub(super) fn resolve_layout(
     // 记录重排之前各块的绘制位置，重排后各块从该位置滑动到新位置（见 `BlockMotion`）。
     let mut before = None;
     // 很长的文档只保留这个范围内的块的排版结果：视口前后各两屏，以及光标、选区所在的块前后。
-    let near = compute_near(app, area, pad, live.as_ref(), block_selected);
-    let table_widths_rev = app.preview.markdown.table_widths_rev;
-    let hidden_blocks_rev = app.preview.markdown.folded_headings_rev;
-    let widgets_hash = app
-        .preview
-        .markdown
-        .session
-        .decorations
-        .block_widget_fingerprint();
-    let frame_match = FrameMatch {
-        key,
-        source,
-        live_key: live_key.as_ref(),
-        widgets_hash,
-        table_widths_rev,
-        hidden_blocks_rev,
-    };
+    let mut near = compute_near(app, area, pad, live.as_ref(), block_selected);
+    let old_toggle = prepare_toggle_anchor(
+        app.preview.markdown.session.layout.as_ref(),
+        toggled.as_deref(),
+        &mut near,
+        area.h,
+    );
+    let frame_match = build_frame_match(app, key, source, live_key.as_ref());
     let mut laid = time_layout(|| match app.preview.markdown.session.layout.take() {
         Some(laid)
             if laid_matches_frame(&laid, frame_match, &near, area.h)
@@ -262,7 +253,7 @@ pub(super) fn resolve_layout(
                     style: &style,
                     preedit: &preedit,
                     base_embeds_rev,
-                    hidden_blocks_rev,
+                    hidden_blocks_rev: frame_match.hidden_blocks_rev,
                 }
                 .args(properties, base_resolver.as_ref(), &[]),
                 |input| laid.refresh_near(input, frame, parsed, live.as_ref(), near),
@@ -321,7 +312,7 @@ pub(super) fn resolve_layout(
                 style: &style,
                 preedit: &preedit,
                 base_embeds_rev,
-                hidden_blocks_rev,
+                hidden_blocks_rev: frame_match.hidden_blocks_rev,
             };
             let mut old = old;
             let patch_eligible = before.is_none()
@@ -437,14 +428,16 @@ pub(super) fn resolve_layout(
             }
         }
     });
-    if should_clear_source_drawer(app, &laid) {
-        app.preview.markdown.source_drawer = None;
-    }
+    app.sync_source_drawer_after_layout(&laid);
     time_layout(|| {
         laid.place(left, pad, app.live_upstream());
         laid.set_viewport((area.x + pad_x) - left, (area.right() - pad_x) - left);
     });
     app.preview.markdown.height = compute_height_with_overscroll(app, &laid, area.h, pad);
+    if app.maybe_anchor_collapsed_diagram_scroll(&laid, toggled.as_deref(), old_toggle, prev_scroll)
+    {
+        (still, before) = (None, None);
+    }
     LayoutOutcome {
         laid,
         still,
@@ -618,21 +611,37 @@ fn snapshot_before_relayout(
         })
 }
 
-fn should_clear_source_drawer(app: &App, laid: &Laid) -> bool {
-    let is_checked = app
-        .editor
-        .active()
-        .is_some_and(|doc| app.preview.markdown.is_checked(doc));
-    is_checked
-        && app
+fn build_frame_match<'a>(
+    app: &App,
+    key: Key,
+    source: usize,
+    live_key: Option<&'a plinth_richtext::LayoutLiveKey>,
+) -> FrameMatch<'a> {
+    FrameMatch {
+        key,
+        source,
+        live_key,
+        widgets_hash: app
             .preview
             .markdown
-            .source_drawer
-            .as_ref()
-            .is_some_and(|d| Some(d.doc) == app.editor.active().map(|doc| doc.id))
-        && !laid
-            .iter_blocks()
-            .any(|(_, _, b)| b.source_targets().iter().any(|t| t.drawer_open))
+            .session
+            .decorations
+            .block_widget_fingerprint(),
+        table_widths_rev: app.preview.markdown.table_widths_rev,
+        hidden_blocks_rev: app.preview.markdown.folded_headings_rev,
+    }
+}
+
+fn prepare_toggle_anchor(
+    old: Option<&Laid>,
+    toggled: Option<&str>,
+    near: &mut Near,
+    area_h: f32,
+) -> Option<(f32, f32)> {
+    let (old, url) = old.zip(toggled)?;
+    let (block_idx, old_y, old_h) = old.link_box(url)?;
+    near.rows.0 = near.rows.0.min(old.top(block_idx) - area_h);
+    Some((old_y, old_h))
 }
 
 fn markdown_scroll_top(app: &App) -> f32 {

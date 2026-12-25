@@ -399,6 +399,63 @@ impl App {
         }
     }
 
+    /// 若本次切换收起了位于视口上方的折叠图按钮，立即回退滚动偏移并返回 `true`。
+    pub(crate) fn maybe_anchor_collapsed_diagram_scroll(
+        &mut self,
+        laid: &super::laid::Laid,
+        toggled: Option<&str>,
+        old_toggle: Option<(f32, f32)>,
+        prev_scroll: f32,
+    ) -> bool {
+        let Some((url, (old_y, old_h))) = toggled.zip(old_toggle) else {
+            return false;
+        };
+        let Some((_, new_y, new_h)) = laid.link_box(url) else {
+            return false;
+        };
+        let dy = (new_y + new_h * 0.5) - (old_y + old_h * 0.5);
+        if dy >= -0.5 {
+            return false;
+        }
+        self.anchor_collapsed_diagram_scroll(laid, (prev_scroll + dy).max(0.0));
+        self.preview.markdown.motion = None;
+        true
+    }
+
+    /// 收起很高的折叠图后立即把滚动位置回退到对应偏移，让触发按钮和下一节停在原处。
+    pub(crate) fn anchor_collapsed_diagram_scroll(
+        &mut self,
+        laid: &super::laid::Laid,
+        target_y: f32,
+    ) {
+        self.settle_glide_of(ScrollTarget::Markdown);
+        let before = self.preview.markdown.scroll();
+        self.preview.markdown.scroll_to(target_y);
+        if (self.preview.markdown.scroll() - before).abs() > 0.01 {
+            self.preview.markdown.code_hover = None;
+            self.preview.markdown.source_hover = None;
+            self.preview.markdown.image_hover = None;
+            self.preview.markdown.link_hover = None;
+            self.preview.markdown.table_hover = None;
+            self.preview.markdown.blocks.hover_unit = None;
+            self.preview.markdown.blocks.hover_on_handle = false;
+            self.preview.markdown.blocks.hover_since = None;
+            self.preview.markdown.blocks.hover_shown = false;
+            self.preview.markdown.hover_heading_fold = None;
+            self.preview.markdown.hover_heading_row = None;
+        }
+        if self.markdown_shown_area() != Some(self.layout.split) {
+            return;
+        }
+        let max = self.max_scroll_line();
+        let y = self.preview.markdown.scroll();
+        if let Some(doc) = self.editor.active_mut() {
+            let line = laid.line_of_y(y, doc.text().line_count());
+            set_scroll_line(doc, text_row(doc, line).clamp(0.0, max.max(0.0)));
+            self.preview.markdown.synced = Some((doc.id, doc.scroll_line, laid.height()));
+        }
+    }
+
     /// 将预览滚动到 `y`；分栏时左侧的文字随之滚动到对应位置。
     pub(crate) fn scroll_markdown_to(&mut self, y: f32) {
         let before = self.preview.markdown.scroll();
