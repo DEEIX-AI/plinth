@@ -57,10 +57,12 @@ fn notebook_defaults_to_new_tab_and_restores_it_on_last_doc_close() {
     assert!(app.new_tab_shown());
     assert_eq!(app.editor.documents.len(), 2);
     assert!(app.editor.document(doc).is_some());
+    app.pointer.last_click = None;
     click(&mut app, blank);
     assert_eq!(app.editor.documents.len(), 2);
     app.activate_tab(0);
     paint(&mut app);
+    app.pointer.last_click = None;
     click(&mut app, blank);
     assert!(app.new_tab_shown());
     assert_eq!(app.editor.documents.len(), 2);

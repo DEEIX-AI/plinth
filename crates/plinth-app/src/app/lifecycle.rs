@@ -272,6 +272,9 @@ pub(crate) struct AppLink {
     /// 辅助功能变化时通知本窗口刷新（含独立设置窗口）。
     #[cfg(target_os = "macos")]
     display_options: Option<crate::macos::WindowObserver>,
+    /// 内容视图的原生 `NSDraggingDestination` 注册守卫。
+    #[cfg(target_os = "macos")]
+    pub(crate) drag_target: Option<crate::macos::DragTarget>,
     /// 本窗口在进程内的编号；测试中单独创建的 `App` 为 `None`。
     pub(crate) key: Option<crate::plinth::WindowKey>,
     /// 各窗口共用的状态：其他窗口打开的内容、剪切的文件，以及请求应用层执行的操作。

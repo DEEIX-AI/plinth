@@ -191,6 +191,8 @@ pub struct Hits {
     pub(crate) extensions_parts: plinth_cpui::HitMap<crate::layout::SettingsPart>,
     /// Current-frame interactive parts recorded by declarative settings views and widgets.
     pub(crate) settings_parts: plinth_cpui::HitMap<crate::layout::SettingsPart>,
+    /// 当前帧拖放覆盖层悬浮选项条与胶囊的命中表。
+    pub(crate) drop_options: plinth_cpui::HitMap<crate::app::workspace::drop_plan::DropOverlayHit>,
 }
 
 impl Hits {
@@ -289,6 +291,7 @@ impl Hits {
             keys_parts,
             extensions_parts,
             settings_parts,
+            drop_options,
         } = self;
         start.clear();
         *suggest_token = None;
@@ -335,6 +338,7 @@ impl Hits {
         keys_parts.clear();
         extensions_parts.clear();
         settings_parts.clear();
+        drop_options.clear();
     }
 }
 

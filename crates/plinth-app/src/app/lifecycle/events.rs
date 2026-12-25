@@ -176,6 +176,9 @@ impl ApplicationHandler<UserEvent> for App {
                         let _ = proxy.send_event(ShellEvent::AccessibilityDisplayChanged.into());
                     })
                 });
+                if !settings {
+                    self.install_macos_drag_target(&window);
+                }
                 self.window.reduce_transparency = crate::macos::reduce_transparency();
                 self.window.vibrancy = Default::default();
             }
@@ -413,7 +416,7 @@ impl ApplicationHandler<UserEvent> for App {
                     let (x, y) = self.pointer.mouse;
                     self.drag_tree_item(x, y);
                 }
-                if self.file_hover().is_some() {
+                if !self.panels.file_hover_paths.is_empty() {
                     self.update_file_hover();
                 }
             }
@@ -489,6 +492,45 @@ impl ApplicationHandler<UserEvent> for App {
 }
 
 impl App {
+    #[cfg(target_os = "macos")]
+    fn install_macos_drag_target(&mut self, window: &Window) {
+        self.link.drag_target = self.link.proxy.clone().and_then(|proxy| {
+            crate::macos::DragTarget::new(window, move |event| {
+                use crate::app::workspace::drag_bridge::OsDragEvent;
+                let converted = match event {
+                    crate::macos::MacDragEvent::Entered {
+                        pos,
+                        paths,
+                        from_own_window,
+                    } => OsDragEvent::Entered {
+                        pos,
+                        paths,
+                        from_own_window,
+                    },
+                    crate::macos::MacDragEvent::Updated {
+                        pos,
+                        from_own_window,
+                    } => OsDragEvent::Updated {
+                        pos,
+                        from_own_window,
+                    },
+                    crate::macos::MacDragEvent::Exited => OsDragEvent::Exited,
+                    crate::macos::MacDragEvent::Dropped {
+                        pos,
+                        paths,
+                        from_own_window,
+                    } => OsDragEvent::Dropped {
+                        pos,
+                        paths,
+                        from_own_window,
+                    },
+                };
+                let _ =
+                    proxy.send_event(crate::app::WorkspaceTransferEvent::OsDrag(converted).into());
+            })
+        });
+    }
+
     /// 处理送回事件循环的事件 `event`。
     ///
     /// 提示框由窗口自行绘制时，选中按钮的事件同样直接交给此处。
@@ -712,6 +754,7 @@ impl App {
         earliest(&mut wake, self.tree_drag_tick(now));
 
         earliest(&mut wake, self.file_hover_tick(now));
+        earliest(&mut wake, self.drop_dock_tick(now));
 
         earliest(&mut wake, self.window_frame_tick(now));
 
