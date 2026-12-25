@@ -231,3 +231,228 @@ fn trailing_closing_syntax_handles_nested_lists_and_ignores_indented_code() {
     let indent_pos = "    - `x`";
     assert_eq!(trailing_closing_syntax_end(indent_pos, 2, opts), None);
 }
+
+#[test]
+fn horizontal_navigation_and_edits_handle_scripts_comments_links_footnotes_and_quotes() {
+    let opts = ParseOptions::default();
+
+    // 1. 注释 `%%隐藏注释%%`：向右单步越过整段注释，退格跨过注释删 `'前'` 且保留注释本体。
+    let comment_doc = "前%%隐藏注释%%后";
+    let rope = Rope::from_str(comment_doc);
+    let parsed = parse_with_options(comment_doc, opts);
+    let bridge = SourceBridge::new(&rope, &parsed, 1, Some(1));
+    let after_front = "前".chars().count();
+    let before_back = "前%%隐藏注释%%".chars().count();
+    let moved_r = plan_horizontal_move(
+        &bridge,
+        None,
+        Selection::point(after_front),
+        true,
+        false,
+        0,
+        opts,
+    )
+    .expect("step over comment right");
+    assert_eq!(moved_r.head, rope.len_chars());
+    let moved_l = plan_horizontal_move(
+        &bridge,
+        None,
+        Selection::point(before_back),
+        false,
+        false,
+        0,
+        opts,
+    )
+    .expect("step over comment left");
+    assert_eq!(moved_l.head, 0);
+
+    let leaf = leaf_for(&rope, rope.char_to_byte(before_back), opts);
+    let mut edited = rope.clone();
+    let bs = plan_backspace(
+        &edited,
+        None,
+        Some(&leaf),
+        Selection::point(before_back),
+        0,
+        opts,
+    )
+    .expect("backspace across comment");
+    apply_plan(&mut edited, bs);
+    assert_eq!(edited.to_string(), "%%隐藏注释%%后");
+
+    // 2. 上下标 `x^2^` 与 `H~2~O`：隐藏定界符不卡住水平光标。
+    let scripts = "x^2^ H~2~O";
+    let s_rope = Rope::from_str(scripts);
+    let s_parsed = parse_with_options(scripts, opts);
+    let s_bridge = SourceBridge::new(&s_rope, &s_parsed, 1, Some(1));
+    let mut cur = Selection::point(0);
+    let mut seen = Vec::new();
+    for _ in 0..16 {
+        let Some(next) = plan_horizontal_move(&s_bridge, None, cur, true, false, 0, opts) else {
+            break;
+        };
+        cur = next;
+        seen.push(cur.head);
+    }
+    assert_eq!(
+        seen,
+        vec![1, 3, 5, 6, 8, 10],
+        "should step cleanly over each visible grapheme (x, 2, ' ', H, 2, O) without stalling on ^ or ~"
+    );
+
+    // 3. WikiLinks 与尖括号链接：整块退格/前删不留下残缺 `[[]]` / `<>`。
+    for doc in ["[[笔记]]", "[[目录/笔记|别名]]", "<https://example.com>"] {
+        let mut r = Rope::from_str(doc);
+        let end_char = r.len_chars();
+        let l = leaf_for(&r, r.len_bytes(), opts);
+        let bs = plan_backspace(&r, None, Some(&l), Selection::point(end_char), 0, opts)
+            .unwrap_or_else(|| panic!("expected backspace plan for {doc:?}"));
+        apply_plan(&mut r, bs);
+        assert_eq!(r.to_string(), "", "backspace {doc:?}");
+
+        let mut r2 = Rope::from_str(doc);
+        let l2 = leaf_for(&r2, 0, opts);
+        let del = plan_delete(&r2, None, Some(&l2), Selection::point(0), opts)
+            .unwrap_or_else(|| panic!("expected delete plan for {doc:?}"));
+        apply_plan(&mut r2, del);
+        assert_eq!(r2.to_string(), "", "delete {doc:?}");
+    }
+
+    // 4. 脚注引用 `[^note]`：带定义时产出 FootnoteAtomic；单叶子无定义时与 reveal_blocks_hidden 一致保持可见文本。
+    let fn_resolved = "正文[^note]继续\n\n[^note]: 注释";
+    let fn_analysis = analyze_leaf(fn_resolved, opts);
+    assert!(
+        fn_analysis.hidden.iter().any(|h| {
+            h.kind == HiddenKind::FootnoteAtomic && &fn_resolved[h.range.clone()] == "[^note]"
+        }),
+        "expected FootnoteAtomic for resolved footnote: {fn_analysis:?}"
+    );
+    let fn_leaf = "正文[^note]继续";
+    let fn_leaf_analysis = analyze_leaf(fn_leaf, opts);
+    assert!(
+        fn_leaf_analysis
+            .hidden
+            .iter()
+            .all(|h| h.kind != HiddenKind::FootnoteAtomic),
+        "unresolved footnote in single leaf must stay visible: {fn_leaf_analysis:?}"
+    );
+    let fn_revealed =
+        plinth_markdown::reveal::reveal_blocks_hidden(fn_leaf, Some(0), None, false, opts);
+    let [plinth_markdown::Block::Paragraph(fn_inline)] = fn_revealed.as_slice() else {
+        panic!("expected single paragraph, got {fn_revealed:?}");
+    };
+    assert_eq!(fn_inline.text, fn_leaf);
+
+    // 4b. 行内图片与 LaTeX 行内公式：水平移动按单个原子单步越过。
+    for (doc, token) in [
+        ("正文![图](a.png)继续", "![图](a.png)"),
+        (r"正文\(x+y\)继续", r"\(x+y\)"),
+    ] {
+        let r = Rope::from_str(doc);
+        let p = parse_with_options(doc, opts);
+        let b = SourceBridge::new(&r, &p, 1, Some(1));
+        let before = "正文".chars().count();
+        let after = before + token.chars().count();
+        let jumped = plan_horizontal_move(&b, None, Selection::point(before), true, false, 0, opts)
+            .unwrap_or_else(|| panic!("expected atomic jump over {token:?}"));
+        assert_eq!(jumped.head, after, "doc={doc:?}");
+    }
+
+    // 5. 多行引用续行 `第一行 **甲\n> 乙** 结束`：隐藏标记分析识别跨行粗体定界符。
+    let quote_doc = "第一行 **甲\n> 乙** 结束";
+    let analysis = analyze_leaf(quote_doc, opts);
+    assert!(
+        analysis
+            .marks
+            .iter()
+            .any(|m| &quote_doc[m.open.clone()] == "**" && &quote_doc[m.close.clone()] == "**"),
+        "expected bold mark across quote continuation: {analysis:?}"
+    );
+}
+
+#[test]
+fn hidden_spans_match_parse_and_reveal_hidden_visible_text_corpus() {
+    let opts = ParseOptions::default();
+    let samples = [
+        "普通文字",
+        "***粗斜*** 与 **foo *bar***",
+        "**中文（括号）**后续与 ***三重（注）***后续",
+        "上下标 x^2^ 和 H~2~O",
+        "高亮 ==重点== 与注释 %%隐藏%% 混合",
+        "链接 [甲](https://example.com) 与 [[笔记]] 与 [[目录/笔记|别名]] 与 <https://a.test>",
+        "[带 ==高亮== 的链接](https://example.com/?a==1&b==2) 与 `==字面==`",
+        "%% **被注释的粗体** %% 剩余",
+    ];
+
+    let strip_hidden = |text: &str| {
+        let analysis = analyze_leaf(text, opts);
+        let mut ranges: Vec<_> = analysis
+            .hidden
+            .iter()
+            .filter(|h| {
+                !matches!(
+                    h.kind,
+                    HiddenKind::MathAtomic | HiddenKind::ImageAtomic | HiddenKind::FootnoteAtomic
+                )
+            })
+            .map(|h| h.range.clone())
+            .collect();
+        ranges.sort_unstable_by_key(|r| (r.start, r.end));
+        let mut out = String::new();
+        let mut cur = 0usize;
+        for r in ranges {
+            if r.start > cur {
+                out.push_str(&text[cur..r.start]);
+            }
+            cur = cur.max(r.end);
+        }
+        if cur < text.len() {
+            out.push_str(&text[cur..]);
+        }
+        out
+    };
+
+    for sample in samples {
+        let parsed = parse_with_options(sample, opts);
+        let [plinth_markdown::Block::Paragraph(parsed_inline)] = parsed.blocks.as_slice() else {
+            panic!(
+                "expected single paragraph for {sample:?}: {:?}",
+                parsed.blocks
+            );
+        };
+        let revealed =
+            plinth_markdown::reveal::reveal_blocks_hidden(sample, Some(0), None, false, opts);
+        let [plinth_markdown::Block::Paragraph(revealed_inline)] = revealed.as_slice() else {
+            panic!("expected single revealed paragraph for {sample:?}: {revealed:?}");
+        };
+        let stripped = strip_hidden(sample);
+        assert_eq!(
+            stripped, parsed_inline.text,
+            "strip_hidden != parse for {sample:?}"
+        );
+        assert_eq!(
+            stripped, revealed_inline.text,
+            "strip_hidden != reveal_blocks_hidden for {sample:?}"
+        );
+    }
+
+    // 反斜杠转义与带对称填充空格的代码段：parse 与 reveal_blocks_hidden 保持完全一致。
+    for sample in [
+        r"转义 \*星号\* 与 \==等号\== 保留",
+        "行内代码 `` `tick` `` 与 **粗体**",
+    ] {
+        let parsed = parse_with_options(sample, opts);
+        let [plinth_markdown::Block::Paragraph(parsed_inline)] = parsed.blocks.as_slice() else {
+            panic!("expected single paragraph for {sample:?}");
+        };
+        let revealed =
+            plinth_markdown::reveal::reveal_blocks_hidden(sample, Some(0), None, false, opts);
+        let [plinth_markdown::Block::Paragraph(revealed_inline)] = revealed.as_slice() else {
+            panic!("expected single revealed paragraph for {sample:?}");
+        };
+        assert_eq!(parsed_inline.text, revealed_inline.text, "{sample:?}");
+    }
+    // 双反引号填充空格仅保留反引号在 HiddenSpan 中，便于原地编辑代码内空格。
+    let padded_code = "行内代码 `` `tick` `` 与 **粗体**";
+    assert_eq!(strip_hidden(padded_code), "行内代码  `tick`  与 粗体");
+}

@@ -236,3 +236,39 @@ fn explicit_cell_breaks_keep_an_anchor_after_the_tag() {
         }
     }
 }
+
+#[test]
+fn table_cells_and_quote_continuations_share_unified_reveal_rules() {
+    let opts = super::super::ParseOptions::default();
+    let cell_heading = "# 标题字面 **粗体**";
+    let caret = cell_heading.find("粗").unwrap();
+    let revealed_cell = reveal_table_cell_with_options(cell_heading, caret, None, opts);
+    assert_eq!(revealed_cell.text, "# 标题字面 **粗体**");
+    let hidden_cell = reveal_table_cell_hidden(cell_heading, caret, None, opts);
+    assert_eq!(hidden_cell.text, "# 标题字面 粗体");
+
+    let cell_list = "- 列表 ==高亮==";
+    let hi_at = cell_list.find("高").unwrap();
+    assert_eq!(
+        reveal_table_cell_with_options(cell_list, hi_at, None, opts).text,
+        "- 列表 ==高亮=="
+    );
+    assert_eq!(
+        reveal_table_cell_hidden(cell_list, hi_at, None, opts).text,
+        "- 列表 高亮"
+    );
+
+    let quoted = "前 **甲\n> 乙** 后";
+    let q_caret = quoted.find('乙').unwrap();
+    let q_shown = reveal_blocks_with_options(quoted, Some(q_caret), None, false, opts);
+    let [Block::Paragraph(inline)] = q_shown.as_slice() else {
+        panic!("expected paragraph, got {q_shown:?}");
+    };
+    // 光标紧贴引用续行前缀 `> ` 后时显露 `> `，同时保留跨行粗体定界符（中日韩软换行不插空格）。
+    assert_eq!(inline.text, "前 **甲> 乙** 后");
+    let q_hidden = reveal_blocks_hidden(quoted, Some(q_caret), None, false, opts);
+    let [Block::Paragraph(inline_hidden)] = q_hidden.as_slice() else {
+        panic!("expected paragraph, got {q_hidden:?}");
+    };
+    assert_eq!(inline_hidden.text, "前 甲乙 后");
+}
