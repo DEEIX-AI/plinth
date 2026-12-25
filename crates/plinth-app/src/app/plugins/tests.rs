@@ -136,7 +136,7 @@ fn changed_package_and_revoked_permission_invalidate_pending_results() {
 
 #[test]
 #[ignore = "requires PLINTH_PTY pointing to a built helper and git on PATH"]
-fn winc_git_status_uses_an_isolated_terminal() {
+fn plugin_git_status_uses_an_isolated_terminal() {
     use crate::app::terminal::TabEnd;
     let (mut app, dir) = setup(
         "plugin-terminal",

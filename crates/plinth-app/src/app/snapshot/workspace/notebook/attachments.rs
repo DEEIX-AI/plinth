@@ -249,15 +249,6 @@ fn image_storage_shows_one_destination_and_honors_the_workspace_override() {
 }
 
 #[test]
-#[ignore = "Uses the process-wide UI locale for a separate snapshot run"]
-fn image_storage_narrow_english() {
-    let previous = plinth_i18n::locale();
-    plinth_i18n::set_locale(plinth_i18n::Locale::EnUs);
-    image_storage_standalone_preview_tracks_edits_and_syncs_the_destination();
-    plinth_i18n::set_locale(previous);
-}
-
-#[test]
 fn image_storage_standalone_preview_tracks_edits_and_syncs_the_destination() {
     use crate::layout::{Setting, SettingsPage};
     use plinth_editor::paste::ImageLocation;

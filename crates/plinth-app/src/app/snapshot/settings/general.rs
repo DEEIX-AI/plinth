@@ -49,13 +49,6 @@ fn auto_save_settings_round_trip_as_independent_switches() {
 }
 
 #[test]
-#[ignore = "Uses the process-wide UI locale for a separate snapshot run"]
-fn english_narrow_save_policy() {
-    plinth_i18n::set_locale(plinth_i18n::Locale::EnUs);
-    auto_save_settings_round_trip_as_independent_switches();
-}
-
-#[test]
 fn about_shows_build_and_product_links_and_keeps_diagnostics_searchable() {
     for dark in [false, true] {
         let mut app = blank_app(dark);
@@ -823,7 +816,7 @@ fn font_filter_popover_hit_parity_dismisses_outside_panel() {
         let mut x = sub.body.x;
         while x <= sub.body.right() {
             assert_eq!(
-                app.settings_part_at(x, y),
+                app.settings_part_in(&full_layout, x, y),
                 full_layout.part_at(x, y),
                 "font popover mismatch at ({x}, {y})"
             );

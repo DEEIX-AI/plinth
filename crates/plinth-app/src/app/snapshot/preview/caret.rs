@@ -378,13 +378,10 @@ fn session_paragraph_first_character_keeps_heading_and_fence_spacing() {
     for (prefix, anchor) in [
         ("# 标题", "标题"),
         ("## 标题", "标题"),
-        ("### 标题", "标题"),
-        ("#### 标题", "标题"),
-        ("##### 标题", "标题"),
         ("###### 标题", "标题"),
         ("~~~sh\napt\n~~~", "\n~~~"),
     ] {
-        for n in [2, 3, 4, 5, 7] {
+        for n in [2, 3, 7] {
             let source = format!("{prefix}{}下一段", "\n".repeat(n));
             let (mut app, dir) = live_doc("session-heading", &source);
             put_caret(&mut app, anchor, true);

@@ -257,17 +257,70 @@ fn row_of(app: &App, prefix: &str) -> usize {
 
 /// 绘制一帧。
 ///
-/// 第一次绘制会记录各可点击区域的位置，据此重新计算鼠标悬停状态；因此再绘制一次，
-/// 使第二帧带有悬停效果。与 `App::redraw` 相同，绘制前先声明底色矩形。
+/// 第一次绘制会记录各可点击区域的位置，据此重新计算鼠标悬停状态；仅当悬停目标或文件树横向
+/// 滚动位置发生变化时才补绘第二帧。与 `App::redraw` 相同，绘制前先声明底色矩形。
 pub(super) fn paint(app: &mut App) {
-    app.relayout();
-    let mut renderer = app.frame.renderer.take().unwrap();
-    app.declare_base(&mut renderer);
-    renderer.draw(|frame| view::draw(app, frame));
-    app.pointer.hover = app.hover_at(app.pointer.mouse.0, app.pointer.mouse.1);
-    app.declare_base(&mut renderer);
-    renderer.draw(|frame| view::draw(app, frame));
-    app.frame.renderer = Some(renderer);
+    let prev_hover = app.pointer.hover;
+    let prev_tree_scroll_x = app.panels.tree.scroll_x;
+    paint_once(app);
+    if app.pointer.hover != prev_hover || app.panels.tree.scroll_x != prev_tree_scroll_x {
+        let mut renderer = app.frame.renderer.take().unwrap();
+        app.declare_base(&mut renderer);
+        renderer.draw(|frame| view::draw(app, frame));
+        app.frame.renderer = Some(renderer);
+    }
+}
+
+/// 重复等待后台 Markdown 任务并绘制，直到布局与绘制状态收敛或达到 `max_passes`。
+pub(super) fn settle_markdown(app: &mut App, max_passes: usize) {
+    #[derive(PartialEq, Eq)]
+    struct SettleState {
+        area: [u32; 4],
+        offset: u32,
+        content: u32,
+        tops: Option<(usize, Option<u32>)>,
+        images_rev: u64,
+        cursor: Option<(u32, u32)>,
+    }
+
+    fn state(app: &App) -> SettleState {
+        let md = &app.preview.markdown;
+        let metrics = md.drawn.metrics();
+        SettleState {
+            area: [
+                md.area.x.to_bits(),
+                md.area.y.to_bits(),
+                md.area.w.to_bits(),
+                md.area.h.to_bits(),
+            ],
+            offset: metrics.offset.to_bits(),
+            content: metrics.content.to_bits(),
+            tops: md
+                .session
+                .layout
+                .as_ref()
+                .map(|l| (l.tops().len(), l.tops().last().copied().map(f32::to_bits))),
+            images_rev: md.images.paint_rev(),
+            cursor: app.ime.cursor.map(|r| (r.x.to_bits(), r.y.to_bits())),
+        }
+    }
+
+    for _ in 0..max_passes {
+        app.wait_for_markdown();
+        let before = state(app);
+        paint(app);
+        app.advance_markdown();
+        let md = &app.preview.markdown;
+        if !md.is_busy()
+            && md.pending_anchor.is_none()
+            && md.pending_source_jump.is_none()
+            && !md.property_layout_dirty
+            && !md.animating()
+            && state(app) == before
+        {
+            break;
+        }
+    }
 }
 
 /// 绘制单帧（不重绘悬停态），用于只测布局与状态而不对比悬停像素的用例。
