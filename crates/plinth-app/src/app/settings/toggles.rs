@@ -499,7 +499,7 @@ impl App {
                 self.config.markdown_heading_shortcuts_typora == Some(true)
             }
             Setting::MarkdownCollapsibleHeadings => {
-                self.config.markdown_collapsible_headings == Some(true)
+                self.config.markdown_collapsible_headings != Some(false)
             }
             Setting::MarkdownDragHeadingSection => {
                 self.config.markdown_drag_heading_section != Some(false)

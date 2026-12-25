@@ -60,7 +60,7 @@ fn default_drag_heading_moves_whole_section_and_alt_reverts_to_single_block() {
     let (mut app, dir) = live_doc("stage4-section-default-on", source);
     settle(&mut app);
     assert!(app.drag_heading_section_active());
-    assert!(!app.markdown_collapsible_headings_on());
+    assert!(app.markdown_collapsible_headings_on());
 
     // Default drag (no Alt) moves the entire H2 section (including H3, list, and paragraph) verbatim.
     let alpha = find_hit(&app, source, "## Alpha").clone();
@@ -436,7 +436,7 @@ fn renaming_file_migrates_persisted_heading_folds() {
 }
 
 #[test]
-fn collapsible_headings_default_off_toggle_nested_commands_and_state_persistence() {
+fn collapsible_headings_default_on_toggle_nested_commands_and_state_persistence() {
     let source = concat!(
         "# Root\n\n",
         "Root intro\n\n",
@@ -450,11 +450,19 @@ fn collapsible_headings_default_off_toggle_nested_commands_and_state_persistence
     let (mut app, dir) = live_doc("stage4-collapsible-headings", source);
     settle(&mut app);
 
-    // Default OFF: no fold hits.
+    // Default ON: fold hits are populated immediately.
+    assert!(app.markdown_collapsible_headings_on());
+    assert_eq!(app.preview.markdown.heading_fold_hits.len(), 4);
+
+    // Toggle OFF: fold hits clear.
+    app.config.markdown_collapsible_headings = Some(false);
+    app.preview.markdown.folded_headings_rev =
+        app.preview.markdown.folded_headings_rev.wrapping_add(1);
+    settle(&mut app);
     assert!(!app.markdown_collapsible_headings_on());
     assert!(app.preview.markdown.heading_fold_hits.is_empty());
 
-    // Enable setting.
+    // Re-enable setting.
     app.config.markdown_collapsible_headings = Some(true);
     app.preview.markdown.folded_headings_rev =
         app.preview.markdown.folded_headings_rev.wrapping_add(1);

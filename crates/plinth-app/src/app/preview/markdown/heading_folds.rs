@@ -23,9 +23,9 @@ pub(crate) struct HeadingFoldHit {
 }
 
 impl App {
-    /// Whether the user enabled collapsible Markdown headings (default OFF).
+    /// Whether the user enabled collapsible Markdown headings (default ON).
     pub(crate) fn markdown_collapsible_headings_on(&self) -> bool {
-        self.config.markdown_collapsible_headings == Some(true)
+        self.config.markdown_collapsible_headings != Some(false)
     }
 
     /// Per-block hidden mask for the currently active document (empty when disabled or nothing folded).

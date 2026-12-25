@@ -974,7 +974,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "collapsibleHeadings",
-                    false,
+                    true,
                     "Enable collapsible Markdown headings (H1-H6) with per-document state. 启用可折叠 Markdown 标题（H1-H6），记住每篇文档的折叠状态。",
                 ),
                 b(

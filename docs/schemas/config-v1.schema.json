@@ -558,7 +558,7 @@
           "type": "boolean"
         },
         "collapsibleHeadings": {
-          "default": false,
+          "default": true,
           "description": "Enable collapsible Markdown headings (H1-H6) with per-document state. 启用可折叠 Markdown 标题（H1-H6），记住每篇文档的折叠状态。",
           "type": "boolean"
         },
