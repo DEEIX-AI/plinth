@@ -491,12 +491,9 @@ impl App {
         };
         self.editor.set_preview_default(kind, mode);
         let saved = match mode {
-            PreviewMode::Source if matches!(kind, PreviewKind::Mermaid | PreviewKind::Base) => {
-                Some("source")
-            }
-            PreviewMode::Source => None,
+            PreviewMode::Preview => None,
+            PreviewMode::Source => Some("source"),
             PreviewMode::Split => Some("split"),
-            PreviewMode::Preview => Some("preview"),
         };
         let key = preview_key(kind).to_owned();
         self.update_state(|state| match saved {
@@ -505,16 +502,15 @@ impl App {
         });
     }
 
-    /// 打开 Markdown 始终进入可编辑的排版视图；其他类型沿用上次的选择。
+    /// 打开 Markdown 始终进入可编辑的排版视图；其他可预览类型默认进入预览，沿用上次的选择。
     pub(crate) fn apply_preview_state(editor: &mut Editor, state: &State) {
         editor.apply_preview_defaults(|kind| {
             let saved = state.preview_modes.get(preview_key(kind));
             match (kind, saved.map(String::as_str)) {
-                (PreviewKind::Markdown, _)
-                | (PreviewKind::Mermaid | PreviewKind::Base, None)
-                | (_, Some("preview")) => PreviewMode::Preview,
+                (PreviewKind::Markdown, _) => PreviewMode::Preview,
+                (_, Some("source")) => PreviewMode::Source,
                 (_, Some("split")) => PreviewMode::Split,
-                _ => PreviewMode::Source,
+                _ => PreviewMode::Preview,
             }
         });
     }

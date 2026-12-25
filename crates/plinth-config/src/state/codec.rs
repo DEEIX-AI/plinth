@@ -112,10 +112,13 @@ pub(super) fn window_json(frame: &WindowFrame) -> Json {
 /// 读取 `previewMode`：对象按种类取各自的方式，旧式字符串用于当时已有的种类。
 pub(super) fn preview_modes(json: Option<&Json>) -> BTreeMap<String, String> {
     const LEGACY: [&str; 3] = ["markdown", "svg", "table"];
-    let valid = |mode: &&str| matches!(*mode, "split" | "preview");
+    const KINDS: [&str; 7] = [
+        "markdown", "svg", "table", "json", "mermaid", "base", "html",
+    ];
+    let valid = |mode: &&str| matches!(*mode, "source" | "split" | "preview");
     match json {
         Some(Json::Object(modes)) => (modes.iter())
-            .filter(|(kind, _)| kind.as_str() == "json" || LEGACY.contains(&kind.as_str()))
+            .filter(|(kind, _)| KINDS.contains(&kind.as_str()))
             .filter_map(|(kind, mode)| {
                 Some((kind.clone(), mode.as_str().filter(valid)?.to_owned()))
             })

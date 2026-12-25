@@ -315,3 +315,44 @@ fn markdown_folded_headings_round_trip_and_ignore_invalid_entries() {
         Some(&vec!["h1:0:Top".to_owned()])
     );
 }
+
+#[test]
+fn preview_modes_round_trip_all_kinds_and_source_mode() {
+    let modes: BTreeMap<String, String> = [
+        ("markdown".into(), "preview".into()),
+        ("svg".into(), "source".into()),
+        ("table".into(), "split".into()),
+        ("json".into(), "source".into()),
+        ("mermaid".into(), "source".into()),
+        ("base".into(), "split".into()),
+        ("html".into(), "source".into()),
+    ]
+    .into();
+    let state = State {
+        preview_modes: modes.clone(),
+        ..State::default()
+    };
+    assert_eq!(State::parse(&state.to_json()).preview_modes, modes);
+
+    let noisy = r#"{"previewMode":{"svg":"bogus","unknown":"source","mermaid":"source","base":"split","html":"source"}}"#;
+    assert_eq!(
+        State::parse(noisy).preview_modes,
+        [
+            ("base".into(), "split".into()),
+            ("html".into(), "source".into()),
+            ("mermaid".into(), "source".into()),
+        ]
+        .into()
+    );
+
+    let legacy = r#"{"previewMode":"split"}"#;
+    assert_eq!(
+        State::parse(legacy).preview_modes,
+        [
+            ("markdown".into(), "split".into()),
+            ("svg".into(), "split".into()),
+            ("table".into(), "split".into()),
+        ]
+        .into()
+    );
+}
