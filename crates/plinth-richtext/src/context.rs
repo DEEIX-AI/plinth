@@ -211,14 +211,15 @@ thread_local! {
 }
 
 /// 同步扫描块级保护上下文（YAML 属性头、容器内围栏代码块与公式块），不依赖异步解析结果。
-pub(crate) fn block_context(rope: &Rope, line: usize) -> Option<CursorContext> {
+/// 额外返回在目标行结束时是否仍处于未闭合的围栏/属性头内部。
+pub(crate) fn block_context_with_open(rope: &Rope, line: usize) -> Option<(CursorContext, bool)> {
     #[cfg(test)]
     PREFIX_SCANS.set(PREFIX_SCANS.get() + 1);
     let line = line.min(rope.len_lines().saturating_sub(1));
     let mut body_start_line = 0usize;
     if let Some(end) = frontmatter_end_line(rope) {
         if line <= end {
-            return Some(CursorContext::Frontmatter);
+            return Some((CursorContext::Frontmatter, true));
         }
         body_start_line = end + 1;
     }
@@ -231,7 +232,12 @@ pub(crate) fn block_context(rope: &Rope, line: usize) -> Option<CursorContext> {
         let text = Cow::<str>::from(row);
         result = scanner.scan(text.trim_end_matches(['\r', '\n']));
     }
-    result
+    result.map(|ctx| (ctx, scanner.fence.is_some()))
+}
+
+/// 同步扫描块级保护上下文（YAML 属性头、容器内围栏代码块与公式块），不依赖异步解析结果。
+pub(crate) fn block_context(rope: &Rope, line: usize) -> Option<CursorContext> {
+    block_context_with_open(rope, line).map(|(ctx, _)| ctx)
 }
 
 /// 计算单行文本内字节偏移 `at` 处的行内上下文。

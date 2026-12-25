@@ -3,7 +3,6 @@
 
 use plinth_richtext::commands::ParagraphKind as Kind;
 
-use super::writing::line_text;
 use super::*;
 use crate::keymap::Action;
 
@@ -159,14 +158,14 @@ impl Slash {
         })
     }
 
-    /// 返回整行改成这一种时的记号和对应的段落种类；不是这类命令时为 `None`。
-    fn line(self) -> Option<(String, Kind)> {
+    /// 返回整行改成这一种时的段落种类；不是这类命令时为 `None`。
+    fn line(self) -> Option<Kind> {
         Some(match self {
-            Slash::Heading(n) => (format!("{} ", "#".repeat(n.into())), Kind::Heading(n)),
-            Slash::Bullet => ("- ".into(), Kind::Bullet),
-            Slash::Ordered => ("1. ".into(), Kind::Ordered),
-            Slash::Quote => ("> ".into(), Kind::Quote),
-            Slash::Task => ("- [ ] ".into(), Kind::Task),
+            Slash::Heading(n) => Kind::Heading(n),
+            Slash::Bullet => Kind::Bullet,
+            Slash::Ordered => Kind::Ordered,
+            Slash::Quote => Kind::Quote,
+            Slash::Task => Kind::Task,
             _ => return None,
         })
     }
@@ -296,19 +295,11 @@ impl App {
         if !self.replace_markdown_source(start..doc.selection.head, "", None, false) {
             return false;
         }
-        let Some((line, _, _)) = self.selected_lines() else {
+        if self.selected_lines().is_none() {
             return false;
-        };
-        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
-            return false;
-        };
-        let content = line_text(rope, line);
-        if let Some((mark, kind)) = command.line() {
-            // 空行写入记号；有文字的行按段落命令改写。
-            match content.trim().is_empty() {
-                true => self.replace_lines(line, line, &mark, mark.len()..mark.len()),
-                false => self.markdown_paragraph(kind),
-            }
+        }
+        if let Some(kind) = command.line() {
+            self.markdown_paragraph(kind);
             return true;
         }
         match command {

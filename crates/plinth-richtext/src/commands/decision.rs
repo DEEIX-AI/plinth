@@ -250,7 +250,15 @@ impl<'a> KeyContext<'a> {
                     self.ending == LineEnding::CrLf,
                 )
             })
-            .or_else(|| plan_list_shift(self.rope, self.selection, self.leaf.as_ref(), reverse));
+            .or_else(|| {
+                plan_list_shift_in(
+                    self.rope,
+                    self.selection,
+                    self.leaf.as_ref(),
+                    reverse,
+                    self.ending,
+                )
+            });
         if let Some(plan) = indent {
             return Some(plan.map_or(KeyPlan::Consume, KeyPlan::Edit));
         }

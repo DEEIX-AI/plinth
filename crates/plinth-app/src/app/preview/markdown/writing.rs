@@ -1,9 +1,6 @@
 //! Markdown 的写作命令适配器：通过 `plinth_richtext::commands::plan_writing` 统一分发。
 
-use std::ops::Range;
-
 use plinth_richtext::commands::ParagraphKind as Kind;
-pub(super) use plinth_richtext::line_text;
 use plinth_richtext::{WritingCommand, commands};
 
 use super::*;
@@ -264,25 +261,6 @@ impl App {
             return None;
         }
         Some(commands::selected_lines(rope, doc.selection))
-    }
-
-    /// 把第 `first` 到 `last` 行（不含末行的换行符）换成 `text`，之后选中 `select`（字节偏移）。
-    pub(super) fn replace_lines(
-        &mut self,
-        first: usize,
-        last: usize,
-        text: &str,
-        select: Range<usize>,
-    ) {
-        self.run_writing_command(
-            false,
-            WritingCommand::ReplaceLines {
-                first,
-                last,
-                text,
-                select,
-            },
-        );
     }
 
     fn commit_writing_transaction(&mut self, tx: plinth_core::Transaction) -> bool {

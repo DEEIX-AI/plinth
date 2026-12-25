@@ -189,3 +189,46 @@ fn tab_nests_list_items() {
     // 不是列表项时按普通缩进处理。
     assert_eq!(tab("- 一\n段落", false), None);
 }
+
+#[test]
+fn above_item_boundaries_stop_across_paragraphs_headings_and_fences() {
+    assert_eq!(
+        tab("- a\n\nParagraph\n\n- b", false).as_deref(),
+        Some("- a\n\nParagraph\n\n- b")
+    );
+    assert_eq!(
+        tab("- a\n# Heading\n- b", false).as_deref(),
+        Some("- a\n# Heading\n- b")
+    );
+    assert_eq!(
+        tab("- a\n```\ncode\n```\n- b", false).as_deref(),
+        Some("- a\n```\ncode\n```\n- b")
+    );
+    assert_eq!(
+        tab("- a\n  ```\n  code\n  ```\n- b", false).as_deref(),
+        Some("- a\n  ```\n  code\n  ```\n  - b")
+    );
+    assert_eq!(
+        tab("- a\n  - child\n\n  para\n\n  - child2", false).as_deref(),
+        Some("- a\n  - child\n\n  para\n\n  - child2")
+    );
+    assert_eq!(
+        press("- a\n  - child\n\n  para\n\n  - |"),
+        "- a\n  - child\n\n  para\n\n- |"
+    );
+}
+
+#[test]
+fn orphan_indented_empty_ordered_item_keeps_number_and_quotes_split() {
+    assert_eq!(press("  1. |"), "1. |");
+    assert_eq!(press("Paragraph\n\n  1. |"), "Paragraph\n\n1. |");
+    assert_eq!(press("> - a\n> - |\n> - b"), "> - a\n>\n> |\n>\n> - b");
+    assert_eq!(press("> - |\n> - b"), "> |\n>\n> - b");
+}
+
+#[test]
+fn continuation_and_child_indent_follow_commonmark_content_column() {
+    assert_eq!(hard_break("-\tfoo").text, "  \n    ");
+    assert_eq!(tab("-\ta\n- b", false).as_deref(), Some("-\ta\n    - b"));
+    assert_eq!(hard_break("-     foo").text, "  \n  ");
+}

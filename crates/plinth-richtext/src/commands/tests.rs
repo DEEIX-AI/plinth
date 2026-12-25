@@ -990,3 +990,148 @@ fn quoted_table_steps_preserve_missing_cells_line_endings_and_undo() {
         assert_eq!(rope.to_string(), source);
     }
 }
+
+#[test]
+fn unparsed_block_context_guards_enter_shift_and_backspace() {
+    let inside = "```\n- item";
+    let rope = Rope::from_str(inside);
+    let end = rope.len_chars();
+    assert!(
+        plan_enter(
+            &rope,
+            None,
+            Selection::point(end),
+            None,
+            false,
+            LineEnding::Lf
+        )
+        .is_none()
+    );
+    assert!(plan_list_shift(&rope, Selection::point(end), None, false).is_none());
+    assert!(plan_backspace(&rope, None, None, end, 1, None).is_none());
+
+    let fm = "---\ntitle: demo\n- item\n---";
+    let fm_rope = Rope::from_str(fm);
+    let fm_at = fm_rope.byte_to_char(fm.find("- item").unwrap() + "- item".len());
+    assert!(
+        plan_enter(
+            &fm_rope,
+            None,
+            Selection::point(fm_at),
+            None,
+            false,
+            LineEnding::Lf
+        )
+        .is_none()
+    );
+    assert!(plan_list_shift(&fm_rope, Selection::point(fm_at), None, false).is_none());
+
+    let closed = "```\n正文\n```";
+    let closed_rope = Rope::from_str(closed);
+    let closed_end = closed_rope.len_chars();
+    assert!(
+        plan_enter(
+            &closed_rope,
+            None,
+            Selection::point(closed_end),
+            None,
+            false,
+            LineEnding::Lf
+        )
+        .is_some()
+    );
+}
+
+#[test]
+fn list_shift_handles_multiline_digit_width_quoted_fence_and_crlf() {
+    let run_shift = |doc: &str, sel_text: &str, outdent: bool, ending: LineEnding| {
+        let rope = Rope::from_str(doc);
+        let parsed = markdown::parse(doc);
+        let a_byte = doc.find(sel_text).unwrap();
+        let b_byte = a_byte + sel_text.len();
+        let sel = Selection::new(rope.byte_to_char(a_byte), rope.byte_to_char(b_byte));
+        let leaf = SourceBridge::current(&rope, &parsed).leaf_at(a_byte);
+        let plan = plan_list_shift_in(&rope, sel, leaf.as_ref(), outdent, ending)
+            .expect("should recognize list")
+            .expect("should produce shift plan");
+        (rope, plan)
+    };
+
+    // 1. 多行有序列表缩进并重编后续项。
+    let ord = "1. a\n2. b\n3. c\n4. d\n";
+    let (rope, plan) = run_shift(ord, "2. b\n3. c", false, LineEnding::Lf);
+    assert_eq!(apply_plan(ord, &plan), "1. a\n   1. b\n   2. c\n2. d\n");
+    assert!(!rope.slice(plan.replace).to_string().is_empty());
+
+    // 2. 同时选中父子项不发生双重缩进。
+    let nested = "- a\n- b\n  - c\n";
+    let (_, plan) = run_shift(nested, "- b\n  - c", false, LineEnding::Lf);
+    assert_eq!(apply_plan(nested, &plan), "- a\n  - b\n    - c\n");
+
+    // 3. 有序列表 9. -> 10. 宽度变化时子项按 content_col 差值平移。
+    let width = "9. nine\n   1. child\n      - grandchild\n";
+    let (_, plan) = run_shift(width, "child", true, LineEnding::Lf);
+    assert_eq!(
+        apply_plan(width, &plan),
+        "9. nine\n10. child\n    - grandchild\n"
+    );
+
+    // 4. 引用内围栏代码块包含行首 `>` 时整段一起缩进。
+    let quoted_fence = "> - prev\n> - item\n>   ```\n>   > code\n>   ```\n";
+    let (_, plan) = run_shift(quoted_fence, "item", false, LineEnding::Lf);
+    assert_eq!(
+        apply_plan(quoted_fence, &plan),
+        "> - prev\n>   - item\n>     ```\n>     > code\n>     ```\n"
+    );
+
+    // 5. CRLF 文档下 insert 保持纯 LF，规范化应用后无 `\r\r\n` 且光标精确。
+    let crlf_doc = "1. a\r\n2. b\r\n3. c\r\n";
+    let (crlf_rope, plan) = run_shift(crlf_doc, "b", false, LineEnding::CrLf);
+    assert!(!plan.insert.contains('\r'), "insert={:?}", plan.insert);
+    let mut out = crlf_rope;
+    out.remove(plan.replace.clone());
+    out.insert(plan.replace.start, &plan.insert.replace('\n', "\r\n"));
+    let got = out.to_string();
+    assert_eq!(got, "1. a\r\n   1. b\r\n2. c\r\n");
+    assert_eq!(out.char(plan.selection.head), '\r');
+}
+
+#[test]
+fn seamless_backspace_delegates_lists_and_nested_quotes() {
+    let apply_bs = |marked: &str, expected: &str| {
+        let (before, after) = marked.split_once('¦').unwrap();
+        let text = format!("{before}{after}");
+        let mut rope = Rope::from_str(&text);
+        let parsed = markdown::parse(&text);
+        let caret = before.chars().count();
+        let ctx = KeyContext::new(
+            SourceBridge::current(&rope, &parsed),
+            Selection::point(caret),
+            LineEnding::Lf,
+        );
+        let decision = ctx.delete(
+            false,
+            DeleteOptions {
+                seamless: Some(Default::default()),
+                ..Default::default()
+            },
+        );
+        match decision.plan {
+            Some(KeyPlan::Replace { range, insert, .. }) => {
+                rope.remove(CharOffset::raw_range(&range));
+                rope.insert(range.start.0, &insert);
+            }
+            Some(KeyPlan::Inline(plan)) => {
+                rope.remove(plan.replace.clone());
+                rope.insert(plan.replace.start, &plan.insert);
+            }
+            other => panic!("unexpected plan for {marked:?}: {other:?}"),
+        }
+        assert_eq!(rope.to_string(), expected, "input={marked:?}");
+    };
+
+    apply_bs("- [ ] ¦todo", "- todo");
+    apply_bs("1. a\n2. ¦b\n3. c", "1. ab\n2. c");
+    apply_bs("> - ¦item", "> item");
+    apply_bs("> > ¦quote", "> quote");
+}

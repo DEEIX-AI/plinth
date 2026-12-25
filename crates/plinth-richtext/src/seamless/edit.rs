@@ -128,8 +128,19 @@ pub fn plan_backspace(
     let raw_rel = from_byte - leaf_start;
     let rel = analysis.snap_visible_byte(&leaf_text, raw_rel, false);
 
-    // 1. 光标位于块级前缀之后（如 `## |标题`、`> |引用`、`- |列表`）：删去块级前缀降为普通正文。
+    // 1. 光标位于块级前缀之后（如 `## |标题`、`> |引用`）：删去块级前缀降为普通正文。
+    //    列表前缀、多层引用及引用内标题统一交由 `commands::plan_backspace` 逐层处理。
     if let Some(prefix) = analysis.block_prefix_ending_at(rel) {
+        let line_start = leaf_text[..prefix.start].rfind('\n').map_or(0, |n| n + 1);
+        let before_caret = &leaf_text[line_start..prefix.end];
+        if plinth_markdown::enter::list_prefix(before_caret).is_some() {
+            return None;
+        }
+        let (q_len, _) = plinth_markdown::enter::margins(before_caret);
+        let q_depth = before_caret[..q_len].bytes().filter(|&b| b == b'>').count();
+        if q_depth > 1 || (q_depth == 1 && !before_caret[q_len..].trim().is_empty()) {
+            return None;
+        }
         let abs_start = leaf_start + prefix.start;
         let abs_end = leaf_start + prefix.end;
         let char_start = rope.byte_to_char(abs_start);
