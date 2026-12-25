@@ -477,9 +477,9 @@ pub(super) fn reset_link(
 ) {
     let p = &app.palette;
     let hovered = enabled && hovered_rect(app, rect, clip, None);
-    let hover_bg = p.accent.alpha(0.10);
+    let hover_bg = p.tint_accent(TintTier::Soft);
     if hovered {
-        frame.rect_clipped(rect.inset(2.0, 2.0), hover_bg, 6.0, clip);
+        frame.rect_clipped(rect.inset(2.0, 2.0), hover_bg, p.control_radius, clip);
     }
     let w = frame.measure(FontKind::Ui, app.fonts.ui_small, label);
     let tx = rect.right() - 8.0 - w;

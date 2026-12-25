@@ -80,7 +80,10 @@ pub(super) fn draw(
                     icons::UiIcon::Folder
                 };
                 let (tile_bg, icon_color) = if item.active {
-                    (p.tint_accent(TintTier::Soft), p.accent)
+                    let tile_bg = p.tint_accent(TintTier::Soft);
+                    let fg = plinth_theme::ColorPair::on(widgets::card_bg(p), tile_bg, p.accent)
+                        .foreground;
+                    (tile_bg, fg)
                 } else {
                     (p.tint_neutral(TintTier::Subtle), p.text_muted)
                 };
@@ -223,7 +226,9 @@ fn draw_icon_action(
                 } else {
                     TintTier::Soft
                 };
-                (Some(p.tint_accent(tier)), p.accent)
+                let bg = p.tint_accent(tier);
+                let fg = plinth_theme::ColorPair::on(widgets::card_bg(p), bg, p.accent).foreground;
+                (Some(bg), fg)
             }
             ActionTone::Neutral => {
                 let bg = hovered.then(|| p.hover_fill());
@@ -231,9 +236,14 @@ fn draw_icon_action(
                 (bg, fg)
             }
             ActionTone::Danger => {
-                let bg = hovered.then(|| p.tint_danger(TintTier::Soft));
-                let fg = if hovered { p.error } else { p.text_muted };
-                (bg, fg)
+                if hovered {
+                    let bg = p.tint_danger(TintTier::Soft);
+                    let fg =
+                        plinth_theme::ColorPair::on(widgets::card_bg(p), bg, p.error).foreground;
+                    (Some(bg), fg)
+                } else {
+                    (None, p.text_muted)
+                }
             }
         }
     };

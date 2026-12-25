@@ -102,23 +102,36 @@ pub(in crate::view) fn sidebar_span(app: &App) -> Rect {
 /// 居中参照 `span` 而非各自的列表：各视图的列表起始高度不同，按列表居中会使切换视图时说明
 /// 文字上下跳动。返回最后一行的下沿，供调用方在说明下方继续排列按钮。
 /// 居中说明文字的均衡折行（避免行尾出现 1–2 字孤字，优先在标点与空格处断开）。
-pub(in crate::view) fn wrap_balanced_text<'a>(
-    text: &'a str,
+pub(in crate::view) fn wrap_balanced_text(
+    text: &str,
     room: f32,
     mut measure: impl FnMut(&str) -> f32,
-) -> Vec<&'a str> {
+) -> Vec<&str> {
+    fn trim_range(text: &str, mut start: usize, mut end: usize) -> (usize, usize) {
+        while start < end && text[start..end].starts_with(' ') {
+            start += 1;
+        }
+        while end > start && text[start..end].ends_with(' ') {
+            end -= 1;
+        }
+        (start, end)
+    }
+
     if text.is_empty() {
         return Vec::new();
     }
-    let total_w = measure(text);
-    if total_w <= room {
+    if !room.is_finite() || room <= 0.0 {
         return vec![text];
     }
-    let line_count = (total_w / room).ceil().max(2.0) as usize;
+    let total_w = measure(text);
+    if !total_w.is_finite() || total_w <= room {
+        return vec![text];
+    }
+    let line_count = (total_w / room).ceil().clamp(2.0, text.len().max(2) as f32) as usize;
     let target = (total_w / line_count as f32).min(room);
     let is_break = |c: char| matches!(c, '；' | '。' | '，' | '、' | ' ' | ';' | ',');
 
-    let mut lines: Vec<&'a str> = Vec::with_capacity(line_count);
+    let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(line_count);
     let mut start = 0usize;
     let mut cur_w = 0.0f32;
     let mut last_punct: Option<usize> = None;
@@ -129,7 +142,10 @@ pub(in crate::view) fn wrap_balanced_text<'a>(
             let cut = last_punct
                 .filter(|&p| p > start && measure(&text[start..p]) >= target * 0.65)
                 .unwrap_or(i);
-            lines.push(text[start..cut].trim_end());
+            let trimmed = trim_range(text, start, cut);
+            if trimmed.0 < trimmed.1 {
+                ranges.push(trimmed);
+            }
             start = cut;
             while start < text.len() && text[start..].starts_with(' ') {
                 start += 1;
@@ -144,36 +160,43 @@ pub(in crate::view) fn wrap_balanced_text<'a>(
         }
     }
     if start < text.len() {
-        lines.push(text[start..].trim_end());
+        let trimmed = trim_range(text, start, text.len());
+        if trimmed.0 < trimmed.1 {
+            ranges.push(trimmed);
+        }
     }
 
-    // 若末行仅剩 1–2 个字符，则从倒数第二行匀出若干字符（避免孤字，且不超过 room）。
-    while lines.len() >= 2 {
-        let last_len = lines[lines.len() - 1].chars().count();
-        let prev = lines[lines.len() - 2];
-        let prev_len = prev.chars().count();
+    // 若末行仅剩 1–2 个字符，则从倒数第二行匀出一个字符（避免孤字，且不超过 room）。
+    while ranges.len() >= 2 {
+        let n = ranges.len();
+        let (ps, pe) = ranges[n - 2];
+        let (ls, le) = ranges[n - 1];
+        let last_len = text[ls..le].chars().count();
+        let prev_len = text[ps..pe].chars().count();
         if last_len > 2 || prev_len <= 4 {
             break;
         }
-        let mut iter = prev.char_indices().rev();
-        let Some((shift_byte, _)) = iter.next() else {
+        let Some((shift, _)) = text[ps..pe].char_indices().rev().find(|(_, c)| *c != ' ') else {
             break;
         };
-        let prev_start = text.as_ptr() as usize;
-        let orig_prev_start = prev.as_ptr() as usize - prev_start;
-        let split_at = orig_prev_start + shift_byte;
-        let last_end =
-            lines[lines.len() - 1].as_ptr() as usize - prev_start + lines[lines.len() - 1].len();
-        let candidate = text[split_at..last_end].trim_end();
-        if measure(candidate) > room {
+        let split_at = ps + shift;
+        let (_, new_pe) = trim_range(text, ps, split_at);
+        let (new_ls, _) = trim_range(text, split_at, le);
+        if new_pe <= ps
+            || text[new_ls..le].chars().count() <= last_len
+            || measure(&text[new_ls..le]) > room
+        {
             break;
         }
-        let idx = lines.len();
-        lines[idx - 2] = text[orig_prev_start..split_at].trim_end();
-        lines[idx - 1] = candidate;
+        ranges[n - 2] = (ps, new_pe);
+        ranges[n - 1] = (new_ls, le);
     }
 
-    lines
+    ranges
+        .into_iter()
+        .filter(|&(s, e)| s < e)
+        .map(|(s, e)| &text[s..e])
+        .collect()
 }
 
 pub(in crate::view) fn draw_empty_state(
@@ -803,4 +826,45 @@ pub(in crate::view) fn draw_elevated_drag_card(
         drag_card_border(p),
         clip,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrap_balanced_text;
+
+    fn mono(s: &str) -> f32 {
+        s.chars().count() as f32 * 10.0
+    }
+
+    #[test]
+    fn wrap_balanced_text_handles_non_positive_and_non_finite_room() {
+        assert!(wrap_balanced_text("", 100.0, mono).is_empty());
+        assert_eq!(wrap_balanced_text("hello", 0.0, mono), vec!["hello"]);
+        assert_eq!(wrap_balanced_text("hello", -10.0, mono), vec!["hello"]);
+        assert_eq!(wrap_balanced_text("hello", f32::NAN, mono), vec!["hello"]);
+        assert_eq!(
+            wrap_balanced_text("hello", f32::INFINITY, mono),
+            vec!["hello"]
+        );
+    }
+
+    #[test]
+    fn wrap_balanced_text_avoids_single_char_runt_without_leading_spaces() {
+        let zh = "打开左侧文件夹开始编写文档吧";
+        let zh_lines = wrap_balanced_text(zh, 130.0, mono);
+        assert!(zh_lines.len() >= 2);
+        assert!(zh_lines.last().unwrap().chars().count() >= 3);
+        for line in &zh_lines {
+            assert_eq!(*line, line.trim());
+            assert!(mono(line) <= 130.0);
+        }
+
+        let en = "Open a folder on the left to start editing x";
+        let en_lines = wrap_balanced_text(en, 230.0, mono);
+        assert!(en_lines.len() >= 2);
+        for line in &en_lines {
+            assert_eq!(*line, line.trim());
+            assert!(mono(line) <= 230.0);
+        }
+    }
 }

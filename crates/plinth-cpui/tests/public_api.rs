@@ -1101,3 +1101,37 @@ fn list_item_preserves_custom_semantic_text_color_on_hover() {
         "hovering a ListItem with custom text_color should preserve semantic hue"
     );
 }
+
+#[test]
+fn search_box_focus_ring_preserves_requested_height() {
+    let mut renderer = Renderer::offscreen(260.0, 80.0, 1.0, Color::hex(0x1b1e24), None, None)
+        .expect("offscreen renderer");
+    let metrics = renderer.metrics(FontKind::Ui, 13.0);
+    let basis = TextBasis {
+        ui_size: 13.0,
+        x_height: metrics.x_height,
+        cap_height: metrics.cap_height,
+    };
+    let theme = Theme::default_dark();
+    let ctx = UiCtx::new(&theme, basis, 13.0, 11.5);
+    let area = Rect::new(0.0, 0.0, 260.0, 80.0);
+
+    let mut hits = HitMap::new();
+    renderer.draw(|frame| {
+        let tree = vstack().w_full().items_start().child(
+            box_().w(200.0).hit("wrapper").child(
+                SearchBox::new(|_frame, _rect, _clip| {})
+                    .height(28.0)
+                    .focused(true)
+                    .clear_action("clear")
+                    .build(ctx),
+            ),
+        );
+        hits = render_with_input(frame, basis, area, tree, FrameInput::default());
+    });
+    let wrapper = hits.rect_of(&"wrapper").expect("search wrapper laid out");
+    assert_eq!(
+        wrapper.h, 28.0,
+        "focused SearchBox outer ring must stay within the requested 28px height"
+    );
+}

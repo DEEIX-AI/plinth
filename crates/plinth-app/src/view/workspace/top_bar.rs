@@ -1147,6 +1147,8 @@ fn draw_tab(
             strip.colors.hover.background
         };
         frame.rect_clipped(soft, fill, tab_radius, view);
+    } else if lifted {
+        frame.rect_clipped(soft, strip.bg, tab_radius, view);
     }
 
     // 图标按 `tab_icon_name` 取；主页标签与写作工作区中的普通文档标签省略前置图标。

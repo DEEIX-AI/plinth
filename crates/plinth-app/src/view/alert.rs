@@ -102,7 +102,7 @@ fn build_card(
     let p = &app.palette;
     let theme = p.cpui_theme();
     let ctx = app.ui_ctx(theme);
-    let (size, _small) = (app.fonts.ui, app.fonts.ui_small);
+    let size = app.fonts.ui;
 
     let text_block = ui::vstack()
         .w_full()

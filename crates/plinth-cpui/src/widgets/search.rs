@@ -74,6 +74,8 @@ impl<'a, A> Widget<'a, A> for SearchBox<'a, A> {
             theme.muted_heading_color()
         };
         let radius = theme.control_radius();
+        let inner_h = (height - 3.0).max(12.0);
+        let inner_radius = (radius - 1.5).max(0.0);
         let fill = if theme.dark {
             Color::hex(0xFFFFFF).alpha(0.06)
         } else {
@@ -85,7 +87,7 @@ impl<'a, A> Widget<'a, A> for SearchBox<'a, A> {
             theme.hairline()
         };
 
-        let icon_slot = custom((26.0, height), move |frame, rect, clip| {
+        let icon_slot = custom((26.0, inner_h), move |frame, rect, clip| {
             draw_magnifier(
                 frame,
                 (rect.x + 14.0, rect.y + rect.h / 2.0),
@@ -95,20 +97,20 @@ impl<'a, A> Widget<'a, A> for SearchBox<'a, A> {
         })
         .flex_shrink(0.0);
 
-        let input_slot = custom((0.0, height), move |frame, rect, clip| {
+        let input_slot = custom((0.0, inner_h), move |frame, rect, clip| {
             (self.paint_input)(frame, rect, clip);
         })
         .flex_1()
         .min_w(0.0)
-        .h(height);
+        .h(inner_h);
 
         let mut row = hstack()
             .w_full()
-            .h(height)
+            .h_full()
             .pr(4.0)
             .gap(4.0)
             .bg(fill)
-            .rounded(radius)
+            .rounded(inner_radius)
             .border(1.0, border_color)
             .items_center()
             .child(icon_slot)
@@ -118,7 +120,7 @@ impl<'a, A> Widget<'a, A> for SearchBox<'a, A> {
             row = row.child(
                 IconButton::close(action)
                     .size(Size::Small)
-                    .button_size(22.0)
+                    .button_size((inner_h - 2.0).clamp(16.0, 22.0))
                     .icon_size(6.0)
                     .disabled(self.disabled)
                     .build(ctx),
@@ -132,8 +134,9 @@ impl<'a, A> Widget<'a, A> for SearchBox<'a, A> {
         };
         box_()
             .w_full()
+            .h(height)
             .p(1.5)
-            .rounded(radius + 1.5)
+            .rounded(radius)
             .border(1.5, ring)
             .child(row)
     }

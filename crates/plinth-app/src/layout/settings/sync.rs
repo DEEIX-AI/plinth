@@ -69,7 +69,6 @@ pub(crate) fn compute(
     y: &mut f32,
     group_w: f32,
     items: &[SyncFolderItem],
-    _measure: &mut dyn FnMut(&str) -> f32,
 ) -> SyncFoldersLayout {
     let top = *y;
     if items.is_empty() {
