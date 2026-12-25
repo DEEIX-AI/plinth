@@ -71,6 +71,7 @@ pub(crate) struct CellGlyph {
     pub(crate) glyph: u16,
     pub(crate) advance: f32,
     pub(crate) oblique: bool,
+    pub(crate) faux_bold: bool,
     pub(crate) emoji: bool,
 }
 
@@ -80,8 +81,8 @@ fn advance_key(slot: u16, glyph: u16, size_q: u32) -> u64 {
 }
 
 #[inline(always)]
-fn cell_key(kind: FontKind, c: char) -> u64 {
-    ((kind as u64) << 32) | u64::from(c as u32)
+fn cell_key(kind: FontKind, bold: bool, c: char) -> u64 {
+    ((kind as u64) << 33) | (u64::from(bold) << 32) | u64::from(c as u32)
 }
 
 /// 字形位图的像素格式。
@@ -138,8 +139,8 @@ pub(crate) struct GlyphCache {
     advances: FastMap<u64, f32>,
     /// 等宽网格单字符热缓存对应的字号（`size * 4` 取整）。
     cell_size: u32,
-    /// 等宽正体与斜体的 ASCII 网格快速表：避免每字符查哈希表。
-    cell_ascii: [[Option<CellGlyph>; 128]; 2],
+    /// 等宽正体与斜体（各含常规/粗体）的 ASCII 网格快速表：避免每字符查哈希表。
+    cell_ascii: [[Option<CellGlyph>; 128]; 4],
     /// 等宽网格非 ASCII 字符的一次性解析缓存：合并字体解析、前进宽度与斜切判定。
     cell_resolved: FastMap<u64, CellGlyph>,
     /// `harfrust` 字形整形上下文，复用内部缓冲与 `ShapePlan`。
@@ -446,7 +447,7 @@ impl GlyphCache {
             preview: PreviewFontCache::new(),
             advances: FastMap::default(),
             cell_size: 0,
-            cell_ascii: [[None; 128]; 2],
+            cell_ascii: [[None; 128]; 4],
             cell_resolved: FastMap::default(),
             shaper: Shaper::default(),
             sequences: Default::default(),
@@ -537,7 +538,7 @@ impl GlyphCache {
         self.preview.clear_all();
         self.advances.clear();
         self.cell_size = 0;
-        self.cell_ascii = [[None; 128]; 2];
+        self.cell_ascii = [[None; 128]; 4];
         self.cell_resolved.clear();
         self.sequences = Default::default();
         self.visual_clusters_cache.clear();
@@ -1289,18 +1290,26 @@ impl GlyphCache {
         self.lookup_faux(kind, Faux::default(), size, c)
     }
 
-    /// 等宽网格字符的合并查询：单次查表同时得到字体槽位、字形 id、前进宽度、斜切和 emoji 标记。
+    /// 等宽网格字符的合并查询（支持主题语法 `bold` 与 `MonoItalic`）。
     #[inline]
-    pub(crate) fn lookup_cell(&mut self, kind: FontKind, size: f32, c: char) -> CellGlyph {
+    pub(crate) fn lookup_cell_styled(
+        &mut self,
+        kind: FontKind,
+        bold: bool,
+        size: f32,
+        c: char,
+    ) -> CellGlyph {
         let size_q = (size * 4.0) as u32;
         if self.cell_size != size_q {
             self.cell_size = size_q;
-            self.cell_ascii = [[None; 128]; 2];
+            self.cell_ascii = [[None; 128]; 4];
             self.cell_resolved.clear();
         }
-        let ascii_bucket = match kind {
-            FontKind::Mono => Some(0usize),
-            FontKind::MonoItalic => Some(1usize),
+        let ascii_bucket = match (kind, bold) {
+            (FontKind::Mono, false) => Some(0usize),
+            (FontKind::MonoItalic, false) => Some(1usize),
+            (FontKind::Mono, true) => Some(2usize),
+            (FontKind::MonoItalic, true) => Some(3usize),
             _ => None,
         };
         if (c as u32) < 128
@@ -1309,18 +1318,32 @@ impl GlyphCache {
         {
             return hit;
         }
-        let key = cell_key(kind, c);
+        let key = cell_key(kind, bold, c);
         if (c as u32) >= 128
             && let Some(&hit) = self.cell_resolved.get(&key)
         {
             return hit;
         }
-        let resolved = self.lookup(kind, size, c);
+        let resolved = if bold {
+            self.lookup_faux(
+                kind,
+                Faux {
+                    bold: true,
+                    italic: kind.italic(),
+                    weight: None,
+                },
+                size,
+                c,
+            )
+        } else {
+            self.lookup(kind, size, c)
+        };
         let entry = CellGlyph {
             slot: resolved.slot,
             glyph: resolved.glyph,
             advance: resolved.advance,
             oblique: self.fonts.needs_oblique(kind, resolved.slot, false),
+            faux_bold: resolved.faux_bold,
             emoji: self.fonts.is_emoji_slot(resolved.slot),
         };
         if (c as u32) < 128

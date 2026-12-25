@@ -404,3 +404,30 @@ fn slot_scale_preserves_unity_for_primary_mono_and_dead_zone() {
     assert!((0.85..=1.15).contains(&cjk_scale), "cjk_scale={cjk_scale}");
     assert_eq!(cache.slot_scale(FontKind::Mono, cjk_slot), 1.0);
 }
+
+#[test]
+fn cell_painter_styled_bold_differs_from_regular() {
+    let bg = Color::hex(0x1e1e1e);
+    let fg = Color::hex(0xd4d4d4);
+    let clip = Rect::new(0.0, 0.0, 120.0, 40.0);
+    let mut renderer = Renderer::offscreen(120.0, 40.0, 2.0, bg, None, None).expect("mono font");
+    let cell = renderer.metrics(FontKind::Mono, 14.0).cell;
+
+    let mut regular = Vec::new();
+    renderer.draw(|frame| {
+        let mut painter = frame.cell_painter(14.0, 26.0, cell, clip);
+        painter.draw_char_styled(FontKind::Mono, false, 8.0, 1, 'A', fg);
+        painter.draw_char_styled(FontKind::Mono, false, 8.0 + cell * 2.0, 2, '中', fg);
+        regular = frame.snapshot(clip).px;
+    });
+
+    let mut bold = Vec::new();
+    renderer.draw(|frame| {
+        let mut painter = frame.cell_painter(14.0, 26.0, cell, clip);
+        painter.draw_char_styled(FontKind::Mono, true, 8.0, 1, 'A', fg);
+        painter.draw_char_styled(FontKind::Mono, true, 8.0 + cell * 2.0, 2, '中', fg);
+        bold = frame.snapshot(clip).px;
+    });
+
+    assert_ne!(regular, bold);
+}
