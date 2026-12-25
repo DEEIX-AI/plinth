@@ -150,6 +150,12 @@ fn searchable(action: Action) -> bool {
                 | GoBack
                 | GoForward
                 | NewFile
+                | NewFromTemplate
+                | InsertTemplate
+                | InsertCurrentDate
+                | InsertCurrentTime
+                | SaveAsTemplate
+                | OpenTemplatesFolder
                 | NewWindow
                 | OpenFile
                 | OpenFolder

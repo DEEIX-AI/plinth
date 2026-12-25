@@ -1136,6 +1136,18 @@ fn draw_field(
             (!app.config.files_exclude.is_empty()).then(|| app.config.files_exclude.join(", ")),
             t!("settings-files-exclude-placeholder"),
         ),
+        Setting::TemplatesFolder => (
+            app.config.templates_folder.clone(),
+            t!("settings-templates-folder-placeholder"),
+        ),
+        Setting::TemplateDateFormat => (
+            app.config.template_date_format.clone(),
+            crate::app::workspace::templates::DEFAULT_DATE_FORMAT,
+        ),
+        Setting::TemplateTimeFormat => (
+            app.config.template_time_format.clone(),
+            crate::app::workspace::templates::DEFAULT_TIME_FORMAT,
+        ),
         Setting::SpellCheckDictionary => (
             app.config
                 .markdown_spell_check_dictionary

@@ -294,6 +294,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
 
     let mut items = vec![
         NewFile.into(),
+        NewFromTemplate.into(),
         NewWindow.into(),
         Divider,
         OpenFile.into(),
@@ -314,6 +315,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
         Save.into(),
         DuplicateFile.into(),
         SaveAs.into(),
+        SaveAsTemplate.into(),
         SaveAll.into(),
         LocalHistory.into(),
         ReloadAll.into(),
@@ -425,6 +427,16 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
                 ToggleComment.into(),
                 Divider,
                 NewNoteFromSelection.into(),
+            ],
+        ),
+        Submenu(
+            || t!("menu-insert-group"),
+            None,
+            vec![
+                InsertTemplate.into(),
+                Divider,
+                InsertCurrentDate.into(),
+                InsertCurrentTime.into(),
             ],
         ),
         Divider,

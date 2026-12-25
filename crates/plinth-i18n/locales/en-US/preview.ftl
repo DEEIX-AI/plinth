@@ -259,3 +259,5 @@ preview-remote-image-loading = Loading image…
 preview-remote-image-failed = Image unavailable
 preview-remote-image-settings = Settings
 preview-remote-image-retry = Retry
+
+preview-slash-template = Template

@@ -259,3 +259,5 @@ preview-remote-image-loading = 正在加载图片…
 preview-remote-image-failed = 图片加载失败
 preview-remote-image-settings = 设置
 preview-remote-image-retry = 重试
+
+preview-slash-template = 模板

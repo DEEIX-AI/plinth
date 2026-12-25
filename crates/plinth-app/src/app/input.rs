@@ -669,6 +669,24 @@ impl App {
                 self.move_active_or_selected();
             }
             NewNoteFromSelection => self.new_note_from_selection(),
+            NewFromTemplate => self.open_template_picker(
+                crate::app::workspace::templates::TemplatePickerAction::NewNote {
+                    target_dir: None,
+                },
+            ),
+            InsertTemplate => self.open_template_picker(
+                crate::app::workspace::templates::TemplatePickerAction::Insert,
+            ),
+            InsertCurrentDate => {
+                self.insert_current_date();
+            }
+            InsertCurrentTime => {
+                self.insert_current_time();
+            }
+            SaveAsTemplate => {
+                self.save_active_as_template();
+            }
+            OpenTemplatesFolder => self.open_templates_folder(),
             LocalHistory => self.open_local_history(),
             ImportAuto => self.start_import(crate::app::import::ImportFormat::Auto),
             ImportNotion => self.start_import(crate::app::import::ImportFormat::Notion),
@@ -1091,6 +1109,25 @@ impl App {
             }
             Action::NewNoteFromSelection
                 if self.editor.active().is_none_or(|d| d.selection.is_empty()) =>
+            {
+                return false;
+            }
+            Action::InsertTemplate | Action::InsertCurrentDate | Action::InsertCurrentTime
+                if self
+                    .editor
+                    .active()
+                    .is_none_or(|d| !d.shows_text() || d.readonly_reason().is_some()) =>
+            {
+                return false;
+            }
+            Action::SaveAsTemplate
+                if self.sidebar_root().or_else(|| self.editor.root()).is_none()
+                    || self.editor.active().is_none_or(|d| !d.shows_text()) =>
+            {
+                return false;
+            }
+            Action::NewFromTemplate | Action::OpenTemplatesFolder
+                if self.sidebar_root().or_else(|| self.editor.root()).is_none() =>
             {
                 return false;
             }
