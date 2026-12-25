@@ -70,11 +70,12 @@ use overlays::{
     draw_search,
 };
 use status::draw_status;
+use workspace::right_sidebar::{draw_right_sidebar, draw_right_sidebar_button};
 use workspace::sidebar::{
     draw_app_menu_button, draw_sidebar, draw_sidebar_button, draw_tree_overflow,
     draw_tree_overflow_closing, tree_overflow,
 };
-use workspace::top_bar::{draw_terminal_button, draw_top_bar, draw_window_controls};
+use workspace::top_bar::{draw_top_bar, draw_window_controls};
 
 fn tab_strip_shown(app: &App) -> bool {
     app.tab_strip_shown()
@@ -382,6 +383,15 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             draw_sidebar(app, frame);
         }
     }
+    if layout.right_sidebar.x < layout.window.right() && !app.panels.right_sidebar.peek {
+        if sidebar_backdrop_translucent(app) {
+            frame.with_translucent(|frame| draw_right_sidebar(app, frame));
+        } else {
+            draw_right_sidebar(app, frame);
+        }
+    } else if !app.panels.right_sidebar.peek {
+        app.clear_history_inspector_hits();
+    }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
     if app.hits.tree_tool_count() == 0
         && app
@@ -396,15 +406,12 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 拆分后最后画前台窗格：浮层和各区域记下的位置都是它的。
     app.draw_panes(|app, front| draw_pane(app, frame, front));
     draw_pane_dividers(app, frame);
-    draw_terminal_button(app, frame);
     let actions_in_view_header =
         app.layout.view_header.h > 0.0 && app.layout.doc_actions.y >= app.layout.view_header.y;
     if app.layout.doc_actions.w > 0.0 && !actions_in_view_header {
         workspace::doc_chrome::draw_doc_actions(app, frame);
     }
     workspace::outline::draw_outline(app, frame);
-    let inspector_out = inspector::draw(app, frame);
-    app.apply_inspector_frame(inspector_out);
     draw_tab_drop(app, frame);
     // 最大化、还原途中面板盖在编辑区上面：编辑区的圆角先修整好，面板再画在上面。
     let covered = app.terminal.grow.is_some();
@@ -441,6 +448,26 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             );
             draw_app_menu_button(app, frame);
             draw_sidebar_button(app, frame);
+        }
+    }
+    if app.panels.right_sidebar.peek
+        && !app.right_sidebar_open()
+        && app.layout.right_sidebar.x < app.layout.window.right()
+    {
+        let s = app.layout.right_sidebar;
+        if app.writing_workspace() {
+            draw_writing_peek_surface(app, frame, s);
+            frame.within(s, |frame| {
+                draw_right_sidebar(app, frame);
+            });
+            draw_writing_peek_border(app, frame, s);
+        } else {
+            let covered = frame.covered(s, 0.0);
+            frame.shadow(s, 0.0, 16.0, 0.0, app.palette.shadow, Some(covered));
+            frame.rect(s, app.palette.sidebar_bg);
+            draw_right_sidebar(app, frame);
+            frame.rect(Rect::new(s.x, s.y, 1.0, s.h), app.palette.chrome_border());
+            draw_right_sidebar_button(app, frame);
         }
     }
     app.hits.drop_options = drag_overlay::draw_drop_overlay(app, frame);
@@ -687,6 +714,11 @@ fn draw_top_chrome_buttons(app: &App, frame: &mut Frame<'_>) {
         } else {
             draw_sidebar_button(app, frame);
         }
+    }
+    if focus_dim && !app.right_sidebar_open() {
+        frame.with_opacity(0.18, |frame| draw_right_sidebar_button(app, frame));
+    } else {
+        draw_right_sidebar_button(app, frame);
     }
 }
 

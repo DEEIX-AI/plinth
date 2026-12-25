@@ -61,7 +61,6 @@ impl App {
     /// 处理光标离开窗口：清除悬停状态，并解除标签宽度的锁定。
     pub(crate) fn cursor_left(&mut self) {
         let prev_header_tools = self.closed_header_tools_present();
-        let prev_terminal_hover = self.terminal_button_present();
         if self.markdown_layout_guides() {
             self.request_redraw();
         }
@@ -87,9 +86,7 @@ impl App {
             self.request_overlay_redraw();
         }
         self.set_hover(Hover::None);
-        if self.closed_header_tools_present() != prev_header_tools
-            || self.terminal_button_present() != prev_terminal_hover
-        {
+        if self.closed_header_tools_present() != prev_header_tools {
             self.track_modules();
             self.relayout();
             self.request_redraw();

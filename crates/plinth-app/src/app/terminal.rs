@@ -843,7 +843,19 @@ impl App {
             });
     }
 
-    /// 状态栏上的终端按钮、标签栏右端的收起按钮和 ⌘J：面板开着就收起，收着就打开（没有标签时
+    /// 终端收起且存在未读输出时返回 `Some(failed)`（有失败命令时为 `true`，仅完成命令时为 `false`）。
+    pub(crate) fn terminal_unseen_state(&self) -> Option<bool> {
+        if !self.terminal_enabled() || self.terminal.open {
+            return None;
+        }
+        self.terminal
+            .tabs
+            .iter()
+            .filter_map(|t| t.unseen)
+            .reduce(|a, b| a || b)
+    }
+
+    /// 终端开关按钮（状态栏未读提示、终端收起按钮）和 ⌘J：面板开着就收起，收着就打开（没有标签时
     /// 开一个）。与焦点位置无关，收起时焦点在面板外的留在原处。
     pub(super) fn click_terminal_button(&mut self) {
         if self.terminal.open {

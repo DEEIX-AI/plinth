@@ -47,6 +47,14 @@ impl App {
                 return vertical_grab(view, Scrollbar::Outline, y);
             }
         }
+        // 右侧边栏内容区。
+        if self.right_sidebar_body_shown() {
+            let view = self.right_sidebar_viewport();
+            let body = view.clip();
+            if body.contains(x, y) && x >= body.right() - SCROLLBAR_HIT {
+                return vertical_grab(view, Scrollbar::RightSidebar, y);
+            }
+        }
 
         let tree = self.layout.tree;
         if (self.panels.sidebar.visible || self.panels.sidebar.peek) && tree.contains(x, y) {

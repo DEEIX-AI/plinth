@@ -3,7 +3,6 @@
 //! 快捷键与命令面板的内容都来自键位表；鼠标事件按绘制时记下的可点击区域找到目标。
 
 use super::*;
-use workspace::doc_chrome::DocActionButton;
 
 pub(super) mod context_menu;
 pub(crate) mod desktop_menu;
@@ -64,10 +63,6 @@ pub(in crate::app) struct HeaderHit {
 #[derive(Clone, Copy)]
 enum HeaderAction {
     NewTab,
-    TabList,
-    Preview(DocumentId, PreviewMode),
-    Browser(DocumentId),
-    DocAction(DocumentId, DocActionButton),
     Tab {
         index: usize,
         id: DocumentId,
@@ -156,25 +151,8 @@ impl App {
         let action = self.pointer.header_hit?.action;
         let fx = &self.motion.module_fx;
         let left = fx.closed_header_tools.moving();
-        let right = fx.terminal_hover.moving();
-        let same_doc = |id| right && self.editor.active().is_some_and(|d| d.id == id);
         let rect = match action {
-            HeaderAction::NewTab if left || right => self.tabs.new_tab,
-            HeaderAction::TabList if right => self.tabs.list?,
-            HeaderAction::Preview(id, mode) if same_doc(id) && self.preview_switch_available() => {
-                let [source, split, preview] = crate::layout::preview_segments(self.layout.preview);
-                match mode {
-                    PreviewMode::Source => source,
-                    PreviewMode::Split => split,
-                    PreviewMode::Preview => preview,
-                }
-            }
-            HeaderAction::Browser(id) if same_doc(id) && self.browser_page().is_some() => {
-                self.layout.browser
-            }
-            HeaderAction::DocAction(id, button) if same_doc(id) => {
-                self.doc_action_positions().find(|(_, b)| *b == button)?.0
-            }
+            HeaderAction::NewTab if left => self.tabs.new_tab,
             HeaderAction::Tab {
                 index,
                 id,
@@ -915,6 +893,7 @@ impl App {
         use Action::*;
         match action {
             ToggleSidebar => self.toggle_sidebar(),
+            ToggleRightSidebar => self.toggle_right_sidebar(),
             ToggleHiddenFiles => self.settings_toggle(crate::layout::Setting::ShowHiddenFiles),
             FocusSidebar => self.focus_sidebar(),
             ShowFiles => self.show_files(),

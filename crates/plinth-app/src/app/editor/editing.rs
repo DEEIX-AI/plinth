@@ -66,11 +66,13 @@ impl App {
     /// 文本区宽度是否正在逐帧变化：侧栏或终端面板的动画进行中，或正在拖动两者的分隔条。
     pub(in crate::app) fn text_width_changing(&self) -> bool {
         self.panels.sidebar.motion.is_some()
+            || self.panels.right_sidebar.motion.is_some()
             || self.terminal.motion.is_some()
             || self.terminal.grow.is_some()
             || matches!(
                 self.pointer.drag,
                 Drag::Divider(DividerDrag::Splitter { .. })
+                    | Drag::Divider(DividerDrag::RightSplitter { .. })
                     | Drag::Divider(DividerDrag::Terminal { .. })
                     | Drag::Divider(DividerDrag::Split { .. })
                     | Drag::Divider(DividerDrag::Pane { .. })

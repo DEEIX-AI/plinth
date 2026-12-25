@@ -91,7 +91,7 @@ impl App {
     }
 
     /// 每帧绘制之前调用：当前文档的字数过期、又没有在数时交给后台数。
-    pub(in crate::app) fn track_words(&mut self) {
+    pub(crate) fn track_words(&mut self) {
         let unit = self.word_count_unit();
         if self.status.words.unit != unit {
             self.status.words.unit = unit;

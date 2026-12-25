@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::inspector::{Action as A, Filter, Row, Scope};
+use crate::app::workspace::right_sidebar::{RightPanelId, RightSidebarHit};
 use plinth_editor::git::revisions::Source;
 use web_time::{Duration, Instant};
 
@@ -39,10 +40,30 @@ fn enter(app: &mut App, s: &str) {
     paint(app);
 }
 
+fn open_history_tab(app: &mut App) {
+    if !app.right_sidebar_open() && !app.panels.right_sidebar.peek {
+        let btn = app.layout.right_sidebar_button;
+        assert!(btn.w > 0.0, "missing right sidebar toggle button");
+        press(app, btn);
+        app.panels.right_sidebar.motion = None;
+        app.relayout();
+        paint(app);
+    }
+    let tab = app
+        .hits
+        .right_sidebar
+        .rect_of(&RightSidebarHit::Tab(RightPanelId::History))
+        .expect("missing History tab in right sidebar");
+    press(app, tab);
+    app.panels.right_sidebar.motion = None;
+    app.relayout();
+    paint(app);
+}
+
 fn open(app: &mut App, path: &Path) {
     app.open_path(path);
     paint(app);
-    tap(app, A::Toggle);
+    open_history_tab(app);
     assert!(panel(app).open);
     assert_eq!(panel(app).scope, Scope::File);
 }
@@ -321,7 +342,8 @@ fn inspector_narrow_window_scroll_and_close_do_not_retarget_the_article() {
             .all(|(r, _)| r.bottom() <= area.bottom())
     );
     shoot(&mut app, "history-narrow");
-    tap(&mut app, A::Toggle);
+    let btn = app.layout.right_sidebar_button;
+    press(&mut app, btn);
     assert!(!panel(&app).open);
     assert_eq!(
         app.editor.active().unwrap().path.as_deref(),
@@ -480,7 +502,7 @@ fn inspector_archiving_an_inline_review_preserves_each_pending_change() {
     inline::settle(&mut app);
     assert_eq!(app.history.changes.inline.cards.len(), 3);
     shoot(&mut app, "history-inline");
-    tap(&mut app, A::Toggle);
+    open_history_tab(&mut app);
     tap(&mut app, A::Add);
     enter(&mut app, "海边采访 · 第二稿");
     inline::settle(&mut app);

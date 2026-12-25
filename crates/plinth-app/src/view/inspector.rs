@@ -1,14 +1,31 @@
-//! Timeline rows use fixed strides. Only visible labels are formatted, measured
-//! and registered for hit testing, even in very large workspace archives.
+//! 右侧边栏「历史」面板：固定行高时间线列表，按需格式化、测量与登记可见行命中，
+//! 复用 Plinth `card_surface` / 分段底槽 / 强调色高亮胶囊视觉语言。
 
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
+    use plinth_cpui::widgets::{paint_card_surface, paint_segment_track};
+    use plinth_editor::git::revisions::Source;
+    use plinth_render::{Faux, rounded_outline};
+
     use super::super::*;
     use crate::app::inspector::{
         Action, Filter, InspectorFrame, Panel, Row, Scope, kind_label, source_label,
     };
     use crate::app::workspace::local_history::format_timestamp;
-    use plinth_editor::git::revisions::Source;
+    use crate::view::workspace::over;
+
+    const PAD_X: f32 = 10.0;
+    const PAD_TOP: f32 = 4.0;
+    const MEDIUM: Faux = Faux {
+        bold: false,
+        italic: false,
+        weight: Some(500),
+    };
+    const SEMIBOLD: Faux = Faux {
+        bold: false,
+        italic: false,
+        weight: Some(600),
+    };
 
     fn row_text(p: &Panel, row: Row) -> (String, String) {
         match row {
@@ -75,7 +92,6 @@ mod imp {
             .find(|(r, action)| *action == a && r.contains(x, y))?
             .0;
         let text = match a {
-            Action::Toggle if rect == p.button => t!("history-title"),
             Action::Toggle => t!("history-close"),
             Action::Restore => t!("history-restore-tip"),
             Action::Refresh => t!("history-refresh"),
@@ -93,6 +109,14 @@ mod imp {
         Some((rect, text.to_owned()))
     }
 
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum BtnStyle {
+        Ghost,
+        Pill,
+        Accent,
+        CardRow,
+    }
+
     struct Paint<'a, 'b> {
         app: &'a App,
         frame: &'a mut Frame<'b>,
@@ -100,150 +124,284 @@ mod imp {
         clip: Rect,
         size: f32,
         words: Option<usize>,
+        side_bg: Color,
+        translucent: bool,
     }
 
     impl Paint<'_, '_> {
-        fn text(&mut self, r: Rect, label: &str, size: f32, color: Color, centered: bool) {
+        fn hovered(&self, clip: Rect, a: Action) -> bool {
+            let (mx, my) = self.app.mouse();
+            self.app.pointer.hover == Hover::Preview(crate::app::PreviewHover::Inspector(a))
+                && clip.contains(mx, my)
+        }
+
+        fn active_colors(&self) -> (Color, Color) {
+            let p = &self.app.palette;
+            let fill = if self.translucent {
+                p.accent.alpha(if p.dark { 0.24 } else { 0.16 })
+            } else {
+                over(
+                    self.side_bg,
+                    p.accent.alpha(if p.dark { 0.17 } else { 0.11 }),
+                )
+            };
+            let text_col = if p.dark {
+                over(p.text, p.accent.alpha(0.35))
+            } else {
+                over(p.accent, p.text.alpha(0.28))
+            };
+            (fill, text_col)
+        }
+
+        fn text(
+            &mut self,
+            r: Rect,
+            label: &str,
+            size: f32,
+            color: Color,
+            centered: bool,
+            faux: Option<Faux>,
+        ) {
             let clip = r.intersect(self.clip);
             if clip.w < 1. || clip.h < 1. {
                 return;
             }
             let title = ellipsize(self.frame, label, size, r.w);
+            let measured = match faux {
+                Some(f) => self.frame.measure_faux(FontKind::Ui, f, size, &title),
+                None => self.frame.measure(FontKind::Ui, size, &title),
+            };
             let x = if centered {
-                r.x + (r.w - self.frame.measure(FontKind::Ui, size, &title)) * 0.5
+                r.x + (r.w - measured) * 0.5
             } else {
                 r.x
             };
-            self.frame.text(
-                FontKind::Ui,
-                size,
-                x,
-                text::ui_baseline(self.app, r, size),
-                &title,
-                color,
-                clip,
-            );
+            let baseline = text::ui_baseline(self.app, r, size);
+            match faux {
+                Some(f) => {
+                    self.frame
+                        .text_faux(FontKind::Ui, f, size, x, baseline, &title, color, clip);
+                }
+                None => {
+                    self.frame
+                        .text(FontKind::Ui, size, x, baseline, &title, color, clip);
+                }
+            }
         }
 
-        fn button(&mut self, r: Rect, a: Action, title: &str, on: bool) {
+        fn button(&mut self, r: Rect, a: Action, title: &str, on: bool, style: BtnStyle) {
             let clip = r.intersect(self.clip);
             if clip.w < 1. || clip.h < 1. {
                 return;
             }
             let p = &self.app.palette;
-            let (mx, my) = self.app.mouse();
-            let hover = self.app.pointer.hover
-                == Hover::Preview(crate::app::PreviewHover::Inspector(a))
-                && clip.contains(mx, my);
+            let theme = p.cpui_theme();
+            let hover = self.hovered(clip, a);
             self.hits.push((clip, a));
-            let ink = if on {
-                p.accent
-            } else if hover {
-                p.text
-            } else {
-                p.text_muted
+            let (active_fill, active_text) = self.active_colors();
+
+            let ink = match style {
+                BtnStyle::Accent => {
+                    let fill = if hover {
+                        p.accent.alpha(if p.dark { 0.28 } else { 0.18 })
+                    } else {
+                        active_fill
+                    };
+                    self.frame.rect_clipped(r, fill, p.control_radius, clip);
+                    active_text
+                }
+                BtnStyle::Pill => {
+                    let fill = if on {
+                        active_fill
+                    } else {
+                        theme.pill_bg(hover)
+                    };
+                    self.frame.rect_clipped(r, fill, p.control_radius, clip);
+                    let border = if on {
+                        p.accent.alpha(0.32)
+                    } else {
+                        theme.surface_border
+                    };
+                    let outline = rounded_outline(r.x, r.y, r.w, r.h, p.control_radius);
+                    self.frame.stroke(&outline, 1.0, border, clip);
+                    if on {
+                        active_text
+                    } else if hover {
+                        p.text
+                    } else {
+                        p.text_muted
+                    }
+                }
+                BtnStyle::CardRow => {
+                    if hover {
+                        self.frame.rect_clipped(
+                            r,
+                            theme.controls.ghost.hover.background,
+                            5.0,
+                            clip,
+                        );
+                    }
+                    if on {
+                        active_text
+                    } else if hover {
+                        p.text
+                    } else {
+                        p.text_muted
+                    }
+                }
+                BtnStyle::Ghost => {
+                    if on {
+                        self.frame
+                            .rect_clipped(r, active_fill, p.control_radius, clip);
+                    } else if hover {
+                        self.frame.rect_clipped(
+                            r,
+                            p.sidebar.row.hover.background,
+                            p.control_radius,
+                            clip,
+                        );
+                    }
+                    if on {
+                        active_text
+                    } else if hover {
+                        p.text
+                    } else {
+                        p.text_muted
+                    }
+                }
             };
-            if on
-                || hover
-                || matches!(
-                    a,
-                    Action::Compare | Action::Anchor | Action::Restore | Action::OpenFile
-                )
-            {
-                let fill = if on {
-                    p.accent.alpha(if hover { 0.19 } else { 0.115 })
-                } else {
-                    p.text.alpha(if hover { 0.09 } else { 0.045 })
-                };
-                self.frame.rect_clipped(r, fill, 7., clip);
-            }
+
             let c = (r.x + r.w * 0.5, r.y + r.h * 0.5);
             match a {
-                Action::Toggle if r == self.app.history.inspector.panel.button => {
-                    let (x, y) = c;
-                    self.frame.stroke(
-                        &[
-                            Stroke::Arc(x, y, 7., -PI * 0.98, PI * 0.8),
-                            Stroke::Line(x - 7., y, x - 7., y - 4.),
-                            Stroke::Line(x - 7., y, x - 3., y),
-                            Stroke::Line(x, y - 3.8, x, y),
-                            Stroke::Line(x, y, x + 3., y + 1.6),
-                        ],
-                        1.45,
+                Action::Clear => icons::close(self.frame, c, 8.5, ink, clip),
+                Action::Refresh => icons::refresh(self.frame, c, ink, clip),
+                Action::Search => icons::search(self.frame, c, 0.88, ink, clip),
+                _ => {
+                    let faux = (on || style == BtnStyle::Accent).then_some(MEDIUM);
+                    self.text(
+                        Rect::new(r.x + 5., r.y, (r.w - 10.).max(0.), r.h),
+                        title,
+                        self.size,
                         ink,
-                        clip,
+                        style != BtnStyle::CardRow,
+                        faux,
                     );
                 }
-                Action::Toggle | Action::Clear => icons::close(self.frame, c, 9., ink, clip),
-                Action::Refresh => icons::refresh(self.frame, c, ink, clip),
-                Action::Search => icons::search(self.frame, c, 0.92, ink, clip),
-                _ => self.text(
-                    Rect::new(r.x + 3., r.y, (r.w - 6.).max(0.), r.h),
-                    title,
-                    self.size,
-                    ink,
-                    true,
-                ),
             }
         }
 
-        fn render(&mut self, p: &Panel) -> (f32, f32) {
-            let a = p.area;
+        fn render(&mut self, p: &Panel, body: Rect) -> (f32, f32) {
             let palette = &self.app.palette;
-            let x = a.x + 14.;
-            let right = a.right() - 14.;
-            let w = right - x;
-            let mut y = a.y + 8.;
+            let theme = palette.cpui_theme();
+            let x = body.x + PAD_X;
+            let right = body.right() - PAD_X;
+            let w = (right - x).max(0.0);
+            let mut y = body.y + PAD_TOP;
             let size = self.size;
-            let small = (size - 1.).max(10.);
+            let small = (size - 0.5).max(10.5);
             let file = p.scope == Scope::File;
-            let compact = a.h < 350.;
-            self.clip = a;
-            self.frame
-                .rect(a, palette.text.mix(palette.editor_bg, 0.018));
-            self.frame
-                .rect(Rect::new(a.x, a.y, 1., a.h), palette.text.alpha(0.09));
-            self.text(
-                Rect::new(x + 3., y, w - 90., 28.),
-                t!("history-title"),
-                size + 2.5,
-                palette.text,
-                false,
-            );
-            self.button(
-                Rect::new(right - 24., y, 26., 26.),
-                Action::Toggle,
-                "",
-                false,
-            );
-            self.button(
-                Rect::new(right - 52., y, 26., 26.),
-                Action::Refresh,
-                "",
-                false,
-            );
-            if !matches!(p.scope, Scope::Links(_)) {
+            let compact = body.h < 320.;
+            self.clip = body;
+
+            // 1. 顶部操作行：范围切换 + 搜索/刷新/归档操作
+            if body.h > 170. {
+                let mut trail = right;
+                if p.root().is_some() {
+                    let add_label = format!("+ {}", t!("history-add"));
+                    let add_w = (self
+                        .frame
+                        .measure_faux(FontKind::Ui, MEDIUM, size, &add_label)
+                        + 16.0)
+                        .clamp(58.0, 96.0);
+                    trail -= add_w;
+                    self.button(
+                        Rect::new(trail, y, add_w, 24.),
+                        Action::Add,
+                        &add_label,
+                        true,
+                        BtnStyle::Accent,
+                    );
+                    trail -= 4.0;
+                }
+                trail -= 24.0;
                 self.button(
-                    Rect::new(right - 80., y, 26., 26.),
-                    Action::Search,
+                    Rect::new(trail, y, 24., 24.),
+                    Action::Refresh,
                     "",
-                    !p.query.is_empty(),
+                    false,
+                    BtnStyle::Ghost,
                 );
+                if !matches!(p.scope, Scope::Links(_)) {
+                    trail -= 26.0;
+                    self.button(
+                        Rect::new(trail, y, 24., 24.),
+                        Action::Search,
+                        "",
+                        !p.query.is_empty(),
+                        BtnStyle::Ghost,
+                    );
+                }
+                let lead_w = (trail - x - 4.0).max(0.0);
+                let switch = match p.scope {
+                    Scope::File => t!("history-workspace"),
+                    Scope::Workspace | Scope::Links(_) => t!("history-back"),
+                    Scope::Files(_) => t!("history-back-archives"),
+                };
+                if p.root().is_some()
+                    && (p.file().is_some() || !matches!(p.scope, Scope::Workspace))
+                {
+                    self.button(
+                        Rect::new(x, y, lead_w, 24.),
+                        Action::Switch,
+                        &format!("{} {switch}", if file { "↗" } else { "‹" }),
+                        false,
+                        BtnStyle::Pill,
+                    );
+                } else {
+                    self.text(
+                        Rect::new(x + 2., y, lead_w, 24.),
+                        t!("history-workspace"),
+                        size,
+                        palette.text_muted,
+                        false,
+                        Some(MEDIUM),
+                    );
+                }
+                y += 32.;
             }
-            y += 34.;
+
+            // 2. 当前文档与链接摘要卡片（复用 `card_surface` 与信息面板一致的统计网格）
             if file
                 && !compact
                 && let Some(path) = p.file()
             {
+                let card_h = 74.0;
+                let card = Rect::new(x, y, w, card_h);
+                paint_card_surface(self.frame, theme, card, body);
+
                 let name = plinth_editor::display_name(path);
+                let cur_on = self.app.editor.active().map(|d| d.id) != p.preview;
+                let cur_rect = Rect::new(card.x + 4., card.y + 3., (card.w - 8.).max(0.), 24.);
                 self.button(
-                    Rect::new(x, y, w, 26.),
+                    cur_rect,
                     Action::Current,
-                    &format!("{}  ·  {name}", t!("history-current")),
-                    self.app.editor.active().map(|d| d.id) != p.preview,
+                    &format!("{} · {name}", t!("history-current")),
+                    cur_on,
+                    BtnStyle::CardRow,
                 );
-                y += 33.;
-                let part = w / 3.;
+
+                let sep_y = card.y + 30.;
+                self.frame.rect_clipped(
+                    Rect::new(card.x + 1., sep_y, (card.w - 2.).max(0.), 1.),
+                    theme.divider,
+                    0.,
+                    body,
+                );
+
+                let stats_y = sep_y + 2.;
+                let stats_h = card.bottom() - stats_y - 2.;
+                let part = card.w / 3.;
+                let big_size = (self.app.fonts.ui + 1.0).clamp(13.5, 15.5);
                 for (i, (label, count)) in [
                     (t!("history-words"), self.words),
                     (t!("history-outgoing"), p.counts[0]),
@@ -252,94 +410,106 @@ mod imp {
                 .into_iter()
                 .enumerate()
                 {
-                    let left = x + i as f32 * part;
+                    let left = card.x + i as f32 * part;
                     let title = count.map_or_else(|| "—".to_owned(), |n| n.to_string());
                     if i != 0 {
-                        self.frame
-                            .rect(Rect::new(left, y + 6., 1., 27.), palette.text.alpha(0.08));
+                        self.frame.rect_clipped(
+                            Rect::new(left, stats_y + 4., 1., (stats_h - 8.).max(0.)),
+                            theme.divider,
+                            0.,
+                            body,
+                        );
                         if count.is_some() {
-                            self.button(
-                                Rect::new(left + 2., y, part - 4., 41.),
-                                Action::Links(i == 2),
-                                "",
-                                false,
+                            let cell = Rect::new(
+                                left + 3.,
+                                stats_y + 1.,
+                                (part - 6.).max(0.),
+                                stats_h - 2.,
                             );
+                            let clip = cell.intersect(self.clip);
+                            if clip.w >= 1. && clip.h >= 1. {
+                                let act = Action::Links(i == 2);
+                                self.hits.push((clip, act));
+                                if self.hovered(clip, act) {
+                                    self.frame.rect_clipped(
+                                        cell,
+                                        theme.controls.ghost.hover.background,
+                                        5.,
+                                        clip,
+                                    );
+                                }
+                            }
                         }
                     }
                     self.text(
-                        Rect::new(left, y, part, 21.),
+                        Rect::new(left, stats_y + 2., part, 20.),
                         &title,
-                        size + 3.,
-                        palette.text,
+                        big_size,
+                        theme.title_color(),
                         true,
+                        Some(SEMIBOLD),
                     );
                     self.text(
-                        Rect::new(left, y + 21., part, 18.),
+                        Rect::new(left, stats_y + 22., part, 16.),
                         label,
                         small,
-                        palette.text_muted,
+                        palette.text_dim,
                         true,
+                        None,
                     );
                 }
-                y += 52.;
-                self.frame
-                    .rect(Rect::new(x, y, w, 1.), palette.text.alpha(0.08));
-                y += 10.;
+                y += card_h + 10.;
             }
-            let switch = match p.scope {
-                Scope::File => t!("history-workspace"),
-                Scope::Workspace | Scope::Links(_) => t!("history-back"),
-                Scope::Files(_) => t!("history-back-archives"),
-            };
-            if a.h > 194. {
-                if p.root().is_some()
-                    && (p.file().is_some() || !matches!(p.scope, Scope::Workspace))
-                {
-                    self.button(
-                        Rect::new(x, y, w - 107., 26.),
-                        Action::Switch,
-                        &format!("{} {switch}", if file { "↗" } else { "‹" }),
-                        false,
-                    );
-                } else {
-                    self.text(
-                        Rect::new(x, y, w - 107., 26.),
-                        t!("history-workspace"),
-                        size,
-                        palette.text,
-                        false,
-                    );
-                }
-                if p.root().is_some() {
-                    self.button(
-                        Rect::new(right - 103., y, 103., 26.),
-                        Action::Add,
-                        &format!("＋ {}", t!("history-add")),
-                        true,
-                    );
-                }
-                y += 34.;
-            }
+
+            // 3. 搜索筛选词条（如有）
             if !p.query.is_empty() {
+                let chip = Rect::new(x, y, w, 24.);
+                paint_card_surface(self.frame, theme, chip, body);
                 self.text(
-                    Rect::new(x + 5., y, w - 32., 24.),
+                    Rect::new(chip.x + 8., chip.y, (chip.w - 30.).max(0.), 24.),
                     &p.query,
                     size,
                     palette.accent,
                     false,
+                    Some(MEDIUM),
                 );
                 self.button(
-                    Rect::new(right - 24., y, 24., 24.),
+                    Rect::new(chip.right() - 22., chip.y + 2., 20., 20.),
                     Action::Clear,
                     "",
                     false,
+                    BtnStyle::Ghost,
                 );
-                y += 28.;
+                y += 30.;
             }
-            if file && a.h > 240. {
-                let width = (w - 4.) / if p.git { 4. } else { 3. };
-                self.frame
-                    .rect_clipped(Rect::new(x, y, w, 29.), palette.text.alpha(0.042), 9., a);
+
+            // 4. Plinth 风格分段筛选条（全部 / 归档 / 保存 / Git）
+            if file && body.h > 210. {
+                let count = if p.git { 4 } else { 3 };
+                let track = Rect::new(x, y, w, 26.);
+                let inner_w = (w - 4.).max(0.);
+                let seg_w = inner_w / count as f32;
+                let active_idx = match p.filter {
+                    Filter::All => 0,
+                    Filter::Archives => 1,
+                    Filter::Saves => 2,
+                    Filter::Git if p.git => 3,
+                    Filter::Git => 0,
+                };
+                let active_slot = Rect::new(
+                    track.x + 2. + seg_w * active_idx as f32,
+                    track.y + 2.,
+                    seg_w,
+                    track.h - 4.,
+                );
+                paint_segment_track(
+                    self.frame,
+                    theme,
+                    track,
+                    self.side_bg,
+                    Some(active_slot),
+                    body,
+                );
                 for (i, (filter, name)) in [
                     (Filter::All, t!("history-all")),
                     (Filter::Archives, t!("history-archives")),
@@ -347,20 +517,49 @@ mod imp {
                     (Filter::Git, "Git"),
                 ]
                 .into_iter()
+                .take(count)
                 .enumerate()
                 {
-                    if filter == Filter::Git && !p.git {
-                        break;
+                    let seg = Rect::new(
+                        track.x + 2. + seg_w * i as f32,
+                        track.y + 2.,
+                        seg_w,
+                        track.h - 4.,
+                    );
+                    let clip = seg.intersect(self.clip);
+                    if clip.w < 1. || clip.h < 1. {
+                        continue;
                     }
-                    self.button(
-                        Rect::new(x + 2. + width * i as f32, y + 2., width, 25.),
-                        Action::Filter(filter),
+                    let act = Action::Filter(filter);
+                    self.hits.push((clip, act));
+                    let selected = filter == p.filter;
+                    let hovered = self.hovered(clip, act);
+                    if !selected && hovered {
+                        self.frame.rect_clipped(
+                            seg,
+                            palette.sidebar.search.hover.background,
+                            theme.row_radius,
+                            clip,
+                        );
+                    }
+                    let ink = if selected || hovered {
+                        palette.text
+                    } else {
+                        palette.text_muted
+                    };
+                    self.text(
+                        Rect::new(seg.x + 2., seg.y, (seg.w - 4.).max(0.), seg.h),
                         name,
-                        filter == p.filter,
+                        small,
+                        ink,
+                        true,
+                        selected.then_some(MEDIUM),
                     );
                 }
-                y += 38.;
+                y += 34.;
             }
+
+            // 5. 分组小标题（与左侧栏「置顶 / 文档」及信息/大纲面板对齐）
             if !compact {
                 let section = match p.scope {
                     Scope::File => t!("history-timeline").to_owned(),
@@ -370,71 +569,80 @@ mod imp {
                     Scope::Links(false) => t!("history-outgoing").to_owned(),
                 };
                 self.text(
-                    Rect::new(x + 4., y, w, 23.),
+                    Rect::new(x + 4., y, w, 20.),
                     &section,
                     size,
-                    palette.text_muted,
+                    palette.text_dim,
                     false,
+                    Some(SEMIBOLD),
                 );
-                y += 25.;
+                y += 24.;
             }
-            let bottom = self.render_footer(p, x, w, small);
-            let list = Rect::new(a.x + 7., y, a.w - 14., (bottom - y).max(0.));
+
+            let bottom = self.render_footer(p, body, x, w, small);
+            let list = Rect::new(body.x + 6., y, (body.w - 12.).max(0.), (bottom - y).max(0.));
             self.list(p, list)
         }
 
-        fn render_footer(&mut self, p: &Panel, x: f32, w: f32, small: f32) -> f32 {
+        fn render_footer(&mut self, p: &Panel, body: Rect, x: f32, w: f32, small: f32) -> f32 {
             let file = p.scope == Scope::File;
-            let compact = p.area.h < 350.;
+            let compact = body.h < 320.;
             let palette = &self.app.palette;
+            let theme = palette.cpui_theme();
             let size = self.size;
-            let mut bottom = p.area.bottom() - 10.;
+            let start_bottom = body.bottom() - 10.;
+            let mut bottom = start_bottom;
+
             if let Some(i) = p.anchor.and_then(|i| p.entries.get(i)) {
-                bottom -= 25.;
+                bottom -= 22.;
                 self.text(
-                    Rect::new(x + 3., bottom, w, 24.),
+                    Rect::new(x + 2., bottom, w, 20.),
                     &format!(
-                        "{}  ·  {}",
+                        "{} · {}",
                         t!("history-base"),
                         format_timestamp(i.timestamp_ms)
                     ),
                     small,
                     palette.accent,
                     false,
+                    Some(MEDIUM),
                 );
             }
             if p.loading() && !p.rows.is_empty() {
-                bottom -= 27.;
+                bottom -= 24.;
                 self.text(
-                    Rect::new(x, bottom, w, 24.),
+                    Rect::new(x, bottom, w, 22.),
                     t!("history-loading"),
                     size,
                     palette.text_muted,
                     true,
+                    None,
                 );
             } else if let Some(selected) = p.selected {
                 if file
                     && !compact
                     && let Some(item) = p.entries.get(selected)
                 {
-                    bottom -= 24.;
+                    bottom -= 20.;
                     let label = format!(
                         "{} · {}",
                         source_label(&item.source),
                         format_timestamp(item.timestamp_ms)
                     );
                     self.text(
-                        Rect::new(x + 3., bottom, w, 22.),
+                        Rect::new(x + 2., bottom, w, 18.),
                         &label,
                         small,
-                        palette.text_muted,
+                        palette.text_dim,
                         false,
+                        None,
                     );
                 }
-                bottom -= 34.;
+                bottom -= 32.;
                 if file {
-                    let part = (w - 10.) / 3.;
-                    for (i, (act, name, on)) in [
+                    let gap = 5.;
+                    let part = (w - gap * 2.).max(0.) / 3.;
+                    for (i, (act, name, on, style)) in [
                         (
                             Action::Anchor,
                             if p.anchor.is_some() {
@@ -443,6 +651,7 @@ mod imp {
                                 t!("history-anchor")
                             },
                             p.anchor.is_some(),
+                            BtnStyle::Pill,
                         ),
                         (
                             Action::Compare,
@@ -452,47 +661,63 @@ mod imp {
                                 t!("history-compare")
                             },
                             true,
+                            BtnStyle::Accent,
                         ),
-                        (Action::Restore, t!("history-restore"), false),
+                        (
+                            Action::Restore,
+                            t!("history-restore"),
+                            false,
+                            BtnStyle::Pill,
+                        ),
                     ]
                     .into_iter()
                     .enumerate()
                     {
                         self.button(
-                            Rect::new(x + (part + 5.) * i as f32, bottom, part, 28.),
+                            Rect::new(x + (part + gap) * i as f32, bottom, part, 26.),
                             act,
                             name,
                             on,
+                            style,
                         );
                     }
                 } else if matches!(p.scope, Scope::Files(_)) {
                     self.button(
-                        Rect::new(x, bottom, w, 28.),
+                        Rect::new(x, bottom, w, 26.),
                         Action::OpenFile,
                         t!("history-open"),
                         true,
+                        BtnStyle::Accent,
                     );
                 }
             }
             if let Some(error) = &p.error {
-                bottom -= 23.;
+                bottom -= 22.;
                 self.text(
-                    Rect::new(x, bottom, w, 21.),
+                    Rect::new(x + 2., bottom, w, 20.),
                     error,
                     small,
                     palette.warning,
                     false,
+                    None,
                 );
             }
             let more = file && p.more && matches!(p.filter, Filter::All | Filter::Git);
             if more {
-                bottom -= 27.;
+                bottom -= 28.;
                 self.button(
-                    Rect::new(x, bottom, w, 25.),
+                    Rect::new(x, bottom, w, 24.),
                     Action::More,
                     t!("history-more"),
                     false,
+                    BtnStyle::Pill,
                 );
+            }
+            if bottom < start_bottom {
+                bottom -= 8.;
+                self.frame
+                    .rect_clipped(Rect::new(x, bottom, w, 1.), theme.divider, 0., body);
+                bottom -= 4.;
             }
             bottom
         }
@@ -501,11 +726,13 @@ mod imp {
             self.clip = list;
             let ink = &self.app.palette;
             let size = self.size;
-            let small = (size - 1.).max(10.);
-            let stride = (size * 2. + 29.).max(50.);
+            let small = (size - 0.5).max(10.5);
+            let stride = (size * 2. + 26.).max(48.);
             let height = p.rows.len() as f32 * stride;
             let max = (height - list.h).max(0.);
             let scroll = p.scroll.min(max);
+            let (active_fill, active_text) = self.active_colors();
+
             if p.rows.is_empty() {
                 let title = if p.loading() {
                     t!("history-loading")
@@ -515,20 +742,22 @@ mod imp {
                     t!("history-empty")
                 };
                 self.text(
-                    Rect::new(list.x, list.y + 5., list.w, 30.),
+                    Rect::new(list.x + 8., list.y + 8., (list.w - 16.).max(0.), 26.),
                     title,
                     size,
-                    ink.text_muted,
-                    true,
+                    ink.text_dim,
+                    false,
+                    None,
                 );
             }
+
             let start = (scroll / stride) as usize;
             for (i, &row) in p.rows.iter().enumerate().skip(start) {
                 let y = list.y + i as f32 * stride - scroll;
                 if y >= list.bottom() {
                     break;
                 }
-                let r = Rect::new(list.x + 2., y, list.w - 5., stride - 2.);
+                let r = Rect::new(list.x + 2., y, (list.w - 6.).max(0.), stride - 2.);
                 let clip = r.intersect(list);
                 let on = match row {
                     Row::Version(index) | Row::File(index) => p.selected == Some(index),
@@ -536,19 +765,18 @@ mod imp {
                 };
                 let action = Action::Row(i);
                 self.hits.push((clip, action));
-                let hover = self.app.pointer.hover
-                    == Hover::Preview(crate::app::PreviewHover::Inspector(action));
-                let base = matches!(row,Row::Version(j) if p.anchor==Some(j));
-                if on || hover || base {
-                    let tint = if on {
-                        ink.accent.alpha(0.115)
-                    } else {
-                        ink.text.alpha(0.045)
-                    };
-                    self.frame.rect_clipped(r, tint, 8., list);
+                let hover = self.hovered(clip, action);
+                let base = matches!(row, Row::Version(j) if p.anchor == Some(j));
+                if on {
+                    self.frame.rect_clipped(r, active_fill, 6., list);
+                } else if base {
+                    self.frame.rect_clipped(r, ink.accent.alpha(0.08), 6., list);
+                } else if hover {
+                    self.frame
+                        .rect_clipped(r, ink.sidebar.row.hover.background, 6., list);
                 }
                 let (title, detail) = row_text(p, row);
-                let x = r.x + 16.;
+                let x = r.x + 14.;
                 let color = match row {
                     Row::Version(k) if matches!(p.entries[k].source, Source::Git(..)) => {
                         ink.git_added
@@ -559,61 +787,62 @@ mod imp {
                     Row::Group(..) | Row::Link(_) | Row::File(_) => ink.text_dim,
                     _ => ink.accent,
                 };
-                let radius = if on || base { 5. } else { 3.5 };
+                let radius = if on || base { 4.2 } else { 3.2 };
                 self.frame.rect_clipped(
                     Rect::new(x - 0.5, y, 1., stride),
-                    ink.text.alpha(0.12),
+                    ink.cpui_theme().divider,
                     0.,
                     list,
                 );
                 self.frame.rect_clipped(
-                    Rect::new(x - radius, y + 16. - radius, 2. * radius, 2. * radius),
+                    Rect::new(x - radius, y + 15. - radius, 2. * radius, 2. * radius),
                     color,
                     radius,
                     list,
                 );
-                let w = r.right() - x - 19.;
+                let text_w = (r.right() - x - 16.).max(0.);
                 self.text(
-                    Rect::new(x + 14., y + 5., w, 21.),
+                    Rect::new(x + 12., y + 4., text_w, 20.),
                     &title,
                     size,
-                    if on || base { ink.accent } else { ink.text },
+                    if on || base { active_text } else { ink.text },
                     false,
+                    (on || base).then_some(MEDIUM),
                 );
                 self.text(
-                    Rect::new(x + 14., y + 26., w, 19.),
+                    Rect::new(x + 12., y + 24., text_w, 18.),
                     &detail,
                     small,
-                    ink.text_muted,
+                    ink.text_dim,
                     false,
+                    None,
                 );
             }
             if list.h > 0.
                 && let Some(thumb) = scrollbar_thumb(list, scroll, height)
             {
                 self.frame
-                    .rect_clipped(thumb, ink.text_dim.alpha(0.48), 2., list);
+                    .rect_clipped(thumb, ink.text_dim.alpha(0.42), 2., list);
             }
             (scroll, max)
         }
     }
 
-    pub(in crate::view) fn draw(app: &App, frame: &mut Frame<'_>) -> InspectorFrame {
+    pub(in crate::view) fn draw_in(app: &App, frame: &mut Frame<'_>, body: Rect) -> InspectorFrame {
         let p = &app.history.inspector.panel;
         let new_words = p.open.then(|| app.word_count().map(|(w, _)| w)).flatten();
         let mut paint = Paint {
             app,
             frame,
             hits: Vec::with_capacity(p.hits.len()),
-            clip: app.layout.window,
+            clip: body,
             size: app.fonts.ui_small,
             words: new_words.or(p.words),
+            side_bg: workspace_sidebar_bg(app),
+            translucent: sidebar_backdrop_translucent(app),
         };
-        if p.button.w > 0. {
-            paint.button(p.button, Action::Toggle, "", p.open);
-        }
-        let (scroll, max_scroll) = if p.open && p.area.w > 0. {
-            paint.render(p)
+        let (scroll, max_scroll) = if p.open && body.w > 0. && body.h > 0. {
+            paint.render(p, body)
         } else {
             (0., 0.)
         };
@@ -636,7 +865,11 @@ mod imp {
         None
     }
 
-    pub(in crate::view) fn draw(_app: &App, _frame: &mut Frame<'_>) -> InspectorFrame {
+    pub(in crate::view) fn draw_in(
+        _app: &App,
+        _frame: &mut Frame<'_>,
+        _body: Rect,
+    ) -> InspectorFrame {
         InspectorFrame::default()
     }
 }

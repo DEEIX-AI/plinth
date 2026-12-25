@@ -194,6 +194,24 @@ fn collect_writing_groups(
         );
     }
 
+    if let Some(failed) = app.terminal_unseen_state() {
+        push_writing_item(
+            &mut right,
+            frame,
+            size,
+            StatusKey::Terminal,
+            WritingItem {
+                icon: Some(StatusIcon::Icon(UiIcon::SquareTerminal)),
+                text: String::new(),
+                item: Some(StatusItem::Terminal),
+                priority: 99,
+                accent: !failed,
+                error: failed,
+                width: 0.0,
+            },
+        );
+    }
+
     if !app.sidebar_footer_present()
         && let Some(button) = update_button(app)
     {
@@ -808,6 +826,15 @@ impl WritingStrip {
                         icons::with_emphasized(entry.accent || entry.error, || {
                             icons::ui(frame, icon, (cx, cy), 10.0, icon_ink, container);
                         });
+                        if entry.item == Some(StatusItem::Terminal) {
+                            let dot = fade(if entry.error { p.error } else { p.accent });
+                            frame.rect_clipped(
+                                Rect::new(cx + 3.5, cy - 5.5, 4.0, 4.0),
+                                dot,
+                                2.0,
+                                container,
+                            );
+                        }
                     }
                     StatusIcon::Check => {
                         icons::check(frame, (cx, cy), 4.0, icon_ink, container);

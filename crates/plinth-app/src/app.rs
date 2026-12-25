@@ -432,6 +432,8 @@ pub enum Focus {
     ThemeStudioSource,
     /// 文件视图底部大纲的符号列表。
     Outline,
+    /// 窗口级右侧边栏。
+    RightSidebar,
     /// 表单对话框里的输入框。
     Dialog,
     /// `.base` 数据库工具栏上的快速筛选输入框。
@@ -452,6 +454,7 @@ impl Focus {
                 | Focus::Results
                 | Focus::Settings
                 | Focus::Outline
+                | Focus::RightSidebar
                 | Focus::Terminal
         )
     }

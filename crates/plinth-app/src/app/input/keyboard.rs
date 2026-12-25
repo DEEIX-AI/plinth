@@ -284,6 +284,15 @@ impl App {
             | Focus::GlobalExclude => self.on_key_panel_field(event, base, cmd),
             Focus::Results => self.on_key_results(event),
             Focus::Outline => self.outline_key(&event.logical_key),
+            Focus::RightSidebar => {
+                if matches!(event.logical_key, Key::Named(NamedKey::Escape)) {
+                    if self.panels.right_sidebar.peek {
+                        self.close_right_sidebar_sheet();
+                    } else {
+                        self.focus = Focus::Editor;
+                    }
+                }
+            }
             Focus::Terminal => {
                 if let Some(raw) = raw_terminal {
                     self.on_key_terminal(raw);

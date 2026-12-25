@@ -60,10 +60,13 @@ impl App {
                 .button_at(x, y)
                 .map_or(Hover::None, |b| Hover::Editor(EditorHover::Search(b))),
             Target::Splitter => Hover::Editor(EditorHover::Splitter),
+            Target::RightSplitter => Hover::Editor(EditorHover::RightSplitter),
+            Target::RightSidebar(hit) => Hover::Sidebar(SidebarHover::RightSidebar(hit)),
             Target::TreeTool(tool) => Hover::Sidebar(SidebarHover::TreeTool(tool)),
             Target::ProjectName => Hover::Sidebar(SidebarHover::ProjectName),
             Target::AppMenuButton => Hover::Chrome(ChromeHover::AppMenuButton),
             Target::SidebarButton => Hover::Chrome(ChromeHover::SidebarButton),
+            Target::RightSidebarButton => Hover::Chrome(ChromeHover::RightSidebarButton),
             Target::WorkspaceHistory(step) => Hover::Chrome(ChromeHover::WorkspaceHistory(step)),
             Target::Json(target) => Hover::Preview(PreviewHover::Json(target)),
             Target::Base(target) => Hover::Preview(PreviewHover::Base(target)),
@@ -71,7 +74,6 @@ impl App {
             Target::TabList => Hover::Chrome(ChromeHover::TabList),
             Target::Preview(mode) => Hover::Chrome(ChromeHover::Preview(mode)),
             Target::Browser => Hover::Chrome(ChromeHover::Browser),
-            Target::TerminalButton => Hover::Chrome(ChromeHover::TerminalButton),
             Target::DocAction(button) => Hover::Chrome(ChromeHover::DocAction(button)),
             Target::MarkdownLink(link) => Hover::Markdown(MarkdownHover::Link(link)),
             Target::Suggest(row) => Hover::Markdown(MarkdownHover::Suggest(row)),
@@ -389,10 +391,14 @@ impl App {
             }
         } else if matches!(
             self.pointer.drag,
-            Drag::Divider(DividerDrag::Splitter { .. }) | Drag::Divider(DividerDrag::Split { .. })
+            Drag::Divider(DividerDrag::Splitter { .. })
+                | Drag::Divider(DividerDrag::RightSplitter { .. })
+                | Drag::Divider(DividerDrag::Split { .. })
         ) || matches!(
             self.pointer.hover,
-            Hover::Editor(EditorHover::Splitter) | Hover::Editor(EditorHover::SplitDivider)
+            Hover::Editor(EditorHover::Splitter)
+                | Hover::Editor(EditorHover::RightSplitter)
+                | Hover::Editor(EditorHover::SplitDivider)
         ) {
             CursorIcon::ColResize
         } else if matches!(self.pointer.drag, Drag::Preview(PreviewDrag::Json { .. })) {
@@ -472,12 +478,16 @@ impl App {
                 | Hover::Status(StatusHover::Crumb(_))
                 | Hover::Status(StatusHover::Item(_))
                 | Hover::Editor(EditorHover::Scrollbar(
-                    Scrollbar::Tree | Scrollbar::Panel | Scrollbar::Outline
+                    Scrollbar::Tree
+                        | Scrollbar::Panel
+                        | Scrollbar::Outline
+                        | Scrollbar::RightSidebar
                 ))
                 | Hover::Sidebar(SidebarHover::TreeRowAction(..))
                 | Hover::Sidebar(SidebarHover::Outline(
                     crate::app::OutlineTarget::Row(_) | crate::app::OutlineTarget::Pin,
                 ))
+                | Hover::Sidebar(SidebarHover::RightSidebar(_))
         ) || self.terminal.link.is_some()
             || self.pointer.hover.is_review()
         {

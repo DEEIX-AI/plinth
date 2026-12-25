@@ -8,9 +8,9 @@ mod preview;
 
 use crate::app::dialog::FormKind;
 use crate::app::workspace::local_history::format_timestamp;
+use crate::app::workspace::right_sidebar::RightPanelId;
 use crate::app::{App, Focus, NoticeKind};
 use crate::layout::DialogPart;
-use crate::theme::{BUTTON, SCROLLBAR_HIT, TAB_GAP};
 use plinth_config::review::{ArchiveSummary, ReviewStore, RevisionKind};
 use plinth_editor::{
     DocumentId,
@@ -202,50 +202,64 @@ impl Panel {
 }
 
 impl App {
+    /// 将历史检查器挂载到右侧边栏内容区，并同步展开/收起与加载状态。
     pub(in crate::app) fn place_history_panel(&mut self) {
+        self.sync_history_inspector_visibility();
+        let active = self.right_sidebar_history_active();
+        let body = self.layout.right_sidebar_body;
+        let overlay = self.panels.right_sidebar.peek && !self.right_sidebar_open();
         let p = &mut self.history.inspector.panel;
-        let l = &mut self.layout;
-        p.area = Rect::default();
-        p.overlay = false;
-        if !p.open || l.editor.w < 1.0 {
-            return;
-        }
-        let width = (l.editor.w * 0.31).clamp(310., 372.).min(l.editor.w);
-        p.overlay = l.editor.w - width
-            < if self.editor.panes.is_split() {
-                540.
-            } else {
-                320.
-            };
-        p.area = Rect::new(l.editor.right() - width, l.editor.y, width, l.editor.h);
-        if !p.overlay {
-            l.editor.w -= width;
-            l.text.w = (l.editor.right() - l.text.x).max(0.);
-            if l.search.h > 0. {
-                l.search.w = l.search.w.min((l.editor.w - 48.).max(0.));
-                l.search.x = l.editor.right() - SCROLLBAR_HIT - 8. - l.search.w;
+        p.button = Rect::default();
+        if active && body.w > 0.0 && body.h > 0.0 {
+            p.area = body;
+            p.overlay = overlay;
+        } else {
+            p.area = Rect::default();
+            p.overlay = false;
+            if !active {
+                p.hits.clear();
             }
         }
     }
 
-    pub(in crate::app) fn place_history_button(&mut self) {
-        let panel = &mut self.history.inspector.panel;
-        let l = &mut self.layout;
-        panel.button = Rect::default();
-        if l.tabs.w < BUTTON * 2.
-            || (!panel.open
-                && self.editor.root().is_none()
-                && self.editor.active().and_then(|d| d.path.as_ref()).is_none())
-        {
+    /// 按右侧边栏的显隐与当前面板，同步历史检查器的 `open` 状态及数据加载。
+    pub(in crate::app) fn sync_history_inspector_visibility(&mut self) {
+        let should_open = self.right_sidebar_history_active();
+        let was_open = self.history.inspector.panel.open;
+        if should_open == was_open {
+            if should_open {
+                self.sync_history_panel();
+            }
             return;
         }
-        panel.button = Rect::new(
-            l.tabs.right() - BUTTON,
-            l.tabs.y + (l.tabs.h - BUTTON) * 0.5,
-            BUTTON,
-            BUTTON,
-        );
-        l.tabs.w = (l.tabs.w - BUTTON - TAB_GAP).max(0.);
+        let active_doc = self.editor.active().map(|d| d.id);
+        let panel = &mut self.history.inspector.panel;
+        if panel.preview.is_some() && active_doc == panel.preview {
+            if !should_open && panel.job.take().is_some() {
+                panel.selected = None;
+                panel.refresh = true;
+            }
+            panel.open = should_open;
+            if !should_open {
+                panel.hits.clear();
+            }
+        } else {
+            *panel = Panel {
+                open: should_open,
+                preview: panel.preview,
+                preview_source: panel.preview_source.take(),
+                limit: 40,
+                ..Default::default()
+            };
+        }
+        if should_open {
+            self.sync_history_panel();
+        }
+    }
+
+    /// 在右侧边栏收起或切换到非「历史」面板时清空旧的历史命中矩形。
+    pub(crate) fn clear_history_inspector_hits(&mut self) {
+        self.history.inspector.panel.hits.clear();
     }
 
     pub(in crate::app) fn refresh_inspector_links(&mut self) {
@@ -260,42 +274,34 @@ impl App {
     }
 
     pub(in crate::app) fn press_history(&mut self, action: Action) {
-        if action != Action::Toggle
-            && self.history.inspector.panel.binding.as_ref() != Some(&self.inspector_binding())
-        {
+        if action == Action::Toggle {
+            if self.right_sidebar_history_active() {
+                if self.panels.right_sidebar.peek && !self.right_sidebar_open() {
+                    self.close_right_sidebar_sheet();
+                } else {
+                    self.set_right_sidebar(false);
+                }
+            } else {
+                self.select_right_panel(RightPanelId::History);
+                if !self.right_sidebar_open() && !self.panels.right_sidebar.peek {
+                    self.toggle_right_sidebar();
+                } else {
+                    self.relayout();
+                }
+            }
+            self.request_redraw();
+            return;
+        }
+        if self.history.inspector.panel.binding.as_ref() != Some(&self.inspector_binding()) {
             self.sync_history_panel();
             return;
         }
         let panel = &mut self.history.inspector.panel;
-        if action != Action::Toggle && !panel.open {
+        if !panel.open {
             return;
         }
         match action {
-            Action::Toggle => {
-                let open = !panel.open;
-                // On narrow screens closing the inspector is how the user reads
-                // the full preview. Keep its relationship to the source tab.
-                if panel.preview.is_some() && self.editor.active().map(|d| d.id) == panel.preview {
-                    if panel.job.take().is_some() {
-                        panel.selected = None;
-                        panel.refresh = true;
-                    }
-                    panel.open = open;
-                    panel.hits.clear();
-                } else {
-                    *panel = Panel {
-                        open,
-                        preview: panel.preview,
-                        preview_source: panel.preview_source.take(),
-                        limit: 40,
-                        ..Default::default()
-                    };
-                }
-                if open {
-                    self.sync_history_panel();
-                }
-                self.relayout();
-            }
+            Action::Toggle => unreachable!(),
             Action::Filter(filter) => {
                 if panel.selected.is_some() {
                     panel.job = None;

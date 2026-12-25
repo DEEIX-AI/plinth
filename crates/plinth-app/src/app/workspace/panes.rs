@@ -461,16 +461,14 @@ impl App {
         if self.overlay_covers(x, y) {
             return None;
         }
-        let panel = &self.history.inspector.panel;
-        if panel.button.contains(x, y) || (panel.open && panel.area.contains(x, y)) {
-            return None;
-        }
         let l = &self.layout;
         if l.doc_actions.contains(x, y)
-            || l.terminal_button.contains(x, y)
+            || l.right_sidebar_button.contains(x, y)
             || l.controls.contains(x, y)
             || (self.sidebar_button_shown() && l.sidebar_button.contains(x, y))
             || l.app_menu_button.contains(x, y)
+            || (self.panels.right_sidebar.visible && l.right_splitter.contains(x, y))
+            || (self.right_sidebar_present() && l.right_sidebar.contains(x, y))
         {
             return None;
         }

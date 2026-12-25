@@ -406,6 +406,18 @@ pub fn sidebar(frame: &mut Frame<'_>, center: (f32, f32), open: bool, color: Col
     ui(frame, icon, center, 16.0, tint, clip);
 }
 
+/// 绘制右侧边栏开关图标（MingCute `layout_right`：展开时实底变体，收起时线框变体）。
+pub fn right_sidebar(
+    frame: &mut Frame<'_>,
+    center: (f32, f32),
+    open: bool,
+    color: Color,
+    clip: Rect,
+) {
+    let tint = if open { color } else { color.alpha(0.88) };
+    ui_variant(frame, UiIcon::LayoutRight, center, 16.0, open, tint, clip);
+}
+
 /// 绘制「编辑与写作」和新建菜单使用的纸笔图标。
 pub fn compose_new(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::ComposeNew, center, 15.0, color, clip);

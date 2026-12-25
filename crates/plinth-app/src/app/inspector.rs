@@ -113,7 +113,8 @@ mod imp {
 
     impl App {
         pub(in crate::app) fn place_history_panel(&mut self) {}
-        pub(in crate::app) fn place_history_button(&mut self) {}
+        pub(in crate::app) fn sync_history_inspector_visibility(&mut self) {}
+        pub(crate) fn clear_history_inspector_hits(&mut self) {}
         pub(in crate::app) fn refresh_inspector_links(&mut self) {}
         pub(in crate::app) fn press_history(&mut self, action: Action) {
             if matches!(action, Action::Toggle | Action::Refresh) {
