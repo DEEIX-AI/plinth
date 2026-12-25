@@ -932,6 +932,18 @@ fn draw_text_item(
                     area,
                 );
             }
+        } else if let Some(shaped) = span.shaped.as_ref()
+            && frame.paint_shaped_span(
+                size,
+                (left + x, top + baseline),
+                &span.advances,
+                span.lead_shift,
+                shaped,
+                draw_color,
+                &dimmed_ranges,
+                area,
+            )
+        {
         } else if dimmed_ranges.is_empty() {
             frame.text_faux_advances(
                 font,

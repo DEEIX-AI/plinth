@@ -382,6 +382,7 @@ impl Item {
                     preedit: s.preedit,
                     source: s.source,
                     jumps: s.jumps.clone(),
+                    shaped: s.shaped.clone(),
                 }),
             },
             Item::Fill {
@@ -537,6 +538,8 @@ pub struct Span {
     /// 其余的字在原文中紧接前一个字。
     /// 不连续时才分配。共享原来的 Vec，避免每个行内片段都携带切片长度。
     pub jumps: Option<Arc<Vec<(u32, u32)>>>,
+    /// 排版阶段生成的预整形字形（比例文本非 RTL 段）；为 `None` 时绘制期回退逐字查表。
+    pub shaped: Option<Arc<plinth_render::ShapedSpan>>,
 }
 
 impl Span {
@@ -772,6 +775,8 @@ struct Para {
     align: Align,
     /// 正文段落允许跨行选择断点。其他容器按各自的可用宽度逐行折行。
     prose: bool,
+    /// 短标题（2–4 行）允许平衡断行，避免末行孤字。
+    balance: bool,
     /// 实时编辑块中保留纯空格文字段，保证空格能推动光标且可命中。
     keep_spaces: bool,
     /// 首行缩进（逻辑像素；仅顶层纯文本段落非零）。
@@ -1527,6 +1532,7 @@ impl Cx<'_, '_> {
                     rtl: false,
                     source: Some(source),
                     jumps: None,
+                    shaped: None,
                 }),
             });
             self.text.push('\n');
@@ -1563,6 +1569,7 @@ impl Cx<'_, '_> {
                         rtl: false,
                         source: Some(run_source),
                         jumps: None,
+                        shaped: None,
                     }),
                 });
                 top += line_h;
@@ -1599,6 +1606,7 @@ impl Cx<'_, '_> {
                     rtl: false,
                     source: Some(run_source),
                     jumps: None,
+                    shaped: None,
                 }),
             });
         }

@@ -80,7 +80,9 @@ fn list_middle_exit_keeps_the_same_row_through_retyping() {
         app.start_live_editing();
         settle(&mut app);
         let first = caret_screen_y(&app);
-        assert!((list_distance(&app, '甲', '乙') - 28.0).abs() < 0.5);
+        let step =
+            app.markdown_base_size() * (app.markdown_line_height() + app.markdown_paragraph_gap());
+        assert!((list_distance(&app, '甲', '乙') - step).abs() < 0.5);
         for action in ["enter", "enter", "a", "backspace", "-", "3", "left", " "] {
             match action {
                 "enter" => named_key(&mut app, NamedKey::Enter),
@@ -96,7 +98,7 @@ fn list_middle_exit_keeps_the_same_row_through_retyping() {
                 let distance = list_distance(&app, '甲', '乙');
                 let offset = caret_screen_y(&app) - first;
                 assert!(
-                    (distance - 56.0).abs() < 0.5 && (offset - 28.0).abs() < 0.5,
+                    (distance - step * 2.0).abs() < 0.5 && (offset - step).abs() < 0.5,
                     "{source:?} {action} {frame}: {:?}, caret {offset}, next {distance}",
                     with_caret(&app)
                 );

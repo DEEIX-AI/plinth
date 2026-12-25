@@ -31,6 +31,80 @@ pub(super) fn optimize(atoms: &[Atom], width: f32, indent: f32, lines: &mut [Ran
     }
 }
 
+/// 短标题（2–4 行）平衡断行：保持行数不变，最小化各行宽度相对均值的平方差，避免末行孤字。
+pub(super) fn balance(atoms: &[Atom], width: f32, lines: &mut [Range<usize>]) {
+    if !(2..=4).contains(&lines.len()) || atoms.len() > MAX_ATOMS {
+        return;
+    }
+    for group in lines.chunk_by_mut(|a, b| a.end == b.start && atoms[b.start].brk) {
+        if !(2..=4).contains(&group.len()) {
+            continue;
+        }
+        let start = group[0].start;
+        let end = group[group.len() - 1].end;
+        let total: f32 = group
+            .iter()
+            .map(|line| visible_width(&atoms[line.clone()]))
+            .sum();
+        let target = (total / group.len() as f32).min(width);
+        solve_balanced(&atoms[start..end], width, target, start, group);
+    }
+}
+
+fn solve_balanced(
+    atoms: &[Atom],
+    width: f32,
+    target: f32,
+    offset: usize,
+    lines: &mut [Range<usize>],
+) {
+    let n = atoms.len();
+    let mut best = vec![None; n + 1];
+    best[n] = Some(Plan {
+        rows: 0,
+        cost: 0.0,
+        next: n,
+    });
+    let mut budget = MAX_STEPS;
+    for i in (0..n).rev() {
+        if i != 0 && (!atoms[i].brk || atoms[i].attached || atoms[i].space) {
+            continue;
+        }
+        let mut x = 0.0_f32;
+        let mut used = 0.0_f32;
+        for (j, atom) in atoms.iter().enumerate().skip(i) {
+            if budget == 0 {
+                return;
+            }
+            budget -= 1;
+            if !atom.space {
+                used = x + (atom.width - atom.trailing_gap);
+                if used > width + FIT_EPSILON {
+                    break;
+                }
+            }
+            x += atom.width;
+            let next = j + 1;
+            let Some(tail) = best[next] else { continue };
+            let diff = used - target;
+            let cost = tail.cost + diff * diff;
+            let rows = tail.rows + 1;
+            if best[i].is_none_or(|old| (rows, cost) <= (old.rows, old.cost)) {
+                best[i] = Some(Plan { rows, cost, next });
+            }
+        }
+    }
+    if best[0].is_none_or(|plan| plan.rows != lines.len()) {
+        return;
+    }
+    let mut i = 0;
+    for line in lines {
+        let Some(plan) = best[i] else { return };
+        *line = offset + i..offset + plan.next;
+        i = plan.next;
+    }
+}
+
 fn visible_width(row: &[Atom]) -> f32 {
     let Some(end) = row.iter().rposition(|a| !a.space) else {
         return 0.0;
@@ -158,6 +232,31 @@ mod tests {
             wrap("the river lies still now", 10.0, 0.0),
             ["the river ", "lies still ", "now"]
         );
+    }
+
+    #[test]
+    fn balance_eliminates_lone_runt_word_on_two_line_heading() {
+        let text = "Designing Typography That Feels Effortless";
+        let atoms = atoms(text);
+        let mut lines = break_lines(&atoms, 33.0, 0.0);
+        assert_eq!(lines.len(), 2);
+        balance(&atoms, 33.0, &mut lines);
+        let result: Vec<_> = lines.into_iter().map(|r| &text[r]).collect();
+        assert_eq!(result.len(), 2);
+        assert!(
+            result[1].trim().contains(' '),
+            "expected balanced second line, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn balance_never_adds_extra_lines() {
+        let text = "Short heading with three neat lines here";
+        let atoms = atoms(text);
+        let mut lines = break_lines(&atoms, 18.0, 0.0);
+        let original = lines.len();
+        balance(&atoms, 18.0, &mut lines);
+        assert_eq!(lines.len(), original);
     }
 
     #[test]

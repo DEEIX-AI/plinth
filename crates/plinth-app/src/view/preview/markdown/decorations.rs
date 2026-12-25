@@ -95,6 +95,20 @@ fn draw_items_inner(
                         );
                         continue;
                     }
+                    if let Some(shaped) = span.shaped.as_ref()
+                        && frame.paint_shaped_span(
+                            *size,
+                            (left + x, top + baseline),
+                            &span.advances,
+                            span.lead_shift,
+                            shaped,
+                            *color,
+                            &[],
+                            clip,
+                        )
+                    {
+                        continue;
+                    }
                     frame.text_faux_advances(
                         *font,
                         *faux,

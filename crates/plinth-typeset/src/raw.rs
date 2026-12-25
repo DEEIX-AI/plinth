@@ -459,6 +459,7 @@ impl Cx<'_, '_> {
                     rtl: false,
                     source: Some(source),
                     jumps: None,
+                    shaped: None,
                 }),
             });
             self.text.push('\n');

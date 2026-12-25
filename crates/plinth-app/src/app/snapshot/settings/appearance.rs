@@ -984,8 +984,8 @@ fn appearance_typography_accent_and_font_picker_ux() {
 
     // 2. 验证排版步进器：直接显示带空格单位数值（px/em），支持点击中间数字内联修改与最小/最大边界限制
     assert_eq!(app.setting_value(Setting::MarkdownFontSize).0, "15 px");
-    assert_eq!(app.setting_value(Setting::LineHeight).0, "1.5");
-    assert_eq!(app.setting_value(Setting::ParagraphSpacing).0, "0.5 em");
+    assert_eq!(app.setting_value(Setting::LineHeight).0, "1.62");
+    assert_eq!(app.setting_value(Setting::ParagraphSpacing).0, "0.72 em");
     assert_eq!(app.setting_value(Setting::LetterSpacing).0, "0 em");
     let value_rect = TickSliderParts::new(
         app.settings_layout()
@@ -1024,7 +1024,7 @@ fn appearance_typography_accent_and_font_picker_ux() {
     app.settings_adjust(Setting::MarkdownFontSize, true);
     assert_eq!(app.config.markdown_font_size, Some(13.0));
     app.settings_adjust(Setting::LineHeight, true);
-    assert_eq!(app.setting_value(Setting::LineHeight).0, "1.6");
+    assert_eq!(app.setting_value(Setting::LineHeight).0, "1.72");
     assert!(!app.typography_is_default());
     maybe_shoot(&mut app, "v2_01c_appearance_typography_modified");
 
@@ -1032,7 +1032,7 @@ fn appearance_typography_accent_and_font_picker_ux() {
     click_part(&mut app, SettingsPart::TypographyReset);
     assert!(app.typography_is_default());
     assert_eq!(app.setting_value(Setting::MarkdownFontSize).0, "15 px");
-    assert_eq!(app.setting_value(Setting::LineHeight).0, "1.5");
+    assert_eq!(app.setting_value(Setting::LineHeight).0, "1.62");
     assert_eq!(app.segmented_index(Setting::ContentWidth), 1);
 
     // 深色模式 + 显式强调色外观预览

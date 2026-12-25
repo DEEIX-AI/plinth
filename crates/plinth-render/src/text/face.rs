@@ -51,12 +51,68 @@ pub(crate) struct Face {
     system: Option<SystemOutlines>,
     /// 笔画加宽的量与字号之比，补足字体自身达不到的字重。
     pub(crate) embolden: f32,
+    /// 可变字体的光学字号（`opsz`）轴范围；系统轮廓字体或不含该轴时为 `None`。
+    opsz_range: Option<(f32, f32)>,
+    /// 供 `opsz` 重实例化时复用的基础可变轴取值（含命名实例和字重固定/偏移）。
+    /// 仅在 `opsz_range.is_some()` 时填充，避免普通字体额外分配。
+    base_variations: Vec<(Tag, f32)>,
+    /// 按量化后的逻辑光学字号缓存的 `Font` 实例（上限 16 项）。
+    opsz_cache: Mutex<Vec<(i16, Font)>>,
 }
 
 impl Face {
     /// 返回已配置好坐标的 `skrifa` 字体。
     pub(crate) fn font(&self) -> &Font {
         &self.font
+    }
+
+    /// 返回给定逻辑字号对应的量化光学字号（`opsz`）；不含 `opsz` 轴时立即返回 `0`。
+    #[inline]
+    pub(crate) fn optical_quantized(&self, logical_size: f32) -> i16 {
+        let Some((min, max)) = self.opsz_range else {
+            return 0;
+        };
+        if !logical_size.is_finite() {
+            return 0;
+        }
+        let clamped = logical_size.round().clamp(min, max);
+        let value = clamped.round() as i16;
+        if value == 0 && max >= 1.0 { 1 } else { value }
+    }
+
+    /// 返回应用了光学字号 `optical` 的 `skrifa::Font`；`optical == 0` 时直接克隆默认字面。
+    pub(crate) fn font_at_optical(&self, optical: i16) -> Font {
+        let Some((min, max)) = self.opsz_range else {
+            return self.font.clone();
+        };
+        if optical == 0 {
+            return self.font.clone();
+        }
+        let target = f32::from(optical).clamp(min, max);
+        let mut cache = self
+            .opsz_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, cached)) = cache.iter().find(|(k, _)| *k == optical) {
+            return cached.clone();
+        }
+        let mut variations = self.base_variations.clone();
+        if let Some((_, v)) = variations.iter_mut().find(|(tag, _)| *tag == OPSZ) {
+            *v = target;
+        } else {
+            variations.push((OPSZ, target));
+        }
+        let built = self
+            .font
+            .default_instance()
+            .instance_builder()
+            .variations(variations)
+            .build();
+        if cache.len() >= 16 {
+            cache.remove(0);
+        }
+        cache.push((optical, built.clone()));
+        built
     }
 
     /// 返回 `c` 在本字面中的字形编号；缺字时返回 0。
@@ -69,6 +125,67 @@ impl Face {
         f32::from(self.font.units_per_em().max(1))
     }
 
+    /// 返回字形 `glyph` 在 1 em 单位下的水平墨迹边界 `(ink_left_em, ink_right_em)`（相对原点 `0.0`）。
+    ///
+    /// 同时覆盖 `skrifa` 字形与 macOS 15+ `hvgl` 系统轮廓字体（如苹方）。
+    pub(crate) fn horizontal_ink_em(&self, glyph: u16) -> Option<(f32, f32)> {
+        let upem = self.units_per_em();
+        if self.system.is_some() {
+            let path = self.system_outline(glyph, upem)?;
+            let mut min_x = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            for pt in &path.points {
+                if pt.x.is_finite() {
+                    min_x = min_x.min(pt.x);
+                    max_x = max_x.max(pt.x);
+                }
+            }
+            return (max_x > min_x && min_x.is_finite()).then_some((min_x / upem, max_x / upem));
+        }
+        let ext = self
+            .font
+            .glyph_metrics()
+            .extents(GlyphId::new(glyph.into()))?;
+        (ext.width > 0.0).then_some((ext.x_bearing / upem, (ext.x_bearing + ext.width) / upem))
+    }
+
+    /// 返回字体的大写字高（以 1 em 为单位），用于跨字族混排的保守视觉大小对齐。
+    ///
+    /// 优先实测 `'H'` 字形轮廓高度，而非先信 `OS/2.sCapHeight`：部分中文字体（如苹方）在
+    /// 元数据里填写的是汉字字面框高度（`0.86 em`），而实际 `'H'` 高度只有 `0.714 em`（与 SF Pro
+    /// 的 `0.705 em` 接近）；先信元数据会把整段中文误缩到 `0.85×`。
+    pub(crate) fn cap_height_em(&self) -> Option<f32> {
+        let upem = self.units_per_em();
+        let h_glyph = self.glyph('H');
+        if h_glyph == 0 {
+            return None;
+        }
+        let measured = if self.system.is_some() {
+            self.system_outline(h_glyph, upem).and_then(|path| {
+                let max_y = path
+                    .points
+                    .iter()
+                    .filter(|p| p.y.is_finite())
+                    .map(|p| p.y)
+                    .fold(f32::NEG_INFINITY, f32::max);
+                max_y.is_finite().then_some(max_y / upem)
+            })
+        } else {
+            self.font
+                .glyph_metrics()
+                .extents(GlyphId::new(h_glyph.into()))
+                .map(|ext| ext.y_bearing / upem)
+        };
+        if let Some(h) = measured.filter(|&h| h > 0.2 && h < 1.2) {
+            return Some(h);
+        }
+        self.font
+            .metrics()
+            .cap_height
+            .map(|h| h.to_f32() / upem)
+            .filter(|&h| h > 0.2 && h < 1.2)
+    }
+
     /// 返回字形 `glyph` 在逻辑像素字号 `size` 下的水平前进宽度。
     pub(crate) fn advance(&self, glyph: u16, size: f32) -> f32 {
         self.font
@@ -76,6 +193,16 @@ impl Face {
             .h_advance(GlyphId::new(glyph.into()))
             * size
             / self.units_per_em()
+    }
+
+    /// 返回字形 `glyph` 在逻辑像素字号 `size` 及光学字号 `optical` 下的水平前进宽度。
+    pub(crate) fn advance_at(&self, glyph: u16, size: f32, optical: i16) -> f32 {
+        if optical == 0 || self.opsz_range.is_none() {
+            return self.advance(glyph, size);
+        }
+        let font = self.font_at_optical(optical);
+        font.glyph_metrics().h_advance(GlyphId::new(glyph.into())) * size
+            / f32::from(font.units_per_em().max(1))
     }
 
     /// 返回底层字体数据及集合下标（仅用于测试）。
@@ -142,28 +269,36 @@ impl Face {
                 coords,
                 system: Some(system),
                 embolden: 0.0,
+                opsz_range: None,
+                base_variations: Vec::new(),
+                opsz_cache: Mutex::new(Vec::new()),
             });
         }
 
         // 2. 可变字体（`skrifa` 直接读取轮廓，如 `SFNS.ttf` / `Inter[wght]`）：沿 `wght` 轴加粗。
         if let Some((min, max)) = weight_range(&font) {
-            let (coords, gained) = match selected.instance {
-                Some(instance) => {
+            let (coords, gained, base_weight) = match selected.instance {
+                Some(ref instance) => {
                     let base = (instance.weight(&font) + base_shift).clamp(min, max);
                     let (coords, reached) =
                         instance.shifted(&font, base_shift + BOLD_STEP, (min, max));
-                    (coords, reached - base)
+                    (coords, reached - base, reached)
                 }
                 None => {
                     let base = (REGULAR + base_shift).clamp(min, max);
                     let target = (base + BOLD_STEP).clamp(min, max);
                     let coords = coords(font.instance_builder().variations([("wght", target)]));
-                    (coords, target - base)
+                    (coords, target - base, target)
                 }
             };
             if gained < MIN_BOLD_GAIN {
                 return None;
             }
+            let (opsz_range, base_variations) =
+                opsz_meta(&font, false, || match selected.instance {
+                    Some(ref instance) => instance.variations_with_weight(&font, base_weight),
+                    None => vec![(WGHT, base_weight)],
+                });
             return Some(Face {
                 font: instance(&font, &coords),
                 data,
@@ -171,6 +306,9 @@ impl Face {
                 coords,
                 system: None,
                 embolden: 0.0,
+                opsz_range,
+                base_variations,
+                opsz_cache: Mutex::new(Vec::new()),
             });
         }
 
@@ -182,6 +320,95 @@ impl Face {
         let mut face = Self::open_as(&sibling_file, Some(0))?;
         face.embolden = 0.0;
         Some(face)
+    }
+
+    /// 尝试沿可变字体自身的 `ital` / `slnt` 轴打开真斜体（或粗斜体），返回 `(face, faux_bold)`。
+    ///
+    /// 系统轮廓字体（macOS `hvgl` 苹方）和不含斜体/倾斜轴的字体返回 `None`，
+    /// 由调用方改用同族斜体文件或系统字族查询。
+    pub(crate) fn open_italic_variable(
+        file: &FontFile,
+        base_shift: i16,
+        bold: bool,
+        target_weight: Option<u16>,
+    ) -> Option<(Face, bool)> {
+        let data = load(&file.path)?;
+        let selected = select(&data, file.postscript.as_deref(), file.index)?;
+        if selected.system {
+            return None;
+        }
+        let font = selected.font;
+        let ital_axis = font.axes().get_by_tag(ITAL);
+        let slnt_axis = font.axes().get_by_tag(SLNT);
+        let (slant_tag, slant_val) = if let Some(axis) = ital_axis
+            && axis.max_value() >= 1.0
+        {
+            (ITAL, 1.0_f32)
+        } else if let Some(axis) = slnt_axis
+            && axis.max_value() > axis.min_value()
+        {
+            let (min, max) = (axis.min_value(), axis.max_value());
+            let target = if min < 0.0 {
+                (-10.0_f32).clamp(min, max)
+            } else {
+                10.0_f32.clamp(min, max)
+            };
+            (SLNT, target)
+        } else {
+            return None;
+        };
+
+        let base_weight = match (selected.instance.as_ref(), target_weight) {
+            (_, Some(w)) => {
+                f32::from(w.clamp(crate::text::font::WEIGHT_MIN, crate::text::font::WEIGHT_MAX))
+            }
+            (Some(inst), None) => inst.weight(&font) + f32::from(base_shift),
+            (None, None) => REGULAR + f32::from(base_shift),
+        };
+        let wanted_weight = if target_weight.is_some() || !bold {
+            base_weight
+        } else {
+            base_weight + BOLD_STEP
+        };
+
+        let mut variations = match selected.instance.as_ref() {
+            Some(inst) => inst.variations(&font),
+            None => Vec::new(),
+        };
+        let mut set_var = |tag: Tag, val: f32| {
+            if let Some((_, existing)) = variations.iter_mut().find(|(t, _)| *t == tag) {
+                *existing = val;
+            } else {
+                variations.push((tag, val));
+            }
+        };
+        set_var(slant_tag, slant_val);
+        let faux_bold = if let Some((min, max)) = weight_range(&font) {
+            let clamped = wanted_weight.clamp(min, max);
+            set_var(WGHT, clamped);
+            bold && target_weight.is_none()
+                && (clamped - base_weight.clamp(min, max)) < MIN_BOLD_GAIN
+        } else {
+            bold && target_weight.is_none()
+        };
+
+        let built_coords = coords(
+            font.instance_builder()
+                .variations(variations.iter().copied()),
+        );
+        let (opsz_range, base_variations) = opsz_meta(&font, false, || variations);
+        let face = Face {
+            font: instance(&font, &built_coords),
+            data,
+            index: selected.index,
+            coords: built_coords,
+            system: None,
+            embolden: 0.0,
+            opsz_range,
+            base_variations,
+            opsz_cache: Mutex::new(Vec::new()),
+        };
+        Some((face, faux_bold))
     }
 
     /// 打开字体；`shift` 为 `None` 时不固定字重，否则是字重的偏移。
@@ -203,19 +430,19 @@ impl Face {
         // 系统提供轮廓时，CoreText 字体就是所请求的实例（或默认实例），字宽要与之一致，
         // 不再固定字重，也不沿字重轴调整。
         let axis = weight_range(&font).filter(|_| !selected.system);
-        let (coords, reached) = match (selected.instance, axis) {
+        let (coords, reached, base_weight) = match (selected.instance.as_ref(), axis) {
             (Some(instance), Some(axis)) if wanted != 0.0 => {
                 let (coords, weight) = instance.shifted(&font, wanted, axis);
-                (coords, weight - instance.weight(&font))
+                (coords, weight - instance.weight(&font), Some(weight))
             }
-            (Some(instance), _) => (instance.coords, 0.0),
+            (Some(instance), _) => (instance.coords.clone(), 0.0, None),
             (None, Some((min, max))) if shift.is_some() => {
                 let weight = (REGULAR + wanted).clamp(min, max);
                 let at = coords(font.instance_builder().variations([("wght", weight)]));
                 // 轴的范围不含 400 时，以其中最接近 400 的值为基准。
-                (at, weight - REGULAR.clamp(min, max))
+                (at, weight - REGULAR.clamp(min, max), Some(weight))
             }
-            (None, _) => (Vec::new(), 0.0),
+            (None, _) => (Vec::new(), 0.0, None),
         };
         let embolden = (wanted - reached).max(0.0) / BOLD_STEP * crate::BOLD_RATIO;
         let system = match selected.system {
@@ -225,6 +452,14 @@ impl Face {
             }
             false => None,
         };
+        let (opsz_range, base_variations) = opsz_meta(&font, selected.system, || {
+            match (selected.instance.as_ref(), base_weight) {
+                (Some(instance), Some(weight)) => instance.variations_with_weight(&font, weight),
+                (Some(instance), None) => instance.variations(&font),
+                (None, Some(weight)) => vec![(WGHT, weight)],
+                (None, None) => Vec::new(),
+            }
+        });
 
         Some(Face {
             font: instance(&font, &coords),
@@ -233,6 +468,9 @@ impl Face {
             coords,
             system,
             embolden,
+            opsz_range,
+            base_variations,
+            opsz_cache: Mutex::new(Vec::new()),
         })
     }
 
@@ -408,6 +646,25 @@ pub(super) fn weight_range(font: &Font) -> Option<(f32, f32)> {
     Some((axis.min_value(), axis.max_value()))
 }
 
+/// 返回 `opsz`（光学字号）轴的最小值和最大值；没有该轴或范围退化时返回 `None`。
+fn opsz_range(font: &Font) -> Option<(f32, f32)> {
+    let axis = font.axes().get_by_tag(OPSZ)?;
+    let (min, max) = (axis.min_value(), axis.max_value());
+    (min.is_finite() && max.is_finite() && max > min).then_some((min, max))
+}
+
+type OpszMeta = (Option<(f32, f32)>, Vec<(Tag, f32)>);
+
+fn opsz_meta(font: &Font, system: bool, variations: impl FnOnce() -> Vec<(Tag, f32)>) -> OpszMeta {
+    if system {
+        return (None, Vec::new());
+    }
+    let Some(range) = opsz_range(font) else {
+        return (None, Vec::new());
+    };
+    (Some(range), variations())
+}
+
 /// 在 `file` 所在的目录中找与 `font` 同族、同样式的字体：字重介于自身与「自身加 `shift`」
 /// 之间，且最接近后者。返回该字体和实际得到的字重差。
 ///
@@ -481,11 +738,10 @@ fn name_prefix(path: &Path) -> Option<String> {
     (prefix.chars().count() == SIBLING_PREFIX).then_some(prefix)
 }
 
-/// `wght`、`ital`、`slnt` 轴标签。
+/// `wght`、`opsz`、`ital`、`slnt` 轴标签。
 const WGHT: Tag = Tag::new(b"wght");
-#[cfg(not(target_arch = "wasm32"))]
+const OPSZ: Tag = Tag::new(b"opsz");
 const ITAL: Tag = Tag::new(b"ital");
-#[cfg(not(target_arch = "wasm32"))]
 const SLNT: Tag = Tag::new(b"slnt");
 
 /// 常规体的字重。
@@ -575,6 +831,27 @@ impl Instance {
             (axis.tag(), value)
         });
         (coords(font.instance_builder().variations(settings)), weight)
+    }
+
+    /// 返回命名实例各轴的取值列表。
+    fn variations(&self, font: &Font) -> Vec<(Tag, f32)> {
+        font.axes()
+            .iter()
+            .zip(&self.values)
+            .map(|(axis, &value)| (axis.tag(), value))
+            .collect()
+    }
+
+    /// 返回将 `wght` 替换为 `weight` 后的各轴取值列表。
+    fn variations_with_weight(&self, font: &Font, weight: f32) -> Vec<(Tag, f32)> {
+        font.axes()
+            .iter()
+            .zip(&self.values)
+            .map(|(axis, &value)| {
+                let value = if axis.tag() == WGHT { weight } else { value };
+                (axis.tag(), value)
+            })
+            .collect()
     }
 }
 

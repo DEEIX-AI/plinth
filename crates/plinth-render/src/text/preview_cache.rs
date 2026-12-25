@@ -204,6 +204,7 @@ impl PreviewFontCache {
             slot: 0,
             glyph,
             size: key.size,
+            optical: 0,
             subpixel,
             oblique: false,
             bold: false,

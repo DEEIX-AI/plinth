@@ -1370,3 +1370,19 @@ fn scaled_region_respects_parent_clip_and_restores_frame_coordinates() {
     });
     assert_eq!(result, renderer.image().unwrap().pixels);
 }
+
+#[test]
+fn gamma_for_dark_background_lifts_midtone_and_preserves_endpoints() {
+    let light = gamma_for(Color::hex(0xffffff));
+    for (i, &v) in light.iter().enumerate() {
+        assert_eq!(v, i as u8);
+    }
+
+    let dark = gamma_for(Color::hex(0x1e1e1e));
+    assert_eq!(dark[0], 0);
+    assert_eq!(dark[255], 255);
+    assert!((160..=175).contains(&dark[128]), "dark[128]={}", dark[128]);
+    for w in dark.windows(2) {
+        assert!(w[0] <= w[1], "non-monotonic gamma LUT: {} > {}", w[0], w[1]);
+    }
+}
