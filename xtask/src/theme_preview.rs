@@ -55,6 +55,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let mut sample = None;
     let mut colorway = None;
     let mut rhythm = None;
+    let mut scale = 1.0_f32;
     let (pairs, remainder) = args[1..].as_chunks::<2>();
     if !remainder.is_empty() {
         return Err(usage());
@@ -65,6 +66,13 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             "--sample" if sample.is_none() => sample = Some(Path::new(&pair[1])),
             "--colorway" if colorway.is_none() => colorway = Some(pair[1].as_str()),
             "--rhythm" if rhythm.is_none() => rhythm = Some(pair[1].as_str()),
+            "--scale" => {
+                scale = pair[1]
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|s| s.is_finite() && (0.5..=4.0).contains(s))
+                    .ok_or_else(usage)?;
+            }
             _ => return Err(usage()),
         }
     }
@@ -101,24 +109,25 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let images: Vec<_> = [&theme.light, &theme.dark]
         .into_iter()
         .filter_map(Option::as_ref)
-        .map(|variant| render(&theme, variant, &markdown))
+        .map(|variant| render(&theme, variant, &markdown, scale))
         .collect::<Result<_, _>>()?;
     write_png(output, &images)
 }
 
 fn usage() -> String {
-    "用法：cargo xtask theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID]".to_owned()
+    "用法：cargo xtask theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] [--scale N]".to_owned()
 }
 
 fn render(
     theme: &Theme,
     variant: &ThemeVariant,
     markdown: &plinth_preview::markdown::Markdown,
+    scale: f32,
 ) -> Result<Image, String> {
     let p = &variant.palette;
     let style = &variant.style;
     let width = f32::from(style.content_width.unwrap_or(720));
-    let mut renderer = Renderer::offscreen(width + PAD * 2.0, 1.0, 1.0, p.editor_bg, None, None)?;
+    let mut renderer = Renderer::offscreen(width + PAD * 2.0, 1.0, scale, p.editor_bg, None, None)?;
     let specs = |names: &[String], emphasis| theme_font_specs(&theme.fonts, names, emphasis);
     let (mono, body, heading, emphasis) = (
         specs(&theme.fonts.mono, false),
@@ -207,7 +216,7 @@ fn render(
     if height + PAD > MAX_HEIGHT {
         return Err(format!("preview exceeds {MAX_HEIGHT} logical pixels"));
     }
-    renderer.resize_offscreen(width + PAD * 2.0, (height + PAD).ceil(), 1.0);
+    renderer.resize_offscreen(width + PAD * 2.0, (height + PAD).ceil(), scale);
     renderer.draw(|frame| {
         let clip = Rect::new(PAD, 0.0, width, height + PAD);
         for (y, block) in &blocks {
@@ -280,18 +289,59 @@ fn paint_block(
                 faux,
                 size,
                 color,
-                ..
+                span,
             } => {
-                frame.text_faux(
-                    *font,
-                    *faux,
-                    *size,
-                    PAD + x,
-                    top + baseline,
-                    text,
-                    *color,
-                    clip,
-                );
+                if let Some(span) = span {
+                    if span.rtl || text.chars().any(plinth_render::needs_shaping) {
+                        frame.directional_text(
+                            *font,
+                            *faux,
+                            *size,
+                            (PAD + x, top + baseline),
+                            text,
+                            &span.advances,
+                            span.rtl,
+                            *color,
+                            clip,
+                        );
+                    } else if let Some(shaped) = span.shaped.as_ref()
+                        && frame.paint_shaped_span(
+                            *size,
+                            (PAD + x, top + baseline),
+                            &span.advances,
+                            span.lead_shift,
+                            shaped,
+                            *color,
+                            &[],
+                            clip,
+                        )
+                    {
+                    } else {
+                        frame.text_faux_advances(
+                            *font,
+                            *faux,
+                            *size,
+                            PAD + x,
+                            top + baseline,
+                            text,
+                            &span.advances,
+                            span.lead_shift,
+                            *color,
+                            clip,
+                        );
+                    }
+                } else {
+                    frame.text_faux(
+                        *font,
+                        *faux,
+                        *size,
+                        PAD + x,
+                        top + baseline,
+                        text,
+                        *color,
+                        clip,
+                    );
+                }
             }
             Item::Fill {
                 rect,

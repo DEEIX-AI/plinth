@@ -561,6 +561,7 @@ impl Cx<'_, '_> {
             letter_spacing: None,
             align: Align::Center,
             prose: false,
+            balance: false,
             keep_spaces: false,
             first_line_indent: 0.0,
             direction: TextDirection::Auto,

@@ -879,17 +879,8 @@ impl Fonts {
             return Some(found);
         }
         // 2. 按文件名/PostScript 候选或系统字族查询独立斜体/粗斜体字面。
+        // 优先尝试同目录/同集合本地候选，避免 macOS 内部 `.SF NS` 等点前缀字体名触发 CoreText 警告。
         let candidates = italic_candidates_for(file, base_face, bold && target_weight.is_none());
-        let family_name = name(base_face.font(), NameId::TYPOGRAPHIC_FAMILY_NAME)
-            .or_else(|| name(base_face.font(), NameId::FAMILY_NAME));
-        let mut system_match = None;
-        if let Some(family) = family_name.as_deref()
-            && let Some(found) =
-                crate::text::font_path::resolve_face(family, bold && target_weight.is_none(), true)
-            && found.italic
-        {
-            system_match = Some(found);
-        }
         let open_candidate = |cand: &FontFile, matched_bold: bool| -> Option<(Face, bool)> {
             if let Some(w) = target_weight {
                 let shift = w.clamp(WEIGHT_MIN, WEIGHT_MAX) as i16 - REGULAR as i16;
@@ -902,11 +893,6 @@ impl Fonts {
                 Face::open_at(cand, self.shift).map(|f| (f, false))
             }
         };
-        if let Some(found) = system_match
-            && let Some(opened) = open_candidate(&found.file, found.bold)
-        {
-            return Some(opened);
-        }
         for cand in &candidates {
             let is_bold_name = cand
                 .postscript
@@ -920,6 +906,17 @@ impl Fonts {
             if let Some(opened) = open_candidate(cand, is_bold_name) {
                 return Some(opened);
             }
+        }
+        let family_name = name(base_face.font(), NameId::TYPOGRAPHIC_FAMILY_NAME)
+            .or_else(|| name(base_face.font(), NameId::FAMILY_NAME));
+        if let Some(family) = family_name.as_deref()
+            && !family.starts_with('.')
+            && let Some(found) =
+                crate::text::font_path::resolve_face(family, bold && target_weight.is_none(), true)
+            && found.italic
+            && let Some(opened) = open_candidate(&found.file, found.bold)
+        {
+            return Some(opened);
         }
         None
     }

@@ -191,6 +191,7 @@ impl Para {
         self.weight.hash(h);
         self.align.hash(h);
         self.prose.hash(h);
+        self.balance.hash(h);
         self.keep_spaces.hash(h);
         self.direction.hash(h);
         self.letter_spacing.map(f32::to_bits).hash(h);

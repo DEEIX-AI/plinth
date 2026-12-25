@@ -6,11 +6,33 @@ use winit::{
     keyboard::{ModifiersState, NamedKey},
 };
 
+const BASE: f32 = 14.;
+
+fn line_h() -> f32 {
+    BASE * plinth_theme::TypesetStyle::BUILTIN.line_height
+}
+
+fn para_step() -> f32 {
+    let s = &plinth_theme::TypesetStyle::BUILTIN;
+    BASE * (s.line_height + s.paragraph_gap)
+}
+
+fn table_line_h() -> f32 {
+    let s = &plinth_theme::TypesetStyle::BUILTIN;
+    (BASE * s.table_scale).round() * s.table_line_height
+}
+
+fn table_row_h() -> f32 {
+    let s = &plinth_theme::TypesetStyle::BUILTIN;
+    let base = (BASE * s.table_scale).round();
+    table_line_h() + (base * s.table_padding_y.unwrap_or(0.5)).round() * 2.0
+}
+
 fn sample(text: &str, at: &str) -> (App, PathBuf) {
     let (mut app, dir) = live_doc("line-boundary", text);
     app.config.ui_animations = Some(false);
     app.config.markdown_custom_font_size = Some(true);
-    app.config.markdown_font_size = Some(14.);
+    app.config.markdown_font_size = Some(BASE);
     app.apply_font_sizes();
     app.relayout();
     put_caret(&mut app, at, true);
@@ -89,15 +111,15 @@ fn table_exit_reserves_the_same_paragraph_with_or_without_empty_row() {
                 enter(&mut app, command_modifiers() | ModifiersState::SHIFT);
             } else {
                 enter(&mut app, ModifiersState::empty());
-                check_y(&app, start + 30.);
+                check_y(&app, start + table_row_h());
                 enter(&mut app, ModifiersState::empty());
             }
             assert_eq!(
                 with_caret(&app),
                 format!("{TABLE}\n\n|\n\n### 乙").replace('\n', eol)
             );
-            check_y(&app, start + 28.);
-            check_first_input(&mut app, start + 28.);
+            check_y(&app, start + para_step());
+            check_first_input(&mut app, start + para_step());
             std::fs::remove_dir_all(dir).unwrap();
         }
     }
@@ -110,8 +132,8 @@ fn paragraph_hard_break_reserves_one_line() {
         let start = next_y(&app);
         enter(&mut app, ModifiersState::SHIFT);
         assert_eq!(with_caret(&app), format!("甲  {eol}|{eol}{eol}乙"));
-        check_y(&app, start + 21.);
-        check_first_input(&mut app, start + 21.);
+        check_y(&app, start + line_h());
+        check_first_input(&mut app, start + line_h());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
@@ -121,12 +143,12 @@ fn cell_hard_break_reserves_the_maximum_line_count() {
     let (mut app, dir) = sample(&format!("{TABLE}\n\n乙"), "甲");
     let start = next_y(&app);
     enter(&mut app, ModifiersState::SHIFT);
-    check_y(&app, start + 18.);
-    check_first_input(&mut app, start + 18.);
+    check_y(&app, start + table_line_h());
+    check_first_input(&mut app, start + table_line_h());
     put_caret(&mut app, "一", true);
     enter(&mut app, ModifiersState::SHIFT);
-    check_y(&app, start + 18.);
-    check_first_input(&mut app, start + 18.);
+    check_y(&app, start + table_line_h());
+    check_first_input(&mut app, start + table_line_h());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -139,8 +161,8 @@ fn setext_enter_keeps_the_underline_attached_to_its_heading() {
             let start = next_y(&app);
             enter(&mut app, ModifiersState::empty());
             assert_eq!(with_caret(&app), format!("{title}{eol}{eol}|{eol}{eol}乙"));
-            check_y(&app, start + 28.);
-            check_first_input(&mut app, start + 28.);
+            check_y(&app, start + para_step());
+            check_first_input(&mut app, start + para_step());
             std::fs::remove_dir_all(dir).unwrap();
         }
     }
@@ -159,7 +181,7 @@ fn hard_breaks_in_containers_do_not_charge_a_paragraph_margin() {
         "- 甲\n  - 子\n\n乙",
     ] {
         let (mut app, dir) = sample(source, "甲");
-        let target = next_y(&app) + 21.;
+        let target = next_y(&app) + line_h();
         enter(&mut app, ModifiersState::SHIFT);
         check_y(&app, target);
         check_first_input(&mut app, target);
@@ -176,11 +198,14 @@ fn empty_repeated_and_mid_cell_breaks_have_real_caret_rows() {
     ] {
         let source = format!("| 注 | 字 |\r\n|---|---|\r\n{row}\r\n\r\n乙");
         let (mut app, dir) = sample(&source, at);
-        let target = next_y(&app) + 18.;
+        let target = next_y(&app) + table_line_h();
         let caret = caret_screen_y(&app);
         enter(&mut app, ModifiersState::SHIFT);
         check_y(&app, target);
-        assert!((caret_screen_y(&app) - caret - 18.).abs() < 1.5, "{row}");
+        assert!(
+            (caret_screen_y(&app) - caret - table_line_h()).abs() < 1.5,
+            "{row}"
+        );
         check_first_input(&mut app, target);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -243,7 +268,10 @@ fn consecutive_hard_breaks_keep_every_writable_row() {
             for i in 1..=count {
                 enter(&mut app, ModifiersState::SHIFT);
                 let dy = caret_screen_y(&app) - initial;
-                assert!((dy - 21. * i as f32).abs() < 0.5, "{source:?} {i}: {dy}");
+                assert!(
+                    (dy - line_h() * i as f32).abs() < 0.5,
+                    "{source:?} {i}: {dy}"
+                );
             }
             let target = next_y(&app);
             check_first_input(&mut app, target);
@@ -258,7 +286,7 @@ fn hard_break_before_a_joined_line_respects_parse_options() {
         let (mut app, dir) = sample(source, "甲");
         app.settings_toggle(crate::layout::Setting::MarkdownPreserveLineBreaks);
         settle(&mut app);
-        let target = next_y(&app) + 21.;
+        let target = next_y(&app) + line_h();
         enter(&mut app, ModifiersState::SHIFT);
         check_y(&app, target);
         check_first_input(&mut app, target);
@@ -323,7 +351,7 @@ fn continuation_hit_and_text_share_one_origin_across_containers() {
 fn hard_break_within_a_container_keeps_the_next_line_in_place() {
     for source in ["> 甲\n> 乙", "- 甲\n  子\n- 乙", "- 甲\n  - 子\n- 乙"] {
         let (mut app, dir) = sample(source, "甲");
-        let target = next_y(&app) + 21.;
+        let target = next_y(&app) + line_h();
         enter(&mut app, ModifiersState::SHIFT);
         check_y(&app, target);
         check_first_input(&mut app, target);

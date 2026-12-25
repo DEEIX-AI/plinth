@@ -1036,7 +1036,9 @@ impl Cx<'_, '_> {
             };
         let (mut atoms, runs, directions, shaped_pool) = self.atoms(inline, para, width);
         let mut lines = break_lines(&atoms, width, first_indent);
-        if para.prose && matches!(align, Align::None | Align::Left) {
+        if para.balance && matches!(align, Align::None | Align::Left | Align::Center) {
+            paragraph::balance(&atoms, width, &mut lines);
+        } else if para.prose && matches!(align, Align::None | Align::Left) {
             paragraph::optimize(&atoms, width, first_indent, &mut lines);
         }
         // 没有文字的段落（只有记号的列表项）仍记下原文位置，可编辑的预览中光标落在该行。
