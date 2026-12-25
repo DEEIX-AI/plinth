@@ -9,9 +9,9 @@ use plinth_editor::paste::encode_png;
 use plinth_preview::export::pdf::{PdfOutlineEntry, PdfPage, write_pdf};
 use plinth_preview::image::{self, Picture};
 use plinth_preview::markdown::{self, Block, Markdown};
-use plinth_render::{Color, FontKind, Frame, Rect, Renderer, Stroke};
+use plinth_render::{FontKind, Frame, Rect, Renderer};
 use plinth_richtext::layout::{Key, Laid, LayoutInput};
-use plinth_typeset::{Colors, ImageStatus, Item, LaidBlock, Memo};
+use plinth_typeset::{Colors, ImageStatus, LaidBlock, Memo};
 
 use crate::app::export::ExportSnapshot;
 use crate::theme::Palette;
@@ -532,146 +532,26 @@ fn draw_slice(frame: &mut Frame<'_>, doc: &OffscreenDoc, p: &Palette, view: Slic
             continue;
         }
         let top = origin_y + block_y0;
-        let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
-
-        for item in block.items() {
-            let (y0, y1) = item.span_y();
-            if block_y0 + y1 < slice_y0 - 2.0 || block_y0 + y0 > slice_y1 + 2.0 {
-                continue;
-            }
-            match item {
-                Item::Text {
-                    x,
-                    baseline,
-                    text,
-                    font,
-                    faux,
-                    size,
-                    color,
-                    span,
-                } => {
-                    if let Some(span) = span {
-                        if span.rtl || text.chars().any(plinth_render::needs_shaping) {
-                            frame.directional_text(
-                                *font,
-                                *faux,
-                                *size,
-                                (left + x, top + baseline),
-                                text,
-                                &span.advances,
-                                span.rtl,
-                                *color,
-                                clip,
-                            );
-                        } else if let Some(shaped) = span.shaped.as_ref()
-                            && frame.paint_shaped_span(
-                                *size,
-                                (left + x, top + baseline),
-                                &span.advances,
-                                span.lead_shift,
-                                shaped,
-                                *color,
-                                &[],
-                                clip,
-                            )
-                        {
-                        } else {
-                            frame.text_faux_advances(
-                                *font,
-                                *faux,
-                                *size,
-                                left + x,
-                                top + baseline,
-                                text,
-                                &span.advances,
-                                span.lead_shift,
-                                *color,
-                                clip,
-                            );
-                        }
-                    } else {
-                        frame.text_faux(
-                            *font,
-                            *faux,
-                            *size,
-                            left + x,
-                            top + baseline,
-                            text,
-                            *color,
-                            clip,
-                        );
-                    }
-                }
-                Item::Fill {
-                    rect,
-                    color,
-                    radius,
-                } => frame.rect_clipped(at(rect), *color, *radius, clip),
-                Item::Corners { rect, color, radii } => {
-                    frame.rect_corners(at(rect), *color, *radii, clip);
-                }
-                Item::Image { rect, path, .. } => {
-                    if let Some(pic) = doc.pictures.get(path) {
-                        let r = at(rect);
-                        let pw = (r.w * scale).round().max(1.0) as u32;
-                        let ph = (r.h * scale).round().max(1.0) as u32;
-                        let px = pic.render(pw, ph);
-                        frame.pixels((r.x, r.y), px.width, px.height, &px.rgba, clip);
-                    }
-                }
-                Item::Check { rect, checked, .. } => {
-                    draw_check(frame, p, at(rect), *checked, clip);
-                }
-                Item::Path {
-                    strokes,
-                    width,
-                    color,
-                    ..
-                } => {
-                    let moved: Vec<Stroke> = strokes
-                        .iter()
-                        .map(|&s| plinth_typeset::shift(s, left, top))
-                        .collect();
-                    frame.stroke(&moved, *width, *color, clip);
-                }
-                Item::Polygon { points, color, .. } => {
-                    let moved: Vec<(f32, f32)> =
-                        points.iter().map(|&(x, y)| (x + left, y + top)).collect();
-                    frame.polygon(&moved, *color, clip);
-                }
-                Item::Link { .. }
-                | Item::RemoteImage { .. }
-                | Item::Control { .. }
-                | Item::Spot { .. }
-                | Item::Table { .. }
-                | Item::Code { .. } => {}
-            }
-        }
-    }
-}
-
-fn draw_check(frame: &mut Frame<'_>, p: &Palette, r: Rect, checked: bool, clip: Rect) {
-    let radius = p.checkbox_style.radius.min(r.w * 0.5);
-    let (border, fill, check) = p.checkbox_colors;
-    if checked {
-        frame.rect_clipped(r, fill.unwrap_or(p.accent), radius, clip);
-        let (x, y, w, h) = (r.x, r.y, r.w, r.h);
-        let mark = [
-            Stroke::Line(x + w * 0.26, y + h * 0.52, x + w * 0.43, y + h * 0.69),
-            Stroke::Line(x + w * 0.43, y + h * 0.69, x + w * 0.75, y + h * 0.33),
-        ];
-        frame.stroke(&mark, 1.5, check.unwrap_or(p.text_on_accent), clip);
-    } else {
-        let stroke_c = border.unwrap_or(Color {
-            a: 0.6,
-            ..p.text_muted
-        });
-        frame.rect_clipped(r, stroke_c, radius, clip);
-        frame.rect_clipped(
-            r.inset(1.0, 1.0),
-            p.editor_bg,
-            (radius - 1.0).max(0.0),
+        let options = plinth_typeset::paint::StaticPaintOptions {
+            cull_y: true,
+            cull_pad: 2.0,
+            draw_vectors: true,
+            checkbox: Some(p.checkbox_paint()),
+        };
+        plinth_typeset::paint::paint_static_items(
+            frame,
+            block.items(),
+            (left, top),
             clip,
+            options,
+            |frame, r, path, clip| {
+                if let Some(pic) = doc.pictures.get(path) {
+                    let pw = (r.w * scale).round().max(1.0) as u32;
+                    let ph = (r.h * scale).round().max(1.0) as u32;
+                    let px = pic.render(pw, ph);
+                    frame.pixels((r.x, r.y), px.width, px.height, &px.rgba, clip);
+                }
+            },
         );
     }
 }

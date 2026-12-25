@@ -2,23 +2,20 @@
 
 use super::*;
 
-#[derive(Clone, Copy)]
-struct DecorationDrawOptions {
-    cull_y: bool,
-    draw_vectors: bool,
-}
-
 /// 以 `(left, top)` 为块的左上角绘制 `items` 中的底色和文字，裁剪到 `clip`。
 pub(super) fn draw_plain(frame: &mut Frame<'_>, items: &[Item], origin: (f32, f32), clip: Rect) {
-    draw_items_inner(
+    plinth_typeset::paint::paint_static_items(
         frame,
         items,
         origin,
         clip,
-        DecorationDrawOptions {
+        plinth_typeset::paint::StaticPaintOptions {
             cull_y: false,
+            cull_pad: 0.0,
             draw_vectors: false,
+            checkbox: None,
         },
+        |_, _, _, _| {},
     );
 }
 
@@ -30,130 +27,19 @@ pub(in crate::view) fn draw_items(
     clip: Rect,
     cull_y: bool,
 ) {
-    draw_items_inner(
+    plinth_typeset::paint::paint_static_items(
         frame,
         items,
         origin,
         clip,
-        DecorationDrawOptions {
+        plinth_typeset::paint::StaticPaintOptions {
             cull_y,
+            cull_pad: 0.0,
             draw_vectors: true,
+            checkbox: None,
         },
+        |_, _, _, _| {},
     );
-}
-
-fn draw_items_inner(
-    frame: &mut Frame<'_>,
-    items: &[Item],
-    (left, top): (f32, f32),
-    clip: Rect,
-    options: DecorationDrawOptions,
-) {
-    let DecorationDrawOptions {
-        cull_y,
-        draw_vectors,
-    } = options;
-    let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
-    for item in items {
-        if cull_y {
-            let (y0, y1) = item.span_y();
-            if top + y1 < clip.y || top + y0 > clip.bottom() {
-                continue;
-            }
-        }
-        match item {
-            Item::Fill {
-                rect,
-                color,
-                radius,
-            } => frame.rect_clipped(at(rect), *color, *radius, clip),
-            Item::Corners { rect, color, radii } => {
-                frame.rect_corners(at(rect), *color, *radii, clip);
-            }
-            Item::Text {
-                x,
-                baseline,
-                text,
-                font,
-                faux,
-                size,
-                color,
-                span,
-            } => {
-                if let Some(span) = span {
-                    if span.rtl {
-                        frame.directional_text(
-                            *font,
-                            *faux,
-                            *size,
-                            (left + x, top + baseline),
-                            text,
-                            &span.advances,
-                            true,
-                            *color,
-                            clip,
-                        );
-                        continue;
-                    }
-                    if let Some(shaped) = span.shaped.as_ref()
-                        && frame.paint_shaped_span(
-                            *size,
-                            (left + x, top + baseline),
-                            &span.advances,
-                            span.lead_shift,
-                            shaped,
-                            *color,
-                            &[],
-                            clip,
-                        )
-                    {
-                        continue;
-                    }
-                    frame.text_faux_advances(
-                        *font,
-                        *faux,
-                        *size,
-                        left + x,
-                        top + baseline,
-                        text,
-                        &span.advances,
-                        span.lead_shift,
-                        *color,
-                        clip,
-                    );
-                } else {
-                    frame.text_faux(
-                        *font,
-                        *faux,
-                        *size,
-                        left + x,
-                        top + baseline,
-                        text,
-                        *color,
-                        clip,
-                    );
-                }
-            }
-            Item::Path {
-                strokes,
-                width,
-                color,
-                ..
-            } if draw_vectors => {
-                let moved: Vec<plinth_render::Stroke> = strokes
-                    .iter()
-                    .map(|&s| plinth_typeset::shift(s, left, top))
-                    .collect();
-                frame.stroke(&moved, *width, *color, clip);
-            }
-            Item::Polygon { points, color, .. } if draw_vectors => {
-                let moved: Vec<(f32, f32)> =
-                    points.iter().map(|&(x, y)| (x + left, y + top)).collect();
-                frame.polygon(&moved, *color, clip);
-            }
-            _ => {}
-        }
-    }
 }
 
 /// 在矩形 `r` 上按 `style` 绘制非背景类行内装饰（实线/虚线下划线、删除线）。
@@ -209,117 +95,6 @@ pub(super) fn draw_mark_overlay(
             let y = (r.y + r.h * 0.5).round();
             frame.rect_clipped(Rect::new(r.x, y, r.w, 1.0), color, 0.0, clip);
         }
-    }
-}
-
-/// 按字符级弱化系数分段绘制文字，保持与整段绘制完全相同的字距与字形对齐。
-pub(super) fn draw_dimmed_text_slices(
-    frame: &mut Frame<'_>,
-    (font, faux, size): (FontKind, plinth_render::Faux, f32),
-    (origin_x, baseline): (f32, f32),
-    text: &str,
-    (advances, lead_shift): (&[f32], f32),
-    (base_color, dimmed): (Color, &[(usize, usize, f32)]),
-    clip: Rect,
-) {
-    let char_count = advances.len();
-    if char_count == 0 {
-        return;
-    }
-    let mut byte_offsets: Vec<usize> = text.char_indices().map(|(b, _)| b).collect();
-    byte_offsets.push(text.len());
-    let usable = char_count.min(byte_offsets.len().saturating_sub(1));
-    if usable == 0 {
-        return;
-    }
-
-    let factor_at = |idx: usize| -> f32 {
-        let mut factor = 1.0_f32;
-        for &(s, e, f) in dimmed {
-            if idx >= s && idx < e {
-                factor = factor.min(f);
-            }
-        }
-        factor
-    };
-
-    let mut dx = 0.0_f32;
-    let mut i = 0;
-    while i < usable {
-        let f = factor_at(i);
-        let mut j = i + 1;
-        while j < usable && (factor_at(j) - f).abs() < f32::EPSILON {
-            j += 1;
-        }
-        let slice_w: f32 = advances[i..j].iter().sum();
-        let (b0, b1) = (byte_offsets[i], byte_offsets[j]);
-        let color = if f < 1.0 {
-            base_color.alpha(base_color.a * f)
-        } else {
-            base_color
-        };
-        let shift = if i == 0 { lead_shift } else { 0.0 };
-        frame.text_faux_advances(
-            font,
-            faux,
-            size,
-            origin_x + dx,
-            baseline,
-            &text[b0..b1],
-            &advances[i..j],
-            shift,
-            color,
-            clip,
-        );
-        dx += slice_w;
-        i = j;
-    }
-}
-
-/// 连写和组合字需要整段整形，因此先确定弱化区间，再裁剪同一排版结果。
-pub(super) fn draw_dimmed_directional(
-    frame: &mut Frame<'_>,
-    (font, faux, size): (FontKind, plinth_render::Faux, f32),
-    (x, baseline): (f32, f32),
-    text: &str,
-    span: &plinth_typeset::Span,
-    (color, dimmed): (Color, &[(usize, usize, f32)]),
-    clip: Rect,
-) {
-    let end = span.advances.len();
-    let mut bounds = vec![0, end];
-    bounds.extend(
-        dimmed
-            .iter()
-            .flat_map(|&(a, b, _)| [a.min(end), b.min(end)]),
-    );
-    bounds.sort_unstable();
-    bounds.dedup();
-    for pair in bounds.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let alpha = dimmed
-            .iter()
-            .filter(|&&(from, to, _)| a >= from && a < to)
-            .fold(1.0_f32, |f, &(_, _, opacity)| f.min(opacity));
-        let (left, right) = span.visual_range(a, b);
-        let left = if left == 0.0 { clip.x } else { x + left };
-        let right = if (right - span.x_at(if span.rtl { 0 } else { end })).abs() < 0.001 {
-            clip.right()
-        } else {
-            x + right
-        };
-        let strip = Rect::new(left, clip.y, (right - left).max(0.0), clip.h).intersect(clip);
-        frame.directional_text(
-            font,
-            faux,
-            size,
-            (x, baseline),
-            text,
-            &span.advances,
-            span.rtl,
-            color.alpha(color.a * alpha),
-            strip,
-        );
     }
 }
 

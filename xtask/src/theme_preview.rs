@@ -9,7 +9,7 @@ use std::{
 
 use plinth_render::{FontSet, FontSystem, Frame, Image, Rect, Renderer, theme_font_specs};
 use plinth_theme::{Palette, Theme, ThemeVariant};
-use plinth_typeset::{Colors, Cx, Env, Item, LaidBlock, Memo, themed_margins};
+use plinth_typeset::{Colors, Cx, Env, LaidBlock, Memo, themed_margins};
 
 const SAMPLE: &str = r#"# Reading notes · 阅读手记
 
@@ -249,134 +249,21 @@ fn paint_block(
     colors: &plinth_theme::DocColors,
     p: &Palette,
 ) {
-    let shift = |r: &Rect| Rect::new(PAD + r.x, top + r.y, r.w, r.h);
-    for item in block.items() {
-        match item {
-            Item::Check { rect, checked, .. } => {
-                let r = shift(rect);
-                let radius = style.checkbox.radius;
-                if *checked {
-                    let fill = colors.checkbox_fill.unwrap_or(p.accent);
-                    let mark = colors.checkbox_check.unwrap_or(p.text_on_accent);
-                    frame.rect_clipped(r, fill, radius, clip);
-                    let s = r.w;
-                    let strokes = [
-                        plinth_render::Stroke::Line(
-                            r.x + s * 0.24,
-                            r.y + s * 0.52,
-                            r.x + s * 0.43,
-                            r.y + s * 0.72,
-                        ),
-                        plinth_render::Stroke::Line(
-                            r.x + s * 0.43,
-                            r.y + s * 0.72,
-                            r.x + s * 0.76,
-                            r.y + s * 0.30,
-                        ),
-                    ];
-                    frame.stroke(&strokes, (s * 0.13).max(1.2), mark, clip);
-                } else {
-                    let border = colors.checkbox_border.unwrap_or(p.text_muted);
-                    frame.rect_clipped(r, border, radius, clip);
-                    let inset = 1.25;
-                    let inner = Rect::new(
-                        r.x + inset,
-                        r.y + inset,
-                        (r.w - inset * 2.0).max(0.0),
-                        (r.h - inset * 2.0).max(0.0),
-                    );
-                    frame.rect_clipped(inner, p.editor_bg, (radius - inset).max(0.0), clip);
-                }
-            }
-            Item::Text {
-                x,
-                baseline,
-                text,
-                font,
-                faux,
-                size,
-                color,
-                span,
-            } => {
-                if let Some(span) = span {
-                    if span.rtl || text.chars().any(plinth_render::needs_shaping) {
-                        frame.directional_text(
-                            *font,
-                            *faux,
-                            *size,
-                            (PAD + x, top + baseline),
-                            text,
-                            &span.advances,
-                            span.rtl,
-                            *color,
-                            clip,
-                        );
-                    } else if let Some(shaped) = span.shaped.as_ref()
-                        && frame.paint_shaped_span(
-                            *size,
-                            (PAD + x, top + baseline),
-                            &span.advances,
-                            span.lead_shift,
-                            shaped,
-                            *color,
-                            &[],
-                            clip,
-                        )
-                    {
-                    } else {
-                        frame.text_faux_advances(
-                            *font,
-                            *faux,
-                            *size,
-                            PAD + x,
-                            top + baseline,
-                            text,
-                            &span.advances,
-                            span.lead_shift,
-                            *color,
-                            clip,
-                        );
-                    }
-                } else {
-                    frame.text_faux(
-                        *font,
-                        *faux,
-                        *size,
-                        PAD + x,
-                        top + baseline,
-                        text,
-                        *color,
-                        clip,
-                    );
-                }
-            }
-            Item::Fill {
-                rect,
-                color,
-                radius,
-            } => frame.rect_clipped(shift(rect), *color, *radius, clip),
-            Item::Corners { rect, color, radii } => {
-                frame.rect_corners(shift(rect), *color, *radii, clip)
-            }
-            Item::Path {
-                strokes,
-                width,
-                color,
-                ..
-            } => {
-                let strokes: Vec<_> = strokes
-                    .iter()
-                    .map(|&s| plinth_typeset::shift(s, PAD, top))
-                    .collect();
-                frame.stroke(&strokes, *width, *color, clip);
-            }
-            Item::Polygon { points, color, .. } => {
-                let points: Vec<_> = points.iter().map(|&(x, y)| (PAD + x, top + y)).collect();
-                frame.polygon(&points, *color, clip);
-            }
-            _ => {}
-        }
-    }
+    plinth_typeset::paint::paint_static_items(
+        frame,
+        block.items(),
+        (PAD, top),
+        clip,
+        plinth_typeset::paint::StaticPaintOptions {
+            cull_y: false,
+            cull_pad: 0.0,
+            draw_vectors: true,
+            checkbox: Some(plinth_typeset::paint::CheckboxPaint::from_theme(
+                style, colors, p,
+            )),
+        },
+        |_, _, _, _| {},
+    );
 }
 
 fn token(p: &Palette, kind: plinth_syntax::TokenKind) -> plinth_render::Color {

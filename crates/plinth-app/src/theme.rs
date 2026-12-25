@@ -123,6 +123,17 @@ impl Palette {
         }))
     }
 
+    pub(crate) fn checkbox_paint(&self) -> plinth_typeset::paint::CheckboxPaint {
+        let (border, fill, check) = self.checkbox_colors;
+        plinth_typeset::paint::CheckboxPaint {
+            radius: self.checkbox_style.radius,
+            fill: fill.unwrap_or(self.accent),
+            mark: check.unwrap_or(self.text_on_accent),
+            border: border.unwrap_or_else(|| self.text_muted.alpha(0.6)),
+            background: self.editor_bg,
+        }
+    }
+
     pub(crate) fn for_dark(dark: bool) -> &'static Self {
         fn default_palette(dark: bool) -> Palette {
             let theme = &plinth_theme::builtin_themes()[0];

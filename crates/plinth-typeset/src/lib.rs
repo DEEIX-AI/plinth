@@ -664,6 +664,7 @@ impl Span {
 
 mod item;
 pub use item::Item;
+pub mod paint;
 
 impl Item {
     /// 返回宽 `width`（逻辑像素）的线 `strokes` 组成的一项；`rect` 取所有线段的包围盒，

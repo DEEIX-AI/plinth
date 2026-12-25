@@ -383,13 +383,8 @@ mod tests {
         assert!(ink_p.expect("p ink").1 > 0.0);
         assert!(ink_minus.expect("- ink").1 <= 0.0);
 
-        let mut renderer_2x_dark = Renderer::offscreen_with_font_system(
-            64.0,
-            64.0,
-            2.0,
-            Color::hex(0x111111),
-            fonts.clone(),
-        );
+        let mut renderer_2x_dark =
+            Renderer::offscreen_with_font_system(64.0, 64.0, 2.0, Color::hex(0x111111), fonts);
         renderer_2x_dark.draw(|frame| {
             let mut m = frame.measurer();
             let f = Faux::default();
