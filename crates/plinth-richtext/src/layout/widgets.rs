@@ -243,6 +243,99 @@ impl WidgetSlots {
         }
     }
 
+    /// 指定的顶层块上是否挂载了任意块级虚拟挂件。
+    pub(super) fn has_widget_on_block(&self, block: usize) -> bool {
+        self.items.iter().any(|w| w.block == Some(block))
+    }
+
+    /// 指定顶层块上方挂件槽位（含间隔）占用的总高度。
+    pub(super) fn height_before(&self, block: usize) -> f32 {
+        self.items
+            .iter()
+            .filter(|w| w.block == Some(block) && !w.after)
+            .map(|w| w.rect.h + WIDGET_GAP)
+            .sum()
+    }
+
+    /// 指定顶层块下方挂件槽位（含间隔）占用的总高度。
+    pub(super) fn height_after(&self, block: usize) -> f32 {
+        self.items
+            .iter()
+            .filter(|w| w.block == Some(block) && w.after)
+            .map(|w| WIDGET_GAP + w.rect.h)
+            .sum()
+    }
+
+    /// 校验当前挂件集合与新装饰集合是否一一对应（数量、标识、所属块、前后侧与高度均未变），
+    /// 满足条件时可在单块增量快路径中仅平移纵坐标并同步文案/源码偏移。
+    pub(super) fn can_patch_in_place(
+        &self,
+        decorations: Option<&DecorationSet>,
+        new_ranges: &[Range<usize>],
+        new_ordered: usize,
+    ) -> bool {
+        let Some(decs) = decorations else {
+            return !self.has_any();
+        };
+        if !self.has_any() && !decs.has_block_widgets() {
+            return true;
+        }
+        if new_ranges.is_empty() {
+            return false;
+        }
+        let mut iter = decs.block_widgets();
+        for old_w in &self.items {
+            let Some(dec) = iter.next() else {
+                return false;
+            };
+            let DecorationKind::BlockWidget { height, after, .. } = &dec.kind else {
+                return false;
+            };
+            if old_w.id != dec.id
+                || old_w.layer != dec.layer
+                || old_w.after != *after
+                || (height.max(0.0) - old_w.rect.h).abs() != 0.0
+            {
+                return false;
+            }
+            let block_idx = block_index_for_source(new_ranges, dec.range.start.0, new_ordered);
+            if old_w.block != Some(block_idx) {
+                return false;
+            }
+        }
+        iter.next().is_none()
+    }
+
+    /// 在单块增量快路径提交时平移挂件纵坐标，并同步装饰指纹、源码锚点与展示字段。
+    pub(super) fn commit_patch(
+        &mut self,
+        decorations: Option<&DecorationSet>,
+        new_hash: u64,
+        block_shifts: &[(usize, f32)],
+    ) {
+        self.shift_blocks(block_shifts);
+        self.hash = new_hash;
+        if new_hash == 0 {
+            return;
+        }
+        if let Some(decs) = decorations {
+            for (w, dec) in self.items.iter_mut().zip(decs.block_widgets()) {
+                if let DecorationKind::BlockWidget {
+                    key,
+                    label,
+                    actions,
+                    ..
+                } = &dec.kind
+                {
+                    w.source = dec.range.start.0;
+                    w.key = Arc::clone(key);
+                    w.label = Arc::clone(label);
+                    w.actions.clone_from(actions);
+                }
+            }
+        }
+    }
+
     /// 枚举与视口裁剪区 `clip` 相交的块级挂件及其窗口坐标系矩形（$O(\log W + K)$）。
     pub(super) fn visible(
         &self,

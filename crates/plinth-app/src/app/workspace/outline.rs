@@ -23,7 +23,7 @@ pub(crate) const OUTLINE_PAD_Y: f32 = 10.0;
 const OUTLINE_TOP_OFFSET: f32 = 72.0;
 const OUTLINE_BOTTOM_MARGIN: f32 = 32.0;
 const OUTLINE_HOVER_LEAVE_DELAY: Duration = Duration::from_millis(140);
-const OUTLINE_POPOVER_ANIM: Duration = Duration::from_millis(140);
+const OUTLINE_POPOVER_ANIM: Duration = crate::app::animation::OUTLINE_POPOVER;
 const DOCK_X_INSET: f32 = 14.0;
 const DOCK_HANDLE_CLEARANCE: f32 = 28.0;
 const DOCK_MIN_W: f32 = 110.0;
@@ -178,7 +178,9 @@ impl App {
 
     /// 大纲列表是否当前可见（固定停靠或浮层卡片正在显示）。
     pub(crate) fn outline_shown(&self) -> bool {
-        self.layout.outline.w > 0.0 && self.outline_list().h > 0.0
+        self.preview.markdown.diagram.is_none()
+            && self.layout.outline.w > 0.0
+            && self.outline_list().h > 0.0
     }
 
     /// 供块拖拽手柄避让的左侧 x 边界（为 0.0 表示无需避让）。
@@ -389,6 +391,7 @@ impl App {
             || self.overlays.picker.open
             || self.overlays.context_menu.is_some()
             || self.popup().is_some()
+            || self.preview.markdown.diagram.is_some()
             || (self.panels.sidebar.peek
                 && !self.sidebar_open()
                 && self.layout.sidebar.contains(x, y));

@@ -3,7 +3,9 @@
 use plinth_i18n::t;
 use plinth_render::{Color, FontKind, Frame, Rect};
 
-use super::{App, Hover, Palette, TOOLTIP_DELAY, TOOLTIP_MAX_WIDTH, ui_text_small};
+use super::{
+    App, Hover, Palette, ShadowLevel, TOOLTIP_DELAY, TOOLTIP_MAX_WIDTH, paint_shadow, ui_text_small,
+};
 use crate::app::animation::LinkTooltip;
 use crate::app::{
     ChromeHover, EditorHover, MarkdownHover, OverlayHover, PreviewHover, SidebarHover, StatusHover,
@@ -350,7 +352,7 @@ fn draw_tag_card(
         beside,
         prefer_above,
     } = placement;
-    const RADIUS: f32 = 6.0;
+    let radius = app.palette.tooltip_radius();
     const PAD_X: f32 = 9.0;
     const PAD_Y: f32 = 4.0;
     const LINE: f32 = 16.0;
@@ -380,10 +382,10 @@ fn draw_tag_card(
             (bounds.bottom() - height - 4.0).max(bounds.y + 4.0),
         );
         let rect = Rect::new(x, y, width, height);
-        let arrow = (rect.h >= RADIUS * 2.0 + ARROW_HALF * 2.0 + 1.0).then(|| {
+        let arrow = (rect.h >= radius * 2.0 + ARROW_HALF * 2.0 + 1.0).then(|| {
             let ay = (button.y + button.h / 2.0).clamp(
-                rect.y + RADIUS + ARROW_HALF + 0.5,
-                (rect.bottom() - RADIUS - ARROW_HALF - 0.5).max(rect.y + RADIUS + ARROW_HALF + 0.5),
+                rect.y + radius + ARROW_HALF + 0.5,
+                (rect.bottom() - radius - ARROW_HALF - 0.5).max(rect.y + radius + ARROW_HALF + 0.5),
             );
             [
                 (rect.right() - OVERLAP, ay - ARROW_HALF),
@@ -410,10 +412,10 @@ fn draw_tag_card(
             (bounds.right() - width - 4.0).max(bounds.x + 4.0),
         );
         let rect = Rect::new(x, y, width, height);
-        let arrow = (rect.w >= RADIUS * 2.0 + ARROW_HALF * 2.0 + 1.0).then(|| {
+        let arrow = (rect.w >= radius * 2.0 + ARROW_HALF * 2.0 + 1.0).then(|| {
             let ax = (button.x + button.w / 2.0).clamp(
-                rect.x + RADIUS + ARROW_HALF + 0.5,
-                (rect.right() - RADIUS - ARROW_HALF - 0.5).max(rect.x + RADIUS + ARROW_HALF + 0.5),
+                rect.x + radius + ARROW_HALF + 0.5,
+                (rect.right() - radius - ARROW_HALF - 0.5).max(rect.x + radius + ARROW_HALF + 0.5),
             );
             if place_above {
                 [
@@ -433,13 +435,15 @@ fn draw_tag_card(
     };
 
     let (bg, fg, sub, shadow) = tag_colors(&app.palette);
+    let mut shadow_spec = app.palette.shadow_spec(ShadowLevel::Tooltip);
+    shadow_spec.color = shadow;
     frame.within(bounds, |frame| {
-        frame.shadow(rect, RADIUS, 8.0, 2.0, shadow, None);
+        paint_shadow(frame, rect, radius, shadow_spec, None);
     });
     if let Some(pts) = arrow {
         frame.polygon(&pts, bg, bounds);
     }
-    frame.rect_clipped(rect, bg, RADIUS, bounds);
+    frame.rect_clipped(rect, bg, radius, bounds);
 
     for (i, &(line, body)) in lines.iter().enumerate() {
         let row = Rect::new(rect.x, rect.y + PAD_Y + LINE * i as f32, rect.w, LINE);

@@ -65,6 +65,84 @@ pub(super) fn draw_language_rows(app: &App, frame: &mut Frame<'_>, parts: &Picke
     }
 }
 
+/// Draws the document templates picker rows (or actionable empty-folder prompt).
+pub(super) fn draw_template_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let p = &app.palette;
+    let list = parts.list;
+    let Some(payload) = app.overlays.picker.template_picker() else {
+        return;
+    };
+    if app.overlays.picker.hits.is_empty() {
+        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
+        let message =
+            if payload.entries.is_empty() && app.overlays.picker.input.text().trim().is_empty() {
+                t!(
+                    "workspace-picker-templates-empty",
+                    folder = payload.folder_label.as_str()
+                )
+            } else {
+                t!("workspace-picker-no-matching-templates").to_owned()
+            };
+        ui_text(
+            frame,
+            app,
+            list.x + PICKER_TEXT_X,
+            row,
+            &message,
+            p.text_dim,
+            list,
+        );
+        return;
+    }
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+        let Some(&hit) = app.overlays.picker.hits.get(i) else {
+            continue;
+        };
+        let Some(entry) = payload.entries.get(hit) else {
+            continue;
+        };
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+        let (in_name, in_path) = app.template_matched(i);
+        let mut right = row.right() - 14.0;
+        let path_w = frame.measure(FontKind::Ui, app.fonts.ui_small, &entry.rel_path);
+        let show_path = path_w < row.w * 0.55;
+        if show_path {
+            right -= path_w;
+            let path_at = (right, row);
+            marked_label(
+                frame,
+                app,
+                app.fonts.ui_small,
+                path_at,
+                MarkedText {
+                    text: &entry.rel_path,
+                    marked: &in_path,
+                },
+                p.text_dim,
+                clip,
+            );
+            right -= 16.0;
+        }
+        let at = (row.x + PICKER_TEXT_X, row);
+        let name_clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h);
+        marked_label(
+            frame,
+            app,
+            app.fonts.ui,
+            at,
+            MarkedText {
+                text: &entry.name,
+                marked: &in_name,
+            },
+            p.text,
+            name_clip,
+        );
+    }
+}
+
 /// Draws the installed themes quick-picker list with polarity and source badges.
 pub(super) fn draw_theme_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     let p = &app.palette;
@@ -227,7 +305,7 @@ pub(super) fn draw_picker_badge(
     let pill_x = right - pill_w;
     let pill_y = row.y + (row.h - pill_h) / 2.0;
     let pill = Rect::new(pill_x, pill_y, pill_w, pill_h);
-    frame.rect_clipped(pill, bg, 4.0, clip);
+    frame.rect_clipped(pill, bg, app.palette.selection_radius, clip);
     ui_text_small(frame, app, pill_x + 6.0, pill, label, fg, clip);
     pill_x
 }

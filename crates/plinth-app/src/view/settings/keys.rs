@@ -114,7 +114,7 @@ fn draw_list(
         } else {
             t!("settings-keys-no-match")
         };
-        ui_text(frame, app, row.x, row, message, p.text_dim, list);
+        ui_text(frame, app, row.x, row, message, p.text_muted, list);
         return;
     }
 
@@ -338,10 +338,6 @@ fn draw_capsule(
 
     let bg = super::widgets::pill_bg(p, row_hovered);
     frame.rect_clipped(capsule, bg, r, clip);
-    if row_hovered {
-        let outline = icons::rounded_outline(capsule.x, capsule.y, capsule.w, capsule.h, r);
-        frame.stroke(&outline, 1.0, super::widgets::card_border(p), clip);
-    }
 
     let (text, color) =
         if let (Some(spaced), Some(compact)) = (row.display_keys.first(), row.keys.first()) {
@@ -352,7 +348,7 @@ fn draw_capsule(
         } else {
             let unset =
                 truncate_end(frame, t!("settings-keys-unset"), size, capsule.w - 16.0).into_owned();
-            (unset, p.text_dim)
+            (unset, p.text_muted)
         };
     let w = frame.measure(FontKind::Ui, size, &text);
     let x = (capsule.x + (capsule.w - w) / 2.0).round();

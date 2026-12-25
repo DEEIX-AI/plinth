@@ -803,6 +803,401 @@ fn scroll_pacing_selection_keeps_only_intersecting_blank_rows() {
     assert!(laid.blank_selection_rects(mid, mid + 6).is_empty());
 }
 
+type DrawerSpec = plinth_typeset::ActiveSourceDrawer;
+
+fn render_custom(
+    host: &mut Harness,
+    hide_front_matter: bool,
+    properties: Option<plinth_markdown::Block>,
+    source_drawer: Option<DrawerSpec>,
+    mut previous: Option<Laid>,
+) -> Option<Laid> {
+    host.serial += 1;
+    let mut key = host.key();
+    key.hide_front_matter = hide_front_matter;
+    let parsed = host.session.parsed.as_ref().unwrap().clone();
+    let live = host.live_leaf();
+    let accent = Color::hex(0x3574f0);
+    let colors = Colors::new(key.text, Color::hex(0x707070), accent, false);
+    let serial = host.serial;
+    let mut out = None;
+    host.renderer.draw(|frame| {
+        let token = |_| Color::hex(0x005cc5);
+        let image_path = |_: &str| None;
+        let input = LayoutInput {
+            paragraph_starts: &host.paragraph_starts,
+            style: &TypesetStyle::BUILTIN,
+            rope: Some(&host.rope),
+            preedit: "",
+            surface: key.background,
+            accent,
+            colors,
+            dark: false,
+            token: &token,
+            token_style: None,
+            images: &(),
+            image_path: &image_path,
+            memo: &mut host.memo,
+            toggled: &host.toggled,
+            editable: true,
+            checked: true,
+            properties: properties.clone(),
+            decorations: Some(&host.session.decorations),
+            table_widths: None,
+            table_widths_rev: 0,
+            base_embeds: None,
+            base_embeds_rev: 0,
+            source_drawer: source_drawer.clone(),
+            hidden_blocks: &[],
+            hidden_blocks_rev: 0,
+        };
+        if let Some(mut laid) = previous.take() {
+            let near = Near {
+                rows: (0.0, 520.0),
+                blocks: std::iter::once(0..parsed.blocks.len().min(NEAR_BLOCKS)).collect(),
+            };
+            if laid
+                .patch_edited(input, frame, &parsed, serial, live.as_ref(), near)
+                .is_some()
+            {
+                out = Some(laid);
+            }
+            return;
+        }
+        let (mut laid, wanted) = Laid::build(
+            input,
+            frame,
+            &parsed,
+            key,
+            serial,
+            live.as_ref(),
+            Vec::new(),
+            None,
+            None,
+        );
+        assert!(wanted.is_empty());
+        laid.place(PAD, PAD, None);
+        out = Some(laid);
+    });
+    out
+}
+
+fn assert_approx(a: f32, b: f32, label: &str) {
+    assert!((a - b).abs() <= 1e-3, "{label}: left={a}, right={b}");
+}
+
+fn assert_widget_equivalent(
+    patched: &plinth_richtext::LaidWidget,
+    fresh: &plinth_richtext::LaidWidget,
+) {
+    assert_eq!(patched.id, fresh.id);
+    assert_eq!(patched.layer, fresh.layer);
+    assert_eq!(patched.key, fresh.key);
+    assert_eq!(patched.label, fresh.label);
+    assert_eq!(patched.actions, fresh.actions);
+    assert_eq!(patched.source, fresh.source);
+    assert_eq!(patched.block, fresh.block);
+    assert_eq!(patched.after, fresh.after);
+    assert_approx(patched.rect.x, fresh.rect.x, "widget.rect.x");
+    assert_approx(patched.rect.y, fresh.rect.y, "widget.rect.y");
+    assert_approx(patched.rect.w, fresh.rect.w, "widget.rect.w");
+    assert_approx(patched.rect.h, fresh.rect.h, "widget.rect.h");
+}
+
+fn assert_laid_equivalent(patched: &Laid, fresh: &Laid, byte_len: usize) {
+    assert_eq!(patched.full_text(), fresh.full_text());
+    assert_eq!(patched.tops().len(), fresh.tops().len());
+    for (i, (&a, &b)) in patched.tops().iter().zip(fresh.tops()).enumerate() {
+        assert_approx(a, b, &format!("tops[{i}]"));
+    }
+    assert_approx(patched.height(), fresh.height(), "height");
+    for at in 0..=byte_len {
+        match (patched.caret_point(at), fresh.caret_point(at)) {
+            (Some(a), Some(b)) => {
+                assert_approx(a.0, b.0, &format!("caret[{at}].x"));
+                assert_approx(a.1, b.1, &format!("caret[{at}].y"));
+                assert_approx(a.2, b.2, &format!("caret[{at}].h"));
+            }
+            (None, None) => {}
+            (a, b) => panic!("source byte {at}: left={a:?}, right={b:?}"),
+        }
+    }
+    assert_source_lookup(patched, byte_len);
+}
+
+#[test]
+fn patch_edited_supports_front_matter_panel_and_hidden_mode() {
+    let doc = "---\ntitle: Demo\n---\n\n# Heading\n\nAlpha beta gamma.\n\nTail.\n";
+    for hide in [false, true] {
+        let mut host = Harness::new(doc);
+        let edit_at = doc.find("beta").unwrap();
+        let edit_char = host.rope.byte_to_char(edit_at);
+        host.selection = Selection::point(edit_char);
+        let props = (!hide).then(|| {
+            let (_, fields) = host
+                .session
+                .parsed
+                .as_ref()
+                .unwrap()
+                .properties
+                .as_ref()
+                .unwrap();
+            plinth_markdown::properties::panel(fields, None, true)
+        });
+        let initial = render_custom(&mut host, hide, props, None, None).unwrap();
+
+        host.apply(Transaction::new(
+            vec![Change {
+                start: edit_char,
+                removed: String::new(),
+                inserted: "inserted ".to_owned(),
+            }],
+            Selection::point(edit_char),
+            Selection::point(edit_char + 9),
+            EditKind::Typing,
+        ));
+        let props_after = (!hide).then(|| {
+            let (_, fields) = host
+                .session
+                .parsed
+                .as_ref()
+                .unwrap()
+                .properties
+                .as_ref()
+                .unwrap();
+            plinth_markdown::properties::panel(fields, None, true)
+        });
+        let patched = render_custom(&mut host, hide, props_after.clone(), None, Some(initial))
+            .expect("front-matter note should hit patch_edited");
+        host.memo = Memo::default();
+        let fresh = render_custom(&mut host, hide, props_after, None, None).unwrap();
+        assert_laid_equivalent(&patched, &fresh, host.rope.len_bytes());
+    }
+}
+
+#[test]
+fn patch_edited_supports_footnotes_including_last_body_block() {
+    let doc = "---\ntitle: Note\n---\n\n# Title\n\nFirst[^1].\n\nLast paragraph.\n\n[^1]: Footnote body.\n";
+    let mut host = Harness::new(doc);
+    let edit_at = doc.find("Last paragraph").unwrap() + "Last paragraph".len();
+    let edit_char = host.rope.byte_to_char(edit_at);
+    host.selection = Selection::point(edit_char);
+    let props = {
+        let (_, fields) = host
+            .session
+            .parsed
+            .as_ref()
+            .unwrap()
+            .properties
+            .as_ref()
+            .unwrap();
+        Some(plinth_markdown::properties::panel(fields, None, true))
+    };
+    let initial = render_custom(&mut host, false, props, None, None).unwrap();
+
+    host.apply(Transaction::new(
+        vec![Change {
+            start: edit_char,
+            removed: String::new(),
+            inserted: " more text".to_owned(),
+        }],
+        Selection::point(edit_char),
+        Selection::point(edit_char + 10),
+        EditKind::Typing,
+    ));
+    let props_after = {
+        let (_, fields) = host
+            .session
+            .parsed
+            .as_ref()
+            .unwrap()
+            .properties
+            .as_ref()
+            .unwrap();
+        Some(plinth_markdown::properties::panel(fields, None, true))
+    };
+    let patched = render_custom(&mut host, false, props_after.clone(), None, Some(initial))
+        .expect("last body block before footnotes should hit patch_edited");
+    host.memo = Memo::default();
+    let fresh = render_custom(&mut host, false, props_after, None, None).unwrap();
+    assert_laid_equivalent(&patched, &fresh, host.rope.len_bytes());
+}
+
+#[test]
+fn patch_edited_supports_open_source_drawer_and_close_transition() {
+    let cases = [
+        (
+            "Intro\n\n$$\nx = 1\n$$\n\nAfter paragraph.\n",
+            "$$\nx = 1\n$$",
+            "x = 1",
+            " + y",
+            plinth_typeset::SourceBlockKind::Math,
+        ),
+        (
+            "Intro\n\n```mermaid\ngraph TD\n  A-->B\n```\n\nAfter paragraph.\n",
+            "```mermaid\ngraph TD\n  A-->B\n```",
+            "A-->B",
+            "\n  B-->C",
+            plinth_typeset::SourceBlockKind::Mermaid,
+        ),
+    ];
+    for (doc, block_src, marker, insert, kind) in cases {
+        let mut host = Harness::new(doc);
+        let after_at = doc.find("After").unwrap();
+        host.session.decorations.upsert(Decoration::block_widget(
+            DecorationId(50),
+            DecorationLayer::Annotation,
+            ByteOffset(after_at),
+            "note-card",
+            32.0,
+            true,
+        ));
+        let start = doc.find(block_src).unwrap();
+        let end = start + block_src.len();
+        let edit_at = doc.find(marker).unwrap() + marker.len();
+        let edit_char = host.rope.byte_to_char(edit_at);
+        host.selection = Selection::point(edit_char);
+        let drawer = Some(plinth_typeset::ActiveSourceDrawer {
+            range: start..end,
+            kind,
+            layout: plinth_typeset::SourceDrawerLayout::Stacked,
+            mermaid_toggle_id: None,
+            fallback_mermaid: None,
+        });
+        let initial = render_custom(&mut host, false, None, drawer, None).unwrap();
+
+        host.apply(Transaction::new(
+            vec![Change {
+                start: edit_char,
+                removed: String::new(),
+                inserted: insert.to_owned(),
+            }],
+            Selection::point(edit_char),
+            Selection::point(edit_char + insert.chars().count()),
+            EditKind::Typing,
+        ));
+        let drawer_after = Some(plinth_typeset::ActiveSourceDrawer {
+            range: start..end + insert.len(),
+            kind,
+            layout: plinth_typeset::SourceDrawerLayout::Stacked,
+            mermaid_toggle_id: None,
+            fallback_mermaid: None,
+        });
+        let patched = render_custom(&mut host, false, None, drawer_after.clone(), Some(initial))
+            .expect("typing inside open source drawer should hit patch_edited");
+        host.memo = Memo::default();
+        let fresh = render_custom(&mut host, false, None, drawer_after, None).unwrap();
+        assert_laid_equivalent(&patched, &fresh, host.rope.len_bytes());
+        assert_widget_equivalent(
+            patched.widget_by_id(DecorationId(50)).unwrap(),
+            fresh.widget_by_id(DecorationId(50)).unwrap(),
+        );
+        assert!(
+            patched
+                .block_at(1)
+                .unwrap()
+                .source_targets()
+                .iter()
+                .any(|t| t.drawer_open)
+        );
+
+        let closed = render_custom(&mut host, false, None, None, Some(patched))
+            .expect("closing source drawer should hit patch_edited");
+        host.memo = Memo::default();
+        let fresh_closed = render_custom(&mut host, false, None, None, None).unwrap();
+        assert_laid_equivalent(&closed, &fresh_closed, host.rope.len_bytes());
+        assert_widget_equivalent(
+            closed.widget_by_id(DecorationId(50)).unwrap(),
+            fresh_closed.widget_by_id(DecorationId(50)).unwrap(),
+        );
+        assert!(
+            closed
+                .block_at(1)
+                .unwrap()
+                .source_targets()
+                .iter()
+                .all(|t| !t.drawer_open)
+        );
+    }
+}
+
+#[test]
+fn patch_edited_shifts_block_widgets_without_full_rebuild() {
+    let doc = "First paragraph.\n\nSecond paragraph.\n\nThird paragraph.\n";
+    let mut host = Harness::new(doc);
+    let second_at = doc.find("Second").unwrap();
+    let third_at = doc.find("Third").unwrap();
+    host.session.decorations.upsert(Decoration::block_widget(
+        DecorationId(1),
+        DecorationLayer::AiPreview,
+        ByteOffset(second_at),
+        "before-second",
+        28.0,
+        false,
+    ));
+    host.session.decorations.upsert(Decoration::block_widget(
+        DecorationId(2),
+        DecorationLayer::Annotation,
+        ByteOffset(third_at),
+        "after-third",
+        36.0,
+        true,
+    ));
+    let edit_at = doc.find("First").unwrap() + "First paragraph.".len();
+    let edit_char = host.rope.byte_to_char(edit_at);
+    host.selection = Selection::point(edit_char);
+    let initial = render_custom(&mut host, false, None, None, None).unwrap();
+
+    let extra = " Extra words that wrap the first paragraph onto additional lines to shift downstream widgets down.";
+    host.apply(Transaction::new(
+        vec![Change {
+            start: edit_char,
+            removed: String::new(),
+            inserted: extra.to_owned(),
+        }],
+        Selection::point(edit_char),
+        Selection::point(edit_char + extra.chars().count()),
+        EditKind::Typing,
+    ));
+    let patched = render_custom(&mut host, false, None, None, Some(initial))
+        .expect("block widgets should not disqualify patch_edited");
+    host.memo = Memo::default();
+    let fresh = render_custom(&mut host, false, None, None, None).unwrap();
+    assert_laid_equivalent(&patched, &fresh, host.rope.len_bytes());
+    for id in [DecorationId(1), DecorationId(2)] {
+        assert_widget_equivalent(
+            patched.widget_by_id(id).unwrap(),
+            fresh.widget_by_id(id).unwrap(),
+        );
+    }
+}
+
+#[test]
+fn patch_edited_falls_back_when_block_margin_changes() {
+    let doc = "First paragraph.\n\n#foo\n\nSecond paragraph.\n";
+    let mut host = Harness::new(doc);
+    let edit_at = doc.find("#foo").unwrap() + 1;
+    let edit_char = host.rope.byte_to_char(edit_at);
+    host.selection = Selection::point(edit_char);
+    let initial = render_custom(&mut host, false, None, None, None).unwrap();
+
+    host.apply(Transaction::new(
+        vec![Change {
+            start: edit_char,
+            removed: String::new(),
+            inserted: " ".to_owned(),
+        }],
+        Selection::point(edit_char),
+        Selection::point(edit_char + 1),
+        EditKind::Typing,
+    ));
+    let patched = render_custom(&mut host, false, None, None, Some(initial));
+    assert!(
+        patched.is_none(),
+        "Paragraph -> Heading margin change must fall back to Laid::build"
+    );
+}
+
 #[test]
 fn superscript_subscript_and_inline_code_share_row_hit_caret_mark_and_gutter_geometry() {
     let doc = "^2^ lead x^2^ mid H~2~O and `code` tail\n\nSecond paragraph";

@@ -74,6 +74,10 @@ impl App {
                 t!("settings-clear-recent-btn"),
                 !self.state.recent.is_empty() || !self.state.recent_files.is_empty(),
             ),
+            Setting::OpenTemplatesFolder => normal(
+                t!("settings-open-templates-folder-btn"),
+                self.sidebar_root().or_else(|| self.editor.root()).is_some(),
+            ),
             Setting::CopyDiagnostics => normal(t!("settings-copy"), true),
             Setting::ExportPresetsManager => {
                 normal(t!("settings-export-presets-manager-btn"), true)
@@ -150,6 +154,11 @@ impl App {
             Setting::ClearRecentFiles => {
                 self.settings.selected = setting;
                 self.clear_recent();
+                return;
+            }
+            Setting::OpenTemplatesFolder => {
+                self.settings.selected = setting;
+                self.open_templates_folder();
                 return;
             }
             Setting::ExportPresetsManager => {

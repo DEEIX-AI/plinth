@@ -66,6 +66,9 @@ impl App {
             Setting::ImageName => self.effective_image_name().map(str::to_owned),
             Setting::FilesExclude => (!self.config.files_exclude.is_empty())
                 .then(|| self.config.files_exclude.join(", ")),
+            Setting::TemplatesFolder => self.config.templates_folder.clone(),
+            Setting::TemplateDateFormat => self.config.template_date_format.clone(),
+            Setting::TemplateTimeFormat => self.config.template_time_format.clone(),
             Setting::SpellCheckDictionary => self
                 .config
                 .markdown_spell_check_dictionary
@@ -259,6 +262,34 @@ impl App {
                     })
                     .unwrap_or_default();
                 self.apply_file_filters();
+                self.finish_setting_edit();
+                self.save_config();
+            }
+            Setting::TemplatesFolder => {
+                let normalized = match value.as_deref() {
+                    Some(raw) => {
+                        match crate::app::workspace::templates::validate_templates_folder(raw) {
+                            Ok(opt) => opt.map(|p| p.to_string_lossy().replace('\\', "/")),
+                            Err(err) => {
+                                self.settings.error = Some((setting, err.message().to_owned()));
+                                self.request_redraw();
+                                return;
+                            }
+                        }
+                    }
+                    None => None,
+                };
+                self.config.templates_folder = normalized;
+                self.finish_setting_edit();
+                self.save_config();
+            }
+            Setting::TemplateDateFormat => {
+                self.config.template_date_format = value;
+                self.finish_setting_edit();
+                self.save_config();
+            }
+            Setting::TemplateTimeFormat => {
+                self.config.template_time_format = value;
                 self.finish_setting_edit();
                 self.save_config();
             }

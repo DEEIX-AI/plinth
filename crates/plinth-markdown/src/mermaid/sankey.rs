@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use super::{MAX_EDGES, MAX_NODES, ParseError};
+
 /// 桑基图的一条流向连线。
 #[derive(Debug, Clone, PartialEq)]
 pub struct SankeyLink {
@@ -16,14 +18,16 @@ pub struct SankeyLink {
 /// 桑基图。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sankey {
+    /// YAML frontmatter 指定的标题。
+    pub title: Option<String>,
     /// 按出现顺序去重后的节点名称。
     pub nodes: Vec<String>,
     /// 所有有效流量连线。
     pub links: Vec<SankeyLink>,
 }
 
-/// 解析桑基图正文；没有任何有效连线时返回 `None`。
-pub(super) fn parse(lines: &[&str]) -> Option<Sankey> {
+/// 解析桑基图正文；没有任何有效连线或超出上限时返回错误。
+pub(super) fn parse(lines: &[&str]) -> Result<Sankey, ParseError> {
     let mut nodes: Vec<String> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut links: Vec<SankeyLink> = Vec::new();
@@ -51,9 +55,19 @@ pub(super) fn parse(lines: &[&str]) -> Option<Sankey> {
             target,
             value,
         });
+        if links.len() > MAX_EDGES || nodes.len() > MAX_NODES {
+            return Err(ParseError::LimitExceeded);
+        }
     }
 
-    (!links.is_empty()).then_some(Sankey { nodes, links })
+    if links.is_empty() {
+        return Err(ParseError::InvalidSyntax);
+    }
+    Ok(Sankey {
+        title: None,
+        nodes,
+        links,
+    })
 }
 
 fn intern(nodes: &mut Vec<String>, index: &mut HashMap<String, usize>, name: &str) -> usize {

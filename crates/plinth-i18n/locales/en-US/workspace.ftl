@@ -710,3 +710,30 @@ workspace-search-dialog-copied-path = Copied path: { $path }
 workspace-search-dialog-footer-select = Select
 workspace-search-dialog-footer-open = Open
 workspace-search-dialog-footer-new-tab = New tab
+
+workspace-template-folder-outside = Templates folder resolves outside the workspace.
+workspace-template-folder-not-dir = Templates path is not a folder: { $path }
+workspace-template-read-invalid = Template must be a regular file (symlinks are skipped).
+workspace-template-too-large = Template exceeds the 1 MiB size limit.
+workspace-template-scan-incomplete = Template scan truncated ({ $skipped } skipped)
+workspace-template-scan-truncated = Template scan reached the limit; some files omitted
+workspace-template-scan-skipped = Skipped { $skipped } unreadable or unsupported template entries
+workspace-template-no-active-doc = Open a note before inserting a template.
+workspace-template-readonly-doc = The active document is read-only.
+workspace-template-no-workspace = Open a workspace folder to use templates.
+workspace-template-scan-failed = Could not read templates folder: { $error }
+workspace-template-read-failed = Could not read template: { $error }
+workspace-template-create-failed = Could not create note from template: { $error }
+workspace-template-saved = Saved template to { $path }
+workspace-template-save-failed = Could not save template: { $error }
+workspace-template-folder-created = Created templates folder: { $path }
+workspace-template-folder-create-failed = Could not create templates folder: { $error }
+workspace-template-folder-ready = Templates folder is ready: { $path }
+workspace-picker-templates = { $count ->
+    [one] 1 template
+   *[other] { $count } templates
+}
+workspace-picker-templates-new-placeholder = Choose a template for a new note…
+workspace-picker-templates-insert-placeholder = Choose a template to insert…
+workspace-picker-templates-empty = No templates in { $folder } — press Enter to open the templates folder
+workspace-picker-no-matching-templates = No matching templates

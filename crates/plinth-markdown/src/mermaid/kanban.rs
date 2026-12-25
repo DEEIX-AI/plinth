@@ -1,6 +1,6 @@
 //! 看板（`kanban`）的解析：按缩进识别列与列内卡片。
 
-use super::label;
+use super::{MAX_EVENTS, MAX_NODES, ParseError, label};
 
 /// 看板的一列。
 #[derive(Debug, Clone, PartialEq)]
@@ -14,15 +14,18 @@ pub struct KanbanColumn {
 /// 看板图。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Kanban {
+    /// YAML frontmatter 指定的标题。
+    pub title: Option<String>,
     /// 所有列。
     pub columns: Vec<KanbanColumn>,
 }
 
-/// 解析看板正文（保留行首缩进）；没有任何列时返回 `None`。
-pub(super) fn parse(raw: &[&str]) -> Option<Kanban> {
+/// 解析看板正文（保留行首缩进）；没有任何列或超出上限时返回错误。
+pub(super) fn parse(raw: &[&str]) -> Result<Kanban, ParseError> {
     let mut columns: Vec<KanbanColumn> = Vec::new();
     let mut col_indent: Option<usize> = None;
     let mut in_meta = false;
+    let mut total_cards = 0usize;
 
     for line in raw {
         let trimmed = line.trim();
@@ -55,17 +58,30 @@ pub(super) fn parse(raw: &[&str]) -> Option<Kanban> {
 
         let base = *col_indent.get_or_insert(indent);
         if indent <= base || columns.is_empty() {
+            if columns.len() >= MAX_NODES {
+                return Err(ParseError::LimitExceeded);
+            }
             col_indent = Some(base.min(indent));
             columns.push(KanbanColumn {
                 title,
                 cards: Vec::new(),
             });
         } else if let Some(col) = columns.last_mut() {
+            total_cards += 1;
+            if total_cards > MAX_EVENTS {
+                return Err(ParseError::LimitExceeded);
+            }
             col.cards.push(title);
         }
     }
 
-    (!columns.is_empty()).then_some(Kanban { columns })
+    if columns.is_empty() {
+        return Err(ParseError::InvalidSyntax);
+    }
+    Ok(Kanban {
+        title: None,
+        columns,
+    })
 }
 
 /// 去掉行尾的 `@{ ... }` 元信息及 `:::class`；若开启了跨行的 `@{` 返回 `true`。

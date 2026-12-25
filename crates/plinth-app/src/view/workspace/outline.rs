@@ -1,16 +1,19 @@
 //! Linear 风格的 Markdown 页内大纲绘制：极简刻度条、悬停浮出圆角卡片与无边框固定停靠列表。
 
-use plinth_render::{Color, FontKind, Frame, Rect};
+use plinth_render::{FontKind, Frame, Rect};
 
 use super::*;
 use crate::app::{OUTLINE_ROW_H, OutlineDisplay, OutlineTarget};
 
-const CARD_RADIUS: f32 = 10.0;
 const TICK_X_INSET: f32 = 16.0;
 const TICK_WIDTHS: [f32; 4] = [16.0, 12.0, 9.0, 6.0];
 
 /// 绘制 Markdown 文档左侧大纲（刻度线、悬停浮出卡片或固定停靠列表）。
 pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
+    if app.preview.markdown.diagram.is_some() {
+        app.hits.outline.clear();
+        return;
+    }
     app.sync_outline(web_time::Instant::now());
     app.place_outline();
     let display = app.panels.outline.display;
@@ -74,27 +77,22 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
             let rect = Rect::new(base_rect.x + slide_x, base_rect.y, base_rect.w, base_rect.h);
             let show_pin = app.panels.outline.can_dock;
             let p = app.palette.clone();
-            let dark = p.dark;
-            let card_bg = if dark { p.popup_bg } else { p.editor_bg };
-            let border = if dark {
-                Color::hex(0xFFFFFF).alpha(0.09)
-            } else {
-                Color::hex(0x000000).alpha(0.08)
-            };
+            let card_radius = p.card_radius();
+            let card_bg = if p.dark { p.popup_bg } else { p.editor_bg };
+            let border = p.hairline_border();
             frame.within(clip, |frame| {
                 frame.with_opacity(t, |frame| {
-                    let covered = frame.covered(rect, CARD_RADIUS);
-                    let contact = Color::hex(0x000000).alpha(if dark { 0.24 } else { 0.045 });
-                    let ambient = Color::hex(0x000000).alpha(if dark { 0.42 } else { 0.095 });
-                    frame.shadow(rect, CARD_RADIUS, 4.0, 1.0, contact, Some(covered));
-                    frame.shadow(rect, CARD_RADIUS, 18.0, 4.0, ambient, Some(covered));
-                    frame.rect_clipped(rect, card_bg, CARD_RADIUS, clip);
+                    let covered = frame.covered(rect, card_radius);
+                    for layer in p.sheet_shadows() {
+                        paint_shadow(frame, rect, card_radius, layer, Some(covered));
+                    }
+                    frame.rect_clipped(rect, card_bg, card_radius, clip);
                     let border_path = icons::rounded_outline(
                         rect.x + 0.5,
                         rect.y + 0.5,
                         (rect.w - 1.0).max(0.0),
                         (rect.h - 1.0).max(0.0),
-                        CARD_RADIUS - 0.5,
+                        p.inner_radius(card_radius, 0.5),
                     );
                     frame.stroke(&border_path, 1.0, border, clip);
                     draw_heading_list(

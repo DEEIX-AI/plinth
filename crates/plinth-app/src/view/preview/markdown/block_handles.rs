@@ -1170,15 +1170,9 @@ fn draw_floating_drag_card(
     );
 
     let covered = frame.covered(card_rect, CARD_RADIUS);
-    let shadow_color = Color::hex(0x000000).alpha(if p.dark { 0.41 } else { 0.14 });
-    frame.shadow(
-        card_rect,
-        CARD_RADIUS,
-        16.0,
-        4.0,
-        shadow_color,
-        Some(covered),
-    );
+    let mut shadow = p.shadow_spec(crate::theme::ShadowLevel::Dialog);
+    shadow.color = Color::hex(0x000000).alpha(if p.dark { 0.41 } else { 0.14 });
+    crate::view::paint_shadow(frame, card_rect, CARD_RADIUS, shadow, Some(covered));
 
     let card_bg = if p.dark { p.popup_bg } else { p.editor_bg };
     frame.rect_clipped(card_rect, card_bg, CARD_RADIUS, area);

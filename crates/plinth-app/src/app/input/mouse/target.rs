@@ -159,7 +159,8 @@ impl App {
             return Target::TreeMore;
         }
         // 大纲滑入和滑出时仍遮盖正文，不能点中移动的标题，也不能点穿到正文。
-        if self.panels.outline.popover_motion.is_some()
+        if self.preview.markdown.diagram.is_none()
+            && self.panels.outline.popover_motion.is_some()
             && self.panels.outline.visual_rect.contains(x, y)
         {
             return Target::Blocked;
@@ -526,7 +527,8 @@ impl App {
 
     /// 返回侧栏顶部切换按钮、页内目录与搜索面板中的悬停目标；不在这些位置时返回 `None`。
     pub(super) fn panel_hover_at(&self, x: f32, y: f32) -> Option<Hover> {
-        if self.layout.outline.contains(x, y)
+        if self.preview.markdown.diagram.is_none()
+            && self.layout.outline.contains(x, y)
             && !(self.panels.sidebar.peek
                 && !self.panels.sidebar.visible
                 && self.layout.sidebar.contains(x, y))

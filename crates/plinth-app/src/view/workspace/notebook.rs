@@ -189,7 +189,7 @@ fn draw_section_heading(
         italic: false,
         weight: Some(600),
     };
-    let color = if hovered { p.text_muted } else { p.text_dim };
+    let color = if hovered { p.text } else { p.text_muted };
     let baseline = super::super::text::ui_baseline(app, row, app.fonts.ui_small);
     let end_x = frame.text_faux(
         FontKind::Ui,
@@ -242,9 +242,9 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
         })
         .flatten();
     let active_fill = if crate::view::sidebar_backdrop_translucent(app) {
-        p.accent.alpha(if p.dark { 0.24 } else { 0.16 })
+        p.tint_accent(TintTier::Hover)
     } else {
-        over(side_bg, p.accent.alpha(if p.dark { 0.17 } else { 0.11 }))
+        over(side_bg, p.tint_accent(TintTier::Soft))
     };
     let active_text = if p.dark {
         over(p.text, p.accent.alpha(0.35))
@@ -582,7 +582,21 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
         if let Some((first, _)) = rows.first() {
             let h = crate::app::workspace::notebook::SECTION_H;
             let heading = Rect::new(first.x, first.y - h, first.w, h);
-            ui_text_small(frame, app, first.x + 8.0, heading, title, p.text_dim, clip);
+            let baseline = super::super::text::ui_baseline(app, heading, app.fonts.ui_small);
+            frame.text_faux(
+                FontKind::Ui,
+                plinth_render::Faux {
+                    bold: false,
+                    italic: false,
+                    weight: Some(500),
+                },
+                app.fonts.ui_small,
+                first.x + 8.0,
+                baseline,
+                title,
+                p.text_muted,
+                clip,
+            );
         }
     }
     for &(row, index) in &nav.open_tabs {

@@ -582,6 +582,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         colors: p.tabs_on(strip_bg),
         flare_clip,
         style,
+        bg: strip_bg,
     };
     // 当前、悬停和拖动中的标签有自己的底色，两侧不绘制竖线；拖动中的标签离开了原位，原位两侧的
     // 竖线也不绘制。
@@ -641,17 +642,15 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         }
 
         let g = grow[index];
-        if g < 1.0 {
-            let clip = Rect::new(tab.x, view.y, tab.w, view.h).intersect(view);
-            let full = Rect::new(tab.x, tab.y, tab.w / g.max(0.01), tab.h);
-            frame.with_opacity(reveal(g), |frame| {
-                let mut hit = draw_tab(app, frame, index, full, label, clip, &strip);
-                hit.tab = tab;
-                hits.push(hit);
-            });
-            continue;
-        }
-        hits.push(draw_tab(app, frame, index, tab, label, view, &strip));
+        hits.push(draw_strip_tab(
+            app,
+            frame,
+            index,
+            (tab, view),
+            g,
+            label,
+            &strip,
+        ));
     }
 
     if !overflow && !labels.is_empty() && plain(labels.len() - 1) && !app.writing_workspace() {
@@ -671,17 +670,15 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
 
     if let Some((index, tab, g)) = active_draw {
         let label = &labels[index];
-        if g < 1.0 {
-            let clip = Rect::new(tab.x, view.y, tab.w, view.h).intersect(view);
-            let full = Rect::new(tab.x, tab.y, tab.w / g.max(0.01), tab.h);
-            frame.with_opacity(reveal(g), |frame| {
-                let mut hit = draw_tab(app, frame, index, full, label, clip, &strip);
-                hit.tab = tab;
-                hits.push(hit);
-            });
-        } else {
-            hits.push(draw_tab(app, frame, index, tab, label, view, &strip));
-        }
+        hits.push(draw_strip_tab(
+            app,
+            frame,
+            index,
+            (tab, view),
+            g,
+            label,
+            &strip,
+        ));
     }
 
     hits.sort_by_key(|h| h.index);
@@ -786,18 +783,33 @@ fn draw_lifted_tab(
     let p = &app.palette;
     let area = app.layout.tabs;
     // 连体标签的底边与编辑区相接，拖动时阴影不能越过这条接缝。
-    let (lift_radius, shadow_height) = match strip.style {
-        plinth_config::TabStyle::Joined => (7.0, area.h),
-        plinth_config::TabStyle::Pill => (PILL_TAB_RADIUS, area.h + 10.0),
+    let (lift_radius, shadow_spec, shadow_clip) = match strip.style {
+        plinth_config::TabStyle::Joined => {
+            let mut spec = p.shadow_spec(ShadowLevel::Lift);
+            spec.offset_y = 1.5;
+            (
+                p.tab_radius,
+                spec,
+                Rect::new(area.x - 12.0, area.y, area.w + 24.0, area.h)
+                    .intersect(app.layout.window),
+            )
+        }
+        plinth_config::TabStyle::Pill => {
+            let top = (area.y - 2.0).max(app.layout.window.y);
+            let bottom = (area.bottom() + 10.0).min(app.layout.window.bottom());
+            (
+                p.pill_tab_radius,
+                p.shadow_spec(ShadowLevel::Lift),
+                Rect::new(area.x - 12.0, top, area.w + 24.0, (bottom - top).max(0.0))
+                    .intersect(app.layout.window),
+            )
+        }
     };
-    let shadow_clip =
-        Rect::new(area.x - 12.0, area.y, area.w + 24.0, shadow_height).intersect(app.layout.window);
     let covered = frame.covered(tab, lift_radius);
-    let shadow_color = Color::hex(0x000000).alpha(if p.dark { 0.34 } else { 0.11 });
     frame.within(shadow_clip, |frame| {
-        frame.shadow(tab, lift_radius, 10.0, 2.0, shadow_color, Some(covered));
+        paint_shadow(frame, tab, lift_radius, shadow_spec, Some(covered));
     });
-    draw_tab(app, frame, index, tab, label, view, strip)
+    draw_tab(app, frame, index, (tab, view), label, strip, true)
 }
 
 fn draw_tab_strip_fades_and_buttons(
@@ -1016,6 +1028,31 @@ struct TabStrip<'a> {
     colors: &'a plinth_theme::ItemColors,
     flare_clip: Rect,
     style: plinth_config::TabStyle,
+    bg: Color,
+}
+
+fn draw_strip_tab(
+    app: &App,
+    frame: &mut Frame<'_>,
+    index: usize,
+    (tab, view): (Rect, Rect),
+    grow: f32,
+    label: &TabLabel,
+    strip: &TabStrip<'_>,
+) -> TabHit {
+    if grow < 1.0 {
+        let clip = Rect::new(tab.x, view.y, tab.w, view.h).intersect(view);
+        let full = Rect::new(tab.x, tab.y, tab.w / grow.max(0.01), tab.h);
+        let mut out = None;
+        frame.with_opacity(reveal(grow), |frame| {
+            let mut hit = draw_tab(app, frame, index, (full, clip), label, strip, false);
+            hit.tab = tab;
+            out = Some(hit);
+        });
+        out.expect("with_opacity runs closure once")
+    } else {
+        draw_tab(app, frame, index, (tab, view), label, strip, false)
+    }
 }
 
 /// 绘制第 `index` 个标签（占据 `tab` 矩形，裁剪到 `view`），返回其命中区域。
@@ -1023,10 +1060,10 @@ fn draw_tab(
     app: &App,
     frame: &mut Frame<'_>,
     index: usize,
-    tab: Rect,
+    (tab, view): (Rect, Rect),
     label: &TabLabel,
-    view: Rect,
     strip: &TabStrip<'_>,
+    lifted: bool,
 ) -> TabHit {
     let p = &app.palette;
     let doc = &app.editor.documents[index];
@@ -1087,18 +1124,31 @@ fn draw_tab(
                 } else {
                     p.tab_fill
                 };
+                let fill = if lifted {
+                    plinth_cpui::widgets::Theme::over(strip.bg, fill)
+                } else {
+                    fill
+                };
                 frame.rect_clipped(tab, fill, p.pill_tab_radius, view);
             }
         }
     } else if marked {
-        frame.rect_clipped(
-            soft,
-            p.tab_fill.alpha(p.tab_fill.a * 0.65),
-            tab_radius,
-            view,
-        );
+        let fill = p.tab_fill.alpha(p.tab_fill.a * 0.65);
+        let fill = if lifted {
+            plinth_cpui::widgets::Theme::over(strip.bg, fill)
+        } else {
+            fill
+        };
+        frame.rect_clipped(soft, fill, tab_radius, view);
     } else if hovered {
-        frame.rect_clipped(soft, strip.colors.hover.background, tab_radius, view);
+        let fill = if lifted {
+            plinth_cpui::widgets::Theme::over(strip.bg, strip.colors.hover.background)
+        } else {
+            strip.colors.hover.background
+        };
+        frame.rect_clipped(soft, fill, tab_radius, view);
+    } else if lifted {
+        frame.rect_clipped(soft, strip.bg, tab_radius, view);
     }
 
     // 图标按 `tab_icon_name` 取；主页标签与写作工作区中的普通文档标签省略前置图标。
@@ -1240,9 +1290,6 @@ fn draw_tab(
 
 /// 胶囊样式中每个标签的高度（逻辑像素），在 `38 px` 卡片内顶栏中形成对称的 `6 px` 上下左右留白。
 const PILL_TAB_H: f32 = TAB_HEIGHT;
-
-/// 胶囊样式在 `10 px` 卡片圆角内保持同心感（`6 px` 内边距）的圆角半径（逻辑像素）。
-const PILL_TAB_RADIUS: f32 = 7.0;
 
 /// 当前实际生效的标签样式：只有浮起卡片布局才按设置切换，贴边布局（分屏、传统模式）始终为连体。
 fn tab_style(app: &App) -> plinth_config::TabStyle {

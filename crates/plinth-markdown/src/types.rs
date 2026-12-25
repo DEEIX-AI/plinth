@@ -213,7 +213,7 @@ pub enum Block {
 }
 
 impl Block {
-    fn visit_inlines<'a>(&'a self, visit: &mut impl FnMut(&'a Inline)) {
+    pub(super) fn visit_inlines<'a>(&'a self, visit: &mut impl FnMut(&'a Inline)) {
         match self {
             Block::Paragraph(inline) | Block::Heading(_, inline) => {
                 visit(inline);

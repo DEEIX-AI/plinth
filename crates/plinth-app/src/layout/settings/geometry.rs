@@ -1238,9 +1238,7 @@ fn compute_sections_body(
         }
         #[cfg(not(target_arch = "wasm32"))]
         if has_sync_folders {
-            sync_folders = sync::compute(x, &mut y, group_w, view.sync_folders, &mut |text| {
-                measure(SettingsMeasure::UiText(text))
-            });
+            sync_folders = sync::compute(x, &mut y, group_w, view.sync_folders);
         }
         #[cfg(target_arch = "wasm32")]
         let _ = view.sync_folders;

@@ -86,11 +86,8 @@ impl Cx<'_, '_> {
         }
 
         // 时间轴：网格竖线和底部的刻度文字。
-        let step = self.axis_step(g, t0, t1, width, s, look);
-        let format = g
-            .axis
-            .clone()
-            .unwrap_or_else(|| default_format(step).to_owned());
+        let multi_day = t0.div_euclid(DAY) < t1.saturating_sub(1).div_euclid(DAY);
+        let step = self.axis_step(g.axis.as_deref(), (t0, t1), width, s, look, multi_day);
         let mut grid = Vec::new();
         let mut t = first_tick(t0, step);
         // 刻度数有上限，避免格式异常时无限循环。
@@ -100,7 +97,16 @@ impl Cx<'_, '_> {
             }
             let x = x_of(t);
             grid.push(Stroke::Line(x, top, x, bottom + s * 0.3));
-            let label = self.label(&format_time(t, &format), s * 0.75, look.soft_text, s * 10.0);
+            let (text, is_day_boundary) = match g.axis.as_deref() {
+                Some(custom) => (format_time(t, custom), false),
+                None => tick_label(t, step, multi_day),
+            };
+            let color = if is_day_boundary {
+                look.text
+            } else {
+                look.soft_text
+            };
+            let label = self.label(&text, s * 0.75, color, s * 10.0);
             self.put_label(&label, x, bottom + s * 0.5 + label.h / 2.0, out);
             t = next_tick(t, step);
         }
@@ -152,7 +158,15 @@ impl Cx<'_, '_> {
     }
 
     /// 选取时间轴的刻度间隔：在候选间隔中取刻度文字不重叠的最小一个。
-    fn axis_step(&mut self, g: &Gantt, t0: i64, t1: i64, width: f32, s: f32, look: Look) -> Step {
+    fn axis_step(
+        &mut self,
+        axis: Option<&str>,
+        (t0, t1): (i64, i64),
+        width: f32,
+        s: f32,
+        look: Look,
+        multi_day: bool,
+    ) -> Step {
         let candidates = [
             Step::Seconds(HOUR),
             Step::Seconds(3 * HOUR),
@@ -169,17 +183,48 @@ impl Cx<'_, '_> {
         ];
         let span = (t1 - t0) as f32;
         for step in candidates {
-            let format = g.axis.as_deref().unwrap_or(default_format(step));
-            let sample = self.label(&format_time(t0, format), s * 0.75, look.soft_text, s * 10.0);
+            let sample_w =
+                if axis.is_none() && multi_day && matches!(step, Step::Seconds(n) if n < DAY) {
+                    let date_w = self
+                        .label(
+                            &format_time(t0, "%m-%d"),
+                            s * 0.75,
+                            look.soft_text,
+                            s * 10.0,
+                        )
+                        .w;
+                    let time_w = self
+                        .label(
+                            &format_time(t0, "%H:%M"),
+                            s * 0.75,
+                            look.soft_text,
+                            s * 10.0,
+                        )
+                        .w;
+                    date_w.max(time_w)
+                } else {
+                    let format = axis.unwrap_or(default_format(step));
+                    self.label(&format_time(t0, format), s * 0.75, look.soft_text, s * 10.0)
+                        .w
+                };
             let seconds = match step {
                 Step::Seconds(n) => n as f32,
                 Step::Months(n) => n as f32 * 30.0 * DAY as f32,
             };
-            if seconds / span * width >= sample.w + s * 1.2 {
+            if seconds / span * width >= sample_w + s * 1.2 {
                 return step;
             }
         }
         Step::Months(12)
+    }
+}
+
+/// 生成默认刻度文字；跨日且刻度小于一天时在午夜换日处标明日期（`%m-%d`）。
+fn tick_label(t: i64, step: Step, multi_day: bool) -> (String, bool) {
+    if matches!(step, Step::Seconds(n) if n < DAY) && multi_day && t.rem_euclid(DAY) == 0 {
+        (format_time(t, "%m-%d"), true)
+    } else {
+        (format_time(t, default_format(step)), false)
     }
 }
 

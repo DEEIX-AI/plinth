@@ -1,7 +1,7 @@
 //! Git 提交图（`gitGraph`）的解析：`commit`、`branch`、`checkout`（`switch`）、`merge`、
 //! `cherry-pick`。
 
-use super::{Dir, unquote};
+use super::{Dir, MAX_EVENTS, MAX_NODES, ParseError, unquote};
 
 /// 提交的种类，决定提交点的画法。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +38,8 @@ pub struct Commit {
 /// Git 提交图。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Git {
+    /// YAML frontmatter 指定的标题。
+    pub title: Option<String>,
     /// 时间推进的方向：从左往右（`LR`）、从上往下（`TB`）或从下往上（`BT`）。
     pub dir: Dir,
     /// 分支名，按绘制时从上到下（或从左到右）的顺序排列：`order` 小的在前，相同时按声明顺序。
@@ -46,9 +48,9 @@ pub struct Git {
     pub commits: Vec<Commit>,
 }
 
-/// 解析 Git 提交图；`args` 是 `gitGraph` 后面的方向（`LR:`、`TB:`、`BT:`）。没有任何提交时
-/// 返回 `None`。
-pub(super) fn parse(args: &str, lines: &[&str]) -> Option<Git> {
+/// 解析 Git 提交图；`args` 是 `gitGraph` 后面的方向（`LR:`、`TB:`、`BT:`）。没有任何提交或
+/// 超出上限时返回错误。
+pub(super) fn parse(args: &str, lines: &[&str]) -> Result<Git, ParseError> {
     let dir = match args.trim().trim_end_matches(':') {
         "TB" | "TD" => Dir::Down,
         "BT" => Dir::Up,
@@ -75,7 +77,9 @@ pub(super) fn parse(args: &str, lines: &[&str]) -> Option<Git> {
                 if name.is_empty() || find(&branches, name).is_some() {
                     continue;
                 }
-                let order = attr(rest, "order").and_then(|o| o.parse().ok());
+                let order = attr(rest, "order")
+                    .and_then(|o| o.parse::<f32>().ok())
+                    .filter(|v| v.is_finite());
                 branches.push((name.to_owned(), order, branches[current].2));
                 current = branches.len() - 1;
             }
@@ -108,9 +112,12 @@ pub(super) fn parse(args: &str, lines: &[&str]) -> Option<Git> {
             }
             _ => {}
         }
+        if commits.len() > MAX_EVENTS || branches.len() > MAX_NODES {
+            return Err(ParseError::LimitExceeded);
+        }
     }
     if commits.is_empty() {
-        return None;
+        return Err(ParseError::InvalidSyntax);
     }
     // 按 `order` 排列分支（没写的视为声明顺序），再把提交中的分支序号换成排好后的。
     let mut order: Vec<usize> = (0..branches.len()).collect();
@@ -125,7 +132,8 @@ pub(super) fn parse(args: &str, lines: &[&str]) -> Option<Git> {
     for c in &mut commits {
         c.branch = rank[c.branch];
     }
-    Some(Git {
+    Ok(Git {
+        title: None,
         dir,
         branches: order.iter().map(|&b| branches[b].0.clone()).collect(),
         commits,

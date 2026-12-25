@@ -1665,3 +1665,309 @@ fn line_boxes_merge_more_than_sixteen_alternating_formatted_runs() {
         );
     });
 }
+
+#[test]
+fn mermaid_node_styles_apply_fill_stroke_and_preserve_dark_mode_contrast() {
+    let source = concat!(
+        "```mermaid\n",
+        "flowchart LR\n",
+        "  A[告警]:::warn --> B[正常]\n",
+        "  classDef warn fill:#ff0000,stroke:#111111,color:#ee0000\n",
+        "  style B fill:#004488,stroke:#22cc88\n",
+        "```\n",
+    );
+    let doc = plinth_markdown::parse(source);
+    let style = plinth_theme::TypesetStyle::BUILTIN;
+
+    let render = |dark: bool| {
+        let mut out = Out::default();
+        draw_typeset(&(), 0.0, &style, |cx, env| {
+            if dark {
+                cx.dark = true;
+                cx.surface = Color::hex(0x18181b);
+            }
+            cx.block(&doc.blocks[0], 0.0, 0.0, 640.0, env, &mut out);
+        });
+        out
+    };
+
+    let light = render(false);
+    let dark = render(true);
+
+    // Light mode: fill of `A` should carry strong red hue (> blue).
+    assert!(light.items.iter().any(|it| matches!(
+        it,
+        Item::Fill { color, .. } if color.r > 0.8 && color.g < 0.2 && color.b < 0.2
+    )));
+    // Styled stroke on `B` should appear in path strokes.
+    assert!(light.items.iter().any(|it| matches!(
+        it,
+        Item::Path { color, .. } if color.g > 0.7 && color.b > 0.45 && color.r < 0.3
+    )));
+    // Dark mode: `A`'s fill is blended toward dark surface instead of raw blinding red.
+    assert!(dark.items.iter().any(|it| matches!(
+        it,
+        Item::Fill { color, .. } if color.r > color.b + 0.15 && color.r < 0.85
+    )));
+    // `A` specified low-contrast red text on red fill; renderer nudges text to high-contrast ink.
+    let luma = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    let warn_text_color = light
+        .items
+        .iter()
+        .find_map(|it| match it {
+            Item::Text { text, color, .. } if text.as_ref() == "告警" => Some(*color),
+            _ => None,
+        })
+        .expect("styled node text");
+    assert!(
+        luma(warn_text_color) > 0.85 || luma(warn_text_color) < 0.2,
+        "expected nudged high-contrast ink, got {warn_text_color:?}"
+    );
+}
+
+#[test]
+fn mermaid_error_message_distinguishes_unknown_unsupported_and_limit() {
+    assert!(mermaid_error_message("flowchart LR\n  A --> B\n").is_none());
+    let empty = mermaid_error_message("  \n").expect("empty error");
+    let unknown = mermaid_error_message("flowchar LR\n  A --> B\n").expect("unknown error");
+    let unsupported = mermaid_error_message("journey\n  title x\n").expect("unsupported error");
+    let syntax = mermaid_error_message("classDiagram\n").expect("syntax error");
+    let mut too_many = String::from("pie\n");
+    for i in 0..=500 {
+        too_many.push_str(&format!("  \"S{i}\" : 1\n"));
+    }
+    let limit = mermaid_error_message(&too_many).expect("limit error");
+
+    let msgs = [&empty, &unknown, &unsupported, &syntax, &limit];
+    for msg in msgs {
+        assert!(!msg.is_empty());
+    }
+    assert!(unknown.contains("flowchar"), "{unknown}");
+    assert!(unsupported.contains("journey"), "{unsupported}");
+    let unique: std::collections::HashSet<_> = msgs.into_iter().collect();
+    assert_eq!(unique.len(), 5, "expected 5 distinct messages: {msgs:?}");
+}
+
+fn text_rects(items: &[Item]) -> Vec<(&str, Rect)> {
+    items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Text {
+                text,
+                x,
+                baseline,
+                size,
+                span,
+                ..
+            } => {
+                let w = span
+                    .as_ref()
+                    .map_or(text.chars().count() as f32 * size * 0.5, |s| {
+                        s.advances.iter().sum()
+                    });
+                Some((
+                    text.as_ref(),
+                    Rect::new(*x, baseline - size, w, *size * 1.1),
+                ))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn rects_overlap(a: Rect, b: Rect) -> bool {
+    a.x + 0.5 < b.right()
+        && b.x + 0.5 < a.right()
+        && a.y + 0.5 < b.bottom()
+        && b.y + 0.5 < a.bottom()
+}
+
+#[test]
+fn mermaid_frontmatter_title_renders_once_for_all_diagram_types() {
+    let cases = [
+        "flowchart LR\n  A[写作] --> B[导出]\n",
+        "stateDiagram-v2\n  A --> B\n",
+        "classDiagram\n  class A\n",
+        "erDiagram\n  USER\n",
+        "mindmap\n  root\n    child\n",
+        "gitGraph\n  commit\n",
+        "sankey-beta\n  A, B, 5\n",
+        "kanban\n  todo[待办]\n    c1[任务]\n",
+        "pie\n  \"A\" : 1\n",
+        "sequenceDiagram\n  A->>B: hi\n",
+    ];
+    for body in cases {
+        let raw = format!("---\ntitle: '发布标题'\n---\n{body}");
+        let laid = lay(&format!("```mermaid\n{raw}```\n"), 720.0);
+        let count = laid[0]
+            .0
+            .items
+            .iter()
+            .filter(|it| matches!(it, Item::Text { text, .. } if text.as_ref() == "发布标题"))
+            .count();
+        assert_eq!(count, 1, "expected exactly 1 title in {body}");
+        assert!(
+            !laid[0].0.items.iter().any(|it| matches!(
+                it,
+                Item::Text { text, .. } if text.contains("'发布标题'")
+            )),
+            "quotes should be stripped in {body}"
+        );
+        let mut alone = None;
+        draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+            alone = cx.diagram_alone(&raw, 1.0, false, env);
+        });
+        let (items, _, _) = alone.unwrap();
+        let alone_count = items
+            .iter()
+            .filter(|it| matches!(it, Item::Text { text, .. } if text.as_ref() == "发布标题"))
+            .count();
+        assert_eq!(
+            alone_count, 1,
+            "expected exactly 1 title in fullscreen {body}"
+        );
+    }
+}
+
+#[test]
+fn pie_small_slices_show_callout_or_legend_percentages_without_overlap() {
+    let cases = [
+        (
+            "```mermaid\npie showData\n  title 工时分配\n  \"写作\" : 84.5\n  \"校对\" : 14\n  \"整理\" : 1.5\n```\n",
+            vec!["84.5%", "14%", "1.5%", "[84.5]", "[14]", "[1.5]"],
+        ),
+        (
+            "```mermaid\npie\n  \"A\" : 1\n  \"B\" : 1\n  \"C\" : 1\n```\n",
+            vec!["33.3%"],
+        ),
+        (
+            "```mermaid\npie\n  \"主\" : 98\n  \"次1\" : 1\n  \"次2\" : 1\n```\n",
+            vec!["98%", "1%"],
+        ),
+    ];
+    for (src, expected) in cases {
+        let laid = lay(src, 720.0);
+        let labels = text_rects(&laid[0].0.items);
+        for token in expected {
+            assert!(
+                labels.iter().any(|(t, _)| t.contains(token)),
+                "missing {token:?} in {src}: {labels:?}"
+            );
+        }
+        for i in 0..labels.len() {
+            for j in (i + 1)..labels.len() {
+                assert!(
+                    !rects_overlap(labels[i].1, labels[j].1),
+                    "overlapping pie labels {:?} vs {:?} in {src}",
+                    labels[i],
+                    labels[j]
+                );
+            }
+        }
+        // Leader line segments must stay outside the pie circle interior.
+        let circle = laid[0].0.items.iter().find_map(|it| match it {
+            Item::Path { strokes, .. } => strokes.iter().find_map(|st| match *st {
+                plinth_render::Stroke::Circle(cx, cy, r) => Some((cx, cy, r)),
+                _ => None,
+            }),
+            _ => None,
+        });
+        if let Some((cx, cy, r)) = circle {
+            for it in &laid[0].0.items {
+                if let Item::Path { strokes, width, .. } = it
+                    && (*width - 1.0).abs() < 0.01
+                {
+                    for st in strokes.iter() {
+                        if let plinth_render::Stroke::Line(x0, y0, x1, y1) = *st {
+                            let (mx, my) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+                            let dist = ((mx - cx).powi(2) + (my - cy).powi(2)).sqrt();
+                            assert!(
+                                dist >= r - 0.5,
+                                "leader line crossed inside pie circle: ({mx}, {my}) vs ({cx}, {cy}, r={r}) in {src}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Many tiny slices packed together fall back to merging percentages into the legend cleanly.
+    let mut crowded = String::from("```mermaid\npie\n  \"大项\" : 80\n");
+    for i in 0..20 {
+        crowded.push_str(&format!("  \"项{i}\" : 1\n"));
+    }
+    crowded.push_str("```\n");
+    let laid = lay(&crowded, 720.0);
+    let labels = text_rects(&laid[0].0.items);
+    assert!(labels.iter().any(|(t, _)| t.contains("(1%)")), "{labels:?}");
+    for i in 0..labels.len() {
+        for j in (i + 1)..labels.len() {
+            assert!(
+                !rects_overlap(labels[i].1, labels[j].1),
+                "overlapping crowded pie labels {:?} vs {:?}",
+                labels[i],
+                labels[j]
+            );
+        }
+    }
+}
+
+#[test]
+fn gantt_multiday_axes_label_midnight_dates_and_preserve_custom_format() {
+    let multi = lay(
+        "```mermaid\ngantt\n  dateFormat YYYY-MM-DD\n  起草 :a, 2026-03-01, 2d\n  校对 :b, after a, 1d\n```\n",
+        720.0,
+    );
+    let multi_texts: Vec<&str> = multi[0]
+        .0
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Text { text, .. } => Some(text.as_ref()),
+            _ => None,
+        })
+        .collect();
+    for date in ["03-01", "03-02", "03-03", "03-04"] {
+        assert!(
+            multi_texts.contains(&date),
+            "expected date label {date} in {multi_texts:?}"
+        );
+    }
+
+    let single = lay(
+        "```mermaid\ngantt\n  dateFormat YYYY-MM-DD HH:mm\n  任务 :a, 2026-03-01 08:00, 4h\n```\n",
+        720.0,
+    );
+    let single_texts: Vec<&str> = single[0]
+        .0
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Text { text, .. } => Some(text.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !single_texts.contains(&"03-01") && single_texts.iter().any(|t| t.contains(':')),
+        "single-day gantt should keep time labels: {single_texts:?}"
+    );
+
+    let custom = lay(
+        "```mermaid\ngantt\n  dateFormat YYYY-MM-DD\n  axisFormat %H:%M\n  起草 :a, 2026-03-01, 2d\n  校对 :b, after a, 1d\n```\n",
+        720.0,
+    );
+    let custom_texts: Vec<&str> = custom[0]
+        .0
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Text { text, .. } => Some(text.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !custom_texts.contains(&"03-01") && custom_texts.contains(&"00:00"),
+        "explicit axisFormat must be preserved verbatim: {custom_texts:?}"
+    );
+}

@@ -435,6 +435,12 @@ pub struct Config {
     pub format_on_save_exclude: Vec<String>,
     /// Glob patterns excluded from workspace browsing and search.
     pub files_exclude: Vec<String>,
+    /// Workspace-relative directory holding Markdown document templates (empty = auto-detect `.templates/` and `templates/`).
+    pub templates_folder: Option<String>,
+    /// Default Moment-style date format for template `{{date}}` and Insert Current Date (`YYYY-MM-DD`).
+    pub template_date_format: Option<String>,
+    /// Default Moment-style time format for template `{{time}}` and Insert Current Time (`HH:mm`).
+    pub template_time_format: Option<String>,
     /// 是否将打开过的文件夹与外部文件记入最近列表，默认为是。
     pub remember_recent_files: Option<bool>,
     /// 文件树可见性预设（全部文件 / 仅受支持格式 / 自定义排除规则）。

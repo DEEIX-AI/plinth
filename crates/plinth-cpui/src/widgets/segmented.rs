@@ -7,7 +7,7 @@ use plinth_render::{Color, FontKind, Frame, Rect};
 use super::Theme;
 use super::traits::{Disableable, Sizable, Size, UiCtx, Widget};
 use crate::layout::TextBasis;
-use crate::node::{Node, TextAlign, hstack, text};
+use crate::node::{Node, TextAlign, custom_tinted, hstack, text};
 use crate::wrap::truncate_end;
 
 /// 声明式多段胶囊选择器 Builder（零 `hovered: Option<usize>` 参数）。
@@ -87,6 +87,7 @@ impl<'a, A> Widget<'a, A> for Segmented<'a, A> {
         let radius = theme.row_radius;
         let hover = theme.controls.ghost.hover;
         let focus_border = theme.border_focused;
+        let ctx_basis = ctx.basis;
 
         let mut row = hstack()
             .h(h)
@@ -105,13 +106,16 @@ impl<'a, A> Widget<'a, A> for Segmented<'a, A> {
             } else {
                 theme.text_muted
             };
+            let cell_label = label.into_owned();
             let cell = hstack()
                 .flex_1()
+                .min_w(0.0)
                 .h_full()
-                .px(8.0)
+                .px(4.0)
                 .items_center()
                 .justify_center()
                 .rounded(radius)
+                .overflow_hidden()
                 .when(selected, |n| n.bg(raised).border(1.0, edge))
                 .when(!self.disabled && !selected, |n| {
                     n.hover(|s| s.colors(hover))
@@ -121,11 +125,18 @@ impl<'a, A> Widget<'a, A> for Segmented<'a, A> {
                         .hit(action)
                 })
                 .child(
-                    text(label)
-                        .text_size(font_size)
-                        .line_height(h - 4.0)
-                        .color(color)
-                        .text_align(TextAlign::Center),
+                    custom_tinted((0.0, h - 4.0), color, move |frame, rect, clip, ink| {
+                        let shown = truncate_end(cell_label.as_ref(), rect.w.max(0.0), |s| {
+                            frame.measure(FontKind::Ui, font_size, s)
+                        });
+                        let w = frame.measure(FontKind::Ui, font_size, &shown);
+                        let x = (rect.x + (rect.w - w).max(0.0) / 2.0).round();
+                        let baseline = ctx_basis.baseline(rect, font_size);
+                        frame.text(FontKind::Ui, font_size, x, baseline, &shown, ink, clip);
+                    })
+                    .flex_1()
+                    .min_w(0.0)
+                    .h_full(),
                 );
             row = row.child(cell);
         }

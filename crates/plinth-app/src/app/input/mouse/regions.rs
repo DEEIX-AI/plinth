@@ -602,10 +602,17 @@ impl App {
         };
         if parts.list.contains(x, y)
             && let Some(index) = parts.row_at(y, scroll)
-            && index < self.overlays.picker.hits.len()
         {
-            self.overlays.picker.selected = index;
-            self.picker_accept();
+            if index < self.overlays.picker.hits.len() {
+                self.overlays.picker.selected = index;
+                self.picker_accept();
+            } else if index == 0
+                && self.overlays.picker.is_templates()
+                && self.overlays.picker.hits.is_empty()
+                && self.overlays.picker.input.text().trim().is_empty()
+            {
+                self.picker_accept();
+            }
         }
 
         true
@@ -613,7 +620,8 @@ impl App {
 
     /// 是否已处理对侧栏顶部切换按钮或搜索面板的点击。
     pub(super) fn click_panel(&mut self, x: f32, y: f32) -> bool {
-        if self.layout.outline.contains(x, y)
+        if self.preview.markdown.diagram.is_none()
+            && self.layout.outline.contains(x, y)
             && !(self.panels.sidebar.peek
                 && !self.panels.sidebar.visible
                 && self.layout.sidebar.contains(x, y))

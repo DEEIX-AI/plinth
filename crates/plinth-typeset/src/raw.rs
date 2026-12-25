@@ -657,8 +657,7 @@ impl Cx<'_, '_> {
                 } if out.options.mermaid_enabled && lang == "mermaid" => self.diagram(
                     text,
                     fence.and_then(|f| u32::try_from(f).ok()),
-                    x,
-                    below,
+                    (x, below),
                     width,
                     env,
                     out,

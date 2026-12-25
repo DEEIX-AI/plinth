@@ -93,7 +93,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
                 active: search.titles_only,
             },
         );
-        ui_text_small(frame, app, toggle.x + 10.0, toggle, "Aa", p.text_dim, card);
+        ui_text_small(
+            frame,
+            app,
+            toggle.x + 10.0,
+            toggle,
+            "Aa",
+            p.text_muted,
+            card,
+        );
         ui_text_small(
             frame,
             app,
@@ -117,7 +125,21 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     } else {
         t!("workspace-notebook-search-results")
     };
-    ui_text_small(frame, app, heading.x, heading, group, p.text_muted, heading);
+    let baseline = ui_baseline(app, heading, app.fonts.ui_small);
+    frame.text_faux(
+        FontKind::Ui,
+        Faux {
+            bold: false,
+            italic: false,
+            weight: Some(500),
+        },
+        app.fonts.ui_small,
+        heading.x,
+        baseline,
+        group,
+        p.text_muted,
+        heading,
+    );
     let selected = app.notebook_search_selection();
     let scroll = drawn_scroll(picker.scroll);
     for i in parts.visible(scroll, picker.hits.len()) {
@@ -159,7 +181,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         } else {
             t!("workspace-notebook-search-empty")
         };
-        ui_text(frame, app, row.x, row, message, p.text_dim, list);
+        ui_text(frame, app, row.x, row, message, p.text_muted, list);
     }
     if search.preview && card.w >= 580.0 {
         let rect = preview_rect(card, parts);
@@ -193,7 +215,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         footer.x + 17.0,
         footer,
         &hint,
-        p.text_dim,
+        p.text_muted,
         footer,
     );
     app.hits.picker_parts = hits;

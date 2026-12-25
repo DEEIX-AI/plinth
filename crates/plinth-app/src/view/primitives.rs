@@ -101,6 +101,104 @@ pub(in crate::view) fn sidebar_span(app: &App) -> Rect {
 ///
 /// 居中参照 `span` 而非各自的列表：各视图的列表起始高度不同，按列表居中会使切换视图时说明
 /// 文字上下跳动。返回最后一行的下沿，供调用方在说明下方继续排列按钮。
+/// 居中说明文字的均衡折行（避免行尾出现 1–2 字孤字，优先在标点与空格处断开）。
+pub(in crate::view) fn wrap_balanced_text(
+    text: &str,
+    room: f32,
+    mut measure: impl FnMut(&str) -> f32,
+) -> Vec<&str> {
+    fn trim_range(text: &str, mut start: usize, mut end: usize) -> (usize, usize) {
+        while start < end && text[start..end].starts_with(' ') {
+            start += 1;
+        }
+        while end > start && text[start..end].ends_with(' ') {
+            end -= 1;
+        }
+        (start, end)
+    }
+
+    if text.is_empty() {
+        return Vec::new();
+    }
+    if !room.is_finite() || room <= 0.0 {
+        return vec![text];
+    }
+    let total_w = measure(text);
+    if !total_w.is_finite() || total_w <= room {
+        return vec![text];
+    }
+    let line_count = (total_w / room).ceil().clamp(2.0, text.len().max(2) as f32) as usize;
+    let target = (total_w / line_count as f32).min(room);
+    let is_break = |c: char| matches!(c, '；' | '。' | '，' | '、' | ' ' | ';' | ',');
+
+    let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(line_count);
+    let mut start = 0usize;
+    let mut cur_w = 0.0f32;
+    let mut last_punct: Option<usize> = None;
+
+    for (i, c) in text.char_indices() {
+        let cw = measure(c.encode_utf8(&mut [0; 4]));
+        if cur_w + cw > room && i > start {
+            let cut = last_punct
+                .filter(|&p| p > start && measure(&text[start..p]) >= target * 0.65)
+                .unwrap_or(i);
+            let trimmed = trim_range(text, start, cut);
+            if trimmed.0 < trimmed.1 {
+                ranges.push(trimmed);
+            }
+            start = cut;
+            while start < text.len() && text[start..].starts_with(' ') {
+                start += 1;
+            }
+            cur_w = measure(&text[start..i]) + cw;
+            last_punct = None;
+        } else {
+            cur_w += cw;
+        }
+        if is_break(c) {
+            last_punct = Some(i + c.len_utf8());
+        }
+    }
+    if start < text.len() {
+        let trimmed = trim_range(text, start, text.len());
+        if trimmed.0 < trimmed.1 {
+            ranges.push(trimmed);
+        }
+    }
+
+    // 若末行仅剩 1–2 个字符，则从倒数第二行匀出一个字符（避免孤字，且不超过 room）。
+    while ranges.len() >= 2 {
+        let n = ranges.len();
+        let (ps, pe) = ranges[n - 2];
+        let (ls, le) = ranges[n - 1];
+        let last_len = text[ls..le].chars().count();
+        let prev_len = text[ps..pe].chars().count();
+        if last_len > 2 || prev_len <= 4 {
+            break;
+        }
+        let Some((shift, _)) = text[ps..pe].char_indices().rev().find(|(_, c)| *c != ' ') else {
+            break;
+        };
+        let split_at = ps + shift;
+        let (_, new_pe) = trim_range(text, ps, split_at);
+        let (new_ls, _) = trim_range(text, split_at, le);
+        if new_pe <= ps
+            || text[new_ls..le].chars().count() <= last_len
+            || measure(&text[new_ls..le]) > room
+        {
+            break;
+        }
+        ranges[n - 2] = (ps, new_pe);
+        ranges[n - 1] = (new_ls, le);
+    }
+
+    ranges
+        .into_iter()
+        .filter(|&(s, e)| s < e)
+        .map(|(s, e)| &text[s..e])
+        .collect()
+}
+
 pub(in crate::view) fn draw_empty_state(
     app: &App,
     frame: &mut Frame<'_>,
@@ -108,32 +206,51 @@ pub(in crate::view) fn draw_empty_state(
     title: &str,
     detail: Option<&str>,
 ) -> f32 {
-    // 每行高 22 逻辑像素：正文一行 20，两行之间留 2。
-    const ROW: f32 = 22.0;
+    const TITLE_H: f32 = 22.0;
+    const TITLE_DETAIL_GAP: f32 = 8.0;
+    const DETAIL_ROW: f32 = 19.0;
     let p = &app.palette;
     let room = (area.w - 32.0).max(40.0);
-    let mut lines = vec![(title, app.fonts.ui, p.text_muted)];
-    if let Some(detail) = detail {
-        let size = app.fonts.ui_small;
-        // 逐字累加宽度（界面字体不做字距调整），超出可用宽度时换行；每行至少一个字。
-        let (mut start, mut width) = (0, 0.0);
-        for (i, c) in detail.char_indices() {
-            let w = frame.measure(FontKind::Ui, size, c.encode_utf8(&mut [0; 4]));
-            if width + w > room && i > start {
-                lines.push((&detail[start..i], size, p.text_dim));
-                (start, width) = (i, 0.0);
-            }
-            width += w;
-        }
-        lines.push((&detail[start..], size, p.text_dim));
-    }
-    let block = lines.len() as f32 * ROW;
+    let title_size = (app.fonts.ui + 1.0).round();
+    let title_faux = Faux {
+        bold: false,
+        italic: false,
+        weight: Some(500),
+    };
+    let detail_size = app.fonts.ui_small;
+    let detail_lines: Vec<&str> = detail.map_or_else(Vec::new, |d| {
+        wrap_balanced_text(d, room, |s| frame.measure(FontKind::Ui, detail_size, s))
+    });
+    let detail_h = if detail_lines.is_empty() {
+        0.0
+    } else {
+        TITLE_DETAIL_GAP + detail_lines.len() as f32 * DETAIL_ROW
+    };
+    let block = TITLE_H + detail_h;
     let top = (span.y + span.h * 0.45 - block / 2.0).max(area.y + 16.0);
-    for (i, (text, size, color)) in lines.iter().enumerate() {
-        let row = Rect::new(area.x, top + i as f32 * ROW, area.w, ROW);
-        let w = frame.measure(FontKind::Ui, *size, text);
+
+    let tw = frame.measure_faux(FontKind::Ui, title_faux, title_size, title);
+    let tx = area.x + ((area.w - tw) / 2.0).max(16.0);
+    let title_row = Rect::new(area.x, top, area.w, TITLE_H);
+    let baseline = ui_baseline(app, title_row, title_size);
+    frame.text_faux(
+        FontKind::Ui,
+        title_faux,
+        title_size,
+        tx,
+        baseline,
+        title,
+        p.cpui_theme().title_color(),
+        area,
+    );
+
+    let mut y = top + TITLE_H + TITLE_DETAIL_GAP;
+    for line in detail_lines {
+        let row = Rect::new(area.x, y, area.w, DETAIL_ROW);
+        let w = frame.measure(FontKind::Ui, detail_size, line);
         let x = area.x + ((area.w - w) / 2.0).max(16.0);
-        label(frame, app, *size, (x, row), text, *color, area);
+        label(frame, app, detail_size, (x, row), line, p.text_muted, area);
+        y += DETAIL_ROW;
     }
     top + block
 }
@@ -308,6 +425,29 @@ pub(in crate::view) fn draw_toggle(
     draw_button(frame, p, rect, clip, ButtonState::hover(hovered));
 }
 
+/// 按统一的 [`ShadowSpec`] 绘制单层阴影。
+pub(in crate::view) fn paint_shadow(
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    radius: f32,
+    spec: ShadowSpec,
+    covered: Option<plinth_render::Covered>,
+) {
+    frame.shadow(rect, radius, spec.blur, spec.offset_y, spec.color, covered);
+}
+
+/// 按海拔层级 [`ShadowLevel`] 绘制单层阴影。
+pub(in crate::view) fn draw_shadow(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    radius: f32,
+    level: ShadowLevel,
+    covered: Option<plinth_render::Covered>,
+) {
+    paint_shadow(frame, rect, radius, p.shadow_spec(level), covered);
+}
+
 /// 覆在正文上的查找条和选区工具栏只留一层浅阴影，和菜单、弹窗区分。
 pub(in crate::view) fn draw_text_toolbar(
     frame: &mut Frame<'_>,
@@ -316,14 +456,7 @@ pub(in crate::view) fn draw_text_toolbar(
     radius: f32,
 ) {
     let covered = frame.covered(rect, radius);
-    frame.shadow(
-        rect,
-        radius,
-        4.0,
-        1.0,
-        p.floating_pill_shadow(1.0),
-        Some(covered),
-    );
+    draw_shadow(frame, p, rect, radius, ShadowLevel::Subtle, Some(covered));
     frame.rounded(rect, p.toolbar_bg(false), radius);
 }
 
@@ -375,7 +508,7 @@ pub(in crate::view) fn draw_card_frame(
     rect: Rect,
     radius: f32,
 ) {
-    draw_floating_frame(frame, p, rect, radius, (16.0, 4.0, p.shadow));
+    draw_floating_frame(frame, p, rect, radius, p.shadow_spec(ShadowLevel::Dialog));
 }
 
 fn draw_floating_frame(
@@ -383,10 +516,10 @@ fn draw_floating_frame(
     p: &Palette,
     rect: Rect,
     radius: f32,
-    (blur, offset, color): (f32, f32, Color),
+    shadow: ShadowSpec,
 ) {
     let covered = frame.covered(rect, radius);
-    frame.shadow(rect, radius, blur, offset, color, Some(covered));
+    paint_shadow(frame, rect, radius, shadow, Some(covered));
     let edge = rect.inset(-1.0, -1.0);
     frame.rect_except(edge, p.popup_bg, radius + 1.0, covered);
     frame.rect_except(edge, p.popup_border, radius + 1.0, covered);
@@ -398,8 +531,13 @@ pub(in crate::view) fn draw_quick_open_frame(
     rect: Rect,
     radius: f32,
 ) {
-    let shadow = p.shadow.alpha(p.shadow.a * 0.4);
-    draw_floating_frame(frame, p, rect, radius, (10.0, 2.0, shadow));
+    draw_floating_frame(
+        frame,
+        p,
+        rect,
+        radius,
+        p.shadow_spec(ShadowLevel::QuickOpen),
+    );
 }
 
 /// 把存下的卡片快照 `shot`（原位于 `rect`）作为一个图层叠加绘制。
@@ -414,7 +552,7 @@ pub(in crate::view) fn blend_card(
     card: Card,
     (fade, scale): (f32, f32),
 ) {
-    let radius = card.radius();
+    let radius = card.radius(p);
     let shown = Rect::new(
         rect.x + rect.w * (1.0 - scale) / 2.0,
         rect.y + rect.h * (1.0 - scale) / 2.0,
@@ -688,4 +826,45 @@ pub(in crate::view) fn draw_elevated_drag_card(
         drag_card_border(p),
         clip,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrap_balanced_text;
+
+    fn mono(s: &str) -> f32 {
+        s.chars().count() as f32 * 10.0
+    }
+
+    #[test]
+    fn wrap_balanced_text_handles_non_positive_and_non_finite_room() {
+        assert!(wrap_balanced_text("", 100.0, mono).is_empty());
+        assert_eq!(wrap_balanced_text("hello", 0.0, mono), vec!["hello"]);
+        assert_eq!(wrap_balanced_text("hello", -10.0, mono), vec!["hello"]);
+        assert_eq!(wrap_balanced_text("hello", f32::NAN, mono), vec!["hello"]);
+        assert_eq!(
+            wrap_balanced_text("hello", f32::INFINITY, mono),
+            vec!["hello"]
+        );
+    }
+
+    #[test]
+    fn wrap_balanced_text_avoids_single_char_runt_without_leading_spaces() {
+        let zh = "打开左侧文件夹开始编写文档吧";
+        let zh_lines = wrap_balanced_text(zh, 130.0, mono);
+        assert!(zh_lines.len() >= 2);
+        assert!(zh_lines.last().unwrap().chars().count() >= 3);
+        for line in &zh_lines {
+            assert_eq!(*line, line.trim());
+            assert!(mono(line) <= 130.0);
+        }
+
+        let en = "Open a folder on the left to start editing x";
+        let en_lines = wrap_balanced_text(en, 230.0, mono);
+        assert!(en_lines.len() >= 2);
+        for line in &en_lines {
+            assert_eq!(*line, line.trim());
+            assert!(mono(line) <= 230.0);
+        }
+    }
 }
