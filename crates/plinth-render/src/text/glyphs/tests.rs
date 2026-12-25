@@ -461,3 +461,96 @@ fn cell_painter_styled_bold_differs_from_regular() {
 
     assert_ne!(regular, bold);
 }
+
+#[test]
+fn mono_face_reports_gsub_ligature_table_and_shaper_handles_ligature_runs() {
+    let fonts = Fonts::load(&[], &[], &[], &[], 400).expect("mono font");
+    let mut cache = GlyphCache::new(fonts);
+    cache.fonts.prepare(FontKind::Mono);
+    let mono_slot = cache.fonts.primary(FontKind::Mono);
+    let has_lig = cache.fonts.slot_has_ligatures(mono_slot);
+    let face_lig = cache
+        .fonts
+        .face(mono_slot)
+        .is_some_and(crate::text::face::Face::has_ligatures);
+    assert_eq!(has_lig, face_lig);
+
+    // Calling shape_mono_ligatures repeatedly must stay deterministic and respect guards.
+    assert!(
+        cache
+            .shape_mono_ligatures(FontKind::Mono, false, "=")
+            .is_none()
+    );
+    assert!(
+        cache
+            .shape_mono_ligatures(FontKind::Ui, false, "=>")
+            .is_none()
+    );
+    assert!(
+        cache
+            .shape_mono_ligatures(FontKind::Mono, false, "中文")
+            .is_none()
+    );
+    let first = cache.shape_mono_ligatures(FontKind::Mono, false, "=>");
+    let second = cache.shape_mono_ligatures(FontKind::Mono, false, "=>");
+    assert_eq!(first.is_some(), second.is_some());
+    if let (Some((s1, b1, o1, r1)), Some((s2, b2, o2, r2))) = (first, second) {
+        assert_eq!((s1, b1, o1), (s2, b2, o2));
+        assert_eq!(r1.glyphs.len(), r2.glyphs.len());
+    }
+
+    // Verify CellPainter::draw_ligature_run falls back cleanly when no ligature is shaped.
+    let bg = Color::hex(0x1e1e1e);
+    let fg = Color::hex(0xd4d4d4);
+    let clip = Rect::new(0.0, 0.0, 120.0, 40.0);
+    let mut renderer = Renderer::offscreen(120.0, 40.0, 2.0, bg, None, None).expect("mono font");
+    let cell = renderer.metrics(FontKind::Mono, 14.0).cell;
+    let mut drawn_lig = false;
+    let mut lig_px = Vec::new();
+    renderer.draw(|frame| {
+        let mut painter = frame.cell_painter(14.0, 26.0, cell, clip);
+        drawn_lig = painter.draw_ligature_run(FontKind::Mono, false, 8.0, "=>", fg);
+        if !drawn_lig {
+            painter.draw_char_styled(FontKind::Mono, false, 8.0, 1, '=', fg);
+            painter.draw_char_styled(FontKind::Mono, false, 8.0 + cell, 1, '>', fg);
+        }
+        lig_px = frame.snapshot(clip).px;
+    });
+    if !drawn_lig {
+        let mut fallback_px = Vec::new();
+        renderer.draw(|frame| {
+            let mut painter = frame.cell_painter(14.0, 26.0, cell, clip);
+            painter.draw_char_styled(FontKind::Mono, false, 8.0, 1, '=', fg);
+            painter.draw_char_styled(FontKind::Mono, false, 8.0 + cell, 1, '>', fg);
+            fallback_px = frame.snapshot(clip).px;
+        });
+        assert_eq!(lig_px, fallback_px);
+    }
+}
+
+#[test]
+fn windows_font_smoothing_maps_to_desktop_text_settings() {
+    use crate::text::antialias::{DesktopAntialias, DesktopTextSettings, SubpixelOrder};
+
+    let rgb = DesktopTextSettings::from_windows_font_smoothing(true, 2, 1);
+    assert_eq!(
+        rgb.antialias,
+        Some(DesktopAntialias::Subpixel(SubpixelOrder::Rgb))
+    );
+    assert_eq!(rgb.hinting, Some(true));
+
+    let bgr = DesktopTextSettings::from_windows_font_smoothing(true, 2, 0);
+    assert_eq!(
+        bgr.antialias,
+        Some(DesktopAntialias::Subpixel(SubpixelOrder::Bgr))
+    );
+    assert_eq!(bgr.hinting, Some(true));
+
+    let gray = DesktopTextSettings::from_windows_font_smoothing(true, 1, 1);
+    assert_eq!(gray.antialias, Some(DesktopAntialias::Grayscale));
+    assert_eq!(gray.hinting, Some(true));
+
+    let off = DesktopTextSettings::from_windows_font_smoothing(false, 2, 1);
+    assert_eq!(off.antialias, Some(DesktopAntialias::None));
+    assert_eq!(off.hinting, Some(true));
+}

@@ -154,6 +154,8 @@ pub(crate) struct GlyphCache {
     pub(super) visual_clusters_cache: VisualClusterCache,
     /// 比例字体 Run 级整形结果的两代缓存（1 em 归一化，跨字号复用）。
     pub(super) run_shape_cache: RunShapeCache,
+    /// 等宽代码连写（`calt`/`liga`/`clig`）两代缓存，命中时零分配。
+    mono_ligatures: MonoLigatureCache,
     /// 字形水平墨迹边界缓存：`(槽位, 字形 id)` → 1 em 单位 `(ink_left, ink_right)`。
     ink_x_em: FastMap<(u16, u16), Option<(f32, f32)>>,
     /// 桌面文字渲染偏好（参见 [`Self::set_desktop_settings`]）。
@@ -322,6 +324,60 @@ impl RunShapeCache {
     }
 }
 
+/// 等宽代码连写缓存一代的最大项数（项）。
+const MONO_LIGATURE_ENTRIES: usize = 1024;
+
+/// 缓存的单段等宽代码连写整形结果（1 em 归一化）。
+pub(crate) struct CachedMonoRun {
+    pub(crate) glyphs: Box<[crate::text::shaper::ShapedGlyph]>,
+    pub(crate) total_advance_em: f32,
+}
+
+type MonoLigatureKey = (u16, bool, bool);
+type MonoLigatureGen = FastMap<MonoLigatureKey, FastMap<Box<str>, Option<Rc<CachedMonoRun>>>>;
+
+/// 两代式等宽代码连写缓存：外键为 `(slot, faux_bold, oblique)`，内键为 `Box<str>`，命中时零分配。
+#[derive(Default)]
+struct MonoLigatureCache {
+    gens: [MonoLigatureGen; 2],
+    gen0_len: usize,
+}
+
+impl MonoLigatureCache {
+    fn get(&mut self, key: MonoLigatureKey, text: &str) -> Option<Option<Rc<CachedMonoRun>>> {
+        if let Some(found) = self.gens[0].get(&key).and_then(|bucket| bucket.get(text)) {
+            return Some(found.clone());
+        }
+        let kept = self.gens[1]
+            .get_mut(&key)
+            .and_then(|bucket| bucket.remove(text))?;
+        self.insert(key, text, kept.clone());
+        Some(kept)
+    }
+
+    fn insert(&mut self, key: MonoLigatureKey, text: &str, run: Option<Rc<CachedMonoRun>>) {
+        if self.gen0_len >= MONO_LIGATURE_ENTRIES {
+            self.gens.swap(0, 1);
+            self.gens[0].clear();
+            self.gen0_len = 0;
+        }
+        let existed = self.gens[0]
+            .entry(key)
+            .or_default()
+            .insert(text.into(), run)
+            .is_some();
+        if !existed {
+            self.gen0_len += 1;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.gens[0].clear();
+        self.gens[1].clear();
+        self.gen0_len = 0;
+    }
+}
+
 /// `visual_clusters` 缓存外层键：将字体种类、模拟样式与规范化后的字号（`-0.0` 归并到 `0.0`）打包。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct VisualClusterStyle {
@@ -453,6 +509,7 @@ impl GlyphCache {
             sequences: Default::default(),
             visual_clusters_cache: VisualClusterCache::default(),
             run_shape_cache: RunShapeCache::default(),
+            mono_ligatures: MonoLigatureCache::default(),
             ink_x_em: FastMap::default(),
             desktop: DesktopTextSettings::default(),
             renderings: FastMap::default(),
@@ -543,6 +600,7 @@ impl GlyphCache {
         self.sequences = Default::default();
         self.visual_clusters_cache.clear();
         self.run_shape_cache.clear();
+        self.mono_ligatures.clear();
         self.ink_x_em.clear();
         self.renderings.clear();
         self.last_rendering = None;
@@ -1085,6 +1143,97 @@ impl GlyphCache {
     #[inline]
     fn resolve_slot_faux(&mut self, kind: FontKind, faux: Faux, c: char) -> (u16, u16, bool) {
         self.fonts.resolve_styled(kind, faux, c)
+    }
+
+    /// 整形一段 ASCII 等宽编程运算符连写（`calt`/`liga`/`clig`）。
+    ///
+    /// 仅当字体声明了连写特性、所有字符落入同一字体槽位与粗体状态、且整形实际改变了
+    /// 字形或位置时返回 `Some((slot, faux_bold, oblique, run))`；未产生连写时缓存 `None`
+    /// 以便后续帧零开销退回逐字符绘制。
+    pub(crate) fn shape_mono_ligatures(
+        &mut self,
+        kind: FontKind,
+        bold: bool,
+        text: &str,
+    ) -> Option<(u16, bool, bool, Rc<CachedMonoRun>)> {
+        if !(2..=32).contains(&text.len())
+            || !text.is_ascii()
+            || !matches!(
+                kind,
+                FontKind::Mono
+                    | FontKind::MonoItalic
+                    | FontKind::Terminal
+                    | FontKind::TerminalItalic
+            )
+        {
+            return None;
+        }
+        let faux = Faux {
+            bold,
+            italic: kind.italic(),
+            weight: None,
+        };
+        let mut chars = text.chars();
+        let first_char = chars.next()?;
+        let (slot, first_gid, faux_bold) = self.fonts.resolve_styled(kind, faux, first_char);
+        if !self.fonts.slot_has_ligatures(slot) {
+            return None;
+        }
+        let mut naive_gids = Vec::with_capacity(text.len());
+        naive_gids.push(first_gid);
+        for c in chars {
+            let (s, gid, fb) = self.fonts.resolve_styled(kind, faux, c);
+            if s != slot || fb != faux_bold {
+                return None;
+            }
+            naive_gids.push(gid);
+        }
+        let oblique = self.fonts.needs_oblique(kind, slot, kind.italic());
+        let cache_key = (slot, faux_bold, oblique);
+        if let Some(cached) = self.mono_ligatures.get(cache_key, text) {
+            return cached.map(|run| (slot, faux_bold, oblique, run));
+        }
+        let face = self.fonts.face(slot)?;
+        let inv_upem = 1.0 / face.units_per_em();
+        let settings = Settings {
+            slot,
+            optical: 0,
+            script: Script::LATIN,
+            lang: crate::text::shaper::ShapeLang::Default,
+            rtl: false,
+            ligatures: true,
+            kerning: false,
+            cjk_spacing: false,
+            tabular_nums: false,
+        };
+        let mut glyphs = Vec::with_capacity(naive_gids.len());
+        self.shaper
+            .shape(face.font(), settings, text, inv_upem, |_, gs| {
+                glyphs.extend_from_slice(gs);
+            });
+        if glyphs.is_empty() {
+            self.mono_ligatures.insert(cache_key, text, None);
+            return None;
+        }
+        let changed = glyphs.len() != naive_gids.len()
+            || glyphs
+                .iter()
+                .zip(&naive_gids)
+                .any(|(&(gid, dx, dy, _), &naive)| {
+                    gid != naive || dx.abs() > 1e-4 || dy.abs() > 1e-4
+                });
+        if !changed {
+            self.mono_ligatures.insert(cache_key, text, None);
+            return None;
+        }
+        let total_advance_em = glyphs.iter().map(|g| g.3).sum();
+        let run = Rc::new(CachedMonoRun {
+            glyphs: glyphs.into_boxed_slice(),
+            total_advance_em,
+        });
+        self.mono_ligatures
+            .insert(cache_key, text, Some(Rc::clone(&run)));
+        Some((slot, faux_bold, oblique, run))
     }
 
     /// 返回一段文字的宽度（逻辑像素）；emoji 序列按合成后的宽度计。

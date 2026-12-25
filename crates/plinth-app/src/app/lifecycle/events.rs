@@ -252,6 +252,10 @@ impl ApplicationHandler<UserEvent> for App {
                     return;
                 }
             };
+            #[cfg(windows)]
+            let mut renderer = renderer;
+            #[cfg(windows)]
+            renderer.set_desktop_text_settings(crate::windows::desktop_text_settings());
 
             self.frame.renderer = Some(renderer);
             // sync_zoom 会按实际缩放测量字体，在此之前无需重复测量。
@@ -343,6 +347,8 @@ impl ApplicationHandler<UserEvent> for App {
             }
             // 配置中固定了主题时不跟随系统外观。
             WindowEvent::ThemeChanged(theme) => {
+                #[cfg(windows)]
+                self.refresh_windows_desktop_text_settings();
                 if self.theme.choice == ThemeChoice::Auto {
                     self.set_theme(theme);
                 }
@@ -363,6 +369,8 @@ impl ApplicationHandler<UserEvent> for App {
                 }
 
                 if focused {
+                    #[cfg(windows)]
+                    self.refresh_windows_desktop_text_settings();
                     self.check_disk();
                     self.reset_blink();
                     self.terminal_window_focused();
@@ -1097,5 +1105,17 @@ impl App {
         }
 
         window.request_redraw();
+    }
+
+    #[cfg(windows)]
+    fn refresh_windows_desktop_text_settings(&mut self) {
+        if let Some(renderer) = &mut self.frame.renderer
+            && renderer.set_desktop_text_settings(crate::windows::desktop_text_settings())
+        {
+            self.font_rev = self.font_rev.wrapping_add(1);
+            self.preview.markdown.memo = plinth_typeset::Memo::default();
+            self.measure_fonts();
+            self.request_redraw();
+        }
     }
 }

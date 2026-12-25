@@ -15,8 +15,8 @@ use skrifa::Tag;
 use skrifa::font::InstanceBuilder;
 #[cfg(not(target_arch = "wasm32"))]
 use skrifa::font::attribute::Style;
-use skrifa::raw::FileRef;
 use skrifa::raw::types::{F2Dot14, GlyphId, NameId};
+use skrifa::raw::{FileRef, TableProvider as _};
 
 use crate::text::font_path::FontFile;
 use crate::text::system_outline::{Coverage, GlyphPath, SystemOutlines};
@@ -53,6 +53,8 @@ pub(crate) struct Face {
     pub(crate) embolden: f32,
     /// 可变字体的光学字号（`opsz`）轴范围；系统轮廓字体或不含该轴时为 `None`。
     opsz_range: Option<(f32, f32)>,
+    /// Whether the font's `GSUB` table declares any ligature/contextual feature (`calt`/`liga`/`clig`).
+    has_ligatures: bool,
     /// 供 `opsz` 重实例化时复用的基础可变轴取值（含命名实例和字重固定/偏移）。
     /// 仅在 `opsz_range.is_some()` 时填充，避免普通字体额外分配。
     base_variations: Vec<(Tag, f32)>,
@@ -64,6 +66,12 @@ impl Face {
     /// 返回已配置好坐标的 `skrifa` 字体。
     pub(crate) fn font(&self) -> &Font {
         &self.font
+    }
+
+    /// 返回字体是否包含 `calt`、`liga` 或 `clig` 之一。
+    #[inline]
+    pub(crate) fn has_ligatures(&self) -> bool {
+        self.has_ligatures
     }
 
     /// 返回给定逻辑字号对应的量化光学字号（`opsz`）；不含 `opsz` 轴时立即返回 `0`。
@@ -262,14 +270,17 @@ impl Face {
                 return None;
             }
             let system = SystemOutlines::new(&file.path, &bold_ps, &bold_font)?;
+            let built_font = instance(&bold_font, &coords);
+            let has_ligatures = detect_ligatures(&built_font);
             return Some(Face {
-                font: instance(&bold_font, &coords),
+                font: built_font,
                 data,
                 index: bold_index,
                 coords,
                 system: Some(system),
                 embolden: 0.0,
                 opsz_range: None,
+                has_ligatures,
                 base_variations: Vec::new(),
                 opsz_cache: Mutex::new(Vec::new()),
             });
@@ -299,14 +310,17 @@ impl Face {
                     Some(ref instance) => instance.variations_with_weight(&font, base_weight),
                     None => vec![(WGHT, base_weight)],
                 });
+            let built_font = instance(&font, &coords);
+            let has_ligatures = detect_ligatures(&built_font);
             return Some(Face {
-                font: instance(&font, &coords),
+                font: built_font,
                 data,
                 index: selected.index,
                 coords,
                 system: None,
                 embolden: 0.0,
                 opsz_range,
+                has_ligatures,
                 base_variations,
                 opsz_cache: Mutex::new(Vec::new()),
             });
@@ -397,14 +411,17 @@ impl Face {
                 .variations(variations.iter().copied()),
         );
         let (opsz_range, base_variations) = opsz_meta(&font, false, || variations);
+        let built_font = instance(&font, &built_coords);
+        let has_ligatures = detect_ligatures(&built_font);
         let face = Face {
-            font: instance(&font, &built_coords),
+            font: built_font,
             data,
             index: selected.index,
             coords: built_coords,
             system: None,
             embolden: 0.0,
             opsz_range,
+            has_ligatures,
             base_variations,
             opsz_cache: Mutex::new(Vec::new()),
         };
@@ -461,14 +478,17 @@ impl Face {
             }
         });
 
+        let built_font = instance(&font, &coords);
+        let has_ligatures = detect_ligatures(&built_font);
         Some(Face {
-            font: instance(&font, &coords),
+            font: built_font,
             data,
             index: selected.index,
             coords,
             system,
             embolden,
             opsz_range,
+            has_ligatures,
             base_variations,
             opsz_cache: Mutex::new(Vec::new()),
         })
@@ -1140,4 +1160,19 @@ pub(super) fn is_modifiable(owner: u32, mode: u32, user: u32) -> bool {
 fn map(file: &File) -> Option<memmap2::Mmap> {
     // SAFETY: `file` 是调用方持有的有效文件句柄，映射为只读；只映射当前用户不可修改的文件。
     unsafe { memmap2::Mmap::map(file) }.ok()
+}
+
+/// Checks whether a font's `GSUB` table declares any programming/contextual ligature feature.
+fn detect_ligatures(font: &Font) -> bool {
+    const TAGS: [Tag; 3] = [Tag::new(b"calt"), Tag::new(b"liga"), Tag::new(b"clig")];
+    let Ok(gsub) = font.tables().gsub() else {
+        return false;
+    };
+    let Ok(features) = gsub.feature_list() else {
+        return false;
+    };
+    features
+        .feature_records()
+        .iter()
+        .any(|record| TAGS.contains(&record.feature_tag()))
 }

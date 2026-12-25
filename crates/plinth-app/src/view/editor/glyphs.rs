@@ -41,6 +41,7 @@ pub(super) fn draw_glyph_run(
     let mut joined = range.start;
     let mut behind = text::Behind::before(chars, range.start);
     let mut painter = frame.cell_painter(app.fonts.code, baseline, cell, clip);
+    let end_col = range.end;
     for col in range {
         let c = chars[col];
         let width = behind.cells(c, cells, tab_width);
@@ -63,10 +64,21 @@ pub(super) fn draw_glyph_run(
         } else {
             base_color
         };
+        let font = token_font(kind, style.italic);
+        if let Some(run_len) = try_draw_ligature_run(
+            &mut painter,
+            (chars, end_col, col),
+            (tokens, token),
+            (dimmed, factor),
+            (kind, style, font, x, color),
+        ) {
+            joined = col + run_len;
+            continue;
+        }
         joined = col
             + draw_painted_grid_char(
                 &mut painter,
-                token_font(kind, style.italic),
+                font,
                 style.bold,
                 x,
                 width.max(1),
@@ -239,7 +251,9 @@ pub(super) fn draw_glyphs_dimmed(
             continue;
         }
         // 序列的首字符在裁剪框左侧时仍需绘制：合成的图形可能延伸到裁剪框内。
-        if x + width as f32 * cell < clip.x && chars.get(col + 1).is_none_or(|&n| n < '\u{200d}') {
+        let may_extend =
+            chars.get(col + 1).is_some_and(|&n| n >= '\u{200d}') || is_ligature_punct(c);
+        if x + width as f32 * cell < clip.x && (!may_extend || x + 32.0 * cell < clip.x) {
             continue;
         }
 
@@ -258,10 +272,21 @@ pub(super) fn draw_glyphs_dimmed(
         } else {
             base_color
         };
+        let font = token_font(kind, style.italic);
+        if let Some(run_len) = try_draw_ligature_run(
+            &mut painter,
+            (chars, chars.len(), col),
+            (tokens, token),
+            (dimmed, factor),
+            (kind, style, font, x, color),
+        ) {
+            joined = col + run_len;
+            continue;
+        }
         joined = col
             + draw_painted_grid_char(
                 &mut painter,
-                token_font(kind, style.italic),
+                font,
                 style.bold,
                 x,
                 width.max(1),
@@ -361,6 +386,93 @@ impl App {
         cache.entries.push((key, tokens.clone(), next));
         next
     }
+}
+
+/// Whether `c` is an ASCII operator/delimiter character eligible for monospaced ligature runs.
+#[inline]
+pub(super) fn is_ligature_punct(c: char) -> bool {
+    matches!(
+        c,
+        '!' | '#'
+            | '$'
+            | '%'
+            | '&'
+            | '*'
+            | '+'
+            | '-'
+            | '.'
+            | '/'
+            | ':'
+            | ';'
+            | '<'
+            | '='
+            | '>'
+            | '?'
+            | '@'
+            | '\\'
+            | '^'
+            | '|'
+            | '~'
+    )
+}
+
+/// Computes the exclusive end column of a contiguous ASCII operator run starting at `col`
+/// that shares the same syntax token and focus-dimming factor (max 32 characters).
+pub(super) fn ligature_run_end(
+    chars: &[char],
+    end_col: usize,
+    col: usize,
+    tokens: &[plinth_syntax::Token],
+    token_idx: usize,
+    dimmed: &[(usize, usize, f32)],
+    factor: f32,
+) -> usize {
+    if col >= end_col || !is_ligature_punct(chars[col]) {
+        return col;
+    }
+    let tok_kind = tokens
+        .get(token_idx)
+        .filter(|t| t.start <= col && col < t.end)
+        .map_or(TokenKind::Text, |t| t.kind);
+    let mut tok_i = token_idx;
+    let limit = (col + 32).min(end_col);
+    let mut end = col + 1;
+    while end < limit && is_ligature_punct(chars[end]) {
+        while tokens.get(tok_i).is_some_and(|t| t.end <= end) {
+            tok_i += 1;
+        }
+        let next_kind = tokens
+            .get(tok_i)
+            .filter(|t| t.start <= end && end < t.end)
+            .map_or(TokenKind::Text, |t| t.kind);
+        if next_kind != tok_kind || (dim_factor_at(dimmed, end) - factor).abs() > 1e-4 {
+            break;
+        }
+        end += 1;
+    }
+    end
+}
+
+#[inline]
+fn try_draw_ligature_run(
+    painter: &mut plinth_render::CellPainter<'_, '_>,
+    (chars, end_col, col): (&[char], usize, usize),
+    (tokens, token_idx): (&[plinth_syntax::Token], usize),
+    (dimmed, factor): (&[(usize, usize, f32)], f32),
+    (_kind, style, font, x, color): (TokenKind, plinth_render::Faux, FontKind, f32, Color),
+) -> Option<usize> {
+    let run_end = ligature_run_end(chars, end_col, col, tokens, token_idx, dimmed, factor);
+    let run_len = run_end.saturating_sub(col);
+    if run_len < 2 {
+        return None;
+    }
+    let mut run_text = String::with_capacity(run_len);
+    for &ch in &chars[col..run_end] {
+        run_text.push(ch);
+    }
+    painter
+        .draw_ligature_run(font, style.bold, x, &run_text, color)
+        .then_some(run_len)
 }
 
 /// 复用单行 [`plinth_render::CellPainter`] 与调用方已算好的单字列宽 `cells` 绘制 `chars[col]`，

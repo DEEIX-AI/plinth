@@ -44,6 +44,37 @@ pub struct DesktopTextSettings {
     pub hinting: Option<bool>,
 }
 
+impl DesktopTextSettings {
+    /// Builds desktop text settings from Windows `SystemParametersInfoW` font-smoothing queries:
+    /// `smoothing` (`SPI_GETFONTSMOOTHING`), `smoothing_type` (`SPI_GETFONTSMOOTHINGTYPE`,
+    /// where `2` is `FE_FONTSMOOTHINGCLEARTYPE`), and `orientation`
+    /// (`SPI_GETFONTSMOOTHINGORIENTATION`, where `0` is BGR and `1` is RGB).
+    pub const fn from_windows_font_smoothing(
+        smoothing: bool,
+        smoothing_type: u32,
+        orientation: u32,
+    ) -> Self {
+        const FE_FONTSMOOTHINGCLEARTYPE: u32 = 2;
+        const FE_FONTSMOOTHINGORIENTATIONBGR: u32 = 0;
+        let antialias = if !smoothing {
+            DesktopAntialias::None
+        } else if smoothing_type == FE_FONTSMOOTHINGCLEARTYPE {
+            let order = if orientation == FE_FONTSMOOTHINGORIENTATIONBGR {
+                SubpixelOrder::Bgr
+            } else {
+                SubpixelOrder::Rgb
+            };
+            DesktopAntialias::Subpixel(order)
+        } else {
+            DesktopAntialias::Grayscale
+        };
+        Self {
+            antialias: Some(antialias),
+            hinting: Some(true),
+        }
+    }
+}
+
 /// 桌面环境设置的抗锯齿方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesktopAntialias {

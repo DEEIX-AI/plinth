@@ -53,6 +53,29 @@ pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
     )
 }
 
+/// Reads Windows ClearType / font-smoothing preferences for `plinth-render`.
+#[allow(unsafe_code, reason = "calls native Windows FFI")] // SystemParametersInfoW
+pub fn desktop_text_settings() -> plinth_render::DesktopTextSettings {
+    const SPI_GETFONTSMOOTHING: u32 = 0x004A;
+    const SPI_GETFONTSMOOTHINGTYPE: u32 = 0x200A;
+    const SPI_GETFONTSMOOTHINGORIENTATION: u32 = 0x2012;
+    let read = |action, default: u32| {
+        let mut value = default;
+        // SAFETY: These three queries write a single `u32` (or Win32 `BOOL`) to `pvparam`;
+        // `value` stays valid for the synchronous call.
+        let ok = unsafe { SystemParametersInfoW(action, 0, (&raw mut value).cast(), 0) };
+        if ok != 0 { value } else { default }
+    };
+    let smoothing = read(SPI_GETFONTSMOOTHING, 1);
+    let smoothing_type = read(SPI_GETFONTSMOOTHINGTYPE, 2);
+    let orientation = read(SPI_GETFONTSMOOTHINGORIENTATION, 1);
+    plinth_render::DesktopTextSettings::from_windows_font_smoothing(
+        smoothing != 0,
+        smoothing_type,
+        orientation,
+    )
+}
+
 /// 把文件或目录 `path` 移到回收站。
 ///
 /// 放不进回收站的项（太大、在网络位置上）由系统先询问是否彻底删除，不会直接删除；用户在询问时
