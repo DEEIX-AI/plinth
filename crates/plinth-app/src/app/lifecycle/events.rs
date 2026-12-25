@@ -1,7 +1,5 @@
 //! 事件循环：处理窗口事件和后台送回的事件，并安排下一次唤醒。
 
-use plinth_i18n::t;
-
 #[cfg(not(target_arch = "wasm32"))]
 use super::placement::{
     DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, place, screens, window_position,
@@ -66,7 +64,7 @@ impl ApplicationHandler<UserEvent> for App {
                 .with_title(title)
                 .with_inner_size(LogicalSize::new(width, height))
                 .with_min_inner_size(LogicalSize::new(min.0, min.1))
-                .with_theme(forced_theme(&self.theme_choice))
+                .with_theme(forced_theme(&self.theme.choice))
                 .with_visible(false);
             let settings_owner = self.opening.settings_owner.take();
             // 先在来源窗口所在的显示器上创建，原生边框与缩放比例确定后再按实际外框居中。
@@ -175,7 +173,7 @@ impl ApplicationHandler<UserEvent> for App {
                 crate::macos::capture_left_click_count(&window);
                 self.link.display_options = self.link.proxy.clone().and_then(|proxy| {
                     crate::macos::WindowObserver::display_options(move || {
-                        let _ = proxy.send_event(UserEvent::AccessibilityDisplayChanged);
+                        let _ = proxy.send_event(ShellEvent::AccessibilityDisplayChanged.into());
                     })
                 });
                 self.window.reduce_transparency = crate::macos::reduce_transparency();
@@ -192,7 +190,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
 
             // 没有固定主题时读取系统当前的外观，此后系统切换外观时会收到 `ThemeChanged`。
-            let dark = match forced_theme(&self.theme_choice) {
+            let dark = match forced_theme(&self.theme.choice) {
                 Some(theme) => theme == Theme::Dark,
                 None => window.theme() != Some(Theme::Light),
             };
@@ -216,43 +214,11 @@ impl ApplicationHandler<UserEvent> for App {
             // 配置中的字体找不到或无法绘制时仍使用默认字体启动，并提示用户；否则手动修改配置时写错
             // 字体名，用户只能看到设置未生效而不知道原因。仅在配置了字体时才解析字体。
             // 列表中的字体逐个检查，提示第一个不可用的；终端字体与编辑区字体相同时不重复提示。
-            let missing: Vec<String> = [
-                ("ui.latinFont", &self.config.ui_latin_font, true),
-                ("ui.cjkFont", &self.config.ui_cjk_font, true),
-                ("editor.latinFont", &self.config.editor_latin_font, true),
-                ("editor.cjkFont", &self.config.editor_cjk_font, true),
-                ("markdown.latinFont", &self.config.markdown_latin_font, true),
-                ("markdown.cjkFont", &self.config.markdown_cjk_font, true),
-                ("editor.font", &self.config.editor_font, true),
-                ("ui.font", &self.config.ui_font, true),
-                ("markdown.bodyFont", &self.config.markdown_body_font, true),
-                (
-                    "markdown.headingFont",
-                    &self.config.markdown_heading_font,
-                    true,
-                ),
-                (
-                    "terminal.font",
-                    &self.config.terminal_font,
-                    !terminal.is_empty(),
-                ),
-            ]
-            .into_iter()
-            .filter(|&(_, _, own)| own)
-            .filter_map(|(key, value, _)| {
-                let (_, name, _) = unusable_font(value)?;
-                Some(plinth_i18n::t!(
-                    "workspace-font-missing-item",
-                    key = key,
-                    name = name
-                ))
-            })
-            .collect();
+            let missing = self.missing_configured_fonts(&terminal);
 
             // 同一进程中新开的窗口复用来源窗口的字体和字形缓存，两者配置相同，无需重新加载。
-            #[cfg(not(target_arch = "wasm32"))]
             let renderer = match self.opening.glyphs_from.take() {
-                Some(glyphs) if self.active_theme.fonts == plinth_theme::ThemeFonts::default() => {
+                Some(glyphs) if self.theme.active.fonts == plinth_theme::ThemeFonts::default() => {
                     Renderer::with_glyphs(window.clone(), self.palette.frame_bg, glyphs)
                 }
                 _ => Renderer::new(
@@ -275,9 +241,6 @@ impl ApplicationHandler<UserEvent> for App {
                     self.font_weight(),
                 ),
             };
-            #[cfg(target_arch = "wasm32")]
-            let renderer: Result<Renderer, std::io::Error> =
-                Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
             let renderer = match renderer {
                 Ok(renderer) => renderer,
                 Err(e) => {
@@ -310,93 +273,19 @@ impl ApplicationHandler<UserEvent> for App {
                     f64::from(crate::theme::TRAFFIC_LIGHT_LEFT),
                     move || {
                         if let Some(proxy) = &proxy {
-                            let _ = proxy.send_event(UserEvent::TrafficLightsMoved);
+                            let _ = proxy.send_event(ShellEvent::TrafficLightsMoved.into());
                         }
                     },
                 );
             }
-            self.sync_zoom();
-            self.place_traffic_lights();
-            if !settings {
-                // 在窗口显示后询问：提示框依附于窗口。
+            self.finish_resumed_window(
+                event_loop,
+                window,
+                settings,
+                missing,
                 #[cfg(target_os = "macos")]
-                if let Some(proxy) = &self.link.proxy {
-                    let _ = proxy.send_event(UserEvent::OfferMoveToApplications);
-                }
-                self.install_system_hooks();
-                // 启动时恢复的目录在事件循环创建之前打开，此时才能开始监视、恢复终端和侧栏。
-                self.watch_folder();
-                self.restore_terminal_for_window();
-                self.restore_sidebar_for_window();
-            }
-
-            if self.editor.active.is_none()
-                && self.editor.workspace.is_some()
-                && self.panels.sidebar.visible
-            {
-                self.focus = Focus::Tree;
-            }
-
-            self.announce_readonly();
-
-            if !missing.is_empty() {
-                let fonts = missing.join(plinth_i18n::t!("workspace-list-separator"));
-                let message = match crate::keymap::shortcut(crate::keymap::Action::Settings) {
-                    Some(key) => {
-                        plinth_i18n::t!("workspace-font-missing-key", fonts = fonts, key = key)
-                    }
-                    None => plinth_i18n::t!("workspace-font-missing", fonts = fonts),
-                };
-                eprintln!("plinth: {message}");
-                self.notify(NoticeKind::Warning, message);
-            }
-
-            self.relayout();
-            // 快速搜索可在设置窗口创建前指定选项。用实际字体和窗口高度重新定位后再绘制首帧。
-            if settings && self.settings.keyboard {
-                self.settings_scroll_setting_into_view(self.settings.selected);
-            }
-            self.ensure_caret_visible();
-
-            // 先在尚未显示的窗口上绘制第一帧，再显示窗口，避免出现一帧白屏。
-            self.redraw();
-            #[cfg(windows)]
-            self.sync_window_input();
-
-            #[cfg(target_os = "macos")]
-            if let Some((display, position)) = bench_display {
-                // 测量时窗口显示但不抢占焦点（窗口已设为透明）。
-                crate::macos::show_without_focus(&window);
-                crate::bench::display::align(&window, &display, position);
-                if !crate::bench::display::report(&window, &display) {
-                    println!("PLINTH bench_display=misplaced");
-                    event_loop.exit();
-                    return;
-                }
-            } else {
-                window.set_visible(true);
-            }
-            #[cfg(not(target_os = "macos"))]
-            window.set_visible(true);
-            if std::mem::take(&mut self.opening.fullscreen) {
-                self.enter_fullscreen();
-            }
-
-            // 显示链接绑定窗口所在的屏幕，因此在窗口显示之后才创建。
-            #[cfg(target_os = "macos")]
-            self.refresh_display_link();
-            #[cfg(windows)]
-            {
-                let redraw = window.clone();
-                self.frame.display_link = crate::windows::DisplayLink::new(
-                    super::window::frame_interval(&window),
-                    move || {
-                        redraw.request_redraw();
-                    },
-                );
-            }
-
-            window.request_redraw();
+                bench_display,
+            );
         }
     }
 
@@ -451,7 +340,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             // 配置中固定了主题时不跟随系统外观。
             WindowEvent::ThemeChanged(theme) => {
-                if self.theme_choice == ThemeChoice::Auto {
+                if self.theme.choice == ThemeChoice::Auto {
                     self.set_theme(theme);
                 }
             }
@@ -503,9 +392,8 @@ impl ApplicationHandler<UserEvent> for App {
                 self.set_occluded(occluded);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                if self.pointer.modifiers.alt_key() != modifiers.state().alt_key()
-                    && self.markdown_layout_guides()
-                {
+                let alt_changed = self.pointer.modifiers.alt_key() != modifiers.state().alt_key();
+                if alt_changed && self.markdown_layout_guides() {
                     self.request_redraw();
                 }
                 self.pointer.modifiers = modifiers.state();
@@ -514,6 +402,9 @@ impl ApplicationHandler<UserEvent> for App {
                     modifiers.lalt_state() == pressed,
                     modifiers.ralt_state() == pressed,
                 );
+                if alt_changed {
+                    self.sync_block_drag_modifiers();
+                }
                 if self.terminal.open {
                     self.update_terminal_link();
                 }
@@ -603,175 +494,58 @@ impl App {
     /// 提示框由窗口自行绘制时，选中按钮的事件同样直接交给此处。
     pub(in crate::app) fn handle_event(&mut self, event: UserEvent) {
         match event {
-            UserEvent::Picked(kind, path) => self.on_picked(kind, path),
-            #[cfg(all(unix, not(target_os = "macos")))]
-            UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
-            UserEvent::Searched => self.poll_global(),
-            UserEvent::FilesChanged => self.files_changed(),
+            UserEvent::Pick(event) => self.handle_pick_event(event),
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ThemeFilesChanged => self.reload_themes(),
+            UserEvent::Settings(event) => self.handle_settings_event(event),
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ConfigFileChanged => self.reload_external_config(),
+            UserEvent::Theme(event) => self.handle_theme_event(event),
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ExtensionFilesChanged => self.reload_extensions(),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ThemeSource(discover) => {
-                if discover {
-                    self.open_catalog_category(crate::app::CatalogView::Themes);
-                } else {
-                    self.pick(crate::app::Pick::InstallTheme);
-                }
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginSource(target, index) => self.plugin_source(target, index),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ExtensionCatalog(result) => self.finish_catalog(result),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginPrepared(result) => self.review_plugin_change(result),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginApproved(change) => self.apply_plugin_change(*change),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginFinished(result) => self.finish_plugin_change(result),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::LanguageInstalled(result) => self.finish_language_install(result),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginGrant(id, hash) => self.set_plugin_grant(&id, Some(&hash)),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginDecision(n, yes) => self.plugin_decision(n, yes),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginChoice(n, i) => self.plugin_choice(n, i),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PluginOutput(n) => self.plugin_output(n),
-            #[cfg(target_os = "macos")]
-            UserEvent::CloudRows => self.finished(UserEvent::CloudRows),
-            done @ (UserEvent::Reread
-            | UserEvent::TreeScanned
-            | UserEvent::NotebookSearchScanned
-            | UserEvent::QuickBodySearched
-            | UserEvent::QuickPassageLocated
-            | UserEvent::NotebookQueryDone
-            | UserEvent::NoteLinksScanned
-            | UserEvent::BaseScanned
-            | UserEvent::BaseCoverDecoded
-            | UserEvent::SpellScanned
-            | UserEvent::PasteImagesLocalized
-            | UserEvent::Saved
-            | UserEvent::Loaded
-            | UserEvent::Counted
-            | UserEvent::BackedUp
-            | UserEvent::Replaced
-            | UserEvent::Wrapped) => self.finished(done),
-            UserEvent::Rediffed => self.poll_rediffs(),
-            UserEvent::ReloadFiles(files) => self.reload_files(files),
+            UserEvent::Plugin(event) => self.handle_plugin_event(event),
+            UserEvent::Background(job) => self.finished(job),
+            UserEvent::Disk(event) => self.handle_disk_event(event),
+            UserEvent::WorkspaceTransfer(event) => self.handle_workspace_transfer_event(event),
             UserEvent::CopiedImage(pixels) => self.finish_copy_image(pixels),
+            UserEvent::Workspace(event) => self.handle_workspace_event(event),
+            UserEvent::Terminal(event) => self.handle_terminal_event(event),
+            #[cfg(target_os = "macos")]
+            UserEvent::QuickLook(event) => self.handle_quick_look_event(event),
+            UserEvent::Shell(event) => self.handle_shell_event(event),
+            UserEvent::Update(event) => self.handle_update_event(event),
+            #[cfg(target_os = "macos")]
+            UserEvent::Install(event) => self.handle_install_event(event),
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::CopiedFolderPrompt(prompt) => self.finish_folder_prompt(prompt),
-            UserEvent::Outline => self.poll_outline(),
-            UserEvent::ReplaceAllConfirmed(plan) => self.replace_all_confirmed(&plan),
-            UserEvent::TerminalClose(id, whole, never_ask) => {
-                if never_ask {
-                    self.config.terminal_confirm_close = Some(false);
-                    self.save_config();
-                }
-                self.confirmed_terminal_close(id, whole);
-            }
-            UserEvent::TerminalRestart(id) => self.confirmed_terminal_restart(id),
-            UserEvent::PythonEnvironment(venv, load) => {
-                self.answered_python_environment(venv, load)
-            }
-            #[cfg(target_os = "macos")]
-            UserEvent::QuickLookReport(request, report) => self.quick_look_report(request, &report),
-            #[cfg(target_os = "macos")]
-            UserEvent::QuickLookChoice(request, choice) => self.quick_look_choice(request, choice),
-            UserEvent::ShellCommandDone(done) => self.shell_command_done(done),
-            UserEvent::TerminalShells(shells) => {
-                self.terminal.shells = shells;
-                self.request_redraw();
-            }
-            UserEvent::TerminalPaste(id, text) => self.confirmed_terminal_paste(id, text),
-            UserEvent::TerminalQuit(ok, never_ask) => self.terminal_quit_confirmed(ok, never_ask),
-            UserEvent::CloseConfirmed(ok, never_ask) => self.close_confirmed(ok, never_ask),
+            UserEvent::Recovery(event) => self.handle_recovery_event(event),
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ReplaceTheme(path) => self.replace_theme_file(&path),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::RemoveTheme(index, expected) => self.remove_custom_theme(index, &expected),
-            UserEvent::FolderDropAsk(path, into) => self.ask_folder_drop(&path, into),
-            UserEvent::FolderDropped(path, into, add, remember) => {
-                self.folder_drop_chosen(&path, into, add, remember);
+            UserEvent::Export(event) => self.handle_export_event(event),
+            UserEvent::Delete(event) => self.handle_delete_event(event),
+        }
+    }
+
+    fn handle_shell_event(&mut self, event: ShellEvent) {
+        match event {
+            ShellEvent::ShellCommandDone(done) => self.shell_command_done(done),
+            ShellEvent::CloseConfirmed { decision, ask } => {
+                self.close_confirmed(decision, ask);
             }
-            UserEvent::Indexed => self.picker_indexed(),
-            UserEvent::QuitRequested => self.ask_quit(),
-            UserEvent::SaveChoice(choice) => self.answer_save_prompt(choice),
-            UserEvent::Overwrite(confirmation, choice) => {
-                let id = confirmation.id;
-                if self
-                    .editor
-                    .document(id)
-                    .is_some_and(|doc| confirmation.matches(doc))
-                {
-                    self.answer_overwrite(id, choice);
-                } else if matches!(choice, OverwriteChoice::Overwrite) {
-                    self.notify(NoticeKind::Warning, t!("editor-disk-conflict-review-again"));
-                }
-            }
-            UserEvent::RecreateDeleted(confirmation) => {
-                if self
-                    .editor
-                    .document(confirmation.id)
-                    .is_some_and(|doc| doc.is_deleted_on_disk() && confirmation.matches(doc))
-                {
-                    self.recreate_deleted(confirmation.id);
-                }
-            }
-            UserEvent::FolderItem(path) => self.open_path(&path),
-            UserEvent::NewWindow => self.new_window(None),
-            // 应用层在将事件分发给窗口之前已处理。
-            UserEvent::Launched(_, answer) => {
-                let _ = answer.send(false);
-            }
-            UserEvent::Opened(_)
-            | UserEvent::UpdateFound(_)
-            | UserEvent::UpdateTick
-            | UserEvent::UpdateState(_) => {}
-            UserEvent::Move(paths, dir, never_ask) => self.confirm_move(&paths, &dir, never_ask),
-            UserEvent::OpenFolderIn(path, new_window, never_ask) => {
-                self.open_folder_in(&path, new_window, never_ask);
-            }
-            UserEvent::Pasted(done, failure, copying) => {
-                self.copy_finished(&copying);
-                self.pasted_into_tree(done, failure);
-            }
-            UserEvent::Copied(copies, failures, copying) => {
-                self.copy_finished(&copying);
-                self.copied_into_tree(copies, failures);
-            }
-            UserEvent::Reopen => self.reopen_window(),
-            #[cfg(target_os = "macos")]
-            UserEvent::OfferMoveToApplications => self.offer_move_to_applications(),
-            #[cfg(target_os = "macos")]
-            UserEvent::MoveToApplications(accept, never) => {
-                self.answer_move_to_applications(accept, never);
-            }
-            // 只有 macOS 发出这两个事件。
-            #[cfg(not(target_os = "macos"))]
-            UserEvent::OfferMoveToApplications | UserEvent::MoveToApplications(..) => {}
-            UserEvent::TrafficLightsMoved => {
+            ShellEvent::QuitRequested => self.ask_quit(),
+            ShellEvent::FolderItem(path) => self.open_path(&path),
+            ShellEvent::NewWindow => self.new_window(None),
+            ShellEvent::Reopen => self.reopen_window(),
+            ShellEvent::TrafficLightsMoved => {
                 self.place_traffic_lights();
                 self.relayout();
                 self.request_redraw();
             }
             #[cfg(target_os = "macos")]
-            UserEvent::AccessibilityDisplayChanged => {
+            ShellEvent::AccessibilityDisplayChanged => {
                 self.window.reduce_transparency = crate::macos::reduce_transparency();
                 self.request_redraw();
             }
-            UserEvent::OpenSettings => self.open_settings(),
+            ShellEvent::OpenSettings => self.open_settings(),
             #[cfg(target_os = "macos")]
-            UserEvent::CheckForUpdates => self.check_updates_from_menu(),
-            #[cfg(target_os = "macos")]
-            UserEvent::DesktopMenuAction(action) => self.run_desktop_menu_action(action),
-            // 编号为所弹出菜单中的序号，按记录的菜单查找对应的命令。
-            UserEvent::MenuCommand(tag) => {
+            ShellEvent::DesktopMenuAction(action) => self.run_desktop_menu_action(action),
+            // Menu tag indexes the recorded entries of the open context menu.
+            ShellEvent::MenuCommand(tag) => {
                 let command = self.overlays.context_menu.as_ref().and_then(|menu| {
                     input::context_menu::MenuEntry::command_at(&menu.entries, tag)
                 });
@@ -779,54 +553,6 @@ impl App {
                     self.run_menu_command(command);
                 }
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::RecoveryScanned(result) => self.preview_recovery(*result),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ConfirmRecoveryCleanup(plan) => self.clean_recovery(plan),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::RecoveryCleaned(report) => self.finish_recovery(report),
-            UserEvent::ConfirmUpdateChannel(channel) => self.apply_update_channel(channel),
-            UserEvent::ManualUpdatePrompt(version) => {
-                self.show_action_confirm(
-                    &t!("settings-update-manual-rollback-title", version = version),
-                    t!("settings-update-manual-rollback-detail"),
-                    t!("settings-update-manual-rollback-btn"),
-                    |ok| ok.then_some(UserEvent::OpenUpdateReleases),
-                );
-            }
-            UserEvent::OpenUpdateReleases => {
-                if let Err(e) = crate::system::open_url(crate::release_notes::RELEASES) {
-                    self.flash(t!(
-                        "preview-markdown-link-open-failed",
-                        error = e.to_string()
-                    ));
-                }
-            }
-            #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-            UserEvent::ConfirmExportPdf(pick) => self.pick(pick),
-            UserEvent::DeletePlanReady(result) => self.delete_plan_ready(result),
-            UserEvent::Delete(plan, never_ask) => {
-                self.confirm_delete(plan, never_ask);
-            }
-            UserEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
-            UserEvent::DropFileChoice(path, insert_link, remember) => {
-                self.finish_drop_file_choice(&path, insert_link, remember);
-            }
-            UserEvent::StdinRead => self.poll_stdin(),
-            UserEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::SyncDone(outcome) => self.finish_sync_workspace(*outcome),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::FontTransfer(_) => {}
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ImportDone(outcome) => self.finish_import_done(*outcome),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::ExportDone(outcome) => self.finish_export_done(*outcome),
-            #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::PrintDone(outcome) => self.finish_print_done(*outcome),
-            UserEvent::TrashDone(outcome) => self.finish_delete_entries(*outcome),
-            UserEvent::ImageReady => self.poll_images(),
-            UserEvent::Terminal => self.poll_terminal(),
         }
     }
 
@@ -1190,4 +916,141 @@ impl App {
 /// 将 `at` 并入下一次唤醒的时间，取两者中较早的一个；`at` 为 `None` 时不变。
 fn earliest(wake: &mut Option<Instant>, at: Option<Instant>) {
     *wake = (*wake).into_iter().chain(at).min();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl App {
+    fn missing_configured_fonts(&self, terminal: &[plinth_render::FontSpec]) -> Vec<String> {
+        [
+            ("ui.latinFont", &self.config.ui_latin_font, true),
+            ("ui.cjkFont", &self.config.ui_cjk_font, true),
+            ("editor.latinFont", &self.config.editor_latin_font, true),
+            ("editor.cjkFont", &self.config.editor_cjk_font, true),
+            ("markdown.latinFont", &self.config.markdown_latin_font, true),
+            ("markdown.cjkFont", &self.config.markdown_cjk_font, true),
+            ("editor.font", &self.config.editor_font, true),
+            ("ui.font", &self.config.ui_font, true),
+            ("markdown.bodyFont", &self.config.markdown_body_font, true),
+            (
+                "markdown.headingFont",
+                &self.config.markdown_heading_font,
+                true,
+            ),
+            (
+                "terminal.font",
+                &self.config.terminal_font,
+                !terminal.is_empty(),
+            ),
+        ]
+        .into_iter()
+        .filter(|&(_, _, own)| own)
+        .filter_map(|(key, value, _)| {
+            let (_, name, _) = unusable_font(value)?;
+            Some(plinth_i18n::t!(
+                "workspace-font-missing-item",
+                key = key,
+                name = name
+            ))
+        })
+        .collect()
+    }
+
+    fn finish_resumed_window(
+        &mut self,
+        #[cfg_attr(
+            not(target_os = "macos"),
+            allow(unused_variables, reason = "only used on macOS silent bench exit")
+        )]
+        event_loop: &ActiveEventLoop,
+        window: Arc<Window>,
+        settings: bool,
+        missing: Vec<String>,
+        #[cfg(target_os = "macos")] bench_display: Option<(
+            winit::monitor::MonitorHandle,
+            winit::dpi::LogicalPosition<f64>,
+        )>,
+    ) {
+        self.sync_zoom();
+        self.place_traffic_lights();
+        if !settings {
+            // 在窗口显示后询问：提示框依附于窗口。
+            #[cfg(target_os = "macos")]
+            if let Some(proxy) = &self.link.proxy {
+                let _ = proxy.send_event(UserEvent::Install(InstallEvent::Offer));
+            }
+            self.install_system_hooks();
+            // 启动时恢复的目录在事件循环创建之前打开，此时才能开始监视、恢复终端和侧栏。
+            self.watch_folder();
+            self.restore_terminal_for_window();
+            self.restore_sidebar_for_window();
+        }
+
+        if self.editor.active.is_none()
+            && self.editor.workspace.is_some()
+            && self.panels.sidebar.visible
+        {
+            self.focus = Focus::Tree;
+        }
+
+        self.announce_readonly();
+
+        if !missing.is_empty() {
+            let fonts = missing.join(plinth_i18n::t!("workspace-list-separator"));
+            let message = match crate::keymap::shortcut(crate::keymap::Action::Settings) {
+                Some(key) => {
+                    plinth_i18n::t!("workspace-font-missing-key", fonts = fonts, key = key)
+                }
+                None => plinth_i18n::t!("workspace-font-missing", fonts = fonts),
+            };
+            eprintln!("plinth: {message}");
+            self.notify(NoticeKind::Warning, message);
+        }
+
+        self.relayout();
+        // 快速搜索可在设置窗口创建前指定选项。用实际字体和窗口高度重新定位后再绘制首帧。
+        if settings && self.settings.keyboard {
+            self.settings_scroll_setting_into_view(self.settings.selected);
+        }
+        self.ensure_caret_visible();
+
+        // 先在尚未显示的窗口上绘制第一帧，再显示窗口，避免出现一帧白屏。
+        self.redraw();
+        #[cfg(windows)]
+        self.sync_window_input();
+
+        #[cfg(target_os = "macos")]
+        if let Some((display, position)) = bench_display {
+            // 测量时窗口显示但不抢占焦点（窗口已设为透明）。
+            crate::macos::show_without_focus(&window);
+            crate::bench::display::align(&window, &display, position);
+            if !crate::bench::display::report(&window, &display) {
+                println!("PLINTH bench_display=misplaced");
+                event_loop.exit();
+                return;
+            }
+        } else {
+            window.set_visible(true);
+        }
+        #[cfg(not(target_os = "macos"))]
+        window.set_visible(true);
+        if std::mem::take(&mut self.opening.fullscreen) {
+            self.enter_fullscreen();
+        }
+
+        // 显示链接绑定窗口所在的屏幕，因此在窗口显示之后才创建。
+        #[cfg(target_os = "macos")]
+        self.refresh_display_link();
+        #[cfg(windows)]
+        {
+            let redraw = window.clone();
+            self.frame.display_link = crate::windows::DisplayLink::new(
+                super::window::frame_interval(&window),
+                move || {
+                    redraw.request_redraw();
+                },
+            );
+        }
+
+        window.request_redraw();
+    }
 }

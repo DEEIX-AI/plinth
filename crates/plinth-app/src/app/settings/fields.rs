@@ -73,7 +73,9 @@ impl App {
                 .filter(|v| !v.is_empty())
                 .map(|v| v.join(", ")),
             #[cfg(not(target_arch = "wasm32"))]
-            Setting::ExportPandocPath => self.config.export_pandoc_path.clone(),
+            Setting::Desktop(crate::layout::DesktopSetting::ExportPandocPath) => {
+                self.config.export_pandoc_path.clone()
+            }
             _ => self.font_setting(setting).clone(),
         };
         let mut field = TextField::default();
@@ -278,7 +280,7 @@ impl App {
                 self.save_config();
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Setting::ExportPandocPath => {
+            Setting::Desktop(crate::layout::DesktopSetting::ExportPandocPath) => {
                 self.config.export_pandoc_path = value;
                 self.finish_setting_edit();
                 self.save_config();

@@ -11,7 +11,7 @@ use plinth_theme::{
     format_color, parse_color_literal,
 };
 
-use crate::field::TextField;
+use crate::field::{Direction, TextField};
 use crate::layout::Setting;
 
 /// 主题工作室顶部分页标签。
@@ -277,7 +277,7 @@ impl ThemeStudioState {
         let toml = draft.to_toml();
         let baseline = draft.clone();
         let mut source_editor = TextField::with_text(&toml, true);
-        source_editor.move_to_edge(false, false);
+        source_editor.move_to_edge(Direction::Backward, false);
         Self {
             draft,
             baseline,
@@ -330,11 +330,11 @@ impl ThemeStudioState {
     /// 刷新 `theme.toml` 编辑器文本并将光标归位到文档开头，避免自动全选或滚到底部。
     pub fn set_source_toml(&mut self, toml: &str) {
         if self.source_editor.text() == toml {
-            self.source_editor.move_to_edge(false, false);
+            self.source_editor.move_to_edge(Direction::Backward, false);
             return;
         }
         let mut editor = TextField::with_text(toml, true);
-        editor.move_to_edge(false, false);
+        editor.move_to_edge(Direction::Backward, false);
         self.source_editor = editor;
     }
 

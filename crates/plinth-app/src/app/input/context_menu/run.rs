@@ -6,347 +6,146 @@ use plinth_i18n::t;
 use super::*;
 
 impl App {
-    /// 处理菜单中选中的命令 `command`：作用于弹出菜单时记录的目标。
-    pub(in crate::app) fn run_menu_command(&mut self, command: MenuCommand) {
-        let Some(menu) = self.overlays.context_menu.take() else {
-            return;
-        };
-        // 弹出菜单的按钮在菜单关掉以后放开。
-        self.overlays.menu_button = None;
+    fn run_markdown_menu_command(&mut self, command: MenuCommand) {
+        match command {
+            MenuCommand::SpellReplace(i) => {
+                if let Some(spell) = self.preview.markdown.menu_spell.take()
+                    && let Some(word) = spell.suggestions.get(i)
+                {
+                    self.replace_misspelled_word(spell.range, word);
+                }
+            }
+            MenuCommand::SpellAddToDictionary => {
+                if let Some(spell) = self.preview.markdown.menu_spell.take() {
+                    self.add_spell_dictionary_word(&spell.word);
+                }
+            }
+            MenuCommand::Cut => self.copy(true),
+            MenuCommand::Copy => self.copy(false),
+            MenuCommand::Paste => self.paste(),
+            MenuCommand::SelectAll if self.markdown_live() => {
+                if !self.live_select_all() {
+                    self.run(plinth_editor::Command::SelectAll);
+                }
+            }
+            MenuCommand::SelectAll => self.markdown_select_all(),
+            MenuCommand::TextWidth(width) => self.set_markdown_text_width(width),
+            MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
+            MenuCommand::ContentWidth(Some(i)) => {
+                if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
+                    self.set_markdown_content_width(Some(v));
+                }
+            }
+            MenuCommand::ContentWidthFull => self.set_markdown_content_width_full(),
+            MenuCommand::MarkdownLineNumbers => {
+                self.settings_toggle(crate::layout::Setting::MarkdownLineNumbers);
+            }
+            MenuCommand::MarkdownCodeLineNumbers => {
+                self.settings_toggle(crate::layout::Setting::MarkdownCodeLineNumbers);
+            }
+            MenuCommand::Table(op) => {
+                self.live_table_tool(op);
+            }
+            MenuCommand::ImageWidth(percent) => self.resize_image_to(percent),
+            MenuCommand::PastePlain => self.paste_plain(),
+            MenuCommand::PropertyType(_) => {
+                if let Some(doc) = self.editor.active() {
+                    self.run_property_menu(doc.id, doc.revision, None, command);
+                }
+            }
+            MenuCommand::PropertyAddKind(kind) => self.start_add_property_kind(kind),
+            MenuCommand::PropertyImportYaml => self.paste_property_yaml(),
+            MenuCommand::CopyMarkdown => {
+                self.copy_note_selection(true);
+            }
+            MenuCommand::CopyRichText => self.copy_as_rich_text(),
+            MenuCommand::CopyPlainText => self.copy_as_plain_text(),
+            MenuCommand::CopyHtml => self.copy_as_html(),
+            MenuCommand::CopyLinkText | MenuCommand::CopyLinkAddress => {
+                if let Some((target, label)) = self.preview.markdown.menu_link.take() {
+                    let text = if command == MenuCommand::CopyLinkText {
+                        label
+                    } else {
+                        target
+                            .strip_prefix(plinth_preview::note_links::WIKI_TARGET)
+                            .unwrap_or(&target)
+                            .to_owned()
+                    };
+                    if !text.is_empty() {
+                        self.set_clipboard(text, false);
+                    }
+                }
+            }
+            MenuCommand::CopyImagePixels => {
+                if let Some(path) = self.preview.markdown.menu_picture.take() {
+                    self.copy_image_pixels(path);
+                }
+            }
+            MenuCommand::OpenImage => {
+                if let Some(path) = self.preview.markdown.menu_picture.take() {
+                    self.open_path(&path);
+                }
+            }
+            MenuCommand::RevealInTree => {
+                if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
+                    self.show_files();
+                    self.reveal_path(&path);
+                }
+            }
+            _ => {}
+        }
+    }
 
-        // 菜单中灰显的项本来点不到，这里再校验一次（例如菜单打开期间按了它的快捷键）。
-        if !MenuEntry::offers(&menu.entries, command) {
-            return;
-        }
-
-        #[cfg(not(target_arch = "wasm32"))]
-        if let MenuCommand::MoreExtensions(view) = command {
-            self.open_catalog_category(view);
-            return;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if let MenuCommand::Plugin(i) = command {
-            self.invoke_plugin_menu(i, &menu.target);
-            return;
-        }
-        if let MenuCommand::ApplyUpdate(update) = command {
-            self.activate_window_update(update);
-            return;
-        }
-        match menu.target {
-            MenuTarget::AppMenu => match command {
-                MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
-                MenuCommand::CheckForUpdates => self.check_updates_from_menu(),
-                MenuCommand::OpenLink(_, url) => {
-                    if let Err(error) = crate::system::open_url(url) {
-                        self.flash(error.to_string());
-                    }
-                }
-                MenuCommand::ToggleFullscreen => self.toggle_fullscreen(),
-                _ => {}
-            },
-            MenuTarget::DocumentMore => match command {
-                MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
-                MenuCommand::LayoutPreset(preset) => self.apply_layout_preset(preset),
-                MenuCommand::TextWidth(width) => self.set_markdown_text_width(width),
-                MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
-                MenuCommand::ContentWidth(Some(i)) => {
-                    if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
-                        self.set_markdown_content_width(Some(v));
-                    }
-                }
-                MenuCommand::ContentWidthFull => self.set_markdown_content_width_full(),
-                MenuCommand::OpenInStandaloneWindow => {
-                    if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
-                        self.link
-                            .shared
-                            .request(crate::plinth::Request::OpenStandaloneFile(path));
-                    }
-                }
-                MenuCommand::CopyPath => {
-                    if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
-                        self.copy_path(&path, false);
-                    }
-                }
-                MenuCommand::PropertyType(_) => {
-                    if let Some(doc) = self.editor.active() {
-                        self.run_property_menu(doc.id, doc.revision, None, command);
-                    }
-                }
-                MenuCommand::PropertyAddKind(kind) => self.start_add_property_kind(kind),
-                MenuCommand::PropertyImportYaml => self.paste_property_yaml(),
-                _ => {}
-            },
-            MenuTarget::Tree(path) => self.run_tree_command(command, path),
-            MenuTarget::Picture(path) => match command {
-                MenuCommand::CopyImagePixels => self.copy_image_pixels(path),
-                MenuCommand::Reveal => self.reveal_in_file_manager(&path),
-                MenuCommand::OpenDefaultApp => {
-                    if let Err(error) = crate::system::open_with_default_app(&path) {
-                        self.notify(
-                            NoticeKind::Error,
-                            t!(
-                                "workspace-open-default-app-failed",
-                                error = error.to_string()
-                            ),
-                        );
-                    }
-                }
-                _ => {}
-            },
-            MenuTarget::NotebookWorkspaces { roots } => match command {
-                MenuCommand::AddNotebookWorkspace => self.pick(Pick::OpenFolder),
-                MenuCommand::NewManagedWorkspace => self.create_managed_workspace(),
-                MenuCommand::ManageWorkspaces => {
-                    self.open_settings_page(Some(crate::layout::SettingsPage::Workspaces));
-                }
-                MenuCommand::SwitchNotebookWorkspace(i) => {
-                    if let Some(path) = roots.get(i) {
-                        if self.editor.root() == Some(path.as_path()) {
-                            self.return_to_new_tab();
-                        } else if plinth_backend::fs::is_dir(path) {
-                            self.switch_folder(path);
-                        } else {
-                            self.flash(t!(
-                                "workspace-folder-missing",
-                                path = path.display().to_string()
-                            ));
-                        }
-                    }
-                }
-                MenuCommand::Reveal if self.sidebar_root().is_some() => {
-                    self.run_tree_command(command, None);
-                }
-                _ => {}
-            },
-            MenuTarget::NotebookWorkspaceItem(path) => match command {
-                MenuCommand::WorkspacePinToggle => {
-                    self.update_state(|state| {
-                        state.toggle_pinned_folder(&path);
+    fn run_table_handle_command(
+        &mut self,
+        version: crate::app::preview::markdown::MarkdownVersion,
+        block: usize,
+        range: std::ops::Range<usize>,
+        kind: TableMenuKind,
+        command: MenuCommand,
+    ) {
+        if let MenuCommand::Table(op) = command
+            && self.markdown_version_matches(Some(version))
+        {
+            if op == "source-table" {
+                use crate::app::hits::{SourceButtonHit, SourceButtonKind};
+                if matches!(kind, TableMenuKind::Table)
+                    && self.markdown_live()
+                    && !self.markdown_hide_syntax()
+                    && let Some(target) = self
+                        .hits
+                        .markdown_source_targets
+                        .iter()
+                        .find(|t| {
+                            t.version == Some(version)
+                                && t.kind == plinth_typeset::SourceBlockKind::Table
+                                && !t.drawer_open
+                                && t.block == block
+                                && t.range == range
+                        })
+                        .cloned()
+                {
+                    self.run_source_button(SourceButtonHit {
+                        rect: target.rect,
+                        button: SourceButtonKind::ToggleSource,
+                        target,
                     });
                 }
-                MenuCommand::OpenInNewWindow => {
-                    if plinth_backend::fs::is_dir(&path) {
-                        self.open_in_new_window(&path);
-                    } else {
-                        self.flash(t!(
-                            "workspace-folder-missing",
-                            path = path.display().to_string()
-                        ));
-                    }
-                }
-                MenuCommand::Reveal => self.reveal_in_file_manager(&path),
-                MenuCommand::CopyPath => self.copy_path(&path, false),
-                MenuCommand::WorkspaceHideFromList
-                    if self.editor.root() != Some(path.as_path()) =>
-                {
-                    let name = self
-                        .workspaces
-                        .find_by_path(&path)
-                        .map(|w| w.name.clone())
-                        .unwrap_or_else(|| plinth_editor::display_name(&path).into_owned());
-                    if self.workspaces.remove_by_path(&path) {
-                        self.save_workspaces();
-                    }
-                    self.update_state(|state| {
-                        state.remove_sync_folder(&path);
-                        state.notebook_workspaces.retain(|p| p != &path);
-                    });
-                    self.flash(t!("workspace-hidden-toast", name = name));
-                }
-                _ => {}
-            },
-            MenuTarget::Tab(id) => self.run_tab_command(command, id),
-            MenuTarget::SearchResult(path, m, version, replacement) => {
-                let global = &self.panels.global;
-                if matches!(command, MenuCommand::ReplaceResult(_))
-                    && (global.engine.version() != version || global.replace.text() != replacement)
-                {
-                    self.flash(t!("workspace-replace-all-changed"));
-                    return;
-                }
-                self.run_search_result_command(command, path, m);
-            }
-            MenuTarget::Editor(id) => self.run_editor_command(command, id),
-            MenuTarget::Markdown => match command {
-                MenuCommand::SpellReplace(i) => {
-                    if let Some(spell) = self.preview.markdown.menu_spell.take()
-                        && let Some(word) = spell.suggestions.get(i)
-                    {
-                        self.replace_misspelled_word(spell.range, word);
-                    }
-                }
-                MenuCommand::SpellAddToDictionary => {
-                    if let Some(spell) = self.preview.markdown.menu_spell.take() {
-                        self.add_spell_dictionary_word(&spell.word);
-                    }
-                }
-                MenuCommand::Cut => self.copy(true),
-                MenuCommand::Copy => self.copy(false),
-                MenuCommand::Paste => self.paste(),
-                MenuCommand::SelectAll if self.markdown_live() => {
-                    if !self.live_select_all() {
-                        self.run(plinth_editor::Command::SelectAll);
-                    }
-                }
-                MenuCommand::SelectAll => self.markdown_select_all(),
-                MenuCommand::TextWidth(width) => self.set_markdown_text_width(width),
-                MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
-                MenuCommand::ContentWidth(Some(i)) => {
-                    if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
-                        self.set_markdown_content_width(Some(v));
-                    }
-                }
-                MenuCommand::ContentWidthFull => self.set_markdown_content_width_full(),
-                MenuCommand::MarkdownLineNumbers => {
-                    self.settings_toggle(crate::layout::Setting::MarkdownLineNumbers);
-                }
-                MenuCommand::MarkdownCodeLineNumbers => {
-                    self.settings_toggle(crate::layout::Setting::MarkdownCodeLineNumbers);
-                }
-                MenuCommand::Table(op) => {
-                    self.live_table_tool(op);
-                }
-                MenuCommand::ImageWidth(percent) => self.resize_image_to(percent),
-                MenuCommand::PastePlain => self.paste_plain(),
-                MenuCommand::PropertyType(_) => {
-                    if let Some(doc) = self.editor.active() {
-                        self.run_property_menu(doc.id, doc.revision, None, command);
-                    }
-                }
-                MenuCommand::PropertyAddKind(kind) => self.start_add_property_kind(kind),
-                MenuCommand::PropertyImportYaml => self.paste_property_yaml(),
-                MenuCommand::CopyMarkdown => {
-                    self.copy_note_selection(true);
-                }
-                MenuCommand::CopyRichText => self.copy_as_rich_text(),
-                MenuCommand::CopyPlainText => self.copy_as_plain_text(),
-                MenuCommand::CopyHtml => self.copy_as_html(),
-                MenuCommand::CopyLinkText | MenuCommand::CopyLinkAddress => {
-                    if let Some((target, label)) = self.preview.markdown.menu_link.take() {
-                        let text = if command == MenuCommand::CopyLinkText {
-                            label
-                        } else {
-                            target
-                                .strip_prefix(plinth_preview::note_links::WIKI_TARGET)
-                                .unwrap_or(&target)
-                                .to_owned()
-                        };
-                        if !text.is_empty() {
-                            self.set_clipboard(text, false);
-                        }
-                    }
-                }
-                MenuCommand::CopyImagePixels => {
-                    if let Some(path) = self.preview.markdown.menu_picture.take() {
-                        self.copy_image_pixels(path);
-                    }
-                }
-                MenuCommand::OpenImage => {
-                    if let Some(path) = self.preview.markdown.menu_picture.take() {
-                        self.open_path(&path);
-                    }
-                }
-                MenuCommand::RevealInTree => {
-                    if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
-                        self.show_files();
-                        self.reveal_path(&path);
-                    }
-                }
-                _ => {}
-            },
-            MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
-            MenuTarget::CalloutKind {
-                doc,
-                revision,
-                start_char,
-                current,
-            } => {
-                if let MenuCommand::CalloutKind(alert) = command {
-                    self.apply_callout_kind_menu(doc, revision, start_char, current, alert);
-                }
-            }
-            MenuTarget::TableHandle {
-                version,
-                block,
-                range,
-                kind,
-            } => {
-                if let MenuCommand::Table(op) = command
-                    && self.markdown_version_matches(Some(version))
-                {
-                    if op == "source-table" {
-                        use crate::app::hits::{SourceButtonHit, SourceButtonKind};
-                        if matches!(kind, TableMenuKind::Table)
-                            && self.markdown_live()
-                            && !self.markdown_hide_syntax()
-                            && let Some(target) = self
-                                .hits
-                                .markdown_source_targets
-                                .iter()
-                                .find(|t| {
-                                    t.version == Some(version)
-                                        && t.kind == plinth_typeset::SourceBlockKind::Table
-                                        && !t.drawer_open
-                                        && t.block == block
-                                        && t.range == range
-                                })
-                                .cloned()
-                        {
-                            self.run_source_button(SourceButtonHit {
-                                rect: target.rect,
-                                button: SourceButtonKind::ToggleSource,
-                                target,
-                            });
-                        }
-                    } else if op == "reset-widths" {
-                        self.reset_table_col_widths(block);
-                    } else {
-                        let (row, col) = match kind {
-                            TableMenuKind::Table => (0, 0),
-                            TableMenuKind::Row { row, .. } => (row, 0),
-                            TableMenuKind::Column { col, .. } => (0, col),
-                        };
-                        self.run_table_handle_op(range, row, col, op);
-                    }
-                }
-            }
-            MenuTarget::Terminal(block) => self.run_terminal_command(command, block),
-            MenuTarget::TerminalTab(id) => {
-                let Some(index) = self.terminal.tabs.iter().position(|t| t.id == id) else {
-                    return;
+            } else if op == "reset-widths" {
+                self.reset_table_col_widths(block);
+            } else {
+                let (row, col) = match kind {
+                    TableMenuKind::Table => (0, 0),
+                    TableMenuKind::Row { row, .. } => (row, 0),
+                    TableMenuKind::Column { col, .. } => (0, col),
                 };
-                match command {
-                    MenuCommand::RenameTerminal => self.open_terminal_rename(index),
-                    MenuCommand::SplitTerminal => {
-                        self.activate_terminal_tab(index);
-                        self.split_terminal();
-                    }
-                    MenuCommand::CloseTerminal => self.close_terminal_tab(index),
-                    MenuCommand::CloseOtherTerminals => self.close_other_terminal_tabs(id),
-                    _ => {}
-                }
+                self.run_table_handle_op(range, row, col, op);
             }
-            // 和快捷键走同一条路：光标在右侧时由右侧的文档执行，只读的一侧有选区时复制这一侧。
-            MenuTarget::Diff(id, _) => {
-                if self.editor.active().map(|d| d.id) == Some(id)
-                    && let Some(action) = command.action()
-                {
-                    self.run_action(action);
-                }
-            }
-            MenuTarget::Project => match command {
-                MenuCommand::OpenRecent(i) => self.run_start_action(StartAction::Recent(i)),
-                MenuCommand::OpenRecentInNewWindow(i) => self.open_recent_in_new_window(i),
-                MenuCommand::NewWindow => self.new_window(None),
-                MenuCommand::OpenFolder => self.pick(Pick::OpenFolder),
-                MenuCommand::AddFolder => self.ask_add_folder(),
-                MenuCommand::RenameGroup => self.ask_rename_group(),
-                MenuCommand::OpenGroup(i) => self.open_group(i),
-                MenuCommand::GroupFolder(i, j) => self.open_group_folder(i, j),
-                MenuCommand::CloseFolder => self.close_folder(),
-                _ => {}
-            },
+        }
+    }
+
+    fn run_settings_menu_command(&mut self, target: MenuTarget, command: MenuCommand) -> bool {
+        match target {
             MenuTarget::StartupBehavior => {
                 if let MenuCommand::StartupBehavior(i) = command
                     && let Some(&choice) = plinth_config::StartupBehavior::ALL.get(i)
@@ -363,8 +162,10 @@ impl App {
                     }
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                MenuCommand::DefaultFileLocationChoose => {
-                    self.pick(crate::app::Pick::DefaultFileLocation);
+                MenuCommand::Desktop(DesktopMenuCommand::DefaultFileLocationChoose) => {
+                    self.pick(crate::app::Pick::Desktop(
+                        crate::app::DesktopPick::DefaultFileLocation,
+                    ));
                 }
                 _ => {}
             },
@@ -391,18 +192,14 @@ impl App {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::FontTags(family, _) => match command {
-                MenuCommand::FontTag(tag, checked) => {
-                    self.font_edit_tags(&family, Some((tag, !checked)))
-                }
-                MenuCommand::ResetFontTags => self.font_edit_tags(&family, None),
-                _ => {}
-            },
+            MenuTarget::Desktop(desktop) => self.run_desktop_target_command(desktop, command),
             MenuTarget::SettingsLanguage => match command {
                 MenuCommand::SettingsLanguage(choice) => self.set_settings_language(choice),
                 MenuCommand::SettingsExternalLocale(i) => self.set_external_locale(i),
                 #[cfg(not(target_arch = "wasm32"))]
-                MenuCommand::InstallCatalogLanguage(i) => self.install_catalog_language(i),
+                MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(i)) => {
+                    self.install_catalog_language(i)
+                }
                 _ => {}
             },
             MenuTarget::OpenFolderMode => {
@@ -479,30 +276,8 @@ impl App {
                     self.set_option_as_meta(choice);
                 }
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::CustomTheme(index) => match command {
-                MenuCommand::RevealTheme => self.reveal_custom_theme(index),
-                MenuCommand::RemoveTheme => self.confirm_remove_theme(index),
-                _ => {}
-            },
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::ExtensionsPage => match command {
-                MenuCommand::ExtensionPageRefresh => {
-                    self.manage_plugin(crate::layout::PluginAction::Refresh);
-                }
-                MenuCommand::ExtensionPageReload => self.reload_extensions(),
-                MenuCommand::ExtensionPageOpenDir => self.open_extensions_dir(),
-                MenuCommand::ExtensionPageDisable => self.set_experimental_extensions(false),
-                _ => {}
-            },
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::ExtensionItem(_) => {
-                if let MenuCommand::ExtensionItemAction(action) = command {
-                    self.manage_plugin(action);
-                }
-            }
             MenuTarget::LightTheme | MenuTarget::DarkTheme => {
-                let dark = matches!(menu.target, MenuTarget::DarkTheme);
+                let dark = matches!(target, MenuTarget::DarkTheme);
                 match command {
                     MenuCommand::ThemeBuiltin(i) => self.select_builtin_theme(dark, i),
                     MenuCommand::ThemeCustom(index) => self.select_custom_theme(dark, index),
@@ -629,6 +404,269 @@ impl App {
                 MenuCommand::ShortcutReset => self.reset_shortcuts(action),
                 _ => {}
             },
+            _ => return false,
+        }
+        true
+    }
+
+    fn run_tree_tools_menu_command(&mut self, command: MenuCommand) {
+        match command {
+            MenuCommand::NotebookOutline => self.show_outline(),
+            MenuCommand::NotebookShowHidden => {
+                self.settings_toggle(crate::layout::Setting::ShowHiddenFiles);
+            }
+            MenuCommand::NotebookNameOrder(_)
+            | MenuCommand::TreeModifiedOrder
+            | MenuCommand::TreeCreatedOrder => {
+                match command {
+                    MenuCommand::NotebookNameOrder(reverse) => {
+                        self.panels.sidebar.reverse_name_order = reverse;
+                        self.panels.sidebar.sort_by_modified = false;
+                        self.panels.sidebar.sort_by_created = false;
+                        self.panels.sidebar.manual_sort = false;
+                    }
+                    MenuCommand::TreeModifiedOrder => {
+                        self.panels.sidebar.sort_by_modified = true;
+                        self.panels.sidebar.sort_by_created = false;
+                        self.panels.sidebar.manual_sort = false;
+                        self.panels.sidebar.file_mode =
+                            crate::app::workspace::SidebarFileMode::Tree;
+                    }
+                    _ => {
+                        self.panels.sidebar.sort_by_created = true;
+                        self.panels.sidebar.sort_by_modified = false;
+                        self.panels.sidebar.manual_sort = false;
+                        self.panels.sidebar.file_mode =
+                            crate::app::workspace::SidebarFileMode::Tree;
+                    }
+                }
+                self.refresh_sidebar_entries();
+            }
+            _ => {
+                if let Some(tool) = tree_tool_of(command) {
+                    self.run_tree_tool(tool);
+                }
+            }
+        }
+    }
+
+    /// 处理菜单中选中的命令 `command`：作用于弹出菜单时记录的目标。
+    pub(in crate::app) fn run_menu_command(&mut self, command: MenuCommand) {
+        let Some(menu) = self.overlays.context_menu.take() else {
+            return;
+        };
+        // 弹出菜单的按钮在菜单关掉以后放开。
+        self.overlays.menu_button = None;
+
+        // 菜单中灰显的项本来点不到，这里再校验一次（例如菜单打开期间按了它的快捷键）。
+        if !MenuEntry::offers(&menu.entries, command) {
+            return;
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if let MenuCommand::Desktop(DesktopMenuCommand::MoreExtensions(view)) = command {
+            self.open_catalog_category(view);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let MenuCommand::Desktop(DesktopMenuCommand::Plugin(i)) = command {
+            self.invoke_plugin_menu(i, &menu.target);
+            return;
+        }
+        if let MenuCommand::ApplyUpdate(update) = command {
+            self.activate_window_update(update);
+            return;
+        }
+        match menu.target {
+            MenuTarget::AppMenu => match command {
+                MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
+                MenuCommand::CheckForUpdates => self.check_updates_from_menu(),
+                MenuCommand::OpenLink(_, url) => {
+                    if let Err(error) = crate::system::open_url(url) {
+                        self.flash(error.to_string());
+                    }
+                }
+                MenuCommand::ToggleFullscreen => self.toggle_fullscreen(),
+                _ => {}
+            },
+            MenuTarget::DocumentMore => match command {
+                MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
+                MenuCommand::LayoutPreset(preset) => self.apply_layout_preset(preset),
+                MenuCommand::TextWidth(width) => self.set_markdown_text_width(width),
+                MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
+                MenuCommand::ContentWidth(Some(i)) => {
+                    if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
+                        self.set_markdown_content_width(Some(v));
+                    }
+                }
+                MenuCommand::ContentWidthFull => self.set_markdown_content_width_full(),
+                MenuCommand::OpenInStandaloneWindow => {
+                    if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
+                        self.link
+                            .shared
+                            .request(crate::plinth::Request::OpenStandaloneFile(path));
+                    }
+                }
+                MenuCommand::CopyPath => {
+                    if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
+                        self.copy_path(&path, false);
+                    }
+                }
+                MenuCommand::PropertyType(_) => {
+                    if let Some(doc) = self.editor.active() {
+                        self.run_property_menu(doc.id, doc.revision, None, command);
+                    }
+                }
+                MenuCommand::PropertyAddKind(kind) => self.start_add_property_kind(kind),
+                MenuCommand::PropertyImportYaml => self.paste_property_yaml(),
+                _ => {}
+            },
+            MenuTarget::Tree(path) => self.run_tree_command(command, path),
+            MenuTarget::Picture(path) => match command {
+                MenuCommand::CopyImagePixels => self.copy_image_pixels(path),
+                MenuCommand::Reveal => self.reveal_in_file_manager(&path),
+                MenuCommand::OpenDefaultApp => {
+                    if let Err(error) = crate::system::open_with_default_app(&path) {
+                        self.notify(
+                            NoticeKind::Error,
+                            t!(
+                                "workspace-open-default-app-failed",
+                                error = error.to_string()
+                            ),
+                        );
+                    }
+                }
+                _ => {}
+            },
+            MenuTarget::NotebookWorkspaces { roots } => match command {
+                MenuCommand::AddNotebookWorkspace => self.pick(Pick::OpenFolder),
+                MenuCommand::NewManagedWorkspace => self.create_managed_workspace(),
+                MenuCommand::ManageWorkspaces => {
+                    self.open_settings_page(Some(crate::layout::SettingsPage::Workspaces));
+                }
+                MenuCommand::SwitchNotebookWorkspace(i) => {
+                    if let Some(path) = roots.get(i) {
+                        if self.editor.root() == Some(path.as_path()) {
+                            self.return_to_new_tab();
+                        } else if plinth_backend::fs::is_dir(path) {
+                            self.switch_folder(path);
+                        } else {
+                            self.flash(t!(
+                                "workspace-folder-missing",
+                                path = path.display().to_string()
+                            ));
+                        }
+                    }
+                }
+                MenuCommand::Reveal if self.sidebar_root().is_some() => {
+                    self.run_tree_command(command, None);
+                }
+                _ => {}
+            },
+            MenuTarget::NotebookWorkspaceItem(path) => match command {
+                MenuCommand::WorkspacePinToggle => {
+                    self.update_state(|state| {
+                        state.toggle_pinned_folder(&path);
+                    });
+                }
+                MenuCommand::OpenInNewWindow => {
+                    if plinth_backend::fs::is_dir(&path) {
+                        self.open_in_new_window(&path);
+                    } else {
+                        self.flash(t!(
+                            "workspace-folder-missing",
+                            path = path.display().to_string()
+                        ));
+                    }
+                }
+                MenuCommand::Reveal => self.reveal_in_file_manager(&path),
+                MenuCommand::CopyPath => self.copy_path(&path, false),
+                MenuCommand::WorkspaceHideFromList
+                    if self.editor.root() != Some(path.as_path()) =>
+                {
+                    let name = self
+                        .registries
+                        .workspaces
+                        .find_by_path(&path)
+                        .map(|w| w.name.clone())
+                        .unwrap_or_else(|| plinth_editor::display_name(&path).into_owned());
+                    if self.registries.workspaces.remove_by_path(&path) {
+                        self.save_workspaces();
+                    }
+                    self.update_state(|state| {
+                        state.remove_sync_folder(&path);
+                        state.notebook_workspaces.retain(|p| p != &path);
+                    });
+                    self.flash(t!("workspace-hidden-toast", name = name));
+                }
+                _ => {}
+            },
+            MenuTarget::Tab(id) => self.run_tab_command(command, id),
+            MenuTarget::SearchResult(path, m, version, replacement) => {
+                let global = &self.panels.global;
+                if matches!(command, MenuCommand::ReplaceResult(_))
+                    && (global.engine.version() != version || global.replace.text() != replacement)
+                {
+                    self.flash(t!("workspace-replace-all-changed"));
+                    return;
+                }
+                self.run_search_result_command(command, path, m);
+            }
+            MenuTarget::Editor(id) => self.run_editor_command(command, id),
+            MenuTarget::Markdown => self.run_markdown_menu_command(command),
+            MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
+            MenuTarget::CalloutKind {
+                doc,
+                revision,
+                start_char,
+                current,
+            } => {
+                if let MenuCommand::CalloutKind(alert) = command {
+                    self.apply_callout_kind_menu(doc, revision, start_char, current, alert);
+                }
+            }
+            MenuTarget::TableHandle {
+                version,
+                block,
+                range,
+                kind,
+            } => self.run_table_handle_command(version, block, range, kind, command),
+            MenuTarget::Terminal(block) => self.run_terminal_command(command, block),
+            MenuTarget::TerminalTab(id) => {
+                let Some(index) = self.terminal.tabs.iter().position(|t| t.id == id) else {
+                    return;
+                };
+                match command {
+                    MenuCommand::RenameTerminal => self.open_terminal_rename(index),
+                    MenuCommand::SplitTerminal => {
+                        self.activate_terminal_tab(index);
+                        self.split_terminal();
+                    }
+                    MenuCommand::CloseTerminal => self.close_terminal_tab(index),
+                    MenuCommand::CloseOtherTerminals => self.close_other_terminal_tabs(id),
+                    _ => {}
+                }
+            }
+            // 和快捷键走同一条路：光标在右侧时由右侧的文档执行，只读的一侧有选区时复制这一侧。
+            MenuTarget::Diff(id, _) => {
+                if self.editor.active().map(|d| d.id) == Some(id)
+                    && let Some(action) = command.action()
+                {
+                    self.run_action(action);
+                }
+            }
+            MenuTarget::Project => match command {
+                MenuCommand::OpenRecent(i) => self.run_start_action(StartAction::Recent(i)),
+                MenuCommand::OpenRecentInNewWindow(i) => self.open_recent_in_new_window(i),
+                MenuCommand::NewWindow => self.new_window(None),
+                MenuCommand::OpenFolder => self.pick(Pick::OpenFolder),
+                MenuCommand::AddFolder => self.ask_add_folder(),
+                MenuCommand::RenameGroup => self.ask_rename_group(),
+                MenuCommand::OpenGroup(i) => self.open_group(i),
+                MenuCommand::GroupFolder(i, j) => self.open_group_folder(i, j),
+                MenuCommand::CloseFolder => self.close_folder(),
+                _ => {}
+            },
             MenuTarget::Indent(id)
             | MenuTarget::LineEnding(id)
             | MenuTarget::Encoding(id)
@@ -683,47 +721,13 @@ impl App {
                 MenuCommand::NewManagedWorkspace => self.create_managed_workspace(),
                 _ => {}
             },
-            MenuTarget::TreeTools => match command {
-                MenuCommand::NotebookOutline => self.show_outline(),
-                MenuCommand::NotebookShowHidden => {
-                    self.settings_toggle(crate::layout::Setting::ShowHiddenFiles);
-                }
-                MenuCommand::NotebookNameOrder(_)
-                | MenuCommand::TreeModifiedOrder
-                | MenuCommand::TreeCreatedOrder => {
-                    match command {
-                        MenuCommand::NotebookNameOrder(reverse) => {
-                            self.panels.sidebar.reverse_name_order = reverse;
-                            self.panels.sidebar.sort_by_modified = false;
-                            self.panels.sidebar.sort_by_created = false;
-                            self.panels.sidebar.manual_sort = false;
-                        }
-                        MenuCommand::TreeModifiedOrder => {
-                            self.panels.sidebar.sort_by_modified = true;
-                            self.panels.sidebar.sort_by_created = false;
-                            self.panels.sidebar.manual_sort = false;
-                            self.panels.sidebar.file_mode =
-                                crate::app::workspace::SidebarFileMode::Tree;
-                        }
-                        _ => {
-                            self.panels.sidebar.sort_by_created = true;
-                            self.panels.sidebar.sort_by_modified = false;
-                            self.panels.sidebar.manual_sort = false;
-                            self.panels.sidebar.file_mode =
-                                crate::app::workspace::SidebarFileMode::Tree;
-                        }
-                    }
-                    self.refresh_sidebar_entries();
-                }
-                _ => {
-                    if let Some(tool) = tree_tool_of(command) {
-                        self.run_tree_tool(tool);
-                    }
-                }
-            },
+            MenuTarget::TreeTools => self.run_tree_tools_menu_command(command),
             // 目录菜单没有命令，选中的文件直接打开（`PopupRow::Entry`）。
             MenuTarget::Folder => {}
             MenuTarget::Base(menu) => self.run_base_menu(menu, command),
+            target => {
+                let _ = self.run_settings_menu_command(target, command);
+            }
         }
 
         self.request_redraw();

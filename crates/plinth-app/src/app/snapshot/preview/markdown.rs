@@ -293,7 +293,7 @@ fn document_tab_and_nested_close_show_two_distinct_hover_states() {
         .unwrap()
         .with_file_name("校对清单.md");
     std::fs::write(&path, "# 校对清单\n\n- [ ] 文字\n- [ ] 图片\n").unwrap();
-    app.open_file_with(&path, false, true);
+    app.open_file_with(&path, crate::app::workspace::OpenTabOptions::NEW_TAB);
     app.pointer.cursor_inside = true;
     let sample = |app: &App, x: f32, y: f32| {
         let renderer = app.frame.renderer.as_ref().unwrap();
@@ -334,7 +334,7 @@ fn document_tab_and_nested_close_show_two_distinct_hover_states() {
 #[test]
 fn random_theme_preview_keeps_geometry_and_document_in_both_modes() {
     let mut app = theme_reading_workspace("mixer-catalog");
-    let initial = app.active_theme.meta.id.clone();
+    let initial = app.theme.active.meta.id.clone();
     for (seed, name) in [
         (4_u64, "book"),
         (1, "manual"),
@@ -363,7 +363,7 @@ fn random_theme_preview_keeps_geometry_and_document_in_both_modes() {
         for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
             app.set_theme_choice(choice);
             settle(&mut app);
-            assert_eq!(app.active_theme.meta.id, "custom.preview");
+            assert_eq!(app.theme.active.meta.id, "custom.preview");
             assert_eq!(app.palette.dark, mode == "dark");
             assert_eq!(doc_text(&app), THEME_SAMPLE);
             let current = (
@@ -376,7 +376,7 @@ fn random_theme_preview_keeps_geometry_and_document_in_both_modes() {
         }
     }
     app.reset_theme_mix();
-    assert_eq!(app.active_theme.meta.id, initial);
+    assert_eq!(app.theme.active.meta.id, initial);
 }
 
 #[test]
@@ -391,7 +391,7 @@ fn adaptive_catalog_renders_both_modes_without_changing_the_document() {
         for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
             app.apply_theme(choice);
             settle(&mut app);
-            assert_eq!(app.active_theme.meta.id, theme.meta.id);
+            assert_eq!(app.theme.active.meta.id, theme.meta.id);
             assert_eq!(app.palette.dark, mode == "dark");
             let name = theme.meta.id.trim_start_matches("plinth.");
             shoot(&mut app, &format!("{name}-{mode}"));
@@ -425,7 +425,7 @@ fn adaptive_catalog_renders_both_modes_without_changing_the_document() {
             assert_eq!(doc_text(&app), THEME_SAMPLE);
         }
         if theme.meta.id == "plinth.ignorance" {
-            app.select_theme_option(plinth_theme::ThemeOption::Colorway, 2, app.theme_rev);
+            app.select_theme_option(plinth_theme::ThemeOption::Colorway, 2, app.theme.rev);
             assert_eq!(app.config.theme_colorways["plinth.ignorance"], "book");
             for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
                 app.apply_theme(choice);
@@ -472,7 +472,7 @@ fn pastel_workspace_surfaces_follow_the_theme_without_altering_text_or_selection
     assert_eq!(app.layout.card_radius, 8.0);
     assert!(app.layout.editor.x >= card.x && app.layout.editor.right() <= card.right());
     for (index, name) in [(1, "mint"), (2, "sky"), (3, "rose")] {
-        app.select_theme_option(Colorway, index, app.theme_rev);
+        app.select_theme_option(Colorway, index, app.theme.rev);
         settle(&mut app);
         assert_eq!(app.layout.card, card);
         assert_eq!(app.preview.markdown.height, initial_height);
@@ -481,7 +481,7 @@ fn pastel_workspace_surfaces_follow_the_theme_without_altering_text_or_selection
     app.apply_theme(ThemeChoice::Dark);
     settle(&mut app);
     shoot(&mut app, "pastel-rose-dark");
-    app.select_theme_option(Colorway, 0, app.theme_rev);
+    app.select_theme_option(Colorway, 0, app.theme.rev);
     settle(&mut app);
     shoot(&mut app, "pastel-lavender-dark");
     app.set_sidebar(false);
@@ -635,7 +635,10 @@ fn sidebar_thumb_drag_and_elastic_rows_keep_distinct_hit_targets() {
     app.on_mouse_move(x, tree.y + 100.0);
     app.on_wheel_event(pixel(-480.0), TouchPhase::Started);
     let row = app.tree_row_at(tree.y + 100.0).unwrap();
-    assert_eq!(app.pointer.hover, Hover::TreeRow(row));
+    assert_eq!(
+        app.pointer.hover,
+        Hover::Sidebar(SidebarHover::TreeRow(row))
+    );
     app.cursor_left();
     app.on_wheel_event(pixel(-20.0), TouchPhase::Moved);
     assert_eq!(app.pointer.hover, Hover::None);
@@ -648,21 +651,24 @@ fn sidebar_thumb_drag_and_elastic_rows_keep_distinct_hit_targets() {
     let mid = thumb.y + thumb.h / 2.0;
     app.on_mouse_move(tree.right() - 5.0, mid);
     shoot(&mut app, "tree-hover");
-    assert_eq!(app.pointer.hover, Hover::Scrollbar(Scrollbar::Tree));
+    assert_eq!(
+        app.pointer.hover,
+        Hover::Editor(EditorHover::Scrollbar(Scrollbar::Tree))
+    );
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_move(x, mid + 50.0);
     assert!(app.panels.tree.scroll > scroll);
     assert!(matches!(
         app.pointer.drag,
-        Drag::Scrollbar {
+        Drag::Editor(EditorDrag::Scrollbar {
             bar: Scrollbar::Tree,
             ..
-        }
+        })
     ));
     app.on_mouse_up(MouseButton::Left);
     assert_eq!(
         app.hover_at(app.layout.splitter.x + 1.0, mid),
-        Hover::Splitter
+        Hover::Editor(EditorHover::Splitter)
     );
     app.config.ui_animations = Some(true);
     app.config
@@ -733,4 +739,27 @@ fn live_markdown_reserves_bottom_whitespace_when_nearly_filling_page() {
     assert_eq!(app.preview.markdown.max_scroll(), 0.0);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn standalone_mermaid_is_laid_out_from_the_file() {
+    let (mut app, dir) = super::writing::source_doc("mermaid-alone", "");
+    let path = dir.join("chart.mmd");
+    std::fs::write(&path, "flowchart LR\n A-->B\n").unwrap();
+    App::apply_preview_state(&mut app.editor, &app.state);
+    app.open_path(&path);
+    settle(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(
+        doc.preview_kind(),
+        Some(plinth_editor::PreviewKind::Mermaid)
+    );
+    assert_eq!(doc.preview_mode(), PreviewMode::Preview);
+    paint(&mut app);
+    let (_, _, view) = app.preview.markdown.standalone_diagram.as_ref().unwrap();
+    assert!(matches!(
+        view.content,
+        crate::app::preview::markdown::ViewerContent::Mermaid { laid: Some(_), .. }
+    ));
+    std::fs::remove_dir_all(dir).unwrap();
 }

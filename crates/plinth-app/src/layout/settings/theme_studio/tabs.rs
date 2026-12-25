@@ -434,6 +434,92 @@ impl SectionBuilder<'_> {
     }
 
     pub(super) fn build_elements(&mut self) {
+        self.build_heading_elements();
+
+        self.heading(t!("settings-studio-section-quote"));
+        self.card(|this, count| {
+            let q = &this.studio.draft.blockquote;
+            let zh = this.zh;
+            let txt = |zh_s: &'static str, en_s: &'static str| if zh { zh_s } else { en_s };
+            this.add_choice(
+                count,
+                ThemeStudioChoice::QuoteStyle,
+                txt("引用风格", "Quote Style"),
+                match q.style.unwrap_or(QuoteStyle::Bar) {
+                    QuoteStyle::Bar => txt("竖线", "Bar"),
+                    QuoteStyle::Plain => txt("无框", "Plain"),
+                    QuoteStyle::Tinted => txt("浅底卡片", "Tinted"),
+                }
+                .to_owned(),
+            );
+            this.add_stepper(
+                count,
+                ThemeStudioMetric::QuoteBarWidth,
+                txt("竖线宽度", "Bar Width"),
+                format!("{:.1} px", q.bar_width.unwrap_or(3.0)),
+            );
+            this.add_stepper(
+                count,
+                ThemeStudioMetric::QuoteIndent,
+                txt("左侧缩进", "Indent"),
+                format!("{:.0} px", q.indent.unwrap_or(20.0)),
+            );
+            this.add_stepper(
+                count,
+                ThemeStudioMetric::QuoteRadius,
+                txt("圆角半径", "Radius"),
+                format!("{:.1} px", q.radius.unwrap_or(4.0)),
+            );
+            this.add_color_field(count, ThemeStudioField::QuoteColor, "$text_muted", true);
+            this.add_color_field(count, ThemeStudioField::QuoteBarColor, "$border", true);
+            this.add_color_field(count, ThemeStudioField::QuoteBg, "auto", true);
+        });
+
+        self.build_code_elements();
+        self.build_table_list_elements();
+
+        self.heading(t!("settings-studio-section-inline"));
+        self.card(|this, count| {
+            let d = &this.studio.draft;
+            let zh = this.zh;
+            let txt = |zh_s: &'static str, en_s: &'static str| if zh { zh_s } else { en_s };
+            this.add_choice(
+                count,
+                ThemeStudioChoice::LinkUnderline,
+                txt("链接下划线", "Link Underline"),
+                match d.link.underline.unwrap_or(LinkUnderline::Hover) {
+                    LinkUnderline::Hover | LinkUnderline::Default => txt("悬停显示", "On Hover"),
+                    LinkUnderline::Always => txt("始终显示", "Always"),
+                    LinkUnderline::None => txt("不显示", "None"),
+                }
+                .to_owned(),
+            );
+            this.add_color_field(count, ThemeStudioField::LinkColor, "$accent", true);
+            this.add_stepper(
+                count,
+                ThemeStudioMetric::StrongWeight,
+                txt("粗体字重", "Bold Weight"),
+                format!("{}", d.strong.weight.unwrap_or(700)),
+            );
+            this.add_color_field(count, ThemeStudioField::StrongColor, "$text", true);
+            this.add_choice(
+                count,
+                ThemeStudioChoice::EmStyle,
+                txt("斜体样式", "Emphasis Style"),
+                if d.em.em_font.unwrap_or(false) {
+                    txt("强调字体", "Em Font")
+                } else {
+                    txt("斜体", "Italic")
+                }
+                .to_owned(),
+            );
+            this.add_color_field(count, ThemeStudioField::EmColor, "$text", true);
+            this.add_color_field(count, ThemeStudioField::MarkBg, "auto", true);
+            this.add_color_field(count, ThemeStudioField::MarkColor, "$text", true);
+        });
+    }
+
+    fn build_heading_elements(&mut self) {
         self.heading(t!("settings-studio-section-headings"));
         self.card(|this, _| {
             let labels = [
@@ -576,46 +662,9 @@ impl SectionBuilder<'_> {
                 );
             }
         });
+    }
 
-        self.heading(t!("settings-studio-section-quote"));
-        self.card(|this, count| {
-            let q = &this.studio.draft.blockquote;
-            let zh = this.zh;
-            let txt = |zh_s: &'static str, en_s: &'static str| if zh { zh_s } else { en_s };
-            this.add_choice(
-                count,
-                ThemeStudioChoice::QuoteStyle,
-                txt("引用风格", "Quote Style"),
-                match q.style.unwrap_or(QuoteStyle::Bar) {
-                    QuoteStyle::Bar => txt("竖线", "Bar"),
-                    QuoteStyle::Plain => txt("无框", "Plain"),
-                    QuoteStyle::Tinted => txt("浅底卡片", "Tinted"),
-                }
-                .to_owned(),
-            );
-            this.add_stepper(
-                count,
-                ThemeStudioMetric::QuoteBarWidth,
-                txt("竖线宽度", "Bar Width"),
-                format!("{:.1} px", q.bar_width.unwrap_or(3.0)),
-            );
-            this.add_stepper(
-                count,
-                ThemeStudioMetric::QuoteIndent,
-                txt("左侧缩进", "Indent"),
-                format!("{:.0} px", q.indent.unwrap_or(20.0)),
-            );
-            this.add_stepper(
-                count,
-                ThemeStudioMetric::QuoteRadius,
-                txt("圆角半径", "Radius"),
-                format!("{:.1} px", q.radius.unwrap_or(4.0)),
-            );
-            this.add_color_field(count, ThemeStudioField::QuoteColor, "$text_muted", true);
-            this.add_color_field(count, ThemeStudioField::QuoteBarColor, "$border", true);
-            this.add_color_field(count, ThemeStudioField::QuoteBg, "auto", true);
-        });
-
+    fn build_code_elements(&mut self) {
         self.heading(t!("settings-studio-section-code"));
         self.card(|this, count| {
             let ic = &this.studio.draft.inline_code;
@@ -668,7 +717,9 @@ impl SectionBuilder<'_> {
             this.add_color_field(count, ThemeStudioField::InlineCodeBg, "auto", true);
             this.add_color_field(count, ThemeStudioField::InlineCodeBorder, "$border", true);
         });
+    }
 
+    fn build_table_list_elements(&mut self) {
         self.heading(t!("settings-studio-section-table-list"));
         self.card(|this, count| {
             let tb = &this.studio.draft.table;
@@ -746,46 +797,6 @@ impl SectionBuilder<'_> {
                 format!("{:.2} em", hr.margin.unwrap_or(1.2)),
             );
             this.add_color_field(count, ThemeStudioField::HrColor, "$border", true);
-        });
-
-        self.heading(t!("settings-studio-section-inline"));
-        self.card(|this, count| {
-            let d = &this.studio.draft;
-            let zh = this.zh;
-            let txt = |zh_s: &'static str, en_s: &'static str| if zh { zh_s } else { en_s };
-            this.add_choice(
-                count,
-                ThemeStudioChoice::LinkUnderline,
-                txt("链接下划线", "Link Underline"),
-                match d.link.underline.unwrap_or(LinkUnderline::Hover) {
-                    LinkUnderline::Hover | LinkUnderline::Default => txt("悬停显示", "On Hover"),
-                    LinkUnderline::Always => txt("始终显示", "Always"),
-                    LinkUnderline::None => txt("不显示", "None"),
-                }
-                .to_owned(),
-            );
-            this.add_color_field(count, ThemeStudioField::LinkColor, "$accent", true);
-            this.add_stepper(
-                count,
-                ThemeStudioMetric::StrongWeight,
-                txt("粗体字重", "Bold Weight"),
-                format!("{}", d.strong.weight.unwrap_or(700)),
-            );
-            this.add_color_field(count, ThemeStudioField::StrongColor, "$text", true);
-            this.add_choice(
-                count,
-                ThemeStudioChoice::EmStyle,
-                txt("斜体样式", "Emphasis Style"),
-                if d.em.em_font.unwrap_or(false) {
-                    txt("强调字体", "Em Font")
-                } else {
-                    txt("斜体", "Italic")
-                }
-                .to_owned(),
-            );
-            this.add_color_field(count, ThemeStudioField::EmColor, "$text", true);
-            this.add_color_field(count, ThemeStudioField::MarkBg, "auto", true);
-            this.add_color_field(count, ThemeStudioField::MarkColor, "$text", true);
         });
     }
 

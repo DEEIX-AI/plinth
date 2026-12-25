@@ -29,6 +29,7 @@ pub(crate) mod block_drag_fx;
 pub(crate) mod block_ops;
 mod book;
 mod decorations;
+pub(crate) mod heading_folds;
 mod images;
 pub(crate) mod table_drag_fx;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -185,6 +186,16 @@ pub(crate) struct MarkdownPreview {
     pub(crate) table_selection: Option<TableSelection>,
     /// 左侧块级手柄、块级选区、块拖拽重排及边缘框选状态。
     pub(crate) blocks: block_ops::BlockUiState,
+    /// Per-document folded Markdown heading keys (`h{level}:{occ}:{title}`).
+    pub(crate) folded_headings: HashMap<DocumentId, HashSet<String>>,
+    /// Monotonic revision for heading fold changes (invalidates layout & scroll snapshot caches).
+    pub(crate) folded_headings_rev: u64,
+    /// Hit-test regions for collapsible heading chevrons and collapsed `⋯` pills.
+    pub(crate) heading_fold_hits: Vec<heading_folds::HeadingFoldHit>,
+    /// Currently hovered heading fold hit index.
+    pub(crate) hover_heading_fold: Option<usize>,
+    /// Currently hovered heading row index (reveals trailing fold chevron).
+    pub(crate) hover_heading_row: Option<usize>,
     /// 上一帧排版的总高度（逻辑像素），滚动时据此限制范围。
     pub height: f32,
     /// 选中的文字：起点和终点（整份文字里的字符偏移，见 `laid::Laid::text`）。
@@ -401,6 +412,11 @@ impl Default for MarkdownPreview {
             table_col_widths: HashMap::new(),
             table_widths_rev: 0,
             table_col_resize: None,
+            folded_headings: HashMap::new(),
+            folded_headings_rev: 0,
+            heading_fold_hits: Vec::new(),
+            hover_heading_fold: None,
+            hover_heading_row: None,
             decorations_revision: None,
             search_deco_key: None,
             diag_deco_key: None,
@@ -437,6 +453,9 @@ impl MarkdownPreview {
         self.scrolls.remove(&id);
         self.property_expanded.remove(&id);
         self.property_source.remove(&id);
+        if self.folded_headings.remove(&id).is_some() {
+            self.folded_headings_rev = self.folded_headings_rev.wrapping_add(1);
+        }
         if self.table_col_widths.remove(&id).is_some() {
             self.table_widths_rev = self.table_widths_rev.wrapping_add(1);
         }
@@ -507,6 +526,9 @@ impl MarkdownPreview {
             self.table_drag_fx.clear();
             self.table_col_resize = None;
             self.blocks.clear();
+            self.heading_fold_hits.clear();
+            self.hover_heading_fold = None;
+            self.hover_heading_row = None;
             self.last_table = None;
             self.toggled.clear();
             self.toggled_now = None;
@@ -637,7 +659,7 @@ impl MarkdownPreview {
     }
 
     /// 只供允许解析落后于原文的调用方使用。
-    fn parsed_for(&self, id: DocumentId) -> Option<&Markdown> {
+    pub(crate) fn parsed_for(&self, id: DocumentId) -> Option<&Markdown> {
         self.session
             .parsed
             .as_deref()
@@ -713,6 +735,9 @@ impl MarkdownPreview {
         self.table_drag_fx.clear();
         self.table_col_resize = None;
         self.blocks.clear();
+        self.heading_fold_hits.clear();
+        self.hover_heading_fold = None;
+        self.hover_heading_row = None;
         self.live_drag = None;
         self.suggest.reset_for_doc_change();
         self.toolbar = None;

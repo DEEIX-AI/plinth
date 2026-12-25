@@ -363,7 +363,10 @@ impl Cx<'_, '_> {
     }
 
     /// 长列表单项实时编辑原位修补（兼容后台重解析完成后的跨版本接续修补）。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     fn patch_list(
         &mut self,
         laid: &mut LaidBlock,
@@ -573,7 +576,14 @@ impl Cx<'_, '_> {
     }
 
     /// 长表格单单元格实时编辑原位修补（支持后台重解析接续与未折行单列变宽时的 O(N) 平移）。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     fn patch_table(
         &mut self,
         laid: &mut LaidBlock,
@@ -659,6 +669,7 @@ impl Cx<'_, '_> {
             letter_spacing: None,
             align: aligns.get(col).copied().unwrap_or(Align::None),
             prose: false,
+            balance: false,
             keep_spaces: false,
             first_line_indent: 0.0,
             direction,
@@ -774,11 +785,17 @@ impl Cx<'_, '_> {
                 }
             }
         }
+        let is_grid = self.style.table == plinth_theme::TableStyle::Grid;
         let h_dividers = rows.len().saturating_sub(1);
-        let v_dividers = cols.saturating_sub(1);
+        let v_dividers = if is_grid { cols.saturating_sub(1) } else { 0 };
+        let frame_count = if is_grid || self.style.table_frame {
+            1
+        } else {
+            2
+        };
         let v_start = new_lines_start + h_dividers;
         let frame_idx = v_start + v_dividers;
-        let table_idx = frame_idx + 1;
+        let table_idx = frame_idx + frame_count;
         if widths_changed && col_dx != 0.0 {
             for div in &mut laid.items[new_lines_start..v_start] {
                 if let Item::Fill { rect, .. } = div {
@@ -811,15 +828,25 @@ impl Cx<'_, '_> {
                     }
                 }
             }
-            if let Some(frame_item) = laid.items.get_mut(frame_idx) {
-                *frame_item = Item::path(
-                    rounded_frame(
-                        Rect::new(0.0, 0.0, new_total, new_table_h),
-                        self.style.table_radius,
-                    ),
-                    1.0,
-                    self.colors.table_frame,
-                );
+            if is_grid || self.style.table_frame {
+                if let Some(frame_item) = laid.items.get_mut(frame_idx) {
+                    *frame_item = Item::path(
+                        rounded_frame(
+                            Rect::new(0.0, 0.0, new_total, new_table_h),
+                            self.style.table_radius,
+                        ),
+                        1.0,
+                        self.colors.table_frame,
+                    );
+                }
+            } else {
+                if let Some(Item::Fill { rect, .. }) = laid.items.get_mut(frame_idx) {
+                    rect.w = new_total;
+                }
+                if let Some(Item::Fill { rect, .. }) = laid.items.get_mut(frame_idx + 1) {
+                    rect.y = (new_table_h - 1.0).max(0.0);
+                    rect.w = new_total;
+                }
             }
             if let Some(Item::Table {
                 rect,

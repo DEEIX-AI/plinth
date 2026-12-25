@@ -6,17 +6,29 @@
 //! 变了才整份重排。换行时不在「，。」这类标点前面、「（“」这类标点后面断。
 
 use plinth_i18n::t;
-#[allow(unused_imports)]
+#[allow(
+    unused_imports,
+    reason = "re-exports shared items to Markdown preview submodules"
+)]
 use plinth_render::{Color, FontKind, Frame, Rect};
 use plinth_typeset::Item;
 
 use crate::app::preview::markdown::ImageTarget;
-#[allow(unused_imports)]
+#[allow(
+    unused_imports,
+    reason = "re-exports shared items to Markdown preview submodules"
+)]
 use crate::app::preview::markdown::TableBar;
 use crate::app::preview::markdown::properties::popup::PropertyInput;
-#[allow(unused_imports)]
+#[allow(
+    unused_imports,
+    reason = "re-exports shared items to Markdown preview submodules"
+)]
 use crate::app::{App, Focus, ScrollArea};
-#[allow(unused_imports)]
+#[allow(
+    unused_imports,
+    reason = "re-exports shared items to Markdown preview submodules"
+)]
 use crate::icons;
 use crate::theme::Palette;
 
@@ -187,14 +199,16 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let drag_paint = block_handles::prepare(
         app,
         frame,
-        &parsed,
-        &laid,
-        motion.as_ref(),
-        area,
-        left,
-        origin_y,
-        live_caret,
-        live_selection,
+        block_handles::PrepareDragInput {
+            parsed: &parsed,
+            laid: &laid,
+            motion: motion.as_ref(),
+            area,
+            left,
+            origin_y,
+            live_caret,
+            live_selection,
+        },
     );
     let table_drag_paint = table_drag::prepare(app, &laid, motion.as_ref(), left, origin_y);
     let selection_color = if app.focus == Focus::Editor && app.window.focused {
@@ -315,7 +329,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     );
     app.preview.markdown.session.mount_view(laid);
     app.preview.markdown.motion = motion;
-    caret::draw_live_caret_overlay(app, frame, live_point, live_selection, (left, area, scroll));
+    if let Some(c) =
+        caret::draw_live_caret_overlay(app, frame, live_point, live_selection, (left, area, scroll))
+    {
+        app.ime.cursor = Some(c);
+    }
 
     let mut all_missing: Vec<_> = drawn.wanted.iter().map(|(path, _)| path.clone()).collect();
     app.preview
@@ -359,15 +377,20 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     post_pass::draw_post_overlays(
         app,
         frame,
-        area,
-        laid,
-        motion,
-        (left, origin_y, scroll, pad),
-        key,
-        live,
-        caret,
-        mouse,
-        &drawn.bars,
+        post_pass::PostOverlayInput {
+            area,
+            laid,
+            motion,
+            left,
+            origin_y,
+            scroll,
+            pad,
+            key,
+            live,
+            caret,
+            mouse,
+            bars: &drawn.bars,
+        },
     );
 }
 

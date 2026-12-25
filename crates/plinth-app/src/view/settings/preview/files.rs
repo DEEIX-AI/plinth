@@ -127,6 +127,10 @@ fn button(
         .build(ctx);
     let input =
         FrameInput::pointer(pressed.then(|| center(rect))).with_pressed(pressed.then_some(&()));
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "preview sample button receives synthetic pointer input only; no interactive hits"
+    )]
     let _ = render_with_input(frame, ctx.basis, rect, node, input);
 }
 

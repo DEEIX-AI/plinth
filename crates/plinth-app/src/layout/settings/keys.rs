@@ -65,6 +65,17 @@ pub struct KeysLayout {
     pub content_h: f32,
 }
 
+/// Options controlling [`KeysLayout::header`].
+#[derive(Debug, Clone, Copy)]
+pub struct KeysHeaderOptions {
+    /// Whether settings are rendered in a standalone window (without a close button).
+    pub standalone: bool,
+    /// Whether the shortcut search query is currently non-empty.
+    pub has_query: bool,
+    /// Width of the "reset all" button text, if visible.
+    pub reset_all_text_w: Option<f32>,
+}
+
 impl KeysLayout {
     /// 计算「快捷键」页的几何。
     ///
@@ -122,12 +133,12 @@ impl KeysLayout {
     }
 
     /// 返回 `body` 上方标题行中固定控件的位置。
-    pub fn header(
-        body: Rect,
-        standalone: bool,
-        has_query: bool,
-        reset_all_text_w: Option<f32>,
-    ) -> KeysHeader {
+    pub fn header(body: Rect, options: KeysHeaderOptions) -> KeysHeader {
+        let KeysHeaderOptions {
+            standalone,
+            has_query,
+            reset_all_text_w,
+        } = options;
         // 独立窗口没有关闭按钮，搜索框右缘与正文卡片右缘对齐；浮层模式下放在关闭按钮左侧。
         let right_edge = if standalone {
             body.right() - SETTINGS_PAD

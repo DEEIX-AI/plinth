@@ -9,7 +9,6 @@ use plinth_i18n::t;
 use super::*;
 
 use crate::app::scroll::set_scroll_line;
-use crate::layout::hit;
 
 /// 返回行号栏中绘制折叠箭头的区域：行号右边、文字左边的空白，宽度为 `GUTTER_PADDING`。
 pub(crate) fn fold_column(gutter: Rect) -> Rect {
@@ -73,7 +72,7 @@ impl App {
     /// 屏幕最上方的行保持在原处；光标被折入块内时移到该块的首行。
     pub(in crate::app) fn run_fold(&mut self, command: FoldCommand) {
         // 差异标签中折叠的是未改动的长段。
-        if self.fold_diff(command) {
+        if self.fold_diff(command) || self.fold_markdown_headings(command) {
             return;
         }
         let tab_width = self.editor.active_tab_width();
@@ -233,6 +232,6 @@ impl App {
     ///
     /// 该处没有 `⋯` 时返回 `None`。位置取自上一次绘制时记录的 `folded_hits`。
     pub(in crate::app) fn folded_at(&self, x: f32, y: f32) -> Option<usize> {
-        hit(&self.hits.folded, x, y)
+        self.hits.folded.at(x, y).copied()
     }
 }

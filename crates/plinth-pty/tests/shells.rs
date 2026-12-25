@@ -25,7 +25,11 @@ impl Temp {
         std::fs::create_dir_all(dir.join("home")).unwrap();
         // macOS 的临时目录位于 `/var`，该路径是指向 `/private/var` 的符号链接；shell 报告
         // 的目录是解析后的真实路径。
-        #[allow(clippy::disallowed_methods)] // 只在 Unix 上运行，没有 Windows 的路径前缀
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test script accesses local paths directly"
+        )]
+        // 只在 Unix 上运行，没有 Windows 的路径前缀
         Temp(dir.canonicalize().unwrap())
     }
 

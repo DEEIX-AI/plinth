@@ -11,7 +11,7 @@ use plinth_preview::base::{EvaluatedView, NoteRecord};
 use super::{COVER_EDGE, COVER_MAX_BYTES, MAX_SCANNED_NOTES, resolve_cover_path};
 use crate::app::workspace::note_io::{MAX_NOTE_SCAN_BYTES, read_complete_note};
 use crate::app::workspace::scan::{ScanReport, markdown_paths};
-use crate::app::{App, UserEvent};
+use crate::app::{App, BackgroundJob};
 use plinth_preview::image::{self, Pixels};
 use plinth_preview::svg;
 
@@ -59,7 +59,7 @@ impl App {
         let (tx, rx) = mpsc::channel();
         self.preview.base.scan_rx = Some(rx);
 
-        self.spawn_then(UserEvent::BaseScanned, move || {
+        self.spawn_then(BackgroundJob::BaseScanned, move || {
             let result =
                 scan_workspace_records(scan_gen, root_buf, canon_root, open_docs, prev_cache);
             let _ = tx.send(result);
@@ -140,7 +140,7 @@ impl App {
 
         let (tx, rx) = mpsc::channel();
         self.preview.base.cover_rxs.push(rx);
-        self.spawn_then(UserEvent::BaseCoverDecoded, move || {
+        self.spawn_then(BackgroundJob::BaseCoverDecoded, move || {
             let canon_root =
                 plinth_config::files::canonicalize(&root).unwrap_or_else(|_| root.clone());
             let decoded = jobs

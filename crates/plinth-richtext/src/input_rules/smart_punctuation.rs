@@ -22,6 +22,10 @@ pub fn is_protected_inline_prefix(before: &str) -> bool {
 }
 
 /// 当启用智能引号与括号自动配对、且光标紧贴自动补全的右弯引号左侧时，再次输入直引号直接向右跳过。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn plan_smart_quote_skip(
     rope: &Rope,
     selection: Selection,
@@ -90,6 +94,10 @@ fn before_smart_quote_gap(next: Option<char>) -> bool {
 }
 
 /// 规划智能引号转换事务：按上下文把 `"` / `'` 转为弯引号（可选自动补全右侧弯引号）。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn plan_smart_quote_rule(
     rope: &Rope,
     selection: Selection,

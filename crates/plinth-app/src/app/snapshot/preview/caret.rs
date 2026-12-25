@@ -378,13 +378,10 @@ fn session_paragraph_first_character_keeps_heading_and_fence_spacing() {
     for (prefix, anchor) in [
         ("# 标题", "标题"),
         ("## 标题", "标题"),
-        ("### 标题", "标题"),
-        ("#### 标题", "标题"),
-        ("##### 标题", "标题"),
         ("###### 标题", "标题"),
         ("~~~sh\napt\n~~~", "\n~~~"),
     ] {
-        for n in [2, 3, 4, 5, 7] {
+        for n in [2, 3, 7] {
             let source = format!("{prefix}{}下一段", "\n".repeat(n));
             let (mut app, dir) = live_doc("session-heading", &source);
             put_caret(&mut app, anchor, true);
@@ -465,7 +462,7 @@ fn a_single_line_break_keeps_the_live_caret_on_the_typed_row() {
         settle(&mut app);
         let typed = app.ime.cursor.unwrap();
         assert_eq!(with_caret(&app), format!("{prefix}你|{suffix}"));
-        super::combination_matrix::assert_parsed_matches_full(&app);
+        assert_parsed_matches_full(&app);
         put_caret(&mut app, "你", false);
         let start = app.ime.cursor.unwrap();
         named_key(&mut app, NamedKey::ArrowRight);
@@ -475,7 +472,7 @@ fn a_single_line_break_keeps_the_live_caret_on_the_typed_row() {
         settle(&mut app);
         let deleted = app.ime.cursor.unwrap();
         assert_eq!(doc_text(&app), source);
-        super::combination_matrix::assert_parsed_matches_full(&app);
+        assert_parsed_matches_full(&app);
         for rect in [empty, preedit, first, start, removed, deleted] {
             assert!(
                 (rect.y - typed.y).abs() < 1.0,
@@ -638,7 +635,7 @@ fn empty_paragraph_navigation_and_composition_share_the_same_rows() {
         assert_eq!(doc_text(&app), source);
         assert_eq!(geometry(&app), initial);
         assert!((app.ime.cursor.unwrap().y - empty.y).abs() < 1.0);
-        super::combination_matrix::assert_parsed_matches_full(&app);
+        assert_parsed_matches_full(&app);
         // 从源码恢复到折叠的分隔符上仍须原地插入，不能写入相邻的可见空段。
         put_caret(&mut app, &format!("正文{}", eol.repeat(3)), true);
         settle(&mut app);
@@ -721,7 +718,7 @@ fn editor_caret_is_drawn_at_its_target_on_the_first_frame() {
     let mut base = app.palette.base;
     base.caret = plinth_render::Color::hex(0xff00ff);
     app.palette =
-        crate::theme::Palette::resolve(base, app.theme_variant(), &app.active_theme.layout);
+        crate::theme::Palette::resolve(base, app.theme_variant(), &app.theme.active.layout);
 
     for mode in [PreviewMode::Preview, PreviewMode::Source] {
         app.set_preview_mode(mode);

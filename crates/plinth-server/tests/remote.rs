@@ -6,7 +6,7 @@
 #![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
-    reason = "测试只在 Unix 上运行，直接取临时目录的真实路径"
+    reason = "Unix-only test resolving the canonical temporary directory path"
 )]
 
 use std::io;
@@ -558,10 +558,7 @@ fn a_running_command_can_be_cancelled_and_does_not_block_other_requests() {
 
     // 连接断开时，等待中的命令以连接中断结束，远端的命令不会留下。时长取一个不会与其他
     // 进程相同的值，用来在进程表中辨认。
-    let waiting = {
-        let far = far.clone();
-        std::thread::spawn(move || run(&far, &sh("sleep 30471")))
-    };
+    let waiting = std::thread::spawn(move || run(&far, &sh("sleep 30471")));
     std::thread::sleep(Duration::from_millis(100));
     let left = || {
         let found = Command::new("pgrep").args(["-f", "sleep 30471"]).output();
@@ -986,7 +983,7 @@ fn requests_and_replies_larger_than_one_frame_are_split() {
     fs::create_new(far.join("created.bin"), &large).unwrap();
     assert!(std::fs::read(dir.join("created.bin")).unwrap() == large);
     // 命令的输入同样可以超过一帧。
-    let output = run(&far, &sh("wc -c").stdin(large.clone())).unwrap();
+    let output = run(&far, &sh("wc -c").stdin(large)).unwrap();
     let count = String::from_utf8(output.stdout).unwrap();
     assert_eq!(count.trim(), "2500000");
 

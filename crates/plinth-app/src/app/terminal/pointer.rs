@@ -13,6 +13,7 @@ use plinth_pty::protocol::Modes;
 use super::tab::{Selection, Unit, ViewRow};
 use super::{App, Focus};
 use crate::app::Drag;
+use crate::app::TerminalDrag;
 
 /// 命令块上可以点的地方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,7 +152,7 @@ impl App {
                 _ => return,
             };
             self.report_terminal_mouse(button, MouseAction::Press, (x, y));
-            self.pointer.drag = Drag::TerminalMouse(button);
+            self.pointer.drag = Drag::Terminal(TerminalDrag::Mouse(button));
             return;
         }
         if button != MouseButton::Left || self.terminal_block_click(x, y) {
@@ -166,7 +167,7 @@ impl App {
             && let Some(selection) = self.terminal.tab_mut().and_then(|t| t.selection.as_mut())
         {
             selection.head = head;
-            self.pointer.drag = Drag::TerminalSelect;
+            self.pointer.drag = Drag::Terminal(TerminalDrag::Select);
             return;
         }
         let unit = match self.click_count(x, y) {
@@ -184,18 +185,18 @@ impl App {
                 unit,
             });
         }
-        self.pointer.drag = Drag::TerminalSelect;
+        self.pointer.drag = Drag::Terminal(TerminalDrag::Select);
     }
 
     /// 按着键拖动：选字时扩选区（拖出网格上下时一次翻一行），上报时报拖动。
     pub(in crate::app) fn terminal_mouse_drag(&mut self, x: f32, y: f32) {
         match self.pointer.drag {
-            Drag::TerminalMouse(button) => {
+            Drag::Terminal(TerminalDrag::Mouse(button)) => {
                 if self.terminal_cell(x, y) != self.terminal.last_mouse_cell {
                     self.report_terminal_mouse(button, MouseAction::Motion, (x, y));
                 }
             }
-            Drag::TerminalSelect => {
+            Drag::Terminal(TerminalDrag::Select) => {
                 self.terminal_drag_scroll(y);
                 let between = self
                     .terminal
@@ -291,10 +292,10 @@ impl App {
     /// 松开鼠标键：上报松开；选字时什么也没选上（单击）就清掉选区。
     pub(in crate::app) fn terminal_mouse_up(&mut self) {
         match self.pointer.drag {
-            Drag::TerminalMouse(button) => {
+            Drag::Terminal(TerminalDrag::Mouse(button)) => {
                 self.report_terminal_mouse(button, MouseAction::Release, self.pointer.mouse);
             }
-            Drag::TerminalSelect => {
+            Drag::Terminal(TerminalDrag::Select) => {
                 if let Some(tab) = self.terminal.tab_mut()
                     && tab.selection_range().is_none()
                 {

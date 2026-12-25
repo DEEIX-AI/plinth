@@ -4,11 +4,12 @@ use plinth_config::RenderWhitespace;
 
 use super::*;
 
-/// 返回代码中 `kind` 类文字使用的字体：注释用斜体，其余用正体。
-fn token_font(kind: TokenKind) -> FontKind {
-    match kind {
-        TokenKind::Comment => FontKind::MonoItalic,
-        _ => FontKind::Mono,
+/// 返回代码中 `kind` 类文字使用的字体：注释或主题显式指定斜体时用斜体，其余用正体。
+fn token_font(kind: TokenKind, italic: bool) -> FontKind {
+    if italic || kind == TokenKind::Comment {
+        FontKind::MonoItalic
+    } else {
+        FontKind::Mono
     }
 }
 
@@ -56,7 +57,7 @@ pub(super) fn draw_glyph_run(
             .filter(|t| t.start <= col)
             .map_or(TokenKind::Text, |t| t.kind);
         let factor = dim_factor_at(dimmed, col);
-        let base_color = p.token(kind);
+        let (base_color, style) = p.token_style(kind);
         let color = if factor < 1.0 {
             base_color.alpha(base_color.a * factor)
         } else {
@@ -65,7 +66,8 @@ pub(super) fn draw_glyph_run(
         joined = col
             + draw_painted_grid_char(
                 &mut painter,
-                token_font(kind),
+                token_font(kind, style.italic),
+                style.bold,
                 x,
                 width.max(1),
                 (chars, col),
@@ -173,18 +175,29 @@ pub(in crate::view) fn draw_whitespace_mark(
     }
 }
 
+/// Single-line geometry for [`draw_glyphs`].
+#[derive(Clone, Copy)]
+pub(in crate::view) struct GlyphLine {
+    pub origin_x: f32,
+    pub baseline: f32,
+    pub tab_width: usize,
+    pub clip: Rect,
+}
+
 /// 绘制一行的字符，按 `tokens` 着色，返回本行占用的格数。
-#[allow(clippy::too_many_arguments)]
 pub(in crate::view) fn draw_glyphs(
     app: &App,
     frame: &mut Frame<'_>,
     chars: &[char],
     tokens: &[plinth_syntax::Token],
-    origin_x: f32,
-    baseline: f32,
-    tab_width: usize,
-    clip: Rect,
+    line: GlyphLine,
 ) -> usize {
+    let GlyphLine {
+        origin_x,
+        baseline,
+        tab_width,
+        clip,
+    } = line;
     draw_glyphs_dimmed(
         app,
         frame,
@@ -239,7 +252,7 @@ pub(super) fn draw_glyphs_dimmed(
             .filter(|t| t.start <= col)
             .map_or(TokenKind::Text, |t| t.kind);
         let factor = dim_factor_at(dimmed, col);
-        let base_color = p.token(kind);
+        let (base_color, style) = p.token_style(kind);
         let color = if factor < 1.0 {
             base_color.alpha(base_color.a * factor)
         } else {
@@ -248,7 +261,8 @@ pub(super) fn draw_glyphs_dimmed(
         joined = col
             + draw_painted_grid_char(
                 &mut painter,
-                token_font(kind),
+                token_font(kind, style.italic),
+                style.bold,
                 x,
                 width.max(1),
                 (chars, col),
@@ -302,7 +316,15 @@ pub(super) fn draw_columns(
         // 按字符自身的宽度绘制，不计入为对齐而留出的空白。
         let cells = text::char_cells(c, 0, 1).max(1);
         joined = col
-            + draw_painted_grid_char(&mut painter, FontKind::Mono, x, cells, (chars, col), color);
+            + draw_painted_grid_char(
+                &mut painter,
+                FontKind::Mono,
+                false,
+                x,
+                cells,
+                (chars, col),
+                color,
+            );
     }
     positions.last().copied().unwrap_or(0)
 }
@@ -347,6 +369,7 @@ impl App {
 fn draw_painted_grid_char(
     painter: &mut plinth_render::CellPainter<'_, '_>,
     font: FontKind,
+    bold: bool,
     x: f32,
     cells: usize,
     (chars, col): (&[char], usize),
@@ -355,14 +378,14 @@ fn draw_painted_grid_char(
     let c = chars[col];
     let next = chars.get(col + 1).copied();
     if !next.is_some_and(|next| plinth_emoji::may_join(c, next)) {
-        painter.draw_char(font, x, cells, c, color);
+        painter.draw_char_styled(font, bold, x, cells, c, color);
         return 1;
     }
     let len = plinth_emoji::sequence_len(chars[col..].iter().copied());
     let span = text::sequence_cells(chars[col..col + len].iter().copied(), 0, 1).max(1);
     let unit: String = chars[col..col + len].iter().collect();
     if len == 1 || !painter.draw_sequence(font, x, span, &unit, color) {
-        painter.draw_char(font, x, span, c, color);
+        painter.draw_char_styled(font, bold, x, span, c, color);
     }
     len
 }

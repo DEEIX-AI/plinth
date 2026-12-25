@@ -342,7 +342,12 @@ impl App {
         self.settings.keyboard = true;
 
         if let Setting::ThemePalette { dark } = setting {
-            self.step_colorway(dark, forward);
+            let step = if forward {
+                super::colors::ColorwayStep::Next
+            } else {
+                super::colors::ColorwayStep::Previous
+            };
+            self.step_colorway(dark, step);
             return;
         }
         if self.settings_searching() && setting.detail_parent().is_some() {

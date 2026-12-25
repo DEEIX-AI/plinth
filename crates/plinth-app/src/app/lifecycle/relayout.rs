@@ -11,11 +11,8 @@ pub(in crate::app) struct ResizeWrap {
 }
 
 impl ResizeWrap {
-    pub(in crate::app) fn holds(&self, doc: &plinth_editor::Document) -> bool {
-        self.deferred
-            && self.doc == doc.id
-            && self.revision == doc.revision
-            && Instant::now() < self.until
+    pub(in crate::app) fn holds(&self, doc: &plinth_editor::Document, now: Instant) -> bool {
+        self.deferred && self.doc == doc.id && self.revision == doc.revision && now < self.until
     }
 }
 
@@ -38,7 +35,7 @@ impl App {
         {
             return;
         }
-        let now = Instant::now();
+        let now = self.frame.resize_wrap_now();
         self.frame.resize_wrap = Some(ResizeWrap {
             doc: doc.id,
             revision: doc.revision,
@@ -126,7 +123,8 @@ impl App {
 
         // 仅在「底部通栏」模式下占固定底栏高度；「悬浮胶囊」与「隐藏」均不压缩正文底边。
         let status_height = if self.status_bar_mode() == plinth_config::StatusBarMode::Bar {
-            self.active_theme
+            self.theme
+                .active
                 .layout
                 .status_height
                 .map_or(STATUS_HEIGHT, f32::from)
@@ -153,16 +151,16 @@ impl App {
             0.0
         };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
-        self.layout = Layout::compute(
-            w,
-            h,
-            panel,
+        self.layout = Layout::compute(crate::layout::LayoutInputs {
+            width: w,
+            height: h,
+            panel_width: panel,
             shown,
-            rows,
+            search_rows: rows,
             picker_list_height,
-            self.gutter_width(),
+            gutter_width: self.gutter_width(),
             status_height,
-        );
+        });
         self.place_app_menu_button();
         if self.writing_workspace() {
             let show_app_menu = self.window.app_menu && self.app_menu_button_shown();
@@ -303,8 +301,8 @@ impl App {
         let l = &mut self.layout;
         let s = shown.clamp(0.0, 1.0);
         let surface = match self.config.ui_editor_surface.unwrap_or_default() {
-            plinth_config::SurfaceStyle::Theme => WritingSurface::at(&self.active_theme.layout, s),
-            plinth_config::SurfaceStyle::Flat => WritingSurface::at(&self.active_theme.layout, 0.0),
+            plinth_config::SurfaceStyle::Theme => WritingSurface::at(&self.theme.active.layout, s),
+            plinth_config::SurfaceStyle::Flat => WritingSurface::at(&self.theme.active.layout, 0.0),
             plinth_config::SurfaceStyle::Card => WritingSurface::at(&Default::default(), s),
         };
         let inset = surface.inset;
@@ -548,8 +546,8 @@ impl App {
 
     /// 分栏预览中间的分隔线是否正被悬停或拖动。
     pub(crate) fn split_divider_active(&self) -> bool {
-        self.pointer.hover == Hover::SplitDivider
-            || matches!(self.pointer.drag, Drag::SplitDivider { .. })
+        self.pointer.hover == Hover::Editor(EditorHover::SplitDivider)
+            || matches!(self.pointer.drag, Drag::Divider(DividerDrag::Split { .. }))
     }
 
     /// 分栏预览：编辑区左右分开，左边是行号栏和文字，右边画预览，中间一道分隔线。

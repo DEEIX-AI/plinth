@@ -119,7 +119,7 @@ impl App {
                 Focus::SettingsSearch => self.settings_search_changed(),
                 Focus::ExtensionSearch => {
                     self.settings.scroll = 0.;
-                    self.settings.cache = None;
+                    self.settings.snapshots.invalidate_motion();
                 }
                 Focus::BaseSearch => self.base_search_changed(),
                 // 筛选后列表变短，滚动位置回到顶部。

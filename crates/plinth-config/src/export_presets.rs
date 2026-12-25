@@ -296,7 +296,10 @@ fn preset_to_json(preset: &ExportPreset) -> Json {
 }
 
 #[cfg(test)]
-#[allow(clippy::disallowed_methods)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "reads local config files directly, outside the remote VFS"
+)]
 mod tests {
     use super::*;
 

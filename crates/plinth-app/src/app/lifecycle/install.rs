@@ -8,6 +8,37 @@ use plinth_i18n::t;
 use super::*;
 use crate::app::AlertButton;
 
+/// macOS Applications-folder installation prompt events routed through [`UserEvent`].
+#[derive(Debug)]
+pub enum InstallEvent {
+    /// Present the move-to-Applications prompt once the window is visible.
+    Offer,
+    /// User responded to the move-to-Applications prompt.
+    Respond {
+        /// Whether to move the bundle to `/Applications`.
+        decision: ConfirmDecision,
+        /// Whether to ask again on future launches.
+        ask: AskAgain,
+    },
+}
+
+impl From<InstallEvent> for UserEvent {
+    fn from(event: InstallEvent) -> Self {
+        Self::Install(event)
+    }
+}
+
+impl App {
+    pub(in crate::app) fn handle_install_event(&mut self, event: InstallEvent) {
+        match event {
+            InstallEvent::Offer => self.offer_move_to_applications(),
+            InstallEvent::Respond { decision, ask } => {
+                self.answer_move_to_applications(decision, ask);
+            }
+        }
+    }
+}
+
 /// 本进程是否已询问过：每次启动只询问一次，之后新开的窗口不询问。
 static ASKED: AtomicBool = AtomicBool::new(false);
 
@@ -39,13 +70,25 @@ impl App {
             &detail,
             buttons,
             asked,
-            |index, never| Some(UserEvent::MoveToApplications(index == 0, never)),
+            |index, never| {
+                let decision = if index == 0 {
+                    ConfirmDecision::Confirm
+                } else {
+                    ConfirmDecision::Cancel
+                };
+                Some(UserEvent::Install(InstallEvent::Respond {
+                    decision,
+                    ask: AskAgain::from_dont_ask(never),
+                }))
+            },
         );
     }
 
-    /// 处理是否移到「应用程序」文件夹的选择：`accept` 为真时复制到该文件夹，退出后从新位置重新
-    /// 启动；选择不移动并勾选「不再询问」（`never`）时记入状态，以后启动时不询问。
-    pub(super) fn answer_move_to_applications(&mut self, accept: bool, never: bool) {
+    /// 处理是否移到「应用程序」文件夹的选择：确认时复制到该文件夹，退出后从新位置重新启动；
+    /// 选择不移动并勾选「不再询问」时记入状态，以后启动时不询问。
+    pub(super) fn answer_move_to_applications(&mut self, decision: ConfirmDecision, ask: AskAgain) {
+        let accept = decision.confirmed();
+        let never = ask.suppress_future();
         if !accept {
             if never {
                 self.update_state(|state| state.stay_outside_applications = true);

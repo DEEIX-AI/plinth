@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::input::{HeaderAction, HeaderHit};
+use crate::app::{ChromeHover, SidebarHover};
 
 impl App {
     /// 在重排之前取原来的命中。保留期间，新移到指针下方的按钮不能抢走悬停和点击。
@@ -25,21 +26,21 @@ impl App {
             return;
         }
         let action = match self.hover_at(x, y) {
-            Hover::NewTab => Some(HeaderAction::NewTab),
-            Hover::TabList if right => Some(HeaderAction::TabList),
-            Hover::Preview(mode) if right => self
+            Hover::Chrome(ChromeHover::NewTab) => Some(HeaderAction::NewTab),
+            Hover::Chrome(ChromeHover::TabList) if right => Some(HeaderAction::TabList),
+            Hover::Chrome(ChromeHover::Preview(mode)) if right => self
                 .editor
                 .active()
                 .map(|doc| HeaderAction::Preview(doc.id, mode)),
-            Hover::DocAction(button) if right => self
+            Hover::Chrome(ChromeHover::DocAction(button)) if right => self
                 .editor
                 .active()
                 .map(|doc| HeaderAction::DocAction(doc.id, button)),
-            Hover::Browser if right => self
+            Hover::Chrome(ChromeHover::Browser) if right => self
                 .editor
                 .active()
                 .map(|doc| HeaderAction::Browser(doc.id)),
-            Hover::Tab(i, close) if left => {
+            Hover::Chrome(ChromeHover::Tab(i, close)) if left => {
                 self.editor.documents.get(i).map(|doc| HeaderAction::Tab {
                     index: i,
                     id: doc.id,
@@ -59,10 +60,10 @@ impl App {
     fn folder_action_at(&self, x: f32, y: f32) -> Option<Target> {
         self.hits
             .tree_row_actions
-            .iter()
-            .rev()
-            .find(|(r, row, _)| r.contains(x, y) && self.folder_actions_visible(*row))
-            .map(|&(_, row, a)| Target::TreeRowAction(row, a))
+            .at(x, y)
+            .copied()
+            .filter(|&(row, _)| self.folder_actions_visible(row))
+            .map(|(row, a)| Target::TreeRowAction(row, a))
     }
 
     /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处最上层的可交互目标。
@@ -102,43 +103,36 @@ impl App {
         {
             return Target::Blocked;
         }
-        if let Some(card) = self.hits.suggest_card
-            && card.contains(x, y)
-        {
-            return hit(&self.hits.suggest, x, y).map_or(Target::Blocked, Target::Suggest);
+        if let Some(&hit) = self.hits.suggest.at(x, y) {
+            return match hit {
+                crate::app::hits::SuggestHit::Row(index) => Target::Suggest(index),
+                crate::app::hits::SuggestHit::Card => Target::Blocked,
+            };
         }
-        if let Some(card) = self.hits.selection_card
-            && card.contains(x, y)
-        {
-            let tool = hit(&self.hits.selection_tools, x, y);
-            return tool.map_or(Target::Blocked, Target::SelectionTool);
+        if let Some(&hit) = self.hits.selection_bar.at(x, y) {
+            return match hit {
+                crate::app::hits::SelectionBarHit::Tool(tool) => Target::SelectionTool(tool),
+                crate::app::hits::SelectionBarHit::Card => Target::Blocked,
+            };
         }
         // 浮于编辑区之上的提示条：只响应其中的按钮，卡片的其余区域遮挡下方的部件。
-        if self.hits.notice_button.is_some_and(|b| b.contains(x, y)) {
-            return Target::NoticeButton;
+        if let Some(&hit) = self.hits.notice.at(x, y) {
+            return match hit {
+                crate::app::hits::NoticeHit::Button => Target::NoticeButton,
+                crate::app::hits::NoticeHit::Card => Target::Blocked,
+            };
         }
-        if self
-            .hits
-            .notice_card
-            .is_some_and(|card| card.contains(x, y))
-        {
-            return Target::Blocked;
+        if let Some(&hit) = self.hits.conflict_card.at(x, y) {
+            return match hit {
+                crate::app::hits::ConflictHit::Card => Target::Blocked,
+                crate::app::hits::ConflictHit::Action(action) => Target::Conflict(action),
+            };
         }
-        if let Some((card, buttons)) = &self.hits.conflict_card
-            && card.contains(x, y)
-        {
-            return buttons
-                .iter()
-                .find(|(rect, _)| rect.contains(x, y))
-                .map_or(Target::Blocked, |&(_, action)| Target::Conflict(action));
-        }
-        if let Some((card, buttons)) = &self.hits.deleted_card
-            && card.contains(x, y)
-        {
-            return buttons
-                .iter()
-                .find(|(rect, _)| rect.contains(x, y))
-                .map_or(Target::Blocked, |&(_, action)| Target::Deleted(action));
+        if let Some(&hit) = self.hits.deleted_card.at(x, y) {
+            return match hit {
+                crate::app::hits::DeletedHit::Card => Target::Blocked,
+                crate::app::hits::DeletedHit::Action(action) => Target::Deleted(action),
+            };
         }
         // 快速打开面板位于编辑区和侧栏之上。
         if self.overlays.picker.open && (l.picker.contains(x, y) || self.property_input_at(x, y)) {
@@ -161,7 +155,7 @@ impl App {
         {
             return self.peek_sidebar_target_at(x, y);
         }
-        if self.hits.tree_more.is_some_and(|more| more.contains(x, y)) {
+        if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::More) {
             return Target::TreeMore;
         }
         // 大纲滑入和滑出时仍遮盖正文，不能点中移动的标题，也不能点穿到正文。
@@ -198,10 +192,12 @@ impl App {
         if self.panels.sidebar.visible && !over_any && l.splitter.contains(x, y) {
             return Target::Splitter;
         }
-        if let Some(tool) = hit(&self.hits.tree_tools, x, y) {
+        if let Some(&crate::app::hits::SidebarHeaderHit::Tool(tool)) =
+            self.hits.sidebar_header.at(x, y)
+        {
             return Target::TreeTool(tool);
         }
-        if self.hits.project.contains(x, y) {
+        if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::Project) {
             return Target::ProjectName;
         }
         if l.app_menu_button.contains(x, y) {
@@ -222,14 +218,8 @@ impl App {
         if self.sidebar_button_shown() && l.sidebar_button.contains(x, y) {
             return Target::SidebarButton;
         }
-        if self.hits.workspace_history.iter().any(|r| r.contains(x, y))
-            && let Some(index) = self
-                .hits
-                .workspace_history
-                .iter()
-                .position(|r| r.contains(x, y))
-        {
-            return Target::WorkspaceHistory(index == 1);
+        if let Some(&crate::app::hits::TopBarHit::History(step)) = self.hits.top_bar.at(x, y) {
+            return Target::WorkspaceHistory(step);
         }
         if self.tabs.new_tab.contains(x, y) {
             return Target::NewTab;
@@ -265,7 +255,7 @@ impl App {
             }
             return Target::Blocked;
         }
-        if let Some(index) = hit(&self.hits.crumbs, x, y) {
+        if let Some(&index) = self.hits.crumbs.at(x, y) {
             return Target::Crumb(index);
         }
         if l.view_header.contains(x, y) {
@@ -287,16 +277,11 @@ impl App {
         if l.minimap.contains(x, y) {
             return Target::Minimap;
         }
-        if let Some(item) = hit(&self.hits.status, x, y) {
-            return Target::Status(item);
-        }
-        if self
-            .hits
-            .status_capsules
-            .iter()
-            .any(|capsule| capsule.contains(x, y))
-        {
-            return Target::Blocked;
+        if let Some(&hit) = self.hits.status.at(x, y) {
+            return match hit {
+                crate::app::hits::StatusHit::Item(item) => Target::Status(item),
+                crate::app::hits::StatusHit::Capsule => Target::Blocked,
+            };
         }
         // 终端面板位于右侧时，其标签栏和分隔间距位于顶栏所在的行，需要先于「按下拖动窗口」判断。
         if l.terminal_divider.contains(x, y) {
@@ -308,7 +293,7 @@ impl App {
         if let Some(index) = self.pane_divider_at(x, y) {
             return Target::PaneDivider(index);
         }
-        if let Some(hit) = hit(&self.hits.terminal, x, y) {
+        if let Some(&hit) = self.hits.terminal.at(x, y) {
             use crate::app::terminal::HeaderHit;
             if let HeaderHit::Close(i) = hit
                 && self
@@ -342,19 +327,25 @@ impl App {
         if let Some(target) = self.tree_target_at(x, y) {
             return target;
         }
+        self.content_target_at(x, y)
+    }
+
+    /// 返回主编辑/预览区域内的命中目标（在顶栏、侧栏、终端及浮层判断之后调用）。
+    fn content_target_at(&self, x: f32, y: f32) -> Target {
+        let l = &self.layout;
         if let Some(target) = self.json_at(x, y) {
             return Target::Json(target);
         }
         if let Some(target) = self.base_at(x, y) {
             return Target::Base(target);
         }
-        if let Some(action) = hit(&self.hits.placeholder, x, y) {
+        if let Some(&action) = self.hits.placeholder.at(x, y) {
             return Target::Placeholder(action);
         }
-        if let Some(target) = hit(&self.hits.diff, x, y) {
+        if let Some(&target) = self.hits.diff.at(x, y) {
             return Target::Diff(target);
         }
-        if let Some(action) = hit(&self.hits.start, x, y) {
+        if let Some(&action) = self.hits.start.at(x, y) {
             return Target::Start(action);
         }
         if let Some(row) = self.sticky_at(x, y) {
@@ -363,7 +354,7 @@ impl App {
         if let Some(line) = self.folded_at(x, y) {
             return Target::Folded(line);
         }
-        if let Some(line) = hit(&self.hits.long_lines, x, y) {
+        if let Some(&line) = self.hits.long_lines.at(x, y) {
             return Target::LongLine(line);
         }
         if self.editor.active.is_some()
@@ -426,16 +417,19 @@ impl App {
         if let Some(image) = self.image_at(x, y) {
             return Target::MarkdownImage(image);
         }
-        if let Some(tool) = hit(&self.hits.pdf_tools, x, y) {
+        if let Some(&tool) = self.hits.pdf_tools.at(x, y) {
             return Target::PdfTool(tool);
         }
         if self.preview.pdf.strip.contains(x, y) {
-            let thumb = self
+            return self
                 .hits
                 .pdf_thumbs
-                .iter()
-                .find(|(rect, _)| rect.contains(x, y));
-            return thumb.map_or(Target::Blocked, |&(_, to)| Target::PdfThumb(to));
+                .at(x, y)
+                .map_or(Target::Blocked, |&to| Target::PdfThumb(to));
+        }
+        // 表格或行内链接之外的可折叠标题按钮。
+        if let Some(fold) = self.heading_fold_at(x, y) {
+            return Target::HeadingFold(fold);
         }
         // 表格或行内链接之外的块级左侧手柄。
         if let Some(handle) = self.block_handle_at(x, y) {
@@ -477,7 +471,7 @@ impl App {
         if self.name_input_rect().is_some_and(|r| r.contains(x, y)) {
             return Target::Prompt;
         }
-        if self.hits.tree_more.is_some_and(|more| more.contains(x, y)) {
+        if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::More) {
             return Target::TreeMore;
         }
         let over_row = self.over_tree_overflow_row(y);
@@ -492,10 +486,12 @@ impl App {
         if let Some(hover) = self.panel_hover_at(x, y) {
             return Target::Panel(hover);
         }
-        if let Some(tool) = hit(&self.hits.tree_tools, x, y) {
+        if let Some(&crate::app::hits::SidebarHeaderHit::Tool(tool)) =
+            self.hits.sidebar_header.at(x, y)
+        {
             return Target::TreeTool(tool);
         }
-        if self.hits.project.contains(x, y) {
+        if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::Project) {
             return Target::ProjectName;
         }
         if let Some(action) = self.folder_action_at(x, y) {
@@ -539,7 +535,13 @@ impl App {
                 && self.layout.splitter.contains(x, y))
             && self.scrollbar_at(x, y).is_none()
         {
-            return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
+            return Some(
+                self.hits
+                    .outline
+                    .at(x, y)
+                    .copied()
+                    .map_or(Hover::None, |t| Hover::Sidebar(SidebarHover::Outline(t))),
+            );
         }
 
         let sidebar = self.layout.sidebar;
@@ -550,14 +552,14 @@ impl App {
         }
 
         if let Some(view) = hit(&self.sidebar_tabs(), x, y) {
-            return Some(Hover::ViewTab(view));
+            return Some(Hover::Sidebar(SidebarHover::ViewTab(view)));
         }
         if let Some(target) = self.notebook_sidebar_at(x, y) {
-            return Some(Hover::NotebookNav(target));
+            return Some(Hover::Sidebar(SidebarHover::NotebookNav(target)));
         }
         // 第二行的项目和分支，三个视图都一样。
-        if self.hits.project.contains(x, y) {
-            return Some(Hover::ProjectName);
+        if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::Project) {
+            return Some(Hover::Sidebar(SidebarHover::ProjectName));
         }
 
         // 面板只负责顶栏以下、分隔条以左的区域；侧栏开关和分隔条由后面的判断处理。写全名的结果行
@@ -576,22 +578,22 @@ impl App {
         let g = &self.panels.global;
 
         if let Some(button) = parts.button_at(x, y, g.replace_open) {
-            return Some(Hover::Panel(button));
+            return Some(Hover::Sidebar(SidebarHover::Panel(button)));
         }
 
         if parts.results.contains(x, y) || (over_overflow && self.in_result_overflow(x, y)) {
             let index = self.result_row_at(y)?;
             if self.notebook_sidebar() && !g.replace_open {
-                return Some(Hover::Result(index));
+                return Some(Hover::Sidebar(SidebarHover::Result(index)));
             }
             let (replace, dismiss) = self.result_actions(index);
 
             return Some(if dismiss.contains(x, y) {
-                Hover::RowAction(index, RowAction::Dismiss)
+                Hover::Sidebar(SidebarHover::RowAction(index, RowAction::Dismiss))
             } else if replace.is_some_and(|r| r.contains(x, y)) {
-                Hover::RowAction(index, RowAction::Replace)
+                Hover::Sidebar(SidebarHover::RowAction(index, RowAction::Replace))
             } else {
-                Hover::Result(index)
+                Hover::Sidebar(SidebarHover::Result(index))
             });
         }
 
@@ -614,7 +616,7 @@ impl App {
             .as_ref()
             .map(|f| (Focus::Prompt, true, f));
         let rename = self.terminal.rename.as_ref().map(|(id, field)| {
-            let shown = self.hits.terminal.iter().any(|(rect, hit)| {
+            let shown = self.hits.terminal.entries().any(|(rect, hit)| {
                 matches!(hit, crate::app::terminal::HeaderHit::Tab(index)
                     if rect.contains(x, y)
                         && self.terminal.tabs.get(*index).is_some_and(|tab| tab.id == *id))
@@ -692,7 +694,7 @@ pub(super) enum Target {
     ProjectName,
     AppMenuButton,
     SidebarButton,
-    WorkspaceHistory(bool),
+    WorkspaceHistory(crate::app::HistoryStep),
     Json(crate::app::preview::json::Target),
     Base(crate::app::preview::base::Target),
     NewTab,
@@ -722,6 +724,8 @@ pub(super) enum Target {
     TableColResize(usize, usize),
     /// Markdown 预览中的图片主体。
     MarkdownImage(crate::app::preview::markdown::resize::ImageAt),
+    /// 可折叠标题旁的展开/收起按钮或收起态 `⋯` 徽章，参数为 `heading_fold_hits` 下标。
+    HeadingFold(usize),
     /// 可编辑的预览中左侧块级手柄，参数为本帧 `blocks.hits` 下标。
     BlockHandle(usize),
     /// 标签，参数为标签下标与是否位于关闭按钮上。

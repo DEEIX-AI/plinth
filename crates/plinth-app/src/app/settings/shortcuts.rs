@@ -46,8 +46,7 @@ impl App {
         if !keys.list.contains(x, y) {
             return None;
         }
-        let drawn = (self.hits.keys_parts.iter()).find(|(rect, _)| rect.contains(x, y));
-        if let Some(&(_, part)) = drawn {
+        if let Some(&part) = self.hits.keys_parts.at(x, y) {
             return Some(part);
         }
         (keys.rows())

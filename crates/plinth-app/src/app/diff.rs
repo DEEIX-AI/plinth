@@ -28,7 +28,7 @@ use plinth_render::Rect;
 use winit::keyboard::{Key, NamedKey};
 
 use super::animation::{Clock, FOLD_ANIMATION};
-use super::{App, ConflictAction, Focus, ScrollArea, UserEvent, sticky_limit};
+use super::{App, BackgroundJob, ConflictAction, Focus, ScrollArea, sticky_limit};
 use crate::keymap::Action;
 use crate::layout::{Scrollbar, hscrollbar_thumb};
 use crate::theme::SCROLLBAR_HIT;
@@ -70,7 +70,7 @@ impl HunkKind {
 
 /// 正在淡出的替换颜色。
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "retained for cross-platform or future callers")]
 pub(crate) struct DiffFade;
 
 /// 同步重新比较的右侧行数上限（行）；超过时在后台比较。
@@ -475,7 +475,7 @@ impl App {
                 revision,
                 compared,
             });
-            let _ = proxy.send_event(UserEvent::Rediffed);
+            let _ = proxy.send_event(BackgroundJob::Rediffed.into());
         });
     }
 
@@ -695,7 +695,7 @@ impl App {
             id: doc.id,
             revision: doc.revision,
         };
-        let mut actions = self.hits.diff.iter().filter_map(|&(_, target)| {
+        let mut actions = self.hits.diff.entries().filter_map(|(_, &target)| {
             matches!(target, DiffTarget::Resolve(t, _) if t == tab).then_some(target)
         });
         let previous = self.diff.review_focus.take();
@@ -710,11 +710,12 @@ impl App {
                 .and_then(|i| choices.get(i + 1))
                 .or(choices.first())
                 .copied();
-        } else if !repeat
-            && let Some(target) = previous
-            && actions.any(|t| t == target)
-        {
-            self.press_diff(target);
+        } else if !repeat && let Some(target) = previous {
+            let allowed = actions.any(|t| t == target);
+            drop(actions);
+            if allowed {
+                self.press_diff(target);
+            }
         }
         true
     }

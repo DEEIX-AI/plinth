@@ -530,7 +530,7 @@ fn a_dropped_file_waits_for_the_workspace_switch_before_opening() {
     assert_eq!(plinth.app(key).editor.root(), Some(vault.as_path()));
     assert_eq!(
         plinth.app(key).editor.active().and_then(|d| d.path.clone()),
-        Some(note.clone())
+        Some(note)
     );
 
     // 取消时不留下待打开的文件。

@@ -9,7 +9,7 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：在本机安装命令行入口"
+    reason = "local-only: installs the local CLI entry point"
 )]
 
 #[cfg(any(target_os = "macos", all(test, unix)))]
@@ -27,7 +27,7 @@ pub(crate) struct Placement {
 
 /// 安装或卸载的结果。Windows 上没有要安装的，除 `Failed` 外不会用到。
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(unix), allow(dead_code))]
+#[cfg_attr(not(unix), allow(dead_code, reason = "called only on Unix"))]
 pub(crate) enum Outcome {
     /// 已创建链接。
     Installed,

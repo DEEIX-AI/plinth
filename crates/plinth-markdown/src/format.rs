@@ -375,14 +375,14 @@ fn normalize_partial_mark(line: &str, selection: Range<usize>, mark: &str) -> Ra
     let after = is_marked_count(n, run_count(&line[end..], c, false));
     if before && !after && is_marked_count(n, run_count(inner, c, true)) {
         let trimmed = start..(end - n);
-        if find_enclosing_span(line, trimmed.clone(), mark)
+        if find_enclosing_span(line, trimmed, mark)
             .is_some_and(|(outer, _, _)| outer.start <= start - n && outer.end >= end)
         {
             end -= n;
         }
     } else if after && !before && is_marked_count(n, run_count(inner, c, false)) {
         let trimmed = (start + n)..end;
-        if find_enclosing_span(line, trimmed.clone(), mark)
+        if find_enclosing_span(line, trimmed, mark)
             .is_some_and(|(outer, _, _)| outer.start <= start && outer.end >= end + n)
         {
             start += n;
@@ -654,7 +654,7 @@ fn strip_inner_pair_tags(core: &str, open: &str, close: &str) -> String {
 }
 
 fn has_wrapped_pair_inner(line: &str, selection: Range<usize>, open: &str, close: &str) -> bool {
-    let inner = &line[selection.clone()];
+    let inner = &line[selection];
     if inner.len() < open.len() + close.len() {
         return false;
     }

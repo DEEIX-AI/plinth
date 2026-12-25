@@ -35,6 +35,8 @@ fn width(app: &App) -> usize {
 fn resize_burst_preserves_text_anchor_and_settles_at_final_width() {
     let text = format!("{}\n", "abc 中文 ".repeat(20)).repeat(2000);
     let mut app = source("resize-wrap", &text);
+    let mut now = Instant::now();
+    app.frame.resize_wrap_now = Some(now);
     app.set_active_scroll(350.0);
     let doc = app.editor.active_mut().unwrap();
     let top = doc.line_of_row(doc.scroll_line as usize);
@@ -48,14 +50,19 @@ fn resize_burst_preserves_text_anchor_and_settles_at_final_width() {
     resize(&mut app, 1180.0);
     let first = width(&app);
     assert!(first < initial);
+    now += Duration::from_millis(16);
+    app.frame.resize_wrap_now = Some(now);
     resize(&mut app, 1080.0);
+    now += Duration::from_millis(16);
+    app.frame.resize_wrap_now = Some(now);
     resize(&mut app, 960.0);
     app.relayout();
     assert_eq!(width(&app), first);
-    let wake = app.resize_wrap_tick(Instant::now()).unwrap();
+    let wake = app.resize_wrap_tick(now).unwrap();
     app.frame.dirty = false;
     assert_eq!(app.resize_wrap_tick(wake), None);
     assert!(app.frame.dirty);
+    app.frame.resize_wrap_now = Some(wake);
     app.relayout();
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.line_of_row(doc.scroll_line as usize), top);
@@ -76,10 +83,16 @@ fn short_text_and_large_window_jumps_wrap_immediately() {
     resize(&mut app, 1100.0);
     assert!(width(&app) < first);
     let mut app = source("resize-jump", &"short\n".repeat(2000));
+    let mut now = Instant::now();
+    app.frame.resize_wrap_now = Some(now);
     resize(&mut app, 1200.0);
     let first = width(&app);
+    now += Duration::from_millis(16);
+    app.frame.resize_wrap_now = Some(now);
     resize(&mut app, 1100.0);
     assert_eq!(width(&app), first);
+    now += Duration::from_millis(16);
+    app.frame.resize_wrap_now = Some(now);
     resize(&mut app, 720.0);
     assert!(width(&app) < first);
 }
@@ -87,8 +100,12 @@ fn short_text_and_large_window_jumps_wrap_immediately() {
 #[test]
 fn editing_during_resize_uses_the_current_width() {
     let mut app = source("resize-edit", &"example\n".repeat(2000));
+    let mut now = Instant::now();
+    app.frame.resize_wrap_now = Some(now);
     resize(&mut app, 1200.0);
     let first = width(&app);
+    now += Duration::from_millis(16);
+    app.frame.resize_wrap_now = Some(now);
     resize(&mut app, 1050.0);
     assert_eq!(width(&app), first);
     app.run(plinth_editor::Command::Insert("中".into()));
@@ -126,7 +143,10 @@ fn software_blink_matches_full_frames_at_both_scales() {
                 "selected" => app.open_search(false),
                 "find" => {
                     app.open_search(false);
-                    app.bars.find.input.move_to_edge(true, false);
+                    app.bars
+                        .find
+                        .input
+                        .move_to_edge(crate::field::Direction::Forward, false);
                 }
                 "replace" => {
                     app.open_search(true);
@@ -180,4 +200,65 @@ fn software_blink_matches_full_frames_at_both_scales() {
             assert!(matches!(app.frame.damage, FrameDamage::Full));
         }
     }
+}
+
+#[test]
+fn dialog_chrome_hitmap_drives_part_at() {
+    use crate::layout::DialogPart;
+
+    let mut app = blank_app(false);
+    // 禁用态（空名称，Confirm 不可用，Close 与 Cancel 可用）
+    app.show_form_dialog(
+        crate::app::dialog::FormKind::NewWorkspace,
+        TextField::default(),
+        DialogPart::Branch,
+    );
+    paint(&mut app);
+    assert!(
+        !app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
+            .enabled
+    );
+    let close = app.hits.dialog_parts.rect_of(&DialogPart::Close).unwrap();
+    let cancel = app.hits.dialog_parts.rect_of(&DialogPart::Cancel).unwrap();
+    assert!(
+        app.hits
+            .dialog_parts
+            .rect_of(&DialogPart::Confirm)
+            .is_none()
+    );
+    assert_eq!(
+        app.dialog_part_at(close.x + close.w * 0.5, close.y + close.h * 0.5),
+        Some(DialogPart::Close)
+    );
+    // 核对关闭按钮矩形与原手算位置一致（Taffy 右对齐 + 12px 右内边距）
+    let header = app.dialog_layout().header;
+    let expected_close = Rect::new(
+        header.right() - 12.0 - close.w,
+        header.y + (header.h - close.h) * 0.5,
+        close.w,
+        close.h,
+    );
+    assert_eq!(close, expected_close);
+    assert_eq!(
+        app.dialog_part_at(cancel.x + cancel.w * 0.5, cancel.y + cancel.h * 0.5),
+        Some(DialogPart::Cancel)
+    );
+
+    // 启用态（输入有效名称，Close、Cancel 与 Confirm 都应命中）
+    app.overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .insert("新分组");
+    paint(&mut app);
+    assert!(
+        app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
+            .enabled
+    );
+    let confirm = app.hits.dialog_parts.rect_of(&DialogPart::Confirm).unwrap();
+    assert_eq!(
+        app.dialog_part_at(confirm.x + confirm.w * 0.5, confirm.y + confirm.h * 0.5),
+        Some(DialogPart::Confirm)
+    );
 }

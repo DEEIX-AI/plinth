@@ -8,19 +8,14 @@ use crate::app::{OutlineDisplay, OutlineTarget};
 use crate::keymap::Action;
 
 fn settle(app: &mut App) {
-    for _ in 0..8 {
-        app.wait_for_markdown();
-        paint(app);
-    }
+    settle_markdown(app, 8);
 }
 
 fn hit_rect(app: &App, target: OutlineTarget) -> Rect {
     app.hits
         .outline
-        .iter()
-        .find(|(_, t)| *t == target)
+        .rect_of(&target)
         .unwrap_or_else(|| panic!("missing outline hit target {target:?}"))
-        .0
 }
 
 #[test]
@@ -249,10 +244,7 @@ fn narrow_edge_only_outline_trigger_matches_card_y_and_hides_pin() {
     assert_eq!(app.panels.outline.display, OutlineDisplay::Popover);
     assert!(app.panels.outline.popover_open);
     assert!(
-        !app.hits
-            .outline
-            .iter()
-            .any(|(_, t)| *t == OutlineTarget::Pin),
+        app.hits.outline.rect_of(&OutlineTarget::Pin).is_none(),
         "Pin button must stay hidden when outline cannot dock"
     );
     let bar_x_after = app
@@ -421,7 +413,10 @@ fn crossing_the_rail_does_not_capture_a_checkbox_click() {
     let head = app.editor.active().unwrap().selection.head;
     click(&mut app, pos);
     assert_eq!(app.editor.active().unwrap().selection.head, head);
-    assert!(!matches!(app.pointer.hover, Hover::Outline(_)));
+    assert!(!matches!(
+        app.pointer.hover,
+        Hover::Sidebar(SidebarHover::Outline(_))
+    ));
 
     // 滑出时正文的任务框已经重新进入布局，但仍被卡片遮住。
     app.dismiss_outline_popover();
@@ -440,7 +435,7 @@ fn crossing_the_rail_does_not_capture_a_checkbox_click() {
     paint(&mut app);
     assert_eq!(
         app.hover_at(pos.0, pos.1),
-        Hover::Outline(OutlineTarget::Row(4))
+        Hover::Sidebar(SidebarHover::Outline(OutlineTarget::Row(4)))
     );
     click(&mut app, pos);
     assert_ne!(app.editor.active().unwrap().selection.head, head);

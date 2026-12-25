@@ -127,6 +127,10 @@ impl Default for MathParams {
 
 /// 排公式 `tex`：正文字号 `size`，`display` 为真时是单独成行的（大运算符更大，上下限放在
 /// 正上下方）。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub(crate) fn layout(
     frame: &mut Frame<'_>,
     dark: bool,
@@ -147,6 +151,10 @@ pub(crate) fn layout(
 }
 
 /// 使用自定义排版参数排公式 `tex`。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub(crate) fn layout_with_params(
     frame: &mut Frame<'_>,
     dark: bool,

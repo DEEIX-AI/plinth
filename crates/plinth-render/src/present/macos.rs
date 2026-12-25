@@ -3,7 +3,7 @@
 //! 画面由 CPU 画进 `IOSurface`，设为窗口视图下一个 `CALayer` 子层的 `contents`，由窗口合成器
 //! 直接读取，不需要额外拷贝。
 
-#![allow(unsafe_code)] // IOSurface 的裸指针和 Objective-C 消息发送
+#![allow(unsafe_code, reason = "calls native macOS FFI")] // IOSurface 的裸指针和 Objective-C 消息发送
 
 use web_time::{Duration, Instant};
 
@@ -274,6 +274,10 @@ impl Presenter {
     /// # Panics
     ///
     /// `IOSurfaceCreate` 失败，或基址不满足 `u32` 对齐要求时 panic（正常情况不会发生）。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub(crate) fn frame(
         &mut self,
         timed: bool,

@@ -217,7 +217,13 @@ fn unsupported_selections_do_not_offer_inline_tool_buttons() {
         select(&mut app, selection);
         app.offer_selection_toolbar();
         paint(&mut app);
-        assert!(app.hits.selection_card.is_none(), "{selection}");
+        assert!(
+            app.hits
+                .selection_bar
+                .rect_of(&crate::app::hits::SelectionBarHit::Card)
+                .is_none(),
+            "{selection}"
+        );
         assert!(!app.action_available(Action::MarkdownBold), "{selection}");
         assert!(!app.run_action(Action::MarkdownBold), "{selection}");
         assert_eq!(doc_text(&app), source);
@@ -225,7 +231,12 @@ fn unsupported_selections_do_not_offer_inline_tool_buttons() {
     select(&mut app, "前文\n\n后文");
     app.offer_selection_toolbar();
     paint(&mut app);
-    assert!(app.hits.selection_card.is_some());
+    assert!(
+        app.hits
+            .selection_bar
+            .rect_of(&crate::app::hits::SelectionBarHit::Card)
+            .is_some()
+    );
     assert!(app.action_available(Action::MarkdownBold));
     assert!(app.run_action(Action::MarkdownBold));
     settle(&mut app);
@@ -383,7 +394,7 @@ fn code_tools_keep_the_document_still_and_scroll_by_pixels() {
             .iter()
             .any(|it| matches!(it, Item::Text { text, span: None, .. } if &**text == "bash"))
     );
-    assert!(app.hits.suggest_card.is_none());
+    assert!(app.hits.suggest_card().is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -543,7 +554,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     for pt in corners {
         app.cursor_left();
         app.on_mouse_move(pt.0, pt.1);
-        assert_eq!(app.pointer.hover, Hover::MarkdownImage);
+        assert_eq!(app.pointer.hover, Hover::Markdown(MarkdownHover::Image));
         super::click(&mut app, pt);
         assert!(app.preview.markdown.diagram.is_none());
         assert!(app.preview.markdown.source_drawer.is_none());
@@ -768,4 +779,273 @@ fn image_paste_prompt_cancel_invalid_stale_and_colliding_names() {
     assert_eq!(std::fs::read(dir.join("assets/cat-1.png")).unwrap(), b"new");
     assert_eq!(marked(&app), r#"<img src="assets/cat-1.png" alt="|">"#);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn wikilink_autocomplete_searches_workspace_notes_and_closes_brackets() {
+    use winit::keyboard::{Key, NamedKey};
+    let dir = sample_folder("stage3-wikilink");
+    std::fs::write(dir.join("note.md"), "").unwrap();
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("sub/architecture.md"), "# 架构\n").unwrap();
+    std::fs::write(dir.join("sub/guide.md"), "# 指南\n").unwrap();
+
+    let mut app = app_with(&dir.join("note.md"), false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    app.start_live_editing();
+    app.overlays.picker.stale = true;
+    app.track_suggest();
+    settle(&mut app);
+
+    app.run(plinth_editor::Command::Insert("参考 [[arch".into()));
+    app.track_suggest();
+    assert!(!app.preview.markdown.suggest.hits.is_empty());
+    paint(&mut app);
+    assert!(app.hits.suggest_card().is_some());
+    assert!(app.suggest_key(&Key::Named(NamedKey::Enter)));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "参考 [[architecture]]");
+
+    // 已经存在闭合 `]]` 时只填入中间部分并把光标移至 `]]` 之后。
+    app.run(plinth_editor::Command::Insert("\n详见 [[gui]]".into()));
+    let end = doc_text(&app).len();
+    let doc = app.editor.active_mut().unwrap();
+    let caret = doc.text().rope().unwrap().byte_to_char(end - 2);
+    doc.selection = plinth_core::Selection::point(caret);
+    app.track_suggest();
+    app.run(plinth_editor::Command::Insert("d".into()));
+    app.track_suggest();
+    paint(&mut app);
+    assert!(app.suggest_key(&Key::Named(NamedKey::Enter)));
+    settle(&mut app);
+    assert!(doc_text(&app).contains("详见 [[guide]]"));
+    let completed = doc_text(&app);
+    let after = plinth_core::Selection::point(completed.chars().count());
+    assert_eq!(app.editor.active().unwrap().selection, after);
+    app.run(plinth_editor::Command::Undo);
+    assert!(doc_text(&app).ends_with("[[guid]]"));
+    assert_eq!(
+        app.editor.active().unwrap().selection,
+        plinth_core::Selection::point(caret + 1)
+    );
+    app.run(plinth_editor::Command::Redo);
+    assert_eq!(doc_text(&app), completed);
+    assert_eq!(app.editor.active().unwrap().selection, after);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn callout_autocomplete_header_switcher_and_backspace_revert() {
+    use winit::keyboard::{Key, NamedKey};
+    let (mut app, dir) = live_doc("stage3-callout", "> [!");
+    app.start_live_editing();
+    app.track_suggest();
+    let end = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .len_chars();
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end);
+    app.run(plinth_editor::Command::Insert("ti".into()));
+    app.track_suggest();
+    paint(&mut app);
+    assert!(app.hits.suggest_card().is_some());
+    assert!(app.suggest_key(&Key::Named(NamedKey::Enter)));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "> [!TIP]\n> ");
+
+    // 点击 Callout 头部徽标打开原生/浮层类别菜单，不跳转光标也不展开源码补全卡片。
+    use crate::app::input::context_menu::{MenuCommand, MenuIcon, MenuTarget, PopupRow};
+    use plinth_preview::markdown::Alert;
+
+    let caret_before = app.editor.active().unwrap().selection;
+    let rev_before = app.editor.active().unwrap().revision;
+    let link_idx = app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url)| url.starts_with(plinth_richtext::CALLOUT))
+        .unwrap();
+    app.open_markdown_link(link_idx);
+    paint(&mut app);
+    assert!(app.hits.suggest_card().is_none());
+    assert_eq!(app.editor.active().unwrap().selection, caret_before);
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    assert!(matches!(
+        menu.target,
+        MenuTarget::CalloutKind {
+            current: Alert::Tip,
+            ..
+        }
+    ));
+    let popup = menu.popup.as_ref().unwrap();
+    let rows = &popup.levels[0].rows;
+    assert_eq!(rows.len(), Alert::ALL.len());
+    for (row, expected) in rows.iter().zip(Alert::ALL) {
+        assert!(matches!(
+            row,
+            PopupRow::Item {
+                icon: Some(MenuIcon::Callout(alert)),
+                checked,
+                enabled: true,
+                ..
+            } if *alert == expected && *checked == (expected == Alert::Tip)
+        ));
+    }
+
+    // 选择当前已激活的类别不产生修改。
+    app.run_menu_command(MenuCommand::CalloutKind(Alert::Tip));
+    assert_eq!(doc_text(&app), "> [!TIP]\n> ");
+    assert_eq!(app.editor.active().unwrap().revision, rev_before);
+
+    // 重新打开菜单并切到 Warning，正文中的光标位置随标记长度平移保留。
+    app.open_markdown_link(link_idx);
+    app.run_menu_command(MenuCommand::CalloutKind(Alert::Warning));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "> [!WARNING]\n> ");
+    let shifted = "[!WARNING]".len() - "[!TIP]".len();
+    assert_eq!(
+        app.editor.active().unwrap().selection,
+        plinth_core::Selection::point(caret_before.head + shifted)
+    );
+
+    // Undo 后恢复 `[!TIP]`，再在正文行首 `> ` 后按 Backspace 退回普通引用。
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "> [!TIP]\n> ");
+    let end = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .len_chars();
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end);
+    let bs = Key::Named(NamedKey::Backspace);
+    assert!(app.markdown_key(&bs, false));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "> ");
+
+    // 版本已变更时拒绝应用过期的 Callout 菜单目标。
+    let mut app_stale = {
+        let (a, d) = live_doc("stage3-callout-stale", "> [!NOTE]\n> body");
+        (a, d)
+    };
+    paint(&mut app_stale.0);
+    let note_link = app_stale
+        .0
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url)| url.starts_with(plinth_richtext::CALLOUT))
+        .unwrap();
+    app_stale.0.open_markdown_link(note_link);
+    app_stale.0.run(plinth_editor::Command::Insert("x".into()));
+    let text_after_edit = doc_text(&app_stale.0);
+    app_stale
+        .0
+        .run_menu_command(MenuCommand::CalloutKind(Alert::Caution));
+    assert_eq!(doc_text(&app_stale.0), text_after_edit);
+    let _ = std::fs::remove_dir_all(&app_stale.1);
+
+    // 只读文档点击 Callout 徽标不弹出类别切换菜单。
+    let (mut ro_app, ro_dir) = live_doc("stage3-callout-ro", "> [!NOTE]\n> body");
+    ro_app.editor.active_mut().unwrap().set_locked(true);
+    paint(&mut ro_app);
+    let ro_link = ro_app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url)| url.starts_with(plinth_richtext::CALLOUT))
+        .unwrap();
+    ro_app.open_markdown_link(ro_link);
+    assert!(ro_app.overlays.context_menu.is_none());
+    let _ = std::fs::remove_dir_all(&ro_dir);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn link_completion_enters_subdirectories_one_level_at_a_time() {
+    use crate::app::preview::markdown::suggest::Hit;
+    use winit::keyboard::{Key, NamedKey};
+    let (mut app, dir) = source_doc("md-suggest-levels", "");
+    std::fs::create_dir_all(dir.join("docs/nested")).unwrap();
+    std::fs::write(dir.join("docs/nested/guide.md"), "# Guide\n").unwrap();
+    app.track_suggest();
+    app.run(plinth_editor::Command::Insert("[guide](./".into()));
+    for name in ["docs", "nested"] {
+        app.track_suggest();
+        assert!(
+            matches!(app.preview.markdown.suggest.hits.first(), Some(Hit::Directory { name: hit, .. }) if hit == name)
+        );
+        paint(&mut app);
+        assert!(app.suggest_key(&Key::Named(NamedKey::Enter)));
+    }
+    assert_eq!(marked(&app), "[guide](./docs/nested/|");
+    paint(&mut app);
+    assert!(app.suggest_key(&Key::Named(NamedKey::Enter)));
+    assert_eq!(marked(&app), "[guide](docs/nested/guide.md)|");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn markdown_link_with_a_line_returns_to_the_source_on_close() {
+    let (mut app, dir) = source_doc("md-link-line", "[reference](target.md:3)\n");
+    let source = app.editor.active().unwrap().id;
+    let spare = dir.join("spare.txt");
+    let target = dir.join("target.md");
+    std::fs::write(&spare, "spare").unwrap();
+    std::fs::write(&target, "# Header\n\nTarget line\n").unwrap();
+    app.open_path(&spare);
+    settle(&mut app);
+    app.open_path(&target);
+    settle(&mut app);
+    app.activate_tab(app.editor.index_of(source).unwrap());
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    assert_eq!(app.hits.markdown_links[0].1, "target.md:3");
+    app.open_markdown_link(0);
+    settle(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path, Some(plinth_editor::canonical_path(&target)));
+    assert_eq!(doc.text().line_of(doc.selection.head), 2);
+    let id = doc.id;
+    app.close_tabs(vec![id]);
+    assert_eq!(app.editor.active().unwrap().id, source);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn task_toggling_skips_code_and_undoes_as_one_edit() {
+    let text = "- [ ] one\n- [x] two\n\n```md\n- [ ] literal\n```\n";
+    let (mut app, dir) = source_doc("md-toggle-tasks", text);
+    app.run(plinth_editor::Command::SelectAll);
+    app.toggle_selected_markdown_tasks();
+    assert_eq!(
+        doc_text(&app),
+        text.replacen("[ ] one", "[x] one", 1)
+            .replacen("[x] two", "[ ] two", 1)
+    );
+    app.run(plinth_editor::Command::Undo);
+    assert_eq!(doc_text(&app), text);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn apply_snippet_handles_multibyte_utf8_caret_in_block_mode() {
+    let (mut app, dir) = live_doc("md-snippet-utf8", "前文\n\n/kw");
+    put_caret(&mut app, "/kw", true);
+    let start = doc_text(&app).chars().count() - 3;
+    assert!(app.apply_snippet("中文$0测试", false, start));
+    assert_eq!(doc_text(&app), "前文\n\n中文测试");
+    let caret = app.editor.active().unwrap().selection.head;
+    assert_eq!(caret, "前文\n\n中文".chars().count());
+    let _ = std::fs::remove_dir_all(&dir);
 }

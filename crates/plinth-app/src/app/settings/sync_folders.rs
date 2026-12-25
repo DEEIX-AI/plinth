@@ -7,11 +7,18 @@ impl App {
     /// 返回当前实际激活的工作区根目录：主窗口取打开目录，独立设置窗口回退到工作区注册表的活跃项。
     pub(crate) fn effective_active_workspace_root(&self) -> Option<&Path> {
         self.editor.root().or_else(|| {
-            self.workspaces
+            self.registries
+                .workspaces
                 .active
                 .as_deref()
-                .and_then(|id| self.workspaces.workspaces.iter().find(|w| w.id == id))
-                .or_else(|| self.workspaces.workspaces.first())
+                .and_then(|id| {
+                    self.registries
+                        .workspaces
+                        .workspaces
+                        .iter()
+                        .find(|w| w.id == id)
+                })
+                .or_else(|| self.registries.workspaces.workspaces.first())
                 .map(|w| w.path.as_path())
         })
     }
@@ -27,15 +34,22 @@ impl App {
             .iter()
             .map(PathBuf::as_path)
             .chain(active_root)
-            .chain(self.workspaces.workspaces.iter().map(|w| w.path.as_path()))
+            .chain(
+                self.registries
+                    .workspaces
+                    .workspaces
+                    .iter()
+                    .map(|w| w.path.as_path()),
+            )
             .chain(self.state.notebook_workspaces.iter().map(PathBuf::as_path))
         {
             if !seen.insert(path.to_path_buf()) {
                 continue;
             }
             let provider = crate::system::detect_sync_provider(path);
-            let managed = self.workspaces.is_managed(path);
+            let managed = self.registries.workspaces.is_managed(path);
             let name = self
+                .registries
                 .workspaces
                 .find_by_path(path)
                 .map(|w| w.name.clone())
@@ -139,7 +153,7 @@ impl App {
         }
         let path = item.path;
         let name = item.name;
-        self.workspaces.remove_by_path(&path);
+        self.registries.workspaces.remove_by_path(&path);
         self.save_workspaces();
         self.update_state(|state| {
             state.remove_sync_folder(&path);
@@ -167,7 +181,7 @@ impl App {
         if trimmed.is_empty() {
             return;
         }
-        if self.workspaces.rename_by_path(path, trimmed) {
+        if self.registries.workspaces.rename_by_path(path, trimmed) {
             self.save_workspaces();
             self.flash(t!("settings-workspace-renamed", name = trimmed));
         }

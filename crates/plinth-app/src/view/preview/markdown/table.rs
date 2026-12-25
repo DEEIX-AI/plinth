@@ -4,6 +4,7 @@ use plinth_render::rounded_outline;
 use plinth_richtext::overlay::{ControlHandle, TableControl};
 
 use super::*;
+use crate::app::MarkdownHover;
 use crate::app::preview::markdown::TableHover;
 use crate::app::preview::markdown::table::{
     col_boundaries, col_pill_rect, col_plus_rect, corner_button_rect, row_boundaries,
@@ -127,11 +128,12 @@ pub(super) fn draw_row_col_pill_handle(
 
 /// 绘制当前悬停或弹出菜单关联表格的边缘 `+` 插入线、行列菜单胶囊及左上角表菜单按钮。
 pub(super) fn draw_table_controls(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     area: Rect,
     mouse: (f32, f32),
-) {
+) -> Vec<(Rect, ControlHandle)> {
+    let mut controls = Vec::new();
     let p = &app.palette;
     if app
         .preview
@@ -140,7 +142,7 @@ pub(super) fn draw_table_controls(
         .as_ref()
         .is_some_and(|d| d.dragging)
     {
-        return;
+        return controls;
     }
     if let Some(sel) = app.active_table_selection()
         && let Some(hit) = app
@@ -190,7 +192,7 @@ pub(super) fn draw_table_controls(
         })
     });
     let Some(block_idx) = active_block else {
-        return;
+        return controls;
     };
     let Some(hit) = app
         .hits
@@ -199,7 +201,7 @@ pub(super) fn draw_table_controls(
         .find(|t| t.block == block_idx)
         .cloned()
     else {
-        return;
+        return controls;
     };
 
     let xs = col_boundaries(&hit);
@@ -250,13 +252,13 @@ pub(super) fn draw_table_controls(
         true,
         area,
     );
-    app.hits.push_control(
+    controls.push((
         corner,
         ControlHandle::Table {
             block: block_idx,
             action: TableControl::Menu,
         },
-    );
+    ));
 
     if let Some((_, TableMenuKind::Column { col, .. })) = active_menu
         && let (Some(&x0), Some(&x1)) = (xs.get(col), xs.get(col + 1))
@@ -264,14 +266,14 @@ pub(super) fn draw_table_controls(
         let pill = col_pill_rect((x0 + x1) / 2.0, hit.rect.y, area);
         frame.rect_clipped(pill, p.accent, pill.h / 2.0, area);
         draw_dots(frame, pill, p.text_on_accent, false, area);
-        app.hits.push_control(
+        controls.push((
             pill,
             ControlHandle::Table {
                 block: block_idx,
                 action: TableControl::Column(col),
             },
-        );
-        return;
+        ));
+        return controls;
     }
 
     if let Some((_, TableMenuKind::Row { row, .. })) = active_menu
@@ -280,18 +282,18 @@ pub(super) fn draw_table_controls(
         let pill = row_pill_rect(hit.visible.x, (y0 + y1) / 2.0, area);
         frame.rect_clipped(pill, p.accent, pill.w / 2.0, area);
         draw_dots(frame, pill, p.text_on_accent, true, area);
-        app.hits.push_control(
+        controls.push((
             pill,
             ControlHandle::Table {
                 block: block_idx,
                 action: TableControl::Row(row),
             },
-        );
-        return;
+        ));
+        return controls;
     }
 
     if app.source_button_at(mouse.0, mouse.1).is_some() {
-        return;
+        return controls;
     }
 
     match hover {
@@ -314,13 +316,13 @@ pub(super) fn draw_table_controls(
                     area,
                     true,
                 );
-                app.hits.push_control(
+                controls.push((
                     plus,
                     ControlHandle::Table {
                         block: block_idx,
                         action: TableControl::InsertColumn(at),
                     },
-                );
+                ));
             }
         }
         Some(TableHover::InsertRow { at, .. }) => {
@@ -342,13 +344,13 @@ pub(super) fn draw_table_controls(
                     area,
                     true,
                 );
-                app.hits.push_control(
+                controls.push((
                     plus,
                     ControlHandle::Table {
                         block: block_idx,
                         action: TableControl::InsertRow(at),
                     },
-                );
+                ));
             }
         }
         Some(TableHover::ColHandle { col, .. }) => {
@@ -374,13 +376,13 @@ pub(super) fn draw_table_controls(
                     false,
                     area,
                 );
-                app.hits.push_control(
+                controls.push((
                     pill,
                     ControlHandle::Table {
                         block: block_idx,
                         action: TableControl::Column(col),
                     },
-                );
+                ));
             }
         }
         Some(TableHover::RowHandle { row, .. }) => {
@@ -406,17 +408,18 @@ pub(super) fn draw_table_controls(
                     true,
                     area,
                 );
-                app.hits.push_control(
+                controls.push((
                     pill,
                     ControlHandle::Table {
                         block: block_idx,
                         action: TableControl::Row(row),
                     },
-                );
+                ));
             }
         }
         Some(TableHover::TableCorner { .. }) | None => {}
     }
+    controls
 }
 
 /// 绘制鼠标悬停或拖拽调整表格列宽时的列边界高亮指示线。
@@ -424,7 +427,9 @@ pub(super) fn draw_table_col_resize_guide(app: &App, frame: &mut Frame<'_>, area
     let (block, col, dragging) = if let Some(drag) = app.preview.markdown.table_col_resize.as_ref()
     {
         (drag.block, drag.col, true)
-    } else if let crate::app::Hover::TableColResize(block, col) = app.pointer.hover {
+    } else if let crate::app::Hover::Markdown(MarkdownHover::TableColResize(block, col)) =
+        app.pointer.hover
+    {
         (block, col, false)
     } else {
         return;

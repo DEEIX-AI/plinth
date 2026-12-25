@@ -7,12 +7,14 @@ mod actions;
 mod adopt;
 mod card;
 mod colors;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod events;
 pub(crate) mod export_subpage;
 pub(crate) mod extensions;
 mod fields;
 mod images;
 #[cfg(target_os = "macos")]
-mod quick_look;
+pub(super) mod quick_look;
 pub(crate) use fields::ZOOM_STEPS;
 pub(crate) mod font_subpage;
 mod language;
@@ -38,6 +40,60 @@ pub(crate) use store::Store;
 pub use subpages::ActiveSubpage;
 pub use theme_studio::{ThemeStudioPart, ThemeStudioState};
 
+/// Update-check, update-state, and update-channel events routed through [`UserEvent`].
+#[derive(Debug)]
+pub enum UpdateEvent {
+    /// macOS application menu requested a manual update check.
+    #[cfg(target_os = "macos")]
+    CheckForUpdates,
+    /// User confirmed switching the update channel.
+    ConfirmChannel(plinth_config::UpdateChannel),
+    /// macOS detected a release rollback that requires manual installation.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    ManualPrompt(String),
+    /// Open the official releases page for manual download.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    OpenReleases,
+}
+
+impl From<UpdateEvent> for UserEvent {
+    fn from(event: UpdateEvent) -> Self {
+        Self::Update(event)
+    }
+}
+
+impl App {
+    pub(in crate::app) fn handle_update_event(&mut self, event: UpdateEvent) {
+        match event {
+            #[cfg(target_os = "macos")]
+            UpdateEvent::CheckForUpdates => self.check_updates_from_menu(),
+            UpdateEvent::ConfirmChannel(channel) => self.apply_update_channel(channel),
+            UpdateEvent::ManualPrompt(version) => {
+                self.show_action_confirm(
+                    &t!("settings-update-manual-rollback-title", version = version),
+                    t!("settings-update-manual-rollback-detail"),
+                    t!("settings-update-manual-rollback-btn"),
+                    |ok| ok.then_some(UserEvent::Update(UpdateEvent::OpenReleases)),
+                );
+            }
+            UpdateEvent::OpenReleases => {
+                if let Err(e) = crate::system::open_url(crate::release_notes::RELEASES) {
+                    self.flash(t!(
+                        "preview-markdown-link-open-failed",
+                        error = e.to_string()
+                    ));
+                }
+            }
+        }
+    }
+}
+
 use plinth_i18n::t;
 
 use super::input::context_menu::{MenuTarget, menu_below};
@@ -54,8 +110,18 @@ pub enum DefaultMarkdownStatus {
     Default,
     #[default]
     Available,
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "retained for cross-platform or future callers")]
     Unavailable,
+}
+
+/// Persistent per-user registries loaded outside `config.json`.
+pub(crate) struct Registries {
+    /// Export preset registry (`export-presets.json`).
+    pub(crate) export_presets: plinth_config::ExportPresets,
+    /// Per-folder remote sync profile registry (`sync-profiles.json`).
+    pub(crate) sync_profiles: plinth_config::sync::SyncProfiles,
+    /// Private workspace registry (`workspaces.json`: managed & in-place mounted workspaces).
+    pub(crate) workspaces: plinth_config::WorkspaceRegistry,
 }
 
 /// 暂存搜索前的页面，避免隐藏的详情页继续处理键盘事件。
@@ -141,10 +207,8 @@ pub struct SettingsState {
     pub(crate) colorway_preview: Option<(String, crate::layout::settings::themes::ColorwayAction)>,
     /// 刚切换的开关（`Setting`）：圆钮滑到另一侧，底色渐变到新状态的颜色。
     pub switch_slide: Option<(Setting, super::animation::Clock)>,
-    /// 出现、消失动画用的快照，动画开头画一次存下来，动画结束就释放。
-    pub cache: Option<DialogCache>,
-    /// 设置页滚动或拖动期间保存的窗口画面（含遮罩），用于代替逐帧重绘浮层下方的界面。
-    pub scroll_base: Option<plinth_render::Snapshot>,
+    /// 动画与滚动复用的帧快照，字段私有，统一经方法失效。
+    pub(crate) snapshots: card::CardSnapshots,
     /// 最近一次滚动或拖动的时刻；两者都未进行时为 `None`。
     pub scrolled_at: Option<Instant>,
     /// 卡片相对窗口中央的偏移（逻辑像素），拖动标题行时改变；窗口存在期间保留，再次打开时
@@ -247,7 +311,7 @@ impl App {
             .then(|| self.clock(super::animation::DIALOG_IN))
             .flatten()
             .map(|clock| (true, clock));
-        self.settings.cache = None;
+        self.settings.snapshots.invalidate_motion();
         self.settings.scroll = 0.0;
         self.settings.selected = Setting::default();
         self.settings.search.set_text("");
@@ -299,13 +363,17 @@ impl App {
         }
         self.cancel_key_edit();
         self.clear_theme_preview();
-        if matches!(self.pointer.drag, Drag::SettingSlider { dirty: true, .. }) {
+        if matches!(
+            self.pointer.drag,
+            Drag::Settings(SettingsDrag::Slider { dirty: true, .. })
+        ) {
             self.save_config();
         }
         if self.settings_dragging()
             || matches!(
                 self.pointer.drag,
-                Drag::SidebarTransparency { .. } | Drag::SettingSlider { .. }
+                Drag::Settings(SettingsDrag::SidebarTransparency { .. })
+                    | Drag::Settings(SettingsDrag::Slider { .. })
             )
         {
             self.pointer.drag = Drag::None;
@@ -319,8 +387,7 @@ impl App {
             .then(|| self.clock(super::animation::DIALOG_OUT))
             .flatten()
             .map(|clock| (false, clock));
-        self.settings.cache = None;
-        self.settings.scroll_base = None;
+        self.settings.snapshots.invalidate_all();
         self.settings.scrolled_at = None;
         self.settings.segment_slide = None;
         self.settings.switch_slide = None;
@@ -358,7 +425,7 @@ impl App {
 
     pub(crate) fn dragged_sidebar_transparency(&self) -> Option<u8> {
         match self.pointer.drag {
-            Drag::SidebarTransparency { value, .. }
+            Drag::Settings(SettingsDrag::SidebarTransparency { value, .. })
                 if self.settings.open && self.sidebar_vibrancy_on() =>
             {
                 Some(value)
@@ -369,8 +436,10 @@ impl App {
 
     pub(crate) fn slider_dragging(&self, setting: Setting) -> bool {
         match self.pointer.drag {
-            Drag::SidebarTransparency { .. } => setting == Setting::SidebarTransparency,
-            Drag::SettingSlider { setting: s, .. } => s == setting,
+            Drag::Settings(SettingsDrag::SidebarTransparency { .. }) => {
+                setting == Setting::SidebarTransparency
+            }
+            Drag::Settings(SettingsDrag::Slider { setting: s, .. }) => s == setting,
             _ => false,
         }
     }
@@ -407,10 +476,10 @@ impl App {
         let fraction = ((x - track.x) / track.w).clamp(0.0, 1.0);
         let step = (fraction * (SIDEBAR_TRANSPARENCY_STOPS.len() - 1) as f32).round() as usize;
         let value = SIDEBAR_TRANSPARENCY_STOPS[step];
-        let drag = Drag::SidebarTransparency { track, value };
+        let drag = Drag::Settings(SettingsDrag::SidebarTransparency { track, value });
         if self.pointer.drag != drag {
             self.pointer.drag = drag;
-            self.settings.scroll_base = None;
+            self.settings.snapshots.invalidate_scroll();
             self.request_redraw();
         }
     }
@@ -458,9 +527,18 @@ impl App {
             && !layout.searching
             && layout.body.contains(x, y)
         {
-            return self.extensions_layout(layout.body).part_at(x, y);
+            return self.hits.extensions_parts.at(x, y).copied();
         }
-        match layout.part_at(x, y)? {
+        if layout.page == SettingsPage::About && !layout.searching && layout.body.contains(x, y) {
+            return self.hits.settings_parts.at(x, y).copied();
+        }
+        match self
+            .hits
+            .settings_parts
+            .at(x, y)
+            .copied()
+            .or_else(|| layout.part_at(x, y))?
+        {
             #[cfg(not(target_arch = "wasm32"))]
             SettingsPart::Plugin(_) if self.plugin_transfer_active() => None,
             // 已折叠的设置仍可搜索。点击结果中的控件也回到样式选择，避免暗中修改配置。
@@ -498,7 +576,7 @@ impl App {
                 None
             }
             #[cfg(not(target_arch = "wasm32"))]
-            SettingsPart::Action(Setting::ShellCommand)
+            SettingsPart::Action(Setting::Desktop(crate::layout::DesktopSetting::ShellCommand))
                 if crate::shell_command::placement().is_none() =>
             {
                 None
@@ -695,7 +773,7 @@ impl App {
             sync_folders: &sync_folders,
             font_subpage,
             font_subpage_title,
-            theme_studio: theme_studio.map(|sub| (sub, &self.active_theme)),
+            theme_studio: theme_studio.map(|sub| (sub, &self.theme.active)),
             detail_subpage: self.detail_subpage_setting(),
             font_chain_len,
             font_catalog_indices: &font_catalog,
@@ -797,11 +875,12 @@ impl App {
     /// 返回当前设置页各功能模块的启用状态。
     pub(crate) fn settings_modules(&self) -> crate::layout::Modules {
         let has_options =
-            |kind| self.theme_preview.is_none() && self.active_theme.options.labels(kind).len() > 0;
+            |kind| self.theme.preview.is_none() && self.theme.active.options.labels(kind).len() > 0;
         let mut theme_groups = [None; 8];
-        if self.theme_preview.is_none() {
+        if self.theme.preview.is_none() {
             for (i, group) in self
-                .active_theme
+                .theme
+                .active
                 .options
                 .groups()
                 .iter()
@@ -1082,7 +1161,7 @@ impl App {
             && self.window.handle.is_some()
         {
             self.show_action_confirm(title, detail, button, move |ok| {
-                ok.then_some(UserEvent::ConfirmUpdateChannel(choice))
+                ok.then_some(UserEvent::Update(UpdateEvent::ConfirmChannel(choice)))
             });
             return;
         }
@@ -1250,7 +1329,9 @@ mod update_channel_tests {
             crate::bench::Bench::off(),
             plinth_config::Config::default(),
         );
-        app.handle_event(UserEvent::ManualUpdatePrompt("0.0.11".into()));
+        app.handle_event(UserEvent::Update(UpdateEvent::ManualPrompt(
+            "0.0.11".into(),
+        )));
         let alert = app
             .overlays
             .alert

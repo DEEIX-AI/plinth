@@ -39,13 +39,15 @@ pub(crate) fn squeeze_for(room: i32, width: i32) -> u8 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct GlyphKey {
     /// 字体槽位（见 `Fonts`）。
-    pub(crate) slot: u8,
+    pub(crate) slot: u16,
     /// 字体内的字形 id。
     pub(crate) glyph: u16,
     /// 物理像素字号乘 4 后取整（四分之一像素精度），避免用浮点数做键。
     ///
     /// 用 `u32`：`u16` 在字号超过 16383 物理像素时饱和，不同字号会共用同一个缓存项。
     pub(crate) size: u32,
+    /// 可变字体的量化逻辑光学字号（`opsz`）；不含 `opsz` 轴或等宽网格时为 `0`。
+    pub(crate) optical: i16,
     /// 横向亚像素偏移，分四档：0、¼、½、¾。
     pub(crate) subpixel: u8,
     /// 是否把正体斜切成斜体（字体没有可用的斜体时）。
@@ -65,21 +67,22 @@ pub(crate) struct GlyphKey {
 /// 等宽网格单字符热缓存项：一次查找同时拿到字体槽位、字形 id、前进宽度与斜切/emoji 标记。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CellGlyph {
-    pub(crate) slot: u8,
+    pub(crate) slot: u16,
     pub(crate) glyph: u16,
     pub(crate) advance: f32,
     pub(crate) oblique: bool,
+    pub(crate) faux_bold: bool,
     pub(crate) emoji: bool,
 }
 
 #[inline(always)]
-fn advance_key(slot: u8, glyph: u16, size_q: u32) -> u64 {
+fn advance_key(slot: u16, glyph: u16, size_q: u32) -> u64 {
     (u64::from(slot) << 48) | (u64::from(glyph) << 32) | u64::from(size_q)
 }
 
 #[inline(always)]
-fn cell_key(kind: FontKind, c: char) -> u64 {
-    ((kind as u64) << 32) | u64::from(c as u32)
+fn cell_key(kind: FontKind, bold: bool, c: char) -> u64 {
+    ((kind as u64) << 33) | (u64::from(bold) << 32) | u64::from(c as u32)
 }
 
 /// 字形位图的像素格式。
@@ -136,12 +139,10 @@ pub(crate) struct GlyphCache {
     advances: FastMap<u64, f32>,
     /// 等宽网格单字符热缓存对应的字号（`size * 4` 取整）。
     cell_size: u32,
-    /// 等宽正体与斜体的 ASCII 网格快速表：避免每字符查哈希表。
-    cell_ascii: [[Option<CellGlyph>; 128]; 2],
+    /// 等宽正体与斜体（各含常规/粗体）的 ASCII 网格快速表：避免每字符查哈希表。
+    cell_ascii: [[Option<CellGlyph>; 128]; 4],
     /// 等宽网格非 ASCII 字符的一次性解析缓存：合并字体解析、前进宽度与斜切判定。
     cell_resolved: FastMap<u64, CellGlyph>,
-    /// （槽位，左字形，右字形）→ 字距调整（以 1 em 为单位，与字号无关）。
-    kerning: FastMap<(u8, u16, u16), f32>,
     /// `harfrust` 字形整形上下文，复用内部缓冲与 `ShapePlan`。
     pub(super) shaper: Shaper,
     /// emoji 序列 → 整形结果，分新旧两代；序列无法由 emoji 字体合成时为 `None`。
@@ -151,17 +152,18 @@ pub(crate) struct GlyphCache {
     sequences: [FastMap<Box<str>, Option<Rc<Shaped>>>; 2],
     /// 复杂脚本 / 双向文本 `visual_clusters` 的两代缓存，按样式和文本切片缓存切片结果。
     pub(super) visual_clusters_cache: VisualClusterCache,
+    /// 比例字体 Run 级整形结果的两代缓存（1 em 归一化，跨字号复用）。
+    pub(super) run_shape_cache: RunShapeCache,
+    /// 字形水平墨迹边界缓存：`(槽位, 字形 id)` → 1 em 单位 `(ink_left, ink_right)`。
+    ink_x_em: FastMap<(u16, u16), Option<(f32, f32)>>,
     /// 桌面文字渲染偏好（参见 [`Self::set_desktop_settings`]）。
     desktop: DesktopTextSettings,
     /// `(slot, 物理字号 × 4)` → 系统文字渲染设置（含 fontconfig 规则结果）。
-    renderings: FastMap<(u8, u32), Rendering>,
-    last_rendering: Option<((u8, u32), Rendering)>,
+    renderings: FastMap<(u16, u32), Rendering>,
+    last_rendering: Option<((u16, u32), Rendering)>,
     /// 单调递增版本号：每次创建、更换字体或变更桌面文字渲染偏好时递增。
     revision: u64,
 }
-
-/// 字距调整缓存的最大项数（项）：文档中常见的拉丁字偶通常只有数百对。
-const KERN_CACHE_ENTRIES: usize = 16_384;
 
 /// 缓存的系统字体渲染设置条目上限；满时整体清空。
 const RENDERING_ENTRIES: usize = 1024;
@@ -174,6 +176,151 @@ pub(crate) const VISUAL_CLUSTER_ENTRIES: usize = 1024;
 
 /// 进入 `visual_clusters` 缓存的文本最大字节长度：过长的文本跳过缓存，避免长段文本常驻堆内存。
 pub(crate) const VISUAL_CLUSTER_MAX_TEXT: usize = 2048;
+
+/// Run 级整形缓存一代的最大项数（项）。
+const RUN_SHAPE_ENTRIES: usize = 4096;
+
+/// 进入 Run 级整形缓存的单个片段最大字节长度。
+const RUN_SHAPE_MAX_TEXT: usize = 128;
+
+/// 字形水平墨迹边界缓存条目上限；满时整体清空。
+const INK_X_CACHE_ENTRIES: usize = 2048;
+
+/// `ShapedRunGlyph::scale_q` 对应 `1.0` 倍缩放的定点数编码。
+pub(crate) const SCALE_ONE: u8 = 128;
+
+#[inline]
+fn encode_scale(scale: f32) -> u8 {
+    (scale * 128.0).round().clamp(64.0, 255.0) as u8
+}
+
+/// 预整形字形标记位：模拟粗体。
+pub(crate) const SHAPED_FAUX_BOLD: u8 = 1 << 0;
+/// 预整形字形标记位：横向按整像素定位（中日韩/全角/emoji）。
+pub(crate) const SHAPED_SNAP_WHOLE: u8 = 1 << 1;
+/// 预整形字形标记位：需要斜切模拟斜体。
+pub(crate) const SHAPED_OBLIQUE: u8 = 1 << 2;
+/// 预整形字形标记位：空白或控制字符，无需光栅化绘制。
+pub(crate) const SHAPED_SKIP_DRAW: u8 = 1 << 3;
+
+/// 排版阶段生成的单个预整形字形（位置相对所在文字段原点，绘制期零整形、零查表）。
+#[derive(Debug, Clone, Copy)]
+pub struct ShapedRunGlyph {
+    /// 相对文字段原点的横向偏移（逻辑像素）。
+    pub x: f32,
+    /// 相对文字段基线的纵向偏移（逻辑像素，向上为正）。
+    pub y: f32,
+    /// 该字形对应的段内起始字符下标（用于聚焦弱化与排版微调同步平移）。
+    pub char_index: u32,
+    /// 字体内的字形 id。
+    pub(crate) glyph: u16,
+    /// 量化后的逻辑光学字号（`opsz`）。
+    pub(crate) optical: i16,
+    /// 字体槽位。
+    pub(crate) slot: u16,
+    /// 渲染标记位（见 `SHAPED_*`）。
+    pub(crate) flags: u8,
+    /// 混排回退字号缩放系数（`128 == 1.0`，见 `SCALE_ONE`）。
+    pub(crate) scale_q: u8,
+}
+
+impl ShapedRunGlyph {
+    /// 返回是否跳过光栅化绘制（空白/控制字符）。
+    #[inline]
+    pub fn is_skipped(&self) -> bool {
+        self.flags & SHAPED_SKIP_DRAW != 0
+    }
+
+    /// 返回横向平移 `dx` 并重设段内字符下标 `char_index` 后的副本。
+    #[inline]
+    pub fn shifted(self, dx: f32, char_index: u32) -> Self {
+        Self {
+            x: self.x + dx,
+            char_index,
+            ..self
+        }
+    }
+}
+
+/// 一整段排好版的预整形字形及其对应的字体缓存版本号。
+#[derive(Debug, Clone)]
+pub struct ShapedSpan {
+    /// 生成此结果时的 [`crate::Frame::font_revision`]。
+    pub revision: u64,
+    /// 段内按绘制顺序排列的预整形字形。
+    pub glyphs: Box<[ShapedRunGlyph]>,
+}
+
+/// 单次比例文本 Run 整形的输出：逐字前进宽度、预整形字形以及不可拆分的连写内部字符下标。
+#[derive(Debug, Clone, Default)]
+pub struct ShapedText {
+    /// 逐字符前进宽度（逻辑像素），长度等于输入切片的 `chars().count()`。
+    pub advances: Vec<f32>,
+    /// 预整形字形列表（`x` 从 `0.0` 起算，`char_index` 相对输入切片起始字符）。
+    pub glyphs: Vec<ShapedRunGlyph>,
+    /// 多字符整形簇（如 `fi` 连写）内部的续接字符下标（相对输入切片起始字符），折行时不得拆开。
+    pub ligature_continuations: Vec<u32>,
+}
+
+#[derive(Clone, Copy)]
+struct CachedCluster {
+    byte_start: u16,
+    byte_end: u16,
+    glyph_start: u16,
+    glyph_end: u16,
+}
+
+struct CachedRun {
+    clusters: Box<[CachedCluster]>,
+    glyphs: Box<[(u16, f32, f32, f32)]>,
+}
+
+type RunShapeGen = FastMap<Settings, FastMap<Box<str>, Rc<CachedRun>>>;
+
+/// 两代式比例 Run 整形缓存：外键为 `Settings`，内键为 `Box<str>`，命中时零分配。
+#[derive(Default)]
+pub(super) struct RunShapeCache {
+    gens: [RunShapeGen; 2],
+    gen0_len: usize,
+}
+
+impl RunShapeCache {
+    fn get(&mut self, settings: Settings, text: &str) -> Option<Rc<CachedRun>> {
+        if let Some(found) = self.gens[0]
+            .get(&settings)
+            .and_then(|bucket| bucket.get(text))
+        {
+            return Some(Rc::clone(found));
+        }
+        let kept = self.gens[1]
+            .get_mut(&settings)
+            .and_then(|bucket| bucket.remove(text))?;
+        self.insert(settings, text, Rc::clone(&kept));
+        Some(kept)
+    }
+
+    fn insert(&mut self, settings: Settings, text: &str, run: Rc<CachedRun>) {
+        if self.gen0_len >= RUN_SHAPE_ENTRIES {
+            self.gens.swap(0, 1);
+            self.gens[0].clear();
+            self.gen0_len = 0;
+        }
+        let existed = self.gens[0]
+            .entry(settings)
+            .or_default()
+            .insert(text.into(), run)
+            .is_some();
+        if !existed {
+            self.gen0_len += 1;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.gens[0].clear();
+        self.gens[1].clear();
+        self.gen0_len = 0;
+    }
+}
 
 /// `visual_clusters` 缓存外层键：将字体种类、模拟样式与规范化后的字号（`-0.0` 归并到 `0.0`）打包。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -255,7 +402,7 @@ impl VisualClusterCache {
 #[derive(Debug)]
 pub(crate) struct Shaped {
     /// emoji 字体的槽位。
-    pub(crate) slot: u8,
+    pub(crate) slot: u16,
     /// 各字形：（字形 id，相对笔位置的横向偏移，纵向偏移，前进宽度）。
     pub(crate) glyphs: Vec<(u16, f32, f32, f32)>,
 }
@@ -280,7 +427,7 @@ impl Shaped {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Resolved {
     /// 字体槽位（见 `Fonts`）。
-    pub(crate) slot: u8,
+    pub(crate) slot: u16,
     /// 字体内的字形 id。
     pub(crate) glyph: u16,
     /// 前进宽度（逻辑像素）。
@@ -300,12 +447,13 @@ impl GlyphCache {
             preview: PreviewFontCache::new(),
             advances: FastMap::default(),
             cell_size: 0,
-            cell_ascii: [[None; 128]; 2],
+            cell_ascii: [[None; 128]; 4],
             cell_resolved: FastMap::default(),
-            kerning: FastMap::default(),
             shaper: Shaper::default(),
             sequences: Default::default(),
             visual_clusters_cache: VisualClusterCache::default(),
+            run_shape_cache: RunShapeCache::default(),
+            ink_x_em: FastMap::default(),
             desktop: DesktopTextSettings::default(),
             renderings: FastMap::default(),
             last_rendering: None,
@@ -335,7 +483,7 @@ impl GlyphCache {
     /// 下的实际光栅化格式与 hinting 开关。
     pub(crate) fn raster_for(
         &mut self,
-        slot: u8,
+        slot: u16,
         size_px: f32,
         antialias: TextAntialias,
         opaque: bool,
@@ -352,7 +500,7 @@ impl GlyphCache {
         }
     }
 
-    fn system_rendering(&mut self, slot: u8, size_px: f32) -> Rendering {
+    fn system_rendering(&mut self, slot: u16, size_px: f32) -> Rendering {
         let quarters = (size_px * 4.0).round().max(1.0) as u32;
         let key = (slot, quarters);
         if let Some((last, rendering)) = self.last_rendering
@@ -390,11 +538,12 @@ impl GlyphCache {
         self.preview.clear_all();
         self.advances.clear();
         self.cell_size = 0;
-        self.cell_ascii = [[None; 128]; 2];
+        self.cell_ascii = [[None; 128]; 4];
         self.cell_resolved.clear();
-        self.kerning.clear();
         self.sequences = Default::default();
         self.visual_clusters_cache.clear();
+        self.run_shape_cache.clear();
+        self.ink_x_em.clear();
         self.renderings.clear();
         self.last_rendering = None;
         self.revision = next_revision();
@@ -405,8 +554,48 @@ impl GlyphCache {
         self.preview.clear_all();
     }
 
+    /// 返回槽位 `slot` 在比例字体 `kind` 下的保守视觉大小对齐系数。
+    #[inline]
+    pub(crate) fn slot_scale(&mut self, kind: FontKind, slot: u16) -> f32 {
+        self.fonts.slot_scale(kind, slot)
+    }
+
+    /// 返回字符 `c` 在字体 `kind`、`faux` 下的 1 em 水平墨迹边界 `(ink_left_em, ink_right_em)`。
+    pub(crate) fn glyph_ink_x_em(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        c: char,
+    ) -> Option<(f32, f32)> {
+        let (slot, glyph, _) = self.fonts.resolve_styled(kind, faux, c);
+        if glyph == 0 {
+            return None;
+        }
+        let key = (slot, glyph);
+        if let Some(&cached) = self.ink_x_em.get(&key) {
+            return cached;
+        }
+        let bounds = self
+            .fonts
+            .face(slot)
+            .and_then(|face| face.horizontal_ink_em(glyph));
+        if self.ink_x_em.len() >= INK_X_CACHE_ENTRIES {
+            self.ink_x_em.clear();
+        }
+        self.ink_x_em.insert(key, bounds);
+        bounds
+    }
+
+    /// 返回槽位 `slot` 在逻辑字号 `size` 下量化后的光学字号（`opsz`）。
+    #[inline]
+    pub(crate) fn optical_for(&self, slot: u16, size: f32) -> i16 {
+        self.fonts
+            .face(slot)
+            .map_or(0, |face| face.optical_quantized(size))
+    }
+
     /// 槽位 `slot` 是否为 emoji 字体。
-    pub(crate) fn is_emoji_slot(&self, slot: u8) -> bool {
+    pub(crate) fn is_emoji_slot(&self, slot: u16) -> bool {
         self.fonts.is_emoji_slot(slot)
     }
 
@@ -460,9 +649,12 @@ impl GlyphCache {
             slot,
             optical: 0,
             script: Script::COMMON,
+            lang: crate::text::shaper::ShapeLang::Default,
             rtl: false,
             ligatures: true,
             kerning: true,
+            cjk_spacing: false,
+            tabular_nums: false,
         };
         let scale = 1.0 / face.units_per_em();
         let shaper = &mut self.shaper;
@@ -494,6 +686,405 @@ impl GlyphCache {
         };
         glyphs.shrink_to_fit();
         (!glyphs.is_empty()).then_some(Shaped { slot, glyphs })
+    }
+
+    /// 用 `harfrust`（带两代 1-em Run 缓存）按完整 `full_text` 的标点上下文整形比例文本切片
+    /// `full_text[range]`，同时输出逐字符宽度与可直接绘制的预整形字形。
+    pub(crate) fn shape_proportional_in(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        size: f32,
+        full_text: &str,
+        range: Range<usize>,
+        ligatures: bool,
+    ) -> ShapedText {
+        let start = range.start;
+        let slice = &full_text[range];
+        if slice.is_empty() {
+            return ShapedText::default();
+        }
+        let char_count = slice.chars().count();
+        let mut out = ShapedText {
+            advances: Vec::with_capacity(char_count),
+            glyphs: Vec::with_capacity(char_count),
+            ligature_continuations: Vec::new(),
+        };
+        let mut context = PunctuationContext::new(full_text);
+        let mut pen = 0.0f32;
+        let mut char_cursor = 0u32;
+
+        let mut run_slot: u16 = 0;
+        let mut run_faux_bold = false;
+        let mut run_has_cjk = false;
+        let mut run_has_non_space = false;
+        let mut run_script = Script::COMMON;
+        let mut run_bytes = 0..0;
+        let mut run_char_start = 0u32;
+        let mut run_active = false;
+        let mut run_char_bytes: Vec<usize> = Vec::with_capacity(32);
+
+        let monospaced = matches!(
+            kind,
+            FontKind::Mono | FontKind::MonoItalic | FontKind::Terminal | FontKind::TerminalItalic
+        );
+
+        let flush_run = |cache: &mut GlyphCache,
+                         out: &mut ShapedText,
+                         pen: &mut f32,
+                         (slot, faux_bold, has_cjk, script): (u16, bool, bool, Script),
+                         chunk_range: Range<usize>,
+                         first_char_idx: u32,
+                         char_bytes: &[usize]| {
+            if chunk_range.is_empty() {
+                return;
+            }
+            let chunk = &slice[chunk_range];
+            let slot_scale = cache.fonts.slot_scale(kind, slot);
+            let eff_size = size * slot_scale;
+            let scale_q = encode_scale(slot_scale);
+            let Some(face) = cache.fonts.face(slot) else {
+                for _ in chunk.chars() {
+                    out.advances.push(0.0);
+                }
+                return;
+            };
+            let optical = face.optical_quantized(eff_size);
+            let upem = face.units_per_em();
+            let lang = if has_cjk {
+                super::font::cjk_shape_lang()
+            } else {
+                crate::text::shaper::ShapeLang::Default
+            };
+            let effective_script = if has_cjk && script == Script::COMMON {
+                Script::HAN
+            } else if script == Script::COMMON {
+                Script::LATIN
+            } else {
+                script
+            };
+            let settings = Settings {
+                slot,
+                optical,
+                script: effective_script,
+                lang,
+                rtl: false,
+                ligatures,
+                kerning: true,
+                cjk_spacing: has_cjk,
+                tabular_nums: false,
+            };
+            let cached = if chunk.len() <= RUN_SHAPE_MAX_TEXT {
+                cache.run_shape_cache.get(settings, chunk)
+            } else {
+                None
+            };
+            let shaped_run = match cached {
+                Some(hit) => hit,
+                None => {
+                    let optical_font;
+                    let font = if optical != 0 {
+                        optical_font = face.font_at_optical(optical);
+                        &optical_font
+                    } else {
+                        face.font()
+                    };
+                    let inv_upem = 1.0 / upem;
+                    let mut clusters = Vec::new();
+                    let mut glyphs = Vec::new();
+                    cache
+                        .shaper
+                        .shape(font, settings, chunk, inv_upem, |source, gs| {
+                            let gs_start = glyphs.len();
+                            glyphs.extend_from_slice(gs);
+                            let gs_end = glyphs.len();
+                            if source.start <= u32::from(u16::MAX)
+                                && source.end <= u32::from(u16::MAX)
+                                && gs_start <= usize::from(u16::MAX)
+                                && gs_end <= usize::from(u16::MAX)
+                            {
+                                clusters.push(CachedCluster {
+                                    byte_start: source.start as u16,
+                                    byte_end: source.end as u16,
+                                    glyph_start: gs_start as u16,
+                                    glyph_end: gs_end as u16,
+                                });
+                            }
+                        });
+                    let built = Rc::new(CachedRun {
+                        clusters: clusters.into_boxed_slice(),
+                        glyphs: glyphs.into_boxed_slice(),
+                    });
+                    if chunk.len() <= RUN_SHAPE_MAX_TEXT {
+                        cache
+                            .run_shape_cache
+                            .insert(settings, chunk, Rc::clone(&built));
+                    }
+                    built
+                }
+            };
+            let oblique = cache.fonts.needs_oblique(kind, slot, faux.italic);
+            let is_emoji = cache.fonts.is_emoji_slot(slot);
+            let base_flags = (if faux_bold { SHAPED_FAUX_BOLD } else { 0 })
+                | (if oblique { SHAPED_OBLIQUE } else { 0 });
+
+            let mut cluster_chars_emitted = 0usize;
+            for cluster in shaped_run.clusters.iter() {
+                let b0 = cluster.byte_start as usize;
+                let b1 = cluster.byte_end as usize;
+                let from = char_bytes.partition_point(|&b| b < b0);
+                let to = char_bytes.partition_point(|&b| b < b1);
+                if from > cluster_chars_emitted {
+                    out.advances
+                        .extend(std::iter::repeat_n(0.0, from - cluster_chars_emitted));
+                    cluster_chars_emitted = from;
+                }
+                let span_chars = to.saturating_sub(from).max(1);
+                let cluster_char_idx = first_char_idx + from as u32;
+                let first_c = chunk
+                    .get(b0..)
+                    .and_then(|s| s.chars().next())
+                    .unwrap_or(' ');
+                let skip = first_c.is_whitespace() || first_c.is_control();
+                let snap_whole = is_emoji || crate::draw::frame::is_full_width(first_c);
+                let flags = base_flags
+                    | (if snap_whole { SHAPED_SNAP_WHOLE } else { 0 })
+                    | (if skip { SHAPED_SKIP_DRAW } else { 0 });
+                let bold_bump = if faux_bold && !first_c.is_whitespace() {
+                    eff_size * BOLD_RATIO
+                } else {
+                    0.0
+                };
+                let g_slice =
+                    &shaped_run.glyphs[cluster.glyph_start as usize..cluster.glyph_end as usize];
+                let mut cluster_w = 0.0f32;
+                for (gi, &(gid, dx_em, dy_em, adv_em)) in g_slice.iter().enumerate() {
+                    let bump = if gi == 0 { bold_bump } else { 0.0 };
+                    let adv = adv_em * eff_size + bump;
+                    out.glyphs.push(ShapedRunGlyph {
+                        x: *pen + cluster_w + dx_em * eff_size,
+                        y: dy_em * eff_size,
+                        char_index: cluster_char_idx,
+                        glyph: gid,
+                        optical,
+                        slot,
+                        flags,
+                        scale_q,
+                    });
+                    cluster_w += adv;
+                }
+                let per_char = cluster_w / span_chars as f32;
+                for _ in 0..span_chars {
+                    out.advances.push(per_char);
+                }
+                if span_chars > 1 {
+                    for k in 1..span_chars {
+                        out.ligature_continuations.push(cluster_char_idx + k as u32);
+                    }
+                }
+                cluster_chars_emitted += span_chars;
+                *pen += cluster_w;
+            }
+            let expected_chars = char_bytes.len().saturating_sub(1);
+            if cluster_chars_emitted < expected_chars {
+                out.advances.extend(std::iter::repeat_n(
+                    0.0,
+                    expected_chars - cluster_chars_emitted,
+                ));
+            }
+        };
+
+        let mut prev_cjk_ideograph = false;
+        for (rel, unit) in indexed_units(slice) {
+            match unit {
+                sequence::Unit::Char(c) => {
+                    let mut ctx_cjk = false;
+                    let (slot, _glyph, faux_bold) = if contextual(c) && !monospaced {
+                        if let Some((s, g, fb)) =
+                            context.glyph(&mut self.fonts, kind, faux, start + rel, c)
+                        {
+                            ctx_cjk = true;
+                            (s, g, fb)
+                        } else {
+                            self.resolve_slot_faux(kind, faux, c)
+                        }
+                    } else {
+                        self.resolve_slot_faux(kind, faux, c)
+                    };
+                    let c_script = super::unicode::script(c);
+                    let c_is_cjk = ctx_cjk || super::punctuation::is_cjk(c);
+                    let c_is_ideograph = matches!(
+                        c_script,
+                        Script::HAN | Script::HIRAGANA | Script::KATAKANA | Script::HANGUL
+                    ) && !super::punctuation::contextual(c);
+                    let c_end = rel + c.len_utf8();
+
+                    // 长文本在安全边界切块以最大化 Run 缓存命中率，同时保证相邻标点/字母不被拆开。
+                    let chunk_len = run_bytes.end - run_bytes.start;
+                    let safe_break = run_active
+                        && ((run_has_non_space
+                            && c != ' '
+                            && slice[..run_bytes.end].ends_with(' ')
+                            && chunk_len >= 1)
+                            || (prev_cjk_ideograph && c_is_ideograph && chunk_len >= 24)
+                            || chunk_len >= RUN_SHAPE_MAX_TEXT);
+                    if run_active && (slot != run_slot || faux_bold != run_faux_bold || safe_break)
+                    {
+                        run_char_bytes.push(run_bytes.end - run_bytes.start);
+                        flush_run(
+                            self,
+                            &mut out,
+                            &mut pen,
+                            (run_slot, run_faux_bold, run_has_cjk, run_script),
+                            run_bytes.clone(),
+                            run_char_start,
+                            &run_char_bytes,
+                        );
+                        run_char_bytes.clear();
+                        run_active = false;
+                    }
+                    if !run_active {
+                        run_slot = slot;
+                        run_faux_bold = faux_bold;
+                        run_has_cjk = c_is_cjk;
+                        run_has_non_space = !c.is_whitespace();
+                        run_script = if matches!(c_script, Script::COMMON | Script::INHERITED) {
+                            Script::COMMON
+                        } else {
+                            c_script
+                        };
+                        run_bytes = rel..c_end;
+                        run_char_start = char_cursor;
+                        run_active = true;
+                        run_char_bytes.push(0);
+                    } else {
+                        run_char_bytes.push(rel - run_bytes.start);
+                        run_bytes.end = c_end;
+                        run_has_cjk |= c_is_cjk;
+                        run_has_non_space |= !c.is_whitespace();
+                        if run_script == Script::COMMON
+                            && !matches!(c_script, Script::COMMON | Script::INHERITED)
+                        {
+                            run_script = c_script;
+                        }
+                    }
+                    prev_cjk_ideograph = c_is_ideograph;
+                    char_cursor += 1;
+                }
+                sequence::Unit::Sequence(unit) => {
+                    if run_active {
+                        run_char_bytes.push(run_bytes.end - run_bytes.start);
+                        flush_run(
+                            self,
+                            &mut out,
+                            &mut pen,
+                            (run_slot, run_faux_bold, run_has_cjk, run_script),
+                            run_bytes.clone(),
+                            run_char_start,
+                            &run_char_bytes,
+                        );
+                        run_char_bytes.clear();
+                        run_active = false;
+                    }
+                    let count = unit.chars().count();
+                    if let Some(shaped) = self.shaped(unit) {
+                        let mut local_pen = 0.0f32;
+                        for &(gid, dx, dy, adv) in &shaped.glyphs {
+                            out.glyphs.push(ShapedRunGlyph {
+                                x: pen + local_pen + dx * size,
+                                y: dy * size,
+                                char_index: char_cursor,
+                                glyph: gid,
+                                optical: 0,
+                                slot: shaped.slot,
+                                flags: SHAPED_SNAP_WHOLE,
+                                scale_q: SCALE_ONE,
+                            });
+                            local_pen += adv * size;
+                        }
+                        let w = shaped.advance() * size;
+                        out.advances.push(w);
+                        out.advances
+                            .extend(std::iter::repeat_n(0.0, count.saturating_sub(1)));
+                        if count > 1 {
+                            for k in 1..count {
+                                out.ligature_continuations.push(char_cursor + k as u32);
+                            }
+                        }
+                        pen += w;
+                        char_cursor += count as u32;
+                    } else {
+                        for (i, c) in unit.char_indices() {
+                            if sequence::ignorable(c) {
+                                out.advances.push(0.0);
+                            } else {
+                                let resolved = self.lookup_in(
+                                    kind,
+                                    faux,
+                                    size,
+                                    &mut context,
+                                    start + rel + i,
+                                    c,
+                                );
+                                let slot_scale = self.fonts.slot_scale(kind, resolved.slot);
+                                let optical = self.optical_for(resolved.slot, size * slot_scale);
+                                let oblique =
+                                    self.fonts.needs_oblique(kind, resolved.slot, faux.italic);
+                                let flags = (if resolved.faux_bold {
+                                    SHAPED_FAUX_BOLD
+                                } else {
+                                    0
+                                }) | (if oblique { SHAPED_OBLIQUE } else { 0 })
+                                    | (if self.fonts.is_emoji_slot(resolved.slot)
+                                        || crate::draw::frame::is_full_width(c)
+                                    {
+                                        SHAPED_SNAP_WHOLE
+                                    } else {
+                                        0
+                                    })
+                                    | (if c.is_whitespace() || c.is_control() {
+                                        SHAPED_SKIP_DRAW
+                                    } else {
+                                        0
+                                    });
+                                out.glyphs.push(ShapedRunGlyph {
+                                    x: pen,
+                                    y: 0.0,
+                                    char_index: char_cursor,
+                                    glyph: resolved.glyph,
+                                    optical,
+                                    slot: resolved.slot,
+                                    flags,
+                                    scale_q: encode_scale(slot_scale),
+                                });
+                                out.advances.push(resolved.advance);
+                                pen += resolved.advance;
+                            }
+                            char_cursor += 1;
+                        }
+                    }
+                    prev_cjk_ideograph = false;
+                }
+            }
+        }
+        if run_active {
+            run_char_bytes.push(run_bytes.end - run_bytes.start);
+            flush_run(
+                self,
+                &mut out,
+                &mut pen,
+                (run_slot, run_faux_bold, run_has_cjk, run_script),
+                run_bytes,
+                run_char_start,
+                &run_char_bytes,
+            );
+        }
+        out
+    }
+
+    #[inline]
+    fn resolve_slot_faux(&mut self, kind: FontKind, faux: Faux, c: char) -> (u16, u16, bool) {
+        self.fonts.resolve_styled(kind, faux, c)
     }
 
     /// 返回一段文字的宽度（逻辑像素）；emoji 序列按合成后的宽度计。
@@ -699,18 +1290,26 @@ impl GlyphCache {
         self.lookup_faux(kind, Faux::default(), size, c)
     }
 
-    /// 等宽网格字符的合并查询：单次查表同时得到字体槽位、字形 id、前进宽度、斜切和 emoji 标记。
+    /// 等宽网格字符的合并查询（支持主题语法 `bold` 与 `MonoItalic`）。
     #[inline]
-    pub(crate) fn lookup_cell(&mut self, kind: FontKind, size: f32, c: char) -> CellGlyph {
+    pub(crate) fn lookup_cell_styled(
+        &mut self,
+        kind: FontKind,
+        bold: bool,
+        size: f32,
+        c: char,
+    ) -> CellGlyph {
         let size_q = (size * 4.0) as u32;
         if self.cell_size != size_q {
             self.cell_size = size_q;
-            self.cell_ascii = [[None; 128]; 2];
+            self.cell_ascii = [[None; 128]; 4];
             self.cell_resolved.clear();
         }
-        let ascii_bucket = match kind {
-            FontKind::Mono => Some(0usize),
-            FontKind::MonoItalic => Some(1usize),
+        let ascii_bucket = match (kind, bold) {
+            (FontKind::Mono, false) => Some(0usize),
+            (FontKind::MonoItalic, false) => Some(1usize),
+            (FontKind::Mono, true) => Some(2usize),
+            (FontKind::MonoItalic, true) => Some(3usize),
             _ => None,
         };
         if (c as u32) < 128
@@ -719,18 +1318,32 @@ impl GlyphCache {
         {
             return hit;
         }
-        let key = cell_key(kind, c);
+        let key = cell_key(kind, bold, c);
         if (c as u32) >= 128
             && let Some(&hit) = self.cell_resolved.get(&key)
         {
             return hit;
         }
-        let resolved = self.lookup(kind, size, c);
+        let resolved = if bold {
+            self.lookup_faux(
+                kind,
+                Faux {
+                    bold: true,
+                    italic: kind.italic(),
+                    weight: None,
+                },
+                size,
+                c,
+            )
+        } else {
+            self.lookup(kind, size, c)
+        };
         let entry = CellGlyph {
             slot: resolved.slot,
             glyph: resolved.glyph,
             advance: resolved.advance,
             oblique: self.fonts.needs_oblique(kind, resolved.slot, false),
+            faux_bold: resolved.faux_bold,
             emoji: self.fonts.is_emoji_slot(resolved.slot),
         };
         if (c as u32) < 128
@@ -766,7 +1379,8 @@ impl GlyphCache {
             && let Some((slot, glyph, faux_bold)) =
                 context.glyph(&mut self.fonts, kind, faux, at, c)
         {
-            return self.resolve_advance(slot, glyph, size, c, faux_bold);
+            let eff_size = size * self.fonts.slot_scale(kind, slot);
+            return self.resolve_advance(slot, glyph, eff_size, c, faux_bold);
         }
         self.lookup_faux(kind, faux, size, c)
     }
@@ -780,21 +1394,14 @@ impl GlyphCache {
         size: f32,
         c: char,
     ) -> Resolved {
-        let (slot, glyph, faux_bold) = if let Some(weight) = faux.weight {
-            let (slot, glyph) = self.fonts.resolve_weight(kind, c, weight);
-            (slot, glyph, false)
-        } else if faux.bold {
-            self.fonts.resolve_bold(kind, c)
-        } else {
-            let (slot, glyph) = self.fonts.resolve(kind, c);
-            (slot, glyph, false)
-        };
-        self.resolve_advance(slot, glyph, size, c, faux_bold)
+        let (slot, glyph, faux_bold) = self.fonts.resolve_styled(kind, faux, c);
+        let eff_size = size * self.fonts.slot_scale(kind, slot);
+        self.resolve_advance(slot, glyph, eff_size, c, faux_bold)
     }
 
     fn resolve_advance(
         &mut self,
-        slot: u8,
+        slot: u16,
         glyph: u16,
         size: f32,
         c: char,
@@ -808,10 +1415,10 @@ impl GlyphCache {
             if self.advances.len() >= ADVANCE_CACHE_ENTRIES {
                 self.advances = FastMap::default();
             }
-            let computed = self
-                .fonts
-                .face(slot)
-                .map_or(0.0, |face| face.advance(glyph, size));
+            let computed = self.fonts.face(slot).map_or(0.0, |face| {
+                let optical = face.optical_quantized(size);
+                face.advance_at(glyph, size, optical)
+            });
             self.advances.insert(key, computed);
             computed
         };
@@ -825,102 +1432,6 @@ impl GlyphCache {
             },
             faux_bold,
         }
-    }
-
-    /// 返回比例字体中相邻两个拉丁字符 `left`、`right` 的字距调整（逻辑像素，负值表示收紧）。
-    ///
-    /// 等宽字体、不同槽位或非拉丁字符对返回 `0.0`；结果按 `(slot, g1, g2)` 以 1 em 为单位跨字号缓存。
-    pub(crate) fn kern_faux(
-        &mut self,
-        kind: FontKind,
-        faux: Faux,
-        size: f32,
-        left: char,
-        right: char,
-    ) -> f32 {
-        if !matches!(
-            kind,
-            FontKind::Ui
-                | FontKind::Body
-                | FontKind::Math
-                | FontKind::Heading
-                | FontKind::BodyEmphasis
-        ) {
-            return 0.0;
-        }
-        let is_latin = |c: char| {
-            c.is_ascii_graphic()
-                || (('\u{00C0}'..='\u{024F}').contains(&c) && !matches!(c, '×' | '÷'))
-        };
-        if !is_latin(left) || !is_latin(right) {
-            return 0.0;
-        }
-        let (s1, g1) = if let Some(weight) = faux.weight {
-            self.fonts.resolve_weight(kind, left, weight)
-        } else if faux.bold {
-            let (s, g, _) = self.fonts.resolve_bold(kind, left);
-            (s, g)
-        } else {
-            self.fonts.resolve(kind, left)
-        };
-        let (s2, g2) = if let Some(weight) = faux.weight {
-            self.fonts.resolve_weight(kind, right, weight)
-        } else if faux.bold {
-            let (s, g, _) = self.fonts.resolve_bold(kind, right);
-            (s, g)
-        } else {
-            self.fonts.resolve(kind, right)
-        };
-        if s1 != s2 || g1 == 0 || g2 == 0 {
-            return 0.0;
-        }
-        let key = (s1, g1, g2);
-        if let Some(&kern_em) = self.kerning.get(&key) {
-            return kern_em * size;
-        }
-        let kern_em = self.fonts.face(s1).map_or(0.0, |face| {
-            let font = face.font();
-            let base = face.advance(g1, 1.0);
-            let settings = Settings {
-                slot: s1,
-                optical: 0,
-                script: Script::LATIN,
-                rtl: false,
-                ligatures: false,
-                kerning: true,
-            };
-            let scale = 1.0 / face.units_per_em();
-            let mut pair = [0u8; 8];
-            let mut n = left.encode_utf8(&mut pair).len();
-            n += right.encode_utf8(&mut pair[n..]).len();
-            let mut shaped_glyphs: [(u16, f32); 2] = [(0, 0.0); 2];
-            let mut count = 0usize;
-            if let Ok(s) = std::str::from_utf8(&pair[..n]) {
-                self.shaper.shape(font, settings, s, scale, |_, glyphs| {
-                    for g in glyphs {
-                        if count < 2 {
-                            shaped_glyphs[count] = (g.0, g.3);
-                        }
-                        count += 1;
-                    }
-                });
-            }
-            if count == 2 && shaped_glyphs[0].0 == g1 && shaped_glyphs[1].0 == g2 {
-                let delta = shaped_glyphs[0].1 - base;
-                if delta.abs() >= 1e-4 {
-                    delta.clamp(-0.35, 0.35)
-                } else {
-                    0.0
-                }
-            } else {
-                0.0
-            }
-        });
-        if self.kerning.len() >= KERN_CACHE_ENTRIES {
-            self.kerning = FastMap::default();
-        }
-        self.kerning.insert(key, kern_em);
-        kern_em * size
     }
 
     /// 返回缓存中的字形，没有时先光栅化；没有可见像素的字形（如空白）返回 `None`。
@@ -983,7 +1494,7 @@ pub(crate) fn heights(font: &Font, size: f32) -> (f32, f32) {
 
 /// 轮廓光栅器最近使用缓存（保留少量带 hinting 字节码程序的 [`ScalerFont`]）。
 pub(crate) struct Scalers {
-    entries: Vec<((u32, u32, bool), ScalerFont)>,
+    entries: Vec<((u32, u32, i16, bool), ScalerFont)>,
     cap: usize,
 }
 
@@ -1007,8 +1518,15 @@ impl Scalers {
         self.entries.clear();
     }
 
-    fn get(&mut self, font: &Font, slot: u32, ppem: f32, hinted: bool) -> &ScalerFont {
-        let key = (slot, ppem.to_bits(), hinted);
+    fn get(
+        &mut self,
+        font: &Font,
+        slot: u32,
+        ppem: f32,
+        optical: i16,
+        hinted: bool,
+    ) -> &ScalerFont {
+        let key = (slot, ppem.to_bits(), optical, hinted);
         match self.entries.iter().position(|(known, _)| *known == key) {
             Some(at) => {
                 let entry = self.entries.remove(at);
@@ -1182,7 +1700,14 @@ fn rasterize_face(
     if let Some(glyph) = super::color::glyph(face.font(), key.glyph, size_px, dx, slant) {
         return Some(glyph);
     }
-    let scaler = scalers.get(face.font(), scaler_id, size_px, key.hinted);
+    let optical_font;
+    let font = if key.optical != 0 {
+        optical_font = face.font_at_optical(key.optical);
+        &optical_font
+    } else {
+        face.font()
+    };
+    let scaler = scalers.get(font, scaler_id, size_px, key.optical, key.hinted);
     let mut path = outline(scaler, key.glyph)?;
     // 先压窄再斜切以保持倾斜角，两者都在描边加宽前进行以保持笔画宽度均匀。
     if slant != 0.0 || squeeze != 1.0 {

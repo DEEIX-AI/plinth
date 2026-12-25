@@ -52,7 +52,10 @@ impl App {
 
     pub(in crate::app::settings) fn pick_image_folder(&mut self) {
         if let Some((id, dir)) = self.begin_image_picker() {
-            self.pick_in_directory(crate::app::Pick::ImageFolder(id), dir);
+            self.pick_in_directory(
+                crate::app::Pick::Desktop(crate::app::DesktopPick::ImageFolder(id)),
+                dir,
+            );
         }
     }
 

@@ -51,13 +51,47 @@ pub enum Recipient {
     Active,
 }
 
-/// 送回事件循环的事件和它的收件窗口。
+/// Process-level events handled directly by [`Plinth`]; never routed to a single window.
 #[derive(Debug)]
-pub struct Envelope {
-    /// 交给哪个窗口。
-    pub to: Recipient,
-    /// 事件本身。
-    pub event: UserEvent,
+pub enum ProcessEvent {
+    /// Newly launched `plinth` process handed over launch targets and an ack channel.
+    Launched(crate::instance::Launch, std::sync::mpsc::Sender<bool>),
+    /// OS requested opening external files or directories (Finder / dock / file association).
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    Opened(Vec<crate::cli::Target>),
+    /// Background font library download, import, or removal finished.
+    #[cfg(not(target_arch = "wasm32"))]
+    FontTransfer(crate::font_library::Change),
+    /// Update check finished with an available version (or `None`).
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not constructed on wasm32")
+    )]
+    UpdateFound(Option<String>),
+    /// In-app updater transitioned to a new state.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not constructed on wasm32")
+    )]
+    UpdateState(UpdateState),
+    /// Periodic timer for automatic update checks fired.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not constructed on wasm32")
+    )]
+    UpdateTick,
+}
+
+/// 送回事件循环的事件及其目标（进程级或指定窗口）。
+#[derive(Debug)]
+pub enum Envelope {
+    /// Handled directly at the process level by [`Plinth`].
+    Process(ProcessEvent),
+    /// Routed to a target window ([`Recipient::Window`] or [`Recipient::Active`]).
+    Window { to: Recipient, event: UserEvent },
 }
 
 /// 一个窗口用的事件循环代理：发出的事件都带着收件窗口，用法和 `EventLoopProxy` 一样。
@@ -76,14 +110,36 @@ impl WindowProxy {
     ///
     /// 事件循环已经结束时返回 [`EventLoopClosed`]，里面是没送出去的事件。
     pub fn send_event(&self, event: UserEvent) -> Result<(), EventLoopClosed<UserEvent>> {
-        let envelope = Envelope { to: self.to, event };
+        let envelope = Envelope::Window { to: self.to, event };
+        self.inner.send_event(envelope).map_err(|err| match err.0 {
+            Envelope::Window { event, .. } => EventLoopClosed(event),
+            Envelope::Process(_) => unreachable!("sent a window envelope"),
+        })
+    }
+
+    /// Send a process-level event to [`Plinth`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventLoopClosed`] carrying the unsent event if the event loop has exited.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
+    )]
+    pub fn send_process(&self, event: ProcessEvent) -> Result<(), EventLoopClosed<ProcessEvent>> {
         self.inner
-            .send_event(envelope)
-            .map_err(|EventLoopClosed(envelope)| EventLoopClosed(envelope.event))
+            .send_event(Envelope::Process(event))
+            .map_err(|err| match err.0 {
+                Envelope::Process(event) => EventLoopClosed(event),
+                Envelope::Window { .. } => unreachable!("sent a process envelope"),
+            })
     }
 
     /// 同一个事件循环、交给当前窗口的代理：菜单栏、⌘Q、程序坞的回调用它。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
     pub fn active(&self) -> WindowProxy {
         WindowProxy {
             to: Recipient::Active,
@@ -146,7 +202,10 @@ pub enum Request {
 /// macOS 上由 Sparkle 更新（`macos/updates.rs`），其他平台以 AppImage 运行或由安装包安装时由
 /// 应用自己更新（`updates.rs`），其他安装方式同样检查、只提醒；没有配置更新通道时总是
 /// [`UpdateState::Off`]。
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "desktop-only; not called on wasm32")
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum UpdateState {
     /// 当前版本不检查更新：没有配置更新通道、应用包中没有 Sparkle（例如 `cargo run`），或者
@@ -170,20 +229,32 @@ pub enum UpdateState {
     },
     /// 正在下载找到的新版本（版本号，已下载的百分比 0 到 100）；macOS 上这一段交给 Sparkle，由它
     /// 显示进度。
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(
+        target_os = "macos",
+        allow(dead_code, reason = "called only on non-macOS platforms")
+    )]
     Downloading(String, u8),
     /// 下载已结束，正在核对更新包的长度和签名，还不能重启。
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(
+        target_os = "macos",
+        allow(dead_code, reason = "called only on non-macOS platforms")
+    )]
     Verifying(String),
     /// 更新包已通过校验，已安排在退出时安装，可以主动重启。
     Ready(String),
     /// 下载、校验或暂存更新包失败；状态栏和设置页允许重试。
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(
+        target_os = "macos",
+        allow(dead_code, reason = "called only on non-macOS platforms")
+    )]
     PrepareFailed(PackageError),
 }
 
 /// 更新器在退出前只准备安装包。保留失败类型，让界面按当前语言显示原因。
-#[cfg_attr(any(target_os = "macos", target_arch = "wasm32"), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "macos", target_arch = "wasm32"),
+    allow(dead_code, reason = "called only in Windows and Linux desktop builds")
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageError {
     /// 下载失败，仅保留能安全展示的网络错误。
@@ -193,7 +264,7 @@ pub enum PackageError {
     /// 更新包的签名无效，与检查清单时的验签失败分开提示。
     Signature,
     /// 无法识别 Windows 的安装类型。
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "called only on Windows"))]
     Installation,
     /// 无法创建、读取或写入暂存文件。
     Storage,
@@ -421,6 +492,14 @@ pub struct Plinth {
     pending_activations: Vec<(AsyncRequestSerial, ActivationTarget)>,
 }
 
+struct NewWindowOptions {
+    folder: Option<PathBuf>,
+    token: Option<String>,
+    cascade: bool,
+    explicit_position: Option<(f64, f64)>,
+    restore_saved_files: bool,
+}
+
 impl Plinth {
     /// 创建还没有窗口的应用；`proxy` 是事件循环的代理（测试中为 `None`），`template` 是新建
     /// 窗口用的（没有时不能新建窗口）。
@@ -461,11 +540,7 @@ impl Plinth {
             return;
         };
         let listener = Listener::bind_app(move |launch, answer| {
-            let event = UserEvent::Launched(launch, answer);
-            let _ = proxy.send_event(Envelope {
-                to: Recipient::Active,
-                event,
-            });
+            let _ = proxy.send_event(Envelope::Process(ProcessEvent::Launched(launch, answer)));
         });
         self.launches = listener.map(|listener| (listener, lock));
     }
@@ -521,7 +596,7 @@ impl Plinth {
         app.ask_on_quit = Arc::clone(&self.shared.ask_on_quit);
         self.active.get_or_insert(key);
         let config_rev = app.store.config_rev;
-        let preview_theme_rev = app.theme_preview_rev;
+        let preview_theme_rev = app.theme.preview_rev;
         self.windows.push(Slot {
             key,
             app,
@@ -653,19 +728,19 @@ impl Plinth {
             .windows
             .iter()
             .chain(&self.settings)
-            .find(|s| s.app.theme_preview_rev != s.preview_theme_rev)
+            .find(|s| s.app.theme.preview_rev != s.preview_theme_rev)
         else {
             return;
         };
         let key = from.key;
-        let preview = from.app.theme_preview.clone();
+        let preview = from.app.theme.preview.clone();
         let colorway = from.app.settings.colorway_preview.clone();
         for slot in self.windows.iter_mut().chain(&mut self.settings) {
             if slot.key != key {
                 slot.app.settings.colorway_preview.clone_from(&colorway);
                 slot.app.adopt_theme_preview(preview.clone());
             }
-            slot.preview_theme_rev = slot.app.theme_preview_rev;
+            slot.preview_theme_rev = slot.app.theme.preview_rev;
         }
     }
 
@@ -952,7 +1027,16 @@ impl Plinth {
                             slot.app.config.effective_startup_behavior()
                                 == plinth_config::StartupBehavior::RestoreFilesAndFolders
                         });
-                        self.new_window_with(event_loop, Some(folder), None, false, restore_files);
+                        self.new_window_at(
+                            event_loop,
+                            NewWindowOptions {
+                                folder: Some(folder),
+                                token: None,
+                                cascade: false,
+                                explicit_position: None,
+                                restore_saved_files: restore_files,
+                            },
+                        );
                     }
                     Request::Focus(key) => {
                         let need_activation = self
@@ -1094,9 +1178,16 @@ impl Plinth {
                 let restore_files = self.active_external_file_open()
                     != plinth_config::ExternalFileOpen::Standalone
                     || targets.iter().any(|t| plinth_backend::fs::is_dir(&t.path));
-                let Some(key) =
-                    self.new_window_with(event_loop, folder, token.take(), true, restore_files)
-                else {
+                let Some(key) = self.new_window_at(
+                    event_loop,
+                    NewWindowOptions {
+                        folder,
+                        token: token.take(),
+                        cascade: true,
+                        explicit_position: None,
+                        restore_saved_files: restore_files,
+                    },
+                ) else {
                     return;
                 };
                 key
@@ -1264,36 +1355,30 @@ impl Plinth {
         token: Option<String>,
         cascade: bool,
     ) -> Option<WindowKey> {
-        self.new_window_with(event_loop, folder, token, cascade, true)
-    }
-
-    fn new_window_with(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        folder: Option<PathBuf>,
-        token: Option<String>,
-        cascade: bool,
-        restore_saved_files: bool,
-    ) -> Option<WindowKey> {
         self.new_window_at(
             event_loop,
-            folder,
-            token,
-            cascade,
-            None,
-            restore_saved_files,
+            NewWindowOptions {
+                folder,
+                token,
+                cascade,
+                explicit_position: None,
+                restore_saved_files: true,
+            },
         )
     }
 
     fn new_window_at(
         &mut self,
         event_loop: &ActiveEventLoop,
-        folder: Option<PathBuf>,
-        token: Option<String>,
-        cascade: bool,
-        explicit_position: Option<(f64, f64)>,
-        restore_saved_files: bool,
+        options: NewWindowOptions,
     ) -> Option<WindowKey> {
+        let NewWindowOptions {
+            folder,
+            token,
+            cascade,
+            explicit_position,
+            restore_saved_files,
+        } = options;
         let folder = folder.map(|f| plinth_config::files::canonicalize(&f).unwrap_or(f));
         if let Some(key) = folder
             .as_ref()
@@ -1439,7 +1524,16 @@ impl Plinth {
             return;
         }
         let pos = position.map(|(x, y)| (f64::from(x), f64::from(y)));
-        let Some(to) = self.new_window_at(event_loop, None, None, true, pos, false) else {
+        let Some(to) = self.new_window_at(
+            event_loop,
+            NewWindowOptions {
+                folder: None,
+                token: None,
+                cascade: true,
+                explicit_position: pos,
+                restore_saved_files: false,
+            },
+        ) else {
             return;
         };
         if to != from {
@@ -1560,7 +1654,7 @@ impl Plinth {
             self.settings = Some(Slot {
                 key,
                 config_rev: app.store.config_rev,
-                preview_theme_rev: app.theme_preview_rev,
+                preview_theme_rev: app.theme.preview_rev,
                 app,
             });
         }

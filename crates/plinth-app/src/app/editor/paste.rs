@@ -653,7 +653,11 @@ impl App {
                     )
                 })
             };
-            let done = |(done, failure), copying| UserEvent::Pasted(done, failure, copying);
+            let done = |(done, failure), copying| {
+                UserEvent::WorkspaceTransfer(crate::app::WorkspaceTransferEvent::Pasted(
+                    done, failure, copying,
+                ))
+            };
             if let Some((done, failure)) = self.spawn_copy(copy, done) {
                 self.pasted_into_tree(done, failure);
             }

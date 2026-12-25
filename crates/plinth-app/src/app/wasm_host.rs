@@ -24,6 +24,27 @@ pub struct WebApp {
     last_active_doc: Option<DocumentId>,
 }
 
+/// 转发给 [`WebApp::key_down`] 的键盘按下事件描述。
+#[derive(Debug, Clone, Copy)]
+pub struct WebKeyDown<'a> {
+    /// 浏览器 `KeyboardEvent.key`。
+    pub key: &'a str,
+    /// 浏览器 `KeyboardEvent.code`。
+    pub code: &'a str,
+    /// 按键产生的文本；无文本输入时为空串。
+    pub text: &'a str,
+    /// Shift 键是否按下。
+    pub shift: bool,
+    /// Control 键是否按下。
+    pub ctrl: bool,
+    /// Alt 键是否按下。
+    pub alt: bool,
+    /// Meta 键是否按下。
+    pub meta: bool,
+    /// 是否为长按自动重复事件。
+    pub repeat: bool,
+}
+
 impl WebApp {
     /// 按给定尺寸、缩放倍率、明暗主题与工作区/初始文档路径初始化 [`WebApp`]。
     ///
@@ -208,18 +229,17 @@ impl WebApp {
     }
 
     /// 转发键盘按下事件。
-    #[allow(clippy::too_many_arguments)]
-    pub fn key_down(
-        &mut self,
-        key: &str,
-        code: &str,
-        text: &str,
-        shift: bool,
-        ctrl: bool,
-        alt: bool,
-        meta: bool,
-        repeat: bool,
-    ) {
+    pub fn key_down(&mut self, event: WebKeyDown<'_>) {
+        let WebKeyDown {
+            key,
+            code,
+            text,
+            shift,
+            ctrl,
+            alt,
+            meta,
+            repeat,
+        } = event;
         let mut mods = ModifiersState::empty();
         mods.set(ModifiersState::SHIFT, shift);
         // 在 macOS 浏览器中用户习惯按 `⌘` 触发复制/查找等快捷操作；映射到 Ctrl 以对齐默认键位表。

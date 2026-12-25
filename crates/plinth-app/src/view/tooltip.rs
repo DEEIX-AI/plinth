@@ -5,6 +5,10 @@ use plinth_render::{Color, FontKind, Frame, Rect};
 
 use super::{App, Hover, Palette, TOOLTIP_DELAY, TOOLTIP_MAX_WIDTH, ui_text_small};
 use crate::app::animation::LinkTooltip;
+use crate::app::{
+    ChromeHover, EditorHover, MarkdownHover, OverlayHover, PreviewHover, SidebarHover, StatusHover,
+    TerminalHover,
+};
 use crate::layout::SearchParts;
 
 /// 鼠标在按钮上停留满 `TOOLTIP_DELAY`（500 毫秒）才显示，避免鼠标扫过时闪现。提示位于按钮
@@ -28,7 +32,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
     let (button, label): (Rect, String) = match panel_tooltip(app) {
         Some(tip) => tip,
         None => match app.pointer.hover {
-            Hover::Search(crate::layout::SearchButton::Expand) => (
+            Hover::Editor(EditorHover::Search(crate::layout::SearchButton::Expand)) => (
                 SearchParts::new(app.layout.search).rect(crate::layout::SearchButton::Expand),
                 if app.bars.find.replace_open {
                     t!("workspace-tip-hide-replace")
@@ -37,27 +41,29 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 }
                 .to_owned(),
             ),
-            Hover::Search(button) => (
+            Hover::Editor(EditorHover::Search(button)) => (
                 SearchParts::new(app.layout.search).rect(button),
                 button.label(),
             ),
-            Hover::TreeTool(tool) => match app.hits.tree_tools.iter().find(|(_, t)| *t == tool) {
-                Some(&(button, _)) => (button, tool.label().to_owned()),
+            Hover::Sidebar(SidebarHover::TreeTool(tool)) => match app
+                .hits
+                .sidebar_header
+                .rect_of(&crate::app::hits::SidebarHeaderHit::Tool(tool))
+            {
+                Some(button) => (button, tool.label().to_owned()),
                 None => return,
             },
-            Hover::TreeMore => match app.hits.tree_more {
+            Hover::Sidebar(SidebarHover::TreeMore) => match app
+                .hits
+                .sidebar_header
+                .rect_of(&crate::app::hits::SidebarHeaderHit::More)
+            {
                 Some(button) => (button, t!("workspace-tip-more").to_owned()),
                 None => return,
             },
-            Hover::TreeRowAction(row, action) => {
-                match app
-                    .hits
-                    .tree_row_actions
-                    .iter()
-                    .rev()
-                    .find(|&&(_, r, a)| r == row && a == action)
-                {
-                    Some(&(button, _, _)) => {
+            Hover::Sidebar(SidebarHover::TreeRowAction(row, action)) => {
+                match app.hits.tree_row_actions.rect_of(&(row, action)) {
+                    Some(button) => {
                         let label = match action {
                             crate::app::TreeRowAction::NewNote => {
                                 t!("workspace-tree-tool-new-file")
@@ -69,20 +75,21 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                     None => return,
                 }
             }
-            Hover::CloudBadge(_) => {
+            Hover::Sidebar(SidebarHover::CloudBadge(_)) => {
                 let (x, y) = app.mouse();
-                let Some(&(badge, status)) =
-                    app.hits.cloud_badges.iter().find(|(r, _)| r.contains(x, y))
-                else {
+                let Some(badge) = app.hits.cloud_badges.hit_rect_at(x, y) else {
+                    return;
+                };
+                let Some(&status) = app.hits.cloud_badges.at(x, y) else {
                     return;
                 };
                 (badge, status.label().to_owned())
             }
-            Hover::AppMenuButton => (
+            Hover::Chrome(ChromeHover::AppMenuButton) => (
                 app.layout.app_menu_button,
                 t!("workspace-tip-menu").to_owned(),
             ),
-            Hover::SidebarButton => {
+            Hover::Chrome(ChromeHover::SidebarButton) => {
                 let label = if app.sidebar_open() || app.panels.sidebar.peek {
                     t!("workspace-tip-collapse")
                 } else {
@@ -90,17 +97,21 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 };
                 (app.layout.sidebar_button, label.to_owned())
             }
-            Hover::WorkspaceHistory(forward) => (
-                app.hits.workspace_history[usize::from(forward)],
-                if forward {
-                    t!("cmd-go-forward")
-                } else {
-                    t!("cmd-go-back")
+            Hover::Chrome(ChromeHover::WorkspaceHistory(step)) => (
+                app.hits
+                    .top_bar
+                    .rect_of(&crate::app::hits::TopBarHit::History(step))
+                    .unwrap_or_default(),
+                match step {
+                    crate::app::HistoryStep::Forward => t!("cmd-go-forward"),
+                    crate::app::HistoryStep::Back => t!("cmd-go-back"),
                 }
                 .to_owned(),
             ),
-            Hover::Browser => (app.layout.browser, t!("preview-browser-open").to_owned()),
-            Hover::TerminalButton => {
+            Hover::Chrome(ChromeHover::Browser) => {
+                (app.layout.browser, t!("preview-browser-open").to_owned())
+            }
+            Hover::Chrome(ChromeHover::TerminalButton) => {
                 let label = if app.terminal.open {
                     t!("workspace-tip-terminal-hide")
                 } else {
@@ -108,7 +119,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 };
                 (app.layout.terminal_button, label.to_owned())
             }
-            Hover::Preview(mode) => {
+            Hover::Chrome(ChromeHover::Preview(mode)) => {
                 use plinth_editor::PreviewMode::*;
                 let [source, split, preview] = crate::layout::preview_segments(app.layout.preview);
                 match mode {
@@ -124,8 +135,11 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                     Preview => (preview, t!("preview-mode-preview").to_owned()),
                 }
             }
-            Hover::SelectionTool(tool) => {
-                let Some(&(rect, _)) = app.hits.selection_tools.iter().find(|(_, t)| *t == tool)
+            Hover::Markdown(MarkdownHover::SelectionTool(tool)) => {
+                let Some(rect) = app
+                    .hits
+                    .selection_bar
+                    .rect_of(&crate::app::hits::SelectionBarHit::Tool(tool))
                 else {
                     return;
                 };
@@ -133,7 +147,8 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
             }
             // Markdown 预览中的链接：提示地址，脚注的编号提示脚注的内容；可编辑的预览中另起一行
             // 说明怎样打开。
-            Hover::MarkdownLink(i) | Hover::MarkdownLinkText(i)
+            Hover::Markdown(MarkdownHover::Link(i))
+            | Hover::Markdown(MarkdownHover::LinkText(i))
                 if !app.markdown_link_is_control(i) =>
             {
                 let Some((rect, url)) = app.hits.markdown_links.get(i) else {
@@ -179,14 +194,14 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                     "Ctrl"
                 };
                 match app.pointer.hover {
-                    Hover::MarkdownLinkText(_) => {
+                    Hover::Markdown(MarkdownHover::LinkText(_)) => {
                         let hint = t!("preview-markdown-link-hint", key = key);
                         (*rect, format!("{text}\n{hint}"))
                     }
                     _ => (*rect, text),
                 }
             }
-            Hover::MarkdownLink(i)
+            Hover::Markdown(MarkdownHover::Link(i))
                 if app
                     .hits
                     .markdown_links
@@ -196,7 +211,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 let (rect, _) = &app.hits.markdown_links[i];
                 (*rect, t!("preview-code-copy").to_owned())
             }
-            Hover::MarkdownLink(i) => {
+            Hover::Markdown(MarkdownHover::Link(i)) => {
                 use plinth_preview::markdown::properties::control::{
                     NestedAction, PropertyControl, RowAction,
                 };
@@ -230,7 +245,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 };
                 (*rect, label.to_owned())
             }
-            Hover::SourceButton(button) => {
+            Hover::Markdown(MarkdownHover::SourceButton(button)) => {
                 let Some((rect, label)) = app.source_button_tooltip_rect(button) else {
                     return;
                 };
@@ -263,7 +278,17 @@ pub(super) fn draw_tip(
 ) -> Rect {
     let (button, label, beside) = tip;
     frame.with_opacity(opacity, |frame| {
-        draw_tag_card(app, frame, button, label, beside, app.layout.window, false)
+        draw_tag_card(
+            app,
+            frame,
+            button,
+            label,
+            app.layout.window,
+            TagCardPlacement {
+                beside,
+                prefer_above: false,
+            },
+        )
     })
 }
 
@@ -276,7 +301,17 @@ pub(in crate::view) fn draw_tag_in(
     bounds: Rect,
     prefer_above: bool,
 ) -> Rect {
-    draw_tag_card(app, frame, anchor, label, false, bounds, prefer_above)
+    draw_tag_card(
+        app,
+        frame,
+        anchor,
+        label,
+        bounds,
+        TagCardPlacement {
+            beside: false,
+            prefer_above,
+        },
+    )
 }
 
 fn tag_colors(p: &Palette) -> (Color, Color, Color, Color) {
@@ -297,15 +332,24 @@ fn tag_colors(p: &Palette) -> (Color, Color, Color, Color) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct TagCardPlacement {
+    beside: bool,
+    prefer_above: bool,
+}
+
 fn draw_tag_card(
     app: &App,
     frame: &mut Frame<'_>,
     button: Rect,
     label: &str,
-    beside: bool,
     bounds: Rect,
-    prefer_above: bool,
+    placement: TagCardPlacement,
 ) -> Rect {
+    let TagCardPlacement {
+        beside,
+        prefer_above,
+    } = placement;
     const RADIUS: f32 = 6.0;
     const PAD_X: f32 = 9.0;
     const PAD_Y: f32 = 4.0;
@@ -422,185 +466,147 @@ pub(super) fn tip_lines(
     lines
 }
 
+fn notebook_nav_tooltip(
+    app: &App,
+    target: crate::app::workspace::notebook::SidebarTarget,
+) -> Option<(Rect, String)> {
+    use crate::app::workspace::notebook::SidebarTarget::*;
+    let nav = &app.panels.sidebar.navigation;
+    match target {
+        FilesTab => Some((nav.files_tab, t!("workspace-tip-files").to_owned())),
+        Search => {
+            let label = t!("workspace-tip-search");
+            let mut tip = label.to_owned();
+            if app.notebook_sidebar()
+                && let Some(key) = crate::keymap::shortcut(crate::keymap::Action::QuickOpen)
+            {
+                tip = format!("{label}  {key}");
+            }
+            Some((nav.search, tip))
+        }
+        NewNote => Some((nav.new_note, t!("workspace-tip-new-note").to_owned())),
+        NewFolder => Some((nav.new_folder, t!("workspace-tip-new-folder").to_owned())),
+        CollapseAll => Some((
+            nav.collapse_all,
+            if app.tree_has_expanded_folders() {
+                t!("workspace-tip-collapse-all")
+            } else {
+                t!("workspace-tip-expand-all")
+            }
+            .to_owned(),
+        )),
+        TreeMenu => Some((nav.tree_menu, t!("workspace-tip-sort").to_owned())),
+        ViewModeToggle => {
+            let label = if app.panels.sidebar.file_mode
+                == crate::app::workspace::SidebarFileMode::FlatList
+            {
+                t!("workspace-tip-tree")
+            } else {
+                t!("workspace-tip-flat")
+            };
+            Some((nav.view_mode, label.to_owned()))
+        }
+        FolderMenu => app.editor.root().map(|root| {
+            let tip = match app.cloud_upload_issue() {
+                Some(path) => t!(
+                    "workspace-icloud-upload-issue",
+                    name = plinth_editor::display_name(path).into_owned()
+                ),
+                None => plinth_editor::display_name(root).into_owned(),
+            };
+            (nav.folder_menu, tip)
+        }),
+        OpenFolder => Some((
+            nav.open_folder,
+            t!("workspace-notebook-open-folder").to_owned(),
+        )),
+        MoreFolders => Some((nav.more, t!("workspace-notebook-more-folders").to_owned())),
+        Update(_) => super::status::update_tooltip(app).map(|text| (nav.update, text)),
+        Settings => Some((nav.settings, t!("workspace-tip-settings").to_owned())),
+        _ => None,
+    }
+}
+
+fn terminal_header_tooltip(
+    app: &App,
+    hit: crate::app::terminal::HeaderHit,
+) -> Option<(Rect, String)> {
+    use crate::app::terminal::{FindPart, HeaderHit};
+    let rect = app.hits.terminal.rect_of(&hit)?;
+    let label = match hit {
+        HeaderHit::New => t!("terminal-new").to_owned(),
+        HeaderHit::Tab(i) if app.terminal_tab_list().is_some() => {
+            app.terminal.tabs.get(i)?.label().to_owned()
+        }
+        HeaderHit::ShellMenu => t!("terminal-shell-select").to_owned(),
+        HeaderHit::Find(part) => match part {
+            FindPart::Bar => return None,
+            FindPart::Previous => t!("cmd-find-previous"),
+            FindPart::Next => t!("cmd-find-next"),
+            FindPart::Close => t!("workspace-find-close"),
+            FindPart::Case => t!("workspace-find-match-case"),
+            FindPart::Word => t!("workspace-find-whole-word"),
+            FindPart::Regex => t!("workspace-find-use-regex"),
+        }
+        .to_owned(),
+        HeaderHit::Maximize => if app.terminal.maximized {
+            t!("workspace-tip-restore")
+        } else {
+            t!("workspace-tip-maximize")
+        }
+        .to_owned(),
+        HeaderHit::Position => if app.terminal_right() {
+            t!("terminal-dock-bottom")
+        } else {
+            t!("terminal-dock-right")
+        }
+        .to_owned(),
+        HeaderHit::Hide => t!("workspace-tip-collapse").to_owned(),
+        _ => return None,
+    };
+    Some((rect, label))
+}
+
+fn status_tooltip(app: &App, item: crate::app::StatusItem) -> Option<(Rect, String)> {
+    use crate::app::StatusItem;
+    let rect = app
+        .hits
+        .status
+        .rect_of(&crate::app::hits::StatusHit::Item(item))?;
+    let text = match item {
+        StatusItem::ReadOnly => t!("workspace-tip-readonly").to_owned(),
+        StatusItem::Update => crate::view::status::update_tooltip(app)?,
+        StatusItem::Settings => t!("workspace-tip-settings").to_owned(),
+        StatusItem::Words => t!("workspace-status-words-tip").to_owned(),
+        StatusItem::Zoom => t!("workspace-status-zoom-tip").to_owned(),
+        StatusItem::Backlinks => t!("workspace-status-backlinks-tip").to_owned(),
+        StatusItem::HeadingOutline => t!("workspace-status-outline-tip").to_owned(),
+        StatusItem::Position => t!("workspace-status-position-tip").to_owned(),
+        StatusItem::SaveState => t!("workspace-status-save-state-tip").to_owned(),
+        StatusItem::EncodingEol => t!("workspace-status-encoding-tip").to_owned(),
+        StatusItem::SpellCheck => t!("workspace-status-spell-tip").to_owned(),
+        StatusItem::FocusMode => t!("workspace-status-focus-tip").to_owned(),
+        StatusItem::TypewriterMode => t!("workspace-status-typewriter-tip").to_owned(),
+        StatusItem::TextDirection => t!("workspace-status-text-direction-tip").to_owned(),
+        _ => return None,
+    };
+    Some((rect, text))
+}
+
 /// 返回面板/工作区部件的悬停提示（按钮矩形和简洁提示文本）；没有提示时返回 `None`。
 pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::app::{DiffTarget, OutlineTarget, ResultRow};
     use crate::layout::{PanelButton, PanelTool, RowAction, SearchButton};
     match app.pointer.hover {
-        Hover::Start(action @ crate::app::StartAction::Update(_)) => {
-            let (rect, _) = app.hits.start.iter().find(|(_, entry)| *entry == action)?;
-            Some((*rect, super::status::update_tooltip(app)?))
+        Hover::Overlay(OverlayHover::Start(action @ crate::app::StartAction::Update(_))) => {
+            let rect = app.hits.start.rect_of(&action)?;
+            Some((rect, super::status::update_tooltip(app)?))
         }
-        Hover::NotebookNav(target) => {
-            use crate::app::workspace::notebook::SidebarTarget::*;
-            let nav = &app.panels.sidebar.navigation;
-            match target {
-                FilesTab => Some((nav.files_tab, t!("workspace-tip-files").to_owned())),
-                Search => {
-                    let label = t!("workspace-tip-search");
-                    let mut tip = label.to_owned();
-                    if app.notebook_sidebar()
-                        && let Some(key) = crate::keymap::shortcut(crate::keymap::Action::QuickOpen)
-                    {
-                        tip = format!("{label}  {key}");
-                    }
-                    Some((nav.search, tip))
-                }
-                NewNote => Some((nav.new_note, t!("workspace-tip-new-note").to_owned())),
-                NewFolder => Some((nav.new_folder, t!("workspace-tip-new-folder").to_owned())),
-                CollapseAll => Some((
-                    nav.collapse_all,
-                    if app.tree_has_expanded_folders() {
-                        t!("workspace-tip-collapse-all")
-                    } else {
-                        t!("workspace-tip-expand-all")
-                    }
-                    .to_owned(),
-                )),
-                TreeMenu => Some((nav.tree_menu, t!("workspace-tip-sort").to_owned())),
-                ViewModeToggle => {
-                    let label = if app.panels.sidebar.file_mode
-                        == crate::app::workspace::SidebarFileMode::FlatList
-                    {
-                        t!("workspace-tip-tree")
-                    } else {
-                        t!("workspace-tip-flat")
-                    };
-                    Some((nav.view_mode, label.to_owned()))
-                }
-                FolderMenu => app.editor.root().map(|root| {
-                    let tip = match app.cloud_upload_issue() {
-                        Some(path) => t!(
-                            "workspace-icloud-upload-issue",
-                            name = plinth_editor::display_name(path).into_owned()
-                        ),
-                        None => plinth_editor::display_name(root).into_owned(),
-                    };
-                    (nav.folder_menu, tip)
-                }),
-                OpenFolder => Some((
-                    nav.open_folder,
-                    t!("workspace-notebook-open-folder").to_owned(),
-                )),
-                MoreFolders => Some((nav.more, t!("workspace-notebook-more-folders").to_owned())),
-                Update(_) => super::status::update_tooltip(app).map(|text| (nav.update, text)),
-                Settings => Some((nav.settings, t!("workspace-tip-settings").to_owned())),
-                _ => None,
-            }
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::New) => {
-            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
-            Some((rect, t!("terminal-new").to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Tab(i))
-            if app.terminal_tab_list().is_some() =>
-        {
-            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
-            Some((rect, app.terminal.tabs.get(i)?.label().to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::ShellMenu) => {
-            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
-            Some((rect, t!("terminal-shell-select").to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Find(part)) => {
-            use crate::app::terminal::FindPart;
-            let label = match part {
-                FindPart::Bar => return None,
-                FindPart::Previous => t!("cmd-find-previous"),
-                FindPart::Next => t!("cmd-find-next"),
-                FindPart::Close => t!("workspace-find-close"),
-                FindPart::Case => t!("workspace-find-match-case"),
-                FindPart::Word => t!("workspace-find-whole-word"),
-                FindPart::Regex => t!("workspace-find-use-regex"),
-            };
-            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
-            Some((rect, label.to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Maximize) => {
-            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
-            let label = if app.terminal.maximized {
-                t!("workspace-tip-restore")
-            } else {
-                t!("workspace-tip-maximize")
-            };
-            Some((rect, label.to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Position) => {
-            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
-            let label = if app.terminal_right() {
-                t!("terminal-dock-bottom")
-            } else {
-                t!("terminal-dock-right")
-            };
-            Some((rect, label.to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Hide) => {
-            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
-            Some((rect, t!("workspace-tip-collapse").to_owned()))
-        }
-        Hover::Status(item @ crate::app::StatusItem::ReadOnly) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, t!("workspace-tip-readonly").to_owned()))
-        }
-        Hover::Status(item @ crate::app::StatusItem::Update) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, crate::view::status::update_tooltip(app)?))
-        }
-        Hover::Status(item @ crate::app::StatusItem::Settings) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, t!("workspace-tip-settings").to_owned()))
-        }
-        Hover::Status(item @ crate::app::StatusItem::Words) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, t!("workspace-status-words-tip").to_owned()))
-        }
-        Hover::Status(item @ crate::app::StatusItem::Zoom) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, t!("workspace-status-zoom-tip").to_owned()))
-        }
-        Hover::Status(item @ crate::app::StatusItem::Backlinks) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, t!("workspace-status-backlinks-tip").to_owned()))
-        }
-        Hover::Status(item @ crate::app::StatusItem::HeadingOutline) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, t!("workspace-status-outline-tip").to_owned()))
-        }
-        Hover::Status(item @ crate::app::StatusItem::Position) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, t!("workspace-status-position-tip").to_owned()))
-        }
-        Hover::Status(item @ crate::app::StatusItem::SaveState) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, t!("workspace-status-save-state-tip").to_owned()))
-        }
-        Hover::Status(item @ crate::app::StatusItem::EncodingEol) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, t!("workspace-status-encoding-tip").to_owned()))
-        }
-        Hover::Status(item @ crate::app::StatusItem::SpellCheck) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, t!("workspace-status-spell-tip").to_owned()))
-        }
-        Hover::Status(item @ crate::app::StatusItem::FocusMode) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, t!("workspace-status-focus-tip").to_owned()))
-        }
-        Hover::Status(item @ crate::app::StatusItem::TypewriterMode) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, t!("workspace-status-typewriter-tip").to_owned()))
-        }
-        Hover::Status(item @ crate::app::StatusItem::TextDirection) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, t!("workspace-status-text-direction-tip").to_owned()))
-        }
-        Hover::Outline(OutlineTarget::Pin) => {
-            let rect = app
-                .hits
-                .outline
-                .iter()
-                .find(|(_, t)| *t == OutlineTarget::Pin)?
-                .0;
+        Hover::Sidebar(SidebarHover::NotebookNav(target)) => notebook_nav_tooltip(app, target),
+        Hover::Terminal(TerminalHover::Header(hit)) => terminal_header_tooltip(app, hit),
+        Hover::Status(StatusHover::Item(item)) => status_tooltip(app, item),
+        Hover::Sidebar(SidebarHover::Outline(OutlineTarget::Pin)) => {
+            let rect = app.hits.outline.rect_of(&OutlineTarget::Pin)?;
             let label = if app.panels.outline.pinned {
                 t!("workspace-doc-outline-unpin")
             } else {
@@ -608,8 +614,8 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label.to_owned()))
         }
-        Hover::Diff(target) => {
-            let rect = app.hits.diff.iter().find(|(_, t)| *t == target)?.0;
+        Hover::Preview(PreviewHover::Diff(target)) => {
+            let rect = app.hits.diff.rect_of(&target)?;
             let label = match target {
                 DiffTarget::Later(_) | DiffTarget::Resolve(..) => return None,
                 DiffTarget::Previous => t!("workspace-tip-previous-change"),
@@ -625,14 +631,16 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label.to_owned()))
         }
-        Hover::TabList => Some((app.tabs.list?, t!("workspace-tip-all-tabs").to_owned())),
-        Hover::NewTab => (app.tabs.new_tab.w > 0.0).then(|| {
+        Hover::Chrome(ChromeHover::TabList) => {
+            Some((app.tabs.list?, t!("workspace-tip-all-tabs").to_owned()))
+        }
+        Hover::Chrome(ChromeHover::NewTab) => (app.tabs.new_tab.w > 0.0).then(|| {
             (
                 app.tabs.new_tab,
                 t!("workspace-notebook-new-tab").to_owned(),
             )
         }),
-        Hover::DocAction(button) => {
+        Hover::Chrome(ChromeHover::DocAction(button)) => {
             use crate::app::workspace::doc_chrome::DocActionButton;
             match button {
                 #[cfg(not(target_arch = "wasm32"))]
@@ -651,11 +659,11 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
                 }),
             }
         }
-        Hover::ViewTab(view) => {
+        Hover::Sidebar(SidebarHover::ViewTab(view)) => {
             let rect = app.sidebar_tabs().into_iter().find(|(_, v)| *v == view)?.0;
             Some((rect, view.label()))
         }
-        Hover::Panel(PanelButton::Tool(tool)) => {
+        Hover::Sidebar(SidebarHover::Panel(PanelButton::Tool(tool))) => {
             let parts = app.panel_parts();
             let rect = parts.tools.iter().find(|(_, t)| *t == tool)?.0;
             let label = match tool {
@@ -668,7 +676,7 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label.to_owned()))
         }
-        Hover::Panel(PanelButton::Expand) => {
+        Hover::Sidebar(SidebarHover::Panel(PanelButton::Expand)) => {
             let label = if app.panels.global.replace_open {
                 t!("workspace-tip-hide-replace")
             } else {
@@ -676,12 +684,12 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((app.panel_parts().expand, label.to_owned()))
         }
-        Hover::Panel(
+        Hover::Sidebar(SidebarHover::Panel(
             button @ (PanelButton::Case
             | PanelButton::Word
             | PanelButton::Regex
             | PanelButton::ReplaceAll),
-        ) => {
+        )) => {
             let parts = app.panel_parts();
             let (rect, same) = match button {
                 PanelButton::Case => (parts.case_toggle, SearchButton::Case),
@@ -691,11 +699,11 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, same.label()))
         }
-        Hover::Panel(PanelButton::Ignored) => Some((
+        Hover::Sidebar(SidebarHover::Panel(PanelButton::Ignored)) => Some((
             app.panel_parts().ignored_toggle,
             t!("workspace-search-include-ignored").to_owned(),
         )),
-        Hover::Panel(PanelButton::Details) => {
+        Hover::Sidebar(SidebarHover::Panel(PanelButton::Details)) => {
             let label = if app.panels.global.details_open {
                 t!("workspace-search-hide-filters")
             } else {
@@ -703,7 +711,7 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((app.panel_parts().details, label.to_owned()))
         }
-        Hover::RowAction(index, action) => {
+        Hover::Sidebar(SidebarHover::RowAction(index, action)) => {
             let (replace, dismiss) = app.result_actions(index);
             let is_file = matches!(
                 app.panels.global.rows().get(index),

@@ -11,6 +11,7 @@ use super::overflow::{
     chain_current, chain_folded, draw_chain, draw_old_label, entry_display_label, label_key,
     label_width, part_name, split_notebook_file_badge,
 };
+use crate::app::SidebarHover;
 use crate::app::TreeSlot;
 use crate::app::animation::stage;
 use crate::app::{DropZone, Focus, LabelCause, NameInput, TreeMotion};
@@ -173,7 +174,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     }
     // 横向滚动使缩进、图标和名称一起左移；底色的圆角矩形不动。
     let mut segments = Vec::new();
-    let mut row_actions = Vec::new();
+    let mut row_actions = plinth_cpui::HitMap::new();
 
     for v in layout.visible() {
         let (row, row_clip) = layout.row(v);
@@ -217,7 +218,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             draw_cloud_badge(app, frame, status, badge, row_clip);
             app.hits
                 .cloud_badges
-                .push((badge.intersect(row_clip), status));
+                .push(badge.intersect(row_clip), status);
         }
     }
 
@@ -246,7 +247,7 @@ fn draw_tree_entry(
     index: Option<usize>,
     (row, clip, open): (Rect, Rect, f32),
     segments: &mut Vec<(usize, f32, f32, PathBuf)>,
-    row_actions: &mut Vec<(Rect, usize, crate::app::TreeRowAction)>,
+    row_actions: &mut plinth_cpui::HitMap<(usize, crate::app::TreeRowAction)>,
 ) {
     let p = &app.palette;
     let tree = app.layout.tree;
@@ -256,7 +257,7 @@ fn draw_tree_entry(
     let hovered = index.is_some_and(|i| {
         matches!(
             app.pointer.hover,
-            Hover::TreeRow(row) | Hover::CloudBadge(row) | Hover::TreeRowAction(row, _)
+            Hover::Sidebar(SidebarHover::TreeRow(row)) | Hover::Sidebar(SidebarHover::CloudBadge(row)) | Hover::Sidebar(SidebarHover::TreeRowAction(row, _))
                 if row == i
         ) || app.panels.tree.overflow.is_some_and(|(_, o)| o == i)
     });
@@ -328,7 +329,8 @@ fn draw_tree_entry(
     let pill = if notebook {
         (
             row.inset(TreeSelectionStyle::ROW_INSET, 1.0),
-            [app.active_theme
+            [app.theme
+                .active
                 .layout
                 .tree_radius
                 .map_or(TreeSelectionStyle::DEFAULT_RADIUS, f32::from); 4],
@@ -346,7 +348,7 @@ fn draw_tree_entry(
     let focused_ring = notebook && focused_selected && primary_selected && !active_file;
     let retracting = !hovered && view.progress < 1.0 && label_x + view.width > tree.right() - 12.0;
     let background = if retracting {
-        retracting_color(p, selected, focused, view.progress)
+        retracting_color(p, RowFocus { selected, focused }, view.progress)
     } else if notebook {
         if active_file {
             None
@@ -358,7 +360,14 @@ fn draw_tree_entry(
             None
         }
     } else {
-        row_color(p, selected, focused, hovered)
+        row_color(
+            p,
+            RowState {
+                selected,
+                focused,
+                hovered,
+            },
+        )
     };
 
     let cy = icon_center_y(app, row, app.fonts.ui);
@@ -383,75 +392,27 @@ fn draw_tree_entry(
         frame.stroke(&outline, 1.25, border, clip);
     }
 
-    if notebook {
-        let is_drop_target = matches!(app.file_hover(), Some(DropZone::Tree(dir)) if *dir == entry.path)
-            || app.tree_dragging().and_then(|d| d.target.as_ref()) == Some(&entry.path);
-        if entry.kind == EntryKind::Dir {
-            let chevron_color = if is_drop_target {
-                p.accent
-            } else if hovered {
-                p.sidebar.row.hover.foreground
-            } else {
-                p.text_dim.alpha(0.75)
-            };
-            let angle = open * FRAC_PI_2;
-            icons::chevron_turned(
-                frame,
-                (columns.disclosure_x, cy),
-                columns.disclosure_size,
-                angle,
-                chevron_color,
-                clip,
-            );
-        } else if entry.pinned {
-            icons::with_emphasized(true, || {
-                icons::ui(
-                    frame,
-                    icons::UiIcon::Pin,
-                    (columns.disclosure_x, cy),
-                    10.5,
-                    p.accent.alpha(0.85),
-                    clip,
-                );
-            });
-        }
-    } else if entry.kind == EntryKind::Dir {
-        let angle = open * FRAC_PI_2;
-        icons::chevron_turned(
-            frame,
-            (columns.disclosure_x, cy),
-            columns.disclosure_size,
-            angle,
-            p.text_dim,
+    let flags = TreeEntryFlags {
+        notebook,
+        selected,
+        focused_selected,
+        hovered,
+        active_file,
+    };
+    draw_tree_entry_icons(
+        app,
+        frame,
+        entry,
+        &columns,
+        cy,
+        open,
+        TreeIconCtx {
             clip,
-        );
-    }
-    if let Some(x) = columns.icon_x {
-        if notebook && !app.file_icons().prefers_icons() && entry.kind == EntryKind::File {
-            let (glyph, _) = p.file_icon(&entry.name);
-            let color = if active_file {
-                app.theme_variant().tree_selected_text.unwrap_or(p.accent)
-            } else {
-                p.folder
-            };
-            icons::file(frame, (x + 1.5, cy - 7.5), glyph, color, clip);
-        } else {
-            icons::with_emphasized(selected, || {
-                let target = IconTarget::entry(entry.kind, &entry.name, entry.expanded);
-                draw_tree_icon(frame, app, (x, cy), target, clip);
-            });
-        }
-    }
-    if entry.symlink {
-        let bg = background.map_or(side_bg, |c| over(side_bg, c));
-        icons::link_badge(
-            frame,
-            (columns.link_badge_x(), cy + 4.0),
-            bg,
-            p.text_muted,
-            clip,
-        );
-    }
+            side_bg,
+            background,
+            flags,
+        },
+    );
 
     // 名字画到哪里为止：留给云盘角标、置顶图标或悬停操作按钮时让出宽度，其余到侧栏边缘。
     let (text_right, cut) = if badge.is_some() || show_actions || show_pin_right {
@@ -460,7 +421,7 @@ fn draw_tree_entry(
         (tree.right(), overflows)
     };
 
-    let color = tree_entry_color(app, entry, selected, hovered);
+    let color = tree_entry_color(app, entry, TreeEntryState { selected, hovered });
     let text_clip = Rect::new(clip.x, clip.y, (text_right - clip.x).max(0.0), clip.h);
     let text_clip = text_clip.intersect(clip);
     // 内容变化途中，名字只露出到当前宽度。
@@ -478,47 +439,15 @@ fn draw_tree_entry(
             color.alpha(color.a * view.alpha)
         };
         if notebook && entry.kind == EntryKind::File {
-            let (stem, ext_badge) = split_notebook_file_badge(app.hide_markdown_ext(), &entry.name);
-            let badge_font = 9.0_f32;
-            let badge_pad_x = 4.0_f32;
-            let badge_metrics = ext_badge.as_ref().map(|ext| {
-                let tw = frame.measure(FontKind::Ui, badge_font, ext);
-                (ext.as_str(), tw)
-            });
-            let reserve = badge_metrics.map_or(0.0, |(_, tw)| tw + badge_pad_x * 2.0 + 10.0);
-            let stem_room = (room - reserve).max(16.0);
-            let stem_text = truncate_end(frame, stem, app.fonts.ui, stem_room);
-            ui_text(frame, app, label_x, row, &stem_text, shown, text_clip);
-            if let Some((ext, tw)) = badge_metrics {
-                let chip_w = tw + badge_pad_x * 2.0;
-                let chip_h = 15.0_f32;
-                let chip_x = (tree.right() - 12.0 - chip_w).max(label_x);
-                let chip_y = row.y + (row.h - chip_h) * 0.5;
-                let chip_rect = Rect::new(chip_x, chip_y, chip_w, chip_h);
-                if chip_rect.right() <= text_clip.right() + 1.0 && chip_x > label_x {
-                    let chip_fill = p.text.alpha(if active_file || focused_selected || hovered {
-                        0.065
-                    } else {
-                        0.045
-                    });
-                    frame.rect_clipped(chip_rect, chip_fill, 3.0, clip);
-                    let baseline = ui_baseline(app, chip_rect, badge_font);
-                    let tag_color = if active_file || focused_selected || hovered {
-                        p.text_muted
-                    } else {
-                        p.text_dim
-                    };
-                    frame.text(
-                        FontKind::Ui,
-                        badge_font,
-                        chip_x + badge_pad_x,
-                        baseline,
-                        ext,
-                        tag_color,
-                        chip_rect.intersect(text_clip),
-                    );
-                }
-            }
+            draw_notebook_file_label(
+                app,
+                frame,
+                entry,
+                row,
+                text_clip,
+                (label_x, room),
+                (shown, flags, clip),
+            );
         } else {
             let label = entry_display_label(app, entry);
             let text = if notebook || badge.is_some() {
@@ -573,41 +502,212 @@ fn draw_tree_entry(
     }
 
     if show_actions && let Some(row_idx) = index {
-        let right_edge = badge.map_or(tree.right() - 8.0, |b| b.x - 4.0);
-        let btn = 20.0_f32;
-        let y = row.y + (row.h - btn) * 0.5;
-        let more_rect = Rect::new(right_edge - btn, y, btn, btn);
-        let plus_rect = Rect::new(more_rect.x - 2.0 - btn, y, btn, btn);
-        if plus_rect.x > label_x + 12.0 {
-            for (btn_rect, action, icon) in [
-                (
-                    plus_rect,
-                    crate::app::TreeRowAction::NewNote,
-                    icons::UiIcon::Plus,
-                ),
-                (
-                    more_rect,
-                    crate::app::TreeRowAction::More,
-                    icons::UiIcon::Ellipsis,
-                ),
-            ] {
-                let btn_hovered = app.pointer.hover == Hover::TreeRowAction(row_idx, action);
-                let action_colors = if focused_selected {
-                    p.controls().ghost.hover
-                } else {
-                    p.sidebar.row.hover_action
-                };
-                let icon_color = if btn_hovered {
-                    frame.rect_clipped(btn_rect, action_colors.background, RADIUS_ROW, clip);
-                    action_colors.foreground
-                } else if focused_selected {
-                    p.text_muted
-                } else {
-                    p.sidebar.row.hover.foreground
-                };
-                icons::ui(frame, icon, center(btn_rect), 13.0, icon_color, clip);
-                row_actions.push((btn_rect.intersect(clip), row_idx, action));
-            }
+        draw_tree_row_actions(
+            app,
+            frame,
+            row_idx,
+            (row, clip, badge, label_x),
+            flags,
+            row_actions,
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TreeEntryFlags {
+    notebook: bool,
+    selected: bool,
+    focused_selected: bool,
+    hovered: bool,
+    active_file: bool,
+}
+
+struct TreeIconCtx {
+    clip: Rect,
+    side_bg: Color,
+    background: Option<Color>,
+    flags: TreeEntryFlags,
+}
+
+fn draw_tree_entry_icons(
+    app: &App,
+    frame: &mut Frame<'_>,
+    entry: &Entry,
+    columns: &crate::layout::TreeColumns,
+    cy: f32,
+    open: f32,
+    ctx: TreeIconCtx,
+) {
+    let p = &app.palette;
+    let TreeIconCtx {
+        clip,
+        side_bg,
+        background,
+        flags,
+    } = ctx;
+    if flags.notebook {
+        let is_drop_target = matches!(app.file_hover(), Some(DropZone::Tree(dir)) if *dir == entry.path)
+            || app.tree_dragging().and_then(|d| d.target.as_ref()) == Some(&entry.path);
+        if entry.kind == EntryKind::Dir {
+            let chevron_color = if is_drop_target {
+                p.accent
+            } else if flags.hovered {
+                p.sidebar.row.hover.foreground
+            } else {
+                p.text_dim.alpha(0.75)
+            };
+            let angle = open * FRAC_PI_2;
+            icons::chevron_turned(
+                frame,
+                (columns.disclosure_x, cy),
+                columns.disclosure_size,
+                angle,
+                chevron_color,
+                clip,
+            );
+        } else if entry.pinned {
+            icons::with_emphasized(true, || {
+                icons::ui(
+                    frame,
+                    icons::UiIcon::Pin,
+                    (columns.disclosure_x, cy),
+                    10.5,
+                    p.accent.alpha(0.85),
+                    clip,
+                );
+            });
+        }
+    } else if entry.kind == EntryKind::Dir {
+        let angle = open * FRAC_PI_2;
+        icons::chevron_turned(
+            frame,
+            (columns.disclosure_x, cy),
+            columns.disclosure_size,
+            angle,
+            p.text_dim,
+            clip,
+        );
+    }
+    if let Some(x) = columns.icon_x {
+        if flags.notebook && !app.file_icons().prefers_icons() && entry.kind == EntryKind::File {
+            let (glyph, _) = p.file_icon(&entry.name);
+            let color = if flags.active_file {
+                app.theme_variant().tree_selected_text.unwrap_or(p.accent)
+            } else {
+                p.folder
+            };
+            icons::file(frame, (x + 1.5, cy - 7.5), glyph, color, clip);
+        } else {
+            icons::with_emphasized(flags.selected, || {
+                let target = IconTarget::entry(entry.kind, &entry.name, entry.expanded);
+                draw_tree_icon(frame, app, (x, cy), target, clip);
+            });
+        }
+    }
+    if entry.symlink {
+        let bg = background.map_or(side_bg, |c| over(side_bg, c));
+        icons::link_badge(
+            frame,
+            (columns.link_badge_x(), cy + 4.0),
+            bg,
+            p.text_muted,
+            clip,
+        );
+    }
+}
+
+fn draw_notebook_file_label(
+    app: &App,
+    frame: &mut Frame<'_>,
+    entry: &Entry,
+    row: Rect,
+    text_clip: Rect,
+    (label_x, room): (f32, f32),
+    (shown, flags, clip): (Color, TreeEntryFlags, Rect),
+) {
+    let p = &app.palette;
+    let tree = app.layout.tree;
+    let (stem, ext_badge) = split_notebook_file_badge(app.hide_markdown_ext(), &entry.name);
+    let badge_font = 9.0_f32;
+    let badge_pad_x = 4.0_f32;
+    let badge_metrics = ext_badge.as_ref().map(|ext| {
+        let tw = frame.measure(FontKind::Ui, badge_font, ext);
+        (ext.as_str(), tw)
+    });
+    let reserve = badge_metrics.map_or(0.0, |(_, tw)| tw + badge_pad_x * 2.0 + 10.0);
+    let stem_room = (room - reserve).max(16.0);
+    let stem_text = truncate_end(frame, stem, app.fonts.ui, stem_room);
+    ui_text(frame, app, label_x, row, &stem_text, shown, text_clip);
+    if let Some((ext, tw)) = badge_metrics {
+        let chip_w = tw + badge_pad_x * 2.0;
+        let chip_h = 15.0_f32;
+        let chip_x = (tree.right() - 12.0 - chip_w).max(label_x);
+        let chip_y = row.y + (row.h - chip_h) * 0.5;
+        let chip_rect = Rect::new(chip_x, chip_y, chip_w, chip_h);
+        if chip_rect.right() <= text_clip.right() + 1.0 && chip_x > label_x {
+            let emphasized = flags.active_file || flags.focused_selected || flags.hovered;
+            let chip_fill = p.text.alpha(if emphasized { 0.065 } else { 0.045 });
+            frame.rect_clipped(chip_rect, chip_fill, 3.0, clip);
+            let baseline = ui_baseline(app, chip_rect, badge_font);
+            let tag_color = if emphasized { p.text_muted } else { p.text_dim };
+            frame.text(
+                FontKind::Ui,
+                badge_font,
+                chip_x + badge_pad_x,
+                baseline,
+                ext,
+                tag_color,
+                chip_rect.intersect(text_clip),
+            );
+        }
+    }
+}
+
+fn draw_tree_row_actions(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row_idx: usize,
+    (row, clip, badge, label_x): (Rect, Rect, Option<Rect>, f32),
+    flags: TreeEntryFlags,
+    row_actions: &mut plinth_cpui::HitMap<(usize, crate::app::TreeRowAction)>,
+) {
+    let p = &app.palette;
+    let tree = app.layout.tree;
+    let right_edge = badge.map_or(tree.right() - 8.0, |b| b.x - 4.0);
+    let btn = 20.0_f32;
+    let y = row.y + (row.h - btn) * 0.5;
+    let more_rect = Rect::new(right_edge - btn, y, btn, btn);
+    let plus_rect = Rect::new(more_rect.x - 2.0 - btn, y, btn, btn);
+    if plus_rect.x > label_x + 12.0 {
+        for (btn_rect, action, icon) in [
+            (
+                plus_rect,
+                crate::app::TreeRowAction::NewNote,
+                icons::UiIcon::Plus,
+            ),
+            (
+                more_rect,
+                crate::app::TreeRowAction::More,
+                icons::UiIcon::Ellipsis,
+            ),
+        ] {
+            let btn_hovered =
+                app.pointer.hover == Hover::Sidebar(SidebarHover::TreeRowAction(row_idx, action));
+            let action_colors = if flags.focused_selected {
+                p.controls().ghost.hover
+            } else {
+                p.sidebar.row.hover_action
+            };
+            let icon_color = if btn_hovered {
+                frame.rect_clipped(btn_rect, action_colors.background, RADIUS_ROW, clip);
+                action_colors.foreground
+            } else if flags.focused_selected {
+                p.text_muted
+            } else {
+                p.sidebar.row.hover.foreground
+            };
+            icons::ui(frame, icon, center(btn_rect), 13.0, icon_color, clip);
+            row_actions.push(btn_rect.intersect(clip), (row_idx, action));
         }
     }
 }
@@ -656,7 +756,7 @@ fn draw_sticky(
     frame: &mut Frame<'_>,
     rows: &[Entry],
     segments: &mut Vec<(usize, f32, f32, PathBuf)>,
-    row_actions: &mut Vec<(Rect, usize, crate::app::TreeRowAction)>,
+    row_actions: &mut plinth_cpui::HitMap<(usize, crate::app::TreeRowAction)>,
 ) {
     let sticky = app.tree_sticky();
     let Some(bottom) = sticky.iter().map(|s| s.rect.bottom()).reduce(f32::max) else {
@@ -800,7 +900,14 @@ pub(super) fn tree_row_pill(row: Rect, overflows: bool) -> (Rect, [f32; 4]) {
 /// 打开，其间若改用强调色，该文件会在按下与松开之间多一次颜色变化。
 ///
 /// 文件树中的行与放不下时在编辑区上方继续绘制的部分共用该颜色，使两段颜色连续。
-pub(super) fn tree_entry_color(app: &App, entry: &Entry, selected: bool, hovered: bool) -> Color {
+#[derive(Clone, Copy)]
+pub(super) struct TreeEntryState {
+    pub selected: bool,
+    pub hovered: bool,
+}
+
+pub(super) fn tree_entry_color(app: &App, entry: &Entry, state: TreeEntryState) -> Color {
+    let TreeEntryState { selected, hovered } = state;
     let p = &app.palette;
     let active = app.editor.active().and_then(|d| d.path.as_deref());
     let is_active = active == Some(entry.path.as_path());
@@ -833,7 +940,7 @@ pub(super) fn tree_entry_color(app: &App, entry: &Entry, selected: bool, hovered
 
 fn draw_active_row(app: &App, frame: &mut Frame<'_>, row: Rect, clip: Rect) {
     let style = TreeSelectionStyle::resolve(
-        &app.active_theme.layout,
+        &app.theme.active.layout,
         app.theme_variant(),
         &app.palette,
         crate::view::workspace_sidebar_bg(app),

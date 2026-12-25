@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::terminal::HeaderHit;
 use crate::app::{DocumentId, EntryKind};
+use crate::app::{MarkdownHover, SidebarHover, TerminalHover};
 use web_time::Duration;
 
 /// 允许指针穿过大纲刻度、行末和图片角落。停留时间与是否开启动画无关。
@@ -48,12 +49,14 @@ impl App {
             .image_hovered(x, y)
             .filter(|_| self.preview.markdown.diagram.is_none());
         let owner = match hover {
-            Hover::TreeRow(row) | Hover::TreeRowAction(row, _) | Hover::CloudBadge(row) => self
+            Hover::Sidebar(SidebarHover::TreeRow(row))
+            | Hover::Sidebar(SidebarHover::TreeRowAction(row, _))
+            | Hover::Sidebar(SidebarHover::CloudBadge(row)) => self
                 .sidebar_tree()
                 .and_then(|ws| ws.rows().get(row))
                 .filter(|e| e.kind == EntryKind::Dir && self.notebook_sidebar())
                 .map(|_| Owner::Folder(row)),
-            Hover::TerminalHeader(HeaderHit::Tab(i) | HeaderHit::Close(i))
+            Hover::Terminal(TerminalHover::Header(HeaderHit::Tab(i) | HeaderHit::Close(i)))
                 if self.terminal_tab_list().is_some() =>
             {
                 self.terminal.tabs.get(i).map(|t| Owner::Terminal(t.id))
@@ -62,10 +65,10 @@ impl App {
                 self.editor.active().map(|d| Owner::Outline(d.id))
             }
             Hover::None
-            | Hover::MarkdownImage
-            | Hover::MarkdownLink(_)
-            | Hover::MarkdownLinkText(_)
-            | Hover::SourceButton(_) => image
+            | Hover::Markdown(MarkdownHover::Image)
+            | Hover::Markdown(MarkdownHover::Link(_))
+            | Hover::Markdown(MarkdownHover::LinkText(_))
+            | Hover::Markdown(MarkdownHover::SourceButton(_)) => image
                 .zip(self.editor.active())
                 .map(|(i, d)| Owner::Image(d.id, i.block, i.item)),
             _ => None,

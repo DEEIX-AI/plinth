@@ -97,7 +97,10 @@ fn make_source(view: &AnyObject) -> bool {
 
 /// 返回 `paths` 中各项的 `NSDraggingItem` 组成的 `NSArray`，图标位于鼠标处；某一项无法表示时
 /// 返回 `None`。
-#[allow(clippy::disallowed_methods, reason = "只访问本机：拖出的都是本机文件")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "local-only: drag-out sources are local files"
+)]
 fn dragging_items(view: &AnyObject, paths: &[PathBuf]) -> Option<Retained<AnyObject>> {
     // SAFETY: 在主线程调用。`mouseLocationOutsideOfEventStream` 和 `convertPoint:fromView:` 只读，
     // 返回值类型的点；`alloc` 加 `initWithPasteboardWriter:` 返回 +1 的对象，交给 `Retained`；

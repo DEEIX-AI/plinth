@@ -4,6 +4,7 @@ use plinth_preview::base::{CellValue, EvaluatedView, FileProp, PropRef};
 use plinth_render::rounded_outline;
 
 use super::{GROUP_H, GroupHeader, draw_cell_content, draw_group_header, draw_vertical_scrollbar};
+use crate::app::PreviewHover;
 use crate::app::preview::base::Target;
 use crate::app::{App, Hover};
 use crate::layout::drawn_scroll;
@@ -85,6 +86,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
 
     let mut y = body.y + OUTER_PAD - sy;
     let start_x = body.x + OUTER_PAD;
+    let mut layout = std::mem::take(&mut app.preview.base.layout);
 
     for (g_idx, group) in eval.groups.iter().enumerate() {
         let key = group.key.clone().unwrap_or_default();
@@ -103,6 +105,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
                         count: group.rows.len(),
                         collapsed: is_collapsed,
                     },
+                    &mut layout.hits,
                 );
             }
             y += GROUP_H + 8.0;
@@ -118,7 +121,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
                     let card = Rect::new(cx, y, card_w, card_h);
                     let card_hovered = matches!(
                         app.pointer.hover,
-                        Hover::Base(Target::NoteLink(r)) if r == row.record_index
+                        Hover::Preview(PreviewHover::Base(Target::NoteLink(r))) if r == row.record_index
                     );
                     let card_bg = if p.dark { p.group_bg } else { p.editor_bg };
                     frame.rect_clipped(card, card_bg, CARD_RADIUS, body);
@@ -225,11 +228,14 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
                             frame,
                             val_rect,
                             body,
-                            col,
-                            &cell.value,
-                            &cell.text,
-                            row.record_index,
-                            col_idx,
+                            super::CellSpec {
+                                col,
+                                value: &cell.value,
+                                text: &cell.text,
+                                record_index: row.record_index,
+                                col_index: col_idx,
+                            },
+                            &mut layout,
                         );
                         py += PROP_ROW_H;
                     }
@@ -242,5 +248,6 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
         }
     }
 
+    app.preview.base.layout = layout;
     draw_vertical_scrollbar(app, frame, body, raw_sy, max_y as f32);
 }

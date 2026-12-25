@@ -443,28 +443,16 @@ impl SettingsLayout {
             query,
             keys_query_non_empty,
             has_custom_shortcuts,
-            terminal,
             modules,
-            show_image_folder,
-            image_location,
-            image_override,
-            image_draft,
-            image_workspace,
-            editing,
             scroll,
-            nav_scroll,
-            nav_expanded,
-            offset: _,
-            theme_mixer_active,
-            sync_folders: sync_items,
             font_subpage,
             font_subpage_title,
             theme_studio,
             detail_subpage,
             font_chain_len,
             font_catalog_indices,
-            status_bar_mode,
             about_update_label,
+            ..
         } = view;
         let searching = !query.trim().is_empty();
         let standalone = chrome.is_some();
@@ -472,87 +460,13 @@ impl SettingsLayout {
         // 按树形箭头、内边距和标题位置预留宽度（仿 Zed 无图标侧栏）。
         let beta_space =
             measure(SettingsMeasure::SmallText(t!("settings-badge-beta"))).ceil() + 20.0;
-        let nav_w = SettingsPage::listed(modules)
-            .map(|p| {
-                let badge = if p.is_beta() { beta_space } else { 0.0 };
-                measure(SettingsMeasure::Title(p.title())).ceil() + 16.0 + 34.0 + badge
-            })
-            .fold(SETTINGS_NAV_W, f32::max);
-        let nav = Rect::new(card.x, card.y, nav_w.min(card.w * 0.38), card.h);
+        let nav_layout = compute_nav(card, chrome, view, beta_space, measure);
         let top = card.y + chrome.unwrap_or_default().min(card.h);
-        // 搜索框与右侧标题行垂直居中对齐，各页列在其下。
-        let search = Rect::new(
-            nav.x + 8.0,
-            top + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0,
-            (nav.w - 16.0).max(0.0),
-            SETTINGS_CONTROL_H,
-        );
-        let search_clear = (!query.is_empty()).then(|| search_clear_button(search, search.right()));
-        let nav_top = search.bottom() + 8.0;
-        let nav_list_clip = Rect::new(
-            nav.x,
-            nav_top,
-            nav.w,
-            (nav.bottom() - nav_top - 6.0).max(0.0),
-        );
-        let nav_row_height = SETTINGS_NAV_ROW;
-        let nav_sub_height = SETTINGS_NAV_ROW;
-        let mut collapsible_pages = Vec::new();
-        let mut nav_sections = Vec::new();
-        let mut pages = Vec::new();
-        let mut ny = nav_top;
-        for p in SettingsPage::ALL
-            .into_iter()
-            .filter(|p| p.available_in_build())
-        {
-            let share = match p {
-                SettingsPage::Terminal => terminal,
-                _ => 1.0,
-            };
-            let h = nav_row_height * share;
-            let row = Rect::new(nav.x + 8.0, ny, (nav.w - 16.0).max(0.0), h);
-            ny += (nav_row_height + 1.0) * share;
-            if h <= 0.0 {
-                continue;
-            }
-            let section_titles: Vec<String> = if matches!(
-                p,
-                SettingsPage::Keys | SettingsPage::Extensions | SettingsPage::About
-            ) {
-                Vec::new()
-            } else {
-                p.visible_sections(modules)
-                    .into_iter()
-                    .filter_map(|s| s.title.map(str::to_owned))
-                    .collect()
-            };
-            if section_titles.len() >= 2 {
-                collapsible_pages.push(p);
-            }
-            pages.push((p, row));
-            if !searching && (nav_expanded & (1u32 << (p as u32))) != 0 && section_titles.len() >= 2
-            {
-                for (si, title) in section_titles.into_iter().enumerate() {
-                    let srow = Rect::new(nav.x + 8.0, ny, (nav.w - 16.0).max(0.0), nav_sub_height);
-                    nav_sections.push((p, si, title, srow));
-                    ny += nav_sub_height + 1.0;
-                }
-            }
-        }
-        let nav_content_h = (ny - nav_top + 6.0).max(0.0);
-        let drawn_nav = super::super::drawn_scroll(nav_scroll)
-            .clamp(0.0, (nav_content_h - nav_list_clip.h).max(0.0));
-        for (_, row) in &mut pages {
-            row.y -= drawn_nav;
-        }
-        for (_, _, _, srow) in &mut nav_sections {
-            srow.y -= drawn_nav;
-        }
 
         let right = Rect::new(
-            nav.right(),
+            nav_layout.nav.right(),
             top,
-            (card.w - nav.w).max(0.0),
+            (card.w - nav_layout.nav.w).max(0.0),
             card.bottom() - top,
         );
         let header = Rect::new(right.x, right.y, right.w, SETTINGS_HEADER.min(right.h));
@@ -575,30 +489,24 @@ impl SettingsLayout {
         let keys_header = if page == SettingsPage::Keys {
             let reset_all_w = has_custom_shortcuts
                 .then(|| measure(SettingsMeasure::SmallText(t!("settings-keys-reset-all"))));
-            KeysLayout::header(body, standalone, keys_query_non_empty, reset_all_w)
+            KeysLayout::header(
+                body,
+                super::keys::KeysHeaderOptions {
+                    standalone,
+                    has_query: keys_query_non_empty,
+                    reset_all_text_w: reset_all_w,
+                },
+            )
         } else {
-            KeysLayout::header(body, standalone, false, None)
+            KeysLayout::header(
+                body,
+                super::keys::KeysHeaderOptions {
+                    standalone,
+                    has_query: false,
+                    reset_all_text_w: None,
+                },
+            )
         };
-
-        let (x, group_w) = (
-            body.x + SETTINGS_PAD,
-            (body.w - SETTINGS_PAD * 2.0).max(0.0),
-        );
-        let drawn = super::super::drawn_scroll(scroll);
-        let mut y = body.y - drawn;
-        let mut groups = Vec::new();
-        let mut headings = Vec::new();
-        let mut heading_offsets = Vec::new();
-        let mut separators = Vec::new();
-        let mut rows = Vec::new();
-        let mut segments = Vec::new();
-        let mut theme_bar = themes::ThemeBarLayout::default();
-        let mut colorways = [None; 2];
-        let mut typography_reset = None;
-        let mut motion_reset = None;
-        let mut status_bar_reset = None;
-        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut sync_folders = SyncFoldersLayout::default();
 
         let active_font_subpage = (!searching && page == SettingsPage::Appearance)
             .then_some(font_subpage)
@@ -691,258 +599,14 @@ impl SettingsLayout {
                 .map(|section| (page, section))
                 .collect()
         };
-        for (i, (source, section)) in sections.into_iter().enumerate() {
-            if i > 0 {
-                y += SETTINGS_GROUP_GAP;
-            }
-            let heading = match (searching, section.title) {
-                (true, Some(title)) => Some(format!("{} › {title}", source.title())),
-                (true, None) => Some(source.title().to_owned()),
-                (false, title) => title.map(str::to_owned),
-            };
-            if let Some(title) = heading {
-                let reset = if searching {
-                    None
-                } else if section.items.contains(&Setting::StatusBarMode) {
-                    Some((&mut status_bar_reset, t!("settings-status-bar-reset")))
-                } else if section.items.contains(&Setting::MarkdownFontSize) {
-                    Some((&mut typography_reset, t!("settings-typography-reset")))
-                } else if section.items.contains(&Setting::UiAnimations) {
-                    Some((&mut motion_reset, t!("settings-motion-reset")))
-                } else {
-                    None
-                };
-                let title_w = if let Some((slot, label)) = reset {
-                    let reset_w = (measure(SettingsMeasure::SmallText(label)) + 16.0).round();
-                    let rect = Rect::new(
-                        x + group_w - SETTINGS_INSET - reset_w + 8.0,
-                        y,
-                        reset_w,
-                        SETTINGS_TITLE,
-                    );
-                    *slot = Some(rect);
-                    (rect.x - (x + SETTINGS_INSET) - 8.0).max(0.0)
-                } else {
-                    (group_w - SETTINGS_INSET).max(0.0)
-                };
-                // 搜索结果没有单独的页标题，徽标随来源分组显示。
-                let beta = section.beta || (searching && source.is_beta());
-                let text_w = if beta {
-                    (title_w - beta_space).max(0.0)
-                } else {
-                    title_w
-                };
-                if !searching {
-                    heading_offsets.push((y + drawn - body.y).max(0.0));
-                }
-                headings.push(SettingsHeading {
-                    rect: Rect::new(x + SETTINGS_INSET, y, text_w, SETTINGS_TITLE),
-                    title,
-                    beta,
-                });
-                y += SETTINGS_TITLE;
-            }
-            let mut items = section.items;
-            if active_detail_subpage == Some(Setting::ImageLocation) {
-                items.retain(|s| match s {
-                    Setting::ImageScope => image_workspace,
-                    Setting::ImageWorkspaceOverride => image_draft,
-                    Setting::ImageFolder | Setting::ImageBrowse => false,
-                    _ => true,
-                });
-                if show_image_folder
-                    && let Some(index) = items
-                        .iter()
-                        .position(|s| *s == Setting::ImageBase(image_location))
-                {
-                    items.insert(index + 1, Setting::ImageFolder);
-                }
-            }
-            let has_theme_bar = !searching && items.contains(&Setting::ThemeStudio);
-            #[cfg(not(target_arch = "wasm32"))]
-            let has_sync_folders = !searching && items.contains(&Setting::SyncAddFolder);
-            let in_group = items;
-
-            if has_theme_bar {
-                theme_bar = themes::compute(
-                    x,
-                    &mut y,
-                    group_w,
-                    theme_mixer_active,
-                    !cfg!(target_arch = "wasm32"),
-                    &mut |text| measure(SettingsMeasure::SmallText(text)),
-                );
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            if has_sync_folders {
-                sync_folders = sync::compute(x, &mut y, group_w, sync_items, &mut |text| {
-                    measure(SettingsMeasure::UiText(text))
-                });
-            }
-            #[cfg(target_arch = "wasm32")]
-            let _ = sync_items;
-
-            let top = y;
-            let group_start = rows.len();
-            for setting in in_group {
-                if !searching && !setting.visible_in_status_mode(status_bar_mode) {
-                    continue;
-                }
-                if rows.len() > group_start && setting != Setting::ImageFolder {
-                    let inner = group_w - SETTINGS_INSET * 2.0;
-                    separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
-                }
-                let editing = editing == Some(setting);
-                let mut row = Rect::new(x, y, group_w, SETTINGS_ROW);
-                if searching && setting.detail_parent().is_some() {
-                    let text = row.inset(SETTINGS_INSET, 0.);
-                    rows.push(SettingRow {
-                        setting,
-                        row,
-                        text,
-                        control: row,
-                        preview: None,
-                        prefer_preview_below: false,
-                    });
-                    y += row.h;
-                    continue;
-                }
-                if matches!(setting, Setting::ImageBase(_)) {
-                    rows.push(SettingRow {
-                        setting,
-                        row,
-                        text: row,
-                        control: row,
-                        preview: None,
-                        prefer_preview_below: false,
-                    });
-                    y += row.h;
-                    continue;
-                }
-                if setting == Setting::ImageFolder {
-                    y += image_folder_controls(row, &mut rows, measure);
-                    continue;
-                }
-                if setting == Setting::StatusBarMode && !searching {
-                    // 样式图与标题共用一个点击区域。沿用分段控件的键盘导航和命中逻辑。
-                    row.h = 122.0;
-                    let control = row.inset(SETTINGS_INSET, 12.0);
-                    let gap = 12.0_f32.min(control.w * 0.05);
-                    let count = plinth_config::StatusBarMode::ALL.len();
-                    let stride = (control.w + gap) / count as f32;
-                    let choices = (0..count)
-                        .map(|i| {
-                            let left = (stride * i as f32).round();
-                            let right = (stride * (i + 1) as f32).round() - gap;
-                            Rect::new(
-                                control.x + left,
-                                control.y,
-                                (right - left).max(0.0),
-                                control.h,
-                            )
-                        })
-                        .collect();
-                    segments.push((setting, choices));
-                    rows.push(SettingRow {
-                        setting,
-                        row,
-                        text: row,
-                        control,
-                        preview: None,
-                        prefer_preview_below: false,
-                    });
-                    y += row.h;
-                    continue;
-                }
-                if let Setting::ThemePalette { dark } = setting {
-                    let strip =
-                        modules.theme_colorways[dark as usize].expect("visible colorway row");
-                    let parts = strip.layout(row, measure(SettingsMeasure::Title(setting.label())));
-                    row.h = parts.row_height;
-                    rows.push(SettingRow {
-                        setting,
-                        row,
-                        text: row,
-                        preview: None,
-                        prefer_preview_below: false,
-                        control: parts.control,
-                    });
-                    colorways[dark as usize] = Some(parts);
-                    y += row.h;
-                    continue;
-                }
-                let (mut control, mut seg_rects) = if setting.control() == SettingControl::Segmented
-                    && let Some(labels) = setting.segmented_labels()
-                {
-                    let (track, segs) = if setting == Setting::Theme {
-                        let width = (row.w - SETTINGS_INSET * 2.0).clamp(0.0, 98.0);
-                        let track = Rect::new(
-                            row.right() - SETTINGS_INSET - width,
-                            row.y + (row.h - 32.0) / 2.0,
-                            width,
-                            32.0,
-                        );
-                        (track, equal_segments(track, labels.len()).collect())
-                    } else {
-                        compute_segments(row, labels, &mut |text| {
-                            measure(SettingsMeasure::SmallText(text))
-                        })
-                    };
-                    (track, Some(segs))
-                } else {
-                    (control_rect(setting, row, editing, measure), None)
-                };
-                let room = description_room(row, control);
-                let stacked = seg_rects.is_some()
-                    && measure(SettingsMeasure::Title(setting.label())).ceil()
-                        + if setting.has_preview() { 32.0 } else { 0.0 }
-                        > room;
-                let text_w = if stacked {
-                    (row.w - 2.0 * SETTINGS_INSET).max(0.0)
-                } else {
-                    room
-                };
-                let text_h = match setting {
-                    Setting::Version if !searching => 88.0,
-                    Setting::ImageLocation if !searching && image_override => SETTINGS_ROW_TALL,
-                    Setting::ImageLocation => SETTINGS_ROW,
-                    _ => row_height(setting, text_w, modules.extensions, &mut |text| {
-                        measure(SettingsMeasure::SmallText(text))
-                    }),
-                };
-                let text = Rect::new(row.x + SETTINGS_INSET, row.y, text_w, text_h);
-                let dy = if stacked {
-                    row.h = text.h + control.h + 10.0;
-                    text.bottom() - control.y
-                } else {
-                    row.h = text.h;
-                    (row.h - SETTINGS_ROW) / 2.0
-                };
-                control.y += dy;
-                if let Some(mut segs) = seg_rects.take() {
-                    for seg in &mut segs {
-                        seg.y += dy;
-                    }
-                    segments.push((setting, segs));
-                }
-                rows.push(SettingRow {
-                    setting,
-                    row,
-                    control,
-                    text,
-                    preview: preview::trigger(setting, text, measure),
-                    prefer_preview_below: false,
-                });
-                y += row.h;
-            }
-            // 以实际排出的行判断组尾，搜索过滤和条件隐藏都会改变分组。
-            if let [_, .., last] = &mut rows[group_start..] {
-                last.prefer_preview_below = true;
-            }
-            if y > top {
-                groups.push(Rect::new(x, top, group_w, y - top));
-            }
-        }
+        let body_layout = compute_sections_body(
+            body,
+            view,
+            sections,
+            active_detail_subpage,
+            beta_space,
+            measure,
+        );
 
         let edit_theme = if cfg!(not(target_arch = "wasm32"))
             && !searching
@@ -1002,14 +666,15 @@ impl SettingsLayout {
             (None, None)
         };
 
-        let natural_content_h = y + drawn - body.y + SETTINGS_BOTTOM;
+        let natural_content_h =
+            body_layout.y_end + super::super::drawn_scroll(scroll) - body.y + SETTINGS_BOTTOM;
         let bottom_spacer = if !searching
             && active_detail_subpage.is_none()
             && font_subpage_layout.is_none()
             && theme_studio_layout.is_none()
-            && heading_offsets.len() >= 2
+            && body_layout.heading_offsets.len() >= 2
         {
-            heading_offsets.last().map_or(0.0, |&last_off| {
+            body_layout.heading_offsets.last().map_or(0.0, |&last_off| {
                 (last_off + body.h - natural_content_h).max(0.0)
             })
         } else {
@@ -1019,16 +684,16 @@ impl SettingsLayout {
 
         SettingsLayout {
             card,
-            nav,
-            search,
-            search_clear,
-            pages,
-            nav_sections,
-            nav_list_clip,
-            nav_content_h,
-            heading_offsets,
-            collapsible_pages,
-            nav_row_height,
+            nav: nav_layout.nav,
+            search: nav_layout.search,
+            search_clear: nav_layout.search_clear,
+            pages: nav_layout.pages,
+            nav_sections: nav_layout.nav_sections,
+            nav_list_clip: nav_layout.nav_list_clip,
+            nav_content_h: nav_layout.nav_content_h,
+            heading_offsets: body_layout.heading_offsets,
+            collapsible_pages: nav_layout.collapsible_pages,
+            nav_row_height: nav_layout.nav_row_height,
             page,
             searching,
             header,
@@ -1040,18 +705,18 @@ impl SettingsLayout {
             close,
             body,
             keys_header,
-            groups,
-            headings,
+            groups: body_layout.groups,
+            headings: body_layout.headings,
             beta_space,
-            separators,
-            rows,
-            segments,
-            theme_bar,
-            colorways,
-            typography_reset,
-            motion_reset,
-            status_bar_reset,
-            sync_folders,
+            separators: body_layout.separators,
+            rows: body_layout.rows,
+            segments: body_layout.segments,
+            theme_bar: body_layout.theme_bar,
+            colorways: body_layout.colorways,
+            typography_reset: body_layout.typography_reset,
+            motion_reset: body_layout.motion_reset,
+            status_bar_reset: body_layout.status_bar_reset,
+            sync_folders: body_layout.sync_folders,
             font_subpage: active_font_subpage.map(|s| s.setting),
             theme_studio: active_theme_studio.is_some(),
             detail_subpage: active_detail_subpage,
@@ -1116,6 +781,17 @@ impl SettingsLayout {
     }
 
     /// 返回 `(x, y)` 处可点击的部件；落在控件之外时返回 `None`。
+    #[cfg(not(target_arch = "wasm32"))]
+    fn desktop_header_part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
+        if self.ext_menu.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::Plugin(PluginAction::PageMenu));
+        }
+        if self.ext_install.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::Plugin(PluginAction::Install));
+        }
+        None
+    }
+
     pub fn part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
         if self.close.contains(x, y) {
             return Some(SettingsPart::Close);
@@ -1124,12 +800,8 @@ impl SettingsLayout {
             return Some(SettingsPart::EditActiveTheme);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.ext_menu.is_some_and(|r| r.contains(x, y)) {
-            return Some(SettingsPart::Plugin(PluginAction::PageMenu));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.ext_install.is_some_and(|r| r.contains(x, y)) {
-            return Some(SettingsPart::Plugin(PluginAction::Install));
+        if let Some(part) = self.desktop_header_part_at(x, y) {
+            return Some(part);
         }
         if self.subpage_back.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::SubpageBack);
@@ -1166,8 +838,8 @@ impl SettingsLayout {
         if let Some(sub) = &self.theme_studio_layout {
             return sub.part_at(x, y);
         }
-        if let Some(about) = &self.about_layout {
-            return about.part_at(x, y);
+        if self.about_layout.is_some() {
+            return None;
         }
 
         if self.motion_reset.is_some_and(|r| r.contains(x, y)) {
@@ -1322,4 +994,451 @@ pub fn description_lines<'a>(
         lines.push(&text[start..]);
     }
     lines
+}
+
+struct NavLayout {
+    nav: Rect,
+    search: Rect,
+    search_clear: Option<Rect>,
+    pages: Vec<(SettingsPage, Rect)>,
+    nav_sections: Vec<(SettingsPage, usize, String, Rect)>,
+    nav_list_clip: Rect,
+    nav_content_h: f32,
+    collapsible_pages: Vec<SettingsPage>,
+    nav_row_height: f32,
+}
+
+fn compute_nav(
+    card: Rect,
+    chrome: Option<f32>,
+    view: &SettingsView<'_>,
+    beta_space: f32,
+    measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
+) -> NavLayout {
+    let searching = !view.query.trim().is_empty();
+    let nav_w = SettingsPage::listed(view.modules)
+        .map(|p| {
+            let badge = if p.is_beta() { beta_space } else { 0.0 };
+            measure(SettingsMeasure::Title(p.title())).ceil() + 16.0 + 34.0 + badge
+        })
+        .fold(SETTINGS_NAV_W, f32::max);
+    let nav = Rect::new(card.x, card.y, nav_w.min(card.w * 0.38), card.h);
+    let top = card.y + chrome.unwrap_or_default().min(card.h);
+    // 搜索框与右侧标题行垂直居中对齐，各页列在其下。
+    let search = Rect::new(
+        nav.x + 8.0,
+        top + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0,
+        (nav.w - 16.0).max(0.0),
+        SETTINGS_CONTROL_H,
+    );
+    let search_clear =
+        (!view.query.is_empty()).then(|| search_clear_button(search, search.right()));
+    let nav_top = search.bottom() + 8.0;
+    let nav_list_clip = Rect::new(
+        nav.x,
+        nav_top,
+        nav.w,
+        (nav.bottom() - nav_top - 6.0).max(0.0),
+    );
+    let nav_row_height = SETTINGS_NAV_ROW;
+    let nav_sub_height = SETTINGS_NAV_ROW;
+    let mut collapsible_pages = Vec::new();
+    let mut nav_sections = Vec::new();
+    let mut pages = Vec::new();
+    let mut ny = nav_top;
+    for p in SettingsPage::ALL
+        .into_iter()
+        .filter(|p| p.available_in_build())
+    {
+        let share = match p {
+            SettingsPage::Terminal => view.terminal,
+            _ => 1.0,
+        };
+        let h = nav_row_height * share;
+        let row = Rect::new(nav.x + 8.0, ny, (nav.w - 16.0).max(0.0), h);
+        ny += (nav_row_height + 1.0) * share;
+        if h <= 0.0 {
+            continue;
+        }
+        let section_titles: Vec<String> = if matches!(
+            p,
+            SettingsPage::Keys | SettingsPage::Extensions | SettingsPage::About
+        ) {
+            Vec::new()
+        } else {
+            p.visible_sections(view.modules)
+                .into_iter()
+                .filter_map(|s| s.title.map(str::to_owned))
+                .collect()
+        };
+        if section_titles.len() >= 2 {
+            collapsible_pages.push(p);
+        }
+        pages.push((p, row));
+        if !searching
+            && (view.nav_expanded & (1u32 << (p as u32))) != 0
+            && section_titles.len() >= 2
+        {
+            for (si, title) in section_titles.into_iter().enumerate() {
+                let srow = Rect::new(nav.x + 8.0, ny, (nav.w - 16.0).max(0.0), nav_sub_height);
+                nav_sections.push((p, si, title, srow));
+                ny += nav_sub_height + 1.0;
+            }
+        }
+    }
+    let nav_content_h = (ny - nav_top + 6.0).max(0.0);
+    let drawn_nav = super::super::drawn_scroll(view.nav_scroll)
+        .clamp(0.0, (nav_content_h - nav_list_clip.h).max(0.0));
+    for (_, row) in &mut pages {
+        row.y -= drawn_nav;
+    }
+    for (_, _, _, srow) in &mut nav_sections {
+        srow.y -= drawn_nav;
+    }
+    NavLayout {
+        nav,
+        search,
+        search_clear,
+        pages,
+        nav_sections,
+        nav_list_clip,
+        nav_content_h,
+        collapsible_pages,
+        nav_row_height,
+    }
+}
+
+struct BodyLayout {
+    groups: Vec<Rect>,
+    headings: Vec<SettingsHeading>,
+    heading_offsets: Vec<f32>,
+    separators: Vec<Rect>,
+    rows: Vec<SettingRow>,
+    segments: Vec<(Setting, Vec<Rect>)>,
+    theme_bar: themes::ThemeBarLayout,
+    colorways: [Option<themes::ColorwayParts>; 2],
+    typography_reset: Option<Rect>,
+    motion_reset: Option<Rect>,
+    status_bar_reset: Option<Rect>,
+    sync_folders: SyncFoldersLayout,
+    y_end: f32,
+}
+
+fn compute_sections_body(
+    body: Rect,
+    view: &SettingsView<'_>,
+    sections: Vec<(SettingsPage, super::pages::Section)>,
+    active_detail_subpage: Option<Setting>,
+    beta_space: f32,
+    measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
+) -> BodyLayout {
+    let searching = !view.query.trim().is_empty();
+    let (x, group_w) = (
+        body.x + SETTINGS_PAD,
+        (body.w - SETTINGS_PAD * 2.0).max(0.0),
+    );
+    let drawn = super::super::drawn_scroll(view.scroll);
+    let mut y = body.y - drawn;
+    let mut groups = Vec::new();
+    let mut headings = Vec::new();
+    let mut heading_offsets = Vec::new();
+    let mut separators = Vec::new();
+    let mut rows = Vec::new();
+    let mut segments = Vec::new();
+    let mut theme_bar = themes::ThemeBarLayout::default();
+    let mut colorways = [None; 2];
+    let mut typography_reset = None;
+    let mut motion_reset = None;
+    let mut status_bar_reset = None;
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(unused_mut, reason = "mutated on desktop targets, unchanged on wasm32")
+    )]
+    let mut sync_folders = SyncFoldersLayout::default();
+
+    for (i, (source, section)) in sections.into_iter().enumerate() {
+        if i > 0 {
+            y += SETTINGS_GROUP_GAP;
+        }
+        let heading = match (searching, section.title) {
+            (true, Some(title)) => Some(format!("{} › {title}", source.title())),
+            (true, None) => Some(source.title().to_owned()),
+            (false, title) => title.map(str::to_owned),
+        };
+        if let Some(title) = heading {
+            let reset = if searching {
+                None
+            } else if section.items.contains(&Setting::StatusBarMode) {
+                Some((&mut status_bar_reset, t!("settings-status-bar-reset")))
+            } else if section.items.contains(&Setting::MarkdownFontSize) {
+                Some((&mut typography_reset, t!("settings-typography-reset")))
+            } else if section.items.contains(&Setting::UiAnimations) {
+                Some((&mut motion_reset, t!("settings-motion-reset")))
+            } else {
+                None
+            };
+            let title_w = if let Some((slot, label)) = reset {
+                let reset_w = (measure(SettingsMeasure::SmallText(label)) + 16.0).round();
+                let rect = Rect::new(
+                    x + group_w - SETTINGS_INSET - reset_w + 8.0,
+                    y,
+                    reset_w,
+                    SETTINGS_TITLE,
+                );
+                *slot = Some(rect);
+                (rect.x - (x + SETTINGS_INSET) - 8.0).max(0.0)
+            } else {
+                (group_w - SETTINGS_INSET).max(0.0)
+            };
+            // 搜索结果没有单独的页标题，徽标随来源分组显示。
+            let beta = section.beta || (searching && source.is_beta());
+            let text_w = if beta {
+                (title_w - beta_space).max(0.0)
+            } else {
+                title_w
+            };
+            if !searching {
+                heading_offsets.push((y + drawn - body.y).max(0.0));
+            }
+            headings.push(SettingsHeading {
+                rect: Rect::new(x + SETTINGS_INSET, y, text_w, SETTINGS_TITLE),
+                title,
+                beta,
+            });
+            y += SETTINGS_TITLE;
+        }
+        let mut items = section.items;
+        if active_detail_subpage == Some(Setting::ImageLocation) {
+            items.retain(|s| match s {
+                Setting::ImageScope => view.image_workspace,
+                Setting::ImageWorkspaceOverride => view.image_draft,
+                Setting::ImageFolder | Setting::ImageBrowse => false,
+                _ => true,
+            });
+            if view.show_image_folder
+                && let Some(index) = items
+                    .iter()
+                    .position(|s| *s == Setting::ImageBase(view.image_location))
+            {
+                items.insert(index + 1, Setting::ImageFolder);
+            }
+        }
+        let has_theme_bar = !searching && items.contains(&Setting::ThemeStudio);
+        #[cfg(not(target_arch = "wasm32"))]
+        let has_sync_folders =
+            !searching && items.contains(&Setting::Desktop(super::DesktopSetting::SyncAddFolder));
+        if has_theme_bar {
+            theme_bar = themes::compute(
+                x,
+                &mut y,
+                group_w,
+                themes::ThemeBarState {
+                    mixer_active: view.theme_mixer_active,
+                    native: !cfg!(target_arch = "wasm32"),
+                },
+                &mut |text| measure(SettingsMeasure::SmallText(text)),
+            );
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if has_sync_folders {
+            sync_folders = sync::compute(x, &mut y, group_w, view.sync_folders, &mut |text| {
+                measure(SettingsMeasure::UiText(text))
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = view.sync_folders;
+
+        let top = y;
+        let group_start = rows.len();
+        for setting in items {
+            if !searching && !setting.visible_in_status_mode(view.status_bar_mode) {
+                continue;
+            }
+            if rows.len() > group_start && setting != Setting::ImageFolder {
+                let inner = group_w - SETTINGS_INSET * 2.0;
+                separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
+            }
+            let row = Rect::new(x, y, group_w, SETTINGS_ROW);
+            let mut out = RowOut {
+                rows: &mut rows,
+                segments: &mut segments,
+                colorways: &mut colorways,
+            };
+            y += layout_section_row(setting, row, view, &mut out, measure);
+        }
+        // 以实际排出的行判断组尾，搜索过滤和条件隐藏都会改变分组。
+        if let [_, .., last] = &mut rows[group_start..] {
+            last.prefer_preview_below = true;
+        }
+        if y > top {
+            groups.push(Rect::new(x, top, group_w, y - top));
+        }
+    }
+
+    BodyLayout {
+        groups,
+        headings,
+        heading_offsets,
+        separators,
+        rows,
+        segments,
+        theme_bar,
+        colorways,
+        typography_reset,
+        motion_reset,
+        status_bar_reset,
+        sync_folders,
+        y_end: y,
+    }
+}
+
+struct RowOut<'a> {
+    rows: &'a mut Vec<SettingRow>,
+    segments: &'a mut Vec<(Setting, Vec<Rect>)>,
+    colorways: &'a mut [Option<themes::ColorwayParts>; 2],
+}
+
+fn layout_section_row(
+    setting: Setting,
+    mut row: Rect,
+    view: &SettingsView<'_>,
+    out: &mut RowOut<'_>,
+    measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
+) -> f32 {
+    let searching = !view.query.trim().is_empty();
+    let editing = view.editing == Some(setting);
+    if searching && setting.detail_parent().is_some() {
+        let text = row.inset(SETTINGS_INSET, 0.);
+        out.rows.push(SettingRow {
+            setting,
+            row,
+            text,
+            control: row,
+            preview: None,
+            prefer_preview_below: false,
+        });
+        return row.h;
+    }
+    if matches!(setting, Setting::ImageBase(_)) {
+        out.rows.push(SettingRow {
+            setting,
+            row,
+            text: row,
+            control: row,
+            preview: None,
+            prefer_preview_below: false,
+        });
+        return row.h;
+    }
+    if setting == Setting::ImageFolder {
+        return image_folder_controls(row, out.rows, measure);
+    }
+    if setting == Setting::StatusBarMode && !searching {
+        // 样式图与标题共用一个点击区域。沿用分段控件的键盘导航和命中逻辑。
+        row.h = 122.0;
+        let control = row.inset(SETTINGS_INSET, 12.0);
+        let gap = 12.0_f32.min(control.w * 0.05);
+        let count = plinth_config::StatusBarMode::ALL.len();
+        let stride = (control.w + gap) / count as f32;
+        let choices = (0..count)
+            .map(|i| {
+                let left = (stride * i as f32).round();
+                let right = (stride * (i + 1) as f32).round() - gap;
+                Rect::new(
+                    control.x + left,
+                    control.y,
+                    (right - left).max(0.0),
+                    control.h,
+                )
+            })
+            .collect();
+        out.segments.push((setting, choices));
+        out.rows.push(SettingRow {
+            setting,
+            row,
+            text: row,
+            control,
+            preview: None,
+            prefer_preview_below: false,
+        });
+        return row.h;
+    }
+    if let Setting::ThemePalette { dark } = setting {
+        let strip = view.modules.theme_colorways[dark as usize].expect("visible colorway row");
+        let parts = strip.layout(row, measure(SettingsMeasure::Title(setting.label())));
+        row.h = parts.row_height;
+        out.rows.push(SettingRow {
+            setting,
+            row,
+            text: row,
+            preview: None,
+            prefer_preview_below: false,
+            control: parts.control,
+        });
+        out.colorways[dark as usize] = Some(parts);
+        return row.h;
+    }
+    let (mut control, mut seg_rects) = if setting.control() == SettingControl::Segmented
+        && let Some(labels) = setting.segmented_labels()
+    {
+        let (track, segs) = if setting == Setting::Theme {
+            let width = (row.w - SETTINGS_INSET * 2.0).clamp(0.0, 98.0);
+            let track = Rect::new(
+                row.right() - SETTINGS_INSET - width,
+                row.y + (row.h - 32.0) / 2.0,
+                width,
+                32.0,
+            );
+            (track, equal_segments(track, labels.len()).collect())
+        } else {
+            compute_segments(row, labels, &mut |text| {
+                measure(SettingsMeasure::SmallText(text))
+            })
+        };
+        (track, Some(segs))
+    } else {
+        (control_rect(setting, row, editing, measure), None)
+    };
+    let room = description_room(row, control);
+    let stacked = seg_rects.is_some()
+        && measure(SettingsMeasure::Title(setting.label())).ceil()
+            + if setting.has_preview() { 32.0 } else { 0.0 }
+            > room;
+    let text_w = if stacked {
+        (row.w - 2.0 * SETTINGS_INSET).max(0.0)
+    } else {
+        room
+    };
+    let text_h = match setting {
+        Setting::Version if !searching => 88.0,
+        Setting::ImageLocation if !searching && view.image_override => SETTINGS_ROW_TALL,
+        Setting::ImageLocation => SETTINGS_ROW,
+        _ => row_height(setting, text_w, view.modules.extensions, &mut |text| {
+            measure(SettingsMeasure::SmallText(text))
+        }),
+    };
+    let text = Rect::new(row.x + SETTINGS_INSET, row.y, text_w, text_h);
+    let dy = if stacked {
+        row.h = text.h + control.h + 10.0;
+        text.bottom() - control.y
+    } else {
+        row.h = text.h;
+        (row.h - SETTINGS_ROW) / 2.0
+    };
+    control.y += dy;
+    if let Some(mut segs) = seg_rects.take() {
+        for seg in &mut segs {
+            seg.y += dy;
+        }
+        out.segments.push((setting, segs));
+    }
+    out.rows.push(SettingRow {
+        setting,
+        row,
+        control,
+        text,
+        preview: preview::trigger(setting, text, measure),
+        prefer_preview_below: false,
+    });
+    row.h
 }

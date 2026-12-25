@@ -151,7 +151,7 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
         DrawPlan::Picture(PictureState::Failed(reason)) => {
             app.preview.picture_cache = None;
             let message = t!("editor-preview-failed", reason = reason);
-            draw_placeholder(
+            app.hits.placeholder = draw_placeholder(
                 app,
                 frame,
                 message,
@@ -169,7 +169,7 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
                         (Retry, t!("editor-retry")),
                         (OpenWithDefaultApp, t!("editor-open-with-default-app")),
                     ];
-                    draw_placeholder(app, frame, message, &actions);
+                    app.hits.placeholder = draw_placeholder(app, frame, message, &actions);
                 }
                 None => {
                     let area = app.layout.editor;
@@ -185,7 +185,8 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
                 plinth_editor::Reading::NewTab => return PaneView::Start,
                 plinth_editor::Reading::Loading => {
                     let name = app.editor.documents[index].name().into_owned();
-                    draw_placeholder(app, frame, t!("editor-reading", name = name), &[]);
+                    app.hits.placeholder =
+                        draw_placeholder(app, frame, t!("editor-reading", name = name), &[]);
                 }
                 plinth_editor::Reading::Failed => {
                     use PlaceholderAction::*;
@@ -194,7 +195,7 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
                         (Retry, t!("editor-retry")),
                         (OpenInBrowser, t!("editor-open-in-browser")),
                     ];
-                    draw_placeholder(
+                    app.hits.placeholder = draw_placeholder(
                         app,
                         frame,
                         t!("editor-reading-failed", name = name),
@@ -218,7 +219,7 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
                         (Retry, t!("editor-retry")),
                         (OpenWithDefaultApp, t!("editor-open-with-default-app")),
                     ];
-                    draw_placeholder(app, frame, message, &actions);
+                    app.hits.placeholder = draw_placeholder(app, frame, message, &actions);
                 }
                 _ => {
                     let area = app.layout.editor;
@@ -246,7 +247,7 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
                     } else {
                         &[(ShowSource, t!("editor-show-source"))]
                     };
-                    draw_placeholder(app, frame, message, actions);
+                    app.hits.placeholder = draw_placeholder(app, frame, message, actions);
                 }
             }
             return PaneView::Drawn;
@@ -283,9 +284,12 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
                 DrawPlan::Loading => {
                     let name = app.editor.documents[index].name().into_owned();
                     match app.reading_bar(app.editor.documents[index].id) {
-                        Some(fraction) => draw_reading(app, frame, &name, fraction),
+                        Some(fraction) => {
+                            app.hits.placeholder = draw_reading(app, frame, &name, fraction);
+                        }
                         None => {
-                            draw_placeholder(app, frame, t!("editor-reading", name = name), &[])
+                            app.hits.placeholder =
+                                draw_placeholder(app, frame, t!("editor-reading", name = name), &[])
                         }
                     }
                     return PaneView::Drawn;
@@ -313,7 +317,8 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
                             (Reveal, system::reveal_label()),
                         ],
                     };
-                    draw_placeholder(app, frame, reason.to_string(), actions);
+                    app.hits.placeholder =
+                        draw_placeholder(app, frame, reason.to_string(), actions);
                     return PaneView::Drawn;
                 }
                 DrawPlan::Text => {}

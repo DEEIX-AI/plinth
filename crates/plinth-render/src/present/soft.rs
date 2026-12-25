@@ -164,7 +164,10 @@ impl Presenter {
     pub(crate) fn set_foreground(&mut self, _foreground: bool) {}
 
     /// 当前窗口系统是否仍保留上一帧画面（前置规避 `cpui#425`：Windows 上未系统失效时直接跳过空闲帧拷贝）。
-    #[cfg_attr(all(unix, not(target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(
+        all(unix, not(target_os = "macos")),
+        allow(dead_code, reason = "called only on macOS or Windows")
+    )]
     pub(crate) fn retains(&self) -> bool {
         self.has_presented && self.partial && !invalidated(&self.window)
     }
@@ -175,7 +178,10 @@ impl Presenter {
     }
 
     /// `softbuffer` 始终以不透明格式呈现，不支持窗口级逐像素透明。
-    #[cfg_attr(all(unix, not(target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(
+        all(unix, not(target_os = "macos")),
+        allow(dead_code, reason = "called only on macOS or Windows")
+    )]
     pub(crate) fn supports_window_alpha(&self) -> bool {
         false
     }
@@ -187,7 +193,10 @@ impl Presenter {
 /// `GdiFlush`（见 `CreateDIBSection` 的说明）。
 #[cfg(windows)]
 // 本函数只有对 `GdiFlush` 的一次调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
-#[allow(unsafe_code)]
+#[allow(
+    unsafe_code,
+    reason = "raw software raster surface handle requires unsafe"
+)]
 fn flush_copies() {
     // SAFETY: `GdiFlush` 没有参数和前置条件，只作用于调用线程排队的 GDI 调用。
     unsafe { windows_sys::Win32::Graphics::Gdi::GdiFlush() };
@@ -198,7 +207,10 @@ fn flush_copies() {}
 
 /// 检查窗口是否已被系统标记重绘区域（winit 在 Windows 清空更新区之前即触发重绘事件）。
 #[cfg(windows)]
-#[allow(unsafe_code)]
+#[allow(
+    unsafe_code,
+    reason = "raw software raster surface handle requires unsafe"
+)]
 fn invalidated(window: &Window) -> bool {
     let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|h| h.as_raw()) else {
         return false;

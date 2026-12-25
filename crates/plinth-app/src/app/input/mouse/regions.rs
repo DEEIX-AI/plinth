@@ -1,6 +1,8 @@
 //! 各区域的点击：全局搜索面板、设置浮层、快速打开、输入框、文件树、编辑区。
 
 use super::*;
+use crate::app::SidebarHover;
+use crate::app::{EditorDrag, SettingsDrag};
 use crate::layout::Setting;
 
 impl App {
@@ -62,7 +64,7 @@ impl App {
         // 顶部一条的空白处：拖动卡片，正在编辑的输入框保持不变。
         if !self.settings.standalone && part.is_none() && layout.title_strip().contains(x, y) {
             let grab = (x - layout.card.x, y - layout.card.y);
-            self.pointer.drag = Drag::SettingsCard { grab };
+            self.pointer.drag = Drag::Settings(SettingsDrag::Card { grab });
             return;
         }
 
@@ -166,6 +168,98 @@ impl App {
             return;
         }
 
+        self.click_settings_part(part, &layout, editing, x, y);
+
+        self.request_redraw();
+    }
+
+    fn click_settings_theme_studio(
+        &mut self,
+        studio_part: crate::app::settings::theme_studio::ThemeStudioPart,
+        x: f32,
+        y: f32,
+    ) {
+        use crate::app::settings::theme_studio::{StudioColorChannel, ThemeStudioPart};
+        let studio_editing = self
+            .settings
+            .theme_studio()
+            .and_then(|s| s.editing.as_ref().map(|(f, _)| *f));
+        match studio_part {
+            ThemeStudioPart::Tab(tab) => self.theme_studio_set_tab(tab),
+            ThemeStudioPart::Shuffle => self.theme_studio_shuffle(),
+            ThemeStudioPart::Save => self.theme_studio_save(),
+            ThemeStudioPart::Reset => self.theme_studio_reset(),
+            ThemeStudioPart::SetPolarity(dark) => self.theme_studio_set_polarity(dark),
+            ThemeStudioPart::OpenInEditor => self.theme_studio_open_in_editor(),
+            ThemeStudioPart::ToggleLock(dim) => self.theme_studio_toggle_lock(dim),
+            ThemeStudioPart::RerollLayer(dim) => self.theme_studio_reroll_layer(dim),
+            ThemeStudioPart::BuiltinPreset(idx) => self.theme_studio_apply_builtin(idx),
+            ThemeStudioPart::StylePreset(id) => self.theme_studio_apply_style(id),
+            ThemeStudioPart::ToggleSection(sec) => self.theme_studio_toggle_section(sec),
+            ThemeStudioPart::SelectHeading(lvl) => self.theme_studio_select_heading(lvl),
+            ThemeStudioPart::SwatchToggle(field) => {
+                self.theme_studio_toggle_picker(field);
+            }
+            ThemeStudioPart::FieldEdit(field) => {
+                if studio_editing == Some(field) {
+                    self.focus = Focus::ThemeStudioField;
+                    self.click_field(x, y);
+                } else {
+                    self.theme_studio_start_field(field);
+                }
+            }
+            ThemeStudioPart::FieldReset(field) => self.theme_studio_clear_field(field),
+            ThemeStudioPart::PickerSv
+            | ThemeStudioPart::PickerHue
+            | ThemeStudioPart::PickerAlpha => {
+                let channel = match studio_part {
+                    ThemeStudioPart::PickerSv => StudioColorChannel::Sv,
+                    ThemeStudioPart::PickerHue => StudioColorChannel::Hue,
+                    _ => StudioColorChannel::Alpha,
+                };
+                if let Some(rect) = self
+                    .settings_layout()
+                    .theme_studio_layout
+                    .as_ref()
+                    .and_then(|s| s.picker_channel_rect(channel))
+                {
+                    self.pointer.drag =
+                        Drag::Settings(SettingsDrag::StudioColorPicker { channel, rect });
+                    self.theme_studio_picker_drag(channel, rect, x, y);
+                }
+            }
+            ThemeStudioPart::PickerSemantic(idx) => {
+                self.theme_studio_picker_apply_semantic(idx);
+            }
+            ThemeStudioPart::PickerSwatch(idx) => {
+                self.theme_studio_picker_apply_swatch(idx);
+            }
+            ThemeStudioPart::PickerClose => self.theme_studio_close_picker(),
+            ThemeStudioPart::PickerBody => {}
+            ThemeStudioPart::MetricStep(metric, delta) => {
+                self.theme_studio_step_metric(metric, delta);
+            }
+            ThemeStudioPart::ChoiceCycle(choice) => self.theme_studio_cycle_choice(choice),
+            ThemeStudioPart::FontOpen(slot) => self.open_theme_studio_font_subpage(slot),
+            ThemeStudioPart::SourceEditor => {
+                self.focus = Focus::ThemeStudioSource;
+                self.click_field(x, y);
+            }
+            ThemeStudioPart::SourceApply => {
+                self.theme_studio_apply_source();
+            }
+            ThemeStudioPart::SourceSync => self.theme_studio_sync_source_from_draft(),
+        }
+    }
+
+    fn click_settings_part(
+        &mut self,
+        part: Option<SettingsPart>,
+        layout: &crate::layout::SettingsLayout,
+        editing: Option<Setting>,
+        x: f32,
+        y: f32,
+    ) {
         match part {
             Some(SettingsPart::Preview(_) | SettingsPart::PreviewBody) => {}
             Some(SettingsPart::Close) => self.close_settings(),
@@ -177,7 +271,7 @@ impl App {
             Some(SettingsPart::TypographyReset) => self.reset_typography_settings(),
             Some(SettingsPart::MotionReset) => self.reset_motion_settings(),
             Some(SettingsPart::FontChainDrag(from)) => {
-                self.pointer.drag = Drag::FontChain { from };
+                self.pointer.drag = Drag::Settings(SettingsDrag::FontChain { from });
                 self.focus = Focus::Settings;
                 self.update_cursor_icon();
                 self.request_redraw();
@@ -200,7 +294,9 @@ impl App {
                 #[cfg(not(target_arch = "wasm32"))]
                 if !self.link.shared.font_library.borrow().importing {
                     self.font_toggle_filters();
-                    self.pick(crate::app::Pick::ImportFonts);
+                    self.pick(crate::app::Pick::Desktop(
+                        crate::app::DesktopPick::ImportFonts,
+                    ));
                 }
             }
             Some(SettingsPart::FontTab(tab)) => self.font_switch_tab(tab),
@@ -331,72 +427,7 @@ impl App {
                 self.reset_theme_mix();
             }
             Some(SettingsPart::ThemeStudio(studio_part)) => {
-                use crate::app::settings::theme_studio::{StudioColorChannel, ThemeStudioPart};
-                match studio_part {
-                    ThemeStudioPart::Tab(tab) => self.theme_studio_set_tab(tab),
-                    ThemeStudioPart::Shuffle => self.theme_studio_shuffle(),
-                    ThemeStudioPart::Save => self.theme_studio_save(),
-                    ThemeStudioPart::Reset => self.theme_studio_reset(),
-                    ThemeStudioPart::SetPolarity(dark) => self.theme_studio_set_polarity(dark),
-                    ThemeStudioPart::OpenInEditor => self.theme_studio_open_in_editor(),
-                    ThemeStudioPart::ToggleLock(dim) => self.theme_studio_toggle_lock(dim),
-                    ThemeStudioPart::RerollLayer(dim) => self.theme_studio_reroll_layer(dim),
-                    ThemeStudioPart::BuiltinPreset(idx) => self.theme_studio_apply_builtin(idx),
-                    ThemeStudioPart::StylePreset(id) => self.theme_studio_apply_style(id),
-                    ThemeStudioPart::ToggleSection(sec) => self.theme_studio_toggle_section(sec),
-                    ThemeStudioPart::SelectHeading(lvl) => self.theme_studio_select_heading(lvl),
-                    ThemeStudioPart::SwatchToggle(field) => {
-                        self.theme_studio_toggle_picker(field);
-                    }
-                    ThemeStudioPart::FieldEdit(field) => {
-                        if studio_editing == Some(field) {
-                            self.focus = Focus::ThemeStudioField;
-                            self.click_field(x, y);
-                        } else {
-                            self.theme_studio_start_field(field);
-                        }
-                    }
-                    ThemeStudioPart::FieldReset(field) => self.theme_studio_clear_field(field),
-                    ThemeStudioPart::PickerSv
-                    | ThemeStudioPart::PickerHue
-                    | ThemeStudioPart::PickerAlpha => {
-                        let channel = match studio_part {
-                            ThemeStudioPart::PickerSv => StudioColorChannel::Sv,
-                            ThemeStudioPart::PickerHue => StudioColorChannel::Hue,
-                            _ => StudioColorChannel::Alpha,
-                        };
-                        if let Some(rect) = self
-                            .settings_layout()
-                            .theme_studio_layout
-                            .as_ref()
-                            .and_then(|s| s.picker_channel_rect(channel))
-                        {
-                            self.pointer.drag = Drag::StudioColorPicker { channel, rect };
-                            self.theme_studio_picker_drag(channel, rect, x, y);
-                        }
-                    }
-                    ThemeStudioPart::PickerSemantic(idx) => {
-                        self.theme_studio_picker_apply_semantic(idx);
-                    }
-                    ThemeStudioPart::PickerSwatch(idx) => {
-                        self.theme_studio_picker_apply_swatch(idx);
-                    }
-                    ThemeStudioPart::PickerClose => self.theme_studio_close_picker(),
-                    ThemeStudioPart::PickerBody => {}
-                    ThemeStudioPart::MetricStep(metric, delta) => {
-                        self.theme_studio_step_metric(metric, delta);
-                    }
-                    ThemeStudioPart::ChoiceCycle(choice) => self.theme_studio_cycle_choice(choice),
-                    ThemeStudioPart::FontOpen(slot) => self.open_theme_studio_font_subpage(slot),
-                    ThemeStudioPart::SourceEditor => {
-                        self.focus = Focus::ThemeStudioSource;
-                        self.click_field(x, y);
-                    }
-                    ThemeStudioPart::SourceApply => {
-                        self.theme_studio_apply_source();
-                    }
-                    ThemeStudioPart::SourceSync => self.theme_studio_sync_source_from_draft(),
-                }
+                self.click_settings_theme_studio(studio_part, x, y);
             }
             Some(SettingsPart::Segment(setting, index)) => {
                 self.settings.selected = setting;
@@ -422,11 +453,13 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             Some(SettingsPart::Plugin(action)) => {
                 let menu_target = match action {
-                    crate::layout::PluginAction::PageMenu => {
-                        Some(crate::app::MenuTarget::ExtensionsPage)
-                    }
+                    crate::layout::PluginAction::PageMenu => Some(crate::app::MenuTarget::Desktop(
+                        crate::app::input::context_menu::DesktopMenuTarget::ExtensionsPage,
+                    )),
                     crate::layout::PluginAction::ItemMenu(i) => {
-                        Some(crate::app::MenuTarget::ExtensionItem(i))
+                        Some(crate::app::MenuTarget::Desktop(
+                            crate::app::input::context_menu::DesktopMenuTarget::ExtensionItem(i),
+                        ))
                     }
                     _ => None,
                 };
@@ -439,9 +472,8 @@ impl App {
                         } else {
                             self.hits
                                 .extensions_parts
-                                .iter()
-                                .find(|(_, p)| *p == SettingsPart::Plugin(action))
-                                .map_or((x, y), |(r, _)| (r.x, r.bottom() + 4.0))
+                                .rect_of(&SettingsPart::Plugin(action))
+                                .map_or((x, y), |r| (r.x, r.bottom() + 4.0))
                         };
                         self.open_context_menu(target, at);
                     }
@@ -508,8 +540,6 @@ impl App {
                 }
             }
         }
-
-        self.request_redraw();
     }
 
     /// 是否已处理对快速打开面板的点击。
@@ -533,12 +563,7 @@ impl App {
             return true;
         }
 
-        if let Some(&(_, part)) = self
-            .hits
-            .picker_parts
-            .iter()
-            .find(|(r, _)| r.contains(x, y))
-        {
+        if let Some(&part) = self.hits.picker_parts.at(x, y) {
             self.focus = Focus::Picker;
             self.press_picker_part(part);
             return true;
@@ -599,7 +624,7 @@ impl App {
             {
                 return false;
             }
-            if let Some(target) = hit(&self.hits.outline, x, y) {
+            if let Some(&target) = self.hits.outline.at(x, y) {
                 self.press_outline(target);
             } else if self.outline_list().contains(x, y) {
                 self.focus = Focus::Outline;
@@ -628,7 +653,7 @@ impl App {
             self.press_notebook_sidebar(target);
             return true;
         }
-        if self.hits.project.contains(x, y) {
+        if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::Project) {
             self.open_project_menu();
             return true;
         }
@@ -646,9 +671,11 @@ impl App {
         }
 
         match self.panel_hover_at(x, y) {
-            Some(Hover::Panel(button)) => self.press_panel_button(button),
-            Some(Hover::RowAction(index, action)) => self.press_row_action(index, action),
-            Some(Hover::Result(index)) => {
+            Some(Hover::Sidebar(SidebarHover::Panel(button))) => self.press_panel_button(button),
+            Some(Hover::Sidebar(SidebarHover::RowAction(index, action))) => {
+                self.press_row_action(index, action)
+            }
+            Some(Hover::Sidebar(SidebarHover::Result(index))) => {
                 let double = self.click_count(x, y) == 2;
                 self.click_result(index, double);
             }
@@ -679,7 +706,7 @@ impl App {
             3 => field.select_all(),
             _ => {
                 field.set_caret(pos, shift);
-                self.pointer.drag = Drag::Field;
+                self.pointer.drag = Drag::Editor(EditorDrag::Field);
             }
         }
 
@@ -787,7 +814,7 @@ impl App {
                 // 点在已有的光标上是移除，不继续拖动。
                 let added = self.editor.active().map(|d| d.selections().0.len()) > before;
                 if added {
-                    self.pointer.drag = Drag::AddSelect { origin: pos };
+                    self.pointer.drag = Drag::Editor(EditorDrag::AddSelect { origin: pos });
                 }
             }
             return;
@@ -807,24 +834,24 @@ impl App {
             2 => {
                 let (a, b) = movement::word_at(doc.text(), pos);
                 doc.selection = Selection::new(a, b);
-                self.pointer.drag = Drag::Select {
+                self.pointer.drag = Drag::Editor(EditorDrag::Select {
                     by_word: true,
                     origin: (a, b),
-                };
+                });
             }
             3 => {
                 let (line, _) = doc.text().pos_to_line_col(pos);
                 let span = doc.text().line_span(line);
                 doc.selection = Selection::new(span.start, span.end);
-                self.pointer.drag = Drag::SelectLine { line };
+                self.pointer.drag = Drag::Editor(EditorDrag::SelectLine { line });
             }
             _ => {
                 let anchor = if shift { doc.selection.anchor } else { pos };
                 doc.selection = Selection::new(anchor, pos);
-                self.pointer.drag = Drag::Select {
+                self.pointer.drag = Drag::Editor(EditorDrag::Select {
                     by_word: false,
                     origin: (anchor, anchor),
-                };
+                });
             }
         }
     }
@@ -838,7 +865,7 @@ impl App {
             if let Some(doc) = self.editor.active_mut() {
                 doc.record_cursors();
             }
-            self.pointer.drag = Drag::Columns { anchor };
+            self.pointer.drag = Drag::Editor(EditorDrag::Columns { anchor });
             self.drag_columns(x, y, anchor);
         }
     }

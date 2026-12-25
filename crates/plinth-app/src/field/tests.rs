@@ -12,14 +12,14 @@ fn field(text: &str) -> TextField {
 #[test]
 fn selection_and_editing() {
     let mut f = field("hello world");
-    f.move_caret(Unit::Word, false, true);
+    f.move_caret(Unit::Word, Direction::Backward, true);
     assert_eq!(f.selected_text(), "world");
 
     // 有选区时左右箭头先收起选区。
-    f.move_caret(Unit::Char, false, false);
+    f.move_caret(Unit::Char, Direction::Backward, false);
     assert_eq!((f.caret(), f.selected_text()), (6, ""));
 
-    f.move_caret(Unit::Line, true, true);
+    f.move_caret(Unit::Line, Direction::Forward, true);
     assert!(f.insert("中文"));
     assert_eq!(f.text(), "hello 中文");
 
@@ -72,7 +72,7 @@ fn typing_merges_into_one_undo_step() {
         f.insert(c);
     }
 
-    f.move_caret(Unit::Char, false, false);
+    f.move_caret(Unit::Char, Direction::Backward, false);
     f.insert("x");
     assert_eq!(f.text(), "foxo");
 
@@ -128,9 +128,9 @@ fn multiline_fields_keep_newlines_and_move_by_rows() {
     // Home、End 到这一行（按换行符分）的两端。
     let second = "第一行\n".len();
     field.set_caret(second + 3, false);
-    field.move_caret(Unit::Line, false, false);
+    field.move_caret(Unit::Line, Direction::Backward, false);
     assert_eq!(field.caret(), second);
-    field.move_caret(Unit::Line, true, false);
+    field.move_caret(Unit::Line, Direction::Forward, false);
     assert_eq!(field.caret(), second + "第二行".len());
 
     // 上下移动按绘制时记下的行：三行，每个字素宽 10。
@@ -156,19 +156,19 @@ fn multiline_fields_keep_newlines_and_move_by_rows() {
         ..FieldView::default()
     };
     field.set_caret("第一".len(), false);
-    assert!(field.move_vertical(true, false));
+    assert!(field.move_vertical(Vertical::Down, false));
     assert_eq!(field.caret(), second + "第二".len());
-    assert!(field.move_vertical(true, false));
+    assert!(field.move_vertical(Vertical::Down, false));
     assert_eq!(&field.text()[field.caret() - 2..field.caret()], "th");
     // 已在最后一行：到文字的末尾，再按不再移动。第一行向上同理，到文字的开头。
-    assert!(field.move_vertical(true, false));
+    assert!(field.move_vertical(Vertical::Down, false));
     assert_eq!(field.caret(), field.text().len());
-    assert!(!field.move_vertical(true, false));
+    assert!(!field.move_vertical(Vertical::Down, false));
     field.set_caret(second + "第二".len(), false);
-    assert!(field.move_vertical(false, false));
-    assert!(field.move_vertical(false, false));
+    assert!(field.move_vertical(Vertical::Up, false));
+    assert!(field.move_vertical(Vertical::Up, false));
     assert_eq!(field.caret(), 0);
-    assert!(!field.move_vertical(false, false));
+    assert!(!field.move_vertical(Vertical::Up, false));
     // 点在第二行中间。
     assert_eq!(
         field.view.position_at_point(11.0, 25.0),

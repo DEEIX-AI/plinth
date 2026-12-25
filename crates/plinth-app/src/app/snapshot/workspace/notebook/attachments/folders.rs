@@ -18,7 +18,10 @@ fn settings(root: &Path) -> App {
 
 fn select(app: &mut App, folder: &Path) {
     let (id, _) = app.begin_image_picker().unwrap();
-    app.on_picked(Pick::ImageFolder(id), Some(folder.to_owned()));
+    app.on_picked(
+        Pick::Desktop(crate::app::DesktopPick::ImageFolder(id)),
+        Some(folder.to_owned()),
+    );
 }
 
 #[test]
@@ -29,7 +32,10 @@ fn image_storage_native_picker_keeps_relative_bases_and_previews() {
     std::fs::create_dir_all(&folder).unwrap();
     let (id, start) = app.begin_image_picker().unwrap();
     assert_eq!(start, Some(root.join("notes")));
-    app.on_picked(Pick::ImageFolder(id), Some(folder.clone()));
+    app.on_picked(
+        Pick::Desktop(crate::app::DesktopPick::ImageFolder(id)),
+        Some(folder.clone()),
+    );
     assert_eq!(
         app.config.markdown_image_folder.as_deref(),
         Some("示例 图/bay")
@@ -42,7 +48,10 @@ fn image_storage_native_picker_keeps_relative_bases_and_previews() {
     app.choose_image_location(ImageLocation::WorkspaceFolder);
     let (id, start) = app.begin_image_picker().unwrap();
     assert_eq!(start, Some(root.clone()));
-    app.on_picked(Pick::ImageFolder(id), Some(folder.clone()));
+    app.on_picked(
+        Pick::Desktop(crate::app::DesktopPick::ImageFolder(id)),
+        Some(folder.clone()),
+    );
     assert_eq!(
         app.config.markdown_image_folder.as_deref(),
         Some("${workspace}/notes/示例 图/bay")
@@ -127,14 +136,23 @@ fn image_storage_native_picker_cancellation_and_stale_callbacks_do_not_commit() 
     click_part(&mut app, SettingsPart::Action(Setting::ImageBrowse));
     assert_eq!(app.settings.editing.as_ref().unwrap().1.text(), "draft");
     let (id, _) = app.begin_image_picker().unwrap();
-    app.on_picked(Pick::ImageFolder(id), None);
+    app.on_picked(
+        Pick::Desktop(crate::app::DesktopPick::ImageFolder(id)),
+        None,
+    );
     assert_eq!(app.settings.editing.as_ref().unwrap().1.text(), "draft");
     app.settings_cancel_field();
     let (old, _) = app.begin_image_picker().unwrap();
     let (new, _) = app.begin_image_picker().unwrap();
-    app.on_picked(Pick::ImageFolder(old), Some(picked.clone()));
+    app.on_picked(
+        Pick::Desktop(crate::app::DesktopPick::ImageFolder(old)),
+        Some(picked.clone()),
+    );
     assert_eq!(app.image_folder_input(), "assets");
-    app.on_picked(Pick::ImageFolder(new), Some(picked.clone()));
+    app.on_picked(
+        Pick::Desktop(crate::app::DesktopPick::ImageFolder(new)),
+        Some(picked),
+    );
     assert_eq!(app.image_folder_input(), "photos");
     let before = app.config.clone();
     for step in 0..5 {
@@ -155,7 +173,10 @@ fn image_storage_native_picker_cancellation_and_stale_callbacks_do_not_commit() 
             }
             _ => app.close_settings(),
         }
-        app.on_picked(Pick::ImageFolder(id), Some(root.join("notes")));
+        app.on_picked(
+            Pick::Desktop(crate::app::DesktopPick::ImageFolder(id)),
+            Some(root.join("notes")),
+        );
         assert_eq!(app.config, before);
         app.settings_cancel_field();
     }
@@ -171,7 +192,10 @@ fn image_storage_native_picker_does_not_overwrite_a_new_workspace_setting() {
     Config::save_project_image_folder(&root, Some("newer")).unwrap();
     let file = plinth_config::WorkspaceLayout::new(&root).config_path();
     let original = std::fs::read(&file).unwrap();
-    app.on_picked(Pick::ImageFolder(id), Some(root.join("notes")));
+    app.on_picked(
+        Pick::Desktop(crate::app::DesktopPick::ImageFolder(id)),
+        Some(root.join("notes")),
+    );
     assert!(app.settings.error.is_some());
     assert!(app.settings.image_draft.is_none());
     assert_eq!(app.image_folder_input(), "newer");

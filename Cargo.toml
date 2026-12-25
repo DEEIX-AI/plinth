@@ -121,6 +121,9 @@ private_intra_doc_links = "warn"
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
+redundant_clone = "warn"
+allow_attributes_without_reason = "warn"
+fn_params_excessive_bools = "warn"
 # 文档规范：返回 `Result`、可能 panic、`unsafe` 的条目要有对应小节，`unsafe` 块要有 SAFETY 注释。
 missing_errors_doc = "warn"
 missing_panics_doc = "warn"

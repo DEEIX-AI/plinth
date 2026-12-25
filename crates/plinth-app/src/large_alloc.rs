@@ -7,7 +7,10 @@
 //! 改用 `mmap` 的代价是每次分配都取得清零页，2.7 MB 的块约 0.3 ms；该数值为上述 macOS 26
 //! 实测环境下的调参参考，用于确认单次分配延迟在界面可接受的范围内。
 
-#![allow(unsafe_code)] // 全局分配器和 mmap、munmap
+#![allow(
+    unsafe_code,
+    reason = "large mmap or allocator diagnostics require unsafe"
+)] // 全局分配器和 mmap、munmap
 
 use std::alloc::{GlobalAlloc, Layout, System};
 

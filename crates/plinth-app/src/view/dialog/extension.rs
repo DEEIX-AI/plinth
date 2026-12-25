@@ -11,22 +11,23 @@ pub(super) fn draw(
     frame: &mut Frame<'_>,
     layout: &DialogLayout,
     preview: &ExtensionPreview,
-) {
+) -> ui::HitMap<DialogPart> {
     let p = &app.palette;
     let release = &preview.release;
     let x = layout.card.x + SETTINGS_PAD;
     let width = (layout.card.w - 2. * SETTINGS_PAD).max(0.);
+    let close_x = layout.header.right() - 12. - BUTTON;
     let title = ellipsize(
         frame,
         &release.name,
         app.fonts.ui + 3.,
-        (layout.close.x - x - 12.).max(0.),
+        (close_x - x - 12.).max(0.),
     );
-    render_dialog_header(app, frame, layout.header, "");
+    let header_hits = render_dialog_header(app, frame, layout.header, "");
     let title_row = Rect::new(
         x,
         layout.header.y + 6.,
-        (layout.close.x - x).max(0.),
+        (close_x - x).max(0.),
         layout.header.h,
     );
     bold(app, frame, title_row, app.fonts.ui + 3., &title);
@@ -36,7 +37,7 @@ pub(super) fn draw(
     let text = ellipsize(frame, &metadata, app.fonts.ui_small, width);
     ui_text_small(frame, app, x, meta, &text, p.text_muted, meta);
 
-    let source = Rect::new(x, layout.cancel.y - 53., width, SETTINGS_DESC_LINE);
+    let source = Rect::new(x, layout.footer.y - 53., width, SETTINGS_DESC_LINE);
     for (i, value) in [&release.repository, &release.id].into_iter().enumerate() {
         let r = Rect::new(
             x,
@@ -68,6 +69,7 @@ pub(super) fn draw(
         }
         _ => {}
     }
+    header_hits
 }
 
 fn bold(app: &App, frame: &mut Frame<'_>, rect: Rect, size: f32, text: &str) {

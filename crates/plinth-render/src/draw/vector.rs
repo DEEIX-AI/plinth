@@ -407,7 +407,14 @@ impl VectorScratch {
 }
 
 /// 用最多 4 段每段不超过 90° 的三次贝塞尔曲线逼近一段圆弧。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
+)]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 fn push_arc(
     verbs: &mut Vec<Verb>,
     points: &mut Vec<Point>,
@@ -608,7 +615,10 @@ pub(crate) fn raster_bounds(
 }
 
 /// 将矢量路径按 `area` 光栅化到复用蒙版缓冲 `mask` 并合成进 `canvas`。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
+)]
 pub(crate) fn rasterize_to_canvas(
     canvas: &mut Canvas<'_>,
     path: (&[Point], &[Verb]),

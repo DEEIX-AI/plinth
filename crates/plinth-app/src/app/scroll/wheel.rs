@@ -188,7 +188,7 @@ impl App {
         }
         // 先把位移交给浮层，避免触发下层文档的原生滚动、回弹或连续重绘。
         let origin = self.pointer.mouse;
-        if self.hits.suggest_card.is_some()
+        if self.hits.suggest_card().is_some()
             && matches!(
                 self.scroll_target_at(origin.0, origin.1),
                 ScrollTarget::Markdown | ScrollTarget::Editor(_)

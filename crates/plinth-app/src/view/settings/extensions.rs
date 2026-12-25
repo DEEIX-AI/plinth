@@ -14,6 +14,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
     });
     let max_scroll = layout.max_scroll();
     let list_clip = layout.scroll_body;
+    let mut cpui_hits = plinth_cpui::HitMap::new();
     let p = &app.palette;
 
     // Scrollable list area (clipped beneath the sticky toolbar & category chips).
@@ -124,8 +125,19 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
             cursor_x = badge_rect.right();
         }
 
-        if let Some((track, on)) = row.toggle {
-            widgets::switch(app, frame, track, None, on, true, list_clip);
+        if let Some((track, on, part)) = row.toggle {
+            cpui_hits.merge(widgets::switch(
+                app,
+                frame,
+                track,
+                widgets::SwitchState {
+                    setting: None,
+                    part: Some(part),
+                    on,
+                    enabled: true,
+                },
+                list_clip,
+            ));
         }
 
         for (i, line) in row.lines.iter().enumerate() {
@@ -160,7 +172,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         }
     }
 
-    draw_actions(app, frame, &layout.buttons, list_clip);
+    draw_actions(app, frame, &layout.buttons, list_clip, &mut cpui_hits);
 
     let thumb = settings_thumb(list_clip, app.settings.scroll, max_scroll);
     let look = app.scrollbar_look(
@@ -194,11 +206,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
             app,
             frame,
             filters.track,
-            &filters.segments,
-            &label_refs,
-            filters.active.unwrap_or(filters.segments.len()),
-            layout.busy.then_some(body),
-            None,
+            widgets::SegmentedPills {
+                segs: &filters.segments,
+                labels: &label_refs,
+                active: filters.active.unwrap_or(filters.segments.len()),
+                occluder: layout.busy.then_some(body),
+                slot_override: None,
+            },
             body,
         );
     }
@@ -244,11 +258,30 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         caret
     });
 
-    app.hits.extensions_parts = layout.parts;
+    app.hits.extensions_parts.clear();
+    for &(rect, part) in layout.parts[layout.pinned_parts_len..].iter().rev() {
+        let clipped = rect.intersect(layout.scroll_body);
+        if clipped.w > 0.0 && clipped.h > 0.0 {
+            app.hits.extensions_parts.push(clipped, part);
+        }
+    }
+    app.hits.extensions_parts.merge(cpui_hits);
+    for &(rect, part) in layout.parts[..layout.pinned_parts_len].iter().rev() {
+        let clipped = rect.intersect(layout.body);
+        if clipped.w > 0.0 && clipped.h > 0.0 {
+            app.hits.extensions_parts.push(clipped, part);
+        }
+    }
     caret
 }
 
-fn draw_actions(app: &App, frame: &mut Frame<'_>, buttons: &[ExtActionButton], clip: Rect) {
+fn draw_actions(
+    app: &App,
+    frame: &mut Frame<'_>,
+    buttons: &[ExtActionButton],
+    clip: Rect,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) {
     for btn in buttons {
         let rect = btn.rect;
         match btn.kind {
@@ -293,28 +326,34 @@ fn draw_actions(app: &App, frame: &mut Frame<'_>, buttons: &[ExtActionButton], c
                 );
             }
             ExtButtonKind::Primary => {
-                widgets::button_sized(
+                hits.merge(widgets::button_sized(
                     app,
                     frame,
                     rect,
-                    btn.label,
-                    app.fonts.ui_small,
-                    ButtonRole::Primary,
-                    btn.enabled,
+                    widgets::ButtonStyle {
+                        label: btn.label,
+                        font_size: app.fonts.ui_small,
+                        role: ButtonRole::Primary,
+                        enabled: btn.enabled,
+                        action: Some(btn.part),
+                    },
                     clip,
-                );
+                ));
             }
             ExtButtonKind::Normal => {
-                widgets::button_sized(
+                hits.merge(widgets::button_sized(
                     app,
                     frame,
                     rect,
-                    btn.label,
-                    app.fonts.ui_small,
-                    ButtonRole::Normal,
-                    btn.enabled,
+                    widgets::ButtonStyle {
+                        label: btn.label,
+                        font_size: app.fonts.ui_small,
+                        role: ButtonRole::Normal,
+                        enabled: btn.enabled,
+                        action: Some(btn.part),
+                    },
                     clip,
-                );
+                ));
             }
         }
     }

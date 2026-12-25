@@ -99,6 +99,10 @@ mod linux {
         current().is_some()
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub(crate) fn lookup(family: &str, bold: bool, italic: bool) -> Option<Match> {
         let family = family.trim();
         if family.is_empty() {
@@ -234,6 +238,10 @@ mod linux {
         fa + (fb - fa) * (w - a) / (b - a)
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     fn request<'a>(
         config: &'a Fontconfig,
         family: &str,
@@ -305,7 +313,7 @@ mod linux {
             .collect()
     }
 
-    #[allow(unsafe_code)]
+    #[allow(unsafe_code, reason = "calls native system font library FFI")]
     mod raw {
         use std::ffi::{CStr, CString, c_char, c_int};
         use std::os::unix::ffi::OsStrExt;
@@ -575,7 +583,7 @@ mod linux {
 }
 
 #[cfg(not(target_os = "linux"))]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "retained for cross-platform or future callers")]
 mod stub {
     use std::path::PathBuf;
 
@@ -608,6 +616,10 @@ mod stub {
         false
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub(crate) fn lookup(_family: &str, _bold: bool, _italic: bool) -> Option<Match> {
         None
     }
@@ -623,8 +635,8 @@ mod stub {
 }
 
 #[cfg(target_os = "linux")]
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "conditionally re-exported within the module")]
 pub(crate) use linux::{Match, available, best, files, for_char, lookup, rendering, sorted};
 #[cfg(not(target_os = "linux"))]
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "conditionally re-exported within the module")]
 pub(crate) use stub::{available, best, files, for_char, lookup, rendering, sorted};

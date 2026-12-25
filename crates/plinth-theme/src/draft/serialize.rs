@@ -331,6 +331,10 @@ impl ThemeDraft {
         }
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     fn write_elements(&self, out: &mut String, prefix: &str, geometry: bool, colors: bool) {
         // 单色包的几何和颜色在同一张表中。自适应包只共享几何，各自写入元素色。
         let mut section =

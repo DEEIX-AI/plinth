@@ -8,7 +8,10 @@ use super::super::{Cx, Item, Out, property_chip_colors};
 use super::{BASE_EMBED_NOTE, BaseEmbedData, GROUP_H, LIST_ROW_H, MAX_EMBED_ROWS};
 
 impl Cx<'_, '_> {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(super) fn layout_embed_list(
         &mut self,
         data: &BaseEmbedData,

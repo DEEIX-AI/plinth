@@ -6,7 +6,7 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：在本机的 PATH 中查找程序"
+    reason = "local-only: locates binaries on the local PATH"
 )]
 
 pub(crate) mod environment;

@@ -34,7 +34,9 @@ impl App {
                         .map(|e| e.version.clone());
                     let preview = crate::app::dialog::ExtensionPreview::new(release, installed);
                     self.show_form_dialog(
-                        FormKind::Extension(Box::new(preview)),
+                        FormKind::Desktop(crate::app::dialog::DesktopForm::Extension(Box::new(
+                            preview,
+                        ))),
                         TextField::default(),
                         DialogPart::Close,
                     );
@@ -83,7 +85,7 @@ impl App {
                 else {
                     return;
                 };
-                let Some(theme) = self.themes.find_custom(&tid).cloned() else {
+                let Some(theme) = self.theme.registry.find_custom(&tid).cloned() else {
                     return;
                 };
                 self.clear_theme_preview();
@@ -95,7 +97,7 @@ impl App {
                 if has_dark {
                     self.config.dark_theme = Some(tid);
                 }
-                let next_choice = match (has_light, has_dark, self.theme_choice) {
+                let next_choice = match (has_light, has_dark, self.theme.choice) {
                     (false, true, plinth_config::ThemeChoice::Light) => {
                         plinth_config::ThemeChoice::Dark
                     }
@@ -106,7 +108,7 @@ impl App {
                 };
                 self.apply_theme(next_choice);
                 self.save_config();
-                self.settings.cache = None;
+                self.settings.snapshots.invalidate_motion();
                 self.flash_done(t!("plugin-theme-applied", name = theme.meta.name.as_str()));
                 self.request_redraw();
             }
@@ -131,7 +133,7 @@ impl App {
                 };
                 self.config.ui_file_icons = Some(plinth_config::FileIcons::Plinth);
                 self.config.ui_file_icon_theme = Some(key);
-                self.settings.cache = None;
+                self.settings.snapshots.invalidate_motion();
                 self.save_config();
                 self.flash_done(t!("plugin-icons-applied", name = label));
                 self.request_redraw();
@@ -244,7 +246,7 @@ impl App {
             plinth_i18n::trusted!("plugin-source-help"),
             buttons,
             None,
-            move |i, _| (i < choices).then(|| UserEvent::PluginSource(target.clone(), i)),
+            move |i, _| (i < choices).then(|| super::PluginEvent::Source(target.clone(), i).into()),
         );
     }
 
@@ -253,12 +255,12 @@ impl App {
             return;
         }
         match index {
-            0 | 1 => self.pick(Pick::PluginPackage {
+            0 | 1 => self.pick(Pick::Desktop(crate::app::DesktopPick::PluginPackage {
                 target,
                 folder: index == 1,
-            }),
+            })),
             2 if !crate::extensions::RESOURCES_ONLY => self.show_form_dialog(
-                FormKind::PluginRepository(target),
+                FormKind::Desktop(crate::app::dialog::DesktopForm::PluginRepository(target)),
                 TextField::with_text("", false),
                 DialogPart::Branch,
             ),
@@ -304,7 +306,7 @@ impl App {
     }
 
     pub(super) fn prepare_plugin(&mut self, work: impl FnOnce() -> Prepared + Send + 'static) {
-        self.plugin_worker(move || UserEvent::PluginPrepared(work()));
+        self.plugin_worker(move || super::PluginEvent::Prepared(work()).into());
     }
 
     pub(super) fn plugin_worker(&mut self, job: impl FnOnce() -> UserEvent + Send + 'static) {
@@ -440,7 +442,9 @@ impl App {
             None,
             move |i, _| {
                 if i == 1 {
-                    pending.take().map(UserEvent::PluginApproved)
+                    pending
+                        .take()
+                        .map(|c| super::PluginEvent::Approved(c).into())
                 } else {
                     None
                 }
@@ -480,7 +484,9 @@ impl App {
         } else {
             t!("plugin-installed", id = id.as_str())
         };
-        self.plugin_worker(move || UserEvent::PluginFinished(change.apply().map(|_| message)));
+        self.plugin_worker(move || {
+            super::PluginEvent::Finished(change.apply().map(|_| message)).into()
+        });
     }
 
     pub(in crate::app) fn finish_plugin_change(&mut self, result: Result<String, String>) {

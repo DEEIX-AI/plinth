@@ -67,7 +67,10 @@ fn bands_fold_and_unfold_a_command_output() {
     // 色带上的悬停、点击：折起 ls 的三行输出，网格上只剩一行「⋯ 3 行」。
     let at = band_at(&app, 2);
     app.on_mouse_move(at.0, at.1);
-    assert_eq!(app.pointer.hover, Hover::TerminalBlock(BlockHit::Band(0)));
+    assert_eq!(
+        app.pointer.hover,
+        Hover::Terminal(TerminalHover::Block(BlockHit::Band(0)))
+    );
     let before = tab(&app).display_len();
     click(&mut app, at);
     let t = tab(&app);

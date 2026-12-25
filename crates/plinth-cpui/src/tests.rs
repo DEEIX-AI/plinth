@@ -19,6 +19,21 @@ fn hit_map_prefers_topmost_entry() {
     );
 }
 
+#[test]
+fn hit_map_rects_preserves_order_and_skips_occluders() {
+    let mut hits = HitMap::new();
+    let r1 = Rect::new(0.0, 0.0, 100.0, 40.0);
+    let occ = Rect::new(10.0, 10.0, 80.0, 80.0);
+    let r2 = Rect::new(20.0, 20.0, 30.0, 20.0);
+    hits.push(r1, "first");
+    hits.push_occlude(occ);
+    hits.push(r2, "second");
+    hits.push(Rect::new(0.0, 0.0, 0.0, 10.0), "empty");
+
+    let rects: Vec<Rect> = hits.rects().collect();
+    assert_eq!(rects, vec![r1, r2]);
+}
+
 use plinth_render::{Color, FontKind, Renderer};
 
 #[test]

@@ -973,6 +973,16 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "Collapse tall code/quote blocks until clicked. 折叠超长代码块或引用块。",
                 ),
                 b(
+                    "collapsibleHeadings",
+                    true,
+                    "Enable collapsible Markdown headings (H1-H6) with per-document state. 启用可折叠 Markdown 标题（H1-H6），记住每篇文档的折叠状态。",
+                ),
+                b(
+                    "dragHeadingSection",
+                    true,
+                    "Move the entire heading section when dragging a heading handle (hold Option/Alt to toggle). 拖动标题手柄时默认移动完整章节（按住 Option/Alt 可临时切换）。",
+                ),
+                b(
                     "typoraHeadingShortcuts",
                     false,
                     "Use Typora-style Cmd/Ctrl+1..6 heading shortcuts. 启用 Typora 风格 Cmd/Ctrl+1..6 标题快捷键。",

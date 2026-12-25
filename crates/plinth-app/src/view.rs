@@ -5,6 +5,8 @@
 //! 几何量一律以逻辑像素为单位（缩放倍数由 [`Frame`] 换算到物理像素），原点在窗口左上角，
 //! x 向右、y 向下；各区域的位置由 `crate::layout` 计算。
 
+#![warn(clippy::let_underscore_must_use)]
+
 use std::borrow::Cow;
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::ops::Range;
@@ -14,6 +16,7 @@ use plinth_i18n::t;
 use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::app::SidebarHover;
 use crate::app::animation::{Card, dialog_curve, reveal};
 use crate::app::file_icons::{FileIcon, IconTarget};
 use crate::app::workspace::tab_names::{tab_folder, tab_icon_name};
@@ -153,10 +156,13 @@ pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
 /// 绘制一个窗格：标签栏、可选二级导航条和编辑区，以及分栏预览、合并的两侧等随标签变化的部分。
 fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
     draw_top_bar(app, frame);
-    workspace::doc_chrome::draw_view_header(app, frame, front);
+    if let Some(hits) = workspace::doc_chrome::draw_view_header(app, frame, front) {
+        app.hits.top_bar = hits.top_bar;
+        app.hits.crumbs = hits.crumbs;
+    }
     match draw_editor(app, frame) {
         editor::PaneView::Drawn => {}
-        editor::PaneView::Start => workspace::start::draw(app, frame),
+        editor::PaneView::Start => app.hits.start = workspace::start::draw(app, frame),
         editor::PaneView::Diff(index) => diff::draw_diff(app, frame, index),
     }
     editor::draw_split(app, frame);
@@ -251,7 +257,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         app.hits.clear();
         app.begin_scrollbars();
         settings::draw_window(app, frame);
-        draw_notices(app, frame);
+        app.hits.notice = draw_notices(app, frame);
         if app.overlays.form_dialog.is_some() {
             dialog::draw(app, frame);
         }
@@ -316,22 +322,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     // 菜单只改变可见候选项。与快速打开共用一份底图缓冲，滚动时跳过文档重排和绘制。
-    let languages = app
-        .preview
-        .markdown
-        .suggest
-        .code_badge
-        .filter(|_| {
-            !dialog_open
-                && !alert_open
-                && !popup_open
-                && !app.overlays.picker.open
-                && !app.settings.open
-                && app.settings.motion.is_none()
-                && !app.dragging()
-                && !app.animating()
-        })
-        .map(BackdropLayer::CodeLanguages);
+    let languages = code_languages_backdrop_layer(app, dialog_open || alert_open || popup_open);
     if let Some(layer) = &languages
         && app
             .frame
@@ -346,46 +337,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
     app.hits.clear();
     let layout = app.layout;
-    let has_backdrop =
-        app.theme_variant().backdrop.is_some() || app.theme_variant().backdrop_image.is_some();
-    if has_backdrop {
-        backdrop::paint(app, frame, app.theme_variant().backdrop);
-    } else if app.sidebar_vibrancy_active() {
-        let tint = sidebar_vibrancy_tint(app);
-        if layout.card.w > 0.0 && layout.card.h > 0.0 {
-            let win = layout.window;
-            let card = layout.card;
-            let strips = [
-                Rect::new(win.x, win.y, (card.x - win.x).max(0.0), win.h),
-                Rect::new(card.x, win.y, card.w, (card.y - win.y).max(0.0)),
-                Rect::new(
-                    card.right(),
-                    win.y,
-                    (win.right() - card.right()).max(0.0),
-                    win.h,
-                ),
-                Rect::new(
-                    card.x,
-                    card.bottom(),
-                    card.w,
-                    (win.bottom() - card.bottom()).max(0.0),
-                ),
-            ];
-            for strip in strips {
-                frame.clear_rect(strip, tint);
-            }
-            // cover_next_frame 跳过整窗预填。按普通模式的底色顺序合成，避免半透明主题混入旧帧。
-            let shell = workspace_sidebar_bg(app).over(app.palette.frame_bg);
-            frame.rect(card, app.palette.editor_bg.over(shell));
-        } else {
-            frame.base(&base(app));
-            if layout.sidebar.right() > 0.0 && !app.panels.sidebar.peek {
-                frame.clear_rect(layout.sidebar, tint);
-            }
-        }
-    } else {
-        frame.base(&base(app));
-    }
+    paint_window_base(app, frame, layout);
     app.panels.tree.overflow = tree_overflow(app, frame);
     app.panels.global.overflow = workspace::panel::result_overflow(app, frame);
 
@@ -393,7 +345,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 范围之外时需要清除悬停状态。
     let (x, y) = app.mouse();
     if app.panels.tree.overflow.is_none()
-        && matches!(app.pointer.hover, Hover::TreeRow(_))
+        && matches!(app.pointer.hover, Hover::Sidebar(SidebarHover::TreeRow(_)))
         && !layout.tree.contains(x, y)
     {
         app.set_hover(Hover::None);
@@ -402,21 +354,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.begin_scrollbars();
 
     if layout.sidebar.right() > 0.0 && !app.panels.sidebar.peek {
-        if let Some((side, radius)) = app.sidebar_card() {
-            frame.rect(layout.sidebar, app.palette.editor_bg);
-            if app.config.ui_sidebar_surface == Some(plinth_config::SurfaceStyle::Card) {
-                let covered = frame.covered(side, radius);
-                frame.shadow(
-                    side,
-                    radius,
-                    6.0,
-                    1.0,
-                    app.palette.shadow.alpha(0.10),
-                    Some(covered),
-                );
-            }
-            frame.rounded(side, app.palette.sidebar_bg, radius);
-        }
+        draw_sidebar_card_surface(app, frame, layout);
         if sidebar_backdrop_translucent(app) {
             frame.with_translucent(|frame| draw_sidebar(app, frame));
         } else {
@@ -424,7 +362,13 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         }
     }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
-    if app.hits.tree_tools.is_empty() && app.hits.tree_more.is_none() {
+    if app.hits.tree_tool_count() == 0
+        && app
+            .hits
+            .sidebar_header
+            .rect_of(&crate::app::hits::SidebarHeaderHit::More)
+            .is_none()
+    {
         app.motion.tool_fold.settle();
     }
 
@@ -446,28 +390,10 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
     terminal::draw_terminal(app, frame);
     // 主菜单按钮、侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
-    let menu_open = app.overlays.menu_button == Some(crate::app::MenuButton::AppMenu);
-    let focus_dim = !app.sidebar_open() && app.focus_chrome_dimmed() && !menu_open;
-    let draw_chrome_buttons = |frame: &mut Frame<'_>| {
-        if focus_dim {
-            frame.with_opacity(0.18, |frame| draw_app_menu_button(app, frame));
-        } else {
-            draw_app_menu_button(app, frame);
-        }
-        let sidebar_opacity =
-            app.closed_header_tools_opacity() * if focus_dim { 0.18 } else { 1.0 };
-        if sidebar_opacity > 0.005 {
-            if sidebar_opacity < 0.999 {
-                frame.with_opacity(sidebar_opacity, |frame| draw_sidebar_button(app, frame));
-            } else {
-                draw_sidebar_button(app, frame);
-            }
-        }
-    };
     if app.sidebar_vibrancy_active() {
-        frame.with_translucent(draw_chrome_buttons);
+        frame.with_translucent(|frame| draw_top_chrome_buttons(app, frame));
     } else {
-        draw_chrome_buttons(frame);
+        draw_top_chrome_buttons(app, frame);
     }
     draw_window_controls(app, frame);
     draw_status(app, frame);
@@ -476,26 +402,11 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if app.panels.sidebar.peek && !app.sidebar_open() && app.layout.sidebar.right() > 0.0 {
         let s = app.layout.sidebar;
         if app.writing_workspace() {
-            let r = RADIUS_ISLAND;
-            let dark = app.palette.dark;
-            let sheet_bg = workspace_sidebar_bg(app);
-            let covered = frame.covered(s, r);
-            let contact = Color::hex(0x000000).alpha(if dark { 0.24 } else { 0.045 });
-            let ambient = Color::hex(0x000000).alpha(if dark { 0.38 } else { 0.085 });
-            frame.shadow(s, r, 4.0, 1.0, contact, Some(covered));
-            frame.shadow(s, r, 18.0, 4.0, ambient, Some(covered));
-            frame.rect_clipped(s, sheet_bg, r, app.layout.window);
+            draw_writing_peek_surface(app, frame, s);
             frame.within(s, |frame| {
                 draw_sidebar(app, frame);
             });
-            let border = if dark {
-                Color::hex(0xFFFFFF).alpha(0.09)
-            } else {
-                Color::hex(0x000000).alpha(0.085)
-            };
-            let outline =
-                icons::rounded_outline(s.x - 0.5, s.y - 0.5, s.w + 1.0, s.h + 1.0, r + 0.5);
-            frame.stroke(&outline, 1.0, border, app.layout.window);
+            draw_writing_peek_border(app, frame, s);
         } else {
             let covered = frame.covered(s, 0.0);
             frame.shadow(s, 0.0, 16.0, 0.0, app.palette.shadow, Some(covered));
@@ -516,7 +427,14 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     workspace::panel::draw_result_overflow(app, frame);
 
     if layout.search.h > 0.0 && app.preview.markdown.diagram.is_none() {
-        draw_search(app, frame);
+        let mut find = std::mem::take(&mut app.bars.find.input);
+        let mut replace = std::mem::take(&mut app.bars.find.replace_input);
+        let caret = draw_search(app, frame, &mut find, &mut replace);
+        app.bars.find.input = find;
+        app.bars.find.replace_input = replace;
+        if caret.is_some() {
+            app.ime.cursor = caret;
+        }
     }
 
     // 位置浮窗显示在名称旁边，有独立的动画（滑出、淡出）。
@@ -531,7 +449,16 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     draw_card_ghost(app, frame, Card::Picker);
     if bar_open {
         let rect = app.prompt_bar();
-        draw_moving_card(app, frame, Card::Bar, rect, draw_goto);
+        draw_moving_card(app, frame, Card::Bar, rect, |app, frame| {
+            let Some(mut field) = app.bars.goto_input.take() else {
+                return;
+            };
+            let caret = draw_goto(app, frame, &mut field);
+            app.bars.goto_input = Some(field);
+            if caret.is_some() {
+                app.ime.cursor = caret;
+            }
+        });
     }
     if picker_static {
         app.frame
@@ -556,7 +483,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.conflict_card = draw_conflict(app, frame);
     app.hits.deleted_card = draw_deleted(app, frame);
     if !app.settings.open {
-        draw_notices(app, frame);
+        app.hits.notice = draw_notices(app, frame);
     }
 
     if let Some(layer) = languages {
@@ -571,7 +498,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if app.settings.open {
         app.overlays.tooltip.link.take();
         settings::draw(app, frame);
-        draw_notices(app, frame);
+        app.hits.notice = draw_notices(app, frame);
     } else if app.settings.motion.is_some() {
         settings::draw(app, frame);
     }
@@ -612,23 +539,156 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 }
 
 /// 绘制正在显示或淡出的右上角提示条，并记录卡片与按钮的命中区域。
-fn draw_notices(app: &mut App, frame: &mut Frame<'_>) {
-    (app.hits.notice_card, app.hits.notice_button) = match app.notice.text.as_deref() {
-        Some(message) => {
-            let (card, button) = draw_live_notice(app, frame, message);
-            (Some(card), button)
-        }
-        None => (None, None),
+fn draw_notices(
+    app: &App,
+    frame: &mut Frame<'_>,
+) -> plinth_cpui::HitMap<crate::app::hits::NoticeHit> {
+    let hits = match app.notice.text.as_deref() {
+        Some(message) => draw_live_notice(app, frame, message),
+        None => plinth_cpui::HitMap::new(),
     };
     if let Some(ghost) = &app.notice.leaving {
         draw_notice_ghost(app, frame, ghost);
     }
+    hits
 }
 
 /// 绘制已打开的窗口内菜单和提示框；提示框覆盖在菜单之上。
 fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
-    popup_menu::draw(app, frame);
+    let popup = app
+        .overlays
+        .context_menu
+        .as_mut()
+        .and_then(|menu| menu.popup.take());
+    if let Some(mut popup) = popup {
+        let caret = popup_menu::draw(app, frame, &mut popup);
+        if let Some(menu) = app.overlays.context_menu.as_mut() {
+            menu.popup = Some(popup);
+        }
+        if caret.is_some() {
+            app.ime.cursor = caret;
+        }
+    }
     alert::draw(app, frame);
+}
+
+fn code_languages_backdrop_layer(app: &App, modal_open: bool) -> Option<BackdropLayer> {
+    app.preview
+        .markdown
+        .suggest
+        .code_badge
+        .filter(|_| {
+            !modal_open
+                && !app.overlays.picker.open
+                && !app.settings.open
+                && app.settings.motion.is_none()
+                && !app.dragging()
+                && !app.animating()
+        })
+        .map(BackdropLayer::CodeLanguages)
+}
+
+fn paint_window_base(app: &App, frame: &mut Frame<'_>, layout: crate::layout::Layout) {
+    let has_backdrop =
+        app.theme_variant().backdrop.is_some() || app.theme_variant().backdrop_image.is_some();
+    if has_backdrop {
+        backdrop::paint(app, frame, app.theme_variant().backdrop);
+    } else if app.sidebar_vibrancy_active() {
+        let tint = sidebar_vibrancy_tint(app);
+        if layout.card.w > 0.0 && layout.card.h > 0.0 {
+            let win = layout.window;
+            let card = layout.card;
+            let strips = [
+                Rect::new(win.x, win.y, (card.x - win.x).max(0.0), win.h),
+                Rect::new(card.x, win.y, card.w, (card.y - win.y).max(0.0)),
+                Rect::new(
+                    card.right(),
+                    win.y,
+                    (win.right() - card.right()).max(0.0),
+                    win.h,
+                ),
+                Rect::new(
+                    card.x,
+                    card.bottom(),
+                    card.w,
+                    (win.bottom() - card.bottom()).max(0.0),
+                ),
+            ];
+            for strip in strips {
+                frame.clear_rect(strip, tint);
+            }
+            // cover_next_frame 跳过整窗预填。按普通模式的底色顺序合成，避免半透明主题混入旧帧。
+            let shell = workspace_sidebar_bg(app).over(app.palette.frame_bg);
+            frame.rect(card, app.palette.editor_bg.over(shell));
+        } else {
+            frame.base(&base(app));
+            if layout.sidebar.right() > 0.0 && !app.panels.sidebar.peek {
+                frame.clear_rect(layout.sidebar, tint);
+            }
+        }
+    } else {
+        frame.base(&base(app));
+    }
+}
+
+fn draw_sidebar_card_surface(app: &App, frame: &mut Frame<'_>, layout: crate::layout::Layout) {
+    if let Some((side, radius)) = app.sidebar_card() {
+        frame.rect(layout.sidebar, app.palette.editor_bg);
+        if app.config.ui_sidebar_surface == Some(plinth_config::SurfaceStyle::Card) {
+            let covered = frame.covered(side, radius);
+            frame.shadow(
+                side,
+                radius,
+                6.0,
+                1.0,
+                app.palette.shadow.alpha(0.10),
+                Some(covered),
+            );
+        }
+        frame.rounded(side, app.palette.sidebar_bg, radius);
+    }
+}
+
+fn draw_top_chrome_buttons(app: &App, frame: &mut Frame<'_>) {
+    let menu_open = app.overlays.menu_button == Some(crate::app::MenuButton::AppMenu);
+    let focus_dim = !app.sidebar_open() && app.focus_chrome_dimmed() && !menu_open;
+    if focus_dim {
+        frame.with_opacity(0.18, |frame| draw_app_menu_button(app, frame));
+    } else {
+        draw_app_menu_button(app, frame);
+    }
+    let sidebar_opacity = app.closed_header_tools_opacity() * if focus_dim { 0.18 } else { 1.0 };
+    if sidebar_opacity > 0.005 {
+        if sidebar_opacity < 0.999 {
+            frame.with_opacity(sidebar_opacity, |frame| draw_sidebar_button(app, frame));
+        } else {
+            draw_sidebar_button(app, frame);
+        }
+    }
+}
+
+fn draw_writing_peek_surface(app: &App, frame: &mut Frame<'_>, s: Rect) {
+    let r = RADIUS_ISLAND;
+    let dark = app.palette.dark;
+    let sheet_bg = workspace_sidebar_bg(app);
+    let covered = frame.covered(s, r);
+    let contact = Color::hex(0x000000).alpha(if dark { 0.24 } else { 0.045 });
+    let ambient = Color::hex(0x000000).alpha(if dark { 0.38 } else { 0.085 });
+    frame.shadow(s, r, 4.0, 1.0, contact, Some(covered));
+    frame.shadow(s, r, 18.0, 4.0, ambient, Some(covered));
+    frame.rect_clipped(s, sheet_bg, r, app.layout.window);
+}
+
+fn draw_writing_peek_border(app: &App, frame: &mut Frame<'_>, s: Rect) {
+    let r = RADIUS_ISLAND;
+    let dark = app.palette.dark;
+    let border = if dark {
+        Color::hex(0xFFFFFF).alpha(0.09)
+    } else {
+        Color::hex(0x000000).alpha(0.085)
+    };
+    let outline = icons::rounded_outline(s.x - 0.5, s.y - 0.5, s.w + 1.0, s.h + 1.0, r + 0.5);
+    frame.stroke(&outline, 1.0, border, app.layout.window);
 }
 
 /// 修整贴边文件夹编辑区的上沿圆角与极淡 `1 px` 轮廓线，并绘制编辑器与终端之间的 `1 px` 分隔缝。

@@ -46,10 +46,10 @@ pub(super) fn export_format(
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(error) if error.kind() == ErrorKind::NotFound => {
-            return Err(t!("export-pandoc-missing", path = bin).to_owned());
+            return Err(t!("export-pandoc-missing", path = bin));
         }
         Err(error) => {
-            return Err(t!("export-pandoc-failed", error = error.to_string()).to_owned());
+            return Err(t!("export-pandoc-failed", error = error.to_string()));
         }
     };
 
@@ -68,7 +68,7 @@ pub(super) fn export_format(
         drop(stdin);
         let _ = child.kill();
         let _ = child.wait();
-        return Err(t!("export-pandoc-failed", error = e.to_string()).to_owned());
+        return Err(t!("export-pandoc-failed", error = e.to_string()));
     }
 
     let deadline = Instant::now() + PANDOC_TIMEOUT;
@@ -87,20 +87,20 @@ pub(super) fn export_format(
                 } else {
                     detail.to_owned()
                 };
-                return Err(t!("export-pandoc-failed", error = msg).to_owned());
+                return Err(t!("export-pandoc-failed", error = msg));
             }
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(t!("export-pandoc-failed", error = "timed out").to_owned());
+                    return Err(t!("export-pandoc-failed", error = "timed out"));
                 }
                 thread::sleep(Duration::from_millis(20));
             }
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(t!("export-pandoc-failed", error = error.to_string()).to_owned());
+                return Err(t!("export-pandoc-failed", error = error.to_string()));
             }
         }
     }

@@ -14,8 +14,6 @@ use super::{
     ColorPickerState, StudioColorChannel, ThemeStudioChoice, ThemeStudioField, ThemeStudioMetric,
     ThemeStudioSection, ThemeStudioState, ThemeStudioTab,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use crate::app::NoticeKind;
 use crate::app::settings::{ActiveSubpage, FontSubpageState};
 use crate::app::{App, Focus};
 use crate::field::TextField;
@@ -26,16 +24,18 @@ impl App {
     pub(crate) fn open_theme_studio(&mut self) {
         let dark = self.palette.dark;
         let source_theme = self
-            .theme_preview
+            .theme
+            .preview
             .clone()
-            .unwrap_or_else(|| Arc::clone(&self.active_theme));
+            .unwrap_or_else(|| Arc::clone(&self.theme.active));
         let draft = if let Some(recipe) = &self.settings.theme_mixer.recipe {
             let mut draft = recipe.draft.clone();
             draft.select_variant(dark);
             draft.id = plinth_theme::custom_theme_id(&format!("mix-{:016x}", recipe.seed));
             draft
         } else {
-            self.themes
+            self.theme
+                .registry
                 .saved_draft(&source_theme.meta.id, dark)
                 .unwrap_or_else(|| {
                     let mut draft = ThemeDraft::from_theme(&source_theme, dark);
@@ -57,7 +57,7 @@ impl App {
     pub(crate) fn open_theme_palette(&mut self) {
         let seed = self.next_theme_mix_seed();
         let id = format!("custom.palette-{seed:016x}");
-        let theme = &self.active_theme;
+        let theme = &self.theme.active;
         let kind = plinth_theme::ThemeOption::Colorway;
         let title = theme.meta.name.as_str();
         let base = if theme.options.labels(kind).len() > 0 {
@@ -73,7 +73,8 @@ impl App {
         let mut name = title.clone();
         let mut n = 1;
         while [false, true].into_iter().any(|dark| {
-            self.themes
+            self.theme
+                .registry
                 .custom_entries(dark)
                 .any(|(_, t)| t.meta.name == name)
         }) {
@@ -81,7 +82,7 @@ impl App {
             name = format!("{title} {n}");
         }
         let dark = self.palette.dark;
-        let draft = if let Some(mut saved) = self.themes.saved_draft(&theme.meta.id, dark) {
+        let draft = if let Some(mut saved) = self.theme.registry.saved_draft(&theme.meta.id, dark) {
             saved.id = id;
             saved.name = name;
             saved
@@ -139,8 +140,8 @@ impl App {
                         studio.source_dirty = false;
                     }
                 }
-                self.theme_preview = Some(arc);
-                self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
+                self.theme.preview = Some(arc);
+                self.theme.preview_rev = self.theme.preview_rev.wrapping_add(1);
                 let dark = draft.dark;
                 self.set_theme(if dark {
                     winit::window::Theme::Dark
@@ -196,7 +197,7 @@ impl App {
             return;
         }
         self.theme_studio_cancel_field();
-        let active_fallback = Arc::clone(&self.active_theme);
+        let active_fallback = Arc::clone(&self.theme.active);
         if let Some(studio) = self.settings.theme_studio_mut() {
             if studio.color_picker.is_some_and(|cp| cp.field == field) {
                 studio.color_picker = None;
@@ -229,7 +230,7 @@ impl App {
     ) {
         let u = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
         let v = ((y - rect.y) / rect.h.max(1.0)).clamp(0.0, 1.0);
-        let active_fallback = Arc::clone(&self.active_theme);
+        let active_fallback = Arc::clone(&self.theme.active);
         let mut updated = false;
         if let Some(studio) = self.settings.theme_studio_mut()
             && let Some(mut picker) = studio.color_picker
@@ -279,7 +280,7 @@ impl App {
         let Some((token, _, _)) = SEMANTIC_VARS.get(index) else {
             return;
         };
-        let resolved_fb = Arc::clone(&self.active_theme);
+        let resolved_fb = Arc::clone(&self.theme.active);
         let Some(studio) = self.settings.theme_studio_mut() else {
             return;
         };
@@ -310,7 +311,7 @@ impl App {
 
     /// 在拾色器内点击协调色卡预设并应用到当前字段。
     pub(crate) fn theme_studio_picker_apply_swatch(&mut self, index: usize) {
-        let resolved_fb = Arc::clone(&self.active_theme);
+        let resolved_fb = Arc::clone(&self.theme.active);
         let Some(studio) = self.settings.theme_studio_mut() else {
             return;
         };
@@ -357,24 +358,12 @@ impl App {
     pub(crate) fn theme_studio_shuffle(&mut self) {
         self.theme_studio_cancel_field();
         let seed = self.next_studio_seed();
-        #[cfg(not(target_arch = "wasm32"))]
-        let installed_owned = plinth_render::installed_fonts();
-        let candidates: Vec<plinth_theme::FontCandidate<'_>> = {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.installed_font_candidates(&installed_owned)
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                Vec::new()
-            }
-        };
-        if let Some(studio) = self.settings.theme_studio_mut() {
+        self.with_studio_font_candidates(|studio, candidates| {
             let locks = studio.locks;
-            studio.draft.randomize_layers(seed, &locks, &candidates);
+            studio.draft.randomize_layers(seed, &locks, candidates);
             studio.color_picker = None;
             studio.field_error = None;
-        }
+        });
         self.theme_studio_sync_preview(true);
     }
 
@@ -388,23 +377,11 @@ impl App {
     pub(crate) fn theme_studio_reroll_layer(&mut self, dim: ThemeDimension) {
         self.theme_studio_cancel_field();
         let seed = self.next_studio_seed();
-        #[cfg(not(target_arch = "wasm32"))]
-        let installed_owned = plinth_render::installed_fonts();
-        let candidates: Vec<plinth_theme::FontCandidate<'_>> = {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.installed_font_candidates(&installed_owned)
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                Vec::new()
-            }
-        };
-        if let Some(studio) = self.settings.theme_studio_mut() {
-            studio.draft.reroll_layer(dim, seed, &candidates);
+        self.with_studio_font_candidates(|studio, candidates| {
+            studio.draft.reroll_layer(dim, seed, candidates);
             studio.color_picker = None;
             studio.field_error = None;
-        }
+        });
         self.theme_studio_sync_preview(true);
     }
 
@@ -513,7 +490,7 @@ impl App {
             let resolved = s
                 .preview_theme
                 .clone()
-                .unwrap_or_else(|| Arc::clone(&self.active_theme));
+                .unwrap_or_else(|| Arc::clone(&self.theme.active));
             Some((*f, tf.text().to_owned(), resolved))
         }) else {
             return;
@@ -570,7 +547,7 @@ impl App {
             .settings
             .theme_studio()
             .and_then(|s| s.preview_theme.clone())
-            .unwrap_or_else(|| Arc::clone(&self.active_theme));
+            .unwrap_or_else(|| Arc::clone(&self.theme.active));
         if let Some(studio) = self.settings.theme_studio_mut() {
             if let Err(err) = studio.set_field_value(field, None, &resolved) {
                 studio.field_error = Some(err);
@@ -884,9 +861,23 @@ impl App {
         }
         self.theme_studio_sync_preview(true);
     }
+}
 
-    #[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
+impl App {
+    fn with_studio_font_candidates(
+        &mut self,
+        f: impl FnOnce(&mut super::ThemeStudioState, &[plinth_theme::FontCandidate<'_>]),
+    ) {
+        let installed_owned = plinth_render::installed_fonts();
+        let candidates = self.installed_font_candidates(&installed_owned);
+        if let Some(studio) = self.settings.theme_studio_mut() {
+            f(studio, &candidates);
+        }
+    }
+
     pub(crate) fn theme_studio_save(&mut self) {
+        use crate::app::NoticeKind;
         if self
             .settings
             .theme_studio()
@@ -902,20 +893,21 @@ impl App {
         let name = draft.name.clone();
         let toml = draft.to_toml();
         let result = self
-            .themes
+            .theme
+            .registry
             .ensure_directory()
             .map_err(|e| e.to_string())
             .and_then(|root| crate::theme::install::upsert_toml(id, &toml, &root));
         match result {
             Ok(saved_id) => {
                 self.settings.theme_mixer.recipe = None;
-                self.theme_preview = None;
-                self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
+                self.theme.preview = None;
+                self.theme.preview_rev = self.theme.preview_rev.wrapping_add(1);
                 self.reload_themes();
                 self.activate_saved_draft(&saved_id, &draft);
                 if let Some(studio) = self.settings.theme_studio_mut() {
                     studio.baseline = studio.draft.clone();
-                    studio.preview_theme = Some(Arc::clone(&self.active_theme));
+                    studio.preview_theme = Some(Arc::clone(&self.theme.active));
                     studio.source_dirty = false;
                     studio.source_error = None;
                 }
@@ -934,11 +926,8 @@ impl App {
         self.request_redraw();
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn theme_studio_save(&mut self) {}
-
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn theme_studio_open_in_editor(&mut self) {
+        use crate::app::NoticeKind;
         if self
             .settings
             .theme_studio()
@@ -953,7 +942,8 @@ impl App {
         let id = &draft.id;
         let toml = draft.to_toml();
         let result = self
-            .themes
+            .theme
+            .registry
             .ensure_directory()
             .map_err(|e| e.to_string())
             .and_then(|root| {
@@ -963,8 +953,8 @@ impl App {
         match result {
             Ok(toml_path) => {
                 self.settings.theme_mixer.recipe = None;
-                self.theme_preview = None;
-                self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
+                self.theme.preview = None;
+                self.theme.preview_rev = self.theme.preview_rev.wrapping_add(1);
                 self.reload_themes();
                 self.activate_saved_draft(id, &draft);
                 self.close_settings();
@@ -978,7 +968,19 @@ impl App {
             }
         }
     }
+}
 
-    #[cfg(target_arch = "wasm32")]
+#[cfg(target_arch = "wasm32")]
+impl App {
+    fn with_studio_font_candidates(
+        &mut self,
+        f: impl FnOnce(&mut super::ThemeStudioState, &[plinth_theme::FontCandidate<'_>]),
+    ) {
+        if let Some(studio) = self.settings.theme_studio_mut() {
+            f(studio, &[]);
+        }
+    }
+
+    pub(crate) fn theme_studio_save(&mut self) {}
     pub(crate) fn theme_studio_open_in_editor(&mut self) {}
 }

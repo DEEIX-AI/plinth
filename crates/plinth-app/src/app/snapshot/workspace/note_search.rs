@@ -37,10 +37,8 @@ fn notebook_search_dialog_matches_titles_and_body_and_preview_does_not_open_a_re
     let titles = app
         .hits
         .picker_parts
-        .iter()
-        .find(|(_, part)| *part == PickerPart::NoteTitles)
-        .unwrap()
-        .0;
+        .rect_of(&PickerPart::NoteTitles)
+        .unwrap();
     press(&mut app, titles);
     assert_eq!(results(&app), ["薄荷"]);
     app.picker_accept();

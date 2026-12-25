@@ -77,7 +77,7 @@ impl<'a, A> FrameInput<'a, A> {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 enum HitEntry<A> {
     Action(Rect, A),
     Occlude(Rect),
@@ -87,7 +87,8 @@ enum HitEntry<A> {
 ///
 /// 条目按绘制顺序追加：同一点同时落在父节点与子节点、或底层与带遮挡（`occlude`）的浮层上时，
 /// [`HitMap::at`] 逆序查找，因此后绘制的顶层区域优先命中，并在遮挡边界截断穿透。
-#[derive(Debug, Clone)]
+#[must_use = "命中表应交由输入判定消费，不要丢弃"]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HitMap<A> {
     entries: Vec<HitEntry<A>>,
 }
@@ -203,6 +204,35 @@ impl<A> HitMap<A> {
             .collect()
     }
 
+    /// 返回全部交互动作条目对应的 `(矩形, &动作)` 迭代器，按插入顺序排列（不含遮挡层）。
+    pub fn entries(&self) -> impl Iterator<Item = (Rect, &A)> + '_ {
+        self.entries.iter().filter_map(|entry| match entry {
+            HitEntry::Action(rect, action) => Some((*rect, action)),
+            HitEntry::Occlude(_) => None,
+        })
+    }
+
+    /// 按插入顺序合并另一张命中表的全部条目（含动作与遮挡层）。
+    pub fn merge(&mut self, other: Self) {
+        self.entries.extend(other.entries);
+    }
+
+    /// 保留满足 `keep` 的交互动作条目；遮挡层原样保留。
+    pub fn retain(&mut self, mut keep: impl FnMut(&A) -> bool) {
+        self.entries.retain(|entry| match entry {
+            HitEntry::Action(_, action) => keep(action),
+            HitEntry::Occlude(_) => true,
+        });
+    }
+
+    /// 返回全部交互动作条目对应的矩形迭代器（不含遮挡层）。
+    pub fn rects(&self) -> impl Iterator<Item = Rect> + '_ {
+        self.entries.iter().filter_map(|entry| match entry {
+            HitEntry::Action(rect, _) => Some(*rect),
+            HitEntry::Occlude(_) => None,
+        })
+    }
+
     /// 命中表是否不包含任何交互动作条目。
     pub fn is_empty(&self) -> bool {
         !self
@@ -226,4 +256,67 @@ fn union_rect(a: Rect, b: Rect) -> Rect {
     let right = a.right().max(b.right());
     let bottom = a.bottom().max(b.bottom());
     Rect::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entries_skips_occlude_and_preserves_insertion_order() {
+        let mut map = HitMap::new();
+        let a = Rect::new(0.0, 0.0, 10.0, 10.0);
+        let occ = Rect::new(2.0, 2.0, 6.0, 6.0);
+        let b = Rect::new(4.0, 4.0, 4.0, 4.0);
+        map.push(a, "a");
+        map.push_occlude(occ);
+        map.push(b, "b");
+        let list: Vec<_> = map.entries().collect();
+        assert_eq!(list, vec![(a, &"a"), (b, &"b")]);
+        assert_eq!(map.at(3.0, 3.0), None);
+        assert_eq!(map.at(5.0, 5.0), Some(&"b"));
+    }
+
+    #[test]
+    fn merge_appends_actions_and_occlude_layers() {
+        let mut base = HitMap::new();
+        base.push(Rect::new(0.0, 0.0, 20.0, 20.0), 1);
+
+        let mut overlay = HitMap::new();
+        overlay.push_occlude(Rect::new(5.0, 5.0, 10.0, 10.0));
+        overlay.push(Rect::new(8.0, 8.0, 4.0, 4.0), 2);
+
+        base.merge(overlay);
+        assert_eq!(base.at(1.0, 1.0), Some(&1));
+        assert_eq!(base.at(6.0, 6.0), None);
+        assert_eq!(base.at(9.0, 9.0), Some(&2));
+        assert_eq!(base.len(), 2);
+    }
+
+    #[test]
+    fn retain_filters_actions_and_keeps_occlude() {
+        let mut map = HitMap::new();
+        map.push(Rect::new(0.0, 0.0, 20.0, 20.0), "keep");
+        map.push_occlude(Rect::new(5.0, 5.0, 10.0, 10.0));
+        map.push(Rect::new(6.0, 6.0, 4.0, 4.0), "drop");
+
+        map.retain(|a| *a == "keep");
+        assert_eq!(map.at(1.0, 1.0), Some(&"keep"));
+        assert_eq!(map.at(7.0, 7.0), None);
+        assert_eq!(map.len(), 1);
+    }
+
+    #[test]
+    fn partial_eq_compares_entries() {
+        let mut a = HitMap::new();
+        a.push(Rect::new(0.0, 0.0, 10.0, 10.0), 1);
+        a.push_occlude(Rect::new(2.0, 2.0, 4.0, 4.0));
+
+        let mut b = HitMap::new();
+        b.push(Rect::new(0.0, 0.0, 10.0, 10.0), 1);
+        assert_ne!(a, b);
+
+        b.push_occlude(Rect::new(2.0, 2.0, 4.0, 4.0));
+        assert_eq!(a, b);
+    }
 }

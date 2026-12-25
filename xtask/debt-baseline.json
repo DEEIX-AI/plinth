@@ -1,0 +1,10 @@
+{
+  "hits_non_hitmap_fields": 20,
+  "user_event_top_variants": 17,
+  "user_event_bare_bool_variants": 0,
+  "view_let_underscore_expects": 10,
+  "view_mut_app_fns": 87,
+  "too_many_arguments_allows": 0,
+  "not_wasm32_cfgs": 329,
+  "functions_over_300_lines": 0
+}

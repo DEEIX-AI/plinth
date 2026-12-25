@@ -16,57 +16,120 @@ pub enum TreeRowAction {
 /// 本帧绘制的可编辑表格几何信息，供边缘悬停控件与弹出菜单使用。
 pub(crate) use plinth_richtext::table::TableHit;
 
+/// 顶栏声明式控件的命中动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TopBarHit {
+    History(HistoryStep),
+}
+
+/// 右上角提示条声明式命中目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoticeHit {
+    /// 提示条卡片主体（拦截穿透点击）。
+    Card,
+    /// 提示条右侧操作按钮。
+    Button,
+}
+
+/// 冲突卡片声明式命中目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConflictHit {
+    /// 冲突卡片主体（拦截穿透点击）。
+    Card,
+    /// 冲突卡片操作按钮。
+    Action(ConflictAction),
+}
+
+/// 磁盘已删除提示卡片声明式命中目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeletedHit {
+    /// 已删除提示卡片主体（拦截穿透点击）。
+    Card,
+    /// 已删除提示卡片操作按钮。
+    Action(DeletedAction),
+}
+
+/// 状态栏可交互项与悬浮胶囊底板的命中目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StatusHit {
+    /// 悬浮胶囊背景（拦截穿透点击）。
+    Capsule,
+    /// 状态栏可点击项。
+    Item(StatusItem),
+}
+
+/// 补全建议浮层卡片与各建议行的声明式命中目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SuggestHit {
+    /// 补全卡片主体（拦截穿透点击与滚轮）。
+    Card,
+    /// 第 `usize` 条建议行。
+    Row(usize),
+}
+
+/// 选区格式工具栏的声明式命中目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelectionBarHit {
+    /// 工具栏卡片主体（拦截穿透点击）。
+    Card,
+    /// 工具栏格式按钮。
+    Tool(crate::app::preview::markdown::toolbar::Tool),
+}
+
+/// 侧栏标题行（项目切换按钮、文件树工具栏与折叠菜单按钮）的命中目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SidebarHeaderHit {
+    Project,
+    Tool(crate::layout::TreeTool),
+    More,
+}
+
 /// 本帧绘制时记录的可点击范围与位置。
 #[derive(Default)]
 pub struct Hits {
     /// 开始页上可点击的区域，绘制时记录。
     ///
-    /// 同一位置有两个区域时（最近列表的一行及其 ✕），✕ 排在前面。
-    pub(crate) start: Vec<(Rect, StartAction)>,
+    /// 同一位置有两个区域时（最近列表的一行及其 ✕，设置行及其更新按钮），后追加者优先命中。
+    pub(crate) start: plinth_cpui::HitMap<StartAction>,
     /// 无法打开的文件的占位页上，各按钮的位置。
-    pub(crate) placeholder: Vec<(Rect, PlaceholderAction)>,
+    pub(crate) placeholder: plinth_cpui::HitMap<PlaceholderAction>,
     /// 已折叠行末尾 `⋯` 的可点击区域和行号，绘制时记录，点击后展开。
-    pub(crate) folded: Vec<(Rect, usize)>,
+    pub(crate) folded: plinth_cpui::HitMap<usize>,
     /// 超长行截断说明中「显示整行」的可点击区域和行号，绘制时记录。
-    pub(crate) long_lines: Vec<(Rect, usize)>,
-    /// 冲突卡片及其按钮的位置，绘制时记录；当前文档没有冲突时为 `None`。
-    pub(crate) conflict_card: Option<(Rect, Vec<(Rect, ConflictAction)>)>,
-    /// 磁盘已删除提示卡片及其按钮的位置，绘制时记录；未显示时为 `None`。
-    pub(crate) deleted_card: Option<(Rect, Vec<(Rect, DeletedAction)>)>,
-    /// 侧栏标题行项目名的可点击区域，绘制时填入。
-    pub(crate) project: Rect,
+    pub(crate) long_lines: plinth_cpui::HitMap<usize>,
+    /// 冲突卡片及其按钮的声明式命中表；当前文档没有冲突时为空。
+    pub(crate) conflict_card: plinth_cpui::HitMap<ConflictHit>,
+    /// 磁盘已删除提示卡片及其按钮的声明式命中表；未显示时为空。
+    pub(crate) deleted_card: plinth_cpui::HitMap<DeletedHit>,
+    /// 侧栏标题行（项目名按钮、文件树工具栏与折叠「⋯」按钮）的命中表。
+    pub(crate) sidebar_header: plinth_cpui::HitMap<SidebarHeaderHit>,
     /// 差异标签中的可点击区域（标题栏按钮、折叠的行），绘制时更新。
-    pub(crate) diff: Vec<(Rect, DiffTarget)>,
-    /// 状态栏可点击项的区域。
-    pub(crate) status: Vec<(Rect, StatusItem)>,
-    /// 悬浮胶囊状态栏的外框矩形，用于悬停高亮与拦截穿透点击。
-    pub(crate) status_capsules: Vec<Rect>,
+    pub(crate) diff: plinth_cpui::HitMap<DiffTarget>,
+    /// 状态栏可点击项与悬浮胶囊底板的命中表。
+    pub(crate) status: plinth_cpui::HitMap<StatusHit>,
     /// 状态栏路径中各段的可点击区域，以及段序号。
-    pub(crate) crumbs: Vec<(Rect, usize)>,
-    pub(crate) workspace_history: [Rect; 2],
-    /// 文件树工具栏各按钮的位置，绘制时填入，点击时使用。
-    pub(crate) tree_tools: Vec<(Rect, TreeTool)>,
-    /// 工具栏收起后「⋯」按钮的位置；所有按钮都放得下时为 `None`。
-    pub(crate) tree_more: Option<Rect>,
+    pub(crate) crumbs: plinth_cpui::HitMap<usize>,
+    /// 顶栏声明式控件的命中表。
+    pub(crate) top_bar: plinth_cpui::HitMap<TopBarHit>,
+    /// 表单对话框标题栏关闭按钮与底部按钮组的声明式命中表。
+    pub(crate) dialog_parts: plinth_cpui::HitMap<crate::layout::DialogPart>,
     /// 合并显示的目录在屏幕上的横向范围，绘制时测量。
     ///
     /// 各项依次为所在行的下标、左右边界（逻辑像素）和目录路径。
     pub(crate) tree_segments: Vec<(usize, f32, f32, PathBuf)>,
     /// Quick action buttons (`+` / `…`) rendered on hovered directory rows.
-    pub(crate) tree_row_actions: Vec<(Rect, usize, TreeRowAction)>,
-    pub(crate) cloud_badges: Vec<(Rect, workspace::cloud::CloudStatus)>,
+    pub(crate) tree_row_actions: plinth_cpui::HitMap<(usize, TreeRowAction)>,
+    pub(crate) cloud_badges: plinth_cpui::HitMap<workspace::cloud::CloudStatus>,
     /// 选择面板本帧绘制的按钮区域，点击和悬停据此判定目标。
-    pub(crate) picker_parts: Vec<(Rect, PickerPart)>,
+    pub(crate) picker_parts: plinth_cpui::HitMap<PickerPart>,
     /// 各标签的位置，按绘制顺序排列。
     pub(crate) tabs: Vec<TabHit>,
     /// 绘制时记下的可点击位置。
-    pub(crate) outline: Vec<(Rect, OutlineTarget)>,
+    pub(crate) outline: plinth_cpui::HitMap<OutlineTarget>,
     /// 标签栏上各个按钮的位置，绘制时记下。
-    pub(crate) terminal: Vec<(Rect, crate::app::terminal::HeaderHit)>,
-    /// 提示条的位置，绘制时记录；提示条浮在编辑区上方，点击、悬停和右键都不穿透到下方的文字。
-    pub(crate) notice_card: Option<Rect>,
-    /// 提示条上按钮的位置，绘制时记录。
-    pub(crate) notice_button: Option<Rect>,
+    pub(crate) terminal: plinth_cpui::HitMap<crate::app::terminal::HeaderHit>,
+    /// 右上角提示条卡片与按钮的声明式命中表。
+    pub(crate) notice: plinth_cpui::HitMap<NoticeHit>,
     /// 生成本帧命中区的 Markdown 快照。后台解析可以先于下一帧完成。
     pub(crate) markdown_version: Option<preview::markdown::MarkdownVersion>,
     /// 预览内的结构化控件，键为链接下标。
@@ -108,34 +171,46 @@ pub struct Hits {
     pub(crate) markdown_table_bar: Option<crate::app::preview::markdown::TableBar>,
     /// 上一帧绘制的可编辑表格命中区。
     pub(crate) markdown_tables: Vec<TableHit>,
-    /// 上一帧绘制的格式工具栏；没有显示时为 `None`。
-    pub(crate) selection_card: Option<Rect>,
-    /// 上一帧绘制的格式工具栏中各按钮的位置。
-    pub(crate) selection_tools: Vec<(Rect, crate::app::preview::markdown::toolbar::Tool)>,
+    /// 上一帧绘制的格式工具栏卡片与各按钮的命中表；未显示时为空。
+    pub(crate) selection_bar: plinth_cpui::HitMap<SelectionBarHit>,
     /// 上一帧绘制的链接地址补全列表的卡片；没有画出列表时为 `None`。
     pub(crate) suggest_token: Option<(
         plinth_richtext::overlay::OverlayEpoch,
         plinth_richtext::overlay::TriggerId,
     )>,
-    pub(crate) suggest_card: Option<Rect>,
-    /// 上一帧绘制的链接地址补全列表的各行：位置和行号。
-    pub(crate) suggest: Vec<(Rect, usize)>,
+    /// 上一帧绘制的链接地址补全列表的卡片与各建议行。
+    pub(crate) suggest: plinth_cpui::HitMap<SuggestHit>,
     /// PDF 预览缩略图栏中各页的位置，以及点击后正文滚动到的位置（逻辑像素）。
-    pub(crate) pdf_thumbs: Vec<(Rect, f32)>,
+    pub(crate) pdf_thumbs: plinth_cpui::HitMap<f32>,
     /// PDF 预览右下角工具栏上各按钮的位置。
-    pub(crate) pdf_tools: Vec<(Rect, crate::app::preview::pdf::PdfTool)>,
-    /// 当前帧绘制出的「安装方法…」链接的位置，以及链接所属的设置项。
-    ///
-    /// 文字宽度要到绘制时才知道，悬停和点击使用这里记录的位置。
-    pub(crate) install_links: Vec<(crate::layout::Setting, Rect)>,
+    pub(crate) pdf_tools: plinth_cpui::HitMap<crate::app::preview::pdf::PdfTool>,
     /// 当前帧「快捷键」页中绘制出的按钮、链接和键帽上的 ×；位置随文字宽度而定，悬停和点击用
     /// 这里的。
-    pub(crate) keys_parts: Vec<(Rect, crate::layout::SettingsPart)>,
+    pub(crate) keys_parts: plinth_cpui::HitMap<crate::layout::SettingsPart>,
     /// 当前帧「扩展 (Beta)」卡片页中绘制出的按钮与开关；悬停和点击用这里的。
-    pub(crate) extensions_parts: Vec<(Rect, crate::layout::SettingsPart)>,
+    pub(crate) extensions_parts: plinth_cpui::HitMap<crate::layout::SettingsPart>,
+    /// Current-frame interactive parts recorded by declarative settings views and widgets.
+    pub(crate) settings_parts: plinth_cpui::HitMap<crate::layout::SettingsPart>,
 }
 
 impl Hits {
+    pub(crate) fn suggest_card(&self) -> Option<Rect> {
+        self.suggest.rect_of(&SuggestHit::Card)
+    }
+
+    pub(crate) fn project_rect(&self) -> Rect {
+        self.sidebar_header
+            .rect_of(&SidebarHeaderHit::Project)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn tree_tool_count(&self) -> usize {
+        self.sidebar_header
+            .entries()
+            .filter(|(_, hit)| matches!(hit, SidebarHeaderHit::Tool(_)))
+            .count()
+    }
+
     pub(crate) fn push_control(
         &mut self,
         rect: Rect,
@@ -175,14 +250,12 @@ impl Hits {
             long_lines,
             conflict_card,
             deleted_card,
-            project,
+            sidebar_header,
             diff,
             status,
-            status_capsules,
             crumbs,
-            workspace_history,
-            tree_tools,
-            tree_more,
+            top_bar,
+            dialog_parts,
             tree_segments,
             tree_row_actions,
             cloud_badges,
@@ -190,8 +263,7 @@ impl Hits {
             tabs,
             outline,
             terminal,
-            notice_card,
-            notice_button,
+            notice,
             markdown_version,
             markdown_links,
             markdown_direct_links,
@@ -209,36 +281,30 @@ impl Hits {
             markdown_expand,
             markdown_table_bar,
             markdown_tables,
-            suggest_card,
             suggest_token,
             suggest,
-            selection_card,
-            selection_tools,
+            selection_bar,
             pdf_thumbs,
             pdf_tools,
-            install_links,
             keys_parts,
             extensions_parts,
+            settings_parts,
         } = self;
         start.clear();
-        status_capsules.clear();
-        *suggest_card = None;
         *suggest_token = None;
-        *selection_card = None;
-        selection_tools.clear();
+        selection_bar.clear();
         suggest.clear();
         placeholder.clear();
         folded.clear();
         long_lines.clear();
-        *conflict_card = None;
-        *deleted_card = None;
-        *project = Rect::default();
+        conflict_card.clear();
+        deleted_card.clear();
+        sidebar_header.clear();
         diff.clear();
         status.clear();
         crumbs.clear();
-        *workspace_history = Default::default();
-        tree_tools.clear();
-        *tree_more = None;
+        top_bar.clear();
+        dialog_parts.clear();
         tree_segments.clear();
         tree_row_actions.clear();
         cloud_badges.clear();
@@ -246,8 +312,7 @@ impl Hits {
         tabs.clear();
         outline.clear();
         terminal.clear();
-        *notice_card = None;
-        *notice_button = None;
+        notice.clear();
         *markdown_version = None;
         markdown_links.clear();
         markdown_direct_links.clear();
@@ -267,9 +332,9 @@ impl Hits {
         markdown_tables.clear();
         pdf_thumbs.clear();
         pdf_tools.clear();
-        install_links.clear();
         keys_parts.clear();
         extensions_parts.clear();
+        settings_parts.clear();
     }
 }
 

@@ -58,7 +58,10 @@ pub(super) fn detect_object_table(items: &[YamlNode]) -> Option<Vec<String>> {
 
 impl Cx<'_, '_> {
     /// Render a homogeneous array of scalar-valued objects as a soft borderless mini table.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(super) fn draw_object_table(
         &mut self,
         rows_data: &[YamlNode],

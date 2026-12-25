@@ -12,6 +12,7 @@ LIBS = {
         mod app { mod snapshot { mod preview {
             mod interleaving {
                 #[test] fn edit() { std::fs::File::create_new("ran-edit").unwrap(); }
+                #[test] fn cross_container_replace_paste() {}
             }
             mod line_boundaries {
                 #[test] fn hard_break() { std::fs::File::create_new("ran-boundary").unwrap(); }
@@ -25,7 +26,6 @@ LIBS = {
                 }
             }
             mod source_drawer { #[test] fn open() {} }
-            mod combination_matrix { #[test] fn paste() {} }
             #[test] fn invariant_16_undo() {}
             #[test] fn unrelated() { panic!("outside the quick check"); }
         }}}
