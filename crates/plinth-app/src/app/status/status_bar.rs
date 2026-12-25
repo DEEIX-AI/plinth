@@ -51,6 +51,8 @@ pub enum StatusItem {
     TypewriterMode,
     /// 文字方向选择器（`Auto / LTR / RTL`）。
     TextDirection,
+    /// 终端未读输出提示：面板收起且有命令结束或失败时显示，点击打开终端。
+    Terminal,
 }
 
 /// 返回状态栏上显示的缩进文案，例如「空格: 4」「制表符长度: 4」。
@@ -97,6 +99,10 @@ impl App {
         }
         if item == StatusItem::TypewriterMode {
             self.settings_toggle(crate::layout::Setting::MarkdownTypewriter);
+            return;
+        }
+        if item == StatusItem::Terminal {
+            self.click_terminal_button();
             return;
         }
         let Some(rect) = self
@@ -170,7 +176,8 @@ impl App {
                 | StatusItem::SpellCheck
                 | StatusItem::FocusMode
                 | StatusItem::TypewriterMode
-                | StatusItem::TextDirection,
+                | StatusItem::TextDirection
+                | StatusItem::Terminal,
                 _,
             ) => return,
         };

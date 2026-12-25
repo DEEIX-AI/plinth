@@ -211,7 +211,6 @@ impl App {
         self.place_terminal();
         self.place_window_controls();
         self.place_right_sidebar_button();
-        self.place_terminal_button();
         self.place_panes();
         self.place_editor_parts();
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
@@ -504,15 +503,14 @@ impl App {
             }
             return;
         }
-        let right = if l.terminal_button.w > 0.0 && l.terminal_button.x < l.top_bar.right() {
-            l.terminal_button.x - BUTTON_GAP
-        } else if l.right_sidebar_button.w > 0.0 && l.right_sidebar_button.x < l.top_bar.right() {
-            l.right_sidebar_button.x - BUTTON_GAP
-        } else if l.controls.w > 0.0 && l.controls.x < l.top_bar.right() {
-            l.controls.x - 12.0
-        } else {
-            l.top_bar.right() - 8.0
-        };
+        let right =
+            if l.right_sidebar_button.w > 0.0 && l.right_sidebar_button.x < l.top_bar.right() {
+                l.right_sidebar_button.x - BUTTON_GAP
+            } else if l.controls.w > 0.0 && l.controls.x < l.top_bar.right() {
+                l.controls.x - 12.0
+            } else {
+                l.top_bar.right() - 8.0
+            };
         if right - l.tabs.x >= actions_w + BUTTON {
             let x = right - actions_w;
             let y = l.top_bar.y + (l.top_bar.h - DOC_ACTIONS_H) / 2.0;
@@ -523,45 +521,58 @@ impl App {
         }
     }
 
-    /// 在顶栏右上角固定放置右侧边栏开关按钮（位于窗口控制按钮左侧）。
+    /// 在顶栏右上角放置右侧边栏开关按钮，并在侧栏展开/收起时在卡片顶栏与外层顶栏间平滑插值。
     fn place_right_sidebar_button(&mut self) {
         let show = self.right_sidebar_button_shown();
+        let writing = self.writing_workspace();
+        let tabbed = self.tab_strip_shown();
+        let right_shown = self.right_sidebar_shown().clamp(0.0, 1.0);
         let l = &mut self.layout;
         l.right_sidebar_button = Rect::default();
         if !show || l.window.w < BUTTON * 3.0 {
             return;
         }
-        let right_anchor = if l.controls.w > 0.0 {
-            l.controls.x - BUTTON_GAP
+        let ctrl_gap = if writing { 12.0 } else { TAB_GAP };
+        let in_card = l.card.w > 0.0 && l.top_bar.y >= l.card.y;
+        let closed_y = if l.controls.w > 0.0 {
+            l.controls.y
+        } else if l.top_bar.h > 0.0 {
+            l.top_bar.y + (l.top_bar.h - BUTTON) / 2.0
+        } else {
+            ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0
+        };
+        let closed_right = if l.controls.w > 0.0 {
+            l.controls.x - ctrl_gap
+        } else if in_card {
+            let inset = if tabbed { 6.0 } else { 8.0 };
+            l.top_bar.right() - inset
+        } else if l.top_bar.w > 0.0 && l.top_bar.right() < l.window.right() - 0.5 {
+            l.top_bar.right()
+        } else if l.top_bar.w > 0.0 {
+            l.top_bar.right() - 8.0
         } else {
             l.window.right() - 8.0
         };
-        let x = right_anchor - BUTTON;
-        let y = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
+        let closed_x = closed_right - BUTTON;
+
+        let open_y = if l.controls.w > 0.0 {
+            l.controls.y
+        } else {
+            ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0
+        };
+        let open_right = if l.controls.w > 0.0 {
+            l.controls.x - ctrl_gap
+        } else {
+            l.window.right() - 10.0
+        };
+        let open_x = open_right - BUTTON;
+
+        let x = (closed_x + (open_x - closed_x) * right_shown).round();
+        let y = (closed_y + (open_y - closed_y) * right_shown).round();
         l.right_sidebar_button = Rect::new(x, y, BUTTON, BUTTON);
-        if l.tabs.right() > x - TAB_GAP {
+        if x < l.top_bar.right() && l.tabs.right() > x - TAB_GAP {
             l.tabs.w = (x - TAB_GAP - l.tabs.x).max(0.0);
         }
-    }
-
-    /// 终端模块启用时，在顶栏右端留出终端面板开关按钮，标签栏让出这一块。
-    fn place_terminal_button(&mut self) {
-        let enabled = self.terminal_enabled();
-        let share =
-            self.motion.module_fx.terminal.share(enabled) * self.terminal_button_hover_share();
-        let l = &mut self.layout;
-        l.terminal_button = Rect::default();
-        if share <= 0.0 || l.tabs.w < BUTTON * 2.0 {
-            return;
-        }
-        let (tabs, w) = (l.tabs, BUTTON * share);
-        l.terminal_button = Rect::new(
-            tabs.right() - w,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
-            w,
-            BUTTON,
-        );
-        l.tabs.w = (l.tabs.w - (BUTTON + TAB_GAP) * share).max(0.0);
     }
 
     /// 当前文件能切换预览时，在标签栏右端留出「源代码 / 分栏 / 预览」三个按钮，标签栏

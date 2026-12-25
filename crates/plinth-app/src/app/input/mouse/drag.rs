@@ -80,7 +80,6 @@ impl App {
         self.pointer.modality = crate::ui::InputModality::Mouse;
         let prev_top = self.pointer.mouse.1 <= TOP_BAR_END + 12.0;
         let prev_header_tools = self.closed_header_tools_present();
-        let prev_terminal_hover = self.terminal_button_present();
         self.pointer.mouse = (x, y);
         if self.markdown_layout_guides()
             && (self.preview.markdown.area.contains(x, y)
@@ -91,8 +90,7 @@ impl App {
         if self.markdown_focus() && (y <= TOP_BAR_END + 12.0) != prev_top {
             self.request_redraw();
         }
-        let header_changed = self.closed_header_tools_present() != prev_header_tools
-            || self.terminal_button_present() != prev_terminal_hover;
+        let header_changed = self.closed_header_tools_present() != prev_header_tools;
         if header_changed {
             self.track_modules();
             self.pointer.header_hit = None;

@@ -428,7 +428,6 @@ impl App {
             Target::TabList => self.open_tab_list_menu(),
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::Browser => self.open_in_browser(),
-            Target::TerminalButton => self.click_terminal_button(),
             Target::DocAction(button) => self.click_doc_action(button),
             Target::MarkdownLink(link) if self.start_table_handle_drag(link, (x, y)) => {}
             Target::MarkdownLink(link) if self.markdown_link_is_control(link) => {

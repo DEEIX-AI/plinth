@@ -58,8 +58,6 @@ impl RightPanelId {
 pub enum RightSidebarHit {
     /// 顶部面板标签页切换。
     Tab(RightPanelId),
-    /// 关闭右侧边栏按钮。
-    Close,
     /// 复制当前文档路径。
     CopyPath,
     /// 在系统文件管理器中显示当前文档。
@@ -315,13 +313,6 @@ impl App {
     pub(in crate::app) fn click_right_sidebar(&mut self, hit: RightSidebarHit) {
         match hit {
             RightSidebarHit::Tab(panel) => self.select_right_panel(panel),
-            RightSidebarHit::Close => {
-                if self.panels.right_sidebar.peek {
-                    self.close_right_sidebar_sheet();
-                } else {
-                    self.set_right_sidebar(false);
-                }
-            }
             RightSidebarHit::CopyPath => {
                 if let Some(path) = self
                     .editor

@@ -15,8 +15,7 @@ impl App {
         }
         let fx = &self.motion.module_fx;
         let left = fx.closed_header_tools.moving();
-        let right = fx.terminal_hover.moving();
-        if !(left || right)
+        if !left
             || self.has_active_drag()
             || self.settings.open
             || self.overlays.form_dialog.is_some()
@@ -27,20 +26,7 @@ impl App {
         }
         let action = match self.hover_at(x, y) {
             Hover::Chrome(ChromeHover::NewTab) => Some(HeaderAction::NewTab),
-            Hover::Chrome(ChromeHover::TabList) if right => Some(HeaderAction::TabList),
-            Hover::Chrome(ChromeHover::Preview(mode)) if right => self
-                .editor
-                .active()
-                .map(|doc| HeaderAction::Preview(doc.id, mode)),
-            Hover::Chrome(ChromeHover::DocAction(button)) if right => self
-                .editor
-                .active()
-                .map(|doc| HeaderAction::DocAction(doc.id, button)),
-            Hover::Chrome(ChromeHover::Browser) if right => self
-                .editor
-                .active()
-                .map(|doc| HeaderAction::Browser(doc.id)),
-            Hover::Chrome(ChromeHover::Tab(i, close)) if left => {
+            Hover::Chrome(ChromeHover::Tab(i, close)) => {
                 self.editor.documents.get(i).map(|doc| HeaderAction::Tab {
                     index: i,
                     id: doc.id,
@@ -245,10 +231,6 @@ impl App {
         {
             return match action {
                 HeaderAction::NewTab => Target::NewTab,
-                HeaderAction::TabList => Target::TabList,
-                HeaderAction::Preview(_, mode) => Target::Preview(mode),
-                HeaderAction::Browser(_) => Target::Browser,
-                HeaderAction::DocAction(_, button) => Target::DocAction(button),
                 HeaderAction::Tab { index, close, .. } => Target::Tab(index, close),
             };
         }
@@ -278,10 +260,6 @@ impl App {
         // 切换到非网页文件后，按钮收起的动画过程中不响应点击。
         if l.browser.contains(x, y) && self.browser_page().is_some() {
             return Target::Browser;
-        }
-        // 关闭终端模块后，按钮收起的动画过程中不响应点击。
-        if l.terminal_button.contains(x, y) && self.terminal_enabled() {
-            return Target::TerminalButton;
         }
         if l.doc_actions.contains(x, y) {
             if let Some((_, button)) = self
@@ -744,8 +722,6 @@ pub(super) enum Target {
     Preview(plinth_editor::PreviewMode),
     /// 标签栏右端「在浏览器中打开」。
     Browser,
-    /// 顶栏右端的终端面板开关按钮。
-    TerminalButton,
     /// 文档操作按钮（`⋯`）。
     DocAction(crate::app::workspace::doc_chrome::DocActionButton),
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。

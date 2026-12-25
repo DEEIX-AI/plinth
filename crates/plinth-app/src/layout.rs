@@ -72,8 +72,6 @@ pub struct Layout {
     /// 顶栏右端的窗口按钮（最小化、最大化、关闭），由应用绘制标题栏时才有，否则为空矩形；由
     /// `App::relayout` 放置。
     pub controls: Rect,
-    /// 顶栏右端的终端面板开关按钮（终端模块启用时显示）；由 `App::relayout` 放置。
-    pub terminal_button: Rect,
     /// 顶栏右端的浮动文档操作胶囊（`ⓘ` · `⋯`）；在写作双行顶栏中放入 `view_header`。
     pub doc_actions: Rect,
     /// 编辑区上方的二级导航条（前进/后退 + 相对路径面包屑 + 右上角操作）；仅写作工作区启用。
@@ -282,7 +280,6 @@ impl Layout {
             sidebar_button,
             top_bar,
             controls: Rect::default(),
-            terminal_button: Rect::default(),
             doc_actions: Rect::default(),
             view_header: Rect::default(),
             tabs,

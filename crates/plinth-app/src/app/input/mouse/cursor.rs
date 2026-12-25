@@ -74,7 +74,6 @@ impl App {
             Target::TabList => Hover::Chrome(ChromeHover::TabList),
             Target::Preview(mode) => Hover::Chrome(ChromeHover::Preview(mode)),
             Target::Browser => Hover::Chrome(ChromeHover::Browser),
-            Target::TerminalButton => Hover::Chrome(ChromeHover::TerminalButton),
             Target::DocAction(button) => Hover::Chrome(ChromeHover::DocAction(button)),
             Target::MarkdownLink(link) => Hover::Markdown(MarkdownHover::Link(link)),
             Target::Suggest(row) => Hover::Markdown(MarkdownHover::Suggest(row)),

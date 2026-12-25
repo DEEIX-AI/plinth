@@ -73,7 +73,7 @@ use workspace::sidebar::{
     draw_app_menu_button, draw_sidebar, draw_sidebar_button, draw_tree_overflow,
     draw_tree_overflow_closing, tree_overflow,
 };
-use workspace::top_bar::{draw_terminal_button, draw_top_bar, draw_window_controls};
+use workspace::top_bar::{draw_top_bar, draw_window_controls};
 
 fn tab_strip_shown(app: &App) -> bool {
     app.tab_strip_shown()
@@ -383,7 +383,6 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 拆分后最后画前台窗格：浮层和各区域记下的位置都是它的。
     app.draw_panes(|app, front| draw_pane(app, frame, front));
     draw_pane_dividers(app, frame);
-    draw_terminal_button(app, frame);
     let actions_in_view_header =
         app.layout.view_header.h > 0.0 && app.layout.doc_actions.y >= app.layout.view_header.y;
     if app.layout.doc_actions.w > 0.0 && !actions_in_view_header {

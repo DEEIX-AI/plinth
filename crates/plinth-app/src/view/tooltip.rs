@@ -113,9 +113,6 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                     crate::app::workspace::right_sidebar::RightSidebarHit::Tab(panel) => {
                         panel.label().to_owned()
                     }
-                    crate::app::workspace::right_sidebar::RightSidebarHit::Close => {
-                        t!("workspace-tip-right-sidebar-hide").to_owned()
-                    }
                     crate::app::workspace::right_sidebar::RightSidebarHit::CopyPath => {
                         t!("cmd-copy-path").to_owned()
                     }
@@ -138,14 +135,6 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
             ),
             Hover::Chrome(ChromeHover::Browser) => {
                 (app.layout.browser, t!("preview-browser-open").to_owned())
-            }
-            Hover::Chrome(ChromeHover::TerminalButton) => {
-                let label = if app.terminal.open {
-                    t!("workspace-tip-terminal-hide")
-                } else {
-                    t!("workspace-tip-terminal-show")
-                };
-                (app.layout.terminal_button, label.to_owned())
             }
             Hover::Chrome(ChromeHover::Preview(mode)) => {
                 use plinth_editor::PreviewMode::*;
@@ -616,6 +605,11 @@ fn status_tooltip(app: &App, item: crate::app::StatusItem) -> Option<(Rect, Stri
         StatusItem::FocusMode => t!("workspace-status-focus-tip").to_owned(),
         StatusItem::TypewriterMode => t!("workspace-status-typewriter-tip").to_owned(),
         StatusItem::TextDirection => t!("workspace-status-text-direction-tip").to_owned(),
+        StatusItem::Terminal => match app.terminal_unseen_state() {
+            Some(true) => t!("workspace-status-terminal-failed-tip").to_owned(),
+            Some(false) => t!("workspace-status-terminal-finished-tip").to_owned(),
+            None => t!("workspace-tip-terminal-show").to_owned(),
+        },
         _ => return None,
     };
     Some((rect, text))

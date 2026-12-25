@@ -35,7 +35,6 @@ pub enum ChromeHover {
     TabList,
     Preview(plinth_editor::PreviewMode),
     Browser,
-    TerminalButton,
     DocAction(workspace::doc_chrome::DocActionButton),
     NoticeButton,
     ConflictButton(ConflictAction),
@@ -136,7 +135,6 @@ impl ChromeHover {
                 | Self::NewTab
                 | Self::Preview(_)
                 | Self::Browser
-                | Self::TerminalButton
                 | Self::DocAction(_)
         )
     }
@@ -247,7 +245,8 @@ impl StatusHover {
                     | StatusItem::Update
                     | StatusItem::Words
                     | StatusItem::Zoom
-                    | StatusItem::Backlinks,
+                    | StatusItem::Backlinks
+                    | StatusItem::Terminal,
             )
         )
     }

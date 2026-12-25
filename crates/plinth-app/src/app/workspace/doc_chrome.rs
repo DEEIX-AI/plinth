@@ -165,6 +165,12 @@ impl App {
             ),
             MenuEntry::Item(MenuCommand::DesktopAction(Action::ToggleStatusBar), true),
         ]);
+        if self.terminal_enabled() {
+            items.push(MenuEntry::Item(
+                MenuCommand::DesktopAction(Action::ToggleTerminalPanel),
+                true,
+            ));
+        }
         if self.note_properties_available() {
             let mut prop_entries = self.property_menu(None);
             prop_entries.push(MenuEntry::Separator);

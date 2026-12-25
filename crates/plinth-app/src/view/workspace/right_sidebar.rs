@@ -50,7 +50,7 @@ pub(in crate::view) fn draw_right_sidebar_button(app: &App, frame: &mut Frame<'_
     icons::right_sidebar(frame, center(button), open || sheet_open, color, button);
 }
 
-/// 绘制右侧边栏外壳（顶栏面板切换 + 关闭按钮）及当前激活的面板内容。
+/// 绘制右侧边栏外壳（顶栏面板切换）及当前激活的面板内容。
 pub(in crate::view) fn draw_right_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     let sidebar = app.layout.right_sidebar;
     let header = app.layout.right_sidebar_header;
@@ -74,7 +74,7 @@ pub(in crate::view) fn draw_right_sidebar(app: &mut App, frame: &mut Frame<'_>) 
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     let mut all_hits = HitMap::new();
 
-    // 顶栏（面板标签 + 关闭按钮）
+    // 顶栏（面板标签）
     if header.w > 0.0 && header.h > 0.0 {
         let header_input = app.shell_ui_input_in(header);
         let header_node = build_header_node(app, &p);
@@ -161,18 +161,6 @@ fn build_header_node<'a>(app: &'a App, p: &'a Palette) -> Node<'a, RightSidebarH
         }
     }
 
-    let close_btn = custom_tinted(
-        (BUTTON_SMALL, BUTTON_SMALL),
-        p.text_muted,
-        |f, r, c, color| {
-            icons::close(f, center(r), 8.5, color, c);
-        },
-    )
-    .rounded(p.control_radius)
-    .flex_shrink(0.0)
-    .hit(RightSidebarHit::Close)
-    .hover(move |s| s.colors(hover));
-
     hstack()
         .w_full()
         .h_full()
@@ -180,7 +168,6 @@ fn build_header_node<'a>(app: &'a App, p: &'a Palette) -> Node<'a, RightSidebarH
         .gap(6.0)
         .items_center()
         .child(left)
-        .child(close_btn)
 }
 
 fn draw_info_panel(
