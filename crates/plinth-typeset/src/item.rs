@@ -160,3 +160,147 @@ pub enum Item {
         color: Color,
     },
 }
+
+impl Item {
+    /// Scales an item's coordinates, geometry, and text size uniformly from the origin by `factor`.
+    pub fn scaled(&self, factor: f32) -> Item {
+        let sr = |r: Rect| Rect::new(r.x * factor, r.y * factor, r.w * factor, r.h * factor);
+        match self {
+            Item::Text {
+                x,
+                baseline,
+                text,
+                font,
+                faux,
+                size,
+                color,
+                span,
+            } => Item::Text {
+                x: x * factor,
+                baseline: baseline * factor,
+                text: Arc::clone(text),
+                font: *font,
+                faux: *faux,
+                size: size * factor,
+                color: *color,
+                span: span.as_ref().map(|s| s.scaled(factor)),
+            },
+            Item::Fill {
+                rect,
+                color,
+                radius,
+            } => Item::Fill {
+                rect: sr(*rect),
+                color: *color,
+                radius: radius * factor,
+            },
+            Item::Corners { rect, color, radii } => Item::Corners {
+                rect: sr(*rect),
+                color: *color,
+                radii: radii.map(|r| r * factor),
+            },
+            Item::Image {
+                rect,
+                path,
+                at,
+                source_len,
+            } => Item::Image {
+                rect: sr(*rect),
+                path: path.clone(),
+                at: *at,
+                source_len: *source_len,
+            },
+            Item::RemoteImage { rect, state, alt } => Item::RemoteImage {
+                rect: sr(*rect),
+                state: state.clone(),
+                alt: Arc::clone(alt),
+            },
+            Item::Control { rect, handle } => Item::Control {
+                rect: sr(*rect),
+                handle: handle.clone(),
+            },
+            Item::Link {
+                rect,
+                url,
+                underline,
+            } => Item::Link {
+                rect: sr(*rect),
+                url: Arc::clone(url),
+                underline: underline.map(|(r, c)| (sr(r), c)),
+            },
+            Item::Spot { rect, at } => Item::Spot {
+                rect: sr(*rect),
+                at: *at,
+            },
+            Item::Check {
+                rect,
+                checked,
+                source,
+            } => Item::Check {
+                rect: sr(*rect),
+                checked: *checked,
+                source: *source,
+            },
+            Item::Code {
+                rect,
+                text,
+                lang,
+                fence,
+                diagram,
+                editing,
+                label_width,
+                slot_cy,
+            } => Item::Code {
+                rect: sr(*rect),
+                text: Arc::clone(text),
+                lang: Arc::clone(lang),
+                fence: *fence,
+                diagram: *diagram,
+                editing: *editing,
+                label_width: label_width * factor,
+                slot_cy: slot_cy * factor,
+            },
+            Item::Table {
+                rect,
+                align,
+                aligns,
+                cols,
+                rows,
+            } => Item::Table {
+                rect: sr(*rect),
+                align: *align,
+                aligns: Arc::clone(aligns),
+                cols: cols.iter().map(|w| w * factor).collect::<Vec<_>>().into(),
+                rows: rows.iter().map(|h| h * factor).collect::<Vec<_>>().into(),
+            },
+            Item::Path {
+                rect,
+                strokes,
+                width,
+                color,
+            } => Item::Path {
+                rect: sr(*rect),
+                strokes: strokes
+                    .iter()
+                    .map(|&s| scale_stroke(s, factor))
+                    .collect::<Vec<_>>()
+                    .into(),
+                width: (width * factor).max(width.min(1.0)),
+                color: *color,
+            },
+            Item::Polygon {
+                rect,
+                points,
+                color,
+            } => Item::Polygon {
+                rect: sr(*rect),
+                points: points
+                    .iter()
+                    .map(|&(px, py)| (px * factor, py * factor))
+                    .collect::<Vec<_>>()
+                    .into(),
+                color: *color,
+            },
+        }
+    }
+}

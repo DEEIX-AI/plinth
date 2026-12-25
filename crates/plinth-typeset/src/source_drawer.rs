@@ -570,6 +570,7 @@ impl Cx<'_, '_> {
         let saved_text_len = self.text.len();
         let saved_chars = self.chars;
         let saved_targets_len = out.source_targets.len();
+        let saved_scrolls_len = out.scrolls.len();
 
         let reparsed = plinth_markdown::parse_with_options(full, drawer.parse_options);
         let mut preview_top = preview_y;
@@ -621,8 +622,22 @@ impl Cx<'_, '_> {
             };
             if drop_item {
                 out.items.remove(idx);
+                let removed = idx as u32;
+                for scroller in &mut out.scrolls[saved_scrolls_len..] {
+                    if removed < scroller.items.start {
+                        scroller.items.start -= 1;
+                        scroller.items.end -= 1;
+                    } else if removed < scroller.items.end {
+                        scroller.items.end -= 1;
+                    }
+                }
             } else {
                 idx += 1;
+            }
+        }
+        if side_by_side {
+            for scroller in &mut out.scrolls[saved_scrolls_len..] {
+                scroller.clip_to_rect = true;
             }
         }
         // 抽屉打开时，光标/复制/查找文本以抽屉源码为准，避免与预览区重复拼接。

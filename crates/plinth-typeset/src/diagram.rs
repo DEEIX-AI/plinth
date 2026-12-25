@@ -47,6 +47,8 @@ const EDGE_THICK: f32 = 2.5;
 
 /// 高于上限（`Cx::tall`）的图字号缩小的下限，为默认字号的比例。
 const TALL_MIN_SCALE: f32 = 0.6;
+/// 横向流程图（`LR`/`RL`）缩放至低于该比例时，优先尝试切换为纵向（`TB`）排布以保持可读字号。
+const LR_READABLE_SCALE: f32 = 0.80;
 /// 收起的图底部渐隐的高度（逻辑像素）。
 const FADE: f32 = 48.0;
 /// 渐隐的层数。
@@ -214,6 +216,34 @@ fn tall_id(source: &str) -> u64 {
     super::memo::key(|h| ("mermaid-tall", source).hash(h))
 }
 
+/// 为过宽的横向流程图生成纵向（`TB`）候选：先只改顶层方向，若存在横向子图再把子图也转为纵向。
+fn vertical_flow_candidates(flow: &Flow) -> Vec<Flow> {
+    let mut out = Vec::new();
+    let top_horizontal = matches!(flow.dir, Dir::Right | Dir::Left);
+    if top_horizontal {
+        let mut top = flow.clone();
+        top.dir = Dir::Down;
+        out.push(top);
+    }
+    if flow
+        .groups
+        .iter()
+        .any(|g| matches!(g.dir, Some(Dir::Right | Dir::Left)))
+    {
+        let mut all = flow.clone();
+        if top_horizontal {
+            all.dir = Dir::Down;
+        }
+        for group in &mut all.groups {
+            if matches!(group.dir, Some(Dir::Right | Dir::Left)) {
+                group.dir = Some(Dir::Down);
+            }
+        }
+        out.push(all);
+    }
+    out
+}
+
 impl Cx<'_, '_> {
     /// 排一张 mermaid 图，左上角在 `(x, y)`、最宽 `width`（逻辑像素），水平居中。
     ///
@@ -236,42 +266,68 @@ impl Cx<'_, '_> {
         let look = self.look(env);
         let (text_len, chars) = (self.text.len(), self.chars);
         let first_item = out.items.len();
-        let mut size = self.base * self.style.mermaid.font_scale;
-        let floor = size * TALL_MIN_SCALE;
-        let mut wrap = 1.0;
+        let mut active_diagram = diagram;
+        let initial_size = self.base * self.style.mermaid.font_scale;
+        let floor = initial_size * TALL_MIN_SCALE;
+        let width_floor = if self.horizontal_scroll { floor } else { 0.0 };
         let mut items = Vec::new();
         // 图宽于可用宽度时，先按 `NARROW_WRAP` 折窄文字重排，仍然过宽再按超出的比例缩小字号
         // 重排，使整张图无需横向滚动即可完整显示。文字折行不随字号严格按比例变化，一次缩小后
         // 可能仍然过宽。宽度按实际绘制范围计算：子图、连线避让处可能使图左侧留有空白，放置时
         // 去掉这段空白。
-        let mut bounds = (0.0, 0.0);
-        let mut h = 0.0;
-        // 最多折窄 1 次、缩小字号 5 次：通常 1 至 2 次即可放下；5 次后仍然过宽时不再缩小，超出的
-        // 部分按原样绘制，避免字号缩小到无法辨认。
-        for _ in 0..6 {
-            items.clear();
+        let (mut bounds, mut h, mut size, mut wrap) = self.fit_diagram_width(
+            &active_diagram,
+            initial_size,
+            width,
+            width_floor,
+            look,
+            (text_len, chars),
+            &mut items,
+        );
+        let mut w = bounds.1 - bounds.0;
+        let mut best_tail = self.text[text_len..].to_owned();
+        let mut best_chars = self.chars;
+        // 横向流程图（LR / RL）即使折窄缩字后仍溢出或字号过小时，自动尝试纵向（TB）候选布局；
+        // 只有能消除溢出或在均能放下时带来明显更大字号才切换。
+        if let Diagram::Flow(flow) = &active_diagram
+            && (w > width + 0.5 || size < initial_size * LR_READABLE_SCALE)
+        {
+            let candidates = vertical_flow_candidates(flow);
+            let mut cand_items = Vec::new();
+            for cand in candidates {
+                let cand_diagram = Diagram::Flow(cand);
+                let (c_bounds, c_h, c_size, c_wrap) = self.fit_diagram_width(
+                    &cand_diagram,
+                    initial_size,
+                    width,
+                    width_floor,
+                    look,
+                    (text_len, chars),
+                    &mut cand_items,
+                );
+                let c_w = c_bounds.1 - c_bounds.0;
+                let best_over = (w - width).max(0.0);
+                let cand_over = (c_w - width).max(0.0);
+                let better =
+                    cand_over + 0.5 < best_over || (cand_over <= 0.5 && c_size > size + 0.25);
+                if better {
+                    active_diagram = cand_diagram;
+                    std::mem::swap(&mut items, &mut cand_items);
+                    bounds = c_bounds;
+                    h = c_h;
+                    size = c_size;
+                    wrap = c_wrap;
+                    w = c_w;
+                    best_tail = self.text[text_len..].to_owned();
+                    best_chars = self.chars;
+                    if cand_over <= 0.5 && c_size >= initial_size * LR_READABLE_SCALE {
+                        break;
+                    }
+                }
+            }
             self.text.truncate(text_len);
-            self.chars = chars;
-            (bounds, h) = self.diagram_pass(&diagram, size, wrap, look, &mut items);
-            let w = bounds.1 - bounds.0;
-            if w <= width {
-                break;
-            }
-            if wrap > NARROW_WRAP
-                && matches!(
-                    diagram,
-                    Diagram::Flow(_) | Diagram::Context(_) | Diagram::Class(_) | Diagram::Er(_)
-                )
-            {
-                wrap = NARROW_WRAP;
-                continue;
-            }
-            let width_floor = if self.horizontal_scroll { floor } else { 0.0 };
-            let next = (size * width / w * 0.98).max(width_floor);
-            if next >= size {
-                break;
-            }
-            size = next;
+            self.text.push_str(&best_tail);
+            self.chars = best_chars;
         }
         // 缩到下限以内能放下时缩小字号，否则保持字号并收起。
         let id = self.toggle_id(tall_id(source));
@@ -286,7 +342,7 @@ impl Cx<'_, '_> {
             items.clear();
             self.text.truncate(text_len);
             self.chars = chars;
-            (bounds, h) = self.diagram_pass(&diagram, size, wrap, look, &mut items);
+            (bounds, h) = self.diagram_pass(&active_diagram, size, wrap, look, &mut items);
         }
         let clipped = !open && h > tall;
         let toggle = h > tall;
@@ -313,7 +369,7 @@ impl Cx<'_, '_> {
                 items: first_item as u32..out.items.len() as u32,
                 rect: Rect::new(x, y, width, h + v_pad * 2.0),
                 content: w,
-                clip_to_rect: false,
+                clip_to_rect: true,
             });
             h
         } else {
@@ -418,8 +474,9 @@ impl Cx<'_, '_> {
         })
     }
 
-    /// 为全屏查看排版一张图：字号为正文中图的默认字号的 `zoom` 倍，`narrow` 为真时按
-    /// `NARROW_WRAP` 折窄文字，不再缩小字号。
+    /// 为全屏查看排版一张图：先按正文中图的默认字号（`1.0x`）排布，再整体等比缩放到
+    /// `zoom` 倍，确保缩放期间文字断行和节点布局完全稳定。`narrow` 为真时按 `NARROW_WRAP`
+    /// 折窄文字。
     ///
     /// 返回各项（左上角在原点）和宽高（逻辑像素）；无法识别或不支持绘制的图返回 `None`。
     pub fn diagram_alone(
@@ -432,11 +489,65 @@ impl Cx<'_, '_> {
         let diagram = supported(source)?;
         let look = self.look(env);
         let mut items = Vec::new();
-        let size = self.base * self.style.mermaid.font_scale * zoom;
+        let base_size = self.base * self.style.mermaid.font_scale;
         let wrap = if narrow { NARROW_WRAP } else { 1.0 };
-        let ((left, right), h) = self.diagram_pass(&diagram, size, wrap, look, &mut items);
-        let items = items.iter().map(|item| item.moved(-left, 0.0, 0)).collect();
-        Some((items, right - left, h))
+        let ((left, right), h) = self.diagram_pass(&diagram, base_size, wrap, look, &mut items);
+        let scale = (zoom - 1.0).abs() > 1e-6;
+        let items = items
+            .iter()
+            .map(|item| {
+                let moved = item.moved(-left, 0.0, 0);
+                if scale { moved.scaled(zoom) } else { moved }
+            })
+            .collect();
+        Some((items, (right - left) * zoom, h * zoom))
+    }
+
+    /// 最多折窄 1 次、缩小字号 5 次，尝试让图宽不超过 `width`；返回实际绘制边界、高度、
+    /// 最终字号和最终折行比例。
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "internal width-fitting helper keeping diagram() concise"
+    )]
+    fn fit_diagram_width(
+        &mut self,
+        diagram: &Diagram,
+        initial_size: f32,
+        width: f32,
+        width_floor: f32,
+        look: Look,
+        (text_len, chars): (usize, usize),
+        items: &mut Vec<Item>,
+    ) -> ((f32, f32), f32, f32, f32) {
+        let mut size = initial_size;
+        let mut wrap = 1.0;
+        let mut bounds = (0.0, 0.0);
+        let mut h = 0.0;
+        for _ in 0..6 {
+            items.clear();
+            self.text.truncate(text_len);
+            self.chars = chars;
+            (bounds, h) = self.diagram_pass(diagram, size, wrap, look, items);
+            let w = bounds.1 - bounds.0;
+            if w <= width {
+                break;
+            }
+            if wrap > NARROW_WRAP
+                && matches!(
+                    diagram,
+                    Diagram::Flow(_) | Diagram::Context(_) | Diagram::Class(_) | Diagram::Er(_)
+                )
+            {
+                wrap = NARROW_WRAP;
+                continue;
+            }
+            let next = (size * width / w * 0.98).max(width_floor);
+            if next >= size {
+                break;
+            }
+            size = next;
+        }
+        (bounds, h, size, wrap)
     }
 
     /// 按字号 `size`、折行比例 `wrap` 排版一次，各项写入 `items`；返回实际绘制的左右边界和

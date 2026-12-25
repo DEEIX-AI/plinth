@@ -804,6 +804,146 @@ fn mermaid_edges_to_subgraphs_never_produce_duplicate_nodes() {
     );
 }
 
+const SIX_NODE_FONT_FLOW: &str = concat!(
+    "```mermaid\n",
+    "flowchart LR\n",
+    "    A[\"1. 字体文件 (.ttf / .otf / .ttc)\"] --> B[\"2. 找字体 & 读数据 (font.rs / face.rs + skrifa)\"]\n",
+    "    B --> C[\"3. 排字形 & 算间距 (shaper.rs / complex.rs + harfrust)\"]\n",
+    "    C --> D[\"4. 断行 & 排版几何 (plinth-typeset)\"]\n",
+    "    D --> E[\"5. 矢量涂成像素图 (glyphs.rs + zeno / CoreText)\"]\n",
+    "    E --> F[\"6. 叠到屏幕画布 (canvas.rs)\"]\n",
+    "```\n",
+);
+
+#[test]
+fn mermaid_zoom_keeps_text_wrapping_and_relative_layout_invariant() {
+    let raw_src = SIX_NODE_FONT_FLOW
+        .strip_prefix("```mermaid\n")
+        .unwrap()
+        .strip_suffix("```\n")
+        .unwrap();
+    let collect = |zoom: f32| {
+        let mut out = None;
+        draw_typeset(&(), 0., &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+            out = cx.diagram_alone(raw_src, zoom, false, env);
+        });
+        let (items, w, h) = out.unwrap();
+        let lines: Vec<(String, f32, f32, f32)> = items
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Text {
+                    text,
+                    x,
+                    baseline,
+                    size,
+                    ..
+                } => Some((text.to_string(), x / zoom, baseline / zoom, size / zoom)),
+                _ => None,
+            })
+            .collect();
+        (lines, w / zoom, h / zoom)
+    };
+    let (base_lines, base_w, base_h) = collect(1.0);
+    assert!(!base_lines.is_empty());
+    let mut zooms = vec![0.25, 0.5, 0.65, 1.5, 2.0, 3.0, 4.0];
+    for step in 0..=30 {
+        zooms.push(0.70 + step as f32 * 0.02);
+    }
+    for zoom in zooms {
+        let (lines, w, h) = collect(zoom);
+        assert_eq!(lines.len(), base_lines.len(), "zoom={zoom}");
+        assert!((w - base_w).abs() < 0.05, "zoom={zoom}: {w} vs {base_w}");
+        assert!((h - base_h).abs() < 0.05, "zoom={zoom}: {h} vs {base_h}");
+        for (got, exp) in lines.iter().zip(&base_lines) {
+            assert_eq!(got.0, exp.0, "zoom={zoom}");
+            assert!((got.1 - exp.1).abs() < 0.05, "zoom={zoom}: x mismatch");
+            assert!((got.2 - exp.2).abs() < 0.05, "zoom={zoom}: y mismatch");
+            assert!((got.3 - exp.3).abs() < 0.05, "zoom={zoom}: size mismatch");
+        }
+    }
+}
+
+#[test]
+fn wide_lr_flowchart_reflows_vertically_and_overflow_scrollers_clip() {
+    let style = plinth_theme::TypesetStyle::BUILTIN;
+    let initial_size = 16.0 * style.mermaid.font_scale;
+    for width in [720.0, 350.0] {
+        let laid = lay(SIX_NODE_FONT_FLOW, width);
+        let (out, _) = &laid[0];
+        assert!(
+            out.scrolls.is_empty(),
+            "width={width}: expected vertical reflow to fit without horizontal scroll"
+        );
+        let node_y = |prefix: &str| {
+            out.items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Text { text, baseline, .. } if text.starts_with(prefix) => {
+                        Some(*baseline)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let ys: Vec<f32> = ["1.", "2.", "3.", "4.", "5.", "6."]
+            .into_iter()
+            .map(node_y)
+            .collect();
+        for w in ys.windows(2) {
+            assert!(
+                w[0] < w[1],
+                "width={width}: expected top-to-bottom order, got {ys:?}"
+            );
+        }
+        let min_font = out
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { size, .. } => Some(*size),
+                _ => None,
+            })
+            .fold(f32::MAX, f32::min);
+        assert!(
+            min_font >= initial_size * 0.80 - 0.1,
+            "width={width}: font shrunk too much ({min_font} vs {})",
+            initial_size * 0.80
+        );
+    }
+
+    // Compact LR flowchart should stay horizontal at body width.
+    let compact = lay("```mermaid\nflowchart LR\nA --> B --> C\n```\n", 720.0);
+    let node_x = |label: &str| {
+        compact[0]
+            .0
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text { text, x, .. } if text.as_ref() == label => Some(*x),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert!(node_x("A") < node_x("B") && node_x("B") < node_x("C"));
+
+    // Ultra-wide sequence diagram that still overflows must clip inside its container rect.
+    let mut seq = String::from("```mermaid\nsequenceDiagram\n");
+    for i in 1..=12 {
+        seq.push_str(&format!(
+            "    participant P{i} as VeryLongServiceParticipantName{i}\n"
+        ));
+    }
+    for i in 1..12 {
+        seq.push_str(&format!("    P{i}->>P{}: message {i}\n", i + 1));
+    }
+    seq.push_str("```\n");
+    let wide = lay(&seq, 320.0);
+    assert!(!wide[0].0.scrolls.is_empty(), "expected overflow scroller");
+    assert!(
+        wide[0].0.scrolls.iter().all(|s| s.clip_to_rect),
+        "Mermaid overflow scrollers must set clip_to_rect = true"
+    );
+}
+
 #[test]
 fn unsupported_mermaid_preserves_the_editable_and_copyable_source() {
     for code in [

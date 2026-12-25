@@ -1210,3 +1210,88 @@ fn same_point_toggles_source_without_opening_the_viewer() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn side_by_side_mermaid_stays_in_preview_pane_and_viewer_zoom_keeps_line_count() {
+    let dir = sample_folder("md-mermaid-split-and-zoom");
+    let source = concat!(
+        "```mermaid\n",
+        "flowchart LR\n",
+        "    A[\"1. 字体文件 (.ttf / .otf / .ttc)\"] --> B[\"2. 找字体 & 读数据 (font.rs / face.rs + skrifa)\"]\n",
+        "    B --> C[\"3. 排字形 & 算间距 (shaper.rs / complex.rs + harfrust)\"]\n",
+        "    C --> D[\"4. 断行 & 排版几何 (plinth-typeset)\"]\n",
+        "    D --> E[\"5. 矢量涂成像素图 (glyphs.rs + zeno / CoreText)\"]\n",
+        "    E --> F[\"6. 叠到屏幕画布 (canvas.rs)\"]\n",
+        "```\n",
+    );
+    let path = dir.join("TEST.md");
+    std::fs::write(&path, source).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+
+    let target = find_target(&app, SourceBlockKind::Mermaid);
+    hover_and_click_source(&mut app, &target);
+    app.toggle_source_drawer_layout();
+    settle(&mut app);
+
+    let drawer = app
+        .hits
+        .markdown_source_targets
+        .iter()
+        .find(|t| t.kind == SourceBlockKind::Mermaid && t.drawer_open)
+        .unwrap()
+        .clone();
+    let preview_rect = drawer.preview_rect.expect("side-by-side preview rect");
+    assert!(preview_rect.x > drawer.rect.right());
+
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (split_idx, _) = laid
+        .block_at(drawer.block)
+        .unwrap()
+        .preview_split()
+        .expect("preview split marker");
+    let preview_rel_x = preview_rect.x - laid.left();
+    for item in &laid.block_at(drawer.block).unwrap().items()[split_idx as usize..] {
+        let (x0, x1) = item.span_x();
+        assert!(
+            x0 >= preview_rel_x - 2.5,
+            "preview item spilled left over source drawer: span_x=({x0}, {x1}), preview_rel_x={preview_rel_x}"
+        );
+    }
+
+    // Open fullscreen Mermaid viewer and zoom repeatedly: line count must never change.
+    let zoom_btn = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::Zoom && b.target.kind == SourceBlockKind::Mermaid)
+        .unwrap()
+        .clone();
+    app.run_source_button(zoom_btn);
+    paint(&mut app);
+
+    let line_count = |app: &App| {
+        let view = app.preview.markdown.diagram.as_ref().unwrap();
+        let crate::app::preview::markdown::ViewerContent::Mermaid {
+            laid: Some(laid), ..
+        } = &view.content
+        else {
+            panic!("expected laid mermaid viewer");
+        };
+        laid.items
+            .iter()
+            .filter(|it| matches!(it, plinth_typeset::Item::Text { .. }))
+            .count()
+    };
+    let initial_lines = line_count(&app);
+    assert!(initial_lines > 0);
+    for factor in [1.25, 0.8, 0.8, 0.75, 1.5, 1.5, 1.25] {
+        app.zoom_diagram(factor, None);
+        paint(&mut app);
+        assert_eq!(line_count(&app), initial_lines, "factor={factor}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
