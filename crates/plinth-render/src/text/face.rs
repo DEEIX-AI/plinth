@@ -150,38 +150,40 @@ impl Face {
     }
 
     /// 返回字体的大写字高（以 1 em 为单位），用于跨字族混排的保守视觉大小对齐。
+    ///
+    /// 优先实测 `'H'` 字形轮廓高度，而非先信 `OS/2.sCapHeight`：部分中文字体（如苹方）在
+    /// 元数据里填写的是汉字字面框高度（`0.86 em`），而实际 `'H'` 高度只有 `0.714 em`（与 SF Pro
+    /// 的 `0.705 em` 接近）；先信元数据会把整段中文误缩到 `0.85×`。
     pub(crate) fn cap_height_em(&self) -> Option<f32> {
         let upem = self.units_per_em();
-        if let Some(stated) = self
-            .font
-            .metrics()
-            .cap_height
-            .map(|h| h.to_f32() / upem)
-            .filter(|&h| h > 0.2 && h < 1.2)
-        {
-            return Some(stated);
-        }
         let h_glyph = self.glyph('H');
         if h_glyph == 0 {
             return None;
         }
-        let h = if self.system.is_some() {
-            let path = self.system_outline(h_glyph, upem)?;
-            let max_y = path
-                .points
-                .iter()
-                .filter(|p| p.y.is_finite())
-                .map(|p| p.y)
-                .fold(f32::NEG_INFINITY, f32::max);
-            (max_y.is_finite()).then_some(max_y / upem)?
+        let measured = if self.system.is_some() {
+            self.system_outline(h_glyph, upem).and_then(|path| {
+                let max_y = path
+                    .points
+                    .iter()
+                    .filter(|p| p.y.is_finite())
+                    .map(|p| p.y)
+                    .fold(f32::NEG_INFINITY, f32::max);
+                max_y.is_finite().then_some(max_y / upem)
+            })
         } else {
             self.font
                 .glyph_metrics()
-                .extents(GlyphId::new(h_glyph.into()))?
-                .y_bearing
-                / upem
+                .extents(GlyphId::new(h_glyph.into()))
+                .map(|ext| ext.y_bearing / upem)
         };
-        (h > 0.2 && h < 1.2).then_some(h)
+        if let Some(h) = measured.filter(|&h| h > 0.2 && h < 1.2) {
+            return Some(h);
+        }
+        self.font
+            .metrics()
+            .cap_height
+            .map(|h| h.to_f32() / upem)
+            .filter(|&h| h > 0.2 && h < 1.2)
     }
 
     /// 返回字形 `glyph` 在逻辑像素字号 `size` 下的水平前进宽度。

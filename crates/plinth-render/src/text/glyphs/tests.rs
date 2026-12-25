@@ -402,6 +402,23 @@ fn slot_scale_preserves_unity_for_primary_mono_and_dead_zone() {
     let (cjk_slot, _) = cache.fonts.resolve(FontKind::Body, '中');
     let cjk_scale = cache.slot_scale(FontKind::Body, cjk_slot);
     assert!((0.85..=1.15).contains(&cjk_scale), "cjk_scale={cjk_scale}");
+    let (ui_cjk_slot, _) = cache.fonts.resolve(FontKind::Ui, '中');
+    let ui_cjk_scale = cache.slot_scale(FontKind::Ui, ui_cjk_slot);
+    assert!(
+        (0.85..=1.15).contains(&ui_cjk_scale),
+        "ui_cjk_scale={ui_cjk_scale}"
+    );
+    #[cfg(target_os = "macos")]
+    {
+        assert!(
+            (cjk_scale - 1.0).abs() < 1e-4,
+            "macOS Body CJK fallback should not be shrunk: cjk_scale={cjk_scale}"
+        );
+        assert!(
+            (ui_cjk_scale - 1.0).abs() < 1e-4,
+            "macOS Ui CJK fallback should not be shrunk: ui_cjk_scale={ui_cjk_scale}"
+        );
+    }
     assert_eq!(cache.slot_scale(FontKind::Mono, cjk_slot), 1.0);
 }
 
