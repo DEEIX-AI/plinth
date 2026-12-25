@@ -166,11 +166,22 @@ impl App {
             && self.panels.sidebar.view == SidebarView::Files
             && (self.layout.tree.contains(x, y) || self.in_tree_overflow(x, y));
 
+        let editor_files: Vec<PathBuf> = paths
+            .iter()
+            .filter(|p| !self.is_folder(p))
+            .cloned()
+            .collect();
         if !on_tree
             && !self.terminal_takes_drop(x, y)
-            && paths.iter().any(|p| !self.is_folder(p))
+            && !editor_files.is_empty()
             && let Some((pane, raw_edge)) = self.pane_drop_at((x, y))
         {
+            let plan = self.resolve_drop_plan_at(
+                super::drop_plan::DropOrigin::InternalTree,
+                &editor_files,
+                x,
+                y,
+            );
             let editor_drop = if y < pane.editor.y && self.tab_strip_shown() {
                 let (at, marker) = self.tab_slot_at(pane, x);
                 Some(TreeEditorDrop::Into {
@@ -189,7 +200,7 @@ impl App {
                         before,
                         area,
                     })
-            } else if paths.len() == 1 && self.pane_shows_path(pane.id, &paths[0]) {
+            } else if editor_files.len() == 1 && self.pane_shows_path(pane.id, &editor_files[0]) {
                 None
             } else {
                 Some(TreeEditorDrop::Into {
@@ -199,6 +210,8 @@ impl App {
                     line: false,
                 })
             };
+            self.panels.drop_plan = Some(plan);
+            self.panels.file_hover_pos = Some((x, y));
             if let Some(drag) = &mut self.panels.tree.drag {
                 drag.target = None;
                 drag.resting = None;
@@ -207,6 +220,7 @@ impl App {
             self.request_redraw();
             return;
         }
+        self.panels.drop_plan = None;
 
         let target = if on_tree {
             self.drop_target(&paths, x, y, self.pointer.modifiers.alt_key())
@@ -235,7 +249,7 @@ impl App {
         self.request_redraw();
     }
 
-    fn pane_shows_path(&self, pane: PaneId, path: &Path) -> bool {
+    pub(in crate::app) fn pane_shows_path(&self, pane: PaneId, path: &Path) -> bool {
         let canonical = plinth_editor::canonical_path(path);
         let active = if pane == self.editor.panes.focused {
             self.editor.active()
@@ -281,11 +295,20 @@ impl App {
             return;
         }
 
+        let plan = self.panels.drop_plan.take();
+        self.panels.file_hover_pos = None;
         if self.terminal_takes_drop(self.pointer.mouse.0, self.pointer.mouse.1) {
             // 拖进终端：插入路径，不移动文件。
             for path in &drag.paths {
                 self.drop_path_on_terminal(path);
             }
+        } else if let Some(plan) = plan {
+            let files: Vec<PathBuf> = drag
+                .paths
+                .into_iter()
+                .filter(|p| !self.is_folder(p))
+                .collect();
+            self.execute_drop_plan(super::drop_plan::DropOrigin::InternalTree, &files, plan);
         } else if let Some(drop) = drag.editor_drop {
             let files: Vec<PathBuf> = drag
                 .paths
@@ -380,6 +403,8 @@ impl App {
 
     /// 取消拖动（按下 Esc，或窗口失去焦点而没能交给系统的拖放），不移动任何文件。
     pub(in crate::app) fn cancel_tree_drag(&mut self) {
+        self.panels.drop_plan = None;
+        self.panels.file_hover_pos = None;
         let Some(drag) = self.panels.tree.drag.take() else {
             return;
         };
@@ -530,7 +555,13 @@ impl App {
 
     /// 返回在 (`x`, `y`) 处松开时 `paths` 的目标目录（见 [`Self::tree_dir_at`]）；鼠标在文件树
     /// 之外、放置没有效果（见 [`drop_dir`]）或试图移动顶层工作区目录时返回 `None`。
-    fn drop_target(&self, paths: &[PathBuf], x: f32, y: f32, copy: bool) -> Option<PathBuf> {
+    pub(in crate::app) fn drop_target(
+        &self,
+        paths: &[PathBuf],
+        x: f32,
+        y: f32,
+        copy: bool,
+    ) -> Option<PathBuf> {
         let ws = self.editor.workspace.as_ref()?;
         if !copy && paths.iter().any(|p| ws.folders().any(|f| f == p)) {
             return None;
@@ -541,16 +572,19 @@ impl App {
     /// 在后台把 `paths` 中的各项复制进目录 `dir`，完成后选中各个副本（[`App::copied_into_tree`]）。
     ///
     /// 同名时副本改名（见 [`plinth_editor::copy_entry`]）。目录可能很大，复制时间与内容大小成正比，
-    /// 因此不在界面线程上执行（[`App::spawn_copy`]）。某一项复制失败时提示原因，其余各项仍然复制。
+    /// 因此不在界面线程上执行（[`App::spawn_copy_for`]）。某一项复制失败时提示原因，其余各项仍然复制。
     pub(in crate::app) fn copy_entries_into(&mut self, paths: Vec<PathBuf>, dir: PathBuf) {
         let Some(root) = self.workspace_folder_of(&dir) else {
             return;
         };
+        let queue_root = root.clone();
         let copy = move |copying: &plinth_editor::Copying| {
-            let _lock = match super::note_io::acquire_workspace_write_lock(Some(&root)) {
-                Ok(lock) => lock,
-                Err(error) => return (Vec::new(), vec![error]),
-            };
+            let _lock =
+                match super::note_io::acquire_workspace_write_lock_wait(Some(&root), copying) {
+                    Ok(lock) => lock,
+                    Err(_) if copying.is_cancelled() => return (Vec::new(), Vec::new()),
+                    Err(error) => return (Vec::new(), vec![error]),
+                };
             let (mut copies, mut failures) = (Vec::new(), Vec::new());
             for from in &paths {
                 match plinth_editor::copy_entry(&root, from, &dir, copying) {
@@ -571,7 +605,7 @@ impl App {
                 copies, failures, copying,
             ))
         };
-        if let Some((copies, failures)) = self.spawn_copy(copy, done) {
+        if let Some((copies, failures)) = self.spawn_copy_for(queue_root, copy, done) {
             self.copied_into_tree(copies, failures);
         }
     }
@@ -606,7 +640,7 @@ impl App {
     /// 先弹出提示框，用户确认后才移动。移动没有撤销，确认可以避免误拖。
     /// 配置项 `tree.confirmDragAndDrop` 为 `false`（提示框上勾选过「不再询问」）时不询问，
     /// 直接移动。
-    fn ask_move(&mut self, paths: Vec<PathBuf>, dir: PathBuf) {
+    pub(in crate::app) fn ask_move(&mut self, paths: Vec<PathBuf>, dir: PathBuf) {
         if self.config.confirm_drag_and_drop != Some(false) && self.window.handle.is_some() {
             use crate::app::AlertButton;
 

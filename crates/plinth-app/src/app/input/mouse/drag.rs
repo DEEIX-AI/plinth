@@ -10,11 +10,34 @@ use crate::layout::APP_SCROLLBAR;
 
 impl App {
     /// 是否有非全屏查看器的拖动正在进行（分隔条、滚动条、文件树、标签、终端标签或笔记库卡片）。
-    pub(super) fn has_active_drag(&self) -> bool {
+    pub(in crate::app) fn has_active_drag(&self) -> bool {
         self.pointer.drag != Drag::None
             || self.panels.tree.drag.is_some()
             || self.tabs.drag.is_some()
             || self.terminal.strip.dragging()
+    }
+
+    /// 活跃拖拽期间清理与拖拽无关的悬停浮层与手柄状态，防止扫过编辑区时误弹大纲或工具条。
+    fn suspend_ambient_hover(&mut self) {
+        if self.panels.outline.dock_hovered {
+            self.panels.outline.dock_hovered = false;
+            self.request_redraw();
+        }
+        if self.panels.outline.popover_open && !self.panels.outline.popover_forced {
+            self.dismiss_outline_popover();
+        }
+        let block_changed = self.preview.markdown.blocks.hover_unit.take().is_some()
+            || self.preview.markdown.blocks.hover_on_handle
+            || self.preview.markdown.blocks.hover_shown;
+        self.preview.markdown.blocks.hover_on_handle = false;
+        self.preview.markdown.blocks.hover_since = None;
+        self.preview.markdown.blocks.hover_shown = false;
+        let link_changed = self.preview.markdown.link_hover.take().is_some();
+        let tools_changed = self.pointer.hover_tools.take().is_some();
+        if block_changed || link_changed || tools_changed {
+            self.request_redraw();
+        }
+        self.dismiss_tooltip();
     }
 
     /// 按下滚动条 `bar`，抓住滑块 `grab` 处开始拖；点在轨道上时滑块立即跳到鼠标处，
@@ -45,18 +68,17 @@ impl App {
             self.preview.markdown.code_hover = code;
             self.request_redraw();
         }
-        let table = (self.markdown_live()
-            && self.overlays.context_menu.is_none()
-            && self.pointer.drag == Drag::None)
-            .then(|| {
-                crate::app::preview::markdown::table::hover_at(
-                    &self.hits.markdown_tables,
-                    self.preview.markdown.area,
-                    x,
-                    y,
-                )
-            })
-            .flatten();
+        let table =
+            (self.markdown_live() && self.overlays.context_menu.is_none() && !self.dragging())
+                .then(|| {
+                    crate::app::preview::markdown::table::hover_at(
+                        &self.hits.markdown_tables,
+                        self.preview.markdown.area,
+                        x,
+                        y,
+                    )
+                })
+                .flatten();
         if table != self.preview.markdown.table_hover {
             self.preview.markdown.table_hover = table;
             self.request_redraw();
@@ -131,7 +153,7 @@ impl App {
             return;
         }
 
-        if self.pointer.drag == Drag::None
+        if !self.has_active_drag()
             && self.preview.markdown.suggest.code_badge.is_some()
             && self.hits.suggest_card().is_some_and(|r| r.contains(x, y))
         {
@@ -155,18 +177,20 @@ impl App {
         }
         self.drag_terminal_tab(self.terminal.strip.along((x, y)));
 
-        if self.pointer.drag == Drag::None {
+        if !self.dragging() {
             self.update_outline_hover(x, y);
             self.update_heading_fold_hover(x, y);
             self.update_block_hover(x, y);
             self.update_seamless_link_hover(x, y);
+            self.update_status_floating_hover(x, y);
+        } else {
+            self.suspend_ambient_hover();
         }
-        self.update_status_floating_hover(x, y);
         let hover = self.hover_here(x, y);
         if let Hover::Overlay(OverlayHover::PickerRow(row)) = hover
             && self.state.quick_search_preview
             && self.product_search_shows_filters()
-            && self.pointer.drag == Drag::None
+            && !self.dragging()
             && prev_pointer != Some((x, y))
             && !self.overlays.picker.folder_dropdown_open
             && self.overlays.picker.type_menu.is_none()
@@ -293,7 +317,9 @@ impl App {
             Drag::Terminal(TerminalDrag::Select) | Drag::Terminal(TerminalDrag::Mouse(_)) => {
                 self.terminal_mouse_drag(x, y)
             }
-            Drag::None if self.layout.terminal.contains(x, y) => self.terminal_mouse_hover(x, y),
+            Drag::None if !self.dragging() && self.layout.terminal.contains(x, y) => {
+                self.terminal_mouse_hover(x, y)
+            }
             Drag::Editor(EditorDrag::Select { by_word, origin }) => {
                 self.drag_select(x, y, by_word, origin)
             }

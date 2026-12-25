@@ -140,6 +140,44 @@ pub(crate) fn acquire_workspace_write_lock(
     lock_for_save(workspace_root, None).map_err(lock_message)
 }
 
+/// 后台传输等待工作区写锁的上限与轮询间隔。
+const TRANSFER_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+const TRANSFER_LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// 为后台复制/传输获取工作区写入锁；若暂时被占用则带可取消退避重试。
+pub(crate) fn acquire_workspace_write_lock_wait(
+    workspace_root: Option<&Path>,
+    copying: &plinth_editor::Copying,
+) -> Result<Option<plinth_config::WorkspaceLock>, String> {
+    acquire_workspace_write_lock_with_wait(
+        workspace_root,
+        copying,
+        TRANSFER_LOCK_WAIT,
+        TRANSFER_LOCK_POLL,
+    )
+}
+
+fn acquire_workspace_write_lock_with_wait(
+    workspace_root: Option<&Path>,
+    copying: &plinth_editor::Copying,
+    timeout: std::time::Duration,
+    poll: std::time::Duration,
+) -> Result<Option<plinth_config::WorkspaceLock>, String> {
+    let deadline = web_time::Instant::now() + timeout;
+    loop {
+        match lock_for_save(workspace_root, None) {
+            Ok(lock) => return Ok(lock),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                if copying.is_cancelled() || web_time::Instant::now() >= deadline {
+                    return Err(lock_message(err));
+                }
+                std::thread::sleep(poll);
+            }
+            Err(err) => return Err(lock_message(err)),
+        }
+    }
+}
+
 fn lock_message(error: io::Error) -> String {
     if error.kind() == io::ErrorKind::WouldBlock {
         t!("workspace-save-locked").to_owned()
@@ -661,6 +699,70 @@ mod tests {
             super::super::local_history::read_snapshot(&snaps[0]).as_deref(),
             Some("hello world\n")
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn acquire_workspace_write_lock_wait_retries_cancels_and_times_out() {
+        let dir = std::env::temp_dir().join(format!(
+            "plinth-note-io-lock-wait-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let layout = plinth_config::WorkspaceLayout::new(&dir);
+
+        // 1. Lock released after ~40ms succeeds.
+        let held = layout.try_write_lock().unwrap();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            drop(held);
+        });
+        let copying = plinth_editor::Copying::default();
+        let acquired = acquire_workspace_write_lock_with_wait(
+            Some(&dir),
+            &copying,
+            std::time::Duration::from_millis(500),
+            std::time::Duration::from_millis(10),
+        );
+        releaser.join().unwrap();
+        assert!(acquired.unwrap().is_some());
+
+        // 2. Cancelled while lock is held exits promptly with Err.
+        let held = layout.try_write_lock().unwrap();
+        let copying = std::sync::Arc::new(plinth_editor::Copying::default());
+        let cancel_handle = std::sync::Arc::clone(&copying);
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            cancel_handle.cancel();
+        });
+        let start = web_time::Instant::now();
+        let err = acquire_workspace_write_lock_with_wait(
+            Some(&dir),
+            &copying,
+            std::time::Duration::from_secs(2),
+            std::time::Duration::from_millis(10),
+        );
+        canceller.join().unwrap();
+        assert!(err.is_err());
+        assert!(copying.is_cancelled());
+        assert!(start.elapsed() < std::time::Duration::from_millis(500));
+
+        // 3. Timeout returns lock error message.
+        let copying = plinth_editor::Copying::default();
+        let err = acquire_workspace_write_lock_with_wait(
+            Some(&dir),
+            &copying,
+            std::time::Duration::from_millis(60),
+            std::time::Duration::from_millis(10),
+        )
+        .unwrap_err();
+        assert_eq!(err, t!("workspace-save-locked"));
+        drop(held);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

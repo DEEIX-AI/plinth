@@ -105,13 +105,7 @@ impl App {
         self.request_redraw();
         self.scroll.keyed = true;
 
-        if matches!(event.logical_key, Key::Named(NamedKey::Escape))
-            && self.tree_dragging().is_some()
-        {
-            self.cancel_tree_drag();
-            return;
-        }
-        if matches!(event.logical_key, Key::Named(NamedKey::Escape)) && self.cancel_block_drag() {
+        if matches!(event.logical_key, Key::Named(NamedKey::Escape)) && self.cancel_active_drag() {
             return;
         }
 

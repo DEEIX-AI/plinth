@@ -535,10 +535,14 @@ workspace-local-history-count = { $count } 个版本
 workspace-history-author-human = 你
 workspace-history-author-external = 外部程序
 
-workspace-drop-file-ask = 要将「{ $name }」作为相对链接插入还是直接打开？
-workspace-drop-file-ask-detail = 可在「设置 → 工作区 → 向正文拖入普通文件」中修改默认行为。
 workspace-drop-file-insert-link = 插入相对链接
 workspace-drop-file-open = 直接打开
+workspace-drop-action-new-tab = 在新标签页打开
+workspace-drop-action-insert-link = 插入链接
+workspace-drop-action-embed-image = 插入图片
+workspace-drop-action-open = 打开
+workspace-drop-action-split = 分栏打开
+workspace-drop-action-folder = 添加或打开目录
 
 workspace-picker-themes = { $count } 个主题
 workspace-picker-themes-placeholder = 输入主题名称…

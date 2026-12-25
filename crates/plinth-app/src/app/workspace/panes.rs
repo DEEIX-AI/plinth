@@ -17,8 +17,9 @@ pub(crate) const DIVIDER: f32 = 1.0;
 const GRIP: f32 = 3.0;
 /// 拆分后每一侧的最小宽度或高度（逻辑像素，经验值）。
 const PANE_MIN: f32 = 160.0;
-/// 拖动标签时，鼠标离窗格边缘不足窗格宽或高的这一比例就拆分，否则放进窗格。
-const DROP_EDGE: f32 = 0.25;
+/// 拖动标签或文件时，边缘分屏热区比例与最大逻辑像素宽度（避免大窗格下吃掉正文中心面积）。
+const DROP_EDGE_RATIO: f32 = 0.12;
+const DROP_EDGE_MAX: f32 = 48.0;
 
 /// 一个窗格的位置。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -501,27 +502,18 @@ impl App {
         if y < body.y {
             return Some((pane, None));
         }
-        let rx = (x - body.x) / body.w.max(1.0);
-        let ry = (y - body.y) / body.h.max(1.0);
+        let edge_x = (body.w * DROP_EDGE_RATIO).clamp(1.0, DROP_EDGE_MAX);
+        let edge_y = (body.h * DROP_EDGE_RATIO).clamp(1.0, DROP_EDGE_MAX);
         let edges = [
-            (rx, Axis::Row, true),
-            (1.0 - rx, Axis::Row, false),
-            (ry, Axis::Column, true),
-            (1.0 - ry, Axis::Column, false),
+            ((x - body.x) / edge_x, Axis::Row, true),
+            ((body.right() - x) / edge_x, Axis::Row, false),
+            ((y - body.y) / edge_y, Axis::Column, true),
+            ((body.bottom() - y) / edge_y, Axis::Column, false),
         ];
         let (near, axis, before) = (edges.into_iter())
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .unwrap_or((1.0, Axis::Row, false));
-        Some((pane, (near < DROP_EDGE).then_some((axis, before))))
-    }
-
-    /// 编辑区整张卡片的区域：写作工作区浮起卡片时取 `layout.card`，否则取 `panes.area`。
-    pub(crate) fn editor_card(&self) -> Rect {
-        if self.layout.card.w > 0.0 && self.layout.card.h > 0.0 {
-            self.layout.card
-        } else {
-            self.panes.area
-        }
+        Some((pane, (near < 1.0).then_some((axis, before))))
     }
 
     /// 当前是否已有可供拆分的标签页（已分屏，或存在非「新标签页」占位的标签）。
@@ -840,14 +832,16 @@ impl App {
     }
 
     /// 前台窗格的标签都关掉以后：不是唯一的窗格时去掉它，前台换成相邻的窗格。
-    pub(in crate::app) fn drop_empty_pane(&mut self) {
+    ///
+    /// 返回是否确实移除了空窗格；重新排版由调用方统一完成，避免关闭分屏时重复 `relayout`。
+    pub(in crate::app) fn drop_empty_pane(&mut self) -> bool {
         let gone = self.editor.panes.focused;
         if !self.editor.drop_empty_pane() {
-            return;
+            return false;
         }
         self.unpark_pane_ui(self.editor.panes.focused);
         self.panes.parked.retain(|p| p.id != gone);
-        self.relayout();
+        true
     }
 }
 

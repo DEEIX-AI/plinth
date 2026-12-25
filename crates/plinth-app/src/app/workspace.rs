@@ -14,6 +14,8 @@ pub(crate) mod cloud;
 pub(super) mod compare;
 pub(super) mod copying;
 pub(crate) mod doc_chrome;
+pub(crate) mod drag_bridge;
+pub(crate) mod drop_plan;
 pub(super) mod file_drop;
 pub(super) mod files;
 pub(crate) mod flat_list;
@@ -252,7 +254,17 @@ pub(crate) struct Panels {
     /// 从文件管理器等来源拖动文件经过窗口时的放置位置；未在拖动时为 `None`。
     pub(in crate::app) file_hover: Option<DropZone>,
     /// 从文件管理器等来源拖入窗口的路径（同时拖动多项时逐条收集）。
-    pub(in crate::app) file_hover_paths: Vec<PathBuf>,
+    pub(crate) file_hover_paths: Vec<PathBuf>,
+    /// 本次拖入会话的来源（进程内同窗口回拉或外部/跨窗口）。
+    pub(in crate::app) file_hover_origin: workspace::drop_plan::DropOrigin,
+    /// 最近一次拖入悬停指针位置（逻辑像素）。
+    pub(crate) file_hover_pos: Option<(f32, f32)>,
+    /// 纯函数解析出的当前拖放计划（驱动光标反馈、悬浮选项条与松手执行）。
+    pub(crate) drop_plan: Option<workspace::drop_plan::DropPlan>,
+    /// Windows / Linux 回退模式下等待同帧合并的外部 `DroppedFile` 批次。
+    pub(in crate::app) pending_drops: Vec<PathBuf>,
+    /// Windows / Linux 回退模式下本批 `DroppedFile` 对应的落点坐标（逻辑像素）。
+    pub(in crate::app) pending_drop_point: Option<(f32, f32)>,
     /// 当前工作区 `.plinth/config.json` 中缓存的 `markdown.imageFolder`。
     pub(crate) project_image_folder: Option<String>,
     /// 当前工作区 `.plinth/config.json` 中缓存的其余 `markdown.*` 覆盖项。
