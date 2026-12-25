@@ -181,7 +181,6 @@ fn draw_picker(
     const ROW_H: f32 = 28.0;
     const LIST_PAD_Y: f32 = 4.0;
     const ROW_PAD_X: f32 = 4.0;
-    const ROW_RADIUS: f32 = 4.0;
     const TEXT_X: f32 = 10.0;
     const SEP_H: f32 = 9.0;
     const FOOTER_H: f32 = 32.0;
@@ -347,7 +346,12 @@ fn draw_picker(
     if let Some(clear) = clear_rect {
         let hovered = level.hovered_hit == Some(PopupHit::ClearSearch);
         if hovered {
-            frame.rect_clipped(clear, p.text.alpha(0.08), 4.0, rect);
+            frame.rect_clipped(
+                clear,
+                p.tint_neutral(TintTier::Soft),
+                p.selection_radius,
+                rect,
+            );
         }
         let icon_color = if hovered { p.text } else { p.text_muted };
         icons::close(frame, center(clear), 7.0, icon_color, rect);
@@ -443,7 +447,10 @@ fn draw_picker(
                 height: FOOTER_H,
                 row_pad_x: ROW_PAD_X,
                 text_x: TEXT_X,
-                radius: ROW_RADIUS,
+                radius: app
+                    .palette
+                    .selection_radius
+                    .min(app.palette.popup_ui.row_radius),
                 highlight_bg,
                 hovered,
             },
@@ -474,9 +481,9 @@ fn draw_picker_rows(
     hits: &mut HitMap<PopupHit>,
 ) {
     const ROW_PAD_X: f32 = 4.0;
-    const ROW_RADIUS: f32 = 4.0;
     const TEXT_X: f32 = 10.0;
     let p = &app.palette;
+    let row_radius = p.selection_radius.min(p.popup_ui.row_radius);
     let list_clip = ctx.list_clip;
     let size = ctx.size;
     let small = ctx.small;
@@ -539,7 +546,7 @@ fn draw_picker_rows(
                     );
                     let hovered = level.hover == Some(i);
                     if hovered {
-                        frame.rect_clipped(pill, ctx.highlight_bg, ROW_RADIUS, list_clip);
+                        frame.rect_clipped(pill, ctx.highlight_bg, row_radius, list_clip);
                     }
 
                     let color = if *enabled { p.text } else { p.text_dim };
@@ -950,7 +957,12 @@ fn draw_level(
                             .child(
                                 ui::text(label.as_str())
                                     .text_size(small)
-                                    .color(p.text_dim)
+                                    .color(p.text_muted)
+                                    .faux(Faux {
+                                        bold: false,
+                                        italic: false,
+                                        weight: Some(500),
+                                    })
                                     .flex_shrink(0.0),
                             );
                     }
@@ -1007,9 +1019,9 @@ fn draw_level(
                 };
                 (ink, p.text_muted)
             } else if enabled && destructive {
-                (p.error, p.text_dim)
+                (p.error, p.text_muted)
             } else if enabled {
-                (p.text, p.text_dim)
+                (p.text, p.text_muted)
             } else {
                 (p.text_dim, p.text_dim)
             };
@@ -1083,12 +1095,11 @@ fn draw_level(
                 },
             );
 
-            let pill_radius = if workspace { 5.0 } else { 4.0 };
             let mut band = ui::hstack()
                 .w_full()
                 .h_full()
                 .pr((right_pad - ROW_INSET).max(0.0))
-                .rounded(pill_radius)
+                .rounded(p.popup_ui.row_radius)
                 .child(lead_slot)
                 .child(text_col);
             if hovered && enabled {
@@ -1106,6 +1117,11 @@ fn draw_level(
                 );
             }
             if submenu {
+                let chev_color = if hovered && enabled {
+                    p.text_muted
+                } else {
+                    p.text_dim
+                };
                 band = band.child(ui::custom((8.0, band_title_h), move |frame, slot, clip| {
                     let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, title_h);
                     let cy = icon_center_y(app, row_ref, size);
@@ -1114,7 +1130,7 @@ fn draw_level(
                         (slot.right() - 3.0, cy),
                         6.0,
                         Direction::Right,
-                        dim,
+                        chev_color,
                         clip,
                     );
                 }));
@@ -1153,7 +1169,13 @@ fn draw_level(
         })
         .flex_1();
 
-    draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
+    draw_card(
+        frame,
+        p,
+        card,
+        p.nested_radius(p.popup_ui.row_radius, ROW_INSET),
+        p.popup_bg,
+    );
 
     let tree: Node<'_, PopupHit> = ui::vstack()
         .w(card.w)
@@ -1275,7 +1297,7 @@ fn build_level_query_row<'a>(
         input_row = input_row.child(
             ui::text(placeholder)
                 .text_size(size)
-                .color(p.text_dim)
+                .color(p.text_muted)
                 .flex_shrink(0.0),
         );
     } else {
@@ -1490,7 +1512,12 @@ fn append_level_trailing<'a>(
         band = band.child(
             ui::custom((24.0, spec.band_title_h), move |frame, slot, clip| {
                 if hot {
-                    frame.rect_clipped(slot.inset(1.0, 1.0), color.alpha(0.18), 5.0, clip);
+                    frame.rect_clipped(
+                        slot.inset(1.0, 1.0),
+                        color.alpha(0.18),
+                        p.inner_radius(p.popup_ui.row_radius, 1.0),
+                        clip,
+                    );
                 }
                 icons::trash(frame, center(slot), color, clip);
             })

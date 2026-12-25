@@ -123,9 +123,10 @@ fn draw_horizontal(
     }
     if let Some((slot, at)) = lifted {
         let rect = Rect::new(at, y, widths[slot], TAB_H);
-        let covered = frame.covered(rect, RADIUS_ROW);
-        let shadow_color = Color::hex(0x000000).alpha(if p.dark { 0.34 } else { 0.11 });
-        frame.shadow(rect, RADIUS_ROW, 10.0, 2.0, shadow_color, Some(covered));
+        let radius = p.control_radius;
+        let covered = frame.covered(rect, radius);
+        draw_shadow(frame, p, rect, radius, ShadowLevel::Lift, Some(covered));
+        frame.rect_clipped(rect, p.editor_bg, radius, area);
         let field = rename.as_mut();
         caret = caret.or(draw_terminal_tab(
             app, frame, slot, rect, area, &mut hits, field,

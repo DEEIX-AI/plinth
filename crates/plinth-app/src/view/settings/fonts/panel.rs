@@ -89,8 +89,9 @@ pub(super) fn draw(
 ) {
     let clip = sub.body;
     let r = panel.rect;
-    frame.shadow(r, 12., 16., 4., app.palette.shadow, None);
-    frame.rect_clipped(r, app.palette.editor_bg, 12., clip);
+    let radius = app.palette.popup_radius;
+    draw_shadow(frame, &app.palette, r, radius, ShadowLevel::Dialog, None);
+    frame.rect_clipped(r, app.palette.editor_bg, radius, clip);
     widgets::card_surface(frame, &app.palette, r, clip);
     let body = panel.viewport;
     let Some(state) = app.settings.font_subpage() else {

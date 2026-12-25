@@ -28,7 +28,28 @@ pub(super) const BOLD: Faux = Faux {
     weight: None,
 };
 
+/// 桌面端大标题（20px–22px）使用的 `SemiBold` 600 字重，避免合成粗体过重发闷。
+pub(super) const SEMIBOLD: Faux = Faux {
+    bold: false,
+    italic: false,
+    weight: Some(600),
+};
+
 pub(super) use crate::layout::settings::MEDIUM;
+
+/// 在 `row` 内以 `SemiBold` 600 居中绘制页面大标题，返回末尾 x 坐标。
+pub(super) fn label_semibold(
+    frame: &mut Frame<'_>,
+    app: &App,
+    size: f32,
+    (x, row): (f32, Rect),
+    text: &str,
+    color: Color,
+    clip: Rect,
+) -> f32 {
+    let baseline = ui_baseline(app, row, size);
+    frame.text_faux(FontKind::Ui, SEMIBOLD, size, x, baseline, text, color, clip)
+}
 
 /// 在 `row` 内以指定字号加粗居中绘制一段界面文本，返回末尾 x 坐标。
 pub(super) fn label_bold(
@@ -132,24 +153,16 @@ pub(super) fn canvas_bg(p: &Palette) -> Color {
     }
 }
 
-/// 设置行下方说明文字颜色：轻盈柔和，不抢标题重心。
+/// 设置行下方说明文字颜色：保持柔和层次，同时在任意主题下满足至少 4.5:1 的可读对比度。
 pub(super) fn desc_color(p: &Palette) -> Color {
     let base = card_bg(p);
-    if p.dark {
-        over(base, Color::hex(0xFFFFFF).alpha(0.48))
-    } else {
-        over(base, Color::hex(0x000000).alpha(0.44))
-    }
+    plinth_theme::ColorPair::on(base, Color::hex(0).alpha(0.0), p.text_muted).foreground
 }
 
-/// 分组小标题颜色：安静贴合画布上方。
+/// 分组小标题颜色：安静贴合画布上方，同时在任意主题下满足至少 4.5:1 的可读对比度。
 pub(super) fn section_heading_color(p: &Palette) -> Color {
     let base = canvas_bg(p);
-    if p.dark {
-        over(base, Color::hex(0xFFFFFF).alpha(0.48))
-    } else {
-        over(base, Color::hex(0x000000).alpha(0.44))
-    }
+    plinth_theme::ColorPair::on(base, Color::hex(0).alpha(0.0), p.text_muted).foreground
 }
 
 /// 左侧分类栏未选中项文字颜色。
@@ -312,22 +325,9 @@ fn paint_macos_slider_thumb(
     let r = h / 2.0;
     let knob = Rect::new(cx - w / 2.0, cy - h / 2.0, w, h);
     frame.within(clip, |frame| {
-        frame.shadow(
-            knob,
-            r,
-            4.5,
-            1.5,
-            Color::hex(0).alpha(if dark { 0.44 } else { 0.14 }),
-            None,
-        );
-        frame.shadow(
-            knob,
-            r,
-            1.5,
-            0.5,
-            Color::hex(0).alpha(if dark { 0.30 } else { 0.10 }),
-            None,
-        );
+        for layer in palette.knob_shadows() {
+            paint_shadow(frame, knob, r, layer, None);
+        }
     });
     let rim = Color::hex(0).alpha(if dark { 0.24 } else { 0.065 });
     let fill = if dark {
@@ -476,16 +476,27 @@ pub(super) fn reset_link(
     clip: Rect,
 ) {
     let p = &app.palette;
-    if enabled && hovered_rect(app, rect, clip, None) {
-        frame.rect_clipped(rect.inset(2.0, 2.0), p.accent.alpha(0.10), 6.0, clip);
+    let hovered = enabled && hovered_rect(app, rect, clip, None);
+    let hover_bg = p.accent.alpha(0.10);
+    if hovered {
+        frame.rect_clipped(rect.inset(2.0, 2.0), hover_bg, 6.0, clip);
     }
     let w = frame.measure(FontKind::Ui, app.fonts.ui_small, label);
     let tx = rect.right() - 8.0 - w;
-    let color = if enabled { p.accent } else { p.text_dim };
+    let color = if enabled {
+        let bg = if hovered {
+            hover_bg
+        } else {
+            Color::hex(0).alpha(0.0)
+        };
+        plinth_theme::ColorPair::on(card_bg(p), bg, p.accent).foreground
+    } else {
+        p.text_dim
+    };
     ui_text_small(frame, app, tx, rect, label, color, clip);
 }
 
-/// 绘制设置分组上方的小标题（常规轻字重，克制弱化）。
+/// 绘制设置分组上方的小标题（Medium 500 轻量锚点，克制弱化色）。
 pub(super) fn section_heading(
     app: &App,
     frame: &mut Frame<'_>,
@@ -494,11 +505,13 @@ pub(super) fn section_heading(
     clip: Rect,
 ) -> f32 {
     let label = truncate_end(frame, title, app.fonts.ui_small, rect.w);
-    ui_text_small(
-        frame,
-        app,
+    let baseline = ui_baseline(app, rect, app.fonts.ui_small);
+    frame.text_faux(
+        FontKind::Ui,
+        MEDIUM,
+        app.fonts.ui_small,
         rect.x,
-        rect,
+        baseline,
         &label,
         section_heading_color(&app.palette),
         clip,

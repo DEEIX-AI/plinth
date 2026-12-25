@@ -444,7 +444,7 @@ fn draw_sticky(
     // 阴影只落在内容上：扩散到标签栏会使标签下方的留白看起来比上方窄。
     let content = Rect::new(card.x, band.y, card.w, card.bottom() - band.y);
     frame.within(content, |frame| {
-        frame.shadow(band, 0.0, 6.0, 0.0, p.shadow, Some(covered));
+        draw_shadow(frame, p, band, 0.0, ShadowLevel::Edge, Some(covered));
     });
     frame.rect_clipped(band, colors.default_bg(), 0.0, card);
     let row = Rect::new(grid.x, band.bottom() - lh, grid.w, lh);

@@ -284,8 +284,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, about: &AboutLayout) {
     let p = &app.palette.clone();
     let body = about.body;
     let divider = widgets::row_divider(p);
-    let pill_bg = p.text.alpha(if p.dark { 0.08 } else { 0.055 });
-    let pill_hover = p.text.alpha(if p.dark { 0.14 } else { 0.095 });
+    let pill_bg = p.tint_neutral(TintTier::Soft);
+    let pill_hover = p.tint_neutral(TintTier::Hover);
 
     // 主卡片（Typora 式一卡合一）
     widgets::card_surface(frame, p, about.main_card, body);

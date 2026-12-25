@@ -45,7 +45,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                 None => t!("workspace-tree-open-folder-hint").to_owned(),
             }
         };
-        ui_text_small(frame, app, x, row, &hint, p.text_dim, tree);
+        ui_text_small(frame, app, x, row, &hint, p.text_muted, tree);
         return;
     };
 
@@ -768,7 +768,7 @@ fn draw_sticky(
     frame.within(tree, |frame| {
         let header = Rect::new(tree.x, tree.y, tree.w, bottom - tree.y);
         let covered = frame.covered(header, 0.0);
-        frame.shadow(header, 0.0, 6.0, 0.0, p.shadow, Some(covered));
+        draw_shadow(frame, p, header, 0.0, ShadowLevel::Edge, Some(covered));
 
         for s in sticky.iter().rev() {
             if crate::view::sidebar_backdrop_translucent(app) {
@@ -950,7 +950,9 @@ fn draw_active_row(app: &App, frame: &mut Frame<'_>, row: Rect, clip: Rect) {
     if let Some(shadow) = style.shadow {
         frame.within(clip, |frame| {
             let covered = frame.covered(rect, style.radius);
-            frame.shadow(rect, style.radius, 4.0, 1.0, shadow, Some(covered));
+            let mut spec = app.palette.shadow_spec(ShadowLevel::Subtle);
+            spec.color = shadow;
+            paint_shadow(frame, rect, style.radius, spec, Some(covered));
         });
     }
     frame.rect_clipped(rect, style.fill, style.radius, clip);

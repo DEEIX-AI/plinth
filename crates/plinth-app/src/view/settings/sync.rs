@@ -50,6 +50,8 @@ pub(super) fn draw(
         }
 
         let pointer = widgets::pointer_in(app, clip, None);
+        let mut hovered_tip: Option<(Rect, &'static str)> = None;
+
         for (i, (row, item)) in sync.rows.iter().zip(items.iter()).enumerate() {
             if row.row.bottom() < clip.y || row.row.y > clip.bottom() {
                 continue;
@@ -61,7 +63,12 @@ pub(super) fn draw(
                         .any(|r| r.contains(x, y))
             });
             if row_hovered {
-                frame.rect_clipped(row.row.inset(4.0, 3.0), p.hover_fill(), RADIUS_ROW, clip);
+                frame.rect_clipped(
+                    row.row.inset(4.0, 3.0),
+                    p.hover_fill(),
+                    p.control_radius,
+                    clip,
+                );
             }
 
             if row.icon.w > 0.0 {
@@ -72,64 +79,178 @@ pub(super) fn draw(
                 } else {
                     icons::UiIcon::Folder
                 };
-                let color = if item.active { p.accent } else { p.text_muted };
-                frame.rect_clipped(row.icon, color.alpha(0.10), 9.0, clip);
-                icons::with_emphasized(true, || {
-                    icons::ui(frame, kind, center(row.icon), 19.0, color, clip);
-                });
+                let (tile_bg, icon_color) = if item.active {
+                    (p.tint_accent(TintTier::Soft), p.accent)
+                } else {
+                    (p.tint_neutral(TintTier::Subtle), p.text_muted)
+                };
+                frame.rect_clipped(
+                    row.icon,
+                    tile_bg,
+                    p.nested_radius(p.control_radius, 2.0).min(8.0),
+                    clip,
+                );
+                icons::ui_variant(
+                    frame,
+                    kind,
+                    center(row.icon),
+                    16.0,
+                    item.active,
+                    icon_color,
+                    clip,
+                );
             }
 
             draw_info(app, frame, item, row.info, clip);
 
             if row.rename.w > 0.0 {
-                hits.merge(widgets::button_sized(
-                    app,
+                let hovered = draw_icon_action(
                     frame,
+                    p,
                     row.rename,
-                    widgets::ButtonStyle {
-                        label: t!("settings-workspace-rename-label"),
-                        font_size: app.fonts.ui,
-                        role: ButtonRole::Normal,
+                    IconAction {
+                        icon: icons::UiIcon::Pencil,
+                        size: 14.0,
+                        filled: false,
+                        tone: ActionTone::Neutral,
                         enabled: true,
-                        action: Some(SettingsPart::SyncFolderRename(i)),
+                        pointer,
                     },
+                    SettingsPart::SyncFolderRename(i),
                     clip,
-                ));
+                    hits,
+                );
+                if hovered {
+                    hovered_tip = Some((row.rename, t!("settings-workspace-rename-label")));
+                }
             }
-            hits.merge(widgets::button_sized(
-                app,
-                frame,
-                row.pin,
-                widgets::ButtonStyle {
-                    label: item.pin_label(),
-                    font_size: app.fonts.ui,
-                    role: if item.pinned {
-                        ButtonRole::Primary
-                    } else {
-                        ButtonRole::Normal
-                    },
-                    enabled: true,
-                    action: Some(SettingsPart::SyncFolderPin(i)),
-                },
-                clip,
-            ));
-            if row.remove.w > 0.0 {
-                hits.merge(widgets::button_sized(
-                    app,
+            {
+                let hovered = draw_icon_action(
                     frame,
-                    row.remove,
-                    widgets::ButtonStyle {
-                        label: t!("settings-sync-remove-label"),
-                        font_size: app.fonts.ui,
-                        role: ButtonRole::Normal,
-                        enabled: !item.active,
-                        action: Some(SettingsPart::SyncFolderRemove(i)),
+                    p,
+                    row.pin,
+                    IconAction {
+                        icon: icons::UiIcon::Pin,
+                        size: 14.5,
+                        filled: item.pinned,
+                        tone: if item.pinned {
+                            ActionTone::AccentActive
+                        } else {
+                            ActionTone::Neutral
+                        },
+                        enabled: true,
+                        pointer,
                     },
+                    SettingsPart::SyncFolderPin(i),
                     clip,
-                ));
+                    hits,
+                );
+                if hovered {
+                    hovered_tip = Some((row.pin, item.pin_label()));
+                }
+            }
+            if row.remove.w > 0.0 {
+                let hovered = draw_icon_action(
+                    frame,
+                    p,
+                    row.remove,
+                    IconAction {
+                        icon: icons::UiIcon::X,
+                        size: 14.0,
+                        filled: false,
+                        tone: ActionTone::Danger,
+                        enabled: !item.active,
+                        pointer,
+                    },
+                    SettingsPart::SyncFolderRemove(i),
+                    clip,
+                    hits,
+                );
+                if hovered {
+                    hovered_tip = Some((row.remove, t!("settings-sync-remove-label")));
+                }
             }
         }
+
+        if let Some((anchor, label)) = hovered_tip {
+            crate::view::tooltip::draw_tag_in(app, frame, anchor, label, clip, true);
+        }
     });
+}
+
+#[derive(Clone, Copy)]
+enum ActionTone {
+    Neutral,
+    AccentActive,
+    Danger,
+}
+
+struct IconAction {
+    icon: icons::UiIcon,
+    size: f32,
+    filled: bool,
+    tone: ActionTone,
+    enabled: bool,
+    pointer: Option<(f32, f32)>,
+}
+
+fn draw_icon_action(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    spec: IconAction,
+    part: SettingsPart,
+    clip: Rect,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) -> bool {
+    let clipped = rect.intersect(clip);
+    if clipped.w <= 0.0 || clipped.h <= 0.0 {
+        return false;
+    }
+    if spec.enabled {
+        hits.push(clipped, part);
+    }
+    let hovered = spec.enabled && spec.pointer.is_some_and(|(x, y)| rect.contains(x, y));
+    let radius = p.control_radius.min(7.0);
+
+    let (bg, fg) = if !spec.enabled {
+        (None, p.text_dim.alpha(p.text_dim.a * 0.45))
+    } else {
+        match spec.tone {
+            ActionTone::AccentActive => {
+                let tier = if hovered {
+                    TintTier::Hover
+                } else {
+                    TintTier::Soft
+                };
+                (Some(p.tint_accent(tier)), p.accent)
+            }
+            ActionTone::Neutral => {
+                let bg = hovered.then(|| p.hover_fill());
+                let fg = if hovered { p.text } else { p.text_muted };
+                (bg, fg)
+            }
+            ActionTone::Danger => {
+                let bg = hovered.then(|| p.tint_danger(TintTier::Soft));
+                let fg = if hovered { p.error } else { p.text_muted };
+                (bg, fg)
+            }
+        }
+    };
+
+    if let Some(bg) = bg {
+        frame.rect_clipped(rect, bg, radius, clip);
+    }
+    icons::ui_variant(
+        frame,
+        spec.icon,
+        center(rect),
+        spec.size,
+        spec.filled,
+        fg,
+        clip,
+    );
+    hovered
 }
 
 fn draw_info(app: &App, frame: &mut Frame<'_>, item: &SyncFolderItem, info: Rect, clip: Rect) {
@@ -143,28 +264,23 @@ fn draw_info(app: &App, frame: &mut Frame<'_>, item: &SyncFolderItem, info: Rect
         SETTINGS_DESC_LINE,
     );
     let mut name_room = title.w;
-    // 先给名称留出宽度，剩余空间依次安排当前标记和同步来源。
-    let badges = [
-        (
-            item.active.then(|| t!("settings-workspace-active-badge")),
-            widgets::BadgeTone::Accent,
-        ),
-        (Some(item.provider_label), widgets::BadgeTone::Neutral),
-    ]
-    .map(|(label, tone)| {
-        let label = label?;
-        let width = frame
-            .measure(FontKind::Ui, app.fonts.ui_small, label)
-            .ceil()
-            + 14.0;
-        if name_room - width - GAP < 64.0 {
-            return None;
-        }
-        name_room -= width + GAP;
-        Some((label, tone, width))
-    });
+    // 标题行仅在当前工作区旁展示一枚克制的「当前」软标签，避免与来源标签堆砌。
+    let active_badge = item
+        .active
+        .then(|| t!("settings-workspace-active-badge"))
+        .and_then(|label| {
+            let width = frame
+                .measure(FontKind::Ui, app.fonts.ui_small, label)
+                .ceil()
+                + 12.0;
+            if name_room - width - GAP < 64.0 {
+                return None;
+            }
+            name_room -= width + GAP;
+            Some((label, width))
+        });
     let name = widgets::truncate_medium_end(frame, &item.name, app.fonts.ui, name_room);
-    let mut end = widgets::ui_text_medium(
+    let end = widgets::ui_text_medium(
         frame,
         app,
         title.x,
@@ -173,18 +289,31 @@ fn draw_info(app: &App, frame: &mut Frame<'_>, item: &SyncFolderItem, info: Rect
         widgets::title_color(&app.palette),
         clip,
     );
-    for (label, tone, width) in badges.into_iter().flatten() {
+    if let Some((label, width)) = active_badge {
         let rect = Rect::new(end + GAP, title.y + 1.0, width, 18.0);
-        widgets::badge(app, frame, rect, label, tone, clip);
-        end = rect.right();
+        widgets::badge(app, frame, rect, label, widgets::BadgeTone::Accent, clip);
     }
-    let location = workspace_path(frame, &item.display_path, app.fonts.ui_small, path.w);
+
+    // 来源标签与路径合入副标题单行展示（如「由 iCloud 同步 · ~/.../数字花园」），优先保证路径尾部完整。
+    let subtitle: Cow<'_, str> = if item.provider_label.is_empty() {
+        workspace_path(frame, &item.display_path, app.fonts.ui_small, path.w)
+    } else {
+        let prefix = format!("{} · ", item.provider_label);
+        let prefix_w = frame.measure(FontKind::Ui, app.fonts.ui_small, &prefix);
+        let remaining = path.w - prefix_w;
+        if remaining >= 80.0 {
+            let compact = workspace_path(frame, &item.display_path, app.fonts.ui_small, remaining);
+            Cow::Owned(format!("{prefix}{compact}"))
+        } else {
+            workspace_path(frame, &item.display_path, app.fonts.ui_small, path.w)
+        }
+    };
     ui_text_small(
         frame,
         app,
         path.x,
         path,
-        &location,
+        &subtitle,
         widgets::desc_color(&app.palette),
         clip,
     );

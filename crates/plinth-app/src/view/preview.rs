@@ -17,8 +17,8 @@ pub(crate) mod table;
 
 use crate::app::App;
 use crate::icons;
-use crate::theme::{BUTTON, Palette, RADIUS_POPUP, RADIUS_ROW};
-use crate::view::{ButtonState, center, draw_toolbar_button, ui_baseline};
+use crate::theme::{BUTTON, Palette, RADIUS_ROW, ShadowLevel};
+use crate::view::{ButtonState, center, draw_shadow, draw_toolbar_button, ui_baseline};
 use plinth_render::{FontKind, Frame, Rect};
 
 /// 预览开始绘制前保证纸面有底色，返回是否需要实际填充。
@@ -113,12 +113,13 @@ pub(in crate::view::preview) fn draw_floating_bar(
     rect: Rect,
     clip: Rect,
 ) {
+    let radius = p.nested_radius(p.control_radius, 2.0).min(p.popup_radius);
     frame.within(clip, |frame| {
-        let covered = frame.covered(rect, RADIUS_POPUP);
-        frame.shadow(rect, RADIUS_POPUP, 12.0, 4.0, p.shadow, Some(covered));
-        frame.rect_clipped(rect, p.popup_bg, RADIUS_POPUP, clip);
-        frame.rect_clipped(rect, p.popup_border, RADIUS_POPUP, clip);
+        let covered = frame.covered(rect, radius);
+        draw_shadow(frame, p, rect, radius, ShadowLevel::Popover, Some(covered));
+        frame.rect_clipped(rect, p.popup_bg, radius, clip);
+        frame.rect_clipped(rect, p.popup_border, radius, clip);
         let inner = rect.inset(1.0, 1.0);
-        frame.rect_clipped(inner, p.popup_bg, RADIUS_POPUP - 1.0, clip);
+        frame.rect_clipped(inner, p.popup_bg, p.inner_radius(radius, 1.0), clip);
     });
 }

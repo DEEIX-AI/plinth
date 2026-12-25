@@ -101,6 +101,81 @@ pub(in crate::view) fn sidebar_span(app: &App) -> Rect {
 ///
 /// 居中参照 `span` 而非各自的列表：各视图的列表起始高度不同，按列表居中会使切换视图时说明
 /// 文字上下跳动。返回最后一行的下沿，供调用方在说明下方继续排列按钮。
+/// 居中说明文字的均衡折行（避免行尾出现 1–2 字孤字，优先在标点与空格处断开）。
+pub(in crate::view) fn wrap_balanced_text<'a>(
+    text: &'a str,
+    room: f32,
+    mut measure: impl FnMut(&str) -> f32,
+) -> Vec<&'a str> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let total_w = measure(text);
+    if total_w <= room {
+        return vec![text];
+    }
+    let line_count = (total_w / room).ceil().max(2.0) as usize;
+    let target = (total_w / line_count as f32).min(room);
+    let is_break = |c: char| matches!(c, '；' | '。' | '，' | '、' | ' ' | ';' | ',');
+
+    let mut lines: Vec<&'a str> = Vec::with_capacity(line_count);
+    let mut start = 0usize;
+    let mut cur_w = 0.0f32;
+    let mut last_punct: Option<usize> = None;
+
+    for (i, c) in text.char_indices() {
+        let cw = measure(c.encode_utf8(&mut [0; 4]));
+        if cur_w + cw > room && i > start {
+            let cut = last_punct
+                .filter(|&p| p > start && measure(&text[start..p]) >= target * 0.65)
+                .unwrap_or(i);
+            lines.push(text[start..cut].trim_end());
+            start = cut;
+            while start < text.len() && text[start..].starts_with(' ') {
+                start += 1;
+            }
+            cur_w = measure(&text[start..i]) + cw;
+            last_punct = None;
+        } else {
+            cur_w += cw;
+        }
+        if is_break(c) {
+            last_punct = Some(i + c.len_utf8());
+        }
+    }
+    if start < text.len() {
+        lines.push(text[start..].trim_end());
+    }
+
+    // 若末行仅剩 1–2 个字符，则从倒数第二行匀出若干字符（避免孤字，且不超过 room）。
+    while lines.len() >= 2 {
+        let last_len = lines[lines.len() - 1].chars().count();
+        let prev = lines[lines.len() - 2];
+        let prev_len = prev.chars().count();
+        if last_len > 2 || prev_len <= 4 {
+            break;
+        }
+        let mut iter = prev.char_indices().rev();
+        let Some((shift_byte, _)) = iter.next() else {
+            break;
+        };
+        let prev_start = text.as_ptr() as usize;
+        let orig_prev_start = prev.as_ptr() as usize - prev_start;
+        let split_at = orig_prev_start + shift_byte;
+        let last_end =
+            lines[lines.len() - 1].as_ptr() as usize - prev_start + lines[lines.len() - 1].len();
+        let candidate = text[split_at..last_end].trim_end();
+        if measure(candidate) > room {
+            break;
+        }
+        let idx = lines.len();
+        lines[idx - 2] = text[orig_prev_start..split_at].trim_end();
+        lines[idx - 1] = candidate;
+    }
+
+    lines
+}
+
 pub(in crate::view) fn draw_empty_state(
     app: &App,
     frame: &mut Frame<'_>,
@@ -108,32 +183,51 @@ pub(in crate::view) fn draw_empty_state(
     title: &str,
     detail: Option<&str>,
 ) -> f32 {
-    // 每行高 22 逻辑像素：正文一行 20，两行之间留 2。
-    const ROW: f32 = 22.0;
+    const TITLE_H: f32 = 22.0;
+    const TITLE_DETAIL_GAP: f32 = 8.0;
+    const DETAIL_ROW: f32 = 19.0;
     let p = &app.palette;
     let room = (area.w - 32.0).max(40.0);
-    let mut lines = vec![(title, app.fonts.ui, p.text_muted)];
-    if let Some(detail) = detail {
-        let size = app.fonts.ui_small;
-        // 逐字累加宽度（界面字体不做字距调整），超出可用宽度时换行；每行至少一个字。
-        let (mut start, mut width) = (0, 0.0);
-        for (i, c) in detail.char_indices() {
-            let w = frame.measure(FontKind::Ui, size, c.encode_utf8(&mut [0; 4]));
-            if width + w > room && i > start {
-                lines.push((&detail[start..i], size, p.text_dim));
-                (start, width) = (i, 0.0);
-            }
-            width += w;
-        }
-        lines.push((&detail[start..], size, p.text_dim));
-    }
-    let block = lines.len() as f32 * ROW;
+    let title_size = (app.fonts.ui + 1.0).round();
+    let title_faux = Faux {
+        bold: false,
+        italic: false,
+        weight: Some(500),
+    };
+    let detail_size = app.fonts.ui_small;
+    let detail_lines: Vec<&str> = detail.map_or_else(Vec::new, |d| {
+        wrap_balanced_text(d, room, |s| frame.measure(FontKind::Ui, detail_size, s))
+    });
+    let detail_h = if detail_lines.is_empty() {
+        0.0
+    } else {
+        TITLE_DETAIL_GAP + detail_lines.len() as f32 * DETAIL_ROW
+    };
+    let block = TITLE_H + detail_h;
     let top = (span.y + span.h * 0.45 - block / 2.0).max(area.y + 16.0);
-    for (i, (text, size, color)) in lines.iter().enumerate() {
-        let row = Rect::new(area.x, top + i as f32 * ROW, area.w, ROW);
-        let w = frame.measure(FontKind::Ui, *size, text);
+
+    let tw = frame.measure_faux(FontKind::Ui, title_faux, title_size, title);
+    let tx = area.x + ((area.w - tw) / 2.0).max(16.0);
+    let title_row = Rect::new(area.x, top, area.w, TITLE_H);
+    let baseline = ui_baseline(app, title_row, title_size);
+    frame.text_faux(
+        FontKind::Ui,
+        title_faux,
+        title_size,
+        tx,
+        baseline,
+        title,
+        p.cpui_theme().title_color(),
+        area,
+    );
+
+    let mut y = top + TITLE_H + TITLE_DETAIL_GAP;
+    for line in detail_lines {
+        let row = Rect::new(area.x, y, area.w, DETAIL_ROW);
+        let w = frame.measure(FontKind::Ui, detail_size, line);
         let x = area.x + ((area.w - w) / 2.0).max(16.0);
-        label(frame, app, *size, (x, row), text, *color, area);
+        label(frame, app, detail_size, (x, row), line, p.text_muted, area);
+        y += DETAIL_ROW;
     }
     top + block
 }
@@ -308,6 +402,29 @@ pub(in crate::view) fn draw_toggle(
     draw_button(frame, p, rect, clip, ButtonState::hover(hovered));
 }
 
+/// 按统一的 [`ShadowSpec`] 绘制单层阴影。
+pub(in crate::view) fn paint_shadow(
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    radius: f32,
+    spec: ShadowSpec,
+    covered: Option<plinth_render::Covered>,
+) {
+    frame.shadow(rect, radius, spec.blur, spec.offset_y, spec.color, covered);
+}
+
+/// 按海拔层级 [`ShadowLevel`] 绘制单层阴影。
+pub(in crate::view) fn draw_shadow(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    radius: f32,
+    level: ShadowLevel,
+    covered: Option<plinth_render::Covered>,
+) {
+    paint_shadow(frame, rect, radius, p.shadow_spec(level), covered);
+}
+
 /// 覆在正文上的查找条和选区工具栏只留一层浅阴影，和菜单、弹窗区分。
 pub(in crate::view) fn draw_text_toolbar(
     frame: &mut Frame<'_>,
@@ -316,14 +433,7 @@ pub(in crate::view) fn draw_text_toolbar(
     radius: f32,
 ) {
     let covered = frame.covered(rect, radius);
-    frame.shadow(
-        rect,
-        radius,
-        4.0,
-        1.0,
-        p.floating_pill_shadow(1.0),
-        Some(covered),
-    );
+    draw_shadow(frame, p, rect, radius, ShadowLevel::Subtle, Some(covered));
     frame.rounded(rect, p.toolbar_bg(false), radius);
 }
 
@@ -375,7 +485,7 @@ pub(in crate::view) fn draw_card_frame(
     rect: Rect,
     radius: f32,
 ) {
-    draw_floating_frame(frame, p, rect, radius, (16.0, 4.0, p.shadow));
+    draw_floating_frame(frame, p, rect, radius, p.shadow_spec(ShadowLevel::Dialog));
 }
 
 fn draw_floating_frame(
@@ -383,10 +493,10 @@ fn draw_floating_frame(
     p: &Palette,
     rect: Rect,
     radius: f32,
-    (blur, offset, color): (f32, f32, Color),
+    shadow: ShadowSpec,
 ) {
     let covered = frame.covered(rect, radius);
-    frame.shadow(rect, radius, blur, offset, color, Some(covered));
+    paint_shadow(frame, rect, radius, shadow, Some(covered));
     let edge = rect.inset(-1.0, -1.0);
     frame.rect_except(edge, p.popup_bg, radius + 1.0, covered);
     frame.rect_except(edge, p.popup_border, radius + 1.0, covered);
@@ -398,8 +508,13 @@ pub(in crate::view) fn draw_quick_open_frame(
     rect: Rect,
     radius: f32,
 ) {
-    let shadow = p.shadow.alpha(p.shadow.a * 0.4);
-    draw_floating_frame(frame, p, rect, radius, (10.0, 2.0, shadow));
+    draw_floating_frame(
+        frame,
+        p,
+        rect,
+        radius,
+        p.shadow_spec(ShadowLevel::QuickOpen),
+    );
 }
 
 /// 把存下的卡片快照 `shot`（原位于 `rect`）作为一个图层叠加绘制。
@@ -414,7 +529,7 @@ pub(in crate::view) fn blend_card(
     card: Card,
     (fade, scale): (f32, f32),
 ) {
-    let radius = card.radius();
+    let radius = card.radius(p);
     let shown = Rect::new(
         rect.x + rect.w * (1.0 - scale) / 2.0,
         rect.y + rect.h * (1.0 - scale) / 2.0,

@@ -66,7 +66,7 @@ fn draw_question(
     let (focus, plan) = (dialog.focus, app.form_plan(dialog));
     let error = dialog.error.clone();
     let card = layout.card;
-    frame.rounded(card, p.editor_bg, p.popup_radius);
+    frame.rounded(card, p.popup_bg, p.popup_radius);
 
     #[cfg(not(target_arch = "wasm32"))]
     let mut header_hits = if let crate::app::dialog::FormKind::Desktop(
@@ -222,7 +222,7 @@ fn draw_field(
         app,
         frame,
         rect,
-        p.editor_bg,
+        p.popup_bg,
         FieldBoxState::focused(focused),
     );
     let area = rect.inset(DIALOG_FIELD_INSET, 0.0);

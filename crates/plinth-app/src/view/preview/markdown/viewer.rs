@@ -20,10 +20,10 @@ use crate::app::preview::markdown::{
     image_stage, reveal_thumb_scroll, thumb_max_scroll,
 };
 use crate::icons;
-use crate::theme::{BUTTON, Palette, RADIUS_ROW, VIEWER_GAP};
-use crate::view::ButtonState;
+use crate::theme::{BUTTON, Palette, RADIUS_ROW, ShadowLevel, VIEWER_GAP};
 use crate::view::editor::Placed;
 use crate::view::preview::{draw_zoom_group, zoom_group_rect};
+use crate::view::{ButtonState, draw_shadow};
 use crate::view::{center, draw_toolbar_button};
 use plinth_typeset::{Colors, Cx, Env, Item, Memo};
 
@@ -145,7 +145,14 @@ fn draw_image_content(
     }
     let visible = shown.intersect(area);
     if visible.w > 0.0 && visible.h > 0.0 {
-        frame.shadow(shown, 4.0, 20.0, 6.0, p.shadow, covered);
+        draw_shadow(
+            frame,
+            p,
+            shown,
+            p.selection_radius,
+            ShadowLevel::Media,
+            covered,
+        );
     }
 
     if img.picture.as_ref().is_some_and(|pic| pic.transparent) {

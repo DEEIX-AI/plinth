@@ -110,8 +110,9 @@ fn draw_panel(
     moment: Moment,
 ) {
     let p = &app.palette;
-    super::super::draw_card_frame(frame, p, card, 12.0);
-    frame.rounded(card, p.popup_bg, 12.0);
+    let radius = p.popup_radius;
+    super::super::draw_card_frame(frame, p, card, radius);
+    frame.rounded(card, p.popup_bg, radius);
     if let Some(row) = layout.row(d.setting)
         && let Some(trigger) = row.preview
         && (card.y >= row.row.bottom() || card.bottom() <= row.row.y)

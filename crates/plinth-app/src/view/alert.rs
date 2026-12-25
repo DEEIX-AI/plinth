@@ -102,16 +102,21 @@ fn build_card(
     let p = &app.palette;
     let theme = p.cpui_theme();
     let ctx = app.ui_ctx(theme);
-    let (size, small) = (app.fonts.ui, app.fonts.ui_small);
+    let (size, _small) = (app.fonts.ui, app.fonts.ui_small);
 
     let text_block = ui::vstack()
         .w_full()
-        .gap(6.0)
+        .gap(8.0)
         .child(
             ui::text(alert.message.clone())
                 .w_full()
-                .text_size(size)
-                .line_height(LINE)
+                .text_size(size + 2.0)
+                .line_height(LINE + 2.0)
+                .faux(plinth_render::Faux {
+                    bold: false,
+                    italic: false,
+                    weight: Some(600),
+                })
                 .color(p.text)
                 .wrap(),
         )
@@ -119,8 +124,8 @@ fn build_card(
             col.child(
                 ui::text(alert.detail.clone())
                     .w_full()
-                    .text_size(small)
-                    .line_height(LINE - 2.0)
+                    .text_size(size)
+                    .line_height(LINE)
                     .color(p.text_muted)
                     .wrap(),
             )
@@ -201,8 +206,8 @@ fn build_card(
         .min_w(min_w)
         .max_w(max_w)
         .p(PAD)
-        .gap(PAD)
-        .bg(p.editor_bg)
+        .gap(22.0)
+        .bg(p.popup_bg)
         .rounded(p.popup_radius)
         .card_frame(p.card_frame())
         .occlude()

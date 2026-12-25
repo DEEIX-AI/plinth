@@ -101,15 +101,18 @@ fn draw_search_bar(
     let failed = status.error.is_some() || (!query.is_empty() && matches == 0 && !searching);
     let count_color = if failed { p.error } else { p.text_dim };
 
-    // 匹配计数靠查找区域右端，查找输入框使用剩余的宽度。
+    // 匹配计数靠查找区域右端，为输入框保留最小可读宽度，窄窗下截断或隐藏长状态文案以免重叠。
     let field = parts.field;
-    let count_x = field.right() - frame.measure(FontKind::Ui, app.fonts.ui_small, &count);
-    ui_text_small(frame, app, count_x, field, &count, count_color, field);
-
-    let text_right = if count.is_empty() {
-        field.right()
+    let min_input = 52.0_f32.min(field.w * 0.5);
+    let count_room = (field.w - min_input - 10.0).max(0.0);
+    let text_right = if !count.is_empty() && count_room >= 16.0 {
+        let count_shown = ellipsize(frame, &count, app.fonts.ui_small, count_room);
+        let count_w = frame.measure(FontKind::Ui, app.fonts.ui_small, &count_shown);
+        let count_x = (field.right() - count_w).max(field.x + min_input + 10.0);
+        ui_text_small(frame, app, count_x, field, &count_shown, count_color, field);
+        (count_x - 10.0).max(field.x)
     } else {
-        count_x - 10.0
+        field.right()
     };
     let text_area = Rect::new(field.x, field.y, (text_right - field.x).max(0.0), field.h);
     let focused = app.focus == Focus::Search;

@@ -227,7 +227,7 @@ pub(super) fn draw_picker_badge(
     let pill_x = right - pill_w;
     let pill_y = row.y + (row.h - pill_h) / 2.0;
     let pill = Rect::new(pill_x, pill_y, pill_w, pill_h);
-    frame.rect_clipped(pill, bg, 4.0, clip);
+    frame.rect_clipped(pill, bg, app.palette.selection_radius, clip);
     ui_text_small(frame, app, pill_x + 6.0, pill, label, fg, clip);
     pill_x
 }
