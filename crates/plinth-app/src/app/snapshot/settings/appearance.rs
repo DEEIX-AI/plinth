@@ -2577,20 +2577,28 @@ fn typography_slider_drag_handles_right_click_standalone_bounds_and_spacing_step
 }
 
 #[test]
-#[ignore = "Uses the process-wide UI locale for a separate snapshot run"]
 fn english_typography_slider_reserves_full_label_and_preview_width() {
-    plinth_i18n::set_locale(plinth_i18n::Locale::EnUs);
     let mut app = blank_app(false);
     app.open_settings_page(Some(SettingsPage::Appearance));
-    let layout = app.settings_layout();
-    let row = layout.row(Setting::FirstLineIndent).unwrap();
-    let preview = row.preview.expect("FirstLineIndent keeps its preview icon");
+    let expected = "First-line indent";
+    let label = Setting::FirstLineIndent.label();
     let label_w = app.frame.renderer.as_ref().unwrap().measure_faux(
         plinth_render::FontKind::Ui,
         crate::layout::settings::MEDIUM,
         app.fonts.ui,
-        Setting::FirstLineIndent.label(),
+        expected,
     );
+    let layout = app.settings_layout_with(&mut |style, size, text| {
+        let measured = if text == label { expected } else { text };
+        app.frame.renderer.as_ref().unwrap().measure_faux(
+            plinth_render::FontKind::Ui,
+            style,
+            size,
+            measured,
+        )
+    });
+    let row = layout.row(Setting::FirstLineIndent).unwrap();
+    let preview = row.preview.expect("FirstLineIndent keeps its preview icon");
     assert!(
         row.text.w >= label_w + preview.w + 8.0,
         "expected text width ({}) >= label ({}) + preview ({}) + gap",
@@ -2603,12 +2611,7 @@ fn english_typography_slider_reserves_full_label_and_preview_width() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn remove_custom_theme_clears_matching_theme_options_only() {
-    let dir = std::env::temp_dir().join(format!(
-        "plinth-remove-theme-opts-{}-{}",
-        std::process::id(),
-        line!()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = sample_folder("remove-theme-opts");
     let theme_id = "paper.removable";
     let theme_dir = dir.join(theme_id);
     std::fs::create_dir_all(&theme_dir).unwrap();
