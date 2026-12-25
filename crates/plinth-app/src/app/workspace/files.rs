@@ -1632,6 +1632,12 @@ impl App {
                         self.close_documents(&[other]);
                     }
                     let path = self.editor.document(id).and_then(|d| d.path.clone());
+                    if let Some(path) = &path {
+                        self.remember_recent_file(path);
+                        if self.editor.active().is_some_and(|doc| doc.id == id) {
+                            self.note_recent_file();
+                        }
+                    }
                     if let (Some(ws), Some(path)) = (self.sidebar_tree_mut(), &path) {
                         ws.refresh_paths(std::slice::from_ref(path));
                     }

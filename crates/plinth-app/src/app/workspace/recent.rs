@@ -313,9 +313,12 @@ impl App {
         self.request_redraw();
     }
 
-    /// 按配置决定是否把外部打开的文件记入最近列表。
+    /// 按配置决定是否把打开或保存过的文件记入最近列表。
     pub(in crate::app) fn remember_recent_file(&mut self, path: &Path) {
         if self.config.remember_recent_files == Some(false) {
+            return;
+        }
+        if self.state.recent_files.first().map(PathBuf::as_path) == Some(path) {
             return;
         }
         self.update_state(|state| state.remember_file(path));

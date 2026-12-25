@@ -832,8 +832,9 @@ impl App {
             return;
         };
         self.history.files.retain(|p| *p != path);
-        self.history.files.insert(0, path);
+        self.history.files.insert(0, path.clone());
         self.history.files.truncate(MAX_RECENT_FILES);
+        self.remember_recent_file(&path);
     }
 
     /// 上下移动选中项，`down` 为 `true` 时向下；到达两端后停止，不绕回。

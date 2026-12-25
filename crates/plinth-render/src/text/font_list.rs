@@ -19,6 +19,8 @@ use super::face::Face;
 use super::face::{glyph, load, select};
 use super::font_path::{FontFile, normalize};
 
+#[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+mod cache;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 mod pixel;
 
@@ -86,10 +88,27 @@ fn resolve_name(name: &str) -> Option<FontFile> {
     super::font_path::exact_font(name).or_else(|| find_family(name).map(|family| family.file))
 }
 
-/// 返回字体名 `name` 对应的字体文件：Linux 优先查询 fontconfig，否则先按文件名查找
-/// （并优先匹配常规体 400），再按已安装字族名查找；找不到时返回 `None`。
+/// 返回字体名 `name` 对应的字体文件：先查应用私有字库；Windows 优先查询 DirectWrite 与
+/// 常见本地化字体别名表（DirectWrite 可用时不回退全盘扫描）；Linux 优先查询 fontconfig。
 #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 fn resolve_name(name: &str) -> Option<FontFile> {
+    if name.is_empty() || name.starts_with('.') {
+        return None;
+    }
+    if let Some(app_font) = find_application_family(name) {
+        return Some(app_font.file);
+    }
+    #[cfg(windows)]
+    {
+        if let Some(found) = super::dwrite::lookup(name, false, false)
+            .or_else(|| super::font_path::windows_known_font(name, false, false))
+        {
+            return Some(found);
+        }
+        if super::dwrite::available() {
+            return None;
+        }
+    }
     if let Some(found) = super::fontconfig::lookup(name, false, false) {
         return Some(found.file);
     }
@@ -265,8 +284,8 @@ pub fn set_application_fonts(fonts: Vec<FontFamily>) {
 
 /// 返回已安装的字族，按名字排序（不区分大小写）。
 ///
-/// 第一次调用时读取字体文件，字体多时耗时明显，应先在后台线程调用一次；之后直接返回缓存结果。
-/// 需要立即识别运行期间新安装的字体时，调用 [`refresh_installed_fonts`]。
+/// 第一次调用时读取字体文件（优先命中磁盘缓存），字体多时耗时明显，应先在后台线程调用一次；
+/// 之后直接返回缓存结果。需要立即识别运行期间新安装的字体时，调用 [`refresh_installed_fonts`]。
 pub fn installed_fonts() -> Arc<[FontFamily]> {
     if let Some(cached) = &FONTS
         .read()
@@ -275,16 +294,34 @@ pub fn installed_fonts() -> Arc<[FontFamily]> {
     {
         return Arc::clone(cached);
     }
-    refresh_installed_fonts()
+    load_system_fonts(true)
 }
 
-/// 重新扫描系统与用户字库。扫描期间新增或移除的应用字体由写锁内的合并保留。
+/// 重新扫描系统与用户字库并更新磁盘缓存。扫描期间新增或移除的应用字体由写锁内的合并保留。
 pub fn refresh_installed_fonts() -> Arc<[FontFamily]> {
-    let system = sorted(list()).into();
+    load_system_fonts(false)
+}
+
+fn load_system_fonts(use_cache: bool) -> Arc<[FontFamily]> {
+    let system = sorted(list_with_cache(use_cache)).into();
     let mut catalog = FONTS.write().unwrap_or_else(PoisonError::into_inner);
     catalog.system = Some(system);
     catalog.rebuild();
     catalog.combined.clone().unwrap_or_default()
+}
+
+/// 仅在应用私有字库（下载或导入的字体）中按名称查找，绝不触发系统字体目录扫描。
+#[cfg(any(all(not(target_os = "macos"), not(target_arch = "wasm32")), test))]
+pub(super) fn find_application_family(name: &str) -> Option<FontFamily> {
+    if name.trim().is_empty() {
+        return None;
+    }
+    let catalog = FONTS.read().unwrap_or_else(PoisonError::into_inner);
+    catalog
+        .application
+        .iter()
+        .find(|family| family.matches_name(name))
+        .cloned()
 }
 
 /// 返回规范化后的名字与 `name` 相同的已安装字族在
@@ -481,13 +518,34 @@ fn list() -> Vec<FontFamily> {
     .collect()
 }
 
-/// 返回字体目录下或 fontconfig 列出的字体文件中的字族。
+#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+fn list_with_cache(_use_cache: bool) -> Vec<FontFamily> {
+    list()
+}
+
+/// 返回字体目录下或系统索引（DirectWrite / fontconfig）列出的字体文件中的字族，支持落盘缓存。
 #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-fn list() -> Vec<FontFamily> {
-    match super::fontconfig::files() {
-        Some(paths) => scan(paths.iter()),
-        None => scan(super::font_path::font_index().iter().map(|(_, path)| path)),
+fn list_with_cache(use_cache: bool) -> Vec<FontFamily> {
+    let paths = super::dwrite::files(!use_cache)
+        .or_else(super::fontconfig::files)
+        .unwrap_or_else(|| {
+            super::font_path::font_index()
+                .iter()
+                .map(|(_, path)| path.clone())
+                .collect()
+        });
+    if !cfg!(test)
+        && let Some(cache_path) = cache::default_cache_path()
+    {
+        let fp = cache::fingerprint(&paths);
+        if use_cache && let Some(cached) = cache::load(&cache_path, fp) {
+            return cached;
+        }
+        let families = scan(paths.iter());
+        cache::save(&cache_path, fp, &families);
+        return families;
     }
+    scan(paths.iter())
 }
 
 /// 读取 `paths` 中各字体文件的名字表，返回其中的正文/代码可用字族；跳过图标、符号、Emoji 与缺失拉丁/汉字基础覆盖的冷门单脚本字体。

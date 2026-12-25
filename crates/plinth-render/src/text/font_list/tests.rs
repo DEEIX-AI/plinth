@@ -119,6 +119,94 @@ fn installed_families_report_latin_cjk_traits_and_index_lookup() {
 }
 
 #[test]
+fn application_family_lookup_does_not_require_system_scan() {
+    let mut catalog = Catalog::default();
+    let app_font = FontFamily {
+        name: "Plinth Private Test Font".to_owned(),
+        localized_name: Some("私有测试字体".to_owned()),
+        aliases: vec!["PlinthPrivateTest".to_owned()],
+        monospace: false,
+        pixel_grid: false,
+        serif: false,
+        system: false,
+        latin: true,
+        cjk: true,
+        coverage: Coverage::default(),
+        file: FontFile::first("private.ttf"),
+    };
+    catalog.application.push(app_font);
+    assert!(catalog.system.is_none());
+    assert!(catalog.combined.is_none());
+    assert!(
+        catalog
+            .application
+            .iter()
+            .any(|f| f.matches_name("私有测试字体"))
+    );
+
+    // Also test global helper with an isolated name check returning None safely when absent.
+    assert!(find_application_family("").is_none());
+    assert!(find_application_family("plinth-missing-app-font-xyz").is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn font_catalog_cache_round_trips_and_invalidates_on_change() {
+    let _ = cache::default_cache_path();
+    let dir = std::env::temp_dir().join(format!("plinth-font-cache-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let font_a = dir.join("Alpha.ttf");
+    let font_b = dir.join("Beta.ttf");
+    std::fs::write(&font_a, b"font-a-v1").unwrap();
+    let cache_file = dir.join("font-catalog-v1.bin");
+
+    let families = vec![FontFamily {
+        name: "Alpha".to_owned(),
+        localized_name: Some("阿尔法".to_owned()),
+        aliases: vec!["Alpha-Regular".to_owned()],
+        monospace: true,
+        pixel_grid: false,
+        serif: true,
+        system: true,
+        latin: true,
+        cjk: false,
+        coverage: Coverage(vec![(65, 90), (97, 122)].into()),
+        file: FontFile {
+            path: font_a.clone(),
+            postscript: Some("Alpha-Regular".to_owned()),
+            index: Some(0),
+        },
+    }];
+
+    let fp1 = cache::fingerprint(std::slice::from_ref(&font_a));
+    cache::save(&cache_file, fp1, &families);
+    assert_eq!(cache::load(&cache_file, fp1), Some(families));
+
+    // Adding a file invalidates the cache.
+    std::fs::write(&font_b, b"font-b").unwrap();
+    let fp2 = cache::fingerprint(&[font_a.clone(), font_b]);
+    assert_eq!(cache::load(&cache_file, fp2), None);
+
+    // Modifying size/content invalidates the cache.
+    std::fs::write(&font_a, b"font-a-v2-longer").unwrap();
+    let fp3 = cache::fingerprint(&[font_a]);
+    assert_eq!(cache::load(&cache_file, fp3), None);
+
+    // Corrupt payload fails cleanly.
+    std::fs::write(&cache_file, b"CORRUPT").unwrap();
+    assert_eq!(cache::load(&cache_file, fp1), None);
+
+    // Wrong version fails cleanly.
+    let mut bad_ver = std::fs::read(&cache_file).unwrap_or_default();
+    bad_ver.extend_from_slice(b"PLFC\x02\x00\x00\x00");
+    std::fs::write(&cache_file, bad_ver).unwrap();
+    assert_eq!(cache::load(&cache_file, fp1), None);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn prefilters_reject_non_text_and_supplemental_fonts_before_loading() {
     use std::path::Path;
 

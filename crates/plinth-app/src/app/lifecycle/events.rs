@@ -973,14 +973,7 @@ impl App {
         self.sync_zoom();
         self.place_traffic_lights();
         if !settings {
-            // 在窗口显示后询问：提示框依附于窗口。
-            #[cfg(target_os = "macos")]
-            if let Some(proxy) = &self.link.proxy {
-                let _ = proxy.send_event(UserEvent::Install(InstallEvent::Offer));
-            }
-            self.install_system_hooks();
-            // 启动时恢复的目录在事件循环创建之前打开，此时才能开始监视、恢复终端和侧栏。
-            self.watch_folder();
+            // 启动时恢复的目录在事件循环创建之前打开，此时先恢复影响首帧布局的终端与侧栏状态。
             self.restore_terminal_for_window();
             self.restore_sidebar_for_window();
         }
@@ -1035,6 +1028,15 @@ impl App {
         window.set_visible(true);
         if std::mem::take(&mut self.opening.fullscreen) {
             self.enter_fullscreen();
+        }
+        if !settings {
+            // 非首帧视觉必需的钩子与文件监视延后至窗口可见后再启动，缩短冷启动白等时间。
+            #[cfg(target_os = "macos")]
+            if let Some(proxy) = &self.link.proxy {
+                let _ = proxy.send_event(UserEvent::Install(InstallEvent::Offer));
+            }
+            self.install_system_hooks();
+            self.watch_folder();
         }
 
         // 显示链接绑定窗口所在的屏幕，因此在窗口显示之后才创建。
