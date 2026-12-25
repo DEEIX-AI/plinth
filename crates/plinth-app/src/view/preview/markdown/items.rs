@@ -100,6 +100,21 @@ pub(super) struct DrawnBlocks {
     pub(super) bars: Vec<TableBarEntry>,
 }
 
+fn is_toc_block(md: &MarkdownPreview, block_idx: usize) -> bool {
+    md.session.parsed.as_ref().is_some_and(|parsed| {
+        parsed.has_toc
+            && matches!(
+                parsed.blocks.get(block_idx),
+                Some(plinth_preview::markdown::Block::List(None, items))
+                    if items.first().is_some_and(|it| matches!(
+                        it.blocks.first(),
+                        Some(plinth_preview::markdown::Block::Paragraph(inline))
+                            if inline.map.is_empty() && !inline.links.is_empty()
+                    ))
+            )
+    })
+}
+
 pub(super) fn draw_blocks(
     frame: &mut Frame<'_>,
     ctx: &BlockDrawCtx<'_>,
@@ -213,20 +228,6 @@ pub(super) fn draw_blocks(
         let yaml_editor = (block_in_damage && i == 0 && ctx.editing_yaml)
             .then(|| block.property_control_box(&PropertyControl::Raw))
             .flatten();
-        let is_toc_block = || {
-            md.session.parsed.as_ref().is_some_and(|parsed| {
-                parsed.has_toc
-                    && matches!(
-                        parsed.blocks.get(i),
-                        Some(plinth_preview::markdown::Block::List(None, items))
-                            if items.first().is_some_and(|it| matches!(
-                                it.blocks.first(),
-                                Some(plinth_preview::markdown::Block::Paragraph(inline))
-                                    if inline.map.is_empty() && !inline.links.is_empty()
-                            ))
-                    )
-            })
-        };
         frame.with_fade(p.editor_bg, opacity, |frame| {
             let items = block.items();
             let row_selection = if block_in_damage {
@@ -341,7 +342,7 @@ pub(super) fn draw_blocks(
                         yaml_editor,
                         has_row_selection: row_selection.is_some(),
                         hovered_property,
-                        is_toc_block: is_toc_block(),
+                        is_toc_block: is_toc_block(md, i),
                     },
                     &mut draw_out,
                 );

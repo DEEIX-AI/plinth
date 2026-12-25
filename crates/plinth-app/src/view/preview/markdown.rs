@@ -110,6 +110,19 @@ impl App {
 /// 是整个编辑区。
 ///
 /// 排版结果和光标位置写回 `app.preview.markdown`，可点击范围记入 `app.hits`；需要读取的图片记进请求，下一帧再画。
+fn active_live_selection(app: &App, block_selected: bool) -> Option<(usize, usize)> {
+    (app.markdown_live() && !block_selected)
+        .then(|| {
+            let doc = app.editor.active()?;
+            let rope = doc.text().rope()?;
+            let (a, b) = (doc.selection.from(), doc.selection.to());
+            let byte = |c: usize| rope.char_to_byte(c.min(rope.len_chars()));
+            Some((byte(a), byte(b)))
+        })
+        .flatten()
+        .filter(|(a, b)| a < b)
+}
+
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let p = &app.palette.clone();
     super::background(app, frame, area);
@@ -201,16 +214,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(source) = live_caret {
         laid.follow_caret(source);
     }
-    let live_selection = (app.markdown_live() && !block_selected)
-        .then(|| {
-            let doc = app.editor.active()?;
-            let rope = doc.text().rope()?;
-            let (a, b) = (doc.selection.from(), doc.selection.to());
-            let byte = |c: usize| rope.char_to_byte(c.min(rope.len_chars()));
-            Some((byte(a), byte(b)))
-        })
-        .flatten()
-        .filter(|(a, b)| a < b);
+    let live_selection = active_live_selection(app, block_selected);
     let drag_paint = block_handles::prepare(
         app,
         frame,
