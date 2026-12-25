@@ -53,7 +53,11 @@ pub(in crate::view) fn draw_status_pill_alpha(
     alpha: f32,
     clip: Rect,
 ) {
-    let r = (pill.h / 2.0).min(pill.w / 2.0);
+    let r = if p.control_radius_explicit {
+        p.control_radius.min(pill.h / 2.0).min(pill.w / 2.0)
+    } else {
+        (pill.h / 2.0).min(pill.w / 2.0)
+    };
     let draw_clip = pill.intersect(clip);
     if draw_clip.w <= 0.0 || draw_clip.h <= 0.0 {
         return;
@@ -65,16 +69,29 @@ pub(in crate::view) fn draw_status_pill_alpha(
         paint_shadow(frame, pill, r, shadow, Some(covered));
     });
     let bg = p.popup_bg.alpha(0.96 * alpha);
-    let border = p.floating_pill_border();
+    let border = if p.card_border_explicit {
+        p.floating_card_border()
+    } else {
+        p.floating_pill_border()
+    };
     frame.rect_clipped(pill, bg, r, draw_clip);
     let outline = icons::rounded_outline(
         pill.x + 0.5,
         pill.y + 0.5,
         (pill.w - 1.0).max(0.0),
         (pill.h - 1.0).max(0.0),
-        (r - 0.5).max(0.5),
+        if r > 0.25 { (r - 0.5).max(0.5) } else { 0.0 },
     );
-    frame.stroke(&outline, 1.0, border.alpha(border.a * alpha), draw_clip);
+    frame.stroke(
+        &outline,
+        if p.card_border_explicit {
+            p.card_border_width
+        } else {
+            1.0
+        },
+        border.alpha(border.a * alpha),
+        draw_clip,
+    );
 }
 
 /// 在 `pill` 区域绘制 Plinth 风格的悬浮微胶囊（全圆角 + 1 px 极细轮廓线）。

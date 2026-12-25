@@ -685,8 +685,14 @@ fn sidebar_thumb(frame: &mut Frame<'_>, p: &Palette, track: Rect, thumb: Rect, l
         return;
     }
     let right = thumb.right() - 2.0;
-    let width = 3.0 + (thumb.w - 3.0) * look.heat;
-    let track_w = thumb.w + 2.0;
+    let base_w = p.scrollbar_width.unwrap_or(thumb.w);
+    let width = if p.scrollbar_width.is_some() {
+        base_w
+    } else {
+        3.0 + (thumb.w - 3.0) * look.heat
+    };
+    let radius = p.scrollbar_radius.unwrap_or(width * 0.5);
+    let track_w = base_w + 2.0;
     if look.heat > 0.0 {
         let rail = Rect::new(
             right - track_w + 1.0,
@@ -697,13 +703,13 @@ fn sidebar_thumb(frame: &mut Frame<'_>, p: &Palette, track: Rect, thumb: Rect, l
         frame.rounded(
             rail,
             p.text.alpha(0.055 * look.opacity * look.heat),
-            track_w * 0.5,
+            p.scrollbar_radius.unwrap_or(track_w * 0.5),
         );
     }
     frame.rounded(
         Rect::new(right - width, thumb.y, width, thumb.h),
         look.color(p.scrollbar, p.scrollbar_active),
-        width * 0.5,
+        radius,
     );
 }
 
@@ -781,8 +787,19 @@ pub(in crate::view) fn draw_thumb(
         return;
     }
     let heat = look.heat.clamp(0.0, 1.0);
-    let thumb = active_thumb_rect(thumb, heat);
-    let radius = thumb.w.min(thumb.h) * 0.5;
+    let base = if let Some(w) = p.scrollbar_width {
+        if thumb.w <= thumb.h && (w - thumb.w).abs() > 0.05 {
+            Rect::new(thumb.right() - w, thumb.y, w, thumb.h)
+        } else if thumb.h < thumb.w && (w - thumb.h).abs() > 0.05 {
+            Rect::new(thumb.x, thumb.bottom() - w, thumb.w, w)
+        } else {
+            thumb
+        }
+    } else {
+        thumb
+    };
+    let thumb = active_thumb_rect(base, heat);
+    let radius = p.scrollbar_radius.unwrap_or(thumb.w.min(thumb.h) * 0.5);
     frame.rounded(thumb, look.color(p.scrollbar, p.scrollbar_active), radius);
 }
 

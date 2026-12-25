@@ -142,6 +142,7 @@ pub(super) fn draw_post_overlays(
         live && !app.markdown_hide_syntax(),
         md.image_hover,
         (area, mouse),
+        p,
         &mut app.hits.markdown_source_buttons,
     );
     // 跳转到的脚注或脚注引用铺一层强调色的底色，慢慢淡出（同标题列表点过的标题）。

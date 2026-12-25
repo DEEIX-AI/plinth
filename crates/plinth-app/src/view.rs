@@ -153,8 +153,101 @@ pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     ]
 }
 
+/// 绘制编辑纸面程序化底纹（点阵、网格、横线、噪点或 CRT 扫描线），保持 Native 与 WASM 完全一致。
+fn draw_surface_pattern(app: &App, frame: &mut Frame<'_>) {
+    let p = &app.palette;
+    let pattern = p.surface_pattern;
+    if pattern == plinth_theme::SurfacePattern::None || p.surface_pattern_opacity <= 0.001 {
+        return;
+    }
+    let area = if app.layout.card.w > 0.0 && app.layout.card.h > 0.0 {
+        app.layout.card
+    } else {
+        editor_sheet(&app.layout)
+    };
+    if area.w <= 0.0 || area.h <= 0.0 {
+        return;
+    }
+    let color = p
+        .surface_pattern_color
+        .alpha((p.surface_pattern_color.a * p.surface_pattern_opacity).clamp(0.0, 1.0));
+    let step_override = p.surface_pattern_scale.map(|s| s.clamp(2.0, 64.0));
+    frame.within(area, |frame| match pattern {
+        plinth_theme::SurfacePattern::None => {}
+        plinth_theme::SurfacePattern::Dots => {
+            let step = step_override.unwrap_or(20.0).round().max(6.0);
+            let dot = (step * 0.08).clamp(1.0, 2.5);
+            let mut y = area.y + step * 0.5;
+            while y < area.bottom() {
+                let mut x = area.x + step * 0.5;
+                while x < area.right() {
+                    frame.rect(Rect::new(x, y, dot, dot), color);
+                    x += step;
+                }
+                y += step;
+            }
+        }
+        plinth_theme::SurfacePattern::Grid => {
+            let step = step_override.unwrap_or(24.0).round().max(6.0);
+            let mut x = area.x + step;
+            while x < area.right() {
+                frame.rect(Rect::new(x.round(), area.y, 1.0, area.h), color);
+                x += step;
+            }
+            let mut y = area.y + step;
+            while y < area.bottom() {
+                frame.rect(Rect::new(area.x, y.round(), area.w, 1.0), color);
+                y += step;
+            }
+        }
+        plinth_theme::SurfacePattern::Ruled => {
+            let step = step_override.unwrap_or(28.0).round().max(10.0);
+            let mut y = area.y + step;
+            while y < area.bottom() {
+                frame.rect(Rect::new(area.x, y.round(), area.w, 1.0), color);
+                y += step;
+            }
+        }
+        plinth_theme::SurfacePattern::Scanlines => {
+            let step = step_override.unwrap_or(3.0).round().max(2.0);
+            let mut y = area.y;
+            while y < area.bottom() {
+                frame.rect(Rect::new(area.x, y.round(), area.w, 1.0), color);
+                y += step;
+            }
+        }
+        plinth_theme::SurfacePattern::Grain => {
+            // 确定性蓝噪近似散点，兼顾纸张质感与高帧率。
+            let cell = step_override.unwrap_or(10.0).round().max(6.0);
+            let cols = (area.w / cell).ceil() as u32;
+            let rows = (area.h / cell).ceil() as u32;
+            let dot = 1.0;
+            for ry in 0..rows {
+                for rx in 0..cols {
+                    let h = rx
+                        .wrapping_mul(374_761_393)
+                        .wrapping_add(ry.wrapping_mul(668_265_263))
+                        ^ (rx.wrapping_mul(1_274_126_177) >> 13);
+                    let h = h.wrapping_mul(1_274_126_177);
+                    if (h & 3) != 0 {
+                        continue;
+                    }
+                    let ox = ((h >> 8) & 0xff) as f32 / 255.0 * cell;
+                    let oy = ((h >> 16) & 0xff) as f32 / 255.0 * cell;
+                    let px = area.x + rx as f32 * cell + ox;
+                    let py = area.y + ry as f32 * cell + oy;
+                    if px < area.right() && py < area.bottom() {
+                        frame.rect(Rect::new(px, py, dot, dot), color);
+                    }
+                }
+            }
+        }
+    });
+}
+
 /// 绘制一个窗格：标签栏、可选二级导航条和编辑区，以及分栏预览、合并的两侧等随标签变化的部分。
 fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
+    draw_surface_pattern(app, frame);
     draw_top_bar(app, frame);
     if let Some(hits) = workspace::doc_chrome::draw_view_header(app, frame, front) {
         app.hits.top_bar = hits.top_bar;
@@ -213,8 +306,33 @@ fn draw_pane_dividers(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
     for divider in &app.panes.dividers {
         let active = app.active_pane_divider() == Some(divider.index);
-        let color = if active { p.accent } else { p.chrome_border() };
-        frame.rect(divider.line, color);
+        if p.pane_divider_width <= 0.0 && !active {
+            continue;
+        }
+        let w = p.pane_divider_width.max(1.0);
+        let line = if divider.line.h > divider.line.w {
+            Rect::new(
+                divider.line.x + (divider.line.w - w) * 0.5,
+                divider.line.y,
+                w,
+                divider.line.h,
+            )
+        } else {
+            Rect::new(
+                divider.line.x,
+                divider.line.y + (divider.line.h - w) * 0.5,
+                divider.line.w,
+                w,
+            )
+        };
+        let color = if active {
+            p.accent
+        } else if p.card_border_explicit {
+            p.floating_card_border()
+        } else {
+            p.chrome_border()
+        };
+        frame.rect(line, color);
     }
 }
 
@@ -648,16 +766,87 @@ fn paint_window_base(app: &App, frame: &mut Frame<'_>, layout: crate::layout::La
 }
 
 fn draw_sidebar_card_surface(app: &App, frame: &mut Frame<'_>, layout: crate::layout::Layout) {
+    let p = &app.palette;
     if let Some((side, radius)) = app.sidebar_card() {
-        frame.rect(layout.sidebar, app.palette.editor_bg);
-        if app.config.ui_sidebar_surface == Some(plinth_config::SurfaceStyle::Card) {
-            let covered = frame.covered(side, radius);
-            let mut spec = app.palette.shadow_spec(ShadowLevel::Edge);
-            spec.offset_y = 1.0;
-            spec.color = app.palette.shadow.alpha(0.10);
-            paint_shadow(frame, side, radius, spec, Some(covered));
+        let has_backdrop =
+            app.theme_variant().backdrop.is_some() || app.theme_variant().backdrop_image.is_some();
+        let shell_bg = workspace_sidebar_bg(app);
+        let use_editor_outer = app.config.ui_sidebar_surface
+            == Some(plinth_config::SurfaceStyle::Card)
+            || (app.layout.card_radius <= 0.25
+                && app.layout.card.x <= app.layout.sidebar.right() + 0.5
+                && p.sidebar_border_width <= 0.0
+                && p.sidebar_shadow.is_none());
+        let outer_bg = if use_editor_outer {
+            p.editor_bg
+        } else {
+            shell_bg
+        };
+        if !has_backdrop && outer_bg != shell_bg {
+            frame.rect(layout.sidebar, outer_bg);
         }
-        frame.rounded(side, app.palette.sidebar_bg, radius);
+        let shadow_preset = p.sidebar_shadow.or_else(|| {
+            (app.config.ui_sidebar_surface == Some(plinth_config::SurfaceStyle::Card))
+                .then_some(plinth_theme::CardShadow::Subtle)
+        });
+        match shadow_preset {
+            Some(preset @ plinth_theme::CardShadow::Custom(_)) => {
+                let shadows = floating_card_shadows(p.dark, 1.0, preset);
+                frame.rounded(side, p.sidebar_bg, radius);
+                frame.within(layout.window, |f| {
+                    if let Some(gradient) = app.theme_variant().backdrop {
+                        let win = app.layout.window;
+                        let mid_x = (win.w * 0.5).floor();
+                        let mid_y = (win.h * 0.5).floor();
+                        for (x, w, cx) in
+                            [(0.0, mid_x, side.x), (mid_x, win.w - mid_x, side.right())]
+                        {
+                            for (y, h, cy) in
+                                [(0.0, mid_y, side.y), (mid_y, win.h - mid_y, side.bottom())]
+                            {
+                                let color = backdrop::corner(gradient, win, cx, cy);
+                                f.within(Rect::new(x, y, w, h), |qf| {
+                                    qf.finish_card(side, radius, color, None, &shadows);
+                                });
+                            }
+                        }
+                    } else {
+                        f.finish_card(side, radius, outer_bg, None, &shadows);
+                    }
+                });
+            }
+            Some(plinth_theme::CardShadow::Subtle) => {
+                let covered = frame.covered(side, radius);
+                let mut spec = p.shadow_spec(ShadowLevel::Edge);
+                spec.offset_y = 1.0;
+                spec.color = p.shadow.alpha(0.10);
+                paint_shadow(frame, side, radius, spec, Some(covered));
+                frame.rounded(side, p.sidebar_bg, radius);
+            }
+            Some(plinth_theme::CardShadow::Elevated) => {
+                let covered = frame.covered(side, radius);
+                frame.shadow(side, radius, 12.0, 2.0, p.shadow.alpha(0.18), Some(covered));
+                frame.rounded(side, p.sidebar_bg, radius);
+            }
+            Some(plinth_theme::CardShadow::None) | None => {
+                frame.rounded(side, p.sidebar_bg, radius);
+            }
+        }
+        if p.sidebar_border_width > 0.0 {
+            draw_styled_rect_outline(
+                frame,
+                layout.window,
+                side,
+                radius,
+                RectOutlineStyle {
+                    border: p.floating_card_border(),
+                    stroke_w: p.sidebar_border_width,
+                    style: p.surface_border_style,
+                    bevel_light: p.bevel_light,
+                    bevel_dark: p.bevel_dark,
+                },
+            );
+        }
     }
 }
 
@@ -720,35 +909,31 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool) {
     }
 }
 
-/// 为浮起的圆角卡片生成四周极克制的双层微影，主轮廓清晰度由外沿 `1 px` 细描边提供，
-/// 避免在浅色外壳四周产生发灰晕边。
+/// 为浮起卡片生成外侧投影层；支持预设柔影与自定义硬边/偏移投影 (`CardShadow::Custom`)。
 pub(in crate::view) fn floating_card_shadows(
     dark: bool,
     share: f32,
     preset: plinth_theme::CardShadow,
 ) -> [plinth_render::ShadowLayer; 2] {
     let black = Color::hex(0x000000);
+    let empty = plinth_render::ShadowLayer {
+        blur: 0.0,
+        offset_x: 0.0,
+        offset_y: 0.0,
+        color: black.alpha(0.0),
+    };
     match preset {
-        plinth_theme::CardShadow::None => [
-            plinth_render::ShadowLayer {
-                blur: 0.0,
-                offset_y: 0.0,
-                color: black.alpha(0.0),
-            },
-            plinth_render::ShadowLayer {
-                blur: 0.0,
-                offset_y: 0.0,
-                color: black.alpha(0.0),
-            },
-        ],
+        plinth_theme::CardShadow::None => [empty, empty],
         plinth_theme::CardShadow::Subtle => [
             plinth_render::ShadowLayer {
                 blur: 1.5,
+                offset_x: 0.0,
                 offset_y: 0.0,
                 color: black.alpha((if dark { 0.18 } else { 0.024 }) * share),
             },
             plinth_render::ShadowLayer {
                 blur: 4.5,
+                offset_x: 0.0,
                 offset_y: 0.5,
                 color: black.alpha((if dark { 0.14 } else { 0.018 }) * share),
             },
@@ -756,30 +941,213 @@ pub(in crate::view) fn floating_card_shadows(
         plinth_theme::CardShadow::Elevated => [
             plinth_render::ShadowLayer {
                 blur: 3.0,
+                offset_x: 0.0,
                 offset_y: 1.0,
                 color: black.alpha((if dark { 0.28 } else { 0.06 }) * share),
             },
             plinth_render::ShadowLayer {
                 blur: 10.0,
+                offset_x: 0.0,
                 offset_y: 3.0,
                 color: black.alpha((if dark { 0.22 } else { 0.05 }) * share),
             },
         ],
+        plinth_theme::CardShadow::Custom(bs) => {
+            let color = bs.color.unwrap_or_else(|| {
+                if bs.blur <= 0.5 {
+                    black
+                } else {
+                    black.alpha(if dark { 0.36 } else { 0.16 })
+                }
+            });
+            [
+                plinth_render::ShadowLayer {
+                    blur: bs.blur,
+                    offset_x: bs.x,
+                    offset_y: bs.y,
+                    color,
+                },
+                empty,
+            ]
+        }
     }
 }
 
-/// 修整写作工作区浮起卡片：四角修成圆角，并用外侧柔和投影包裹卡片（连体标签模式下连续
-/// 绕过当前活页标签及反圆角接缝），贴满窗口时 (`card_radius <= 0.25`) 仅在连体标签模式下
-/// 绘制顶栏与编辑区之间的 `1 px` 分隔缝。
+struct RectOutlineStyle {
+    border: Color,
+    stroke_w: f32,
+    style: plinth_theme::BorderStyle,
+    bevel_light: Color,
+    bevel_dark: Color,
+}
+
+/// 按主题边框样式绘制矩形边框（支持 `Solid`、`Double`、`Dashed`、`BevelRaised`、`BevelSunken`）。
+fn draw_styled_rect_outline(
+    frame: &mut Frame<'_>,
+    clip: Rect,
+    rect: Rect,
+    radius: f32,
+    outline: RectOutlineStyle,
+) {
+    let RectOutlineStyle {
+        border,
+        stroke_w,
+        style,
+        bevel_light,
+        bevel_dark,
+    } = outline;
+    if stroke_w <= 0.01 || rect.w <= 2.0 || rect.h <= 2.0 {
+        return;
+    }
+    match style {
+        plinth_theme::BorderStyle::Solid => {
+            if border.a <= 0.001 {
+                return;
+            }
+            let r = radius.min(rect.w * 0.5).min(rect.h * 0.5);
+            let outline = icons::rounded_outline(
+                rect.x - 0.5,
+                rect.y - 0.5,
+                rect.w + 1.0,
+                rect.h + 1.0,
+                if r > 0.25 { r + 0.5 } else { 0.0 },
+            );
+            frame.stroke(&outline, stroke_w, border, clip);
+        }
+        plinth_theme::BorderStyle::Double => {
+            if border.a <= 0.001 {
+                return;
+            }
+            let w = (stroke_w * 0.45).max(1.0);
+            let r = radius.min(rect.w * 0.5).min(rect.h * 0.5);
+            let outer = icons::rounded_outline(
+                rect.x - 0.5,
+                rect.y - 0.5,
+                rect.w + 1.0,
+                rect.h + 1.0,
+                if r > 0.25 { r + 0.5 } else { 0.0 },
+            );
+            frame.stroke(&outer, w, border, clip);
+            let gap = (stroke_w * 0.75).max(2.5);
+            if rect.w > gap * 2.0 + 2.0 && rect.h > gap * 2.0 + 2.0 {
+                let inner = icons::rounded_outline(
+                    rect.x + gap,
+                    rect.y + gap,
+                    rect.w - gap * 2.0,
+                    rect.h - gap * 2.0,
+                    (r - gap).max(0.0),
+                );
+                frame.stroke(&inner, w, border, clip);
+            }
+        }
+        plinth_theme::BorderStyle::Dashed => {
+            if border.a <= 0.001 {
+                return;
+            }
+            let dash = (stroke_w * 4.0).max(6.0);
+            let step = dash + (stroke_w * 3.0).max(4.0);
+            let (l, t, r, b) = (
+                rect.x - 0.5,
+                rect.y - 0.5,
+                rect.right() + 0.5,
+                rect.bottom() + 0.5,
+            );
+            let mut strokes = Vec::new();
+            let mut x = l;
+            while x < r {
+                let nx = (x + dash).min(r);
+                strokes.push(Stroke::Line(x, t, nx, t));
+                strokes.push(Stroke::Line(x, b, nx, b));
+                x += step;
+            }
+            let mut y = t;
+            while y < b {
+                let ny = (y + dash).min(b);
+                strokes.push(Stroke::Line(l, y, l, ny));
+                strokes.push(Stroke::Line(r, y, r, ny));
+                y += step;
+            }
+            frame.stroke(&strokes, stroke_w, border, clip);
+        }
+        plinth_theme::BorderStyle::BevelRaised | plinth_theme::BorderStyle::BevelSunken => {
+            let raised = style == plinth_theme::BorderStyle::BevelRaised;
+            let (tl_outer, br_outer) = if raised {
+                (bevel_light, bevel_dark)
+            } else {
+                (bevel_dark, bevel_light)
+            };
+            let w1 = if stroke_w >= 2.0 {
+                (stroke_w * 0.5).floor().max(1.0)
+            } else {
+                stroke_w
+            };
+            frame.within(clip, |f| {
+                f.rect(Rect::new(rect.x, rect.y, rect.w, w1), tl_outer);
+                f.rect(Rect::new(rect.x, rect.y, w1, rect.h), tl_outer);
+                f.rect(Rect::new(rect.x, rect.bottom() - w1, rect.w, w1), br_outer);
+                f.rect(Rect::new(rect.right() - w1, rect.y, w1, rect.h), br_outer);
+                let w2 = stroke_w - w1;
+                if w2 > 0.25 && rect.w > stroke_w * 2.0 + 2.0 && rect.h > stroke_w * 2.0 + 2.0 {
+                    let (tl_inner, br_inner) = if raised {
+                        (bevel_light.alpha(bevel_light.a * 0.65), border)
+                    } else {
+                        (border, bevel_light.alpha(bevel_light.a * 0.65))
+                    };
+                    let ix = rect.x + w1;
+                    let iy = rect.y + w1;
+                    let iw = rect.w - w1 * 2.0;
+                    let ih = rect.h - w1 * 2.0;
+                    f.rect(Rect::new(ix, iy, iw, w2), tl_inner);
+                    f.rect(Rect::new(ix, iy, w2, ih), tl_inner);
+                    f.rect(Rect::new(ix, iy + ih - w2, iw, w2), br_inner);
+                    f.rect(Rect::new(ix + iw - w2, iy, w2, ih), br_inner);
+                }
+            });
+        }
+    }
+}
+
+/// 修整写作工作区主卡片：四角修成圆角（支持直角卡片绘制显式边框与硬阴影）、外侧投影，
+/// 以及连体标签与停靠/经典窗框的分隔线。
 fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
+    let p = &app.palette;
     let card = app.layout.card;
     let radius = app.layout.card_radius;
     let joined_tabs =
         tab_strip_shown(app) && app.effective_tab_style() == plinth_config::TabStyle::Joined;
-    if radius <= 0.25 {
+    let has_custom_shadow = matches!(p.card_shadow, plinth_theme::CardShadow::Custom(_));
+    let left_edge = app.layout.sidebar.right().max(0.0);
+    let top_edge = if app.layout.top_bar.bottom() <= card.y {
+        app.layout.top_bar.bottom()
+    } else {
+        0.0
+    };
+    let bottom_edge = if p.window_frame == plinth_theme::WindowFrame::Classic {
+        app.layout.window.bottom() - app.layout.status.h
+    } else {
+        app.layout.window.bottom()
+    };
+    let has_outer_gutter = card.x > left_edge + 0.5
+        || card.y > top_edge + 0.5
+        || card.right() < app.layout.window.right() - 0.5
+        || card.bottom() < bottom_edge - 0.5;
+    let docked_flush = p.window_frame == plinth_theme::WindowFrame::Docked
+        && !has_outer_gutter
+        && !has_custom_shadow
+        && p.surface_border_style == plinth_theme::BorderStyle::Solid;
+    let square_needs_frame = radius <= 0.25
+        && !docked_flush
+        && (has_custom_shadow
+            || (p.card_border_explicit
+                && p.card_border_width > 0.0
+                && (has_outer_gutter || p.window_frame == plinth_theme::WindowFrame::Classic))
+            || p.surface_border_style != plinth_theme::BorderStyle::Solid);
+
+    if radius <= 0.25 && !square_needs_frame {
+        let div_w = p.pane_divider_width.max(1.0);
         if joined_tabs {
-            let top_y = (card.y - 1.0).max(0.0);
-            let border = app.palette.chrome_border();
+            let top_y = (card.y - div_w).max(0.0);
+            let border = p.card_border_color.unwrap_or_else(|| p.chrome_border());
             let active_tab = app
                 .editor
                 .active
@@ -792,22 +1160,30 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
                 let gap_left = (tab.x - r).clamp(card.x, card.right());
                 let gap_right = (tab.right() + r).clamp(card.x, card.right());
                 if gap_left > card.x {
-                    frame.rect(Rect::new(card.x, top_y, gap_left - card.x, 1.0), border);
+                    frame.rect(Rect::new(card.x, top_y, gap_left - card.x, div_w), border);
                 }
                 if card.right() > gap_right {
                     frame.rect(
-                        Rect::new(gap_right, top_y, card.right() - gap_right, 1.0),
+                        Rect::new(gap_right, top_y, card.right() - gap_right, div_w),
                         border,
                     );
                 }
             } else if card.w > 0.0 {
-                frame.rect(Rect::new(card.x, top_y, card.w, 1.0), border);
+                frame.rect(Rect::new(card.x, top_y, card.w, div_w), border);
             }
         } else if card.w > 0.0 && app.layout.top_bar.bottom() <= card.y {
-            let top_y = (card.y - 1.0).max(0.0);
+            let top_y = (card.y - div_w).max(0.0);
+            let border = p.card_border_color.unwrap_or_else(|| p.chrome_border());
+            frame.rect(Rect::new(card.x, top_y, card.w, div_w), border);
+        }
+        if app.layout.sidebar.w > 0.0
+            && p.window_frame != plinth_theme::WindowFrame::Islands
+            && p.pane_divider_width > 0.0
+        {
+            let border = p.card_border_color.unwrap_or_else(|| p.chrome_border());
             frame.rect(
-                Rect::new(card.x, top_y, card.w, 1.0),
-                app.palette.chrome_border(),
+                Rect::new((card.x - div_w).max(0.0), card.y, div_w, card.h),
+                border,
             );
         }
         return;
@@ -817,7 +1193,11 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
     } else {
         workspace_sidebar_bg(app)
     };
-    let share = (radius / RADIUS_ISLAND).clamp(0.0, 1.0);
+    let share = if radius <= 0.25 {
+        if has_outer_gutter { 1.0 } else { 0.0 }
+    } else {
+        (radius / RADIUS_ISLAND).clamp(0.0, 1.0)
+    };
     let joined = if joined_tabs {
         app.editor.active.and_then(|active_idx| {
             let doc = app.editor.documents.get(active_idx)?;
@@ -827,21 +1207,21 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
             let x1 = hit.tab.right().min(app.tabs.view.right());
             (x1 - x0 > 4.0).then(|| plinth_render::JoinedTab {
                 rect: Rect::new(x0, hit.tab.y, x1 - x0, (card.y - hit.tab.y).max(hit.tab.h)),
-                top_radius: app.palette.tab_radius,
+                top_radius: p.tab_radius,
                 flare_radius: workspace::top_bar::TAB_FLARE_RADIUS,
             })
         })
     } else {
         None
     };
-    let shadows = floating_card_shadows(app.palette.dark, share, app.palette.card_shadow);
-    let border = if joined_tabs {
-        app.palette.floating_card_border()
+    let shadows = floating_card_shadows(p.dark, share, p.card_shadow);
+    let border = if joined_tabs || p.card_border_explicit {
+        p.floating_card_border()
     } else {
-        let base = app.palette.floating_card_border();
+        let base = p.floating_card_border();
         base.alpha(base.a * share)
     };
-    let border_width = app.palette.card_border_width;
+    let border_width = p.card_border_width;
     frame.within(app.layout.window, |frame| {
         if let Some(gradient) = app.theme_variant().backdrop {
             let win = app.layout.window;
@@ -863,15 +1243,31 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
         } else {
             frame.finish_card(card, radius, bg, joined, &shadows);
         }
-        draw_card_outline(
-            frame,
-            app.layout.window,
-            card,
-            radius,
-            joined,
-            border,
-            border_width,
-        );
+        if joined.is_none() && p.surface_border_style != plinth_theme::BorderStyle::Solid {
+            draw_styled_rect_outline(
+                frame,
+                app.layout.window,
+                card,
+                radius,
+                RectOutlineStyle {
+                    border,
+                    stroke_w: border_width,
+                    style: p.surface_border_style,
+                    bevel_light: p.bevel_light,
+                    bevel_dark: p.bevel_dark,
+                },
+            );
+        } else {
+            draw_card_outline(
+                frame,
+                app.layout.window,
+                card,
+                radius,
+                joined,
+                border,
+                border_width,
+            );
+        }
     });
 }
 

@@ -654,12 +654,14 @@ fn finish_card_matches_shadow_under_opaque_rounded_card() {
     let shadows = [
         RawShadow {
             blur: 4.0,
+            offset_x: 0.0,
             offset_y: 1.0,
             color: 0x0d00_0000,
             alpha: 13.0,
         },
         RawShadow {
             blur: 14.0,
+            offset_x: 0.0,
             offset_y: 4.0,
             color: 0x1600_0000,
             alpha: 22.0,
@@ -718,6 +720,7 @@ fn joined_tab_shadow_matches_full_width_drawing_through_clips() {
     let card = IRect::new(12, 88, 430, 70);
     let shadow = RawShadow {
         blur: 9.5,
+        offset_x: 0.0,
         offset_y: -2.5,
         color: 0x9000_0000,
         alpha: 144.0,
@@ -761,6 +764,7 @@ fn finish_card_with_joined_tab_keeps_tab_and_flares_clean() {
     let card = IRect::new(24, 48, 130, 76);
     let shadows = [RawShadow {
         blur: 14.0,
+        offset_x: 0.0,
         offset_y: 3.0,
         color: 0x2000_0000,
         alpha: 32.0,
@@ -914,6 +918,7 @@ fn finish_card_with_translucent_outer_bg_preserves_premultiplied_corners_and_opa
     let outer_premul = premultiply_argb(outer_bg);
     let shadows = [RawShadow {
         blur: 4.0,
+        offset_x: 0.0,
         offset_y: 1.0,
         color: 0x3000_0000,
         alpha: 0x30 as f32,
@@ -1004,4 +1009,49 @@ fn downscaled_solid_areas_preserve_alpha_and_edges() {
             ]
         );
     }
+}
+
+#[test]
+fn finish_card_renders_hard_offset_shadow_without_touching_interior() {
+    let (w, h) = (80usize, 60usize);
+    let outer_bg = 0xfff3_f3f4u32;
+    let card_bg = 0xffff_ffffu32;
+    let card = IRect::new(16, 12, 48, 36);
+    let shadows = [RawShadow {
+        blur: 0.0,
+        offset_x: 4.0,
+        offset_y: 4.0,
+        color: 0xff00_0000,
+        alpha: 255.0,
+    }];
+    let mut px = vec![outer_bg; w * h];
+    let mut c = canvas(&mut px, w, h);
+    c.rect(card, card_bg, ALL, None);
+    c.finish_card(card, 0.0, outer_bg, None, &shadows, ALL);
+
+    // Interior remains untouched card_bg.
+    assert_eq!(px[card.y0 as usize * w + card.x0 as usize], card_bg);
+    assert_eq!(
+        px[(card.y1 - 1) as usize * w + (card.x1 - 1) as usize],
+        card_bg
+    );
+    assert_eq!(px[30 * w + 40], card_bg);
+    // Offset shadow appears strictly at bottom-right.
+    assert_eq!(
+        px[(card.y0 + 10) as usize * w + (card.x1 + 2) as usize],
+        0xff00_0000
+    );
+    assert_eq!(
+        px[(card.y1 + 2) as usize * w + (card.x0 + 10) as usize],
+        0xff00_0000
+    );
+    // Opposite sides stay outer_bg.
+    assert_eq!(
+        px[(card.y0 + 10) as usize * w + (card.x0 - 2) as usize],
+        outer_bg
+    );
+    assert_eq!(
+        px[(card.y0 - 2) as usize * w + (card.x0 + 10) as usize],
+        outer_bg
+    );
 }

@@ -496,6 +496,21 @@ pub fn randomize_with_candidates(
 }
 
 impl ThemeRecipe {
+    /// Wrap an existing [`ThemeDraft`] as a recipe seed for locked partial randomization.
+    pub fn from_draft(draft: ThemeDraft, seed: u64) -> Self {
+        let dark = draft.dark;
+        let labels = std::array::from_fn(|i| {
+            let dim = ThemeDimension::ALL[i];
+            (dim.label(true).to_owned(), dim.label(false).to_owned())
+        });
+        Self {
+            dark,
+            seed,
+            draft,
+            labels,
+        }
+    }
+
     fn label(&self, dim: ThemeDimension, zh: bool) -> &str {
         let (cn, en) = &self.labels[dim as usize];
         if zh { cn } else { en }

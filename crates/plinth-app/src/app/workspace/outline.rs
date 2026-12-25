@@ -229,6 +229,9 @@ impl App {
         self.panels.outline.display = OutlineDisplay::Hidden;
         self.panels.outline.visual_rect = Rect::default();
 
+        if self.palette.outline_minimap == plinth_theme::OutlineMinimap::Hidden {
+            return;
+        }
         if !self.markdown_outline_eligible() {
             if !self.panels.outline.items.is_empty() || self.panels.outline.source.is_some() {
                 self.clear_outline_state();
@@ -501,6 +504,9 @@ impl App {
             self.flash(t!("workspace-outline-off"));
             return;
         }
+        if self.palette.outline_minimap == plinth_theme::OutlineMinimap::Hidden {
+            return;
+        }
         if !self.markdown_outline_eligible() {
             return;
         }
@@ -555,6 +561,9 @@ impl App {
 
     /// 按当前 Markdown 文档同步提取标题；非 Markdown 文档立即清空大纲状态。
     pub(crate) fn sync_outline(&mut self, now: Instant) -> Option<Instant> {
+        if self.palette.outline_minimap == plinth_theme::OutlineMinimap::Hidden {
+            return None;
+        }
         if !self.markdown_outline_eligible() {
             if !self.panels.outline.items.is_empty() || self.panels.outline.source.is_some() {
                 self.clear_outline_state();

@@ -147,7 +147,7 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
         let hovered = app.shell_hovered(search, clip);
         let colors = p.sidebar.row.resolve(false, hovered);
         if hovered {
-            frame.rect_clipped(search, colors.background, RADIUS_ROW, clip);
+            frame.rect_clipped(search, colors.background, p.control_radius, clip);
         }
         icons::ui(
             frame,

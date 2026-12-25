@@ -386,6 +386,11 @@ impl Laid {
         self.left
     }
 
+    /// 返回上一次绘制时内容区四周的留白（逻辑像素）。
+    pub fn pad(&self) -> f32 {
+        self.pad
+    }
+
     fn hit(&self, area_y: f32, scroll: f32, x: f32, y: f32) -> Option<Hit> {
         let origin = area_y + self.pad - scroll;
         let (x, y) = (x - self.left, y - origin);

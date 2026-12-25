@@ -91,8 +91,35 @@ impl ThemeDraft {
                 popup_radius,
                 selection_radius,
                 status_height,
-                card_border_width
+                card_border_width,
+                sidebar_border_width,
+                pane_divider_width,
+                scrollbar_radius,
+                scrollbar_width,
+                surface_pattern_opacity,
+                surface_pattern_scale
             );
+            if let Some([t, r, b, l]) = self.layout.surface_insets {
+                let _ = writeln!(out, "surface_insets = [{t}, {r}, {b}, {l}]");
+            }
+            if let Some(frame) = self.layout.window_frame {
+                let name = match frame {
+                    crate::WindowFrame::Islands => "islands",
+                    crate::WindowFrame::Docked => "docked",
+                    crate::WindowFrame::Classic => "classic",
+                };
+                let _ = writeln!(out, "window_frame = \"{name}\"");
+            }
+            if let Some(style) = self.layout.surface_border_style {
+                let name = match style {
+                    crate::BorderStyle::Solid => "solid",
+                    crate::BorderStyle::Double => "double",
+                    crate::BorderStyle::Dashed => "dashed",
+                    crate::BorderStyle::BevelRaised => "bevel_raised",
+                    crate::BorderStyle::BevelSunken => "bevel_sunken",
+                };
+                let _ = writeln!(out, "surface_border_style = \"{name}\"");
+            }
             if let Some(density) = self.layout.density {
                 let name = match density {
                     crate::ChromeDensity::Compact => "compact",
@@ -101,13 +128,33 @@ impl ThemeDraft {
                 };
                 let _ = writeln!(out, "density = \"{name}\"");
             }
+            let write_shadow = |out: &mut String, key: &str, shadow: crate::CardShadow| match shadow
+            {
+                crate::CardShadow::None => {
+                    let _ = writeln!(out, "{key} = \"none\"");
+                }
+                crate::CardShadow::Subtle => {
+                    let _ = writeln!(out, "{key} = \"subtle\"");
+                }
+                crate::CardShadow::Elevated => {
+                    let _ = writeln!(out, "{key} = \"elevated\"");
+                }
+                crate::CardShadow::Custom(s) => {
+                    let mut parts = vec![format!("x = {}", s.x), format!("y = {}", s.y)];
+                    if s.blur != 0.0 {
+                        parts.push(format!("blur = {}", s.blur));
+                    }
+                    if let Some(c) = s.color {
+                        parts.push(format!("color = {}", toml_string(&crate::format_color(c))));
+                    }
+                    let _ = writeln!(out, "{key} = {{ {} }}", parts.join(", "));
+                }
+            };
             if let Some(shadow) = self.layout.card_shadow {
-                let name = match shadow {
-                    crate::CardShadow::None => "none",
-                    crate::CardShadow::Subtle => "subtle",
-                    crate::CardShadow::Elevated => "elevated",
-                };
-                let _ = writeln!(out, "card_shadow = \"{name}\"");
+                write_shadow(&mut out, "card_shadow", shadow);
+            }
+            if let Some(shadow) = self.layout.sidebar_shadow {
+                write_shadow(&mut out, "sidebar_shadow", shadow);
             }
             if let Some(tab_style) = self.layout.tab_style {
                 let name = match tab_style {
@@ -115,6 +162,33 @@ impl ThemeDraft {
                     crate::ThemeTabStyle::Pill => "pill",
                 };
                 let _ = writeln!(out, "tab_style = \"{name}\"");
+            }
+            if let Some(minimap) = self.layout.outline_minimap {
+                let name = match minimap {
+                    crate::OutlineMinimap::Auto => "auto",
+                    crate::OutlineMinimap::Hidden => "hidden",
+                };
+                let _ = writeln!(out, "outline_minimap = \"{name}\"");
+            }
+            if let Some(pattern) = self.layout.surface_pattern {
+                let name = match pattern {
+                    crate::SurfacePattern::None => "none",
+                    crate::SurfacePattern::Dots => "dots",
+                    crate::SurfacePattern::Grid => "grid",
+                    crate::SurfacePattern::Ruled => "ruled",
+                    crate::SurfacePattern::Grain => "grain",
+                    crate::SurfacePattern::Scanlines => "scanlines",
+                };
+                let _ = writeln!(out, "surface_pattern = \"{name}\"");
+            }
+            if let Some(controls) = self.layout.window_controls {
+                let name = match controls {
+                    crate::WindowControlsStyle::Macos => "macos",
+                    crate::WindowControlsStyle::Monochrome => "monochrome",
+                    crate::WindowControlsStyle::Classic => "classic",
+                    crate::WindowControlsStyle::Hidden => "hidden",
+                };
+                let _ = writeln!(out, "window_controls = \"{name}\"");
             }
         }
 
@@ -356,6 +430,30 @@ impl ThemeDraft {
                     out.truncate(start);
                 }
             };
+        let write_border_style = |out: &mut String, style: crate::BorderStyle| {
+            if style != crate::BorderStyle::Solid {
+                let name = match style {
+                    crate::BorderStyle::Solid => "solid",
+                    crate::BorderStyle::Double => "double",
+                    crate::BorderStyle::Dashed => "dashed",
+                    crate::BorderStyle::BevelRaised => "bevel_raised",
+                    crate::BorderStyle::BevelSunken => "bevel_sunken",
+                };
+                let _ = writeln!(out, "border_style = \"{name}\"");
+            }
+        };
+        let write_box_shadow = |out: &mut String, shadow: Option<crate::BoxShadow>| {
+            if let Some(s) = shadow {
+                let mut parts = vec![format!("x = {}", s.x), format!("y = {}", s.y)];
+                if s.blur != 0.0 {
+                    parts.push(format!("blur = {}", s.blur));
+                }
+                if let Some(c) = s.color {
+                    parts.push(format!("color = {}", toml_string(&super::format_color(c))));
+                }
+                let _ = writeln!(out, "shadow = {{ {} }}", parts.join(", "));
+            }
+        };
         let es = &self.extra_style;
         let ec = &self.extra_colors;
         let def = crate::TypesetStyle::BUILTIN;
@@ -430,6 +528,8 @@ impl ThemeDraft {
                     if eh.border_width != dh.border_width {
                         let _ = writeln!(out, "border_width = {:.2}", eh.border_width);
                     }
+                    write_border_style(out, eh.border_style);
+                    write_box_shadow(out, eh.shadow);
                     if eh.radius != dh.radius {
                         let _ = writeln!(out, "radius = {:.1}", eh.radius);
                     }
@@ -459,12 +559,14 @@ impl ThemeDraft {
                 let _ = writeln!(out, "focus_dim = {v:.2}");
             }
         });
+        let bq_border = ec.quote_border.map(super::format_color);
         section(
             "blockquote",
             &[
                 ("color", &self.blockquote.color),
                 ("bar_color", &self.blockquote.bar_color),
                 ("bg", &self.blockquote.bg),
+                ("border", &bq_border),
             ],
             &|out| {
                 if let Some(v) = self.blockquote.style {
@@ -479,6 +581,11 @@ impl ThemeDraft {
                 if let Some(v) = self.blockquote.radius {
                     let _ = writeln!(out, "radius = {v:.1}");
                 }
+                if es.quote_border_width != def.quote_border_width {
+                    let _ = writeln!(out, "border_width = {:.2}", es.quote_border_width);
+                }
+                write_border_style(out, es.quote_border_style);
+                write_box_shadow(out, es.quote_shadow);
                 if let Some(v) = es.quote_padding_x {
                     let _ = writeln!(out, "padding_x = {v:.2}");
                 }
@@ -491,6 +598,72 @@ impl ThemeDraft {
                 if let Some(v) = es.quote_margin_bottom {
                     let _ = writeln!(out, "margin_bottom = {v:.2}");
                 }
+            },
+        );
+        let co_bg = ec.callout_bg.map(super::format_color);
+        let co_border = ec.callout_border.map(super::format_color);
+        section(
+            "callout",
+            &[("bg", &co_bg), ("border", &co_border)],
+            &|out| {
+                let c = &es.callout;
+                let dc = &def.callout;
+                if c.style != dc.style {
+                    let name = match c.style {
+                        crate::CalloutStyle::Tinted => "tinted",
+                        crate::CalloutStyle::Outline => "outline",
+                        crate::CalloutStyle::Bar => "bar",
+                        crate::CalloutStyle::Rule => "rule",
+                        crate::CalloutStyle::Bevel => "bevel",
+                    };
+                    let _ = writeln!(out, "style = \"{name}\"");
+                }
+                if let Some(v) = c.radius {
+                    let _ = writeln!(out, "radius = {v:.1}");
+                }
+                if c.border_width != dc.border_width {
+                    let _ = writeln!(out, "border_width = {:.2}", c.border_width);
+                }
+                if let Some(v) = c.bar_width {
+                    let _ = writeln!(out, "bar_width = {v:.1}");
+                }
+                write_border_style(out, c.border_style);
+                write_box_shadow(out, c.shadow);
+            },
+        );
+        let fm_bg = ec.frontmatter_bg.map(super::format_color);
+        let fm_border = ec.frontmatter_border.map(super::format_color);
+        section(
+            "frontmatter",
+            &[("bg", &fm_bg), ("border", &fm_border)],
+            &|out| {
+                let f = &es.frontmatter;
+                let df = &def.frontmatter;
+                if f.style != df.style {
+                    let name = match f.style {
+                        crate::FrontmatterStyle::Pill => "pill",
+                        crate::FrontmatterStyle::Minimal => "minimal",
+                        crate::FrontmatterStyle::Table => "table",
+                        crate::FrontmatterStyle::Raw => "raw",
+                        crate::FrontmatterStyle::Hidden => "hidden",
+                    };
+                    let _ = writeln!(out, "style = \"{name}\"");
+                }
+                if let Some(v) = f.radius {
+                    let _ = writeln!(out, "radius = {v:.1}");
+                }
+                if f.border_width != df.border_width {
+                    let _ = writeln!(out, "border_width = {:.2}", f.border_width);
+                }
+                if f.bool_style != df.bool_style {
+                    let name = match f.bool_style {
+                        crate::FrontmatterBoolStyle::Switch => "switch",
+                        crate::FrontmatterBoolStyle::Checkbox => "checkbox",
+                        crate::FrontmatterBoolStyle::Text => "text",
+                    };
+                    let _ = writeln!(out, "bool_style = \"{name}\"");
+                }
+                write_border_style(out, f.border_style);
             },
         );
         section(
@@ -548,6 +721,8 @@ impl ThemeDraft {
                 if es.code_border_width != def.code_border_width {
                     let _ = writeln!(out, "border_width = {:.2}", es.code_border_width);
                 }
+                write_border_style(out, es.code_border_style);
+                write_box_shadow(out, es.code_shadow);
                 if es.code_letter_spacing != def.code_letter_spacing {
                     let _ = writeln!(out, "letter_spacing = {:.3}", es.code_letter_spacing);
                 }
@@ -609,6 +784,9 @@ impl ThemeDraft {
                 if let Some(v) = es.table_header_weight {
                     let _ = writeln!(out, "header_weight = {v}");
                 }
+                if es.table_header_uppercase {
+                    let _ = writeln!(out, "header_uppercase = true");
+                }
                 if es.table_outer_border_width != def.table_outer_border_width {
                     let _ = writeln!(
                         out,
@@ -616,6 +794,8 @@ impl ThemeDraft {
                         es.table_outer_border_width
                     );
                 }
+                write_border_style(out, es.table_border_style);
+                write_box_shadow(out, es.table_shadow);
                 if es.table_header_border_width != def.table_header_border_width {
                     let _ = writeln!(
                         out,
@@ -819,6 +999,8 @@ impl ThemeDraft {
                 if m.border_width != dm.border_width {
                     let _ = writeln!(out, "border_width = {:.2}", m.border_width);
                 }
+                write_border_style(out, m.border_style);
+                write_box_shadow(out, m.shadow);
                 if m.radius != dm.radius {
                     let _ = writeln!(out, "radius = {:.1}", m.radius);
                 }
@@ -853,6 +1035,12 @@ impl ThemeDraft {
             }
             if m.group_radius != dm.group_radius {
                 let _ = writeln!(out, "group_radius = {:.1}", m.group_radius);
+            }
+            if let Some(v) = m.frame_radius {
+                let _ = writeln!(out, "frame_radius = {v:.1}");
+            }
+            if m.frame_border_width != dm.frame_border_width {
+                let _ = writeln!(out, "frame_border_width = {:.2}", m.frame_border_width);
             }
             if m.edge_width != dm.edge_width {
                 let _ = writeln!(out, "edge_width = {:.2}", m.edge_width);

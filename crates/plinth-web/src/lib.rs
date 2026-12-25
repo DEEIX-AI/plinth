@@ -55,6 +55,39 @@ pub fn register_font(role: &str, bytes: &[u8]) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// 向底层 `plinth-render` 动态注册一份按字族名引用的 TTF/OTF 字体。
+///
+/// # Errors
+///
+/// 当字族名为空、字体数据为空或无法解析时返回 `JsValue` 错误。
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn register_font_family(
+    family: &str,
+    bytes: &[u8],
+    monospace: bool,
+    serif: bool,
+    cjk: bool,
+) -> Result<(), JsValue> {
+    plinth_render::register_web_family(
+        family,
+        bytes.to_vec(),
+        plinth_render::WebFamilyFlags {
+            monospace,
+            serif,
+            cjk,
+        },
+    )
+    .map_err(|err| JsValue::from_str(&err))
+}
+
+/// 返回全部内置主题元信息的 JSON 数组。
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn builtin_themes_json() -> String {
+    WebApp::builtin_themes_json()
+}
+
 /// 面向浏览器的 Plinth 离屏应用句柄。
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
@@ -230,5 +263,122 @@ impl PlinthWasm {
     /// 返回当前光标对应的 CSS 名称。
     pub fn cursor_css(&self) -> String {
         self.inner.cursor_css().to_owned()
+    }
+
+    /// 载入指定内置主题及明暗变体并立即预览，返回完整状态 JSON。
+    ///
+    /// # Errors
+    ///
+    /// 当内置主题解析或校验失败时返回错误消息。
+    pub fn load_builtin_theme(&mut self, id: &str, dark: bool) -> Result<String, JsValue> {
+        self.inner
+            .load_builtin_theme(id, dark)
+            .map_err(|err| JsValue::from_str(&err))
+    }
+
+    /// 解析完整 `theme.toml` 并立即应用预览，返回完整状态 JSON。
+    ///
+    /// # Errors
+    ///
+    /// 当 TOML 不符合 `theme-v1` 规范时返回错误消息。
+    pub fn apply_theme_toml(&mut self, toml: &str, dark: bool) -> Result<String, JsValue> {
+        self.inner
+            .apply_theme_toml(toml, dark)
+            .map_err(|err| JsValue::from_str(&err))
+    }
+
+    /// 在 `base_toml` 上应用增量 JSON 补丁并立即预览，返回完整状态 JSON。
+    ///
+    /// # Errors
+    ///
+    /// 当补丁或结果主题非法时返回错误消息。
+    pub fn apply_theme_patch(
+        &mut self,
+        base_toml: &str,
+        dark: bool,
+        patch_json: &str,
+    ) -> Result<String, JsValue> {
+        self.inner
+            .apply_theme_patch(base_toml, dark, patch_json)
+            .map_err(|err| JsValue::from_str(&err))
+    }
+
+    /// 基于 OKLCH 多维生成器随机或按锁部分重摇主题并立即预览，返回完整状态 JSON。
+    ///
+    /// # Errors
+    ///
+    /// 当锁参数非法或结果主题校验失败时返回错误消息。
+    pub fn shuffle_theme(
+        &mut self,
+        base_toml: &str,
+        dark: bool,
+        seed: u64,
+        locks_json: &str,
+    ) -> Result<String, JsValue> {
+        self.inner
+            .shuffle_theme(base_toml, dark, seed, locks_json)
+            .map_err(|err| JsValue::from_str(&err))
+    }
+
+    /// 切换预览区展示的文档场景。
+    ///
+    /// # Errors
+    ///
+    /// 未知场景时返回错误消息。
+    pub fn open_preview_scene(&mut self, scene: &str, locale: &str) -> Result<(), JsValue> {
+        self.inner
+            .open_preview_scene(scene, locale)
+            .map_err(|err| JsValue::from_str(&err))
+    }
+
+    /// 强制重新向渲染器应用当前主题字体链并触发重排重绘。
+    pub fn reload_fonts(&mut self) {
+        self.inner.reload_fonts();
+    }
+
+    /// 返回给定逻辑坐标处的界面元素区域矩形与关联主题 Token 列表 JSON。
+    pub fn inspect_tokens_at(&self, x: f32, y: f32) -> String {
+        self.inner.inspect_tokens_at(x, y)
+    }
+
+    /// 切换界面语言与示例工作区语言，同时保留当前预览主题。
+    ///
+    /// # Errors
+    ///
+    /// 未知场景时返回错误消息。
+    pub fn switch_workspace_locale(&mut self, locale: &str, scene: &str) -> Result<(), JsValue> {
+        let (root, _) = demo::seed_demo_workspace(locale);
+        self.inner
+            .set_workspace_locale(locale, root, scene)
+            .map_err(|err| JsValue::from_str(&err))
+    }
+
+    /// 打开内存工作区中的指定文件并可选设置 Markdown 视图模式。
+    ///
+    /// # Errors
+    ///
+    /// 当视图模式未知时返回错误消息。
+    pub fn open_workspace_file(&mut self, path: &str, mode: &str) -> Result<(), JsValue> {
+        self.inner
+            .open_workspace_file(path, mode)
+            .map_err(|err| JsValue::from_str(&err))
+    }
+
+    /// 使用前端传入的文件列表重置内存工作区并打开指定初始文件，同时保留当前预览主题。
+    ///
+    /// # Errors
+    ///
+    /// 当 `files_json` 结构非法或视图模式未知时返回错误消息。
+    pub fn load_custom_workspace(
+        &mut self,
+        locale: &str,
+        root: &str,
+        files_json: &str,
+        initial_path: &str,
+        initial_mode: &str,
+    ) -> Result<(), JsValue> {
+        self.inner
+            .load_custom_workspace(locale, root, files_json, initial_path, initial_mode)
+            .map_err(|err| JsValue::from_str(&err))
     }
 }

@@ -164,6 +164,17 @@ impl App {
         self.place_app_menu_button();
         if self.writing_workspace() {
             let show_app_menu = self.window.app_menu && self.app_menu_button_shown();
+            #[cfg(target_arch = "wasm32")]
+            let lights = if matches!(
+                self.palette.window_controls,
+                plinth_theme::WindowControlsStyle::Classic
+                    | plinth_theme::WindowControlsStyle::Hidden
+            ) {
+                0.0
+            } else {
+                crate::layout::traffic_lights_end()
+            };
+            #[cfg(not(target_arch = "wasm32"))]
             let lights = crate::layout::traffic_lights_end();
             let fixed_x = if show_app_menu {
                 self.layout.app_menu_button.right() + BUTTON_GAP
@@ -295,7 +306,10 @@ impl App {
         }
         let tabbed = self.tab_strip_shown();
         let style = self.effective_tab_style();
-        let outer_tabs = tabbed && style == plinth_config::TabStyle::Joined;
+        let frame_mode = self.palette.window_frame;
+        let force_outer_bar = self.theme.active.layout.tabs_inside == Some(false)
+            || frame_mode == plinth_theme::WindowFrame::Classic;
+        let outer_tabs = (tabbed && style == plinth_config::TabStyle::Joined) || force_outer_bar;
         let outer_chrome = outer_tabs || self.window.controls;
         let search_dialog = self.product_search_dialog();
         let l = &mut self.layout;
@@ -305,14 +319,24 @@ impl App {
             plinth_config::SurfaceStyle::Flat => WritingSurface::at(&self.theme.active.layout, 0.0),
             plinth_config::SurfaceStyle::Card => WritingSurface::at(&Default::default(), s),
         };
-        let inset = surface.inset;
-        let mut x = l.top_bar.x + surface.gap;
+        let [inset_t, inset_r, inset_b, inset_l] = surface.insets;
+        let mut x = l.top_bar.x + surface.gap + if l.sidebar.w > 0.0 { 0.0 } else { inset_l };
         if outer_chrome {
-            x = x.max(inset);
+            x = x.max(inset_l);
         }
-        let w = l.window.right() - inset - x;
-        let card_bottom = l.window.bottom() - inset;
-        let editor_bottom = card_bottom - l.status.h.max(0.0);
+        let w = l.window.right() - inset_r - x;
+        let classic_full_status =
+            frame_mode == plinth_theme::WindowFrame::Classic && l.status.h > 0.0;
+        let card_bottom = if classic_full_status {
+            l.window.bottom() - l.status.h - inset_b
+        } else {
+            l.window.bottom() - inset_b
+        };
+        let editor_bottom = if classic_full_status {
+            card_bottom
+        } else {
+            card_bottom - l.status.h.max(0.0)
+        };
         let top_end = if outer_tabs {
             OUTER_TAB_BAR_END
         } else {
@@ -322,7 +346,16 @@ impl App {
             return;
         }
         if l.status.h > 0.0 {
-            l.status = Rect::new(x, editor_bottom, w, l.status.h);
+            if classic_full_status {
+                l.status = Rect::new(0.0, l.window.bottom() - l.status.h, l.window.w, l.status.h);
+                if l.sidebar.h > 0.0 {
+                    let sb = (l.status.y - l.sidebar.y).max(0.0);
+                    l.sidebar.h = sb;
+                    l.tree.h = (l.sidebar.bottom() - l.tree.y).max(0.0);
+                }
+            } else {
+                l.status = Rect::new(x, editor_bottom, w, l.status.h);
+            }
         }
         let (card_top, top_bar) = if outer_chrome {
             (top_end, Rect::new(x, 0.0, w, top_end))
@@ -332,7 +365,7 @@ impl App {
             } else {
                 TOP_BAR
             };
-            (inset, Rect::new(x, inset, w, bar_h))
+            (inset_t, Rect::new(x, inset_t, w, bar_h))
         };
         let card = Rect::new(x, card_top, w, (card_bottom - card_top).max(0.0));
         let editor = Rect::new(
@@ -457,7 +490,16 @@ impl App {
         } else if l.controls.w > 0.0 && l.controls.x < l.top_bar.right() {
             l.controls.x - 12.0
         } else {
-            l.top_bar.right() - 8.0
+            #[cfg(target_arch = "wasm32")]
+            if self.palette.window_controls == plinth_theme::WindowControlsStyle::Classic {
+                (l.top_bar.right() - 72.0).max(l.tabs.x)
+            } else {
+                l.top_bar.right() - 8.0
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                l.top_bar.right() - 8.0
+            }
         };
         if right - l.tabs.x >= actions_w + BUTTON {
             let x = right - actions_w;
