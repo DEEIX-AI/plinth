@@ -248,3 +248,24 @@ fn heading_prefix_is_skipped_by_caret_navigation_and_stripped_by_backspace() {
         Some(Selection::new(heading_text_char, heading_end))
     );
 }
+
+#[test]
+fn paragraph_selection_at_next_list_item_start_does_not_match_previous_item() {
+    let text = "- item 1\n- item 2\n\n- item 3\n";
+    let rope = Rope::from_str(text);
+    let parsed = markdown::parse(text);
+    let bridge = crate::SourceBridge::new(&rope, &parsed, 1, Some(1));
+    let item2_line_start = text.find("- item 2").unwrap();
+    let item2_text = text.find("item 2").unwrap();
+    let sel = bridge.paragraph_selection(
+        item2_line_start,
+        |_| rope.len_lines(),
+        |line| rope.line_to_char(line)..line_end(&rope, line),
+    );
+    let item1_start = rope.byte_to_char(text.find("item 1").unwrap());
+    let item1_end = item1_start + "item 1".chars().count();
+    assert_ne!(sel, Some(Selection::new(item1_start, item1_end)));
+    let expected_start = rope.byte_to_char(item2_text);
+    let expected_end = expected_start + "item 2".chars().count();
+    assert_eq!(sel, Some(Selection::new(expected_start, expected_end)));
+}

@@ -50,6 +50,21 @@ mod table_drag;
 mod toolbar;
 mod viewer;
 
+#[cfg(test)]
+pub(crate) fn selection_rects_for_test(
+    laid: &Laid,
+    block: usize,
+    body: Rect,
+    range: (usize, usize),
+    rope: Option<&ropey::Rope>,
+) -> Vec<Rect> {
+    let Some(items) = laid.block_at(block).map(plinth_typeset::LaidBlock::items) else {
+        return Vec::new();
+    };
+    let shown: Vec<u32> = (0..items.len() as u32).collect();
+    selection::row_rects(laid, block, &shown, body, range, rope)
+}
+
 pub(in crate::view) use decorations::draw_items as draw_sample_items;
 pub(in crate::view) use items::draw_check as draw_task_check;
 pub(in crate::view) use toolbar::{draw_strip as draw_selection_strip, toolbar_size};
@@ -276,10 +291,16 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             && md.find_doc.is_some()
             && search_bar.document() == md.find_doc.as_ref().map(|d| d.id))
         .then(|| (search_bar, search_bar.current_match()));
+        let active_rope = app
+            .editor
+            .active()
+            .and_then(|doc| doc.text().rope())
+            .cloned();
         let ctx = items::BlockDrawCtx {
             palette: p,
             laid: &laid,
             md,
+            rope: active_rope.as_ref(),
             motion: motion.as_ref(),
             drag_paint: drag_paint.as_ref(),
             table_drag_paint: table_drag_paint.as_ref(),

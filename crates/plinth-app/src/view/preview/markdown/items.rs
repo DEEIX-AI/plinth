@@ -72,6 +72,7 @@ pub(super) struct BlockDrawCtx<'a> {
     pub(super) palette: &'a Palette,
     pub(super) laid: &'a Laid,
     pub(super) md: &'a MarkdownPreview,
+    pub(super) rope: Option<&'a ropey::Rope>,
     pub(super) motion: Option<&'a BlockMotion>,
     pub(super) drag_paint: Option<&'a super::block_handles::DragPaintPlan>,
     pub(super) table_drag_paint: Option<&'a super::table_drag::TableDragPaintPlan>,
@@ -250,6 +251,7 @@ pub(super) fn draw_blocks(
                         clip: area,
                         range,
                         color: ctx.selection_color,
+                        rope: ctx.rope,
                     },
                 );
             }
