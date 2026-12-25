@@ -48,3 +48,56 @@ fn nested_subgraphs_sit_inside_each_other() {
     assert!(outer[0] < inner[0] && outer[1] < inner[1]);
     assert!(outer[2] > inner[2] && outer[3] > inner[3]);
 }
+
+#[test]
+fn break_cycles_and_assign_ranks_handle_loops_and_spans() {
+    let Some(Diagram::Flow(f)) =
+        mermaid::parse("flowchart TD\n  A --> B\n  B ----> C\n  C --> A\n")
+    else {
+        panic!("expected flowchart");
+    };
+    let (reversed, dag) = break_cycles(&f);
+    assert_eq!(reversed.iter().filter(|&&r| r).count(), 1);
+    let ranks = assign_ranks(f.nodes.len(), &dag);
+    assert!(ranks[1] > ranks[0]);
+    // `B ----> C` has 4 dashes -> span 2, so gap between B and C exceeds gap between A and B.
+    assert!(ranks[2] - ranks[1] > ranks[1] - ranks[0], "{ranks:?}");
+}
+
+#[test]
+fn single_track_feedback_straightens_forward_chain() {
+    let (_, plan) = plan("flowchart TD\n  A --> B --> C --> A\n");
+    let xs: Vec<f32> = plan.centers.iter().map(|&(x, _)| x).collect();
+    assert!(
+        (xs[0] - xs[1]).abs() < 0.05 && (xs[1] - xs[2]).abs() < 0.05,
+        "{xs:?}"
+    );
+    assert!(plan.centers[0].1 < plan.centers[1].1 && plan.centers[1].1 < plan.centers[2].1);
+}
+
+#[test]
+fn order_layers_reduces_bipartite_crossings() {
+    let Some(Diagram::Flow(f)) = mermaid::parse("flowchart TD\n  A --> D\n  B --> C\n") else {
+        panic!("expected flowchart");
+    };
+    let tree = Tree::new(&f);
+    let (_, dag) = break_cycles(&f);
+    let rank = assign_ranks(f.nodes.len(), &dag);
+    let sizes = vec![(60.0, 24.0); f.nodes.len()];
+    let input = LayoutInput {
+        f: &f,
+        sizes: &sizes,
+        labels: &[],
+        s: 14.0,
+        vertical: true,
+    };
+    let graph = build_graph(&input, &rank, &dag, &tree);
+    let layers = order_layers(&graph.vs, &tree, 0);
+    let mut pos = vec![0.0; graph.vs.len()];
+    for layer in &layers {
+        for (k, &v) in layer.iter().enumerate() {
+            pos[v] = k as f32;
+        }
+    }
+    assert_eq!(crossings(&layers, &graph.vs, &pos), 0);
+}

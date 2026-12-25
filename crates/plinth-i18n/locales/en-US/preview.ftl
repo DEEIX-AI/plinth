@@ -177,6 +177,11 @@ preview-tool-link = Link
 
 preview-mermaid-unsupported = This Mermaid diagram could not be rendered
 preview-mermaid-stale-notice = Last valid preview — current edits are not shown yet
+preview-mermaid-error-empty = Diagram source is empty
+preview-mermaid-error-unknown = Unrecognized diagram type: { $kind }
+preview-mermaid-error-unsupported = { $kind } diagrams are not supported yet
+preview-mermaid-error-limit = Diagram exceeds preview size limit
+preview-mermaid-error-syntax = Incomplete syntax or no valid elements
 
 
 ## Obsidian Bases (.base)

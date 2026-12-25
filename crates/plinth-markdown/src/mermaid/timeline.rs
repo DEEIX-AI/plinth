@@ -1,6 +1,6 @@
 //! 时间轴（`timeline`）的解析：分组、时间节点与各时间点下的事件列表。
 
-use super::label;
+use super::{MAX_EVENTS, MAX_NODES, ParseError, label, strip_kw};
 
 /// 时间轴上的一个时间节点。
 #[derive(Debug, Clone, PartialEq)]
@@ -29,10 +29,12 @@ pub struct Timeline {
     pub sections: Vec<TimelineSection>,
 }
 
-/// 解析时间轴正文；没有任何时间节点时返回 `None`。
-pub(super) fn parse(lines: &[&str]) -> Option<Timeline> {
+/// 解析时间轴正文；没有任何时间节点或超出上限时返回错误。
+pub(super) fn parse(lines: &[&str]) -> Result<Timeline, ParseError> {
     let mut title = None;
     let mut sections: Vec<TimelineSection> = Vec::new();
+    let mut total_periods = 0usize;
+    let mut total_events = 0usize;
 
     for line in lines {
         let line = line.trim();
@@ -44,6 +46,9 @@ pub(super) fn parse(lines: &[&str]) -> Option<Timeline> {
             continue;
         }
         if let Some(rest) = strip_kw(line, "section") {
+            if sections.len() >= MAX_NODES {
+                return Err(ParseError::LimitExceeded);
+            }
             let sec_title = label(rest);
             sections.push(TimelineSection {
                 title: (!sec_title.is_empty()).then_some(sec_title),
@@ -57,6 +62,10 @@ pub(super) fn parse(lines: &[&str]) -> Option<Timeline> {
                 && let Some(sec) = sections.last_mut()
                 && let Some(period) = sec.periods.last_mut()
             {
+                total_events += events.len();
+                if total_events > MAX_EVENTS {
+                    return Err(ParseError::LimitExceeded);
+                }
                 period.events.extend(events);
             }
             continue;
@@ -77,23 +86,26 @@ pub(super) fn parse(lines: &[&str]) -> Option<Timeline> {
                 periods: Vec::new(),
             });
         }
-        sections.last_mut()?.periods.push(TimelinePeriod {
-            label: period_label,
-            events,
-        });
+        total_periods += 1;
+        total_events += events.len();
+        if total_periods > MAX_NODES || total_events > MAX_EVENTS {
+            return Err(ParseError::LimitExceeded);
+        }
+        sections
+            .last_mut()
+            .ok_or(ParseError::InvalidSyntax)?
+            .periods
+            .push(TimelinePeriod {
+                label: period_label,
+                events,
+            });
     }
 
     sections.retain(|s| !s.periods.is_empty());
-    (!sections.is_empty()).then_some(Timeline { title, sections })
-}
-
-fn strip_kw<'a>(line: &'a str, kw: &str) -> Option<&'a str> {
-    let rest = line.strip_prefix(kw)?;
-    if rest.is_empty() || rest.starts_with(char::is_whitespace) {
-        Some(rest.trim())
-    } else {
-        None
+    if sections.is_empty() {
+        return Err(ParseError::InvalidSyntax);
     }
+    Ok(Timeline { title, sections })
 }
 
 fn split_events(rest: &str) -> Vec<String> {

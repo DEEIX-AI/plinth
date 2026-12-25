@@ -1,5 +1,8 @@
 //! `C4Context` 只在对象和关系都能解析时返回图，避免用缺边的图替代源码。
-use super::{Dir, Edge, Flow, Group, Head, Line, MAX_EDGES, Node, Shape, label};
+use super::{
+    Dir, Edge, Flow, Group, Head, Line, MAX_EDGES, MAX_NODES, Node, NodeStyle, ParseError, Shape,
+    label,
+};
 use std::collections::HashMap;
 
 /// C4 上下文图中的参与者类型。
@@ -50,8 +53,9 @@ fn arguments(s: &str) -> Option<Vec<String>> {
     (!quoted).then_some(args)
 }
 
-pub(super) fn parse(lines: &[&str], mut title: Option<String>) -> Option<Context> {
+pub(super) fn parse(lines: &[&str], mut title: Option<String>) -> Result<Context, ParseError> {
     let mut flow = Flow {
+        title: None,
         dir: Dir::Right,
         nodes: vec![],
         edges: vec![],
@@ -67,7 +71,7 @@ pub(super) fn parse(lines: &[&str], mut title: Option<String>) -> Option<Context
             continue;
         }
         if line == "}" {
-            open.pop()?;
+            open.pop().ok_or(ParseError::InvalidSyntax)?;
             continue;
         }
         let boundary = line.ends_with('{');
@@ -75,24 +79,26 @@ pub(super) fn parse(lines: &[&str], mut title: Option<String>) -> Option<Context
             .strip_suffix('{')
             .unwrap_or(line)
             .trim_end()
-            .strip_suffix(')')?;
-        let (kind, args) = call.split_once('(')?;
+            .strip_suffix(')')
+            .ok_or(ParseError::InvalidSyntax)?;
+        let (kind, args) = call.split_once('(').ok_or(ParseError::InvalidSyntax)?;
         let kind = kind.trim();
-        let args = arguments(args)?;
+        let args = arguments(args).ok_or(ParseError::InvalidSyntax)?;
         let [id, name, rest @ ..] = args.as_slice() else {
-            return None;
+            return Err(ParseError::InvalidSyntax);
         };
         if id.is_empty()
             || name.is_empty()
             || args.iter().any(|s| s.starts_with('$') && s.contains('='))
         {
-            return None;
+            return Err(ParseError::InvalidSyntax);
         }
         if boundary {
-            if !matches!(kind, "Boundary" | "Enterprise_Boundary" | "System_Boundary")
-                || open.len() >= 32
-            {
-                return None;
+            if !matches!(kind, "Boundary" | "Enterprise_Boundary" | "System_Boundary") {
+                return Err(ParseError::InvalidSyntax);
+            }
+            if open.len() >= 32 {
+                return Err(ParseError::LimitExceeded);
             }
             open.push(flow.groups.len());
             flow.groups.push(Group {
@@ -105,9 +111,9 @@ pub(super) fn parse(lines: &[&str], mut title: Option<String>) -> Option<Context
         }
         if matches!(kind, "Rel" | "BiRel" | "Rel_Back") {
             if relations.len() >= MAX_EDGES {
-                return None;
+                return Err(ParseError::LimitExceeded);
             }
-            let mut text = rest.first()?.clone();
+            let mut text = rest.first().ok_or(ParseError::InvalidSyntax)?.clone();
             if let Some(tech) = rest.get(1).filter(|s| !s.is_empty() && !s.starts_with('$')) {
                 text.push_str(&format!("\n[{tech}]"));
             }
@@ -120,11 +126,14 @@ pub(super) fn parse(lines: &[&str], mut title: Option<String>) -> Option<Context
             "System" => Role::System,
             "SystemDb" => Role::Database,
             "SystemQueue" => Role::Queue,
-            _ => return None,
+            _ => return Err(ParseError::InvalidSyntax),
         };
         let i = flow.nodes.len();
-        if i >= MAX_EDGES || ids.insert(id.clone(), i).is_some() {
-            return None;
+        if i >= MAX_NODES {
+            return Err(ParseError::LimitExceeded);
+        }
+        if ids.insert(id.clone(), i).is_some() {
+            return Err(ParseError::InvalidSyntax);
         }
         let mut text = name.clone();
         if let Some(desc) = rest
@@ -138,6 +147,7 @@ pub(super) fn parse(lines: &[&str], mut title: Option<String>) -> Option<Context
             id: id.clone(),
             label: text,
             shape: Shape::Rect,
+            style: NodeStyle::default(),
         });
         roles.push((role, kind != base));
         for &g in &open {
@@ -146,10 +156,11 @@ pub(super) fn parse(lines: &[&str], mut title: Option<String>) -> Option<Context
     }
     if flow.nodes.is_empty() || !open.is_empty() || flow.groups.iter().any(|g| g.members.is_empty())
     {
-        return None;
+        return Err(ParseError::InvalidSyntax);
     }
     for (kind, a, b, label) in relations {
-        let (mut from, mut to) = (*ids.get(&a)?, *ids.get(&b)?);
+        let mut from = *ids.get(&a).ok_or(ParseError::InvalidSyntax)?;
+        let mut to = *ids.get(&b).ok_or(ParseError::InvalidSyntax)?;
         if kind == "Rel_Back" {
             std::mem::swap(&mut from, &mut to);
         }
@@ -167,5 +178,5 @@ pub(super) fn parse(lines: &[&str], mut title: Option<String>) -> Option<Context
             span: 1,
         });
     }
-    Some(Context { title, flow, roles })
+    Ok(Context { title, flow, roles })
 }

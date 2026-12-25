@@ -242,26 +242,80 @@ fn arrange(
     block(root, key, tree, &direct, &borders, rank_of).map_or_else(Vec::new, |b| b.1)
 }
 
-/// 排流程图的分层布局，返回各点的位置、连线的路线和子图的框。
-///
-/// `sizes` 是各节点在屏幕上的宽高，`labels` 是各连线上排好的文字，`titles` 是各子图标题的
-/// 高度（都是逻辑像素）；`s` 是字号，`dir` 是图的方向。`room` 是各层之后额外留出的高度，
-/// 比层数短时其余的层不加。
-pub(crate) fn layout(
-    f: &Flow,
-    sizes: &[(f32, f32)],
-    labels: &[Label],
-    titles: &[f32],
+/// 去环后的有向边：`(原边序号, 起点, 终点, 最小跨层数)`。
+type DagEdge = (usize, usize, usize, usize);
+
+/// 构建分层图时使用的只读输入。
+struct LayoutInput<'a> {
+    f: &'a Flow,
+    sizes: &'a [(f32, f32)],
+    labels: &'a [Label],
     s: f32,
-    dir: Dir,
-    room: &[f32],
-) -> Plan {
+    vertical: bool,
+}
+
+/// 分层与补点后的图结构，供排序、横纵坐标和子图框计算复用。
+struct LayeredGraph {
+    vs: Vec<Vertex>,
+    chains: Vec<Chain>,
+    span: Vec<Option<(usize, usize)>>,
+    sides: Vec<[Vec<usize>; 2]>,
+}
+
+/// 子图框在各方向上的边距（逻辑像素）。
+struct Margins {
+    s: f32,
+    pad: f32,
+    lead_left: Vec<f32>,
+    lead_start: Vec<f32>,
+    lead_end: Vec<f32>,
+}
+
+impl Margins {
+    /// 框的边距：标题那边多留一条标题的高度。上下走向的图标题在层的方向上（自下往上的图
+    /// 在末尾那头），左右走向的在同一层的方向上（左边框那侧，转成屏幕坐标是上边）。
+    fn new(titles: &[f32], s: f32, dir: Dir) -> Self {
+        let vertical = matches!(dir, Dir::Down | Dir::Up);
+        let pad = s * 0.8;
+        let band: Vec<f32> = titles
+            .iter()
+            .map(|&h| if h > 0.0 { h + s * 0.4 } else { 0.0 })
+            .collect();
+        let lead_left = band
+            .iter()
+            .map(|&b| pad + if vertical { 0.0 } else { b })
+            .collect();
+        let lead_start = band
+            .iter()
+            .map(|&b| pad + if dir == Dir::Down { b } else { 0.0 })
+            .collect();
+        let lead_end = band
+            .iter()
+            .map(|&b| pad + if dir == Dir::Up { b } else { 0.0 })
+            .collect();
+        Self {
+            s,
+            pad,
+            lead_left,
+            lead_start,
+            lead_end,
+        }
+    }
+}
+
+/// 各层的纵向位置与由内向外计算的各子图框。
+struct VerticalLayout {
+    y: Vec<f32>,
+    thick: Vec<f32>,
+    before: Vec<f32>,
+    after: Vec<f32>,
+    along: f32,
+    boxes: Vec<[f32; 4]>,
+}
+
+/// 1. 去掉环：深度优先，回头的边反过来。
+fn break_cycles(f: &Flow) -> (Vec<bool>, Vec<DagEdge>) {
     let n = f.nodes.len();
-    let vertical = matches!(dir, Dir::Down | Dir::Up);
-    let flip = |(w, h): (f32, f32)| if vertical { (w, h) } else { (h, w) };
-    let tree = Tree::new(f);
-    let groups = f.groups.len();
-    // 1. 去掉环：深度优先，回头的边反过来。
     let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (k, e) in f.edges.iter().enumerate() {
         if e.from != e.to {
@@ -294,7 +348,7 @@ pub(crate) fn layout(
             }
         }
     }
-    let dag: Vec<(usize, usize, usize, usize)> = f
+    let dag = f
         .edges
         .iter()
         .enumerate()
@@ -308,9 +362,13 @@ pub(crate) fn layout(
             (k, a, b, e.span.max(1) * 2)
         })
         .collect();
-    // 2. 分层：最长路径；只有出边的节点再往下挪，挨着它连到的节点。
+    (reversed, dag)
+}
+
+/// 2. 分层：最长路径；只有出边的节点再往下挪，挨着它连到的节点。
+fn assign_ranks(n: usize, dag: &[DagEdge]) -> Vec<usize> {
     let mut indegree = vec![0usize; n];
-    for &(_, _, b, _) in &dag {
+    for &(_, _, b, _) in dag {
         indegree[b] += 1;
     }
     let mut order: Vec<usize> = (0..n).filter(|&v| indegree[v] == 0).collect();
@@ -318,7 +376,7 @@ pub(crate) fn layout(
     let mut left = indegree.clone();
     while i < order.len() {
         let v = order[i];
-        for &(_, a, b, _) in &dag {
+        for &(_, a, b, _) in dag {
             if a == v {
                 left[b] -= 1;
                 if left[b] == 0 {
@@ -330,7 +388,7 @@ pub(crate) fn layout(
     }
     let mut rank = vec![0usize; n];
     for &v in &order {
-        for &(_, a, b, len) in &dag {
+        for &(_, a, b, len) in dag {
             if a == v {
                 rank[b] = rank[b].max(rank[v] + len);
             }
@@ -348,7 +406,26 @@ pub(crate) fn layout(
             }
         }
     }
-    // 3. 跨层的边插入虚节点，位于中间一层的虚节点放置连线文字。子图跨越其成员所在的各层。
+    rank
+}
+
+/// 3. 跨层的边插入虚节点，位于中间一层的虚节点放置连线文字。子图跨越其成员所在的各层，并在每层左右各插入边框点。
+fn build_graph(
+    input: &LayoutInput<'_>,
+    rank: &[usize],
+    dag: &[DagEdge],
+    tree: &Tree,
+) -> LayeredGraph {
+    let LayoutInput {
+        f,
+        sizes,
+        labels,
+        s,
+        vertical,
+    } = *input;
+    let n = f.nodes.len();
+    let groups = f.groups.len();
+    let flip = |(w, h): (f32, f32)| if vertical { (w, h) } else { (h, w) };
     let span: Vec<Option<(usize, usize)>> = f
         .groups
         .iter()
@@ -379,7 +456,7 @@ pub(crate) fn layout(
         })
         .collect();
     let mut chains: Vec<Chain> = Vec::new();
-    for &(k, a, b, _) in &dag {
+    for &(k, a, b, _) in dag {
         let (ra, rb) = (rank[a], rank[b]);
         let mut group = tree.common(tree.home[a], tree.home[b]);
         let mut chain = vec![a];
@@ -452,24 +529,16 @@ pub(crate) fn layout(
             }
         }
     }
-    // 框的边距：标题那边多留一条标题的高度。上下走向的图标题在层的方向上（自下往上的图
-    // 在末尾那头），左右走向的在同一层的方向上（左边框那侧，转成屏幕坐标是上边）。
-    let pad = s * 0.8;
-    let band: Vec<f32> = titles
-        .iter()
-        .map(|&h| if h > 0.0 { h + s * 0.4 } else { 0.0 })
-        .collect();
-    let lead_left: Vec<f32> = (0..groups)
-        .map(|g| pad + if vertical { 0.0 } else { band[g] })
-        .collect();
-    let lead_start: Vec<f32> = (0..groups)
-        .map(|g| pad + if dir == Dir::Down { band[g] } else { 0.0 })
-        .collect();
-    let lead_end: Vec<f32> = (0..groups)
-        .map(|g| pad + if dir == Dir::Up { band[g] } else { 0.0 })
-        .collect();
+    LayeredGraph {
+        vs,
+        chains,
+        span,
+        sides,
+    }
+}
 
-    // 4. 每层的顺序：按邻居的平均位置排，来回多轮，留交叉最少的。
+/// 4. 每层的顺序：按邻居的平均位置排，来回多轮，留交叉最少的，最后统一同级子图先后。
+fn order_layers(vs: &[Vertex], tree: &Tree, groups: usize) -> Vec<Vec<usize>> {
     let ranks = vs.iter().map(|v| v.rank).max().unwrap_or(0) + 1;
     let mut layers: Vec<Vec<usize>> = vec![Vec::new(); ranks];
     for (i, v) in vs.iter().enumerate() {
@@ -477,13 +546,13 @@ pub(crate) fn layout(
     }
     let mut pos: Vec<f32> = (0..vs.len()).map(|v| v as f32).collect();
     for layer in &mut layers {
-        *layer = arrange(layer, &pos, &vs, &tree, None);
+        *layer = arrange(layer, &pos, vs, tree, None);
         for (k, &v) in layer.iter().enumerate() {
             pos[v] = k as f32;
         }
     }
     let mut best = layers.clone();
-    let mut best_crossings = crossings(&layers, &vs, &pos);
+    let mut best_crossings = crossings(&layers, vs, &pos);
     // 24 轮排序（经验值，往下、往上交替）：再多交叉数不再下降。
     for round in 0..24 {
         let downward = round % 2 == 0;
@@ -500,13 +569,13 @@ pub(crate) fn layout(
                     key[v] = near.iter().map(|&u| pos[u]).sum::<f32>() / near.len() as f32;
                 }
             }
-            layers[r] = arrange(&layers[r], &key, &vs, &tree, None);
+            layers[r] = arrange(&layers[r], &key, vs, tree, None);
             for (k, &v) in layers[r].iter().enumerate() {
                 pos[v] = k as f32;
             }
         }
-        transpose(&mut layers, &mut pos, &vs, round % 4 == 1);
-        let c = crossings(&layers, &vs, &pos);
+        transpose(&mut layers, &mut pos, vs, round % 4 == 1);
+        let c = crossings(&layers, vs, &pos);
         if c < best_crossings {
             best_crossings = c;
             best = layers.clone();
@@ -536,23 +605,35 @@ pub(crate) fn layout(
                 }
                 key
             };
-            *layer = arrange(layer, &key, &vs, &tree, Some(&rank_of));
+            *layer = arrange(layer, &key, vs, tree, Some(&rank_of));
         }
     }
+    layers
+}
 
-    // 5. 横坐标：先挨着排，再按邻居的平均位置迭代几轮，保持顺序和间距；最后把每个子图的
-    // 边框点拉成一条竖线。
+/// 5. 横坐标：先挨着排，再按邻居的平均位置迭代几轮，保持顺序和间距；最后把每个子图的边框点拉成一条竖线。
+fn assign_x(
+    graph: &LayeredGraph,
+    layers: &[Vec<usize>],
+    reversed: &[bool],
+    margins: &Margins,
+) -> Vec<f32> {
+    let vs = &graph.vs;
+    let sides = &graph.sides;
+    let groups = sides.len();
+    let ranks = layers.len();
+    let s = margins.s;
     let gap = |a: &Vertex, b: &Vertex| {
         let space = match (a.kind, b.kind) {
             (Kind::Real, Kind::Real) => s * 2.5,
-            (Kind::Left(g), _) => lead_left[g],
-            (_, Kind::Right(_)) => pad,
+            (Kind::Left(g), _) => margins.lead_left[g],
+            (_, Kind::Right(_)) => margins.pad,
             _ => s * 0.8,
         };
         (a.cross + b.cross) / 2.0 + space
     };
     let mut x = vec![0f32; vs.len()];
-    for layer in &layers {
+    for layer in layers {
         let mut at = 0.0;
         for (k, &v) in layer.iter().enumerate() {
             if k > 0 {
@@ -620,7 +701,7 @@ pub(crate) fn layout(
     if groups > 0 {
         // 12 轮（经验值）：拉齐边框与推开邻居互相影响，多迭代几次才能收敛。
         for _ in 0..12 {
-            for [lefts, rights] in &sides {
+            for [lefts, rights] in sides {
                 let l = lefts.iter().map(|&v| x[v]).fold(f32::MAX, f32::min);
                 let r = rights.iter().map(|&v| x[v]).fold(f32::MIN, f32::max);
                 lefts.iter().for_each(|&v| x[v] = l);
@@ -629,7 +710,7 @@ pub(crate) fn layout(
             // 对齐后的边框可能与相邻的点重叠。保持顺序，先从右向左把重叠的点向左推开，
             // 再从左向右向右推开；推开时不移动对侧的边框：框只向外扩大，框外的点留在框外。
             // 若同时移动对侧边框，各层的边框不再对齐，框外的点可能落入框内。
-            for layer in &layers {
+            for layer in layers {
                 for k in (1..layer.len()).rev() {
                     let (a, b) = (layer[k - 1], layer[k]);
                     if !matches!(vs[a].kind, Kind::Right(_)) {
@@ -649,7 +730,7 @@ pub(crate) fn layout(
         // 最靠右的位置。各层中同级子图的先后一致，坐标只增不减，轮数不超过点数。
         for _ in 0..vs.len() {
             let mut moved = false;
-            for layer in &layers {
+            for layer in layers {
                 for k in 1..layer.len() {
                     let (a, b) = (layer[k - 1], layer[k]);
                     let least = x[a] + gap(&vs[a], &vs[b]);
@@ -675,7 +756,7 @@ pub(crate) fn layout(
     // A single forward track can stay straight with its feedback edges routed alongside it.
     if groups == 0 && reversed.iter().any(|&edge| edge) {
         let mut feedback = vec![false; vs.len()];
-        for chain in chains.iter().filter(|chain| reversed[chain.edge]) {
+        for chain in graph.chains.iter().filter(|chain| reversed[chain.edge]) {
             for &v in &chain.points[1..chain.points.len() - 1] {
                 feedback[v] = true;
             }
@@ -690,7 +771,7 @@ pub(crate) fn layout(
                 .filter(|(v, _)| !feedback[*v])
                 .map(|(_, vertex)| vertex.cross)
                 .fold(0.0f32, f32::max);
-            for layer in &layers {
+            for layer in layers {
                 let mut right = track_width / 2.0;
                 for &v in layer {
                     if feedback[v] {
@@ -703,8 +784,22 @@ pub(crate) fn layout(
             }
         }
     }
+    x
+}
 
-    // 6. 竖坐标：每层按最高的项，层之间留相同的间距，子图开始、结束的地方再加上框的边距。
+/// 6. 竖坐标与子图框：每层按最高的项，层之间留相同的间距，子图开始、结束的地方再加上框的边距。
+fn assign_y_and_boxes(
+    graph: &LayeredGraph,
+    layers: &[Vec<usize>],
+    x: &[f32],
+    tree: &Tree,
+    margins: &Margins,
+    room: &[f32],
+) -> VerticalLayout {
+    let vs = &graph.vs;
+    let span = &graph.span;
+    let groups = span.len();
+    let ranks = layers.len();
     let thick: Vec<f32> = layers
         .iter()
         .map(|l| l.iter().map(|&v| vs[v].along).fold(0.0, f32::max))
@@ -723,11 +818,11 @@ pub(crate) fn layout(
     let mut after = vec![0f32; ranks];
     for (g, sp) in span.iter().enumerate() {
         if let Some((top, bottom)) = *sp {
-            before[top] = before[top].max(chain(g, &lead_start, false));
-            after[bottom] = after[bottom].max(chain(g, &lead_end, true));
+            before[top] = before[top].max(chain(g, &margins.lead_start, false));
+            after[bottom] = after[bottom].max(chain(g, &margins.lead_end, true));
         }
     }
-    let rank_gap = s * 1.4;
+    let rank_gap = margins.s * 1.4;
     let mut y = vec![0f32; ranks];
     let mut at = thick.first().copied().unwrap_or(0.0) / 2.0 + before[0];
     for r in 0..ranks {
@@ -772,16 +867,67 @@ pub(crate) fn layout(
             continue;
         }
         let b = [
-            b[0] - lead_left[g],
-            b[1] - lead_start[g],
-            b[2] + pad,
-            b[3] + lead_end[g],
+            b[0] - margins.lead_left[g],
+            b[1] - margins.lead_start[g],
+            b[2] + margins.pad,
+            b[3] + margins.lead_end[g],
         ];
         boxes[g] = b;
         if let Some(p) = tree.parent[g] {
             grow(&mut boxes[p], b);
         }
     }
+    VerticalLayout {
+        y,
+        thick,
+        before,
+        after,
+        along,
+        boxes,
+    }
+}
+
+/// 排流程图的分层布局，返回各点的位置、连线的路线和子图的框。
+///
+/// `sizes` 是各节点在屏幕上的宽高，`labels` 是各连线上排好的文字，`titles` 是各子图标题的
+/// 高度（都是逻辑像素）；`s` 是字号，`dir` 是图的方向。`room` 是各层之后额外留出的高度，
+/// 比层数短时其余的层不加。
+pub(crate) fn layout(
+    f: &Flow,
+    sizes: &[(f32, f32)],
+    labels: &[Label],
+    titles: &[f32],
+    s: f32,
+    dir: Dir,
+    room: &[f32],
+) -> Plan {
+    let n = f.nodes.len();
+    let vertical = matches!(dir, Dir::Down | Dir::Up);
+    let tree = Tree::new(f);
+    let groups = f.groups.len();
+    let (reversed, dag) = break_cycles(f);
+    let rank = assign_ranks(n, &dag);
+    let input = LayoutInput {
+        f,
+        sizes,
+        labels,
+        s,
+        vertical,
+    };
+    let graph = build_graph(&input, &rank, &dag, &tree);
+    let margins = Margins::new(titles, s, dir);
+    let layers = order_layers(&graph.vs, &tree, groups);
+    let x = assign_x(&graph, &layers, &reversed, &margins);
+    let VerticalLayout {
+        y,
+        thick,
+        before,
+        after,
+        along,
+        mut boxes,
+    } = assign_y_and_boxes(&graph, &layers, &x, &tree, &margins, room);
+    let vs = &graph.vs;
+    let ranks = layers.len();
 
     let min = vs
         .iter()
@@ -806,7 +952,7 @@ pub(crate) fn layout(
         points: chain,
         label_at,
         group,
-    } in chains
+    } in graph.chains
     {
         let mut points: Vec<(f32, f32)> = chain.iter().map(|&v| center(v)).collect();
         if reversed[k] {

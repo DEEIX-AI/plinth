@@ -1,4 +1,5 @@
 //! C4 上下文图复用分层布局和连线端口，角色文字在黑白主题下仍能区分。
+use super::flow::BoxStyle;
 use super::{Cx, Item, Look, bounds, outline};
 use plinth_markdown::mermaid::{Context, Role};
 
@@ -35,10 +36,14 @@ impl Cx<'_, '_> {
             sizes.push((w + s * 1.8, h + s));
             rows.push(labels);
         }
-        let (rects, w, h) =
-            self.boxed(&c.flow, &sizes, s, wrap, look, out, |cx, k, points, out| {
-                cx.edge(&c.flow.edges[k], points, s, look, out);
-            });
+        let style = BoxStyle {
+            size: s,
+            wrap,
+            look,
+        };
+        let (rects, w, h) = self.boxed(&c.flow, &sizes, style, out, |cx, k, points, out| {
+            cx.edge(&c.flow.edges[k], points, s, look, out);
+        });
         for ((rect, labels), &(role, external)) in rects.into_iter().zip(rows).zip(&c.roles) {
             let person = role == Role::Person;
             let radius = if person { s * 1.5 } else { s * 0.28 };

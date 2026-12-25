@@ -1,6 +1,6 @@
 //! 全屏查看 Mermaid 图与图片灯箱的绘制。
 //!
-//! 覆盖编辑区（分栏时包括右侧的预览）并居中显示。Mermaid 每个缩放倍数都重新排版；图片灯箱
+//! 覆盖编辑区（分栏时包括右侧的预览）并居中显示。Mermaid 在 1.0x 基准排版结果上等比缩放；图片灯箱
 //! 覆盖半透明暗色遮罩，保留原图清晰像素或按目标尺寸现时缩放/光栅化。交互见
 //! `app::preview::markdown::viewer`。
 
@@ -703,14 +703,18 @@ pub(in crate::view) fn draw_standalone_mermaid(app: &mut App, frame: &mut Frame<
         let top = (area.y + (area.h - h) / 2.0).round();
         super::decorations::draw_items(frame, &laid.items, (left, top), area, true);
     } else {
-        let label = plinth_i18n::t!("preview-mermaid-unsupported");
+        let label = match &view.content {
+            ViewerContent::Mermaid { source, .. } => plinth_typeset::mermaid_error_message(source)
+                .unwrap_or_else(|| plinth_i18n::t!("preview-mermaid-unsupported").to_owned()),
+            _ => plinth_i18n::t!("preview-mermaid-unsupported").to_owned(),
+        };
         let message = Rect::new(area.x + 16.0, area.y + 12.0, (area.w - 32.0).max(0.0), 24.0);
         crate::view::ui_text(
             frame,
             app,
             message.x,
             message,
-            label,
+            &label,
             app.palette.text_muted,
             area,
         );

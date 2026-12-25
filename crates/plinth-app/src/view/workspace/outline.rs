@@ -11,6 +11,10 @@ const TICK_WIDTHS: [f32; 4] = [16.0, 12.0, 9.0, 6.0];
 
 /// 绘制 Markdown 文档左侧大纲（刻度线、悬停浮出卡片或固定停靠列表）。
 pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
+    if app.preview.markdown.diagram.is_some() {
+        app.hits.outline.clear();
+        return;
+    }
     app.sync_outline(web_time::Instant::now());
     app.place_outline();
     let display = app.panels.outline.display;
