@@ -1,6 +1,7 @@
 //! 离屏快照逐字节对比工具（`cargo xtask snapshot-diff [--base 提交] [--filter 模式] [--include-ignored] [--report-dir 目录]`）。
 //!
-//! 在临时目录建立基线提交的分离工作树，与当前工作树分别运行 `plinth-app` 的离屏快照测试，
+//! 在 `target/snapshot-diff-base-wt` 复用基线提交的分离工作树，配合独立的 `target/snapshot-diff-base`
+//! 编译目录，与当前工作树分别运行 `plinth-app` 的离屏快照测试，
 //! 逐字节比较导出的 PNG；存在差异时用 `png` crate 解码并报告不同像素数与包围框。
 //! 指定 `--report-dir` 时，导出包含差异高亮 PNG 与并排对比的离线 `index.html` 报告。
 
@@ -63,50 +64,106 @@ struct Options {
     report_dir: Option<PathBuf>,
 }
 
-struct TempWorktree {
-    repo_root: PathBuf,
-    path: PathBuf,
-    active: bool,
+fn resolve_commit(repo_root: &Path, rev: &str) -> Result<String, String> {
+    let spec = format!("{rev}^{{commit}}");
+    let output = Command::new("git")
+        .args(["rev-parse", "--verify", &spec])
+        .current_dir(repo_root)
+        .output()
+        .map_err(|e| format!("无法启动 git rev-parse：{e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("无法解析基线提交 {rev}：{}", stderr.trim()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-impl TempWorktree {
-    fn add(repo_root: &Path, path: &Path, rev: &str) -> Result<Self, String> {
+fn prepare_base_worktree(repo_root: &Path, wt_path: &Path, target_sha: &str) -> Result<(), String> {
+    if wt_path.join(".git").exists() {
+        let head = Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(wt_path)
+            .output();
         let status = Command::new("git")
-            .args(["worktree", "add", "--detach"])
-            .arg(path)
-            .arg(rev)
-            .current_dir(repo_root)
-            .status()
-            .map_err(|e| format!("无法启动 git worktree add：{e}"))?;
-        if !status.success() {
-            return Err(format!("git worktree add 失败（{status}）"));
+            .args(["status", "--porcelain"])
+            .current_dir(wt_path)
+            .output();
+        if let (Ok(head_out), Ok(status_out)) = (head, status)
+            && head_out.status.success()
+            && status_out.status.success()
+        {
+            let cur_sha = String::from_utf8_lossy(&head_out.stdout);
+            if cur_sha.trim() == target_sha && status_out.stdout.is_empty() {
+                return Ok(());
+            }
         }
-        Ok(Self {
-            repo_root: repo_root.to_path_buf(),
-            path: path.to_path_buf(),
-            active: true,
-        })
-    }
-}
 
-impl Drop for TempWorktree {
-    fn drop(&mut self) {
-        if self.active {
-            let _ = Command::new("git")
-                .args(["worktree", "remove", "--force"])
-                .arg(&self.path)
-                .current_dir(&self.repo_root)
-                .status();
-            self.active = false;
+        let checkout_ok = Command::new("git")
+            .args(["checkout", "--force", "--detach", target_sha])
+            .current_dir(wt_path)
+            .status()
+            .is_ok_and(|s| s.success());
+        let clean_ok = checkout_ok
+            && Command::new("git")
+                .args(["clean", "-fd"])
+                .current_dir(wt_path)
+                .status()
+                .is_ok_and(|s| s.success());
+        if clean_ok {
+            return Ok(());
         }
+
+        // 目录或 git 元数据损坏时回退为重建分离工作树。
+        let _ = Command::new("git")
+            .args(["worktree", "remove", "--force"])
+            .arg(wt_path)
+            .current_dir(repo_root)
+            .status();
+        let _ = Command::new("git")
+            .args(["worktree", "prune"])
+            .current_dir(repo_root)
+            .status();
+        match std::fs::remove_dir_all(wt_path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(format!(
+                    "无法清理损坏的基线工作树 {}：{e}",
+                    wt_path.display()
+                ));
+            }
+        }
+    } else if wt_path.exists() {
+        std::fs::remove_dir_all(wt_path)
+            .map_err(|e| format!("无法清理无效的基线目录 {}：{e}", wt_path.display()))?;
     }
+
+    if let Some(parent) = wt_path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("无法创建基线工作树父目录 {}：{e}", parent.display()))?;
+    }
+    let _ = Command::new("git")
+        .args(["worktree", "prune"])
+        .current_dir(repo_root)
+        .status();
+    let status = Command::new("git")
+        .args(["worktree", "add", "--detach"])
+        .arg(wt_path)
+        .arg(target_sha)
+        .current_dir(repo_root)
+        .status()
+        .map_err(|e| format!("无法启动 git worktree add：{e}"))?;
+    if !status.success() {
+        return Err(format!("git worktree add 失败（{status}）"));
+    }
+    Ok(())
 }
 
 /// 运行 `cargo xtask snapshot-diff`。
 ///
 /// # Errors
 ///
-/// 参数不认识、临时工作树操作失败、快照测试失败、读取清单失败或写入报告失败时返回错误描述。
+/// 参数不认识、基线工作树操作失败、快照测试失败、读取清单失败或写入报告失败时返回错误描述。
 pub fn run(args: &[String]) -> Result<bool, String> {
     let opts = parse_args(args)?;
     let repo_root = root();
@@ -117,7 +174,6 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     };
 
     let tmp = tempfile::tempdir().map_err(|e| format!("无法创建临时目录：{e}"))?;
-    let base_wt_path = tmp.path().join("base-wt");
     let shots_base = tmp.path().join("shots-base");
     let shots_head = tmp.path().join("shots-head");
     std::fs::create_dir_all(&shots_base).map_err(|e| e.to_string())?;
@@ -127,12 +183,16 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         .map(PathBuf::from)
         .unwrap_or_else(|| repo_root.join("target"));
     let base_target_dir = target_dir.join("snapshot-diff-base");
+    let base_wt_path = target_dir.join("snapshot-diff-base-wt");
+    let base_sha = resolve_commit(&repo_root, &opts.base)?;
 
     println!(
-        "准备基线工作树（{}），筛选条件：`{}`……",
-        opts.base, opts.filter
+        "准备基线工作树（{} -> {}），筛选条件：`{}`……",
+        opts.base,
+        &base_sha[..base_sha.len().min(9)],
+        opts.filter
     );
-    let _wt = TempWorktree::add(&repo_root, &base_wt_path, &opts.base)?;
+    prepare_base_worktree(&repo_root, &base_wt_path, &base_sha)?;
 
     println!("运行基线快照测试……");
     run_snapshots(&base_wt_path, &shots_base, &base_target_dir, &opts.filter)?;
@@ -1010,5 +1070,82 @@ mod tests {
         assert!(!clean_report.path().join("images").exists());
         let clean_html = std::fs::read_to_string(&clean_index).unwrap();
         assert!(clean_html.contains("0 / 3 张不同"));
+    }
+
+    #[test]
+    fn prepare_base_worktree_reuses_clean_head_and_updates_on_new_commit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let wt = tmp.path().join("base-wt");
+        std::fs::create_dir_all(&repo).unwrap();
+
+        let git = |cwd: &Path, args: &[&str]| {
+            let status = Command::new("git")
+                .args(args)
+                .current_dir(cwd)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed in {}", cwd.display());
+        };
+        let commit = |msg: &str| {
+            git(
+                &repo,
+                &[
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "commit",
+                    "-m",
+                    msg,
+                ],
+            );
+        };
+
+        git(&repo, &["init", "-b", "dev"]);
+        std::fs::write(repo.join("sample.txt"), "v1\n").unwrap();
+        git(&repo, &["add", "sample.txt"]);
+        commit("first");
+        let rev1 = resolve_commit(&repo, "HEAD").unwrap();
+
+        std::fs::write(repo.join("sample.txt"), "v2\n").unwrap();
+        git(&repo, &["add", "sample.txt"]);
+        commit("second");
+        let rev2 = resolve_commit(&repo, "HEAD").unwrap();
+
+        // 首次创建在 rev1
+        prepare_base_worktree(&repo, &wt, &rev1).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(wt.join("sample.txt")).unwrap(),
+            "v1\n"
+        );
+        let mtime_before = std::fs::metadata(wt.join("sample.txt"))
+            .unwrap()
+            .modified()
+            .unwrap();
+
+        // 再次调用同一提交且工作树干净：保持文件不变（不触发重写）
+        prepare_base_worktree(&repo, &wt, &rev1).unwrap();
+        let mtime_after = std::fs::metadata(wt.join("sample.txt"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert_eq!(mtime_before, mtime_after);
+
+        // 放入未跟踪文件后切换到 rev2：内容更新且未跟踪文件被清理
+        std::fs::write(wt.join("stray.txt"), "temp\n").unwrap();
+        prepare_base_worktree(&repo, &wt, &rev2).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(wt.join("sample.txt")).unwrap(),
+            "v2\n"
+        );
+        assert!(!wt.join("stray.txt").exists());
+        assert_eq!(resolve_commit(&wt, "HEAD").unwrap(), rev2);
+
+        let _ = Command::new("git")
+            .args(["worktree", "remove", "--force"])
+            .arg(&wt)
+            .current_dir(&repo)
+            .status();
     }
 }
