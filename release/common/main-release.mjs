@@ -43,10 +43,15 @@ export function mainReleaseTag({ ref, event, sha, version, expectedSha, expected
 const fullCIEvents = new Set(["push", "workflow_dispatch", "schedule"]);
 
 export function mainCIRun(runs, sha, repository) {
-  return runs.find((run) => run.head_sha === sha && fullCIEvents.has(run.event)
+  const matching = runs.filter((run) => run.head_sha === sha && fullCIEvents.has(run.event)
     && run.conclusion !== "cancelled"
     && run.path === ".github/workflows/ci.yml"
     && run.head_repository?.full_name === repository && run.repository?.full_name === repository);
+  // Advancing main to a tested dev commit starts a push CI run on main alongside
+  // release-start.yml. Do not let that brand-new incomplete main push hide an already
+  // recorded full CI run on the same SHA; a completed failure on main still takes precedence.
+  return matching.find((run) => !(run.event === "push" && run.head_branch === "main" && run.status !== "completed"))
+    ?? matching[0];
 }
 
 const requiredJobs = [

@@ -228,17 +228,16 @@ fn plan_local(
         }
         b1 += 1;
     }
-    let old_end = if b1 < main {
-        doc.ranges[b1].start
+    let (old_end, next_footnote_end) = if b1 < main {
+        (doc.ranges[b1].start, None)
     } else if main < doc.blocks.len() {
         doc.ranges[main + 1..]
             .iter()
             .filter(|r| !r.is_empty() && r.start > old_edit.end)
-            .map(|r| r.start)
-            .min()
-            .unwrap_or(doc.len)
+            .min_by_key(|r| r.start)
+            .map_or((doc.len, None), |r| (r.start, Some(r.end)))
     } else {
-        doc.len
+        (doc.len, None)
     };
     if old_start > old_edit.start || old_end < old_edit.end {
         return None;
@@ -386,8 +385,12 @@ fn plan_local(
             }
         }
     } else if !at_eof {
-        let probe_end = new_len.min(new_end.saturating_add(4));
-        if slice(new_end..probe_end).starts_with([' ', '\t']) {
+        let next_old_end = next_footnote_end?;
+        let next_end = shift_byte(next_old_end, byte_delta);
+        if next_end > new_len
+            || next_end.saturating_sub(new_end) > 4096
+            || slice(new_end..next_end).starts_with([' ', '\t'])
+        {
             return None;
         }
     }
@@ -1225,5 +1228,12 @@ mod tests {
 
         let inner_start = single.find("x = 1").unwrap();
         apply_and_check(single, inner_start..inner_start + "x = 1".len(), "", false);
+    }
+
+    #[test]
+    fn editing_before_multibyte_footnote_definition_does_not_panic() {
+        let doc = "Intro[^中]\n\nLast paragraph\n\n[^中]: note\n";
+        let at = doc.find("paragraph").unwrap() + "paragraph".len();
+        apply_and_check(doc, at..at, "!", true);
     }
 }

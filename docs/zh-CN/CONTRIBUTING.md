@@ -42,7 +42,7 @@
 | 排版、绘制与命中 | [typeset](../../crates/plinth-typeset) · [render](../../crates/plinth-render) · [cpui](../../crates/plinth-cpui) · [组件指南](cpui.md) · [emoji](../../crates/plinth-emoji) |
 | 文件预览与检索 | [preview](../../crates/plinth-preview) · [syntax](../../crates/plinth-syntax) · [search](../../crates/plinth-search) |
 | 保存、监听与远端访问 | [backend](../../crates/plinth-backend) · [watch](../../crates/plinth-watch) · [server](../../crates/plinth-server) · [pty](../../crates/plinth-pty) |
-| 配置、翻译与扩展 | [config](../../crates/plinth-config) · [theme](../../crates/plinth-theme) · [i18n](../../crates/plinth-i18n) · [ext](../../crates/plinth-ext) · [plugin](../../crates/plinth-plugin) · [lsp](../../crates/plinth-lsp) |
+| 配置、翻译与扩展 | [config](../../crates/plinth-config) · [theme](../../crates/plinth-theme) · [i18n](../../crates/plinth-i18n) · [ext](../../crates/plinth-ext) · [plugin](../../crates/plinth-plugin) |
 | 桌面和浏览器入口 | [plinth](../../crates/plinth) · [app](../../crates/plinth-app) · [web](../../crates/plinth-web) |
 | 构建、版本与更新 | [xtask](../../xtask) · [version](../../crates/plinth-version) · [update](../../crates/plinth-update) |
 

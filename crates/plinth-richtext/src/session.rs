@@ -1455,7 +1455,10 @@ impl<D: Copy + Eq> DocumentSession<D> {
             new_raw,
             bytes,
             |at| rope.byte_to_line(at.min(bytes)),
-            |range| rope.byte_slice(range).to_string(),
+            |range| {
+                rope.byte_slice(crate::mapping::snap_byte_range(rope, range))
+                    .to_string()
+            },
             max_window_bytes,
         )
     }

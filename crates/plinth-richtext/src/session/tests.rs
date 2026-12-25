@@ -299,6 +299,35 @@ fn leaf_analysis_cache_hits_on_same_key_and_invalidates_on_changes() {
 }
 
 #[test]
+fn reparse_before_multibyte_footnote_definition_does_not_panic() {
+    let old_text = "Intro[^中]\n\nLast paragraph\n\n[^中]: note\n";
+    let old_rope = Rope::from_str(old_text);
+    let parsed = markdown::parse(old_text);
+    let at = old_text.find("paragraph").unwrap() + "paragraph".len();
+    let mut new_text = old_text.to_owned();
+    new_text.insert(at, '!');
+    let new_rope = Rope::from_str(&new_text);
+
+    let mut session = DocumentSession::default();
+    session.reset(Some(1));
+    session.commit_parsed(1, Some(parsed));
+    let used_local = session.reparse(
+        &new_rope,
+        ByteOffset::range(at..at),
+        ByteOffset::range(at..at + 1),
+        16 * 1024,
+        true,
+    );
+    assert!(used_local);
+    let expected = markdown::parse(&new_text);
+    let actual = session.parsed.as_deref().expect("parsed doc");
+    assert_eq!(actual.blocks, expected.blocks);
+    assert_eq!(actual.ranges, expected.ranges);
+    assert_eq!(actual.hashes, expected.hashes);
+    assert_eq!(old_rope.len_bytes() + 1, new_rope.len_bytes());
+}
+
+#[test]
 fn large_document_single_char_edit_reparses_within_small_local_window() {
     let para = "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\n\n";
     let mut doc = para.repeat(5_500);

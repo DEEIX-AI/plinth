@@ -829,3 +829,45 @@ fn frontmatter_title_is_preserved_across_all_diagram_types_and_unquoted() {
     };
     assert_eq!(f.title.as_deref(), Some("发布 & 归档"));
 }
+
+#[test]
+fn flow_style_rejects_non_ascii_hex_colors_without_panicking() {
+    let src = "flowchart TD\n  A[Start] --> B[End]\n  style A fill:#中中,stroke:#中中ab\n";
+    let Diagram::Flow(flow) = parse_detailed(src).expect("should parse without panicking") else {
+        panic!("expected flowchart");
+    };
+    let node = flow.nodes.iter().find(|n| n.id == "A").unwrap();
+    assert_eq!(node.style.fill, None);
+    assert_eq!(node.style.stroke, None);
+}
+
+#[test]
+fn pie_title_requires_keyword_boundary() {
+    let Diagram::Pie(pie) = parse("pie\n  titles : 10\n  titled : 5\n").unwrap() else {
+        panic!("expected pie");
+    };
+    assert_eq!(pie.title, None);
+    assert_eq!(
+        pie.slices,
+        vec![("titles".to_owned(), 10.0), ("titled".to_owned(), 5.0)]
+    );
+
+    let Diagram::Pie(header) = parse("pie title 总览\n  \"A\" : 1\n").unwrap() else {
+        panic!("expected pie");
+    };
+    assert_eq!(header.title.as_deref(), Some("总览"));
+
+    let Diagram::Pie(body) = parse("pie\n  title 总览\n  \"A\" : 1\n").unwrap() else {
+        panic!("expected pie");
+    };
+    assert_eq!(body.title.as_deref(), Some("总览"));
+}
+
+#[test]
+fn c4_rejects_excessive_flat_boundaries() {
+    let mut src = String::from("C4Context\n");
+    for i in 0..=MAX_NODES {
+        src.push_str(&format!("  Boundary(b{i}, \"B{i}\") {{\n  }}\n"));
+    }
+    assert_eq!(parse_detailed(&src), Err(ParseError::LimitExceeded));
+}

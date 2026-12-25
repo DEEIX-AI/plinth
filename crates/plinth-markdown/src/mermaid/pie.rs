@@ -1,6 +1,6 @@
 //! 饼图（`pie`）的解析：`showData`、`title` 与扇区标签和数值。
 
-use super::{MAX_NODES, ParseError, Pie, label};
+use super::{MAX_NODES, ParseError, Pie, label, strip_kw};
 
 /// 解析饼图：`pie showData`、`title …`、`"名字" : 数`。扇区超过 `MAX_NODES` 时返回超限错误。
 pub(super) fn parse(args: &str, lines: &[&str]) -> Result<Pie, ParseError> {
@@ -9,17 +9,14 @@ pub(super) fn parse(args: &str, lines: &[&str]) -> Result<Pie, ParseError> {
         slices: Vec::new(),
         show_data: args.contains("showData"),
     };
-    if let Some(t) = args
-        .trim()
-        .strip_prefix("showData")
-        .unwrap_or(args)
-        .trim()
-        .strip_prefix("title")
-    {
+    if let Some(t) = strip_kw(
+        args.trim().strip_prefix("showData").unwrap_or(args).trim(),
+        "title",
+    ) {
         pie.title = Some(label(t));
     }
     for line in lines {
-        if let Some(t) = line.strip_prefix("title") {
+        if let Some(t) = strip_kw(line, "title") {
             pie.title = Some(label(t));
             continue;
         }

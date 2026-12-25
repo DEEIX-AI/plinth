@@ -241,14 +241,14 @@ fn resolve_callouts(
 /// 格式化扇区百分比：整数值不带小数点，非整数保留一位小数，极小正值显示 `<0.1%`。
 fn format_percent(share: f64) -> String {
     let pct = share * 100.0;
-    if (pct - pct.round()).abs() < 0.05 {
-        format!("{:.0}%", pct.round())
-    } else if pct >= 0.1 {
-        format!("{pct:.1}%")
-    } else if pct > 0.0 {
-        "<0.1%".to_owned()
-    } else {
+    if pct <= 0.0 {
         "0%".to_owned()
+    } else if pct < 0.1 {
+        "<0.1%".to_owned()
+    } else if (pct - pct.round()).abs() < 0.05 {
+        format!("{:.0}%", pct.round())
+    } else {
+        format!("{pct:.1}%")
     }
 }
 
@@ -258,5 +258,22 @@ fn number(v: f64) -> String {
         format!("{}", v as i64)
     } else {
         format!("{v}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_percent;
+
+    #[test]
+    fn format_percent_handles_tiny_positive_shares() {
+        assert_eq!(format_percent(0.0), "0%");
+        assert_eq!(format_percent(0.0001), "<0.1%");
+        assert_eq!(format_percent(0.0008), "<0.1%");
+        assert_eq!(format_percent(0.001), "0.1%");
+        assert_eq!(format_percent(0.015), "1.5%");
+        assert_eq!(format_percent(0.14), "14%");
+        assert_eq!(format_percent(0.845), "84.5%");
+        assert_eq!(format_percent(1.0), "100%");
     }
 }

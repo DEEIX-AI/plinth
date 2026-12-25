@@ -75,6 +75,15 @@ test("stable publication needs one successful full CI run on the same source SHA
   for (const change of [{ conclusion: "failure" }, { status: "in_progress", conclusion: null }]) {
     assert.throws(() => check([{ ...success, ...change }, success]), /CI for/);
   }
+  // Advancing main starts an incomplete main push CI alongside release-start.yml; it must not
+  // shadow an earlier completed success on dev, while failures or dev in-progress runs still block.
+  const devSuccess = { ...success, event: "push", head_branch: "dev" };
+  for (const status of ["queued", "in_progress"]) {
+    assert.match(check([{ ...success, id: 44, event: "push", head_branch: "main", status, conclusion: null }, devSuccess]), /example.org\/42/);
+  }
+  assert.throws(() => check([{ ...success, id: 45, event: "push", head_branch: "main", status: "completed", conclusion: "failure" }, devSuccess]), /CI for/);
+  assert.throws(() => check([{ ...success, id: 46, event: "push", head_branch: "dev", status: "in_progress", conclusion: null }, devSuccess]), /CI for/);
+  assert.throws(() => check([{ ...success, id: 47, event: "push", head_branch: "main", status: "in_progress", conclusion: null }]), /CI for/);
   for (const change of [{ conclusion: "skipped" }, { status: "queued" }, { run_id: 41 }, { head_sha: "b".repeat(40) }]) {
     assert.throws(() => check([success], jobs.map((job, i) => i === 5 ? { ...job, ...change } : job)), /test \(Windows\)/);
   }

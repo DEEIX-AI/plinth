@@ -42,7 +42,7 @@ For a new feature or substantial interaction change, open an issue and discuss t
 | Layout and drawing | [typeset](../crates/plinth-typeset) · [render](../crates/plinth-render) · [cpui](../crates/plinth-cpui) · [emoji](../crates/plinth-emoji) |
 | Preview and search | [preview](../crates/plinth-preview) · [syntax](../crates/plinth-syntax) · [search](../crates/plinth-search) |
 | Files and processes | [backend](../crates/plinth-backend) · [watch](../crates/plinth-watch) · [server](../crates/plinth-server) · [pty](../crates/plinth-pty) |
-| Settings and extensions | [config](../crates/plinth-config) · [theme](../crates/plinth-theme) · [i18n](../crates/plinth-i18n) · [ext](../crates/plinth-ext) · [plugin](../crates/plinth-plugin) · [lsp](../crates/plinth-lsp) |
+| Settings and extensions | [config](../crates/plinth-config) · [theme](../crates/plinth-theme) · [i18n](../crates/plinth-i18n) · [ext](../crates/plinth-ext) · [plugin](../crates/plinth-plugin) |
 | Application | [plinth](../crates/plinth) · [app](../crates/plinth-app) · [web](../crates/plinth-web) |
 | Builds and updates | [xtask](../xtask) · [version](../crates/plinth-version) · [update](../crates/plinth-update) |
 
