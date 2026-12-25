@@ -1,4 +1,4 @@
-use super::{App, FormDialog, FormPlan, QuestionInput, QuestionValue, QuestionView};
+use super::{App, FormDialog, FormPlan, QuestionView};
 use crate::app::CatalogView;
 use crate::layout::DialogLayout;
 use plinth_i18n::t;
@@ -9,49 +9,15 @@ use plinth_render::Rect;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DesktopForm {
     Extension(Box<ExtensionPreview>),
-    PluginRepository(Option<String>),
-    /// Native plugin single-step input; `number` rejects stale submissions from a previous run.
-    Plugin {
-        number: u64,
-        title: String,
-        detail: String,
-    },
 }
 
 impl DesktopForm {
     pub(super) fn view(&self) -> QuestionView {
-        match self {
-            DesktopForm::Extension(preview) => QuestionView {
-                title: preview.release.name.clone(),
-                values: vec![],
-                inputs: vec![],
-            },
-            DesktopForm::PluginRepository(_) => QuestionView {
-                title: t!("plugin-source-git").to_owned(),
-                values: vec![QuestionValue {
-                    label: t!("plugin-field-hint"),
-                    text: t!("plugin-git-hint").to_owned(),
-                }],
-                inputs: vec![QuestionInput {
-                    label: t!("plugin-git-url"),
-                    placeholder: "https://example.org/author/plugin.git",
-                }],
-            },
-            DesktopForm::Plugin { title, detail, .. } => QuestionView {
-                title: title.clone(),
-                values: if detail.is_empty() {
-                    vec![]
-                } else {
-                    vec![QuestionValue {
-                        label: t!("plugin-field-hint"),
-                        text: detail.clone(),
-                    }]
-                },
-                inputs: vec![QuestionInput {
-                    label: t!("plugin-field-value"),
-                    placeholder: "",
-                }],
-            },
+        let DesktopForm::Extension(preview) = self;
+        QuestionView {
+            title: preview.release.name.clone(),
+            values: vec![],
+            inputs: vec![],
         }
     }
 
@@ -60,9 +26,7 @@ impl DesktopForm {
         window: Rect,
         measure: impl FnMut(&str) -> f32,
     ) -> Option<DialogLayout> {
-        let DesktopForm::Extension(preview) = self else {
-            return None;
-        };
+        let DesktopForm::Extension(preview) = self;
         Some(DialogLayout::reading(
             window,
             &preview.description,
@@ -71,49 +35,27 @@ impl DesktopForm {
         ))
     }
 
-    pub(super) fn plan(&self, app: &App, dialog: &FormDialog) -> FormPlan {
-        match self {
-            DesktopForm::Extension(preview) => FormPlan {
-                confirm: if preview.installed.is_some() {
-                    t!("plugin-update")
-                } else {
-                    t!("plugin-install")
-                },
-                enabled: preview.download_index(app).is_some(),
+    pub(super) fn plan(&self, app: &App, _dialog: &FormDialog) -> FormPlan {
+        let DesktopForm::Extension(preview) = self;
+        FormPlan {
+            confirm: if preview.installed.is_some() {
+                t!("plugin-update")
+            } else {
+                t!("plugin-install")
             },
-            DesktopForm::PluginRepository(_) => FormPlan {
-                confirm: t!("plugin-inspect"),
-                enabled: plinth_config::plugin::valid_git_url(dialog.name.text().trim()),
-            },
-            DesktopForm::Plugin { .. } => FormPlan {
-                confirm: t!("plugin-field-next"),
-                enabled: true,
-            },
+            enabled: preview.download_index(app).is_some(),
         }
     }
 }
 
 impl App {
-    pub(super) fn close_desktop_form(&mut self, form: DesktopForm) {
-        if let DesktopForm::Plugin { number, .. } = form {
-            self.plugin_form_closed(number);
-        }
-    }
+    pub(super) fn close_desktop_form(&mut self, _form: DesktopForm) {}
 
-    pub(super) fn submit_desktop_form(&mut self, form: DesktopForm, dialog_text: String) {
-        match form {
-            DesktopForm::Extension(preview) => {
-                if let Some(index) = preview.download_index(self) {
-                    self.close_form_dialog();
-                    self.manage_plugin(crate::layout::PluginAction::Download(index));
-                }
-            }
-            DesktopForm::PluginRepository(target) => {
-                let url = dialog_text.trim().to_owned();
-                self.close_form_dialog();
-                self.prepare_git_plugin(target, url);
-            }
-            DesktopForm::Plugin { number, .. } => self.plugin_submit(number, dialog_text),
+    pub(super) fn submit_desktop_form(&mut self, form: DesktopForm, _dialog_text: String) {
+        let DesktopForm::Extension(preview) = form;
+        if let Some(index) = preview.download_index(self) {
+            self.close_form_dialog();
+            self.manage_plugin(crate::layout::PluginAction::Download(index));
         }
     }
 }

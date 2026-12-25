@@ -485,6 +485,30 @@ pub fn add_check_updates_menu(check: impl Fn() + Send + Sync + 'static) {
 /// 菜单项「检查更新…」的动作名，添加在 `winit` 的应用委托上。
 const CHECK_UPDATES_ACTION: &CStr = c"plinthCheckUpdates:";
 
+/// 按当前界面语言刷新应用菜单的标题（含系统项及「设置…」「检查更新…」）。
+pub(super) fn refresh_titles() {
+    // SAFETY: 用到的 `NSApplication`、`NSMenu`、`NSMenuItem` 是公开 API，只在主线程调用
+    // （AppKit 的线程要求）。指针均先判空再使用；取出的对象由 AppKit 持有，调用内有效。
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let Some(app) = app.as_ref() else {
+            return;
+        };
+        let main_menu: *mut AnyObject = msg_send![app, mainMenu];
+        let Some(main_menu) = main_menu.as_ref() else {
+            return;
+        };
+        let app_item: *mut AnyObject = msg_send![main_menu, itemAtIndex: 0isize];
+        let Some(app_item) = app_item.as_ref() else {
+            return;
+        };
+        let app_menu: *mut AnyObject = msg_send![app_item, submenu];
+        if let Some(app_menu) = app_menu.as_ref() {
+            localize_application_menu(app_menu, app);
+        }
+    }
+}
+
 /// 按应用语言翻译应用菜单里的系统命令。
 ///
 /// # Safety
@@ -541,6 +565,10 @@ fn application_item_title(action: Option<Sel>, alternate: bool, name: &str) -> O
         t!("menu-app-quit-keep-windows").to_owned()
     } else if action == sel!(terminate:) {
         t!("menu-app-quit", app = name)
+    } else if action == sel!(plinthOpenSettings:) {
+        t!("menu-settings").to_owned()
+    } else if action == sel!(plinthCheckUpdates:) {
+        t!("menu-check-updates").to_owned()
     } else {
         return None;
     })

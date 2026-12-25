@@ -1,26 +1,16 @@
-//! Desktop-only extension management, watcher sync, and state persistence.
+//! Desktop-only resource extension management, watcher sync, and state persistence.
 
 use plinth_i18n::t;
 
 use super::App;
-use crate::extensions::Tier;
 
 impl App {
-    pub(super) fn desktop_reset_before_sync(&mut self) {
-        self.reset_plugin_runs();
-    }
-
     pub(super) fn desktop_deactivate_extensions(&mut self) {
         self.reset_catalog();
-        self.close_revoked_plugin_tabs();
     }
 
     pub(super) fn desktop_after_reload(&mut self) {
         self.extensions.ensure_watcher(self.link.proxy.as_ref());
-    }
-
-    pub(super) fn desktop_close_revoked_plugin_tabs(&mut self) {
-        self.close_revoked_plugin_tabs();
     }
 
     pub(super) fn desktop_edit_extension_state(
@@ -37,16 +27,12 @@ impl App {
         true
     }
 
-    /// 切换第 `index` 个扩展的启用状态，带命令的插件单独审阅。
+    /// 切换第 `index` 个资源扩展的启用状态。
     pub(in crate::app) fn toggle_extension(&mut self, index: usize) {
         let Some(entry) = self.extensions.entries.get(index) else {
             return;
         };
         if !self.extensions_enabled() || !entry.is_valid() || !entry.platform_supported {
-            return;
-        }
-        if entry.tier == Tier::L1 {
-            self.review_plugin(&entry.id.clone(), !entry.enabled);
             return;
         }
         let id = entry.id.clone();

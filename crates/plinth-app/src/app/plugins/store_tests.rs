@@ -70,8 +70,8 @@ fn catalog_filters_locally_and_restores_installed_view_on_error() {
     let item = serde_json::json!({
         "id":"writer.ink","name":"Ink","version":"1.2.0","minPlinth":"0.1.0-beta.1",
         "repository":"writer/ink","tag":"v1","asset":"ink.zip","official":false,
-        "sha256":"a".repeat(64),"categories":["writing","icons"],"permissions":[],
-        "summary":{"en":"Notes","zh":"笔记"}
+        "sha256":"a".repeat(64),"categories":["icons"],"permissions":[],
+        "summary":{"en":"Icons","zh":"图标"}
     });
     app.finish_catalog(Err("offline".into()));
     assert_eq!(app.extension_browser().view, Installed);
@@ -100,7 +100,7 @@ fn catalog_filters_locally_and_restores_installed_view_on_error() {
     assert_eq!(count(&app), 1);
     app.manage_plugin(Browse(Updates));
     assert_eq!(count(&app), 0);
-    app.open_catalog_category(Writing);
+    app.open_catalog_category(Icons);
     assert_eq!(count(&app), 1);
     for (rect, _) in app
         .extensions_layout(plinth_render::Rect::new(0., 0., 320., 1200.))
@@ -137,7 +137,7 @@ fn published_catalog_installs_official_resources_only_after_confirmation() {
         .releases
         .iter()
         .enumerate()
-        .filter(|(_, r)| r.official && !r.needs_process() && r.compatible())
+        .filter(|(_, r)| r.official && r.compatible())
         .map(|(i, r)| (i, r.id.clone()))
         .collect();
     assert!(!ids.is_empty());
@@ -193,4 +193,36 @@ fn published_catalog_installs_official_resources_only_after_confirmation() {
             .iter()
             .any(|b| matches!(b.part, crate::layout::SettingsPart::Plugin(Download(_))))
     );
+}
+
+#[test]
+fn find_shortcut_selects_the_local_extension_query() {
+    use winit::keyboard::{KeyCode, KeyLocation, ModifiersState, PhysicalKey};
+    let (mut app, _) = manager("catalog-find");
+    app.settings.extension_query.set_text("themes");
+    app.settings
+        .extension_query
+        .move_to_edge(crate::field::Direction::Forward, false);
+    app.settings.scroll = 200.;
+    app.pointer.modifiers = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    app.on_key_press(
+        &crate::app::input::keyboard::KeyPress {
+            logical_key: Key::Character("f".into()),
+            physical_key: PhysicalKey::Code(KeyCode::KeyF),
+            state: winit::event::ElementState::Pressed,
+            location: KeyLocation::Standard,
+            text: None,
+            repeat: false,
+        },
+        "f",
+        None,
+    );
+    assert_eq!(app.focus, crate::app::Focus::ExtensionSearch);
+    assert_eq!(app.settings.extension_query.selected_text(), "themes");
+    assert_eq!(app.settings.scroll, 0.);
+    assert!(app.extension_browser().releases.is_empty());
 }

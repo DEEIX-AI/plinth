@@ -715,33 +715,6 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
         let hit = app.overlays.picker.hits[i];
         let Some(&action) = crate::app::palette().get(hit) else {
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Some(entry) = app.extensions.items.get(hit - crate::app::palette().len()) {
-                let title = &entry.title;
-                let sub = t!("plugin-palette-label", id = entry.id.as_str());
-                let row = parts.row(i, scroll);
-                let clip = row.intersect(list);
-                draw_pick_row(app, frame, row, i, clip);
-                let marked = app.palette_matched(title);
-                let at = (row.x + PICKER_TEXT_X, row);
-                let x = marked_label(
-                    frame,
-                    app,
-                    app.fonts.ui,
-                    at,
-                    MarkedText {
-                        text: title,
-                        marked: &marked,
-                    },
-                    p.text,
-                    clip,
-                );
-                let room = (row.right() - 14.0 - x - 8.0).max(0.0);
-                if room > 20.0 {
-                    let sub = ellipsize(frame, &sub, app.fonts.ui_small, room);
-                    ui_text_small(frame, app, x + 8.0, row, &sub, p.text_muted, clip);
-                }
-            }
             continue;
         };
         let row = parts.row(i, scroll);

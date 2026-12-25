@@ -57,11 +57,11 @@ fn changes_pull_in_the_crates_that_depend_on_them() {
         ("docs/schemas/config-v1.schema.json", "plinth-config"),
         ("docs/schemas/plugin.schema.json", "plinth-config"),
         (
-            "crates/plinth-plugin/testdata/transform/plugin.json",
+            "crates/plinth-plugin/testdata/notebook/plugin.json",
             "plinth-plugin",
         ),
         (
-            "crates/plinth-plugin/testdata/transform/plugin.json",
+            "crates/plinth-plugin/testdata/notebook/plugin.json",
             "plinth-app",
         ),
     ] {

@@ -95,6 +95,33 @@ pub use window::{
 };
 pub use window_menu::add_window_menus;
 
+thread_local! {
+    /// 上一次同步原生菜单栏标题时的语言修订号。
+    static MENU_LOCALE_REV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// 记录当前语言修订号，供菜单安装完成时初始化。
+pub(super) fn record_menu_locale_rev() {
+    MENU_LOCALE_REV.set(plinth_i18n::locale_rev());
+}
+
+/// 若界面语言修订号已变化，刷新 macOS 应用菜单、窗口菜单、程序坞菜单和桌面菜单标题。
+///
+/// 菜单尚未安装时（如测试环境或启动早期）安全返回。只能在主线程调用。
+pub(crate) fn refresh_menu_titles() {
+    if !desktop_menu::is_installed() {
+        return;
+    }
+    let rev = plinth_i18n::locale_rev();
+    if MENU_LOCALE_REV.get() == rev {
+        return;
+    }
+    MENU_LOCALE_REV.set(rev);
+    app_menu::refresh_titles();
+    window_menu::refresh_titles();
+    desktop_menu::refresh_titles();
+}
+
 use std::ffi::{CStr, CString, OsStr, c_char};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};

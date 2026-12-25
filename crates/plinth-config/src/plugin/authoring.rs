@@ -1,31 +1,24 @@
-//! 编写插件清单时使用的结构说明、诊断与补全。
-//!
-//! 诊断运行真实的清单解析，再按清单文字找到每个问题对应的键或值。补全按内嵌的结构说明给出
-//! 光标处可写的键和枚举值。
+//! 编写资源扩展清单时使用的结构说明与诊断。
 
 use std::ops::Range;
 
 use super::issue::Step;
 
 mod check;
-pub(crate) mod complete;
-mod schema;
-mod targets;
 pub(crate) mod tree;
 
-pub use check::{analyze, check, check_with, locale_references, missing_files};
-pub use complete::complete;
+pub use check::{analyze, check, missing_files};
 
-/// 插件清单的结构说明（JSON Schema 2020-12）。
+/// 扩展清单的结构说明（JSON Schema 2020-12）。
 pub const SCHEMA: &str = include_str!("../../../../docs/schemas/plugin.schema.json");
 
 /// 本地结构说明的标识，与其中的 `$id` 相同，供清单的 `$schema` 引用。
 pub const SCHEMA_URL: &str = "urn:plinth:plugin.schema.json";
 
-/// 结构说明的文件名，清单的 `$schema` 以它结尾时按插件清单处理。
+/// 结构说明的文件名。
 pub const SCHEMA_FILE: &str = "plugin.schema.json";
 
-/// 插件清单的文件名。
+/// 扩展清单的文件名。
 pub const MANIFEST_FILE: &str = "plugin.json";
 
 /// 文本中的位置，行与列都从 0 开始，列按 Unicode 标量计。
@@ -50,39 +43,7 @@ pub struct Problem {
     pub message: String,
 }
 
-/// 补全结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Completion {
-    /// 接受候选项时替换的字节范围。
-    pub range: Range<usize>,
-    /// 候选项。
-    pub items: Vec<CompletionItem>,
-}
-
-/// 一个补全候选项。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompletionItem {
-    /// 显示的键名或取值。
-    pub label: String,
-    /// 结构说明中的描述，没有时为空。
-    pub detail: String,
-    /// 插入的代码片段文字，`$0` 是插入后光标的位置。
-    pub insert: String,
-    /// 是否为取值。否则是键名。
-    pub value: bool,
-}
-
-/// 清单文字的顶层是否有以 [`SCHEMA_FILE`] 结尾的 `$schema` 字符串。
-pub fn declares_schema(text: &str) -> bool {
-    tree::parse(text)
-        .as_ref()
-        .and_then(|root| root.get("$schema")?.as_str().map(str::to_owned))
-        .is_some_and(|url| url.ends_with(SCHEMA_FILE))
-}
-
 /// 返回清单中被后面同名键覆盖的键：路径从清单顶层起，另附键在文字中的字节位置。
-///
-/// 被覆盖的值不会读取，因此不进入其内部查找。
 pub(crate) fn duplicate_keys(text: &str) -> Vec<(Vec<Step>, usize)> {
     let mut out = Vec::new();
     if let Some(root) = tree::parse(text) {
@@ -146,7 +107,6 @@ impl<'a> Lines<'a> {
         Position { line, column }
     }
 
-    /// 返回第 `line` 行（从 0 开始）的字节范围，不含换行符。
     fn line(&self, line: usize) -> Range<usize> {
         let line = line.min(self.starts.len() - 1);
         let start = self.starts[line];
@@ -171,16 +131,4 @@ impl<'a> Lines<'a> {
             message,
         }
     }
-}
-
-/// 把文字转成代码片段中的字面内容。
-pub(crate) fn snippet_literal(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if matches!(c, '$' | '}' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
 }

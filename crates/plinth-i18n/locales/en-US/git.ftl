@@ -20,7 +20,6 @@ git-push-no-remote = This repository has no remote configured
 git-rebase-has-merges = There are merge commits after this commit, so its history can’t be rewritten
 git-rebase-moved = The current branch changed in the meantime. Try again
 git-rebase-not-on-branch = This commit isn’t on the current branch
-git-remote-head-missing = The repository did not report a default branch
 git-run-failed = Git failed
 git-run-spawn-failed = Couldn’t run Git ({ $error })
 git-stash-gone = This stash no longer exists

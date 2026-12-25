@@ -10,7 +10,6 @@ pub mod files;
 mod font;
 mod history;
 mod json;
-mod lsp_command;
 pub mod plugin;
 pub mod recovery;
 mod run;

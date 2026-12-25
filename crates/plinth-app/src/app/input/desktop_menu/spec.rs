@@ -16,9 +16,17 @@ pub(crate) struct DesktopMenuState {
 #[derive(Clone)]
 pub(crate) enum DesktopEntry {
     Command(Action),
-    Group(&'static str, Option<MenuAnchorIcon>, &'static [Action]),
-    Submenu(&'static str, Option<MenuAnchorIcon>, Vec<DesktopEntry>),
-    Link(&'static str, &'static str),
+    Group(
+        fn() -> &'static str,
+        Option<MenuAnchorIcon>,
+        &'static [Action],
+    ),
+    Submenu(
+        fn() -> &'static str,
+        Option<MenuAnchorIcon>,
+        Vec<DesktopEntry>,
+    ),
+    Link(fn() -> &'static str, fn() -> &'static str),
     ToggleFullscreen,
     Divider,
 }
@@ -293,7 +301,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
         AddFolder.into(),
         QuickOpen.into(),
         Submenu(
-            t!("menu-recent-group"),
+            || t!("menu-recent-group"),
             None,
             vec![
                 OpenRecent.into(),
@@ -310,7 +318,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
         LocalHistory.into(),
         ReloadAll.into(),
         Submenu(
-            t!("menu-encoding-group"),
+            || t!("menu-encoding-group"),
             None,
             vec![ReopenWithEncoding.into(), SaveWithEncoding.into()],
         ),
@@ -321,7 +329,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
         Divider,
         #[cfg(feature = "experimental-modules")]
         DesktopEntry::Group(
-            t!("menu-import-group"),
+            || t!("menu-import-group"),
             None,
             &[
                 ImportAuto,
@@ -332,12 +340,12 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
             ],
         ),
         Submenu(
-            t!("menu-export-group"),
+            || t!("menu-export-group"),
             Some(MenuAnchorIcon::Export),
             export_items,
         ),
         Submenu(
-            t!("menu-file-location-group"),
+            || t!("menu-file-location-group"),
             None,
             vec![
                 RevealActiveFile.into(),
@@ -373,7 +381,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
         Copy.into(),
         Paste.into(),
         Submenu(
-            t!("menu-copy-as-group"),
+            || t!("menu-copy-as-group"),
             None,
             vec![
                 MarkdownCopy.into(),
@@ -383,14 +391,14 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
             ],
         ),
         Submenu(
-            t!("menu-paste-from-group"),
+            || t!("menu-paste-from-group"),
             None,
             vec![MarkdownPastePlain.into()],
         ),
         SelectAll.into(),
         Divider,
         Submenu(
-            t!("menu-find-and-jump-group"),
+            || t!("menu-find-and-jump-group"),
             Some(MenuAnchorIcon::Search),
             vec![
                 Find.into(),
@@ -406,7 +414,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
             ],
         ),
         Submenu(
-            t!("menu-line-ops-group"),
+            || t!("menu-line-ops-group"),
             None,
             vec![
                 MoveLinesUp.into(),
@@ -421,7 +429,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
         ),
         Divider,
         Submenu(
-            t!("menu-transform-text-group"),
+            || t!("menu-transform-text-group"),
             None,
             vec![
                 TransformToUppercase.into(),
@@ -437,7 +445,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
             ],
         ),
         Submenu(
-            t!("menu-smart-punctuation-group"),
+            || t!("menu-smart-punctuation-group"),
             None,
             vec![
                 ToggleSmartQuotes.into(),
@@ -446,7 +454,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
             ],
         ),
         Submenu(
-            t!("menu-auto-typography-group"),
+            || t!("menu-auto-typography-group"),
             None,
             vec![
                 ToggleAutoPair.into(),
@@ -456,7 +464,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
             ],
         ),
         Submenu(
-            t!("menu-line-ending-group"),
+            || t!("menu-line-ending-group"),
             None,
             vec![
                 ChangeEndOfLine.into(),
@@ -466,7 +474,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
             ],
         ),
         Submenu(
-            t!("menu-spell-check-group"),
+            || t!("menu-spell-check-group"),
             None,
             vec![
                 CheckSpellingNow.into(),
@@ -483,7 +491,7 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
 
     vec![
         Submenu(
-            t!("menu-heading-group"),
+            || t!("menu-heading-group"),
             Some(MenuAnchorIcon::Heading),
             vec![
                 MarkdownParagraph.into(),
@@ -507,7 +515,7 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
         MarkdownHighlight.into(),
         Divider,
         Submenu(
-            t!("menu-code-and-math-group"),
+            || t!("menu-code-and-math-group"),
             Some(MenuAnchorIcon::Code),
             vec![
                 MarkdownCode.into(),
@@ -520,7 +528,7 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
             ],
         ),
         Submenu(
-            t!("menu-list-and-task-group"),
+            || t!("menu-list-and-task-group"),
             Some(MenuAnchorIcon::List),
             vec![
                 MarkdownBulletList.into(),
@@ -535,7 +543,7 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
         ),
         MarkdownQuote.into(),
         Submenu(
-            t!("menu-callout-group"),
+            || t!("menu-callout-group"),
             None,
             vec![
                 MarkdownCalloutNote.into(),
@@ -546,7 +554,7 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
             ],
         ),
         Submenu(
-            t!("menu-table"),
+            || t!("menu-table"),
             Some(MenuAnchorIcon::Table),
             vec![
                 MarkdownTable.into(),
@@ -563,7 +571,7 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
         ),
         Divider,
         Submenu(
-            t!("menu-link-group"),
+            || t!("menu-link-group"),
             Some(MenuAnchorIcon::Link),
             vec![
                 MarkdownLink.into(),
@@ -573,12 +581,12 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
             ],
         ),
         Submenu(
-            t!("menu-image-group"),
+            || t!("menu-image-group"),
             Some(MenuAnchorIcon::Image),
             vec![MarkdownImage.into(), Divider, OpenImageSettings.into()],
         ),
         Submenu(
-            t!("menu-insert-group"),
+            || t!("menu-insert-group"),
             None,
             vec![
                 MarkdownInsertParagraphAbove.into(),
@@ -591,7 +599,7 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
             ],
         ),
         Submenu(
-            t!("menu-fold-group"),
+            || t!("menu-fold-group"),
             None,
             vec![ToggleFold.into(), Divider, FoldAll.into(), UnfoldAll.into()],
         ),
@@ -619,7 +627,7 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
 
     let mut items = vec![
         Submenu(
-            t!("menu-theme-group"),
+            || t!("menu-theme-group"),
             Some(MenuAnchorIcon::Theme),
             vec![
                 ThemeAuto.into(),
@@ -634,7 +642,7 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         ToggleHideMarkdownSyntax.into(),
         ToggleReadOnly.into(),
         Submenu(
-            t!("menu-focus-mode-group"),
+            || t!("menu-focus-mode-group"),
             None,
             vec![
                 MarkdownFocusMode.into(),
@@ -654,7 +662,7 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         GoBack.into(),
         GoForward.into(),
         Divider,
-        Submenu(t!("menu-editor-options-group"), None, editor_options),
+        Submenu(|| t!("menu-editor-options-group"), None, editor_options),
         Divider,
         ZoomIn.into(),
         ZoomOut.into(),
@@ -666,7 +674,7 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         items.push(Divider);
         items.push(ToggleFullscreen);
         items.push(Group(
-            t!("menu-tabs-and-splits"),
+            || t!("menu-tabs-and-splits"),
             None,
             window_tab_actions(),
         ));
@@ -698,18 +706,18 @@ pub(crate) fn help_entries() -> Vec<DesktopEntry> {
     use DesktopEntry::{Divider, Link};
 
     vec![
-        Link(t!("menu-quick-start"), crate::layout::documentation_url()),
+        Link(|| t!("menu-quick-start"), crate::layout::documentation_url),
         MarkdownReference.into(),
         ReleaseNotes.into(),
-        Link(t!("settings-website"), crate::layout::website_url()),
+        Link(|| t!("settings-website"), crate::layout::website_url),
         Link(
-            t!("menu-report-issue"),
-            concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new/choose"),
+            || t!("menu-report-issue"),
+            || concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new/choose"),
         ),
         Divider,
         Link(
-            t!("menu-privacy"),
-            concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/HEAD/docs/privacy.md"),
+            || t!("menu-privacy"),
+            || concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/HEAD/docs/privacy.md"),
         ),
     ]
 }

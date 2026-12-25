@@ -565,9 +565,7 @@ settings-extensions-directory-desc = 在文件管理器中打开本地扩展目�
 settings-extensions-open-dir = 打开文件夹
 settings-extensions-reload = 重新加载
 settings-extensions-reload-desc = 重新扫描本地扩展目录并刷新能力
-settings-extensions-beta-notice = 扩展运行本机程序前会单独请求你的许可。
 settings-extensions-empty-title = 尚未安装扩展
-settings-extensions-l1-pending = 此插件没有当前版本支持的本机命令。
 settings-extensions-unsupported-os = 不适用于当前操作系统
 
 settings-letter-spacing = 字间距

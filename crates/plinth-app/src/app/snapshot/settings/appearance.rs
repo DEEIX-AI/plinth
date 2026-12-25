@@ -86,6 +86,7 @@ fn settings_file_icons_are_searchable_persistent_and_synced() {
     use plinth_config::FileIcons;
     let (mut plinth, main, key, path) = interface_windows("settings-file-icons");
     let settings = plinth.app(key);
+    settings.config.experimental_extensions = Some(false);
     settings.settings_show_page(SettingsPage::Appearance);
     let item = Setting::FileIcons;
     let layout = settings.settings_layout();
@@ -365,42 +366,20 @@ fn plugin_file_icons_are_selected_persisted_and_fall_back_when_disabled() {
         r#"<svg width="16" height="16"><rect width="16" height="16" fill="red"/></svg>"#,
     )
     .unwrap();
-    let legacy = root.join("acme.legacy");
-    std::fs::create_dir_all(legacy.join("templates")).unwrap();
-    std::fs::write(
-        legacy.join("plinth-extension.toml"),
-        r#"schema_version = 1
-id = "acme.legacy"
-version = "1.0.0"
-name = "Legacy"
-author = "Plinth"
-description = "Old template pack"
-[contributes]
-templates = "templates"
-"#,
-    )
-    .unwrap();
-    std::fs::write(legacy.join("templates/one.md"), "# Markdown").unwrap();
     let bad = root.join("bad");
     std::fs::create_dir_all(&bad).unwrap();
     std::fs::write(bad.join("plugin.json"), "{").unwrap();
     settings.config.experimental_extensions = Some(true);
+    settings.extensions.state.set_enabled("acme.example", true);
     settings.extensions.scan_dir(&root);
     settings.settings_show_page(SettingsPage::Appearance);
-    assert_eq!(settings.extensions.entries.len(), 3);
+    assert_eq!(settings.extensions.entries.len(), 2);
     assert!(
         settings
             .extensions
             .entries
             .iter()
             .any(|e| e.id == "bad" && !e.is_valid())
-    );
-    assert!(
-        settings
-            .extensions
-            .entries
-            .iter()
-            .any(|e| e.id == "acme.legacy" && e.is_valid())
     );
     let item = Setting::FileIconThemes;
     settings.settings.snapshots.invalidate_motion();

@@ -35,7 +35,6 @@ plinth-typeset = { path = "crates/plinth-typeset" }
 plinth-theme = { path = "crates/plinth-theme" }
 plinth-ext = { path = "crates/plinth-ext" }
 plinth-plugin = { path = "crates/plinth-plugin" }
-plinth-lsp = { path = "crates/plinth-lsp" }
 globset = { version = "0.4", default-features = false }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

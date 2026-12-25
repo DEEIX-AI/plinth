@@ -950,7 +950,6 @@ impl App {
             return;
         };
 
-        let entries = self.with_plugin_menu_desktop(&target, entries);
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位。
         let app_menu = matches!(target, MenuTarget::AppMenu);
         let context = self.menu_key_context(&target);
@@ -1409,19 +1408,6 @@ impl App {
         };
         let mut entries = Vec::new();
         let mut primary = Vec::new();
-        if e.managed
-            && e.enabled
-            && self
-                .extensions
-                .commands
-                .iter()
-                .any(|c| c.id == e.id && !c.schema.settings.is_empty())
-        {
-            primary.push(MenuEntry::Item(
-                MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(Options(index))),
-                true,
-            ));
-        }
         if e.enabled {
             if let Some(tid) = e.contributed_themes.first() {
                 let active = self.configured_theme(false) == Some(tid.as_str())
@@ -1466,14 +1452,6 @@ impl App {
         ));
         if e.managed {
             entries.push(MenuEntry::Separator);
-            if !e.permissions.is_empty() {
-                entries.push(MenuEntry::Item(
-                    MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(Permissions(
-                        index,
-                    ))),
-                    true,
-                ));
-            }
             entries.push(MenuEntry::Item(
                 MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(Update(index))),
                 true,
@@ -1679,14 +1657,6 @@ impl App {
         extra
     }
 
-    fn with_plugin_menu_desktop(
-        &mut self,
-        target: &MenuTarget,
-        entries: Vec<MenuEntry>,
-    ) -> Vec<MenuEntry> {
-        self.with_plugin_menu(target, entries)
-    }
-
     #[cfg(target_os = "macos")]
     fn is_download_command(command: MenuCommand) -> bool {
         matches!(
@@ -1713,13 +1683,5 @@ impl App {
         (0..self.extensions.localizations.len())
             .map(|ext_idx| MenuEntry::Item(MenuCommand::SettingsExternalLocale(ext_idx), true))
             .collect()
-    }
-
-    fn with_plugin_menu_desktop(
-        &mut self,
-        _target: &MenuTarget,
-        entries: Vec<MenuEntry>,
-    ) -> Vec<MenuEntry> {
-        entries
     }
 }

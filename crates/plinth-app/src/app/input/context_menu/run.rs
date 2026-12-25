@@ -468,11 +468,6 @@ impl App {
             self.open_catalog_category(view);
             return;
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        if let MenuCommand::Desktop(DesktopMenuCommand::Plugin(i)) = command {
-            self.invoke_plugin_menu(i, &menu.target);
-            return;
-        }
         if let MenuCommand::ApplyUpdate(update) = command {
             self.activate_window_update(update);
             return;

@@ -34,29 +34,6 @@ fn draw_doc_actions_for_pane(app: &App, frame: &mut Frame<'_>, front: bool) {
             };
             let icon = match button {
                 DocActionButton::More => icons::UiIcon::Ellipsis,
-                #[cfg(not(target_arch = "wasm32"))]
-                DocActionButton::Plugin(i) => {
-                    if let Some(icon) = app.extensions.button_icons.get(&i) {
-                        let img = icon.pixels(p.dark);
-                        let (x, y) = center(rect);
-                        frame.pixels_scaled(
-                            Rect::new(x - 8., y - 8., 16., 16.),
-                            img.width,
-                            img.height,
-                            &img.rgba,
-                            clip,
-                        );
-                        continue;
-                    }
-                    use plinth_config::plugin::ButtonIcon;
-                    use plinth_plugin::interface::Place;
-                    match app.extensions.items.get(i).map(|item| &item.place) {
-                        Some(Place::Button(_, Some(ButtonIcon::Builtin(name)))) => {
-                            plugin_symbol(name)
-                        }
-                        _ => icons::UiIcon::Puzzle,
-                    }
-                }
             };
             icons::with_emphasized(active, || {
                 icons::ui(frame, icon, center(rect), 14.5, color, clip);
@@ -70,49 +47,6 @@ fn draw_doc_actions_for_pane(app: &App, frame: &mut Frame<'_>, front: bool) {
             }
         }
     });
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn plugin_symbol(name: &str) -> icons::UiIcon {
-    use icons::UiIcon::*;
-    match name {
-        "run" | "launch" => SquareChevronRight,
-        "restart" | "refresh" | "sync" => RefreshCw,
-        "stop" | "error" => CloseCircle,
-        "test" | "check" | "lint" => CheckCircle,
-        "task" | "checklist" => SquareCheck,
-        "settings" | "configure" => Settings,
-        "package" | "archive" => Package,
-        "terminal" | "script" => Terminal,
-        "deploy" | "export" | "upload" | "share" | "send" => Upload,
-        "download" => Download,
-        "format" => AlignLeft,
-        "diff" => Columns2,
-        "search" => Search,
-        "filter" => Funnel,
-        "clean" => Eraser,
-        "delete" => Trash2,
-        "info" | "help" => Info,
-        "warning" => Warning,
-        "code" => Code,
-        "file" | "document" => FileText,
-        "file-code" => FileCode,
-        "folder" => Folder,
-        "open" => FolderOpen,
-        "preview" => Eye,
-        "markdown" => Markdown,
-        "cloud" => Cloud,
-        "globe" => Globe,
-        "database" | "server" => Database,
-        "git-branch" | "git-commit" => GitBranch,
-        "link" => Link,
-        "copy" => Copy,
-        "key" => Key,
-        "lock" => Lock,
-        "list" => List,
-        "print" => Printer,
-        _ => Puzzle,
-    }
 }
 
 /// Hits produced when drawing the secondary view header bar.

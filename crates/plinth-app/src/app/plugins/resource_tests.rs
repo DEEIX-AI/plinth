@@ -8,35 +8,48 @@ use std::fs;
 fn resource_switch_is_independent_and_reload_rechecks_the_entire_manifest() {
     let mut app = blank_app(false);
     assert!(SettingsPage::Extensions.available_in_build());
+    assert!(app.extensions_enabled());
+    app.set_experimental_extensions(false);
     assert!(!app.extensions_enabled());
     let root = extensions_dir().unwrap();
-    let folder = root.join("paper.weekly");
+    let folder = root.join("paper.theme");
     fs::create_dir_all(&folder).unwrap();
     let source = r#"{
-        "id":"paper.weekly","name":"Weekly","version":"1.0.0","winc":">=0.3.0",
-        "contributes":{"snippets":[{"language":"markdown","path":"writing.json"}]}
+        "id":"paper.theme","name":"Paper Theme","version":"1.0.0","winc":">=0.3.0",
+        "contributes":{"themes":["theme.toml"]}
     }"#;
     fs::write(folder.join("plugin.json"), source).unwrap();
     fs::write(
-        folder.join("writing.json"),
-        r#"{"Weekly":{"prefix":"weekly","body":"$CURRENT_YEAR $1"}}"#,
+        folder.join("theme.toml"),
+        r##"
+schema_version = 1
+id = "paper.theme"
+name = "Paper Theme"
+version = "1.0.0"
+color_scheme = "light"
+
+[palette]
+frame = "#f5f5f5"
+card = "#ffffff"
+text = "#1f2328"
+text_muted = "#59636e"
+accent = "#0969da"
+"##,
     )
     .unwrap();
     app.set_experimental_extensions(true);
     assert!(app.extensions.entries[0].is_valid());
-    assert!(app.extensions.snippets.is_empty());
+    assert!(app.extensions.themes.is_empty());
     app.toggle_extension(0);
-    assert_eq!(app.extensions.snippets.len(), 1);
+    assert_eq!(app.extensions.themes.len(), 1);
     fs::write(
         folder.join("plugin.json"),
-        source.replace("\"snippets\":", "\"commands\":[],\"snippets\":"),
+        source.replace("\"themes\":", "\"commands\":[],\"themes\":"),
     )
     .unwrap();
     app.sync_extensions();
     assert!(!app.extensions.entries[0].is_valid());
-    assert!(app.extensions.snippets.is_empty());
-    assert!(app.extensions.commands.is_empty());
-    assert!(app.extensions.items.is_empty());
+    assert!(app.extensions.themes.is_empty());
     app.set_experimental_extensions(false);
     assert!(app.extensions.entries.is_empty());
 }
@@ -92,71 +105,7 @@ fn offline_language_switch_uses_trusted_confirmations_and_restores_the_builtin()
 }
 
 #[test]
-fn disabling_a_legacy_pack_invalidates_its_open_slash_menu() {
-    use crate::app::preview::markdown::suggest::Hit;
-    use plinth_editor::Command;
-    let mut app = blank_app(false);
-    let folder = extensions_dir().unwrap().join("paper.daily");
-    fs::create_dir_all(&folder).unwrap();
-    fs::write(
-        folder.join("plinth-extension.toml"),
-        r#"
-schema_version = 1
-id = "paper.daily"
-name = "Daily"
-version = "1.0.0"
-author = "Paper"
-description = "Writing"
-[contributes]
-snippets = "slash.toml"
-"#,
-    )
-    .unwrap();
-    fs::write(
-        folder.join("slash.toml"),
-        r#"
-[[snippets]]
-id = "daily"
-title = "Daily Note"
-keywords = ["daily"]
-body = "Daily text"
-"#,
-    )
-    .unwrap();
-    app.set_experimental_extensions(true);
-    app.toggle_extension(0);
-    assert_eq!(app.extensions.snippets.len(), 1);
-    let doc = sample_folder("legacy-slash").join("daily.md");
-    fs::write(&doc, "").unwrap();
-    app.open_path(&doc);
-    // Record the opened document before typing. Switching documents does not trigger suggestions.
-    app.track_suggest();
-    app.run(Command::Insert("/daily".into()));
-    app.track_suggest();
-    let row = app
-        .preview
-        .markdown
-        .suggest
-        .hits
-        .iter()
-        .position(|h| matches!(h, Hit::Snippet { dynamic: false, .. }))
-        .unwrap();
-    paint(&mut app);
-    app.toggle_extension(0);
-    assert!(app.extensions.snippets.is_empty());
-    app.accept_suggest(row);
-    assert_eq!(
-        app.editor
-            .active()
-            .unwrap()
-            .text_range(0, usize::MAX)
-            .unwrap(),
-        "/daily"
-    );
-}
-
-#[test]
-fn desktop_resource_entry_allows_manual_archives_but_rejects_command_packages() {
+fn desktop_resource_entry_allows_manual_archives_but_rejects_command_and_snippet_packages() {
     use super::store_tests::{FORMAT, approve, manage_click, manager};
     use crate::layout::PluginAction::Install;
     use winit::keyboard::{Key, NamedKey};
@@ -164,7 +113,7 @@ fn desktop_resource_entry_allows_manual_archives_but_rejects_command_packages() 
     let (mut app, root) = manager("resources-manual");
     assert_eq!(app.settings_layout().page, SettingsPage::Extensions);
     manage_click(&mut app, Install);
-    // ZIP, folder and cancel. No Git installation in the resource host.
+    // ZIP, folder and cancel. No Git installation in resource-only mode.
     assert_eq!(app.overlays.alert.as_ref().unwrap().buttons.len(), 3);
     app.alert_key(&Key::Named(NamedKey::Escape), false);
     let source = sample_folder("resources-manual-source").join("package");
@@ -174,28 +123,31 @@ fn desktop_resource_entry_allows_manual_archives_but_rejects_command_packages() 
     assert_eq!(app.overlays.alert.as_ref().unwrap().buttons.len(), 1);
     app.alert_key(&Key::Named(NamedKey::Escape), false);
     assert!(!root.join("test.words").exists());
-    assert!(app.extensions.commands.is_empty());
 
     fs::write(
         source.join("plugin.json"),
         r#"{
-        "id":"example.notes","name":"Notes","version":"1.0.0","winc":">=0.3.0",
-        "contributes":{"snippets":[{"language":"markdown","path":"notes.json"}]}
+        "id":"example.icons","name":"Icons","version":"1.0.0","winc":">=0.3.0",
+        "contributes":{"iconThemes":[{"id":"ink","label":"Ink","path":"icons.json"}]}
     }"#,
     )
     .unwrap();
     fs::write(
-        source.join("notes.json"),
-        r#"{"Note":{"prefix":"note","body":"Note"}}"#,
+        source.join("icons.json"),
+        r#"{"defaults":{"folder":"a.svg"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        source.join("a.svg"),
+        r#"<svg width="16" height="16" xmlns="http://www.w3.org/2000/svg"><rect width="16" height="16" fill="red"/></svg>"#,
     )
     .unwrap();
     let archive = source.with_extension("zip");
     fs::write(&archive, plinth_plugin::pack(&source).unwrap()).unwrap();
     app.prepare_local_plugin(None, archive);
-    assert!(!root.join("example.notes").exists());
+    assert!(!root.join("example.icons").exists());
     approve(&mut app);
-    assert!(root.join("example.notes").join("notes.json").is_file());
-    assert!(app.extensions.commands.is_empty());
+    assert!(root.join("example.icons").join("icons.json").is_file());
 }
 
 #[test]
@@ -431,4 +383,172 @@ accent = "#0969da"
             .ok()
             .as_deref()
     );
+}
+
+#[test]
+fn style_overlays_apply_to_active_theme_and_restore_when_cleared() {
+    let mut app = blank_app(false);
+    let original_line_height = app.theme_variant().style.line_height;
+    let overlay = plinth_theme::parse_style_overlay(
+        r#"
+schema_version = 1
+id = "example.wide-leading"
+name = "Wide Leading"
+
+[typography]
+line_height = 2.15
+
+[elements.blockquote]
+bar_color = "$accent"
+"#,
+    )
+    .unwrap();
+    app.theme.registry.set_style_overlays(vec![overlay]);
+    app.apply_theme(plinth_config::ThemeChoice::Light);
+    assert_eq!(app.theme_variant().style.line_height, 2.15);
+    assert_eq!(
+        app.theme_variant().colors.quote_bar,
+        Some(app.theme_variant().palette.accent)
+    );
+
+    app.theme.registry.set_style_overlays(Vec::new());
+    app.apply_theme(plinth_config::ThemeChoice::Light);
+    assert_eq!(app.theme_variant().style.line_height, original_line_height);
+}
+
+#[test]
+fn install_and_switch_language_packs_from_general_settings() {
+    use super::store_tests::{manage_click, manager};
+    use crate::app::{
+        MenuCommand, MenuTarget,
+        snapshot::{click_part, shoot},
+    };
+    use crate::layout::{Setting, SettingsPart};
+    use plinth_i18n::{Locale, LocaleChoice, t};
+    if !super::language_tests::isolated() {
+        return;
+    }
+    let (mut app, root) = manager("language-packs");
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(900., 710., 2.);
+    app.relayout();
+    app.settings_show_page(SettingsPage::General);
+    let menu = |app: &mut crate::app::App| {
+        paint(app);
+        click_part(app, SettingsPart::Action(Setting::Language));
+        assert_eq!(
+            app.overlays.context_menu.as_ref().map(|m| &m.target),
+            Some(&MenuTarget::SettingsLanguage)
+        );
+    };
+    let ja_release = serde_json::json!({
+        "id": "plinth.locale-ja-jp",
+        "name": "日本語",
+        "version": "1.0.0",
+        "minPlinth": "0.1.0-beta.1",
+        "repository": "DEEIX-AI/plinth-extensions",
+        "tag": "v1.0.0",
+        "asset": "plinth.locale-ja-jp-v1.0.0.zip",
+        "official": true,
+        "sha256": "a".repeat(64),
+        "categories": ["languages"],
+        "permissions": [],
+        "summary": { "en": "Japanese language pack", "zh": "日语语言包" }
+    });
+    app.finish_catalog(Ok(vec![serde_json::from_value(ja_release).unwrap()]));
+    menu(&mut app);
+    let ja = app.popup().unwrap().levels[0]
+        .rows
+        .iter()
+        .find(|r| matches!(r, crate::app::PopupRow::Item { label, .. } if label.title == "日本語"))
+        .expect("expected online 日本語 row before install");
+    assert!(matches!(
+        ja,
+        crate::app::PopupRow::Item {
+            icon: Some(crate::app::MenuIcon::Anchor(crate::icons::UiIcon::Download)),
+            ..
+        }
+    ));
+    shoot(&mut app, "language-choices");
+    app.overlays.context_menu = None;
+    for (i, (tag, title, save, save_as, matches)) in [
+        ("ja-JP", "設定", "保存", "別名で保存：", "2 件一致"),
+        ("ko-KR", "설정", "저장", "다른 이름으로 저장:", "2개 일치"),
+        (
+            "fr-FR",
+            "Réglages",
+            "Enregistrer",
+            "Enregistrer sous\u{202f}:",
+            "2 occurrences",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        super::language_tests::install_fixture(&mut app, i);
+        assert_eq!(
+            plinth_i18n::external_locale().as_deref(),
+            Some(tag),
+            "{:?}",
+            app.extensions.entries
+        );
+        assert_eq!(t!("settings-title"), title);
+        assert_eq!(t!("common-save"), save);
+        assert_eq!(t!("common-save-as-label"), save_as);
+        assert_eq!(t!("workspace-find-count", count = 2, more = ""), matches);
+        assert_eq!(plinth_i18n::trusted!("plugin-install"), "Install");
+        app.clear_flash();
+        shoot(&mut app, &format!("language-{tag}"));
+    }
+    assert_eq!(app.extensions.entries.len(), 3);
+    let mut reopened = blank_app(false);
+    plinth_i18n::clear_external_locale();
+    reopened.sync_extensions();
+    assert_eq!(plinth_i18n::external_locale().as_deref(), Some("fr-FR"));
+    let index = app
+        .extensions
+        .localizations
+        .iter()
+        .position(|l| l.locale == "ko-KR")
+        .unwrap();
+    menu(&mut app);
+    app.run_menu_command(MenuCommand::SettingsExternalLocale(index));
+    assert_eq!(plinth_i18n::external_locale().as_deref(), Some("ko-KR"));
+    let installed = app
+        .extensions
+        .entries
+        .iter()
+        .position(|e| e.id == "plinth.locale-ko-kr")
+        .unwrap();
+    app.toggle_extension(installed);
+    assert!(plinth_i18n::external_locale().is_none());
+    app.toggle_extension(installed);
+    assert_eq!(plinth_i18n::external_locale().as_deref(), Some("ko-KR"));
+    plinth_plugin::remove("plinth.locale-ko-kr", &root).unwrap();
+    app.sync_extensions();
+    assert!(plinth_i18n::external_locale().is_none());
+    menu(&mut app);
+    app.run_menu_command(MenuCommand::SettingsLanguage(LocaleChoice::Fixed(
+        Locale::EnUs,
+    )));
+    assert!(app.extensions.state.active_locale.is_none());
+    assert_eq!(t!("settings-title"), "Settings");
+    app.settings_show_page(SettingsPage::Extensions);
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(640., 740., 2.);
+    app.relayout();
+    app.clear_flash();
+    shoot(&mut app, "extensions-english-narrow");
+    manage_click(
+        &mut app,
+        crate::layout::PluginAction::Browse(crate::app::CatalogView::All),
+    );
+    assert_eq!(app.extension_browser().view, crate::app::CatalogView::All);
 }
