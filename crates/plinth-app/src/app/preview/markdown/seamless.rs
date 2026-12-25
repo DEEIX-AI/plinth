@@ -268,6 +268,8 @@ impl App {
         let mut url = raw_url;
         let mut editable = false;
 
+        let opts = self.markdown_parse_options();
+        self.preview.markdown.session.set_parse_options(opts);
         if let Some(byte) = source_byte
             && let Some(leaf) = self.live_leaf_at(byte).filter(|l| l.prose)
             && let Some(rope) = self.editor.active().and_then(|d| d.text().rope())
@@ -563,6 +565,8 @@ impl App {
         self.parse_markdown_inline();
         let leaf = self.live_leaf();
         let clipboard = self.clipboard_text();
+        let opts = self.markdown_parse_options();
+        self.preview.markdown.session.set_parse_options(opts);
         let Some(doc) = self.editor.active() else {
             return false;
         };
@@ -667,6 +671,8 @@ impl App {
         }
         self.parse_markdown_inline();
         let leaf = self.live_leaf();
+        let opts = self.markdown_parse_options();
+        self.preview.markdown.session.set_parse_options(opts);
         let Some(doc) = self.editor.active() else {
             self.close_seamless_popovers();
             return;

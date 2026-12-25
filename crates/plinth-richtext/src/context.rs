@@ -132,8 +132,8 @@ impl BlockScanner {
             if let Some(rest) = Container::Quote.continuation(line) {
                 self.containers.push(Container::Quote);
                 line = rest;
-            } else if let Some(prefix) = plinth_markdown::enter::list_prefix(line) {
-                let width = plinth_markdown::enter::indent_columns(&line[..prefix.end]);
+            } else if let Some(prefix) = plinth_markdown::line_prefix::list_prefix(line) {
+                let width = plinth_markdown::line_prefix::indent_columns(&line[..prefix.end]);
                 self.containers.push(Container::List(width));
                 line = &line[prefix.end..];
             } else {

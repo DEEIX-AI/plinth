@@ -37,7 +37,9 @@ impl Continuations {
         while let Some(first) = marks.next() {
             if first == 0
                 || first > md.len
-                || !plinth_markdown::enter::follows_hard_break(rope.bytes_at(first).reversed())
+                || !plinth_markdown::line_prefix::follows_hard_break(
+                    rope.bytes_at(first).reversed(),
+                )
             {
                 continue;
             }

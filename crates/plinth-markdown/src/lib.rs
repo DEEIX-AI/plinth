@@ -1415,8 +1415,9 @@ pub mod from_html;
 pub mod line_prefix {
     pub use crate::blocks::parse_list_marker_line;
     pub use crate::enter::{
-        Marker, Prefix, advance_column, atx_heading_prefix_len, follows_hard_break, indent_columns,
-        list_continuation, margins, parse, quote_prefix_bytes,
+        Marker, Prefix, advance_column, atx_heading_prefix_len, follows_hard_break, indent,
+        indent_columns, list_continuation, list_prefix, margins, parse, quote_prefix_bytes,
+        task_body_start,
     };
 }
 mod front;

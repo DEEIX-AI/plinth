@@ -58,7 +58,7 @@ impl FirstLine {
         let hard = rope
             .filter(|r| offsets[0] <= r.len_bytes())
             .is_some_and(|r| {
-                plinth_markdown::enter::follows_hard_break(r.bytes_at(offsets[0]).reversed())
+                plinth_markdown::line_prefix::follows_hard_break(r.bytes_at(offsets[0]).reversed())
             });
         if hard || md.parse_options.preserve_line_breaks {
             Self::Continuation

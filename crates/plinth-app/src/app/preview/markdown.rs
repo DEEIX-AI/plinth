@@ -706,6 +706,7 @@ impl MarkdownPreview {
                 self.memo = memo;
             }
         }
+        self.take_source_drawer();
         self.session.reset(doc);
         self.base_embeds_cache = None;
         self.pending = None;
@@ -714,7 +715,6 @@ impl MarkdownPreview {
         self.code_hover = None;
         self.copied_code = None;
         self.image_hover = None;
-        self.session.drawer.open = None;
         self.source_hover = None;
         self.table_hover = None;
         self.table_selection = None;

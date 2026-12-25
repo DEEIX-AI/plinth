@@ -11,7 +11,7 @@ use std::ops::Range;
 use pulldown_cmark::{Event, Tag, TagEnd};
 
 use super::syntax::{
-    InlineElement, InlineElementKind, inspect_inline_syntax, inspect_inline_syntax_events,
+    InlineElement, InlineElementKind, inspect_inline_elements, inspect_inline_elements_events,
 };
 use super::{Block, Builder, Inline, Run, SourceMap, Style, parse_with_options};
 
@@ -208,7 +208,11 @@ fn reveal_table_cell_with(
         Some(caret),
         insert.map(|text| (caret, text)),
         false,
-        Some(inspect_inline_syntax_events(text, events(), parse_options).elements),
+        Some(inspect_inline_elements_events(
+            text,
+            events(),
+            parse_options,
+        )),
         parse_options,
         hide_syntax,
         false,
@@ -695,8 +699,7 @@ impl Lines {
         let ranges = cell_elements.unwrap_or_else(|| {
             caret.map_or_else(Vec::new, |_| {
                 let raw = &plain[slice.clone()];
-                inspect_inline_syntax(raw, parse_options)
-                    .elements
+                inspect_inline_elements(raw, parse_options)
                     .into_iter()
                     .map(|el| InlineElement {
                         range: slice.start + el.range.start..slice.start + el.range.end,

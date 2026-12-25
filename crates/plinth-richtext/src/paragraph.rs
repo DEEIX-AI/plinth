@@ -3,7 +3,7 @@
 //!
 //! 只读选中的各行，不依赖解析结果，源代码和可编辑的预览共用。
 
-use plinth_markdown::enter::parse;
+use plinth_markdown::line_prefix::parse;
 
 #[cfg(test)]
 mod tests;
@@ -462,7 +462,7 @@ pub fn fence_language_accept(opening: &str, next: Option<&str>) -> (Option<Strin
         let prefix = format!(
             "{}{}",
             parsed.quote,
-            plinth_markdown::enter::list_continuation(&parsed)
+            plinth_markdown::line_prefix::list_continuation(&parsed)
         );
         (Some(prefix), 0)
     } else {

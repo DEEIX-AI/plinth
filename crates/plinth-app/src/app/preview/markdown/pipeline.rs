@@ -477,10 +477,12 @@ impl App {
             return false;
         };
         let (id, revision) = (doc.id, doc.revision);
+        let opts = self.markdown_parse_options();
         let md = &mut self.preview.markdown;
         if md.session.doc_id != Some(id) {
             return false;
         }
+        md.session.set_parse_options(opts);
         if md.is_checked(doc) {
             return true;
         }

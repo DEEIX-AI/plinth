@@ -5,7 +5,6 @@ use std::ops::Range;
 use plinth_preview::markdown::blocks::{self, BlockUnitKind, scan_block_units};
 use plinth_preview::markdown::{Block, Markdown};
 use plinth_render::{Color, FontKind, Frame, Metrics, Rect, Stroke, rounded_outline};
-use plinth_richtext::ByteOffset;
 use plinth_typeset::Item;
 
 use super::line_numbers::number_room;
@@ -1078,7 +1077,7 @@ pub(super) fn draw_overlays(
             let alpha_scale = (t / 0.30).clamp(0.0, 1.0);
             let is_selected = sel
                 .as_ref()
-                .is_some_and(|s| s.contains(&ByteOffset::range(hit.unit.range.clone())));
+                .is_some_and(|s| s.contains_raw(&hit.unit.range));
             let base_color = if is_selected || section_hover_sec.is_some() {
                 p.accent.alpha(if p.dark { 0.85 } else { 0.78 })
             } else {

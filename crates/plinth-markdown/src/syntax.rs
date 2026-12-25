@@ -170,263 +170,322 @@ struct OpenImage {
 /// 扫描文本块 `text` 中的行内定界符、链接、公式、图片、上下标、HTML、脚注、注释及揭示元素。
 pub fn inspect_inline_syntax(text: &str, opts: ParseOptions) -> RawInlineSyntax {
     let eff = opts.effective();
-    inspect_inline_syntax_events(text, crate::note_links::events_with(text, eff), opts)
+    scan_inline_events::<true>(text, crate::note_links::events_with(text, eff), opts)
 }
 
-pub(crate) fn inspect_inline_syntax_events<'a>(
+/// 仅扫描供聚焦块标记显隐使用的行内元素区间与类别，避免为链接/公式/图片分配额外字符串。
+pub(crate) fn inspect_inline_elements(text: &str, opts: ParseOptions) -> Vec<InlineElement> {
+    let eff = opts.effective();
+    inspect_inline_elements_events(text, crate::note_links::events_with(text, eff), opts)
+}
+
+pub(crate) fn inspect_inline_elements_events<'a>(
+    text: &str,
+    events: impl Iterator<Item = (Event<'a>, Range<usize>)>,
+    opts: ParseOptions,
+) -> Vec<InlineElement> {
+    scan_inline_events::<false>(text, events, opts).elements
+}
+
+#[derive(Default)]
+struct ScanStacks {
+    marks: Vec<OpenMark>,
+    links: Vec<OpenLink>,
+    images: Vec<OpenImage>,
+}
+
+fn scan_inline_events<'a, const FULL: bool>(
     text: &str,
     events: impl Iterator<Item = (Event<'a>, Range<usize>)>,
     opts: ParseOptions,
 ) -> RawInlineSyntax {
-    let eff = opts.effective();
     let mut out = RawInlineSyntax::default();
-    let mut mark_stack: Vec<OpenMark> = Vec::new();
-    let mut link_stack: Vec<OpenLink> = Vec::new();
-    let mut image_stack: Vec<OpenImage> = Vec::new();
+    let mut stacks = ScanStacks::default();
     let mut code_ranges: Vec<Range<usize>> = Vec::new();
 
     for (event, range) in events {
-        if let Some(link) = link_stack.last_mut()
-            && !matches!(event, Event::End(TagEnd::Link))
-            && range.end <= link.full.end
-        {
-            match &event {
-                Event::Text(t) | Event::Code(t) => {
-                    link.label.push_str(t);
-                    link.child_max_end = link.child_max_end.max(range.end);
-                }
-                Event::End(
-                    TagEnd::Strong
-                    | TagEnd::Emphasis
-                    | TagEnd::Strikethrough
-                    | TagEnd::Superscript
-                    | TagEnd::Subscript,
-                ) => {
-                    link.child_max_end = link.child_max_end.max(range.end);
-                }
-                _ => {}
-            }
+        if FULL {
+            update_open_labels(&event, &range, &mut stacks);
         }
-        if let Some(img) = image_stack.last_mut()
-            && !matches!(event, Event::End(TagEnd::Image))
-            && let Event::Text(t) | Event::Code(t) = &event
-        {
-            img.alt.push_str(t);
-        }
-
-        let elem_kind = match &event {
-            Event::Code(_) => Some(InlineElementKind::Code),
-            Event::Start(Tag::Image { .. }) => Some(InlineElementKind::Image),
-            Event::Start(
-                Tag::Emphasis
-                | Tag::Strong
-                | Tag::Strikethrough
-                | Tag::Superscript
-                | Tag::Subscript
-                | Tag::Link { .. },
-            )
-            | Event::InlineMath(_)
-            | Event::DisplayMath(_)
-            | Event::InlineHtml(_)
-            | Event::FootnoteReference(_) => Some(InlineElementKind::Normal),
-            _ => None,
-        };
-        if let Some(kind) = elem_kind {
+        if let Some(kind) = inline_element_kind(&event) {
             out.elements.push(InlineElement {
                 range: range.clone(),
                 kind,
             });
         }
+        if matches!(
+            event,
+            Event::Code(_) | Event::InlineMath(_) | Event::DisplayMath(_)
+        ) {
+            code_ranges.push(range.clone());
+        }
+        if FULL {
+            record_full_event(text, event, range, &mut stacks, &mut out);
+        }
+    }
 
+    append_extension_syntax::<FULL>(text, opts, &mut code_ranges, &mut out);
+
+    if FULL {
+        out.marks
+            .sort_unstable_by_key(|m| (m.open.start, m.close.end));
+        out.links.sort_unstable_by_key(|l| l.full.start);
+        out.maths.sort_unstable_by_key(|m| m.full.start);
+        out.images.sort_unstable_by_key(|m| m.full.start);
+        out.scripts.sort_unstable_by_key(|r| r.start);
+        out.html.sort_unstable_by_key(|r| r.start);
+        out.footnotes.sort_unstable_by_key(|r| r.start);
+        out.comments.sort_unstable_by_key(|r| r.start);
+    }
+    out
+}
+
+fn inline_element_kind(event: &Event<'_>) -> Option<InlineElementKind> {
+    match event {
+        Event::Code(_) => Some(InlineElementKind::Code),
+        Event::Start(Tag::Image { .. }) => Some(InlineElementKind::Image),
+        Event::Start(
+            Tag::Emphasis
+            | Tag::Strong
+            | Tag::Strikethrough
+            | Tag::Superscript
+            | Tag::Subscript
+            | Tag::Link { .. },
+        )
+        | Event::InlineMath(_)
+        | Event::DisplayMath(_)
+        | Event::InlineHtml(_)
+        | Event::FootnoteReference(_) => Some(InlineElementKind::Normal),
+        _ => None,
+    }
+}
+
+fn update_open_labels(event: &Event<'_>, range: &Range<usize>, stacks: &mut ScanStacks) {
+    if let Some(link) = stacks.links.last_mut()
+        && !matches!(event, Event::End(TagEnd::Link))
+        && range.end <= link.full.end
+    {
         match event {
-            Event::Start(Tag::Superscript | Tag::Subscript) => {
-                out.scripts.push(range);
+            Event::Text(t) | Event::Code(t) => {
+                link.label.push_str(t);
+                link.child_max_end = link.child_max_end.max(range.end);
             }
-            Event::InlineHtml(_) => {
-                out.html.push(range);
-            }
-            Event::FootnoteReference(_) => {
-                out.footnotes.push(range);
-            }
-            Event::Start(Tag::Strong | Tag::Emphasis | Tag::Strikethrough) => {
-                let kind = match event {
-                    Event::Start(Tag::Strong) => MarkDelimiterKind::Bold,
-                    Event::Start(Tag::Emphasis) => MarkDelimiterKind::Italic,
-                    _ => MarkDelimiterKind::Strike,
-                };
-                let slice = text.get(range.clone()).unwrap_or_default();
-                let wanted = match kind {
-                    MarkDelimiterKind::Bold => 2,
-                    MarkDelimiterKind::Italic => 1,
-                    MarkDelimiterKind::Strike => {
-                        if slice.starts_with("~~") && slice.ends_with("~~") {
-                            2
-                        } else {
-                            1
-                        }
-                    }
-                    _ => 0,
-                };
-                let open_offset: usize = mark_stack
-                    .iter()
-                    .rev()
-                    .take_while(|m| m.full_start == range.start)
-                    .map(|m| m.len)
-                    .sum();
-                let open_start = (range.start + open_offset).min(range.end);
-                let open_end = (open_start + wanted).min(range.end);
-                mark_stack.push(OpenMark {
-                    kind,
-                    full_start: range.start,
-                    full_end: range.end,
-                    len: open_end - open_start,
-                    open: open_start..open_end,
-                });
-            }
-            Event::End(TagEnd::Strong | TagEnd::Emphasis | TagEnd::Strikethrough) => {
-                let expected = match event {
-                    Event::End(TagEnd::Strong) => MarkDelimiterKind::Bold,
-                    Event::End(TagEnd::Emphasis) => MarkDelimiterKind::Italic,
-                    _ => MarkDelimiterKind::Strike,
-                };
-                if let Some(pos) = mark_stack.iter().rposition(|m| m.kind == expected) {
-                    let item = mark_stack.remove(pos);
-                    let close_offset: usize = mark_stack
-                        .iter()
-                        .skip(pos)
-                        .filter(|m| m.full_end == item.full_end)
-                        .map(|m| m.len)
-                        .sum();
-                    let close_end = item.full_end.saturating_sub(close_offset);
-                    let close_start = close_end.saturating_sub(item.len);
-                    if item.open.end <= close_start
-                        && is_valid_delimiter_pair(
-                            text,
-                            item.kind,
-                            &item.open,
-                            &(close_start..close_end),
-                        )
-                    {
-                        out.marks.push(RawMarkSpan {
-                            kind: item.kind,
-                            open: item.open,
-                            close: close_start..close_end,
-                        });
-                    }
-                }
-            }
-            Event::Code(_) => {
-                code_ranges.push(range.clone());
-                if let Some(slice) = text.get(range.clone()) {
-                    let open_len = slice.bytes().take_while(|&b| b == b'`').count();
-                    let close_len = slice.bytes().rev().take_while(|&b| b == b'`').count();
-                    if open_len > 0
-                        && open_len == close_len
-                        && range.start + open_len <= range.end - close_len
-                    {
-                        out.marks.push(RawMarkSpan {
-                            kind: MarkDelimiterKind::Code,
-                            open: range.start..range.start + open_len,
-                            close: range.end - close_len..range.end,
-                        });
-                    }
-                }
-            }
-            Event::InlineMath(tex) => {
-                code_ranges.push(range.clone());
-                let tex_range = math_tex_range(text, &range);
-                out.maths.push(RawMathSpan {
-                    full: range,
-                    tex: tex_range,
-                    tex_text: tex.into_string(),
-                    display: false,
-                });
-            }
-            Event::DisplayMath(tex) => {
-                code_ranges.push(range.clone());
-                let tex_range = math_tex_range(text, &range);
-                out.maths.push(RawMathSpan {
-                    full: range,
-                    tex: tex_range,
-                    tex_text: tex.into_string(),
-                    display: true,
-                });
-            }
-            Event::Start(Tag::Link {
-                link_type,
-                dest_url,
-                ..
-            }) => {
-                link_stack.push(OpenLink {
-                    full: range.clone(),
-                    target: dest_url.into_string(),
-                    label: String::new(),
-                    child_max_end: (range.start + 1).min(range.end),
-                    is_wiki: matches!(link_type, LinkType::WikiLink { .. }),
-                });
-            }
-            Event::End(TagEnd::Link) => {
-                if let Some(link) = link_stack.pop()
-                    && link.full.start < link.full.end
-                {
-                    let slice = text.get(link.full.clone()).unwrap_or_default();
-                    let suffix_candidate = text
-                        .get(link.child_max_end..link.full.end)
-                        .unwrap_or_default();
-                    if !link.is_wiki
-                        && slice.starts_with('[')
-                        && suffix_candidate.starts_with("](")
-                        && suffix_candidate.ends_with(')')
-                    {
-                        let prefix = link.full.start..link.full.start + 1;
-                        let text_range = prefix.end..link.child_max_end;
-                        let suffix = link.child_max_end..link.full.end;
-                        let url_start = link.child_max_end + 2;
-                        let url_end = suffix_url_end(text, url_start, link.full.end - 1);
-                        out.links.push(RawLinkSpan {
-                            full: link.full,
-                            prefix,
-                            text: text_range,
-                            suffix,
-                            url: url_start..url_end,
-                            label: link.label,
-                            target: link.target,
-                            editable: true,
-                        });
-                    } else {
-                        out.links.push(RawLinkSpan {
-                            full: link.full.clone(),
-                            prefix: link.full.start..link.full.start,
-                            text: link.full.clone(),
-                            suffix: link.full.end..link.full.end,
-                            url: link.full.end..link.full.end,
-                            label: link.label,
-                            target: link.target,
-                            editable: false,
-                        });
-                    }
-                }
-            }
-            Event::Start(Tag::Image { dest_url, .. }) => {
-                image_stack.push(OpenImage {
-                    full: range,
-                    url: dest_url.into_string(),
-                    alt: String::new(),
-                });
-            }
-            Event::End(TagEnd::Image) => {
-                if let Some(img) = image_stack.pop() {
-                    out.images.push(RawImageSpan {
-                        full: img.full,
-                        url: img.url,
-                        alt: img.alt,
-                    });
-                }
+            Event::End(
+                TagEnd::Strong
+                | TagEnd::Emphasis
+                | TagEnd::Strikethrough
+                | TagEnd::Superscript
+                | TagEnd::Subscript,
+            ) => {
+                link.child_max_end = link.child_max_end.max(range.end);
             }
             _ => {}
         }
     }
+    if let Some(img) = stacks.images.last_mut()
+        && !matches!(event, Event::End(TagEnd::Image))
+        && let Event::Text(t) | Event::Code(t) = event
+    {
+        img.alt.push_str(t);
+    }
+}
 
+fn record_full_event(
+    text: &str,
+    event: Event<'_>,
+    range: Range<usize>,
+    stacks: &mut ScanStacks,
+    out: &mut RawInlineSyntax,
+) {
+    match event {
+        Event::Start(Tag::Superscript | Tag::Subscript) => out.scripts.push(range),
+        Event::InlineHtml(_) => out.html.push(range),
+        Event::FootnoteReference(_) => out.footnotes.push(range),
+        Event::Start(Tag::Strong | Tag::Emphasis | Tag::Strikethrough) => {
+            let kind = match event {
+                Event::Start(Tag::Strong) => MarkDelimiterKind::Bold,
+                Event::Start(Tag::Emphasis) => MarkDelimiterKind::Italic,
+                _ => MarkDelimiterKind::Strike,
+            };
+            let slice = text.get(range.clone()).unwrap_or_default();
+            let wanted = match kind {
+                MarkDelimiterKind::Bold => 2,
+                MarkDelimiterKind::Italic => 1,
+                MarkDelimiterKind::Strike => {
+                    if slice.starts_with("~~") && slice.ends_with("~~") {
+                        2
+                    } else {
+                        1
+                    }
+                }
+                _ => 0,
+            };
+            let open_offset: usize = stacks
+                .marks
+                .iter()
+                .rev()
+                .take_while(|m| m.full_start == range.start)
+                .map(|m| m.len)
+                .sum();
+            let open_start = (range.start + open_offset).min(range.end);
+            let open_end = (open_start + wanted).min(range.end);
+            stacks.marks.push(OpenMark {
+                kind,
+                full_start: range.start,
+                full_end: range.end,
+                len: open_end - open_start,
+                open: open_start..open_end,
+            });
+        }
+        Event::End(TagEnd::Strong | TagEnd::Emphasis | TagEnd::Strikethrough) => {
+            let expected = match event {
+                Event::End(TagEnd::Strong) => MarkDelimiterKind::Bold,
+                Event::End(TagEnd::Emphasis) => MarkDelimiterKind::Italic,
+                _ => MarkDelimiterKind::Strike,
+            };
+            if let Some(pos) = stacks.marks.iter().rposition(|m| m.kind == expected) {
+                let item = stacks.marks.remove(pos);
+                let close_offset: usize = stacks
+                    .marks
+                    .iter()
+                    .skip(pos)
+                    .filter(|m| m.full_end == item.full_end)
+                    .map(|m| m.len)
+                    .sum();
+                let close_end = item.full_end.saturating_sub(close_offset);
+                let close_start = close_end.saturating_sub(item.len);
+                if item.open.end <= close_start
+                    && is_valid_delimiter_pair(
+                        text,
+                        item.kind,
+                        &item.open,
+                        &(close_start..close_end),
+                    )
+                {
+                    out.marks.push(RawMarkSpan {
+                        kind: item.kind,
+                        open: item.open,
+                        close: close_start..close_end,
+                    });
+                }
+            }
+        }
+        Event::Code(_) => {
+            if let Some(slice) = text.get(range.clone()) {
+                let open_len = slice.bytes().take_while(|&b| b == b'`').count();
+                let close_len = slice.bytes().rev().take_while(|&b| b == b'`').count();
+                if open_len > 0
+                    && open_len == close_len
+                    && range.start + open_len <= range.end - close_len
+                {
+                    out.marks.push(RawMarkSpan {
+                        kind: MarkDelimiterKind::Code,
+                        open: range.start..range.start + open_len,
+                        close: range.end - close_len..range.end,
+                    });
+                }
+            }
+        }
+        Event::InlineMath(tex) => {
+            let tex_range = math_tex_range(text, &range);
+            out.maths.push(RawMathSpan {
+                full: range,
+                tex: tex_range,
+                tex_text: tex.into_string(),
+                display: false,
+            });
+        }
+        Event::DisplayMath(tex) => {
+            let tex_range = math_tex_range(text, &range);
+            out.maths.push(RawMathSpan {
+                full: range,
+                tex: tex_range,
+                tex_text: tex.into_string(),
+                display: true,
+            });
+        }
+        Event::Start(Tag::Link {
+            link_type,
+            dest_url,
+            ..
+        }) => {
+            stacks.links.push(OpenLink {
+                full: range.clone(),
+                target: dest_url.into_string(),
+                label: String::new(),
+                child_max_end: (range.start + 1).min(range.end),
+                is_wiki: matches!(link_type, LinkType::WikiLink { .. }),
+            });
+        }
+        Event::End(TagEnd::Link) => {
+            if let Some(link) = stacks.links.pop()
+                && link.full.start < link.full.end
+            {
+                let slice = text.get(link.full.clone()).unwrap_or_default();
+                let suffix_candidate = text
+                    .get(link.child_max_end..link.full.end)
+                    .unwrap_or_default();
+                if !link.is_wiki
+                    && slice.starts_with('[')
+                    && suffix_candidate.starts_with("](")
+                    && suffix_candidate.ends_with(')')
+                {
+                    let prefix = link.full.start..link.full.start + 1;
+                    let text_range = prefix.end..link.child_max_end;
+                    let suffix = link.child_max_end..link.full.end;
+                    let url_start = link.child_max_end + 2;
+                    let url_end = suffix_url_end(text, url_start, link.full.end - 1);
+                    out.links.push(RawLinkSpan {
+                        full: link.full,
+                        prefix,
+                        text: text_range,
+                        suffix,
+                        url: url_start..url_end,
+                        label: link.label,
+                        target: link.target,
+                        editable: true,
+                    });
+                } else {
+                    out.links.push(RawLinkSpan {
+                        full: link.full.clone(),
+                        prefix: link.full.start..link.full.start,
+                        text: link.full.clone(),
+                        suffix: link.full.end..link.full.end,
+                        url: link.full.end..link.full.end,
+                        label: link.label,
+                        target: link.target,
+                        editable: false,
+                    });
+                }
+            }
+        }
+        Event::Start(Tag::Image { dest_url, .. }) => {
+            stacks.images.push(OpenImage {
+                full: range,
+                url: dest_url.into_string(),
+                alt: String::new(),
+            });
+        }
+        Event::End(TagEnd::Image) => {
+            if let Some(img) = stacks.images.pop() {
+                out.images.push(RawImageSpan {
+                    full: img.full,
+                    url: img.url,
+                    alt: img.alt,
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
+fn append_extension_syntax<const FULL: bool>(
+    text: &str,
+    opts: ParseOptions,
+    code_ranges: &mut [Range<usize>],
+    out: &mut RawInlineSyntax,
+) {
+    let eff = opts.effective();
     code_ranges.sort_unstable_by_key(|r| r.end);
     let inside_code_or_escaped = |at: usize| {
         let i = code_ranges.partition_point(|r| r.end <= at);
@@ -439,7 +498,10 @@ pub(crate) fn inspect_inline_syntax_events<'a>(
                 range: open.start..close.end,
                 kind: InlineElementKind::Normal,
             });
-            if !overlaps_existing(&out.marks, &open) && !overlaps_existing(&out.marks, &close) {
+            if FULL
+                && !overlaps_existing(&out.marks, &open)
+                && !overlaps_existing(&out.marks, &close)
+            {
                 out.marks.push(RawMarkSpan {
                     kind: MarkDelimiterKind::Highlight,
                     open,
@@ -455,7 +517,9 @@ pub(crate) fn inspect_inline_syntax_events<'a>(
                 range: range.clone(),
                 kind: InlineElementKind::Normal,
             });
-            out.comments.push(range);
+            if FULL {
+                out.comments.push(range);
+            }
         }
     }
 
@@ -464,7 +528,10 @@ pub(crate) fn inspect_inline_syntax_events<'a>(
             range: span.open.start..span.close.end,
             kind: InlineElementKind::Normal,
         });
-        if overlaps_existing(&out.marks, &span.open) || overlaps_existing(&out.marks, &span.close) {
+        if !FULL
+            || overlaps_existing(&out.marks, &span.open)
+            || overlaps_existing(&out.marks, &span.close)
+        {
             continue;
         }
         let Some(open_str) = text.get(span.open.clone()) else {
@@ -495,17 +562,6 @@ pub(crate) fn inspect_inline_syntax_events<'a>(
             });
         }
     }
-
-    out.marks
-        .sort_unstable_by_key(|m| (m.open.start, m.close.end));
-    out.links.sort_unstable_by_key(|l| l.full.start);
-    out.maths.sort_unstable_by_key(|m| m.full.start);
-    out.images.sort_unstable_by_key(|m| m.full.start);
-    out.scripts.sort_unstable_by_key(|r| r.start);
-    out.html.sort_unstable_by_key(|r| r.start);
-    out.footnotes.sort_unstable_by_key(|r| r.start);
-    out.comments.sort_unstable_by_key(|r| r.start);
-    out
 }
 
 fn is_valid_delimiter_pair(
@@ -606,5 +662,22 @@ mod tests {
         assert!(syntax.elements.iter().any(
             |el| el.kind == InlineElementKind::Normal && &text[el.range.clone()] == "%%note%%"
         ));
+    }
+
+    #[test]
+    fn inspect_inline_elements_matches_full_syntax_elements() {
+        let text = "a ==mark== ^2^ ~sub~ <b>hi</b> [^1] %%note%% [[target|alias]] [web](https://example.com) **bold** *em* ~~del~~ `code` $x+1$ ![alt](img.png)\n\n[^1]: note";
+        for opts in [
+            ParseOptions::default(),
+            ParseOptions {
+                strict_mode: true,
+                ..ParseOptions::default()
+            },
+        ] {
+            assert_eq!(
+                inspect_inline_elements(text, opts),
+                inspect_inline_syntax(text, opts).elements
+            );
+        }
     }
 }

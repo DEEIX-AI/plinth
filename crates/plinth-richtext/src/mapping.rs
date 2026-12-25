@@ -464,12 +464,12 @@ impl<'a> SourceBridge<'a> {
         let row = self.rope.line(line);
         let row_has_content = || {
             let text = Cow::<str>::from(row);
-            let (quote, _) = markdown::enter::margins(&text);
+            let (quote, _) = markdown::line_prefix::margins(&text);
             !text[quote..].trim().is_empty()
         };
         let row_is_quote_blank = || {
             let text = Cow::<str>::from(row);
-            let (quote, _) = markdown::enter::margins(&text);
+            let (quote, _) = markdown::line_prefix::margins(&text);
             quote > 0 && text[quote..].trim().is_empty()
         };
         let block_of = |at: usize| {
@@ -522,7 +522,7 @@ impl<'a> SourceBridge<'a> {
                     })
                 } else if leaf.prose
                     && (line_start..=line_end).contains(&start)
-                    && markdown::enter::task_body_start(
+                    && markdown::line_prefix::task_body_start(
                         Cow::<str>::from(row).trim_end_matches(['\r', '\n']),
                     )
                     .is_some_and(|body| line_start + body <= start)
@@ -612,13 +612,13 @@ impl<'a> SourceBridge<'a> {
         let hidden = if leaf.range.start >= start {
             let mut prefix = leaf.range.start - start;
             if leaf.prose
-                && let Some(atx) = markdown::enter::atx_heading_prefix_len(&text[prefix..])
+                && let Some(atx) = markdown::line_prefix::atx_heading_prefix_len(&text[prefix..])
             {
                 prefix += atx;
             }
             prefix
         } else if leaf.prose && start <= leaf.range.end {
-            markdown::enter::indent(text)
+            markdown::line_prefix::indent(text)
         } else {
             0
         };
@@ -670,7 +670,7 @@ impl<'a> SourceBridge<'a> {
         let slice = self.rope.byte_slice(start..end);
         let first_line = Cow::<str>::from(slice.line(0));
         let first_line = first_line.trim_end_matches(['\r', '\n']);
-        if let Some(atx) = markdown::enter::atx_heading_prefix_len(first_line) {
+        if let Some(atx) = markdown::line_prefix::atx_heading_prefix_len(first_line) {
             start = (start + atx).min(end);
         }
         Some(Selection::new(

@@ -585,7 +585,6 @@ impl GlyphCache {
             .and_then(|face| face.horizontal_ink_em(glyph));
         if self.ink_x_em.len() >= INK_X_CACHE_ENTRIES {
             self.ink_x_em.clear();
-            self.ink_y_em.clear();
         }
         self.ink_x_em.insert(key, bounds);
         bounds
@@ -637,11 +636,9 @@ impl GlyphCache {
         }
         let (top_em, bottom_em) = self.glyph_ink_y_em_for(slot, glyph)?;
         let eff_size = size * self.fonts.slot_scale(kind, slot);
-        let pad_em = if faux_bold {
-            0.5 * crate::BOLD_RATIO
-        } else {
-            0.0
-        };
+        let face_embolden = self.fonts.face(slot).map_or(0.0, |f| f.embolden);
+        let bold = if faux_bold { crate::BOLD_RATIO } else { 0.0 };
+        let pad_em = 0.5 * (face_embolden + bold);
         Some((
             (top_em + pad_em) * eff_size,
             (bottom_em + pad_em) * eff_size,
