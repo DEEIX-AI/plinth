@@ -33,7 +33,7 @@ impl NoteCard {
             }
         };
         let link = matches!(state, NoteEmbed::Found(_) | NoteEmbed::Ambiguous)
-            .then(|| format!("{}{}", crate::NOTE_EMBED_OPEN, image.url).into());
+            .then(|| Arc::from(image.url.as_str()));
         let found = matches!(state, NoteEmbed::Found(_));
         let (title, detail) = if found {
             (title, detail)
@@ -130,11 +130,10 @@ impl Cx<'_, '_> {
                 span: None,
             });
         }
-        if let Some(url) = &card.link {
-            out.push(Item::Link {
+        if let Some(target) = &card.link {
+            out.push(Item::Action {
                 rect: r,
-                url: url.clone(),
-                underline: None,
+                action: crate::PreviewAction::OpenNoteEmbed(Arc::clone(target)),
             });
         }
     }

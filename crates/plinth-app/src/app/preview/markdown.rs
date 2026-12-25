@@ -141,10 +141,10 @@ pub(crate) struct MarkdownPreview {
     pub contents: Option<Arc<[TocEntry]>>,
     /// 各本书的阅读位置。
     book: book::BookPlaces,
-    /// 被点击后开合状态与原文相反的折叠块（`<details>`），见 `view::markdown` 的 `DETAILS`。
+    /// 被点击后开合状态与原文相反的折叠块（`<details>`），见 `PreviewAction::ToggleDetails`。
     pub toggled: HashSet<u64>,
-    /// 刚点击的折叠块标题的地址：只重排其所在的块。
-    pub toggled_now: Option<String>,
+    /// 刚点击的折叠块标识：只重排其所在的块。
+    pub toggled_now: Option<u64>,
     /// 点击 `其他.md#标题` 打开的文档与目标标题：该文档排版完成后滚动到该标题。
     pub pending_anchor: Option<(DocumentId, String)>,
     /// 大纲、符号面板或外部链接跳转到全文预览文档时的待定位目标（文档 ID、原文字符节偏移、原文行号、是否脉冲高亮）：
@@ -241,7 +241,7 @@ pub(crate) struct MarkdownPreview {
     pub(crate) links: links::LinkChecks,
     /// 右键点击的本地图片文件，供菜单「在新标签中打开图片」使用。
     pub(crate) menu_picture: Option<PathBuf>,
-    pub(crate) menu_link: Option<(String, String)>,
+    pub(crate) menu_link: Option<(plinth_preview::note_links::LinkTarget, String)>,
     /// 右键点击的图片，供菜单「图片大小」使用。
     pub(crate) menu_image: Option<resize::ImageAt>,
     /// 右键点击拼写波浪线单词时的纠错上下文。

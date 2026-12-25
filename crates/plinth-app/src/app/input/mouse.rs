@@ -165,14 +165,14 @@ impl App {
                 }
                 Drag::Markdown(MarkdownDrag::Link {
                     version,
-                    ref url,
+                    ref target,
                     start,
                     ..
                 }) if self.markdown_version_matches(version) => {
                     // 滚动后相同位置的链接下标可能被另一个地址复用。
-                    pending_link = self.markdown_link_at(start.0, start.1).filter(|&i| {
-                        !self.markdown_link_is_control(i) && self.hits.markdown_links[i].1 == *url
-                    });
+                    pending_link = self
+                        .markdown_link_at(start.0, start.1)
+                        .filter(|&i| self.hits.link_target(i) == Some(target));
                 }
                 Drag::Markdown(MarkdownDrag::Image { image, .. }) => {
                     pending_image = Some(image);

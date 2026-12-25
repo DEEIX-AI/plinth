@@ -5,12 +5,11 @@ use super::*;
 #[test]
 fn clicking_a_task_box_toggles_it() {
     let (mut app, dir) = live_doc("md-task", "开头\n\n- [ ] 甲\n- [x] 乙\n");
-    let task = crate::app::preview::markdown::laid::TASK;
     let boxes = |app: &App| -> Vec<plinth_render::Rect> {
         app.hits
             .markdown_links
             .iter()
-            .filter(|(_, url)| url.starts_with(task))
+            .filter(|(_, hit)| matches!(hit, crate::app::hits::MarkdownHit::Task(_)))
             .map(|(r, _)| *r)
             .collect()
     };

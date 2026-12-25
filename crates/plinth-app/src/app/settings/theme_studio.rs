@@ -120,6 +120,10 @@ pub enum ThemeStudioField {
     ListColor,
     HrColor,
     LinkColor,
+    WikilinkColor,
+    WikilinkBg,
+    WikilinkBorder,
+    WikilinkHoverBg,
     StrongColor,
     EmColor,
     MarkBg,
@@ -167,6 +171,7 @@ pub enum ThemeStudioMetric {
     ListGap,
     HrHeight,
     HrMargin,
+    WikilinkRadius,
     StrongWeight,
 }
 
@@ -182,6 +187,7 @@ pub enum ThemeStudioChoice {
     TableStyle,
     ListBullet,
     LinkUnderline,
+    WikilinkStyle,
     EmStyle,
 }
 
@@ -405,6 +411,10 @@ impl ThemeStudioState {
             ThemeStudioField::ListColor => d.list.color.clone(),
             ThemeStudioField::HrColor => d.hr.color.clone(),
             ThemeStudioField::LinkColor => d.link.color.clone(),
+            ThemeStudioField::WikilinkColor => d.wikilink.color.clone(),
+            ThemeStudioField::WikilinkBg => d.wikilink.bg.clone(),
+            ThemeStudioField::WikilinkBorder => d.wikilink.border.clone(),
+            ThemeStudioField::WikilinkHoverBg => d.wikilink.hover_bg.clone(),
             ThemeStudioField::StrongColor => d.strong.color.clone(),
             ThemeStudioField::EmColor => d.em.color.clone(),
             ThemeStudioField::MarkBg => d.mark.bg.clone(),
@@ -472,6 +482,28 @@ impl ThemeStudioState {
             ThemeStudioField::ListColor => format_color(c.list_marker.unwrap_or(p.accent)),
             ThemeStudioField::HrColor => format_color(c.hr.unwrap_or(p.border)),
             ThemeStudioField::LinkColor => format_color(c.link.unwrap_or(p.accent)),
+            ThemeStudioField::WikilinkColor => format_color(c.wikilink.unwrap_or(p.text)),
+            ThemeStudioField::WikilinkBg => {
+                let default_bg = c.wikilink.map_or_else(
+                    || p.text.alpha(if p.dark { 0.085 } else { 0.048 }),
+                    |t| t.alpha(if p.dark { 0.13 } else { 0.07 }),
+                );
+                format_color(c.wikilink_bg.unwrap_or(default_bg))
+            }
+            ThemeStudioField::WikilinkBorder => {
+                let default_bd = c.wikilink.map_or_else(
+                    || p.text.alpha(if p.dark { 0.18 } else { 0.13 }),
+                    |t| t.alpha(if p.dark { 0.30 } else { 0.22 }),
+                );
+                format_color(c.wikilink_border.unwrap_or(default_bd))
+            }
+            ThemeStudioField::WikilinkHoverBg => {
+                let default_hv = c.wikilink.map_or_else(
+                    || p.text.alpha(if p.dark { 0.14 } else { 0.09 }),
+                    |t| t.alpha(if p.dark { 0.16 } else { 0.11 }),
+                );
+                format_color(c.wikilink_hover_bg.unwrap_or(default_hv))
+            }
             ThemeStudioField::StrongColor => format_color(c.strong.unwrap_or(p.text)),
             ThemeStudioField::EmColor => format_color(c.em.unwrap_or(p.text)),
             ThemeStudioField::MarkBg => format_color(c.mark_bg.unwrap_or(p.accent.alpha(0.25))),
@@ -713,6 +745,10 @@ impl ThemeStudioState {
             ThemeStudioField::ListColor => d.list.color = trim_opt,
             ThemeStudioField::HrColor => d.hr.color = trim_opt,
             ThemeStudioField::LinkColor => d.link.color = trim_opt,
+            ThemeStudioField::WikilinkColor => d.wikilink.color = trim_opt,
+            ThemeStudioField::WikilinkBg => d.wikilink.bg = trim_opt,
+            ThemeStudioField::WikilinkBorder => d.wikilink.border = trim_opt,
+            ThemeStudioField::WikilinkHoverBg => d.wikilink.hover_bg = trim_opt,
             ThemeStudioField::StrongColor => d.strong.color = trim_opt,
             ThemeStudioField::EmColor => d.em.color = trim_opt,
             ThemeStudioField::MarkBg => d.mark.bg = trim_opt,

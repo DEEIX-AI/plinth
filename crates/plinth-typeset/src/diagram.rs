@@ -318,10 +318,9 @@ impl Cx<'_, '_> {
                 width: 1.3,
                 color,
             });
-            out.items.push(Item::Link {
+            out.items.push(Item::Action {
                 rect: pill,
-                url: format!("{}{id:x}", super::DETAILS).into(),
-                underline: None,
+                action: super::PreviewAction::ToggleDetails(id),
             });
             h + TOGGLE_ROW
         } else {

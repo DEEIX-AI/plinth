@@ -306,6 +306,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             .active()
             .and_then(|doc| doc.text().rope())
             .cloned();
+        let variant = app.theme_variant();
+        let wikilink_hover = (variant.style.wikilink_style != plinth_theme::WikilinkStyle::Text)
+            .then(|| {
+                (
+                    plinth_typeset::Colors::from_theme(variant).wikilink_hover(),
+                    variant.style.wikilink_radius,
+                )
+            });
         let ctx = items::BlockDrawCtx {
             palette: p,
             laid: &laid,
@@ -330,6 +338,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             editing_yaml,
             property_hover,
             active_property,
+            wikilink_hover,
         };
         app.hits.markdown_version = md.parsed_version();
         let mut guides = if app.markdown_layout_guides() && !app.dragging() && !app.settings.open {

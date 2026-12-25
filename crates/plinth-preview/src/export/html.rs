@@ -636,7 +636,7 @@ h1 {{ font-size: 2em; margin-top: calc(var(--base-size) * 2); border-bottom: 1px
 h2 {{ font-size: 1.5em; margin-top: calc(var(--base-size) * 1.75); border-bottom: 1px solid var(--border); padding-bottom: 0.25em; }}
 h3 {{ margin-top: calc(var(--base-size) * 1.5); }}
 p, ul, ol, blockquote, table, pre {{ margin: 0.9em 0; }}{first_line_indent_css}
-a {{ color: var(--accent); text-decoration: none; }}
+a {{ color: var(--accent); text-decoration: underline; }}
 a:hover {{ text-decoration: underline; }}
 code {{
   font-family: var(--code-font);
@@ -1119,9 +1119,9 @@ fn build_document_style_css(
 
     let link_color = opt_color(&s.link_color, accent);
     let (link_dec, link_hover) = match s.link_underline {
-        HtmlLinkUnderline::Always => ("underline", "underline"),
+        HtmlLinkUnderline::Always | HtmlLinkUnderline::Default => ("underline", "underline"),
         HtmlLinkUnderline::None => ("none", "none"),
-        HtmlLinkUnderline::Default | HtmlLinkUnderline::Hover => ("none", "underline"),
+        HtmlLinkUnderline::Hover => ("none", "underline"),
     };
     let _ = write!(
         css,

@@ -500,10 +500,9 @@ impl Cx<'_, '_> {
             } else {
                 inner - 3.0
             };
-            out.items.push(Item::Link {
+            out.items.push(Item::Action {
                 rect: Rect::new(link_x, top - 2.0, link_w, flow.height + 4.0),
-                url: format!("{CALLOUT}{rel_hint}").into(),
-                underline: None,
+                action: PreviewAction::CalloutKind(rel_hint),
             });
             top += flow.height + if blocks.is_empty() { 0.0 } else { base * 0.25 };
         }
@@ -831,10 +830,9 @@ impl Cx<'_, '_> {
             para.color,
         ));
         // 整行都能点；排在标题的链接后面，标题里的链接先认。
-        out.items.push(Item::Link {
+        out.items.push(Item::Action {
             rect: Rect::new(x, y, width, flow.height),
-            url: format!("{DETAILS}{id:x}").into(),
-            underline: None,
+            action: PreviewAction::ToggleDetails(id),
         });
         if !open {
             let rel_range = if env.depth == 0 {
@@ -1474,8 +1472,10 @@ pub struct LaidBlock {
 struct Shed {
     /// 块里用到的图片。
     images: Box<[PathBuf]>,
-    /// 块里各个链接的地址和范围的上边缘、高度（块里的坐标，逻辑像素）。
-    links: Box<[(Arc<str>, f32, f32)]>,
+    /// 块里脚注引用（`#fn-<id>`）的编号和范围的上边缘、高度（块内坐标，逻辑像素）。
+    footnote_refs: Box<[(Arc<str>, f32, f32)]>,
+    /// 块里折叠切换按钮（`<details>` / 长图）的标识和范围的上边缘、高度。
+    details: Box<[(u64, f32, f32)]>,
 }
 
 /// 比正文宽的可横向滚动区域：内容按自然宽度排版，绘制时横向平移、裁剪到可视区域内。
@@ -1600,8 +1600,19 @@ impl LaidBlock {
             } => Some(path.clone()),
             _ => None,
         });
-        let links = self.items.iter().filter_map(|item| match item {
-            Item::Link { rect, url, .. } => Some((Arc::clone(url), rect.y, rect.h)),
+        let footnote_refs = self.items.iter().filter_map(|item| match item {
+            Item::Link {
+                rect,
+                target: plinth_markdown::note_links::LinkTarget::Footnote { id, is_ref: false },
+                ..
+            } => Some((Arc::from(id.as_str()), rect.y, rect.h)),
+            _ => None,
+        });
+        let details = self.items.iter().filter_map(|item| match item {
+            Item::Action {
+                rect,
+                action: PreviewAction::ToggleDetails(id),
+            } => Some((*id, rect.y, rect.h)),
             _ => None,
         });
         LaidBlock {
@@ -1613,7 +1624,8 @@ impl LaidBlock {
             chars: self.chars,
             shed: Some(Box::new(Shed {
                 images: images.collect(),
-                links: links.collect(),
+                footnote_refs: footnote_refs.collect(),
+                details: details.collect(),
             })),
             ..LaidBlock::default()
         }
@@ -1787,16 +1799,43 @@ impl LaidBlock {
         })
     }
 
-    /// 返回块里第一个指向 `url` 的链接的上边缘和高度（块里的坐标，逻辑像素）。
-    pub fn link_box(&self, url: &str) -> Option<(f32, f32)> {
-        let kept = self.shed.iter().flat_map(|shed| shed.links.iter());
-        let kept = kept.map(|(u, y, h)| (&**u, *y, *h));
+    /// 返回块里第一个脚注引用 `id`（`#fn-<id>`）的上边缘和高度（块内坐标，逻辑像素）。
+    pub fn footnote_ref_box(&self, id: &str) -> Option<(f32, f32)> {
+        let kept = self
+            .shed
+            .iter()
+            .flat_map(|shed| shed.footnote_refs.iter())
+            .map(|(k, y, h)| (&**k, *y, *h));
         let drawn = self.items.iter().filter_map(|item| match item {
-            Item::Link { rect, url, .. } => Some((&**url, rect.y, rect.h)),
+            Item::Link {
+                rect,
+                target: plinth_markdown::note_links::LinkTarget::Footnote { id, is_ref: false },
+                ..
+            } => Some((id.as_str(), rect.y, rect.h)),
             _ => None,
         });
-        let mut links = kept.chain(drawn);
-        links.find(|(u, ..)| *u == url).map(|(_, y, h)| (y, h))
+        kept.chain(drawn)
+            .find(|(k, ..)| *k == id)
+            .map(|(_, y, h)| (y, h))
+    }
+
+    /// 返回块里折叠切换按钮 `id` 的上边缘和高度（块内坐标，逻辑像素）。
+    pub fn details_box(&self, id: u64) -> Option<(f32, f32)> {
+        let kept = self
+            .shed
+            .iter()
+            .flat_map(|shed| shed.details.iter())
+            .copied();
+        let drawn = self.items.iter().filter_map(|item| match item {
+            Item::Action {
+                rect,
+                action: PreviewAction::ToggleDetails(item_id),
+            } => Some((*item_id, rect.y, rect.h)),
+            _ => None,
+        });
+        kept.chain(drawn)
+            .find(|(item_id, ..)| *item_id == id)
+            .map(|(_, y, h)| (y, h))
     }
 
     /// 第 `item` 项所在的可横向滚动的表格的序号（[`LaidBlock::scrollers`]）；不在其中时为 `None`。
@@ -1879,9 +1918,9 @@ impl LaidBlock {
         !paths.is_empty() && kept.chain(drawn).any(|path| paths.contains(path))
     }
 
-    /// 块里有没有指向 `url` 的链接。
-    pub fn links_to(&self, url: &str) -> bool {
-        self.link_box(url).is_some()
+    /// 块里有没有指定的折叠切换按钮。
+    pub fn has_details(&self, id: u64) -> bool {
+        self.details_box(id).is_some()
     }
 
     /// 原位更新可见项空间索引（`tall` 与 `short`），供超大单块局部修补使用。
@@ -2014,9 +2053,6 @@ impl LaidBlock {
         out.sort_unstable();
     }
 }
-
-/// 提示块标题（图标 + 标题文字）控件链接前缀，后接提示块内容在当前顶层块中的参考字节偏移。
-pub const CALLOUT: &str = "\u{1}callout:";
 
 fn callout_icon(alert: Alert, cx: f32, cy: f32, size: f32, color: Color) -> Item {
     let r = size * 0.44;

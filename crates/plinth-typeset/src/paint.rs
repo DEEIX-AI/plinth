@@ -286,6 +286,7 @@ pub fn paint_static_item(
         Item::RemoteImage { .. }
         | Item::Control { .. }
         | Item::Link { .. }
+        | Item::Action { .. }
         | Item::Spot { .. }
         | Item::Code { .. }
         | Item::Table { .. }

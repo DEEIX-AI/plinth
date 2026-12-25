@@ -899,11 +899,15 @@ impl Cx<'_, '_> {
         }
         let mut idx = first_preview;
         while idx < out.items.len() {
-            let drop_item = match &out.items[idx] {
-                Item::Spot { .. } | Item::Table { .. } => true,
-                Item::Link { url, .. } => url.starts_with(super::CALLOUT),
-                _ => false,
-            };
+            let drop_item = matches!(
+                &out.items[idx],
+                Item::Spot { .. }
+                    | Item::Table { .. }
+                    | Item::Action {
+                        action: super::PreviewAction::CalloutKind(_),
+                        ..
+                    }
+            );
             if drop_item {
                 out.items.remove(idx);
                 let removed = idx as u32;

@@ -343,17 +343,17 @@ impl App {
         };
         if cmd_held {
             if let CellValue::Link(target) = &current {
-                self.open_markdown_link_target(&format!(
-                    "{}{target}",
-                    plinth_preview::note_links::WIKI_TARGET
+                self.open_markdown_link_target(&plinth_preview::note_links::LinkTarget::Wiki(
+                    target.clone(),
                 ));
                 return;
             }
             if kind == Kind::Url
                 && let CellValue::Text(url) = &current
                 && !url.trim().is_empty()
+                && let Some(target) = plinth_preview::note_links::LinkTarget::parse_markdown(url)
             {
-                self.open_markdown_link_target(url);
+                self.open_markdown_link_target(&target);
                 return;
             }
         }

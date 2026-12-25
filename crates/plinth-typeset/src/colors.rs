@@ -17,6 +17,14 @@ pub struct Colors {
     pub muted: Color,
     /// 链接颜色，取配色的强调色。
     pub(super) link: Color,
+    /// Wiki 双链与本地路径链接文字颜色。
+    pub(super) wikilink_text: Color,
+    /// Wiki 双链按钮/胶囊背景填充色。
+    pub(super) wikilink_bg: Color,
+    /// Wiki 双链按钮描边色。
+    pub(super) wikilink_border: Color,
+    /// Wiki 双链按钮悬停叠加底色。
+    pub(super) wikilink_hover: Color,
     /// 边框、分隔线、表格线的颜色。
     pub(super) border: Color,
     /// 行内代码的底色。
@@ -48,6 +56,10 @@ impl Colors {
             text,
             muted,
             link: accent,
+            wikilink_text: text,
+            wikilink_bg: text.alpha(if dark { 0.085 } else { 0.048 }),
+            wikilink_border: text.alpha(if dark { 0.18 } else { 0.13 }),
+            wikilink_hover: text.alpha(if dark { 0.14 } else { 0.09 }),
             border: text.alpha(if dark { 0.2 } else { 0.13 }),
             code_inline: text.alpha(if dark { 0.12 } else { 0.06 }),
             code_block: text.alpha(if dark { 0.05 } else { 0.03 }),
@@ -67,6 +79,23 @@ impl Colors {
         let mut colors = Self::new(p.text, p.text_muted, p.accent, p.dark);
         colors.elements = variant.colors;
         colors.link = variant.colors.link.unwrap_or(colors.link);
+        let tint = variant.colors.wikilink;
+        colors.wikilink_text = tint.unwrap_or(colors.wikilink_text);
+        colors.wikilink_bg = variant.colors.wikilink_bg.unwrap_or_else(|| {
+            tint.map_or(colors.wikilink_bg, |c| {
+                c.alpha(if p.dark { 0.13 } else { 0.07 })
+            })
+        });
+        colors.wikilink_border = variant.colors.wikilink_border.unwrap_or_else(|| {
+            tint.map_or(colors.wikilink_border, |c| {
+                c.alpha(if p.dark { 0.30 } else { 0.22 })
+            })
+        });
+        colors.wikilink_hover = variant.colors.wikilink_hover_bg.unwrap_or_else(|| {
+            tint.map_or(colors.wikilink_hover, |c| {
+                c.alpha(if p.dark { 0.16 } else { 0.11 })
+            })
+        });
         colors.code_block = variant.colors.code_bg.unwrap_or(colors.code_block);
         colors.code_inline = variant.colors.inline_code_bg.unwrap_or(colors.code_inline);
         colors.table_head = variant.colors.table_head.unwrap_or(colors.table_head);
@@ -85,6 +114,11 @@ impl Colors {
             colors.bevel_dark = c;
         }
         colors
+    }
+
+    /// 返回双链与本地路径链接按钮悬停时叠加的底色。
+    pub fn wikilink_hover(&self) -> Color {
+        self.wikilink_hover
     }
 
     /// 提示块（`[!NOTE]` 这类）的竖条和标题颜色，按种类区分。

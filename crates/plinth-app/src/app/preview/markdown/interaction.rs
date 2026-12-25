@@ -266,7 +266,7 @@ impl App {
             .markdown_link_at(x, y)
             .filter(|&index| !self.markdown_link_is_control(index));
         self.preview.markdown.menu_link = link.and_then(|index| {
-            let target = self.hits.markdown_links.get(index)?.1.clone();
+            let target = self.hits.link_target(index)?.clone();
             let source = self.preview.markdown.source_at(x, y);
             let text = source
                 .and_then(|source| {
@@ -274,8 +274,8 @@ impl App {
                     parsed
                         .links_with_text()
                         .into_iter()
-                        .find(|(range, url, _)| {
-                            *url == target && range.start <= source && source <= range.end
+                        .find(|(range, candidate, _)| {
+                            *candidate == target && range.start <= source && source <= range.end
                         })
                         .map(|(_, _, text)| text.to_owned())
                 })

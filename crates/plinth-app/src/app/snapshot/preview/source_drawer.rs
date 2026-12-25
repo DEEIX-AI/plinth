@@ -1415,12 +1415,16 @@ fn side_by_side_mermaid_preference_does_not_leak_to_other_block_drawers() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn details_link_rect(app: &App) -> Option<(plinth_render::Rect, String)> {
+fn details_link_rect(app: &App) -> Option<(plinth_render::Rect, u64)> {
     app.hits
         .markdown_links
         .iter()
-        .find(|(_, url)| url.starts_with(crate::app::preview::markdown::laid::DETAILS))
-        .map(|(r, u)| (*r, u.clone()))
+        .find_map(|(r, hit)| match hit {
+            crate::app::hits::MarkdownHit::Action(
+                plinth_typeset::PreviewAction::ToggleDetails(id),
+            ) => Some((*r, *id)),
+            _ => None,
+        })
 }
 
 fn diagram_block_texts(app: &App, block: usize) -> Vec<String> {
@@ -1649,31 +1653,21 @@ fn collapsing_tall_mermaid_keeps_toggle_button_and_next_section_in_place() {
             None
         });
         let _ = url;
-        // Locate the active DETAILS link directly in the laid block so it works even when offscreen.
-        let (block_idx, _) = laid
+        // Locate the active ToggleDetails action directly in the laid block so it works even when offscreen.
+        let (block_idx, details_id) = laid
             .iter_blocks()
-            .find(|(_, _, b)| {
-                b.items().iter().any(|it| {
-                    matches!(it, plinth_typeset::Item::Link { url, .. } if url.starts_with(crate::app::preview::markdown::laid::DETAILS))
+            .find_map(|(i, _, b)| {
+                b.items().iter().find_map(|it| match it {
+                    plinth_typeset::Item::Action {
+                        action: plinth_typeset::PreviewAction::ToggleDetails(id),
+                        ..
+                    } => Some((i, *id)),
+                    _ => None,
                 })
             })
-            .map(|(i, _, _)| (i, ()))
-            .expect("tall mermaid block must expose DETAILS link");
-        let link_url = laid
-            .block_at(block_idx)
-            .unwrap()
-            .items()
-            .iter()
-            .find_map(|it| match it {
-                plinth_typeset::Item::Link { url, .. }
-                    if url.starts_with(crate::app::preview::markdown::laid::DETAILS) =>
-                {
-                    Some(url.to_string())
-                }
-                _ => None,
-            })
-            .unwrap();
-        let (_, link_y, link_h) = laid.link_box(&link_url).unwrap();
+            .expect("tall mermaid block must expose ToggleDetails action");
+        let _ = block_idx;
+        let (_, link_y, link_h) = laid.details_box(details_id).unwrap();
         let pad = laid.origin_y(0.0, 0.0);
         let center_scroll =
             (pad + link_y + link_h * 0.5 - app.preview.markdown.area.h * 0.5).max(0.0);

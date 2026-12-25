@@ -406,14 +406,14 @@ impl App {
     pub(crate) fn maybe_anchor_collapsed_diagram_scroll(
         &mut self,
         laid: &super::laid::Laid,
-        toggled: Option<&str>,
+        toggled: Option<u64>,
         old_toggle: Option<(f32, f32)>,
         prev_scroll: f32,
     ) -> bool {
-        let Some((url, (old_y, old_h))) = toggled.zip(old_toggle) else {
+        let Some((id, (old_y, old_h))) = toggled.zip(old_toggle) else {
             return false;
         };
-        let Some((_, new_y, new_h)) = laid.link_box(url) else {
+        let Some((_, new_y, new_h)) = laid.details_box(id) else {
             return false;
         };
         let dy = (new_y + new_h * 0.5) - (old_y + old_h * 0.5);

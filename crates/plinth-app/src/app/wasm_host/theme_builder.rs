@@ -9,8 +9,8 @@ use plinth_theme::{
     ALERT_KEYS, BorderStyle, BoxShadow, CHROME_KEYS, CardShadow, ChromeDensity, CodeStyle,
     FontCandidate, HeadingAlign, HeadingRule, LinkUnderline, ListBullet, OutlineMinimap,
     QuoteStyle, Rgba, SYNTAX_KEYS, SurfacePattern, TableStyle, Theme, ThemeDimension, ThemeDraft,
-    ThemeLocks, ThemeRecipe, ThemeTabStyle, WindowControlsStyle, WindowFrame, builtin_themes,
-    format_color, generator, parse_color_literal,
+    ThemeLocks, ThemeRecipe, ThemeTabStyle, WikilinkStyle, WindowControlsStyle, WindowFrame,
+    builtin_themes, format_color, generator, parse_color_literal,
 };
 use serde_json::{Map, Value, json};
 use winit::window::Theme as WinitTheme;
@@ -1381,6 +1381,38 @@ fn apply_elements_patch(draft: &mut ThemeDraft, elements: &Map<String, Value>) {
             draft.link.color = opt_string(v);
         }
     }
+    if let Some(wl) = elements.get("wikilink").and_then(Value::as_object) {
+        if let Some(v) = wl.get("style") {
+            draft.wikilink.style = match v {
+                Value::Null => None,
+                Value::String(s) => match s.as_str() {
+                    "button" => Some(WikilinkStyle::Button),
+                    "pill" => Some(WikilinkStyle::Pill),
+                    "text" => Some(WikilinkStyle::Text),
+                    _ => draft.wikilink.style,
+                },
+                _ => draft.wikilink.style,
+            };
+        }
+        if let Some(v) = wl.get("radius").and_then(opt_f32) {
+            draft.wikilink.radius = v;
+        }
+        if let Some(v) = wl.get("border_width").and_then(opt_f32) {
+            draft.wikilink.border_width = v;
+        }
+        if let Some(v) = wl.get("color") {
+            draft.wikilink.color = opt_string(v);
+        }
+        if let Some(v) = wl.get("bg") {
+            draft.wikilink.bg = opt_string(v);
+        }
+        if let Some(v) = wl.get("border") {
+            draft.wikilink.border = opt_string(v);
+        }
+        if let Some(v) = wl.get("hover_bg") {
+            draft.wikilink.hover_bg = opt_string(v);
+        }
+    }
     if let Some(st) = elements.get("strong").and_then(Value::as_object)
         && let Some(v) = st.get("color")
     {
@@ -1538,6 +1570,11 @@ fn serialize_elements(draft: &ThemeDraft) -> Value {
         LinkUnderline::Hover => "hover",
         LinkUnderline::None => "none",
     });
+    let wikilink_style_str = draft.wikilink.style.map(|s| match s {
+        WikilinkStyle::Button => "button",
+        WikilinkStyle::Pill => "pill",
+        WikilinkStyle::Text => "text",
+    });
     let heading_align_str = draft.headings_align.map(|a| match a {
         HeadingAlign::Left => "left",
         HeadingAlign::Center => "center",
@@ -1597,6 +1634,15 @@ fn serialize_elements(draft: &ThemeDraft) -> Value {
         "link": {
             "underline": link_underline_str,
             "color": draft.link.color,
+        },
+        "wikilink": {
+            "style": wikilink_style_str,
+            "radius": draft.wikilink.radius,
+            "border_width": draft.wikilink.border_width,
+            "color": draft.wikilink.color,
+            "bg": draft.wikilink.bg,
+            "border": draft.wikilink.border,
+            "hover_bg": draft.wikilink.hover_bg,
         },
         "strong": {
             "color": draft.strong.color,
@@ -1746,6 +1792,28 @@ fn serialize_builder_state(
         "list_color": hex_opt(c.list_marker, p.text_muted),
         "hr_color": hex_opt(c.hr, p.border),
         "link_color": hex_opt(c.link, p.accent),
+        "wikilink_color": hex_opt(c.wikilink, p.text),
+        "wikilink_bg": hex_opt(
+            c.wikilink_bg,
+            c.wikilink.map_or_else(
+                || p.text.alpha(if p.dark { 0.085 } else { 0.048 }),
+                |t| t.alpha(if p.dark { 0.13 } else { 0.07 }),
+            ),
+        ),
+        "wikilink_border": hex_opt(
+            c.wikilink_border,
+            c.wikilink.map_or_else(
+                || p.text.alpha(if p.dark { 0.18 } else { 0.13 }),
+                |t| t.alpha(if p.dark { 0.30 } else { 0.22 }),
+            ),
+        ),
+        "wikilink_hover_bg": hex_opt(
+            c.wikilink_hover_bg,
+            c.wikilink.map_or_else(
+                || p.text.alpha(if p.dark { 0.14 } else { 0.09 }),
+                |t| t.alpha(if p.dark { 0.16 } else { 0.11 }),
+            ),
+        ),
         "strong_color": hex_opt(c.strong, p.text),
         "em_color": hex_opt(c.em, p.text),
         "mark_bg": hex_opt(c.mark_bg, p.warning.alpha(0.28)),

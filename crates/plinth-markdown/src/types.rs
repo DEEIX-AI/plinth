@@ -82,22 +82,22 @@ impl Markdown {
         separator.contains(&source).then_some(separator)
     }
 
-    /// 枚举整篇解析文档中所有正文链接的原文 UTF-8 字节范围与目标地址。
+    /// 枚举整篇解析文档中所有正文链接的原文 UTF-8 字节范围与强类型目标。
     ///
     /// 用于把断链校验等诊断信息统一接入非侵入式装饰层。
-    pub fn links_with_ranges(&self) -> Vec<(Range<usize>, &str)> {
+    pub fn links_with_ranges(&self) -> Vec<(Range<usize>, crate::note_links::LinkTarget)> {
         self.links_with_text()
             .into_iter()
             .map(|(range, target, _)| (range, target))
             .collect()
     }
 
-    /// Source range, destination and visible text for each body link.
-    pub fn links_with_text(&self) -> Vec<(Range<usize>, &str, &str)> {
+    /// Source range, typed destination and visible text for each body link.
+    pub fn links_with_text(&self) -> Vec<(Range<usize>, crate::note_links::LinkTarget, &str)> {
         fn collect_inline<'a>(
             inline: &'a Inline,
             block_start: usize,
-            out: &mut Vec<(Range<usize>, &'a str, &'a str)>,
+            out: &mut Vec<(Range<usize>, crate::note_links::LinkTarget, &'a str)>,
         ) {
             if inline.links.is_empty() || inline.map.is_empty() {
                 return;
@@ -106,13 +106,13 @@ impl Markdown {
             let mut run_start = 0usize;
             let mut active: Option<(u16, usize, usize)> = None;
             let flush = |active: Option<(u16, usize, usize)>,
-                         out: &mut Vec<(Range<usize>, &'a str, &'a str)>| {
+                         out: &mut Vec<(Range<usize>, crate::note_links::LinkTarget, &'a str)>| {
                 if let Some((link, from, to)) = active
-                    && let Some(url) = inline.links.get(link.saturating_sub(1) as usize)
+                    && let Some(target) = inline.link_target(link)
                     && let (Some(a), Some(b)) = (inline.map.source(from), inline.map.source_end(to))
                     && a < b
                 {
-                    out.push((base + a..base + b, url.as_str(), &inline.text[from..to]));
+                    out.push((base + a..base + b, target, &inline.text[from..to]));
                 }
             };
             for run in &inline.runs {
@@ -514,6 +514,12 @@ pub enum Length {
 }
 
 impl Inline {
+    /// Resolve a 1-based link slot to a strongly typed [`crate::note_links::LinkTarget`].
+    pub fn link_target(&self, link: u16) -> Option<crate::note_links::LinkTarget> {
+        let raw = self.links.get(link.checked_sub(1)? as usize)?;
+        crate::note_links::LinkTarget::from_inline_url(raw)
+    }
+
     /// 依次返回各样式段的字节范围和样式。
     pub fn runs(&self) -> impl Iterator<Item = (Range<usize>, Style)> + '_ {
         let mut start = 0;

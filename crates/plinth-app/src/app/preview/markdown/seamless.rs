@@ -42,8 +42,10 @@ pub(crate) struct LinkHoverCard {
     pub span_bytes: Option<Range<usize>>,
     /// 链接显示文字。
     pub label: String,
-    /// 链接目标地址。
+    /// 链接目标地址（用于展示、复制与编辑）。
     pub url: String,
+    /// 强类型链接目标（用于打开跳转）。
+    pub target: plinth_preview::note_links::LinkTarget,
     /// 是否可原地编辑与移除链接。
     pub editable: bool,
     /// 上一帧绘制的操作条矩形。
@@ -245,15 +247,18 @@ impl App {
             }
             return;
         };
-        let Some((anchor, raw_url)) = self.hits.markdown_links.get(idx).cloned() else {
+        let Some((anchor, crate::app::hits::MarkdownHit::Link(target))) =
+            self.hits.markdown_links.get(idx).cloned()
+        else {
             return;
         };
-        if raw_url.is_empty() || raw_url.starts_with("#fn") || raw_url.starts_with('\u{1}') {
+        if target.is_footnote() {
             if self.preview.markdown.link_hover.take().is_some() {
                 self.request_redraw();
             }
             return;
         }
+        let raw_url = target.display_label().into_owned();
 
         self.parse_markdown_inline();
         let probe_x = anchor.x + anchor.w * 0.5;
@@ -302,6 +307,7 @@ impl App {
             span_bytes,
             label,
             url,
+            target,
             editable,
             card: Rect::default(),
             buttons: Vec::new(),
@@ -913,7 +919,7 @@ impl App {
                 if let Some(&(_, action)) = hover.buttons.iter().find(|(r, _)| r.contains(x, y)) {
                     match action {
                         LinkHoverAction::Open => {
-                            self.open_markdown_link_target(&hover.url);
+                            self.open_markdown_link_target(&hover.target);
                         }
                         LinkHoverAction::Copy => {
                             self.set_clipboard(hover.url, false);

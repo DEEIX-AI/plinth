@@ -350,6 +350,46 @@ pub(crate) fn field_meta(field: ThemeStudioField, zh: bool) -> (&'static str, &'
         }
         (ThemeStudioField::LinkColor, true) => ("超链接文字色", "Markdown `[链接](url)` 的前景色"),
         (ThemeStudioField::LinkColor, false) => ("Link Text Color", "Color of Markdown hyperlinks"),
+        (ThemeStudioField::FontSlot(_), true) => ("字体优先链", "按顺序匹配的字族与降级链"),
+        (ThemeStudioField::FontSlot(_), false) => {
+            ("Font Fallback Chain", "Ordered family chain for this slot")
+        }
+        (other, zh) => inline_element_meta(other, zh),
+    }
+}
+
+fn inline_element_meta(field: ThemeStudioField, zh: bool) -> (&'static str, &'static str) {
+    match (field, zh) {
+        (ThemeStudioField::WikilinkColor, true) => (
+            "双链文字色",
+            "`[[双链]]` 与本地路径笔记链接的文字颜色（留空使用中性正文色）",
+        ),
+        (ThemeStudioField::WikilinkColor, false) => (
+            "Wikilink Text Color",
+            "Text color of `[[wikilink]]` and local path note links",
+        ),
+        (ThemeStudioField::WikilinkBg, true) => (
+            "双链按钮底色",
+            "`[[双链]]` 与本地路径笔记链接按钮的背景填充色",
+        ),
+        (ThemeStudioField::WikilinkBg, false) => (
+            "Wikilink Button Bg",
+            "Background fill of `[[wikilink]]` and local path buttons",
+        ),
+        (ThemeStudioField::WikilinkBorder, true) => {
+            ("双链按钮边框色", "`[[双链]]` 按钮样式的外围细描边颜色")
+        }
+        (ThemeStudioField::WikilinkBorder, false) => (
+            "Wikilink Button Border",
+            "Stroke color around `[[wikilink]]` buttons",
+        ),
+        (ThemeStudioField::WikilinkHoverBg, true) => {
+            ("双链悬停底色", "鼠标悬停在 `[[双链]]` 按钮上时叠加的底色")
+        }
+        (ThemeStudioField::WikilinkHoverBg, false) => (
+            "Wikilink Hover Bg",
+            "Hover tint overlaid on `[[wikilink]]` buttons",
+        ),
         (ThemeStudioField::StrongColor, true) => {
             ("加粗文本颜色", "`**加粗**` 片段的文字颜色（留空跟随正文）")
         }
@@ -368,10 +408,7 @@ pub(crate) fn field_meta(field: ThemeStudioField, zh: bool) -> (&'static str, &'
             "Highlight Text",
             "Foreground color inside `==highlight==` marks",
         ),
-        (ThemeStudioField::FontSlot(_), true) => ("字体优先链", "按顺序匹配的字族与降级链"),
-        (ThemeStudioField::FontSlot(_), false) => {
-            ("Font Fallback Chain", "Ordered family chain for this slot")
-        }
+        _ => unreachable!("handled in field_meta"),
     }
 }
 

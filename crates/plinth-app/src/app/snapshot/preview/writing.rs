@@ -400,7 +400,7 @@ fn code_tools_keep_the_document_still_and_scroll_by_pixels() {
 
 #[test]
 fn code_block_copy_button_shows_on_hover_and_in_edit_mode() {
-    use crate::app::preview::markdown::laid::COPY;
+    use crate::app::hits::MarkdownHit;
     use plinth_typeset::Item;
 
     let source = "```json\n{\"ok\": true}\n```\n\n后文\n";
@@ -410,7 +410,12 @@ fn code_block_copy_button_shows_on_hover_and_in_edit_mode() {
     // 1. 未聚焦且未悬停：不注册复制按钮。
     app.on_mouse_move(block.x, block.bottom() + 40.0);
     paint(&mut app);
-    assert!(!app.hits.markdown_links.iter().any(|(_, url)| url == COPY));
+    assert!(
+        !app.hits
+            .markdown_links
+            .iter()
+            .any(|(_, hit)| matches!(hit, MarkdownHit::CopyCode { .. }))
+    );
 
     // 2. 未聚焦但悬停代码块：复制按钮出现在右上角语言标签左侧，点击复制代码正文。
     app.on_mouse_move(block.x + 24.0, block.y + block.h * 0.5);
@@ -419,7 +424,7 @@ fn code_block_copy_button_shows_on_hover_and_in_edit_mode() {
         .hits
         .markdown_links
         .iter()
-        .position(|(_, url)| url == COPY)
+        .position(|(_, hit)| matches!(hit, MarkdownHit::CopyCode { .. }))
         .expect("hovered code block must show copy button");
     let copy_rect = app.hits.markdown_links[copy_idx].0;
     let label_x = app
@@ -469,7 +474,7 @@ fn code_block_copy_button_shows_on_hover_and_in_edit_mode() {
         .hits
         .markdown_links
         .iter()
-        .position(|(_, url)| url == COPY)
+        .position(|(_, hit)| matches!(hit, crate::app::hits::MarkdownHit::CopyCode { .. }))
         .expect("editing code block must keep top-right copy button");
     let edit_copy_rect = app.hits.markdown_links[edit_copy_idx].0;
     assert!(edit_copy_rect.right() > label_x);
@@ -869,7 +874,14 @@ fn callout_autocomplete_header_switcher_and_backspace_revert() {
         .hits
         .markdown_links
         .iter()
-        .position(|(_, url)| url.starts_with(plinth_richtext::CALLOUT))
+        .position(|(_, hit)| {
+            matches!(
+                hit,
+                crate::app::hits::MarkdownHit::Control(
+                    plinth_richtext::overlay::ControlHandle::CalloutKindBadge(_)
+                )
+            )
+        })
         .unwrap();
     app.open_markdown_link(link_idx);
     paint(&mut app);
@@ -943,7 +955,14 @@ fn callout_autocomplete_header_switcher_and_backspace_revert() {
         .hits
         .markdown_links
         .iter()
-        .position(|(_, url)| url.starts_with(plinth_richtext::CALLOUT))
+        .position(|(_, hit)| {
+            matches!(
+                hit,
+                crate::app::hits::MarkdownHit::Control(
+                    plinth_richtext::overlay::ControlHandle::CalloutKindBadge(_)
+                )
+            )
+        })
         .unwrap();
     app_stale.0.open_markdown_link(note_link);
     app_stale.0.run(plinth_editor::Command::Insert("x".into()));
@@ -962,7 +981,14 @@ fn callout_autocomplete_header_switcher_and_backspace_revert() {
         .hits
         .markdown_links
         .iter()
-        .position(|(_, url)| url.starts_with(plinth_richtext::CALLOUT))
+        .position(|(_, hit)| {
+            matches!(
+                hit,
+                crate::app::hits::MarkdownHit::Control(
+                    plinth_richtext::overlay::ControlHandle::CalloutKindBadge(_)
+                )
+            )
+        })
         .unwrap();
     ro_app.open_markdown_link(ro_link);
     assert!(ro_app.overlays.context_menu.is_none());
@@ -1010,7 +1036,12 @@ fn markdown_link_with_a_line_returns_to_the_source_on_close() {
     app.activate_tab(app.editor.index_of(source).unwrap());
     app.set_preview_mode(PreviewMode::Preview);
     settle(&mut app);
-    assert_eq!(app.hits.markdown_links[0].1, "target.md:3");
+    assert_eq!(
+        app.hits.link_target(0),
+        Some(&plinth_preview::note_links::LinkTarget::LocalPath(
+            "target.md:3".into()
+        ))
+    );
     app.open_markdown_link(0);
     settle(&mut app);
     let doc = app.editor.active().unwrap();

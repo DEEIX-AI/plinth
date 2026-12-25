@@ -66,10 +66,7 @@ impl App {
                     let text = if command == MenuCommand::CopyLinkText {
                         label
                     } else {
-                        target
-                            .strip_prefix(plinth_preview::note_links::WIKI_TARGET)
-                            .unwrap_or(&target)
-                            .to_owned()
+                        target.display_label().into_owned()
                     };
                     if !text.is_empty() {
                         self.set_clipboard(text, false);

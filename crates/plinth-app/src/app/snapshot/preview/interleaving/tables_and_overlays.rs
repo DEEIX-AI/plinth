@@ -47,7 +47,12 @@ fn link_release_after_scrolling_cannot_open_a_different_url() {
     app.preview.markdown.set_scroll(dy);
     paint(&mut app);
     assert_eq!(app.markdown_link_at(x, y), Some(0));
-    assert_eq!(app.hits.markdown_links[0].1, "target.md");
+    assert_eq!(
+        app.hits.link_target(0),
+        Some(&plinth_preview::note_links::LinkTarget::LocalPath(
+            "target.md".into()
+        ))
+    );
     app.on_mouse_up(MouseButton::Left);
     assert_eq!(app.editor.active().unwrap().id, id);
     super::click(&mut app, (x, y));
@@ -66,14 +71,15 @@ fn table_handle_release_cannot_click_an_insert_button_at_the_same_index() {
     paint(&mut app);
     let index = app
         .hits
-        .markdown_controls
+        .markdown_links
         .iter()
-        .find_map(|(&index, handle)| {
-            (*handle
-                == ControlHandle::Table {
+        .enumerate()
+        .find_map(|(index, (_, hit))| {
+            (*hit
+                == crate::app::hits::MarkdownHit::Control(ControlHandle::Table {
                     block,
                     action: TableControl::Column(0),
-                })
+                }))
             .then_some(index)
         })
         .unwrap();
@@ -81,7 +87,7 @@ fn table_handle_release_cannot_click_an_insert_button_at_the_same_index() {
     app.preview.markdown.table_hover = Some(TableHover::InsertCol { block, at: 1 });
     paint(&mut app);
     assert_eq!(
-        app.hits.markdown_controls.get(&index),
+        app.hits.control(index),
         Some(&ControlHandle::Table {
             block,
             action: TableControl::InsertColumn(1)
@@ -192,7 +198,17 @@ fn table_source_does_not_cover_scrolled_headers_and_uses_the_menu_in_narrow_wind
                 .hits
                 .markdown_links
                 .iter()
-                .find(|(_, u)| u.contains("menu-table:"))
+                .find(|(_, hit)| {
+                    matches!(
+                        hit,
+                        crate::app::hits::MarkdownHit::Control(
+                            plinth_richtext::overlay::ControlHandle::Table {
+                                action: plinth_richtext::overlay::TableControl::Menu,
+                                ..
+                            }
+                        )
+                    )
+                })
                 .unwrap()
                 .0;
             super::click(&mut app, center(menu));

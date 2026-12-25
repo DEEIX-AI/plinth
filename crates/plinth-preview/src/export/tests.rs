@@ -622,4 +622,8 @@ fn html_export_emits_custom_document_style_css() {
     );
     assert!(html.contains("border: 1.0px solid #cbd5e1;"), "{html}");
     assert!(html.contains("background: #fef08a;"), "{html}");
+    assert!(
+        html.contains("text-decoration: underline;"),
+        "default HTML link style should underline links: {html}"
+    );
 }

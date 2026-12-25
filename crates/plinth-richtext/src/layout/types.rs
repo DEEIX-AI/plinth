@@ -59,23 +59,6 @@ pub const LAYOUT_BUDGET: std::time::Duration = std::time::Duration::from_millis(
 /// 内容一栏两侧仍按点在文字上处理的宽度（逻辑像素，经验值）。
 pub(super) const CONTENT_SLACK: f32 = 12.0;
 
-/// 复制按钮的「链接」地址前缀，后面接代码：点击时把代码放进剪贴板。
-///
-/// 开头的 `\u{1}` 不是合法的 URL 字符，用来和文档里的真实链接区分。
-pub const COPY: &str = "\u{1}copy:";
-
-/// 图的全屏按钮的「链接」地址：点击后全屏查看 `MarkdownPreview::expand` 中的图。
-pub const EXPAND: &str = "\u{1}expand";
-
-/// 勾选框链接的地址前缀，其后为 `[ ]` 在原文中的位置（字节偏移）；点击时切换勾选状态。
-pub const TASK: &str = "\u{1}task:";
-
-/// 表格工具栏按钮链接的地址前缀，其后为操作名（见 `table_tools`）。
-pub const TABLE: &str = "\u{1}table:";
-
-/// 代码块语言徽标链接的地址前缀，其后为开围栏在原文中的字节偏移；点击时打开语言选择器。
-pub const CODE_LANG: &str = "\u{1}code-lang:";
-
 /// 预览上的一个位置：左边缘（相对内容左边）、所在那一行铺底色的上边缘（和滚动位置同一个
 /// 量法）和高度，均为逻辑像素；见 [`super::Laid::point_of`]。
 pub type Point = (f32, f32, f32);

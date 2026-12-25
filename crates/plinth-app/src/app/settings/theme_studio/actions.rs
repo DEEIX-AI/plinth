@@ -710,6 +710,10 @@ impl App {
                     d.hr.margin = Some(((cur + dir * 0.1) * 100.0).round() / 100.0)
                         .map(|v| v.clamp(0.0, 8.0));
                 }
+                ThemeStudioMetric::WikilinkRadius => {
+                    let cur = d.wikilink.radius.unwrap_or(5.0);
+                    d.wikilink.radius = Some((cur + dir * 1.0).clamp(0.0, 16.0));
+                }
                 ThemeStudioMetric::StrongWeight => {
                     let cur = i32::from(d.strong.weight.unwrap_or(700));
                     d.strong.weight =
@@ -789,12 +793,28 @@ impl App {
                 }
                 ThemeStudioChoice::LinkUnderline => {
                     d.link.underline =
-                        Some(match d.link.underline.unwrap_or(LinkUnderline::Hover) {
-                            LinkUnderline::Hover => LinkUnderline::Always,
-                            LinkUnderline::Always => LinkUnderline::None,
-                            LinkUnderline::None => LinkUnderline::Hover,
-                            LinkUnderline::Default => LinkUnderline::Always,
+                        Some(match d.link.underline.unwrap_or(LinkUnderline::Default) {
+                            LinkUnderline::Default | LinkUnderline::Always => LinkUnderline::Hover,
+                            LinkUnderline::Hover => LinkUnderline::None,
+                            LinkUnderline::None => LinkUnderline::Always,
                         });
+                }
+                ThemeStudioChoice::WikilinkStyle => {
+                    d.wikilink.style = Some(
+                        match d
+                            .wikilink
+                            .style
+                            .unwrap_or(plinth_theme::WikilinkStyle::Button)
+                        {
+                            plinth_theme::WikilinkStyle::Button => {
+                                plinth_theme::WikilinkStyle::Pill
+                            }
+                            plinth_theme::WikilinkStyle::Pill => plinth_theme::WikilinkStyle::Text,
+                            plinth_theme::WikilinkStyle::Text => {
+                                plinth_theme::WikilinkStyle::Button
+                            }
+                        },
+                    );
                 }
                 ThemeStudioChoice::EmStyle => {
                     d.em.em_font = Some(!d.em.em_font.unwrap_or(false));

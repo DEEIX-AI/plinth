@@ -38,6 +38,132 @@ pub fn is_web(target: &str) -> bool {
     })
 }
 
+/// Strongly typed destination for a document link.
+///
+/// Internal preview controls (`\u{1}*`) are represented separately via
+/// `PreviewAction` / `ControlHandle` rather than masquerading as links.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum LinkTarget {
+    /// A `[[WikiLink]]` target (without the `\0wiki:` sentinel prefix).
+    Wiki(String),
+    /// A relative, absolute, `file://`, or `file:line[:col]` local file target.
+    LocalPath(String),
+    /// An in-document heading anchor (slug without the leading `#`).
+    Anchor(String),
+    /// A footnote reference (`#fn-<id>`) or backlink (`#fnref-<id>`).
+    Footnote {
+        /// Footnote identifier without the `fn-` / `fnref-` prefix.
+        id: String,
+        /// `true` for the return arrow (`#fnref-<id>`), `false` for body superscript (`#fn-<id>`).
+        is_ref: bool,
+    },
+    /// An external URL or non-file URI scheme (`https://`, `mailto:`, `obsidian://`, etc.).
+    External(String),
+}
+
+impl LinkTarget {
+    /// Classify a raw Markdown link destination (without the `\0wiki:` sentinel).
+    /// Returns `None` for empty strings or internal control sentinels (`\0`, `\u{1}`).
+    pub fn parse_markdown(dest: &str) -> Option<Self> {
+        if dest.is_empty() || dest.starts_with('\0') || dest.starts_with('\u{1}') {
+            return None;
+        }
+        if let Some(id) = dest.strip_prefix("#fn-") {
+            return Some(Self::Footnote {
+                id: id.to_owned(),
+                is_ref: false,
+            });
+        }
+        if let Some(id) = dest.strip_prefix("#fnref-") {
+            return Some(Self::Footnote {
+                id: id.to_owned(),
+                is_ref: true,
+            });
+        }
+        if let Some(slug) = dest.strip_prefix('#') {
+            return Some(Self::Anchor(slug.to_owned()));
+        }
+        if dest
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("file://"))
+        {
+            return Some(Self::LocalPath(dest.to_owned()));
+        }
+        let path_part = dest.split(['#', '?']).next().unwrap_or_default();
+        if path_part.is_empty() {
+            return Some(Self::External(dest.to_owned()));
+        }
+        if let Some((before_colon, after_colon)) = path_part.split_once(':') {
+            let is_win_drive = before_colon.len() == 1
+                && before_colon.as_bytes()[0].is_ascii_alphabetic()
+                && matches!(after_colon.as_bytes().first(), Some(b'/' | b'\\'));
+            let is_line_pos = !after_colon.is_empty()
+                && after_colon
+                    .split(':')
+                    .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+            if !is_win_drive
+                && !is_line_pos
+                && !before_colon.is_empty()
+                && !before_colon.contains(['/', '\\'])
+                && before_colon.as_bytes()[0].is_ascii_alphabetic()
+                && before_colon
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+            {
+                return Some(Self::External(dest.to_owned()));
+            }
+        }
+        Some(Self::LocalPath(dest.to_owned()))
+    }
+
+    /// Decode an entry from `Inline::links`, recognizing the `\0wiki:` prefix.
+    pub fn from_inline_url(raw: &str) -> Option<Self> {
+        if let Some(wiki) = raw.strip_prefix(WIKI_TARGET) {
+            return Some(Self::Wiki(wiki.to_owned()));
+        }
+        Self::parse_markdown(raw)
+    }
+
+    /// Whether this target renders as an inline note/path button pill.
+    pub fn is_button(&self) -> bool {
+        matches!(self, Self::Wiki(_) | Self::LocalPath(_))
+    }
+
+    /// Whether this target is a footnote reference or return link.
+    pub fn is_footnote(&self) -> bool {
+        matches!(self, Self::Footnote { .. })
+    }
+
+    /// Whether this target is an in-document heading anchor.
+    pub fn is_anchor(&self) -> bool {
+        matches!(self, Self::Anchor(_))
+    }
+
+    /// Whether this target is an external URL or non-file scheme.
+    pub fn is_external(&self) -> bool {
+        matches!(self, Self::External(_))
+    }
+
+    /// Clean user-facing destination string without internal sentinel prefixes.
+    pub fn display_label(&self) -> std::borrow::Cow<'_, str> {
+        use std::borrow::Cow;
+        match self {
+            Self::Wiki(target) => Cow::Borrowed(target.as_str()),
+            Self::LocalPath(path) => Cow::Borrowed(path.as_str()),
+            Self::External(url) => Cow::Borrowed(url.as_str()),
+            Self::Anchor(slug) => Cow::Owned(format!("#{slug}")),
+            Self::Footnote { id, is_ref: false } => Cow::Owned(format!("#fn-{id}")),
+            Self::Footnote { id, is_ref: true } => Cow::Owned(format!("#fnref-{id}")),
+        }
+    }
+}
+
+/// Whether a preview link URL targets a workspace note or local file path
+/// (rendered as an inline button pill rather than an underlined external/anchor link).
+pub fn is_note_or_path_link(url: &str) -> bool {
+    LinkTarget::from_inline_url(url).is_some_and(|t| t.is_button())
+}
+
 /// 链接目标的解释规则由源码语法决定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkSyntax {
@@ -280,5 +406,97 @@ mod tests {
         );
         let targets: Vec<_> = extract(source).map(|link| link.target).collect();
         assert_eq!(targets, ["正文"]);
+    }
+
+    #[test]
+    fn classifies_note_and_path_links_separately_from_web_and_anchors() {
+        for url in [
+            "\0wiki:目标",
+            "./工作台/主页.md",
+            "../docs/guide.md#节",
+            "资料/目标.md",
+            "file:///tmp/a.md",
+            "notes/2026:plan.md",
+        ] {
+            assert!(is_note_or_path_link(url), "expected button link: {url:?}");
+        }
+        for url in [
+            "https://example.com",
+            "http://example.com",
+            "mailto:a@b.com",
+            "obsidian://open",
+            "#heading",
+            "#fn-1",
+            "\u{1}copy",
+            "",
+            "?q=1",
+        ] {
+            assert!(
+                !is_note_or_path_link(url),
+                "expected non-button link: {url:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parses_link_targets_with_drive_paths_positions_and_schemes() {
+        assert_eq!(
+            LinkTarget::from_inline_url("\0wiki:目标"),
+            Some(LinkTarget::Wiki("目标".into()))
+        );
+        assert_eq!(
+            LinkTarget::from_inline_url("\0wiki:目标")
+                .unwrap()
+                .display_label(),
+            "目标"
+        );
+        for local in [
+            "C:/abs/path/guide.md",
+            "target.md:3",
+            "target.md:3:10",
+            "file:///tmp/a.md",
+            "./工作台/主页.md",
+        ] {
+            assert_eq!(
+                LinkTarget::parse_markdown(local),
+                Some(LinkTarget::LocalPath(local.into())),
+                "{local}"
+            );
+        }
+        assert_eq!(
+            LinkTarget::parse_markdown("#fn-1"),
+            Some(LinkTarget::Footnote {
+                id: "1".into(),
+                is_ref: false
+            })
+        );
+        assert_eq!(
+            LinkTarget::parse_markdown("#fnref-1"),
+            Some(LinkTarget::Footnote {
+                id: "1".into(),
+                is_ref: true
+            })
+        );
+        assert_eq!(
+            LinkTarget::parse_markdown("#intro"),
+            Some(LinkTarget::Anchor("intro".into()))
+        );
+        for ext in [
+            "https://example.com",
+            "mailto:a@b.com",
+            "tel:+123",
+            "javascript:alert(1)",
+            "data:image/png;base64,AA==",
+            "obsidian://open",
+            "?q=1",
+        ] {
+            assert_eq!(
+                LinkTarget::parse_markdown(ext),
+                Some(LinkTarget::External(ext.into())),
+                "{ext}"
+            );
+        }
+        assert_eq!(LinkTarget::parse_markdown(""), None);
+        assert_eq!(LinkTarget::parse_markdown("\u{1}copy"), None);
     }
 }

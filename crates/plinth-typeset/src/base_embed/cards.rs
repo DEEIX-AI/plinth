@@ -5,7 +5,9 @@ use plinth_markdown::base::{FileProp, PropRef};
 use plinth_render::{FontKind, Rect};
 
 use super::super::{Cx, ImageStatus, Item, Out, rounded_frame};
-use super::{BASE_EMBED_NOTE, BaseEmbedData, GROUP_H, MAX_EMBED_ROWS};
+use std::sync::Arc;
+
+use super::{BaseEmbedData, GROUP_H, MAX_EMBED_ROWS};
 
 impl Cx<'_, '_> {
     #[allow(
@@ -134,10 +136,11 @@ impl Cx<'_, '_> {
                         self.colors.link,
                         out,
                     );
-                    out.items.push(Item::Link {
+                    out.items.push(Item::Action {
                         rect: title_rect,
-                        url: format!("{BASE_EMBED_NOTE}{}", row.rel_path).into(),
-                        underline: None,
+                        action: crate::PreviewAction::BaseOpenNote(Arc::from(
+                            row.rel_path.as_str(),
+                        )),
                     });
                     py += 30.0;
 

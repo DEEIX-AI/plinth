@@ -148,20 +148,18 @@ pub(crate) fn wiki_path(root: &Path, source_dir: &Path, name: &str) -> Option<Pa
 /// 取其中的路径：本地文件都在编辑区中打开，不交给系统，因为系统打开 `.app`、`.command`
 /// 时会运行这些文件。
 pub fn local_target(doc: Option<&Path>, url: &str) -> Option<PathBuf> {
+    if !matches!(
+        plinth_markdown::note_links::LinkTarget::parse_markdown(url),
+        Some(plinth_markdown::note_links::LinkTarget::LocalPath(_))
+    ) {
+        return None;
+    }
     let (is_file_url, url) = match url
         .get(..7)
         .filter(|prefix| prefix.eq_ignore_ascii_case("file://"))
         .map(|_| &url[7..])
     {
         Some(rest) => (true, &rest[rest.find('/')?..]),
-        None if url.is_empty()
-            || url.contains("://")
-            || plinth_markdown::note_links::is_web(url)
-            || url.starts_with("mailto:")
-            || url.starts_with("data:") =>
-        {
-            return None;
-        }
         None => (false, url),
     };
     let path = url.split(['#', '?']).next().unwrap_or_default();

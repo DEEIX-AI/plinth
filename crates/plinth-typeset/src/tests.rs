@@ -2404,3 +2404,521 @@ fn table_shadow_adds_opaque_surface_backdrop_and_huge_table_respects_header_uppe
     });
     assert!(!upper_widths.is_empty() && upper_widths.len() == normal_widths.len());
 }
+
+#[test]
+fn external_link_omits_icon_and_uses_default_underline_aligned_to_text() {
+    let md = "[Example](https://example.com) after";
+    let parsed = plinth_markdown::parse(md);
+    let mut style = plinth_theme::TypesetStyle::BUILTIN;
+    // Even if a legacy theme manifest sets external_icon = true, no icon is rendered.
+    style.external_icon = true;
+
+    draw_typeset(&(), 0.0, &style, |cx, env| {
+        let laid = cx.layout_block(&parsed.blocks[0], 600.0, env, None);
+        let items = laid.items();
+        assert!(
+            !items.iter().any(|it| matches!(it, Item::Path { .. })),
+            "external link must not emit trailing icon path"
+        );
+        let link_text_right = items
+            .iter()
+            .find_map(|it| match it {
+                Item::Text {
+                    x,
+                    text,
+                    span: Some(span),
+                    ..
+                } if text.as_ref() == "Example" => Some(*x + span.advances.iter().sum::<f32>()),
+                _ => None,
+            })
+            .expect("link text item");
+        let after_left = items
+            .iter()
+            .find_map(|it| match it {
+                Item::Text { x, text, .. } if text.starts_with(' ') => Some(*x),
+                _ => None,
+            })
+            .expect("following text item");
+        let (link_rect, hover_underline) = items
+            .iter()
+            .find_map(|it| match it {
+                Item::Link {
+                    rect,
+                    target,
+                    underline,
+                } if *target
+                    == plinth_markdown::LinkTarget::External("https://example.com".into()) =>
+                {
+                    Some((*rect, *underline))
+                }
+                _ => None,
+            })
+            .expect("link hit rect");
+        assert!(
+            (link_rect.right() - link_text_right).abs() < 0.5,
+            "link hit rect right ({}) should match text right ({})",
+            link_rect.right(),
+            link_text_right
+        );
+        assert!(
+            (after_left - link_text_right).abs() < 0.5,
+            "text after external link ({after_left}) should start right after link text ({link_text_right}) with no icon gap"
+        );
+        let underlines: Vec<Rect> = items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Fill { rect, radius, .. } if *radius == 0.0 && rect.h <= 2.5 => Some(*rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(underlines.len(), 1, "expected one static default underline");
+        assert!((underlines[0].right() - link_text_right).abs() < 0.5);
+        assert!(
+            hover_underline.is_some(),
+            "default link underline should strengthen on hover"
+        );
+    });
+}
+
+#[test]
+fn link_underline_modes_and_footnote_exclusion() {
+    use plinth_theme::LinkUnderline;
+
+    let count_underlines = |mode: LinkUnderline, md: &str| -> (usize, bool) {
+        let parsed = plinth_markdown::parse(md);
+        let mut style = plinth_theme::TypesetStyle::BUILTIN;
+        style.link_underline = mode;
+        let mut out = (0, false);
+        draw_typeset(&(), 0.0, &style, |cx, env| {
+            let laid = cx.layout_block(&parsed.blocks[0], 600.0, env, None);
+            let static_lines = laid
+                .items()
+                .iter()
+                .filter(|it| matches!(it, Item::Fill { rect, radius, .. } if *radius == 0.0 && rect.h <= 2.5))
+                .count();
+            let has_hover = laid.items().iter().any(|it| {
+                matches!(
+                    it,
+                    Item::Link {
+                        underline: Some(_),
+                        ..
+                    }
+                )
+            });
+            out = (static_lines, has_hover);
+        });
+        out
+    };
+
+    let md = "[Doc](https://example.com)";
+    assert_eq!(count_underlines(LinkUnderline::Default, md), (1, true));
+    assert_eq!(count_underlines(LinkUnderline::Always, md), (1, false));
+    assert_eq!(count_underlines(LinkUnderline::Hover, md), (0, true));
+    assert_eq!(count_underlines(LinkUnderline::None, md), (0, false));
+
+    let footnote_md = "Ref[^1].\n\n[^1]: note";
+    assert_eq!(
+        count_underlines(LinkUnderline::Default, footnote_md),
+        (0, false)
+    );
+}
+
+#[test]
+fn wikilink_renders_as_single_inline_button_including_multi_run_and_reveal() {
+    let md = "参考[[目标笔记]]继续";
+    let parsed = plinth_markdown::parse(md);
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let laid = cx.layout_block(&parsed.blocks[0], 600.0, env, None);
+        let items = laid.items();
+        let (fill_idx, fill_rect, fill_radius) = items
+            .iter()
+            .enumerate()
+            .find_map(|(idx, it)| match it {
+                Item::Fill { rect, radius, .. } if *radius >= 4.0 => Some((idx, *rect, *radius)),
+                _ => None,
+            })
+            .expect("wikilink button fill");
+        assert!(fill_radius >= 4.0);
+        let border_idx = items
+            .iter()
+            .position(|it| matches!(it, Item::Path { .. }))
+            .expect("wikilink button border");
+        let text_idx = items
+            .iter()
+            .position(|it| matches!(it, Item::Text { text, .. } if text.as_ref() == "目标笔记"))
+            .expect("wikilink button label");
+        assert!(fill_idx < text_idx && border_idx < text_idx);
+        let text_width = match &items[text_idx] {
+            Item::Text {
+                span: Some(span), ..
+            } => span.advances.iter().sum::<f32>(),
+            _ => unreachable!(),
+        };
+        assert!(
+            fill_rect.w > text_width + 4.0,
+            "button width ({}) should include horizontal padding around label ({text_width})",
+            fill_rect.w
+        );
+        assert!(
+            !items
+                .iter()
+                .any(|it| matches!(it, Item::Fill { rect, radius, .. } if *radius == 0.0 && rect.h <= 2.5)),
+            "wikilink button must not draw a text underline"
+        );
+        let links: Vec<_> = items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Link {
+                    rect,
+                    target,
+                    underline,
+                } => Some((*rect, target, *underline)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].0, fill_rect);
+        assert!(matches!(links[0].1, plinth_markdown::LinkTarget::Wiki(_)));
+        assert!(links[0].2.is_none());
+
+        // Multi-run wikilink merges into one button fill and one link hit area.
+        let multi_md = "[[目标|**加粗**别名]]";
+        let multi_parsed = plinth_markdown::parse(multi_md);
+        let multi = cx.layout_block(&multi_parsed.blocks[0], 600.0, env, None);
+        let multi_fills = multi
+            .items()
+            .iter()
+            .filter(|it| matches!(it, Item::Fill { radius, .. } if *radius >= 4.0))
+            .count();
+        let multi_links = multi
+            .items()
+            .iter()
+            .filter(|it| matches!(it, Item::Link { .. }))
+            .count();
+        assert_eq!(multi_fills, 1, "multi-run wikilink should use one fill");
+        assert_eq!(multi_links, 1, "multi-run wikilink should use one link");
+
+        // Live reveal keeps `[[` and `]]` syntax markers outside the button with exact source offsets.
+        let caret = md.find("目标").unwrap() + 3;
+        let raw = Raw::new(Arc::from(md), 0..md.len(), md.len(), caret, true, None);
+        let revealed = cx.layout_block(&parsed.blocks[0], 600.0, env, Some(&raw));
+        let rev_items = revealed.items();
+        let rev_fill = rev_items
+            .iter()
+            .find_map(|it| match it {
+                Item::Fill { rect, radius, .. } if *radius >= 4.0 => Some(*rect),
+                _ => None,
+            })
+            .expect("revealed wikilink button fill");
+        let open_pos = rev_items
+            .iter()
+            .find_map(|it| match it {
+                Item::Text {
+                    x,
+                    text,
+                    span: Some(span),
+                    ..
+                } if text.as_ref() == "[[" => {
+                    Some((*x + span.advances.iter().sum::<f32>(), span.source))
+                }
+                _ => None,
+            })
+            .expect("revealed opening [[");
+        let close_pos = rev_items
+            .iter()
+            .find_map(|it| match it {
+                Item::Text {
+                    x,
+                    text,
+                    span: Some(span),
+                    ..
+                } if text.as_ref() == "]]" => Some((*x, span.source)),
+                _ => None,
+            })
+            .expect("revealed closing ]]");
+        assert!(
+            open_pos.0 <= rev_fill.x + 0.5,
+            "opening [[ ({}) must stay outside button ({})",
+            open_pos.0,
+            rev_fill.x
+        );
+        assert!(
+            close_pos.0 >= rev_fill.right() - 0.5,
+            "closing ]] ({}) must stay outside button right ({})",
+            close_pos.0,
+            rev_fill.right()
+        );
+        assert_eq!(open_pos.1, Some(md.find("[[").unwrap() as u32));
+        assert_eq!(close_pos.1, Some(md.find("]]").unwrap() as u32));
+    });
+}
+
+#[test]
+fn local_path_links_render_as_buttons_while_anchors_and_web_stay_underlined() {
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        for (md, expected_url, expected_label) in [
+            ("[主页.md](./工作台/主页.md)", "./工作台/主页.md", "主页.md"),
+            (
+                "[技术深研目录](./技术深研/README.md#说明)",
+                "./技术深研/README.md#说明",
+                "技术深研目录",
+            ),
+        ] {
+            let parsed = plinth_markdown::parse(md);
+            let laid = cx.layout_block(&parsed.blocks[0], 600.0, env, None);
+            let items = laid.items();
+            let fill_rect = items
+                .iter()
+                .find_map(|it| match it {
+                    Item::Fill { rect, radius, .. } if *radius >= 4.0 => Some(*rect),
+                    _ => None,
+                })
+                .expect("path link button fill");
+            assert!(
+                items.iter().any(|it| matches!(it, Item::Path { .. })),
+                "path link should have rounded border: {md}"
+            );
+            assert!(
+                !items.iter().any(
+                    |it| matches!(it, Item::Fill { rect, radius, .. } if *radius == 0.0 && rect.h <= 2.5)
+                ),
+                "path link button must not draw underline: {md}"
+            );
+            let link = items
+                .iter()
+                .find_map(|it| match it {
+                    Item::Link {
+                        rect,
+                        target,
+                        underline,
+                    } if *target == plinth_markdown::LinkTarget::LocalPath(expected_url.into()) => {
+                        Some((*rect, *underline))
+                    }
+                    _ => None,
+                })
+                .expect("path link hit");
+            assert_eq!(link.0, fill_rect);
+            assert!(link.1.is_none());
+
+            // Live reveal keeps `[` and `](path)` syntax markers outside the button.
+            let caret = md.find(expected_label).unwrap() + 1;
+            let raw = Raw::new(Arc::from(md), 0..md.len(), md.len(), caret, true, None);
+            let revealed = cx.layout_block(&parsed.blocks[0], 600.0, env, Some(&raw));
+            let rev_items = revealed.items();
+            let rev_fill = rev_items
+                .iter()
+                .find_map(|it| match it {
+                    Item::Fill { rect, radius, .. } if *radius >= 4.0 => Some(*rect),
+                    _ => None,
+                })
+                .expect("revealed path link fill");
+            let open_right = rev_items
+                .iter()
+                .find_map(|it| match it {
+                    Item::Text {
+                        x,
+                        text,
+                        span: Some(span),
+                        ..
+                    } if text.as_ref() == "[" => Some(*x + span.advances.iter().sum::<f32>()),
+                    _ => None,
+                })
+                .expect("revealed opening [");
+            let suffix = &md[md.find("](").unwrap()..];
+            let close_left = rev_items
+                .iter()
+                .find_map(|it| match it {
+                    Item::Text { x, text, .. } if text.as_ref() == suffix => Some(*x),
+                    _ => None,
+                })
+                .expect("revealed closing ](...)");
+            assert!(open_right <= rev_fill.x + 0.5);
+            assert!(close_left >= rev_fill.right() - 0.5);
+        }
+
+        for md in ["[节](#heading)", "[Web](https://example.com)"] {
+            let parsed = plinth_markdown::parse(md);
+            let laid = cx.layout_block(&parsed.blocks[0], 600.0, env, None);
+            let items = laid.items();
+            assert!(
+                !items
+                    .iter()
+                    .any(|it| matches!(it, Item::Fill { radius, .. } if *radius >= 4.0)),
+                "non-path link must not render as a button: {md}"
+            );
+            assert!(
+                items.iter().any(
+                    |it| matches!(it, Item::Fill { rect, radius, .. } if *radius == 0.0 && rect.h <= 2.5)
+                ),
+                "non-path link should remain underlined: {md}"
+            );
+        }
+    });
+}
+
+#[test]
+fn default_theme_uses_neutral_wikilink_buttons_and_editorial_red_inline_code() {
+    let theme = plinth_theme::Theme::default();
+    for (dark, expected_code) in [(false, 0xB6323C), (true, 0xF08A8E)] {
+        let variant = theme.variant(dark).unwrap();
+        let p = &variant.palette;
+        let colors = Colors::from_theme(variant);
+        draw_typeset(&(), 0.0, &variant.style, |cx, env| {
+            cx.dark = dark;
+            cx.colors = colors;
+            let md = "[[笔记]] [Web](https://example.com) `code`";
+            let parsed = plinth_markdown::parse(md);
+            let laid = cx.layout_block(&parsed.blocks[0], 600.0, env, None);
+            let items = laid.items();
+
+            let wiki_color = items
+                .iter()
+                .find_map(|it| match it {
+                    Item::Text { text, color, .. } if text.as_ref() == "笔记" => Some(*color),
+                    _ => None,
+                })
+                .expect("wikilink text");
+            assert_eq!(wiki_color, p.text);
+            assert_ne!(wiki_color, p.accent);
+
+            let wiki_fill = items
+                .iter()
+                .find_map(|it| match it {
+                    Item::Fill { color, radius, .. }
+                        if (*radius - variant.style.wikilink_radius).abs() < 0.01 =>
+                    {
+                        Some(*color)
+                    }
+                    _ => None,
+                })
+                .expect("wikilink fill");
+            assert_eq!(
+                (wiki_fill.r, wiki_fill.g, wiki_fill.b),
+                (p.text.r, p.text.g, p.text.b)
+            );
+
+            let wiki_border = items
+                .iter()
+                .find_map(|it| match it {
+                    Item::Path { color, .. } => Some(*color),
+                    _ => None,
+                })
+                .expect("wikilink border");
+            assert_eq!(
+                (wiki_border.r, wiki_border.g, wiki_border.b),
+                (p.text.r, p.text.g, p.text.b)
+            );
+
+            let web_color = items
+                .iter()
+                .find_map(|it| match it {
+                    Item::Text { text, color, .. } if text.as_ref() == "Web" => Some(*color),
+                    _ => None,
+                })
+                .expect("web link text");
+            assert_eq!(web_color, p.accent);
+
+            let code_color = items
+                .iter()
+                .find_map(|it| match it {
+                    Item::Text { text, color, .. } if text.as_ref() == "code" => Some(*color),
+                    _ => None,
+                })
+                .expect("inline code text");
+            assert_eq!(code_color, Color::hex(expected_code));
+        });
+    }
+}
+
+#[test]
+fn wikilink_theme_style_and_color_overrides() {
+    let md = "[[自定义]]";
+    let parsed = plinth_markdown::parse(md);
+
+    // Custom button geometry & colors
+    let mut style = plinth_theme::TypesetStyle::BUILTIN;
+    style.wikilink_style = plinth_theme::WikilinkStyle::Button;
+    style.wikilink_radius = 9.0;
+    style.wikilink_border_width = 1.5;
+    style.wikilink_padding_x = Some(0.6);
+    style.wikilink_padding_y = Some(0.25);
+    let mut colors = Colors::new(TEXT, Color::hex(0x666666), Color::hex(0x3975B1), false);
+    colors.wikilink_text = Color::hex(0x224466);
+    colors.wikilink_bg = Color::hex(0xEEF2F6);
+    colors.wikilink_border = Color::hex(0xAABBCC);
+    colors.wikilink_hover = Color::hex(0xDDE4EC);
+    draw_typeset(&(), 0.0, &style, |cx, env| {
+        cx.colors = colors;
+        let laid = cx.layout_block(&parsed.blocks[0], 600.0, env, None);
+        let items = laid.items();
+        let fill = items
+            .iter()
+            .find_map(|it| match it {
+                Item::Fill {
+                    rect,
+                    color,
+                    radius,
+                } if (*radius - 9.0).abs() < 0.01 => Some((*rect, *color)),
+                _ => None,
+            })
+            .expect("custom wikilink fill");
+        assert_eq!(fill.1, Color::hex(0xEEF2F6));
+        let path = items
+            .iter()
+            .find_map(|it| match it {
+                Item::Path { width, color, .. } => Some((*width, *color)),
+                _ => None,
+            })
+            .expect("custom wikilink border");
+        assert!((path.0 - 1.5).abs() < 0.01);
+        assert_eq!(path.1, Color::hex(0xAABBCC));
+        let text_x = items
+            .iter()
+            .find_map(|it| match it {
+                Item::Text { x, text, color, .. } if text.as_ref() == "自定义" => {
+                    assert_eq!(*color, Color::hex(0x224466));
+                    Some(*x)
+                }
+                _ => None,
+            })
+            .expect("custom wikilink text");
+        let expected_px = (cx.base * 0.6).round();
+        assert!(((text_x - fill.0.x) - expected_px).abs() <= 2.5);
+    });
+
+    // Pill style renders fill without border path
+    let pill_style = plinth_theme::TypesetStyle {
+        wikilink_style: plinth_theme::WikilinkStyle::Pill,
+        wikilink_radius: 7.0,
+        ..plinth_theme::TypesetStyle::BUILTIN
+    };
+    draw_typeset(&(), 0.0, &pill_style, |cx, env| {
+        let laid = cx.layout_block(&parsed.blocks[0], 600.0, env, None);
+        let items = laid.items();
+        assert!(
+            items
+                .iter()
+                .any(|it| matches!(it, Item::Fill { radius, .. } if (*radius - 7.0).abs() < 0.01))
+        );
+        assert!(!items.iter().any(|it| matches!(it, Item::Path { .. })));
+    });
+
+    // Text style renders without button fill/border and keeps link underline
+    let text_style = plinth_theme::TypesetStyle {
+        wikilink_style: plinth_theme::WikilinkStyle::Text,
+        ..plinth_theme::TypesetStyle::BUILTIN
+    };
+    draw_typeset(&(), 0.0, &text_style, |cx, env| {
+        let laid = cx.layout_block(&parsed.blocks[0], 600.0, env, None);
+        let items = laid.items();
+        assert!(
+            !items
+                .iter()
+                .any(|it| matches!(it, Item::Fill { radius, .. } if *radius >= 4.0))
+        );
+        assert!(!items.iter().any(|it| matches!(it, Item::Path { .. })));
+        assert!(items.iter().any(
+            |it| matches!(it, Item::Fill { rect, radius, .. } if *radius == 0.0 && rect.h <= 2.5)
+        ));
+    });
+}

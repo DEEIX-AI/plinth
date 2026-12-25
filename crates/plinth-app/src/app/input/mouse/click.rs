@@ -179,12 +179,13 @@ impl App {
             self.preview.markdown.selection = None;
         }
         let table_control_link = matches!(target, Target::MarkdownLink(i)
-            if matches!(self.hits.markdown_controls.get(&i), Some(plinth_richtext::overlay::ControlHandle::Table { .. })));
+            if matches!(self.hits.control(i), Some(plinth_richtext::overlay::ControlHandle::Table { .. })));
         // 缺列单元格没有对应的源码位置，勾选任务时也要保留它的插入点。
         let keep_missing_cell = matches!(target, Target::MarkdownLink(i)
-            if self.hits.markdown_links.get(i).is_some_and(|(_, url)|
-                url.starts_with(crate::app::preview::markdown::laid::TASK))
-                && self.selected_missing_cell().is_some());
+            if matches!(
+                self.hits.markdown_links.get(i),
+                Some((_, crate::app::hits::MarkdownHit::Task(_)))
+            ) && self.selected_missing_cell().is_some());
         if !matches!(target, Target::MarkdownText(_))
             && !table_control_link
             && !keep_missing_cell
@@ -398,12 +399,14 @@ impl App {
                 self.open_markdown_link(link);
             }
             Target::MarkdownLink(link) => {
-                self.pointer.drag = Drag::Markdown(MarkdownDrag::Link {
-                    version: self.hits.markdown_version,
-                    url: self.hits.markdown_links[link].1.clone(),
-                    start: (x, y),
-                    click_count: native_click_count,
-                });
+                if let Some(target) = self.hits.link_target(link).cloned() {
+                    self.pointer.drag = Drag::Markdown(MarkdownDrag::Link {
+                        version: self.hits.markdown_version,
+                        target,
+                        start: (x, y),
+                        click_count: native_click_count,
+                    });
+                }
             }
             Target::TableColResize(block, col) => {
                 let count = if let Some(count) = native_click_count {

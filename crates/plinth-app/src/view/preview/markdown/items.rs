@@ -3,11 +3,12 @@
 use std::path::{Path, PathBuf};
 
 use plinth_preview::markdown::properties::control::{NestedAction, PropertyControl, RowAction};
+use plinth_preview::note_links::LinkTarget;
 use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 use plinth_richtext::{ByteOffset, overlay::ControlHandle};
-use plinth_typeset::{Item, Span};
+use plinth_typeset::{Item, PreviewAction, Span};
 
-use crate::app::hits::Hits;
+use crate::app::hits::{Hits, MarkdownHit};
 use crate::app::preview::markdown::resize::ImageAt;
 use crate::app::preview::markdown::{BlockMotion, ImageTarget, MarkdownPreview};
 use crate::theme::Palette;
@@ -89,6 +90,7 @@ pub(super) struct BlockDrawCtx<'a> {
     pub(super) editing_yaml: bool,
     pub(super) property_hover: bool,
     pub(super) active_property: Option<usize>,
+    pub(super) wikilink_hover: Option<(Color, f32)>,
 }
 
 pub(super) struct DrawnBlocks {
@@ -577,43 +579,13 @@ fn draw_block_item(
         }
         Item::Link {
             rect,
-            url,
+            target,
             underline,
         } => {
-            let r = at(rect).intersect(area);
-            if r.w <= 0.0 || r.h <= 0.0 {
-                return;
-            }
-            if st.block_in_damage
-                && frame.intersects_damage(r)
-                && let Some((line, color)) = underline
-                && r.contains(mouse.0, mouse.1)
-            {
-                frame.rect_clipped(at(line), *color, 0.0, area);
-            }
-            if let Some(rel) = url.strip_prefix(CALLOUT)
-                && let Ok(rel) = rel.parse::<usize>()
-            {
-                if st.block_in_damage
-                    && frame.intersects_damage(r)
-                    && ctx.live
-                    && r.contains(mouse.0, mouse.1)
-                {
-                    frame.rect_clipped(r, p.hover_fill(), 5.0, area);
-                }
-                let start = laid.block_range(st.block_idx).map_or(0, |br| br.start);
-                let abs = start.saturating_add(rel);
-                out.hits.push_control(
-                    r,
-                    ControlHandle::CalloutKindBadge(ByteOffset::range(abs..abs)),
-                );
-                return;
-            }
-            let idx = out.hits.markdown_links.len();
-            out.hits.markdown_links.push((r, url.to_string()));
-            if st.is_toc_block && url.starts_with('#') {
-                out.hits.markdown_direct_links.push(idx);
-            }
+            draw_link_item(frame, ctx, st, out, (*rect, target, *underline));
+        }
+        Item::Action { rect, action } => {
+            draw_action_item(frame, ctx, st, out, (*rect, action));
         }
         Item::Check {
             rect,
@@ -630,7 +602,7 @@ fn draw_block_item(
                 let offset = start.saturating_add(*source as usize);
                 out.hits
                     .markdown_links
-                    .push((hit, format!("{TASK}{offset}")));
+                    .push((hit, MarkdownHit::Task(offset)));
             }
         }
         Item::Path {
@@ -719,6 +691,74 @@ fn draw_block_item(
             );
         }
     }
+}
+
+fn draw_link_item(
+    frame: &mut Frame<'_>,
+    ctx: &BlockDrawCtx<'_>,
+    st: &BlockItemState<'_>,
+    out: &mut BlockItemOut<'_>,
+    (rect, target, underline): (Rect, &LinkTarget, Option<(Rect, Color)>),
+) {
+    let mouse = ctx.mouse;
+    let (left, top, area) = (st.left, st.top, st.area);
+    let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
+    let r = at(&rect).intersect(area);
+    if r.w <= 0.0 || r.h <= 0.0 {
+        return;
+    }
+    if st.block_in_damage && frame.intersects_damage(r) && r.contains(mouse.0, mouse.1) {
+        if let Some((line, color)) = underline {
+            frame.rect_clipped(at(&line), color, 0.0, area);
+        } else if target.is_button()
+            && let Some((hover_tint, radius)) = ctx.wikilink_hover
+        {
+            frame.rect_clipped(at(&rect), hover_tint, radius, area);
+        }
+    }
+    let idx = out.hits.markdown_links.len();
+    out.hits
+        .markdown_links
+        .push((r, MarkdownHit::Link(target.clone())));
+    if st.is_toc_block && target.is_anchor() {
+        out.hits.markdown_direct_links.push(idx);
+    }
+}
+
+fn draw_action_item(
+    frame: &mut Frame<'_>,
+    ctx: &BlockDrawCtx<'_>,
+    st: &BlockItemState<'_>,
+    out: &mut BlockItemOut<'_>,
+    (rect, action): (Rect, &PreviewAction),
+) {
+    let p = ctx.palette;
+    let laid = ctx.laid;
+    let mouse = ctx.mouse;
+    let (left, top, area) = (st.left, st.top, st.area);
+    let r = Rect::new(left + rect.x, top + rect.y, rect.w, rect.h).intersect(area);
+    if r.w <= 0.0 || r.h <= 0.0 {
+        return;
+    }
+    if let PreviewAction::CalloutKind(rel) = action {
+        if st.block_in_damage
+            && frame.intersects_damage(r)
+            && ctx.live
+            && r.contains(mouse.0, mouse.1)
+        {
+            frame.rect_clipped(r, p.hover_fill(), 5.0, area);
+        }
+        let start = laid.block_range(st.block_idx).map_or(0, |br| br.start);
+        let abs = start.saturating_add(*rel);
+        out.hits.push_control(
+            r,
+            ControlHandle::CalloutKindBadge(ByteOffset::range(abs..abs)),
+        );
+        return;
+    }
+    out.hits
+        .markdown_links
+        .push((r, MarkdownHit::Action(action.clone())));
 }
 
 fn draw_block_image_item(
@@ -1050,10 +1090,13 @@ fn draw_code_item(
     if hit.w <= 0.0 || hit.h <= 0.0 {
         return;
     }
-    let idx = hits.markdown_links.len();
-    hits.markdown_links.push((hit, COPY.to_owned()));
-    hits.markdown_copy
-        .insert(idx, (source_key, std::sync::Arc::clone(text)));
+    hits.markdown_links.push((
+        hit,
+        MarkdownHit::CopyCode {
+            source: source_key,
+            code: std::sync::Arc::clone(text),
+        },
+    ));
     if !paint {
         return;
     }

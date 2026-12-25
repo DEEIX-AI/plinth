@@ -31,6 +31,7 @@ mod list_numbering;
 pub mod list_syntax;
 mod math_source;
 pub mod note_links;
+pub use note_links::LinkTarget;
 mod parse_options;
 pub use parse_options::ParseOptions;
 mod search_text;

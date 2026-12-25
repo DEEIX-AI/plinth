@@ -55,9 +55,10 @@ fn tables_are_edited_cell_by_cell() {
 
 #[test]
 fn table_hover_controls_insert_align_sort_move_and_delete() {
+    use crate::app::hits::MarkdownHit;
     use crate::app::input::context_menu::{MenuCommand, MenuTarget, TableMenuKind};
     use crate::app::preview::markdown::TableHover;
-    use crate::app::preview::markdown::laid::TABLE;
+    use plinth_richtext::overlay::{ControlHandle, TableControl};
     use winit::keyboard::{Key, ModifiersState, NamedKey};
 
     let (mut app, dir) = live_doc(
@@ -79,7 +80,15 @@ fn table_hover_controls_insert_align_sort_move_and_delete() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, u)| u.starts_with(&format!("{TABLE}insert-col:")))
+        .find(|(_, h)| {
+            matches!(
+                h,
+                MarkdownHit::Control(ControlHandle::Table {
+                    action: TableControl::InsertColumn(_),
+                    ..
+                })
+            )
+        })
         .map(|(r, _)| *r)
         .expect("insert-col + button");
     super::click(&mut app, (plus.x + plus.w / 2.0, plus.y + plus.h / 2.0));
@@ -99,7 +108,15 @@ fn table_hover_controls_insert_align_sort_move_and_delete() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, u)| u.starts_with(&format!("{TABLE}insert-row:")))
+        .find(|(_, h)| {
+            matches!(
+                h,
+                MarkdownHit::Control(ControlHandle::Table {
+                    action: TableControl::InsertRow(_),
+                    ..
+                })
+            )
+        })
         .map(|(r, _)| *r)
         .expect("insert-row + button");
     super::click(&mut app, (plus.x + plus.w / 2.0, plus.y + plus.h / 2.0));
@@ -118,7 +135,15 @@ fn table_hover_controls_insert_align_sort_move_and_delete() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, u)| u.starts_with(&format!("{TABLE}menu-col:")))
+        .find(|(_, h)| {
+            matches!(
+                h,
+                MarkdownHit::Control(ControlHandle::Table {
+                    action: TableControl::Column(_),
+                    ..
+                })
+            )
+        })
         .map(|(r, _)| *r)
         .expect("column pill");
     super::click(
@@ -158,7 +183,15 @@ fn table_hover_controls_insert_align_sort_move_and_delete() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, u)| u.starts_with(&format!("{TABLE}menu-table:")))
+        .find(|(_, h)| {
+            matches!(
+                h,
+                MarkdownHit::Control(ControlHandle::Table {
+                    action: TableControl::Menu,
+                    ..
+                })
+            )
+        })
         .map(|(r, _)| *r)
         .expect("corner menu button");
     super::click(

@@ -16,7 +16,7 @@ fn first_task(app: &App) -> (f32, f32) {
         app.hits
             .markdown_links
             .iter()
-            .find(|(_, url)| url.starts_with(crate::app::preview::markdown::laid::TASK))
+            .find(|(_, hit)| matches!(hit, crate::app::hits::MarkdownHit::Task(_)))
             .unwrap()
             .0,
     )

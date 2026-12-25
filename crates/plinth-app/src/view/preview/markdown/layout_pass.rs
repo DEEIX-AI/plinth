@@ -218,7 +218,7 @@ pub(super) fn resolve_layout(
     let mut near = compute_near(app, area, pad, live.as_ref(), block_selected);
     let old_toggle = prepare_toggle_anchor(
         app.preview.markdown.session.layout.as_ref(),
-        toggled.as_deref(),
+        toggled,
         &mut near,
         area.h,
     );
@@ -369,8 +369,7 @@ pub(super) fn resolve_layout(
                 let mut kept = same.map(Laid::clone_blocks);
                 // 有图片刚读好时，用到它的块大小变了，需要重排；折叠块开合时，它所在的块需要
                 // 重排；其余块沿用上次的结果。
-                let mut reuse =
-                    reuse_unchanged_blocks(old.as_ref(), key, &loaded, toggled.as_deref());
+                let mut reuse = reuse_unchanged_blocks(old.as_ref(), key, &loaded, toggled);
                 let deadline = app.preview.markdown.catch_up_deadline();
                 // 视口上方的块高度变化后，视口内的块可能与排版前估计的不同：仍有未排的块时再排一轮。
                 if has_base_embeds && base_resolver.is_none() {
@@ -433,8 +432,7 @@ pub(super) fn resolve_layout(
         laid.set_viewport((area.x + pad_x) - left, (area.right() - pad_x) - left);
     });
     app.preview.markdown.height = compute_height_with_overscroll(app, &laid, area.h, pad);
-    if app.maybe_anchor_collapsed_diagram_scroll(&laid, toggled.as_deref(), old_toggle, prev_scroll)
-    {
+    if app.maybe_anchor_collapsed_diagram_scroll(&laid, toggled, old_toggle, prev_scroll) {
         (still, before) = (None, None);
     }
     LayoutOutcome {
@@ -633,12 +631,12 @@ fn build_frame_match<'a>(
 
 fn prepare_toggle_anchor(
     old: Option<&Laid>,
-    toggled: Option<&str>,
+    toggled: Option<u64>,
     near: &mut Near,
     area_h: f32,
 ) -> Option<(f32, f32)> {
-    let (old, url) = old.zip(toggled)?;
-    let (block_idx, old_y, old_h) = old.link_box(url)?;
+    let (old, id) = old.zip(toggled)?;
+    let (block_idx, old_y, old_h) = old.details_box(id)?;
     near.rows.0 = near.rows.0.min(old.top(block_idx) - area_h);
     Some((old_y, old_h))
 }
@@ -672,13 +670,13 @@ fn reuse_unchanged_blocks(
     old: Option<&Laid>,
     key: Key,
     loaded: &[PathBuf],
-    toggled: Option<&str>,
+    toggled: Option<u64>,
 ) -> Option<Vec<(u64, std::sync::Arc<plinth_typeset::LaidBlock>)>> {
     old.filter(|l| l.key == key).map(|l| {
         l.fresh()
             .into_iter()
             .filter(|(_, block)| {
-                !block.uses_any(loaded) && toggled.is_none_or(|url| !block.links_to(url))
+                !block.uses_any(loaded) && toggled.is_none_or(|id| !block.has_details(id))
             })
             .collect()
     })

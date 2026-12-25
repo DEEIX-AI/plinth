@@ -175,14 +175,16 @@ impl App {
         };
         if input == PropertyInput::Value && cmd_held {
             if let Some(target) = properties::wikilink_target(&field.input) {
-                self.open_markdown_link_target(&format!(
-                    "{}{target}",
-                    plinth_preview::note_links::WIKI_TARGET
+                self.open_markdown_link_target(&plinth_preview::note_links::LinkTarget::Wiki(
+                    target.to_owned(),
                 ));
                 return;
             }
-            if kind == Kind::Url {
-                self.open_markdown_link_target(&field.input);
+            if kind == Kind::Url
+                && let Some(target) =
+                    plinth_preview::note_links::LinkTarget::parse_markdown(&field.input)
+            {
+                self.open_markdown_link_target(&target);
                 return;
             }
         }

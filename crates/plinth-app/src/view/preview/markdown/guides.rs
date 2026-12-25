@@ -264,7 +264,8 @@ impl BoxGuide {
             | Item::RemoteImage { rect, .. }
             | Item::Check { rect, .. }
             | Item::Spot { rect, .. }
-            | Item::Link { rect, .. } => {
+            | Item::Link { rect, .. }
+            | Item::Action { rect, .. } => {
                 let rect = screen(rect).intersect(clip);
                 if rect.contains(self.point.0, self.point.1) {
                     self.object = Some(rect);
