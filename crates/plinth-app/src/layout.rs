@@ -43,6 +43,16 @@ pub struct Layout {
     pub sidebar_header: Rect,
     /// 侧栏中的文件树区域，位于项目名所在行之下；文件视图里不含底部的大纲。
     pub tree: Rect,
+    /// 窗口右侧边栏卡片，从顶部通到底部；隐藏时位于窗口右侧之外（`x >= width`）。
+    pub right_sidebar: Rect,
+    /// 右侧边栏顶栏（面板切换与关闭按钮），位于 `TOP_BAR_END` 之下。
+    pub right_sidebar_header: Rect,
+    /// 右侧边栏内容区，交由当前激活的面板自由排版（列表或消息流+输入框）。
+    pub right_sidebar_body: Rect,
+    /// 编辑区与右侧边栏之间可拖动的分隔条。
+    pub right_splitter: Rect,
+    /// 顶栏右上角的右侧边栏开关按钮。
+    pub right_sidebar_button: Rect,
     /// Markdown in-document outline card or docked list bounds (empty when collapsed to ticks or hidden).
     pub outline: Rect,
     /// Collapsed Markdown outline tick rail / left-edge hover trigger bounds.
@@ -117,6 +127,10 @@ pub struct LayoutInputs {
     pub panel_width: f32,
     /// 侧栏露出的比例，0 为隐藏，1 为完全展开，动画中介于两者之间。
     pub shown: f32,
+    /// 右侧边栏完全展开时的宽度。
+    pub right_panel_width: f32,
+    /// 右侧边栏露出的比例，0 为隐藏，1 为完全展开，动画中介于两者之间。
+    pub right_shown: f32,
     /// 查找条的行数，0 为关闭，1 为只有查找，2 为查找加替换。
     pub search_rows: usize,
     /// 快速打开面板的结果列表高度，0 为关闭。
@@ -135,6 +149,8 @@ impl Layout {
             height,
             panel_width,
             shown,
+            right_panel_width,
+            right_shown,
             search_rows,
             picker_list_height,
             gutter_width,
@@ -163,8 +179,36 @@ impl Layout {
         let splitter_w = if shown >= 1.0 { 4.0 } else { 0.0 };
         let splitter = Rect::new(visible_w - 2.0, 0.0, splitter_w, height);
 
+        let right_room = (width - visible_w - 320.0).max(0.0);
+        let right_full_w = right_panel_width
+            .clamp(MIN_RIGHT_PANEL_WIDTH, MAX_RIGHT_PANEL_WIDTH)
+            .min(right_room.max(MIN_RIGHT_PANEL_WIDTH))
+            .round();
+        let right_visible_w = (right_full_w * right_shown.clamp(0.0, 1.0))
+            .round()
+            .min(right_room);
+        let right_x = width - right_visible_w;
+        let right_sidebar = Rect::new(right_x, 0.0, right_full_w, height);
+        let right_sidebar_header = Rect::new(
+            right_sidebar.x,
+            TOP_BAR_END,
+            right_sidebar.w,
+            SIDEBAR_HEADER,
+        );
+        let right_sidebar_body = Rect::new(
+            right_sidebar.x,
+            right_sidebar_header.bottom(),
+            right_sidebar.w,
+            (height - right_sidebar_header.bottom()).max(0.0),
+        );
+        let right_splitter = if right_shown >= 1.0 && right_visible_w > 0.0 {
+            Rect::new(right_x - 2.0, 0.0, 4.0, height)
+        } else {
+            Rect::default()
+        };
+
         let main_x = visible_w;
-        let main_w = (width - main_x).max(0.0);
+        let main_w = (width - main_x - right_visible_w).max(0.0);
         let status = Rect::new(main_x, height - status_height, main_w, status_height);
         let body_h = status.y.max(0.0);
         let top_bar = Rect::new(main_x, m, main_w, TOP_BAR);
@@ -224,6 +268,11 @@ impl Layout {
             sidebar,
             sidebar_header,
             tree,
+            right_sidebar,
+            right_sidebar_header,
+            right_sidebar_body,
+            right_splitter,
+            right_sidebar_button: Rect::default(),
             outline: Rect::default(),
             outline_rail: Rect::default(),
             card: Rect::default(),
@@ -518,6 +567,8 @@ pub enum Scrollbar {
     Picker,
     /// 文件视图底部大纲符号列表的竖直滚动条。
     Outline,
+    /// 右侧边栏内容区的竖直滚动条。
+    RightSidebar,
     /// 终端面板的竖直滚动条（回滚缓冲）。
     Terminal,
     /// Markdown 预览的竖直滚动条。

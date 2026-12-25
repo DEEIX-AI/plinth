@@ -199,7 +199,11 @@ impl App {
         if bar.w <= 0.0 || bar.h <= 0.0 {
             return false;
         }
-        let right_anchor = if self.layout.controls.w > 0.0 && self.layout.controls.x < bar.right() {
+        let right_anchor = if self.layout.right_sidebar_button.w > 0.0
+            && self.layout.right_sidebar_button.x < bar.right()
+        {
+            self.layout.right_sidebar_button.x - TAB_GAP
+        } else if self.layout.controls.w > 0.0 && self.layout.controls.x < bar.right() {
             self.layout.controls.x - TAB_GAP
         } else {
             bar.right() - 8.0
@@ -212,7 +216,7 @@ impl App {
             // 标签不会随终端按钮左移。保护 + 左侧的标签，避免将关闭按钮挤出可见区。
             hot_left = hot_left.max(self.tabs.new_tab.x);
         }
-        let hot_right = (right_anchor + 16.0).min(self.layout.window.right());
+        let hot_right = (bar.right() + 16.0).min(self.layout.window.right());
         let (mx, my) = self.pointer.mouse;
         let in_top_right = self.pointer.cursor_inside
             && mx >= hot_left.max(bar.x)

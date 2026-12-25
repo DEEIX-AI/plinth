@@ -314,6 +314,8 @@ impl App {
         self.clear_parent_tree();
         self.panels.sidebar.visible = false;
         self.panels.sidebar.view = SidebarView::Files;
+        self.panels.right_sidebar.visible = false;
+        self.panels.right_sidebar.peek = false;
     }
 
     /// 独立文档窗口被用作普通窗口时，恢复工作区的布局偏好。
@@ -461,6 +463,9 @@ impl App {
             self.panels.sidebar.visible = false;
             self.panels.sidebar.view = SidebarView::Files;
             self.panels.sidebar.motion = None;
+            self.panels.right_sidebar.visible = false;
+            self.panels.right_sidebar.peek = false;
+            self.panels.right_sidebar.motion = None;
             return;
         }
         let session = self
@@ -474,6 +479,13 @@ impl App {
         if session.is_some_and(|session| session.sidebar_hidden) {
             self.panels.sidebar.visible = false;
             self.panels.sidebar.motion = None;
+        }
+        if !self.is_start_home() && session.is_some_and(|session| session.right_sidebar_open) {
+            self.panels.right_sidebar.visible = true;
+            self.panels.right_sidebar.motion = None;
+        } else {
+            self.panels.right_sidebar.visible = false;
+            self.panels.right_sidebar.motion = None;
         }
         if self.editor.workspace.is_none()
             && !self.is_start_home()

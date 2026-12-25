@@ -189,6 +189,7 @@ impl App {
                 name_input: None,
                 global: GlobalSearch::default(),
                 outline: OutlineState::default(),
+                right_sidebar: workspace::right_sidebar::RightSidebar::default(),
             },
             scroll: crate::app::scroll::ScrollState {
                 bars: Scrollbars::default(),

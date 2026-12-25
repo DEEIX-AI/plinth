@@ -33,6 +33,7 @@ pub(crate) mod panes;
 pub(crate) mod picker;
 pub(super) mod recent;
 pub(crate) mod relocate;
+pub(crate) mod right_sidebar;
 pub(crate) mod scan;
 pub(super) mod session;
 pub(super) mod tab_drag;
@@ -277,6 +278,8 @@ pub(crate) struct Panels {
     pub global: GlobalSearch,
     /// 文件视图底部大纲的状态。
     pub outline: OutlineState,
+    /// 窗口级右侧边栏的状态。
+    pub right_sidebar: workspace::right_sidebar::RightSidebar,
 }
 
 impl App {

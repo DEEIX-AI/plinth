@@ -43,6 +43,7 @@ pub(in crate::app) enum EditorDrag {
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::app) enum DividerDrag {
     Splitter { start_x: f32, start_width: f32 },
+    RightSplitter { start_x: f32, start_width: f32 },
     Terminal { start: f32, size: f32 },
     Split { start_x: f32, start_left: f32 },
     Pane { index: usize },

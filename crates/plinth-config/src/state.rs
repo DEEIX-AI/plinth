@@ -112,6 +112,10 @@ pub struct State {
     pub draft_sidebar_open: Option<bool>,
     /// 侧栏宽度（逻辑像素）；`None` 表示没有调整过。所有视图、窗口和仓库共用，下次启动沿用。
     pub panel_width: Option<f32>,
+    /// 右侧边栏宽度（逻辑像素）；`None` 表示使用默认宽度。所有窗口共用，下次启动沿用。
+    pub right_panel_width: Option<f32>,
+    /// 右侧边栏上次选中的面板 ID（如 `"info"`）；`None` 表示默认面板。
+    pub right_sidebar_panel: Option<String>,
     /// 各类能预览的文件打开时的显示方式：键为种类（`markdown`、`svg`、`table`、`json`），值为
     /// `"split"`（分栏）或 `"preview"`（只看预览），没有记录的种类显示源代码。记录用户最近一次
     /// 在标签栏右端为该类文件选择的方式，下次启动沿用。
@@ -207,6 +211,8 @@ pub struct Session {
     pub text_scrolls: Vec<(PathBuf, (f64, f32))>,
     /// 侧栏是否收起；没有记录过的目录为 `false`，打开时显示文件树。
     pub sidebar_hidden: bool,
+    /// 右侧边栏是否展开；默认为 `false`（收起）。
+    pub right_sidebar_open: bool,
     /// 是否启用文件树与文件夹卡片的手动排序。
     pub manual_sort: bool,
     /// 各目录的手动排序条目名列表（仅保存在系统应用数据目录，不污染工作区）。
@@ -531,6 +537,8 @@ impl State {
                 readonly_all: s.get("readOnlyAll").and_then(Json::as_bool) == Some(true),
                 name: s.get("name").and_then(Json::as_str).map(str::to_owned),
                 sidebar_hidden: (s.get("sidebarHidden").and_then(Json::as_bool)).unwrap_or(false),
+                right_sidebar_open: (s.get("rightSidebarOpen").and_then(Json::as_bool))
+                    .unwrap_or(false),
                 manual_sort: s.get("manualSort").and_then(Json::as_bool) == Some(true),
                 manual_orders,
                 pinned_notes,
@@ -709,6 +717,16 @@ impl State {
             .and_then(Json::as_number)
             .map(|width| width as f32)
             .filter(|width| width.is_finite() && *width > 0.0);
+        state.right_panel_width = root
+            .get("rightPanelWidth")
+            .and_then(Json::as_number)
+            .map(|width| width as f32)
+            .filter(|width| width.is_finite() && *width > 0.0);
+        state.right_sidebar_panel = root
+            .get("rightSidebarPanel")
+            .and_then(Json::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         state.window = root
             .get("window")
             .and_then(Json::as_object)
@@ -974,6 +992,16 @@ impl State {
         if let Some(width) = self.panel_width {
             fields.push(("panelWidth", Json::Number(f64::from(width))));
         }
+        if let Some(width) = self.right_panel_width {
+            fields.push(("rightPanelWidth", Json::Number(f64::from(width))));
+        }
+        if let Some(panel) = self
+            .right_sidebar_panel
+            .as_deref()
+            .filter(|s| !s.is_empty())
+        {
+            fields.push(("rightSidebarPanel", Json::String(panel.to_owned())));
+        }
         if self.quick_search_preview {
             fields.push(("quickSearchPreview", Json::Bool(true)));
         }
@@ -1100,6 +1128,10 @@ impl State {
             // 展开是默认状态，不写。
             if session.sidebar_hidden {
                 items.push(("sidebarHidden", Json::Bool(true)));
+            }
+            // 收起是默认状态，不写。
+            if session.right_sidebar_open {
+                items.push(("rightSidebarOpen", Json::Bool(true)));
             }
             if session.manual_sort {
                 items.push(("manualSort", Json::Bool(true)));

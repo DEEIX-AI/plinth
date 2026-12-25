@@ -81,6 +81,7 @@ fn sample() -> State {
                 encodings: vec![(PathBuf::from("/a/项目/main.rs"), "GB18030".into())],
                 text_scrolls: Vec::new(),
                 sidebar_hidden: true,
+                right_sidebar_open: true,
                 manual_sort: true,
                 manual_orders: vec![(
                     PathBuf::from("/a/项目"),
@@ -132,6 +133,7 @@ fn sample() -> State {
                 text_scrolls: Vec::new(),
                 readonly_all: false,
                 sidebar_hidden: false,
+                right_sidebar_open: false,
                 manual_sort: false,
                 manual_orders: Vec::new(),
                 pinned_notes: Vec::new(),
@@ -161,6 +163,8 @@ fn sample() -> State {
         draft_sidebar_open: Some(false),
         stay_outside_applications: true,
         panel_width: Some(360.0),
+        right_panel_width: Some(312.0),
+        right_sidebar_panel: Some("info".into()),
         quick_search_preview: true,
         preview_modes: [
             ("markdown".into(), "preview".into()),
@@ -290,6 +294,44 @@ fn recorded_workspace_for_picks_deepest_existing_workspace() {
     assert_eq!(state.recorded_workspace_for(&parent_ws), None);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn right_sidebar_state_round_trips_and_ignores_invalid_values() {
+    let text = r#"{
+        "rightPanelWidth": -10,
+        "rightSidebarPanel": "",
+        "sessions": [
+            {"folder": "/a", "files": [], "rightSidebarOpen": true},
+            {"folder": "/b", "files": [], "rightSidebarOpen": "yes"}
+        ]
+    }"#;
+    let state = State::parse(text);
+    assert_eq!(state.right_panel_width, None);
+    assert_eq!(state.right_sidebar_panel, None);
+    assert!(
+        state
+            .session_for(Path::new("/a"))
+            .unwrap()
+            .right_sidebar_open
+    );
+    assert!(
+        !state
+            .session_for(Path::new("/b"))
+            .unwrap()
+            .right_sidebar_open
+    );
+
+    let zero = State::parse(r#"{"rightPanelWidth": 0}"#);
+    assert_eq!(zero.right_panel_width, None);
+    let valid = State::parse(r#"{"rightPanelWidth": 288, "rightSidebarPanel": "info"}"#);
+    assert_eq!(valid.right_panel_width, Some(288.0));
+    assert_eq!(valid.right_sidebar_panel.as_deref(), Some("info"));
+    let json = valid.to_json();
+    assert!(json.contains("\"rightPanelWidth\": 288"));
+    assert!(json.contains("\"rightSidebarPanel\": \"info\""));
+    assert!(!State::default().to_json().contains("rightPanelWidth"));
+    assert!(!State::default().to_json().contains("rightSidebarPanel"));
 }
 
 #[test]

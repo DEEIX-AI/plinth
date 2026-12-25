@@ -126,6 +126,8 @@ pub struct Hits {
     pub(crate) tabs: Vec<TabHit>,
     /// 绘制时记下的可点击位置。
     pub(crate) outline: plinth_cpui::HitMap<OutlineTarget>,
+    /// 右侧边栏（面板标签、关闭按钮与当前面板内操作）的声明式命中表。
+    pub(crate) right_sidebar: plinth_cpui::HitMap<workspace::right_sidebar::RightSidebarHit>,
     /// 标签栏上各个按钮的位置，绘制时记下。
     pub(crate) terminal: plinth_cpui::HitMap<crate::app::terminal::HeaderHit>,
     /// 右上角提示条卡片与按钮的声明式命中表。
@@ -262,6 +264,7 @@ impl Hits {
             picker_parts,
             tabs,
             outline,
+            right_sidebar,
             terminal,
             notice,
             markdown_version,
@@ -311,6 +314,7 @@ impl Hits {
         picker_parts.clear();
         tabs.clear();
         outline.clear();
+        right_sidebar.clear();
         terminal.clear();
         notice.clear();
         *markdown_version = None;

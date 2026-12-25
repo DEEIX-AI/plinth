@@ -68,6 +68,7 @@ use overlays::{
     draw_search,
 };
 use status::draw_status;
+use workspace::right_sidebar::{draw_right_sidebar, draw_right_sidebar_button};
 use workspace::sidebar::{
     draw_app_menu_button, draw_sidebar, draw_sidebar_button, draw_tree_overflow,
     draw_tree_overflow_closing, tree_overflow,
@@ -361,6 +362,13 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             draw_sidebar(app, frame);
         }
     }
+    if layout.right_sidebar.x < layout.window.right() && !app.panels.right_sidebar.peek {
+        if sidebar_backdrop_translucent(app) {
+            frame.with_translucent(|frame| draw_right_sidebar(app, frame));
+        } else {
+            draw_right_sidebar(app, frame);
+        }
+    }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
     if app.hits.tree_tool_count() == 0
         && app
@@ -418,6 +426,26 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             );
             draw_app_menu_button(app, frame);
             draw_sidebar_button(app, frame);
+        }
+    }
+    if app.panels.right_sidebar.peek
+        && !app.right_sidebar_open()
+        && app.layout.right_sidebar.x < app.layout.window.right()
+    {
+        let s = app.layout.right_sidebar;
+        if app.writing_workspace() {
+            draw_writing_peek_surface(app, frame, s);
+            frame.within(s, |frame| {
+                draw_right_sidebar(app, frame);
+            });
+            draw_writing_peek_border(app, frame, s);
+        } else {
+            let covered = frame.covered(s, 0.0);
+            frame.shadow(s, 0.0, 16.0, 0.0, app.palette.shadow, Some(covered));
+            frame.rect(s, app.palette.sidebar_bg);
+            draw_right_sidebar(app, frame);
+            frame.rect(Rect::new(s.x, s.y, 1.0, s.h), app.palette.chrome_border());
+            draw_right_sidebar_button(app, frame);
         }
     }
     draw_file_drop(app, frame);
@@ -664,6 +692,11 @@ fn draw_top_chrome_buttons(app: &App, frame: &mut Frame<'_>) {
         } else {
             draw_sidebar_button(app, frame);
         }
+    }
+    if focus_dim && !app.right_sidebar_open() {
+        frame.with_opacity(0.18, |frame| draw_right_sidebar_button(app, frame));
+    } else {
+        draw_right_sidebar_button(app, frame);
     }
 }
 

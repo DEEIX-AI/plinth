@@ -97,6 +97,34 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 };
                 (app.layout.sidebar_button, label.to_owned())
             }
+            Hover::Chrome(ChromeHover::RightSidebarButton) => {
+                let label = if app.right_sidebar_open() || app.panels.right_sidebar.peek {
+                    t!("workspace-tip-right-sidebar-hide")
+                } else {
+                    t!("workspace-tip-right-sidebar-show")
+                };
+                (app.layout.right_sidebar_button, label.to_owned())
+            }
+            Hover::Sidebar(SidebarHover::RightSidebar(hit)) => {
+                let Some(rect) = app.hits.right_sidebar.rect_of(&hit) else {
+                    return;
+                };
+                let label = match hit {
+                    crate::app::workspace::right_sidebar::RightSidebarHit::Tab(panel) => {
+                        panel.label().to_owned()
+                    }
+                    crate::app::workspace::right_sidebar::RightSidebarHit::Close => {
+                        t!("workspace-tip-right-sidebar-hide").to_owned()
+                    }
+                    crate::app::workspace::right_sidebar::RightSidebarHit::CopyPath => {
+                        t!("cmd-copy-path").to_owned()
+                    }
+                    crate::app::workspace::right_sidebar::RightSidebarHit::RevealFile => {
+                        t!("common-reveal-in-finder").to_owned()
+                    }
+                };
+                (rect, label)
+            }
             Hover::Chrome(ChromeHover::WorkspaceHistory(step)) => (
                 app.hits
                     .top_bar

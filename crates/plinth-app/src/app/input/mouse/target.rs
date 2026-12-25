@@ -155,6 +155,25 @@ impl App {
         {
             return self.peek_sidebar_target_at(x, y);
         }
+        if self.right_sidebar_button_shown() && l.right_sidebar_button.contains(x, y) {
+            return Target::RightSidebarButton;
+        }
+        if self.panels.right_sidebar.peek
+            && !self.right_sidebar_open()
+            && l.right_sidebar.x < l.window.right()
+            && l.right_sidebar.contains(x, y)
+        {
+            if let Some((bar, grab)) = self
+                .scrollbar_at(x, y)
+                .filter(|(b, _)| *b == Scrollbar::RightSidebar)
+            {
+                return Target::Scrollbar(bar, grab);
+            }
+            if let Some(&hit) = self.hits.right_sidebar.at(x, y) {
+                return Target::RightSidebar(hit);
+            }
+            return Target::Blocked;
+        }
         if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::More) {
             return Target::TreeMore;
         }
@@ -191,6 +210,24 @@ impl App {
         let over_any = over_row || over_result_row;
         if self.panels.sidebar.visible && !over_any && l.splitter.contains(x, y) {
             return Target::Splitter;
+        }
+        if self.panels.right_sidebar.visible && l.right_splitter.contains(x, y) {
+            return Target::RightSplitter;
+        }
+        if self.right_sidebar_present() && l.right_sidebar.contains(x, y) {
+            if let Some((bar, grab)) = self
+                .scrollbar_at(x, y)
+                .filter(|(b, _)| *b == Scrollbar::RightSidebar)
+            {
+                return Target::Scrollbar(bar, grab);
+            }
+            if let Some(&hit) = self.hits.right_sidebar.at(x, y) {
+                return Target::RightSidebar(hit);
+            }
+            if y < TOP_BAR_END && self.window.controls {
+                return Target::TitleBar;
+            }
+            return Target::Blocked;
         }
         if let Some(&crate::app::hits::SidebarHeaderHit::Tool(tool)) =
             self.hits.sidebar_header.at(x, y)
@@ -690,10 +727,13 @@ pub(super) enum Target {
     Prompt,
     Search,
     Splitter,
+    RightSplitter,
+    RightSidebar(crate::app::workspace::right_sidebar::RightSidebarHit),
     TreeTool(crate::layout::TreeTool),
     ProjectName,
     AppMenuButton,
     SidebarButton,
+    RightSidebarButton,
     WorkspaceHistory(crate::app::HistoryStep),
     Json(crate::app::preview::json::Target),
     Base(crate::app::preview::base::Target),

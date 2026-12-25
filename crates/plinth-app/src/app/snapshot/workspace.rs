@@ -16,6 +16,7 @@ pub(super) mod outline;
 mod panes;
 pub(super) mod picker;
 pub(super) mod recent;
+mod right_sidebar;
 mod safety;
 mod save_races;
 pub(super) mod search;

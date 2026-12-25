@@ -28,6 +28,7 @@ pub enum ChromeHover {
     ResizeEdge(winit::window::ResizeDirection),
     AppMenuButton,
     SidebarButton,
+    RightSidebarButton,
     WorkspaceHistory(HistoryStep),
     Tab(usize, bool),
     NewTab,
@@ -53,6 +54,7 @@ pub enum SidebarHover {
     CloudBadge(usize),
     NotebookNav(workspace::notebook::SidebarTarget),
     Outline(OutlineTarget),
+    RightSidebar(workspace::right_sidebar::RightSidebarHit),
     Panel(PanelButton),
     Result(usize),
     RowAction(usize, RowAction),
@@ -69,6 +71,7 @@ pub enum EditorHover {
     LongLine(usize),
     Scrollbar(Scrollbar),
     Splitter,
+    RightSplitter,
     TerminalDivider,
     SplitDivider,
     PaneDivider(usize),
@@ -127,6 +130,7 @@ impl ChromeHover {
             self,
             Self::AppMenuButton
                 | Self::SidebarButton
+                | Self::RightSidebarButton
                 | Self::WorkspaceHistory(_)
                 | Self::TabList
                 | Self::NewTab
@@ -161,6 +165,7 @@ impl SidebarHover {
                         | workspace::notebook::SidebarTarget::Settings
                 )
                 | Self::Outline(OutlineTarget::Pin)
+                | Self::RightSidebar(_)
                 | Self::Panel(
                     PanelButton::Tool(_)
                         | PanelButton::Details
