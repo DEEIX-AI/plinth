@@ -283,7 +283,7 @@ pub(super) fn settle_markdown(app: &mut App, max_passes: usize) {
         area: [u32; 4],
         offset: u32,
         content: u32,
-        tops: Option<(usize, Option<u32>)>,
+        tops: Option<Vec<u32>>,
         images_rev: u64,
         cursor: Option<(u32, u32)>,
     }
@@ -304,7 +304,7 @@ pub(super) fn settle_markdown(app: &mut App, max_passes: usize) {
                 .session
                 .layout
                 .as_ref()
-                .map(|l| (l.tops().len(), l.tops().last().copied().map(f32::to_bits))),
+                .map(|l| l.tops().iter().copied().map(f32::to_bits).collect()),
             images_rev: md.images.paint_rev(),
             cursor: app.ime.cursor.map(|r| (r.x.to_bits(), r.y.to_bits())),
         }

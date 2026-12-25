@@ -271,14 +271,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                 app.close_settings_subpage();
             }
             assert_eq!(examples.len(), count);
-            let run_examples: Vec<_> = if save || !dark {
-                examples
-            } else {
-                // Dark theme drawing is sampled on every page when not exporting snapshots;
-                // setting `PLINTH_SNAPSHOT_DIR` runs the full light + dark matrix.
-                examples.into_iter().take(1).collect()
-            };
-            for setting in run_examples {
+            for setting in examples {
                 show(&mut app, setting);
                 let at = match setting {
                     Setting::MarkdownAutoPair => 1800,
