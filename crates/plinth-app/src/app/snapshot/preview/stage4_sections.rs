@@ -759,3 +759,84 @@ fn collapsible_headings_keep_drag_handle_unshifted_at_narrow_width_and_reveal_on
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn heading_fold_split_borrow_paths_handle_reveal_caret_selection_and_anchor() {
+    let source = concat!(
+        "# Root\n\n",
+        "Intro\n\n",
+        "## Section\n\n",
+        "Hidden body paragraph\n\n",
+        "### Nested Target\n\n",
+        "Nested body\n",
+    );
+    let (mut app, dir) = live_doc("heading-fold-split-borrow", source);
+    settle(&mut app);
+
+    let doc = app.editor.active().unwrap();
+    let doc_id = doc.id;
+    let rev = doc.revision;
+    let body_start = source.find("Hidden body paragraph").unwrap();
+    let body_end = body_start + "Hidden body paragraph".len();
+
+    // No headings folded yet: reveal_markdown_source returns false immediately.
+    assert!(!app.reveal_markdown_source(body_start));
+
+    // Place caret and overlapping block selection inside the section body, then fold ## Section.
+    let body_char = source[..body_start + 3].chars().count();
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(body_char);
+    app.preview.markdown.blocks.selection =
+        Some(crate::app::preview::markdown::block_ops::BlockSelection {
+            doc: doc_id,
+            revision: rev,
+            anchor: plinth_richtext::ByteOffset::range(body_start..body_end),
+            ranges: vec![plinth_richtext::ByteOffset::range(body_start..body_end)],
+        });
+    let section_block = app.preview.markdown.heading_fold_hits[1].block_index;
+    assert!(app.toggle_heading_fold_by_block(section_block));
+    settle(&mut app);
+
+    // Caret moved out of hidden body to heading end, and overlapping block selection cleared.
+    let heading_end_char = source[..source.find("Hidden body").unwrap()]
+        .trim_end()
+        .chars()
+        .count();
+    let caret_char = app.editor.active().unwrap().selection.head;
+    assert!(
+        caret_char <= heading_end_char + 1,
+        "caret={caret_char} heading_end={heading_end_char}"
+    );
+    assert!(app.preview.markdown.blocks.selection.is_none());
+
+    // reveal_markdown_source unfolds the collapsed section when target byte is hidden.
+    assert!(app.reveal_markdown_source(body_start));
+    settle(&mut app);
+    assert!(!app.reveal_markdown_source(body_start));
+
+    // Re-fold ## Section, then jump to ### Nested Target via pending anchor scroll.
+    assert!(app.toggle_heading_fold_by_block(section_block));
+    settle(&mut app);
+    assert!(
+        app.preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .is_block_hidden(section_block + 1)
+    );
+    app.preview.markdown.pending_anchor = Some((doc_id, "nested-target".to_owned()));
+    app.scroll_to_pending_anchor();
+    settle(&mut app);
+    assert!(
+        !app.preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .is_block_hidden(section_block + 1)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -170,80 +170,98 @@ impl App {
             return false;
         };
         let doc_id = doc.id;
-        let Some(parsed) = self.preview.markdown.parsed_for(doc_id).cloned() else {
-            return false;
+        let collapsed_now = {
+            let session = &mut self.preview.markdown.session;
+            let Some(parsed) = session
+                .parsed
+                .as_deref()
+                .filter(|_| session.doc_id == Some(doc_id))
+            else {
+                return false;
+            };
+            let Some(collapsed_now) = session.folds.toggle_block(doc_id, parsed, block_index)
+            else {
+                return false;
+            };
+            collapsed_now
         };
-        let Some(collapsed_now) =
-            self.preview
-                .markdown
-                .session
-                .folds
-                .toggle_block(doc_id, &parsed, block_index)
-        else {
-            return false;
-        };
-        self.after_heading_fold_changed(doc_id, &parsed, collapsed_now);
+        self.after_heading_fold_changed(doc_id, collapsed_now);
         true
     }
 
-    fn after_heading_fold_changed(
-        &mut self,
-        doc_id: DocumentId,
-        parsed: &Markdown,
-        collapsed_any: bool,
-    ) {
+    fn after_heading_fold_changed(&mut self, doc_id: DocumentId, collapsed_any: bool) {
         self.persist_doc_heading_folds(doc_id);
 
         if collapsed_any {
-            let hidden = self
-                .preview
-                .markdown
-                .session
-                .folds
-                .hidden_blocks(doc_id, parsed);
-            if !hidden.is_empty() {
-                if let Some(doc) = self.editor.active_mut()
-                    && doc.id == doc_id
-                    && let Some(rope) = doc.text().rope()
-                {
-                    let caret_byte = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
-                    if let Some((b_idx, _)) = parsed.ranges.iter().enumerate().find(|(i, r)| {
-                        hidden.get(*i).copied().unwrap_or(false) && r.contains(&caret_byte)
-                    }) {
-                        // Walk backwards to the visible heading owning this hidden block.
-                        let heading_end = (0..b_idx)
-                            .rev()
-                            .find(|&i| {
-                                !hidden.get(i).copied().unwrap_or(false)
-                                    && matches!(parsed.blocks.get(i), Some(Block::Heading(..)))
-                            })
-                            .and_then(|i| parsed.ranges.get(i))
-                            .map(|r| r.end)
-                            .unwrap_or(0);
-                        let pos = rope.byte_to_char(heading_end.min(rope.len_bytes()));
-                        doc.collapse_selections();
-                        doc.selection = Selection::point(pos);
-                    }
-                }
-                if self
-                    .preview
-                    .markdown
-                    .blocks
-                    .selection
-                    .as_ref()
-                    .is_some_and(|sel| {
-                        sel.doc == doc_id
-                            && sel.ranges.iter().any(|sr| {
-                                parsed.ranges.iter().enumerate().any(|(i, br)| {
-                                    hidden.get(i).copied().unwrap_or(false)
-                                        && sr.start.0 < br.end
-                                        && br.start < sr.end.0
+            let (caret_target_byte, clear_block_selection) = {
+                let session = &self.preview.markdown.session;
+                let Some(parsed) = session
+                    .parsed
+                    .as_deref()
+                    .filter(|_| session.doc_id == Some(doc_id))
+                else {
+                    self.preview.markdown.slide |= self.motion_on(plinth_config::Motion::Fold);
+                    self.focus = Focus::Editor;
+                    self.request_redraw();
+                    return;
+                };
+                let hidden = session.folds.hidden_blocks(doc_id, parsed);
+                if hidden.is_empty() {
+                    (None, false)
+                } else {
+                    let caret_target = self
+                        .editor
+                        .active()
+                        .filter(|doc| doc.id == doc_id)
+                        .and_then(|doc| {
+                            let rope = doc.text().rope()?;
+                            let caret_byte =
+                                rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
+                            let (b_idx, _) = parsed.ranges.iter().enumerate().find(|(i, r)| {
+                                hidden.get(*i).copied().unwrap_or(false) && r.contains(&caret_byte)
+                            })?;
+                            // Walk backwards to the visible heading owning this hidden block.
+                            let heading_end = (0..b_idx)
+                                .rev()
+                                .find(|&i| {
+                                    !hidden.get(i).copied().unwrap_or(false)
+                                        && matches!(parsed.blocks.get(i), Some(Block::Heading(..)))
                                 })
-                            })
-                    })
-                {
-                    self.preview.markdown.blocks.clear_selection();
+                                .and_then(|i| parsed.ranges.get(i))
+                                .map(|r| r.end)
+                                .unwrap_or(0);
+                            Some(heading_end)
+                        });
+                    let clear_sel =
+                        self.preview
+                            .markdown
+                            .blocks
+                            .selection
+                            .as_ref()
+                            .is_some_and(|sel| {
+                                sel.doc == doc_id
+                                    && sel.ranges.iter().any(|sr| {
+                                        parsed.ranges.iter().enumerate().any(|(i, br)| {
+                                            hidden.get(i).copied().unwrap_or(false)
+                                                && sr.start.0 < br.end
+                                                && br.start < sr.end.0
+                                        })
+                                    })
+                            });
+                    (caret_target, clear_sel)
                 }
+            };
+            if let Some(heading_end) = caret_target_byte
+                && let Some(doc) = self.editor.active_mut()
+                && doc.id == doc_id
+                && let Some(rope) = doc.text().rope()
+            {
+                let pos = rope.byte_to_char(heading_end.min(rope.len_bytes()));
+                doc.collapse_selections();
+                doc.selection = Selection::point(pos);
+            }
+            if clear_block_selection {
+                self.preview.markdown.blocks.clear_selection();
             }
         }
         self.preview.markdown.slide |= self.motion_on(plinth_config::Motion::Fold);
@@ -259,14 +277,30 @@ impl App {
         let Some(doc_id) = self.editor.active().map(|d| d.id) else {
             return false;
         };
-        let Some(parsed) = self.preview.markdown.parsed_for(doc_id).cloned() else {
+        if self
+            .preview
+            .markdown
+            .session
+            .folds
+            .keys_for(doc_id)
+            .is_none_or(std::collections::HashSet::is_empty)
+        {
             return false;
+        }
+        let unfolded = {
+            let session = &mut self.preview.markdown.session;
+            let Some(parsed) = session
+                .parsed
+                .as_deref()
+                .filter(|_| session.doc_id == Some(doc_id))
+            else {
+                return false;
+            };
+            session
+                .folds
+                .unfold_containing_byte(doc_id, parsed, ByteOffset(byte))
         };
-        if !self.preview.markdown.session.folds.unfold_containing_byte(
-            doc_id,
-            &parsed,
-            ByteOffset(byte),
-        ) {
+        if !unfolded {
             return false;
         }
         self.persist_doc_heading_folds(doc_id);
@@ -297,9 +331,6 @@ impl App {
             return false;
         };
         let caret_byte = ByteOffset(rope.char_to_byte(doc.selection.head.min(rope.len_chars())));
-        let Some(parsed) = self.preview.markdown.parsed_for(doc_id).cloned() else {
-            return false;
-        };
         let cmd = match command {
             FoldCommand::FoldAll => HeadingFoldCommand::FoldAll,
             FoldCommand::UnfoldAll => HeadingFoldCommand::UnfoldAll,
@@ -310,14 +341,19 @@ impl App {
             FoldCommand::FoldRecursively => HeadingFoldCommand::FoldRecursively,
             FoldCommand::UnfoldRecursively => HeadingFoldCommand::UnfoldRecursively,
         };
-        if let Some(collapsed_any) = self
-            .preview
-            .markdown
-            .session
-            .folds
-            .apply_command(doc_id, &parsed, caret_byte, cmd)
-        {
-            self.after_heading_fold_changed(doc_id, &parsed, collapsed_any);
+        let collapsed_any = {
+            let session = &mut self.preview.markdown.session;
+            let Some(parsed) = session
+                .parsed
+                .as_deref()
+                .filter(|_| session.doc_id == Some(doc_id))
+            else {
+                return false;
+            };
+            session.folds.apply_command(doc_id, parsed, caret_byte, cmd)
+        };
+        if let Some(collapsed_any) = collapsed_any {
+            self.after_heading_fold_changed(doc_id, collapsed_any);
         }
         true
     }
@@ -356,24 +392,30 @@ impl App {
         }
         let _ = before_source_len;
         self.parse_markdown_inline();
-        let Some(parsed) = self.preview.markdown.parsed_for(doc_id).cloned() else {
-            return;
-        };
         let typed_before: Vec<_> = before
             .iter()
             .map(|(r, f)| (ByteOffset::range(r.clone()), *f))
             .collect();
-        self.preview
-            .markdown
-            .session
-            .folds
-            .restore_order_after_move(
+        let restored = {
+            let session = &mut self.preview.markdown.session;
+            let Some(parsed) = session
+                .parsed
+                .as_deref()
+                .filter(|_| session.doc_id == Some(doc_id))
+            else {
+                return;
+            };
+            session.folds.restore_order_after_move(
                 doc_id,
-                &parsed,
+                parsed,
                 &typed_before,
                 ByteOffset::range(moved_src),
                 ByteOffset(moved_dst_start),
             );
-        self.persist_doc_heading_folds(doc_id);
+            true
+        };
+        if restored {
+            self.persist_doc_heading_folds(doc_id);
+        }
     }
 }
