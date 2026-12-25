@@ -84,8 +84,14 @@ export function requireReleaseCI({ repository, sha, version, draft = false, read
     }
   }
   // The macOS job can succeed without Rosetta. Only an executed test step
-  // provides Intel coverage, including when reading runs from older workflows.
-  const intel = jobs.find(job => job.name === "test (macOS)").steps?.find(
+  // provides Intel coverage, including when reading runs from older workflows
+  // where Rosetta ran inside `test (macOS)` instead of `test (macOS Intel)`.
+  const intelJobs = jobs.filter((job) => job.name === "test (macOS Intel)");
+  if (intelJobs.length > 1 || (intelJobs.length === 1 && (intelJobs[0].run_id !== run.id || intelJobs[0].head_sha !== sha || !passed(intelJobs[0])))) {
+    throw new Error(`Missing or unsuccessful CI job test (macOS Intel) for ${sha}: ${run.html_url}`);
+  }
+  const intelHost = intelJobs[0] ?? jobs.find(job => job.name === "test (macOS)");
+  const intel = intelHost.steps?.find(
     step => step.name === "Run Intel Mac platform tests with Rosetta");
   const coverage = intel && passed(intel) ? "passed" : intel?.conclusion === "skipped" ? "skipped" : "not recorded";
   return `Full CI passed for ${sha}: ${run.html_url}\n\nIntel Mac platform tests under Rosetta: ${coverage}.`;

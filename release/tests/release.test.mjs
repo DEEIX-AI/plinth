@@ -67,7 +67,15 @@ test("stable publication needs one successful full CI run on the same source SHA
     const step = { name: "Run Intel Mac platform tests with Rosetta", status: "completed", conclusion };
     const evidence = check([success], jobs.map(job => job.name === "test (macOS)" ? { ...job, steps: [step] } : job));
     assert.match(evidence, new RegExp("Intel Mac.*" + expected));
+    const intelJob = { name: "test (macOS Intel)", run_id: 42, head_sha: sha, status: "completed", conclusion: "success", steps: [step] };
+    const splitEvidence = check([success], [...jobs, intelJob]);
+    assert.match(splitEvidence, new RegExp("Intel Mac.*" + expected));
   }
+  const okIntel = { name: "test (macOS Intel)", run_id: 42, head_sha: sha, status: "completed", conclusion: "success" };
+  for (const change of [{ conclusion: "failure" }, { conclusion: "skipped" }, { status: "queued" }, { run_id: 41 }, { head_sha: "b".repeat(40) }]) {
+    assert.throws(() => check([success], [...jobs, { ...okIntel, ...change }]), /test \(macOS Intel\)/);
+  }
+  assert.throws(() => check([success], [...jobs, okIntel, okIntel]), /test \(macOS Intel\)/);
   for (const change of [
     { head_sha: "b".repeat(40) }, { event: "pull_request" }, { path: ".github/workflows/other.yml" },
     { head_repository: { full_name: "fork/source" } }, { repository: { full_name: "owner/public" } },

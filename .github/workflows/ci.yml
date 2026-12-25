@@ -334,33 +334,6 @@ jobs:
         if: runner.os == 'macOS'
         run: bash xtask/scripts/check-quick-look.sh
 
-      - name: Detect Rosetta
-        id: rosetta
-        if: runner.os == 'macOS' && runner.arch == 'ARM64'
-        run: |
-          if /usr/bin/arch -x86_64 /usr/bin/true; then
-            echo 'available=true' >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::Rosetta unavailable. Intel Mac platform tests were skipped."
-            echo 'Intel Mac platform tests skipped because Rosetta is unavailable.' >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: Run Intel Mac platform tests with Rosetta
-        if: steps.rosetta.outputs.available == 'true'
-        shell: bash
-        run: |
-          rustup target add x86_64-apple-darwin
-          log="$RUNNER_TEMP/intel-mac-tests.log"
-          cargo test --locked -p plinth-app --lib --target x86_64-apple-darwin macos:: -- --color never | tee "$log"
-          grep -E '^test result: ok\. [1-9][0-9]* passed' "$log" >> "$GITHUB_STEP_SUMMARY" || {
-            echo "::error::No passing Intel Mac platform tests found"
-            exit 1
-          }
-
-      - name: Test Intel Quick Look with Rosetta
-        if: steps.rosetta.outputs.available == 'true'
-        run: bash xtask/scripts/check-quick-look.sh x86_64
-
       - name: Install nextest
         uses: taiki-e/install-action@nextest
 
@@ -410,6 +383,56 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item target/debug/conpty.dll, target/debug/OpenConsole.exe
 
+  test-macos-intel:
+    name: test (macOS Intel)
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.platform == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-intel-v1
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
+
+      - name: Detect Rosetta
+        id: rosetta
+        if: runner.arch == 'ARM64'
+        run: |
+          if /usr/bin/arch -x86_64 /usr/bin/true; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Rosetta unavailable. Intel Mac platform tests were skipped."
+            echo 'Intel Mac platform tests skipped because Rosetta is unavailable.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Run Intel Mac platform tests with Rosetta
+        if: steps.rosetta.outputs.available == 'true'
+        shell: bash
+        run: |
+          rustup target add x86_64-apple-darwin
+          log="$RUNNER_TEMP/intel-mac-tests.log"
+          cargo test --locked -p plinth-app --lib --target x86_64-apple-darwin macos:: -- --color never | tee "$log"
+          grep -E '^test result: ok\. [1-9][0-9]* passed' "$log" >> "$GITHUB_STEP_SUMMARY" || {
+            echo "::error::No passing Intel Mac platform tests found"
+            exit 1
+          }
+
+      - name: Test Intel Quick Look with Rosetta
+        if: steps.rosetta.outputs.available == 'true'
+        run: bash xtask/scripts/check-quick-look.sh x86_64
+
   data-compat:
     name: Data compatibility
     needs: changes
@@ -443,7 +466,7 @@ jobs:
       always()
       && ((github.event.action != 'labeled' && github.event.action != 'unlabeled')
           || github.event.label.name == 'ci: full')
-    needs: [changes, lint, test, data-compat]
+    needs: [changes, lint, test, data-compat, test-macos-intel]
     runs-on: ubuntu-24.04
     steps:
       - name: All checks passed
