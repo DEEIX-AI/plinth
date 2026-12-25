@@ -41,113 +41,62 @@ fn maybe_expand_marker(
     }
 }
 
-fn code_visible_range(line: &str, range: Range<usize>) -> Range<usize> {
-    let raw = &line[range.clone()];
-    let ticks = raw.bytes().take_while(|&b| b == b'`').count();
-    if ticks == 0 || raw.len() < ticks * 2 || !raw[raw.len() - ticks..].bytes().all(|b| b == b'`') {
-        return range;
-    }
-    let mut start = range.start + ticks;
-    let mut end = range.end - ticks;
-    let inner = &line[start..end];
-    if inner.len() >= 2
-        && inner.starts_with(' ')
-        && inner.ends_with(' ')
-        && inner.bytes().any(|b| b != b' ')
-    {
-        start += 1;
-        end -= 1;
-    }
-    start..end
-}
-
-fn math_visible_range(line: &str, range: Range<usize>) -> Range<usize> {
-    let raw = &line[range.clone()];
-    let dollars = raw.bytes().take_while(|&b| b == b'$').count();
-    if dollars == 0
-        || raw.len() < dollars * 2
-        || !raw[raw.len() - dollars..].bytes().all(|b| b == b'$')
-    {
-        return range;
-    }
-    (range.start + dollars)..(range.end - dollars)
-}
-
 /// 若单行选区完整覆盖了行内样式（粗体、斜体、删除线、上下标、行内代码、行内公式、高亮、链接或图片）的
 /// 可见文字，则扩展选区包含其隐藏标记（未在 `revealed_at` 处显露时）。
+///
+/// 显示公式（`$$…$$`、`\[…\]`）属于非正文块级公式，不参与行内标记扩展。
 pub fn include_hidden_markers(
     line: &str,
     selection: Range<usize>,
     revealed_at: Option<usize>,
     options: ParseOptions,
 ) -> Range<usize> {
-    let mut result = selection.clone();
-    let mut stack: Vec<(Range<usize>, Option<Range<usize>>)> = Vec::new();
-    let mut code_ranges: Vec<Range<usize>> = Vec::new();
-    for (event, range) in super::source_events_with(line, options) {
-        match event {
-            Event::Start(tag)
-                if inline_format(tag.to_end()) || matches!(tag, Tag::Image { .. }) =>
-            {
-                stack.push((range, None));
-            }
-            Event::End(end) if inline_format(end) || end == TagEnd::Image => {
-                if let Some((syntax, Some(visible))) = stack.pop() {
-                    maybe_expand_marker(
-                        &mut result,
-                        &selection,
-                        revealed_at,
-                        syntax,
-                        visible.clone(),
-                    );
-                    extend_visible(&mut stack, visible);
-                }
-            }
-            Event::Text(_) => {
-                extend_visible(&mut stack, range);
-            }
-            Event::Code(_) => {
-                code_ranges.push(range.clone());
-                let visible = code_visible_range(line, range.clone());
-                maybe_expand_marker(&mut result, &selection, revealed_at, range, visible.clone());
-                extend_visible(&mut stack, visible);
-            }
-            Event::InlineMath(_) => {
-                code_ranges.push(range.clone());
-                let visible = math_visible_range(line, range.clone());
-                maybe_expand_marker(&mut result, &selection, revealed_at, range, visible.clone());
-                extend_visible(&mut stack, visible);
-            }
-            _ => {}
+    if selection.is_empty() {
+        return selection;
+    }
+    let syntax = super::syntax::inspect_inline_syntax(line, options);
+    let mut spans: Vec<(Range<usize>, Range<usize>)> = Vec::with_capacity(
+        syntax.marks.len() + syntax.links.len() + syntax.maths.len() + syntax.images.len(),
+    );
+    for mark in syntax.marks {
+        if !mark.visible.is_empty() {
+            spans.push((mark.open.start..mark.close.end, mark.visible));
         }
     }
-    let current = result.clone();
-    let inside = |at| code_ranges.iter().any(|r| r.contains(&at)) || super::mark::escaped(line, at);
-    for [open, close] in super::mark::pairs(line, inside) {
-        maybe_expand_marker(
-            &mut result,
-            &current,
-            revealed_at,
-            open.start..close.end,
-            open.end..close.start,
-        );
+    for link in syntax.links {
+        if (!link.prefix.is_empty() || !link.suffix.is_empty()) && !link.text.is_empty() {
+            spans.push((link.full, link.text));
+        }
     }
-    for span in super::emphasis::pairs(line, inside) {
-        maybe_expand_marker(
-            &mut result,
-            &current,
-            revealed_at,
-            span.open.start..span.close.end,
-            span.open.end..span.close.start,
-        );
+    for math in syntax.maths {
+        if !math.display && !math.tex.is_empty() {
+            spans.push((math.full, math.tex));
+        }
     }
-    result
-}
+    for image in syntax.images {
+        if let Some(visible) = image.visible
+            && !visible.is_empty()
+        {
+            spans.push((image.full, visible));
+        }
+    }
 
-fn extend_visible(stack: &mut [(Range<usize>, Option<Range<usize>>)], range: Range<usize>) {
-    if let Some((_, visible)) = stack.last_mut() {
-        let current = visible.get_or_insert_with(|| range.clone());
-        current.end = current.end.max(range.end);
+    let mut result = selection;
+    loop {
+        let mut next = result.clone();
+        for (syntax_range, visible) in &spans {
+            maybe_expand_marker(
+                &mut next,
+                &result,
+                revealed_at,
+                syntax_range.clone(),
+                visible.clone(),
+            );
+        }
+        if next == result {
+            return result;
+        }
+        result = next;
     }
 }
 
