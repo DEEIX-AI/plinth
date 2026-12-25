@@ -126,6 +126,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let target_dir = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| repo_root.join("target"));
+    let base_target_dir = target_dir.join("snapshot-diff-base");
 
     println!(
         "准备基线工作树（{}），筛选条件：`{}`……",
@@ -134,7 +135,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let _wt = TempWorktree::add(&repo_root, &base_wt_path, &opts.base)?;
 
     println!("运行基线快照测试……");
-    run_snapshots(&base_wt_path, &shots_base, &target_dir, &opts.filter)?;
+    run_snapshots(&base_wt_path, &shots_base, &base_target_dir, &opts.filter)?;
 
     println!("运行当前工作树快照测试……");
     run_snapshots(&repo_root, &shots_head, &target_dir, &opts.filter)?;
