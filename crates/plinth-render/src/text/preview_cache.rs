@@ -25,7 +25,7 @@ const GLYPH_GEN_BYTES: usize = 2 * 1024 * 1024;
 /// 名字到临时编号映射表的上限，防止异常输入下无界增长。
 const MAX_NAME_IDS: usize = 1024;
 
-/// 后台线程预打开的预览字面，交给渲染线程安装进 [`PreviewFontCache`]。
+/// 后台线程预打开的预览字面，交给渲染线程安装进 `PreviewFontCache`。
 pub struct PreparedPreviewFace {
     spec: String,
     face: Option<Face>,
