@@ -378,6 +378,8 @@ impl Cx<'_, '_> {
                     color,
                     span: Some(Span {
                         line: row.line(),
+                        rise: 0.0,
+                        row_size: size,
                         preedit: false,
                         start: run.2,
                         advances: std::mem::take(&mut run.1).into(),
@@ -457,6 +459,8 @@ impl Cx<'_, '_> {
                 color: text_color,
                 span: Some(Span {
                     line: row.line(),
+                    rise: 0.0,
+                    row_size: size,
                     preedit: false,
                     start: self.chars,
                     advances: Arc::new([]),

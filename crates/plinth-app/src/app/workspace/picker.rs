@@ -674,6 +674,12 @@ impl App {
             self.theme_picker_refresh();
             return;
         }
+        if self.overlays.picker.is_templates() {
+            self.overlays.picker.goto = None;
+            self.drop_symbols();
+            self.template_picker_refresh();
+            return;
+        }
         if self.picker_lists_symbols() {
             self.overlays.picker.goto = None;
             self.symbols_refresh();
@@ -989,6 +995,10 @@ impl App {
             self.theme_picker_accept();
             return;
         }
+        if self.overlays.picker.is_templates() {
+            self.template_picker_accept();
+            return;
+        }
         if self.picker_lists_commands() {
             self.palette_accept();
             return;
@@ -1180,6 +1190,7 @@ pub(in crate::app) enum PickerMode {
     Folders,
     Languages,
     Themes(Vec<ThemePickerRow>),
+    Templates(Box<super::templates::TemplatePicker>),
     History(Vec<super::local_history::HistorySnapshot>),
 }
 
@@ -1236,6 +1247,15 @@ impl Picker {
     }
     pub(crate) fn is_themes(&self) -> bool {
         matches!(self.mode, PickerMode::Themes(_))
+    }
+    pub(crate) fn is_templates(&self) -> bool {
+        matches!(self.mode, PickerMode::Templates(_))
+    }
+    pub(crate) fn template_picker(&self) -> Option<&super::templates::TemplatePicker> {
+        match &self.mode {
+            PickerMode::Templates(payload) => Some(payload),
+            _ => None,
+        }
     }
     pub(crate) fn is_local_history(&self) -> bool {
         matches!(self.mode, PickerMode::History(_))

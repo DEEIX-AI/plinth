@@ -577,6 +577,21 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "exclude",
                     "Glob patterns excluded from the file tree and search. 文件树与搜索排除的 glob 模式。",
                 ),
+                s(
+                    "templatesFolder",
+                    None,
+                    "Workspace-relative folder containing Markdown templates (empty auto-detects .templates/ and templates/). 工作区内的模板目录（留空自动识别 .templates/ 和 templates/）。",
+                ),
+                s(
+                    "templateDateFormat",
+                    Some("YYYY-MM-DD"),
+                    "Default Moment-style date format for template {{date}} and Insert Current Date. 模板日期占位符与插入当前日期的默认格式。",
+                ),
+                s(
+                    "templateTimeFormat",
+                    Some("HH:mm"),
+                    "Default Moment-style time format for template {{time}} and Insert Current Time. 模板时间占位符与插入当前时间的默认格式。",
+                ),
                 b(
                     "rememberRecent",
                     true,

@@ -501,6 +501,14 @@ pub enum Setting {
     ShowHiddenFiles,
     /// 工作区排除匹配模式（逗号分隔）。
     FilesExclude,
+    /// 工作区内保存 Markdown 模板的相对目录。
+    TemplatesFolder,
+    /// 模板 `{{date}}` 与「插入当前日期」的默认日期格式。
+    TemplateDateFormat,
+    /// 模板 `{{time}}` 与「插入当前时间」的默认时间格式。
+    TemplateTimeFormat,
+    /// 打开或创建工作区模板目录。
+    OpenTemplatesFolder,
     /// 自动换行。
     WordWrap,
     /// 文件视图底部的大纲。

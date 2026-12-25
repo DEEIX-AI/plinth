@@ -22,9 +22,9 @@ pub(in crate::view) fn workspace_active_row_colors(app: &App) -> (Color, Color) 
     let p = &app.palette;
     let side_bg = workspace_sidebar_bg(app);
     let fill = if sidebar_backdrop_translucent(app) {
-        p.accent.alpha(if p.dark { 0.24 } else { 0.16 })
+        p.tint_accent(crate::theme::TintTier::Hover)
     } else {
-        over(side_bg, p.accent.alpha(if p.dark { 0.17 } else { 0.11 }))
+        over(side_bg, p.tint_accent(crate::theme::TintTier::Soft))
     };
     let text = if p.dark {
         over(p.text, p.accent.alpha(0.35))

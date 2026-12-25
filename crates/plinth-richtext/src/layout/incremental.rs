@@ -1,20 +1,41 @@
 //! 排版结果的局部增量更新：视口 `Near` 缓冲刷新（[`Laid::refresh_near`]）与单块快路径修补（[`Laid::patch_edited`]）。
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use plinth_render::Frame;
-use plinth_typeset::{Env, LaidBlock};
+use plinth_typeset::{Env, LaidBlock, ParagraphGap, themed_margins};
 
 use crate::decorations::DecorationSet;
-use crate::mapping::LiveLeaf;
+use crate::mapping::{LiveLeaf, source_candidates};
 
-use super::build::{live_on_blank_gap, shift_ranges_for_live};
+use super::blanks::FirstLine;
+use super::build::{
+    drawer_input_for_block, live_on_blank_gap, mix_live_and_drawer_hash, shift_ranges_for_live,
+};
 use super::types::{
     LayoutInput, Near, SHED_BLOCKS, block_has_toggle, build_cx, build_cx_mut, build_live_raw,
-    prepare_memo,
+    line_box, prepare_memo,
 };
 use super::{Laid, block_layout_hash};
+
+fn trailing_gap_height(
+    gap: ParagraphGap,
+    offset_count: usize,
+    visible: usize,
+    first: FirstLine,
+) -> f32 {
+    if visible > 0 {
+        gap.row_bottom(visible - 1)
+    } else if offset_count == 2 && first == FirstLine::Joined {
+        0.0
+    } else if offset_count == 2 && first == FirstLine::Continuation {
+        gap.row_bottom(0) - gap.row_top(0)
+    } else {
+        gap.row_bottom(0)
+    }
+}
 
 impl Laid {
     /// 收集 `near` 覆盖到的所有顶层块索引区间（按 `tops` 二分，O(log N)）。
@@ -250,46 +271,141 @@ impl Laid {
         if n == 0
             || n != parsed.blocks.len()
             || self.pending()
-            || self.widgets.fingerprint() != 0
-            || input
-                .decorations
-                .map_or(0, DecorationSet::block_widget_fingerprint)
-                != 0
-            || input.source_drawer.is_some()
-            || self.has_open_drawer
             || self.hidden_blocks_rev != input.hidden_blocks_rev
             || self.hidden.as_slice() != input.hidden_blocks
-            || input.properties.is_some()
-            || (self.key.hide_front_matter && parsed.properties.is_some())
-            || parsed.blank_rows.before_len() != n
             || live.is_some_and(|l| l.blank)
             || (input.editable
                 && (!input.has_current_source(parsed) || live_on_blank_gap(parsed, live)))
             || !self
                 .blanks
                 .matches_continuations(parsed, input.rope, input.paragraph_starts)
+            || (input.editable
+                && live.is_some_and(|leaf| self.blanks.continuations.contains(leaf.at)))
         {
             return None;
         }
 
-        // 找出所有需要重排的顶层块：旧光标块、新光标块，以及内容哈希发生变化的块。
+        let front_matter_hidden = self.key.hide_front_matter && parsed.properties.is_some();
+        let has_properties_panel = !front_matter_hidden && input.properties.is_some();
+        let first_visible = usize::from(front_matter_hidden);
+        if first_visible >= n {
+            return None;
+        }
+        if front_matter_hidden
+            && (self.blocks[0].0 != 0
+                || self.blocks[0].1.height != 0.0
+                || self.blocks[0].1.chars != 0
+                || self.widgets.has_widget_on_block(0))
+        {
+            return None;
+        }
+        if (front_matter_hidden || has_properties_panel)
+            && (self.live.as_ref().is_some_and(|k| k.0 == 0) || live.is_some_and(|l| l.block == 0))
+        {
+            return None;
+        }
+
+        // 计算最新原文范围与有序前缀，供挂件归属检查与源码抽屉定位复用。
+        let mut new_ranges = parsed.ranges.clone();
+        shift_ranges_for_live(&mut new_ranges, parsed.len, input.rope, live);
+        let new_ordered = Self::ordered_prefix(&new_ranges);
+
+        let new_widgets_hash = input
+            .decorations
+            .map_or(0, DecorationSet::block_widget_fingerprint);
+        if !self.widgets.can_patch_in_place(
+            input.decorations,
+            &new_ranges[..n.min(new_ranges.len())],
+            new_ordered,
+        ) {
+            return None;
+        }
+
+        // 核对文末空行槽是否存在与 `Laid::build` 一致。
+        let after = self
+            .blanks
+            .continuations
+            .remaining(parsed.blank_rows.offsets(), parsed.blank_rows.after());
+        let should_have_trailing = input.has_current_source(parsed) && after.len() > 1 && {
+            let start = parsed.blank_rows.offsets()[after.start];
+            input.paragraph_starts.binary_search(&start).is_ok()
+                || after.len() > 2
+                || live.is_some_and(|l| l.at >= start)
+        };
+        let trailing_info = self.blanks.trailing_gap_info();
+        if trailing_info.is_some() != should_have_trailing {
+            return None;
+        }
+
+        // 定位打开的源码抽屉所属顶层块（至多 1 块）。
+        let mut drawer_target: Option<(usize, plinth_typeset::SourceDrawerInput)> = None;
+        if let Some(active) = &input.source_drawer {
+            for i in source_candidates(
+                &new_ranges,
+                new_ordered,
+                active.range.start..=active.range.end,
+            ) {
+                if front_matter_hidden && i == 0 {
+                    continue;
+                }
+                if let Some(d) = drawer_input_for_block(
+                    i,
+                    i == 0 && has_properties_panel,
+                    &input.source_drawer,
+                    &new_ranges,
+                    input.rope,
+                    parsed.parse_options,
+                ) {
+                    if drawer_target.is_some() {
+                        return None;
+                    }
+                    drawer_target = Some((i, d));
+                }
+            }
+        }
+
+        let live_key = live.map(|l| l.key(input.preedit));
+        let raw = build_live_raw(
+            input.rope,
+            input.preedit,
+            live,
+            parsed,
+            self.key.hide_syntax,
+        );
+
+        // 找出所有需要重排的顶层块：旧光标块、新光标块、旧/新抽屉块，以及内容哈希发生变化的块。
         let old_live_block = self.live.as_ref().map(|k| k.0).filter(|&i| i < n);
         let new_live_block = live.map(|l| l.block).filter(|&i| i < n);
         let mut dirty: Vec<usize> = Vec::with_capacity(4);
+        let mut push_dirty = |idx: usize| -> bool {
+            if !dirty.contains(&idx) {
+                dirty.push(idx);
+                if dirty.len() > 4 {
+                    return false;
+                }
+            }
+            true
+        };
         if let Some(b) = old_live_block {
-            dirty.push(b);
+            let _ = push_dirty(b);
         }
-        if let Some(b) = new_live_block
-            && !dirty.contains(&b)
-        {
-            dirty.push(b);
+        if let Some(b) = new_live_block {
+            let _ = push_dirty(b);
         }
+
         let has_table_widths = input.table_widths.is_some_and(|m| !m.is_empty());
         let has_continuations = self.blanks.has_continuations();
+        let mut repeats: Option<HashMap<u64, u32>> = None;
+        let mut block_repeats: Vec<(usize, u32)> = Vec::new();
         for i in 0..n {
-            if self.is_block_hidden(i) {
+            if self.is_block_hidden(i) || (front_matter_hidden && i == 0) {
                 continue;
             }
+            let eff_block = if let (0, Some(panel)) = (i, input.properties.as_ref()) {
+                panel
+            } else {
+                &parsed.blocks[i]
+            };
             let custom_widths = if has_table_widths {
                 input
                     .table_widths
@@ -299,21 +415,47 @@ impl Laid {
                 None
             };
             let continued = has_continuations && self.blanks.continuations.connects(i);
-            let expected_hash = block_layout_hash(parsed.hashes[i], custom_widths, continued);
+            let base_hash = if let (0, Some(panel)) = (i, input.properties.as_ref()) {
+                plinth_typeset::memo_key(|h| std::hash::Hash::hash(&(parsed.hashes[0], panel), h))
+            } else {
+                block_layout_hash(parsed.hashes[i], custom_widths, continued)
+            };
+            let repeat = if block_has_toggle(eff_block) {
+                *repeats
+                    .get_or_insert_with(HashMap::new)
+                    .entry(base_hash)
+                    .and_modify(|cnt| *cnt += 1)
+                    .or_insert(0)
+            } else {
+                0
+            };
+            if repeat != 0 {
+                block_repeats.push((i, repeat));
+            }
+            let with_repeat = match repeat {
+                0 => base_hash,
+                cnt => plinth_typeset::memo_key(|h| std::hash::Hash::hash(&(base_hash, cnt), h)),
+            };
+            let drawer_i = drawer_target
+                .as_ref()
+                .filter(|(idx, _)| *idx == i)
+                .map(|(_, d)| d);
+            let raw_i_present = raw
+                .as_ref()
+                .is_some_and(|r| r.0 == i && !(i == 0 && has_properties_panel));
+            let expected_hash =
+                mix_live_and_drawer_hash(with_repeat, raw_i_present, live_key.as_ref(), drawer_i);
             let matches = if self.blocks[i].0 == expected_hash {
                 true
             } else {
-                let expected_hash = plinth_typeset::BlockGap::layout_key(
+                let with_slots = plinth_typeset::BlockGap::layout_key(
                     expected_hash,
                     self.blocks[i].1.blank_slots(),
                 );
-                self.blocks[i].0 == expected_hash
+                self.blocks[i].0 == with_slots
             };
-            if !matches && !dirty.contains(&i) {
-                dirty.push(i);
-                if dirty.len() > 4 {
-                    return None;
-                }
+            if !matches && !push_dirty(i) {
+                return None;
             }
         }
         if dirty.is_empty()
@@ -328,9 +470,11 @@ impl Laid {
             return None;
         }
         dirty.sort_unstable();
+        let main = parsed.blank_rows.before_len();
         for &i in &dirty {
-            if self.is_block_hidden(i)
-                || block_has_toggle(&parsed.blocks[i])
+            if i >= main
+                || self.is_block_hidden(i)
+                || (i == 0 && (front_matter_hidden || has_properties_panel))
                 || self.blocks[i].1.editing_blank_height() > 0.0
                 || !self.blocks[i].1.blank_slots().is_empty()
                 || parsed.blank_rows.in_block(i).next().is_some()
@@ -339,9 +483,75 @@ impl Laid {
             }
         }
 
+        // 核对脏块前后块间距（`themed_margins`）与文末空行高度是否未变；
+        // 若块类型变化导致折算边距变化（如 `#foo` 变成 `# foo`），安全回退 `Laid::build`。
+        let body_margin = self.key.base * self.key.paragraph_gap;
+        let body_h = self.body_line.height();
+        let body_offset = line_box(self.body_line.above, self.key.base).0;
+        let margins_of = |k: usize| {
+            let b = if let (0, Some(panel)) = (k, input.properties.as_ref()) {
+                panel
+            } else {
+                &parsed.blocks[k]
+            };
+            themed_margins(b, self.key.base, self.key.paragraph_gap, false, input.style)
+        };
+        let verify_space_before = |k: usize| -> bool {
+            let prev = (k > first_visible).then(|| k - 1);
+            let prev_mb = prev.map(|p| margins_of(p).1);
+            let (margin_k, _) = margins_of(k);
+            let expected = match self.blanks.gap_before_info(k) {
+                Some((_, visible_stops)) => ParagraphGap::between(
+                    prev_mb.unwrap_or_default(),
+                    margin_k,
+                    body_margin,
+                    body_h,
+                )
+                .height(visible_stops),
+                None => {
+                    if self.blanks.continuations.connects(k) {
+                        0.0
+                    } else {
+                        prev_mb.map_or(0.0, |p| p.max(margin_k))
+                    }
+                }
+            };
+            let prev_end = prev.map_or(0.0, |p| {
+                self.tops[p] + self.blocks[p].1.height + self.widgets.height_after(p)
+            });
+            let actual = (self.tops[k] - self.widgets.height_before(k)) - prev_end;
+            (actual - expected).abs() <= 1e-3
+        };
+        for &i in &dirty {
+            if !verify_space_before(i) {
+                return None;
+            }
+            if i + 1 < n && !verify_space_before(i + 1) {
+                return None;
+            }
+            if i + 1 == n {
+                let mb = margins_of(i).1;
+                if (self.next_paragraph.1 - (mb + body_offset)).abs() > 1e-3 {
+                    return None;
+                }
+                if let Some((actual_h, offset_count, visible_stops, first)) = trailing_info {
+                    let gap = ParagraphGap::between(mb, 0.0, body_margin, body_h);
+                    let expected_h = trailing_gap_height(gap, offset_count, visible_stops, first);
+                    if (actual_h - expected_h).abs() > 1e-3 {
+                        return None;
+                    }
+                }
+            }
+        }
+
+        let repeat_of = |i: usize| -> u32 {
+            block_repeats
+                .iter()
+                .find(|&&(idx, _)| idx == i)
+                .map_or(0, |&(_, cnt)| cnt)
+        };
+
         let key = self.key;
-        let live_key = live.map(|l| l.key(input.preedit));
-        let raw = build_live_raw(input.rope, input.preedit, live, parsed, key.hide_syntax);
         prepare_memo(input.memo, key);
 
         let mut new_blocks: Vec<(usize, u64, LaidBlock)> = Vec::with_capacity(dirty.len());
@@ -359,7 +569,12 @@ impl Laid {
             };
             // 超大单块（长代码/长列表/长表格）原位修补快路径：若当前独占该块且仅改动单个子项，
             // 直接原位修补 `LaidBlock`，跳过整块数万项的重建与空间索引排序。
-            if dirty.len() == 1 {
+            if dirty.len() == 1
+                && !block_has_toggle(&parsed.blocks[dirty[0]])
+                && drawer_target
+                    .as_ref()
+                    .is_none_or(|(idx, _)| *idx != dirty[0])
+            {
                 let i = dirty[0];
                 let block = &parsed.blocks[i];
                 let base_hash = parsed.hashes[i];
@@ -376,20 +591,15 @@ impl Laid {
                 {
                     let old_h = laid_mut.height;
                     let old_chars = laid_mut.chars;
-                    cx.repeat = 0;
+                    cx.repeat = repeat_of(i);
                     cx.toggles.clear();
                     cx.table_widths = custom_widths;
                     let patched =
                         cx.patch_block(laid_mut, block, same_parsed, key.width, env, raw_i);
                     cx.table_widths = None;
                     if patched {
-                        let hash = match &live_key {
-                            Some(lk) => plinth_typeset::memo_key(|h| {
-                                use std::hash::Hash;
-                                (effective_hash, lk).hash(h);
-                            }),
-                            None => effective_hash,
-                        };
+                        let hash =
+                            mix_live_and_drawer_hash(effective_hash, true, live_key.as_ref(), None);
                         let dy = laid_mut.height - old_h;
                         let dc = laid_mut.chars as isize - old_chars as isize;
                         self.blocks[i].0 = hash;
@@ -408,17 +618,29 @@ impl Laid {
                         ..env
                     };
                     let effective_hash = block_layout_hash(base_hash, custom_widths, continued);
-                    let raw_i = raw.as_ref().filter(|r| r.0 == i).map(|(_, r)| r);
-                    let hash = match (raw_i, &live_key) {
-                        (Some(_), Some(lk)) => plinth_typeset::memo_key(|h| {
+                    let repeat = repeat_of(i);
+                    let with_repeat = match repeat {
+                        0 => effective_hash,
+                        cnt => plinth_typeset::memo_key(|h| {
                             use std::hash::Hash;
-                            (effective_hash, lk).hash(h);
+                            (effective_hash, cnt).hash(h);
                         }),
-                        _ => effective_hash,
                     };
-                    cx.repeat = 0;
+                    let raw_i = raw.as_ref().filter(|r| r.0 == i).map(|(_, r)| r);
+                    let drawer_i = drawer_target
+                        .as_ref()
+                        .filter(|(idx, _)| *idx == i)
+                        .map(|(_, d)| d);
+                    let hash = mix_live_and_drawer_hash(
+                        with_repeat,
+                        raw_i.is_some(),
+                        live_key.as_ref(),
+                        drawer_i,
+                    );
+                    cx.repeat = repeat;
                     cx.toggles.clear();
                     cx.table_widths = custom_widths;
+                    cx.drawer = drawer_i.cloned();
                     // 滚动后只恢复绘制数据，保留离开视口前同一份空段几何。
                     let laid = cx.layout_block_with_list_gaps(
                         block,
@@ -431,6 +653,7 @@ impl Laid {
                             self.blocks[i].1.list_gaps().to_vec(),
                         ),
                     );
+                    cx.drawer = None;
                     cx.table_widths = None;
                     // 若编辑产生额外空行高度（如段尾按回车），交给完整 `Laid::build` 精确处理块间距。
                     if laid.editing_blank_height() > 0.0 {
@@ -458,7 +681,8 @@ impl Laid {
                 .as_ref()
                 .is_some_and(|kept| !kept.holds(i, self.tops[i], new_block.height));
             let is_live = new_live_block == Some(i);
-            let stored = if far && !is_live {
+            let has_drawer = drawer_target.as_ref().is_some_and(|(idx, _)| *idx == i);
+            let stored = if far && !is_live && !has_drawer {
                 Arc::new(new_block.shed())
             } else {
                 Arc::new(new_block)
@@ -467,16 +691,22 @@ impl Laid {
             self.apply_block_delta(i, dy, dc, &mut blank_shifts);
         }
 
-        // 就地更新原文范围、行号与空行偏移表。
-        self.ranges.clone_from(&parsed.ranges);
-        shift_ranges_for_live(&mut self.ranges, parsed.len, input.rope, live);
-        self.ordered_ranges = Self::ordered_prefix(&self.ranges);
+        // 就地更新原文范围、行号、挂件与空行偏移表。
+        self.ranges = new_ranges;
+        self.ordered_ranges = new_ordered;
         self.lines.clone_from(&parsed.lines);
         self.blanks.commit_edit(
             &blank_shifts,
             Arc::clone(parsed.blank_rows.offsets()),
             Arc::clone(parsed.blank_rows.in_offsets()),
         );
+        self.widgets
+            .commit_patch(input.decorations, new_widgets_hash, &blank_shifts);
+        self.has_open_drawer = drawer_target.as_ref().is_some_and(|&(idx, _)| {
+            self.blocks
+                .get(idx)
+                .is_some_and(|(_, b)| b.source_targets().iter().any(|t| t.drawer_open))
+        });
         self.source = source;
         self.live = live_key;
         self.table_widths_rev = input.table_widths_rev;

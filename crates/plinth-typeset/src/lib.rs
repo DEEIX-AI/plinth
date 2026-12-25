@@ -139,6 +139,8 @@ pub use base_embed::{
 use block::is_fence;
 pub use block::{CALLOUT, LaidBlock, Scroller};
 pub use colors::Colors;
+mod line_box;
+pub use line_box::{LineBox, LineCell};
 pub use math::{MathBox, layout_inline_math};
 pub use memo::Memo;
 pub use memo::key as memo_key;
@@ -375,6 +377,8 @@ impl Item {
                 color: *color,
                 span: span.as_ref().map(|s| Span {
                     line: s.line,
+                    rise: s.rise,
+                    row_size: s.row_size,
                     start: s.start + dc,
                     advances: Arc::clone(&s.advances),
                     lead_shift: s.lead_shift,
@@ -533,6 +537,10 @@ pub fn scale_stroke(s: Stroke, factor: f32) -> Stroke {
 pub struct Span {
     /// 此段所在完整行框，以自身基线为原点，移动块或单元格时无需平移。
     pub line: TextLine,
+    /// 该段基线相对所在显示行标准基线的上移量（逻辑像素；上标为正，下标为负，常规文字为 `0.0`）。
+    pub rise: f32,
+    /// 所在显示行的标准字号（逻辑像素；上下标、行内代码与 `<small>` 仍记录行基准字号）。
+    pub row_size: f32,
     /// 这一段在块文字里的起点（字符偏移）。
     pub start: usize,
     /// 每个字的宽度（逻辑像素）。
@@ -563,6 +571,8 @@ impl Span {
                 above: self.line.above * factor,
                 below: self.line.below * factor,
             },
+            rise: self.rise * factor,
+            row_size: self.row_size * factor,
             start: self.start,
             advances: self
                 .advances
@@ -577,6 +587,72 @@ impl Span {
             jumps: self.jumps.clone(),
             shaped: self.shaped.clone(),
         }
+    }
+
+    /// Returns the canonical `(row_baseline, row_font_size)` of the visual line containing
+    /// this span, cancelling out superscript/subscript `rise` and inline script/code scaling.
+    pub fn row_geometry(&self, item_baseline: f32) -> (f32, f32) {
+        (item_baseline + self.rise, self.row_size)
+    }
+
+    /// Returns the exact `(top, bottom)` vertical bounds of this span's visual line in block
+    /// coordinates.
+    pub fn line_bounds(&self, item_baseline: f32) -> (f32, f32) {
+        (
+            item_baseline - self.line.above,
+            item_baseline + self.line.below,
+        )
+    }
+
+    /// Hit-tests a local horizontal offset `x_from_left` (`x - item_x`) against extended
+    /// grapheme cluster boundaries in `text`, returning a cluster-aligned character index
+    /// in `0..=self.advances.len()`.
+    pub fn cluster_at_x(&self, text: &str, x_from_left: f32) -> usize {
+        use unicode_segmentation::UnicodeSegmentation;
+        let width: f32 = self.advances.iter().sum();
+        let x_in_span = if self.rtl {
+            width - x_from_left
+        } else {
+            x_from_left
+        };
+        let mut pen = 0.0;
+        let mut ci = 0usize;
+        for grapheme in text.graphemes(true) {
+            let count = grapheme.chars().count();
+            let end = (ci + count).min(self.advances.len());
+            let w: f32 = self.advances[ci..end].iter().sum();
+            if x_in_span < pen + w * 0.5 {
+                return ci;
+            }
+            pen += w;
+            ci = end;
+        }
+        self.advances.len()
+    }
+
+    /// Snaps a character index `k` to the start of its enclosing extended grapheme cluster
+    /// (or `self.advances.len()` when at/past the end of the span).
+    pub fn snap_char_to_cluster(&self, text: &str, k: usize) -> usize {
+        use unicode_segmentation::UnicodeSegmentation;
+        let len = self.advances.len();
+        if k == 0 || k >= len {
+            return k.min(len);
+        }
+        let mut ci = 0usize;
+        for grapheme in text.graphemes(true) {
+            let next = (ci + grapheme.chars().count()).min(len);
+            if k < next {
+                return ci;
+            }
+            ci = next;
+        }
+        len
+    }
+
+    /// Visual X coordinate of character index `k` after snapping to the enclosing extended
+    /// grapheme cluster boundary.
+    pub fn cluster_x_at(&self, text: &str, k: usize) -> f32 {
+        self.x_at(self.snap_char_to_cluster(text, k))
     }
 
     /// 源码中第 `k` 个字符边界在文字段中的视觉横坐标。
@@ -872,10 +948,13 @@ pub struct Flow {
 }
 
 #[derive(Clone, Copy)]
-enum BlockMode {
+enum BlockMode<'a> {
     Normal,
     Checked,
-    Revealed,
+    Revealed {
+        clean_blocks: &'a [Block],
+        caret: Option<usize>,
+    },
 }
 
 /// 正文行框的上下沿由字体度量和行距共同决定，基线相对行顶。
@@ -966,12 +1045,12 @@ impl Cx<'_, '_> {
         width: f32,
         env: Env,
         out: &mut Out,
-        mode: BlockMode,
+        mode: BlockMode<'_>,
     ) -> Flow {
         let mut top = y;
         let mut result = Flow::default();
         let mut below: Option<f32> = None;
-        let has_rows = !out.blank_slots.is_empty() && !matches!(mode, BlockMode::Revealed);
+        let has_rows = !out.blank_slots.is_empty() && !matches!(mode, BlockMode::Revealed { .. });
         let line = if has_rows {
             self.body_line().height()
         } else {
@@ -989,16 +1068,57 @@ impl Cx<'_, '_> {
                 top += prev.max(before);
             }
             let laid = match (mode, block) {
-                (BlockMode::Revealed, Block::Paragraph(inline)) => {
+                (
+                    BlockMode::Revealed {
+                        clean_blocks,
+                        caret,
+                    },
+                    Block::Paragraph(inline),
+                ) => {
                     out.anchors
                         .extend(inline.ids.iter().map(|id| (id.clone(), top)));
                     let para = self.paragraph_para(inline, env, true);
-                    self.flow(inline, x, top, width, para, &mut out.items)
+                    let clean = (clean_blocks.len() == blocks.len())
+                        .then(|| clean_blocks.get(index))
+                        .flatten();
+                    if let (Some(caret), Some(Block::Paragraph(clean_inline))) = (caret, clean)
+                        && (inline.text != clean_inline.text || inline.runs != clean_inline.runs)
+                    {
+                        let clean_para = self.paragraph_para(clean_inline, env, false);
+                        let pins =
+                            self.clean_upstream_breaks(clean_inline, width, clean_para, caret);
+                        if !pins.is_empty() {
+                            self.flow_pinned(inline, x, top, width, para, &pins, &mut out.items)
+                        } else {
+                            self.flow(inline, x, top, width, para, &mut out.items)
+                        }
+                    } else {
+                        self.flow(inline, x, top, width, para, &mut out.items)
+                    }
                 }
-                (BlockMode::Revealed, Block::Heading(level, inline)) => {
+                (
+                    BlockMode::Revealed {
+                        clean_blocks,
+                        caret,
+                    },
+                    Block::Heading(level, inline),
+                ) => {
                     out.anchors
                         .extend(inline.ids.iter().map(|id| (id.clone(), top)));
-                    self.heading_live(*level, inline, x, top, width, env, out)
+                    let clean = (clean_blocks.len() == blocks.len())
+                        .then(|| clean_blocks.get(index))
+                        .flatten();
+                    let clean_heading = match (caret, clean) {
+                        (Some(caret), Some(Block::Heading(clean_lvl, clean_inline)))
+                            if *clean_lvl == *level
+                                && (inline.text != clean_inline.text
+                                    || inline.runs != clean_inline.runs) =>
+                        {
+                            Some((clean_inline, caret))
+                        }
+                        _ => None,
+                    };
+                    self.heading_live(*level, inline, clean_heading, x, top, width, env, out)
                 }
                 (BlockMode::Checked, Block::Paragraph(_)) if index == 0 => {
                     let checked = Env {
@@ -1050,6 +1170,8 @@ impl Cx<'_, '_> {
             RawState::Reveal {
                 leading_blanks,
                 blocks,
+                clean_blocks,
+                caret,
                 trailing,
             } => {
                 let lead = self.leading_quote_blanks(&leading_blanks, x, y, env, out);
@@ -1061,7 +1183,10 @@ impl Cx<'_, '_> {
                     width,
                     env,
                     out,
-                    BlockMode::Revealed,
+                    BlockMode::Revealed {
+                        clean_blocks: &clean_blocks,
+                        caret,
+                    },
                 );
                 self.raw = raw;
                 body.height += lead.height;
@@ -1127,7 +1252,7 @@ impl Cx<'_, '_> {
                 } else {
                     let fence = fence.and_then(|f| u32::try_from(f).ok());
                     let diagram = (out.options.mermaid_enabled && lang == "mermaid")
-                        .then(|| self.diagram(text, fence, x, y, width, env, out))
+                        .then(|| self.diagram(text, fence, (x, y), width, env, out))
                         .flatten();
                     diagram.unwrap_or_else(|| self.code(lang, text, map, fence, x, y, width, out))
                 }
@@ -1574,6 +1699,8 @@ impl Cx<'_, '_> {
                 color: self.colors.text,
                 span: Some(Span {
                     line,
+                    rise: 0.0,
+                    row_size: size,
                     preedit: false,
                     start: self.chars,
                     advances: Arc::new([]),
@@ -1611,6 +1738,8 @@ impl Cx<'_, '_> {
                     color: self.colors.text,
                     span: Some(Span {
                         line,
+                        rise: 0.0,
+                        row_size: size,
                         preedit: false,
                         start: run_start,
                         advances: std::mem::take(&mut run_adv).into(),
@@ -1648,6 +1777,8 @@ impl Cx<'_, '_> {
                 color: self.colors.text,
                 span: Some(Span {
                     line,
+                    rise: 0.0,
+                    row_size: size,
                     preedit: false,
                     start: run_start,
                     advances: run_adv.into(),
@@ -1808,6 +1939,11 @@ fn details_id(block: &Block) -> u64 {
 /// 判断 Mermaid 源码是否能被解析并绘制为受支持的图表。
 pub fn is_supported_mermaid(source: &str) -> bool {
     diagram::is_supported(source)
+}
+
+/// 返回 Mermaid 源码无法绘制时的本地化原因说明；可正常绘制时返回 `None`。
+pub fn mermaid_error_message(source: &str) -> Option<String> {
+    diagram::error_message(source)
 }
 
 pub(crate) use plinth_markdown::slug;

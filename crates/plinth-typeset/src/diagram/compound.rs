@@ -1,6 +1,9 @@
 //! 有独立方向或被连线引用的子图由内向外排。外图只为整个框分配一次空间，
 //! 保留各成员的局部坐标，让指向成员的连线仍能穿过框抵达真实节点。
-use super::{Cx, Dir, Edge, Flow, Item, Look, Plan, Point, Rect, Shape, clip, outline};
+use plinth_markdown::mermaid::{Dir, Edge, Flow, Shape};
+
+use super::rank::Plan;
+use super::{Cx, Item, Look, Point, Rect, clip, outline};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -31,29 +34,28 @@ fn axes(r: Rect, vertical: bool) -> Rect {
     }
 }
 
+/// [`Frame::lane`] 的行进方向与选边标志。
+#[derive(Clone, Copy)]
+struct LaneDir {
+    vertical: bool,
+    high: bool,
+}
+
 impl Frame {
     /// 从外框到成员边缘寻找离期望接点最近的空列。正面被挡住时从侧边接入。
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "legacy multi-bool signature; replace when refactoring this module"
-    )]
-    fn lane(
-        &self,
-        r: Rect,
-        vertical: bool,
-        high: bool,
-        (wanted, next): Point,
-        used: &[f32],
-        s: f32,
-    ) -> f32 {
-        let width = if vertical { self.size.0 } else { self.size.1 };
+    fn lane(&self, r: Rect, dir: LaneDir, (wanted, next): Point, used: &[f32], s: f32) -> f32 {
+        let width = if dir.vertical {
+            self.size.0
+        } else {
+            self.size.1
+        };
         let margin = s * 0.45;
         let mut blocked = Vec::new();
         let (mut left, mut right) = (margin, width - margin);
         let cx = r.x + r.w / 2.;
         let cy = r.y + r.h / 2.;
         let mut avoid = |obstacle: Rect| {
-            let o = axes(obstacle, vertical);
+            let o = axes(obstacle, dir.vertical);
             // 从侧边接入时，转弯后不能穿过与目标并排的节点。
             if o.y <= cy && cy <= o.bottom() {
                 if o.right() <= r.x {
@@ -63,7 +65,7 @@ impl Frame {
                 }
             }
             // 线可穿过包含成员的外框。成员内部的文字和图形也不会挡住入边。
-            let ahead = if high {
+            let ahead = if dir.high {
                 o.bottom() > r.bottom()
             } else {
                 o.y < r.y
@@ -179,7 +181,7 @@ impl Layer<'_> {
             for (j, &(k, end, next)) in ends.iter().enumerate() {
                 let wanted = r.x + r.w * (j as f32 + 0.5) / ends.len() as f32;
                 let next = next - plan.centers[i].0 + width / 2.;
-                let at = child.lane(r, vertical, high, (wanted, next), lanes, s);
+                let at = child.lane(r, LaneDir { vertical, high }, (wanted, next), lanes, s);
                 lanes.push(at);
                 ports[k][end] = Some(at - width / 2.);
             }
@@ -295,6 +297,7 @@ impl Cx<'_, '_> {
                 ..Default::default()
             };
             let mut flow = Flow {
+                title: None,
                 dir: group.and_then(|g| g.dir).unwrap_or(f.dir),
                 nodes: vec![],
                 edges: vec![],

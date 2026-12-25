@@ -18,10 +18,10 @@ impl Cx<'_, '_> {
         env: Env,
         out: &mut Out,
     ) -> Flow {
-        self.heading_with_spaces(level, inline, x, y, width, env, false, out)
+        self.heading_with_spaces(level, inline, None, x, y, width, env, false, out)
     }
 
-    /// 排实时编辑中的 `level` 级标题（保留纯空格文字段以便推动光标）。
+    /// 排实时编辑中的 `level` 级标题（保留纯空格文字段以便推动光标，并在展开行内标记时冻结光标行上方的平衡断点）。
     #[allow(
         clippy::too_many_arguments,
         reason = "legacy signature with many parameters; group semantically or convert to a method later"
@@ -30,13 +30,14 @@ impl Cx<'_, '_> {
         &mut self,
         level: u8,
         inline: &Inline,
+        clean: Option<(&Inline, usize)>,
         x: f32,
         y: f32,
         width: f32,
         env: Env,
         out: &mut Out,
     ) -> Flow {
-        self.heading_with_spaces(level, inline, x, y, width, env, true, out)
+        self.heading_with_spaces(level, inline, clean, x, y, width, env, true, out)
     }
 
     #[allow(
@@ -47,6 +48,7 @@ impl Cx<'_, '_> {
         &mut self,
         level: u8,
         inline: &Inline,
+        clean: Option<(&Inline, usize)>,
         x: f32,
         y: f32,
         width: f32,
@@ -82,7 +84,7 @@ impl Cx<'_, '_> {
                 plinth_theme::HeadingAlign::Center => Align::Center,
             },
             prose: false,
-            balance: !keep_spaces,
+            balance: true,
             keep_spaces,
             first_line_indent: 0.0,
             direction: self.text_direction,
@@ -96,6 +98,18 @@ impl Cx<'_, '_> {
             &display
         } else {
             inline
+        };
+        let mut clean_display;
+        let clean = match clean {
+            Some((clean_inline, caret))
+                if heading.uppercase
+                    && clean_inline.text.bytes().any(|c| c.is_ascii_lowercase()) =>
+            {
+                clean_display = clean_inline.clone();
+                clean_display.text.make_ascii_uppercase();
+                Some((&clean_display, caret))
+            }
+            other => other,
         };
         let bar_color = self.colors.elements.heading_rules[index].unwrap_or(self.colors.link);
         let box_bg = self.colors.elements.heading_bgs[index];
@@ -145,6 +159,20 @@ impl Cx<'_, '_> {
         let content_x = if rtl { inner_x } else { inner_x + prefix_shift };
         let content_w = (inner_w - prefix_shift).max(1.0);
 
+        let flow_heading = |cx: &mut Self, fx: f32, fw: f32, out_items: &mut Vec<Item>| {
+            if let Some((clean_inline, caret)) = clean {
+                let clean_para = Para {
+                    keep_spaces: false,
+                    ..para
+                };
+                let pins = cx.clean_upstream_breaks(clean_inline, fw, clean_para, caret);
+                if !pins.is_empty() {
+                    return cx.flow_pinned(inline, fx, inner_y, fw, para, &pins, out_items);
+                }
+            }
+            cx.flow(inline, fx, inner_y, fw, para, out_items)
+        };
+
         let mut flow = if heading.rule == plinth_theme::HeadingRule::LeftBar {
             match heading.align {
                 plinth_theme::HeadingAlign::Left => {
@@ -157,12 +185,10 @@ impl Cx<'_, '_> {
                     } else {
                         content_x + bar_w + gap
                     };
-                    let flow = self.flow(
-                        inline,
+                    let flow = flow_heading(
+                        self,
                         text_x,
-                        inner_y,
                         (content_w - bar_w - gap).max(1.0),
-                        para,
                         &mut out.items,
                     );
                     let bar_top = inner_y + size * 0.14;
@@ -180,8 +206,7 @@ impl Cx<'_, '_> {
                     flow
                 }
                 plinth_theme::HeadingAlign::Center => {
-                    let mut flow =
-                        self.flow(inline, content_x, inner_y, content_w, para, &mut out.items);
+                    let mut flow = flow_heading(self, content_x, content_w, &mut out.items);
                     let bar_w = 48.0_f32.min(inner_w);
                     let bar_h = heading.rule_width.unwrap_or(2.5);
                     let bar_x = inner_x + (inner_w - bar_w) / 2.0;
@@ -196,7 +221,7 @@ impl Cx<'_, '_> {
                 }
             }
         } else {
-            let mut flow = self.flow(inline, content_x, inner_y, content_w, para, &mut out.items);
+            let mut flow = flow_heading(self, content_x, content_w, &mut out.items);
             let rules = match heading.rule {
                 plinth_theme::HeadingRule::None | plinth_theme::HeadingRule::LeftBar => 0,
                 plinth_theme::HeadingRule::Below => 1,
@@ -1277,6 +1302,12 @@ pub struct LaidBlock {
     preview: Option<(u32, f32)>,
     /// 块级悬停源码按钮与顶部源码抽屉目标（坐标相对顶层块左上角）。
     source_targets: Vec<SourceTarget>,
+    /// 按 `(top, left)` 排好的显式视觉行框表（供命中测试、选区与行号 O(log N) 查询）。
+    lines: Vec<LineBox>,
+    /// `lines` 中行命中上界超出 `line.top` 的最大距离（用于二分查找上界补偿）。
+    max_line_above: f32,
+    /// `lines` 中行命中下界相对 `line.top` 的最大跨度（用于二分查找下界补偿）。
+    max_line_span: f32,
     /// 要画的项已经释放时留下的内容（见 [`LaidBlock::shed`]）；项都在时为 `None`。
     shed: Option<Box<Shed>>,
     /// 超大单块的原位修补索引（小块与已卸载块为 `None`）。
@@ -1313,8 +1344,21 @@ impl Scroller {
 }
 
 impl LaidBlock {
-    /// 创建一个排好的顶层块，同时按高度建好查找可见项的索引。
+    /// 创建一个排好的顶层块，同时按高度建好查找可见项与视觉行框的索引。
     pub fn new(
+        height: f32,
+        items: Vec<Item>,
+        anchors: Vec<(String, f32)>,
+        text: Box<str>,
+        chars: usize,
+        memo: Box<[u64]>,
+    ) -> LaidBlock {
+        let mut laid = Self::new_unindexed(height, items, anchors, text, chars, memo);
+        laid.rebuild_lines();
+        laid
+    }
+
+    fn new_unindexed(
         height: f32,
         items: Vec<Item>,
         anchors: Vec<(String, f32)>,
@@ -1349,9 +1393,24 @@ impl LaidBlock {
             list_tops: Box::default(),
             preview: None,
             source_targets: Vec::new(),
+            lines: Vec::new(),
+            max_line_above: 0.0,
+            max_line_span: 0.0,
             shed: None,
             patch: None,
         }
+    }
+
+    pub(crate) fn rebuild_lines(&mut self) {
+        let (lines, max_above, max_span) = line_box::build_line_boxes(
+            &self.items,
+            &self.scrolls,
+            self.preview,
+            &self.source_targets,
+        );
+        self.lines = lines;
+        self.max_line_above = max_above;
+        self.max_line_span = max_span;
     }
 
     /// 由单块排版输出 `out` 直接构造完整的 [`LaidBlock`]，包含预编辑、空行、滚动区与原文分界。
@@ -1363,7 +1422,7 @@ impl LaidBlock {
         memo: Box<[u64]>,
         preedit: bool,
     ) -> LaidBlock {
-        let mut laid = LaidBlock::new(height, out.items, out.anchors, text, chars, memo);
+        let mut laid = Self::new_unindexed(height, out.items, out.anchors, text, chars, memo);
         laid.preedit = preedit;
         laid.editing_blank_height = out.editing_blank_height;
         laid.scrolls = out.scrolls;
@@ -1373,6 +1432,7 @@ impl LaidBlock {
         laid.preview = out.preview;
         laid.source_targets = out.source_targets;
         laid.patch = out.patch;
+        laid.rebuild_lines();
         laid
     }
 
@@ -1418,6 +1478,55 @@ impl LaidBlock {
     /// 块内的绘制项，按绘制先后排列。
     pub fn items(&self) -> &[Item] {
         &self.items
+    }
+
+    /// 按 `(top, left)` 排序的块内显式视觉行框表；已卸载块（[`Self::is_shed`]）为空。
+    pub fn lines(&self) -> &[LineBox] {
+        &self.lines
+    }
+
+    /// 返回纵坐标区间 `y0..=y1`（块内坐标）可能相交的视觉行框子切片（`O(log N)`）。
+    pub fn lines_in_band(&self, y0: f32, y1: f32) -> &[LineBox] {
+        if self.lines.is_empty() {
+            return &[];
+        }
+        let lo = self
+            .lines
+            .partition_point(|l| l.top < y0 - self.max_line_span);
+        let hi = self
+            .lines
+            .partition_point(|l| l.top <= y1 + self.max_line_above);
+        &self.lines[lo..hi.max(lo)]
+    }
+
+    /// 返回块内纵坐标 `y` 附近 `±margin` 范围内的候选视觉行框；若 `y` 位于块上下边界之外且带内为空，
+    /// 则回退到最靠近边界的首行或末行分组，保证块外点击仍能以 `O(log N)` 落到最近行。
+    pub fn candidate_lines_near_y(&self, y: f32, margin: f32) -> &[LineBox] {
+        let band = self.lines_in_band(y - margin, y + margin);
+        if !band.is_empty() || self.lines.is_empty() {
+            return band;
+        }
+        if y < self.lines[0].top {
+            let edge = self.lines[0].top + self.max_line_span.max(1.0);
+            let hi = self.lines.partition_point(|l| l.top <= edge).max(1);
+            &self.lines[..hi]
+        } else {
+            let last_bottom = self.lines.last().map_or(y, |l| l.bottom);
+            let edge = last_bottom - self.max_line_span.max(1.0);
+            let lo = self
+                .lines
+                .partition_point(|l| l.top < edge)
+                .min(self.lines.len() - 1);
+            &self.lines[lo..]
+        }
+    }
+
+    /// 查找块内字符偏移 `rel_char_offset`（相对 [`Self::text`]）所在的文字视觉行框。
+    pub fn line_at_char(&self, rel_char_offset: usize) -> Option<&LineBox> {
+        self.lines
+            .iter()
+            .filter(|l| l.has_text && rel_char_offset < l.chars.end)
+            .min_by_key(|l| l.chars.end)
     }
 
     /// 块里能选中的完整文字。
@@ -1737,6 +1846,7 @@ impl LaidBlock {
         if !same_shape {
             self.patch_spatial_index(old_items, new_items_len, height_delta);
         }
+        self.rebuild_lines();
     }
 
     /// 若存在超大块修补索引，按原文偏移（相对顶层块）返回可能命中的局部项窗口，避免全块扫描。

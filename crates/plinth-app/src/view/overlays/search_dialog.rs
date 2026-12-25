@@ -9,8 +9,6 @@ use crate::app::workspace::picker::{Picker, SearchField, SearchGroup};
 use crate::app::{Focus, PickerPart, Recent};
 use crate::layout::{FOLDER_POPOVER_HEADER_H, FOLDER_POPOVER_ROW_H, PickerParts};
 
-const ROW_RADIUS: f32 = 8.0;
-const POPOVER_RADIUS: f32 = 8.0;
 const PAD_X: f32 = 14.0;
 const ICON_CENTER_OFFSET: f32 = 22.0;
 const TEXT_OFFSET: f32 = 42.0;
@@ -19,7 +17,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     let parts = crate::app::workspace::picker::picker_parts(app, rect);
     let p = &app.palette;
 
-    let radius = Card::QuickOpen.radius();
+    let radius = Card::QuickOpen.radius(p);
     draw_quick_open_frame(frame, p, rect, radius);
     frame.rounded(rect, p.popup_bg, radius);
 
@@ -137,19 +135,9 @@ fn draw_search_bar(
         t!("workspace-search-dialog-placeholder-empty").to_owned()
     };
 
-    let caret = {
-        let focused = app.focus == Focus::Picker && !app.overlays.picker.folder_dropdown_open;
-        let size = (app.fonts.ui + 1.0).min(16.0);
-        draw_bar_field_sized(app, frame, text_area, field, &placeholder, focused, size)
-    };
-
-    frame.rect_clipped(
-        Rect::new(bar.x + 1.0, bar.bottom(), bar.w - 2.0, 1.0),
-        app.palette.cpui_theme().divider,
-        0.0,
-        bar,
-    );
-    caret
+    let focused = app.focus == Focus::Picker && !app.overlays.picker.folder_dropdown_open;
+    let size = (app.fonts.ui + 1.0).min(16.0);
+    draw_bar_field_sized(app, frame, text_area, field, &placeholder, focused, size)
 }
 
 fn draw_filter_bar(
@@ -366,7 +354,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
             } else {
                 t!("workspace-picker-no-results")
             },
-            p.text_dim,
+            p.text_muted,
             list,
         );
         return;
@@ -382,7 +370,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
             list.x + PAD_X + 6.0,
             row,
             t!("workspace-picker-indexing"),
-            p.text_dim,
+            p.text_muted,
             list,
         );
         return;
@@ -429,7 +417,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
             list.x + PAD_X + 6.0,
             row,
             &msg,
-            p.text_dim,
+            p.text_muted,
             list,
         );
         return;
@@ -541,7 +529,7 @@ fn draw_file_hit_row(
             right,
             row,
             t!("workspace-search-dialog-current-doc"),
-            (p.accent, p.accent.alpha(if p.dark { 0.18 } else { 0.11 })),
+            (p.accent, p.tint_accent(TintTier::Soft)),
             clip,
         );
         right -= 10.0;
@@ -571,10 +559,11 @@ fn draw_dialog_row_hover(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, 
         return;
     }
     if app.picker_hovered(row, clip) {
+        let row_r = app.palette.popup_ui.row_radius;
         frame.rect_clipped(
             row.inset(8.0, 2.0),
             app.palette.popup_ui.controls.ghost.hover.background,
-            ROW_RADIUS,
+            row_r,
             clip,
         );
     }
@@ -587,7 +576,8 @@ fn draw_selection_pill(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     }
     let scroll = drawn_scroll(picker.scroll);
     let pill = parts.row(picker.selected, scroll).inset(8.0, 2.0);
-    frame.rect_clipped(pill, app.palette.selected_inactive, ROW_RADIUS, parts.list);
+    let row_r = app.palette.popup_ui.row_radius;
+    frame.rect_clipped(pill, app.palette.selected_inactive, row_r, parts.list);
 }
 
 fn draw_footer(
@@ -687,7 +677,7 @@ fn draw_footer(
                 crate::ui::text(desc)
                     .text_size(app.fonts.ui_small)
                     .line_height(footer.h)
-                    .color(p.text_dim)
+                    .color(p.text_muted)
                     .flex_shrink(0.0),
             );
         row = row.child(pair);
@@ -723,7 +713,9 @@ fn draw_folder_popover(
 ) -> Option<Rect> {
     let pop = app.search_dialog_folder_popover_rect(card, anchor_x);
     let p = &app.palette;
-    draw_card(frame, p, pop, POPOVER_RADIUS, p.popup_bg);
+    let inner_r = p.popup_ui.row_radius;
+    let pop_r = p.nested_radius(inner_r, 4.0);
+    draw_card(frame, p, pop, pop_r, p.popup_bg);
 
     // Record the pill trigger before rebuilding so we can push it last as highest priority.
     let toggle_rect = hits.rect_of(&PickerPart::ToggleFolderDropdown);
@@ -781,7 +773,7 @@ fn draw_folder_popover(
             row.x + 12.0,
             row,
             t!("workspace-search-dialog-scope-no-folders"),
-            p.text_dim,
+            p.text_muted,
             list,
         );
     }
@@ -848,7 +840,7 @@ fn draw_folder_popover(
                 .height(row_slot_h)
                 .px(8.0)
                 .gap(6.0)
-                .radius(6.0)
+                .radius(inner_r)
                 .selected(selected)
                 .text_color(if is_current { p.accent } else { p.text })
                 .leading(leading);
@@ -931,14 +923,16 @@ fn draw_types(
         w,
         h * 3.0 + 8.0,
     );
-    draw_card(frame, p, pop, POPOVER_RADIUS, p.popup_bg);
+    let inner_r = p.popup_ui.row_radius;
+    let pop_r = p.nested_radius(inner_r, 4.0);
+    draw_card(frame, p, pop, pop_r, p.popup_bg);
     hits.clear();
     // Push the backdrop dismiss region before the menu rows so rows win on overlap.
     hits.push(card, PickerPart::ToggleSearchTypes);
     for (i, kind) in Picker::TYPES.into_iter().enumerate() {
         let row = Rect::new(pop.x + 4.0, pop.y + 4.0 + h * i as f32, w - 8.0, h);
         if i == selected || app.picker_hovered(row, pop) {
-            frame.rounded(row, p.selected_inactive, 5.0);
+            frame.rounded(row, p.selected_inactive, inner_r);
         }
         let fg = if app.overlays.picker.search_type == kind {
             p.accent
@@ -975,11 +969,17 @@ fn draw_sections(
             SearchGroup::Attachments => t!("workspace-search-dialog-attachments"),
             SearchGroup::Other => t!("workspace-search-dialog-other"),
         };
-        ui_text_small(
-            frame,
-            app,
+        let baseline = ui_baseline(app, header, app.fonts.ui_small);
+        frame.text_faux(
+            FontKind::Ui,
+            Faux {
+                bold: false,
+                italic: false,
+                weight: Some(500),
+            },
+            app.fonts.ui_small,
             row.x + PAD_X + 3.0,
-            header,
+            baseline,
             label,
             p.text_muted,
             clip,

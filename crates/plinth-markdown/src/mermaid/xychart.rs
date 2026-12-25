@@ -1,6 +1,9 @@
 //! XY 图表（`xychart-beta`）的解析：柱状图与折线图。
 
-use super::label;
+use super::{MAX_EVENTS, MAX_NODES, ParseError, label, strip_kw};
+
+/// 单个 XY 图表允许的最大数据序列数。
+const MAX_SERIES: usize = 32;
 
 /// X 轴刻度类型。
 #[derive(Debug, Clone, PartialEq)]
@@ -50,8 +53,8 @@ pub struct XyChart {
     pub series: Vec<XySeries>,
 }
 
-/// 解析 `xychart-beta`；没有任何非空数据序列时返回 `None`。
-pub(super) fn parse(args: &str, lines: &[&str]) -> Option<XyChart> {
+/// 解析 `xychart-beta`；没有任何非空数据序列或超出上限时返回错误。
+pub(super) fn parse(args: &str, lines: &[&str]) -> Result<XyChart, ParseError> {
     let horizontal = args
         .split_whitespace()
         .any(|w| w.eq_ignore_ascii_case("horizontal"));
@@ -61,6 +64,7 @@ pub(super) fn parse(args: &str, lines: &[&str]) -> Option<XyChart> {
     let mut y_label = None;
     let mut y_range = None;
     let mut series = Vec::new();
+    let mut total_points = 0usize;
 
     for line in lines {
         if let Some(rest) = strip_kw(line, "title") {
@@ -70,27 +74,37 @@ pub(super) fn parse(args: &str, lines: &[&str]) -> Option<XyChart> {
             }
         } else if let Some(rest) = strip_kw(line, "x-axis") {
             parse_x_axis(rest, &mut x_label, &mut x_axis);
+            if let Some(XyAxis::Categories(cats)) = &x_axis
+                && cats.len() > MAX_NODES
+            {
+                return Err(ParseError::LimitExceeded);
+            }
         } else if let Some(rest) = strip_kw(line, "y-axis") {
             parse_y_axis(rest, &mut y_label, &mut y_range);
         } else if let Some(rest) = strip_kw(line, "bar") {
             if let Some(s) = parse_series(XySeriesKind::Bar, rest) {
+                total_points += s.values.len();
                 series.push(s);
             }
         } else if let Some(rest) = strip_kw(line, "line")
             && let Some(s) = parse_series(XySeriesKind::Line, rest)
         {
+            total_points += s.values.len();
             series.push(s);
+        }
+        if series.len() > MAX_SERIES || total_points > MAX_EVENTS {
+            return Err(ParseError::LimitExceeded);
         }
     }
 
     if series.is_empty() {
-        return None;
+        return Err(ParseError::InvalidSyntax);
     }
     let max_len = series.iter().map(|s| s.values.len()).max().unwrap_or(0);
     let x_axis = x_axis
         .unwrap_or_else(|| XyAxis::Categories((1..=max_len).map(|i| i.to_string()).collect()));
 
-    Some(XyChart {
+    Ok(XyChart {
         title,
         horizontal,
         x_label,
@@ -99,16 +113,6 @@ pub(super) fn parse(args: &str, lines: &[&str]) -> Option<XyChart> {
         y_range,
         series,
     })
-}
-
-fn strip_kw<'a>(line: &'a str, kw: &str) -> Option<&'a str> {
-    let trimmed = line.trim();
-    let rest = trimmed.strip_prefix(kw)?;
-    if rest.is_empty() || rest.starts_with(char::is_whitespace) {
-        Some(rest.trim())
-    } else {
-        None
-    }
 }
 
 fn parse_x_axis(rest: &str, out_label: &mut Option<String>, out_axis: &mut Option<XyAxis>) {

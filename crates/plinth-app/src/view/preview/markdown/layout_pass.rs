@@ -321,7 +321,6 @@ pub(super) fn resolve_layout(
                 && loaded.is_empty()
                 && toggled.is_none()
                 && !property_changed
-                && properties.is_none()
                 && old.as_ref().is_some_and(|l| {
                     l.key == key && !l.pending() && l.block_count() == parsed.blocks.len()
                 });
@@ -333,7 +332,7 @@ pub(super) fn resolve_layout(
                 let mut candidate = old.take().unwrap();
                 let result = with_layout_input(
                     app,
-                    ctx.args(None, base_resolver.as_ref(), &hidden_blocks),
+                    ctx.args(properties.clone(), base_resolver.as_ref(), &hidden_blocks),
                     |input| {
                         candidate.patch_edited(
                             input,

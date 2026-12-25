@@ -429,6 +429,8 @@ impl Cx<'_, '_> {
                 color: run_color,
                 span: Some(Span {
                     line: row.line(),
+                    rise: 0.0,
+                    row_size: row.size,
                     preedit: false,
                     start: run_start,
                     advances: std::mem::take(run_adv).into(),
@@ -658,7 +660,14 @@ impl Cx<'_, '_> {
     }
 
     /// 在过期 Mermaid 回退预览上方绘制一条温和的提示条，返回总高度（逻辑像素）。
-    fn layout_stale_mermaid_notice(&mut self, x: f32, y: f32, width: f32, out: &mut Out) -> f32 {
+    fn layout_stale_mermaid_notice(
+        &mut self,
+        current_src: &str,
+        x: f32,
+        y: f32,
+        width: f32,
+        out: &mut Out,
+    ) -> f32 {
         let mix = |a: Color, b: Color, t: f32| Color {
             r: a.r + (b.r - a.r) * t,
             g: a.g + (b.g - a.g) * t,
@@ -676,7 +685,11 @@ impl Cx<'_, '_> {
         let dot = 6.0;
         let dot_gap = 7.0;
         let text_w = (width - pad_x * 2.0 - dot - dot_gap).max(size);
-        let label = plinth_i18n::t!("preview-mermaid-stale-notice");
+        let base = plinth_i18n::t!("preview-mermaid-stale-notice");
+        let label = match diagram::error_message(current_src) {
+            Some(detail) => format!("{base}\n{detail}"),
+            None => base.to_owned(),
+        };
         let para = Para {
             font: FontKind::Ui,
             weight: None,
@@ -694,7 +707,7 @@ impl Cx<'_, '_> {
             direction: TextDirection::Auto,
         };
         let inline = Inline {
-            text: label.to_owned(),
+            text: label.clone(),
             runs: vec![plinth_markdown::Run {
                 end: label.len(),
                 style: Style::default(),
@@ -722,7 +735,7 @@ impl Cx<'_, '_> {
             width: 1.0,
             color: border,
         });
-        let dot_y = (rect.y + (h - dot) * 0.5).round();
+        let dot_y = (rect.y + pad_y + (size * 1.35 - dot) * 0.5).round();
         out.items.push(Item::Fill {
             rect: Rect::new(rect.x + pad_x, dot_y, dot, dot),
             color: warn,
@@ -816,27 +829,29 @@ impl Cx<'_, '_> {
                     }
                 }
                 MermaidPreviewState::InvalidEditing(current_src) => {
-                    if let Some(prev) = drawer
-                        .fallback_mermaid
-                        .as_deref()
-                        .filter(|s| diagram::is_supported(s))
+                    if let Some(prev) = drawer.fallback_mermaid.as_deref()
+                        && let Some(parsed) = diagram::supported(prev)
                     {
-                        let notice_h =
-                            self.layout_stale_mermaid_notice(preview_x, preview_y, preview_w, out);
-                        let gap_after = (self.base * 0.5).round();
-                        if let Some(flow) = self.diagram(
-                            prev,
-                            None,
+                        let notice_h = self.layout_stale_mermaid_notice(
+                            current_src,
                             preview_x,
-                            preview_y + notice_h + gap_after,
+                            preview_y,
                             preview_w,
+                            out,
+                        );
+                        let gap_after = (self.base * 0.5).round();
+                        let flow = self.diagram_parsed(
+                            parsed,
+                            diagram::DiagramSlot {
+                                source: prev,
+                                fence: None,
+                                origin: (preview_x, preview_y + notice_h + gap_after),
+                                width: preview_w,
+                            },
                             env,
                             out,
-                        ) {
-                            preview_top += notice_h + gap_after + flow.height;
-                        } else {
-                            preview_top += notice_h;
-                        }
+                        );
+                        preview_top += notice_h + gap_after + flow.height;
                         stale_mermaid_source = Some(Arc::from(current_src));
                     }
                 }

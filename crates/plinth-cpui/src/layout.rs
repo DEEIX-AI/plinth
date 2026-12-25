@@ -1,5 +1,7 @@
 //! 桥接 `taffy::TaffyTree` 与 [`plinth_render::Frame`]：完成测量、Flexbox 布局、递归绘制与命中收集。
 
+use std::borrow::Cow;
+
 use plinth_render::{Faux, Frame, Rect};
 use taffy::LayoutOutput;
 use taffy::prelude::{AvailableSpace, NodeId, Size, Style, TaffyTree};
@@ -9,7 +11,7 @@ use crate::hit::{FrameInput, HitMap, InputModality};
 use crate::node::{
     CardFrame, Node, NodeInteraction, NodeKind, PaintRefinement, PaintStyle, TextAlign, TextSpec,
 };
-use crate::wrap::wrap_text;
+use crate::wrap::{truncate_end, wrap_text};
 
 /// 界面字体垂直视觉居中的参考度量。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -424,7 +426,14 @@ impl<'a, A> LaidOut<'a, A> {
                 }) = style.card
                 {
                     let covered = frame.covered(rect, style.radius);
-                    frame.shadow(rect, style.radius, 16.0, 4.0, shadow, Some(covered));
+                    frame.shadow(
+                        rect,
+                        style.radius,
+                        crate::widgets::CARD_SHADOW_BLUR,
+                        crate::widgets::CARD_SHADOW_OFFSET_Y,
+                        shadow,
+                        Some(covered),
+                    );
                     let edge = rect.inset(-1.0, -1.0);
                     frame.rect_except(edge, border_base, style.radius + 1.0, covered);
                     frame.rect_except(edge, border, style.radius + 1.0, covered);
@@ -917,24 +926,45 @@ fn paint_text(
             vec![paragraph]
         };
         for line in lines {
+            let drawn: Cow<'_, str> =
+                if !spec.wrap && spec.truncate && measure_line(frame, spec, line) > wrap_w {
+                    truncate_end(line, rect.w.max(0.0), |s| measure_line(frame, spec, s))
+                } else {
+                    Cow::Borrowed(line)
+                };
             let row = Rect::new(rect.x, y, rect.w, line_h);
             let x = match spec.align {
                 TextAlign::Start => row.x,
                 TextAlign::Center => {
-                    let w = measure_line(frame, spec, line);
+                    let w = measure_line(frame, spec, drawn.as_ref());
                     (row.x + (row.w - w) / 2.0).round()
                 }
                 TextAlign::End => {
-                    let w = measure_line(frame, spec, line);
+                    let w = measure_line(frame, spec, drawn.as_ref());
                     (row.right() - w).round()
                 }
             };
             let baseline = basis.baseline(row, spec.size);
             if spec.faux == Faux::default() {
-                frame.text(spec.font, spec.size, x, baseline, line, spec.color, clip);
+                frame.text(
+                    spec.font,
+                    spec.size,
+                    x,
+                    baseline,
+                    drawn.as_ref(),
+                    spec.color,
+                    clip,
+                );
             } else {
                 frame.text_faux(
-                    spec.font, spec.faux, spec.size, x, baseline, line, spec.color, clip,
+                    spec.font,
+                    spec.faux,
+                    spec.size,
+                    x,
+                    baseline,
+                    drawn.as_ref(),
+                    spec.color,
+                    clip,
                 );
             }
             y += line_h;

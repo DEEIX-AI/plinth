@@ -26,6 +26,7 @@ pub(super) mod session;
 mod startup;
 pub(super) mod tab_selection;
 pub(super) mod tabs;
+mod templates;
 pub(super) mod tree;
 mod tree_drag;
 pub(super) mod watch;

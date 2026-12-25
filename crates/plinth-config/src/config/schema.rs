@@ -177,6 +177,9 @@ impl Config {
                 })
             },
         },
+        string_field!("templatesFolder", templates_folder),
+        string_field!("templateDateFormat", template_date_format),
+        string_field!("templateTimeFormat", template_time_format),
         bool_field!("rememberRecent", remember_recent_files),
         bool_field!("showHidden", files_show_hidden),
         enum_field!(

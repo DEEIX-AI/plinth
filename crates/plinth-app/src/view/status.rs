@@ -59,9 +59,10 @@ pub(in crate::view) fn draw_status_pill_alpha(
         return;
     }
     let covered = frame.covered(pill, r);
-    let shadow = p.floating_pill_shadow(alpha);
+    let mut shadow = p.shadow_spec(ShadowLevel::Subtle);
+    shadow.color = p.floating_pill_shadow(alpha);
     frame.within(clip, |frame| {
-        frame.shadow(pill, r, 4.0, 1.0, shadow, Some(covered));
+        paint_shadow(frame, pill, r, shadow, Some(covered));
     });
     let bg = p.popup_bg.alpha(0.96 * alpha);
     let border = p.floating_pill_border();

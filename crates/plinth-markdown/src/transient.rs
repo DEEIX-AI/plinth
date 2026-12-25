@@ -85,6 +85,39 @@ pub(super) fn is_closed_fence_block(slice: &str) -> bool {
     is_fence_close(lines.last().unwrap().1, mark, open_len)
 }
 
+/// 校验一段切片是否构成完整闭合的数学公式块（围栏 ```` ```math ```` / ```` ```latex ````、
+/// 多行 `$$...$$` 或单行 `$$...$$`）。用于增量重解析验证闭定界符未被打散。
+pub(super) fn is_closed_math_block(slice: &str) -> bool {
+    if is_closed_fence_block(slice) {
+        return true;
+    }
+    let mut lines: Vec<&str> = slice.split_inclusive('\n').collect();
+    while lines.last().is_some_and(|line| is_blank(line)) {
+        lines.pop();
+    }
+    if lines.len() >= 2 {
+        is_standalone_dollar(lines[0])
+            && is_standalone_dollar(lines[lines.len() - 1])
+            && lines[1..lines.len() - 1]
+                .iter()
+                .all(|line| !line.contains("$$"))
+    } else if lines.len() == 1 {
+        let content = lines[0].trim_end_matches(['\r', '\n']);
+        let indent = content.bytes().take_while(|&b| b == b' ').count();
+        if indent > 3 {
+            return false;
+        }
+        let trimmed = content[indent..].trim_end_matches([' ', '\t']);
+        if trimmed.len() <= 4 || !trimmed.starts_with("$$") || !trimmed.ends_with("$$") {
+            return false;
+        }
+        let inner = &trimmed[2..trimmed.len() - 2];
+        !inner.trim().is_empty() && !inner.contains("$$")
+    } else {
+        false
+    }
+}
+
 /// 扫描源码中的未闭合顶层代码围栏与跨空行未配对 `$$`，若无需隔离则返回 `None`。
 pub(super) fn split_transient_chunks(text: &str) -> Option<Vec<Chunk>> {
     if !text.contains("```") && !text.contains("~~~") && !text.contains("$$") {

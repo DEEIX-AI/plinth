@@ -46,11 +46,6 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
     let text_x = tree.x + 21.0;
     let text_right = (tree.right() - 16.0).max(text_x);
     let text_w = (text_right - text_x).max(0.0);
-    let ink = if p.dark {
-        Color::hex(0xFFFFFF)
-    } else {
-        Color::hex(0x000000)
-    };
 
     let row_active = |idx: usize| -> bool {
         let Some(item) = app.panels.sidebar.flat_notes.items.get(idx) else {
@@ -234,7 +229,7 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
                     chip_w,
                     chip_h,
                 );
-                let chip_bg = ink.alpha(if p.dark { 0.055 } else { 0.045 });
+                let chip_bg = p.tint_neutral(TintTier::Subtle);
                 frame.rect_clipped(chip, chip_bg, 3.0, tree);
                 caps_label(
                     frame,

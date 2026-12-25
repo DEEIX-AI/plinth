@@ -160,16 +160,24 @@ impl<'a, A> Widget<'a, A> for ListItem<'a, A> {
         let selected_bg = self.selected_bg.unwrap_or(theme.selected_inactive);
         let rest_bg = selected.then_some(selected_bg);
         let states = &theme.controls.ghost;
-        let hover = if let Some(bg) = self.hover_bg {
+        let hover_bg = self.hover_bg.unwrap_or(if selected {
+            selected_bg
+        } else {
+            states.hover.background
+        });
+        let hover = if let Some(custom_fg) = self.text_color {
+            plinth_theme::ColorPair::on(theme.surface, hover_bg, custom_fg)
+        } else if let Some(bg) = self.hover_bg {
             plinth_theme::ColorPair::on(theme.surface, bg, states.hover.foreground)
         } else if selected {
-            plinth_theme::ColorPair::on(
-                theme.surface,
-                selected_bg,
-                self.text_color.unwrap_or(theme.text),
-            )
+            plinth_theme::ColorPair::on(theme.surface, selected_bg, theme.text)
         } else {
             states.hover
+        };
+        let pressed = if let Some(custom_fg) = self.text_color {
+            plinth_theme::ColorPair::on(theme.surface, states.pressed.background, custom_fg)
+        } else {
+            states.pressed
         };
         let title_color = if disabled {
             theme.text_dim
@@ -192,6 +200,7 @@ impl<'a, A> Widget<'a, A> for ListItem<'a, A> {
                 .child(
                     text(self.label)
                         .min_w(0.0)
+                        .truncate()
                         .text_size(font_size)
                         .line_height(font_size + 4.0)
                         .color(title_color),
@@ -199,6 +208,7 @@ impl<'a, A> Widget<'a, A> for ListItem<'a, A> {
                 .child(
                     text(sub)
                         .min_w(0.0)
+                        .truncate()
                         .text_size(ctx.font_small)
                         .line_height(ctx.font_small + 3.0)
                         .color(subtitle_color),
@@ -206,6 +216,7 @@ impl<'a, A> Widget<'a, A> for ListItem<'a, A> {
             None => text(self.label)
                 .flex_1()
                 .min_w(0.0)
+                .truncate()
                 .text_size(font_size)
                 .line_height(h)
                 .color(title_color),
@@ -224,7 +235,7 @@ impl<'a, A> Widget<'a, A> for ListItem<'a, A> {
             .when(!disabled, |n| {
                 n.when_some(self.group, Node::group)
                     .hover(|s| s.colors(hover))
-                    .active(|s| s.colors(states.pressed))
+                    .active(|s| s.colors(pressed))
                     .focus_visible(|s| s.border(1.5, theme.border_focused))
                     .hit(self.action)
             })

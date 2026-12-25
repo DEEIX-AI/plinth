@@ -7,7 +7,9 @@
 pub(crate) mod install;
 mod kinds;
 pub(crate) mod registry;
+mod tokens;
 mod workspace;
+pub(crate) use tokens::{ShadowLevel, ShadowSpec, TintTier};
 pub(crate) use workspace::{TreeSelectionStyle, WritingSurface};
 
 pub use kinds::*;
@@ -615,13 +617,13 @@ pub const SETTINGS_PAD: f32 = 24.0;
 /// 行内名称和控件相对组边缘的内缩距离。
 pub const SETTINGS_INSET: f32 = 16.0;
 /// 两组之间的间距。
-pub const SETTINGS_GROUP_GAP: f32 = 20.0;
+pub const SETTINGS_GROUP_GAP: f32 = 28.0;
 /// 最后一组下方的留白。
 pub const SETTINGS_BOTTOM: f32 = 24.0;
 /// 一行的高度（名称下方没有说明文字时）。
-pub const SETTINGS_ROW: f32 = 44.0;
+pub const SETTINGS_ROW: f32 = 46.0;
 /// 名称下方还有一行说明文字时的行高。
-pub const SETTINGS_ROW_TALL: f32 = 58.0;
+pub const SETTINGS_ROW_TALL: f32 = 62.0;
 /// 文字、图标类控件（菜单的值、字体名、数值步进、版本号）的底色在可见内容右侧留出的边距。
 ///
 /// 可见内容的右缘与组内分隔线的右端对齐，开关、分段控件、按钮这类有底色的控件右缘也对齐到

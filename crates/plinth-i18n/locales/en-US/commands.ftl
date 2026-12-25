@@ -322,3 +322,10 @@ cmd-toggle-smart-quotes = Smart Punctuation: Smart Quotes
 cmd-toggle-smart-dashes = Smart Punctuation: Smart Dashes
 cmd-toggle-text-replacements = Smart Punctuation: Text Replacements
 cmd-toggle-auto-correct-spelling = Spell Check: Correct Spelling Automatically
+
+cmd-new-from-template = New Note from Template…
+cmd-insert-template = Insert Template…
+cmd-insert-current-date = Insert Current Date
+cmd-insert-current-time = Insert Current Time
+cmd-save-as-template = Save as Template
+cmd-open-templates-folder = Open Templates Folder

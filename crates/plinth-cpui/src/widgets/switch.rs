@@ -88,7 +88,13 @@ impl<'a, A> Widget<'a, A> for Switch<A> {
         } else {
             Color::hex(0x000000).alpha(0.05)
         };
+        let active_tint = if theme.dark {
+            Color::hex(0xFFFFFF).alpha(0.14)
+        } else {
+            Color::hex(0x000000).alpha(0.10)
+        };
         let track_hover = Theme::over(track_base, tint);
+        let track_active = Theme::over(track_base, active_tint);
 
         let knob_layer = custom((self.width, self.height), move |frame, track, clip| {
             if track.w <= 0.0 || track.h <= 0.0 {
@@ -128,6 +134,7 @@ impl<'a, A> Widget<'a, A> for Switch<A> {
             .rounded(radius)
             .when(!disabled, |n| {
                 n.hover(move |s| s.bg(track_hover))
+                    .active(move |s| s.bg(track_active))
                     .focus_visible(|s| s.border(1.5, theme.border_focused))
                     .hit(self.action)
             })
@@ -235,7 +242,7 @@ pub fn switch<'a, A>(
         paint_switch(frame, &theme, rect, state, clip);
     })
     .flex_shrink(0.0)
-    .hit(action)
+    .when(state.enabled, |n| n.hit(action))
 }
 
 /// 构造「左侧标签 + 右侧开关」整行声明式控件节点。

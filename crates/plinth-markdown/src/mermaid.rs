@@ -1,23 +1,30 @@
-//! `` ```mermaid `` 代码块的解析：源码转成图的结构，布局和绘制由 `plinth-app` 的预览完成。
+//! `` ```mermaid `` 代码块的解析：源码转成图的结构，布局和绘制由 `plinth-typeset::diagram` 完成。
 //!
-//! 支持的图：流程图（`graph`、`flowchart`，含 `subgraph`）、状态图（`stateDiagram`）、时序图
-//! （`sequenceDiagram`）、饼图（`pie`）、类图（`classDiagram`）、实体关系图（`erDiagram`）、
-//! 思维导图（`mindmap`）、Git 提交图（`gitGraph`）、甘特图（`gantt`）和 C4 上下文图（`C4Context`）。样式设置与点击事件被
-//! 忽略，其余种类的图返回 [`Diagram::Unsupported`]。
-
-use std::collections::HashMap;
+//! 支持的图：流程图（`graph`、`flowchart`、`flowchart-elk`，含 `subgraph`）、状态图
+//! （`stateDiagram`、`stateDiagram-v2`）、时序图（`sequenceDiagram`）、饼图（`pie`）、类图
+//! （`classDiagram`）、实体关系图（`erDiagram`）、思维导图（`mindmap`）、Git 提交图
+//! （`gitGraph`）、甘特图（`gantt`）、桑基图（`sankey` / `sankey-beta`）、XY 图表（`xychart` /
+//! `xychart-beta`）、四象限图（`quadrantChart`）、时间轴（`timeline`）、看板（`kanban`）、雷达图
+//! （`radar` / `radar-beta`）、数据包结构图（`packet` / `packet-beta`）和 C4 上下文图
+//! （`C4Context`）。流程图与状态图支持 `classDef` / `class` / `style` / `:::类名` 的安全颜色
+//! 子集（`fill`、`stroke`、`color`），其余样式与点击事件被忽略；其余种类的图返回
+//! [`Diagram::Unsupported`]（或 [`parse_detailed`] 中的 [`ParseError::Unsupported`]）。
 
 mod c4;
 mod class;
 mod er;
+mod flow;
 mod gantt;
 mod git;
 mod kanban;
 mod mindmap;
 mod packet;
+mod pie;
 mod quadrant;
 mod radar;
 mod sankey;
+mod sequence;
+mod state;
 mod timeline;
 mod xychart;
 
@@ -126,6 +133,52 @@ pub enum Shape {
     Bar,
 }
 
+/// Mermaid 源码无法绘制时的原因分类。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParseError {
+    /// 源码为空或仅含注释与 front matter。
+    Empty,
+    /// 首行图种关键字未被识别，内容为首行首个词。
+    UnknownKind(String),
+    /// 已识别图种但尚未支持绘制，内容为图种名。
+    Unsupported(String),
+    /// 节点、连线、事件或维度数量超出安全上限。
+    LimitExceeded,
+    /// 语法不完整或缺少有效元素。
+    InvalidSyntax,
+}
+
+/// 节点样式覆盖（来自 `classDef`、`class`、`style` 与 `:::类名` 的安全颜色子集）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NodeStyle {
+    /// 填充色 RGB（`fill`）。
+    pub fill: Option<[u8; 3]>,
+    /// 边框色 RGB（`stroke`）。
+    pub stroke: Option<[u8; 3]>,
+    /// 文字色 RGB（`color`）。
+    pub color: Option<[u8; 3]>,
+}
+
+impl NodeStyle {
+    /// 用 `other` 中已指定的字段覆盖当前样式。
+    pub(super) fn merge(&mut self, other: NodeStyle) {
+        if other.fill.is_some() {
+            self.fill = other.fill;
+        }
+        if other.stroke.is_some() {
+            self.stroke = other.stroke;
+        }
+        if other.color.is_some() {
+            self.color = other.color;
+        }
+    }
+
+    /// 是否没有任何自定义颜色。
+    pub fn is_empty(&self) -> bool {
+        self.fill.is_none() && self.stroke.is_none() && self.color.is_none()
+    }
+}
+
 /// 流程图的一个节点。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
@@ -135,6 +188,8 @@ pub struct Node {
     pub label: String,
     /// 形状。
     pub shape: Shape,
+    /// 来自 `classDef` / `class` / `style` / `:::类名` 的颜色覆盖。
+    pub style: NodeStyle,
 }
 
 /// 连线的线型样式。
@@ -198,6 +253,8 @@ pub struct Group {
 /// 按节点与连线排布的流程图，状态图也排成这种结构。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Flow {
+    /// YAML frontmatter 指定的标题。
+    pub title: Option<String>,
     /// 绘制方向。
     pub dir: Dir,
     /// 节点，按第一次出现的先后排列。
@@ -310,8 +367,21 @@ pub struct Pie {
 
 /// 解析一段 mermaid 源码，源码中第一个非空、非注释的行决定图的种类。
 ///
-/// 无法识别的图返回 `None`，包括连线数超过上限而拒绝绘制的流程图。
+/// 无法识别或超出上限的图返回 `None`；如需区分失败原因请使用 [`parse_detailed`]。
 pub fn parse(source: &str) -> Option<Diagram> {
+    match parse_detailed(source) {
+        Ok(diagram) => Some(diagram),
+        Err(ParseError::Unsupported(kind)) => Some(Diagram::Unsupported(kind)),
+        Err(_) => None,
+    }
+}
+
+/// 解析一段 mermaid 源码，失败时返回具体原因分类 [`ParseError`]。
+///
+/// # Errors
+///
+/// 当源码为空、图种未知、暂不支持绘制、超出规模上限或语法不完整时返回对应的 [`ParseError`]。
+pub fn parse_detailed(source: &str) -> Result<Diagram, ParseError> {
     // 保留行首空白：思维导图按缩进确定层级，其余种类的图使用去掉首尾空白的行。
     let raw: Vec<&str> = source
         .lines()
@@ -321,7 +391,7 @@ pub fn parse(source: &str) -> Option<Diagram> {
     // 开头的 `---` 之间是 front matter，可设置图的标题，内容不参与后续解析。
     let mut at = 0;
     let mut title = None;
-    if raw.first()?.trim() == "---" {
+    if raw.first().ok_or(ParseError::Empty)?.trim() == "---" {
         at = 1;
         while let Some(line) = raw.get(at).map(|l| l.trim()) {
             at += 1;
@@ -329,72 +399,105 @@ pub fn parse(source: &str) -> Option<Diagram> {
                 break;
             }
             if let Some(t) = line.strip_prefix("title:") {
-                title = Some(unquote(t.trim()).to_owned());
+                let t = label(t);
+                if !t.is_empty() {
+                    title = Some(t);
+                }
             }
         }
     }
-    let first = raw.get(at)?.trim();
+    let first = raw.get(at).ok_or(ParseError::Empty)?.trim();
     let raw = &raw[at + 1..];
     let rest: Vec<&str> = raw.iter().map(|l| l.trim()).collect();
     let (kind, args) = first.split_once(char::is_whitespace).unwrap_or((first, ""));
-    Some(match kind {
-        "gitGraph" | "gitGraph:" => Diagram::Git(git::parse(args, &rest)?),
+    match kind {
+        "gitGraph" | "gitGraph:" => {
+            let mut g = git::parse(args, &rest)?;
+            g.title = title;
+            Ok(Diagram::Git(g))
+        }
         "graph" | "flowchart" | "flowchart-elk" => {
             let (dir, inline) = args.split_once(';').unwrap_or((args, ""));
-            Diagram::Flow(flowchart(direction(dir), inline, &rest)?)
+            let mut f = flow::parse(direction(dir), inline, &rest)?;
+            f.title = title;
+            Ok(Diagram::Flow(f))
         }
-        "stateDiagram" | "stateDiagram-v2" => Diagram::Flow(state(&rest)?),
+        "stateDiagram" | "stateDiagram-v2" => {
+            let mut f = state::parse(&rest)?;
+            f.title = title;
+            Ok(Diagram::Flow(f))
+        }
         "sequenceDiagram" => {
-            let mut seq = sequence(&rest);
+            let mut seq = sequence::parse(&rest)?;
             seq.title = seq.title.or(title);
-            Diagram::Sequence(seq)
+            Ok(Diagram::Sequence(seq))
         }
         "pie" => {
-            let mut pie = pie(args, &rest);
+            let mut pie = pie::parse(args, &rest)?;
             pie.title = pie.title.or(title);
-            Diagram::Pie(pie)
+            Ok(Diagram::Pie(pie))
         }
-        "classDiagram" | "classDiagram-v2" => Diagram::Class(class::parse(&rest)?),
-        "erDiagram" => Diagram::Er(er::parse(&rest)?),
-        "mindmap" => Diagram::Mindmap(mindmap::parse(raw)?),
+        "classDiagram" | "classDiagram-v2" => {
+            let mut c = class::parse(&rest)?;
+            c.title = title;
+            Ok(Diagram::Class(c))
+        }
+        "erDiagram" => {
+            let mut e = er::parse(&rest)?;
+            e.title = title;
+            Ok(Diagram::Er(e))
+        }
+        "mindmap" => {
+            let mut m = mindmap::parse(raw)?;
+            m.title = title;
+            Ok(Diagram::Mindmap(m))
+        }
         "gantt" => {
             let mut gantt = gantt::parse(&rest)?;
             gantt.title = gantt.title.or(title);
-            Diagram::Gantt(gantt)
+            Ok(Diagram::Gantt(gantt))
         }
-        "sankey-beta" | "sankey" => Diagram::Sankey(sankey::parse(&rest)?),
+        "sankey-beta" | "sankey" => {
+            let mut sk = sankey::parse(&rest)?;
+            sk.title = title;
+            Ok(Diagram::Sankey(sk))
+        }
         "xychart-beta" | "xychart" => {
             let mut xy = xychart::parse(args, &rest)?;
             xy.title = xy.title.or(title);
-            Diagram::XyChart(xy)
+            Ok(Diagram::XyChart(xy))
         }
         "quadrantChart" => {
             let mut q = quadrant::parse(&rest)?;
             q.title = q.title.or(title);
-            Diagram::Quadrant(q)
+            Ok(Diagram::Quadrant(q))
         }
         "timeline" => {
             let mut tl = timeline::parse(&rest)?;
             tl.title = tl.title.or(title);
-            Diagram::Timeline(tl)
+            Ok(Diagram::Timeline(tl))
         }
-        "kanban" => Diagram::Kanban(kanban::parse(raw)?),
+        "kanban" => {
+            let mut kb = kanban::parse(raw)?;
+            kb.title = title;
+            Ok(Diagram::Kanban(kb))
+        }
         "radar-beta" | "radar" => {
             let mut r = radar::parse(&rest)?;
             r.title = r.title.or(title);
-            Diagram::Radar(r)
+            Ok(Diagram::Radar(r))
         }
         "packet-beta" | "packet" => {
             let mut pkt = packet::parse(&rest)?;
             pkt.title = pkt.title.or(title);
-            Diagram::Packet(pkt)
+            Ok(Diagram::Packet(pkt))
         }
-        "C4Context" => Diagram::Context(c4::parse(&rest, title)?),
+        "C4Context" => Ok(Diagram::Context(c4::parse(&rest, title)?)),
         "journey" | "requirementDiagram" | "block-beta" | "architecture-beta" => {
-            Diagram::Unsupported(kind.to_owned())
+            Err(ParseError::Unsupported(kind.to_owned()))
         }
-        _ => return None,
-    })
+        _ => Err(ParseError::UnknownKind(kind.to_owned())),
+    }
 }
 
 /// 返回去掉开头 `%%` 注释后的行内容。
@@ -406,10 +509,11 @@ fn strip_comment(line: &str) -> &str {
     }
 }
 
-/// 返回去掉首尾一对双引号后的字符串。
+/// 返回去掉首尾一对双引号或单引号后的字符串。
 fn unquote(s: &str) -> &str {
     s.strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| s.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
         .unwrap_or(s)
 }
 
@@ -449,697 +553,21 @@ fn direction(s: &str) -> Dir {
     }
 }
 
+/// 剥离行首关键字 `kw`（其后须为空白或行尾），返回剩余的去空白切片。
+fn strip_kw<'a>(line: &'a str, kw: &str) -> Option<&'a str> {
+    let rest = line.trim().strip_prefix(kw)?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
+}
+
 /// 一张图允许的最大连线数（条），超过时不绘制，按代码块显示原文。
 ///
 /// 依据 mermaid 的 `maxEdges` 默认值。`A & B --> C & D` 会生成两组节点数之积条连线，
 /// 数百个节点即可产生数万条，而排版在界面线程上进行。
 const MAX_EDGES: usize = 500;
-
-/// 解析流程图的正文；连线超过 `MAX_EDGES` 条时返回 `None`。
-fn flowchart(dir: Dir, inline: &str, lines: &[&str]) -> Option<Flow> {
-    let mut b = FlowBuilder {
-        flow: Flow {
-            dir,
-            nodes: Vec::new(),
-            edges: Vec::new(),
-            groups: Vec::new(),
-        },
-        open: Vec::new(),
-        ids: HashMap::new(),
-    };
-    for line in std::iter::once(inline).chain(lines.iter().copied()) {
-        for statement in flow_statements(line) {
-            b.statement(statement.trim());
-        }
-    }
-    b.finish()
-}
-
-/// A semicolon only terminates a statement outside node shapes and quoted or piped labels.
-/// Restart on each line so a half-typed label cannot swallow the rest of the chart.
-fn flow_statements(line: &str) -> impl Iterator<Item = &str> {
-    let mut quoted = false;
-    let mut piped = false;
-    let mut depth = 0usize;
-    line.split(move |c| {
-        match c {
-            '"' => quoted = !quoted,
-            _ if quoted => {}
-            '|' if depth == 0 => piped = !piped,
-            _ if piped => {}
-            '[' | '(' | '{' => depth += 1,
-            ']' | ')' | '}' => depth = depth.saturating_sub(1),
-            ';' if depth == 0 => return true,
-            _ => {}
-        }
-        false
-    })
-}
-
-struct FlowBuilder {
-    flow: Flow,
-    /// 尚未遇到 `end` 的 `subgraph`，内容为 [`Flow::groups`] 的序号，用于确定嵌套层级。
-    open: Vec<usize>,
-    /// 节点名到 [`Flow::nodes`] 中序号的对应关系。
-    ///
-    ids: HashMap<String, usize>,
-}
-
-impl FlowBuilder {
-    /// 整理子图成员并返回流程图；连线超过 `MAX_EDGES` 条时返回 `None`。
-    fn finish(mut self) -> Option<Flow> {
-        if self.flow.edges.len() > MAX_EDGES {
-            return None;
-        }
-        // 子图的成员也算进外面的子图。
-        let groups = &mut self.flow.groups;
-        for g in groups.iter_mut() {
-            // 对子图自身的引用属于外框，不能在框内再次创建同名节点。
-            if let Some(anchor) = g.id.as_ref().and_then(|id| self.ids.get(id)) {
-                g.members.retain(|i| i != anchor);
-            }
-            g.members.sort_unstable();
-            g.members.dedup();
-        }
-        self.flow.groups.retain(|g| !g.members.is_empty());
-        Some(self.flow)
-    }
-
-    /// 名字是 `id` 的节点，没有时新建一个（形状、文字先按名字）。
-    fn node(&mut self, id: &str) -> usize {
-        let i = match self.ids.get(id) {
-            Some(&i) => i,
-            None => {
-                self.flow.nodes.push(Node {
-                    id: id.to_owned(),
-                    label: id.to_owned(),
-                    shape: Shape::Rect,
-                });
-                let i = self.flow.nodes.len() - 1;
-                self.ids.insert(id.to_owned(), i);
-                i
-            }
-        };
-        for &g in &self.open {
-            self.flow.groups[g].members.push(i);
-        }
-        i
-    }
-
-    fn statement(&mut self, s: &str) {
-        if s.is_empty() {
-            return;
-        }
-        let word = s.split_whitespace().next().unwrap_or("");
-        match word {
-            "subgraph" => {
-                let rest = s["subgraph".len()..].trim();
-                // `subgraph id [标题]`、`subgraph id["标题"]`、`subgraph 标题`。
-                let title = match rest.find('[') {
-                    Some(i) if rest.ends_with(']') => label(&rest[i + 1..rest.len() - 1]),
-                    _ => label(rest),
-                };
-                let id = rest.split('[').next().unwrap_or_default().trim();
-                self.flow.groups.push(Group {
-                    id: (!id.is_empty()).then(|| id.to_owned()),
-                    dir: self.open.last().and_then(|&i| self.flow.groups[i].dir),
-                    title,
-                    members: Vec::new(),
-                });
-                self.open.push(self.flow.groups.len() - 1);
-                return;
-            }
-            "end" => {
-                self.open.pop();
-                return;
-            }
-            "direction" => {
-                if let Some(&i) = self.open.last() {
-                    self.flow.groups[i].dir = Some(direction(s[word.len()..].trim()));
-                }
-                return;
-            }
-            "classDef" | "class" | "style" | "linkStyle" | "click" | "accTitle" | "accDescr" => {
-                return;
-            }
-            _ => {}
-        }
-        // 一串：节点组 (连线 节点组)*。
-        let mut rest = s;
-        let Some((mut prev, after)) = self.nodes(rest) else {
-            return;
-        };
-        rest = after;
-        while let Some((spec, after)) = edge(rest) {
-            let Some((next, after)) = self.nodes(after) else {
-                break;
-            };
-            for &from in &prev {
-                for &to in &next {
-                    // 已经超过上限，整张图不画（见 [`FlowBuilder::finish`]），不必再生成。
-                    if self.flow.edges.len() > MAX_EDGES {
-                        return;
-                    }
-                    self.flow.edges.push(Edge {
-                        from,
-                        to,
-                        ..spec.clone()
-                    });
-                }
-            }
-            prev = next;
-            rest = after;
-        }
-    }
-
-    /// `A & B[文字] & C` 这样的一组节点，返回序号和后面剩下的。
-    fn nodes<'s>(&mut self, s: &'s str) -> Option<(Vec<usize>, &'s str)> {
-        let mut out = Vec::new();
-        let mut rest = s.trim_start();
-        loop {
-            let (i, after) = self.one_node(rest)?;
-            out.push(i);
-            rest = after.trim_start();
-            match rest.strip_prefix('&') {
-                Some(after) => rest = after.trim_start(),
-                None => return Some((out, rest)),
-            }
-        }
-    }
-
-    /// 一个节点：名字，后面可以跟形状括号和文字、`:::类名`。
-    fn one_node<'s>(&mut self, s: &'s str) -> Option<(usize, &'s str)> {
-        let end = id_end(s);
-        if end == 0 {
-            return None;
-        }
-        let id = &s[..end];
-        let mut rest = &s[end..];
-        let i = self.node(id);
-        if let Some((shape, text, after)) = shape(rest) {
-            let node = &mut self.flow.nodes[i];
-            node.shape = shape;
-            node.label = label(text);
-            rest = after;
-        }
-        if let Some(after) = rest.strip_prefix(":::") {
-            rest = &after[id_end(after)..];
-        }
-        Some((i, rest))
-    }
-}
-
-/// 节点名字到哪里为止：字母、数字、`_`、非 ASCII 的字；`-` 后面接字母数字时也算（`my-node`），
-/// 接 `-`、`.`、`>` 是连线。
-fn id_end(s: &str) -> usize {
-    let mut end = 0;
-    let mut chars = s.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        let next = chars.peek().map(|&(_, n)| n);
-        let ok = c.is_alphanumeric()
-            || c == '_'
-            || (c == '-' && i > 0 && next.is_some_and(|n| n.is_alphanumeric() || n == '_'))
-            || (c == '.' && i > 0 && next.is_some_and(char::is_alphanumeric));
-        if !ok {
-            break;
-        }
-        end = i + c.len_utf8();
-    }
-    end
-}
-
-/// 节点名字后面的形状括号：形状、里面的文字、后面剩下的。
-fn shape(s: &str) -> Option<(Shape, &str, &str)> {
-    // 长的开头先认。
-    const SHAPES: &[(&str, &str, Shape)] = &[
-        ("(((", ")))", Shape::DoubleCircle),
-        ("((", "))", Shape::Circle),
-        ("([", "])", Shape::Stadium),
-        ("[[", "]]", Shape::Subroutine),
-        ("[(", ")]", Shape::Cylinder),
-        ("{{", "}}", Shape::Hexagon),
-        ("[/", "/]", Shape::Lean),
-        ("[/", "\\]", Shape::Trapezoid),
-        ("[\\", "\\]", Shape::LeanLeft),
-        ("[\\", "/]", Shape::TrapezoidDown),
-        ("{", "}", Shape::Diamond),
-        ("(", ")", Shape::Round),
-        ("[", "]", Shape::Rect),
-        (">", "]", Shape::Asym),
-    ];
-    for &(open, close, shape) in SHAPES {
-        let Some(after) = s.strip_prefix(open) else {
-            continue;
-        };
-        // 文字里有引号时，引号里的括号不算。
-        let text_end = if after.trim_start().starts_with('"') {
-            let start = after.find('"')? + 1;
-            start + after[start..].find('"')? + 1
-        } else {
-            0
-        };
-        let Some(i) = after[text_end..].find(close).map(|i| i + text_end) else {
-            continue;
-        };
-        // `[/文字/]` 和 `[/文字\]` 开头一样：找到的收尾里面不能再有另一种收尾。
-        if (open == "[/" || open == "[\\") && after[..i].contains(['/', '\\']) && text_end == 0 {
-            let other = if close.starts_with('/') { "\\]" } else { "/]" };
-            if after.find(other).is_some_and(|j| j < i) {
-                continue;
-            }
-        }
-        return Some((shape, &after[..i], &after[i + close.len()..]));
-    }
-    None
-}
-
-/// 一条连线（及上面的文字）：样子和后面剩下的。
-fn edge(s: &str) -> Option<(Edge, &str)> {
-    let s = s.trim_start();
-    let mut rest = s;
-    let mut tail = Head::None;
-    for (mark, head) in [('<', Head::Arrow), ('o', Head::Circle), ('x', Head::Cross)] {
-        if let Some(after) = rest.strip_prefix(mark)
-            && after.starts_with(['-', '=', '.'])
-        {
-            tail = head;
-            rest = after;
-            break;
-        }
-    }
-    let body_len = rest
-        .find(|c: char| !matches!(c, '-' | '=' | '.' | '~'))
-        .unwrap_or(rest.len());
-    if body_len < 2 && !rest.starts_with("-.") {
-        return None;
-    }
-    let mut body = rest[..body_len].to_owned();
-    rest = &rest[body_len..];
-    let mut head = arrow_head(&mut rest);
-    let mut text = String::new();
-    // Line labels can touch the opener and closer. An unspaced closing marker must have an arrow.
-    if head == Head::None
-        && matches!(body.as_str(), "--" | "==" | "-.")
-        && let Some((start, len)) = label_close(rest, &body)
-    {
-        text = label(&rest[..start]);
-        body.push_str(&rest[start..start + len]);
-        rest = &rest[start + len..];
-        head = arrow_head(&mut rest);
-    }
-    // `-->|文字|`。
-    let trimmed = rest.trim_start();
-    if let Some(after) = trimmed.strip_prefix('|')
-        && let Some(end) = after.find('|')
-    {
-        text = label(&after[..end]);
-        rest = &after[end + 1..];
-    }
-    let line = if body.contains('~') {
-        Line::Hidden
-    } else if body.contains('.') {
-        Line::Dotted
-    } else if body.contains('=') {
-        Line::Thick
-    } else {
-        Line::Solid
-    };
-    let dashes = body.chars().filter(|&c| c == '-' || c == '=').count();
-    Some((
-        Edge {
-            from: 0,
-            to: 0,
-            label: text,
-            line,
-            head,
-            tail,
-            span: dashes.saturating_sub(2).clamp(1, 16),
-        },
-        rest,
-    ))
-}
-
-/// 连线末尾的线头：`>`、`o`、`x`（后面是空白或节点时才算）。
-fn arrow_head(rest: &mut &str) -> Head {
-    if let Some(after) = rest.strip_prefix('>') {
-        *rest = after;
-        return Head::Arrow;
-    }
-    for (mark, head) in [('o', Head::Circle), ('x', Head::Cross)] {
-        if let Some(after) = rest.strip_prefix(mark)
-            && after.starts_with(char::is_whitespace)
-        {
-            *rest = after;
-            return head;
-        }
-    }
-    Head::None
-}
-
-/// Locate the closing line outside quoted label text.
-fn label_close(text: &str, opener: &str) -> Option<(usize, usize)> {
-    let spaced = text.starts_with(char::is_whitespace);
-    let mut quoted = false;
-    let mut escaped = false;
-    let mut chars = text.char_indices().peekable();
-    while let Some((start, c)) = chars.next() {
-        if c == '"' && !escaped {
-            quoted = !quoted;
-        }
-        escaped = c == '\\' && !escaped;
-        if start == 0 || quoted || !matches!(c, '-' | '=' | '.') {
-            continue;
-        }
-        let right = &text[start..];
-        let mut marks = 1;
-        while chars
-            .next_if(|&(_, c)| matches!(c, '-' | '=' | '.'))
-            .is_some()
-        {
-            marks += 1;
-        }
-        let line = &right[..marks];
-        let fits = match opener {
-            "--" => marks >= 2 && line.bytes().all(|b| b == b'-'),
-            "==" => marks >= 2 && line.bytes().all(|b| b == b'='),
-            "-." => line.contains('.') && line.contains('-'),
-            _ => false,
-        };
-        if fits && (spaced || right[marks..].starts_with('>')) && !text[..start].trim().is_empty() {
-            return Some((start, marks));
-        }
-    }
-    None
-}
-
-/// 解析状态图的正文，排成流程图：状态是圆角框，`[*]` 是开始、结束的圆点，`state X { … }`
-/// 是外面的框；连线超过 [`MAX_EDGES`] 条时返回 `None`。
-fn state(lines: &[&str]) -> Option<Flow> {
-    let mut b = FlowBuilder {
-        flow: Flow {
-            dir: Dir::Down,
-            nodes: Vec::new(),
-            edges: Vec::new(),
-            groups: Vec::new(),
-        },
-        open: Vec::new(),
-        ids: HashMap::new(),
-    };
-    // `[*]` 在每层框里各是一对开始、结束。
-    let mut scope = String::new();
-    let state_node = |b: &mut FlowBuilder, name: &str, scope: &str, start: bool| -> usize {
-        if name == "[*]" {
-            let id = format!("[*]{}{scope}", if start { "start" } else { "end" });
-            let i = b.node(&id);
-            let node = &mut b.flow.nodes[i];
-            node.shape = if start { Shape::Start } else { Shape::End };
-            node.label = String::new();
-            i
-        } else {
-            let i = b.node(name);
-            let node = &mut b.flow.nodes[i];
-            if node.shape == Shape::Rect {
-                node.shape = Shape::Round;
-            }
-            i
-        }
-    };
-    let mut scopes: Vec<String> = Vec::new();
-    for line in lines {
-        let line = line.trim();
-        if let Some(dir) = line.strip_prefix("direction ") {
-            if let Some(&i) = b.open.last() {
-                b.flow.groups[i].dir = Some(direction(dir));
-            } else {
-                b.flow.dir = direction(dir);
-            }
-            continue;
-        }
-        if line == "}" {
-            b.open.pop();
-            scope = scopes.pop().unwrap_or_default();
-            continue;
-        }
-        if line == "--"
-            || line.starts_with("note ")
-            || line.starts_with("classDef ")
-            || line.starts_with("class ")
-        {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("state ") {
-            let rest = rest.trim();
-            // `state "说明" as S`、`state S <<choice>>`、`state S {`。
-            if let Some(name) = rest.strip_suffix('{') {
-                let name = name.trim();
-                let (title, id) = match name.split_once(" as ") {
-                    Some((t, id)) => (label(t), id.trim().to_owned()),
-                    None => (label(name), name.to_owned()),
-                };
-                state_node(&mut b, &id, &scope, false);
-                b.flow.groups.push(Group {
-                    id: Some(id.clone()),
-                    dir: b.open.last().and_then(|&i| b.flow.groups[i].dir),
-                    title,
-                    members: Vec::new(),
-                });
-                b.open.push(b.flow.groups.len() - 1);
-                scopes.push(std::mem::replace(&mut scope, format!("@{id}")));
-                continue;
-            }
-            if let Some((t, id)) = rest.split_once(" as ") {
-                let i = state_node(&mut b, id.trim(), &scope, false);
-                b.flow.nodes[i].label = label(t);
-                continue;
-            }
-            let (id, kind) = rest.split_once("<<").unwrap_or((rest, ""));
-            let i = state_node(&mut b, id.trim(), &scope, false);
-            let node = &mut b.flow.nodes[i];
-            if kind.starts_with("choice") {
-                node.shape = Shape::Diamond;
-                node.label = String::new();
-            } else if kind.starts_with("fork") || kind.starts_with("join") {
-                node.shape = Shape::Bar;
-                node.label = String::new();
-            }
-            continue;
-        }
-        // `A --> B : 文字`。
-        if let Some((from, rest)) = line.split_once("-->") {
-            let (to, text) = rest.split_once(':').unwrap_or((rest, ""));
-            let from = state_node(&mut b, from.trim(), &scope, true);
-            let to = state_node(&mut b, to.trim(), &scope, false);
-            b.flow.edges.push(Edge {
-                from,
-                to,
-                label: label(text),
-                line: Line::Solid,
-                head: Head::Arrow,
-                tail: Head::None,
-                span: 1,
-            });
-            continue;
-        }
-        // `S : 说明`：说明另起一行接在名字后面。
-        if let Some((id, text)) = line.split_once(':') {
-            let i = state_node(&mut b, id.trim(), &scope, false);
-            let node = &mut b.flow.nodes[i];
-            let text = label(text);
-            if node.label == node.id {
-                node.label = text;
-            } else {
-                node.label = format!("{}\n{text}", node.label);
-            }
-            continue;
-        }
-        if id_end(line) == line.len() {
-            state_node(&mut b, line, &scope, false);
-        }
-    }
-    b.finish()
-}
-
-/// 解析时序图的正文。
-fn sequence(lines: &[&str]) -> Sequence {
-    let mut seq = Sequence {
-        actors: Vec::new(),
-        events: Vec::new(),
-        numbered: false,
-        title: None,
-    };
-    fn actor(seq: &mut Sequence, id: &str) -> usize {
-        let id = id.trim();
-        match seq.actors.iter().position(|a| a.id == id) {
-            Some(i) => i,
-            None => {
-                seq.actors.push(Actor {
-                    id: id.to_owned(),
-                    label: id.to_owned(),
-                    person: false,
-                });
-                seq.actors.len() - 1
-            }
-        }
-    }
-    for line in lines {
-        let line = line.trim();
-        let (word, rest) = line
-            .split_once(char::is_whitespace)
-            .map_or((line, ""), |(w, r)| (w, r.trim()));
-        match word {
-            "participant" | "actor" => {
-                let (id, name) = rest.split_once(" as ").unwrap_or((rest, rest));
-                let i = actor(&mut seq, id);
-                seq.actors[i].label = label(name);
-                seq.actors[i].person = word == "actor";
-                continue;
-            }
-            "autonumber" => {
-                seq.numbered = true;
-                continue;
-            }
-            "title" => {
-                seq.title = Some(label(rest.trim_start_matches(':')));
-                continue;
-            }
-            "activate" | "deactivate" => {
-                let i = actor(&mut seq, rest);
-                seq.events.push(Event::Activate(i, word == "activate"));
-                continue;
-            }
-            "loop" | "alt" | "opt" | "par" | "critical" | "break" | "rect" => {
-                seq.events.push(Event::Begin(word.to_owned(), label(rest)));
-                continue;
-            }
-            "else" | "and" | "option" => {
-                seq.events.push(Event::Divide(label(rest)));
-                continue;
-            }
-            "end" => {
-                seq.events.push(Event::End);
-                continue;
-            }
-            "box" | "create" | "destroy" | "links" | "link" | "properties" | "details" => continue,
-            _ => {}
-        }
-        if word.eq_ignore_ascii_case("note") {
-            let (place, text) = rest.split_once(':').unwrap_or((rest, ""));
-            let place = place.trim();
-            // 方位关键字不区分大小写，参与者的名字保持原样。
-            let after = |prefix: &str| {
-                place
-                    .get(..prefix.len())
-                    .filter(|p| p.eq_ignore_ascii_case(prefix))
-                    .map(|_| &place[prefix.len()..])
-            };
-            let (side, who) = if let Some(w) = after("left of") {
-                (Side::Left, w)
-            } else if let Some(w) = after("right of") {
-                (Side::Right, w)
-            } else {
-                (Side::Over, after("over").unwrap_or(place))
-            };
-            let (a, b) = who.split_once(',').unwrap_or((who, who));
-            let a = actor(&mut seq, a);
-            let b = actor(&mut seq, b);
-            seq.events.push(Event::Note {
-                side,
-                actors: (a, b),
-                text: label(text),
-            });
-            continue;
-        }
-        if let Some(event) = message(&mut seq, line, actor) {
-            seq.events.push(event);
-        }
-    }
-    seq
-}
-
-/// 一条消息 `A->>+B: 文字`。
-fn message(
-    seq: &mut Sequence,
-    line: &str,
-    actor: fn(&mut Sequence, &str) -> usize,
-) -> Option<Event> {
-    // 长的箭头先认。
-    const ARROWS: &[(&str, bool, Arrow, bool)] = &[
-        ("<<-->>", true, Arrow::Filled, true),
-        ("<<->>", false, Arrow::Filled, true),
-        ("-->>", true, Arrow::Filled, false),
-        ("->>", false, Arrow::Filled, false),
-        ("--x", true, Arrow::Cross, false),
-        ("-x", false, Arrow::Cross, false),
-        ("--)", true, Arrow::Open, false),
-        ("-)", false, Arrow::Open, false),
-        ("-->", true, Arrow::Plain, false),
-        ("->", false, Arrow::Plain, false),
-    ];
-    let (head, text) = line.split_once(':').unwrap_or((line, ""));
-    let (at, &(mark, dotted, arrow, both)) = ARROWS
-        .iter()
-        .filter_map(|a| head.find(a.0).map(|i| (i, a)))
-        .min_by_key(|&(i, a)| (i, std::cmp::Reverse(a.0.len())))?;
-    let from = head[..at].trim();
-    let mut to = head[at + mark.len()..].trim();
-    let mut activate = None;
-    if let Some(t) = to.strip_prefix('+') {
-        activate = Some(true);
-        to = t.trim();
-    } else if let Some(t) = to.strip_prefix('-') {
-        activate = Some(false);
-        to = t.trim();
-    }
-    if from.is_empty() || to.is_empty() {
-        return None;
-    }
-    let from = actor(seq, from);
-    let to = actor(seq, to);
-    Some(Event::Message {
-        from,
-        to,
-        text: label(text),
-        dotted,
-        arrow,
-        both,
-        activate,
-    })
-}
-
-/// 解析饼图：`pie showData`、`title …`、`"名字" : 数`。
-fn pie(args: &str, lines: &[&str]) -> Pie {
-    let mut pie = Pie {
-        title: None,
-        slices: Vec::new(),
-        show_data: args.contains("showData"),
-    };
-    if let Some(t) = args
-        .trim()
-        .strip_prefix("showData")
-        .unwrap_or(args)
-        .trim()
-        .strip_prefix("title")
-    {
-        pie.title = Some(label(t));
-    }
-    for line in lines {
-        if let Some(t) = line.strip_prefix("title") {
-            pie.title = Some(label(t));
-            continue;
-        }
-        if *line == "showData" {
-            pie.show_data = true;
-            continue;
-        }
-        if let Some((name, value)) = line.rsplit_once(':')
-            && let Ok(value) = value.trim().parse::<f64>()
-            && value >= 0.0
-        {
-            pie.slices.push((label(name), value));
-        }
-    }
-    pie
-}
+/// 一张图允许的最大节点数（个），包括实体、类、参与者、扇区、任务、分支、数据点等。
+const MAX_NODES: usize = 500;
+/// 一张图允许的最大事件/记录数（条），包括消息、提交、卡片、时间轴事件与序列点总数等。
+const MAX_EVENTS: usize = 500;
 
 #[cfg(test)]
 mod tests;

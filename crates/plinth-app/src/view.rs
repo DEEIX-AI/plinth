@@ -439,7 +439,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             draw_writing_peek_border(app, frame, s);
         } else {
             let covered = frame.covered(s, 0.0);
-            frame.shadow(s, 0.0, 16.0, 0.0, app.palette.shadow, Some(covered));
+            let mut spec = app.palette.shadow_spec(ShadowLevel::Dialog);
+            spec.offset_y = 0.0;
+            paint_shadow(frame, s, 0.0, spec, Some(covered));
             frame.rect(s, app.palette.sidebar_bg);
             draw_sidebar(app, frame);
             frame.rect(
@@ -686,14 +688,10 @@ fn draw_sidebar_card_surface(app: &App, frame: &mut Frame<'_>, layout: crate::la
         frame.rect(layout.sidebar, app.palette.editor_bg);
         if app.config.ui_sidebar_surface == Some(plinth_config::SurfaceStyle::Card) {
             let covered = frame.covered(side, radius);
-            frame.shadow(
-                side,
-                radius,
-                6.0,
-                1.0,
-                app.palette.shadow.alpha(0.10),
-                Some(covered),
-            );
+            let mut spec = app.palette.shadow_spec(ShadowLevel::Edge);
+            spec.offset_y = 1.0;
+            spec.color = app.palette.shadow.alpha(0.10);
+            paint_shadow(frame, side, radius, spec, Some(covered));
         }
         frame.rounded(side, app.palette.sidebar_bg, radius);
     }
@@ -724,24 +722,17 @@ fn draw_top_chrome_buttons(app: &App, frame: &mut Frame<'_>) {
 
 fn draw_writing_peek_surface(app: &App, frame: &mut Frame<'_>, s: Rect) {
     let r = RADIUS_ISLAND;
-    let dark = app.palette.dark;
     let sheet_bg = workspace_sidebar_bg(app);
     let covered = frame.covered(s, r);
-    let contact = Color::hex(0x000000).alpha(if dark { 0.24 } else { 0.045 });
-    let ambient = Color::hex(0x000000).alpha(if dark { 0.38 } else { 0.085 });
-    frame.shadow(s, r, 4.0, 1.0, contact, Some(covered));
-    frame.shadow(s, r, 18.0, 4.0, ambient, Some(covered));
+    for layer in app.palette.sheet_shadows() {
+        paint_shadow(frame, s, r, layer, Some(covered));
+    }
     frame.rect_clipped(s, sheet_bg, r, app.layout.window);
 }
 
 fn draw_writing_peek_border(app: &App, frame: &mut Frame<'_>, s: Rect) {
     let r = RADIUS_ISLAND;
-    let dark = app.palette.dark;
-    let border = if dark {
-        Color::hex(0xFFFFFF).alpha(0.09)
-    } else {
-        Color::hex(0x000000).alpha(0.085)
-    };
+    let border = app.palette.hairline_border();
     let outline = icons::rounded_outline(s.x - 0.5, s.y - 0.5, s.w + 1.0, s.h + 1.0, r + 0.5);
     frame.stroke(&outline, 1.0, border, app.layout.window);
 }

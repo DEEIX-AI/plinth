@@ -1,6 +1,6 @@
 //! 全屏查看 Mermaid 图与图片灯箱的绘制。
 //!
-//! 覆盖编辑区（分栏时包括右侧的预览）并居中显示。Mermaid 每个缩放倍数都重新排版；图片灯箱
+//! 覆盖编辑区（分栏时包括右侧的预览）并居中显示。Mermaid 在 1.0x 基准排版结果上等比缩放；图片灯箱
 //! 覆盖半透明暗色遮罩，保留原图清晰像素或按目标尺寸现时缩放/光栅化。交互见
 //! `app::preview::markdown::viewer`。
 
@@ -20,10 +20,10 @@ use crate::app::preview::markdown::{
     image_stage, reveal_thumb_scroll, thumb_max_scroll,
 };
 use crate::icons;
-use crate::theme::{BUTTON, Palette, RADIUS_ROW, VIEWER_GAP};
-use crate::view::ButtonState;
+use crate::theme::{BUTTON, Palette, RADIUS_ROW, ShadowLevel, VIEWER_GAP};
 use crate::view::editor::Placed;
 use crate::view::preview::{draw_zoom_group, zoom_group_rect};
+use crate::view::{ButtonState, draw_shadow};
 use crate::view::{center, draw_toolbar_button};
 use plinth_typeset::{Colors, Cx, Env, Item, Memo};
 
@@ -145,7 +145,14 @@ fn draw_image_content(
     }
     let visible = shown.intersect(area);
     if visible.w > 0.0 && visible.h > 0.0 {
-        frame.shadow(shown, 4.0, 20.0, 6.0, p.shadow, covered);
+        draw_shadow(
+            frame,
+            p,
+            shown,
+            p.selection_radius,
+            ShadowLevel::Media,
+            covered,
+        );
     }
 
     if img.picture.as_ref().is_some_and(|pic| pic.transparent) {
@@ -703,14 +710,18 @@ pub(in crate::view) fn draw_standalone_mermaid(app: &mut App, frame: &mut Frame<
         let top = (area.y + (area.h - h) / 2.0).round();
         super::decorations::draw_items(frame, &laid.items, (left, top), area, true);
     } else {
-        let label = plinth_i18n::t!("preview-mermaid-unsupported");
+        let label = match &view.content {
+            ViewerContent::Mermaid { source, .. } => plinth_typeset::mermaid_error_message(source)
+                .unwrap_or_else(|| plinth_i18n::t!("preview-mermaid-unsupported").to_owned()),
+            _ => plinth_i18n::t!("preview-mermaid-unsupported").to_owned(),
+        };
         let message = Rect::new(area.x + 16.0, area.y + 12.0, (area.w - 32.0).max(0.0), 24.0);
         crate::view::ui_text(
             frame,
             app,
             message.x,
             message,
-            label,
+            &label,
             app.palette.text_muted,
             area,
         );

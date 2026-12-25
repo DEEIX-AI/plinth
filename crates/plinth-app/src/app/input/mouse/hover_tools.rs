@@ -61,7 +61,10 @@ impl App {
             {
                 self.terminal.tabs.get(i).map(|t| Owner::Terminal(t.id))
             }
-            _ if self.layout.outline_rail.contains(x, y) && !self.panels.outline.popover_open => {
+            _ if self.preview.markdown.diagram.is_none()
+                && self.layout.outline_rail.contains(x, y)
+                && !self.panels.outline.popover_open =>
+            {
                 self.editor.active().map(|d| Owner::Outline(d.id))
             }
             Hover::None

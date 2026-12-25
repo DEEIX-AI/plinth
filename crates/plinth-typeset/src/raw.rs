@@ -217,6 +217,8 @@ pub(super) enum RawState {
     Reveal {
         leading_blanks: Vec<usize>,
         blocks: Vec<Block>,
+        clean_blocks: Vec<Block>,
+        caret: Option<usize>,
         trailing: Option<usize>,
     },
     /// 光标所在的分隔线，见 [`Cx::raw_rule`]。
@@ -243,9 +245,39 @@ fn content_end(text: &str) -> usize {
     text[..end].trim_end_matches('\r').len()
 }
 
+pub(super) struct RevealedProse {
+    pub leading_blanks: Vec<usize>,
+    pub blocks: Vec<Block>,
+    pub clean_blocks: Vec<Block>,
+    pub caret: Option<usize>,
+    pub trailing: Option<usize>,
+    pub placed_preedit: bool,
+}
+
+fn may_contain_revealable_syntax(slice: &str) -> bool {
+    slice.bytes().any(|b| {
+        matches!(
+            b,
+            b'*' | b'_'
+                | b'`'
+                | b'~'
+                | b'^'
+                | b'='
+                | b'['
+                | b']'
+                | b'$'
+                | b'\\'
+                | b'<'
+                | b'&'
+                | b'>'
+                | b'#'
+        )
+    })
+}
+
 /// 返回光标所在的段落、标题按当前原文生成的块列表（见 `plinth_markdown::reveal`）、
-/// 引用首行之前的空引用行起点、段落之后的空行起点，以及组字是否已排入该块。
-pub(super) fn reveal(raw: &Raw) -> (Vec<usize>, Vec<Block>, Option<usize>, bool) {
+/// 未展开标记时的干净基准块列表、引用首行之前的空引用行起点、段落之后的空行起点，以及组字是否已排入该块。
+pub(super) fn reveal(raw: &Raw) -> RevealedProse {
     let before = &raw.block[..raw.leaf.start];
     let prefix = before
         .rsplit(['\n', '\r'])
@@ -342,7 +374,42 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<usize>, Vec<Block>, Option<usize>, bool)
             _ => {}
         }
     }
-    (leading_blanks, blocks, trailing, preedit.is_some())
+    let slice = &body_text[..content];
+    let clean_blocks = if at.is_some()
+        && (!raw.hide_syntax || preedit.is_some())
+        && (preedit.is_some() || may_contain_revealable_syntax(slice))
+    {
+        let mut clean = plinth_markdown::reveal::reveal_blocks_hidden(
+            slice,
+            None,
+            None,
+            leading_quote,
+            raw.parse_options,
+        );
+        for block in &mut clean {
+            match block {
+                Block::Paragraph(inline) | Block::Heading(_, inline) => {
+                    inline.source = if inline.map.is_empty() {
+                        body_start + inline.source
+                    } else {
+                        body_start
+                    };
+                }
+                _ => {}
+            }
+        }
+        clean
+    } else {
+        Vec::new()
+    };
+    RevealedProse {
+        leading_blanks,
+        blocks,
+        clean_blocks,
+        caret: at.map(|_| raw.caret),
+        trailing,
+        placed_preedit: preedit.is_some(),
+    }
 }
 
 impl Cx<'_, '_> {
@@ -394,12 +461,14 @@ impl Cx<'_, '_> {
                 if matches!(block, Block::Paragraph(_) | Block::Heading(..))
                     && let Some(raw) = self.raw.as_ref().filter(|r| r.kind == RawKind::Prose)
                 {
-                    let (leading_blanks, blocks, trailing, placed) = reveal(raw);
-                    self.preedit |= placed;
+                    let revealed = reveal(raw);
+                    self.preedit |= revealed.placed_preedit;
                     return RawState::Reveal {
-                        leading_blanks,
-                        blocks,
-                        trailing,
+                        leading_blanks: revealed.leading_blanks,
+                        blocks: revealed.blocks,
+                        clean_blocks: revealed.clean_blocks,
+                        caret: revealed.caret,
+                        trailing: revealed.trailing,
                     };
                 }
                 if matches!(block, Block::Rule(_)) {
@@ -452,6 +521,8 @@ impl Cx<'_, '_> {
                 color,
                 span: Some(Span {
                     line: metrics,
+                    rise: 0.0,
+                    row_size: size,
                     preedit: false,
                     start: self.chars,
                     advances: Arc::new([]),
@@ -586,8 +657,7 @@ impl Cx<'_, '_> {
                 } if out.options.mermaid_enabled && lang == "mermaid" => self.diagram(
                     text,
                     fence.and_then(|f| u32::try_from(f).ok()),
-                    x,
-                    below,
+                    (x, below),
                     width,
                     env,
                     out,

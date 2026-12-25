@@ -4,7 +4,7 @@ use super::*;
 use crate::app::PreviewHover;
 use crate::app::diff::{REVIEW_ROW_WIDTH, ReviewTab};
 use crate::app::{ConflictAction, ReviewState};
-use crate::theme::{BUTTON, BUTTON_GAP, RADIUS_BAR};
+use crate::theme::{BUTTON, BUTTON_GAP};
 use plinth_editor::diff_view::ConflictReview;
 
 const PAD: f32 = 4.0;
@@ -17,7 +17,9 @@ fn surface(frame: &mut Frame<'_>, p: &Palette, area: Rect, width: f32, rows: usi
     let x = (area.x + (area.w - w) / 2.0).round();
     let y = area.bottom() - h - ((area.h - h) * 0.65).min(21.0).round();
     let rect = Rect::new(x, y, w, h);
-    frame.within(area, |frame| draw_text_toolbar(frame, p, rect, RADIUS_BAR));
+    frame.within(area, |frame| {
+        draw_text_toolbar(frame, p, rect, p.bar_radius)
+    });
     rect.inset(PAD, PAD)
 }
 

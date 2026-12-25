@@ -9,10 +9,8 @@ use web_time::{Duration, Instant};
 
 use super::*;
 
-/// 一个按钮从完全显示到完全收起所用的时长。
-///
-/// 取 160 ms（经验值）：更短的时长看不清滑动过程，更长的时长会让用户等待。
-const TOOL_FOLD: Duration = Duration::from_millis(160);
+/// 一个按钮从完全显示到完全收起所用的时长（统一取自 [`crate::app::animation::TOOL_FOLD`]）。
+const TOOL_FOLD: Duration = crate::app::animation::TOOL_FOLD;
 
 /// 文件树工具栏的按钮数（按 [`TreeTool::ALL`] 的长度，不含「⋯」按钮）。
 const TOOLS: usize = TreeTool::ALL.len();

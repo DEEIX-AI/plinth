@@ -61,6 +61,16 @@ impl App {
                 NewNoteFromSelection => {
                     self.focus == Focus::Editor && doc.is_some_and(|d| !d.selection.is_empty())
                 }
+                NewFromTemplate | OpenTemplatesFolder => {
+                    self.sidebar_root().or_else(|| self.editor.root()).is_some()
+                }
+                InsertTemplate | InsertCurrentDate | InsertCurrentTime => {
+                    self.focus == Focus::Editor && writable_text
+                }
+                SaveAsTemplate => {
+                    self.sidebar_root().or_else(|| self.editor.root()).is_some()
+                        && doc.is_some_and(|d| d.shows_text())
+                }
                 ConvertFullHalfWidth => self.focus == Focus::Editor && writable_text,
                 DuplicateFile => {
                     !cfg!(target_arch = "wasm32")

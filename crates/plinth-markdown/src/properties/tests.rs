@@ -331,3 +331,96 @@ fn quick_search_aliases_are_bounded_nonempty_text_only() {
     assert_eq!(aliases(&format!("[{names}]")).lines().count(), 16);
     assert_eq!(search_aliases("No front matter\naliases: 苹果"), "");
 }
+
+#[test]
+fn template_placeholders_infer_as_text_instead_of_date_or_link() {
+    let source = "---\ndate: \"{{date}}\"\ncreated: \"{{date:YYYY-MM-DD}}\"\ntitle: \"{{title}}\"\nreal_date: \"2026-12-25\"\n---\n";
+    let Header::Valid { fields, .. } = header(source) else {
+        panic!("expected valid front matter");
+    };
+    assert_eq!(fields[0].kind, Kind::Text);
+    assert_eq!(fields[1].kind, Kind::Text);
+    assert_eq!(fields[2].kind, Kind::Text);
+    assert_eq!(fields[3].kind, Kind::Date);
+}
+
+#[test]
+fn merge_template_front_matter_merges_existing_prepends_missing_and_skips_invalid() {
+    // Case A: doc has existing valid front matter -> merge tags without dupes, keep non-empty scalars, fill empty/missing
+    let doc = "---\ntitle: My Note\nauthor: \"\"\ntags:\n  - work\n---\n\nExisting body.\n";
+    let tpl = "---\ntitle: Template Title\nauthor: Alice\ndate: \"2026-12-25\"\ntags:\n  - work\n  - meeting\n---\n\n## Agenda\n";
+    let merged = merge_template_front_matter(doc, tpl).expect("expected merge");
+    assert_eq!(merged.body, "## Agenda\n");
+    assert_eq!(&tpl[merged.body_start_in_template..], "## Agenda\n");
+    let mut out = doc.to_owned();
+    out.replace_range(merged.front_matter_range, &merged.front_matter_text);
+    let Header::Valid { fields, .. } = header(&out) else {
+        panic!("merged front matter must stay valid: {out}");
+    };
+    let get = |k: &str| fields.iter().find(|f| f.name == k).unwrap();
+    assert_eq!(get("title").input, "My Note");
+    assert_eq!(get("author").input, "Alice");
+    assert_eq!(get("date").input, "2026-12-25");
+    assert_eq!(get("tags").input, "[\"work\", \"meeting\"]");
+    assert!(out.ends_with("\n\nExisting body.\n"));
+
+    // Case B: doc has no front matter -> prepend template front matter with blank line
+    let doc_plain = "Hello world\n";
+    let merged = merge_template_front_matter(doc_plain, tpl).expect("expected prepend");
+    assert_eq!(merged.front_matter_range, 0..0);
+    assert!(merged.front_matter_text.ends_with("---\n\n"));
+    let mut out_plain = doc_plain.to_owned();
+    out_plain.replace_range(merged.front_matter_range, &merged.front_matter_text);
+    assert!(out_plain.ends_with("\n\nHello world\n"));
+
+    // Case B2: empty doc + template with body -> prepend with separating blank line
+    let merged_empty = merge_template_front_matter("", tpl).expect("expected prepend");
+    assert_eq!(merged_empty.front_matter_range, 0..0);
+    assert!(merged_empty.front_matter_text.ends_with("---\n\n"));
+
+    // Case B3: empty doc + front-matter-only template -> no extra blank line
+    let fm_only = "---\ndate: \"2026-12-25\"\n---\n";
+    let merged_fm_only = merge_template_front_matter("", fm_only).expect("expected prepend");
+    assert!(merged_fm_only.front_matter_text.ends_with("---\n"));
+    assert!(!merged_fm_only.front_matter_text.ends_with("---\n\n"));
+
+    // Case C: doc has malformed YAML -> return None so user content is never corrupted
+    let bad_doc = "---\ntitle: [unclosed\n---\n\nBody\n";
+    assert!(merge_template_front_matter(bad_doc, tpl).is_none());
+
+    // Template without front matter -> return None
+    assert!(merge_template_front_matter(doc, "Plain snippet\n").is_none());
+
+    // CRLF preservation
+    let doc_crlf = "---\r\ntitle: Note\r\n---\r\n\r\nBody\r\n";
+    let tpl_crlf = "---\r\ndate: \"2026-12-25\"\r\n---\r\n\r\nLine\r\n";
+    let merged_crlf = merge_template_front_matter(doc_crlf, tpl_crlf).expect("expected crlf merge");
+    assert!(merged_crlf.front_matter_text.contains("\r\n"));
+    assert!(
+        !merged_crlf
+            .front_matter_text
+            .replace("\r\n", "")
+            .contains('\n')
+    );
+    assert_eq!(merged_crlf.body, "Line\r\n");
+
+    // UTF-8 BOM preservation in both Case A (existing front matter) and Case B (absent).
+    let bom_doc = "\u{feff}---\ntitle: BOM Note\n---\n\nBody\n";
+    let merged_bom_a = merge_template_front_matter(bom_doc, tpl).expect("expected bom merge");
+    let mut out_bom_a = bom_doc.to_owned();
+    out_bom_a.replace_range(
+        merged_bom_a.front_matter_range,
+        &merged_bom_a.front_matter_text,
+    );
+    assert!(out_bom_a.starts_with("\u{feff}---\n"), "got: {out_bom_a:?}");
+
+    let bom_plain = "\u{feff}Plain body\n";
+    let merged_bom_b = merge_template_front_matter(bom_plain, tpl).expect("expected bom prepend");
+    let mut out_bom_b = bom_plain.to_owned();
+    out_bom_b.replace_range(
+        merged_bom_b.front_matter_range,
+        &merged_bom_b.front_matter_text,
+    );
+    assert!(out_bom_b.starts_with("\u{feff}---\n"), "got: {out_bom_b:?}");
+    assert!(out_bom_b.ends_with("\n\nPlain body\n"));
+}

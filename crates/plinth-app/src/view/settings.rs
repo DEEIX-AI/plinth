@@ -404,8 +404,8 @@ fn draw_header(
     } else {
         layout.page.title()
     };
-    let title_size = (app.fonts.ui + 5.0).round();
-    let end = widgets::label_bold(
+    let title_size = (app.fonts.ui + 7.0).round();
+    let end = widgets::label_semibold(
         frame,
         app,
         title_size,
@@ -1093,8 +1093,8 @@ fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
 
 /// 返回两行高的设置行中，名称所在的行和下方说明所在的行。
 fn two_lines(row: Rect) -> (Rect, Rect) {
-    let top = Rect::new(row.x, row.y + 7.0, row.w, 24.0);
-    let bottom = Rect::new(row.x, top.bottom(), row.w, 20.0);
+    let top = Rect::new(row.x, row.y + 11.0, row.w, 20.0);
+    let bottom = Rect::new(row.x, top.bottom() + 2.0, row.w, 18.0);
     (top, bottom)
 }
 
@@ -1135,6 +1135,18 @@ fn draw_field(
         Setting::FilesExclude => (
             (!app.config.files_exclude.is_empty()).then(|| app.config.files_exclude.join(", ")),
             t!("settings-files-exclude-placeholder"),
+        ),
+        Setting::TemplatesFolder => (
+            app.config.templates_folder.clone(),
+            t!("settings-templates-folder-placeholder"),
+        ),
+        Setting::TemplateDateFormat => (
+            app.config.template_date_format.clone(),
+            crate::app::workspace::templates::DEFAULT_DATE_FORMAT,
+        ),
+        Setting::TemplateTimeFormat => (
+            app.config.template_time_format.clone(),
+            crate::app::workspace::templates::DEFAULT_TIME_FORMAT,
         ),
         Setting::SpellCheckDictionary => (
             app.config

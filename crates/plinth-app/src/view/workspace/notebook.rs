@@ -189,7 +189,7 @@ fn draw_section_heading(
         italic: false,
         weight: Some(600),
     };
-    let color = if hovered { p.text_muted } else { p.text_dim };
+    let color = if hovered { p.text } else { p.text_muted };
     let baseline = super::super::text::ui_baseline(app, row, app.fonts.ui_small);
     let end_x = frame.text_faux(
         FontKind::Ui,
@@ -573,7 +573,21 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
         if let Some((first, _)) = rows.first() {
             let h = crate::app::workspace::notebook::SECTION_H;
             let heading = Rect::new(first.x, first.y - h, first.w, h);
-            ui_text_small(frame, app, first.x + 8.0, heading, title, p.text_dim, clip);
+            let baseline = super::super::text::ui_baseline(app, heading, app.fonts.ui_small);
+            frame.text_faux(
+                FontKind::Ui,
+                plinth_render::Faux {
+                    bold: false,
+                    italic: false,
+                    weight: Some(500),
+                },
+                app.fonts.ui_small,
+                first.x + 8.0,
+                baseline,
+                title,
+                p.text_muted,
+                clip,
+            );
         }
     }
     for &(row, index) in &nav.open_tabs {

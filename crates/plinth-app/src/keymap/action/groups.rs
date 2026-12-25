@@ -161,6 +161,12 @@ impl Action {
             | SaveAll
             | MoveFile
             | NewNoteFromSelection
+            | NewFromTemplate
+            | InsertTemplate
+            | InsertCurrentDate
+            | InsertCurrentTime
+            | SaveAsTemplate
+            | OpenTemplatesFolder
             | MoveTabToWindow
             | ReopenWithEncoding
             | SaveWithEncoding
