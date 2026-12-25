@@ -3,7 +3,13 @@
 use super::*;
 use crate::layout::SettingsPage;
 use plinth_plugin::catalog::{self, Release};
+use std::cell::Ref;
 use std::time::{Duration, Instant};
+
+const CATALOG_TTL: Duration = Duration::from_secs(86400);
+const FAILURE_COOLDOWN: Duration = Duration::from_secs(300);
+#[cfg(not(test))]
+const DISK_CACHE_FILE: &str = "extension-catalog-v1.json";
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CatalogView {
@@ -94,20 +100,47 @@ impl CatalogView {
     }
 }
 
+/// Process-wide extension catalog state shared across editor and settings windows.
+#[derive(Debug, Default)]
+pub(crate) struct SharedCatalog {
+    pub(crate) releases: Vec<Release>,
+    loaded: Option<Instant>,
+    last_failed: Option<Instant>,
+    pub(crate) loading: bool,
+    pub(super) request_id: u64,
+    disk_checked: bool,
+}
+
+impl SharedCatalog {
+    pub(in crate::app) fn stale(&self) -> bool {
+        self.loaded.is_none_or(|last| last.elapsed() >= CATALOG_TTL)
+    }
+
+    pub(in crate::app) fn should_auto_refresh(&self) -> bool {
+        if self.loading || !self.stale() {
+            return false;
+        }
+        self.last_failed
+            .is_none_or(|at| at.elapsed() >= FAILURE_COOLDOWN)
+    }
+
+    fn reset(&mut self) {
+        self.releases.clear();
+        self.loaded = None;
+        self.last_failed = None;
+        self.loading = false;
+        self.request_id = self.request_id.wrapping_add(1);
+        self.disk_checked = false;
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Browser {
     pub(crate) view: CatalogView,
     pub(crate) installed_filter: Option<CatalogView>,
-    pub(crate) releases: Vec<Release>,
-    loaded: Option<Instant>,
 }
 
 impl Browser {
-    pub(in crate::app) fn stale(&self) -> bool {
-        self.loaded
-            .is_none_or(|last| last.elapsed() >= Duration::from_secs(86400))
-    }
-
     pub(crate) fn matches(&self, release: &Release, update: bool, query: &str) -> bool {
         if self.view == CatalogView::Updates && !update {
             return false;
@@ -116,6 +149,67 @@ impl Browser {
             return false;
         }
         CatalogView::matches_query(release, query)
+    }
+}
+
+fn filter_releases(items: &mut Vec<Release>) {
+    // Discovery filter only. Admission is rechecked against the staged package.
+    items.retain(|r| {
+        r.categories
+            .iter()
+            .all(|s| matches!(s.as_str(), "languages" | "themes" | "icons"))
+    });
+}
+
+#[cfg(not(test))]
+fn disk_cache_path() -> Option<PathBuf> {
+    plinth_config::files::cache_dir().map(|dir| dir.join(DISK_CACHE_FILE))
+}
+
+#[cfg(not(test))]
+fn read_disk_cache() -> Option<(Vec<Release>, Duration)> {
+    let path = disk_cache_path()?;
+    let meta = std::fs::metadata(&path).ok()?;
+    if meta.len() > catalog::INDEX_LIMIT as u64 {
+        return None;
+    }
+    let age = meta
+        .modified()
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .unwrap_or(CATALOG_TTL);
+    let bytes = std::fs::read(&path).ok()?;
+    let mut items = catalog::parse(&bytes).ok()?;
+    filter_releases(&mut items);
+    Some((items, age))
+}
+
+#[cfg(not(test))]
+fn write_disk_cache(bytes: &[u8]) {
+    if bytes.len() > catalog::INDEX_LIMIT {
+        return;
+    }
+    let Some(path) = disk_cache_path() else {
+        return;
+    };
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let temp = path.with_extension(format!(
+        "json.tmp.{}.{}",
+        std::process::id(),
+        NEXT_TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    if std::fs::write(&temp, bytes).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return;
+    }
+    if std::fs::rename(&temp, &path).is_err() {
+        let _ = std::fs::remove_file(&temp);
     }
 }
 
@@ -129,8 +223,51 @@ impl App {
         &self.plugin_runs.browser
     }
 
+    pub(crate) fn catalog_releases(&self) -> Ref<'_, [Release]> {
+        Ref::map(self.link.shared.extension_catalog.borrow(), |cat| {
+            cat.releases.as_slice()
+        })
+    }
+
+    pub(crate) fn catalog_loading(&self) -> bool {
+        self.link.shared.extension_catalog.borrow().loading
+    }
+
+    pub(in crate::app) fn catalog_stale(&self) -> bool {
+        self.link.shared.extension_catalog.borrow().stale()
+    }
+
+    pub(in crate::app) fn catalog_should_auto_refresh(&self) -> bool {
+        self.ensure_disk_catalog_loaded();
+        self.link
+            .shared
+            .extension_catalog
+            .borrow()
+            .should_auto_refresh()
+    }
+
+    fn ensure_disk_catalog_loaded(&self) {
+        let mut catalog = self.link.shared.extension_catalog.borrow_mut();
+        if catalog.disk_checked {
+            return;
+        }
+        catalog.disk_checked = true;
+        #[cfg(not(test))]
+        if catalog.releases.is_empty()
+            && let Some((items, age)) = read_disk_cache()
+        {
+            catalog.releases = items;
+            if age < CATALOG_TTL {
+                catalog.loaded = Instant::now()
+                    .checked_sub(age)
+                    .or_else(|| Some(Instant::now()));
+            }
+        }
+    }
+
     pub(in crate::app) fn reset_catalog(&mut self) {
         self.plugin_runs.browser = Browser::default();
+        self.link.shared.extension_catalog.borrow_mut().reset();
         self.settings.extension_query.set_text("");
     }
 
@@ -148,8 +285,9 @@ impl App {
             self.settings.scroll = 0.0;
         }
         self.plugin_runs.browser.view = view;
+        self.ensure_disk_catalog_loaded();
         self.catalog_layout_changed();
-        if view != CatalogView::Installed && self.extension_browser().stale() {
+        if view != CatalogView::Installed && self.catalog_stale() {
             self.refresh_catalog();
         }
     }
@@ -187,12 +325,7 @@ impl App {
         {
             push(CatalogView::Languages);
         }
-        if let Some(release) = self
-            .extension_browser()
-            .releases
-            .iter()
-            .find(|r| r.id == e.id)
-        {
+        if let Some(release) = self.catalog_releases().iter().find(|r| r.id == e.id) {
             for cat in CatalogView::categories(release) {
                 push(cat);
             }
@@ -215,54 +348,148 @@ impl App {
     }
 
     pub(in crate::app) fn refresh_catalog(&mut self) {
-        self.plugin_worker(|| {
-            super::PluginEvent::Catalog(
-                fetch(catalog::INDEX, catalog::INDEX_LIMIT).and_then(|data| catalog::parse(&data)),
-            )
-            .into()
-        });
+        self.refresh_catalog_inner(true);
     }
 
+    pub(in crate::app) fn refresh_catalog_silent(&mut self) {
+        self.refresh_catalog_inner(false);
+    }
+
+    fn refresh_catalog_inner(&mut self, interactive: bool) {
+        if !self.extensions_enabled() {
+            return;
+        }
+        self.ensure_disk_catalog_loaded();
+        let request_id = {
+            let mut catalog = self.link.shared.extension_catalog.borrow_mut();
+            if catalog.loading {
+                return;
+            }
+            if !interactive && !catalog.should_auto_refresh() {
+                return;
+            }
+            catalog.request_id = catalog.request_id.wrapping_add(1);
+            catalog.loading = true;
+            catalog.request_id
+        };
+        let Some(proxy) = self.link.proxy.clone() else {
+            if interactive {
+                let result = fetch(catalog::INDEX, catalog::INDEX_LIMIT)
+                    .and_then(|data| catalog::parse(&data).map(|items| (items, Some(data))));
+                self.finish_catalog_with(request_id, true, result);
+            } else {
+                self.link.shared.extension_catalog.borrow_mut().loading = false;
+            }
+            return;
+        };
+        match std::thread::Builder::new()
+            .name("plugin-catalog".into())
+            .spawn(move || {
+                let result = fetch(catalog::INDEX, catalog::INDEX_LIMIT)
+                    .and_then(|data| catalog::parse(&data).map(|items| (items, Some(data))));
+                let _ = proxy.send_event(
+                    super::PluginEvent::Catalog {
+                        request_id,
+                        interactive,
+                        result,
+                    }
+                    .into(),
+                );
+            }) {
+            Ok(_) => {
+                if self.settings.open {
+                    self.request_redraw();
+                }
+            }
+            Err(e) => {
+                self.finish_catalog_with(request_id, interactive, Err(e.to_string()));
+            }
+        }
+    }
+
+    #[cfg(test)]
     pub(in crate::app) fn finish_catalog(&mut self, result: Result<Vec<Release>, String>) {
-        self.plugin_runs.transferring = false;
+        let request_id = self.link.shared.extension_catalog.borrow().request_id;
+        self.finish_catalog_with(request_id, true, result.map(|items| (items, None)));
+    }
+
+    pub(in crate::app) fn finish_catalog_with(
+        &mut self,
+        request_id: u64,
+        interactive: bool,
+        result: Result<(Vec<Release>, Option<Vec<u8>>), String>,
+    ) {
+        let (stale_request, loaded_before) = {
+            let mut catalog = self.link.shared.extension_catalog.borrow_mut();
+            if request_id != catalog.request_id {
+                return;
+            }
+            catalog.loading = false;
+            (false, catalog.loaded.is_some())
+        };
+        let _ = stale_request;
         self.settings.snapshots.invalidate_motion();
         self.request_redraw();
         if !self.extensions_enabled() {
             return;
         }
         match result {
-            Ok(mut items) => {
-                // Discovery filter only. Admission is rechecked against the staged package.
-                items.retain(|r| {
-                    r.categories
-                        .iter()
-                        .all(|s| matches!(s.as_str(), "languages" | "themes" | "icons"))
-                });
-                self.plugin_runs.browser.releases = items;
-                self.plugin_runs.browser.loaded = Some(Instant::now());
+            Ok((mut items, raw_bytes)) => {
+                filter_releases(&mut items);
+                let prev_langs: Vec<String> = {
+                    let releases = self.catalog_releases();
+                    self.catalog_languages_not_installed()
+                        .into_iter()
+                        .filter_map(|i| releases.get(i).map(|r| r.id.clone()))
+                        .collect()
+                };
+                {
+                    let mut catalog = self.link.shared.extension_catalog.borrow_mut();
+                    catalog.releases = items;
+                    catalog.loaded = Some(Instant::now());
+                    catalog.last_failed = None;
+                }
+                #[cfg(not(test))]
+                if let Some(bytes) = raw_bytes {
+                    write_disk_cache(&bytes);
+                }
+                #[cfg(test)]
+                let _ = raw_bytes;
                 self.catalog_layout_changed();
-                let reopen_lang = self
-                    .overlays
-                    .context_menu
-                    .as_ref()
-                    .filter(|m| m.target == crate::app::MenuTarget::SettingsLanguage)
-                    .and_then(|m| m.popup.as_ref())
-                    .map(|p| p.at);
-                if let Some(at) = reopen_lang {
-                    self.open_context_menu(crate::app::MenuTarget::SettingsLanguage, at);
+                let next_langs: Vec<String> = {
+                    let releases = self.catalog_releases();
+                    self.catalog_languages_not_installed()
+                        .into_iter()
+                        .filter_map(|i| releases.get(i).map(|r| r.id.clone()))
+                        .collect()
+                };
+                if prev_langs != next_langs {
+                    let reopen_lang = self
+                        .overlays
+                        .context_menu
+                        .as_ref()
+                        .filter(|m| m.target == crate::app::MenuTarget::SettingsLanguage)
+                        .and_then(|m| m.popup.as_ref())
+                        .map(|p| p.at);
+                    if let Some(at) = reopen_lang {
+                        self.open_context_menu(crate::app::MenuTarget::SettingsLanguage, at);
+                    }
                 }
             }
             Err(err) => {
-                if self.extension_browser().loaded.is_none() {
+                self.link.shared.extension_catalog.borrow_mut().last_failed = Some(Instant::now());
+                if !loaded_before && self.plugin_runs.browser.view != CatalogView::Installed {
                     self.plugin_runs.browser.view = CatalogView::Installed;
                 }
-                self.package_error(&err);
+                if interactive && self.settings.open {
+                    self.package_error(&err);
+                }
             }
         }
     }
 
     pub(super) fn download_extension(&mut self, index: usize) {
-        let Some(release) = self.extension_browser().releases.get(index).cloned() else {
+        let Some(release) = self.catalog_releases().get(index).cloned() else {
             return;
         };
         if !release.compatible() {

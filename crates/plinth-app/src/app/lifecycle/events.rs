@@ -248,7 +248,7 @@ impl ApplicationHandler<UserEvent> for App {
                     self.font_weight(),
                 ),
             };
-            let renderer = match renderer {
+            let mut renderer = match renderer {
                 Ok(renderer) => renderer,
                 Err(e) => {
                     eprintln!("plinth: 无法初始化渲染：{e}");
@@ -257,9 +257,10 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             };
             #[cfg(windows)]
-            let mut renderer = renderer;
-            #[cfg(windows)]
             renderer.set_desktop_text_settings(crate::windows::desktop_text_settings());
+            if self.link.proxy.is_some() {
+                renderer.set_async_preview_fonts(true);
+            }
 
             self.frame.renderer = Some(renderer);
             // sync_zoom 会按实际缩放测量字体，在此之前无需重复测量。

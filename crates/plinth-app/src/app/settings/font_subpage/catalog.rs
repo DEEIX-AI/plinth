@@ -144,6 +144,10 @@ pub struct FontFilters {
 }
 
 impl FontFilters {
+    pub(super) fn selected_slice(&self) -> &[FontFilter] {
+        &self.selected
+    }
+
     pub fn selected(&self, facet: FontFacet) -> Option<FontFilter> {
         self.selected
             .iter()

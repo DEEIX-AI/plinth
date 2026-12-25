@@ -34,12 +34,13 @@ pub use text::face::{WebFamilyFlags, WebFontRole, register_web_family, register_
 pub use text::font::{FontKind, set_cjk_language};
 pub use text::font_list::{
     FontError, FontFamily, FontSpec, find_installed_family, installed_fonts,
-    refresh_installed_fonts,
+    installed_fonts_cached, refresh_installed_fonts,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use text::font_list::{read_application_font, read_application_fonts, set_application_fonts};
 pub use text::glyphs::{ShapedRunGlyph, ShapedSpan, ShapedText};
 pub use text::outline::{OutlineFonts, OutlineGlyph, OutlineMetrics};
+pub use text::preview_cache::{PreparedPreviewFace, load_preview_face};
 
 use cache::Generations;
 use draw::canvas::{Canvas, IRect};
@@ -641,6 +642,27 @@ impl Renderer {
     /// 释放字体目录与预览行缓存中打开的临时字面与位图，在离开字体页或关闭设置窗口时调用。
     pub fn clear_preview_fonts(&mut self) {
         self.glyphs.borrow_mut().clear_preview();
+    }
+
+    /// 开启或关闭预览字体的非阻塞模式；窗口渲染器启用后绘制线程不会同步读盘打开字面。
+    pub fn set_async_preview_fonts(&mut self, enabled: bool) {
+        self.glyphs.borrow_mut().set_async_preview_fonts(enabled);
+    }
+
+    /// 取出本帧渲染期间新请求的预览字体名及其所属缓存代际。
+    pub fn take_pending_preview_fonts(&mut self) -> (u64, Vec<String>) {
+        self.glyphs.borrow_mut().take_pending_preview_fonts()
+    }
+
+    /// 将后台预打开的预览字面安装回缓存；若缓存代际已过期则丢弃并返回 `false`。
+    pub fn install_preview_faces(
+        &mut self,
+        generation: u64,
+        faces: Vec<PreparedPreviewFace>,
+    ) -> bool {
+        self.glyphs
+            .borrow_mut()
+            .install_preview_faces(generation, faces)
     }
 
     /// 返回本渲染器持有的 [`FontSystem`] 句柄，供其他渲染器共享字体与字形缓存。

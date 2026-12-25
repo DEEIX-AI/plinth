@@ -385,11 +385,41 @@ fn sync_os_drag_blocked(app: &App) {
 pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     icons::set_style(app.effective_icon_style());
     if app.settings.standalone {
+        let dialog_open = app.overlays.form_dialog.is_some();
+        let alert_open = app.overlays.alert.is_some();
+        let popup_open = app.popup().is_some();
+        let modal_static = (dialog_open || alert_open || popup_open)
+            && app.motion.dialog_card.motion.is_none()
+            && app.motion.alert_card.motion.is_none()
+            && app.notice.leaving.is_none()
+            && !app.animating();
+        if modal_static
+            && app.frame.backdrop.restore(
+                frame,
+                frame.bounds(),
+                &BackdropLayer::Modal,
+                Color::hex(0).alpha(0.0),
+            )
+        {
+            if dialog_open {
+                dialog::draw(app, frame);
+            }
+            draw_modal(app, frame);
+            return;
+        }
+        if !dialog_open && !alert_open && !popup_open {
+            app.frame.backdrop.clear();
+        }
         app.hits.clear();
         app.begin_scrollbars();
         settings::draw_window(app, frame);
         app.hits.notice = draw_notices(app, frame);
-        if app.overlays.form_dialog.is_some() {
+        if modal_static {
+            app.frame
+                .backdrop
+                .capture(frame, frame.bounds(), BackdropLayer::Modal);
+        }
+        if dialog_open {
             dialog::draw(app, frame);
         }
         draw_modal(app, frame);

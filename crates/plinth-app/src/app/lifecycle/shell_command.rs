@@ -50,6 +50,7 @@ impl App {
         let Some(outcome) = done.outcome else {
             return;
         };
+        self.refresh_shell_command_status();
         let path = done.placement.link.display().to_string();
         let kind = match outcome {
             Outcome::Installed | Outcome::Uninstalled => NoticeKind::Done,

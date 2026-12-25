@@ -27,6 +27,23 @@ use plinth_theme::font_catalog::FontTag;
 /// 限制每行并排比较的样本，避免粘贴全文时对整个字库重复排版。
 pub const SAMPLE_LIMIT: usize = 64;
 
+#[derive(Debug, PartialEq, Eq)]
+struct FilteredCatalogKey {
+    tab: FontTab,
+    query: String,
+    sample: String,
+    show_charset: bool,
+    filters: Vec<FontFilter>,
+    profiles_rev: u64,
+    installed_ptr: usize,
+}
+
+#[derive(Debug)]
+struct FilteredCatalogCache {
+    key: FilteredCatalogKey,
+    indices: Vec<usize>,
+}
+
 /// 字体二级页面状态（位于 `02 · 外观` 或「主题工作室」内下钻，按 `Esc` 或点击 `<` 返回按钮恢复）。
 #[derive(Debug)]
 pub struct FontSubpageState {
@@ -48,6 +65,8 @@ pub struct FontSubpageState {
     pub import_note: Option<String>,
     pub profiles: Vec<Profile>,
     online_profiles: Vec<Profile>,
+    profiles_rev: u64,
+    filtered_cache: std::cell::RefCell<Option<FilteredCatalogCache>>,
     pub custom_error: Option<String>,
 }
 
@@ -78,6 +97,8 @@ impl FontSubpageState {
             sample: TextField::with_text("", false),
             profiles: Self::profiles(setting, edits),
             online_profiles: Self::package_profiles(setting, edits),
+            profiles_rev: 0,
+            filtered_cache: std::cell::RefCell::new(None),
             custom_error: None,
         }
     }
@@ -116,6 +137,8 @@ impl FontSubpageState {
     fn rebuild_profiles(&mut self, edits: &TagEdits) {
         self.profiles = Self::profiles(self.setting, edits);
         self.online_profiles = Self::package_profiles(self.setting, edits);
+        self.profiles_rev = self.profiles_rev.wrapping_add(1);
+        *self.filtered_cache.borrow_mut() = None;
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -398,6 +421,7 @@ impl App {
             _ => None,
         };
         *self.font_setting(setting) = value;
+        self.bump_font_probe();
         if let Err(message) = self.apply_fonts() {
             *self.font_setting(setting) = previous;
             if let Some((base, (latin, cjk))) = cleared_overrides {
@@ -682,8 +706,63 @@ impl App {
         self.request_redraw();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn finish_preview_faces(
+        &mut self,
+        generation: u64,
+        faces: Vec<plinth_render::PreparedPreviewFace>,
+    ) {
+        let installed = self
+            .frame
+            .renderer
+            .as_mut()
+            .is_some_and(|renderer| renderer.install_preview_faces(generation, faces));
+        if installed {
+            if self.popup().is_some() {
+                self.request_overlay_redraw();
+            } else if self.settings.open {
+                self.request_redraw();
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn finish_fonts_refreshed(&mut self, request: u64) {
+        if request != self.settings.font_refresh_request {
+            return;
+        }
+        self.settings.font_refreshing = false;
+        if let Some(renderer) = self.frame.renderer.as_mut() {
+            renderer.clear_preview_fonts();
+        }
+        if let Some(sub) = self.settings.font_subpage_mut() {
+            sub.rebuild_profiles(&self.link.shared.font_library.borrow().tag_edits);
+        }
+        self.settings.scroll = 0.0;
+        if let Some(sub) = self.settings.font_subpage_mut() {
+            sub.custom_error = None;
+        }
+        self.flash_done(t!("settings-font-refreshed"));
+        self.request_redraw();
+    }
+
     /// 重新扫描本机已安装字库并刷新列表。
     pub(crate) fn font_subpage_refresh_catalog(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(proxy) = self.link.proxy.clone() {
+            if self.settings.font_refreshing {
+                return;
+            }
+            self.settings.font_refresh_request = self.settings.font_refresh_request.wrapping_add(1);
+            let request = self.settings.font_refresh_request;
+            self.settings.font_refreshing = true;
+            plinth_editor::background::spawn_blocking(move || {
+                let _ = plinth_render::refresh_installed_fonts();
+                let _ =
+                    proxy.send_event(crate::app::SettingsEvent::FontsRefreshed { request }.into());
+            });
+            return;
+        }
         plinth_render::refresh_installed_fonts();
         if let Some(renderer) = self.frame.renderer.as_mut() {
             renderer.clear_preview_fonts();
@@ -704,32 +783,62 @@ impl App {
         let Some(sub) = self.settings.font_subpage() else {
             return Vec::new();
         };
-        if sub.tab == FontTab::Online {
-            return sub.online_indices();
-        }
-        let library = self.link.shared.font_library.borrow();
-        let query = sub.search.text();
         let fonts = installed_fonts();
+        let installed_ptr = std::sync::Arc::as_ptr(&fonts).cast::<()>() as usize;
+        let query = sub.search.text();
         let mut sample = std::borrow::Cow::Borrowed(sub.specimen());
-        if sub.show_charset() && sub.filters.active(FontFilter::Complete) {
+        let show_charset = sub.show_charset();
+        let sample_key = if show_charset && sub.filters.active(FontFilter::Complete) {
             sample.to_mut().extend(FontSubpageState::CHARSET);
-        }
-        let mut indices = fonts
-            .iter()
-            .zip(&sub.profiles)
-            .enumerate()
-            .filter(|(_, (font, profile))| {
-                (sub.tab != FontTab::Downloaded || library.owns(&font.name))
-                    && font.matches_query(query)
-                    && sub.filters.matches(profile, font, &sample)
-            })
-            .map(|(idx, _)| idx)
-            .collect::<Vec<_>>();
-        if sub.tab == FontTab::Local && query.trim().is_empty()
-            || sub.filters.active(FontFilter::Recommended)
+            sample.as_ref()
+        } else {
+            sub.specimen()
+        };
+        if let Some(cached) = sub.filtered_cache.borrow().as_ref()
+            && cached.key.tab == sub.tab
+            && cached.key.profiles_rev == sub.profiles_rev
+            && cached.key.installed_ptr == installed_ptr
+            && cached.key.show_charset == show_charset
+            && cached.key.query == query
+            && cached.key.sample == sample_key
+            && cached.key.filters.as_slice() == sub.filters.selected_slice()
         {
-            indices.sort_by_key(|&i| sub.profiles[i].order());
+            return cached.indices.clone();
         }
+        let indices = if sub.tab == FontTab::Online {
+            sub.online_indices()
+        } else {
+            let library = self.link.shared.font_library.borrow();
+            let mut indices = fonts
+                .iter()
+                .zip(&sub.profiles)
+                .enumerate()
+                .filter(|(_, (font, profile))| {
+                    (sub.tab != FontTab::Downloaded || library.owns(&font.name))
+                        && font.matches_query(query)
+                        && sub.filters.matches(profile, font, &sample)
+                })
+                .map(|(idx, _)| idx)
+                .collect::<Vec<_>>();
+            if sub.tab == FontTab::Local && query.trim().is_empty()
+                || sub.filters.active(FontFilter::Recommended)
+            {
+                indices.sort_by_key(|&i| sub.profiles[i].order());
+            }
+            indices
+        };
+        *sub.filtered_cache.borrow_mut() = Some(FilteredCatalogCache {
+            key: FilteredCatalogKey {
+                tab: sub.tab,
+                query: query.to_owned(),
+                sample: sample_key.to_owned(),
+                show_charset,
+                filters: sub.filters.selected_slice().to_vec(),
+                profiles_rev: sub.profiles_rev,
+                installed_ptr,
+            },
+            indices: indices.clone(),
+        });
         indices
     }
 }

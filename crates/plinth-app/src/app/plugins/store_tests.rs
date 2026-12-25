@@ -109,7 +109,7 @@ fn catalog_filters_locally_and_restores_installed_view_on_error() {
         assert!(rect.x >= 0. && rect.right() <= 320.);
     }
     app.set_experimental_extensions(false);
-    assert!(app.extension_browser().releases.is_empty());
+    assert!(app.catalog_releases().is_empty());
 }
 
 #[test]
@@ -133,8 +133,7 @@ fn published_catalog_installs_official_resources_only_after_confirmation() {
         app.overlays.alert.as_ref().map(|a| &a.detail)
     );
     let ids: Vec<_> = app
-        .extension_browser()
-        .releases
+        .catalog_releases()
         .iter()
         .enumerate()
         .filter(|(_, r)| r.official && r.compatible())
@@ -224,5 +223,27 @@ fn find_shortcut_selects_the_local_extension_query() {
     assert_eq!(app.focus, crate::app::Focus::ExtensionSearch);
     assert_eq!(app.settings.extension_query.selected_text(), "themes");
     assert_eq!(app.settings.scroll, 0.);
-    assert!(app.extension_browser().releases.is_empty());
+    assert!(app.catalog_releases().is_empty());
+}
+
+#[test]
+fn silent_catalog_failure_cools_down_without_alert_or_locking_transfers() {
+    let (mut app, _) = manager("extension-catalog-silent-cooldown");
+    assert!(app.catalog_should_auto_refresh());
+    assert!(!app.plugin_transfer_active());
+
+    let request_id = app.link.shared.extension_catalog.borrow().request_id;
+    app.finish_catalog_with(request_id, false, Err("offline".into()));
+
+    assert!(app.overlays.alert.is_none());
+    assert!(!app.plugin_transfer_active());
+    assert!(!app.catalog_loading());
+    assert!(!app.catalog_should_auto_refresh());
+
+    // A stale completion from an older request id is ignored.
+    let stale_id = request_id;
+    app.link.shared.extension_catalog.borrow_mut().request_id = request_id.wrapping_add(1);
+    app.link.shared.extension_catalog.borrow_mut().loading = true;
+    app.finish_catalog_with(stale_id, true, Ok((Vec::new(), None)));
+    assert!(app.catalog_loading());
 }

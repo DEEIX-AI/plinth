@@ -3,7 +3,7 @@
 //! 与主排版槽位（[`super::font::Fonts`]）隔离：只按需打开可见行的常规体，
 //! 通过两代 [`Generations`] 控制打开的字面与光栅化位图占用，滚动离开视口后自动淘汰。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 #[cfg(test)]
 use std::sync::Arc;
@@ -17,13 +17,42 @@ use super::glyphs::{Glyph, GlyphKey, Scalers, rasterize_with_gamma};
 use crate::cache::Generations;
 
 /// 一代中最多保留的打开字面数。
-const FACE_GEN_CAP: usize = 12;
+const FACE_GEN_CAP: usize = 64;
 /// 一代中最多保留的前进宽度缓存项数。
-const ADVANCE_GEN_CAP: usize = 4096;
+const ADVANCE_GEN_CAP: usize = 16_384;
 /// 一代中光栅化位图缓存上限（字节）。
-const GLYPH_GEN_BYTES: usize = 512 * 1024;
+const GLYPH_GEN_BYTES: usize = 2 * 1024 * 1024;
 /// 名字到临时编号映射表的上限，防止异常输入下无界增长。
 const MAX_NAME_IDS: usize = 1024;
+
+/// 后台线程预打开的预览字面，交给渲染线程安装进 [`PreviewFontCache`]。
+pub struct PreparedPreviewFace {
+    spec: String,
+    face: Option<Face>,
+}
+
+impl std::fmt::Debug for PreparedPreviewFace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedPreviewFace")
+            .field("spec", &self.spec)
+            .field("loaded", &self.face.is_some())
+            .finish()
+    }
+}
+
+/// 在后台线程中按字体名或路径打开预览字面；结果通过 `Renderer::install_preview_faces` 安装。
+pub fn load_preview_face(spec: &str) -> PreparedPreviewFace {
+    let trimmed = spec.trim().to_owned();
+    let face = if trimmed.is_empty() {
+        None
+    } else {
+        PreviewFontCache::open_face(&trimmed)
+    };
+    PreparedPreviewFace {
+        spec: trimmed,
+        face,
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct AdvanceKey {
@@ -51,6 +80,10 @@ pub(crate) struct PreviewFontCache {
     advances: Generations<AdvanceKey, f32>,
     scalers: Scalers,
     glyphs: Generations<PreviewGlyphKey, Glyph>,
+    async_mode: bool,
+    generation: u64,
+    pending: Vec<String>,
+    in_flight: HashSet<String>,
 }
 
 impl Default for PreviewFontCache {
@@ -68,7 +101,45 @@ impl PreviewFontCache {
             advances: Generations::per_frame(ADVANCE_GEN_CAP),
             scalers: Scalers::with_capacity(FACE_GEN_CAP),
             glyphs: Generations::per_frame(GLYPH_GEN_BYTES),
+            async_mode: false,
+            generation: 0,
+            pending: Vec::new(),
+            in_flight: HashSet::new(),
         }
+    }
+
+    pub(crate) fn set_async_mode(&mut self, enabled: bool) {
+        self.async_mode = enabled;
+    }
+
+    pub(crate) fn take_pending(&mut self) -> (u64, Vec<String>) {
+        (self.generation, std::mem::take(&mut self.pending))
+    }
+
+    pub(crate) fn install_faces(
+        &mut self,
+        generation: u64,
+        faces: Vec<PreparedPreviewFace>,
+    ) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        let mut installed_any = false;
+        for PreparedPreviewFace { spec, face } in faces {
+            self.in_flight.remove(&spec);
+            let Some(id) = self.resolve_id(&spec) else {
+                continue;
+            };
+            if face.is_some() {
+                installed_any = true;
+            }
+            if let Some(slot) = self.faces.get_mut_with_cost(id, |_| 1) {
+                *slot = face;
+            } else {
+                let _ = self.faces.get_or_insert_with(id, |_| 1, || face);
+            }
+        }
+        installed_any
     }
 
     pub(crate) fn new_frame(&mut self) {
@@ -90,6 +161,9 @@ impl PreviewFontCache {
         self.advances.clear();
         self.scalers.clear();
         self.glyphs.clear();
+        self.generation = self.generation.wrapping_add(1);
+        self.pending.clear();
+        self.in_flight.clear();
     }
 
     fn resolve_id(&mut self, spec: &str) -> Option<u32> {
@@ -106,6 +180,9 @@ impl PreviewFontCache {
             self.advances.clear();
             self.scalers.clear();
             self.glyphs.clear();
+            self.generation = self.generation.wrapping_add(1);
+            self.pending.clear();
+            self.in_flight.clear();
             self.next_id = 1;
         }
         let id = self.next_id;
@@ -144,11 +221,21 @@ impl PreviewFontCache {
     ///
     /// 字体无法打开或不含该字符的字形时返回 `None`，调用方应回退到界面字体链。
     pub(crate) fn lookup(&mut self, spec: &str, size: f32, c: char) -> Option<(u32, u16, f32)> {
-        let id = self.resolve_id(spec)?;
-        let face = self
-            .faces
-            .get_or_insert_with(id, |_| 1, || Self::open_face(spec))
-            .as_ref()?;
+        let trimmed = spec.trim();
+        let id = self.resolve_id(trimmed)?;
+        let face = if self.async_mode {
+            let Some(slot) = self.faces.get_mut_with_cost(id, |_| 1) else {
+                if self.in_flight.insert(trimmed.to_owned()) {
+                    self.pending.push(trimmed.to_owned());
+                }
+                return None;
+            };
+            slot.as_ref()?
+        } else {
+            self.faces
+                .get_or_insert_with(id, |_| 1, || Self::open_face(trimmed))
+                .as_ref()?
+        };
         let glyph = face.glyph(c);
         if glyph == 0 {
             return None;
@@ -187,9 +274,13 @@ impl PreviewFontCache {
         gamma: &[u8; 256],
     ) -> Option<&Glyph> {
         let (faces, scalers, glyphs) = (&mut self.faces, &mut self.scalers, &mut self.glyphs);
-        let face = faces
-            .get_or_insert_with(id, |_| 1, || Self::open_face(spec))
-            .as_ref();
+        let face = if self.async_mode {
+            faces.get_mut_with_cost(id, |_| 1)?.as_ref()
+        } else {
+            faces
+                .get_or_insert_with(id, |_| 1, || Self::open_face(spec))
+                .as_ref()
+        };
         let key = PreviewGlyphKey {
             id,
             glyph,
@@ -267,5 +358,41 @@ mod tests {
         assert_eq!(cache.faces.len(), 0);
         assert_eq!(cache.advances.len(), 0);
         assert_eq!(cache.glyphs.len(), 0);
+    }
+
+    #[test]
+    fn async_mode_queues_once_and_rejects_stale_generation() {
+        let mut cache = PreviewFontCache::new();
+        cache.set_async_mode(true);
+
+        assert!(cache.lookup("MissingPreviewFont", 14.0, 'a').is_none());
+        assert!(cache.lookup("MissingPreviewFont", 14.0, 'b').is_none());
+        let (gen1, pending) = cache.take_pending();
+        assert_eq!(pending, vec!["MissingPreviewFont".to_owned()]);
+
+        cache.clear_all();
+        assert!(!cache.install_faces(
+            gen1,
+            vec![PreparedPreviewFace {
+                spec: "MissingPreviewFont".to_owned(),
+                face: None,
+            }],
+        ));
+
+        assert!(cache.lookup("MissingPreviewFont", 14.0, 'a').is_none());
+        let (gen2, pending2) = cache.take_pending();
+        assert_ne!(gen2, gen1);
+        assert_eq!(pending2, vec!["MissingPreviewFont".to_owned()]);
+        assert!(!cache.install_faces(
+            gen2,
+            vec![PreparedPreviewFace {
+                spec: "MissingPreviewFont".to_owned(),
+                face: None,
+            }],
+        ));
+        // Negative result is cached so repeated lookups do not re-queue.
+        assert!(cache.lookup("MissingPreviewFont", 14.0, 'a').is_none());
+        let (_, pending3) = cache.take_pending();
+        assert!(pending3.is_empty());
     }
 }

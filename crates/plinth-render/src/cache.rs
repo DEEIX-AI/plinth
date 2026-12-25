@@ -162,6 +162,26 @@ impl<K: Hash + Eq + Copy, V> Generations<K, V> {
         }
     }
 
+    /// 若 `key` 存在于任一代中，则将其提升到新一代并返回可变引用；不存在时返回 `None`，不触发构造。
+    #[inline]
+    pub(crate) fn get_mut_with_cost(
+        &mut self,
+        key: K,
+        cost: impl FnOnce(&V) -> usize,
+    ) -> Option<&mut V> {
+        if self.bytes > self.hard {
+            self.swap();
+        }
+        match self.new.entry(key) {
+            Entry::Occupied(entry) => Some(entry.into_mut()),
+            Entry::Vacant(entry) => {
+                let value = self.old.remove(&key)?;
+                self.bytes += cost(&value);
+                Some(entry.insert(value))
+            }
+        }
+    }
+
     #[cold]
     #[inline(never)]
     fn miss(old: &mut FastMap<K, V>, key: K, make: impl FnOnce() -> V) -> V {

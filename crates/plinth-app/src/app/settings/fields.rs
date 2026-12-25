@@ -94,10 +94,11 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回 `page` 上配置了但用不了的字体，以及原因；没有时返回 `None`。
-    ///
-    /// 这样的字体在启动时已改用默认字体，但设置中仍是原来的名字，因此在该行写明原因。
-    pub(super) fn broken_font(&self, page: SettingsPage) -> Option<(Setting, String)> {
+    /// 返回 `page` 上需要校验的字体项 `(来源设置, 报错归属设置, 当前配置值)`。
+    pub(super) fn page_font_entries(
+        &self,
+        page: SettingsPage,
+    ) -> Vec<(Setting, Setting, Option<String>)> {
         use crate::layout::QuickFont;
         if page == SettingsPage::Appearance {
             return QuickFont::ALL
@@ -108,14 +109,23 @@ impl App {
                     (Setting::BodyFont, Setting::QuickFont(QuickFont::BodyLatin)),
                     (Setting::CodeFont, Setting::QuickFont(QuickFont::CodeLatin)),
                 ])
-                .find_map(|(source, display)| {
-                    font_error(self.font_value(source)).map(|error| (display, error))
-                });
+                .map(|(source, display)| (source, display, self.font_value(source).clone()))
+                .collect();
         }
         [Setting::TerminalFont]
             .into_iter()
             .filter(|setting| setting.page() == Some(page))
-            .find_map(|setting| font_error(self.font_value(setting)).map(|error| (setting, error)))
+            .map(|setting| (setting, setting, self.font_value(setting).clone()))
+            .collect()
+    }
+
+    /// 返回 `page` 上配置了但用不了的字体，以及原因；没有时返回 `None`。
+    ///
+    /// 这样的字体在启动时已改用默认字体，但设置中仍是原来的名字，因此在该行写明原因。
+    pub(super) fn broken_font(&self, page: SettingsPage) -> Option<(Setting, String)> {
+        self.page_font_entries(page)
+            .into_iter()
+            .find_map(|(_, display, value)| font_error(&value).map(|error| (display, error)))
     }
 
     /// 字体设置项 `setting` 在配置中的值：以逗号分隔的字体列表，未设置时为 `None`。
@@ -426,6 +436,7 @@ impl App {
     ///
     /// 清空表示使用平台默认字体，这是允许的：配置中留空即默认，输入框中显示「系统默认」。
     fn settings_commit_font(&mut self, setting: Setting, value: Option<String>) {
+        self.bump_font_probe();
         // 无法识别的字体名要在这里拦截：渲染层找不到字体时会静默回退到默认字体，
         // 用户会以为设置已生效，但画面没有变化。
         if let Some(message) = font_error(&value) {

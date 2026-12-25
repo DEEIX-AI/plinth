@@ -25,7 +25,11 @@ pub enum PluginEvent {
     /// 选择本机目录或压缩包。
     Source(Option<String>, usize),
     /// 已验证的公共扩展索引。
-    Catalog(Result<Vec<plinth_plugin::catalog::Release>, String>),
+    Catalog {
+        request_id: u64,
+        interactive: bool,
+        result: Result<(Vec<plinth_plugin::catalog::Release>, Option<Vec<u8>>), String>,
+    },
     /// 已校验的副本和实际来源。
     Prepared(Result<(Box<plinth_plugin::Change>, String), String>),
     /// 单次确认后提交暂存的副本。
@@ -45,7 +49,11 @@ impl App {
         match event {
             PluginEvent::FilesChanged => self.reload_extensions(),
             PluginEvent::Source(target, index) => self.plugin_source(target, index),
-            PluginEvent::Catalog(result) => self.finish_catalog(result),
+            PluginEvent::Catalog {
+                request_id,
+                interactive,
+                result,
+            } => self.finish_catalog_with(request_id, interactive, result),
             PluginEvent::Prepared(result) => self.review_plugin_change(result),
             PluginEvent::Approved(change) => self.apply_plugin_change(*change),
             PluginEvent::Finished(result) => self.finish_plugin_change(result),

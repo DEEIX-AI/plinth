@@ -303,10 +303,10 @@ impl Page<'_> {
         use PluginAction::{Browse, ClearSearch, Search};
 
         let browser = app.extension_browser();
+        let catalog_releases = app.catalog_releases();
         let bar_h = SETTINGS_CONTROL_H + 2.;
         let installed_count = app.extensions.entries.len();
-        let updates_count = browser
-            .releases
+        let updates_count = catalog_releases
             .iter()
             .filter(|r| {
                 app.extensions.entries.iter().any(|e| {
@@ -528,8 +528,8 @@ impl Page<'_> {
         use SettingsPart::Plugin;
 
         let browser = app.extension_browser();
-        let releases: HashMap<_, _> = browser
-            .releases
+        let catalog_releases = app.catalog_releases();
+        let releases: HashMap<_, _> = catalog_releases
             .iter()
             .enumerate()
             .map(|(i, r)| (r.id.as_str(), (i, r)))
@@ -761,13 +761,14 @@ impl Page<'_> {
         use SettingsPart::Plugin;
 
         let browser = app.extension_browser();
+        let catalog_releases = app.catalog_releases();
         if show_categories {
             let choices: Vec<(CatalogView, bool)> = CatalogView::GROUPS
                 .into_iter()
                 .filter(|&view| {
                     view == browser.view
                         || view == All
-                        || browser.releases.iter().any(|r| view.includes(r))
+                        || catalog_releases.iter().any(|r| view.includes(r))
                 })
                 .map(|view| (view, view == browser.view))
                 .collect();
@@ -777,7 +778,7 @@ impl Page<'_> {
         let list_start = self.begin_scroll(app.settings.scroll);
         let top = self.y;
         let mut already_installed = false;
-        for (i, r) in browser.releases.iter().enumerate() {
+        for (i, r) in catalog_releases.iter().enumerate() {
             let local = installed.get(r.id.as_str());
             let update = local.is_some_and(|e| e.managed && r.newer_than(&e.version));
             if !browser.matches(r, update, query) {
@@ -847,7 +848,7 @@ impl Page<'_> {
         }
 
         if self.y == top {
-            let message = if self.layout.busy {
+            let message = if self.layout.busy || app.catalog_loading() {
                 t!("plugin-processing")
             } else if already_installed {
                 t!("catalog-all-installed")

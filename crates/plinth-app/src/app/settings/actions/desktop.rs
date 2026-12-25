@@ -27,16 +27,21 @@ impl App {
             }
             Setting::ExtensionsDirectory => normal(t!("settings-extensions-open-dir"), true),
             Setting::Desktop(DesktopSetting::ShellCommand) => {
-                let (label, enabled) = match crate::shell_command::placement() {
-                    Some(placement) => {
-                        if crate::shell_command::is_installed(&placement) {
-                            (t!("settings-uninstall-cli"), true)
-                        } else {
-                            (t!("settings-install-cli"), true)
-                        }
+                let (label, enabled) = match self.settings.shell_command_status {
+                    crate::app::settings::ShellCommandStatus::Installed => {
+                        (t!("settings-uninstall-cli"), true)
                     }
-                    None if cfg!(target_os = "macos") => (t!("settings-install-cli"), false),
-                    None => (t!("settings-cli-installed"), false),
+                    crate::app::settings::ShellCommandStatus::NotInstalled => {
+                        (t!("settings-install-cli"), true)
+                    }
+                    crate::app::settings::ShellCommandStatus::Unavailable
+                        if cfg!(target_os = "macos") =>
+                    {
+                        (t!("settings-install-cli"), false)
+                    }
+                    crate::app::settings::ShellCommandStatus::Unavailable => {
+                        (t!("settings-cli-installed"), false)
+                    }
                 };
                 normal(label, enabled)
             }

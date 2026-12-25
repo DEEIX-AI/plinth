@@ -305,6 +305,9 @@ impl UpdateState {
 #[derive(Debug, Default)]
 pub struct Shared {
     pub(crate) font_library: RefCell<crate::font_library::Library>,
+    /// 各窗口共用的在线扩展目录缓存与拉取状态。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) extension_catalog: RefCell<crate::app::SharedCatalog>,
     /// 各窗口打开的目录；每处理完一个事件刷新一次。
     roots: RefCell<Vec<(WindowKey, PathBuf)>>,
     /// 窗口的个数（含关着、等着从程序坞叫回来的窗口）。

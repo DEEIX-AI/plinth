@@ -269,3 +269,18 @@ fn pixel_grid_is_independent_of_family_name_and_fixed_pitch() {
         }
     }
 }
+
+#[test]
+fn fingerprint_with_extra_changes_when_extra_names_change() {
+    let a = cache::fingerprint_with_extra(&[], &["Alpha".to_owned(), "Beta".to_owned()]);
+    let b = cache::fingerprint_with_extra(&[], &["Beta".to_owned(), "Alpha".to_owned()]);
+    let c = cache::fingerprint_with_extra(&[], &["Alpha".to_owned(), "Gamma".to_owned()]);
+    assert_eq!(a, b);
+    assert_ne!(a, c);
+}
+
+#[test]
+fn installed_fonts_cached_is_true_after_load() {
+    let _ = installed_fonts();
+    assert!(installed_fonts_cached());
+}
