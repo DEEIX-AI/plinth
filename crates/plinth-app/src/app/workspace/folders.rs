@@ -43,11 +43,8 @@ pub enum WorkspaceTransferEvent {
     Copied(Vec<PathBuf>, Vec<String>, Arc<plinth_editor::Copying>),
     /// Native platform drag-and-drop event with full batch and window coordinates.
     #[cfg_attr(
-        not(any(target_os = "macos", test)),
-        allow(
-            dead_code,
-            reason = "constructed by native platform drag bridges and tests"
-        )
+        not(target_os = "macos"),
+        allow(dead_code, reason = "constructed by native macOS drag bridge")
     )]
     OsDrag(super::drag_bridge::OsDragEvent),
     /// Flush same-tick `DroppedFile` events collected on fallback backends.

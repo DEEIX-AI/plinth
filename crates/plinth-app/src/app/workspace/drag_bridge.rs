@@ -19,11 +19,8 @@ pub(crate) enum DragEffect {
 
 /// 由平台拖放桥或同帧批聚合适配器送入应用层的统一拖入事件。
 #[cfg_attr(
-    not(any(target_os = "macos", test)),
-    allow(
-        dead_code,
-        reason = "constructed by native platform drag bridges and tests"
-    )
+    not(target_os = "macos"),
+    allow(dead_code, reason = "constructed by native macOS drag bridge")
 )]
 #[derive(Debug, Clone)]
 pub(crate) enum OsDragEvent {
