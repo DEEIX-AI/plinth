@@ -160,6 +160,7 @@ fn margin_marquee_selects_multiple_blocks_for_copy_cut_and_undo() {
 fn dragging_heading_near_list_never_converts_it_to_list_item() {
     let source = "# 思考·健康\n\n- 关于健康的项\n\n## 思考·心理\n\n- 为什么总是关注他人反馈\n- 什么是安全感\n";
     let (mut app, dir) = live_doc("stage4-heading-keeps-heading", source);
+    app.config.markdown_drag_heading_section = Some(false);
     settle(&mut app);
 
     let hits = app.preview.markdown.blocks.hits.clone();

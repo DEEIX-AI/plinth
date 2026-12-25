@@ -83,6 +83,7 @@ impl App {
             Target::TableColResize(block, col) => {
                 Hover::Markdown(MarkdownHover::TableColResize(block, col))
             }
+            Target::HeadingFold(idx) => Hover::Markdown(MarkdownHover::HeadingFold(idx)),
             Target::BlockHandle(_) => Hover::Markdown(MarkdownHover::BlockHandle),
             Target::MarkdownText(None) | Target::PdfThumb(_) | Target::Picture => Hover::None,
             Target::PdfTool(tool) => Hover::Preview(PreviewHover::PdfTool(tool)),
@@ -429,6 +430,11 @@ impl App {
             Drag::Markdown(MarkdownDrag::MarginMarquee)
         ) {
             CursorIcon::Default
+        } else if matches!(
+            self.pointer.hover,
+            Hover::Markdown(MarkdownHover::HeadingFold(_))
+        ) {
+            CursorIcon::Pointer
         } else if self.pointer.hover == Hover::Markdown(MarkdownHover::BlockHandle) {
             CursorIcon::Grab
         } else if matches!(

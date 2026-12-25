@@ -498,6 +498,12 @@ impl App {
             Setting::HeadingShortcutsTypora => {
                 self.config.markdown_heading_shortcuts_typora == Some(true)
             }
+            Setting::MarkdownCollapsibleHeadings => {
+                self.config.markdown_collapsible_headings == Some(true)
+            }
+            Setting::MarkdownDragHeadingSection => {
+                self.config.markdown_drag_heading_section != Some(false)
+            }
             Setting::MarkdownLineNumbers => self.markdown_line_numbers_on(),
             Setting::MarkdownCodeLineNumbers => self.markdown_code_line_numbers_on(),
             Setting::MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
@@ -835,6 +841,19 @@ impl App {
             }
             Setting::HeadingShortcutsTypora => {
                 self.config.markdown_heading_shortcuts_typora = Some(on);
+            }
+            Setting::MarkdownCollapsibleHeadings => {
+                self.config.markdown_collapsible_headings = Some(on);
+                self.preview.markdown.folded_headings_rev =
+                    self.preview.markdown.folded_headings_rev.wrapping_add(1);
+                self.preview.markdown.heading_fold_hits.clear();
+                self.preview.markdown.hover_heading_fold = None;
+                self.preview.markdown.hover_heading_row = None;
+                self.request_redraw();
+            }
+            Setting::MarkdownDragHeadingSection => {
+                self.config.markdown_drag_heading_section = Some(on);
+                self.request_redraw();
             }
             Setting::MarkdownTypewriter => {
                 self.config.markdown_typewriter = Some(on);

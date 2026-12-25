@@ -189,6 +189,8 @@ pub(super) fn draw_post_overlays(
     if app.markdown_live() {
         app.preview.markdown.blocks.fx.card_rect =
             block_handles::draw_overlays(app, frame, area, left, origin_y);
+    } else if app.markdown_collapsible_headings_on() {
+        block_handles::draw_heading_folds(app, frame, area, false);
     }
     draw_broken_links(app, frame, area);
     match toolbar::draw_selection_toolbar(app, frame, area) {

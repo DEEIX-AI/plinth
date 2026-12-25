@@ -36,8 +36,40 @@ impl App {
 
     /// 同步重命名/移动后的预览缓存、断链索引，以及受影响的
     /// `[[双链]]` 与相对 Markdown 链接/图片路径（遵循 `files.autoUpdateLinks` 策略）。
-    pub(super) fn relocate_workspace_references(&mut self, from: &Path, to: &Path) {
+    pub(in crate::app) fn relocate_workspace_references(&mut self, from: &Path, to: &Path) {
         self.preview.markdown.relocate_paths(from, to);
+        let to_canon = plinth_editor::canonical_path(to);
+        let from_canon = plinth_editor::canonical_source(from, &to_canon);
+        let rebase_one = |path: &Path| -> Option<PathBuf> {
+            for (src, dst) in [(from, to), (&from_canon, &to_canon)] {
+                if let Ok(rest) = path.strip_prefix(src) {
+                    return Some(if rest.as_os_str().is_empty() {
+                        dst.to_path_buf()
+                    } else {
+                        dst.join(rest)
+                    });
+                }
+            }
+            None
+        };
+        let migrated_folds: Vec<(PathBuf, PathBuf)> = self
+            .state
+            .markdown_folded_headings
+            .keys()
+            .filter_map(|old| {
+                let next = rebase_one(old)?;
+                (next != *old).then(|| (old.clone(), next))
+            })
+            .collect();
+        if !migrated_folds.is_empty() {
+            self.update_state(|state| {
+                for (old, next) in migrated_folds {
+                    if let Some(keys) = state.markdown_folded_headings.remove(&old) {
+                        state.markdown_folded_headings.insert(next, keys);
+                    }
+                }
+            });
+        }
         let touched = [from.to_path_buf(), to.to_path_buf()];
         let dir_move = plinth_backend::fs::is_dir(to);
         self.note_links_changed(dir_move, &touched);

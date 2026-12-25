@@ -144,6 +144,9 @@ pub(super) fn draw_blocks(
     }
 
     for (i, block_top, block) in laid.iter_blocks().skip(first) {
+        if laid.is_block_hidden(i) {
+            continue;
+        }
         let opacity = if ctx.focus_active {
             if ctx.focused == Some(i) {
                 1.0

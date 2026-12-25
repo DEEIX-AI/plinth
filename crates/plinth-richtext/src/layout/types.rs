@@ -239,6 +239,10 @@ pub struct LayoutInput<'a> {
         plinth_typeset::SourceBlockKind,
         plinth_typeset::SourceDrawerLayout,
     )>,
+    /// 被标题折叠隐藏的顶层块掩码（全部可见时为空切片）。
+    pub hidden_blocks: &'a [bool],
+    /// 标题折叠状态版本号，用于在复用排版缓存时检测折叠变更。
+    pub hidden_blocks_rev: u64,
 }
 
 impl LayoutInput<'_> {

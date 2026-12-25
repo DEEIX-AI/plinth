@@ -1127,6 +1127,10 @@ settings-collapse-tall-blocks-desc = Cap extra-tall code blocks, images, and dia
 settings-heading-shortcuts-typora = Typora Heading Shortcuts
 settings-heading-shortcuts-typora-desc = Use Ctrl+1–6 for heading levels in source mode too
 settings-heading-shortcuts-typora-desc-macos = Use ⌘1–⌘6 for heading levels in source mode too
+settings-markdown-collapsible-headings = Collapsible Markdown Headings
+settings-markdown-collapsible-headings-desc = Show fold toggles next to Markdown headings (H1–H6) with nested folding and per-document state
+settings-markdown-drag-heading-section = Drag Whole Heading Sections
+settings-markdown-drag-heading-section-desc = Dragging a Markdown heading handle moves its body and subsections together; hold Option / Alt to toggle temporarily
 
 settings-theme-studio = Customize Theme
 settings-theme-studio-desc = Customize interface colors, typography, element styles, and theme.toml

@@ -1123,6 +1123,10 @@ settings-collapse-tall-blocks-desc = 为过高的代码块、图片或图表限�
 settings-heading-shortcuts-typora = Typora 风格标题快捷键
 settings-heading-shortcuts-typora-desc = 在源码模式下也可用 Ctrl+1–6 切换标题级别
 settings-heading-shortcuts-typora-desc-macos = 在源码模式下也可用 ⌘1–⌘6 切换标题级别
+settings-markdown-collapsible-headings = 可折叠 Markdown 标题
+settings-markdown-collapsible-headings-desc = 在 Markdown 标题旁显示折叠按钮，支持 H1–H6 嵌套收起与展开并记住每篇文档的折叠状态
+settings-markdown-drag-heading-section = 拖动标题时移动完整章节
+settings-markdown-drag-heading-section-desc = 拖动 Markdown 标题手柄时一并移动所属正文与子章节；按住 Option / Alt 可临时切换
 
 settings-theme-studio = 自定义主题
 settings-theme-studio-desc = 自定义界面配色、字体排版、元素样式与 theme.toml

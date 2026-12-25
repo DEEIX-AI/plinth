@@ -333,6 +333,10 @@ pub struct Config {
     pub markdown_collapse_tall_blocks: Option<bool>,
     /// 是否启用 Typora 风格的 `⌘1`–`⌘6` 标题级别快捷键（源码视图下同样生效），默认为否。
     pub markdown_heading_shortcuts_typora: Option<bool>,
+    /// 是否启用可折叠 Markdown 标题（H1–H6 嵌套折叠并记住每篇文档的折叠状态），默认为否。
+    pub markdown_collapsible_headings: Option<bool>,
+    /// 拖动 Markdown 标题手柄时是否默认移动完整章节（所属正文与子章节），默认为是。
+    pub markdown_drag_heading_section: Option<bool>,
     /// Whether typing straight quotes (`"`, `'`) converts to typographic curly quotes, default off.
     pub markdown_smart_quotes: Option<bool>,
     /// Whether `--` and `–-` convert to typographic en/em dashes (`–`, `—`), default off.

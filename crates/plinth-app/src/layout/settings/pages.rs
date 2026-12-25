@@ -497,6 +497,8 @@ fn markdown_sections() -> Vec<Section> {
                 Setting::MarkdownTaskStrikethrough,
                 Setting::NewDocDefaultH1,
                 Setting::HeadingShortcutsTypora,
+                Setting::MarkdownCollapsibleHeadings,
+                Setting::MarkdownDragHeadingSection,
             ],
         ),
         group(

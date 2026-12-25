@@ -312,12 +312,15 @@ impl App {
         let (id, revision, path) = (doc.id, doc.revision, doc.path.clone());
         let html = doc.preview_kind() == Some(PreviewKind::Html);
         let opts = self.markdown_parse_options();
+        let mut restore_folds_for = None;
+        let mut persist_folds_for = None;
         let md = &mut self.preview.markdown;
         if md.session.doc_id != Some(id) {
-            md.reset(Some(id), path);
+            md.reset(Some(id), path.clone());
             md.session.set_parse_options(opts);
             self.hits.suggest.clear();
             self.hits.suggest_token = None;
+            restore_folds_for = path;
         } else {
             if md.doc_path != path {
                 if let Some(new_path) = path.as_ref()
@@ -325,7 +328,10 @@ impl App {
                 {
                     md.path_property_expanded.insert(new_path.clone());
                 }
-                md.doc_path = path;
+                md.doc_path = path.clone();
+                if path.is_some() && md.folded_headings.contains_key(&id) {
+                    persist_folds_for = Some(id);
+                }
             }
             if md.session.set_parse_options(opts) {
                 // 同一修订按新选项解析，旧块下标也可能指向另一张表。
@@ -342,6 +348,16 @@ impl App {
                 md.diag_deco_key = None;
             }
         }
+        if let Some(p) = restore_folds_for.as_deref() {
+            self.restore_doc_heading_folds(id, p);
+        }
+        if let Some(fold_id) = persist_folds_for {
+            self.persist_doc_heading_folds(fold_id);
+        }
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let md = &mut self.preview.markdown;
         if md.is_checked(doc) {
             return;
         }
