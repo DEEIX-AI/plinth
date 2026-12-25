@@ -1251,3 +1251,37 @@ fn cjk_punctuation_not_double_squeezed_and_lead_shift_aligns_shaped_glyphs() {
         );
     }
 }
+
+#[test]
+fn ink_driven_cjk_punctuation_compression_prevents_overlap() {
+    let sample = "「（测试）」，「继续」。";
+    let laid = lay(sample, 400.0);
+    let (text, span) = laid[0]
+        .0
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Text {
+                text,
+                span: Some(span),
+                ..
+            } => Some((text.as_ref(), span)),
+            _ => None,
+        })
+        .expect("CJK punctuation span");
+    assert_eq!(span.advances.len(), text.chars().count());
+    assert!(
+        (0.0..=16.0 * 0.45 + 0.01).contains(&span.lead_shift),
+        "unexpected lead_shift: {}",
+        span.lead_shift
+    );
+    for (i, c) in text.chars().enumerate() {
+        if matches!(c, '「' | '」' | '（' | '）' | '，' | '。') {
+            assert!(
+                span.advances[i] >= 16.0 * 0.40,
+                "punctuation {c:?} at {i} over-compressed: {}",
+                span.advances[i]
+            );
+        }
+    }
+}

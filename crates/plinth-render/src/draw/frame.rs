@@ -785,14 +785,15 @@ impl<'a> Frame<'a> {
             ..
         } = self.glyphs.lookup_faux(kind, faux, size, c);
         let s = self.scale;
+        let eff_size = size * self.glyphs.slot_scale(kind, slot);
         let (_, hinted) = self
             .glyphs
-            .raster_for(slot, size * s, self.antialias, self.opaque);
-        let optical = self.glyphs.optical_for(slot, size);
+            .raster_for(slot, eff_size * s, self.antialias, self.opaque);
+        let optical = self.glyphs.optical_for(slot, eff_size);
         let key = GlyphKey {
             slot,
             glyph,
-            size: (size * s * 4.0) as u32,
+            size: (eff_size * s * 4.0) as u32,
             optical,
             subpixel: 0,
             oblique: self.glyphs.fonts.needs_oblique(kind, slot, faux.italic),
@@ -802,11 +803,16 @@ impl<'a> Frame<'a> {
             raster: Raster::Grayscale,
             hinted,
         };
-        let glyph = self.glyphs.get(key, size * s, self.gamma)?;
+        let glyph = self.glyphs.get(key, eff_size * s, self.gamma)?;
         (glyph.height > 0).then(|| {
             let top = f32::from(glyph.top) / s;
             (top, f32::from(glyph.height) / s - top)
         })
+    }
+
+    /// 返回字符 `c` 在字体 `kind`、`faux` 下的 1 em 水平墨迹边界 `(ink_left_em, ink_right_em)`。
+    pub fn glyph_ink_x_em(&mut self, kind: FontKind, faux: Faux, c: char) -> Option<(f32, f32)> {
+        self.glyphs.glyph_ink_x_em(kind, faux, c)
     }
 
     /// 绘制圆角矩形下方的柔和阴影，向下偏移 `offset`，向外扩散 `blur`（均为逻辑像素）。
@@ -1542,13 +1548,19 @@ impl<'a> Frame<'a> {
             };
             let snapped = (quarters / 4.0).floor();
             let subpixel = (quarters - snapped * 4.0) as u8;
+            let (eff_size_px, eff_size_q) = if g.scale_q == SCALE_ONE {
+                (size_px, size_q)
+            } else {
+                let px = size_px * (f32::from(g.scale_q) / 128.0);
+                (px, (px * 4.0) as u32)
+            };
             let (raster, hinted) =
                 self.glyphs
-                    .raster_for(g.slot, size_px, self.antialias, self.opaque);
+                    .raster_for(g.slot, eff_size_px, self.antialias, self.opaque);
             let key = GlyphKey {
                 slot: g.slot,
                 glyph: g.glyph,
-                size: size_q,
+                size: eff_size_q,
                 optical: g.optical,
                 subpixel,
                 oblique: g.flags & SHAPED_OBLIQUE != 0,
@@ -1558,7 +1570,7 @@ impl<'a> Frame<'a> {
                 raster,
                 hinted,
             };
-            let Some(glyph) = self.glyphs.get(key, size_px, self.gamma) else {
+            let Some(glyph) = self.glyphs.get(key, eff_size_px, self.gamma) else {
                 continue;
             };
             let g_baseline_px = if g.y == 0.0 {
@@ -1636,14 +1648,15 @@ impl<'a> Frame<'a> {
             return;
         }
 
-        let (raster, hinted) = self
-            .glyphs
-            .raster_for(slot, size * s, self.antialias, self.opaque);
-        let optical = self.glyphs.optical_for(slot, size);
+        let eff_size = size * self.glyphs.slot_scale(kind, slot);
+        let (raster, hinted) =
+            self.glyphs
+                .raster_for(slot, eff_size * s, self.antialias, self.opaque);
+        let optical = self.glyphs.optical_for(slot, eff_size);
         let key = GlyphKey {
             slot,
             glyph,
-            size: (size * s * 4.0) as u32,
+            size: (eff_size * s * 4.0) as u32,
             optical,
             subpixel,
             // 需要斜体但实际使用的字体不是斜体：字体没有可用的斜体，或斜体中没有该字符
@@ -1655,7 +1668,7 @@ impl<'a> Frame<'a> {
             raster,
             hinted,
         };
-        let Some(glyph) = self.glyphs.get(key, size * s, self.gamma) else {
+        let Some(glyph) = self.glyphs.get(key, eff_size * s, self.gamma) else {
             return;
         };
 

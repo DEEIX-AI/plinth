@@ -153,6 +153,8 @@ pub(crate) struct GlyphCache {
     pub(super) visual_clusters_cache: VisualClusterCache,
     /// 比例字体 Run 级整形结果的两代缓存（1 em 归一化，跨字号复用）。
     pub(super) run_shape_cache: RunShapeCache,
+    /// 字形水平墨迹边界缓存：`(槽位, 字形 id)` → 1 em 单位 `(ink_left, ink_right)`。
+    ink_x_em: FastMap<(u16, u16), Option<(f32, f32)>>,
     /// 桌面文字渲染偏好（参见 [`Self::set_desktop_settings`]）。
     desktop: DesktopTextSettings,
     /// `(slot, 物理字号 × 4)` → 系统文字渲染设置（含 fontconfig 规则结果）。
@@ -180,6 +182,17 @@ const RUN_SHAPE_ENTRIES: usize = 4096;
 /// 进入 Run 级整形缓存的单个片段最大字节长度。
 const RUN_SHAPE_MAX_TEXT: usize = 128;
 
+/// 字形水平墨迹边界缓存条目上限；满时整体清空。
+const INK_X_CACHE_ENTRIES: usize = 2048;
+
+/// `ShapedRunGlyph::scale_q` 对应 `1.0` 倍缩放的定点数编码。
+pub(crate) const SCALE_ONE: u8 = 128;
+
+#[inline]
+fn encode_scale(scale: f32) -> u8 {
+    (scale * 128.0).round().clamp(64.0, 255.0) as u8
+}
+
 /// 预整形字形标记位：模拟粗体。
 pub(crate) const SHAPED_FAUX_BOLD: u8 = 1 << 0;
 /// 预整形字形标记位：横向按整像素定位（中日韩/全角/emoji）。
@@ -206,6 +219,8 @@ pub struct ShapedRunGlyph {
     pub(crate) slot: u16,
     /// 渲染标记位（见 `SHAPED_*`）。
     pub(crate) flags: u8,
+    /// 混排回退字号缩放系数（`128 == 1.0`，见 `SCALE_ONE`）。
+    pub(crate) scale_q: u8,
 }
 
 impl ShapedRunGlyph {
@@ -437,6 +452,7 @@ impl GlyphCache {
             sequences: Default::default(),
             visual_clusters_cache: VisualClusterCache::default(),
             run_shape_cache: RunShapeCache::default(),
+            ink_x_em: FastMap::default(),
             desktop: DesktopTextSettings::default(),
             renderings: FastMap::default(),
             last_rendering: None,
@@ -526,6 +542,7 @@ impl GlyphCache {
         self.sequences = Default::default();
         self.visual_clusters_cache.clear();
         self.run_shape_cache.clear();
+        self.ink_x_em.clear();
         self.renderings.clear();
         self.last_rendering = None;
         self.revision = next_revision();
@@ -534,6 +551,38 @@ impl GlyphCache {
     /// 释放字体目录与预览行持有的临时字体文件、字面和位图缓存。
     pub(crate) fn clear_preview(&mut self) {
         self.preview.clear_all();
+    }
+
+    /// 返回槽位 `slot` 在比例字体 `kind` 下的保守视觉大小对齐系数。
+    #[inline]
+    pub(crate) fn slot_scale(&mut self, kind: FontKind, slot: u16) -> f32 {
+        self.fonts.slot_scale(kind, slot)
+    }
+
+    /// 返回字符 `c` 在字体 `kind`、`faux` 下的 1 em 水平墨迹边界 `(ink_left_em, ink_right_em)`。
+    pub(crate) fn glyph_ink_x_em(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        c: char,
+    ) -> Option<(f32, f32)> {
+        let (slot, glyph, _) = self.fonts.resolve_styled(kind, faux, c);
+        if glyph == 0 {
+            return None;
+        }
+        let key = (slot, glyph);
+        if let Some(&cached) = self.ink_x_em.get(&key) {
+            return cached;
+        }
+        let bounds = self
+            .fonts
+            .face(slot)
+            .and_then(|face| face.horizontal_ink_em(glyph));
+        if self.ink_x_em.len() >= INK_X_CACHE_ENTRIES {
+            self.ink_x_em.clear();
+        }
+        self.ink_x_em.insert(key, bounds);
+        bounds
     }
 
     /// 返回槽位 `slot` 在逻辑字号 `size` 下量化后的光学字号（`opsz`）。
@@ -690,13 +739,16 @@ impl GlyphCache {
                 return;
             }
             let chunk = &slice[chunk_range];
+            let slot_scale = cache.fonts.slot_scale(kind, slot);
+            let eff_size = size * slot_scale;
+            let scale_q = encode_scale(slot_scale);
             let Some(face) = cache.fonts.face(slot) else {
                 for _ in chunk.chars() {
                     out.advances.push(0.0);
                 }
                 return;
             };
-            let optical = face.optical_quantized(size);
+            let optical = face.optical_quantized(eff_size);
             let upem = face.units_per_em();
             let lang = if has_cjk {
                 super::font::cjk_shape_lang()
@@ -798,7 +850,7 @@ impl GlyphCache {
                     | (if snap_whole { SHAPED_SNAP_WHOLE } else { 0 })
                     | (if skip { SHAPED_SKIP_DRAW } else { 0 });
                 let bold_bump = if faux_bold && !first_c.is_whitespace() {
-                    size * BOLD_RATIO
+                    eff_size * BOLD_RATIO
                 } else {
                     0.0
                 };
@@ -807,15 +859,16 @@ impl GlyphCache {
                 let mut cluster_w = 0.0f32;
                 for (gi, &(gid, dx_em, dy_em, adv_em)) in g_slice.iter().enumerate() {
                     let bump = if gi == 0 { bold_bump } else { 0.0 };
-                    let adv = adv_em * size + bump;
+                    let adv = adv_em * eff_size + bump;
                     out.glyphs.push(ShapedRunGlyph {
-                        x: *pen + cluster_w + dx_em * size,
-                        y: dy_em * size,
+                        x: *pen + cluster_w + dx_em * eff_size,
+                        y: dy_em * eff_size,
                         char_index: cluster_char_idx,
                         glyph: gid,
                         optical,
                         slot,
                         flags,
+                        scale_q,
                     });
                     cluster_w += adv;
                 }
@@ -944,6 +997,7 @@ impl GlyphCache {
                                 optical: 0,
                                 slot: shaped.slot,
                                 flags: SHAPED_SNAP_WHOLE,
+                                scale_q: SCALE_ONE,
                             });
                             local_pen += adv * size;
                         }
@@ -971,7 +1025,8 @@ impl GlyphCache {
                                     start + rel + i,
                                     c,
                                 );
-                                let optical = self.optical_for(resolved.slot, size);
+                                let slot_scale = self.fonts.slot_scale(kind, resolved.slot);
+                                let optical = self.optical_for(resolved.slot, size * slot_scale);
                                 let oblique =
                                     self.fonts.needs_oblique(kind, resolved.slot, faux.italic);
                                 let flags = (if resolved.faux_bold {
@@ -999,6 +1054,7 @@ impl GlyphCache {
                                     optical,
                                     slot: resolved.slot,
                                     flags,
+                                    scale_q: encode_scale(slot_scale),
                                 });
                                 out.advances.push(resolved.advance);
                                 pen += resolved.advance;
@@ -1300,7 +1356,8 @@ impl GlyphCache {
             && let Some((slot, glyph, faux_bold)) =
                 context.glyph(&mut self.fonts, kind, faux, at, c)
         {
-            return self.resolve_advance(slot, glyph, size, c, faux_bold);
+            let eff_size = size * self.fonts.slot_scale(kind, slot);
+            return self.resolve_advance(slot, glyph, eff_size, c, faux_bold);
         }
         self.lookup_faux(kind, faux, size, c)
     }
@@ -1315,7 +1372,8 @@ impl GlyphCache {
         c: char,
     ) -> Resolved {
         let (slot, glyph, faux_bold) = self.fonts.resolve_styled(kind, faux, c);
-        self.resolve_advance(slot, glyph, size, c, faux_bold)
+        let eff_size = size * self.fonts.slot_scale(kind, slot);
+        self.resolve_advance(slot, glyph, eff_size, c, faux_bold)
     }
 
     fn resolve_advance(

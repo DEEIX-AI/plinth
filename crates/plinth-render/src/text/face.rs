@@ -125,6 +125,65 @@ impl Face {
         f32::from(self.font.units_per_em().max(1))
     }
 
+    /// 返回字形 `glyph` 在 1 em 单位下的水平墨迹边界 `(ink_left_em, ink_right_em)`（相对原点 `0.0`）。
+    ///
+    /// 同时覆盖 `skrifa` 字形与 macOS 15+ `hvgl` 系统轮廓字体（如苹方）。
+    pub(crate) fn horizontal_ink_em(&self, glyph: u16) -> Option<(f32, f32)> {
+        let upem = self.units_per_em();
+        if self.system.is_some() {
+            let path = self.system_outline(glyph, upem)?;
+            let mut min_x = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            for pt in &path.points {
+                if pt.x.is_finite() {
+                    min_x = min_x.min(pt.x);
+                    max_x = max_x.max(pt.x);
+                }
+            }
+            return (max_x > min_x && min_x.is_finite()).then_some((min_x / upem, max_x / upem));
+        }
+        let ext = self
+            .font
+            .glyph_metrics()
+            .extents(GlyphId::new(glyph.into()))?;
+        (ext.width > 0.0).then_some((ext.x_bearing / upem, (ext.x_bearing + ext.width) / upem))
+    }
+
+    /// 返回字体的大写字高（以 1 em 为单位），用于跨字族混排的保守视觉大小对齐。
+    pub(crate) fn cap_height_em(&self) -> Option<f32> {
+        let upem = self.units_per_em();
+        if let Some(stated) = self
+            .font
+            .metrics()
+            .cap_height
+            .map(|h| h.to_f32() / upem)
+            .filter(|&h| h > 0.2 && h < 1.2)
+        {
+            return Some(stated);
+        }
+        let h_glyph = self.glyph('H');
+        if h_glyph == 0 {
+            return None;
+        }
+        let h = if self.system.is_some() {
+            let path = self.system_outline(h_glyph, upem)?;
+            let max_y = path
+                .points
+                .iter()
+                .filter(|p| p.y.is_finite())
+                .map(|p| p.y)
+                .fold(f32::NEG_INFINITY, f32::max);
+            (max_y.is_finite()).then_some(max_y / upem)?
+        } else {
+            self.font
+                .glyph_metrics()
+                .extents(GlyphId::new(h_glyph.into()))?
+                .y_bearing
+                / upem
+        };
+        (h > 0.2 && h < 1.2).then_some(h)
+    }
+
     /// 返回字形 `glyph` 在逻辑像素字号 `size` 下的水平前进宽度。
     pub(crate) fn advance(&self, glyph: u16, size: f32) -> f32 {
         self.font

@@ -375,3 +375,32 @@ fn shape_proportional_clears_oblique_flag_for_true_italic() {
         "true italic glyphs should not be synthetically sheared"
     );
 }
+
+#[test]
+fn horizontal_ink_em_returns_valid_bounds_for_cjk_punctuation() {
+    let fonts = Fonts::load(&[], &[], &[], &[], 400).expect("系统里有等宽字体");
+    let mut cache = GlyphCache::new(fonts);
+    for ch in ['，', '「'] {
+        if let Some((left, right)) = cache.glyph_ink_x_em(FontKind::Body, Faux::default(), ch) {
+            assert!(
+                (0.0..1.2).contains(&left) && left < right && right <= 1.2,
+                "{ch:?}: ({left}, {right})"
+            );
+        }
+    }
+}
+
+#[test]
+fn slot_scale_preserves_unity_for_primary_mono_and_dead_zone() {
+    assert_eq!(std::mem::size_of::<ShapedRunGlyph>(), 20);
+    let fonts = Fonts::load(&[], &[], &[], &[], 400).expect("系统里有等宽字体");
+    let mut cache = GlyphCache::new(fonts);
+    let mono_primary = cache.fonts.primary(FontKind::Mono);
+    let ui_primary = cache.fonts.primary(FontKind::Ui);
+    assert_eq!(cache.slot_scale(FontKind::Mono, mono_primary), 1.0);
+    assert_eq!(cache.slot_scale(FontKind::Ui, ui_primary), 1.0);
+    let (cjk_slot, _) = cache.fonts.resolve(FontKind::Body, '中');
+    let cjk_scale = cache.slot_scale(FontKind::Body, cjk_slot);
+    assert!((0.85..=1.15).contains(&cjk_scale), "cjk_scale={cjk_scale}");
+    assert_eq!(cache.slot_scale(FontKind::Mono, cjk_slot), 1.0);
+}

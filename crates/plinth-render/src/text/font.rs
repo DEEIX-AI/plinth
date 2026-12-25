@@ -191,6 +191,8 @@ pub(crate) struct Fonts {
     ui_latin: Option<u16>,
     emphasis_slots: Range<u16>,
     weighted: FastMap<(u16, u16), u16>,
+    /// 混排回退槽位的保守视觉字号对齐系数（`1.0` 表示不缩放，按 `(effective_kind, slot)` 懒缓存）。
+    slot_scales: FastMap<(FontKind, u16), f32>,
 }
 
 impl Fonts {
@@ -356,6 +358,7 @@ impl Fonts {
             emoji,
             emphasis_slots: listed[5].clone(),
             weighted: FastMap::default(),
+            slot_scales: FastMap::default(),
             listed,
             cjk_listed,
             ui_latin,
@@ -485,6 +488,42 @@ impl Fonts {
     /// 槽位 `slot` 是否是彩色 emoji 字体的槽位。
     pub(crate) fn is_emoji_slot(&self, slot: u16) -> bool {
         slot == self.emoji
+    }
+
+    /// 返回比例字体 `kind` 下回退槽位 `slot` 的保守视觉大小对齐系数（基于 `cap_height`，
+    /// 0.96–1.04 死区内保持 1.0，其余夹紧到 0.85–1.15 并按 1/128 量化）。
+    pub(crate) fn slot_scale(&mut self, kind: FontKind, slot: u16) -> f32 {
+        if matches!(
+            kind,
+            FontKind::Mono | FontKind::MonoItalic | FontKind::Terminal | FontKind::TerminalItalic
+        ) || self.is_emoji_slot(slot)
+        {
+            return 1.0;
+        }
+        let eff = self.effective(kind);
+        if slot == self.primary(eff) {
+            return 1.0;
+        }
+        if let Some(&cached) = self.slot_scales.get(&(eff, slot)) {
+            return cached;
+        }
+        let scale = match (
+            self.primary_face(eff).and_then(Face::cap_height_em),
+            self.face(slot).and_then(Face::cap_height_em),
+        ) {
+            (Some(p), Some(s)) if s > 0.0 => {
+                let raw = p / s;
+                if (0.96..=1.04).contains(&raw) {
+                    1.0
+                } else {
+                    let clamped = raw.clamp(0.85, 1.15);
+                    (clamped * 128.0).round() / 128.0
+                }
+            }
+            _ => 1.0,
+        };
+        self.slot_scales.insert((eff, slot), scale);
+        scale
     }
 
     /// 槽位 `slot` 本身是否为真斜体字体（O(1) 数组读取）。

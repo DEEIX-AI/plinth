@@ -885,19 +885,32 @@ impl Cx<'_, '_> {
                         atoms[i - 1].trailing_gap += gap;
                         continue;
                     }
-                    // 2. 连续全角标点挤压降级（仅针对未由 `chws` 收紧、实际宽度仍接近 1em 的全角字形）。
+                    // 2. 连续全角标点挤压（仅针对未由 `chws` 收紧、实际宽度仍接近 1em 的全角字形）。
+                    // 优先按字形真实水平墨迹框计算多余留白，无法取到墨迹框时退回固定比例。
                     if atoms[i - 1].width >= st0.size * 0.85 && atoms[i].width >= st1.size * 0.85 {
-                        let scale = if is_cjk_close_or_stop(a) && is_cjk_close_or_stop(b) {
-                            Some(0.58)
-                        } else if is_cjk_close_or_stop(a) && is_cjk_open(b) {
-                            Some(0.55)
-                        } else if is_cjk_open(a) && is_cjk_open(b) {
-                            Some(0.58)
+                        let pair_kind = if is_cjk_close_or_stop(a) && is_cjk_open(b) {
+                            Some(true)
+                        } else if (is_cjk_close_or_stop(a) && is_cjk_close_or_stop(b))
+                            || (is_cjk_open(a) && is_cjk_open(b))
+                        {
+                            Some(false)
                         } else {
                             None
                         };
-                        if let Some(scale) = scale {
-                            atoms[i - 1].width *= scale;
+                        if let Some(close_open) = pair_kind {
+                            let ink_a = self.frame.glyph_ink_x_em(st0.font, st0.faux, a);
+                            let ink_b = self.frame.glyph_ink_x_em(st1.font, st1.faux, b);
+                            if let (Some((_, right_a_em)), Some((left_b_em, _))) = (ink_a, ink_b) {
+                                let sz = st0.size.min(st1.size);
+                                let current_gap = (atoms[i - 1].width - right_a_em * st0.size)
+                                    + (left_b_em * st1.size);
+                                let target_gap = if close_open { 0.24 * sz } else { 0.14 * sz };
+                                let squeeze = (current_gap - target_gap)
+                                    .clamp(0.0, atoms[i - 1].width * 0.48);
+                                atoms[i - 1].width -= squeeze;
+                            } else {
+                                atoms[i - 1].width *= if close_open { 0.55 } else { 0.58 };
+                            }
                         }
                     }
                 }
@@ -1066,7 +1079,11 @@ impl Cx<'_, '_> {
                     && is_cjk_open(c)
                     && atoms[line.start].width >= st.size * 0.85
                 {
-                    let squeeze = atoms[line.start].width * 0.35;
+                    let squeeze = match self.frame.glyph_ink_x_em(st.font, st.faux, c) {
+                        Some((ink_left_em, _)) => (ink_left_em * st.size - st.size * 0.06)
+                            .clamp(0.0, atoms[line.start].width * 0.45),
+                        None => atoms[line.start].width * 0.35,
+                    };
                     atoms[line.start].width -= squeeze;
                     atoms[line.start].lead_shift = squeeze;
                 }
