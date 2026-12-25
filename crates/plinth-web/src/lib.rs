@@ -3,7 +3,7 @@
 pub mod demo;
 
 #[cfg(target_arch = "wasm32")]
-use plinth_app::WebApp;
+use plinth_app::{WebApp, WebKeyDown};
 #[cfg(target_arch = "wasm32")]
 use plinth_render::WebFontRole;
 #[cfg(target_arch = "wasm32")]
@@ -146,7 +146,14 @@ impl PlinthWasm {
     }
 
     /// 转发键盘按下事件。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn key_down(
         &mut self,
         key: &str,
@@ -158,8 +165,16 @@ impl PlinthWasm {
         meta: bool,
         repeat: bool,
     ) {
-        self.inner
-            .key_down(key, code, text, shift, ctrl, alt, meta, repeat);
+        self.inner.key_down(WebKeyDown {
+            key,
+            code,
+            text,
+            shift,
+            ctrl,
+            alt,
+            meta,
+            repeat,
+        });
     }
 
     /// 转发输入法提交文字。

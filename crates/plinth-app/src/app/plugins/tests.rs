@@ -67,7 +67,7 @@ fn finish(app: &mut App) {
     let until = Instant::now() + Duration::from_secs(10);
     while app.plugin_runs.task.is_some() {
         assert!(Instant::now() < until, "command did not complete");
-        app.handle_event(UserEvent::PluginOutput(app.plugin_runs.number));
+        app.handle_event(super::PluginEvent::Output(app.plugin_runs.number).into());
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -136,7 +136,7 @@ fn changed_package_and_revoked_permission_invalidate_pending_results() {
 
 #[test]
 #[ignore = "requires PLINTH_PTY pointing to a built helper and git on PATH"]
-fn winc_git_status_uses_an_isolated_terminal() {
+fn plugin_git_status_uses_an_isolated_terminal() {
     use crate::app::terminal::TabEnd;
     let (mut app, dir) = setup(
         "plugin-terminal",
@@ -224,7 +224,9 @@ fn context_menu_shortcut_and_cancelled_or_remembered_input() {
         .unwrap();
     let editor = MenuTarget::Editor(app.editor.active().unwrap().id);
     app.open_context_menu(editor.clone(), (150.0, 150.0));
-    app.run_menu_command(MenuCommand::Plugin(i));
+    app.run_menu_command(MenuCommand::Desktop(
+        crate::app::input::context_menu::DesktopMenuCommand::Plugin(i),
+    ));
     assert_eq!(
         app.overlays.form_dialog.as_ref().unwrap().name.text(),
         "A-Z"
@@ -466,7 +468,7 @@ fn tool(app: &mut App, op: Operation) {
     let until = Instant::now() + Duration::from_secs(35);
     while app.plugin_runs.task.is_some() {
         assert!(Instant::now() < until, "{op:?} did not complete");
-        app.handle_event(UserEvent::PluginOutput(app.plugin_runs.number));
+        app.handle_event(super::PluginEvent::Output(app.plugin_runs.number).into());
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -555,10 +557,14 @@ fn notebook_theme_slash_and_palette_selection() {
         "{:?}",
         app.extensions.entries[0].errors
     );
-    app.themes
+    app.theme
+        .registry
         .set_extension_themes(app.extensions.themes.clone());
     let id = app.extensions.themes[0].meta.id.clone();
-    assert_eq!(app.themes.select(Some(&id), false).meta.name, "Lake");
+    assert_eq!(
+        app.theme.registry.select(Some(&id), false).meta.name,
+        "Lake"
+    );
     app.select(0, 2);
     app.open_palette();
     app.overlays.picker.input.set_text(">Quote selection");
@@ -617,7 +623,7 @@ bar_color = "$accent"
 "#,
     )
     .unwrap();
-    app.themes.set_style_overlays(vec![overlay]);
+    app.theme.registry.set_style_overlays(vec![overlay]);
     app.apply_theme(plinth_config::ThemeChoice::Light);
     assert_eq!(app.theme_variant().style.line_height, 2.15);
     assert_eq!(
@@ -625,7 +631,7 @@ bar_color = "$accent"
         Some(app.theme_variant().palette.accent)
     );
 
-    app.themes.set_style_overlays(Vec::new());
+    app.theme.registry.set_style_overlays(Vec::new());
     app.apply_theme(plinth_config::ThemeChoice::Light);
     assert_eq!(app.theme_variant().style.line_height, original_line_height);
 }
@@ -752,10 +758,10 @@ fn desktop_plugin_archive_confirmation_permissions_and_recovery() {
     shoot(&mut app, "plugin-package-source");
     app.alert_key(&Key::Named(NamedKey::Escape), false);
     app.on_picked(
-        crate::app::Pick::PluginPackage {
+        crate::app::Pick::Desktop(crate::app::DesktopPick::PluginPackage {
             folder: false,
             target: None,
-        },
+        }),
         Some(archive.clone()),
     );
     let detail = &app.overlays.alert.as_ref().unwrap().detail;
@@ -775,7 +781,9 @@ fn desktop_plugin_archive_confirmation_permissions_and_recovery() {
                 matches!(
                     entry,
                     crate::app::input::context_menu::MenuEntry::Item(
-                        crate::app::input::context_menu::MenuCommand::ExtensionItemAction(a),
+                        crate::app::input::context_menu::MenuCommand::Desktop(
+                            crate::app::input::context_menu::DesktopMenuCommand::ExtensionItemAction(a),
+                        ),
                         true
                     ) if a == action
                 )
@@ -801,11 +809,11 @@ fn desktop_plugin_archive_confirmation_permissions_and_recovery() {
     app.alert_key(&Key::Named(NamedKey::Escape), false);
     fs::write(local.join("plugin.json"), FORMAT.replace("1.0.0", "2.0.0")).unwrap();
     app.on_picked(
-        crate::app::Pick::PluginPackage {
+        crate::app::Pick::Desktop(crate::app::DesktopPick::PluginPackage {
             folder: true,
             target: Some("test.words".into()),
-        },
-        Some(local.clone()),
+        }),
+        Some(local),
     );
     assert!(
         app.overlays
@@ -868,7 +876,12 @@ fn plugin_manager_bounds_sources_and_ignores_disabled_or_late_confirmations() {
         app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
             .enabled
     );
-    let cancel = app.dialog_layout().cancel;
+    paint(&mut app);
+    let cancel = app
+        .hits
+        .dialog_parts
+        .rect_of(&crate::layout::DialogPart::Cancel)
+        .unwrap();
     click(
         &mut app,
         (cancel.x + cancel.w * 0.5, cancel.y + cancel.h * 0.5),
@@ -1086,7 +1099,7 @@ fn catalog_keeps_installed_controls_in_place_when_switching_categories() {
     let inst = app.extensions_layout(header_layout.body);
     assert_eq!(inst.items.len(), 1);
     assert_eq!(inst.items[0].title, "Words");
-    let (switch, _) = inst.items[0].toggle.unwrap();
+    let (switch, _, _) = inst.items[0].toggle.unwrap();
     assert_eq!(
         switch.y + switch.h / 2.,
         inst.items[0].title_rect.y + inst.items[0].title_rect.h / 2.
@@ -1145,6 +1158,13 @@ fn catalog_keeps_installed_controls_in_place_when_switching_categories() {
     app.select_theme(true);
     manage_click(&mut app, Search);
     shoot(&mut app, "extension-groups-dark");
+    let ext_layout = app.extensions_layout(app.settings_layout().body);
+    crate::app::snapshot::assert_same_hits(
+        ext_layout.body,
+        2.0,
+        &app.hits.extensions_parts,
+        |x, y| ext_layout.part_at(x, y),
+    );
 }
 
 #[test]
@@ -1152,7 +1172,9 @@ fn find_shortcut_selects_the_local_extension_query() {
     use winit::keyboard::{KeyCode, KeyLocation, ModifiersState, PhysicalKey};
     let (mut app, _) = manager("catalog-find");
     app.settings.extension_query.set_text("themes");
-    app.settings.extension_query.move_to_edge(true, false);
+    app.settings
+        .extension_query
+        .move_to_edge(crate::field::Direction::Forward, false);
     app.settings.scroll = 200.;
     app.pointer.modifiers = if cfg!(target_os = "macos") {
         ModifiersState::SUPER

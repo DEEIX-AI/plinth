@@ -513,7 +513,7 @@ fn serve_field(request: &Request, output: impl Write + Send, field: Field) -> io
     }
     let query = &request.query;
     let matcher = Matcher::requiring(&query.text, query.options(), &query.required)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     let scope = match request.mode {
         Mode::Tree { ignored } => Scope::Tree {
             dirs: paths()?,

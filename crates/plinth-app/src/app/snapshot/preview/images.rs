@@ -147,7 +147,10 @@ fn remote_images_open_settings_without_consent_or_source_edits() {
     app.on_mouse_move(point.0, point.1);
     settle_hover(&mut app);
     shoot(&mut app, "remote-hover");
-    assert!(matches!(app.pointer.hover, Hover::RemoteImage(_)));
+    assert!(matches!(
+        app.pointer.hover,
+        Hover::Markdown(MarkdownHover::RemoteImage(_))
+    ));
     assert!(
         app.hits
             .markdown_source_buttons
@@ -218,7 +221,10 @@ fn remote_images_block_linked_and_html_images_in_split_preview() {
     let point = (rect.x + rect.w / 2., rect.y + 12.);
     app.pointer.modifiers = command_modifiers();
     app.on_mouse_move(point.0, point.1);
-    assert!(matches!(app.pointer.hover, Hover::MarkdownLink(_)));
+    assert!(matches!(
+        app.pointer.hover,
+        Hover::Markdown(MarkdownHover::Link(_))
+    ));
     app.pointer.modifiers = Default::default();
     click(&mut app, point);
     assert!(app.settings.open);
@@ -226,4 +232,49 @@ fn remote_images_block_linked_and_html_images_in_split_preview() {
     assert!(app.preview.markdown.images.is_empty());
     assert_eq!(doc_text(&app), source);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+#[inline(never)]
+fn check_disk_reloads_modified_local_images() {
+    let dir = sample_folder("ch03-disk-img");
+    let png = dir.join("pic.png");
+    let mut red = plinth_render::Image {
+        width: 16,
+        height: 16,
+        pixels: vec![0xffff_0000; 16 * 16],
+    };
+    write_png(&png, &red).unwrap();
+    let md = dir.join("doc.md");
+    std::fs::write(&md, "text\n\n![pic](pic.png)\n").unwrap();
+
+    let mut app = app_with(&md, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let canon = plinth_editor::canonical_path(&png);
+    let first_px = match app.preview.markdown.images.get(&canon) {
+        Some(crate::app::preview::markdown::ImageSlot::Ready { pixels, .. }) => pixels
+            .first()
+            .and_then(|p| p.rgba.get(..4).map(|s| s.to_vec())),
+        _ => None,
+    };
+    assert_eq!(first_px, Some(vec![255, 0, 0, 255]));
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    red.pixels.fill(0xff00_ff00);
+    let green_path = dir.join("pic_new.png");
+    write_png(&green_path, &red).unwrap();
+    std::fs::rename(&green_path, &png).unwrap();
+
+    app.check_disk();
+    settle(&mut app);
+    let updated_px = match app.preview.markdown.images.get(&canon) {
+        Some(crate::app::preview::markdown::ImageSlot::Ready { pixels, .. }) => pixels
+            .first()
+            .and_then(|p| p.rgba.get(..4).map(|s| s.to_vec())),
+        _ => None,
+    };
+    assert_eq!(updated_px, Some(vec![0, 255, 0, 255]));
+    let _ = std::fs::remove_dir_all(&dir);
 }

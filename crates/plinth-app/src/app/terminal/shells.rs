@@ -5,15 +5,13 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：列出本机安装的 shell"
+    reason = "local-only: enumerates locally installed shells"
 )]
 
 use std::path::PathBuf;
 
 use super::HeaderHit;
 use crate::app::App;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::app::UserEvent;
 use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
 
 /// 列出的 Unix shell，按这个顺序排在默认 shell 后面。
@@ -209,7 +207,7 @@ pub(super) fn still_usable(command: &str) -> bool {
 
 impl App {
     /// 第一次启动终端或打开设置时在后台检测本机的 shell，结果由事件
-    /// [`UserEvent::TerminalShells`] 送回。
+    /// [`super::TerminalEvent::Shells`] 送回。
     pub(in crate::app) fn detect_terminal_shells(&mut self) {
         if std::mem::replace(&mut self.terminal.shells_detected, true) {
             return;
@@ -224,7 +222,7 @@ impl App {
                 return;
             };
             std::thread::spawn(move || {
-                let _ = proxy.send_event(UserEvent::TerminalShells(detect()));
+                let _ = proxy.send_event(super::TerminalEvent::Shells(detect()).into());
             });
         }
     }
@@ -261,8 +259,7 @@ impl App {
 
     /// 打开「+」右边的 shell 菜单。
     pub(in crate::app) fn open_terminal_shell_menu(&mut self) {
-        let menu = (self.hits.terminal.iter()).find(|(_, hit)| *hit == HeaderHit::ShellMenu);
-        let Some(&(menu, _)) = menu else {
+        let Some(menu) = self.hits.terminal.rect_of(&HeaderHit::ShellMenu) else {
             return;
         };
         let at = menu_below(menu);
@@ -309,7 +306,7 @@ pub(crate) fn shell_quote(path: &std::path::Path) -> String {
 /// 辅助进程 `plinth-pty` 的路径：优先用环境变量 `PLINTH_PTY`，否则在主程序同目录查找。
 #[allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：辅助进程与主程序在同一目录"
+    reason = "local-only: helper binary sits next to the main executable"
 )]
 pub(super) fn helper_path() -> Option<PathBuf> {
     #[cfg(target_arch = "wasm32")]
@@ -371,9 +368,16 @@ pub(super) fn launch(shell: Option<&str>, cwd: Vec<u8>, windows: bool) -> Launch
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ShellEnvOptions {
+    pub prompt: bool,
+    pub python: bool,
+}
+
 /// 返回给终端的环境变量；`prompt`、`python` 为假时分别加上 `PLINTH_PROMPT=0`、`PLINTH_PYTHON=0`，
 /// 集成脚本据此不替换默认提示符、不加载启动目录中的 Python 环境。
-pub(super) fn environment(prompt: bool, python: bool) -> Vec<(Vec<u8>, Vec<u8>)> {
+pub(super) fn environment(options: ShellEnvOptions) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let ShellEnvOptions { prompt, python } = options;
     let mut env: Vec<_> = std::env::vars_os()
         .filter(|(k, _)| k != "PLINTH_PROMPT" && k != "PLINTH_PYTHON")
         .map(|(k, v)| (os_bytes(&k), os_bytes(&v)))

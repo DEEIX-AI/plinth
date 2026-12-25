@@ -86,6 +86,10 @@ impl Constraints {
     ///
     /// `numeric` 与 `textual` 指出类型为 `kind` 的字段允许哪一组键，出现不允许的键或取值无效时
     /// 返回原因。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub(super) fn parse(
         item: &Json,
         numeric: bool,

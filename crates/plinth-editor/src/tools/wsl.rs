@@ -5,7 +5,7 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：检查本机上的 WSL 路径"
+    reason = "local-only: inspects local WSL paths"
 )]
 
 use std::path::{Path, PathBuf};

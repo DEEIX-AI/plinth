@@ -4,7 +4,7 @@
 //! 缩放与吸附流程；顶栏中的控件仍按客户区接收输入。
 
 // 窗口子类回调与 Win32 调用；回调只在窗口线程执行，共享数据由 `Arc<Mutex<_>>` 持有。
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "calls native Windows FFI")]
 
 use std::sync::{Arc, Mutex};
 

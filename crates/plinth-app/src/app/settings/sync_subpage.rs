@@ -53,7 +53,7 @@ impl App {
             .and_then(|root| crate::app::sync::validate_sync_binding(root).err());
         let draft = workspace_root
             .as_deref()
-            .and_then(|root| self.sync_profiles.for_folder(root).cloned())
+            .and_then(|root| self.registries.sync_profiles.for_folder(root).cloned())
             .unwrap_or_else(|| default_draft(workspace_root.as_deref()));
 
         let subpage = ActiveSubpage::Sync(SyncSubpageState {
@@ -78,7 +78,7 @@ impl App {
         self.settings
             .sync_subpage()
             .and_then(|sub| sub.workspace_root.as_deref())
-            .is_some_and(|root| self.sync_profiles.for_folder(root).is_some())
+            .is_some_and(|root| self.registries.sync_profiles.for_folder(root).is_some())
     }
 
     /// 返回「同步通道配置」首行展示的工作区与托管状态摘要。
@@ -165,7 +165,7 @@ impl App {
         }
         let mut profile = sub.draft.clone();
         profile.folder = root.to_path_buf();
-        self.sync_profiles.upsert(profile);
+        self.registries.sync_profiles.upsert(profile);
         self.persist_sync_profiles();
         self.flash_done(t!("settings-sync-form-saved"));
         self.request_redraw();
@@ -180,7 +180,7 @@ impl App {
         else {
             return;
         };
-        if self.sync_profiles.remove(&root) {
+        if self.registries.sync_profiles.remove(&root) {
             if let Some(sub) = self.settings.sync_subpage_mut() {
                 sub.draft = default_draft(Some(&root));
             }
@@ -193,7 +193,7 @@ impl App {
     fn persist_sync_profiles(&mut self) {
         #[cfg(all(not(target_arch = "wasm32"), not(test)))]
         if let Some(path) = plinth_config::sync::sync_profiles_path()
-            && let Err(error) = self.sync_profiles.save_to(&path)
+            && let Err(error) = self.registries.sync_profiles.save_to(&path)
         {
             self.notify(
                 NoticeKind::Error,

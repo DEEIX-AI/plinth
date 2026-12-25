@@ -668,3 +668,79 @@ fn weighted_headings_map_each_character_in_the_selected_face() {
         assert_eq!(fonts.face(slot).unwrap().glyph(ch), glyph, "{ch}");
     }
 }
+
+#[test]
+fn resolve_styled_uses_true_italic_for_proportional_body_when_available() {
+    let candidates = [
+        FontSpec::Name("Georgia".into()),
+        FontSpec::Name("Times New Roman".into()),
+        FontSpec::Name("DejaVu Serif".into()),
+    ];
+    let Some(family) = candidates.into_iter().find(|s| s.resolve().is_some()) else {
+        return;
+    };
+    let body = [family];
+    let mut fonts = Fonts::load_set(
+        crate::FontSet {
+            body: &body,
+            ..crate::FontSet::default()
+        },
+        400,
+    )
+    .unwrap();
+    let (upright_slot, _) = fonts.resolve(FontKind::Body, 'a');
+    let italic = crate::Faux {
+        italic: true,
+        ..Default::default()
+    };
+    let (italic_slot, italic_glyph, faux_bold) = fonts.resolve_styled(FontKind::Body, italic, 'a');
+    assert_ne!(italic_glyph, 0);
+    assert!(!faux_bold);
+    assert_ne!(italic_slot, upright_slot);
+    assert!(fonts.is_italic_slot(italic_slot));
+    assert!(!fonts.needs_oblique(FontKind::Body, italic_slot, true));
+}
+
+#[test]
+fn resolve_styled_falls_back_to_oblique_for_cjk_without_italic() {
+    let mut fonts = Fonts::load(&[], &[], &[], &[], 400).unwrap();
+    let italic = crate::Faux {
+        italic: true,
+        ..Default::default()
+    };
+    let (slot, glyph, _) = fonts.resolve_styled(FontKind::Body, italic, '中');
+    assert_ne!(glyph, 0);
+    if !fonts.is_italic_slot(slot) {
+        assert!(fonts.needs_oblique(FontKind::Body, slot, true));
+    }
+}
+
+#[test]
+fn resolve_styled_handles_bold_italic() {
+    let candidates = [
+        FontSpec::Name("Georgia".into()),
+        FontSpec::Name("Helvetica Neue".into()),
+        FontSpec::Name("DejaVu Sans".into()),
+    ];
+    let Some(family) = candidates.into_iter().find(|s| s.resolve().is_some()) else {
+        return;
+    };
+    let body = [family];
+    let mut fonts = Fonts::load_set(
+        crate::FontSet {
+            body: &body,
+            ..crate::FontSet::default()
+        },
+        400,
+    )
+    .unwrap();
+    let bold_italic = crate::Faux {
+        bold: true,
+        italic: true,
+        weight: None,
+    };
+    let (slot, glyph, _) = fonts.resolve_styled(FontKind::Body, bold_italic, 'A');
+    assert_ne!(glyph, 0);
+    assert!(fonts.is_italic_slot(slot));
+    assert!(!fonts.needs_oblique(FontKind::Body, slot, true));
+}

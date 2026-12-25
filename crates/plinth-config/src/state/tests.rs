@@ -153,6 +153,10 @@ fn sample() -> State {
         sign_off_repos: vec![PathBuf::from("/a/项目")],
         pdf_thumbnails_hidden: true,
         markdown_toc_pinned: true,
+        markdown_folded_headings: BTreeMap::from([(
+            PathBuf::from("/a/项目/README.md"),
+            vec!["h2:0:安装".into()],
+        )]),
         sidebar_outline: true,
         draft_sidebar_open: Some(false),
         stay_outside_applications: true,
@@ -264,7 +268,7 @@ fn recorded_workspace_for_picks_deepest_existing_workspace() {
 
     let canon = |p: &Path| crate::files::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let state = State {
-        notebook_workspaces: vec![parent_ws.clone(), nested_ws.clone(), missing_ws.clone()],
+        notebook_workspaces: vec![parent_ws.clone(), nested_ws.clone(), missing_ws],
         recent: vec![recent_ws.clone()],
         ..State::default()
     };
@@ -286,4 +290,28 @@ fn recorded_workspace_for_picks_deepest_existing_workspace() {
     assert_eq!(state.recorded_workspace_for(&parent_ws), None);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn markdown_folded_headings_round_trip_and_ignore_invalid_entries() {
+    let mut state = State::default();
+    state.markdown_folded_headings.insert(
+        PathBuf::from("/notes/outline.md"),
+        vec!["h2:0:Alpha".into(), "h3:1:Sub".into()],
+    );
+    let parsed = State::parse(&state.to_json());
+    assert_eq!(
+        parsed
+            .markdown_folded_headings
+            .get(Path::new("/notes/outline.md")),
+        Some(&vec!["h2:0:Alpha".to_owned(), "h3:1:Sub".to_owned()])
+    );
+
+    let noisy = r#"{"markdownFoldedHeadings":{"/a.md":["h1:0:Top","",42],"/empty.md":[],"/bad.md":"nope"}}"#;
+    let parsed = State::parse(noisy);
+    assert_eq!(parsed.markdown_folded_headings.len(), 1);
+    assert_eq!(
+        parsed.markdown_folded_headings.get(Path::new("/a.md")),
+        Some(&vec!["h1:0:Top".to_owned()])
+    );
 }

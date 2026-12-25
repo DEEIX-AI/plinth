@@ -268,7 +268,8 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
     shoot(&mut app, "catalog-list");
     manage_click(&mut app, Preview(1));
     let dialog = app.overlays.form_dialog.as_ref().unwrap();
-    let FormKind::Extension(preview) = &dialog.kind else {
+    let FormKind::Desktop(crate::app::dialog::DesktopForm::Extension(preview)) = &dialog.kind
+    else {
         panic!("expected preview")
     };
     assert_eq!(preview.release.name, "Français");
@@ -284,7 +285,11 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
     app.select_theme(true);
     manage_click(&mut app, Preview(2));
     shoot(&mut app, "catalog-dialog-dark");
-    let close = app.dialog_layout().close;
+    let close = app
+        .hits
+        .dialog_parts
+        .rect_of(&crate::layout::DialogPart::Close)
+        .unwrap();
     click(&mut app, (close.x + close.w / 2., close.y + close.h / 2.));
     assert!(app.overlays.form_dialog.is_none());
     app.frame
@@ -312,7 +317,12 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
     );
     app.submit_form_dialog();
     assert!(app.overlays.form_dialog.is_some());
-    let cancel = app.dialog_layout().cancel;
+    paint(&mut app);
+    let cancel = app
+        .hits
+        .dialog_parts
+        .rect_of(&crate::layout::DialogPart::Cancel)
+        .unwrap();
     click(
         &mut app,
         (cancel.x + cancel.w / 2., cancel.y + cancel.h / 2.),
@@ -384,11 +394,19 @@ accent = "#0969da"
         Some("theme.toml")
     );
 
-    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+    use crate::app::input::context_menu::{DesktopMenuCommand, MenuCommand, MenuEntry};
     let has_action = |app: &crate::app::App, idx: usize, action| {
-        app.extension_item_menu_entries(idx).into_iter().any(|entry| {
-            matches!(entry, MenuEntry::Item(MenuCommand::ExtensionItemAction(a), true) if a == action)
-        })
+        app.extension_item_menu_entries(idx)
+            .into_iter()
+            .any(|entry| {
+                matches!(
+                    entry,
+                    MenuEntry::Item(
+                        MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(a)),
+                        true
+                    ) if a == action
+                )
+            })
     };
     assert!(has_action(&app, broken_idx, EditManifest(broken_idx)));
     assert!(!has_action(&app, broken_idx, EditResource(broken_idx)));

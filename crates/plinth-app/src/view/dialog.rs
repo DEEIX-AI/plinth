@@ -32,12 +32,20 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let card = layout.card;
     draw_moving_card(app, frame, Card::Dialog, card, |app, frame| {
         draw_card_frame(frame, &app.palette, card, app.palette.popup_radius);
-        draw_question(app, frame, &layout);
+        let Some(mut dialog) = app.overlays.form_dialog.take() else {
+            return;
+        };
+        let (hits, caret) = draw_question(app, frame, &layout, &mut dialog);
+        app.overlays.form_dialog = Some(dialog);
+        app.hits.dialog_parts = hits;
+        if caret.is_some() {
+            app.ime.cursor = caret;
+        }
     });
 }
 
 /// 关闭后淡出期间绘制：遮罩和卡片一起淡出。
-pub(super) fn draw_ghost(app: &mut App, frame: &mut Frame<'_>) {
+pub(super) fn draw_ghost(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
     if let Some((clock, ..)) = app.motion.dialog_card.closing() {
         let fade = dialog_curve(false, clock).0;
@@ -47,11 +55,13 @@ pub(super) fn draw_ghost(app: &mut App, frame: &mut Frame<'_>) {
 }
 
 /// 绘制表单卡片：标题行、只读信息、输入框和底部按钮。
-fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
-    let p = &app.palette.clone();
-    let Some(dialog) = &app.overlays.form_dialog else {
-        return;
-    };
+fn draw_question(
+    app: &App,
+    frame: &mut Frame<'_>,
+    layout: &DialogLayout,
+    dialog: &mut crate::app::dialog::FormDialog,
+) -> (plinth_cpui::HitMap<DialogPart>, Option<Rect>) {
+    let p = &app.palette;
     let view = dialog.kind.view();
     let (focus, plan) = (dialog.focus, app.form_plan(dialog));
     let error = dialog.error.clone();
@@ -59,13 +69,16 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     frame.rounded(card, p.editor_bg, p.popup_radius);
 
     #[cfg(not(target_arch = "wasm32"))]
-    if let crate::app::dialog::FormKind::Extension(preview) = &dialog.kind {
-        extension::draw(app, frame, layout, preview);
+    let mut header_hits = if let crate::app::dialog::FormKind::Desktop(
+        crate::app::dialog::DesktopForm::Extension(preview),
+    ) = &dialog.kind
+    {
+        extension::draw(app, frame, layout, preview)
     } else {
-        render_dialog_header(app, frame, layout.header, &view.title);
-    }
+        render_dialog_header(app, frame, layout.header, &view.title)
+    };
     #[cfg(target_arch = "wasm32")]
-    render_dialog_header(app, frame, layout.header, &view.title);
+    let mut header_hits = render_dialog_header(app, frame, layout.header, &view.title);
 
     let labels = (view.values.iter().map(|v| v.label)).chain(view.inputs.iter().map(|i| i.label));
     render_right_labels(app, frame, &layout.labels, labels);
@@ -80,10 +93,14 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         (layout.second, DialogPart::Second),
         (layout.third, DialogPart::Third),
     ];
+    let mut caret = None;
     for (input, (rect, part)) in view.inputs.iter().zip(fields) {
-        draw_field(app, frame, rect, part, input.placeholder);
+        let c = draw_field(app, frame, rect, part, input.placeholder, dialog);
+        if c.is_some() {
+            caret = c;
+        }
     }
-    render_dialog_footer(
+    let footer_hits = render_dialog_footer(
         app,
         frame,
         layout,
@@ -91,9 +108,11 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         plan.confirm,
         plan.enabled,
     );
+    for (r, p) in footer_hits.into_entries() {
+        header_hits.push(r, p);
+    }
     let ring = match focus {
-        DialogPart::Cancel => Some(layout.cancel),
-        DialogPart::Confirm => Some(layout.confirm),
+        DialogPart::Cancel | DialogPart::Confirm => header_hits.rect_of(&focus),
         _ => None,
     };
     if let Some(rect) = ring {
@@ -105,19 +124,25 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             card,
         );
     }
+    (header_hits, caret)
 }
 
-/// 用声明式 [`widgets::dialog_header`] 绘制标题行与关闭按钮。
-fn render_dialog_header(app: &App, frame: &mut Frame<'_>, header: Rect, title: &str) {
+/// 用声明式 [`widgets::dialog_header`] 绘制标题行与关闭按钮，返回命中表。
+fn render_dialog_header(
+    app: &App,
+    frame: &mut Frame<'_>,
+    header: Rect,
+    title: &str,
+) -> ui::HitMap<DialogPart> {
     let theme = app.palette.cpui_theme();
     let node = widgets::dialog_header(theme, app.fonts.ui, title, DialogPart::Close);
-    let _ = ui::render_with_input(
+    ui::render_with_input(
         frame,
         ui::text_basis(app.fonts.ui, app.metrics.ui),
         header,
         node,
         app.ui_input(),
-    );
+    )
 }
 
 /// 用声明式右对齐文本绘制表单名称列。
@@ -137,11 +162,15 @@ fn render_right_labels<'a>(
             .line_height(rect.h)
             .color(p.text_muted)
             .text_align(TextAlign::End);
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "display-only node with no interactive hits"
+        )]
         let _ = ui::render(frame, basis, rect, node);
     }
 }
 
-/// 用声明式 [`widgets::dialog_footer`] 绘制底部错误说明与「取消 / 确认」按钮组。
+/// 用声明式 [`widgets::dialog_footer`] 绘制底部错误说明与「取消 / 确认」按钮组，返回命中表。
 fn render_dialog_footer(
     app: &App,
     frame: &mut Frame<'_>,
@@ -149,13 +178,7 @@ fn render_dialog_footer(
     error: Option<&str>,
     confirm: &str,
     enabled: bool,
-) {
-    let footer_rect = Rect::new(
-        layout.card.x + SETTINGS_PAD,
-        layout.cancel.y,
-        (layout.confirm.right() - (layout.card.x + SETTINGS_PAD)).max(0.0),
-        layout.cancel.h,
-    );
+) -> ui::HitMap<DialogPart> {
     let normalized = error.map(|e| Cow::Owned(e.split_whitespace().collect::<Vec<_>>().join(" ")));
     let theme = app.palette.cpui_theme();
     let node = widgets::dialog_footer(
@@ -175,45 +198,40 @@ fn render_dialog_footer(
             action: DialogPart::Confirm,
         },
     );
-    let _ = ui::render_with_input(
+    ui::render_with_input(
         frame,
         ui::text_basis(app.fonts.ui, app.metrics.ui),
-        footer_rect,
+        layout.footer,
         node,
         app.ui_input(),
-    );
+    )
 }
 
 /// 绘制 `part` 对应的输入框：有焦点时与设置中正在编辑的输入框相同，编辑区底色、外圈强调色。
 fn draw_field(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
     part: DialogPart,
     placeholder: &str,
-) {
+    dialog: &mut crate::app::dialog::FormDialog,
+) -> Option<Rect> {
     let p = &app.palette;
-    let focused = app.focus == crate::app::Focus::Dialog
-        && app
-            .overlays
-            .form_dialog
-            .as_ref()
-            .is_some_and(|d| d.focus == part);
-    field_box(app, frame, rect, p.editor_bg, focused, false);
-    let Some(mut dialog) = app.overlays.form_dialog.take() else {
-        return;
-    };
+    let focused = app.focus == crate::app::Focus::Dialog && dialog.focus == part;
+    field_box(
+        app,
+        frame,
+        rect,
+        p.editor_bg,
+        FieldBoxState::focused(focused),
+    );
     let area = rect.inset(DIALOG_FIELD_INSET, 0.0);
     let field = match part {
         DialogPart::Second => &mut dialog.second,
         DialogPart::Third => &mut dialog.third,
         _ => &mut dialog.name,
     };
-    let caret = draw_bar_field(app, frame, area, field, placeholder, focused);
-    app.overlays.form_dialog = Some(dialog);
-    if caret.is_some() {
-        app.ime.cursor = caret;
-    }
+    draw_bar_field(app, frame, area, field, placeholder, focused)
 }
 
 /// 沿 `rect` 绘制圆角半径为 `r` 的细线，用于表示键盘焦点。

@@ -25,7 +25,7 @@ pub(super) fn prepare(
     if page
         .layout
         .as_ref()
-        .is_some_and(|l| l.width == width && l.indent == indent && l.theme_rev == app.theme_rev)
+        .is_some_and(|l| l.width == width && l.indent == indent && l.theme_rev == app.theme.rev)
     {
         return None;
     }
@@ -73,7 +73,7 @@ pub(super) fn prepare(
     Some(SampleLayout {
         indent,
         width,
-        theme_rev: app.theme_rev,
+        theme_rev: app.theme.rev,
         blocks,
         expanded,
     })
@@ -518,5 +518,283 @@ pub(super) fn tasks(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment) {
                 );
             }
         }
+    });
+}
+
+/// 演示可折叠标题：悬停显现右侧折叠按钮，点击收起正文与子标题并常驻 `[ › ⋯ ]` 徽章，再次展开。
+pub(super) fn heading_fold(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment) {
+    let p = &app.palette;
+    let area = card.inset(18.0, 12.0);
+    let fold = (m.slide(2) - m.slide(3)).clamp(0.0, 1.0);
+    let hover = m.stage(1) * (1.0 - fold * 2.0).max(0.0);
+    let h_size = app.fonts.ui + 1.5;
+    let body_size = app.fonts.ui_small;
+    let body_h = 44.0;
+
+    frame.with_opacity(m.opacity, |frame| {
+        // Heading 1 row.
+        let h1 = Rect::new(area.x, area.y + 2.0, area.w, 22.0);
+        let title_r = Rect::new(h1.x, h1.y, (h1.w - 42.0).max(0.0), h1.h);
+        widgets::label_bold(
+            frame,
+            app,
+            h_size,
+            (title_r.x, title_r),
+            t!("settings-demo-tides"),
+            p.text,
+            title_r,
+        );
+
+        // Trailing hover-revealed downward chevron `⌄`.
+        if hover > 0.01 && fold < 0.5 {
+            let toggle = Rect::new(area.right() - 20.0, center(h1).1 - 9.0, 20.0, 18.0);
+            frame.with_opacity(hover, |frame| {
+                frame.rect_clipped(
+                    toggle,
+                    p.text.alpha(if p.dark { 0.12 } else { 0.07 }),
+                    4.5,
+                    area,
+                );
+                let (cx, cy) = center(toggle);
+                let mut chev = Path::new();
+                chev.move_to(cx - 3.4, cy - 1.5)
+                    .line_to(cx, cy + 2.1)
+                    .line_to(cx + 3.4, cy - 1.5);
+                frame.stroke_path(&chev, StrokeStyle::new(1.5), p.text_muted.alpha(0.85), area);
+            });
+        }
+
+        // Collapsed `[ › ⋯ ]` pill.
+        if fold > 0.01 {
+            let pill = Rect::new(area.right() - 34.0, center(h1).1 - 9.0, 34.0, 18.0);
+            frame.with_opacity(fold, |frame| {
+                frame.rect_clipped(
+                    pill,
+                    p.text.alpha(if p.dark { 0.095 } else { 0.06 }),
+                    pill.h * 0.5,
+                    area,
+                );
+                frame.stroke_rounded(
+                    pill,
+                    pill.h * 0.5,
+                    StrokeStyle::new(1.0),
+                    p.text_muted.alpha(if p.dark { 0.22 } else { 0.16 }),
+                    area,
+                );
+                let cy = center(pill).1;
+                let cx = pill.x + 9.5;
+                let mut chev = Path::new();
+                chev.move_to(cx - 1.2, cy - 2.8)
+                    .line_to(cx + 1.8, cy)
+                    .line_to(cx - 1.2, cy + 2.8);
+                frame.stroke_path(
+                    &chev,
+                    StrokeStyle::new(1.4),
+                    p.accent.alpha(if p.dark { 0.90 } else { 0.84 }),
+                    area,
+                );
+                for ox in [17.5_f32, 21.7, 25.9] {
+                    frame.rect_clipped(
+                        Rect::new(pill.x + ox - 1.1, cy - 1.1, 2.2, 2.2),
+                        p.text_muted,
+                        1.1,
+                        area,
+                    );
+                }
+            });
+        }
+
+        // Collapsible body (paragraph + nested subheading).
+        let open_h = body_h * (1.0 - fold);
+        if open_h > 0.5 {
+            let body_clip = Rect::new(area.x, h1.bottom() + 2.0, area.w, open_h);
+            frame.with_opacity(1.0 - fold, |frame| {
+                let p_row = Rect::new(area.x, h1.bottom() + 2.0, area.w, 20.0);
+                label(
+                    frame,
+                    app,
+                    body_size,
+                    (p_row.x, p_row),
+                    t!("settings-demo-tides-line"),
+                    p.text_muted,
+                    body_clip,
+                );
+                let sub_row = Rect::new(area.x, p_row.bottom() + 2.0, area.w, 20.0);
+                let marker_w = frame.measure(FontKind::Mono, body_size - 0.5, "### ");
+                label(
+                    frame,
+                    app,
+                    body_size - 0.5,
+                    (sub_row.x + 8.0, sub_row),
+                    "###",
+                    p.accent.alpha(0.65),
+                    body_clip,
+                );
+                widgets::label_bold(
+                    frame,
+                    app,
+                    body_size,
+                    (sub_row.x + 8.0 + marker_w, sub_row),
+                    t!("settings-demo-shore"),
+                    p.text.alpha(0.84),
+                    body_clip,
+                );
+            });
+        }
+
+        // Following sibling heading slides smoothly up and down.
+        let h2 = Rect::new(area.x, h1.bottom() + 6.0 + open_h, area.w, 22.0);
+        widgets::label_bold(
+            frame,
+            app,
+            h_size,
+            (h2.x, h2),
+            t!("settings-demo-tower"),
+            p.text,
+            area,
+        );
+        let h2_body = Rect::new(area.x, h2.bottom() + 2.0, area.w, 20.0);
+        label(
+            frame,
+            app,
+            body_size,
+            (h2_body.x, h2_body),
+            t!("settings-demo-tower-line"),
+            p.text_muted,
+            area,
+        );
+    });
+}
+
+/// 演示拖动标题手柄时连同正文整节移动，并显示插入线与章节标识徽章。
+pub(super) fn heading_drag(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment) {
+    let p = &app.palette;
+    let area = card.inset(16.0, 12.0);
+    let card_h = 48.0;
+    let pitch = 56.0;
+    let y0 = area.y + ((area.h - (card_h + pitch)) * 0.5).max(2.0);
+    let grab = (m.stage(1) * (1.0 - m.stage(3))).clamp(0.0, 1.0);
+    let travel = m.slide(2).clamp(0.0, 1.0);
+    let lift = (4.0 * travel * (1.0 - travel)).max(0.0);
+    let h_size = app.fonts.ui + 1.0;
+    let body_size = app.fonts.ui_small;
+    let text_x = area.x + 22.0;
+    let text_w = (area.w - 30.0).max(0.0);
+
+    frame.with_opacity(m.opacity, |frame| {
+        // Section B drawn first so the dragged section floats cleanly over it.
+        let b_y = y0 + pitch * (1.0 - travel);
+        let b_h = Rect::new(text_x, b_y + 4.0, text_w, 20.0);
+        widgets::label_bold(
+            frame,
+            app,
+            h_size,
+            (b_h.x, b_h),
+            t!("settings-demo-tower"),
+            p.text,
+            area,
+        );
+        let b_p = Rect::new(text_x, b_y + 25.0, text_w, 19.0);
+        label(
+            frame,
+            app,
+            body_size,
+            (b_p.x, b_p),
+            t!("settings-demo-tower-line"),
+            p.text_muted,
+            area,
+        );
+
+        // Accent horizontal insertion line while Section A is in motion.
+        if lift > 0.01 {
+            let line_y = y0 + card_h + 4.0;
+            let lx = area.x + 4.0;
+            let lw = (area.w - 8.0).max(16.0);
+            frame.with_opacity(lift, |frame| {
+                frame.rect_clipped(
+                    Rect::new(lx, line_y - 2.5, lw, 5.0),
+                    p.accent.alpha(0.18),
+                    2.5,
+                    area,
+                );
+                frame.rect_clipped(Rect::new(lx, line_y - 1.0, lw, 2.0), p.accent, 1.0, area);
+                frame.rect_clipped(
+                    Rect::new(lx - 2.5, line_y - 3.0, 6.0, 6.0),
+                    p.accent,
+                    3.0,
+                    area,
+                );
+            });
+        }
+
+        // Dragged Section A (heading + body move together as one unit).
+        let a_y = y0 + pitch * travel;
+        let sec = Rect::new(area.x, a_y, area.w, card_h);
+        if grab > 0.01 {
+            frame.rounded(sec, p.popup_bg, 8.0);
+            frame.rounded(sec, p.accent.alpha((0.08 + 0.06 * lift) * grab), 8.0);
+            frame.stroke_rounded(
+                sec,
+                8.0,
+                StrokeStyle::new(1.0),
+                p.accent.alpha((0.30 + 0.16 * lift) * grab),
+                area,
+            );
+            // 6-dot drag handle on the left gutter next to the heading.
+            let handle_cy = sec.y + 14.0;
+            for dx in [8.0_f32, 12.0] {
+                for dy in [-4.0_f32, 0.0, 4.0] {
+                    frame.rect_clipped(
+                        Rect::new(sec.x + dx, handle_cy + dy - 1.0, 2.0, 2.0),
+                        p.accent.alpha(grab),
+                        1.0,
+                        area,
+                    );
+                }
+            }
+            // Small `H2` badge pill on the top-right corner of the grabbed section card.
+            let badge_size = (body_size - 1.0).max(9.0);
+            let badge_text = "H2";
+            let bw = frame.measure(FontKind::Mono, badge_size, badge_text) + 10.0;
+            let badge = Rect::new(sec.right() - bw - 8.0, sec.y + 6.0, bw, 16.0);
+            frame.with_opacity(grab, |frame| {
+                frame.rect_clipped(
+                    badge,
+                    p.accent.alpha(if p.dark { 0.22 } else { 0.14 }),
+                    badge.h * 0.5,
+                    area,
+                );
+                let bm = frame.metrics(FontKind::Mono, badge_size);
+                frame.text(
+                    FontKind::Mono,
+                    badge_size,
+                    badge.x + 5.0,
+                    baseline_in(badge, bm.ascent, bm.descent),
+                    badge_text,
+                    p.accent,
+                    badge,
+                );
+            });
+        }
+        let a_h = Rect::new(text_x, a_y + 4.0, (text_w - 36.0).max(0.0), 20.0);
+        widgets::label_bold(
+            frame,
+            app,
+            h_size,
+            (a_h.x, a_h),
+            t!("settings-demo-tides"),
+            p.text,
+            a_h,
+        );
+        let a_p = Rect::new(text_x, a_y + 25.0, text_w, 19.0);
+        label(
+            frame,
+            app,
+            body_size,
+            (a_p.x, a_p),
+            t!("settings-demo-tides-line"),
+            p.text_muted,
+            area,
+        );
     });
 }

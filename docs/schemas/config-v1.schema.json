@@ -557,6 +557,11 @@
           "description": "Collapse tall code/quote blocks until clicked. 折叠超长代码块或引用块。",
           "type": "boolean"
         },
+        "collapsibleHeadings": {
+          "default": true,
+          "description": "Enable collapsible Markdown headings (H1-H6) with per-document state. 启用可折叠 Markdown 标题（H1-H6），记住每篇文档的折叠状态。",
+          "type": "boolean"
+        },
         "comments": {
           "default": true,
           "description": "Hide %%inline comments%% in live Markdown preview. 隐藏 %%行内注释%%。",
@@ -586,6 +591,11 @@
         "diagramCollapseTall": {
           "default": true,
           "description": "Collapse very tall Mermaid diagrams with an expand toggle. 超高 Mermaid 图表默认折叠。",
+          "type": "boolean"
+        },
+        "dragHeadingSection": {
+          "default": true,
+          "description": "Move the entire heading section when dragging a heading handle (hold Option/Alt to toggle). 拖动标题手柄时默认移动完整章节（按住 Option/Alt 可临时切换）。",
           "type": "boolean"
         },
         "dropFileAction": {

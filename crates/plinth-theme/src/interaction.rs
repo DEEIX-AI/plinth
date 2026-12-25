@@ -102,6 +102,10 @@ pub struct InteractionColors {
 
 impl InteractionColors {
     /// 即时绘制和声明式控件使用相同的状态顺序。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn resolve(&self, enabled: bool, hovered: bool, pressed: bool) -> ColorPair {
         if !enabled {
             self.disabled
@@ -132,6 +136,10 @@ pub struct ItemColors {
 
 impl ItemColors {
     /// 悬停不覆盖当前项。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn resolve(&self, selected: bool, hovered: bool) -> ColorPair {
         if selected {
             self.selected

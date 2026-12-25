@@ -6,7 +6,8 @@ use std::path::Path;
 use plinth_editor::Entry;
 
 use super::super::*;
-use super::tree::{label_overflows, tree_entry_color};
+use super::tree::{TreeEntryState, label_overflows, tree_entry_color};
+use crate::app::SidebarHover;
 use crate::app::{Focus, LabelView};
 use crate::layout::SidebarView;
 use crate::view::controls::list::{CHAIN_FOLD, CHAIN_GAP, CHAIN_SEPARATOR, fold_chain};
@@ -150,8 +151,15 @@ fn draw_overflow_band(
 
     // 收回时与侧栏内的那一段用同一个底色，一起淡出，两段不割裂。
     let tint = match view.filter(|_| closing) {
-        Some(view) => retracting_color(p, selected, focused, view.progress),
-        None => row_color(p, selected, focused, true),
+        Some(view) => retracting_color(p, RowFocus { selected, focused }, view.progress),
+        None => row_color(
+            p,
+            RowState {
+                selected,
+                focused,
+                hovered: true,
+            },
+        ),
     };
     if let Some(color) = tint {
         frame.rect_corners(rect, color, radii, clip);
@@ -165,7 +173,14 @@ fn draw_overflow_band(
     );
     frame.stroke(&outline, 1.0, p.chrome_border(), clip);
 
-    let color = tree_entry_color(app, entry, selected, true);
+    let color = tree_entry_color(
+        app,
+        entry,
+        TreeEntryState {
+            selected,
+            hovered: true,
+        },
+    );
     if let Some(view) = view.filter(|view| closing && !view.old.is_empty()) {
         // 收回中的内容：相同的前缀不淡，其余随过渡淡出。
         let step = chain_step(app, frame);
@@ -374,7 +389,7 @@ pub(super) fn draw_chain(
                 let name = plinth_editor::segment_name(path);
                 let width = frame.measure(FontKind::Ui, app.fonts.ui, &name);
                 let hovered = dropping.is_none()
-                    && matches!(app.pointer.hover, Hover::TreeRow(_))
+                    && matches!(app.pointer.hover, Hover::Sidebar(SidebarHover::TreeRow(_)))
                     && app.panels.tree.hover_segment.as_ref() == Some(path);
                 if hovered || dropping == Some(path.as_path()) {
                     let area = Rect::new(

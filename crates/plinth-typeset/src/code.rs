@@ -28,7 +28,10 @@ pub(super) fn code_vertical_pads(base: f32, line_h: f32, fenced: bool) -> (f32, 
 }
 
 impl Cx<'_, '_> {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(super) fn code(
         &mut self,
         lang: &str,
@@ -382,6 +385,7 @@ impl Cx<'_, '_> {
                         rtl: false,
                         source: run.5,
                         jumps: None,
+                        shaped: None,
                     }),
                 });
             }
@@ -460,6 +464,7 @@ impl Cx<'_, '_> {
                     rtl: false,
                     source,
                     jumps: None,
+                    shaped: None,
                 }),
             });
         }

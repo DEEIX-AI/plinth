@@ -17,9 +17,9 @@ fn footer(app: &mut App) -> Vec<Rect> {
     let mut buttons: Vec<_> = app
         .hits
         .diff
-        .iter()
+        .entries()
         .filter(|(_, target)| matches!(target, DiffTarget::Resolve(..)))
-        .map(|(rect, _)| *rect)
+        .map(|(rect, _)| rect)
         .collect();
     for rect in &buttons {
         assert!(rect.y >= body.bottom() && rect.bottom() <= app.layout.editor.bottom());
@@ -264,10 +264,10 @@ fn refocus_checks_the_compared_source_and_refresh_invalidates_the_previous_butto
     let (mut app, note, source) = comparison("diff-focus");
     app.check_disk();
     choices(&mut app);
-    let old = app
+    let old = *app
         .hits
         .diff
-        .iter()
+        .entries()
         .find(|(_, target)| matches!(target, DiffTarget::Resolve(_, ConflictAction::KeepMine)))
         .unwrap()
         .1;
@@ -409,7 +409,7 @@ fn ordinary_diff_and_deferred_review_do_not_change_the_source() {
     let later = app
         .hits
         .diff
-        .iter()
+        .entries()
         .find(|(_, target)| matches!(target, DiffTarget::Later(_)))
         .unwrap()
         .0;
@@ -436,10 +436,10 @@ fn same_named_files_and_late_clicks_never_retarget_the_choice() {
     app.resolve_conflict(ConflictAction::Compare);
     assert_ne!(app.editor.active().unwrap().id, first);
     paint(&mut app);
-    let target = app
+    let target = *app
         .hits
         .diff
-        .iter()
+        .entries()
         .find(|(_, target)| matches!(target, DiffTarget::Resolve(_, ConflictAction::KeepMine)))
         .unwrap()
         .1;

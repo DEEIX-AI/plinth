@@ -208,6 +208,10 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Check debt baseline
+        if: runner.os == 'Linux'
+        run: cargo run --locked -p xtask -- debt --check
+
       - name: Docs
         if: runner.os == 'Linux'
         run: cargo doc --workspace --no-deps --locked

@@ -57,6 +57,192 @@ pub struct BlockUnit {
     pub list_depth: usize,
 }
 
+/// Complete top-level Markdown heading section spanning until the next same-or-higher heading.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeadingSection {
+    /// Block index of the opening [`Block::Heading`].
+    pub heading_block: usize,
+    /// Heading level (`1..=6`).
+    pub level: u8,
+    /// Exclusive block index where this section ends (before the next `<= level` heading or footnotes).
+    pub end_block: usize,
+    /// Number of top-level blocks in this section (`>= 1`).
+    pub block_count: usize,
+    /// Contiguous UTF-8 byte range `[line_start .. trimmed_line_end]` covering the full section.
+    pub range: Range<usize>,
+}
+
+/// Number of top-level body blocks excluding synthetic footnotes appended by `finish()`.
+pub fn main_body_block_count(parsed: &Markdown) -> usize {
+    let mut len = parsed.blocks.len().min(parsed.ranges.len());
+    let mut had_footnote = false;
+    while len > 0 && matches!(parsed.blocks[len - 1], Block::Footnote(..)) {
+        len -= 1;
+        had_footnote = true;
+    }
+    if had_footnote
+        && len > 0
+        && matches!(parsed.blocks[len - 1], Block::Rule(None))
+        && parsed.ranges[len - 1].is_empty()
+    {
+        len -= 1;
+    }
+    len
+}
+
+/// Return `(level, end_block)` for the top-level heading section starting at `block_index`.
+pub fn heading_section_blocks(parsed: &Markdown, block_index: usize) -> Option<(u8, usize)> {
+    let main_len = main_body_block_count(parsed);
+    if (parsed.properties.is_some() && block_index == 0) || block_index >= main_len {
+        return None;
+    }
+    let Block::Heading(level, _) = parsed.blocks[block_index] else {
+        return None;
+    };
+    let mut end_block = block_index + 1;
+    while end_block < main_len {
+        if let Block::Heading(next_level, _) = parsed.blocks[end_block]
+            && next_level <= level
+        {
+            break;
+        }
+        end_block += 1;
+    }
+    Some((level, end_block))
+}
+
+/// Compute the full section owned by top-level heading block `block_index`.
+pub fn heading_section(
+    source: &str,
+    parsed: &Markdown,
+    block_index: usize,
+) -> Option<HeadingSection> {
+    let (level, end_block) = heading_section_blocks(parsed, block_index)?;
+    let heading_range = &parsed.ranges[block_index];
+    if heading_range.is_empty() || heading_range.start > source.len() {
+        return None;
+    }
+    let start = line_start(source, heading_range.start);
+    let raw_end = parsed.ranges[block_index..end_block]
+        .iter()
+        .filter(|r| !r.is_empty())
+        .map(|r| r.end)
+        .max()?;
+    let end = trim_end_eol(source, raw_end.min(source.len()));
+    (start < end).then_some(HeadingSection {
+        heading_block: block_index,
+        level,
+        end_block,
+        block_count: end_block - block_index,
+        range: start..end,
+    })
+}
+
+/// Return all top-level heading sections in document order.
+pub fn heading_sections(source: &str, parsed: &Markdown) -> Vec<HeadingSection> {
+    let main_len = main_body_block_count(parsed);
+    let start = usize::from(parsed.properties.is_some());
+    (start..main_len)
+        .filter_map(|i| heading_section(source, parsed, i))
+        .collect()
+}
+
+/// Compute stable heading fold keys `(block_index, level, key)` in document order.
+pub fn heading_fold_keys(parsed: &Markdown) -> Vec<(usize, u8, String)> {
+    let main_len = main_body_block_count(parsed);
+    let start = usize::from(parsed.properties.is_some());
+    let mut counts: std::collections::HashMap<(u8, &str), usize> = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for i in start..main_len {
+        let Block::Heading(level, inline) = &parsed.blocks[i] else {
+            continue;
+        };
+        let title = inline.text.trim();
+        let entry = counts.entry((*level, title)).or_insert(0);
+        let occ = *entry;
+        *entry += 1;
+        out.push((i, *level, format!("h{level}:{occ}:{title}")));
+    }
+    out
+}
+
+/// Return the stable fold key for heading `block_index`, if any.
+pub fn heading_fold_key(parsed: &Markdown, block_index: usize) -> Option<String> {
+    let main_len = main_body_block_count(parsed);
+    let start = usize::from(parsed.properties.is_some());
+    if block_index < start || block_index >= main_len {
+        return None;
+    }
+    let Block::Heading(target_level, target_inline) = &parsed.blocks[block_index] else {
+        return None;
+    };
+    let target_title = target_inline.text.trim();
+    let mut occ = 0usize;
+    for i in start..block_index {
+        if let Block::Heading(level, inline) = &parsed.blocks[i]
+            && *level == *target_level
+            && inline.text.trim() == target_title
+        {
+            occ += 1;
+        }
+    }
+    Some(format!("h{target_level}:{occ}:{target_title}"))
+}
+
+/// Compute a per-block hidden mask from folded heading keys (empty when nothing is hidden).
+pub fn hidden_blocks_for_folds(
+    parsed: &Markdown,
+    folded: &std::collections::HashSet<String>,
+) -> Vec<bool> {
+    use std::fmt::Write as _;
+
+    if folded.is_empty() {
+        return Vec::new();
+    }
+    let main_len = main_body_block_count(parsed);
+    if main_len == 0 {
+        return Vec::new();
+    }
+    let start = usize::from(parsed.properties.is_some());
+    let mut counts: std::collections::HashMap<(u8, &str), usize> = std::collections::HashMap::new();
+    let mut key_buf = String::new();
+    let mut hidden = vec![false; parsed.blocks.len()];
+    let mut collapsed_level: Option<u8> = None;
+    let mut any_hidden = false;
+
+    for (i, slot) in hidden.iter_mut().enumerate().take(main_len).skip(start) {
+        if let Block::Heading(level, inline) = &parsed.blocks[i] {
+            let title = inline.text.trim();
+            let entry = counts.entry((*level, title)).or_insert(0);
+            let occ = *entry;
+            *entry += 1;
+            if collapsed_level.is_some_and(|cl| *level <= cl) {
+                collapsed_level = None;
+            }
+            if collapsed_level.is_some() {
+                *slot = true;
+                any_hidden = true;
+                continue;
+            }
+            key_buf.clear();
+            let _ = write!(&mut key_buf, "h{level}:{occ}:{title}");
+            if folded.contains(key_buf.as_str()) {
+                let has_body = (i + 1..main_len).next().is_some_and(|next| {
+                    !matches!(parsed.blocks[next], Block::Heading(next_level, _) if next_level <= *level)
+                });
+                if has_body {
+                    collapsed_level = Some(*level);
+                }
+            }
+        } else if collapsed_level.is_some() {
+            *slot = true;
+            any_hidden = true;
+        }
+    }
+
+    if any_hidden { hidden } else { Vec::new() }
+}
+
 /// Exact insertion boundary and surrounding list context for an atomic block/list-item move.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DropTarget {
@@ -332,7 +518,7 @@ struct ScannedLine<'a> {
 fn scan_list_items(source: &str, block_index: usize, span: Range<usize>) -> Vec<BlockUnit> {
     let mut lines = Vec::new();
     let mut pos = span.start;
-    for chunk in source[span.clone()].split_inclusive('\n') {
+    for chunk in source[span].split_inclusive('\n') {
         let abs_start = pos;
         pos += chunk.len();
         let text = chunk.trim_end_matches(['\n', '\r']);
@@ -717,6 +903,10 @@ fn is_non_list_block_syntax(chunk: &str) -> bool {
     false
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 fn splice_chunk_into_body(
     body: &str,
     ins: usize,
@@ -862,5 +1052,137 @@ mod tests {
         .unwrap();
         let next = apply_plan(doc, r, &rep);
         assert_eq!(next, "Third\r\n");
+    }
+
+    #[test]
+    fn heading_section_handles_nesting_setext_childless_frontmatter_and_footnotes() {
+        let doc = concat!(
+            "---\ntitle: Demo\n---\n\n",
+            "# Top\n\nIntro\n\n",
+            "## Child A\n\nBody A\n\n",
+            "### Grandchild\n\n- item 1\n- item 2\n\n",
+            "Setext H2\n---------\n\n",
+            "After setext [^fn]\n\n",
+            "## Empty Heading\n\n",
+            "## Sibling\n\nEnd\n\n",
+            "[^fn]: Footnote body\n",
+        );
+        let parsed = parse(doc);
+        let main_len = main_body_block_count(&parsed);
+        assert!(main_len < parsed.blocks.len());
+        assert!(!matches!(
+            parsed.blocks[main_len - 1],
+            Block::Footnote(..) | Block::Rule(None)
+        ));
+
+        let sections = heading_sections(doc, &parsed);
+        assert_eq!(sections.len(), 6);
+        assert_eq!(sections[0].level, 1);
+        assert_eq!(sections[0].end_block, main_len);
+        assert_eq!(sections[1].level, 2);
+        assert_eq!(
+            &doc[sections[1].range.clone()],
+            "## Child A\n\nBody A\n\n### Grandchild\n\n- item 1\n- item 2"
+        );
+        assert_eq!(sections[3].level, 2);
+        assert_eq!(
+            &doc[sections[3].range.clone()],
+            "Setext H2\n---------\n\nAfter setext [^fn]"
+        );
+        assert_eq!(sections[4].block_count, 1);
+        assert_eq!(&doc[sections[4].range.clone()], "## Empty Heading");
+        assert_eq!(&doc[sections[5].range.clone()], "## Sibling\n\nEnd");
+    }
+
+    #[test]
+    fn moving_heading_section_preserves_internal_formatting_and_rejects_self_drop() {
+        let doc = concat!(
+            "# Title\r\n\r\n",
+            "## Alpha\r\n\r\n",
+            "Para A\r\n\r\n\r\n",
+            "<!-- note -->\r\n\r\n",
+            "### Sub\r\n\r\n",
+            "```rust\r\nlet x = 1;\r\n```\r\n\r\n",
+            "## Beta\r\n\r\n",
+            "Para B\r\n",
+        );
+        let parsed = parse(doc);
+        let sections = heading_sections(doc, &parsed);
+        let alpha = &sections[1];
+        assert_eq!(sections[2].level, 3);
+        let beta = &sections[3];
+
+        let inner = DropTarget {
+            insert_at: alpha.range.start + 12,
+            list_context: None,
+        };
+        assert!(
+            plan_move_units(
+                doc,
+                &parsed,
+                std::slice::from_ref(&alpha.range),
+                &inner,
+                true
+            )
+            .is_none()
+        );
+
+        let after_beta = DropTarget {
+            insert_at: beta.range.end,
+            list_context: None,
+        };
+        let (r, rep, _) = plan_move_units(
+            doc,
+            &parsed,
+            std::slice::from_ref(&alpha.range),
+            &after_beta,
+            true,
+        )
+        .unwrap();
+        let next = apply_plan(doc, r, &rep);
+        assert!(next.contains(
+            "Para A\r\n\r\n\r\n<!-- note -->\r\n\r\n### Sub\r\n\r\n```rust\r\nlet x = 1;\r\n```"
+        ));
+        assert!(next.find("## Beta").unwrap() < next.find("## Alpha").unwrap());
+    }
+
+    #[test]
+    fn hidden_blocks_for_folds_supports_nesting_duplicates_and_ignores_childless() {
+        let doc = concat!(
+            "# One\n\n",
+            "## Same\n\nChild 1\n\n",
+            "### Deep\n\nDeep body\n\n",
+            "## Same\n\nChild 2\n\n",
+            "## Leaf\n\n",
+            "## Tail\n\nTail body\n",
+        );
+        let parsed = parse(doc);
+        let keys = heading_fold_keys(&parsed);
+        assert_eq!(keys[1].2, "h2:0:Same");
+        assert_eq!(keys[2].2, "h3:0:Deep");
+        assert_eq!(keys[3].2, "h2:1:Same");
+        assert_eq!(keys[4].2, "h2:0:Leaf");
+
+        let mut folded = std::collections::HashSet::new();
+        folded.insert("h2:0:Leaf".to_owned());
+        assert!(hidden_blocks_for_folds(&parsed, &folded).is_empty());
+
+        folded.insert("h2:0:Same".to_owned());
+        folded.insert("h3:0:Deep".to_owned());
+        let h_parent = hidden_blocks_for_folds(&parsed, &folded);
+        assert!(!h_parent[keys[1].0]);
+        assert!(h_parent[keys[1].0 + 1]);
+        assert!(h_parent[keys[2].0]);
+        assert!(h_parent[keys[2].0 + 1]);
+        assert!(!h_parent[keys[3].0]);
+        assert!(!h_parent[keys[3].0 + 1]);
+
+        folded.remove("h2:0:Same");
+        let h_child = hidden_blocks_for_folds(&parsed, &folded);
+        assert!(!h_child[keys[1].0]);
+        assert!(!h_child[keys[1].0 + 1]);
+        assert!(!h_child[keys[2].0]);
+        assert!(h_child[keys[2].0 + 1]);
+        assert!(!h_child[keys[3].0]);
     }
 }

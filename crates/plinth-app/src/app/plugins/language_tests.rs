@@ -48,7 +48,7 @@ pub(super) fn install_fixture(app: &mut App, index: usize) {
     app.plugin_worker(move || {
         let result =
             plinth_plugin::install_language(&root, id, tag, &manifest, messages).map(|()| install);
-        UserEvent::LanguageInstalled(result)
+        crate::app::SettingsEvent::LanguageInstalled(result).into()
     });
 }
 

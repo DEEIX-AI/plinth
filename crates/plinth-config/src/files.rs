@@ -472,7 +472,10 @@ pub fn local_history_dir() -> Option<PathBuf> {
 /// # Errors
 ///
 /// 路径不存在或无法读取时返回对应的 `std::io::Error`。
-#[allow(clippy::disallowed_methods)] // 唯一直接调用 `std::fs::canonicalize` 的地方
+#[allow(
+    clippy::disallowed_methods,
+    reason = "reads local config files directly, outside the remote VFS"
+)] // 唯一直接调用 `std::fs::canonicalize` 的地方
 pub fn canonicalize(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
     #[cfg(target_arch = "wasm32")]
     return Ok(plinth_backend::vfs::normalize_path(path.as_ref()));

@@ -13,7 +13,7 @@ pub(super) mod corners;
 pub(super) mod discarded;
 pub(super) mod events;
 #[cfg(target_os = "macos")]
-mod install;
+pub(super) mod install;
 pub(super) mod notice;
 pub(super) mod one_off;
 pub(in crate::app) mod placement;
@@ -26,6 +26,78 @@ pub(super) mod startup;
 pub(super) mod terminal_layout;
 pub(super) mod title_bar;
 pub(super) mod window;
+
+/// Window shell, OS menu, dock, and close-confirmation events routed through [`UserEvent`].
+#[derive(Debug)]
+pub enum ShellEvent {
+    /// macOS `Cmd+Q` or Dock Quit was intercepted for close confirmation.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    QuitRequested,
+    /// Menu bar Settings item (or `Cmd+,`) was triggered.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    OpenSettings,
+    /// macOS traffic lights need repositioning after title-bar or fullscreen changes.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    TrafficLightsMoved,
+    /// System accessibility display options changed.
+    #[cfg(target_os = "macos")]
+    AccessibilityDisplayChanged,
+    /// An item in a native context menu was selected by `AppKit` tag.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    MenuCommand(isize),
+    /// An action chosen from the macOS menu bar.
+    #[cfg(target_os = "macos")]
+    DesktopMenuAction(crate::keymap::Action),
+    /// A file was selected from a status-bar breadcrumb folder menu.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    FolderItem(PathBuf),
+    /// New Window was selected from the Dock or window menu.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    NewWindow,
+    /// Dock icon clicked on macOS while the window was closed.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    Reopen,
+    /// Privileged `plinth` CLI installation or removal finished.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "called only on macOS")
+    )]
+    ShellCommandDone(crate::shell_command::Done),
+    /// Result of the close-confirmation alert.
+    CloseConfirmed {
+        /// Whether the user confirmed closing.
+        decision: ConfirmDecision,
+        /// Whether future confirmations remain enabled.
+        ask: AskAgain,
+    },
+}
+
+impl From<ShellEvent> for UserEvent {
+    fn from(event: ShellEvent) -> Self {
+        Self::Shell(event)
+    }
+}
 
 /// 下一帧待重绘的脏区范围。
 #[derive(Debug, Clone, Default)]
@@ -69,6 +141,7 @@ pub(in crate::app) struct MarkdownScrollSnapshot {
     pub(in crate::app) font_rev: u64,
     pub(in crate::app) images_paint_rev: u64,
     pub(in crate::app) table_widths_rev: u64,
+    pub(in crate::app) folded_headings_rev: u64,
     pub(in crate::app) decorations_rev: u64,
     pub(in crate::app) layout_flags_hash: u64,
     pub(in crate::app) hscroll_hash: u64,
@@ -112,6 +185,8 @@ pub(crate) struct FrameState {
     pub(in crate::app) renderer: Option<Renderer>,
     /// 系统窗口连续变宽或变窄时暂缓长文档的全量断行。
     pub(in crate::app) resize_wrap: Option<relayout::ResizeWrap>,
+    #[cfg(test)]
+    pub(in crate::app) resize_wrap_now: Option<Instant>,
     /// 动画下一帧的绘制时刻（没有显示链接时按计时器安排）。
     pub(in crate::app) next_frame: Option<Instant>,
     /// 显示器每刷新一次触发一次回调；有动画时据此绘制下一帧（macOS 14 起、Windows）。
@@ -143,6 +218,16 @@ pub(crate) struct FrameState {
     /// 当前主题 `backdrop.image` 的解码缓存 `(规范路径, 可选像素)`。
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) backdrop_image: Option<(std::path::PathBuf, Option<plinth_preview::image::Pixels>)>,
+}
+
+impl FrameState {
+    pub(in crate::app) fn resize_wrap_now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(now) = self.resize_wrap_now {
+            return now;
+        }
+        Instant::now()
+    }
 }
 
 /// 各字体的行高、基线等尺寸和字符格的宽度（逻辑像素），随字体设置和缩放比例更新。

@@ -196,8 +196,7 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
             metrics.content,
         );
     }
-    app.hits.suggest = hits.into_entries();
-    app.hits.suggest_card = Some(card);
+    app.hits.suggest = hits;
     app.hits.suggest_token = app.preview.markdown.suggest.token;
 }
 
@@ -206,7 +205,7 @@ fn build_card(
     args: SuggestCardArgs,
     window: ui::VisibleWindow,
     mut build_row: impl FnMut(usize) -> SuggestRow,
-) -> Node<'static, usize> {
+) -> Node<'static, crate::app::hits::SuggestHit> {
     let SuggestCardArgs {
         palette: p,
         fonts: (size, small),
@@ -334,7 +333,11 @@ fn build_card(
                 .rounded(RADIUS_ROW);
         }
 
-        let mut row = ui::vstack().w_full().h(LIST_ROW).flex_shrink(0.0).hit(i);
+        let mut row = ui::vstack()
+            .w_full()
+            .h(LIST_ROW)
+            .flex_shrink(0.0)
+            .hit(crate::app::hits::SuggestHit::Row(i));
         if entry.has_separator {
             // 不同类的命令之间画一道分隔线，借用行顶缩进空间，不增加行高。
             row = row
@@ -375,6 +378,7 @@ fn build_card(
         .bg(p.popup_bg)
         .rounded(RADIUS_POPUP)
         .card_frame(p.card_frame())
+        .hit(crate::app::hits::SuggestHit::Card)
         .child(list.flex_1())
 }
 

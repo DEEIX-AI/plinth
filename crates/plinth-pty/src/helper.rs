@@ -474,13 +474,20 @@ impl Helper {
     }
 
     /// 新建终端并登记标签：解析程序路径、注入 shell 集成、启动伪终端；失败时发 `Failed`。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     fn spawn(
         &mut self,
         id: u16,
         program: Option<Vec<u8>>,
         mut args: Vec<Vec<u8>>,
-        #[cfg_attr(windows, allow(unused_mut))] mut login: bool,
+        #[cfg_attr(
+            windows,
+            allow(unused_mut, reason = "mutated on other target platforms")
+        )]
+        mut login: bool,
         cwd: &[u8],
         env: Vec<(Vec<u8>, Vec<u8>)>,
         scrollback: u32,
@@ -1051,7 +1058,7 @@ fn resolve(program: &[u8], env: &[(Vec<u8>, Vec<u8>)]) -> Option<Vec<u8>> {
             .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
     };
     let names: Vec<String> = if std::path::Path::new(&program).extension().is_some() {
-        vec![program.clone()]
+        vec![program]
     } else {
         let pathext = var("PATHEXT").unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into());
         (pathext.split(';'))

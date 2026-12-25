@@ -194,7 +194,7 @@ impl App {
     fn queue_remote_image(&mut self, job: RemotePaste) {
         let (tx, rx) = mpsc::channel();
         self.tasks.paste_localize_rxs.push(rx);
-        self.spawn_blocking_then(UserEvent::PasteImagesLocalized, move || {
+        self.spawn_blocking_then(BackgroundJob::PasteImagesLocalized, move || {
             if let Some(result) = job.download() {
                 let _ = tx.send(result);
             }

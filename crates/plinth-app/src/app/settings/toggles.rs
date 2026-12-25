@@ -498,6 +498,12 @@ impl App {
             Setting::HeadingShortcutsTypora => {
                 self.config.markdown_heading_shortcuts_typora == Some(true)
             }
+            Setting::MarkdownCollapsibleHeadings => {
+                self.config.markdown_collapsible_headings != Some(false)
+            }
+            Setting::MarkdownDragHeadingSection => {
+                self.config.markdown_drag_heading_section != Some(false)
+            }
             Setting::MarkdownLineNumbers => self.markdown_line_numbers_on(),
             Setting::MarkdownCodeLineNumbers => self.markdown_code_line_numbers_on(),
             Setting::MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
@@ -567,78 +573,181 @@ impl App {
         if self.workspace_controls_attachment(setting) || self.switch_on(setting) == on {
             return;
         }
+        if !self.apply_markdown_switch(setting, on) {
+            match setting {
+                Setting::ExportSubpagePdfOutline => {
+                    self.set_export_subpage_pdf_outline(on);
+                    return;
+                }
+                Setting::ExportSubpagePdfHeaderFooter => {
+                    self.set_export_subpage_pdf_header_footer(on);
+                    return;
+                }
+                Setting::ExportSubpageHtmlInlineAssets => {
+                    self.set_export_subpage_html_inline_assets(on);
+                    return;
+                }
+                Setting::ExportSubpageMarkdownWikilinks => {
+                    self.set_export_subpage_markdown_wikilinks(on);
+                    return;
+                }
+                Setting::SyncFormEnabled => {
+                    self.set_sync_form_enabled(on);
+                    return;
+                }
+                Setting::SyncFormE2ee => {
+                    self.set_sync_form_e2ee(on);
+                    return;
+                }
+                Setting::RestoreWindow => self.config.restore_window = Some(on),
+                Setting::DeveloperMode => self.config.ui_developer_mode = Some(on),
+                Setting::MarkdownLayoutGuides => {
+                    if self.setting_dimmed(setting) {
+                        return;
+                    }
+                    self.config.ui_markdown_layout_guides = Some(on);
+                }
+                Setting::RemoteImages => {
+                    self.config.markdown_remote_images = Some(on);
+                    self.preview.markdown.forget_images();
+                }
+                Setting::ImageAskName => self.config.markdown_ask_image_name = Some(on),
+                Setting::ImageLocalizeRemote => {
+                    self.config.markdown_image_localize_remote = Some(on);
+                }
+                Setting::StatusBarReadTime => self.config.status_bar_show_read_time = Some(on),
+                Setting::StatusBarAutoFade => self.config.status_bar_auto_fade = Some(on),
+                Setting::HideMarkdownExt => {
+                    self.config.ui_hide_markdown_extension = Some(on);
+                }
+                Setting::ShowHiddenFiles => {
+                    self.config.files_show_hidden = Some(on);
+                    self.refresh_sidebar_entries();
+                }
+                Setting::UiAnimations => self.config.ui_animations = Some(on),
+                Setting::Motion(effect) => {
+                    if !self.animations_on() {
+                        return;
+                    }
+                    self.config.ui_motion.set(effect, Some(on));
+                }
+                Setting::SidebarVibrancy => {
+                    if self.setting_dimmed(setting) {
+                        return;
+                    }
+                    self.config.ui_sidebar_vibrancy = Some(on);
+                    if !on && self.settings.selected == Setting::SidebarTransparency {
+                        self.settings.selected = Setting::SidebarVibrancy;
+                    }
+                }
+                Setting::AppMenuButton => self.config.ui_menu_button = Some(on),
+                Setting::SelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
+                Setting::MarkdownHideSyntax => {
+                    self.config.markdown_hide_syntax = Some(on);
+                    self.on_markdown_hide_syntax_changed();
+                }
+                Setting::ThemeGroup {
+                    index,
+                    toggle: true,
+                } => {
+                    self.toggle_theme_group(index);
+                    return;
+                }
+                Setting::AutoSave | Setting::SaveOnSwitch => {
+                    use plinth_config::AutoSave;
+                    // Resolve both before changing either: legacy onFocusChange implies switching.
+                    let idle = if setting == Setting::AutoSave {
+                        on
+                    } else {
+                        self.config.save_after_idle()
+                    };
+                    let switch = if setting == Setting::SaveOnSwitch {
+                        on
+                    } else {
+                        self.config.save_on_switch()
+                    };
+                    self.config.auto_save = Some(if idle {
+                        AutoSave::AfterDelay
+                    } else if switch {
+                        AutoSave::OnFocusChange
+                    } else {
+                        AutoSave::Off
+                    });
+                    self.config.save_on_switch = Some(switch);
+                    self.reset_auto_save();
+                }
+                Setting::FileSwitch(item) => item.set(&mut self.config, on),
+                Setting::ConfirmDelete => self.config.confirm_delete = Some(on),
+                Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),
+                Setting::WordWrap => self.config.word_wrap = Some(on),
+                Setting::Outline => self.config.outline = Some(on),
+                Setting::LineNumbers => self.config.line_numbers = Some(on),
+                Setting::DiffInline => self.config.diff_inline = Some(on),
+                Setting::ExperimentalExtensions => self.set_experimental_extensions(on),
+                Setting::CompactFolders => self.config.compact_folders = Some(on),
+                Setting::CheckUpdates => {
+                    self.config.update_auto_check = Some(on);
+                    self.sync_update_settings();
+                }
+                Setting::TerminalModule => self.config.terminal_enabled = Some(on),
+                Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select = Some(on),
+                Setting::TerminalConfirmClose => self.config.terminal_confirm_close = Some(on),
+                Setting::TerminalPrompt => self.config.terminal_prompt = Some(on),
+                Setting::TerminalApplicationPriority => {
+                    self.config.terminal_application_priority = Some(on)
+                }
+                Setting::TerminalShellIntegration => {
+                    self.config.terminal_shell_integration = Some(on)
+                }
+                Setting::ImportLocalizeImages => self.config.import_localize_images = Some(on),
+                Setting::ImageEscapeUrl => self.config.markdown_escape_image_url = Some(on),
+                Setting::ImportOpenAfter => self.config.import_open_after = Some(on),
+                Setting::ExportHtmlInlineAssets => self.config.export_html_inline_assets = Some(on),
+                Setting::ExportPdfOutline => self.config.export_pdf_include_outline = Some(on),
+                Setting::ExportPdfHeaderFooter => self.config.export_pdf_header_footer = Some(on),
+                Setting::ExportMarkdownWikilinks => {
+                    self.config.export_markdown_wikilinks_to_relative = Some(on);
+                }
+                _ => return,
+            }
+        }
+        // 由命令切换（如 ⌥Z 自动换行）时只在设置可见时播放开关动画。
+        let visible = self.settings.open && setting.page().is_some();
+        self.settings.switch_slide = self
+            .clock(super::animation::SWITCH_SLIDE)
+            .filter(|_| visible)
+            .map(|clock| (setting, clock));
+        if setting == Setting::WordWrap {
+            self.word_wrap_changed();
+        }
+        if matches!(
+            setting,
+            Setting::LineNumbers
+                | Setting::Outline
+                | Setting::AppMenuButton
+                | Setting::TerminalModule
+        ) {
+            self.relayout();
+        }
+        if setting == Setting::Outline && !on {
+            self.outline_disabled();
+        }
+        if setting == Setting::DiffInline {
+            self.apply_diff_layout();
+        }
+        if setting == Setting::CompactFolders {
+            self.apply_compact_folders();
+        }
+        // 关闭终端模块时辅助进程和里面的 shell 一起结束；开着时等用户按 ⌃` 再启动。
+        if setting == Setting::TerminalModule && !on {
+            self.stop_terminal();
+        }
+        self.save_config();
+        self.request_redraw();
+    }
+
+    fn apply_markdown_switch(&mut self, setting: Setting, on: bool) -> bool {
         match setting {
-            Setting::ExportSubpagePdfOutline => {
-                self.set_export_subpage_pdf_outline(on);
-                return;
-            }
-            Setting::ExportSubpagePdfHeaderFooter => {
-                self.set_export_subpage_pdf_header_footer(on);
-                return;
-            }
-            Setting::ExportSubpageHtmlInlineAssets => {
-                self.set_export_subpage_html_inline_assets(on);
-                return;
-            }
-            Setting::ExportSubpageMarkdownWikilinks => {
-                self.set_export_subpage_markdown_wikilinks(on);
-                return;
-            }
-            Setting::SyncFormEnabled => {
-                self.set_sync_form_enabled(on);
-                return;
-            }
-            Setting::SyncFormE2ee => {
-                self.set_sync_form_e2ee(on);
-                return;
-            }
-            Setting::RestoreWindow => self.config.restore_window = Some(on),
-            Setting::DeveloperMode => self.config.ui_developer_mode = Some(on),
-            Setting::MarkdownLayoutGuides => {
-                if self.setting_dimmed(setting) {
-                    return;
-                }
-                self.config.ui_markdown_layout_guides = Some(on);
-            }
-            Setting::RemoteImages => {
-                self.config.markdown_remote_images = Some(on);
-                self.preview.markdown.forget_images();
-            }
-            Setting::ImageAskName => self.config.markdown_ask_image_name = Some(on),
-            Setting::ImageLocalizeRemote => {
-                self.config.markdown_image_localize_remote = Some(on);
-            }
-            Setting::StatusBarReadTime => self.config.status_bar_show_read_time = Some(on),
-            Setting::StatusBarAutoFade => self.config.status_bar_auto_fade = Some(on),
-            Setting::HideMarkdownExt => {
-                self.config.ui_hide_markdown_extension = Some(on);
-            }
-            Setting::ShowHiddenFiles => {
-                self.config.files_show_hidden = Some(on);
-                self.refresh_sidebar_entries();
-            }
-            Setting::UiAnimations => self.config.ui_animations = Some(on),
-            Setting::Motion(effect) => {
-                if !self.animations_on() {
-                    return;
-                }
-                self.config.ui_motion.set(effect, Some(on));
-            }
-            Setting::SidebarVibrancy => {
-                if self.setting_dimmed(setting) {
-                    return;
-                }
-                self.config.ui_sidebar_vibrancy = Some(on);
-                if !on && self.settings.selected == Setting::SidebarTransparency {
-                    self.settings.selected = Setting::SidebarVibrancy;
-                }
-            }
-            Setting::AppMenuButton => self.config.ui_menu_button = Some(on),
-            Setting::SelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
-            Setting::MarkdownHideSyntax => {
-                self.config.markdown_hide_syntax = Some(on);
-                self.on_markdown_hide_syntax_changed();
-            }
             Setting::MarkdownAutoPair => self.config.markdown_auto_pair = Some(on),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts = Some(on),
             Setting::MarkdownTabEscape => self.config.markdown_tab_escape = Some(on),
@@ -646,45 +755,6 @@ impl App {
             Setting::AutoPairCjk => self.config.markdown_auto_pair_cjk = Some(on),
             Setting::CornerQuotes => self.config.markdown_corner_quotes = Some(on),
             Setting::CjkShortcuts => self.config.markdown_cjk_shortcuts = Some(on),
-            Setting::ThemeGroup {
-                index,
-                toggle: true,
-            } => {
-                self.toggle_theme_group(index);
-                return;
-            }
-            Setting::AutoSave | Setting::SaveOnSwitch => {
-                use plinth_config::AutoSave;
-                // Resolve both before changing either: legacy onFocusChange implies switching.
-                let idle = if setting == Setting::AutoSave {
-                    on
-                } else {
-                    self.config.save_after_idle()
-                };
-                let switch = if setting == Setting::SaveOnSwitch {
-                    on
-                } else {
-                    self.config.save_on_switch()
-                };
-                self.config.auto_save = Some(if idle {
-                    AutoSave::AfterDelay
-                } else if switch {
-                    AutoSave::OnFocusChange
-                } else {
-                    AutoSave::Off
-                });
-                self.config.save_on_switch = Some(switch);
-                self.reset_auto_save();
-            }
-            Setting::FileSwitch(item) => item.set(&mut self.config, on),
-            Setting::ConfirmDelete => self.config.confirm_delete = Some(on),
-            Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),
-            Setting::WordWrap => self.config.word_wrap = Some(on),
-            Setting::Outline => self.config.outline = Some(on),
-            Setting::LineNumbers => self.config.line_numbers = Some(on),
-            Setting::DiffInline => self.config.diff_inline = Some(on),
-            Setting::ExperimentalExtensions => self.set_experimental_extensions(on),
-            Setting::CompactFolders => self.config.compact_folders = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
             Setting::MarkdownCodeLineNumbers => self.config.markdown_code_line_numbers = Some(on),
             Setting::MarkdownPreserveLineBreaks => {
@@ -772,6 +842,19 @@ impl App {
             Setting::HeadingShortcutsTypora => {
                 self.config.markdown_heading_shortcuts_typora = Some(on);
             }
+            Setting::MarkdownCollapsibleHeadings => {
+                self.config.markdown_collapsible_headings = Some(on);
+                self.preview.markdown.folded_headings_rev =
+                    self.preview.markdown.folded_headings_rev.wrapping_add(1);
+                self.preview.markdown.heading_fold_hits.clear();
+                self.preview.markdown.hover_heading_fold = None;
+                self.preview.markdown.hover_heading_row = None;
+                self.request_redraw();
+            }
+            Setting::MarkdownDragHeadingSection => {
+                self.config.markdown_drag_heading_section = Some(on);
+                self.request_redraw();
+            }
             Setting::MarkdownTypewriter => {
                 self.config.markdown_typewriter = Some(on);
                 if self.config.markdown_typewriter_sync_focus == Some(true) {
@@ -823,61 +906,8 @@ impl App {
             Setting::MarkdownTextReplacements => {
                 self.config.markdown_text_replacements = Some(on);
             }
-            Setting::CheckUpdates => {
-                self.config.update_auto_check = Some(on);
-                self.sync_update_settings();
-            }
-            Setting::TerminalModule => self.config.terminal_enabled = Some(on),
-            Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select = Some(on),
-            Setting::TerminalConfirmClose => self.config.terminal_confirm_close = Some(on),
-            Setting::TerminalPrompt => self.config.terminal_prompt = Some(on),
-            Setting::TerminalApplicationPriority => {
-                self.config.terminal_application_priority = Some(on)
-            }
-            Setting::TerminalShellIntegration => self.config.terminal_shell_integration = Some(on),
-            Setting::ImportLocalizeImages => self.config.import_localize_images = Some(on),
-            Setting::ImageEscapeUrl => self.config.markdown_escape_image_url = Some(on),
-            Setting::ImportOpenAfter => self.config.import_open_after = Some(on),
-            Setting::ExportHtmlInlineAssets => self.config.export_html_inline_assets = Some(on),
-            Setting::ExportPdfOutline => self.config.export_pdf_include_outline = Some(on),
-            Setting::ExportPdfHeaderFooter => self.config.export_pdf_header_footer = Some(on),
-            Setting::ExportMarkdownWikilinks => {
-                self.config.export_markdown_wikilinks_to_relative = Some(on);
-            }
-            _ => return,
+            _ => return false,
         }
-        // 由命令切换（如 ⌥Z 自动换行）时只在设置可见时播放开关动画。
-        let visible = self.settings.open && setting.page().is_some();
-        self.settings.switch_slide = self
-            .clock(super::animation::SWITCH_SLIDE)
-            .filter(|_| visible)
-            .map(|clock| (setting, clock));
-        if setting == Setting::WordWrap {
-            self.word_wrap_changed();
-        }
-        if matches!(
-            setting,
-            Setting::LineNumbers
-                | Setting::Outline
-                | Setting::AppMenuButton
-                | Setting::TerminalModule
-        ) {
-            self.relayout();
-        }
-        if setting == Setting::Outline && !on {
-            self.outline_disabled();
-        }
-        if setting == Setting::DiffInline {
-            self.apply_diff_layout();
-        }
-        if setting == Setting::CompactFolders {
-            self.apply_compact_folders();
-        }
-        // 关闭终端模块时辅助进程和里面的 shell 一起结束；开着时等用户按 ⌃` 再启动。
-        if setting == Setting::TerminalModule && !on {
-            self.stop_terminal();
-        }
-        self.save_config();
-        self.request_redraw();
+        true
     }
 }

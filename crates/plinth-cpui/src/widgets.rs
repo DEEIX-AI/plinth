@@ -46,8 +46,8 @@ use plinth_render::{Color, Frame, Rect, Stroke, rounded_outline};
 use crate::node::{Node, custom, custom_measured, hstack, text};
 
 pub use button::{
-    Button, ButtonKind, ButtonSpec, IconButton, action_button, action_button_with, dialog_footer,
-    dialog_header, paint_button,
+    Button, ButtonKind, ButtonSpec, IconButton, action_button, dialog_footer, dialog_header,
+    paint_button,
 };
 pub use filter_pill::FilterPill;
 pub use list_item::ListItem;
@@ -189,6 +189,10 @@ impl Theme {
     }
 
     /// 返回中性交互元件在给定状态下的填充色（`active` 优先于 `hovered`）。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn element_fill(&self, hovered: bool, active: bool) -> Color {
         self.controls
             .secondary
@@ -197,6 +201,10 @@ impl Theme {
     }
 
     /// 返回幽灵 / 透明控件在交互态下的填充色。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn ghost_fill(&self, hovered: bool, active: bool) -> Color {
         self.controls
             .ghost

@@ -4,7 +4,10 @@ use super::*;
 
 impl Cx<'_, '_> {
     /// 排一个 `level` 级标题；一级、二级标题下方加一道横线，并在 `out` 中记下标题的锚点。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(super) fn heading(
         &mut self,
         level: u8,
@@ -19,7 +22,10 @@ impl Cx<'_, '_> {
     }
 
     /// 排实时编辑中的 `level` 级标题（保留纯空格文字段以便推动光标）。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(super) fn heading_live(
         &mut self,
         level: u8,
@@ -33,7 +39,10 @@ impl Cx<'_, '_> {
         self.heading_with_spaces(level, inline, x, y, width, env, true, out)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     fn heading_with_spaces(
         &mut self,
         level: u8,
@@ -73,6 +82,7 @@ impl Cx<'_, '_> {
                 plinth_theme::HeadingAlign::Center => Align::Center,
             },
             prose: false,
+            balance: !keep_spaces,
             keep_spaces,
             first_line_indent: 0.0,
             direction: self.text_direction,
@@ -283,7 +293,10 @@ impl Cx<'_, '_> {
     }
 
     /// 排一段引用：左侧一道竖线，内容缩进；`alert` 不为 `None` 时是提示块，带淡色底纹、彩色竖线与标题。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(super) fn quote(
         &mut self,
         alert: Option<Alert>,
@@ -483,7 +496,10 @@ impl Cx<'_, '_> {
     }
 
     /// 排一个独占一行的公式，水平居中；`source` 是公式在原文中的位置，点击公式时光标移到那里。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(super) fn math_block(
         &mut self,
         tex: &str,
@@ -568,7 +584,10 @@ impl Cx<'_, '_> {
     /// 排一个可折叠的块：标题一行前加展开或收起的箭头，展开时在其下排 `blocks`。
     ///
     /// `id` 标识这个块，`open` 是原文中的初始状态；用户点击标题切换过时取相反的状态。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(super) fn details(
         &mut self,
         id: u64,
@@ -693,6 +712,7 @@ impl Cx<'_, '_> {
             letter_spacing,
             align: Align::None,
             prose: false,
+            balance: false,
             keep_spaces: false,
             first_line_indent: 0.0,
             direction: self.text_direction,
@@ -1673,7 +1693,10 @@ impl LaidBlock {
     }
 
     /// 原子提交一次超大块原位修补的文字、字符数、高度、预编辑标记与空间索引更新。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub(crate) fn commit_patch(
         &mut self,
         old_items: std::ops::Range<usize>,

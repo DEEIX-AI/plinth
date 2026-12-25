@@ -304,7 +304,10 @@ impl Cx<'_, '_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     fn draw_header_controls(
         &mut self,
         header: Rect,
@@ -638,7 +641,10 @@ impl Cx<'_, '_> {
         (y - area.y - 3.0).max(0.0)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     fn draw_scalar_row(
         &mut self,
         row: &[Inline],
@@ -897,7 +903,10 @@ impl Cx<'_, '_> {
         self.property_text_font_inset(FontKind::Ui, text, rect, pad_x, size, color, items);
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     fn property_text_font_inset(
         &mut self,
         font: FontKind,
@@ -967,6 +976,10 @@ pub(super) fn draw_pastel_chip(
 }
 
 /// Borderless native Plinth switch matching `controls::switch`, with optional UI boolean label.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub(super) fn draw_toggle_switch(
     cx: &mut Cx<'_, '_>,
     (x, cy): (f32, f32),

@@ -61,11 +61,13 @@ pub(super) fn export_png(snapshot: &ExportSnapshot) -> Result<(), String> {
             frame,
             &doc,
             &snapshot.palette,
-            PNG_HORIZONTAL_PAD,
-            PNG_VERTICAL_PAD,
-            0.0,
-            logical_h - PNG_VERTICAL_PAD,
-            clip,
+            SliceViewport {
+                left: PNG_HORIZONTAL_PAD,
+                origin_y: PNG_VERTICAL_PAD,
+                y0: 0.0,
+                y1: logical_h - PNG_VERTICAL_PAD,
+                clip,
+            },
         );
     });
 
@@ -127,11 +129,13 @@ pub(super) fn export_pdf(snapshot: &ExportSnapshot) -> Result<(), String> {
                 frame,
                 &doc,
                 &snapshot.palette,
-                margin_logical,
-                margin_logical - band.y_start,
-                band.y_start,
-                band.y_end,
-                content_clip,
+                SliceViewport {
+                    left: margin_logical,
+                    origin_y: margin_logical - band.y_start,
+                    y0: band.y_start,
+                    y1: band.y_end,
+                    clip: content_clip,
+                },
             );
             if options.pdf_header_footer {
                 let label = format!("{} / {}", page_idx + 1, total_pages);
@@ -281,6 +285,8 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
                 .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
             base_embeds_rev: u64::from(snapshot.base_resolver.is_some()),
             source_drawer: None,
+            hidden_blocks: &[],
+            hidden_blocks_rev: 0,
         };
         let (_, need) = Laid::build(
             input,
@@ -358,6 +364,8 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
                 .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
             base_embeds_rev: u64::from(snapshot.base_resolver.is_some()),
             source_drawer: None,
+            hidden_blocks: &[],
+            hidden_blocks_rev: 0,
         };
         let (laid, _) = Laid::build(
             input,
@@ -495,17 +503,22 @@ fn extract_outlines(
     entries
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_slice(
-    frame: &mut Frame<'_>,
-    doc: &OffscreenDoc,
-    p: &Palette,
+struct SliceViewport {
     left: f32,
     origin_y: f32,
-    slice_y0: f32,
-    slice_y1: f32,
+    y0: f32,
+    y1: f32,
     clip: Rect,
-) {
+}
+
+fn draw_slice(frame: &mut Frame<'_>, doc: &OffscreenDoc, p: &Palette, view: SliceViewport) {
+    let SliceViewport {
+        left,
+        origin_y,
+        y0: slice_y0,
+        y1: slice_y1,
+        clip,
+    } = view;
     let scale = frame.scale();
     for (i, (_, block)) in doc.blocks.iter().enumerate() {
         let block_y0 = doc.tops[i];
@@ -550,6 +563,18 @@ fn draw_slice(
                                 *color,
                                 clip,
                             );
+                        } else if let Some(shaped) = span.shaped.as_ref()
+                            && frame.paint_shaped_span(
+                                *size,
+                                (left + x, top + baseline),
+                                &span.advances,
+                                span.lead_shift,
+                                shaped,
+                                *color,
+                                &[],
+                                clip,
+                            )
+                        {
                         } else {
                             frame.text_faux_advances(
                                 *font,

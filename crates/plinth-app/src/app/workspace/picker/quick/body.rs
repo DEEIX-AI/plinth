@@ -464,7 +464,7 @@ impl App {
             let files = pending.files.search_snapshot();
             pending.phase = Phase::Names(reply, previous.unwrap_or_default());
             self.overlays.picker.body_search = Some(pending);
-            self.spawn_then(UserEvent::QuickBodySearched, move || {
+            self.spawn_then(BackgroundJob::QuickBodySearched, move || {
                 let matches = Matches::collect(&request, &files, matcher);
                 let _ = send.send(matches);
             });
@@ -504,12 +504,12 @@ impl App {
                     .is_some_and(|file| SearchGroup::file(file.name) == SearchGroup::Attachments)
         });
         let request = &pending.request;
-        let limit = SearchGroup::Documents.limit(
-            grouped::explicit_file(&request.text),
+        let limit = SearchGroup::Documents.limit(grouped::LimitContext {
+            explicit: grouped::explicit_file(&request.text),
             mixed,
-            false,
-            request.field == SearchField::Body || request.kind.is_some(),
-        );
+            exact_action: false,
+            filtered: request.field == SearchField::Body || request.kind.is_some(),
+        });
         let mut visible: Vec<_> = picker
             .quick
             .iter()
@@ -523,7 +523,7 @@ impl App {
         let (send, response) = mpsc::channel();
         pending.phase = Phase::Reading(response);
         let proxy = self.link.proxy.clone().filter(|_| !pending.keep_rows);
-        self.spawn_then(UserEvent::QuickBodySearched, move || {
+        self.spawn_then(BackgroundJob::QuickBodySearched, move || {
             let mut publish = |rows| {
                 if let Some(proxy) = &proxy
                     && !request.cancelled.load(Ordering::Relaxed)
@@ -534,7 +534,8 @@ impl App {
                         })
                         .is_ok()
                 {
-                    let _ = proxy.send_event(UserEvent::QuickBodySearched);
+                    let _ =
+                        proxy.send_event(UserEvent::Background(BackgroundJob::QuickBodySearched));
                 }
             };
             let preview: Option<&mut dyn FnMut(Vec<Item>)> =

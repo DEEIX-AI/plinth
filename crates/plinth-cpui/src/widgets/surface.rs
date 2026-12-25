@@ -337,7 +337,10 @@ fn badge_colors(theme: &Theme, tone: BadgeTone) -> (Color, Option<Color>, Color)
 }
 
 /// 直接在 `rect` 内绘制胶囊形状的圆角徽标。
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "legacy signature with many parameters; group semantically or convert to a method later"
+)]
 pub fn paint_badge(
     frame: &mut Frame<'_>,
     theme: &Theme,

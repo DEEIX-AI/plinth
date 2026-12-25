@@ -144,6 +144,9 @@ pub(super) fn draw_blocks(
     }
 
     for (i, block_top, block) in laid.iter_blocks().skip(first) {
+        if laid.is_block_hidden(i) {
+            continue;
+        }
         let opacity = if ctx.focus_active {
             if ctx.focused == Some(i) {
                 1.0
@@ -245,10 +248,12 @@ pub(super) fn draw_blocks(
                     laid,
                     i,
                     &shown,
-                    Rect::new(left, top, ctx.key_width, block.height),
-                    area,
-                    range,
-                    ctx.selection_color,
+                    selection::SelectionPaint {
+                        body: Rect::new(left, top, ctx.key_width, block.height),
+                        clip: area,
+                        range,
+                        color: ctx.selection_color,
+                    },
                 );
             }
             let hovered_property = if block_in_damage && i == 0 && ctx.property_hover {
@@ -314,327 +319,33 @@ pub(super) fn draw_blocks(
                 if let Some(g) = guide.as_deref_mut() {
                     g.item(item, left, top, area);
                 }
-                let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
-                match item {
-                    Item::Text {
-                        x,
-                        baseline,
-                        text,
-                        font,
-                        faux,
-                        size,
-                        color,
-                        span,
-                    } => {
-                        if !block_in_damage {
-                            continue;
-                        }
-                        let ty = top + baseline;
-                        let pad_y = size * 1.8 + 4.0;
-                        if ty + pad_y < damage.y || ty - pad_y > damage.bottom() {
-                            continue;
-                        }
-                        let pad_x = size * 1.8 + 4.0;
-                        let tx = left + *x;
-                        if tx - pad_x > damage.right() {
-                            continue;
-                        }
-                        if let Some(span) = span.as_ref() {
-                            let span_w: f32 = span.advances.iter().sum();
-                            if tx + span_w + pad_x < damage.x {
-                                continue;
-                            }
-                        } else if tx + (text.len() as f32) * size * 2.5 + pad_x < damage.x {
-                            continue;
-                        }
-                        if yaml_editor.is_some_and(|(y, h)| (y..y + h).contains(baseline)) {
-                            continue;
-                        }
-                        let fade_alpha = fading.contains(&k).then_some(fade);
-                        draw_text_item(
-                            frame,
-                            ctx,
-                            i,
-                            (
-                                *x,
-                                *baseline,
-                                text,
-                                *font,
-                                *faux,
-                                *size,
-                                *color,
-                                span.as_ref(),
-                            ),
-                            (left, top),
-                            area,
-                            row_selection.is_some(),
-                            fade_alpha,
-                        );
-                    }
-                    Item::Fill {
-                        rect,
-                        color,
-                        radius,
-                    } => {
-                        let r = at(rect);
-                        if block_in_damage && frame.intersects_damage(r) {
-                            frame.rect_clipped(r, *color, *radius, area);
-                        }
-                    }
-                    Item::Corners { rect, color, radii } => {
-                        let r = at(rect);
-                        if block_in_damage && frame.intersects_damage(r) {
-                            frame.rect_corners(r, *color, *radii, area);
-                        }
-                    }
-                    Item::RemoteImage { rect, state, alt } => {
-                        let r = at(rect);
-                        let visible = r.intersect(area);
-                        if visible.w > 0. && visible.h > 0. {
-                            hits.markdown_remote_images.push((visible, state.clone()));
-                            if block_in_damage && frame.intersects_damage(visible) {
-                                super::remote_image::draw(
-                                    frame,
-                                    p,
-                                    r,
-                                    visible,
-                                    state,
-                                    alt,
-                                    visible.contains(mouse.0, mouse.1),
-                                );
-                            }
-                        }
-                    }
-                    Item::Image {
-                        rect,
-                        path,
-                        at: spot,
-                        source_len,
-                    } => {
-                        let r = at(rect);
-                        let image = ImageAt {
-                            version: hits.markdown_version,
-                            rect: r,
-                            block: i,
-                            item: k,
-                            source: spot.map(|(_, source)| source),
-                            editable: spot.is_some() && ctx.live,
-                        };
-                        hits.markdown_images.push(image);
-                        let paint = block_in_damage && frame.intersects_damage(r);
-                        let (ready, missing) = draw_cached_image(frame, md, path, r, area, paint);
-                        if let Some(target) = missing {
-                            wanted.push((path.clone(), target));
-                        }
-                        if !ready && paint && r.w >= 2.0 && r.h >= 2.0 {
-                            let placeholder = p
-                                .text_muted
-                                .mix(p.editor_bg, if p.dark { 0.08 } else { 0.045 });
-                            frame.rect_clipped(
-                                r,
-                                placeholder,
-                                6.0_f32.min(r.w * 0.5).min(r.h * 0.5),
-                                area,
-                            );
-                        }
-                        if paint
-                            && let Some((_, source)) = spot
-                            && let Some((from, to)) = ctx.live_selection
-                            && from <= block_start + *source as usize
-                            && block_start + *source as usize + *source_len as usize <= to
-                        {
-                            let tint = p.accent.mix(ctx.selection_color, 0.55);
-                            frame.rect_clipped(r, tint.alpha(0.35), 0.0, area);
-                            let outline = crate::icons::rounded_outline(r.x, r.y, r.w, r.h, 2.0);
-                            frame.stroke(&outline, 1.5, tint, area);
-                        }
-                        images.push(path.clone());
-                        // 本地图片可从右键菜单在新标签中打开。
-                        if md.images.is_local(path) {
-                            hits.markdown_pictures.push((r, path.clone()));
-                        }
-                    }
-                    Item::Control { rect, handle } => {
-                        let r = at(rect).intersect(area);
-                        if r.w <= 0.0 || r.h <= 0.0 {
-                            continue;
-                        }
-                        if matches!(handle, PropertyControl::Row(_, RowAction::Highlight)) {
-                            hits.markdown_property_rows.push(r);
-                            if block_in_damage && frame.intersects_damage(r) {
-                                draw_control_item(
-                                    frame,
-                                    p,
-                                    r,
-                                    handle,
-                                    ctx.property_hover,
-                                    hovered_property,
-                                    ctx.active_property,
-                                    mouse,
-                                    area,
-                                    hits,
-                                );
-                            }
-                        } else if block_in_damage && frame.intersects_damage(r) {
-                            draw_control_item(
-                                frame,
-                                p,
-                                r,
-                                handle,
-                                ctx.property_hover,
-                                hovered_property,
-                                ctx.active_property,
-                                mouse,
-                                area,
-                                hits,
-                            );
-                        } else {
-                            hits.push_control(r, ControlHandle::Property(handle.clone()));
-                        }
-                    }
-                    Item::Link {
-                        rect,
-                        url,
-                        underline,
-                    } => {
-                        let r = at(rect).intersect(area);
-                        if r.w > 0.0 && r.h > 0.0 {
-                            if block_in_damage
-                                && frame.intersects_damage(r)
-                                && let Some((line, color)) = underline
-                                && r.contains(mouse.0, mouse.1)
-                            {
-                                frame.rect_clipped(at(line), *color, 0.0, area);
-                            }
-                            if let Some(rel) = url.strip_prefix(CALLOUT)
-                                && let Ok(rel) = rel.parse::<usize>()
-                            {
-                                if block_in_damage
-                                    && frame.intersects_damage(r)
-                                    && ctx.live
-                                    && r.contains(mouse.0, mouse.1)
-                                {
-                                    frame.rect_clipped(r, p.hover_fill(), 5.0, area);
-                                }
-                                let start = laid.block_range(i).map_or(0, |br| br.start);
-                                let abs = start.saturating_add(rel);
-                                hits.push_control(
-                                    r,
-                                    ControlHandle::CalloutKindBadge(ByteOffset::range(abs..abs)),
-                                );
-                                continue;
-                            }
-                            let idx = hits.markdown_links.len();
-                            hits.markdown_links.push((r, url.to_string()));
-                            if is_toc_block() && url.starts_with('#') {
-                                hits.markdown_direct_links.push(idx);
-                            }
-                        }
-                    }
-                    Item::Check {
-                        rect,
-                        checked,
-                        source,
-                    } => {
-                        let r = at(rect);
-                        if block_in_damage && frame.intersects_damage(r) {
-                            draw_check(frame, p, r, *checked, area);
-                        }
-                        // 可点击范围比框向外扩展一圈，较小的框也易于点中。
-                        let hit = r.inset(-3.0, -3.0).intersect(area);
-                        if hit.w > 0.0 && hit.h > 0.0 {
-                            let start = laid.block_range(i).map_or(0, |r| r.start);
-                            let at = start.saturating_add(*source as usize);
-                            hits.markdown_links.push((hit, format!("{TASK}{at}")));
-                        }
-                    }
-                    Item::Path {
-                        rect,
-                        strokes,
-                        width,
-                        color,
-                        ..
-                    } => {
-                        let pad = *width + 2.0;
-                        if !block_in_damage || !frame.intersects_damage(at(rect).inset(-pad, -pad))
-                        {
-                            continue;
-                        }
-                        let moved: Vec<Stroke> = strokes
-                            .iter()
-                            .map(|&s| plinth_typeset::shift(s, left, top))
-                            .collect();
-                        frame.stroke(&moved, *width, *color, area);
-                    }
-                    Item::Polygon {
-                        rect,
-                        points,
-                        color,
-                        ..
-                    } => {
-                        if !block_in_damage || !frame.intersects_damage(at(rect).inset(-2.0, -2.0))
-                        {
-                            continue;
-                        }
-                        let moved: Vec<(f32, f32)> =
-                            points.iter().map(|&(x, y)| (x + left, y + top)).collect();
-                        frame.polygon(&moved, *color, area);
-                    }
-                    Item::Table {
-                        rect,
-                        aligns,
-                        cols,
-                        rows,
-                        ..
-                    } => {
-                        let r = at(rect);
-                        let visible = r.intersect(area);
-                        if visible.w > 0.0 && visible.h > 0.0 {
-                            let range = laid.block_range(i).cloned().unwrap_or(0..0);
-                            hits.markdown_tables.push(crate::app::hits::TableHit {
-                                block: i,
-                                range,
-                                rect: r,
-                                visible,
-                                cols: cols.clone(),
-                                rows: rows.clone(),
-                                aligns: aligns.clone(),
-                            });
-                        }
-                    }
-                    Item::Spot { .. } => {}
-                    Item::Code {
-                        rect,
-                        text,
-                        lang,
-                        fence,
-                        diagram,
-                        editing,
-                        label_width,
-                        slot_cy,
-                    } => {
-                        let r = at(rect);
-                        let paint = block_in_damage && frame.intersects_damage(r);
-                        draw_code_item(
-                            frame,
-                            ctx,
-                            i,
-                            (
-                                r,
-                                text,
-                                lang,
-                                *fence,
-                                *diagram,
-                                *editing,
-                                *label_width,
-                                *slot_cy,
-                            ),
-                            area,
-                            paint,
-                            hits,
-                        );
-                    }
-                }
+                let mut draw_out = BlockItemOut {
+                    hits,
+                    wanted: &mut wanted,
+                    images: &mut images,
+                };
+                draw_block_item(
+                    frame,
+                    ctx,
+                    item,
+                    &BlockItemState {
+                        block_idx: i,
+                        item_idx: k,
+                        block_start,
+                        left,
+                        top,
+                        area,
+                        damage,
+                        block_in_damage,
+                        fading,
+                        fade,
+                        yaml_editor,
+                        has_row_selection: row_selection.is_some(),
+                        hovered_property,
+                        is_toc_block: is_toc_block(),
+                    },
+                    &mut draw_out,
+                );
             }
             if block_in_damage && let Some(tp) = table_plan {
                 let table_k = items
@@ -649,7 +360,16 @@ pub(super) fn draw_blocks(
                     frame, p, tp, table_left, top, table_clip,
                 );
                 super::table_drag::draw_gliding_row_or_col(
-                    frame, p, md, tp, items, table_left, top, glide_clip,
+                    frame,
+                    p,
+                    md,
+                    tp,
+                    items,
+                    super::table_drag::TableGlideBounds {
+                        table_left,
+                        block_top: top,
+                        clip: glide_clip,
+                    },
                 );
             }
         });
@@ -678,17 +398,409 @@ pub(super) fn draw_blocks(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct BlockItemState<'a> {
+    block_idx: usize,
+    item_idx: usize,
+    block_start: usize,
+    left: f32,
+    top: f32,
+    area: Rect,
+    damage: Rect,
+    block_in_damage: bool,
+    fading: &'a [usize],
+    fade: f32,
+    yaml_editor: Option<(f32, f32)>,
+    has_row_selection: bool,
+    hovered_property: Option<usize>,
+    is_toc_block: bool,
+}
+
+struct BlockItemOut<'a> {
+    hits: &'a mut Hits,
+    wanted: &'a mut Vec<WantedImage>,
+    images: &'a mut Vec<PathBuf>,
+}
+
+fn draw_block_item(
+    frame: &mut Frame<'_>,
+    ctx: &BlockDrawCtx<'_>,
+    item: &Item,
+    st: &BlockItemState<'_>,
+    out: &mut BlockItemOut<'_>,
+) {
+    let p = ctx.palette;
+    let laid = ctx.laid;
+    let mouse = ctx.mouse;
+    let (left, top, area) = (st.left, st.top, st.area);
+    let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
+    match item {
+        Item::Text {
+            x,
+            baseline,
+            text,
+            font,
+            faux,
+            size,
+            color,
+            span,
+        } => {
+            if !st.block_in_damage {
+                return;
+            }
+            let ty = top + baseline;
+            let pad_y = size * 1.8 + 4.0;
+            if ty + pad_y < st.damage.y || ty - pad_y > st.damage.bottom() {
+                return;
+            }
+            let pad_x = size * 1.8 + 4.0;
+            let tx = left + *x;
+            if tx - pad_x > st.damage.right() {
+                return;
+            }
+            if let Some(span) = span.as_ref() {
+                let span_w: f32 = span.advances.iter().sum();
+                if tx + span_w + pad_x < st.damage.x {
+                    return;
+                }
+            } else if tx + (text.len() as f32) * size * 2.5 + pad_x < st.damage.x {
+                return;
+            }
+            if st
+                .yaml_editor
+                .is_some_and(|(y, h)| (y..y + h).contains(baseline))
+            {
+                return;
+            }
+            let fade_alpha = st.fading.contains(&st.item_idx).then_some(st.fade);
+            draw_text_item(
+                frame,
+                ctx,
+                st.block_idx,
+                (
+                    *x,
+                    *baseline,
+                    text,
+                    *font,
+                    *faux,
+                    *size,
+                    *color,
+                    span.as_ref(),
+                ),
+                TextItemPaint {
+                    origin: (left, top),
+                    area,
+                    has_row_selection: st.has_row_selection,
+                    fade_alpha,
+                },
+            );
+        }
+        Item::Fill {
+            rect,
+            color,
+            radius,
+        } => {
+            let r = at(rect);
+            if st.block_in_damage && frame.intersects_damage(r) {
+                frame.rect_clipped(r, *color, *radius, area);
+            }
+        }
+        Item::Corners { rect, color, radii } => {
+            let r = at(rect);
+            if st.block_in_damage && frame.intersects_damage(r) {
+                frame.rect_corners(r, *color, *radii, area);
+            }
+        }
+        Item::RemoteImage { rect, state, alt } => {
+            let r = at(rect);
+            let visible = r.intersect(area);
+            if visible.w > 0. && visible.h > 0. {
+                out.hits
+                    .markdown_remote_images
+                    .push((visible, state.clone()));
+                if st.block_in_damage && frame.intersects_damage(visible) {
+                    super::remote_image::draw(
+                        frame,
+                        p,
+                        r,
+                        visible,
+                        state,
+                        alt,
+                        visible.contains(mouse.0, mouse.1),
+                    );
+                }
+            }
+        }
+        Item::Image { .. } => draw_block_image_item(frame, ctx, item, st, out),
+        Item::Control { rect, handle } => {
+            let r = at(rect).intersect(area);
+            if r.w <= 0.0 || r.h <= 0.0 {
+                return;
+            }
+            let paint_hit = st.block_in_damage && frame.intersects_damage(r);
+            if matches!(handle, PropertyControl::Row(_, RowAction::Highlight)) {
+                out.hits.markdown_property_rows.push(r);
+                if paint_hit {
+                    draw_control_item(
+                        frame,
+                        p,
+                        r,
+                        handle,
+                        ControlPaint {
+                            area,
+                            property_hover: ctx.property_hover,
+                            hovered_property: st.hovered_property,
+                            active_property: ctx.active_property,
+                            mouse,
+                        },
+                        out.hits,
+                    );
+                }
+            } else if paint_hit {
+                draw_control_item(
+                    frame,
+                    p,
+                    r,
+                    handle,
+                    ControlPaint {
+                        area,
+                        property_hover: ctx.property_hover,
+                        hovered_property: st.hovered_property,
+                        active_property: ctx.active_property,
+                        mouse,
+                    },
+                    out.hits,
+                );
+            } else {
+                out.hits
+                    .push_control(r, ControlHandle::Property(handle.clone()));
+            }
+        }
+        Item::Link {
+            rect,
+            url,
+            underline,
+        } => {
+            let r = at(rect).intersect(area);
+            if r.w <= 0.0 || r.h <= 0.0 {
+                return;
+            }
+            if st.block_in_damage
+                && frame.intersects_damage(r)
+                && let Some((line, color)) = underline
+                && r.contains(mouse.0, mouse.1)
+            {
+                frame.rect_clipped(at(line), *color, 0.0, area);
+            }
+            if let Some(rel) = url.strip_prefix(CALLOUT)
+                && let Ok(rel) = rel.parse::<usize>()
+            {
+                if st.block_in_damage
+                    && frame.intersects_damage(r)
+                    && ctx.live
+                    && r.contains(mouse.0, mouse.1)
+                {
+                    frame.rect_clipped(r, p.hover_fill(), 5.0, area);
+                }
+                let start = laid.block_range(st.block_idx).map_or(0, |br| br.start);
+                let abs = start.saturating_add(rel);
+                out.hits.push_control(
+                    r,
+                    ControlHandle::CalloutKindBadge(ByteOffset::range(abs..abs)),
+                );
+                return;
+            }
+            let idx = out.hits.markdown_links.len();
+            out.hits.markdown_links.push((r, url.to_string()));
+            if st.is_toc_block && url.starts_with('#') {
+                out.hits.markdown_direct_links.push(idx);
+            }
+        }
+        Item::Check {
+            rect,
+            checked,
+            source,
+        } => {
+            let r = at(rect);
+            if st.block_in_damage && frame.intersects_damage(r) {
+                draw_check(frame, p, r, *checked, area);
+            }
+            let hit = r.inset(-3.0, -3.0).intersect(area);
+            if hit.w > 0.0 && hit.h > 0.0 {
+                let start = laid.block_range(st.block_idx).map_or(0, |r| r.start);
+                let offset = start.saturating_add(*source as usize);
+                out.hits
+                    .markdown_links
+                    .push((hit, format!("{TASK}{offset}")));
+            }
+        }
+        Item::Path {
+            rect,
+            strokes,
+            width,
+            color,
+            ..
+        } => {
+            let pad = *width + 2.0;
+            if !st.block_in_damage || !frame.intersects_damage(at(rect).inset(-pad, -pad)) {
+                return;
+            }
+            let moved: Vec<Stroke> = strokes
+                .iter()
+                .map(|&s| plinth_typeset::shift(s, left, top))
+                .collect();
+            frame.stroke(&moved, *width, *color, area);
+        }
+        Item::Polygon {
+            rect,
+            points,
+            color,
+            ..
+        } => {
+            if !st.block_in_damage || !frame.intersects_damage(at(rect).inset(-2.0, -2.0)) {
+                return;
+            }
+            let moved: Vec<(f32, f32)> = points.iter().map(|&(x, y)| (x + left, y + top)).collect();
+            frame.polygon(&moved, *color, area);
+        }
+        Item::Table {
+            rect,
+            aligns,
+            cols,
+            rows,
+            ..
+        } => {
+            let r = at(rect);
+            let visible = r.intersect(area);
+            if visible.w > 0.0 && visible.h > 0.0 {
+                let range = laid.block_range(st.block_idx).cloned().unwrap_or(0..0);
+                out.hits.markdown_tables.push(crate::app::hits::TableHit {
+                    block: st.block_idx,
+                    range,
+                    rect: r,
+                    visible,
+                    cols: cols.clone(),
+                    rows: rows.clone(),
+                    aligns: aligns.clone(),
+                });
+            }
+        }
+        Item::Spot { .. } => {}
+        Item::Code {
+            rect,
+            text,
+            lang,
+            fence,
+            diagram,
+            editing,
+            label_width,
+            slot_cy,
+        } => {
+            let r = at(rect);
+            let paint = st.block_in_damage && frame.intersects_damage(r);
+            draw_code_item(
+                frame,
+                ctx,
+                st.block_idx,
+                (
+                    r,
+                    text,
+                    lang,
+                    *fence,
+                    *diagram,
+                    *editing,
+                    *label_width,
+                    *slot_cy,
+                ),
+                area,
+                paint,
+                out.hits,
+            );
+        }
+    }
+}
+
+fn draw_block_image_item(
+    frame: &mut Frame<'_>,
+    ctx: &BlockDrawCtx<'_>,
+    item: &Item,
+    st: &BlockItemState<'_>,
+    out: &mut BlockItemOut<'_>,
+) {
+    let Item::Image {
+        rect,
+        path,
+        at: spot,
+        source_len,
+    } = item
+    else {
+        return;
+    };
+    let p = ctx.palette;
+    let md = ctx.md;
+    let r = Rect::new(st.left + rect.x, st.top + rect.y, rect.w, rect.h);
+    let image = ImageAt {
+        version: out.hits.markdown_version,
+        rect: r,
+        block: st.block_idx,
+        item: st.item_idx,
+        source: spot.map(|(_, source)| source),
+        editable: spot.is_some() && ctx.live,
+    };
+    out.hits.markdown_images.push(image);
+    let paint = st.block_in_damage && frame.intersects_damage(r);
+    let (ready, missing) = draw_cached_image(frame, md, path, r, st.area, paint);
+    if let Some(target) = missing {
+        out.wanted.push((path.clone(), target));
+    }
+    if !ready && paint && r.w >= 2.0 && r.h >= 2.0 {
+        let placeholder = p
+            .text_muted
+            .mix(p.editor_bg, if p.dark { 0.08 } else { 0.045 });
+        frame.rect_clipped(
+            r,
+            placeholder,
+            6.0_f32.min(r.w * 0.5).min(r.h * 0.5),
+            st.area,
+        );
+    }
+    if paint
+        && let Some((_, source)) = spot
+        && let Some((from, to)) = ctx.live_selection
+        && from <= st.block_start + *source as usize
+        && st.block_start + *source as usize + *source_len as usize <= to
+    {
+        let tint = p.accent.mix(ctx.selection_color, 0.55);
+        frame.rect_clipped(r, tint.alpha(0.35), 0.0, st.area);
+        let outline = crate::icons::rounded_outline(r.x, r.y, r.w, r.h, 2.0);
+        frame.stroke(&outline, 1.5, tint, st.area);
+    }
+    out.images.push(path.clone());
+    // 本地图片可从右键菜单在新标签中打开。
+    if md.images.is_local(path) {
+        out.hits.markdown_pictures.push((r, path.clone()));
+    }
+}
+
+struct TextItemPaint {
+    origin: (f32, f32),
+    area: Rect,
+    has_row_selection: bool,
+    fade_alpha: Option<f32>,
+}
+
 fn draw_text_item(
     frame: &mut Frame<'_>,
     ctx: &BlockDrawCtx<'_>,
     block_idx: usize,
     item: (f32, f32, &str, FontKind, Faux, f32, Color, Option<&Span>),
-    (left, top): (f32, f32),
-    area: Rect,
-    has_row_selection: bool,
-    fade_alpha: Option<f32>,
+    paint: TextItemPaint,
 ) {
+    let TextItemPaint {
+        origin: (left, top),
+        area,
+        has_row_selection,
+        fade_alpha,
+    } = paint;
     let (x, baseline, text, font, faux, size, color, span) = item;
     let p = ctx.palette;
     let laid = ctx.laid;
@@ -823,6 +935,18 @@ fn draw_text_item(
                     area,
                 );
             }
+        } else if let Some(shaped) = span.shaped.as_ref()
+            && frame.paint_shaped_span(
+                size,
+                (left + x, top + baseline),
+                &span.advances,
+                span.lead_shift,
+                shaped,
+                draw_color,
+                &dimmed_ranges,
+                area,
+            )
+        {
         } else if dimmed_ranges.is_empty() {
             frame.text_faux_advances(
                 font,
@@ -864,19 +988,30 @@ fn draw_text_item(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct ControlPaint {
+    area: Rect,
+    property_hover: bool,
+    hovered_property: Option<usize>,
+    active_property: Option<usize>,
+    mouse: (f32, f32),
+}
+
 fn draw_control_item(
     frame: &mut Frame<'_>,
     p: &Palette,
     r: Rect,
     handle: &PropertyControl,
-    property_hover: bool,
-    hovered_property: Option<usize>,
-    active_property: Option<usize>,
-    mouse: (f32, f32),
-    area: Rect,
+    paint: ControlPaint,
     hits: &mut Hits,
 ) {
+    let ControlPaint {
+        area,
+        property_hover,
+        hovered_property,
+        active_property,
+        mouse,
+    } = paint;
     let hovered = property_hover && r.contains(mouse.0, mouse.1);
     match handle {
         PropertyControl::Row(index, RowAction::Highlight) => {

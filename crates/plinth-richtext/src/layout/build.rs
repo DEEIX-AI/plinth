@@ -71,7 +71,10 @@ impl Laid {
     ///
     /// 返回排好的 [`Laid`] 以及排版期间遇到、尚未读取的图片列表（本地路径与原地址）。
     /// 光标所在的叶子块（`live`）结合当前原文即时排版，不能当作普通块在不同光标位置复用。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "legacy signature with many parameters; group semantically or convert to a method later"
+    )]
     pub fn build(
         input: LayoutInput<'_>,
         frame: &mut Frame<'_>,
@@ -92,6 +95,10 @@ impl Laid {
         let decorations = input.decorations;
         let table_widths = input.table_widths;
         let table_widths_rev = input.table_widths_rev;
+        let hidden_blocks = input.hidden_blocks;
+        let hidden_blocks_rev = input.hidden_blocks_rev;
+        let any_hidden = hidden_blocks.iter().any(|&h| h);
+        let empty_hidden = any_hidden.then(|| Arc::new(LaidBlock::default()));
         let source_drawer = input.source_drawer.clone();
         let continuations = Continuations::collect(parsed, rope.filter(|_| checked), paragraphs);
         let on_gap = checked
@@ -233,6 +240,14 @@ impl Laid {
                 starts.push(chars);
                 tops.push(0.0);
                 blocks.push((0, Arc::new(LaidBlock::default())));
+                continue;
+            }
+            if hidden_blocks.get(i).copied().unwrap_or(false)
+                && let Some(empty) = &empty_hidden
+            {
+                starts.push(chars);
+                tops.push(y);
+                blocks.push((0, Arc::clone(empty)));
                 continue;
             }
             let custom_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
@@ -515,6 +530,12 @@ impl Laid {
             widgets: WidgetSlots::new(widgets, widget_buckets.hash()),
             table_widths_rev,
             has_open_drawer,
+            hidden: if any_hidden {
+                hidden_blocks.to_vec()
+            } else {
+                Vec::new()
+            },
+            hidden_blocks_rev,
         };
         (laid, wanted)
     }

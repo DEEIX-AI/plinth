@@ -29,16 +29,7 @@ impl App {
                 .continuation
                 .take_if(|pending| pending.dirty.first().is_some_and(|entry| entry.id == id)),
             #[cfg(not(target_arch = "wasm32"))]
-            Pick::InstallTheme
-            | Pick::PluginPackage { .. }
-            | Pick::ImportFonts
-            | Pick::AddSyncFolder
-            | Pick::DefaultFileLocation
-            | Pick::ImageFolder(_)
-            | Pick::Export(..)
-            | Pick::ExportPath(..)
-            | Pick::Import(..)
-            | Pick::MoveTo(_) => None,
+            Pick::Desktop(_) => None,
             Pick::Open
             | Pick::OpenFolder
             | Pick::AddFolder
@@ -50,7 +41,7 @@ impl App {
             matches!(kind, Pick::SaveAs(id) if self.disk.save_all_drafts.front() == Some(&id));
         let Some(path) = path else {
             #[cfg(not(target_arch = "wasm32"))]
-            if let Pick::ImageFolder(id) = kind {
+            if let Pick::Desktop(DesktopPick::ImageFolder(id)) = kind {
                 self.finish_image_picker(id, None);
             }
             if batch_draft {
@@ -66,17 +57,7 @@ impl App {
             }
             Pick::OpenFolder => self.open_path(&path),
             #[cfg(not(target_arch = "wasm32"))]
-            Pick::InstallTheme => self.install_theme_file(&path),
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::PluginPackage { target, .. } => self.prepare_local_plugin(target, path),
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::ImportFonts => self.font_import(path),
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::AddSyncFolder => self.add_sync_folder(&path),
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::DefaultFileLocation => self.set_default_file_location(Some(path)),
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::ImageFolder(id) => self.finish_image_picker(id, Some(path)),
+            Pick::Desktop(desktop) => self.on_picked_desktop(desktop, path),
             Pick::AddFolder => self.add_folder(&path),
             Pick::InsertImage(id) | Pick::AttachFile(id) => {
                 if self.editor.active().is_none_or(|d| d.id != id) {
@@ -118,24 +99,32 @@ impl App {
                     }
                 }
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::Export(format, id) => {
-                self.finish_export(format, id, path);
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::ExportPath(format, source_path) => {
-                self.finish_export_path(format, source_path, path);
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::Import(format) => {
-                self.finish_import(format, path);
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::MoveTo(paths) => {
-                self.move_paths_to_dir(paths, path);
-            }
         }
 
         self.request_redraw();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn on_picked_desktop(&mut self, kind: DesktopPick, path: PathBuf) {
+        match kind {
+            DesktopPick::InstallTheme => self.install_theme_file(&path),
+            DesktopPick::PluginPackage { target, .. } => self.prepare_local_plugin(target, path),
+            DesktopPick::ImportFonts => self.font_import(path),
+            DesktopPick::AddSyncFolder => self.add_sync_folder(&path),
+            DesktopPick::DefaultFileLocation => self.set_default_file_location(Some(path)),
+            DesktopPick::ImageFolder(id) => self.finish_image_picker(id, Some(path)),
+            DesktopPick::Export(format, id) => {
+                self.finish_export(format, id, path);
+            }
+            DesktopPick::ExportPath(format, source_path) => {
+                self.finish_export_path(format, source_path, path);
+            }
+            DesktopPick::Import(format) => {
+                self.finish_import(format, path);
+            }
+            DesktopPick::MoveTo(paths) => {
+                self.move_paths_to_dir(paths, path);
+            }
+        }
     }
 }

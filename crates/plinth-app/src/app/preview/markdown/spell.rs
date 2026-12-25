@@ -9,6 +9,7 @@ use plinth_richtext::spell;
 use ropey::Rope;
 
 use super::*;
+use crate::app::BackgroundJob;
 
 /// 右键点击带有拼写波浪线标注的单词时收集的上下文，供菜单展示建议词与「添加到词典」。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,7 +124,7 @@ impl App {
         let (tx, rx) = mpsc::channel();
         self.preview.markdown.spell_rx = Some(rx);
 
-        self.spawn_then(UserEvent::SpellScanned, move || {
+        self.spawn_then(BackgroundJob::SpellScanned, move || {
             let source = rope.to_string();
             let mut candidates = Vec::new();
             for (range, word) in spell::extract_prose_words(&source) {

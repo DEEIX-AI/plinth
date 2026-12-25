@@ -197,6 +197,11 @@ impl App {
                     area_x + 32.0
                 }
             }
+            OutlineDisplay::EdgeOnly | OutlineDisplay::Popover
+                if self.layout.outline_rail.w > 0.0 =>
+            {
+                self.layout.outline_rail.right() + 2.0
+            }
             OutlineDisplay::Ticks
             | OutlineDisplay::Popover
             | OutlineDisplay::EdgeOnly
@@ -643,7 +648,7 @@ impl App {
             let mut items = symbols::symbols(&rope, language);
             items.retain(|s| s.kind == SymbolKind::Heading);
             let _ = sender.send((id, revision, items));
-            let _ = proxy.send_event(UserEvent::Outline);
+            let _ = proxy.send_event(BackgroundJob::Outline.into());
         });
         self.panels.outline.pending = Some(receiver);
     }

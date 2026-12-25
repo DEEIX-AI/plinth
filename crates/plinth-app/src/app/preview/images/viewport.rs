@@ -12,6 +12,7 @@ use plinth_preview::image::{Picture, Source};
 use plinth_preview::svg;
 use plinth_render::{Rect, Renderer};
 
+use crate::app::PreviewDrag;
 use crate::app::animation::{Clock, PDF_MOTION};
 use crate::app::preview::pdf::PINCH_STEP;
 use crate::app::{App, Drag, Focus};
@@ -243,7 +244,10 @@ impl App {
             doc,
             ..PictureView::default()
         };
-        if matches!(self.pointer.drag, Drag::Picture { .. }) {
+        if matches!(
+            self.pointer.drag,
+            Drag::Preview(PreviewDrag::Picture { .. })
+        ) {
             self.pointer.drag = Drag::None;
             self.update_cursor_icon();
         }
@@ -329,7 +333,7 @@ impl App {
         if self.click_count(x, y) == 2 {
             self.zoom_picture(None, None);
         } else if self.picture_pannable() {
-            self.pointer.drag = Drag::Picture { at: (x, y) };
+            self.pointer.drag = Drag::Preview(PreviewDrag::Picture { at: (x, y) });
             self.update_cursor_icon();
         }
     }
@@ -338,6 +342,6 @@ impl App {
     /// 内容的边缘后不再移动。
     pub(in crate::app) fn drag_picture(&mut self, x: f32, y: f32, at: (f32, f32)) {
         self.scroll_picture_by(x - at.0, y - at.1);
-        self.pointer.drag = Drag::Picture { at: (x, y) };
+        self.pointer.drag = Drag::Preview(PreviewDrag::Picture { at: (x, y) });
     }
 }

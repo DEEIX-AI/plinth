@@ -139,7 +139,7 @@ fn m6_1_zwj_emoji_grapheme_boundaries_never_split_across_movement_and_editing() 
     assert!(!r_bs.to_string().starts_with("甲\u{200D}"));
 
     let del_tx = plinth_core::edit::delete_forward(&rope, Selection::point(1), false).unwrap();
-    let mut r_del = rope.clone();
+    let mut r_del = rope;
     del_tx.apply(&mut r_del);
     assert_eq!(r_del.to_string(), "甲乙👩‍💻🇨🇳👍🏽\n");
 }

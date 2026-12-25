@@ -4,11 +4,14 @@ use std::ops::Range;
 
 use plinth_core::{Change, EditKind, Selection, Transaction};
 use plinth_editor::DocumentId;
-use plinth_preview::markdown::blocks::{self, BlockUnit, BlockUnitKind, DropTarget, ListMarker};
+use plinth_preview::markdown::blocks::{
+    self, BlockUnit, BlockUnitKind, DropTarget, HeadingSection, ListMarker,
+};
 use plinth_render::Rect;
 use plinth_richtext::EditPlan;
 use web_time::{Duration, Instant};
 
+use crate::app::MarkdownDrag;
 use crate::app::{App, Drag, Focus};
 
 const DRAG_THRESHOLD: f32 = 4.0;
@@ -62,6 +65,9 @@ pub(crate) struct BlockDrag {
     pub(crate) dragging: bool,
     pub(crate) drop: Option<DropSlot>,
     pub(crate) clicked_unit: BlockUnit,
+    pub(crate) heading_section: Option<HeadingSection>,
+    pub(crate) section_mode: bool,
+    pub(crate) locked_section_mode: bool,
 }
 
 /// 在正文左右空白边缘拖拽框选多块时的状态。
@@ -198,7 +204,7 @@ impl App {
             || self.layout.outline_rail.contains(x, y)
             || self.overlays.context_menu.is_some()
             || self.overlays.picker.open
-            || self.hits.suggest_card.is_some_and(|c| c.contains(x, y))
+            || self.hits.suggest_card().is_some_and(|c| c.contains(x, y))
         {
             let changed = self.preview.markdown.blocks.hover_unit.take().is_some()
                 || self.preview.markdown.blocks.hover_on_handle;
@@ -260,7 +266,45 @@ impl App {
         None
     }
 
-    /// 左键按下块手柄：进入 `Drag::BlockHandle` 准备状态（短按选中，拖过 4px 重排）。
+    /// Whether whole-section heading dragging is currently active (`config ^ Alt/Option`).
+    pub(crate) fn drag_heading_section_active(&self) -> bool {
+        (self.config.markdown_drag_heading_section != Some(false))
+            ^ self.pointer.modifiers.alt_key()
+    }
+
+    /// Re-evaluate heading section drag mode and hover section guide when `Alt`/`Option` changes.
+    pub(in crate::app) fn sync_block_drag_modifiers(&mut self) {
+        if let Some(mut drag) = self.preview.markdown.blocks.drag.take() {
+            if let Some(sec) = drag.heading_section.clone()
+                && !drag.locked_section_mode
+            {
+                let next_mode = self.drag_heading_section_active();
+                if next_mode != drag.section_mode {
+                    drag.section_mode = next_mode;
+                    drag.ranges = if next_mode {
+                        vec![sec.range]
+                    } else {
+                        vec![drag.clicked_unit.range.clone()]
+                    };
+                    self.preview.markdown.blocks.fx.reset_for_mode_switch();
+                    if drag.dragging {
+                        let (x, y) = drag.current;
+                        drag.drop = self.compute_drop_slot(&drag, x, y);
+                    }
+                    self.preview.markdown.blocks.drag = Some(drag);
+                    self.request_redraw();
+                    return;
+                }
+            }
+            self.preview.markdown.blocks.drag = Some(drag);
+            return;
+        }
+        if self.preview.markdown.blocks.hover_on_handle {
+            self.request_redraw();
+        }
+    }
+
+    /// 左键按下块手柄：进入 `Drag::Markdown(MarkdownDrag::BlockHandle)` 准备状态（短按选中，拖过 4px 重排）。
     pub(in crate::app) fn start_block_handle_press(
         &mut self,
         hit_idx: usize,
@@ -276,12 +320,46 @@ impl App {
             return false;
         };
         let (doc_id, rev) = (doc.id, doc.revision);
-        let ranges = if let Some(sel) = self.active_block_selection()
-            && sel.contains(&hit.unit.range)
+        let sec = matches!(hit.unit.kind, BlockUnitKind::TopBlock)
+            .then(|| {
+                let parsed = self.preview.markdown.parsed_for(doc_id)?;
+                let rope = doc.text().rope()?;
+                let source = rope.to_string();
+                blocks::heading_section(&source, parsed, hit.unit.block_index)
+                    .filter(|s| s.block_count > 1)
+            })
+            .flatten();
+        let existing_multi = self
+            .active_block_selection()
+            .filter(|sel| sel.ranges.len() > 1 && sel.contains(&hit.unit.range));
+        let multi_is_this_section =
+            existing_multi
+                .as_ref()
+                .zip(sec.as_ref())
+                .is_some_and(|(sel, s)| {
+                    sel.ranges.first().map(|r| r.start) == Some(s.range.start)
+                        && sel.ranges.last().map(|r| r.end) == Some(s.range.end)
+                });
+        let (heading_section, section_mode, locked_section_mode, ranges) = if let Some(sel) =
+            existing_multi
+            && !multi_is_this_section
         {
-            sel.ranges
+            (None, false, false, sel.ranges)
+        } else if let Some(ref s) = sec {
+            let collapsed = self
+                .preview
+                .markdown
+                .parsed_for(doc_id)
+                .is_some_and(|p| self.is_heading_folded(doc_id, p, s.heading_block));
+            let mode = collapsed || self.drag_heading_section_active();
+            let ranges = if mode {
+                vec![s.range.clone()]
+            } else {
+                vec![hit.unit.range.clone()]
+            };
+            (sec, mode, collapsed, ranges)
         } else {
-            vec![hit.unit.range.clone()]
+            (None, false, false, vec![hit.unit.range.clone()])
         };
         self.clear_markdown_trigger();
         self.preview.markdown.session.overlays.activate(
@@ -299,8 +377,11 @@ impl App {
             dragging: false,
             drop: None,
             clicked_unit: hit.unit,
+            heading_section,
+            section_mode,
+            locked_section_mode,
         });
-        self.pointer.drag = Drag::BlockHandle;
+        self.pointer.drag = Drag::Markdown(MarkdownDrag::BlockHandle);
         self.request_redraw();
         true
     }
@@ -327,8 +408,10 @@ impl App {
 
     /// 取消进行中的块手柄拖拽或空白边距框选（不修改文档内容）。
     pub(in crate::app) fn cancel_block_drag(&mut self) -> bool {
-        let active = matches!(self.pointer.drag, Drag::BlockHandle | Drag::MarginMarquee)
-            || self.preview.markdown.blocks.drag.is_some()
+        let active = matches!(
+            self.pointer.drag,
+            Drag::Markdown(MarkdownDrag::BlockHandle) | Drag::Markdown(MarkdownDrag::MarginMarquee)
+        ) || self.preview.markdown.blocks.drag.is_some()
             || self.preview.markdown.blocks.marquee.is_some();
         if !active {
             return false;
@@ -447,9 +530,11 @@ impl App {
             let noop = is_noop_target(
                 &source,
                 &norm,
-                contiguous,
-                all_list_items,
-                src_list_info,
+                SourceSelectionShape {
+                    contiguous,
+                    all_list_items,
+                    list_info: src_list_info,
+                },
                 &target,
             );
             let better = match &best {
@@ -475,7 +560,21 @@ impl App {
             }
         };
 
+        let parsed_opt = self.preview.markdown.parsed_for(doc.id);
+        let top_hits: Vec<(f32, f32)> = hits
+            .iter()
+            .filter(|h| h.unit.list_depth == 0)
+            .map(|h| (h.rect.y, h.rect.bottom()))
+            .collect();
         for hit in hits {
+            if parsed_opt.is_some_and(|p| {
+                matches!(
+                    p.blocks.get(hit.unit.block_index),
+                    Some(plinth_preview::markdown::Block::Footnote(..))
+                )
+            }) {
+                continue;
+            }
             // 拖拽顶层块（或混合多块）时，绝不落入列表上下文或嵌套子列表，以免标题等变成 `- ## 标题`。
             if !all_list_items && hit.unit.list_depth > 0 {
                 continue;
@@ -490,22 +589,50 @@ impl App {
             } else {
                 (None, 0)
             };
+            let (top_line_y, bottom_line_y) = if hit.unit.list_depth == 0 {
+                let prev_bottom = top_hits
+                    .iter()
+                    .filter(|&&(_, b)| b <= hit.rect.y + 2.0)
+                    .map(|&(_, b)| b)
+                    .max_by(|a, b| a.total_cmp(b));
+                let next_top = top_hits
+                    .iter()
+                    .filter(|&&(t, _)| t >= hit.rect.bottom() - 2.0)
+                    .map(|&(t, _)| t)
+                    .min_by(|a, b| a.total_cmp(b));
+                let top_y = prev_bottom.map_or(hit.rect.y - 3.0, |pb| (pb + hit.rect.y) * 0.5);
+                let bot_y =
+                    next_top.map_or(hit.rect.bottom() + 3.0, |nt| (hit.rect.bottom() + nt) * 0.5);
+                (top_y, bot_y)
+            } else {
+                (hit.rect.y - 1.5, hit.rect.bottom() + 1.5)
+            };
+            // Dropping below a collapsed heading must land after its hidden section body.
+            let bottom_insert_at = if matches!(hit.unit.kind, BlockUnitKind::TopBlock)
+                && let Some(parsed) = parsed_opt
+                && self.is_heading_folded(doc.id, parsed, hit.unit.block_index)
+                && let Some(sec) = blocks::heading_section(&source, parsed, hit.unit.block_index)
+            {
+                sec.range.end
+            } else {
+                hit.unit.range.end
+            };
             consider(
                 (y - hit.rect.y).abs(),
                 DropTarget {
                     insert_at: hit.unit.range.start,
                     list_context: list_ctx,
                 },
-                hit.rect.y - 1.5,
+                top_line_y,
                 depth,
             );
             consider(
                 (y - hit.rect.bottom()).abs(),
                 DropTarget {
-                    insert_at: hit.unit.range.end,
+                    insert_at: bottom_insert_at,
                     list_context: list_ctx,
                 },
-                hit.rect.bottom() + 1.5,
+                bottom_line_y,
                 depth,
             );
         }
@@ -526,18 +653,49 @@ impl App {
                 .card_rect
                 .map(|r| (r.x + 8.0, r.y + 6.0));
             if let Some(slot) = drag.drop {
-                if let Some(moved_byte) = self.apply_block_move(&drag.ranges, &slot.target, false)
-                    && let Some(origin) = card_content_origin
-                    && self.motion_on(plinth_config::Motion::Reorder)
-                    && let Some((doc_id, rev)) = self.editor.active().map(|d| (d.id, d.revision))
-                {
-                    self.preview.markdown.blocks.fx.start_drop_glide(
-                        doc_id,
-                        rev,
-                        moved_byte,
-                        drag.ranges.len(),
-                        origin,
-                    );
+                let fold_snapshot = self
+                    .preview
+                    .markdown
+                    .parsed_for(drag.doc)
+                    .map(|p| self.capture_heading_fold_order(drag.doc, p))
+                    .unwrap_or_default();
+                let before_len = self
+                    .editor
+                    .active()
+                    .and_then(|d| d.text().rope())
+                    .map_or(0, |r| r.len_bytes());
+                let moved_src = drag.ranges.first().cloned();
+                let moved_bytes =
+                    (drag.section_mode && drag.ranges.len() == 1).then(|| drag.ranges[0].len());
+                if let Some(moved_byte) = self.apply_block_move(&drag.ranges, &slot.target, false) {
+                    if !fold_snapshot.is_empty()
+                        && let Some(src) = moved_src
+                        && drag.ranges.len() == 1
+                    {
+                        self.restore_heading_fold_order_after_move(
+                            drag.doc,
+                            &fold_snapshot,
+                            src,
+                            moved_byte,
+                            before_len,
+                        );
+                    }
+                    if let Some(origin) = card_content_origin
+                        && self.motion_on(plinth_config::Motion::Reorder)
+                        && let Some((doc_id, rev)) =
+                            self.editor.active().map(|d| (d.id, d.revision))
+                    {
+                        self.preview.markdown.blocks.fx.start_drop_glide(
+                            doc_id,
+                            rev,
+                            moved_byte,
+                            drag.ranges.len(),
+                            moved_bytes,
+                            origin,
+                        );
+                    } else {
+                        self.preview.markdown.blocks.fx.cancel_drag();
+                    }
                 } else {
                     self.preview.markdown.blocks.fx.cancel_drag();
                 }
@@ -548,9 +706,62 @@ impl App {
             return;
         }
 
-        // 短按（未超出拖拽阈值）：二次点击已单独选中的块时取消选中，否则选中或 Shift 扩展临时块选区。
+        // 短按（未超出拖拽阈值）：遵循当前 section_mode（默认按章节，Option/Alt 临时切换）；
+        // 二次点击已选中的相同块/章节时取消选中。
         let shift = self.pointer.modifiers.shift_key();
         let clicked = drag.clicked_unit.range.clone();
+        if !shift
+            && drag.section_mode
+            && let Some(sec) = &drag.heading_section
+            && let Some(doc) = self.editor.active()
+            && doc.id == drag.doc
+            && let Some(rope) = doc.text().rope()
+            && let Some(parsed) = self.preview.markdown.parsed_for(drag.doc)
+        {
+            let mut ranges = Vec::new();
+            for b in sec.heading_block..sec.end_block {
+                if let (Some(block), Some(block_range)) =
+                    (parsed.blocks.get(b), parsed.ranges.get(b))
+                    && !block_range.is_empty()
+                    && block_range.end <= rope.len_bytes()
+                {
+                    ranges.extend(block_unit_ranges_for(rope, b, block, block_range));
+                }
+            }
+            let ranges = blocks::normalize_ranges(&ranges);
+            if !ranges.is_empty() {
+                if self.active_block_selection().is_some_and(|prev| {
+                    prev.doc == drag.doc && prev.revision == drag.revision && prev.ranges == ranges
+                }) {
+                    self.preview.markdown.blocks.selection = None;
+                    if matches!(
+                        self.preview.markdown.session.overlays.active,
+                        plinth_richtext::overlay::ActiveOverlay::BlockSelection(_)
+                    ) {
+                        self.preview
+                            .markdown
+                            .session
+                            .dispatch(plinth_richtext::SessionInput::DismissOverlay);
+                    }
+                } else if let Some(anchor) = ranges.first().cloned() {
+                    if let Some(doc) = self.editor.active_mut()
+                        && let Some(rope) = doc.text().rope()
+                    {
+                        let pos = rope.byte_to_char(anchor.start.min(rope.len_bytes()));
+                        doc.collapse_selections();
+                        doc.selection = Selection::point(pos);
+                    }
+                    self.preview.markdown.blocks.selection = Some(BlockSelection {
+                        doc: drag.doc,
+                        revision: drag.revision,
+                        anchor,
+                        ranges,
+                    });
+                }
+                self.request_redraw();
+                return;
+            }
+        }
         if !shift
             && self.active_block_selection().is_some_and(|prev| {
                 prev.doc == drag.doc
@@ -720,7 +931,7 @@ impl App {
             current_doc_y: start_doc_y,
             active: false,
         });
-        self.pointer.drag = Drag::MarginMarquee;
+        self.pointer.drag = Drag::Markdown(MarkdownDrag::MarginMarquee);
         self.request_redraw();
         true
     }
@@ -976,14 +1187,24 @@ fn same_marker_group(a: ListMarker, b: ListMarker) -> bool {
     }
 }
 
+#[derive(Clone, Copy)]
+struct SourceSelectionShape {
+    contiguous: bool,
+    all_list_items: bool,
+    list_info: Option<(usize, ListMarker)>,
+}
+
 fn is_noop_target(
     source: &str,
     norm: &[Range<usize>],
-    contiguous: bool,
-    all_list_items: bool,
-    src_list_info: Option<(usize, ListMarker)>,
+    shape: SourceSelectionShape,
     target: &DropTarget,
 ) -> bool {
+    let SourceSelectionShape {
+        contiguous,
+        all_list_items,
+        list_info: src_list_info,
+    } = shape;
     let ins = target.insert_at;
     if norm.iter().any(|r| ins > r.start && ins < r.end) {
         return true;

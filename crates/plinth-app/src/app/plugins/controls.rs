@@ -149,7 +149,12 @@ impl App {
                     MenuPosition::Start => &mut start,
                     MenuPosition::End => &mut end,
                 };
-                group.push(MenuEntry::Item(MenuCommand::Plugin(i), true));
+                group.push(MenuEntry::Item(
+                    MenuCommand::Desktop(
+                        crate::app::input::context_menu::DesktopMenuCommand::Plugin(i),
+                    ),
+                    true,
+                ));
             }
         }
         if start.is_empty() && end.is_empty() {

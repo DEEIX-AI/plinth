@@ -218,6 +218,10 @@ impl<'a> KeyContext<'a> {
     }
 
     /// 表格优先步进，其次缩进围栏或列表。已命中且无可减少的缩进时禁止跳出标记。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn tab(
         &self,
         reverse: bool,

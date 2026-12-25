@@ -3,7 +3,7 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：读取本机 shell 的环境"
+    reason = "local-only: reads the local shell environment"
 )]
 
 use std::ffi::{OsStr, OsString};
@@ -115,7 +115,10 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 ///
 /// 没有 `SHELL` 变量（由不设置它的程序启动）时使用。
 #[cfg(unix)]
-#[allow(unsafe_code)] // 读取用户数据库只能用 libc 的 `getpwuid_r`
+#[allow(
+    unsafe_code,
+    reason = "calling platform environment or process control APIs requires unsafe"
+)] // 读取用户数据库只能用 libc 的 `getpwuid_r`
 fn account_shell() -> Option<OsString> {
     use std::os::unix::ffi::OsStrExt;
     let mut entry = std::mem::MaybeUninit::<libc::passwd>::zeroed();

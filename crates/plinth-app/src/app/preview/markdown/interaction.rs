@@ -1,6 +1,7 @@
 //! 只读与分栏 Markdown 预览的键鼠交互、选区、跳转及文档内查找。
 
 use super::*;
+use crate::app::MarkdownDrag;
 
 impl App {
     /// 在编辑器中打开预览里链接指向的本地文件。
@@ -193,7 +194,7 @@ impl App {
             Some((anchor, _)) if shift => Some((anchor, at)),
             _ => Some((at, at)),
         };
-        self.pointer.drag = crate::app::Drag::MarkdownText;
+        self.pointer.drag = crate::app::Drag::Markdown(MarkdownDrag::Text);
         // 分栏时左侧的光标移到点中的字上：随后输入的文字（输入时焦点回到左侧）插入在此处。只看
         // 预览时光标不可见，不移动。
         if count == 1

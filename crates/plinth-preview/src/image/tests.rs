@@ -222,7 +222,7 @@ fn big_pngs_shrink_row_by_row_like_the_whole_picture() {
     };
     let bytes = png(tall.width, tall.height, png::ColorType::Rgba, &tall.rgba);
     let (pixels, _) = decode_png(&bytes, KEEP_MAX).unwrap();
-    assert!(pixels == shrink(tall.clone(), KEEP_MAX));
+    assert!(pixels == shrink(tall, KEEP_MAX));
     assert!(decode_png(&bytes[..bytes.len() / 2], KEEP_MAX).is_err());
 }
 

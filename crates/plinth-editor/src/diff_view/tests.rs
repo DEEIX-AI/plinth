@@ -24,7 +24,10 @@ fn line(line: usize, hunk: Option<usize>) -> SideRow {
 }
 
 #[test]
-#[allow(clippy::single_range_in_vec_init)]
+#[allow(
+    clippy::single_range_in_vec_init,
+    reason = "test fixture uses a single-element Range array"
+)]
 fn each_side_lists_its_own_lines_without_padding() {
     let v = view("a\nb\nc\n", "a\nB\nX\nc\n");
     assert_eq!(

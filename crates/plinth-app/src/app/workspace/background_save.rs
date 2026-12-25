@@ -11,12 +11,12 @@ use std::sync::mpsc;
 use plinth_config::WorkspaceLock;
 use plinth_editor::{SaveConfirmation, SaveJob, Saved};
 
+use super::files::SaveReport;
 use super::*;
 
 struct Done {
     id: DocumentId,
-    quiet: bool,
-    edited: bool,
+    report: SaveReport,
     saved: Saved,
 }
 
@@ -59,8 +59,7 @@ impl App {
         &mut self,
         id: DocumentId,
         job: SaveJob,
-        quiet: bool,
-        edited: bool,
+        report: SaveReport,
         lock: Option<WorkspaceLock>,
     ) {
         self.disk.saves.running.insert(id);
@@ -68,14 +67,9 @@ impl App {
         let save = move || {
             let saved = job.run();
             drop(lock);
-            let _ = sender.send(Done {
-                id,
-                quiet,
-                edited,
-                saved,
-            });
+            let _ = sender.send(Done { id, report, saved });
         };
-        self.spawn_then(UserEvent::Saved, save);
+        self.spawn_then(BackgroundJob::Saved, save);
     }
 
     /// 收取后台保存完成的文档。
@@ -106,15 +100,7 @@ impl App {
         }
     }
 
-    fn saved_in_background(
-        &mut self,
-        Done {
-            id,
-            quiet,
-            edited,
-            saved,
-        }: Done,
-    ) {
+    fn saved_in_background(&mut self, Done { id, report, saved }: Done) {
         self.disk.saves.running.remove(&id);
         let Some(doc) = self.editor.document_mut(id) else {
             return;
@@ -123,7 +109,7 @@ impl App {
         let path = doc.path.clone();
         let ok = match doc.finish_save(saved) {
             Ok(()) => {
-                self.document_saved(id, &name, quiet, edited);
+                self.document_saved(id, &name, report);
                 self.request_redraw();
                 true
             }
@@ -233,8 +219,10 @@ fn io_policy_queued_format_change_is_written_before_close() {
     assert!(app.disk.saves.again.contains_key(&id));
     app.saved_in_background(Done {
         id,
-        quiet: false,
-        edited: false,
+        report: SaveReport {
+            quiet: false,
+            edited: false,
+        },
         saved: job.run(),
     });
     app.wait_for_saves();

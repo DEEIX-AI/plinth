@@ -16,6 +16,10 @@ pub struct GuardOptions {
 }
 
 impl GuardOptions {
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub(super) fn new(has_frontmatter: bool, crlf: bool) -> Self {
         Self {
             has_frontmatter,

@@ -1,7 +1,7 @@
 //! 私有导入字库只持有校验过的常规字面。文件名由内容生成，永远不使用包内路径。
 #![allow(
     clippy::disallowed_methods,
-    reason = "用户经本机文件面板选择文件，副本仅写入应用数据目录"
+    reason = "local-only: user picks local files via native panel and copies into app data dir"
 )]
 
 use super::Failure;

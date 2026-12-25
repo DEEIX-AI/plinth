@@ -8,10 +8,10 @@ use plinth_render::{FontKind, Frame, Rect};
 use super::super::*;
 use super::widgets;
 use crate::app::Focus;
-use crate::app::settings::theme_studio::ThemeStudioTab;
+use crate::app::settings::theme_studio::{ThemeStudioPart, ThemeStudioTab};
 use crate::icons::Direction;
 use crate::layout::theme_studio::{StudioRow, ThemeStudioLayout};
-use crate::layout::{Setting, SettingsLayout, settings_thumb};
+use crate::layout::{Setting, SettingsLayout, SettingsPart, settings_thumb};
 use plinth_cpui::widgets::Stepper;
 use plinth_cpui::{Sizable as _, Widget as _, render_with_input};
 
@@ -30,8 +30,9 @@ pub(super) fn draw(
         sub.full_body.w,
         (sub.scroll_body.y - sub.full_body.y).max(0.0),
     );
+    let mut hits = plinth_cpui::HitMap::new();
     frame.within(sticky_clip, |frame| {
-        draw_top_controls(app, frame, sub, sticky_clip, occluder);
+        draw_top_controls(app, frame, sub, sticky_clip, occluder, &mut hits);
     });
     if let Some(div) = sub.sticky_divider {
         frame.rect(div, widgets::hairline(&app.palette));
@@ -39,7 +40,34 @@ pub(super) fn draw(
 
     // 2. 下方独立可滚动内容区
     let clip = sub.scroll_body;
-    let mut caret = frame.within(clip, |frame| draw_content(app, frame, sub, clip, occluder));
+    let mut editing = app
+        .settings
+        .theme_studio_mut()
+        .and_then(|s| s.editing.take());
+    let mut source_editor = app
+        .settings
+        .theme_studio_mut()
+        .map(|s| std::mem::take(&mut s.source_editor));
+    let mut caret = frame.within(clip, |frame| {
+        draw_content(
+            app,
+            frame,
+            sub,
+            clip,
+            occluder,
+            &mut StudioDrafts {
+                editing: &mut editing,
+                source_editor: source_editor.as_mut(),
+            },
+            &mut hits,
+        )
+    });
+    if let Some(s) = app.settings.theme_studio_mut() {
+        s.editing = editing;
+        if let Some(source) = source_editor {
+            s.source_editor = source;
+        }
+    }
 
     let thumb = settings_thumb(clip, app.settings.scroll, sub.max_scroll());
     let look = app.scrollbar_look(
@@ -55,11 +83,14 @@ pub(super) fn draw(
 
     // 3. 最顶层悬浮拾色器弹窗（裁剪到设置卡片区域以便阴影自然羽化）
     if let Some(cp) = &sub.color_picker {
+        // Occlude underlying studio controls so clicks inside the popover fall through to ThemeStudioLayout::part_at.
+        hits.push_occlude(cp.card);
         let pop_clip = layout.card;
         frame.within(pop_clip, |frame| {
-            color_picker::draw_popover(app, frame, cp, pop_clip);
+            color_picker::draw_popover(app, frame, cp, pop_clip, &mut hits);
         });
     }
+    app.hits.settings_parts.merge(hits);
 
     caret = caret.filter(|r| r.bottom() >= clip.y && r.y <= clip.bottom());
     caret
@@ -71,6 +102,7 @@ fn draw_top_controls(
     sub: &ThemeStudioLayout,
     clip: Rect,
     occluder: Option<Rect>,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) {
     let p = &app.palette.clone();
     if sub.polarity_track.bottom() >= clip.y && sub.polarity_track.y <= clip.bottom() {
@@ -81,33 +113,38 @@ fn draw_top_controls(
             app,
             frame,
             sub.polarity_track,
-            &segs,
-            &labels,
-            usize::from(dark),
-            occluder,
-            None,
+            widgets::SegmentedPills {
+                segs: &segs,
+                labels: &labels,
+                active: usize::from(dark),
+                occluder,
+                slot_override: None,
+            },
             clip,
         );
     }
 
-    for (_part, rect, label, primary, enabled) in &sub.action_buttons {
+    for (part, rect, label, primary, enabled) in &sub.action_buttons {
         if rect.bottom() < clip.y || rect.y > clip.bottom() {
             continue;
         }
-        widgets::button_sized(
+        hits.merge(widgets::button_sized(
             app,
             frame,
             *rect,
-            label,
-            app.fonts.ui_small,
-            if *primary {
-                ButtonRole::Primary
-            } else {
-                ButtonRole::Normal
+            widgets::ButtonStyle {
+                label,
+                font_size: app.fonts.ui_small,
+                role: if *primary {
+                    ButtonRole::Primary
+                } else {
+                    ButtonRole::Normal
+                },
+                enabled: *enabled,
+                action: Some(SettingsPart::ThemeStudio(*part)),
             },
-            *enabled,
             clip,
-        );
+        ));
     }
 
     if sub.tab_track.bottom() >= clip.y && sub.tab_track.y <= clip.bottom() {
@@ -121,11 +158,13 @@ fn draw_top_controls(
             app,
             frame,
             sub.tab_track,
-            &segs,
-            &labels,
-            active_tab.index(),
-            occluder,
-            None,
+            widgets::SegmentedPills {
+                segs: &segs,
+                labels: &labels,
+                active: active_tab.index(),
+                occluder,
+                slot_override: None,
+            },
             clip,
         );
     }
@@ -143,14 +182,24 @@ fn draw_top_controls(
     }
 }
 
+struct StudioDrafts<'a> {
+    editing: &'a mut Option<(
+        crate::app::settings::theme_studio::ThemeStudioField,
+        TextField,
+    )>,
+    source_editor: Option<&'a mut TextField>,
+}
+
 fn draw_content(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     sub: &ThemeStudioLayout,
     clip: Rect,
     occluder: Option<Rect>,
+    drafts: &mut StudioDrafts<'_>,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) -> Option<Rect> {
-    let p = &app.palette.clone();
+    let p = &app.palette;
     for (rect, title) in &sub.headings {
         widgets::section_heading(app, frame, *rect, title, clip);
     }
@@ -165,207 +214,12 @@ fn draw_content(
     let mut caret = None;
     for row in &sub.rows {
         match row {
-            StudioRow::Layer {
-                dim: _,
-                row,
-                lock,
-                reroll,
-                title,
-                summary,
-                locked,
-            } => {
-                if row.bottom() < clip.y || row.y > clip.bottom() {
-                    continue;
-                }
-                let lock_label = if *locked {
-                    t!("settings-studio-locked")
-                } else {
-                    t!("settings-studio-lock")
-                };
-                widgets::button_sized(
-                    app,
-                    frame,
-                    *lock,
-                    lock_label,
-                    app.fonts.ui_small,
-                    if *locked {
-                        ButtonRole::Primary
-                    } else {
-                        ButtonRole::Normal
-                    },
-                    true,
-                    clip,
-                );
-                widgets::button_sized(
-                    app,
-                    frame,
-                    *reroll,
-                    t!("settings-studio-reroll"),
-                    app.fonts.ui_small,
-                    ButtonRole::Normal,
-                    true,
-                    clip,
-                );
-                let text_x = row.x + SETTINGS_INSET;
-                let title_w = frame.measure(FontKind::Ui, app.fonts.ui, title);
-                let room = (lock.x - 10.0 - text_x).max(0.0);
-                let shown_title = truncate_end(frame, title, app.fonts.ui, room);
-                let end_x = ui_text(
-                    frame,
-                    app,
-                    text_x,
-                    *row,
-                    &shown_title,
-                    widgets::title_color(p),
-                    clip,
-                );
-                let sum_x = (end_x + 10.0).max(text_x + title_w + 10.0);
-                let sum_room = (lock.x - 10.0 - sum_x).max(0.0);
-                if sum_room > 24.0 {
-                    let shown_sum = truncate_end(frame, summary, app.fonts.ui_small, sum_room);
-                    ui_text_small(frame, app, sum_x, *row, &shown_sum, p.text_muted, clip);
-                }
-            }
-            StudioRow::BuiltinGrid { items } => {
-                for (_idx, rect, name, card_c, accent_c, active) in items {
-                    if rect.bottom() < clip.y || rect.y > clip.bottom() {
-                        continue;
-                    }
-                    let hovered = widgets::hovered_rect(app, *rect, clip, occluder);
-                    let bg = if *active {
-                        p.selected
-                    } else if hovered {
-                        p.hover_fill()
-                    } else {
-                        widgets::pill_bg(p, false)
-                    };
-                    frame.rect_clipped(*rect, bg, RADIUS_ROW + 2.0, clip);
-                    let border = if *active { p.accent } else { p.border };
-                    let outline =
-                        icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW + 2.0);
-                    frame.stroke(&outline, if *active { 1.4 } else { 1.0 }, border, clip);
-
-                    let sw1 = Rect::new(rect.x + 8.0, rect.y + (rect.h - 14.0) / 2.0, 14.0, 14.0);
-                    let sw2 = Rect::new(sw1.right() + 4.0, sw1.y + 2.0, 10.0, 10.0);
-                    frame.rect_clipped(sw1, *card_c, 3.0, clip);
-                    frame.rect_clipped(sw2, *accent_c, 3.0, clip);
-                    let tx = sw2.right() + 6.0;
-                    let room = (rect.right() - 6.0 - tx).max(0.0);
-                    let shown = truncate_end(frame, name, app.fonts.ui_small, room);
-                    ui_text_small(frame, app, tx, *rect, &shown, widgets::title_color(p), clip);
-                }
-            }
-            StudioRow::StyleGrid { items } => {
-                for (_id, rect, name, desc, active) in items {
-                    if rect.bottom() < clip.y || rect.y > clip.bottom() {
-                        continue;
-                    }
-                    let hovered = widgets::hovered_rect(app, *rect, clip, occluder);
-                    let bg = if *active {
-                        p.selected
-                    } else if hovered {
-                        p.hover_fill()
-                    } else {
-                        widgets::pill_bg(p, false)
-                    };
-                    frame.rect_clipped(*rect, bg, RADIUS_ROW + 2.0, clip);
-                    let border = if *active { p.accent } else { p.border };
-                    let outline =
-                        icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW + 2.0);
-                    frame.stroke(&outline, if *active { 1.4 } else { 1.0 }, border, clip);
-                    let top = Rect::new(rect.x + 8.0, rect.y + 5.0, rect.w - 16.0, 18.0);
-                    let bot = Rect::new(rect.x + 8.0, rect.y + 23.0, rect.w - 16.0, 16.0);
-                    let t_shown = truncate_end(frame, name, app.fonts.ui_small, top.w);
-                    let d_shown = truncate_end(frame, desc, 10.5, bot.w);
-                    ui_text_small(
-                        frame,
-                        app,
-                        top.x,
-                        top,
-                        &t_shown,
-                        widgets::title_color(p),
-                        clip,
-                    );
-                    let m = frame.metrics(FontKind::Ui, 10.5);
-                    frame.text_faux(
-                        FontKind::Ui,
-                        plinth_render::Faux::default(),
-                        10.5,
-                        bot.x,
-                        baseline_in(bot, m.ascent, m.descent),
-                        &d_shown,
-                        p.text_muted,
-                        bot.intersect(clip),
-                    );
-                }
-            }
-            StudioRow::SectionToggle {
-                section: _,
-                row,
-                label,
-                count,
-                expanded,
-            } => {
-                if row.bottom() < clip.y || row.y > clip.bottom() {
-                    continue;
-                }
-                let hovered = widgets::hovered_rect(app, *row, clip, occluder);
-                if hovered {
-                    frame.rect_clipped(*row, p.hover_fill(), RADIUS_ROW, clip);
-                }
-                let dir = if *expanded {
-                    Direction::Down
-                } else {
-                    Direction::Right
-                };
-                icons::chevron(
-                    frame,
-                    (row.x + SETTINGS_INSET + 5.0, row.y + row.h / 2.0),
-                    5.5,
-                    dir,
-                    p.text_muted,
-                    clip,
-                );
-                let lx = row.x + SETTINGS_INSET + 18.0;
-                let cw = frame.measure(FontKind::Ui, app.fonts.ui_small, count);
-                let cx = row.right() - SETTINGS_INSET - cw;
-                ui_text_small(frame, app, cx, *row, count, p.text_muted, clip);
-                let room = (cx - 10.0 - lx).max(0.0);
-                let shown = truncate_end(frame, label, app.fonts.ui, room);
-                widgets::label_bold(
-                    frame,
-                    app,
-                    app.fonts.ui,
-                    (lx, *row),
-                    &shown,
-                    widgets::title_color(p),
-                    clip,
-                );
-            }
-            StudioRow::HeadingBar { rects } => {
-                for (lvl, rect, label) in rects {
-                    if rect.bottom() < clip.y || rect.y > clip.bottom() {
-                        continue;
-                    }
-                    let selected = app
-                        .settings
-                        .theme_studio()
-                        .is_some_and(|s| s.selected_heading == *lvl);
-                    widgets::button_sized(
-                        app,
-                        frame,
-                        *rect,
-                        label,
-                        app.fonts.ui_small,
-                        if selected {
-                            ButtonRole::Primary
-                        } else {
-                            ButtonRole::Normal
-                        },
-                        true,
-                        clip,
-                    );
-                }
+            StudioRow::Layer { .. }
+            | StudioRow::BuiltinGrid { .. }
+            | StudioRow::StyleGrid { .. }
+            | StudioRow::SectionToggle { .. }
+            | StudioRow::HeadingBar { .. } => {
+                draw_studio_layer_and_grid_row(app, frame, row, clip, occluder, hits);
             }
             StudioRow::ColorField {
                 field,
@@ -420,13 +274,16 @@ fn draw_content(
                 let c = draw_inline_text_box(
                     app,
                     frame,
-                    *field,
-                    *field_rect,
-                    value,
-                    placeholder,
-                    *is_custom,
+                    InlineTextBox {
+                        field: *field,
+                        rect: *field_rect,
+                        value,
+                        placeholder,
+                        is_custom: *is_custom,
+                    },
                     clip,
                     occluder,
+                    drafts.editing,
                 );
                 if caret.is_none() {
                     caret = c;
@@ -434,7 +291,15 @@ fn draw_content(
 
                 // 最右侧固定位置重置按钮槽
                 if let Some(rr) = reset_rect {
-                    draw_reset_btn(app, frame, *rr, clip, occluder);
+                    draw_reset_btn(
+                        app,
+                        frame,
+                        *rr,
+                        clip,
+                        occluder,
+                        SettingsPart::ThemeStudio(ThemeStudioPart::FieldReset(*field)),
+                        hits,
+                    );
                 }
             }
             StudioRow::TextField {
@@ -463,156 +328,34 @@ fn draw_content(
                 let c = draw_inline_text_box(
                     app,
                     frame,
-                    *field,
-                    *field_rect,
-                    value,
-                    placeholder,
-                    *is_custom,
+                    InlineTextBox {
+                        field: *field,
+                        rect: *field_rect,
+                        value,
+                        placeholder,
+                        is_custom: *is_custom,
+                    },
                     clip,
                     occluder,
+                    drafts.editing,
                 );
                 if caret.is_none() {
                     caret = c;
                 }
                 if let Some(rr) = reset_rect {
-                    draw_reset_btn(app, frame, *rr, clip, occluder);
+                    draw_reset_btn(
+                        app,
+                        frame,
+                        *rr,
+                        clip,
+                        occluder,
+                        SettingsPart::ThemeStudio(ThemeStudioPart::FieldReset(*field)),
+                        hits,
+                    );
                 }
             }
-            StudioRow::FontLink {
-                slot: _,
-                field: _,
-                row,
-                chevron_rect,
-                reset_rect,
-                title,
-                desc,
-                value,
-                placeholder,
-                is_custom,
-            } => {
-                if row.bottom() < clip.y || row.y > clip.bottom() {
-                    continue;
-                }
-                let hovered = widgets::pointer_in(app, clip, occluder).is_some_and(|(px, py)| {
-                    row.contains(px, py) && reset_rect.is_none_or(|rr| !rr.contains(px, py))
-                });
-                if hovered {
-                    frame.rect_clipped(*row, p.hover_fill(), RADIUS_ROW, clip);
-                }
-                let val_max_x = chevron_rect.x - 6.0;
-                let shown_val = if value.is_empty() { placeholder } else { value };
-                let vw = frame
-                    .measure(FontKind::Ui, app.fonts.ui_small, shown_val)
-                    .min(168.0);
-                let vx = (val_max_x - vw).max(row.x + SETTINGS_INSET + 150.0);
-                draw_two_line_label(
-                    app,
-                    frame,
-                    *row,
-                    (vx - 12.0 - (row.x + SETTINGS_INSET)).max(0.0),
-                    title,
-                    desc,
-                    clip,
-                );
-                let val_trunc = truncate_end(
-                    frame,
-                    shown_val,
-                    app.fonts.ui_small,
-                    (val_max_x - vx).max(0.0),
-                );
-                ui_text_small(
-                    frame,
-                    app,
-                    vx,
-                    *row,
-                    &val_trunc,
-                    if *is_custom {
-                        widgets::title_color(p)
-                    } else {
-                        p.text_muted
-                    },
-                    clip,
-                );
-                icons::chevron(
-                    frame,
-                    center(*chevron_rect),
-                    5.5,
-                    Direction::Right,
-                    if hovered { p.text } else { p.text_muted },
-                    clip,
-                );
-                if let Some(rr) = reset_rect {
-                    draw_reset_btn(app, frame, *rr, clip, occluder);
-                }
-            }
-            StudioRow::Stepper {
-                metric: _,
-                row,
-                track,
-                minus,
-                plus: _,
-                label,
-                value,
-            } => {
-                if row.bottom() < clip.y || row.y > clip.bottom() {
-                    continue;
-                }
-                let room = (track.x - 10.0 - (row.x + SETTINGS_INSET)).max(0.0);
-                let shown_label = truncate_end(frame, label, app.fonts.ui, room);
-                ui_text(
-                    frame,
-                    app,
-                    row.x + SETTINGS_INSET,
-                    *row,
-                    &shown_label,
-                    widgets::title_color(p),
-                    clip,
-                );
-                let theme = p.cpui_theme();
-                let ctx = app.ui_ctx(theme);
-                let node = Stepper::new(value.as_str(), ((), (), ()))
-                    .small()
-                    .width(track.w)
-                    .height(track.h)
-                    .button_width(minus.w)
-                    .editable(false)
-                    .build(ctx);
-                let input = widgets::ui_input_excluding(app, clip, occluder);
-                frame.within(clip, |frame| {
-                    let _ = render_with_input(frame, ctx.basis, *track, node, input);
-                });
-            }
-            StudioRow::Choice {
-                choice: _,
-                row,
-                button,
-                label,
-                value,
-            } => {
-                if row.bottom() < clip.y || row.y > clip.bottom() {
-                    continue;
-                }
-                let room = (button.x - 10.0 - (row.x + SETTINGS_INSET)).max(0.0);
-                let shown_label = truncate_end(frame, label, app.fonts.ui, room);
-                ui_text(
-                    frame,
-                    app,
-                    row.x + SETTINGS_INSET,
-                    *row,
-                    &shown_label,
-                    widgets::title_color(p),
-                    clip,
-                );
-                widgets::button_sized(
-                    app,
-                    frame,
-                    *button,
-                    value,
-                    app.fonts.ui_small,
-                    ButtonRole::Normal,
-                    true,
-                    clip,
-                );
+            StudioRow::FontLink { .. } | StudioRow::Stepper { .. } | StudioRow::Choice { .. } => {
+                draw_studio_field_and_control_row(app, frame, row, clip, occluder, hits);
             }
             StudioRow::Source {
                 apply_btn,
@@ -627,37 +370,46 @@ fn draw_content(
                 } else {
                     ButtonRole::Normal
                 };
-                widgets::button_sized(
+                hits.merge(widgets::button_sized(
                     app,
                     frame,
                     *apply_btn,
-                    t!("settings-studio-source-apply"),
-                    app.fonts.ui_small,
-                    apply_role,
-                    true,
+                    widgets::ButtonStyle {
+                        label: t!("settings-studio-source-apply"),
+                        font_size: app.fonts.ui_small,
+                        role: apply_role,
+                        enabled: true,
+                        action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::SourceApply)),
+                    },
                     clip,
-                );
-                widgets::button_sized(
+                ));
+                hits.merge(widgets::button_sized(
                     app,
                     frame,
                     *sync_btn,
-                    t!("settings-studio-source-sync"),
-                    app.fonts.ui_small,
-                    ButtonRole::Normal,
-                    true,
+                    widgets::ButtonStyle {
+                        label: t!("settings-studio-source-sync"),
+                        font_size: app.fonts.ui_small,
+                        role: ButtonRole::Normal,
+                        enabled: true,
+                        action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::SourceSync)),
+                    },
                     clip,
-                );
+                ));
                 if let Some(ob) = open_btn {
-                    widgets::button_sized(
+                    hits.merge(widgets::button_sized(
                         app,
                         frame,
                         *ob,
-                        t!("settings-studio-open-editor"),
-                        app.fonts.ui_small,
-                        ButtonRole::Normal,
-                        true,
+                        widgets::ButtonStyle {
+                            label: t!("settings-studio-open-editor"),
+                            font_size: app.fonts.ui_small,
+                            role: ButtonRole::Normal,
+                            enabled: true,
+                            action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::OpenInEditor)),
+                        },
                         clip,
-                    );
+                    ));
                 }
                 if let Some(dr) = diag_rect {
                     let msg = app
@@ -691,11 +443,7 @@ fn draw_content(
                 );
                 frame.stroke(&outline, if focused { 1.5 } else { 1.0 }, border, clip);
 
-                if let Some(mut source_field) = app
-                    .settings
-                    .theme_studio_mut()
-                    .map(|s| std::mem::take(&mut s.source_editor))
-                {
+                if let Some(source_field) = drafts.source_editor.as_deref_mut() {
                     let lh = super::super::fields::AREA_LINE;
                     let snapped_h = ((editor_rect.h / lh).floor() * lh).max(lh);
                     let draw_rect =
@@ -704,7 +452,7 @@ fn draw_content(
                         app,
                         frame,
                         draw_rect.w,
-                        &mut source_field,
+                        source_field,
                         focused,
                         FontKind::Mono,
                         app.fonts.code,
@@ -713,7 +461,7 @@ fn draw_content(
                         app,
                         frame,
                         draw_rect,
-                        &mut source_field,
+                        source_field,
                         wrap,
                         "# theme.toml",
                         focused,
@@ -721,14 +469,415 @@ fn draw_content(
                     if caret.is_none() {
                         caret = c;
                     }
-                    if let Some(s) = app.settings.theme_studio_mut() {
-                        s.source_editor = source_field;
-                    }
                 }
             }
         }
     }
     caret
+}
+
+fn draw_studio_layer_and_grid_row(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: &StudioRow,
+    clip: Rect,
+    occluder: Option<Rect>,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) {
+    let p = &app.palette;
+    match row {
+        StudioRow::Layer {
+            dim,
+            row,
+            lock,
+            reroll,
+            title,
+            summary,
+            locked,
+        } => {
+            if row.bottom() < clip.y || row.y > clip.bottom() {
+                return;
+            }
+            let lock_label = if *locked {
+                t!("settings-studio-locked")
+            } else {
+                t!("settings-studio-lock")
+            };
+            hits.merge(widgets::button_sized(
+                app,
+                frame,
+                *lock,
+                widgets::ButtonStyle {
+                    label: lock_label,
+                    font_size: app.fonts.ui_small,
+                    role: if *locked {
+                        ButtonRole::Primary
+                    } else {
+                        ButtonRole::Normal
+                    },
+                    enabled: true,
+                    action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::ToggleLock(*dim))),
+                },
+                clip,
+            ));
+            hits.merge(widgets::button_sized(
+                app,
+                frame,
+                *reroll,
+                widgets::ButtonStyle {
+                    label: t!("settings-studio-reroll"),
+                    font_size: app.fonts.ui_small,
+                    role: ButtonRole::Normal,
+                    enabled: true,
+                    action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::RerollLayer(
+                        *dim,
+                    ))),
+                },
+                clip,
+            ));
+            let text_x = row.x + SETTINGS_INSET;
+            let title_w = frame.measure(FontKind::Ui, app.fonts.ui, title);
+            let room = (lock.x - 10.0 - text_x).max(0.0);
+            let shown_title = truncate_end(frame, title, app.fonts.ui, room);
+            let end_x = ui_text(
+                frame,
+                app,
+                text_x,
+                *row,
+                &shown_title,
+                widgets::title_color(p),
+                clip,
+            );
+            let sum_x = (end_x + 10.0).max(text_x + title_w + 10.0);
+            let sum_room = (lock.x - 10.0 - sum_x).max(0.0);
+            if sum_room > 24.0 {
+                let shown_sum = truncate_end(frame, summary, app.fonts.ui_small, sum_room);
+                ui_text_small(frame, app, sum_x, *row, &shown_sum, p.text_muted, clip);
+            }
+        }
+        StudioRow::BuiltinGrid { items } => {
+            for (_idx, rect, name, card_c, accent_c, active) in items {
+                if rect.bottom() < clip.y || rect.y > clip.bottom() {
+                    continue;
+                }
+                let hovered = widgets::hovered_rect(app, *rect, clip, occluder);
+                let bg = if *active {
+                    p.selected
+                } else if hovered {
+                    p.hover_fill()
+                } else {
+                    widgets::pill_bg(p, false)
+                };
+                frame.rect_clipped(*rect, bg, RADIUS_ROW + 2.0, clip);
+                let border = if *active { p.accent } else { p.border };
+                let outline =
+                    icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW + 2.0);
+                frame.stroke(&outline, if *active { 1.4 } else { 1.0 }, border, clip);
+
+                let sw1 = Rect::new(rect.x + 8.0, rect.y + (rect.h - 14.0) / 2.0, 14.0, 14.0);
+                let sw2 = Rect::new(sw1.right() + 4.0, sw1.y + 2.0, 10.0, 10.0);
+                frame.rect_clipped(sw1, *card_c, 3.0, clip);
+                frame.rect_clipped(sw2, *accent_c, 3.0, clip);
+                let tx = sw2.right() + 6.0;
+                let room = (rect.right() - 6.0 - tx).max(0.0);
+                let shown = truncate_end(frame, name, app.fonts.ui_small, room);
+                ui_text_small(frame, app, tx, *rect, &shown, widgets::title_color(p), clip);
+            }
+        }
+        StudioRow::StyleGrid { items } => {
+            for (_id, rect, name, desc, active) in items {
+                if rect.bottom() < clip.y || rect.y > clip.bottom() {
+                    continue;
+                }
+                let hovered = widgets::hovered_rect(app, *rect, clip, occluder);
+                let bg = if *active {
+                    p.selected
+                } else if hovered {
+                    p.hover_fill()
+                } else {
+                    widgets::pill_bg(p, false)
+                };
+                frame.rect_clipped(*rect, bg, RADIUS_ROW + 2.0, clip);
+                let border = if *active { p.accent } else { p.border };
+                let outline =
+                    icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW + 2.0);
+                frame.stroke(&outline, if *active { 1.4 } else { 1.0 }, border, clip);
+                let top = Rect::new(rect.x + 8.0, rect.y + 5.0, rect.w - 16.0, 18.0);
+                let bot = Rect::new(rect.x + 8.0, rect.y + 23.0, rect.w - 16.0, 16.0);
+                let t_shown = truncate_end(frame, name, app.fonts.ui_small, top.w);
+                let d_shown = truncate_end(frame, desc, 10.5, bot.w);
+                ui_text_small(
+                    frame,
+                    app,
+                    top.x,
+                    top,
+                    &t_shown,
+                    widgets::title_color(p),
+                    clip,
+                );
+                let m = frame.metrics(FontKind::Ui, 10.5);
+                frame.text_faux(
+                    FontKind::Ui,
+                    plinth_render::Faux::default(),
+                    10.5,
+                    bot.x,
+                    baseline_in(bot, m.ascent, m.descent),
+                    &d_shown,
+                    p.text_muted,
+                    bot.intersect(clip),
+                );
+            }
+        }
+        StudioRow::SectionToggle {
+            section: _,
+            row,
+            label,
+            count,
+            expanded,
+        } => {
+            if row.bottom() < clip.y || row.y > clip.bottom() {
+                return;
+            }
+            let hovered = widgets::hovered_rect(app, *row, clip, occluder);
+            if hovered {
+                frame.rect_clipped(*row, p.hover_fill(), RADIUS_ROW, clip);
+            }
+            let dir = if *expanded {
+                Direction::Down
+            } else {
+                Direction::Right
+            };
+            icons::chevron(
+                frame,
+                (row.x + SETTINGS_INSET + 5.0, row.y + row.h / 2.0),
+                5.5,
+                dir,
+                p.text_muted,
+                clip,
+            );
+            let lx = row.x + SETTINGS_INSET + 18.0;
+            let cw = frame.measure(FontKind::Ui, app.fonts.ui_small, count);
+            let cx = row.right() - SETTINGS_INSET - cw;
+            ui_text_small(frame, app, cx, *row, count, p.text_muted, clip);
+            let room = (cx - 10.0 - lx).max(0.0);
+            let shown = truncate_end(frame, label, app.fonts.ui, room);
+            widgets::label_bold(
+                frame,
+                app,
+                app.fonts.ui,
+                (lx, *row),
+                &shown,
+                widgets::title_color(p),
+                clip,
+            );
+        }
+        StudioRow::HeadingBar { rects } => {
+            for (lvl, rect, label) in rects {
+                if rect.bottom() < clip.y || rect.y > clip.bottom() {
+                    continue;
+                }
+                let selected = app
+                    .settings
+                    .theme_studio()
+                    .is_some_and(|s| s.selected_heading == *lvl);
+                hits.merge(widgets::button_sized(
+                    app,
+                    frame,
+                    *rect,
+                    widgets::ButtonStyle {
+                        label,
+                        font_size: app.fonts.ui_small,
+                        role: if selected {
+                            ButtonRole::Primary
+                        } else {
+                            ButtonRole::Normal
+                        },
+                        enabled: true,
+                        action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::SelectHeading(
+                            *lvl,
+                        ))),
+                    },
+                    clip,
+                ));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn draw_studio_field_and_control_row(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: &StudioRow,
+    clip: Rect,
+    occluder: Option<Rect>,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+) {
+    let p = &app.palette;
+    match row {
+        StudioRow::FontLink {
+            slot: _,
+            field,
+            row,
+            chevron_rect,
+            reset_rect,
+            title,
+            desc,
+            value,
+            placeholder,
+            is_custom,
+        } => {
+            if row.bottom() < clip.y || row.y > clip.bottom() {
+                return;
+            }
+            let hovered = widgets::pointer_in(app, clip, occluder).is_some_and(|(px, py)| {
+                row.contains(px, py) && reset_rect.is_none_or(|rr| !rr.contains(px, py))
+            });
+            if hovered {
+                frame.rect_clipped(*row, p.hover_fill(), RADIUS_ROW, clip);
+            }
+            let val_max_x = chevron_rect.x - 6.0;
+            let shown_val = if value.is_empty() { placeholder } else { value };
+            let vw = frame
+                .measure(FontKind::Ui, app.fonts.ui_small, shown_val)
+                .min(168.0);
+            let vx = (val_max_x - vw).max(row.x + SETTINGS_INSET + 150.0);
+            draw_two_line_label(
+                app,
+                frame,
+                *row,
+                (vx - 12.0 - (row.x + SETTINGS_INSET)).max(0.0),
+                title,
+                desc,
+                clip,
+            );
+            let val_trunc = truncate_end(
+                frame,
+                shown_val,
+                app.fonts.ui_small,
+                (val_max_x - vx).max(0.0),
+            );
+            ui_text_small(
+                frame,
+                app,
+                vx,
+                *row,
+                &val_trunc,
+                if *is_custom {
+                    widgets::title_color(p)
+                } else {
+                    p.text_muted
+                },
+                clip,
+            );
+            icons::chevron(
+                frame,
+                center(*chevron_rect),
+                5.5,
+                Direction::Right,
+                if hovered { p.text } else { p.text_muted },
+                clip,
+            );
+            if let Some(rr) = reset_rect {
+                draw_reset_btn(
+                    app,
+                    frame,
+                    *rr,
+                    clip,
+                    occluder,
+                    SettingsPart::ThemeStudio(ThemeStudioPart::FieldReset(*field)),
+                    hits,
+                );
+            }
+        }
+        StudioRow::Stepper {
+            metric,
+            row,
+            track,
+            minus,
+            plus: _,
+            label,
+            value,
+        } => {
+            if row.bottom() < clip.y || row.y > clip.bottom() {
+                return;
+            }
+            let room = (track.x - 10.0 - (row.x + SETTINGS_INSET)).max(0.0);
+            let shown_label = truncate_end(frame, label, app.fonts.ui, room);
+            ui_text(
+                frame,
+                app,
+                row.x + SETTINGS_INSET,
+                *row,
+                &shown_label,
+                widgets::title_color(p),
+                clip,
+            );
+            let theme = p.cpui_theme();
+            let ctx = app.ui_ctx(theme);
+            let node = Stepper::new(
+                value.as_str(),
+                (
+                    Some(SettingsPart::ThemeStudio(ThemeStudioPart::MetricStep(
+                        *metric, -1,
+                    ))),
+                    None,
+                    Some(SettingsPart::ThemeStudio(ThemeStudioPart::MetricStep(
+                        *metric, 1,
+                    ))),
+                ),
+            )
+            .small()
+            .width(track.w)
+            .height(track.h)
+            .button_width(minus.w)
+            .editable(false)
+            .build(ctx);
+            let input = widgets::ui_input_excluding(app, clip, occluder);
+            let map = frame.within(clip, |frame| {
+                render_with_input(frame, ctx.basis, *track, node, input)
+            });
+            hits.merge(widgets::clip_hits(map, clip));
+        }
+        StudioRow::Choice {
+            choice,
+            row,
+            button,
+            label,
+            value,
+        } => {
+            if row.bottom() < clip.y || row.y > clip.bottom() {
+                return;
+            }
+            let room = (button.x - 10.0 - (row.x + SETTINGS_INSET)).max(0.0);
+            let shown_label = truncate_end(frame, label, app.fonts.ui, room);
+            ui_text(
+                frame,
+                app,
+                row.x + SETTINGS_INSET,
+                *row,
+                &shown_label,
+                widgets::title_color(p),
+                clip,
+            );
+            hits.merge(widgets::button_sized(
+                app,
+                frame,
+                *button,
+                widgets::ButtonStyle {
+                    label: value,
+                    font_size: app.fonts.ui_small,
+                    role: ButtonRole::Normal,
+                    enabled: true,
+                    action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::ChoiceCycle(
+                        *choice,
+                    ))),
+                },
+                clip,
+            ));
+        }
+        _ => {}
+    }
 }
 
 fn draw_two_line_label(
@@ -772,24 +921,34 @@ fn draw_two_line_label(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_inline_text_box(
-    app: &mut App,
-    frame: &mut Frame<'_>,
+struct InlineTextBox<'a> {
     field: crate::app::settings::theme_studio::ThemeStudioField,
-    field_rect: Rect,
-    value: &str,
-    placeholder: &str,
+    rect: Rect,
+    value: &'a str,
+    placeholder: &'a str,
     is_custom: bool,
+}
+
+fn draw_inline_text_box(
+    app: &App,
+    frame: &mut Frame<'_>,
+    input: InlineTextBox<'_>,
     clip: Rect,
     occluder: Option<Rect>,
+    editing: &mut Option<(
+        crate::app::settings::theme_studio::ThemeStudioField,
+        TextField,
+    )>,
 ) -> Option<Rect> {
-    let p = &app.palette.clone();
-    let editing_this = app
-        .settings
-        .theme_studio()
-        .and_then(|s| s.editing.as_ref().map(|(f, _)| *f))
-        == Some(field);
+    let InlineTextBox {
+        field,
+        rect: field_rect,
+        value,
+        placeholder,
+        is_custom,
+    } = input;
+    let p = &app.palette;
+    let editing_this = editing.as_ref().map(|(f, _)| *f) == Some(field);
     let hovered = widgets::hovered_rect(app, field_rect, clip, occluder);
     let radius = RADIUS_ROW + 1.0;
     if editing_this {
@@ -815,11 +974,7 @@ fn draw_inline_text_box(
     let text_area = field_rect.inset(8.0, 0.0);
     if editing_this {
         let focused = app.focus == Focus::ThemeStudioField;
-        if let Some((_, mut tf)) = app
-            .settings
-            .theme_studio_mut()
-            .and_then(|s| s.editing.take())
-        {
+        if let Some((_, mut tf)) = editing.take() {
             let c = super::super::fields::draw_bar_field_sized(
                 app,
                 frame,
@@ -829,9 +984,7 @@ fn draw_inline_text_box(
                 focused,
                 app.fonts.ui_small,
             );
-            if let Some(s) = app.settings.theme_studio_mut() {
-                s.editing = Some((field, tf));
-            }
+            *editing = Some((field, tf));
             return c;
         }
         return None;
@@ -862,6 +1015,16 @@ fn draw_reset_btn(
     rect: Rect,
     clip: Rect,
     occluder: Option<Rect>,
+    action: SettingsPart,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
 ) {
-    widgets::close_button(app, frame, rect, 5.5, clip, occluder);
+    hits.merge(widgets::close_button(
+        app,
+        frame,
+        rect,
+        5.5,
+        clip,
+        occluder,
+        Some(action),
+    ));
 }

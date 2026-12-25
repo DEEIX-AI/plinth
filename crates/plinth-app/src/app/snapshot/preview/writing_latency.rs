@@ -112,7 +112,7 @@ fn exercise(name: &str, source: &str, mode: PreviewMode, rounds: usize, deferred
     expected.insert_str(start, &"中".repeat(rounds + 1));
     assert_eq!(doc_text(&app), expected);
     if mode == PreviewMode::Preview {
-        combination_matrix::assert_parsed_matches_full(&app);
+        assert_parsed_matches_full(&app);
     }
     let slow = total
         .iter()

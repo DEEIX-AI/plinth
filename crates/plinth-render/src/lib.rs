@@ -38,6 +38,7 @@ pub use text::font_list::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use text::font_list::{read_application_font, read_application_fonts, set_application_fonts};
+pub use text::glyphs::{ShapedRunGlyph, ShapedSpan, ShapedText};
 pub use text::outline::{OutlineFonts, OutlineGlyph, OutlineMetrics};
 
 use cache::Generations;
@@ -427,16 +428,21 @@ fn is_dark(background: Color) -> bool {
     0.2126 * background.r + 0.7152 * background.g + 0.0722 * background.b < 0.5
 }
 
-/// 按背景亮度生成覆盖率映射表。
+/// 按背景亮度生成覆盖率映射表（光栅化期一次性烘入字形位图，逐像素 SIMD 合成零额外开销）。
 ///
-/// 深色背景（[`is_dark`]）取指数 1.25，以补偿深底浅字在 sRGB 下显得偏细的问题；浅色背景取 1.0
-/// （保持原始几何覆盖率），避免浅底深字的抗锯齿边缘被额外加浓。
+/// 深色背景（[`is_dark`]）采用感知逆伽马曲线 `c^(1 / 1.65)`（中灰 0.50 → 0.657），在 1×/2×
+/// 屏上补足深底浅字在 sRGB 混合下显得偏细发虚的笔画重量；浅色背景保持恒等映射，使浅底深字锐利清晰。
 fn gamma_for(background: Color) -> [u8; 256] {
-    let exponent = if is_dark(background) { 1.25 } else { 1.0 };
-
+    if !is_dark(background) {
+        return std::array::from_fn(|i| i as u8);
+    }
+    const INV_GAMMA: f32 = 1.0 / 1.65;
     std::array::from_fn(|i| {
+        if i == 0 || i == 255 {
+            return i as u8;
+        }
         let coverage = i as f32 / 255.0;
-        ((1.0 - (1.0 - coverage).powf(exponent)) * 255.0 + 0.5) as u8
+        (coverage.powf(INV_GAMMA) * 255.0 + 0.5).clamp(0.0, 255.0) as u8
     })
 }
 
@@ -1055,7 +1061,10 @@ impl Renderer {
         &mut self,
         #[cfg_attr(
             any(not(feature = "window"), target_arch = "wasm32"),
-            allow(unused_variables)
+            allow(
+                unused_variables,
+                reason = "parameter unused when the window feature is disabled on this target"
+            )
         )]
         timed: bool,
         mut paint: impl FnMut(&mut Frame<'_>),

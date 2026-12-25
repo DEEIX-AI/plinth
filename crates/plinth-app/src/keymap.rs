@@ -766,9 +766,9 @@ const FIELD_EDIT_KEYS: [(Action, char, bool); 6] = [
     (Action::SelectAll, 'a', false),
 ];
 
-pub(crate) fn field_edit_action(base: &str, shift: bool, mac: bool) -> Option<Action> {
+pub(crate) fn field_edit_action(base: &str, shift: bool, os: Os) -> Option<Action> {
     let &[key] = base.as_bytes() else { return None };
-    if !mac && key == b'y' {
+    if os != Os::Mac && key == b'y' {
         return Some(Action::Redo);
     }
     FIELD_EDIT_KEYS

@@ -6,7 +6,13 @@
 //! 模块分工见各模块的 `//!`：`document`、`editing`、`workspace`、`navigation`、`tools`。
 
 // 测试直接在本机的临时目录中准备和检查文件。
-#![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "tests operate directly on isolated temporary directories"
+    )
+)]
 
 pub mod background;
 pub mod backup;

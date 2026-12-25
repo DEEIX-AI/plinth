@@ -2,9 +2,24 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+struct DecorationDrawOptions {
+    cull_y: bool,
+    draw_vectors: bool,
+}
+
 /// 以 `(left, top)` 为块的左上角绘制 `items` 中的底色和文字，裁剪到 `clip`。
 pub(super) fn draw_plain(frame: &mut Frame<'_>, items: &[Item], origin: (f32, f32), clip: Rect) {
-    draw_items_inner(frame, items, origin, clip, false, false);
+    draw_items_inner(
+        frame,
+        items,
+        origin,
+        clip,
+        DecorationDrawOptions {
+            cull_y: false,
+            draw_vectors: false,
+        },
+    );
 }
 
 /// 以 `(left, top)` 为原点绘制 `items`（含矢量路径与多边形）；`cull_y` 为真时按纵坐标裁剪。
@@ -15,7 +30,16 @@ pub(in crate::view) fn draw_items(
     clip: Rect,
     cull_y: bool,
 ) {
-    draw_items_inner(frame, items, origin, clip, cull_y, true);
+    draw_items_inner(
+        frame,
+        items,
+        origin,
+        clip,
+        DecorationDrawOptions {
+            cull_y,
+            draw_vectors: true,
+        },
+    );
 }
 
 fn draw_items_inner(
@@ -23,9 +47,12 @@ fn draw_items_inner(
     items: &[Item],
     (left, top): (f32, f32),
     clip: Rect,
-    cull_y: bool,
-    draw_vectors: bool,
+    options: DecorationDrawOptions,
 ) {
+    let DecorationDrawOptions {
+        cull_y,
+        draw_vectors,
+    } = options;
     let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
     for item in items {
         if cull_y {
@@ -66,6 +93,20 @@ fn draw_items_inner(
                             *color,
                             clip,
                         );
+                        continue;
+                    }
+                    if let Some(shaped) = span.shaped.as_ref()
+                        && frame.paint_shaped_span(
+                            *size,
+                            (left + x, top + baseline),
+                            &span.advances,
+                            span.lead_shift,
+                            shaped,
+                            *color,
+                            &[],
+                            clip,
+                        )
+                    {
                         continue;
                     }
                     frame.text_faux_advances(

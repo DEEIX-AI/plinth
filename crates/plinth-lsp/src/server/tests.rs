@@ -113,7 +113,7 @@ fn root_never_climbs_to_the_home_directory_or_above() {
     // 不限制主目录时，主目录中的版本库成为查找范围。
     assert_eq!(
         root_for(&notes.join("a.py"), "python", None, &[], RootFs::LOCAL),
-        Some(home.clone())
+        Some(home)
     );
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -49,16 +49,37 @@ pub(in crate::view) mod list {
     /// 合并显示的目录放不下时代替被折叠的各级的记号。
     pub(in crate::view) const CHAIN_FOLD: &str = "…";
 
+    #[derive(Clone, Copy)]
+    pub(in crate::view) struct RowFocus {
+        pub selected: bool,
+        pub focused: bool,
+    }
+
     /// 返回名字收回途中这一行的底色：选中的行不变，其余是悬停的底色随进度 `progress` 淡出。
     pub(in crate::view) fn retracting_color(
         p: &Palette,
-        selected: bool,
-        focused: bool,
+        state: RowFocus,
         progress: f32,
     ) -> Option<Color> {
-        row_color(p, selected, focused, false).or_else(|| {
-            row_color(p, selected, focused, true)
-                .map(|color| color.alpha(color.a * (1.0 - progress)))
+        let RowFocus { selected, focused } = state;
+        row_color(
+            p,
+            RowState {
+                selected,
+                focused,
+                hovered: false,
+            },
+        )
+        .or_else(|| {
+            row_color(
+                p,
+                RowState {
+                    selected,
+                    focused,
+                    hovered: true,
+                },
+            )
+            .map(|color| color.alpha(color.a * (1.0 - progress)))
         })
     }
 

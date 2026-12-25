@@ -13,7 +13,7 @@ impl App {
         );
         match command {
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::Plugin(i) => MenuLabel::plain(
+            MenuCommand::Desktop(DesktopMenuCommand::Plugin(i)) => MenuLabel::plain(
                 &self
                     .extensions
                     .items
@@ -87,6 +87,7 @@ impl App {
                 let full = plinth_editor::display_path(path, None);
                 let title_for = |p: &Path| {
                     let raw = self
+                        .registries
                         .workspaces
                         .find_by_path(p)
                         .map(|w| w.name.clone())
@@ -105,6 +106,89 @@ impl App {
                     tooltip: Some(full),
                 }
             }
+            MenuCommand::OpenRecent(i) => self.recent_label(i),
+            MenuCommand::OpenFiles
+                if matches!(
+                    self.overlays.context_menu.as_ref().map(|m| &m.target),
+                    Some(MenuTarget::RecentFolder(_) | MenuTarget::SyncFolder(_))
+                ) =>
+            {
+                MenuLabel::plain(t!("cmd-open-selected"))
+            }
+            MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),
+            MenuCommand::ShowTab(i) => self.tab_list_label(i),
+            MenuCommand::TerminalDock => {
+                let title = if self.terminal_right() {
+                    t!("terminal-dock-bottom")
+                } else {
+                    t!("terminal-dock-right")
+                };
+                MenuLabel {
+                    title: title.to_owned(),
+                    detail: None,
+                    subtitle: None,
+                    tooltip: None,
+                }
+            }
+            MenuCommand::NewTerminalShell(i) => {
+                let shell = self.terminal_shell_list().into_iter().nth(i);
+                MenuLabel {
+                    title: shell.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
+                    detail: None,
+                    subtitle: shell.map(|s| s.command),
+                    tooltip: None,
+                }
+            }
+            MenuCommand::OpenRecentInNewWindow(_)
+                if matches!(
+                    self.overlays.context_menu.as_ref().map(|m| &m.target),
+                    Some(MenuTarget::RecentFolder(_))
+                ) =>
+            {
+                MenuLabel::plain(t!("menu-open-in-new-window"))
+            }
+            MenuCommand::OpenRecentInNewWindow(i) => {
+                let label = self.recent_label(i);
+                MenuLabel {
+                    title: t!("menu-open-recent-in-new-window", name = &label.title),
+                    ..label
+                }
+            }
+            MenuCommand::BaseGroupProperty(i) => {
+                let value = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
+                    Some(MenuTarget::Base(menu)) => {
+                        menu.note_keys.get(i).map_or("", String::as_str)
+                    }
+                    _ => "",
+                };
+                MenuLabel::plain(value)
+            }
+            MenuCommand::SpellReplace(i) => MenuLabel::plain(
+                self.preview
+                    .markdown
+                    .menu_spell
+                    .as_ref()
+                    .and_then(|spell| spell.suggestions.get(i))
+                    .map_or("", String::as_str),
+            ),
+            MenuCommand::BaseFilterPickProp(i) => {
+                let value = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
+                    Some(MenuTarget::Base(menu)) => {
+                        menu.prop_choices.get(i).map_or("", String::as_str)
+                    }
+                    _ => "",
+                };
+                MenuLabel::plain(value)
+            }
+            _ => self
+                .settings_menu_label(command)
+                .or_else(|| self.status_menu_label(command))
+                .unwrap_or_else(|| MenuLabel::plain(command.label())),
+        }
+    }
+
+    fn settings_menu_label(&self, command: MenuCommand) -> Option<MenuLabel> {
+        let label = match command {
             MenuCommand::ThemeOption(kind, index) => {
                 MenuLabel::plain(self.theme_option_name(kind, index))
             }
@@ -120,7 +204,8 @@ impl App {
             }
             MenuCommand::ThemeCustom(index) => {
                 let raw = self
-                    .themes
+                    .theme
+                    .registry
                     .custom_by_index(index)
                     .map(|t| t.meta.name.as_str())
                     .unwrap_or_default();
@@ -163,13 +248,15 @@ impl App {
             }
             MenuCommand::FileIconTheme(index) => MenuLabel::plain(self.file_icon_label(index)),
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::MoreExtensions(view) => MenuLabel::plain(match view {
-                crate::app::CatalogView::Icons => t!("catalog-more-icons"),
-                crate::app::CatalogView::Languages => t!("catalog-more-languages"),
-                _ => t!("catalog-more-themes"),
-            }),
+            MenuCommand::Desktop(DesktopMenuCommand::MoreExtensions(view)) => {
+                MenuLabel::plain(match view {
+                    crate::app::CatalogView::Icons => t!("catalog-more-icons"),
+                    crate::app::CatalogView::Languages => t!("catalog-more-languages"),
+                    _ => t!("catalog-more-themes"),
+                })
+            }
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::InstallCatalogLanguage(index) => {
+            MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(index)) => {
                 let name = self
                     .extension_browser()
                     .releases
@@ -196,39 +283,6 @@ impl App {
                     .map(|l| l.name.as_str())
                     .unwrap_or_default();
                 MenuLabel::plain(title)
-            }
-            MenuCommand::OpenRecent(i) => self.recent_label(i),
-            MenuCommand::OpenFiles
-                if matches!(
-                    self.overlays.context_menu.as_ref().map(|m| &m.target),
-                    Some(MenuTarget::RecentFolder(_) | MenuTarget::SyncFolder(_))
-                ) =>
-            {
-                MenuLabel::plain(t!("cmd-open-selected"))
-            }
-            MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),
-            MenuCommand::ShowTab(i) => self.tab_list_label(i),
-            MenuCommand::TerminalDock => {
-                let title = if self.terminal_right() {
-                    t!("terminal-dock-bottom")
-                } else {
-                    t!("terminal-dock-right")
-                };
-                MenuLabel {
-                    title: title.to_owned(),
-                    detail: None,
-                    subtitle: None,
-                    tooltip: None,
-                }
-            }
-            MenuCommand::NewTerminalShell(i) => {
-                let shell = self.terminal_shell_list().into_iter().nth(i);
-                MenuLabel {
-                    title: shell.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
-                    detail: None,
-                    subtitle: shell.map(|s| s.command),
-                    tooltip: None,
-                }
             }
             MenuCommand::WordCountUnit(i) => match plinth_config::WordCountUnit::ALL.get(i) {
                 Some(&choice) => MenuLabel::plain(crate::layout::word_count_unit_label(choice)),
@@ -339,55 +393,9 @@ impl App {
                     None => MenuLabel::plain(""),
                 }
             }
-            MenuCommand::OpenRecentInNewWindow(_)
-                if matches!(
-                    self.overlays.context_menu.as_ref().map(|m| &m.target),
-                    Some(MenuTarget::RecentFolder(_))
-                ) =>
-            {
-                MenuLabel::plain(t!("menu-open-in-new-window"))
-            }
-            MenuCommand::OpenRecentInNewWindow(i) => {
-                let label = self.recent_label(i);
-                MenuLabel {
-                    title: t!("menu-open-recent-in-new-window", name = &label.title),
-                    ..label
-                }
-            }
-            MenuCommand::BaseGroupProperty(i) => {
-                let value = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
-                    Some(MenuTarget::Base(menu)) => {
-                        menu.note_keys.get(i).map_or("", String::as_str)
-                    }
-                    _ => "",
-                };
-                MenuLabel::plain(value)
-            }
-            MenuCommand::SpellReplace(i) => MenuLabel::plain(
-                self.preview
-                    .markdown
-                    .menu_spell
-                    .as_ref()
-                    .and_then(|spell| spell.suggestions.get(i))
-                    .map_or("", String::as_str),
-            ),
-            MenuCommand::BaseFilterPickProp(i) => {
-                let value = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
-                    Some(MenuTarget::Base(menu)) => {
-                        menu.prop_choices.get(i).map_or("", String::as_str)
-                    }
-                    _ => "",
-                };
-                MenuLabel::plain(value)
-            }
-            _ => {
-                if let Some(label) = self.status_menu_label(command) {
-                    label
-                } else {
-                    MenuLabel::plain(command.label())
-                }
-            }
-        }
+            _ => return None,
+        };
+        Some(label)
     }
 
     /// 返回标签列表第 `i` 项的菜单文字。

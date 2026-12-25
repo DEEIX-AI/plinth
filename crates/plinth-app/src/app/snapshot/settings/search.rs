@@ -67,7 +67,10 @@ fn beta_badges_follow_pages_and_sections_in_search() {
             Setting::QuickFont(crate::layout::QuickFont::BodyLatin),
             false,
         ),
-        (Setting::InstallTheme, true),
+        (
+            Setting::Desktop(crate::layout::DesktopSetting::InstallTheme),
+            true,
+        ),
         (Setting::MarkdownFontSize, false),
         (Setting::DefaultLineEnding, true),
         (Setting::ConfirmDelete, false),
@@ -135,8 +138,12 @@ fn search_finds_settings_on_every_page() {
     let (rows, titles) = listed(&app);
     assert!(
         rows.contains(&Setting::Theme)
-            && rows.contains(&Setting::InstallTheme)
-            && rows.contains(&Setting::ThemesDirectory)
+            && rows.contains(&Setting::Desktop(
+                crate::layout::DesktopSetting::InstallTheme
+            ))
+            && rows.contains(&Setting::Desktop(
+                crate::layout::DesktopSetting::ThemesDirectory
+            ))
     );
     assert!(titles.iter().any(|title| title == "外观 › 主题"));
 
@@ -346,7 +353,7 @@ fn search_keeps_unsaved_theme_edits_and_restores_the_detail_page() {
     }
     search(&mut app, "代码块");
     press(&mut app, NamedKey::Enter);
-    assert!(app.settings.subpage.is_none() && app.theme_preview.is_none());
+    assert!(app.settings.subpage.is_none() && app.theme.preview.is_none());
     assert_eq!(app.settings.selected, Setting::MarkdownCodeLineNumbers);
 }
 
@@ -391,7 +398,7 @@ fn normal_settings_never_offer_theme_editing_from_search_or_navigation() {
     app.config.ui_developer_mode = Some(!cfg!(feature = "experimental-modules"));
     for preview in [false, true] {
         if preview {
-            app.theme_preview = Some(app.active_theme.clone());
+            app.theme.preview = Some(app.theme.active.clone());
         }
         let modules = app.settings_modules();
         assert!(!Setting::all(modules).contains(&Setting::ThemeStudio));

@@ -5,6 +5,7 @@ use plinth_render::Faux;
 
 use super::*;
 use crate::app::ScrollArea;
+use crate::app::SidebarHover;
 use crate::app::workspace::flat_list::{FLAT_ROW, format_relative_time};
 use crate::app::workspace::notebook::SidebarTarget;
 
@@ -31,7 +32,7 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
     let card_at = |i| view.row(i, FLAT_ROW).inset(8.0, 3.0);
     let active_path = app.editor.active().and_then(|d| d.path.as_deref());
     let hovered_index = match app.pointer.hover {
-        Hover::NotebookNav(SidebarTarget::FlatRow(i)) => Some(i),
+        Hover::Sidebar(SidebarHover::NotebookNav(SidebarTarget::FlatRow(i))) => Some(i),
         _ => None,
     };
 

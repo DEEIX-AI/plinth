@@ -23,7 +23,7 @@ impl App {
                 // 没有弹出时不粘贴，并说明原因。
                 let detail = t!("terminal-paste-confirm-detail");
                 self.show_confirm(&message, detail, t!("cmd-paste"), move |ok| {
-                    ok.then(|| UserEvent::TerminalPaste(id, text.clone()))
+                    ok.then(|| super::TerminalEvent::Paste(id, text.clone()).into())
                 });
                 return;
             }

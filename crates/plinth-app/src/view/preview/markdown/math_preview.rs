@@ -17,7 +17,7 @@ pub(super) fn draw_inline_math_preview(
     if !app.markdown_live()
         || app.markdown_hide_syntax()
         || app.focus != Focus::Editor
-        || app.hits.suggest_card.is_some()
+        || app.hits.suggest_card().is_some()
         || app.overlays.context_menu.is_some()
         || !app.live_leaf().is_some_and(|l| l.prose)
     {

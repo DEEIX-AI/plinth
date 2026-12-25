@@ -677,6 +677,10 @@ pub enum TableSelectionKeyAction {
 }
 
 /// 将窗口按键路由为表格矩形选区操作（不涉及修改正文以外的快捷键时不接管）。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn route_table_selection_key(
     key: Option<LiveKey>,
     is_character: bool,
@@ -719,6 +723,10 @@ pub enum BlockSelectionKeyAction {
 }
 
 /// 将窗口按键路由为块级选区操作。
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "legacy multi-bool signature; replace when refactoring this module"
+)]
 pub fn route_block_selection_key(
     key: Option<LiveKey>,
     is_character: bool,

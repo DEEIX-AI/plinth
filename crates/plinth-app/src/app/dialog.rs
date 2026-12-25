@@ -5,13 +5,14 @@ use std::path::PathBuf;
 use plinth_editor::EntryKind;
 use plinth_i18n::t;
 
+use crate::app::EditorDrag;
 use crate::app::{App, Focus, Hover, TextField};
 use crate::layout::{DialogLayout, DialogPart};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod extension;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use extension::{ExtensionPreview, PreviewSample};
+pub(crate) use extension::{DesktopForm, ExtensionPreview, PreviewSample};
 
 /// 表单对话框中的一行只读信息。
 pub(crate) struct QuestionValue {
@@ -97,16 +98,7 @@ impl QuestionView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FormKind {
     #[cfg(not(target_arch = "wasm32"))]
-    Extension(Box<ExtensionPreview>),
-    #[cfg(not(target_arch = "wasm32"))]
-    PluginRepository(Option<String>),
-    /// 本机插件的单步输入，编号用于拒绝上一轮的迟到提交。
-    #[cfg(not(target_arch = "wasm32"))]
-    Plugin {
-        number: u64,
-        title: String,
-        detail: String,
-    },
+    Desktop(DesktopForm),
     /// 给窗口中的这组目录起名。
     RenameGroup,
     /// 给工作区中的文件或文件夹改名。
@@ -132,39 +124,7 @@ impl FormKind {
     pub(crate) fn view(&self) -> QuestionView {
         match self {
             #[cfg(not(target_arch = "wasm32"))]
-            FormKind::Extension(preview) => QuestionView {
-                title: preview.release.name.clone(),
-                values: vec![],
-                inputs: vec![],
-            },
-            #[cfg(not(target_arch = "wasm32"))]
-            FormKind::PluginRepository(_) => QuestionView {
-                title: t!("plugin-source-git").to_owned(),
-                values: vec![QuestionValue {
-                    label: t!("plugin-field-hint"),
-                    text: t!("plugin-git-hint").to_owned(),
-                }],
-                inputs: vec![QuestionInput {
-                    label: t!("plugin-git-url"),
-                    placeholder: "https://example.org/author/plugin.git",
-                }],
-            },
-            #[cfg(not(target_arch = "wasm32"))]
-            FormKind::Plugin { title, detail, .. } => QuestionView {
-                title: title.clone(),
-                values: if detail.is_empty() {
-                    vec![]
-                } else {
-                    vec![QuestionValue {
-                        label: t!("plugin-field-hint"),
-                        text: detail.clone(),
-                    }]
-                },
-                inputs: vec![QuestionInput {
-                    label: t!("plugin-field-value"),
-                    placeholder: "",
-                }],
-            },
+            FormKind::Desktop(form) => form.view(),
             FormKind::RenameGroup => QuestionView::rename_group(),
             FormKind::RenameEntry { kind, .. } => QuestionView::rename_entry(*kind),
             FormKind::NewWorkspace => QuestionView::new_workspace(),
@@ -216,10 +176,7 @@ impl App {
         }
         self.finish_name_input();
         #[cfg(not(target_arch = "wasm32"))]
-        let in_settings = matches!(
-            kind,
-            FormKind::Extension(_) | FormKind::PluginRepository(_) | FormKind::Plugin { .. }
-        ) && self.settings.open;
+        let in_settings = matches!(kind, FormKind::Desktop(_)) && self.settings.open;
         #[cfg(target_arch = "wasm32")]
         let in_settings = false;
         if !in_settings {
@@ -253,8 +210,8 @@ impl App {
         };
         self.ime.field_preedit.clear();
         #[cfg(not(target_arch = "wasm32"))]
-        if let FormKind::Plugin { number, .. } = dialog.kind {
-            self.plugin_form_closed(number);
+        if let FormKind::Desktop(form) = dialog.kind {
+            self.close_desktop_form(form);
         }
         if self.focus == Focus::Dialog {
             self.focus = dialog.back;
@@ -277,13 +234,10 @@ impl App {
         match self.overlays.form_dialog.as_ref() {
             Some(dialog) => {
                 #[cfg(not(target_arch = "wasm32"))]
-                if let FormKind::Extension(preview) = &dialog.kind {
-                    return DialogLayout::reading(
-                        window,
-                        &preview.description,
-                        preview.extra_height(),
-                        _measure,
-                    );
+                if let FormKind::Desktop(form) = &dialog.kind
+                    && let Some(layout) = form.reading_layout(window, _measure)
+                {
+                    return layout;
                 }
                 let view = dialog.kind.view();
                 DialogLayout::question(window, view.values.len(), view.inputs.len())
@@ -296,24 +250,7 @@ impl App {
     pub(crate) fn form_plan(&self, dialog: &FormDialog) -> FormPlan {
         match &dialog.kind {
             #[cfg(not(target_arch = "wasm32"))]
-            FormKind::Extension(preview) => FormPlan {
-                confirm: if preview.installed.is_some() {
-                    t!("plugin-update")
-                } else {
-                    t!("plugin-install")
-                },
-                enabled: preview.download_index(self).is_some(),
-            },
-            #[cfg(not(target_arch = "wasm32"))]
-            FormKind::PluginRepository(_) => FormPlan {
-                confirm: t!("plugin-inspect"),
-                enabled: plinth_config::plugin::valid_git_url(dialog.name.text().trim()),
-            },
-            #[cfg(not(target_arch = "wasm32"))]
-            FormKind::Plugin { .. } => FormPlan {
-                confirm: t!("plugin-field-next"),
-                enabled: true,
-            },
+            FormKind::Desktop(form) => form.plan(self, dialog),
             FormKind::Property(edit) => self.property_plan(edit, dialog),
             FormKind::RenameGroup => FormPlan {
                 confirm: t!("workspace-group-rename-button"),
@@ -344,21 +281,9 @@ impl App {
         }
         match dialog.kind.clone() {
             #[cfg(not(target_arch = "wasm32"))]
-            FormKind::Extension(preview) => {
-                if let Some(index) = preview.download_index(self) {
-                    self.close_form_dialog();
-                    self.manage_plugin(crate::layout::PluginAction::Download(index));
-                }
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            FormKind::PluginRepository(target) => {
-                let url = dialog.name.text().trim().to_owned();
-                self.close_form_dialog();
-                self.prepare_git_plugin(target, url);
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            FormKind::Plugin { number, .. } => {
-                self.plugin_submit(number, dialog.name.text().to_owned())
+            FormKind::Desktop(form) => {
+                let text = dialog.name.text().to_owned();
+                self.submit_desktop_form(form, text);
             }
             FormKind::RenameGroup => {
                 let name = dialog.name.text().to_owned();
@@ -447,7 +372,12 @@ impl App {
     /// 对话框中窗口坐标 (`x`, `y`) 处的部件；主按钮不可用时不算。
     pub(in crate::app) fn dialog_part_at(&self, x: f32, y: f32) -> Option<DialogPart> {
         let dialog = self.overlays.form_dialog.as_ref()?;
-        let part = self.dialog_layout().part_at(x, y)?;
+        let part = self
+            .hits
+            .dialog_parts
+            .at(x, y)
+            .copied()
+            .or_else(|| self.dialog_layout().part_at(x, y))?;
         let plan = self.form_plan(dialog);
         match part {
             DialogPart::Confirm if !plan.enabled => None,
@@ -500,7 +430,7 @@ impl App {
             self.request_overlay_redraw();
         }
         self.update_cursor_icon();
-        if self.pointer.drag == crate::app::Drag::Field
+        if self.pointer.drag == crate::app::Drag::Editor(EditorDrag::Field)
             && let Some(field) = self.focused_field()
         {
             let pos = field.view.position_at_point(x, y);

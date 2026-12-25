@@ -180,7 +180,7 @@ impl App {
         ];
         let warning = t!("workspace-replace-all-warning");
         self.show_alert(&message, warning, buttons, None, move |index, _| {
-            (index == 0).then(|| UserEvent::ReplaceAllConfirmed(Arc::clone(&plan)))
+            (index == 0).then(|| WorkspaceEvent::ReplaceAllConfirmed(Arc::clone(&plan)).into())
         });
     }
 
@@ -244,7 +244,7 @@ impl App {
         let history_root = self.local_history_root();
         let (sender, receiver) = mpsc::channel();
         self.panels.global.replacing = Some((receiver, expected));
-        self.spawn_then(UserEvent::Replaced, move || {
+        self.spawn_then(BackgroundJob::Replaced, move || {
             // 每组只持有自己的锁，锁冲突仅影响该目录。
             for (root, files) in closed {
                 let _lock = match note_io::acquire_workspace_write_lock(Some(&root)) {
@@ -413,7 +413,7 @@ impl App {
             let history_root = self.local_history_root();
             let (sender, receiver) = mpsc::channel();
             self.panels.global.row_replacing.push(receiver);
-            self.spawn_then(UserEvent::Replaced, move || {
+            self.spawn_then(BackgroundJob::Replaced, move || {
                 let result = note_io::replace_in_closed_file_locked(
                     &path,
                     Some(&owner),
@@ -439,10 +439,7 @@ impl App {
         match result {
             Ok(true) => {}
             Ok(false) => self.flash(t!("workspace-replace-stale")),
-            Err(e) => self.notify(
-                NoticeKind::Error,
-                t!("workspace-replace-failed", error = e.to_string()),
-            ),
+            Err(e) => self.notify(NoticeKind::Error, t!("workspace-replace-failed", error = e)),
         }
 
         // 只重新搜索这一个文件，避免结果列表被整个清空再重建。

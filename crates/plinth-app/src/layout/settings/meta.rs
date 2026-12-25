@@ -5,6 +5,11 @@ use plinth_i18n::t;
 
 use super::{Setting, SettingControl};
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::DesktopSetting;
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop;
+
 impl Setting {
     /// 子页面滚动条的会话内标识，无需依赖枚举的内存布局。
     pub(crate) fn scroll_key(self) -> u64 {
@@ -68,35 +73,15 @@ impl Setting {
             Setting::ImageName => t!("settings-image-name"),
             Setting::MarkdownDropFileAction => t!("settings-drop-file-action"),
             #[cfg(not(target_arch = "wasm32"))]
-            Setting::WorkspaceNewManaged => t!("settings-workspace-new-managed"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncAddICloudFolder => t!("settings-sync-add-icloud"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncAddFolder => t!("settings-sync-add-folder"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncNow => t!("settings-sync-now"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncProfilesFile => t!("settings-sync-profiles-file"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::DiscardedDraftsFolder => t!("settings-discarded-drafts-folder"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::FileRecoveryFolder => t!("settings-file-recovery-folder"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncRecoveryFolder => t!("settings-sync-recovery-folder"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::CleanRecoveryCopies => t!("settings-clean-recovery"),
+            Setting::Desktop(desktop) => desktop::label(desktop),
             Setting::SyncConflictPolicy => t!("settings-sync-conflict-policy"),
             Setting::WorkspaceConfig => t!("settings-workspace-config"),
             Setting::ImportLocalizeImages => t!("settings-import-localize-images"),
             Setting::ImportOpenAfter => t!("settings-import-open-after"),
             Setting::ExportPreset => t!("settings-export-preset"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ExportPresetsFile => t!("settings-export-presets-file"),
             Setting::ExportPdfPageSize => t!("settings-export-pdf-page-size"),
             Setting::ExportHtmlInlineAssets => t!("settings-export-html-inline-assets"),
             Setting::ExportMarkdownFrontMatter => t!("settings-export-markdown-front-matter"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ExportPandocPath => t!("settings-export-pandoc-path"),
             Setting::Theme => t!("settings-theme"),
             Setting::LightTheme => t!("settings-light-theme"),
             Setting::DarkTheme => t!("settings-dark-theme"),
@@ -110,10 +95,6 @@ impl Setting {
             Setting::MotionSettings => t!("settings-motion-entry"),
             Setting::AdvancedSettings => t!("settings-advanced-entry"),
             Setting::ThemeStudio => t!("settings-theme-studio"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ThemesDirectory => t!("settings-themes-directory"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::InstallTheme => t!("settings-theme-package"),
             Setting::QuickFont(slot) if slot.cjk() => t!("settings-font-cjk"),
             Setting::QuickFont(_) => t!("settings-font-western"),
             Setting::UiFont => t!("settings-ui-font"),
@@ -172,8 +153,6 @@ impl Setting {
             Setting::TerminalOptionAsMeta => t!("settings-terminal-option-as-meta"),
             Setting::NetworkProxy => t!("settings-network-proxy"),
             Setting::ResetWarnings => t!("settings-reset-warnings"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ShellCommand => t!("settings-shell-command"),
             Setting::QuickLook => t!("settings-quick-look"),
             Setting::FinderService => t!("settings-finder-service"),
             Setting::TerminalModule => t!("settings-enable-terminal-module"),
@@ -241,6 +220,8 @@ impl Setting {
             Setting::NewDocDefaultH1 => t!("settings-new-doc-default-h1"),
             Setting::CollapseTallBlocks => t!("settings-collapse-tall-blocks"),
             Setting::HeadingShortcutsTypora => t!("settings-heading-shortcuts-typora"),
+            Setting::MarkdownCollapsibleHeadings => t!("settings-markdown-collapsible-headings"),
+            Setting::MarkdownDragHeadingSection => t!("settings-markdown-drag-heading-section"),
             Setting::SidebarDensity => t!("settings-sidebar-density"),
             Setting::ConfirmDelete => t!("settings-confirm-delete"),
             Setting::TrashDestination => t!("settings-trash-destination"),
@@ -294,6 +275,8 @@ impl Setting {
     /// 返回名称下方的说明文字；没有说明时返回 `None`。
     pub fn description(self, extensions_enabled: bool) -> Option<&'static str> {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::Desktop(desktop) => desktop::description(desktop),
             Setting::Language if cfg!(target_os = "macos") => {
                 Some(t!("settings-language-menu-desc"))
             }
@@ -320,30 +303,16 @@ impl Setting {
                 Some(t!("settings-drop-file-action-desc-macos"))
             }
             Setting::MarkdownDropFileAction => Some(t!("settings-drop-file-action-desc")),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::WorkspaceNewManaged => Some(t!("settings-workspace-new-managed-desc")),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncAddICloudFolder => Some(t!("settings-sync-add-icloud-desc")),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncAddFolder => Some(t!("settings-sync-add-folder-desc")),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncNow => Some(t!("settings-sync-now-desc")),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncProfilesFile => Some(t!("settings-sync-profiles-file-desc")),
             Setting::SyncConflictPolicy => Some(t!("settings-sync-conflict-policy-desc")),
             Setting::WorkspaceConfig => Some(t!("settings-workspace-config-path")),
             Setting::ImportLocalizeImages => Some(t!("settings-import-localize-images-desc")),
             Setting::ImportOpenAfter => Some(t!("settings-import-open-after-desc")),
             Setting::ExportPreset => Some(t!("settings-export-preset-desc")),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ExportPresetsFile => Some(t!("settings-export-presets-file-desc")),
             Setting::ExportPdfPageSize => Some(t!("settings-export-pdf-page-size-desc")),
             Setting::ExportHtmlInlineAssets => Some(t!("settings-export-html-inline-assets-desc")),
             Setting::ExportMarkdownFrontMatter => {
                 Some(t!("settings-export-markdown-front-matter-desc"))
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ExportPandocPath => Some(t!("settings-export-pandoc-path-desc")),
             Setting::TerminalModule => Some(t!("settings-terminal-module-desc")),
             Setting::UiAnimations => Some(t!("settings-ui-animations-desc")),
             Setting::Motion(effect) => Some(match effect {
@@ -368,14 +337,6 @@ impl Setting {
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::SaveOnSwitch => Some(t!("settings-save-on-switch-desc")),
             Setting::FileSwitch(item) => Some(item.description()),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::DiscardedDraftsFolder => Some(t!("settings-discarded-drafts-folder-desc")),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::FileRecoveryFolder => Some(t!("settings-file-recovery-folder-desc")),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::SyncRecoveryFolder => Some(t!("settings-sync-recovery-folder-desc")),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::CleanRecoveryCopies => Some(t!("settings-clean-recovery-desc")),
             Setting::TabWidth => Some(t!("settings-tab-width-desc")),
             Setting::DefaultLineEnding => Some(t!("settings-default-eol-desc")),
             Setting::StartupBehavior => Some(t!("settings-startup-behavior-desc")),
@@ -403,8 +364,6 @@ impl Setting {
             Setting::CheckUpdates => Some(t!("settings-check-updates-desc")),
             Setting::NetworkProxy => Some(t!("settings-network-proxy-desc")),
             Setting::ResetWarnings => Some(t!("settings-reset-warnings-desc")),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ShellCommand => Some(t!("settings-shell-command-desc")),
             Setting::QuickLook => Some(t!("settings-quick-look-desc")),
             Setting::FinderService => Some(t!("settings-finder-service-desc")),
             Setting::TerminalShell => Some(t!("settings-terminal-shell-desc")),
@@ -517,6 +476,12 @@ impl Setting {
                 Some(t!("settings-heading-shortcuts-typora-desc-macos"))
             }
             Setting::HeadingShortcutsTypora => Some(t!("settings-heading-shortcuts-typora-desc")),
+            Setting::MarkdownCollapsibleHeadings => {
+                Some(t!("settings-markdown-collapsible-headings-desc"))
+            }
+            Setting::MarkdownDragHeadingSection => {
+                Some(t!("settings-markdown-drag-heading-section-desc"))
+            }
             Setting::SidebarDensity => Some(t!("settings-sidebar-density-desc")),
             Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
                 Some(t!("settings-theme-rhythm-desc"))
@@ -589,7 +554,7 @@ impl Setting {
             | Setting::SyncFormPrefixOrBranch
             | Setting::SyncFormRegion => SettingControl::Text,
             #[cfg(not(target_arch = "wasm32"))]
-            Setting::ExportPandocPath => SettingControl::Text,
+            Setting::Desktop(desktop) => desktop::control(desktop),
             Setting::Theme
             | Setting::LayoutPreset
             | Setting::TabBarMode
@@ -688,6 +653,8 @@ impl Setting {
             | Setting::NewDocDefaultH1
             | Setting::CollapseTallBlocks
             | Setting::HeadingShortcutsTypora
+            | Setting::MarkdownCollapsibleHeadings
+            | Setting::MarkdownDragHeadingSection
             | Setting::MarkdownTypewriter
             | Setting::MarkdownTypewriterSyncFocus
             | Setting::AutoSpaceCjk
@@ -757,21 +724,6 @@ impl Setting {
             Setting::ReleaseNotes | Setting::Website | Setting::Documentation => {
                 SettingControl::Link
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ThemesDirectory
-            | Setting::InstallTheme
-            | Setting::WorkspaceNewManaged
-            | Setting::SyncAddICloudFolder
-            | Setting::SyncAddFolder
-            | Setting::SyncNow
-            | Setting::SyncProfilesFile
-            | Setting::DiscardedDraftsFolder
-            | Setting::FileRecoveryFolder
-            | Setting::SyncRecoveryFolder
-            | Setting::CleanRecoveryCopies
-            | Setting::ExportPresetsFile => SettingControl::Button,
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ShellCommand => SettingControl::Button,
             Setting::Updates
             | Setting::DefaultMarkdownApp
             | Setting::ResetWarnings
@@ -982,19 +934,17 @@ impl Setting {
         if let Some(parent) = self.image_parent() {
             return Some(parent);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(parent) = desktop::detail_parent(self) {
+            return Some(parent);
+        }
         match self {
             Self::StatusBarMode
             | Self::WordCountUnit
             | Self::StatusBarReadTime
             | Self::StatusBarAutoFade => Some(Self::StatusBarSettings),
             Self::UiAnimations | Self::Motion(_) => Some(Self::MotionSettings),
-            #[cfg(not(target_arch = "wasm32"))]
-            Self::TerminalModule | Self::DeveloperMode | Self::MarkdownLayoutGuides => {
-                Some(Self::AdvancedSettings)
-            }
             Self::ResetWarnings | Self::CopyDiagnostics => Some(Self::AdvancedSettings),
-            #[cfg(not(target_arch = "wasm32"))]
-            Self::OpenLogsDirectory => Some(Self::AdvancedSettings),
             _ => None,
         }
     }

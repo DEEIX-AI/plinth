@@ -31,15 +31,18 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let close = Rect::new(bar.right() - 38.0, bar.y + 10.0, 28.0, 28.0);
     let preview = Rect::new(close.x - 34.0, close.y, close.w, close.h);
     draw_cpui_close_button(app, frame, close, 9.0, card, app.picker_ui_input_in(card));
-    let mut hits = vec![(close, PickerPart::CloseNoteSearch)];
+    let mut hits = plinth_cpui::HitMap::default();
+    hits.push(close, PickerPart::CloseNoteSearch);
     if card.w >= 580.0 && !search.title_picker() {
         draw_button(
             frame,
             p,
             preview,
             card,
-            app.picker_hovered(preview, card),
-            search.preview,
+            ButtonState {
+                hovered: app.picker_hovered(preview, card),
+                active: search.preview,
+            },
         );
         icons::list_view(
             frame,
@@ -51,7 +54,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             },
             card,
         );
-        hits.push((preview, PickerPart::NotePreview));
+        hits.push(preview, PickerPart::NotePreview);
     }
     let field_x = x + 18.0;
     let field_right = if search.title_picker() {
@@ -85,8 +88,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             p,
             toggle,
             card,
-            app.picker_hovered(toggle, card),
-            search.titles_only,
+            ButtonState {
+                hovered: app.picker_hovered(toggle, card),
+                active: search.titles_only,
+            },
         );
         ui_text_small(frame, app, toggle.x + 10.0, toggle, "Aa", p.text_dim, card);
         ui_text_small(
@@ -102,7 +107,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             },
             card,
         );
-        hits.push((toggle, PickerPart::NoteTitles));
+        hits.push(toggle, PickerPart::NoteTitles);
     }
 
     let list = parts.list;

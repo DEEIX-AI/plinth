@@ -183,6 +183,22 @@ impl App {
             doc.reveal(selection.anchor);
             doc.reveal(selection.head);
         }
+        if self.markdown_live()
+            && self.markdown_collapsible_headings_on()
+            && let Some((anchor_byte, head_byte)) = self.editor.active().and_then(|doc| {
+                let rope = doc.text().rope()?;
+                let len = rope.len_chars();
+                Some((
+                    rope.char_to_byte(doc.selection.anchor.min(len)),
+                    rope.char_to_byte(doc.selection.head.min(len)),
+                ))
+            })
+        {
+            self.reveal_markdown_source(head_byte);
+            if anchor_byte != head_byte {
+                self.reveal_markdown_source(anchor_byte);
+            }
+        }
         let visible = self.visible_lines() as f64;
         let caret_line = self
             .editor

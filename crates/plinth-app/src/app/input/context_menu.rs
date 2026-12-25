@@ -14,21 +14,23 @@ use plinth_i18n::t;
 use plinth_render::Image;
 
 use super::*;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::app::settings::FontFacet;
 use crate::app::settings::FontFilter;
 use crate::icons;
 use crate::keymap::{self, Action, Context, Stroke};
 
 mod anchors;
 mod delete;
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop;
 mod labels;
 mod menus;
 mod popup;
 mod present;
 mod run;
 
-pub(crate) use delete::{DeletePlan, TrashOutcome};
+pub use delete::DeleteEvent;
+#[cfg(not(target_arch = "wasm32"))]
+pub use desktop::{DesktopMenuCommand, DesktopMenuTarget};
 pub use menus::*;
 pub(crate) use popup::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
@@ -201,8 +203,9 @@ pub enum MenuCommand {
     NewWindow,
     OpenFolder,
     OpenDefaultApp,
+    /// Desktop-only context menu commands.
     #[cfg(not(target_arch = "wasm32"))]
-    CopyFolderPrompt,
+    Desktop(DesktopMenuCommand),
     CloseFolder,
     Cut,
     Copy,
@@ -226,9 +229,6 @@ pub enum MenuCommand {
     DefaultFileLocationNone,
     /// 设置中「默认文件位置」菜单中的预设目录（下标指向 `App::default_file_location_options`）。
     DefaultFileLocationPreset(usize),
-    /// 设置中「默认文件位置」菜单的「选择文件夹…」。
-    #[cfg(not(target_arch = "wasm32"))]
-    DefaultFileLocationChoose,
     /// 设置中「向正文拖入普通文件」菜单的一项，参数为
     /// [`DropFileAction::ALL`](plinth_config::DropFileAction::ALL) 中的序号（从 0 起）。
     MarkdownDropFileAction(usize),
@@ -237,33 +237,13 @@ pub enum MenuCommand {
     FileTreeSortOrder(usize),
     /// 文件图标菜单中的序号。
     FileIconTheme(usize),
-    #[cfg(not(target_arch = "wasm32"))]
-    Plugin(usize),
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionPageRefresh,
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionPageReload,
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionPageOpenDir,
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionPageDisable,
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionItemAction(crate::layout::PluginAction),
     /// Active export preset index into `App::export_presets.presets`.
     ExportPreset(usize),
     /// Preset selected for editing in the Export Presets Manager subpage.
     ExportSubpagePreset(usize),
     SettingsLanguage(plinth_i18n::LocaleChoice),
-    #[cfg(not(target_arch = "wasm32"))]
-    FontTag(plinth_theme::font_catalog::FontTag, bool),
-    #[cfg(not(target_arch = "wasm32"))]
-    ResetFontTags,
     /// 设置通用页中「界面语言」菜单的扩展语言包（下标指向 `ExtensionRegistry::localizations`）。
     SettingsExternalLocale(usize),
-    #[cfg(not(target_arch = "wasm32"))]
-    InstallCatalogLanguage(usize),
-    #[cfg(not(target_arch = "wasm32"))]
-    MoreExtensions(crate::app::CatalogView),
     OpenFolderMode(Option<bool>),
     DropFolder(usize),
     /// 设置通用页中「外部文件打开方式」菜单的一项。
@@ -279,12 +259,6 @@ pub enum MenuCommand {
     DefaultShell(Option<usize>),
     /// 设置中「默认 Shell」菜单的「自定义命令…」，进入输入框。
     DefaultShellCustom,
-    /// 在系统文件管理器中打开自定义主题包目录。
-    #[cfg(not(target_arch = "wasm32"))]
-    RevealTheme,
-    /// 从本机主题目录移除自定义主题包。
-    #[cfg(not(target_arch = "wasm32"))]
-    RemoveTheme,
     /// 设置外观页中「浅色/深色主题」菜单的一项内置主题。
     ThemeBuiltin(usize),
     /// 设置外观页中「浅色/深色主题」菜单的一项自定义主题。
@@ -303,7 +277,10 @@ pub enum MenuCommand {
     /// 状态栏保存状态弹窗：浏览本地版本历史。
     StatusOpenHistory,
     /// 状态栏保存状态弹窗：在文件管理器中显示。
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
+    )]
     StatusRevealFile,
     /// 状态栏保存状态弹窗：切换只读状态。
     StatusToggleReadOnly,
@@ -518,8 +495,112 @@ const LINE_ENDINGS: [LineEnding; 3] = [LineEnding::Lf, LineEnding::CrLf, LineEnd
 pub const INDENT_SIZES: std::ops::RangeInclusive<usize> = 1..=8;
 
 impl MenuCommand {
+    fn rich_content_label(self) -> Option<&'static str> {
+        let label = match self {
+            MenuCommand::Table(op) => match op {
+                "row-above" => t!("menu-table-insert-row-above"),
+                "row" => t!("menu-table-insert-row-below"),
+                "column-left" => t!("menu-table-insert-column-left"),
+                "column" => t!("menu-table-insert-column-right"),
+                "move-row-up" => t!("menu-table-move-row-up"),
+                "move-row-down" => t!("menu-table-move-row-down"),
+                "move-col-left" => t!("menu-table-move-col-left"),
+                "move-col-right" => t!("menu-table-move-col-right"),
+                "sort-asc" => t!("menu-table-sort-asc"),
+                "sort-desc" => t!("menu-table-sort-desc"),
+                "copy-row" => t!("menu-table-copy-row"),
+                "copy-column" => t!("menu-table-copy-column"),
+                "cut-row" => t!("menu-table-cut-row"),
+                "cut-column" => t!("menu-table-cut-column"),
+                "source-table" => t!("preview-source-show"),
+                "copy-table" => t!("menu-table-copy-table"),
+                "select-table" => t!("menu-table-select-table"),
+                "delete-row" => t!("preview-table-delete-row"),
+                "delete-column" => t!("preview-table-delete-column"),
+                "left" => t!("menu-table-align-left"),
+                "center" => t!("menu-table-align-center"),
+                "right" => t!("menu-table-align-right"),
+                "reset-widths" => t!("menu-table-reset-widths"),
+                "delete" => t!("preview-table-delete"),
+                _ => "",
+            },
+            MenuCommand::EditProperty => t!("properties-edit"),
+            MenuCommand::PropertyType(kind) => {
+                crate::app::preview::markdown::properties::kind_label(kind)
+            }
+            MenuCommand::PropertyExportYaml => t!("properties-copy-yaml"),
+            MenuCommand::PropertyImportYaml => t!("properties-paste-yaml"),
+            MenuCommand::PropertyAddKind(kind) | MenuCommand::PropertyNestedType(kind) => {
+                crate::app::preview::markdown::properties::value_kind_label(kind)
+            }
+            MenuCommand::PropertyNestedToggleFlow => t!("properties-inline-flow"),
+            MenuCommand::PropertyNestedInsert(delta) if delta < 0 => t!("properties-insert-above"),
+            MenuCommand::PropertyNestedInsert(_) => t!("properties-insert-below"),
+            MenuCommand::PropertyNestedMove(delta) if delta < 0 => t!("properties-move-up"),
+            MenuCommand::PropertyNestedMove(_) => t!("properties-move-down"),
+            MenuCommand::PropertyNestedDelete => t!("properties-delete-field"),
+            MenuCommand::PropertyMoveUp => t!("properties-move-up"),
+            MenuCommand::PropertyMoveDown => t!("properties-move-down"),
+            MenuCommand::PropertyToggleListStyle => t!("properties-toggle-list-style"),
+            MenuCommand::PropertyCheck(true) => t!("properties-check"),
+            MenuCommand::PropertyCheck(false) => t!("properties-uncheck"),
+            MenuCommand::PropertyOption(_) => t!("properties-options"),
+            MenuCommand::CalloutKind(alert) => match alert {
+                plinth_preview::markdown::Alert::Note => t!("menu-callout-note"),
+                plinth_preview::markdown::Alert::Tip => t!("menu-callout-tip"),
+                plinth_preview::markdown::Alert::Important => t!("menu-callout-important"),
+                plinth_preview::markdown::Alert::Warning => t!("menu-callout-warning"),
+                plinth_preview::markdown::Alert::Caution => t!("menu-callout-caution"),
+            },
+            MenuCommand::BaseSortAsc => t!("base-sort-asc"),
+            MenuCommand::BaseSortDesc => t!("base-sort-desc"),
+            MenuCommand::BaseSortClear => t!("base-sort-clear"),
+            MenuCommand::BaseGroupColumn => t!("base-group-by"),
+            MenuCommand::BaseGroupClear => t!("base-group-none"),
+            MenuCommand::BaseGroupProperty(_) => "",
+            MenuCommand::BaseSummary(None) => t!("base-summary-none"),
+            MenuCommand::BaseSummary(Some(op)) => {
+                use plinth_preview::base::SummaryOp;
+                match op {
+                    SummaryOp::Count => t!("base-summary-count"),
+                    SummaryOp::Empty => t!("base-summary-empty"),
+                    SummaryOp::Filled => t!("base-summary-filled"),
+                    SummaryOp::Unique => t!("base-summary-unique"),
+                    SummaryOp::Sum => t!("base-summary-sum"),
+                    SummaryOp::Average => t!("base-summary-average"),
+                    SummaryOp::Min => t!("base-summary-min"),
+                    SummaryOp::Max => t!("base-summary-max"),
+                    SummaryOp::Median => t!("base-summary-median"),
+                    SummaryOp::Range => t!("base-summary-range"),
+                    SummaryOp::Checked => t!("base-summary-checked"),
+                    SummaryOp::Unchecked => t!("base-summary-unchecked"),
+                }
+            }
+            MenuCommand::BaseHideColumn => t!("base-col-hide"),
+            MenuCommand::BaseMoveColumnLeft => t!("base-col-move-left"),
+            MenuCommand::BaseMoveColumnRight => t!("base-col-move-right"),
+            MenuCommand::BaseViewKind(kind) | MenuCommand::BaseAddView(kind) => {
+                use plinth_preview::base::ViewKind;
+                match kind {
+                    ViewKind::Table => t!("base-view-table"),
+                    ViewKind::Cards => t!("base-view-cards"),
+                    ViewKind::List => t!("base-view-list"),
+                }
+            }
+            MenuCommand::BaseDuplicateView => t!("base-view-duplicate"),
+            MenuCommand::BaseDeleteView => t!("base-view-delete"),
+            MenuCommand::BaseFilterPickProp(_) => "",
+            MenuCommand::BaseFilterPickOp(op) => crate::app::preview::base::filter_op_label(op),
+            _ => return None,
+        };
+        Some(label)
+    }
+
     /// 返回菜单项的标题；带数据的项（最近的目录、工作树）由调用方给出标题，这里返回空串。
     pub fn label(self) -> &'static str {
+        if let Some(label) = self.rich_content_label() {
+            return label;
+        }
         match self {
             MenuCommand::NewFile => t!("menu-new-file"),
             MenuCommand::NewBase => t!("menu-new-base"),
@@ -559,7 +640,7 @@ impl MenuCommand {
             MenuCommand::OpenInTerminal => t!("menu-open-in-terminal"),
             MenuCommand::OpenDefaultApp => t!("menu-open-default-app"),
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::CopyFolderPrompt => t!("menu-copy-folder-prompt"),
+            MenuCommand::Desktop(cmd) => cmd.label(),
             MenuCommand::FindInFolder => t!("cmd-find-in-folder"),
             MenuCommand::CopyPath => t!("cmd-copy-path"),
             MenuCommand::CopyRelativePath => t!("cmd-copy-relative-path"),
@@ -630,33 +711,6 @@ impl MenuCommand {
             MenuCommand::ReplaceResult(true) => t!("cmd-replace-all"),
             MenuCommand::ReplaceResult(false) => t!("cmd-replace"),
             MenuCommand::DismissResult => t!("menu-search-dismiss"),
-            MenuCommand::Table(op) => match op {
-                "row-above" => t!("menu-table-insert-row-above"),
-                "row" => t!("menu-table-insert-row-below"),
-                "column-left" => t!("menu-table-insert-column-left"),
-                "column" => t!("menu-table-insert-column-right"),
-                "move-row-up" => t!("menu-table-move-row-up"),
-                "move-row-down" => t!("menu-table-move-row-down"),
-                "move-col-left" => t!("menu-table-move-col-left"),
-                "move-col-right" => t!("menu-table-move-col-right"),
-                "sort-asc" => t!("menu-table-sort-asc"),
-                "sort-desc" => t!("menu-table-sort-desc"),
-                "copy-row" => t!("menu-table-copy-row"),
-                "copy-column" => t!("menu-table-copy-column"),
-                "cut-row" => t!("menu-table-cut-row"),
-                "cut-column" => t!("menu-table-cut-column"),
-                "source-table" => t!("preview-source-show"),
-                "copy-table" => t!("menu-table-copy-table"),
-                "select-table" => t!("menu-table-select-table"),
-                "delete-row" => t!("preview-table-delete-row"),
-                "delete-column" => t!("preview-table-delete-column"),
-                "left" => t!("menu-table-align-left"),
-                "center" => t!("menu-table-align-center"),
-                "right" => t!("menu-table-align-right"),
-                "reset-widths" => t!("menu-table-reset-widths"),
-                "delete" => t!("preview-table-delete"),
-                _ => "",
-            },
             MenuCommand::SpellReplace(_) => "",
             MenuCommand::SpellNoSuggestions => t!("menu-spell-no-suggestions"),
             MenuCommand::SpellAddToDictionary => t!("menu-spell-add-dictionary"),
@@ -665,8 +719,6 @@ impl MenuCommand {
                 .map_or("", |&choice| crate::layout::startup_behavior_label(choice)),
             MenuCommand::DefaultFileLocationNone => t!("settings-default-file-location-none"),
             MenuCommand::DefaultFileLocationPreset(_) => "",
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::DefaultFileLocationChoose => t!("settings-default-file-location-choose"),
             MenuCommand::MarkdownDropFileAction(i) => plinth_config::DropFileAction::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::drop_file_action_label(choice)),
@@ -676,50 +728,13 @@ impl MenuCommand {
                     crate::layout::file_tree_sort_order_label(choice)
                 }),
             MenuCommand::SettingsLanguage(choice) => crate::layout::language_label(choice),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::Plugin(_)
-            | MenuCommand::InstallCatalogLanguage(_)
-            | MenuCommand::MoreExtensions(_) => "",
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::ExtensionPageRefresh => t!("catalog-refresh"),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::ExtensionPageReload => t!("settings-extensions-reload"),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::ExtensionPageOpenDir => t!("settings-extensions-open-dir"),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::ExtensionPageDisable => t!("catalog-disable-extensions"),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::ExtensionItemAction(action) => {
-                use crate::layout::PluginAction::*;
-                match action {
-                    Options(_) => t!("catalog-options"),
-                    ApplyTheme(_) => t!("plugin-use-theme"),
-                    ApplyIcons(_) => t!("plugin-use-icons"),
-                    EditManifest(_) => t!("plugin-edit-manifest"),
-                    EditResource(_) => t!("plugin-edit-resource"),
-                    Reveal(_) => t!("catalog-reveal"),
-                    Permissions(_) => t!("plugin-permissions"),
-                    Update(_) => t!("plugin-choose-update"),
-                    Restore(_) => t!("plugin-restore"),
-                    Remove(_) => t!("plugin-remove"),
-                    _ => "",
-                }
-            }
             MenuCommand::SettingsExternalLocale(_) | MenuCommand::FileIconTheme(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
             MenuCommand::DropFolder(i) => plinth_config::FolderDrop::ALL
                 .get(i)
                 .map_or("", |&c| crate::layout::drop_folder_label(c)),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::FontTag(tag, _) => FontFilter::Tag(tag).label(),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::ResetFontTags => t!("settings-font-tags-reset"),
             MenuCommand::FontDefault => t!("settings-font-default"),
             MenuCommand::QuickFont(family, _) => family,
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::RevealTheme => t!("settings-theme-reveal"),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::RemoveTheme => t!("settings-theme-remove"),
             MenuCommand::ThemeBuiltin(_)
             | MenuCommand::ThemeCustom(_)
             | MenuCommand::ThemeOption(..)
@@ -783,38 +798,10 @@ impl MenuCommand {
             MenuCommand::TreeCopyAsPlainText => t!("menu-tree-copy-as-plain-text"),
             MenuCommand::TreeDuplicateNote => t!("menu-tree-duplicate-note"),
             MenuCommand::TreeMoveTo => t!("menu-move-to"),
-            MenuCommand::EditProperty => t!("properties-edit"),
-            MenuCommand::PropertyType(kind) => {
-                crate::app::preview::markdown::properties::kind_label(kind)
-            }
-            MenuCommand::PropertyExportYaml => t!("properties-copy-yaml"),
-            MenuCommand::PropertyImportYaml => t!("properties-paste-yaml"),
-            MenuCommand::PropertyAddKind(kind) | MenuCommand::PropertyNestedType(kind) => {
-                crate::app::preview::markdown::properties::value_kind_label(kind)
-            }
-            MenuCommand::PropertyNestedToggleFlow => t!("properties-inline-flow"),
-            MenuCommand::PropertyNestedInsert(delta) if delta < 0 => t!("properties-insert-above"),
-            MenuCommand::PropertyNestedInsert(_) => t!("properties-insert-below"),
-            MenuCommand::PropertyNestedMove(delta) if delta < 0 => t!("properties-move-up"),
-            MenuCommand::PropertyNestedMove(_) => t!("properties-move-down"),
-            MenuCommand::PropertyNestedDelete => t!("properties-delete-field"),
-            MenuCommand::PropertyMoveUp => t!("properties-move-up"),
-            MenuCommand::PropertyMoveDown => t!("properties-move-down"),
-            MenuCommand::PropertyToggleListStyle => t!("properties-toggle-list-style"),
-            MenuCommand::PropertyCheck(true) => t!("properties-check"),
-            MenuCommand::PropertyCheck(false) => t!("properties-uncheck"),
-            MenuCommand::PropertyOption(_) => t!("properties-options"),
             MenuCommand::OpenImage => t!("menu-open-image"),
             MenuCommand::CopyImagePixels => t!("menu-copy-image-pixels"),
             MenuCommand::CopyLinkText => t!("menu-copy-link-text"),
             MenuCommand::CopyLinkAddress => t!("menu-copy-link-address"),
-            MenuCommand::CalloutKind(alert) => match alert {
-                plinth_preview::markdown::Alert::Note => t!("menu-callout-note"),
-                plinth_preview::markdown::Alert::Tip => t!("menu-callout-tip"),
-                plinth_preview::markdown::Alert::Important => t!("menu-callout-important"),
-                plinth_preview::markdown::Alert::Warning => t!("menu-callout-warning"),
-                plinth_preview::markdown::Alert::Caution => t!("menu-callout-caution"),
-            },
             MenuCommand::ImageWidth(percent) => match percent {
                 25 => "25%",
                 50 => "50%",
@@ -846,46 +833,41 @@ impl MenuCommand {
             MenuCommand::UseLanguage(i) => plinth_syntax::languages().get(i).map_or("", |l| l.name),
             MenuCommand::UsePlainText => plinth_syntax::detect("").name,
             MenuCommand::DetectLanguage => t!("menu-detect-language"),
-            MenuCommand::BaseSortAsc => t!("base-sort-asc"),
-            MenuCommand::BaseSortDesc => t!("base-sort-desc"),
-            MenuCommand::BaseSortClear => t!("base-sort-clear"),
-            MenuCommand::BaseGroupColumn => t!("base-group-by"),
-            MenuCommand::BaseGroupClear => t!("base-group-none"),
-            MenuCommand::BaseGroupProperty(_) => "",
-            MenuCommand::BaseSummary(None) => t!("base-summary-none"),
-            MenuCommand::BaseSummary(Some(op)) => {
-                use plinth_preview::base::SummaryOp;
-                match op {
-                    SummaryOp::Count => t!("base-summary-count"),
-                    SummaryOp::Empty => t!("base-summary-empty"),
-                    SummaryOp::Filled => t!("base-summary-filled"),
-                    SummaryOp::Unique => t!("base-summary-unique"),
-                    SummaryOp::Sum => t!("base-summary-sum"),
-                    SummaryOp::Average => t!("base-summary-average"),
-                    SummaryOp::Min => t!("base-summary-min"),
-                    SummaryOp::Max => t!("base-summary-max"),
-                    SummaryOp::Median => t!("base-summary-median"),
-                    SummaryOp::Range => t!("base-summary-range"),
-                    SummaryOp::Checked => t!("base-summary-checked"),
-                    SummaryOp::Unchecked => t!("base-summary-unchecked"),
-                }
-            }
-            MenuCommand::BaseHideColumn => t!("base-col-hide"),
-            MenuCommand::BaseMoveColumnLeft => t!("base-col-move-left"),
-            MenuCommand::BaseMoveColumnRight => t!("base-col-move-right"),
-            MenuCommand::BaseViewKind(kind) | MenuCommand::BaseAddView(kind) => {
-                use plinth_preview::base::ViewKind;
-                match kind {
-                    ViewKind::Table => t!("base-view-table"),
-                    ViewKind::Cards => t!("base-view-cards"),
-                    ViewKind::List => t!("base-view-list"),
-                }
-            }
-            MenuCommand::BaseDuplicateView => t!("base-view-duplicate"),
-            MenuCommand::BaseDeleteView => t!("base-view-delete"),
-            MenuCommand::BaseFilterPickProp(_) => "",
             MenuCommand::ZoomPercent(_) => "",
-            MenuCommand::BaseFilterPickOp(op) => crate::app::preview::base::filter_op_label(op),
+            // Handled by `rich_content_label` above.
+            MenuCommand::Table(_)
+            | MenuCommand::EditProperty
+            | MenuCommand::PropertyType(_)
+            | MenuCommand::PropertyExportYaml
+            | MenuCommand::PropertyImportYaml
+            | MenuCommand::PropertyAddKind(_)
+            | MenuCommand::PropertyNestedType(_)
+            | MenuCommand::PropertyNestedToggleFlow
+            | MenuCommand::PropertyNestedInsert(_)
+            | MenuCommand::PropertyNestedMove(_)
+            | MenuCommand::PropertyNestedDelete
+            | MenuCommand::PropertyMoveUp
+            | MenuCommand::PropertyMoveDown
+            | MenuCommand::PropertyToggleListStyle
+            | MenuCommand::PropertyCheck(_)
+            | MenuCommand::PropertyOption(_)
+            | MenuCommand::CalloutKind(_)
+            | MenuCommand::BaseSortAsc
+            | MenuCommand::BaseSortDesc
+            | MenuCommand::BaseSortClear
+            | MenuCommand::BaseGroupColumn
+            | MenuCommand::BaseGroupClear
+            | MenuCommand::BaseGroupProperty(_)
+            | MenuCommand::BaseSummary(_)
+            | MenuCommand::BaseHideColumn
+            | MenuCommand::BaseMoveColumnLeft
+            | MenuCommand::BaseMoveColumnRight
+            | MenuCommand::BaseViewKind(_)
+            | MenuCommand::BaseAddView(_)
+            | MenuCommand::BaseDuplicateView
+            | MenuCommand::BaseDeleteView
+            | MenuCommand::BaseFilterPickProp(_)
+            | MenuCommand::BaseFilterPickOp(_) => "",
         }
     }
 
@@ -1039,24 +1021,15 @@ pub enum MenuTarget {
     /// Preset selector dropdown inside the Export Presets Manager subpage.
     ExportSubpagePreset,
     SettingsLanguage,
-    /// 以字族键而非可变化的行号定位，避免后台下载改变排序后改错字体。
+    /// Desktop-only context menu targets.
     #[cfg(not(target_arch = "wasm32"))]
-    FontTags(String, Vec<plinth_theme::font_catalog::FontTag>),
+    Desktop(DesktopMenuTarget),
     OpenFolderMode,
     DropFolder,
     /// 设置通用页中的「外部文件打开方式」。
     ExternalFileOpen,
     /// 设置通用页中的「网络代理」。
     NetworkProxy,
-    /// 外观设置中右键自定义主题弹出操作菜单（索引指向 `ThemeRegistry::custom`）。
-    #[cfg(not(target_arch = "wasm32"))]
-    CustomTheme(usize),
-    /// 扩展页右上角「…」操作菜单。
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionsPage,
-    /// 扩展页单条已安装扩展的「…」操作菜单。
-    #[cfg(not(target_arch = "wasm32"))]
-    ExtensionItem(usize),
     /// 设置外观页中的「浅色主题」。
     LightTheme,
     /// 设置外观页中的「深色主题」。
@@ -1111,7 +1084,10 @@ pub enum MenuTarget {
     /// 无工作区侧栏「最近打开」的一行右键菜单。
     RecentFolder(usize),
     /// 设置页「常用文件夹与同步」的一行右键菜单。
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
+    )]
     SyncFolder(usize),
     /// 状态栏中一个文档的只读标记。
     ReadOnly(DocumentId),

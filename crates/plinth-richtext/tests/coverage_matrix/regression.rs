@@ -545,6 +545,8 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
             base_embeds: None,
             base_embeds_rev: 0,
             source_drawer: None,
+            hidden_blocks: &[],
+            hidden_blocks_rev: 0,
         };
         let (built, _) = Laid::build(
             input,
@@ -615,6 +617,8 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
             base_embeds: None,
             base_embeds_rev: 0,
             source_drawer: None,
+            hidden_blocks: &[],
+            hidden_blocks_rev: 0,
         };
         if let Some(moved_near) = moved_near.take() {
             let _ = laid.refresh_near(input, frame, &parsed, None, moved_near);

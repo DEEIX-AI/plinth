@@ -1146,6 +1146,10 @@ impl Git {
     /// # Errors
     ///
     /// `remote`、`branch` 以 `-` 开头，或 `git` 报错（被拒绝、需要认证）时返回原因。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn push_to(
         &self,
         root: &Path,

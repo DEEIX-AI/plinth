@@ -73,6 +73,10 @@ impl IconPack {
     }
 
     /// 展开的目录优先使用专属图标，缺失时回到普通目录图标。
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "legacy multi-bool signature; replace when refactoring this module"
+    )]
     pub fn folder(&self, name: &str, expanded: bool, dark: bool) -> Option<Rc<Pixels>> {
         let p = if dark { &self.dark } else { &self.light };
         let base = &self.defaults;

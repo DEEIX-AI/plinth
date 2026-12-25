@@ -8,7 +8,6 @@ pub(super) type CaretOverlayFont =
     Option<Option<(plinth_render::FontKind, plinth_render::Faux, f32)>>;
 pub(super) type LiveCaretPoint = (Point, CaretOverlayFont);
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_live_caret_point(
     laid: &Laid,
     parsed: &plinth_preview::markdown::Markdown,
@@ -62,25 +61,24 @@ pub(super) fn resolve_live_caret_point(
 }
 
 pub(super) fn draw_live_caret_overlay(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     live_point: Option<LiveCaretPoint>,
     live_selection: Option<(usize, usize)>,
     (left, area, scroll): (f32, Rect, f32),
-) {
+) -> Option<Rect> {
     // 与源代码的光标相同，只在编辑区持有焦点时绘制；焦点在终端、查找条等处时不显示，
     // 也不占用输入法候选窗的位置。
-    if let Some(((x, y, h), font)) = live_point.filter(|_| {
+    let ((x, y, h), font) = live_point.filter(|_| {
         app.focus == Focus::Editor
             && app.window.focused
             && !app.has_seamless_popover()
             && app.active_table_selection().is_none()
             && app.active_block_selection().is_none()
             && (live_selection.is_none() || !app.preedit_at(Focus::Editor).is_empty())
-    }) {
-        let (x, y) = (left + x, area.y - scroll + y);
-        app.ime.cursor = Some(draw_live_caret(app, frame, (x, y, h), font, area));
-    }
+    })?;
+    let (x, y) = (left + x, area.y - scroll + y);
+    Some(draw_live_caret(app, frame, (x, y, h), font, area))
 }
 
 /// 画可编辑预览中的文字光标（左边缘 `x`、所在那一行的上边缘 `y` 和高度 `h`，窗口坐标），

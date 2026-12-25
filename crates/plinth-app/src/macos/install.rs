@@ -11,7 +11,7 @@
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：应用程序在本机的安装位置"
+    reason = "local-only: checks the local application install location"
 )]
 
 use std::path::{Path, PathBuf};

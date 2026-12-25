@@ -109,7 +109,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
         let scheme = text.split_once("://").map(|(scheme, _)| scheme);
         if scheme.is_some_and(|s| s.eq_ignore_ascii_case(LINK_SCHEME)) {
             let Some(target) = link(&text) else {
-                return Err(t!("cmd-cli-bad-link", link = text.as_ref()).to_owned());
+                return Err(t!("cmd-cli-bad-link", link = text.as_ref()));
             };
             parsed.targets.push(target);
             continue;
@@ -128,7 +128,7 @@ pub const LAUNCHER_FLAG: &str = "--launcher";
 /// 返回去掉启动脚本标记后的参数（`--` 之后的同名参数是文件名，保留）。
 ///
 /// 窗口进程转到后台时使用：新进程收到这些参数，不会再次转移。
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "called only on Windows"))]
 pub fn without_launcher_flag(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     let mut options = true;
     args.into_iter()
@@ -171,7 +171,10 @@ pub fn link(url: &str) -> Option<Target> {
 }
 
 /// 返回把 `target` 交给另一个 plinth 进程时的参数：绝对路径，有行号时加上 `:行[:列]`（从 1 起）。
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "called only on macOS")
+)]
 pub fn argument(target: &Target) -> OsString {
     let mut arg = OsString::from(absolute(&target.path));
     if let Some(line) = target.line {
@@ -232,7 +235,7 @@ pub(crate) fn position(text: &str) -> Option<(&str, Option<usize>, Option<usize>
 /// 带冒号和数字的已有文件仍按原名打开。
 #[allow(
     clippy::disallowed_methods,
-    reason = "只访问本机：命令行参数是本机路径"
+    reason = "local-only: CLI arguments are local paths"
 )]
 fn target(arg: OsString) -> Target {
     let whole = Target {
