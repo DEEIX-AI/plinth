@@ -53,7 +53,7 @@ pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
     )
 }
 
-/// Reads Windows ClearType / font-smoothing preferences for `plinth-render`.
+/// Reads Windows `ClearType` / font-smoothing preferences for `plinth-render`.
 #[allow(unsafe_code, reason = "calls native Windows FFI")] // SystemParametersInfoW
 pub fn desktop_text_settings() -> plinth_render::DesktopTextSettings {
     const SPI_GETFONTSMOOTHING: u32 = 0x004A;
