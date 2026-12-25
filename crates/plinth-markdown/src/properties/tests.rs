@@ -403,4 +403,24 @@ fn merge_template_front_matter_merges_existing_prepends_missing_and_skips_invali
             .contains('\n')
     );
     assert_eq!(merged_crlf.body, "Line\r\n");
+
+    // UTF-8 BOM preservation in both Case A (existing front matter) and Case B (absent).
+    let bom_doc = "\u{feff}---\ntitle: BOM Note\n---\n\nBody\n";
+    let merged_bom_a = merge_template_front_matter(bom_doc, tpl).expect("expected bom merge");
+    let mut out_bom_a = bom_doc.to_owned();
+    out_bom_a.replace_range(
+        merged_bom_a.front_matter_range,
+        &merged_bom_a.front_matter_text,
+    );
+    assert!(out_bom_a.starts_with("\u{feff}---\n"), "got: {out_bom_a:?}");
+
+    let bom_plain = "\u{feff}Plain body\n";
+    let merged_bom_b = merge_template_front_matter(bom_plain, tpl).expect("expected bom prepend");
+    let mut out_bom_b = bom_plain.to_owned();
+    out_bom_b.replace_range(
+        merged_bom_b.front_matter_range,
+        &merged_bom_b.front_matter_text,
+    );
+    assert!(out_bom_b.starts_with("\u{feff}---\n"), "got: {out_bom_b:?}");
+    assert!(out_bom_b.ends_with("\n\nPlain body\n"));
 }

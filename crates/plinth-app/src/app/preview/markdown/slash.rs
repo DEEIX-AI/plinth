@@ -181,20 +181,6 @@ impl Slash {
             _ => return None,
         })
     }
-
-    /// 返回在光标处插入的文字，其中 [`CARET`] 是插入后光标的位置；不是这类命令时为 `None`。
-    fn inline(self) -> Option<String> {
-        match self {
-            Slash::Date => Some(format!("{}\u{1}", today())),
-            _ => None,
-        }
-    }
-}
-
-/// 返回今天的本地日期，写成 `2026-11-19`。
-fn today() -> String {
-    let (y, m, d, ..) = crate::system::local_time();
-    format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// 返回与 `query` 相符的命令：名字含有 `query`（不区分大小写），或名字、别名中有以 `query`
@@ -267,9 +253,6 @@ impl App {
                 crate::app::workspace::templates::TemplatePickerAction::Insert,
             );
             return true;
-        }
-        if let Some(text) = command.inline() {
-            return self.apply_snippet(&text, true, start);
         }
         if let Some(text) = command.block() {
             return self.apply_snippet(&text, false, start);

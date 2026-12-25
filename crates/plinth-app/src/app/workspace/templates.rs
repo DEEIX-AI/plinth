@@ -79,6 +79,8 @@ pub(crate) struct ResolvedRoots {
     pub(crate) preferred_label: String,
     /// Preferred absolute directory path for creating/opening the templates folder.
     pub(crate) preferred_path: PathBuf,
+    /// Validated workspace-relative path matching `preferred_path` (safe for component-by-component creation).
+    pub(crate) rel_path: PathBuf,
 }
 
 /// Result of scanning workspace template directories.
@@ -165,6 +167,63 @@ fn canonical_inside(root_canonical: &Path, candidate: &Path) -> Result<PathBuf, 
     Ok(canonical)
 }
 
+fn validate_existing_ancestors_inside(root_canonical: &Path, rel: &Path) -> Result<(), String> {
+    let mut cur = root_canonical.to_path_buf();
+    for component in rel.components() {
+        let Component::Normal(part) = component else {
+            return Err(t!("workspace-template-folder-outside").to_owned());
+        };
+        cur.push(part);
+        match plinth_backend::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.is_symlink() {
+                    return Err(t!("workspace-template-folder-outside").to_owned());
+                }
+                if !meta.is_dir() {
+                    return Err(t!(
+                        "workspace-template-folder-not-dir",
+                        path = path_to_slash(rel)
+                    ));
+                }
+                canonical_inside(root_canonical, &cur)?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(())
+}
+
+/// Create `rel` component-by-component beneath `root_canonical`, refusing symlinks and non-dirs.
+fn ensure_dir_inside_workspace(root_canonical: &Path, rel: &Path) -> io::Result<PathBuf> {
+    let mut cur = root_canonical.to_path_buf();
+    for component in rel.components() {
+        let Component::Normal(part) = component else {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        };
+        cur.push(part);
+        match plinth_backend::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.is_symlink() {
+                    return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+                }
+                if !meta.is_dir() {
+                    return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                plinth_backend::fs::create_dir(&cur)?;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let dir_canon = plinth_config::files::canonicalize(&cur)?;
+    if !dir_canon.starts_with(root_canonical) {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    }
+    Ok(dir_canon)
+}
+
 /// Resolve workspace template roots from `configured` (`files.templatesFolder`).
 ///
 /// When `configured` is unset/empty, checks existing `.templates/` and `templates/` directories
@@ -182,19 +241,13 @@ pub(crate) fn resolve_scan_roots(
 
     if let Some(rel) = rel {
         let label = path_to_slash(&rel);
-        let candidate = workspace_root.join(&rel);
+        validate_existing_ancestors_inside(&root_canonical, &rel)?;
+        let candidate = root_canonical.join(&rel);
         let mut existing = Vec::new();
         let preferred_path = match plinth_backend::fs::symlink_metadata(&candidate) {
             Ok(meta) => {
                 if meta.is_symlink() {
-                    let resolved = canonical_inside(&root_canonical, &candidate)?;
-                    let target_meta =
-                        plinth_backend::fs::metadata(&resolved).map_err(|e| e.to_string())?;
-                    if !target_meta.is_dir() {
-                        return Err(t!("workspace-template-folder-not-dir", path = label));
-                    }
-                    existing.push((label.clone(), resolved.clone()));
-                    resolved
+                    return Err(t!("workspace-template-folder-outside").to_owned());
                 } else if meta.is_dir() {
                     let resolved = canonical_inside(&root_canonical, &candidate)?;
                     existing.push((label.clone(), resolved.clone()));
@@ -210,18 +263,23 @@ pub(crate) fn resolve_scan_roots(
             existing,
             preferred_label: label,
             preferred_path,
+            rel_path: rel,
         });
     }
 
     let mut existing = Vec::new();
-    let mut first_existing: Option<(String, PathBuf)> = None;
+    let mut first_existing: Option<(String, PathBuf, PathBuf)> = None;
     for dir_name in DEFAULT_TEMPLATE_DIRS {
         let candidate = workspace_root.join(dir_name);
         match plinth_backend::fs::symlink_metadata(&candidate) {
             Ok(meta) if meta.is_dir() && !meta.is_symlink() => {
                 if let Ok(resolved) = canonical_inside(&root_canonical, &candidate) {
                     if first_existing.is_none() {
-                        first_existing = Some((dir_name.to_owned(), resolved.clone()));
+                        first_existing = Some((
+                            dir_name.to_owned(),
+                            resolved.clone(),
+                            PathBuf::from(dir_name),
+                        ));
                     }
                     existing.push((dir_name.to_owned(), resolved));
                 }
@@ -229,12 +287,18 @@ pub(crate) fn resolve_scan_roots(
             _ => {}
         }
     }
-    let (preferred_label, preferred_path) = first_existing
-        .unwrap_or_else(|| ("templates".to_owned(), workspace_root.join("templates")));
+    let (preferred_label, preferred_path, rel_path) = first_existing.unwrap_or_else(|| {
+        (
+            "templates".to_owned(),
+            workspace_root.join("templates"),
+            PathBuf::from("templates"),
+        )
+    });
     Ok(ResolvedRoots {
         existing,
         preferred_label,
         preferred_path,
+        rel_path,
     })
 }
 
@@ -569,15 +633,58 @@ fn sanitize_template_stem(raw: &str) -> String {
     }
 }
 
-fn read_template_file_safe(path: &Path) -> Result<String, String> {
+fn read_template_file_safe(workspace_root: &Path, path: &Path) -> Result<String, String> {
+    let root_canon =
+        plinth_config::files::canonicalize(workspace_root).map_err(|e| e.to_string())?;
     let meta = plinth_backend::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if meta.is_symlink() || !meta.is_file() {
         return Err(t!("workspace-template-read-invalid").to_owned());
     }
+    canonical_inside(&root_canon, path)?;
     if meta.len > MAX_TEMPLATE_BYTES {
         return Err(t!("workspace-template-too-large").to_owned());
     }
     plinth_backend::fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
+/// Normalize line endings in `expanded.text` to CRLF (`crlf == true`) or LF (`crlf == false`),
+/// remapping `cursor_byte` accurately across multi-byte UTF-8 text.
+fn normalize_expanded_eol(expanded: &ExpandedTemplate, crlf: bool) -> ExpandedTemplate {
+    let eol = if crlf { "\r\n" } else { "\n" };
+    let mut out = String::with_capacity(expanded.text.len() + 8);
+    let mut cursor_byte = None;
+    let bytes = expanded.text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if cursor_byte.is_none() && expanded.cursor_byte == Some(i) {
+            cursor_byte = Some(out.len());
+        }
+        if bytes[i] == b'\r' {
+            out.push_str(eol);
+            if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                if cursor_byte.is_none() && expanded.cursor_byte == Some(i + 1) {
+                    cursor_byte = Some(out.len());
+                }
+                i += 2;
+            } else {
+                i += 1;
+            }
+        } else if bytes[i] == b'\n' {
+            out.push_str(eol);
+            i += 1;
+        } else {
+            let ch = expanded.text[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    if cursor_byte.is_none() && expanded.cursor_byte == Some(bytes.len()) {
+        cursor_byte = Some(out.len());
+    }
+    ExpandedTemplate {
+        text: out,
+        cursor_byte,
+    }
 }
 
 fn byte_to_char_clamped(rope: &ropey::Rope, byte: usize) -> usize {
@@ -783,7 +890,7 @@ impl App {
             self.flash(t!("workspace-template-no-workspace"));
             return None;
         };
-        let raw = match read_template_file_safe(&entry.path) {
+        let raw = match read_template_file_safe(&workspace_root, &entry.path) {
             Ok(text) => text,
             Err(error) => {
                 self.notify(
@@ -819,6 +926,7 @@ impl App {
         let now = crate::system::local_time();
         let date_format = self.effective_date_format().to_owned();
         let time_format = self.effective_time_format().to_owned();
+        let use_crlf = self.config.default_line_ending == Some(plinth_config::DefaultEol::CrLf);
 
         let created = super::note_io::with_write_locks([root.as_path()], || {
             let root_canon = plinth_config::files::canonicalize(&root)?;
@@ -833,14 +941,17 @@ impl App {
                     format!("{base_stem} {n}")
                 };
                 let filename = format!("{stem}{ext}");
-                let expanded = expand_template(
-                    &raw,
-                    &TemplateContext {
-                        title: &stem,
-                        now,
-                        date_format: &date_format,
-                        time_format: &time_format,
-                    },
+                let expanded = normalize_expanded_eol(
+                    &expand_template(
+                        &raw,
+                        &TemplateContext {
+                            title: &stem,
+                            now,
+                            date_format: &date_format,
+                            time_format: &time_format,
+                        },
+                    ),
+                    use_crlf,
                 );
                 match plinth_editor::create_at(
                     &root_canon,
@@ -866,19 +977,37 @@ impl App {
                 self.note_links_changed(false, std::slice::from_ref(&path));
                 let cursor_byte = expanded.cursor_byte.or_else(|| {
                     plinth_preview::markdown::properties::source_range(&expanded.text).map(|r| {
-                        // Place caret on the body line after closing front matter if no {{cursor}}.
+                        // Place caret on the first body line after closing front matter (and optional blank line).
                         let after = r.end;
-                        expanded.text[after..]
+                        let mut pos = expanded.text[after..]
                             .find('\n')
                             .map_or(expanded.text.len(), |n| {
                                 (after + n + 1).min(expanded.text.len())
-                            })
+                            });
+                        if let Some(rest) = expanded.text.get(pos..) {
+                            if rest.starts_with("\r\n") {
+                                pos += 2;
+                            } else if rest.starts_with('\n') {
+                                pos += 1;
+                            }
+                        }
+                        pos.min(expanded.text.len())
                     })
                 });
+                let created_path = path.clone();
                 self.open_then_with(
                     &path,
                     super::files::OpenTabOptions::force_new_tab(true),
                     move |app| {
+                        let matches_created = app.editor.active().is_some_and(|doc| {
+                            doc.path.as_deref() == Some(created_path.as_path())
+                                && !doc.is_dirty()
+                                && doc.selection.is_empty()
+                                && doc.selection.head == 0
+                        });
+                        if !matches_created {
+                            return;
+                        }
                         if let Some(doc) = app.editor.active_mut()
                             && let Some(rope) = doc.text().rope()
                             && let Some(byte) = cursor_byte
@@ -913,7 +1042,11 @@ impl App {
     /// Insert `entry` into the active editable document at the cursor, smartly merging YAML
     /// front matter for Markdown documents inside a single atomic undo transaction.
     pub(in crate::app) fn insert_template_into_active(&mut self, entry: &TemplateEntry) -> bool {
-        let raw = match read_template_file_safe(&entry.path) {
+        let Some(workspace_root) = self.template_workspace_root() else {
+            self.flash(t!("workspace-template-no-workspace"));
+            return false;
+        };
+        let raw = match read_template_file_safe(&workspace_root, &entry.path) {
             Ok(text) => text,
             Err(error) => {
                 self.notify(
@@ -961,6 +1094,8 @@ impl App {
             return false;
         }
         let is_markdown = doc.preview_kind() == Some(PreviewKind::Markdown);
+        let is_crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
+        let expanded = normalize_expanded_eol(expanded, is_crlf);
         let Some(rope) = doc.text().rope() else {
             return false;
         };
@@ -1023,7 +1158,7 @@ impl App {
             let changes = vec![Change {
                 start: sel_from,
                 removed,
-                inserted: expanded.text.clone(),
+                inserted: expanded.text,
             }];
             let Some(doc) = self.editor.active_mut() else {
                 return false;
@@ -1115,13 +1250,7 @@ impl App {
         };
         let saved = super::note_io::with_write_locks([root.as_path()], || {
             let root_canon = plinth_config::files::canonicalize(&root)?;
-            if !plinth_backend::fs::exists(&roots.preferred_path) {
-                plinth_backend::fs::create_dir_all(&roots.preferred_path)?;
-            }
-            let dir_canon = plinth_config::files::canonicalize(&roots.preferred_path)?;
-            if !dir_canon.starts_with(&root_canon) {
-                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
-            }
+            let dir_canon = ensure_dir_inside_workspace(&root_canon, &roots.rel_path)?;
             for n in 1..=1000 {
                 let filename = if n == 1 {
                     format!("{stem}.md")
@@ -1184,12 +1313,7 @@ impl App {
         if !existed {
             let create = super::note_io::with_write_locks([root.as_path()], || {
                 let root_canon = plinth_config::files::canonicalize(&root)?;
-                plinth_backend::fs::create_dir_all(&roots.preferred_path)?;
-                let dir_canon = plinth_config::files::canonicalize(&roots.preferred_path)?;
-                if !dir_canon.starts_with(&root_canon) {
-                    return Err(io::Error::from(io::ErrorKind::PermissionDenied));
-                }
-                Ok(dir_canon)
+                ensure_dir_inside_workspace(&root_canon, &roots.rel_path)
             });
             match create {
                 Ok(dir) => {
@@ -1370,5 +1494,58 @@ mod tests {
         assert_eq!(with_big.skipped, 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalize_expanded_eol_remaps_cursor_accurately() {
+        let input = ExpandedTemplate {
+            text: "标题\n正文\n".to_owned(),
+            cursor_byte: Some("标题\n".len()),
+        };
+        let to_crlf = normalize_expanded_eol(&input, true);
+        assert_eq!(to_crlf.text, "标题\r\n正文\r\n");
+        assert_eq!(to_crlf.cursor_byte, Some("标题\r\n".len()));
+
+        let to_lf = normalize_expanded_eol(&to_crlf, false);
+        assert_eq!(to_lf.text, "标题\n正文\n");
+        assert_eq!(to_lf.cursor_byte, Some("标题\n".len()));
+
+        // Cursor at end of string stays at end of string.
+        let end_cursor = ExpandedTemplate {
+            text: "a\nb".to_owned(),
+            cursor_byte: Some(3),
+        };
+        assert_eq!(
+            normalize_expanded_eol(&end_cursor, true).cursor_byte,
+            Some(4)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_ancestor_cannot_create_template_dir_outside_workspace() {
+        let base = std::env::temp_dir().join(format!(
+            "plinth-templates-symlink-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let ws = base.join("ws");
+        let outside = base.join("outside");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, ws.join("escape")).unwrap();
+
+        assert!(resolve_scan_roots(&ws, Some("escape/sub")).is_err());
+        let ws_canon = plinth_config::files::canonicalize(&ws).unwrap();
+        assert!(ensure_dir_inside_workspace(&ws_canon, Path::new("escape/sub")).is_err());
+        assert!(
+            !outside.join("sub").exists(),
+            "must never create directory outside workspace via symlink ancestor"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

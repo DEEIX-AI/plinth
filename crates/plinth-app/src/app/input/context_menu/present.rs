@@ -816,13 +816,19 @@ impl App {
                 self.panels.global.replace_open,
             ),
             MenuTarget::TreeTools => self.tree_tools_menu(),
-            MenuTarget::SidebarNew => vec![
-                MenuEntry::Item(MenuCommand::DesktopAction(Action::NewFile), true),
-                MenuEntry::Item(MenuCommand::DesktopAction(Action::NewFromTemplate), true),
-                MenuEntry::Item(MenuCommand::NewFolder, true),
-                MenuEntry::Separator,
-                MenuEntry::Item(MenuCommand::NewManagedWorkspace, true),
-            ],
+            MenuTarget::SidebarNew => {
+                let has_workspace = self.sidebar_root().or_else(|| self.editor.root()).is_some();
+                vec![
+                    MenuEntry::Item(MenuCommand::DesktopAction(Action::NewFile), true),
+                    MenuEntry::Item(
+                        MenuCommand::DesktopAction(Action::NewFromTemplate),
+                        has_workspace,
+                    ),
+                    MenuEntry::Item(MenuCommand::NewFolder, true),
+                    MenuEntry::Separator,
+                    MenuEntry::Item(MenuCommand::NewManagedWorkspace, true),
+                ]
+            }
             MenuTarget::TabList => self.build_tab_list_menu_entries(),
             MenuTarget::TerminalShells => (0..self.terminal_shell_list().len())
                 .map(|i| MenuEntry::Item(MenuCommand::NewTerminalShell(i), true))

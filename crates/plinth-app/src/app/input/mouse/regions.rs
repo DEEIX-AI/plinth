@@ -602,10 +602,17 @@ impl App {
         };
         if parts.list.contains(x, y)
             && let Some(index) = parts.row_at(y, scroll)
-            && index < self.overlays.picker.hits.len()
         {
-            self.overlays.picker.selected = index;
-            self.picker_accept();
+            if index < self.overlays.picker.hits.len() {
+                self.overlays.picker.selected = index;
+                self.picker_accept();
+            } else if index == 0
+                && self.overlays.picker.is_templates()
+                && self.overlays.picker.hits.is_empty()
+                && self.overlays.picker.input.text().trim().is_empty()
+            {
+                self.picker_accept();
+            }
         }
 
         true

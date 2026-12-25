@@ -254,3 +254,57 @@ fn slash_template_deletes_trigger_and_opens_insert_picker_and_settings_validates
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn insert_lf_template_into_crlf_note_normalizes_eol_cursor_and_undo() {
+    let dir = temp_templates_workspace("templates-crlf-insert");
+    let tpl_dir = dir.join("templates");
+    std::fs::create_dir_all(&tpl_dir).unwrap();
+    std::fs::write(
+        tpl_dir.join("brief.md"),
+        "---\nauthor: Alice\n---\n\n## 摘要\n- {{cursor}}\n",
+    )
+    .unwrap();
+    let note = dir.join("Report.md");
+    let original = "---\r\ntitle: Q4\r\n---\r\n\r\n正文\r\n";
+    std::fs::write(&note, original).unwrap();
+
+    let mut app = blank_app(false);
+    app.open_path(&dir);
+    app.open_path(&note);
+    let end = app.editor.active().unwrap().text().end_pos();
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end);
+
+    app.open_template_picker(TemplatePickerAction::Insert);
+    app.template_picker_accept();
+
+    let after = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(
+        !after.replace("\r\n", "").contains('\n'),
+        "must stay pure CRLF: {after:?}"
+    );
+    let caret = app.editor.active().unwrap().selection.head;
+    let expected_byte = after.rfind("\r\n- ").unwrap() + "\r\n- ".len();
+    assert_eq!(caret, after[..expected_byte].chars().count());
+
+    assert!(app.run_action(Action::Undo));
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        original
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

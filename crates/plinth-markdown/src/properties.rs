@@ -1453,6 +1453,12 @@ pub fn merge_template_front_matter(
     let body = expanded_template[body_start..].to_owned();
     let eol = detect_eol(doc_source, expanded_template);
 
+    let bom_len = if doc_source.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
+
     match bounds(doc_source) {
         Ok(Some((doc_body_range, doc_end))) => {
             let mut merged = mapping(&doc_source[doc_body_range])?;
@@ -1477,17 +1483,17 @@ pub fn merge_template_front_matter(
             }
             let front_matter_text = format_front_matter_block(&merged, eol, false)?;
             Some(TemplateFrontMatterMerge {
-                front_matter_range: 0..doc_end,
+                front_matter_range: bom_len..doc_end,
                 front_matter_text,
                 body,
                 body_start_in_template: body_start,
             })
         }
         Ok(None) => {
-            let trailing_blank = !doc_source.is_empty() || !body.is_empty();
+            let trailing_blank = !doc_source[bom_len..].is_empty() || !body.is_empty();
             let front_matter_text = format_front_matter_block(&tpl_map, eol, trailing_blank)?;
             Some(TemplateFrontMatterMerge {
-                front_matter_range: 0..0,
+                front_matter_range: bom_len..bom_len,
                 front_matter_text,
                 body,
                 body_start_in_template: body_start,
