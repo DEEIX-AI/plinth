@@ -446,7 +446,13 @@ fn draw_math_popover(
 ) -> Option<Rect> {
     let p = &app.palette;
     let base = app.markdown_base_size();
-    let preview = plinth_typeset::layout_inline_math(frame, p.dark, pop.tex.text(), base, p.text);
+    let preview = plinth_typeset::layout_inline_math(
+        &mut frame.measurer(),
+        p.dark,
+        pop.tex.text(),
+        base,
+        p.text,
+    );
     let preview_h = if preview.w > 0.0 && preview.asc + preview.desc > 0.0 {
         (preview.asc + preview.desc + 14.0).ceil().max(32.0)
     } else {

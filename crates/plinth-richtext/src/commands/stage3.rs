@@ -2,7 +2,8 @@
 
 use std::ops::{Range, RangeInclusive};
 
-use plinth_markdown::{cells, paragraph};
+use crate::paragraph;
+use plinth_markdown::cells;
 use ropey::Rope;
 
 use super::{

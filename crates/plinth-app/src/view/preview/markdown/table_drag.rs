@@ -1,10 +1,8 @@
 //! Markdown 表格行/列拖拽的占位灰槽绘制、单元格弹簧让位归类与抬起浮卡渲染。
 
-use plinth_render::{Color, Frame, Rect, Stroke};
+use plinth_render::{Color, Frame, Rect};
 use plinth_typeset::Item;
 
-use super::decorations::draw_plain;
-use super::items::draw_check;
 use super::table::{draw_dots, draw_row_col_pill_handle};
 use crate::app::App;
 use crate::app::preview::markdown::laid::Laid;
@@ -656,48 +654,28 @@ fn replay_table_items(
     (draw_left, draw_top): (f32, f32),
     clip: Rect,
 ) {
-    let mut plain = Vec::new();
+    let options = plinth_typeset::paint::StaticPaintOptions {
+        cull_y: false,
+        cull_pad: 0.0,
+        draw_vectors: true,
+        checkbox: Some(p.checkbox_paint()),
+    };
     for &item in items {
         let item = item.unwrapped();
-        match item {
-            Item::Check { rect, checked, .. } => {
-                let r = Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
-                draw_check(frame, p, r, *checked, clip);
-            }
-            Item::Path {
-                strokes,
-                width,
-                color,
-                ..
-            } => {
-                let moved: Vec<Stroke> = strokes
-                    .iter()
-                    .map(|&s| plinth_typeset::shift(s, draw_left, draw_top))
-                    .collect();
-                frame.stroke(&moved, *width, *color, clip);
-            }
-            Item::Polygon { points, color, .. } => {
-                let moved: Vec<(f32, f32)> = points
-                    .iter()
-                    .map(|&(x, y)| (x + draw_left, y + draw_top))
-                    .collect();
-                frame.polygon(&moved, *color, clip);
-            }
-            Item::RemoteImage { rect, state, alt } => {
-                let r = Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
-                super::remote_image::draw(frame, p, r, clip, state, alt, false);
-            }
-            Item::Image { rect, path, .. } => {
-                let r = Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
-                super::items::draw_cached_image(frame, md, path, r, clip, true);
-            }
-            Item::Text { .. } | Item::Fill { .. } | Item::Corners { .. } => {
-                plain.push((*item).clone());
-            }
-            _ => {}
+        if let Item::RemoteImage { rect, state, alt } = item {
+            let r = Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
+            super::remote_image::draw(frame, p, r, clip, state, alt, false);
+        } else {
+            plinth_typeset::paint::paint_static_item(
+                frame,
+                item,
+                (draw_left, draw_top),
+                clip,
+                options,
+                |frame, r, path, clip| {
+                    super::items::draw_cached_image(frame, md, path, r, clip, true);
+                },
+            );
         }
-    }
-    if !plain.is_empty() {
-        draw_plain(frame, &plain, (draw_left, draw_top), clip);
     }
 }

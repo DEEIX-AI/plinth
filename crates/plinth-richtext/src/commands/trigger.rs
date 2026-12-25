@@ -1,9 +1,9 @@
 //! 行内触发检测、徽标目标定位与候选提交规划器。
 
+use crate::paragraph;
+pub use crate::paragraph::{Target as LinkTarget, WikiTarget};
 use plinth_core::Selection;
 pub use plinth_markdown::Alert;
-use plinth_markdown::paragraph;
-pub use plinth_markdown::paragraph::{Target as LinkTarget, WikiTarget};
 use ropey::Rope;
 
 use super::{EditPlan, chars_in};

@@ -297,7 +297,7 @@ impl Cx<'_, '_> {
         let cell_s = size;
 
         for col in columns {
-            let mut max_w = self.frame.measure(FontKind::Ui, hdr_s, col) + 18.0;
+            let mut max_w = self.fonts.measure(FontKind::Ui, hdr_s, col) + 18.0;
             for row in rows_data {
                 let YamlNode::Map { entries, .. } = row else {
                     continue;
@@ -305,8 +305,8 @@ impl Cx<'_, '_> {
                 if let Some((_, val)) = entries.iter().find(|(k, _)| k == col) {
                     let vw = match val {
                         YamlNode::Bool(_) => 34.0,
-                        YamlNode::Number(n) => self.frame.measure(FontKind::Mono, cell_s * 0.92, n),
-                        YamlNode::Text(t) => self.frame.measure(FontKind::Ui, cell_s, t),
+                        YamlNode::Number(n) => self.fonts.measure(FontKind::Mono, cell_s * 0.92, n),
+                        YamlNode::Text(t) => self.fonts.measure(FontKind::Ui, cell_s, t),
                         _ => 18.0,
                     };
                     max_w = max_w.max(vw + 18.0);

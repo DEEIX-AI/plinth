@@ -149,7 +149,7 @@ impl Cx<'_, '_> {
             let label = ["H1", "H2", "H3", "H4", "H5", "H6"][index];
             let bh = base * heading.badge_height.unwrap_or(1.1);
             let bsize = (bh * 0.68).max(9.0);
-            let tw = self.frame.measure(FontKind::Mono, bsize, label);
+            let tw = self.fonts.measure(FontKind::Mono, bsize, label);
             let bw = tw + bh * 0.7;
             let b_bg = self.colors.elements.heading_badge_bgs[index]
                 .unwrap_or_else(|| bar_color.alpha(0.14));
@@ -247,7 +247,7 @@ impl Cx<'_, '_> {
 
         if let Some((label, bh, bsize, tw, bw, b_bg, b_fg)) = badge_info {
             let first_base = flow.first_baseline.unwrap_or(inner_y + size * 0.9);
-            let m = self.frame.metrics(FontKind::Mono, bsize);
+            let m = self.fonts.metrics(FontKind::Mono, bsize);
             let pill_y = first_base - size * 0.34 - bh * 0.5;
             let pill_x = match heading.badge {
                 plinth_theme::HeadingBadge::Prefix => {
@@ -492,7 +492,7 @@ impl Cx<'_, '_> {
             };
             out.items
                 .push(callout_icon(alert, cx, cy, base * 0.85, bar_color));
-            let title_w = self.frame.measure(FontKind::Body, base, title) + icon_room + 10.0;
+            let title_w = self.fonts.measure(FontKind::Body, base, title) + icon_room + 10.0;
             let rel_hint = first_block_source(blocks).unwrap_or(0);
             let link_w = title_w.min(room + 3.0);
             let link_x = if rtl {
@@ -698,13 +698,13 @@ impl Cx<'_, '_> {
         let pad_y = base * self.style.math.padding_y;
         let inner_w = (width - pad_x * 2.0).max(1.0);
         let mut b = crate::math::layout_with_params(
-            self.frame, self.dark, tex, base, true, math_color, params,
+            self.fonts, self.dark, tex, base, true, math_color, params,
         );
         // 比一行宽的缩小（最多缩到一半），还宽就让它超出去。
         if b.w > inner_w {
             let size = base * (inner_w / b.w).max(0.5);
             b = crate::math::layout_with_params(
-                self.frame, self.dark, tex, size, true, math_color, params,
+                self.fonts, self.dark, tex, size, true, math_color, params,
             );
         }
         let height = pad_y * 2.0 + b.asc + b.desc;

@@ -959,7 +959,7 @@ impl App {
             font_rev,
             images_paint_rev: md.images.paint_rev(),
             table_widths_rev: md.table_widths_rev,
-            folded_headings_rev: md.folded_headings_rev,
+            folded_headings_rev: md.session.folds.rev(),
             decorations_rev: md.session.decorations.revision(),
             layout_flags_hash,
             hscroll_hash: laid.hscroll_fingerprint(),

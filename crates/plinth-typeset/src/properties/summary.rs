@@ -56,7 +56,7 @@ impl Cx<'_, '_> {
         let chip_s = size * 0.88;
         let chip_h = (size + 5.5).round().max(19.0);
         let sep = "·";
-        let sep_w = (self.frame.measure(FontKind::Ui, s, sep) + 14.0).ceil();
+        let sep_w = (self.fonts.measure(FontKind::Ui, s, sep) + 14.0).ceil();
         let mut drawn = 0usize;
         let mut skipped = 0usize;
 
@@ -64,14 +64,14 @@ impl Cx<'_, '_> {
             let need_sep = drawn > 0;
             let sep_cost = if need_sep { sep_w } else { 0.0 };
             let token_w = match token {
-                SummaryToken::PrimaryText(text) => self.frame.measure(FontKind::Ui, s, text),
+                SummaryToken::PrimaryText(text) => self.fonts.measure(FontKind::Ui, s, text),
                 SummaryToken::TagChip(tag) => {
-                    let hash_w = self.frame.measure(FontKind::Ui, chip_s, "#");
-                    let label_w = self.frame.measure(FontKind::Ui, chip_s, tag);
+                    let hash_w = self.fonts.measure(FontKind::Ui, chip_s, "#");
+                    let label_w = self.fonts.measure(FontKind::Ui, chip_s, tag);
                     (hash_w + label_w + 15.0).ceil()
                 }
                 SummaryToken::TextPair { key, val } => {
-                    self.frame
+                    self.fonts
                         .measure(FontKind::Ui, chip_s, &format!("{key}: {val}"))
                 }
                 SummaryToken::BoolFlag { key, checked } => {
@@ -81,7 +81,7 @@ impl Cx<'_, '_> {
                         plinth_theme::FrontmatterBoolStyle::Checkbox => 20.0,
                         plinth_theme::FrontmatterBoolStyle::Text => 0.0,
                     };
-                    (control_w + self.frame.measure(FontKind::Ui, chip_s, &text)).ceil()
+                    (control_w + self.fonts.measure(FontKind::Ui, chip_s, &text)).ceil()
                 }
             };
 
@@ -122,7 +122,7 @@ impl Cx<'_, '_> {
                 SummaryToken::TagChip(tag) => {
                     let chip = Rect::new(x, header.y + (header.h - chip_h) * 0.5, token_w, chip_h);
                     let fg = draw_pastel_chip(self, tag, chip, 5.5, items);
-                    let hash_w = self.frame.measure(FontKind::Ui, chip_s, "#");
+                    let hash_w = self.fonts.measure(FontKind::Ui, chip_s, "#");
                     self.property_text_inset(
                         "#",
                         Rect::new(chip.x + 5.5, chip.y, hash_w + 4.0, chip.h),
@@ -210,7 +210,7 @@ impl Cx<'_, '_> {
 
         if skipped > 0 && max_right - x >= 22.0 {
             let badge = format!("+{skipped}");
-            let bw = (self.frame.measure(FontKind::Ui, chip_s, &badge) + 12.0).ceil();
+            let bw = (self.fonts.measure(FontKind::Ui, chip_s, &badge) + 12.0).ceil();
             if x + 6.0 + bw <= max_right {
                 let rect = Rect::new(x + 6.0, header.y + (header.h - chip_h) * 0.5, bw, chip_h);
                 let pill_r = self

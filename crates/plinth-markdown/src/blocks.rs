@@ -642,7 +642,8 @@ fn scan_list_items(source: &str, block_index: usize, span: Range<usize>) -> Vec<
     units
 }
 
-fn parse_list_marker_line(line: &str) -> Option<(usize, usize, ListMarker, usize)> {
+/// 解析单行开头的列表记号，返回 `(缩进列数, 内容列数, 记号, 正文起点字节偏移)`。
+pub fn parse_list_marker_line(line: &str) -> Option<(usize, usize, ListMarker, usize)> {
     let parsed = parse_list_line_no_quote(line)?;
     let marker = match (parsed.kind, parsed.task) {
         (ListMarkerKind::Bullet(bullet), Some(task)) => ListMarker::Task {

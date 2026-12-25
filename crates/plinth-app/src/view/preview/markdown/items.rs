@@ -13,10 +13,7 @@ use crate::app::preview::markdown::{BlockMotion, ImageTarget, MarkdownPreview};
 use crate::theme::Palette;
 use crate::view::editor::Placed;
 
-use super::decorations::{
-    draw_decoration_gaps, draw_dimmed_directional, draw_dimmed_text_slices, draw_mark_overlay,
-    draw_plain,
-};
+use super::decorations::{draw_decoration_gaps, draw_mark_overlay, draw_plain};
 use super::selection;
 use crate::app::preview::markdown::laid::*;
 
@@ -647,11 +644,14 @@ fn draw_block_item(
             if !st.block_in_damage || !frame.intersects_damage(at(rect).inset(-pad, -pad)) {
                 return;
             }
-            let moved: Vec<Stroke> = strokes
-                .iter()
-                .map(|&s| plinth_typeset::shift(s, left, top))
-                .collect();
-            frame.stroke(&moved, *width, *color, area);
+            plinth_typeset::paint::paint_path_item(
+                frame,
+                (left, top),
+                strokes,
+                *width,
+                *color,
+                area,
+            );
         }
         Item::Polygon {
             rect,
@@ -662,8 +662,7 @@ fn draw_block_item(
             if !st.block_in_damage || !frame.intersects_damage(at(rect).inset(-2.0, -2.0)) {
                 return;
             }
-            let moved: Vec<(f32, f32)> = points.iter().map(|&(x, y)| (x + left, y + top)).collect();
-            frame.polygon(&moved, *color, area);
+            plinth_typeset::paint::paint_polygon_item(frame, (left, top), points, *color, area);
         }
         Item::Table {
             rect,
@@ -913,79 +912,20 @@ fn draw_text_item(
         Some(fade) => color.alpha(color.a * fade),
         None => color,
     };
-    if let Some(span) = span {
-        if span.rtl || text.chars().any(plinth_render::needs_shaping) {
-            if dimmed_ranges.is_empty() {
-                frame.directional_text(
-                    font,
-                    faux,
-                    size,
-                    (left + x, top + baseline),
-                    text,
-                    &span.advances,
-                    span.rtl,
-                    draw_color,
-                    area,
-                );
-            } else {
-                draw_dimmed_directional(
-                    frame,
-                    (font, faux, size),
-                    (left + x, top + baseline),
-                    text,
-                    span,
-                    (draw_color, &dimmed_ranges),
-                    area,
-                );
-            }
-        } else if let Some(shaped) = span.shaped.as_ref()
-            && frame.paint_shaped_span(
-                size,
-                (left + x, top + baseline),
-                &span.advances,
-                span.lead_shift,
-                shaped,
-                draw_color,
-                &dimmed_ranges,
-                area,
-            )
-        {
-        } else if dimmed_ranges.is_empty() {
-            frame.text_faux_advances(
-                font,
-                faux,
-                size,
-                left + x,
-                top + baseline,
-                text,
-                &span.advances,
-                span.lead_shift,
-                draw_color,
-                area,
-            );
-        } else {
-            draw_dimmed_text_slices(
-                frame,
-                (font, faux, size),
-                (left + x, top + baseline),
-                text,
-                (&span.advances, span.lead_shift),
-                (draw_color, &dimmed_ranges),
-                area,
-            );
-        }
-    } else {
-        frame.text_faux(
+    plinth_typeset::paint::paint_text_item(
+        frame,
+        plinth_typeset::paint::TextPaint {
+            origin: (left + x, top + baseline),
+            text,
             font,
             faux,
             size,
-            left + x,
-            top + baseline,
-            text,
-            draw_color,
-            area,
-        );
-    }
+            color: draw_color,
+            span,
+            dimmed: &dimmed_ranges,
+        },
+        area,
+    );
     for (r, style) in span_overlays {
         draw_mark_overlay(frame, r, style, area);
     }
@@ -1177,28 +1117,5 @@ pub(in crate::view) fn draw_check(
     checked: bool,
     clip: Rect,
 ) {
-    let radius = p.checkbox_style.radius.min(r.w * 0.5);
-    let (border, fill, check) = p.checkbox_colors;
-    if checked {
-        frame.rect_clipped(r, fill.unwrap_or(p.accent), radius, clip);
-        let (x, y, w, h) = (r.x, r.y, r.w, r.h);
-        let mark = [
-            Stroke::Line(x + w * 0.26, y + h * 0.52, x + w * 0.43, y + h * 0.69),
-            Stroke::Line(x + w * 0.43, y + h * 0.69, x + w * 0.75, y + h * 0.33),
-        ];
-        frame.stroke(&mark, 1.5, check.unwrap_or(p.text_on_accent), clip);
-    } else {
-        frame.rect_clipped(
-            r,
-            border.unwrap_or_else(|| p.text_muted.alpha(0.6)),
-            radius,
-            clip,
-        );
-        frame.rect_clipped(
-            r.inset(1.0, 1.0),
-            p.editor_bg,
-            (radius - 1.0).max(0.0),
-            clip,
-        );
-    }
+    plinth_typeset::paint::paint_check_item(frame, r, checked, p.checkbox_paint(), clip);
 }

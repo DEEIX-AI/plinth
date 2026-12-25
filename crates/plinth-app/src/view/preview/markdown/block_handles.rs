@@ -7,8 +7,6 @@ use plinth_preview::markdown::{Block, Markdown};
 use plinth_render::{Color, FontKind, Frame, Metrics, Rect, Stroke, rounded_outline};
 use plinth_typeset::Item;
 
-use super::decorations::draw_plain;
-use super::items::draw_check;
 use super::line_numbers::number_room;
 use crate::app::App;
 use crate::app::preview::markdown::BlockMotion;
@@ -343,7 +341,7 @@ fn draw_drag_underlay(
                         .iter()
                         .any(|dr| dr.start <= hit.unit.range.start && hit.unit.range.end <= dr.end)
                 });
-            if sel.contains(&hit.unit.range) && !hidden_by_drag {
+            if sel.contains_raw(&hit.unit.range) && !hidden_by_drag {
                 let r = hit.rect.inset(-6.0, -input.sel_pad_y);
                 frame.rect_clipped(r, tint, 6.0, input.area);
             }
@@ -437,7 +435,7 @@ pub(super) fn prepare(
     let body_w = laid.key.width;
     let body_left = left;
     let reserved = if is_live && app.markdown_line_numbers_on() {
-        number_room(app, frame)
+        number_room(app, &mut frame.measurer())
     } else {
         0.0
     };
@@ -1078,7 +1076,9 @@ pub(super) fn draw_overlays(
                 })
                 .flatten();
             let alpha_scale = (t / 0.30).clamp(0.0, 1.0);
-            let is_selected = sel.as_ref().is_some_and(|s| s.contains(&hit.unit.range));
+            let is_selected = sel
+                .as_ref()
+                .is_some_and(|s| s.contains_raw(&hit.unit.range));
             let base_color = if is_selected || section_hover_sec.is_some() {
                 p.accent.alpha(if p.dark { 0.85 } else { 0.78 })
             } else {
@@ -1231,52 +1231,29 @@ fn draw_floating_drag_card(
                 }
                 let draw_left = content_x;
                 let draw_top = content_y + rel_top;
-                let mut owned_items = Vec::new();
+                let options = plinth_typeset::paint::StaticPaintOptions {
+                    cull_y: false,
+                    cull_pad: 0.0,
+                    draw_vectors: true,
+                    checkbox: Some(p.checkbox_paint()),
+                };
                 for item in block.items() {
                     let item = item.unwrapped();
-                    match item {
-                        Item::Check { rect, checked, .. } => {
-                            let r =
-                                Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
-                            draw_check(frame, p, r, *checked, content_clip);
-                        }
-                        Item::Path {
-                            strokes,
-                            width,
-                            color,
-                            ..
-                        } => {
-                            let moved: Vec<Stroke> = strokes
-                                .iter()
-                                .map(|&s| plinth_typeset::shift(s, draw_left, draw_top))
-                                .collect();
-                            frame.stroke(&moved, *width, *color, content_clip);
-                        }
-                        Item::Polygon { points, color, .. } => {
-                            let moved: Vec<(f32, f32)> = points
-                                .iter()
-                                .map(|&(x, y)| (x + draw_left, y + draw_top))
-                                .collect();
-                            frame.polygon(&moved, *color, content_clip);
-                        }
-                        Item::RemoteImage { rect, state, alt } => {
-                            let r =
-                                Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
-                            super::remote_image::draw(frame, p, r, content_clip, state, alt, false);
-                        }
-                        Item::Image { rect, path, .. } => {
-                            let r =
-                                Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
-                            super::items::draw_cached_image(frame, md, path, r, content_clip, true);
-                        }
-                        Item::Text { .. } | Item::Fill { .. } | Item::Corners { .. } => {
-                            owned_items.push(item.clone());
-                        }
-                        _ => {}
+                    if let Item::RemoteImage { rect, state, alt } = item {
+                        let r = Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
+                        super::remote_image::draw(frame, p, r, content_clip, state, alt, false);
+                    } else {
+                        plinth_typeset::paint::paint_static_item(
+                            frame,
+                            item,
+                            (draw_left, draw_top),
+                            content_clip,
+                            options,
+                            |frame, r, path, clip| {
+                                super::items::draw_cached_image(frame, md, path, r, clip, true);
+                            },
+                        );
                     }
-                }
-                if !owned_items.is_empty() {
-                    draw_plain(frame, &owned_items, (draw_left, draw_top), content_clip);
                 }
             }
         } else {
@@ -1309,7 +1286,12 @@ fn draw_floating_drag_card(
                 let draw_left = left + shift_x;
                 let draw_top = block_top + shift_y;
 
-                let mut owned_items = Vec::new();
+                let options = plinth_typeset::paint::StaticPaintOptions {
+                    cull_y: false,
+                    cull_pad: 0.0,
+                    draw_vectors: true,
+                    checkbox: Some(p.checkbox_paint()),
+                };
                 for item in block.items() {
                     let belongs = item_unit_index(item, block_start, block_top, &units_for_b)
                         .is_some_and(|idx| units_for_b[idx].hidden);
@@ -1317,49 +1299,21 @@ fn draw_floating_drag_card(
                         continue;
                     }
                     let item = item.unwrapped();
-                    match item {
-                        Item::Check { rect, checked, .. } => {
-                            let r =
-                                Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
-                            draw_check(frame, p, r, *checked, content_clip);
-                        }
-                        Item::Path {
-                            strokes,
-                            width,
-                            color,
-                            ..
-                        } => {
-                            let moved: Vec<Stroke> = strokes
-                                .iter()
-                                .map(|&s| plinth_typeset::shift(s, draw_left, draw_top))
-                                .collect();
-                            frame.stroke(&moved, *width, *color, content_clip);
-                        }
-                        Item::Polygon { points, color, .. } => {
-                            let moved: Vec<(f32, f32)> = points
-                                .iter()
-                                .map(|&(x, y)| (x + draw_left, y + draw_top))
-                                .collect();
-                            frame.polygon(&moved, *color, content_clip);
-                        }
-                        Item::RemoteImage { rect, state, alt } => {
-                            let r =
-                                Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
-                            super::remote_image::draw(frame, p, r, content_clip, state, alt, false);
-                        }
-                        Item::Image { rect, path, .. } => {
-                            let r =
-                                Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
-                            super::items::draw_cached_image(frame, md, path, r, content_clip, true);
-                        }
-                        Item::Text { .. } | Item::Fill { .. } | Item::Corners { .. } => {
-                            owned_items.push(item.clone());
-                        }
-                        _ => {}
+                    if let Item::RemoteImage { rect, state, alt } = item {
+                        let r = Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
+                        super::remote_image::draw(frame, p, r, content_clip, state, alt, false);
+                    } else {
+                        plinth_typeset::paint::paint_static_item(
+                            frame,
+                            item,
+                            (draw_left, draw_top),
+                            content_clip,
+                            options,
+                            |frame, r, path, clip| {
+                                super::items::draw_cached_image(frame, md, path, r, clip, true);
+                            },
+                        );
                     }
-                }
-                if !owned_items.is_empty() {
-                    draw_plain(frame, &owned_items, (draw_left, draw_top), content_clip);
                 }
             }
         }

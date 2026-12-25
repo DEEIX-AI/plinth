@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use plinth_render::{Color, Frame};
+use plinth_render::{Color, FontMeasurer};
 use plinth_syntax::TokenKind;
 use plinth_typeset::{Colors, Cx, ImageMetrics, LaidBlock, Memo, Raw};
 
@@ -394,12 +394,12 @@ pub(super) fn prepare_memo(memo: &mut Memo, key: Key) {
 /// 由外部输入上下文与绘制帧构造 `plinth_typeset::Cx`（就地借用 `input`，供局部刷新保留 `input`）。
 pub(super) fn build_cx_mut<'a, 'b, 'f>(
     input: &'a mut LayoutInput<'b>,
-    frame: &'a mut Frame<'f>,
+    fonts: &'a mut FontMeasurer<'f>,
     key: Key,
 ) -> Cx<'a, 'f> {
     Cx {
         style: input.style,
-        frame,
+        fonts,
         base: key.base,
         line_height: key.line_height,
         paragraph_gap: key.paragraph_gap,
@@ -439,7 +439,7 @@ pub(super) fn build_cx_mut<'a, 'b, 'f>(
 /// 由外部输入上下文与绘制帧构造 `plinth_typeset::Cx`。
 pub(super) fn build_cx<'a, 'f>(
     mut input: LayoutInput<'a>,
-    frame: &'a mut Frame<'f>,
+    fonts: &'a mut FontMeasurer<'f>,
     key: Key,
 ) -> (Cx<'a, 'f>, Option<plinth_markdown::Block>) {
     let properties = input.properties.take();
@@ -456,7 +456,7 @@ pub(super) fn build_cx<'a, 'f>(
     let base_embeds = input.base_embeds;
     let cx = Cx {
         style,
-        frame,
+        fonts,
         base: key.base,
         line_height: key.line_height,
         paragraph_gap: key.paragraph_gap,

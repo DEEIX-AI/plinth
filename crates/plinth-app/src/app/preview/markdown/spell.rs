@@ -272,7 +272,12 @@ impl App {
         let start_c = rope.byte_to_char(start_b);
         let end_c = rope.byte_to_char(end_b);
         let live = self.markdown_live();
-        if !self.replace_markdown_source(start_c..end_c, replacement, None, false) {
+        if !self.replace_markdown_source(
+            plinth_richtext::CharOffset::range(start_c..end_c),
+            replacement,
+            None,
+            false,
+        ) {
             return;
         }
         if live {

@@ -54,14 +54,14 @@ impl Cx<'_, '_> {
     fn measure_scalar_value(&mut self, node: &YamlNode, empty_label: &str, size: f32) -> f32 {
         let s = size * 0.94;
         match node {
-            YamlNode::Null => self.frame.measure(FontKind::Ui, s, empty_label),
+            YamlNode::Null => self.fonts.measure(FontKind::Ui, s, empty_label),
             YamlNode::Bool(_) => 26.0,
-            YamlNode::Number(n) => self.frame.measure(FontKind::Mono, s * 0.92, n),
+            YamlNode::Number(n) => self.fonts.measure(FontKind::Mono, s * 0.92, n),
             YamlNode::Text(t) => {
                 if t.is_empty() {
-                    self.frame.measure(FontKind::Ui, s, empty_label)
+                    self.fonts.measure(FontKind::Ui, s, empty_label)
                 } else {
-                    self.frame.measure(FontKind::Ui, s, t)
+                    self.fonts.measure(FontKind::Ui, s, t)
                 }
             }
             YamlNode::Seq { .. } | YamlNode::Map { .. } => 24.0,
@@ -274,7 +274,7 @@ impl Cx<'_, '_> {
         size: f32,
     ) -> f32 {
         let s = size * 0.92;
-        let key_w = self.frame.measure(FontKind::Ui, s, key);
+        let key_w = self.fonts.measure(FontKind::Ui, s, key);
         let prefix_w = 18.0 + key_w + 10.0; // subtle icon + key + comfortable gap
         match val {
             YamlNode::Bool(_) => prefix_w + 34.0,
@@ -368,7 +368,7 @@ impl Cx<'_, '_> {
             );
 
             let kw = self
-                .frame
+                .fonts
                 .measure(FontKind::Ui, key_s, k)
                 .min((pill.w - 30.0).max(0.0));
             let k_rect = Rect::new(icon_r.right(), pill.y, kw + 8.0, pill.h);
@@ -870,7 +870,7 @@ impl Cx<'_, '_> {
 
     fn draw_count_hint(&mut self, text: &str, cell_rect: Rect, size: f32, items: &mut Vec<Item>) {
         let s = size * 0.84;
-        let w = (self.frame.measure(FontKind::Ui, s, text) + 14.0).ceil();
+        let w = (self.fonts.measure(FontKind::Ui, s, text) + 14.0).ceil();
         if cell_rect.w < w + 8.0 {
             return;
         }
@@ -901,7 +901,7 @@ impl Cx<'_, '_> {
         items: &mut Vec<Item>,
     ) {
         let icon_w = 18.0;
-        let text_w = self.frame.measure(FontKind::Ui, size, label) + 12.0;
+        let text_w = self.fonts.measure(FontKind::Ui, size, label) + 12.0;
         let btn_w = (icon_w + text_w).min(rect.w);
         let btn = Rect::new(rect.x, rect.y, btn_w, rect.h);
         link(btn, handle, items);

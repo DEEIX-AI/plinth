@@ -254,14 +254,8 @@ impl App {
         {
             return;
         }
-        let mut measure = plinth_render::Renderer::offscreen_with_font_system(
-            1.0,
-            1.0,
-            renderer.scale_factor(),
-            self.palette.editor_bg,
-            renderer.font_system(),
-        );
-        self.layout_markdown_for_navigation(&mut measure);
+        let fonts = renderer.font_system();
+        self.layout_markdown_for_navigation(&fonts);
     }
 
     /// 将光标移到所在显示行的开头或末尾（`end`），按住 ⇧ 时扩展选区。

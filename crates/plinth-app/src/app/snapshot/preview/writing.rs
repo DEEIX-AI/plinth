@@ -557,7 +557,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
         assert_eq!(app.pointer.hover, Hover::Markdown(MarkdownHover::Image));
         super::click(&mut app, pt);
         assert!(app.preview.markdown.diagram.is_none());
-        assert!(app.preview.markdown.source_drawer.is_none());
+        assert!(app.preview.markdown.session.drawer.open.is_none());
         assert_eq!(doc_text(&app), text);
         paint(&mut app);
         assert!(app.source_button_at(pt.0, pt.1).is_none());
@@ -570,7 +570,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     super::click(&mut app, center(first.rect));
     paint(&mut app);
     assert!(app.preview.markdown.diagram.is_none());
-    assert!(app.preview.markdown.source_drawer.is_none());
+    assert!(app.preview.markdown.session.drawer.open.is_none());
 
     // 3. 点击右上角 [放大预览] 打开灯箱，支持缩放、1:1、左右切换图库以及点击背景或 Esc 关闭。
     app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
@@ -681,7 +681,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
         .rect;
     super::click(&mut app, center(src_btn));
     settle(&mut app);
-    assert!(app.preview.markdown.source_drawer.is_some());
+    assert!(app.preview.markdown.session.drawer.open.is_some());
     let (x, y) = center(src_btn);
     assert_eq!(
         app.source_button_at(x, y).unwrap().button,
@@ -727,7 +727,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     );
     super::click(&mut app, center(close_btn));
     settle(&mut app);
-    assert!(app.preview.markdown.source_drawer.is_none());
+    assert!(app.preview.markdown.session.drawer.open.is_none());
 
     // 5. 分栏只读预览模式下只提供 [放大预览] 按钮，不显示 [</>]。
     app.set_preview_mode(PreviewMode::Split);

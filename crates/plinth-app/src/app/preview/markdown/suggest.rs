@@ -984,7 +984,7 @@ impl App {
         let start = range.start;
         let end = start + text.chars().count() + skip;
         if !self.replace_markdown_source(
-            range,
+            plinth_richtext::CharOffset::range(range),
             &text,
             Some(plinth_core::Selection::point(end)),
             false,

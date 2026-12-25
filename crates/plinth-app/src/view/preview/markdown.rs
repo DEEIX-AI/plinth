@@ -80,29 +80,28 @@ pub(super) type Point = (f32, f32, f32);
 const TABLE_FADE: f32 = 24.0;
 
 impl App {
-    /// 在离屏画布上只更新键盘导航需要的排版坐标，保留上次绘制生成的命中区。
-    pub(crate) fn layout_markdown_for_navigation(&mut self, measure: &mut plinth_render::Renderer) {
+    /// 借用字体缓存更新键盘导航需要的排版坐标，不创建临时渲染器，也不改变命中区。
+    pub(crate) fn layout_markdown_for_navigation(&mut self, fonts: &plinth_render::FontSystem) {
         let md = &self.preview.markdown;
         let Some(parsed) = md.session.parsed.clone() else {
             return;
         };
         let area = md.area;
         let scroll = md.scroll().min(md.max_scroll());
-        measure.draw(|frame| {
-            self.sync_markdown_decorations();
-            let layout_pass::LayoutOutcome { laid, still, .. } = layout_pass::resolve_layout(
-                self,
-                frame,
-                area,
-                &parsed,
-                scroll,
-                self.active_block_selection().is_some(),
-            );
-            if !self.preview.markdown.suppress_caret_scroll_once {
-                self.keep_markdown_caret_still(still, &laid);
-            }
-            self.preview.markdown.session.mount_view(laid);
-        });
+        let mut measurer = fonts.measurer();
+        self.sync_markdown_decorations();
+        let layout_pass::LayoutOutcome { laid, still, .. } = layout_pass::resolve_layout(
+            self,
+            &mut measurer,
+            area,
+            &parsed,
+            scroll,
+            self.active_block_selection().is_some(),
+        );
+        if !self.preview.markdown.suppress_caret_scroll_once {
+            self.keep_markdown_caret_still(still, &laid);
+        }
+        self.preview.markdown.session.mount_view(laid);
     }
 }
 
@@ -153,7 +152,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         pad,
         left,
         blank,
-    } = layout_pass::resolve_layout(app, frame, area, &parsed, prev_scroll, block_selected);
+    } = layout_pass::resolve_layout(
+        app,
+        &mut frame.measurer(),
+        area,
+        &parsed,
+        prev_scroll,
+        block_selected,
+    );
 
     let suppress_scroll = std::mem::take(&mut app.preview.markdown.suppress_caret_scroll_once);
     if !suppress_scroll {
@@ -343,8 +349,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         drawn
     };
 
-    let visible_missing: std::collections::HashSet<_> =
-        drawn.wanted.iter().map(|(path, _)| path.clone()).collect();
     let prefetch_targets = collect_image_targets_in_band(
         &laid,
         origin_y,
@@ -360,36 +364,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         app.ime.cursor = Some(c);
     }
 
-    let mut all_missing: Vec<_> = drawn.wanted.iter().map(|(path, _)| path.clone()).collect();
-    app.preview
-        .markdown
-        .images
-        .set_visible_missing(visible_missing);
-    for (path, target) in &drawn.wanted {
-        app.request_markdown_pixels(path, *target);
-    }
-    let mut active_images = drawn.images;
-    for (path, size) in prefetch_targets {
-        if !active_images.contains(&path) {
-            active_images.push(path.clone());
-        }
-        let already_wanted = drawn
-            .wanted
-            .iter()
-            .any(|(wanted_path, wanted_size)| wanted_path == &path && wanted_size.size == size);
-        if !already_wanted
-            && app
-                .preview
-                .markdown
-                .images
-                .pixels_for(&path, size)
-                .is_none()
-        {
-            all_missing.push(path.clone());
-            app.request_markdown_pixels(&path, ImageTarget::whole(size));
-        }
-    }
-    app.release_markdown_images(&active_images, &all_missing);
+    app.sync_markdown_image_requests(drawn.wanted, drawn.images, prefetch_targets);
 
     let laid = app
         .preview

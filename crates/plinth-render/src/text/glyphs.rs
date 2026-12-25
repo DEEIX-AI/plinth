@@ -158,6 +158,8 @@ pub(crate) struct GlyphCache {
     mono_ligatures: MonoLigatureCache,
     /// 字形水平墨迹边界缓存：`(槽位, 字形 id)` → 1 em 单位 `(ink_left, ink_right)`。
     ink_x_em: FastMap<(u16, u16), Option<(f32, f32)>>,
+    /// 字形纵向墨迹边界缓存：`(槽位, 字形 id)` → 1 em 单位 `(top_em, bottom_em)`。
+    ink_y_em: FastMap<(u16, u16), Option<(f32, f32)>>,
     /// 桌面文字渲染偏好（参见 [`Self::set_desktop_settings`]）。
     desktop: DesktopTextSettings,
     /// `(slot, 物理字号 × 4)` → 系统文字渲染设置（含 fontconfig 规则结果）。
@@ -511,6 +513,7 @@ impl GlyphCache {
             run_shape_cache: RunShapeCache::default(),
             mono_ligatures: MonoLigatureCache::default(),
             ink_x_em: FastMap::default(),
+            ink_y_em: FastMap::default(),
             desktop: DesktopTextSettings::default(),
             renderings: FastMap::default(),
             last_rendering: None,
@@ -602,6 +605,7 @@ impl GlyphCache {
         self.run_shape_cache.clear();
         self.mono_ligatures.clear();
         self.ink_x_em.clear();
+        self.ink_y_em.clear();
         self.renderings.clear();
         self.last_rendering = None;
         self.revision = next_revision();
@@ -642,6 +646,61 @@ impl GlyphCache {
         }
         self.ink_x_em.insert(key, bounds);
         bounds
+    }
+
+    fn glyph_ink_y_em_for(&mut self, slot: u16, glyph: u16) -> Option<(f32, f32)> {
+        let key = (slot, glyph);
+        if let Some(&cached) = self.ink_y_em.get(&key) {
+            return cached;
+        }
+        let bounds = self
+            .fonts
+            .face(slot)
+            .and_then(|face| face.vertical_ink_em(glyph));
+        if self.ink_y_em.len() >= INK_X_CACHE_ENTRIES {
+            self.ink_y_em.clear();
+        }
+        self.ink_y_em.insert(key, bounds);
+        bounds
+    }
+
+    /// 返回字符 `c` 在字体 `kind`、`faux` 下的 1 em 纵向墨迹边界 `(top_em, bottom_em)`
+    /// （相对基线：`top_em` 向上为正，`bottom_em` 向下为正）。
+    pub(crate) fn glyph_ink_y_em(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        c: char,
+    ) -> Option<(f32, f32)> {
+        let (slot, glyph, _) = self.fonts.resolve_styled(kind, faux, c);
+        if glyph == 0 {
+            return None;
+        }
+        self.glyph_ink_y_em_for(slot, glyph)
+    }
+
+    /// 返回字符 `c` 在字体 `kind`、`faux` 及逻辑字号 `size` 下的纵向墨迹边界 `(top, bottom)`
+    /// （逻辑像素，相对基线：`top` 向上为正，`bottom` 向下为正）。
+    pub(crate) fn glyph_ink_y(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        size: f32,
+        c: char,
+    ) -> Option<(f32, f32)> {
+        let (slot, glyph, faux_bold) = self.fonts.resolve_styled(kind, faux, c);
+        if glyph == 0 {
+            return None;
+        }
+        let (top_em, bottom_em) = self.glyph_ink_y_em_for(slot, glyph)?;
+        let eff_size = size * self.fonts.slot_scale(kind, slot);
+        let face_embolden = self.fonts.face(slot).map_or(0.0, |f| f.embolden);
+        let bold = if faux_bold { crate::BOLD_RATIO } else { 0.0 };
+        let pad_em = 0.5 * (face_embolden + bold);
+        Some((
+            (top_em + pad_em) * eff_size,
+            (bottom_em + pad_em) * eff_size,
+        ))
     }
 
     /// 返回槽位 `slot` 在逻辑字号 `size` 下量化后的光学字号（`opsz`）。

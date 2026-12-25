@@ -157,6 +157,33 @@ impl Face {
         (ext.width > 0.0).then_some((ext.x_bearing / upem, (ext.x_bearing + ext.width) / upem))
     }
 
+    /// 返回字形 `glyph` 在 1 em 单位下的纵向墨迹边界 `(top_em, bottom_em)`
+    /// （相对基线：`top_em` 向上为正，`bottom_em` 向下为正；空白或无轮廓字形返回 `None`）。
+    ///
+    /// 同时覆盖 `skrifa` 字形与 macOS 15+ `hvgl` 系统轮廓字体（如苹方）。
+    pub(crate) fn vertical_ink_em(&self, glyph: u16) -> Option<(f32, f32)> {
+        let upem = self.units_per_em();
+        if self.system.is_some() {
+            let path = self.system_outline(glyph, upem)?;
+            let mut min_y = f32::INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            for pt in &path.points {
+                if pt.y.is_finite() {
+                    min_y = min_y.min(pt.y);
+                    max_y = max_y.max(pt.y);
+                }
+            }
+            return (max_y > min_y && min_y.is_finite()).then_some((max_y / upem, -min_y / upem));
+        }
+        let ext = self
+            .font
+            .glyph_metrics()
+            .extents(GlyphId::new(glyph.into()))?;
+        // `read_fonts::model::metrics::glyph::GlyphExtents`: `y_bearing` is upward from baseline,
+        // `height` is non-negative downward from `y_bearing`.
+        (ext.height > 0.0).then_some((ext.y_bearing / upem, (ext.height - ext.y_bearing) / upem))
+    }
+
     /// 返回字体的大写字高（以 1 em 为单位），用于跨字族混排的保守视觉大小对齐。
     ///
     /// 优先实测 `'H'` 字形轮廓高度，而非先信 `OS/2.sCapHeight`：部分中文字体（如苹方）在

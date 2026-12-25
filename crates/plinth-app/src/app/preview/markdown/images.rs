@@ -1012,6 +1012,44 @@ impl App {
         self.preview.markdown.images.release_unused(shown, wanted);
     }
 
+    /// 同步本帧可见与预取图片请求，并释放不再需要的图片缓存。
+    pub(crate) fn sync_markdown_image_requests(
+        &mut self,
+        wanted: Vec<(PathBuf, ImageTarget)>,
+        mut active_images: Vec<PathBuf>,
+        prefetch_targets: Vec<(PathBuf, (u32, u32))>,
+    ) {
+        let visible_missing: HashSet<_> = wanted.iter().map(|(path, _)| path.clone()).collect();
+        let mut all_missing: Vec<_> = wanted.iter().map(|(path, _)| path.clone()).collect();
+        self.preview
+            .markdown
+            .images
+            .set_visible_missing(visible_missing);
+        for (path, target) in &wanted {
+            self.request_markdown_pixels(path, *target);
+        }
+        for (path, size) in prefetch_targets {
+            if !active_images.contains(&path) {
+                active_images.push(path.clone());
+            }
+            let already_wanted = wanted
+                .iter()
+                .any(|(wanted_path, wanted_size)| wanted_path == &path && wanted_size.size == size);
+            if !already_wanted
+                && self
+                    .preview
+                    .markdown
+                    .images
+                    .pixels_for(&path, size)
+                    .is_none()
+            {
+                all_missing.push(path.clone());
+                self.request_markdown_pixels(&path, ImageTarget::whole(size));
+            }
+        }
+        self.release_markdown_images(&active_images, &all_missing);
+    }
+
     /// 打开或重新解析文档后，按有限时间预算同步探测本地非云端占位位图的文件头尺寸，
     /// 使首帧排版即可拿到真实图片尺寸，消除首次打开时 `0×0` 占位导致的跳动与延迟。
     pub(crate) fn preprobe_markdown_images(&mut self, parsed: &Markdown) {

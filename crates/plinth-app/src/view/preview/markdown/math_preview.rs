@@ -51,7 +51,8 @@ pub(super) fn draw_inline_math_preview(
         return;
     };
     let p = &app.palette;
-    let math = plinth_typeset::layout_inline_math(frame, p.dark, &tex, base, p.text);
+    let math =
+        plinth_typeset::layout_inline_math(&mut frame.measurer(), p.dark, &tex, base, p.text);
     if math.w <= 0.0 || math.asc + math.desc <= 0.0 {
         return;
     }

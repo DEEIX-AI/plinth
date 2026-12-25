@@ -54,7 +54,7 @@ impl Cx<'_, '_> {
             let fitted = self.fit_embed_text(FontKind::Ui, small, &col.label, room);
             let right_num = is_embed_numeric_col(eval, col_idx);
             let lx = if right_num {
-                let tw = self.frame.measure(FontKind::Ui, small, &fitted);
+                let tw = self.fonts.measure(FontKind::Ui, small, &fitted);
                 (cell.right() - 8.0 - tw).max(cell.x + 8.0)
             } else {
                 cell.x + 8.0
@@ -172,7 +172,7 @@ impl Cx<'_, '_> {
                 let fitted = self.fit_embed_text(FontKind::Ui, small, &txt, room);
                 let right_num = is_embed_numeric_col(eval, col_idx);
                 let sx = if right_num {
-                    let tw = self.frame.measure(FontKind::Ui, small, &fitted);
+                    let tw = self.fonts.measure(FontKind::Ui, small, &fitted);
                     (cell.right() - 8.0 - tw).max(cell.x + 8.0)
                 } else {
                     cell.x + 8.0

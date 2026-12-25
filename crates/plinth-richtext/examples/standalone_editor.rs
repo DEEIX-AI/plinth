@@ -164,7 +164,7 @@ impl StandaloneHost {
             };
             let (mut built, _) = Laid::build(
                 input,
-                frame,
+                &mut frame.measurer(),
                 &parsed,
                 key,
                 serial,
@@ -293,7 +293,14 @@ fn main() {
             blocks: std::iter::once(0..parsed.blocks.len().min(NEAR_BLOCKS)).collect(),
         };
         did_patch = patched
-            .patch_edited(input, frame, &parsed, 2, live.as_ref(), near)
+            .patch_edited(
+                input,
+                &mut frame.measurer(),
+                &parsed,
+                2,
+                live.as_ref(),
+                near,
+            )
             .is_some();
     });
     assert!(did_patch, "patch_edited fast path should succeed");

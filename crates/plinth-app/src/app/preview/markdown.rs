@@ -168,10 +168,6 @@ pub(crate) struct MarkdownPreview {
     pub(crate) copied_code: Option<(usize, web_time::Instant)>,
     /// 鼠标所在图片的范围（窗口坐标）。
     pub(crate) image_hover: Option<plinth_render::Rect>,
-    /// 当前打开的源码抽屉（锚定到文档 UTF-8 字节范围）。
-    pub(crate) source_drawer: Option<source_drawer::OpenSourceDrawer>,
-    /// 源码抽屉与实时预览的排布模式（上下分栏或左右分栏）。
-    pub(crate) source_drawer_layout: plinth_typeset::SourceDrawerLayout,
     /// 鼠标所在源码抽屉 / 悬停目标的字节范围（变化时触发重绘）。
     pub(crate) source_hover: Option<std::ops::Range<usize>>,
     /// 开关源码抽屉后跳过一帧旧光标锚定，下方源码只在插入点出界时滚动。
@@ -186,10 +182,6 @@ pub(crate) struct MarkdownPreview {
     pub(crate) table_selection: Option<TableSelection>,
     /// 左侧块级手柄、块级选区、块拖拽重排及边缘框选状态。
     pub(crate) blocks: block_ops::BlockUiState,
-    /// Per-document folded Markdown heading keys (`h{level}:{occ}:{title}`).
-    pub(crate) folded_headings: HashMap<DocumentId, HashSet<String>>,
-    /// Monotonic revision for heading fold changes (invalidates layout & scroll snapshot caches).
-    pub(crate) folded_headings_rev: u64,
     /// Hit-test regions for collapsible heading chevrons and collapsed `⋯` pills.
     pub(crate) heading_fold_hits: Vec<heading_folds::HeadingFoldHit>,
     /// Currently hovered heading fold hit index.
@@ -371,8 +363,6 @@ impl Default for MarkdownPreview {
             code_hover: None,
             copied_code: None,
             image_hover: None,
-            source_drawer: None,
-            source_drawer_layout: plinth_typeset::SourceDrawerLayout::Stacked,
             source_hover: None,
             suppress_caret_scroll_once: false,
             table_hover: None,
@@ -412,8 +402,6 @@ impl Default for MarkdownPreview {
             table_col_widths: HashMap::new(),
             table_widths_rev: 0,
             table_col_resize: None,
-            folded_headings: HashMap::new(),
-            folded_headings_rev: 0,
             heading_fold_hits: Vec::new(),
             hover_heading_fold: None,
             hover_heading_row: None,
@@ -453,9 +441,7 @@ impl MarkdownPreview {
         self.scrolls.remove(&id);
         self.property_expanded.remove(&id);
         self.property_source.remove(&id);
-        if self.folded_headings.remove(&id).is_some() {
-            self.folded_headings_rev = self.folded_headings_rev.wrapping_add(1);
-        }
+        self.session.folds.remove_doc(id);
         if self.table_col_widths.remove(&id).is_some() {
             self.table_widths_rev = self.table_widths_rev.wrapping_add(1);
         }
@@ -720,6 +706,7 @@ impl MarkdownPreview {
                 self.memo = memo;
             }
         }
+        self.take_source_drawer();
         self.session.reset(doc);
         self.base_embeds_cache = None;
         self.pending = None;
@@ -728,7 +715,6 @@ impl MarkdownPreview {
         self.code_hover = None;
         self.copied_code = None;
         self.image_hover = None;
-        self.source_drawer = None;
         self.source_hover = None;
         self.table_hover = None;
         self.table_selection = None;

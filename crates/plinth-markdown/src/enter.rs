@@ -34,25 +34,28 @@ impl Edit {
 
 /// 一行开头的块标记（引用、缩进、列表记号、标记之后的内容）。
 #[derive(Debug, Default)]
-pub(super) struct Prefix<'a> {
+pub struct Prefix<'a> {
     /// 引用的 `>`（连同前后的空格），可以有几层。
-    pub(super) quote: &'a str,
+    pub quote: &'a str,
     /// 列表项的缩进（引用之后）。
-    pub(super) indent: &'a str,
+    pub indent: &'a str,
     /// 列表项的记号。
-    pub(super) marker: Option<Marker<'a>>,
+    pub marker: Option<Marker<'a>>,
     /// 标记之后的内容。
-    pub(super) rest: &'a str,
+    pub rest: &'a str,
 }
 
 /// 列表项的记号：`-`、`*`、`+`，或者 `1.`、`1)`；后面的空格；是否为任务列表。
 #[derive(Debug)]
-pub(super) struct Marker<'a> {
-    pub(super) bullet: &'a str,
-    pub(super) gap: &'a str,
-    pub(super) task: bool,
+pub struct Marker<'a> {
+    /// 列表符号或序号记号（如 `-`、`*`、`1.`）。
+    pub bullet: &'a str,
+    /// 列表符号后的空白间隔。
+    pub gap: &'a str,
+    /// 是否为任务列表项。
+    pub task: bool,
     /// 任务框是否勾上了。
-    pub(super) checked: bool,
+    pub checked: bool,
 }
 
 impl Marker<'_> {
@@ -70,7 +73,7 @@ impl Marker<'_> {
     }
 
     /// 是否为有序列表项。
-    pub(super) fn ordered(&self) -> bool {
+    pub fn ordered(&self) -> bool {
         self.bullet.len() > 1
     }
 
@@ -101,7 +104,7 @@ pub use crate::list_syntax::{advance_column, indent_columns};
 
 /// 解析一行开头的块标记；不是列表项时 `marker` 为 `None`，`rest` 是第一个非缩进字符之后的
 /// 全部内容。
-pub(super) fn parse(line: &str) -> Prefix<'_> {
+pub fn parse(line: &str) -> Prefix<'_> {
     if let Some(parsed) = crate::list_syntax::parse_list_line(line) {
         return Prefix {
             quote: parsed.quote,
@@ -937,7 +940,7 @@ pub fn hard_break(before: &str) -> Edit {
 }
 
 /// 缩进到列表项内容的起点；用于正文续行和围栏闭合。
-pub(super) fn list_continuation(p: &Prefix<'_>) -> String {
+pub fn list_continuation(p: &Prefix<'_>) -> String {
     p.marker.as_ref().map_or_else(String::new, |m| {
         let quote_cols = indent_columns(p.quote);
         let p_cols =

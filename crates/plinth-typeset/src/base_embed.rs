@@ -167,7 +167,7 @@ impl Cx<'_, '_> {
 
         let open_w = if let Some(url) = source_url {
             let lbl = t!("base-embed-open");
-            let w = self.frame.measure(FontKind::Ui, size, lbl) + 12.0;
+            let w = self.fonts.measure(FontKind::Ui, size, lbl) + 12.0;
             let r = Rect::new(x + width - pad_x - w, y + 5.0, w, top_h - 10.0);
             self.push_embed_text(lbl, r.x + 6.0, r, size, false, self.colors.link, out);
             out.items.push(Item::Link {
@@ -248,7 +248,7 @@ impl Cx<'_, '_> {
         let mut right_limit = x + width - pad_x;
         if let Some(url) = &data.source_url {
             let lbl = t!("base-embed-open");
-            let w = self.frame.measure(FontKind::Ui, small, lbl) + 10.0;
+            let w = self.fonts.measure(FontKind::Ui, small, lbl) + 10.0;
             let r = Rect::new(right_limit - w, y + 6.0, w, HEADER_H - 12.0);
             self.push_embed_text(lbl, r.x + 5.0, r, small, false, self.colors.link, out);
             out.items.push(Item::Link {
@@ -260,7 +260,7 @@ impl Cx<'_, '_> {
         }
 
         let count_lbl = t!("base-item-count", count = data.evaluated.total_rows);
-        let count_w = self.frame.measure(FontKind::Ui, small, &count_lbl);
+        let count_w = self.fonts.measure(FontKind::Ui, small, &count_lbl);
         if right_limit - count_w > x + pad_x + 40.0 {
             let cr = Rect::new(right_limit - count_w, y, count_w, HEADER_H);
             self.push_embed_text(&count_lbl, cr.x, cr, small, false, self.colors.muted, out);
@@ -270,7 +270,7 @@ impl Cx<'_, '_> {
         if data.views.len() > 1 {
             let mut tx = x + pad_x;
             for (idx, (name, _)) in data.views.iter().enumerate() {
-                let tw = self.frame.measure(FontKind::Ui, small, name);
+                let tw = self.fonts.measure(FontKind::Ui, small, name);
                 let pw = (tw + 14.0).ceil();
                 if tx + pw > right_limit {
                     break;
@@ -458,7 +458,7 @@ impl Cx<'_, '_> {
             CellValue::Number(_) => {
                 let room = (cell.w - 16.0).max(0.0);
                 let fitted = self.fit_embed_text(FontKind::Mono, small, text, room);
-                let tw = self.frame.measure(FontKind::Mono, small, &fitted);
+                let tw = self.fonts.measure(FontKind::Mono, small, &fitted);
                 let tx = (cell.right() - 8.0 - tw).max(cell.x + 8.0);
                 self.push_embed_text_font(
                     &fitted,
@@ -506,7 +506,7 @@ impl Cx<'_, '_> {
                     }
                     let fit =
                         self.fit_embed_text(FontKind::Ui, small, item, (avail - 10.0).max(0.0));
-                    let tw = self.frame.measure(FontKind::Ui, small, &fit);
+                    let tw = self.fonts.measure(FontKind::Ui, small, &fit);
                     let pw = (tw + 10.0).min(avail);
                     let pr = Rect::new(px, cell.y + 5.0, pw, cell.h - 10.0);
                     let (fg, bg) = property_chip_colors(&fit, self.dark);
@@ -595,12 +595,12 @@ impl Cx<'_, '_> {
                 if let Some(&saved) = data.column_sizes.get(&col.key) {
                     return (saved as f32).clamp(54.0, 320.0);
                 }
-                let mut w = self.frame.measure(FontKind::Ui, small, &col.label) + 20.0;
+                let mut w = self.fonts.measure(FontKind::Ui, small, &col.label) + 20.0;
                 for group in &eval.groups {
                     for row in group.rows.iter().take(MAX_EMBED_ROWS) {
                         let txt = &row.cells[col_idx].text;
                         if !txt.is_empty() {
-                            w = w.max(self.frame.measure(FontKind::Ui, small, txt) + 20.0);
+                            w = w.max(self.fonts.measure(FontKind::Ui, small, txt) + 20.0);
                         }
                     }
                 }
@@ -653,7 +653,7 @@ impl Cx<'_, '_> {
         if text.is_empty() {
             return;
         }
-        let m = self.frame.metrics(font, size);
+        let m = self.fonts.metrics(font, size);
         let baseline = rect.y + (rect.h - m.ascent - m.descent) / 2.0 + m.ascent;
         out.items.push(Item::Text {
             x,
@@ -680,11 +680,11 @@ impl Cx<'_, '_> {
         if max_w <= 0.0 || text.is_empty() {
             return String::new();
         }
-        if self.frame.measure(font, size, text) <= max_w {
+        if self.fonts.measure(font, size, text) <= max_w {
             return text.to_owned();
         }
         let ell = "…";
-        let ell_w = self.frame.measure(font, size, ell);
+        let ell_w = self.fonts.measure(font, size, ell);
         if ell_w >= max_w {
             return String::new();
         }
@@ -693,7 +693,7 @@ impl Cx<'_, '_> {
         for ch in text.chars() {
             let mut buf = [0u8; 4];
             let s = ch.encode_utf8(&mut buf);
-            let cw = self.frame.measure(font, size, s);
+            let cw = self.fonts.measure(font, size, s);
             if w + cw + ell_w > max_w {
                 break;
             }

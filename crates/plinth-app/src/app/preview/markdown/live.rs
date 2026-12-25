@@ -72,14 +72,14 @@ impl App {
 
     /// 光标在图片源码框中时，局部编辑范围只包含这张图的标记。
     fn focused_image_source(&self) -> Option<plinth_core::Selection> {
-        let drawer = self.preview.markdown.source_drawer.as_ref()?;
+        let drawer = self.preview.markdown.session.drawer.as_ref()?;
         if drawer.kind != plinth_typeset::SourceBlockKind::Image || !self.caret_in_source_drawer() {
             return None;
         }
         let rope = self.editor.active()?.text().rope()?;
         Some(plinth_core::Selection::new(
-            rope.try_byte_to_char(drawer.range.start).ok()?,
-            rope.try_byte_to_char(drawer.range.end).ok()?,
+            rope.try_byte_to_char(drawer.range.start.0).ok()?,
+            rope.try_byte_to_char(drawer.range.end.0).ok()?,
         ))
     }
 
@@ -308,9 +308,9 @@ impl App {
                 }
                 Some(BlockSelectionKeyAction::MoveToEdge { end }) => {
                     let target_byte = if end {
-                        sel.ranges.last().map_or(0, |r| r.end)
+                        sel.ranges.last().map_or(0, |r| r.end.0)
                     } else {
-                        sel.ranges.first().map_or(0, |r| r.start)
+                        sel.ranges.first().map_or(0, |r| r.start.0)
                     };
                     self.clear_block_selection_overlay();
                     if let Some(doc) = self.editor.active_mut()

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use plinth_render::{Frame, Rect};
+use plinth_render::{FontMeasurer, Rect};
 use plinth_richtext::LiveLeaf;
 
 use crate::app::{App, Focus};
@@ -168,7 +168,7 @@ fn request_wanted_images(app: &mut App, wanted_images: Vec<(PathBuf, String)>) {
 
 pub(super) fn resolve_layout(
     app: &mut App,
-    frame: &mut Frame<'_>,
+    fonts: &mut FontMeasurer<'_>,
     area: Rect,
     parsed: &plinth_preview::markdown::Markdown,
     prev_scroll: f32,
@@ -180,7 +180,7 @@ pub(super) fn resolve_layout(
         padding_x: pad_x,
         padding_y: pad,
     } = app.markdown_column(area);
-    let _ = super::line_numbers::number_room(app, frame);
+    let _ = super::line_numbers::number_room(app, fonts);
     let base = app.markdown_base_size();
     let style = app.theme_variant().style;
     let colors = plinth_typeset::Colors::from_theme(app.theme_variant());
@@ -256,7 +256,7 @@ pub(super) fn resolve_layout(
                     hidden_blocks_rev: frame_match.hidden_blocks_rev,
                 }
                 .args(properties, base_resolver.as_ref(), &[]),
-                |input| laid.refresh_near(input, frame, parsed, live.as_ref(), near),
+                |input| laid.refresh_near(input, fonts, parsed, live.as_ref(), near),
             );
             request_wanted_images(app, wanted_images);
             laid
@@ -336,7 +336,7 @@ pub(super) fn resolve_layout(
                     |input| {
                         candidate.patch_edited(
                             input,
-                            frame,
+                            fonts,
                             parsed,
                             source,
                             live.as_ref(),
@@ -390,7 +390,7 @@ pub(super) fn resolve_layout(
                         |input| {
                             Laid::build(
                                 input,
-                                frame,
+                                fonts,
                                 parsed,
                                 key,
                                 source,
@@ -627,7 +627,7 @@ fn build_frame_match<'a>(
             .decorations
             .block_widget_fingerprint(),
         table_widths_rev: app.preview.markdown.table_widths_rev,
-        hidden_blocks_rev: app.preview.markdown.folded_headings_rev,
+        hidden_blocks_rev: app.preview.markdown.session.folds.rev(),
     }
 }
 

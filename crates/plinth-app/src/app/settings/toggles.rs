@@ -844,8 +844,7 @@ impl App {
             }
             Setting::MarkdownCollapsibleHeadings => {
                 self.config.markdown_collapsible_headings = Some(on);
-                self.preview.markdown.folded_headings_rev =
-                    self.preview.markdown.folded_headings_rev.wrapping_add(1);
+                self.preview.markdown.session.folds.bump_rev();
                 self.preview.markdown.heading_fold_hits.clear();
                 self.preview.markdown.hover_heading_fold = None;
                 self.preview.markdown.hover_heading_row = None;

@@ -9,9 +9,9 @@ use plinth_editor::paste::encode_png;
 use plinth_preview::export::pdf::{PdfOutlineEntry, PdfPage, write_pdf};
 use plinth_preview::image::{self, Picture};
 use plinth_preview::markdown::{self, Block, Markdown};
-use plinth_render::{Color, FontKind, Frame, Rect, Renderer, Stroke};
+use plinth_render::{FontKind, Frame, Rect, Renderer};
 use plinth_richtext::layout::{Key, Laid, LayoutInput};
-use plinth_typeset::{Colors, ImageStatus, Item, LaidBlock, Memo};
+use plinth_typeset::{Colors, ImageStatus, LaidBlock, Memo};
 
 use crate::app::export::ExportSnapshot;
 use crate::theme::Palette;
@@ -51,9 +51,8 @@ pub(super) fn export_png(snapshot: &ExportSnapshot) -> Result<(), String> {
     let logical_h = raw_logical_h.min(max_logical_h);
 
     let bg = snapshot.palette.editor_bg;
-    let mut renderer = Renderer::offscreen(logical_w, logical_h, scale, bg, None, None)
-        .map_err(|e| format!("offscreen renderer failed: {e}"))?;
-    renderer.use_glyphs(doc.glyphs.clone());
+    let mut renderer =
+        Renderer::offscreen_with_font_system(logical_w, logical_h, scale, bg, doc.glyphs.clone());
     renderer.draw(|frame| {
         let clip = Rect::new(0.0, 0.0, logical_w, logical_h);
         frame.rect(clip, bg);
@@ -115,10 +114,13 @@ pub(super) fn export_pdf(snapshot: &ExportSnapshot) -> Result<(), String> {
     let mut pages = Vec::with_capacity(total_pages);
 
     for (page_idx, band) in bands.iter().enumerate() {
-        let mut renderer =
-            Renderer::offscreen(page_logical_w, page_logical_h, PDF_SCALE, bg, None, None)
-                .map_err(|e| format!("offscreen PDF renderer failed: {e}"))?;
-        renderer.use_glyphs(doc.glyphs.clone());
+        let mut renderer = Renderer::offscreen_with_font_system(
+            page_logical_w,
+            page_logical_h,
+            PDF_SCALE,
+            bg,
+            doc.glyphs.clone(),
+        );
         let visible_h = (band.y_end - band.y_start).clamp(0.0, content_logical_h);
         renderer.draw(|frame| {
             let full = Rect::new(0.0, 0.0, page_logical_w, page_logical_h);
@@ -210,8 +212,8 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
     let letter_spacing = snapshot.letter_spacing;
     let numbers = snapshot.code_line_numbers;
 
-    let mut measure = Renderer::offscreen(width.max(64.0), 64.0, 2.0, p.editor_bg, None, None)
-        .map_err(|e| format!("offscreen measurement renderer failed: {e}"))?;
+    let fonts = plinth_render::FontSystem::new(plinth_render::FontSet::default(), 0)
+        .map_err(|e| format!("offscreen font system failed: {e}"))?;
 
     let mut images: HashMap<PathBuf, ImageStatus> = HashMap::new();
     let mut pictures: HashMap<PathBuf, Arc<Picture>> = HashMap::new();
@@ -247,8 +249,8 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
     };
 
     // Pass 1: discover all local images and decode synchronously so Pass 2 gets exact heights.
-    let mut wanted = Vec::new();
-    measure.draw(|frame| {
+    let wanted = {
+        let mut measurer = fonts.measurer();
         let image_path = |url: &str| {
             crate::app::preview::markdown::image_path(
                 doc_path_owned.as_deref(),
@@ -290,7 +292,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         };
         let (_, need) = Laid::build(
             input,
-            frame,
+            &mut measurer,
             &parsed,
             key(0),
             1,
@@ -299,8 +301,8 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
             None,
             None,
         );
-        wanted = need;
-    });
+        need
+    };
 
     for (path, _) in wanted {
         if images.contains_key(&path) {
@@ -326,8 +328,8 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
     }
 
     // Pass 2: final full-document layout with accurate image dimensions and shared glyphs.
-    let mut built = None;
-    measure.draw(|frame| {
+    let laid = {
+        let mut measurer = fonts.measurer();
         let image_path = |url: &str| {
             crate::app::preview::markdown::image_path(
                 doc_path_owned.as_deref(),
@@ -369,7 +371,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         };
         let (laid, _) = Laid::build(
             input,
-            frame,
+            &mut measurer,
             &parsed,
             key(1),
             2,
@@ -378,10 +380,8 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
             None,
             None,
         );
-        built = Some(laid);
-    });
-
-    let laid = built.ok_or_else(|| "failed to build offscreen layout".to_owned())?;
+        laid
+    };
     let tops = laid.tops().to_vec();
     let height = laid.height;
     let blocks = laid.into_blocks();
@@ -392,7 +392,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         tops,
         height,
         pictures,
-        glyphs: measure.shared_glyphs(),
+        glyphs: fonts,
     })
 }
 
@@ -532,147 +532,26 @@ fn draw_slice(frame: &mut Frame<'_>, doc: &OffscreenDoc, p: &Palette, view: Slic
             continue;
         }
         let top = origin_y + block_y0;
-        let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
-
-        for item in block.items() {
-            let (y0, y1) = item.span_y();
-            if block_y0 + y1 < slice_y0 - 2.0 || block_y0 + y0 > slice_y1 + 2.0 {
-                continue;
-            }
-            match item.unwrapped() {
-                Item::Text {
-                    x,
-                    baseline,
-                    text,
-                    font,
-                    faux,
-                    size,
-                    color,
-                    span,
-                } => {
-                    if let Some(span) = span {
-                        if span.rtl || text.chars().any(plinth_render::needs_shaping) {
-                            frame.directional_text(
-                                *font,
-                                *faux,
-                                *size,
-                                (left + x, top + baseline),
-                                text,
-                                &span.advances,
-                                span.rtl,
-                                *color,
-                                clip,
-                            );
-                        } else if let Some(shaped) = span.shaped.as_ref()
-                            && frame.paint_shaped_span(
-                                *size,
-                                (left + x, top + baseline),
-                                &span.advances,
-                                span.lead_shift,
-                                shaped,
-                                *color,
-                                &[],
-                                clip,
-                            )
-                        {
-                        } else {
-                            frame.text_faux_advances(
-                                *font,
-                                *faux,
-                                *size,
-                                left + x,
-                                top + baseline,
-                                text,
-                                &span.advances,
-                                span.lead_shift,
-                                *color,
-                                clip,
-                            );
-                        }
-                    } else {
-                        frame.text_faux(
-                            *font,
-                            *faux,
-                            *size,
-                            left + x,
-                            top + baseline,
-                            text,
-                            *color,
-                            clip,
-                        );
-                    }
-                }
-                Item::Fill {
-                    rect,
-                    color,
-                    radius,
-                } => frame.rect_clipped(at(rect), *color, *radius, clip),
-                Item::Corners { rect, color, radii } => {
-                    frame.rect_corners(at(rect), *color, *radii, clip);
-                }
-                Item::Image { rect, path, .. } => {
-                    if let Some(pic) = doc.pictures.get(path) {
-                        let r = at(rect);
-                        let pw = (r.w * scale).round().max(1.0) as u32;
-                        let ph = (r.h * scale).round().max(1.0) as u32;
-                        let px = pic.render(pw, ph);
-                        frame.pixels((r.x, r.y), px.width, px.height, &px.rgba, clip);
-                    }
-                }
-                Item::Check { rect, checked, .. } => {
-                    draw_check(frame, p, at(rect), *checked, clip);
-                }
-                Item::Path {
-                    strokes,
-                    width,
-                    color,
-                    ..
-                } => {
-                    let moved: Vec<Stroke> = strokes
-                        .iter()
-                        .map(|&s| plinth_typeset::shift(s, left, top))
-                        .collect();
-                    frame.stroke(&moved, *width, *color, clip);
-                }
-                Item::Polygon { points, color, .. } => {
-                    let moved: Vec<(f32, f32)> =
-                        points.iter().map(|&(x, y)| (x + left, y + top)).collect();
-                    frame.polygon(&moved, *color, clip);
-                }
-                Item::Link { .. }
-                | Item::RemoteImage { .. }
-                | Item::Control { .. }
-                | Item::Spot { .. }
-                | Item::Table { .. }
-                | Item::Code { .. }
-                | Item::Marker { .. } => {}
-            }
-        }
-    }
-}
-
-fn draw_check(frame: &mut Frame<'_>, p: &Palette, r: Rect, checked: bool, clip: Rect) {
-    let radius = p.checkbox_style.radius.min(r.w * 0.5);
-    let (border, fill, check) = p.checkbox_colors;
-    if checked {
-        frame.rect_clipped(r, fill.unwrap_or(p.accent), radius, clip);
-        let (x, y, w, h) = (r.x, r.y, r.w, r.h);
-        let mark = [
-            Stroke::Line(x + w * 0.26, y + h * 0.52, x + w * 0.43, y + h * 0.69),
-            Stroke::Line(x + w * 0.43, y + h * 0.69, x + w * 0.75, y + h * 0.33),
-        ];
-        frame.stroke(&mark, 1.5, check.unwrap_or(p.text_on_accent), clip);
-    } else {
-        let stroke_c = border.unwrap_or(Color {
-            a: 0.6,
-            ..p.text_muted
-        });
-        frame.rect_clipped(r, stroke_c, radius, clip);
-        frame.rect_clipped(
-            r.inset(1.0, 1.0),
-            p.editor_bg,
-            (radius - 1.0).max(0.0),
+        let options = plinth_typeset::paint::StaticPaintOptions {
+            cull_y: true,
+            cull_pad: 2.0,
+            draw_vectors: true,
+            checkbox: Some(p.checkbox_paint()),
+        };
+        plinth_typeset::paint::paint_static_items(
+            frame,
+            block.items(),
+            (left, top),
             clip,
+            options,
+            |frame, r, path, clip| {
+                if let Some(pic) = doc.pictures.get(path) {
+                    let pw = (r.w * scale).round().max(1.0) as u32;
+                    let ph = (r.h * scale).round().max(1.0) as u32;
+                    let px = pic.render(pw, ph);
+                    frame.pixels((r.x, r.y), px.width, px.height, &px.rgba, clip);
+                }
+            },
         );
     }
 }

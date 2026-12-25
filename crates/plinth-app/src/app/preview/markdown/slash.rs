@@ -245,7 +245,12 @@ impl App {
             let Some(head) = self.editor.active().map(|d| d.selection.head) else {
                 return false;
             };
-            if !self.replace_markdown_source(start..head, "", None, false) {
+            if !self.replace_markdown_source(
+                plinth_richtext::CharOffset::range(start..head),
+                "",
+                None,
+                false,
+            ) {
                 return false;
             }
             self.open_template_picker(
@@ -285,7 +290,12 @@ impl App {
         ) else {
             return false;
         };
-        self.replace_markdown_source(plan.replace, &plan.insert, Some(plan.selection), false)
+        self.replace_markdown_source(
+            plinth_richtext::CharOffset::range(plan.replace),
+            &plan.insert,
+            Some(plan.selection),
+            false,
+        )
     }
 
     fn apply_slash(&mut self, command: Slash, start: usize) -> bool {
@@ -297,7 +307,12 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        if !self.replace_markdown_source(start..doc.selection.head, "", None, false) {
+        if !self.replace_markdown_source(
+            plinth_richtext::CharOffset::range(start..doc.selection.head),
+            "",
+            None,
+            false,
+        ) {
             return false;
         }
         if self.selected_lines().is_none() {

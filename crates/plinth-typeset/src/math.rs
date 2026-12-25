@@ -8,7 +8,7 @@
 //! 坐标和尺寸都是逻辑像素。
 
 use plinth_markdown::math::{self, Accent, Arrow, Class, Font, Grid, Node};
-use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
+use plinth_render::{Color, Faux, FontKind, FontMeasurer, Rect, Stroke};
 
 use super::Item;
 
@@ -132,7 +132,7 @@ impl Default for MathParams {
     reason = "legacy multi-bool signature; replace when refactoring this module"
 )]
 pub(crate) fn layout(
-    frame: &mut Frame<'_>,
+    fonts: &mut FontMeasurer<'_>,
     dark: bool,
     tex: &str,
     size: f32,
@@ -140,7 +140,7 @@ pub(crate) fn layout(
     color: Color,
 ) -> MathBox {
     layout_with_params(
-        frame,
+        fonts,
         dark,
         tex,
         size,
@@ -156,7 +156,7 @@ pub(crate) fn layout(
     reason = "legacy multi-bool signature; replace when refactoring this module"
 )]
 pub(crate) fn layout_with_params(
-    frame: &mut Frame<'_>,
+    fonts: &mut FontMeasurer<'_>,
     dark: bool,
     tex: &str,
     size: f32,
@@ -167,7 +167,7 @@ pub(crate) fn layout_with_params(
     let node = math::parse(tex);
     let level = if display { Level::Display } else { Level::Text };
     let mut m = Math {
-        frame,
+        fonts,
         dark,
         size: size * params.scale,
         rule_thickness: params.rule_thickness,
@@ -177,17 +177,17 @@ pub(crate) fn layout_with_params(
 
 /// 按行内公式样式排 `tex`（用于编辑行内 `$…$` 时的实时浮动预览）。
 pub fn layout_inline_math(
-    frame: &mut Frame<'_>,
+    fonts: &mut FontMeasurer<'_>,
     dark: bool,
     tex: &str,
     size: f32,
     color: Color,
 ) -> MathBox {
-    layout(frame, dark, tex, size, false, color)
+    layout(fonts, dark, tex, size, false, color)
 }
 
 struct Math<'c, 'f> {
-    frame: &'c mut Frame<'f>,
+    fonts: &'c mut FontMeasurer<'f>,
     dark: bool,
     /// 正文层级的字号（逻辑像素）。
     size: f32,
@@ -324,11 +324,11 @@ impl Math<'_, '_> {
             italic: false,
             weight: None,
         };
-        let frame = &mut *self.frame;
+        let fonts = &mut *self.fonts;
         let (mut w, mut asc, mut desc) = (0f32, 0f32, 0f32);
         for c in shown.chars() {
-            w += frame.advance_faux(kind, faux, size, c);
-            if let Some((top, bottom)) = frame.ink(kind, faux, size, c) {
+            w += fonts.advance_faux(kind, faux, size, c);
+            if let Some((top, bottom)) = fonts.glyph_ink_y(kind, faux, size, c) {
                 asc = asc.max(top);
                 desc = desc.max(bottom);
             }
@@ -735,12 +735,12 @@ impl Math<'_, '_> {
         if let Some(Item::Text { size, .. }) = b.items.first_mut() {
             *size = s * factor;
         }
-        let w = self.frame.measure(FontKind::Math, s * factor, text);
+        let w = self.fonts.measure(FontKind::Math, s * factor, text);
         let (mut asc, mut desc) = (0f32, 0f32);
         for c in text.chars() {
             if let Some((top, bottom)) =
-                self.frame
-                    .ink(FontKind::Math, Faux::default(), s * factor, c)
+                self.fonts
+                    .glyph_ink_y(FontKind::Math, Faux::default(), s * factor, c)
             {
                 asc = asc.max(top);
                 desc = desc.max(bottom);
@@ -943,7 +943,7 @@ impl Math<'_, '_> {
             if let Some(Item::Text { size: sz, .. }) = big.items.first_mut() {
                 *sz = size;
             }
-            let w = self.frame.measure(FontKind::Math, size, delim);
+            let w = self.fonts.measure(FontKind::Math, size, delim);
             let (asc, desc) = (glyph.asc * f, glyph.desc * f);
             let dy = (asc - desc) / 2.0 - axis;
             let mut out = MathBox::default();

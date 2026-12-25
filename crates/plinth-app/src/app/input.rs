@@ -361,7 +361,7 @@ impl App {
 use plinth_core::transform::Case;
 use plinth_editor::panes::Axis;
 use plinth_editor::{Command, EntryKind, FoldCommand, PreviewKind, PreviewMode};
-use plinth_preview::markdown::paragraph::Kind;
+use plinth_richtext::paragraph::Kind;
 
 use crate::field::TextField;
 use crate::keymap::{Action, Context};

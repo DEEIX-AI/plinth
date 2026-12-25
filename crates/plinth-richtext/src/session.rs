@@ -1000,8 +1000,8 @@ pub fn horizontal_move_target(
         && let line = rope.char_to_line(selection.head)
         && line == rope.char_to_line(next)
         && let text = crate::mapping::line_text(rope, line)
-        && let Some(prefix) = plinth_markdown::enter::list_prefix(&text)
-        && plinth_markdown::enter::task_body_start(&text).is_none()
+        && let Some(prefix) = plinth_markdown::line_prefix::list_prefix(&text)
+        && plinth_markdown::line_prefix::task_body_start(&text).is_none()
         && let start = rope.line_to_byte(line)
         && prefix.contains(&(rope.char_to_byte(selection.head) - start))
         && prefix.contains(&(rope.char_to_byte(next) - start))
@@ -1188,6 +1188,14 @@ pub fn resolve_vertical_position(
 #[cfg(test)]
 mod tests;
 
+struct CachedLeafAnalysis<D> {
+    doc_id: D,
+    revision: u64,
+    leaf_range: crate::ByteRange,
+    parse_options: plinth_markdown::ParseOptions,
+    analysis: std::sync::Arc<crate::seamless::LeafAnalysis>,
+}
+
 /// 无窗口的富文本文档会话。解析与装饰可在卸载视图期间保留。
 pub struct DocumentSession<D> {
     /// 当前绑定的宿主文档。
@@ -1198,6 +1206,10 @@ pub struct DocumentSession<D> {
     pub decorations: crate::DecorationSet,
     /// 当前交互的浮层所有权。
     pub overlays: crate::overlay::OverlayState<D>,
+    /// 按文档标识保存的可折叠标题状态机（切换视图时保留）。
+    pub folds: crate::folds::HeadingFolds<D>,
+    /// 源码抽屉打开态与分栏布局偏好。
+    pub drawer: crate::drawer::SourceDrawerState<D>,
     /// 最近完成的解析快照。首次异步解析完成前为空。
     pub parsed: Option<std::sync::Arc<Markdown>>,
     /// [`Self::parsed`] 对应的文档版本号。
@@ -1205,6 +1217,7 @@ pub struct DocumentSession<D> {
     /// 解析结果提交或失效的单调代数，供排版缓存判旧。
     pub parse_serial: usize,
     parse_options: plinth_markdown::ParseOptions,
+    leaf_analysis: Option<CachedLeafAnalysis<D>>,
     /// 已挂载的排版视图。
     pub layout: Option<Laid>,
 }
@@ -1257,10 +1270,13 @@ impl<D> Default for DocumentSession<D> {
             live: LiveState::default(),
             decorations: crate::DecorationSet::new(),
             overlays: crate::overlay::OverlayState::default(),
+            folds: crate::folds::HeadingFolds::default(),
+            drawer: crate::drawer::SourceDrawerState::default(),
             parsed: None,
             checked_revision: None,
             parse_serial: 0,
             parse_options: plinth_markdown::ParseOptions::default(),
+            leaf_analysis: None,
             layout: None,
         }
     }
@@ -1273,13 +1289,44 @@ impl<D: Copy + Eq> DocumentSession<D> {
         self.live.reset_doc();
         self.decorations.clear();
         self.overlays.activate(crate::overlay::ActiveOverlay::None);
+        self.drawer.open = None;
+        self.leaf_analysis = None;
         self.clear_parse();
     }
 
     fn clear_parse(&mut self) {
         self.parsed = None;
+        self.leaf_analysis = None;
         self.invalidate_parsed();
         self.unmount_view();
+    }
+
+    /// 按 `(doc_id, revision, leaf_range, parse_options)` 缓存当前聚焦叶子块的语法分析结果。
+    pub fn leaf_analysis(
+        &mut self,
+        doc_id: D,
+        revision: u64,
+        leaf_range: crate::ByteRange,
+        leaf_text: &str,
+    ) -> std::sync::Arc<crate::seamless::LeafAnalysis> {
+        if let Some(cached) = &self.leaf_analysis
+            && cached.doc_id == doc_id
+            && cached.revision == revision
+            && cached.leaf_range == leaf_range
+            && cached.parse_options == self.parse_options
+        {
+            return std::sync::Arc::clone(&cached.analysis);
+        }
+        let analysis =
+            std::sync::Arc::new(crate::seamless::analyze_leaf(leaf_text, self.parse_options));
+        self.leaf_analysis = Some(CachedLeafAnalysis {
+            doc_id,
+            revision,
+            leaf_range,
+            parse_options: self.parse_options,
+            analysis: std::sync::Arc::clone(&analysis),
+        });
+        analysis
     }
 
     /// 会话请求的开关。解析快照另存应用严格模式后实际生效的开关。
@@ -1353,13 +1400,13 @@ impl<D: Copy + Eq> DocumentSession<D> {
             SessionInput::Settle { rope, edit } => {
                 let mut parsed = false;
                 if let Some((old, new)) = edit {
-                    let old = crate::ByteOffset::raw_range(&old);
-                    let new = crate::ByteOffset::raw_range(&new);
-                    parsed = self.reparse(rope, old.clone(), new.clone(), usize::MAX, true);
+                    let old_raw = crate::ByteOffset::raw_range(&old);
+                    let new_raw = crate::ByteOffset::raw_range(&new);
+                    parsed = self.reparse(rope, old, new, usize::MAX, true);
                     self.decorations.map(&crate::ByteChangeMap::single(
-                        crate::ByteOffset(old.start),
-                        old.len(),
-                        new.len(),
+                        crate::ByteOffset(old_raw.start),
+                        old_raw.len(),
+                        new_raw.len(),
                     ));
                 } else if !self.decorations.is_empty() {
                     let len = rope.len_bytes();
@@ -1384,8 +1431,8 @@ impl<D: Copy + Eq> DocumentSession<D> {
     pub fn reparse(
         &mut self,
         rope: &Rope,
-        old_edit: Range<usize>,
-        new_edit: Range<usize>,
+        old_edit: crate::ByteRange,
+        new_edit: crate::ByteRange,
         max_window_bytes: usize,
         allow_shared_clone: bool,
     ) -> bool {
@@ -1400,10 +1447,12 @@ impl<D: Copy + Eq> DocumentSession<D> {
             return false;
         };
         let bytes = rope.len_bytes();
+        let old_raw = crate::ByteOffset::raw_range(&old_edit);
+        let new_raw = crate::ByteOffset::raw_range(&new_edit);
         plinth_markdown::reparse_local_bounded(
             parsed,
-            old_edit,
-            new_edit,
+            old_raw,
+            new_raw,
             bytes,
             |at| rope.byte_to_line(at.min(bytes)),
             |range| rope.byte_slice(range).to_string(),

@@ -3,7 +3,7 @@
 //!
 //! 只读选中的各行，不依赖解析结果，源代码和可编辑的预览共用。
 
-use super::enter::parse;
+use plinth_markdown::line_prefix::parse;
 
 #[cfg(test)]
 mod tests;
@@ -50,7 +50,7 @@ pub fn change(lines: &[&str], kind: Kind) -> Vec<Line> {
 pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line> {
     if lines.len() == 1 && lines[0].trim().is_empty() {
         let line = lines[0];
-        let cols = crate::list_syntax::indent_columns(line);
+        let cols = plinth_markdown::list_syntax::indent_columns(line);
         let lead = if cols >= 4 { "" } else { line };
         let text = match kind {
             Kind::Heading(0) | Kind::PromoteHeading => line.to_owned(),
@@ -74,7 +74,7 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
             return (true, 0);
         }
         if lines.len() > 1 {
-            let (q_str, q_depth) = crate::list_syntax::parse_quote_prefix(line);
+            let (q_str, q_depth) = plinth_markdown::list_syntax::parse_quote_prefix(line);
             if q_depth > 0 && line[q_str.len()..].trim().is_empty() {
                 return (true, q_depth);
             }
@@ -110,11 +110,11 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
                 continue;
             }
             if let Some((fch, flen, fq, fcol)) = fence {
-                if let Some(after_fq) = crate::list_syntax::strip_n_quotes(line, fq) {
+                if let Some(after_fq) = plinth_markdown::list_syntax::strip_n_quotes(line, fq) {
                     let q_head = &line[..line.len() - after_fq.len()];
-                    let q_cols = crate::list_syntax::indent_columns(q_head);
+                    let q_cols = plinth_markdown::list_syntax::indent_columns(q_head);
                     let trimmed = after_fq.trim_start_matches([' ', '\t']);
-                    let cols = crate::list_syntax::advance_columns(
+                    let cols = plinth_markdown::list_syntax::advance_columns(
                         q_cols,
                         &after_fq[..after_fq.len() - trimmed.len()],
                     )
@@ -135,14 +135,15 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
             }
 
             while let Some(&(top_q, top_col)) = active_stack.last() {
-                let Some(after_top) = crate::list_syntax::strip_n_quotes(line, top_q) else {
+                let Some(after_top) = plinth_markdown::list_syntax::strip_n_quotes(line, top_q)
+                else {
                     active_stack.pop();
                     continue;
                 };
                 let q_head = &line[..line.len() - after_top.len()];
-                let q_cols = crate::list_syntax::indent_columns(q_head);
+                let q_cols = plinth_markdown::list_syntax::indent_columns(q_head);
                 let trimmed = after_top.trim_start_matches([' ', '\t']);
-                let cols = crate::list_syntax::advance_columns(
+                let cols = plinth_markdown::list_syntax::advance_columns(
                     q_cols,
                     &after_top[..after_top.len() - trimmed.len()],
                 )
@@ -155,12 +156,12 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
             }
 
             if let Some(&(top_q, top_col)) = active_stack.last()
-                && let Some(after_top) = crate::list_syntax::strip_n_quotes(line, top_q)
+                && let Some(after_top) = plinth_markdown::list_syntax::strip_n_quotes(line, top_q)
             {
                 let q_head = &line[..line.len() - after_top.len()];
-                let q_cols = crate::list_syntax::indent_columns(q_head);
+                let q_cols = plinth_markdown::list_syntax::indent_columns(q_head);
                 let trimmed = after_top.trim_start_matches([' ', '\t']);
-                let cols = crate::list_syntax::advance_columns(
+                let cols = plinth_markdown::list_syntax::advance_columns(
                     q_cols,
                     &after_top[..after_top.len() - trimmed.len()],
                 )
@@ -178,12 +179,12 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
                 }
             }
 
-            if let Some(pl) = crate::list_syntax::parse_list_line(line) {
+            if let Some(pl) = plinth_markdown::list_syntax::parse_list_line(line) {
                 let c_col = pl.content_col();
                 active_stack.push((pl.quote_depth, c_col));
                 if pl.task.is_none() {
                     let rest_trimmed = pl.rest.trim_start_matches([' ', '\t']);
-                    let rest_cols = crate::list_syntax::indent_columns(
+                    let rest_cols = plinth_markdown::list_syntax::indent_columns(
                         &pl.rest[..pl.rest.len() - rest_trimmed.len()],
                     );
                     if rest_cols <= 3
@@ -270,15 +271,17 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
                     }) {
                         levels.truncate(pos + 1);
                     }
-                    let (q_head, after_q) = crate::list_syntax::strip_n_quotes(line, owner_q)
-                        .map_or((prefix.quote, &line[prefix.quote.len()..]), |after| {
-                            (&line[..line.len() - after.len()], after)
-                        });
-                    let q_cols = crate::list_syntax::indent_columns(q_head);
+                    let (q_head, after_q) =
+                        plinth_markdown::list_syntax::strip_n_quotes(line, owner_q)
+                            .map_or((prefix.quote, &line[prefix.quote.len()..]), |after| {
+                                (&line[..line.len() - after.len()], after)
+                            });
+                    let q_cols = plinth_markdown::list_syntax::indent_columns(q_head);
                     let tail = after_q.trim_start_matches([' ', '\t']);
                     let raw_indent = &after_q[..after_q.len() - tail.len()];
-                    let raw_indent_cols = crate::list_syntax::advance_columns(q_cols, raw_indent)
-                        .saturating_sub(q_cols);
+                    let raw_indent_cols =
+                        plinth_markdown::list_syntax::advance_columns(q_cols, raw_indent)
+                            .saturating_sub(q_cols);
                     let delta = levels.last().map_or(0, |lvl| {
                         lvl.new_content_col as isize - lvl.old_content_col as isize
                     });
@@ -290,17 +293,18 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
                     };
                     (format!("{q_head}{indent_str}"), tail)
                 } else {
-                    let parsed_list = crate::list_syntax::parse_list_line(line);
+                    let parsed_list = plinth_markdown::list_syntax::parse_list_line(line);
                     let q_depth = prefix.quote.bytes().filter(|&b| b == b'>').count();
-                    let q_cols = crate::list_syntax::indent_columns(prefix.quote);
+                    let q_cols = plinth_markdown::list_syntax::indent_columns(prefix.quote);
                     let after_quote = &line[prefix.quote.len()..];
                     let raw_indent = if prefix.marker.is_some() {
                         prefix.indent
                     } else {
                         &after_quote[..after_quote.len() - body.len()]
                     };
-                    let raw_indent_cols = crate::list_syntax::advance_columns(q_cols, raw_indent)
-                        .saturating_sub(q_cols);
+                    let raw_indent_cols =
+                        plinth_markdown::list_syntax::advance_columns(q_cols, raw_indent)
+                            .saturating_sub(q_cols);
                     while let Some(top) = levels.last() {
                         if top.quote_depth != q_depth || raw_indent_cols < top.old_indent_cols {
                             levels.pop();
@@ -602,7 +606,7 @@ pub struct CalloutHeader {
     /// `[!TYPE]` 标记的字节范围（相对行首）。
     pub marker: std::ops::Range<usize>,
     /// 识别出的提示块种类。
-    pub alert: super::Alert,
+    pub alert: plinth_markdown::Alert,
     /// `[!TYPE]` 之后同行的剩余内容字节范围（含前导空白，不含换行符）。
     pub trailing: std::ops::Range<usize>,
 }
@@ -639,7 +643,7 @@ pub fn callout_header(line: &str) -> Option<CalloutHeader> {
     let after_open = trimmed.strip_prefix("[!")?;
     let close = after_open.find(']')?;
     let tag = &after_open[..close];
-    let alert = super::Alert::from_tag(tag)?;
+    let alert = plinth_markdown::Alert::from_tag(tag)?;
     let after_close = &after_open[close + 1..];
     if !after_close.is_empty() && !after_close.starts_with(char::is_whitespace) {
         return None;
@@ -755,7 +759,7 @@ pub fn fence_language_accept(opening: &str, next: Option<&str>) -> (Option<Strin
         let prefix = format!(
             "{}{}",
             parsed.quote,
-            super::enter::list_continuation(&parsed)
+            plinth_markdown::line_prefix::list_continuation(&parsed)
         );
         (Some(prefix), 0)
     } else {
@@ -766,7 +770,7 @@ pub fn fence_language_accept(opening: &str, next: Option<&str>) -> (Option<Strin
 
 /// 返回文中的 ATX 标题（不含围栏代码块中的）：级别、文字和锚点。
 ///
-/// 文字和锚点取自只含这些标题的解析结果（见 [`super::Markdown::headings`]），与预览相同。
+/// 文字和锚点取自只含这些标题的解析结果（见 [`plinth_markdown::Markdown::headings`]），与预览相同。
 pub fn headings<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<(u8, String, String)> {
     let mut found = String::new();
     let mut fence: Option<(u8, usize)> = None;
@@ -796,5 +800,5 @@ pub fn headings<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<(u8, String
             found.push_str("\n\n");
         }
     }
-    super::parse(&found).headings()
+    plinth_markdown::parse(&found).headings()
 }

@@ -55,7 +55,7 @@ fn click_selects_only_the_image_and_arrows_land_on_its_edges() {
             Selection::new(start, end),
             "{source:?}"
         );
-        assert!(app.preview.markdown.source_drawer.is_none());
+        assert!(app.preview.markdown.session.drawer.open.is_none());
         assert!(app.preview.markdown.diagram.is_none());
         named_key(&mut app, NamedKey::ArrowLeft);
         settle(&mut app);

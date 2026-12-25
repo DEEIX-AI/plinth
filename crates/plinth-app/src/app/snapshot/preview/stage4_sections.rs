@@ -267,7 +267,7 @@ fn short_click_heading_handle_selects_section_by_default_and_alt_click_selects_s
     app.pointer.modifiers = ModifiersState::empty();
     paint(&mut app);
     assert_eq!(
-        app.active_block_selection().unwrap().ranges,
+        app.active_block_selection().unwrap().raw_ranges(),
         vec![alpha.unit.range]
     );
 
@@ -285,8 +285,7 @@ fn dropping_section_below_collapsed_heading_inserts_after_hidden_body() {
     );
     let (mut app, dir) = live_doc("stage4-drop-below-collapsed", source);
     app.config.markdown_collapsible_headings = Some(true);
-    app.preview.markdown.folded_headings_rev =
-        app.preview.markdown.folded_headings_rev.wrapping_add(1);
+    app.preview.markdown.session.folds.bump_rev();
     settle(&mut app);
 
     // Collapse ## Alpha (hit index 1).
@@ -338,8 +337,7 @@ fn in_page_anchor_and_live_find_auto_unfold_collapsed_headings() {
     );
     let (mut app, dir) = live_doc("stage4-auto-unfold-anchor-find", source);
     app.config.markdown_collapsible_headings = Some(true);
-    app.preview.markdown.folded_headings_rev =
-        app.preview.markdown.folded_headings_rev.wrapping_add(1);
+    app.preview.markdown.session.folds.bump_rev();
     settle(&mut app);
 
     let target_fold = app.preview.markdown.heading_fold_hits[1].clone();
@@ -456,16 +454,14 @@ fn collapsible_headings_default_on_toggle_nested_commands_and_state_persistence(
 
     // Toggle OFF: fold hits clear.
     app.config.markdown_collapsible_headings = Some(false);
-    app.preview.markdown.folded_headings_rev =
-        app.preview.markdown.folded_headings_rev.wrapping_add(1);
+    app.preview.markdown.session.folds.bump_rev();
     settle(&mut app);
     assert!(!app.markdown_collapsible_headings_on());
     assert!(app.preview.markdown.heading_fold_hits.is_empty());
 
     // Re-enable setting.
     app.config.markdown_collapsible_headings = Some(true);
-    app.preview.markdown.folded_headings_rev =
-        app.preview.markdown.folded_headings_rev.wrapping_add(1);
+    app.preview.markdown.session.folds.bump_rev();
     settle(&mut app);
     assert_eq!(app.preview.markdown.heading_fold_hits.len(), 4);
 
@@ -557,7 +553,7 @@ fn collapsible_headings_default_on_toggle_nested_commands_and_state_persistence(
         s.markdown_folded_headings
             .insert(doc_path.clone(), vec!["h2:0:Parent".into()]);
     });
-    app.preview.markdown.folded_headings.remove(&doc_id);
+    app.preview.markdown.session.folds.remove_doc(doc_id);
     app.restore_doc_heading_folds(doc_id, &doc_path);
     settle(&mut app);
     assert!(
@@ -587,8 +583,7 @@ fn dragging_collapsed_heading_moves_hidden_section_and_preserves_fold_state() {
     let (mut app, dir) = live_doc("stage4-drag-collapsed-section", source);
     app.config.markdown_collapsible_headings = Some(true);
     app.config.markdown_drag_heading_section = Some(false);
-    app.preview.markdown.folded_headings_rev =
-        app.preview.markdown.folded_headings_rev.wrapping_add(1);
+    app.preview.markdown.session.folds.bump_rev();
     settle(&mut app);
 
     // Collapse ## Alpha (hit index 1).
@@ -658,8 +653,7 @@ fn collapsible_headings_keep_drag_handle_unshifted_at_narrow_width_and_reveal_on
     );
     let (mut app, dir) = live_doc("stage4-trailing-fold-narrow", source);
     app.config.markdown_collapsible_headings = Some(true);
-    app.preview.markdown.folded_headings_rev =
-        app.preview.markdown.folded_headings_rev.wrapping_add(1);
+    app.preview.markdown.session.folds.bump_rev();
 
     let background = app.palette.frame_bg;
     let renderer =

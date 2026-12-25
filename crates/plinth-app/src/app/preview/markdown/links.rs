@@ -483,10 +483,16 @@ impl App {
         if let Some(sel) = &block_sel {
             for r in &sel.ranges {
                 let from = rope
-                    .byte_to_line(r.start.min(rope.len_bytes()))
+                    .byte_to_line(r.start.0.min(rope.len_bytes()))
                     .min(last_line);
                 let to = rope
-                    .byte_to_line(r.end.saturating_sub(1).max(r.start).min(rope.len_bytes()))
+                    .byte_to_line(
+                        r.end
+                            .0
+                            .saturating_sub(1)
+                            .max(r.start.0)
+                            .min(rope.len_bytes()),
+                    )
                     .min(last_line);
                 for line in from..=to {
                     selected_lines.insert(line);

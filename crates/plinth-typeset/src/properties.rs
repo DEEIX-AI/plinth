@@ -89,11 +89,11 @@ impl Cx<'_, '_> {
         let count_str = prop_count.to_string();
         let count_s = size * 0.80;
         let count_pill_w = if prop_count > 0 {
-            (self.frame.measure(FontKind::Ui, count_s, &count_str) + 14.0).ceil()
+            (self.fonts.measure(FontKind::Ui, count_s, &count_str) + 14.0).ceil()
         } else {
             0.0
         };
-        let label_w = self.frame.measure(FontKind::Ui, size, &summary.text);
+        let label_w = self.fonts.measure(FontKind::Ui, size, &summary.text);
         let title_w = (pad_x + 15.0 + label_w + 8.0 + count_pill_w + 8.0).min(header.w);
         let toggle = Rect {
             w: title_w,
@@ -412,10 +412,10 @@ impl Cx<'_, '_> {
         let seg_h = 23.0;
         let seg_y = header.y + (header.h - seg_h) * 0.5;
         let tab_pad = 10.0;
-        let f_w = (self.frame.measure(FontKind::Ui, tab_s, tab_fields) + tab_pad * 2.0 + 2.0)
+        let f_w = (self.fonts.measure(FontKind::Ui, tab_s, tab_fields) + tab_pad * 2.0 + 2.0)
             .ceil()
             .max(42.0);
-        let y_w = (self.frame.measure(FontKind::Ui, tab_s, tab_yaml) + tab_pad * 2.0 + 2.0)
+        let y_w = (self.fonts.measure(FontKind::Ui, tab_s, tab_yaml) + tab_pad * 2.0 + 2.0)
             .ceil()
             .max(46.0);
         let seg_pad = 2.0;
@@ -493,7 +493,7 @@ impl Cx<'_, '_> {
             if source {
                 link(fields_r, PropertyControl::Fields, items);
                 if !cancel_text.is_empty() {
-                    let cancel_w = self.frame.measure(FontKind::Ui, tab_s, cancel_text) + 18.0;
+                    let cancel_w = self.fonts.measure(FontKind::Ui, tab_s, cancel_text) + 18.0;
                     if room >= seg_w + cancel_w + 6.0 {
                         let cancel_btn = Rect::new(seg.x - cancel_w - 6.0, seg_y, cancel_w, seg_h);
                         link(cancel_btn, PropertyControl::Cancel, items);
@@ -522,7 +522,7 @@ impl Cx<'_, '_> {
         let fallback_w = if toggle_text.is_empty() {
             room.min(22.0)
         } else {
-            (self.frame.measure(FontKind::Ui, tab_s, toggle_text) + 14.0).min(room)
+            (self.fonts.measure(FontKind::Ui, tab_s, toggle_text) + 14.0).min(room)
         };
         let btn = Rect::new(right_edge - fallback_w, seg_y, fallback_w, seg_h);
         link(btn, target, items);
@@ -532,7 +532,7 @@ impl Cx<'_, '_> {
     fn property_source(&mut self, text: &str, area: Rect, out: &mut Out) -> f32 {
         let size = self.base * 0.83;
         let line = 20.0;
-        let metrics = self.frame.metrics(FontKind::Mono, size);
+        let metrics = self.fonts.metrics(FontKind::Mono, size);
         let row = Row {
             room: (area.w - 20.0).max(size),
             size,
@@ -619,7 +619,7 @@ impl Cx<'_, '_> {
             return false;
         }
         let icon_w = (size * 1.9).min(pair_label_w);
-        let key_w = self.frame.measure(FontKind::Ui, size, &label.text);
+        let key_w = self.fonts.measure(FontKind::Ui, size, &label.text);
         if key_w > pair_label_w - icon_w - 8.0 {
             return false;
         }
@@ -628,12 +628,12 @@ impl Cx<'_, '_> {
             Kind::Checkbox => 74.0,
             Kind::Select => {
                 let chip_label = value.links.get(1).map(String::as_str).unwrap_or("");
-                self.frame.measure(FontKind::Ui, size * 0.94, chip_label) + 20.0
+                self.fonts.measure(FontKind::Ui, size * 0.94, chip_label) + 20.0
             }
             Kind::Number | Kind::Date => {
-                self.frame.measure(FontKind::Mono, size * 0.92, &single) + 8.0
+                self.fonts.measure(FontKind::Mono, size * 0.92, &single) + 8.0
             }
-            _ => self.frame.measure(FontKind::Ui, size, &single) + 8.0,
+            _ => self.fonts.measure(FontKind::Ui, size, &single) + 8.0,
         };
         val_w <= val_room
     }
@@ -813,7 +813,7 @@ impl Cx<'_, '_> {
             {
                 let chip_h = (size + 8.0).round().max(21.0);
                 let chip_s = size * 0.94;
-                let w = (self.frame.measure(FontKind::Ui, chip_s, choice) + 18.0)
+                let w = (self.fonts.measure(FontKind::Ui, chip_s, choice) + 18.0)
                     .min((cell.w - 10.0).max(0.0));
                 let chip = Rect::new(cell.x + 6.0, cell.y + (cell.h - chip_h) * 0.5, w, chip_h);
                 let fg = draw_pastel_chip(self, choice, chip, 6.0, &mut out.items);
@@ -892,13 +892,13 @@ impl Cx<'_, '_> {
         let inset = 6.0;
         let close = (size + 1.0).max(14.0);
         let chip_s = size * 0.94;
-        let hash_w = self.frame.measure(FontKind::Ui, chip_s, "#");
+        let hash_w = self.fonts.measure(FontKind::Ui, chip_s, "#");
         let mut x = cell.x + inset;
         let mut y = cell.y + (cell.h - chip_h) * 0.5;
         let right = cell.right() - inset;
 
         for (i, label) in labels.iter().enumerate() {
-            let w = (self.frame.measure(FontKind::Ui, chip_s, label) + hash_w + 11.0 + close)
+            let w = (self.fonts.measure(FontKind::Ui, chip_s, label) + hash_w + 11.0 + close)
                 .min((right - cell.x - inset).max(0.0));
             if x > cell.x + inset && x + w > right {
                 x = cell.x + inset;
@@ -1030,13 +1030,13 @@ impl Cx<'_, '_> {
         if room <= 0.0 {
             return;
         }
-        let text: Arc<str> = if self.frame.measure(font, size, text) <= room {
+        let text: Arc<str> = if self.fonts.measure(font, size, text) <= room {
             text.into()
         } else {
-            let mut used = self.frame.measure(font, size, "…");
+            let mut used = self.fonts.measure(font, size, "…");
             let mut end = 0;
             for (i, ch) in text.char_indices() {
-                used += self.frame.measure(font, size, ch.encode_utf8(&mut [0; 4]));
+                used += self.fonts.measure(font, size, ch.encode_utf8(&mut [0; 4]));
                 if used > room {
                     break;
                 }
@@ -1044,7 +1044,7 @@ impl Cx<'_, '_> {
             }
             format!("{}…", &text[..end]).into()
         };
-        let metrics = self.frame.metrics(font, size);
+        let metrics = self.fonts.metrics(font, size);
         items.push(Item::Text {
             x: rect.x + pad_x,
             baseline: rect.y + (rect.h + metrics.ascent - metrics.descent) * 0.5,

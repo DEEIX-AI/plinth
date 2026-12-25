@@ -727,4 +727,28 @@ impl Laid {
                 self.pad + line_box(top + row_baseline, row_size).0
             })
     }
+
+    /// 强类型字节偏移版本的 [`Self::caret_point`]。
+    pub fn caret_point_at(&self, source: crate::ByteOffset) -> Option<(f32, f32, f32)> {
+        self.caret_point(source.0)
+    }
+
+    /// 强类型字节偏移版本的 [`Self::source_at`]。
+    pub fn source_byte_at(
+        &self,
+        origin_y: f32,
+        scroll: f32,
+        x: f32,
+        y: f32,
+    ) -> Option<crate::ByteOffset> {
+        self.source_at(origin_y, scroll, x, y)
+            .map(crate::ByteOffset)
+    }
+
+    /// 强类型字节范围版本的 [`Self::block_range`]。
+    pub fn block_range_bytes(&self, block: usize) -> Option<crate::ByteRange> {
+        self.block_range(block)
+            .cloned()
+            .map(crate::ByteOffset::range)
+    }
 }

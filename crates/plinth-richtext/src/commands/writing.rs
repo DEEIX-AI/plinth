@@ -2,9 +2,10 @@
 
 use std::ops::Range;
 
+use crate::paragraph;
+pub use crate::paragraph::Kind as ParagraphKind;
 use plinth_core::Selection;
-pub use plinth_markdown::paragraph::Kind as ParagraphKind;
-use plinth_markdown::{Markdown, cells, enter, format, paragraph};
+use plinth_markdown::{Markdown, cells, enter, format};
 use ropey::Rope;
 
 use super::EditPlan;

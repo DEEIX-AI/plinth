@@ -1,7 +1,6 @@
 //! 排版的测试：折行、标题、表格、任务列表、代码块和链接排出的项。
 
 use super::*;
-use plinth_render::Renderer;
 
 /// 正文颜色。
 const TEXT: Color = Color::hex(0x202020);
@@ -84,64 +83,59 @@ pub(super) fn draw_typeset(
     style: &plinth_theme::TypesetStyle,
     draw: impl FnOnce(&mut Cx<'_, '_>, Env),
 ) {
-    let mut renderer =
-        Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+    let font_system = plinth_render::FontSystem::new(plinth_render::FontSet::default(), 0).unwrap();
+    let mut fonts = font_system.measurer();
     let toggled = HashSet::new();
     let mut memo = Memo::default();
     let image_path = |url: &str| Some(PathBuf::from(url));
-    let mut draw = Some(draw);
-    renderer.draw(|frame| {
-        let accent = Color::hex(0x3574f0);
-        let mut cx = Cx {
-            style,
-            frame,
-            base: 16.0,
-            line_height: BODY_LINE,
-            paragraph_gap: PARAGRAPH_GAP,
-            first_line_indent: 0.0,
-            text_direction: TextDirection::Auto,
-            letter_spacing,
-            token: &|_| TOKEN,
-            token_style: None,
-            surface: Color::hex(0xffffff),
-            accent,
-            colors: Colors::new(TEXT, Color::hex(0x808080), accent, false),
-            dark: false,
-            images,
-            image_path: &image_path,
-            missing_image: None,
-            wanted: Vec::new(),
-            memo: &mut memo,
-            toggled: &toggled,
-            text: String::new(),
-            chars: 0,
-            raw: None,
-            drawer: None,
-            in_property_panel: false,
-            cell: None,
-            preedit: false,
-            line_numbers: false,
-            tall: f32::INFINITY,
-            horizontal_scroll: true,
-            repeat: 0,
-            table_widths: None,
-            base_embeds: None,
-            toggles: HashMap::new(),
-            mermaid_toggle_override: None,
-        };
-        if let Some(draw) = draw.take() {
-            draw(
-                &mut cx,
-                Env {
-                    color: TEXT,
-                    depth: 0,
-                    strike: false,
-                    allow_first_line_indent: true,
-                    in_list: false,
-                },
-            );
-        }
-    });
+    let accent = Color::hex(0x3574f0);
+    let mut cx = Cx {
+        style,
+        fonts: &mut fonts,
+        base: 16.0,
+        line_height: BODY_LINE,
+        paragraph_gap: PARAGRAPH_GAP,
+        first_line_indent: 0.0,
+        text_direction: TextDirection::Auto,
+        letter_spacing,
+        token: &|_| TOKEN,
+        token_style: None,
+        surface: Color::hex(0xffffff),
+        accent,
+        colors: Colors::new(TEXT, Color::hex(0x808080), accent, false),
+        dark: false,
+        images,
+        image_path: &image_path,
+        missing_image: None,
+        wanted: Vec::new(),
+        memo: &mut memo,
+        toggled: &toggled,
+        text: String::new(),
+        chars: 0,
+        raw: None,
+        drawer: None,
+        in_property_panel: false,
+        cell: None,
+        preedit: false,
+        line_numbers: false,
+        tall: f32::INFINITY,
+        horizontal_scroll: true,
+        repeat: 0,
+        table_widths: None,
+        base_embeds: None,
+        toggles: HashMap::new(),
+        mermaid_toggle_override: None,
+    };
+    draw(
+        &mut cx,
+        Env {
+            color: TEXT,
+            depth: 0,
+            strike: false,
+            allow_first_line_indent: true,
+            in_list: false,
+        },
+    );
 }
 
 /// 返回 `out` 中文字项的（基线，字号，颜色，文字）。
@@ -1503,14 +1497,12 @@ fn proportional_markdown_spans_carry_shaped_glyphs_and_kerning() {
     }
 
     let kern_sample = "AVAVAV";
-    let mut renderer =
-        Renderer::offscreen(400.0, 120.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+    let font_system = plinth_render::FontSystem::new(plinth_render::FontSet::default(), 0).unwrap();
+    let mut fonts = font_system.measurer();
     let mut unkerned = 0.0f32;
-    renderer.draw(|frame| {
-        for c in kern_sample.chars() {
-            unkerned += frame.advance_faux(FontKind::Body, Faux::default(), 16.0, c);
-        }
-    });
+    for c in kern_sample.chars() {
+        unkerned += fonts.advance_faux(FontKind::Body, Faux::default(), 16.0, c);
+    }
     let laid = lay(kern_sample, 400.0);
     let kerned: f32 = laid[0]
         .0

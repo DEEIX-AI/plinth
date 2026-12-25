@@ -26,7 +26,7 @@ pub(super) fn draw_source_numbers(app: &App, frame: &mut Frame<'_>, area: Rect) 
     let cell = frame.measure(FontKind::Mono, size, "0");
     let col_left = laid.column_bounds().0;
     let right = col_left - NUMBER_GAP;
-    if col_left - number_room(app, frame) < area.x + 4.0 {
+    if col_left - number_room(app, &mut frame.measurer()) < area.x + 4.0 {
         return;
     }
     let lit = selected_rows(laid, rope, &doc.selection);
@@ -85,13 +85,13 @@ fn selected_rows(
 }
 
 /// 原文行号在正文左侧占用的宽度（逻辑像素）：最大行号的宽度加上与正文的间距；不写行号时为 0。
-pub(super) fn number_room(app: &App, frame: &mut Frame<'_>) -> f32 {
+pub(super) fn number_room(app: &App, fonts: &mut plinth_render::FontMeasurer<'_>) -> f32 {
     if !app.markdown_line_numbers_on() || !app.markdown_live() {
         return 0.0;
     }
     let Some(rope) = app.editor.active().and_then(|d| d.text().rope()) else {
         return 0.0;
     };
-    let cell = frame.measure(FontKind::Mono, app.fonts.code, "0");
+    let cell = fonts.measure(FontKind::Mono, app.fonts.code, "0");
     rope.len_lines().to_string().len() as f32 * cell + NUMBER_GAP
 }

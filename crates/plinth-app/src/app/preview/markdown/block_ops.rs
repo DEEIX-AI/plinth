@@ -8,7 +8,10 @@ use plinth_preview::markdown::blocks::{
     self, BlockUnit, BlockUnitKind, DropTarget, HeadingSection, ListMarker,
 };
 use plinth_render::Rect;
-use plinth_richtext::EditPlan;
+pub(crate) use plinth_richtext::DropSlot;
+use plinth_richtext::{ByteOffset, EditPlan};
+pub(crate) type BlockSelection = plinth_richtext::BlockSelection<DocumentId>;
+pub(crate) type MarginMarquee = plinth_richtext::MarginMarquee<DocumentId>;
 use web_time::{Duration, Instant};
 
 use crate::app::MarkdownDrag;
@@ -27,33 +30,6 @@ pub(crate) struct BlockHit {
     pub(crate) bar_x: f32,
 }
 
-/// 临时块级选区（点击/Shift-点击手柄或边缘框选产生；输入或点正文即消散）。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct BlockSelection {
-    pub(crate) doc: DocumentId,
-    pub(crate) revision: u64,
-    pub(crate) anchor: Range<usize>,
-    pub(crate) ranges: Vec<Range<usize>>,
-}
-
-impl BlockSelection {
-    pub(crate) fn matches(&self, doc: DocumentId, revision: u64) -> bool {
-        self.doc == doc && self.revision == revision && !self.ranges.is_empty()
-    }
-
-    pub(crate) fn contains(&self, range: &Range<usize>) -> bool {
-        self.ranges.iter().any(|r| r == range)
-    }
-}
-
-/// 块拖拽期间计算出的实时插入线位置与结构上下文。
-#[derive(Clone, Debug)]
-pub(crate) struct DropSlot {
-    pub(crate) target: DropTarget,
-    pub(crate) line_y: f32,
-    pub(crate) indent_depth: usize,
-}
-
 /// 正在拖动左侧块级手柄的状态。
 #[derive(Clone, Debug)]
 pub(crate) struct BlockDrag {
@@ -68,30 +44,6 @@ pub(crate) struct BlockDrag {
     pub(crate) heading_section: Option<HeadingSection>,
     pub(crate) section_mode: bool,
     pub(crate) locked_section_mode: bool,
-}
-
-/// 在正文左右空白边缘拖拽框选多块时的状态。
-#[derive(Clone, Debug)]
-pub(crate) struct MarginMarquee {
-    pub(crate) doc: DocumentId,
-    pub(crate) revision: u64,
-    pub(crate) start: (f32, f32),
-    pub(crate) current: (f32, f32),
-    pub(crate) start_doc_y: f32,
-    pub(crate) current_doc_y: f32,
-    pub(crate) active: bool,
-}
-
-impl MarginMarquee {
-    pub(crate) fn rect(&self, origin_y: f32) -> Rect {
-        let x0 = self.start.0.min(self.current.0);
-        let x1 = self.start.0.max(self.current.0);
-        let sy = origin_y + self.start_doc_y;
-        let cy = origin_y + self.current_doc_y;
-        let y0 = sy.min(cy);
-        let y1 = sy.max(cy);
-        Rect::new(x0, y0, (x1 - x0).max(1.0), (y1 - y0).max(1.0))
-    }
 }
 
 /// 挂载在 [`super::MarkdownPreview`] 上的块交互状态。
@@ -330,20 +282,20 @@ impl App {
             .flatten();
         let existing_multi = self
             .active_block_selection()
-            .filter(|sel| sel.ranges.len() > 1 && sel.contains(&hit.unit.range));
+            .filter(|sel| sel.ranges.len() > 1 && sel.contains_raw(&hit.unit.range));
         let multi_is_this_section =
             existing_multi
                 .as_ref()
                 .zip(sec.as_ref())
                 .is_some_and(|(sel, s)| {
-                    sel.ranges.first().map(|r| r.start) == Some(s.range.start)
-                        && sel.ranges.last().map(|r| r.end) == Some(s.range.end)
+                    sel.ranges.first().map(|r| r.start.0) == Some(s.range.start)
+                        && sel.ranges.last().map(|r| r.end.0) == Some(s.range.end)
                 });
         let (heading_section, section_mode, locked_section_mode, ranges) = if let Some(sel) =
             existing_multi
             && !multi_is_this_section
         {
-            (None, false, false, sel.ranges)
+            (None, false, false, sel.raw_ranges())
         } else if let Some(ref s) = sec {
             let collapsed = self
                 .preview
@@ -739,7 +691,9 @@ impl App {
             let ranges = blocks::normalize_ranges(&ranges);
             if !ranges.is_empty() {
                 if self.active_block_selection().is_some_and(|prev| {
-                    prev.doc == drag.doc && prev.revision == drag.revision && prev.ranges == ranges
+                    prev.doc == drag.doc
+                        && prev.revision == drag.revision
+                        && prev.raw_ranges() == ranges
                 }) {
                     self.preview.markdown.blocks.selection = None;
                     if matches!(
@@ -762,8 +716,8 @@ impl App {
                     self.preview.markdown.blocks.selection = Some(BlockSelection {
                         doc: drag.doc,
                         revision: drag.revision,
-                        anchor,
-                        ranges,
+                        anchor: ByteOffset::range(anchor),
+                        ranges: ranges.into_iter().map(ByteOffset::range).collect(),
                     });
                 }
                 self.request_redraw();
@@ -775,7 +729,7 @@ impl App {
                 prev.doc == drag.doc
                     && prev.revision == drag.revision
                     && prev.ranges.len() == 1
-                    && prev.ranges[0] == clicked
+                    && ByteOffset::raw_range(&prev.ranges[0]) == clicked
             })
         {
             self.preview.markdown.blocks.selection = None;
@@ -796,8 +750,8 @@ impl App {
             && prev.doc == drag.doc
             && prev.revision == drag.revision
         {
-            let lo = prev.anchor.start.min(clicked.start);
-            let hi = prev.anchor.end.max(clicked.end);
+            let lo = prev.anchor.start.0.min(clicked.start);
+            let hi = prev.anchor.end.0.max(clicked.end);
             let mut ranges: Vec<Range<usize>> = self
                 .preview
                 .markdown
@@ -807,7 +761,7 @@ impl App {
                 .filter(|h| h.unit.range.start >= lo && h.unit.range.end <= hi)
                 .map(|h| h.unit.range.clone())
                 .collect();
-            ranges.push(prev.anchor.clone());
+            ranges.push(ByteOffset::raw_range(&prev.anchor));
             ranges.push(clicked.clone());
             let ranges = blocks::normalize_ranges(&ranges);
             BlockSelection {
@@ -815,20 +769,20 @@ impl App {
                 revision: drag.revision,
                 anchor: prev.anchor,
                 ranges: if ranges.is_empty() {
-                    vec![clicked]
+                    vec![ByteOffset::range(clicked)]
                 } else {
-                    ranges
+                    ranges.into_iter().map(ByteOffset::range).collect()
                 },
             }
         } else {
             BlockSelection {
                 doc: drag.doc,
                 revision: drag.revision,
-                anchor: clicked.clone(),
-                ranges: vec![clicked],
+                anchor: ByteOffset::range(clicked.clone()),
+                ranges: vec![ByteOffset::range(clicked)],
             }
         };
-        if let Some(caret) = next.ranges.first().map(|r| r.start)
+        if let Some(caret) = next.ranges.first().map(|r| r.start.0)
             && let Some(doc) = self.editor.active_mut()
             && let Some(rope) = doc.text().rope()
         {
@@ -881,7 +835,8 @@ impl App {
         let closed_mermaid = self
             .preview
             .markdown
-            .source_drawer
+            .session
+            .drawer
             .as_ref()
             .is_some_and(|d| {
                 d.kind == plinth_typeset::SourceBlockKind::Mermaid
@@ -1028,8 +983,8 @@ impl App {
                 self.preview.markdown.blocks.selection = Some(BlockSelection {
                     doc: marquee.doc,
                     revision: marquee.revision,
-                    anchor,
-                    ranges: norm,
+                    anchor: ByteOffset::range(anchor),
+                    ranges: norm.into_iter().map(ByteOffset::range).collect(),
                 });
             }
         } else {
@@ -1056,7 +1011,7 @@ impl App {
             }
         } else if let Some(caret) = self
             .active_block_selection()
-            .and_then(|s| s.ranges.first().map(|r| r.start))
+            .and_then(|s| s.ranges.first().map(|r| r.start.0))
             && let Some(doc) = self.editor.active_mut()
             && let Some(rope) = doc.text().rope()
         {
@@ -1104,7 +1059,7 @@ impl App {
         let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
         let source = rope.to_string();
         let Some((diff_bytes, replacement, caret_abs)) =
-            blocks::plan_delete_units(&source, parsed, &sel.ranges, crlf)
+            blocks::plan_delete_units(&source, parsed, &sel.raw_ranges(), crlf)
         else {
             return false;
         };
@@ -1120,7 +1075,7 @@ impl App {
         let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
             return false;
         };
-        let norm = blocks::normalize_ranges(&sel.ranges);
+        let norm = blocks::normalize_ranges(&sel.raw_ranges());
         if norm.is_empty() {
             return false;
         }
@@ -1177,7 +1132,7 @@ impl App {
             return false;
         };
         let parsed_opt = self.preview.markdown.parsed_for(doc.id);
-        let norm: Vec<Range<usize>> = blocks::normalize_ranges(&sel.ranges)
+        let norm: Vec<Range<usize>> = blocks::normalize_ranges(&sel.raw_ranges())
             .into_iter()
             .filter(|r| {
                 let Some(parsed) = parsed_opt else {
@@ -1260,8 +1215,7 @@ impl App {
                 .map(|l| plinth_richtext::line_text(rope, l))
                 .collect();
             let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-            let changed =
-                plinth_preview::markdown::paragraph::change_with_bullet(&refs, kind, bullet);
+            let changed = plinth_richtext::paragraph::change_with_bullet(&refs, kind, bullet);
             let inserted = changed
                 .iter()
                 .map(|l| l.text.as_str())
@@ -1326,8 +1280,8 @@ impl App {
             self.preview.markdown.blocks.selection = Some(BlockSelection {
                 doc: doc_id,
                 revision: doc.revision,
-                anchor,
-                ranges: updated_ranges,
+                anchor: ByteOffset::range(anchor),
+                ranges: updated_ranges.into_iter().map(ByteOffset::range).collect(),
             });
             self.preview.markdown.session.overlays.activate(
                 plinth_richtext::overlay::ActiveOverlay::BlockSelection(doc_id),
@@ -1355,7 +1309,7 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        let norm = blocks::normalize_ranges(&sel.ranges);
+        let norm = blocks::normalize_ranges(&sel.raw_ranges());
         if norm.is_empty() {
             return true;
         }
@@ -1471,8 +1425,8 @@ impl App {
                 self.preview.markdown.blocks.selection = Some(BlockSelection {
                     doc: doc_id,
                     revision: doc.revision,
-                    anchor,
-                    ranges: updated_ranges,
+                    anchor: ByteOffset::range(anchor),
+                    ranges: updated_ranges.into_iter().map(ByteOffset::range).collect(),
                 });
                 self.preview.markdown.session.overlays.activate(
                     plinth_richtext::overlay::ActiveOverlay::BlockSelection(doc_id),

@@ -63,7 +63,7 @@ impl Cx<'_, '_> {
                 let max_x = rrect.right();
                 let name_room = (max_x - cx).min(rrect.w * 0.52).max(40.0);
                 let name_fit = self.fit_embed_text(FontKind::Ui, size, &row.name, name_room);
-                let nw = self.frame.measure(FontKind::Ui, size, &name_fit);
+                let nw = self.fonts.measure(FontKind::Ui, size, &name_fit);
                 let nr = Rect::new(cx, rrect.y, nw.min(name_room), LIST_ROW_H);
                 self.push_embed_text(&name_fit, nr.x, nr, size, false, self.colors.link, out);
                 out.items.push(Item::Link {
@@ -85,7 +85,7 @@ impl Cx<'_, '_> {
                     let txt = &cell_val.text;
                     let pill_fit =
                         self.fit_embed_text(FontKind::Ui, small, txt, (max_x - cx - 12.0).max(0.0));
-                    let tw = self.frame.measure(FontKind::Ui, small, &pill_fit);
+                    let tw = self.fonts.measure(FontKind::Ui, small, &pill_fit);
                     let pw = (tw + 12.0).min(max_x - cx);
                     if pw < 20.0 {
                         break;

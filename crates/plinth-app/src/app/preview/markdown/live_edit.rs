@@ -79,7 +79,7 @@ impl App {
     /// 已经规划好的原文片段只需统一行尾，不再触发配对或粘贴缩进。
     pub(super) fn replace_markdown_source(
         &mut self,
-        range: Range<usize>,
+        range: CharRange,
         text: &str,
         selection: Option<Selection>,
         slide: bool,
@@ -97,7 +97,7 @@ impl App {
 
     fn replace_with_effects(
         &mut self,
-        range: Range<usize>,
+        range: CharRange,
         text: &str,
         selection: Option<Selection>,
         effects: EditEffects<'_>,
@@ -105,7 +105,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        let mut tx = match doc.literal_replacement(range, text) {
+        let mut tx = match doc.literal_replacement(CharOffset::raw_range(&range), text) {
             Ok(tx) => tx,
             Err(reason) => {
                 self.flash(reason);
@@ -270,7 +270,7 @@ impl App {
                 paragraph_start,
             } => {
                 if self.replace_with_effects(
-                    CharOffset::raw_range(&range),
+                    range,
                     &insert,
                     caret.map(|at| Selection::point(at.0)),
                     EditEffects {
@@ -283,12 +283,8 @@ impl App {
             }
             KeyPlan::Retract(retract) => {
                 let id = self.editor.active().map(|doc| doc.id);
-                if self.replace_markdown_source(
-                    CharOffset::raw_range(&retract.inserted),
-                    "",
-                    Some(retract.restore),
-                    false,
-                ) {
+                if self.replace_markdown_source(retract.inserted, "", Some(retract.restore), false)
+                {
                     self.preview
                         .markdown
                         .session

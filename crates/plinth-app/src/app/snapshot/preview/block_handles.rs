@@ -39,7 +39,7 @@ fn block_handle_hover_click_shift_range_escape_delete_and_undo() {
     super::click(&mut app, c1);
     paint(&mut app);
     assert_eq!(
-        app.active_block_selection().unwrap().ranges,
+        app.active_block_selection().unwrap().raw_ranges(),
         vec![hits[1].unit.range.clone()]
     );
 
@@ -452,8 +452,11 @@ fn review_regressions_noncontiguous_shift_raw_block_guard_and_empty_bullet_heigh
         Some(crate::app::preview::markdown::block_ops::BlockSelection {
             doc: doc_id,
             revision: rev,
-            anchor: first.clone(),
-            ranges: vec![first, last],
+            anchor: plinth_richtext::ByteOffset::range(first.clone()),
+            ranges: vec![
+                plinth_richtext::ByteOffset::range(first),
+                plinth_richtext::ByteOffset::range(last),
+            ],
         });
     assert!(app.shift_block_selection(false));
     settle(&mut app);
@@ -475,7 +478,10 @@ fn review_regressions_noncontiguous_shift_raw_block_guard_and_empty_bullet_heigh
     let hits3 = app3.preview.markdown.blocks.hits.clone();
     let doc_id3 = app3.editor.active().unwrap().id;
     let rev3 = app3.editor.active().unwrap().revision;
-    let all_ranges: Vec<_> = hits3.iter().map(|h| h.unit.range.clone()).collect();
+    let all_ranges: Vec<_> = hits3
+        .iter()
+        .map(|h| plinth_richtext::ByteOffset::range(h.unit.range.clone()))
+        .collect();
     app3.preview.markdown.blocks.selection =
         Some(crate::app::preview::markdown::block_ops::BlockSelection {
             doc: doc_id3,
