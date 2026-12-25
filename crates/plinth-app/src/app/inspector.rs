@@ -71,10 +71,9 @@ pub(crate) enum Row {
 )]
 #[derive(Default)]
 pub(crate) struct InspectorFrame {
-    pub words: Option<usize>,
-    pub hits: Vec<(Rect, Action)>,
     pub scroll: f32,
-    pub max_scroll: f32,
+    pub list_area: Rect,
+    pub list_content_h: f32,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -94,15 +93,9 @@ mod imp {
         pub open: bool,
         pub area: Rect,
         pub overlay: bool,
-    }
-
-    impl Panel {
-        pub fn hit(&self, _x: f32, _y: f32) -> Option<Action> {
-            None
-        }
-        pub fn wheel(&mut self, _at: (f32, f32), _dy: f32) -> bool {
-            false
-        }
+        pub scroll: f32,
+        pub list_area: Rect,
+        pub list_content_h: f32,
     }
 
     #[derive(Default)]
@@ -113,7 +106,6 @@ mod imp {
     impl App {
         pub(in crate::app) fn place_history_panel(&mut self) {}
         pub(in crate::app) fn sync_history_inspector_visibility(&mut self) {}
-        pub(crate) fn clear_history_inspector_hits(&mut self) {}
         pub(in crate::app) fn refresh_inspector_links(&mut self) {}
         pub(in crate::app) fn press_history(&mut self, action: Action) {
             if matches!(action, Action::Toggle | Action::Refresh) {

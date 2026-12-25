@@ -119,6 +119,12 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                     crate::app::workspace::right_sidebar::RightSidebarHit::RevealFile => {
                         t!("common-reveal-in-finder").to_owned()
                     }
+                    crate::app::workspace::right_sidebar::RightSidebarHit::History(action) => {
+                        let Some((_r, text)) = super::inspector::tooltip(app, action) else {
+                            return;
+                        };
+                        text
+                    }
                     crate::app::workspace::right_sidebar::RightSidebarHit::OutlineRow(_)
                     | crate::app::workspace::right_sidebar::RightSidebarHit::OutlineToggle(_) => {
                         return;
@@ -641,7 +647,6 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             Some((rect, label.to_owned()))
         }
         Hover::Preview(PreviewHover::Review(action)) => super::review::tooltip(app, action),
-        Hover::Preview(PreviewHover::Inspector(action)) => super::inspector::tooltip(app, action),
         Hover::Preview(PreviewHover::Diff(target)) => {
             let rect = app.hits.diff.rect_of(&target)?;
             let label = match target {

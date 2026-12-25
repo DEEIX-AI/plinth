@@ -809,7 +809,6 @@ history-note = Description
 history-query = Keyword
 history-placeholder = Describe these changes (optional)
 history-search-placeholder = Path, description or commit subject
-history-words = Words
 history-outgoing = Outgoing
 history-incoming = Backlinks
 history-timeline = History

@@ -13,8 +13,8 @@ mod outline;
 
 const HEADER_PAD_X: f32 = 10.0;
 const SEGMENT_H: f32 = 26.0;
-pub(super) const BODY_PAD_X: f32 = 10.0;
-pub(super) const BODY_PAD_TOP: f32 = 4.0;
+pub(super) const BODY_PAD_X: f32 = 12.0;
+pub(super) const BODY_PAD_TOP: f32 = 6.0;
 pub(super) const BODY_PAD_BOTTOM: f32 = 14.0;
 
 pub(super) const MEDIUM: Faux = Faux {
@@ -120,16 +120,18 @@ pub(in crate::view) fn draw_right_sidebar(app: &mut App, frame: &mut Frame<'_>) 
     if body.w > 0.0 && body.h > 0.0 {
         match app.panels.right_sidebar.active {
             RightPanelId::Info => {
-                app.clear_history_inspector_hits();
                 info::draw_info_panel(app, frame, body, &p, &theme, basis, &mut all_hits);
             }
             RightPanelId::Outline => {
-                app.clear_history_inspector_hits();
                 outline::draw_outline_panel(app, frame, body, &p, basis, &mut all_hits);
             }
             RightPanelId::History => {
-                let out = crate::view::inspector::draw_in(app, frame, body);
+                let out = crate::view::inspector::draw_in(app, frame, body, &mut all_hits);
                 app.apply_inspector_frame(out);
+                let view = app.right_sidebar_viewport();
+                if view.metrics().can_scroll() {
+                    draw_viewport_scrollbar(app, frame, ScrollArea::RightSidebar, 0, view);
+                }
             }
         }
     }

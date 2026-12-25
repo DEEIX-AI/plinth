@@ -106,7 +106,6 @@ impl App {
             Target::Placeholder(action) => Hover::Overlay(OverlayHover::Placeholder(action)),
             Target::Diff(target) => Hover::Preview(PreviewHover::Diff(target)),
             Target::Review(action) => Hover::Preview(PreviewHover::Review(action)),
-            Target::Inspector(action) => Hover::Preview(PreviewHover::Inspector(action)),
             Target::Start(action) => Hover::Overlay(OverlayHover::Start(action)),
             Target::Sticky(row) => Hover::Editor(EditorHover::Sticky(row.depth)),
             Target::Folded(line) => Hover::Editor(EditorHover::Folded(line)),

@@ -390,7 +390,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             draw_right_sidebar(app, frame);
         }
     } else if !app.panels.right_sidebar.peek {
-        app.clear_history_inspector_hits();
+        app.hits.right_sidebar.clear();
     }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
     if app.hits.tree_tool_count() == 0

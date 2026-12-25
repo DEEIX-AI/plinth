@@ -679,7 +679,8 @@ fn history_panel_wheel_is_blocked_by_modal_and_tab_label_is_concise() {
     let area = app.layout.right_sidebar_body;
     app.history.inspector.panel.open = true;
     app.history.inspector.panel.area = area;
-    app.history.inspector.panel.max_scroll = 240.0;
+    app.history.inspector.panel.list_area = area;
+    app.history.inspector.panel.list_content_h = area.h + 240.0;
     app.history.inspector.panel.scroll = 0.0;
     let (mx, my) = rect_center(area);
     app.on_mouse_move(mx, my);
@@ -687,7 +688,7 @@ fn history_panel_wheel_is_blocked_by_modal_and_tab_label_is_concise() {
     app.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -5.0));
     assert_eq!(app.history.inspector.panel.scroll, 0.0);
 
-    // Closing the modal restores wheel scrolling on History panel.
+    // Closing the modal restores wheel scrolling on History panel via unified RightSidebar target.
     app.settings.open = false;
     app.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -5.0));
     assert!(app.history.inspector.panel.scroll > 0.0);

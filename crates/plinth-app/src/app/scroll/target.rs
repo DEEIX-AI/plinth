@@ -98,6 +98,8 @@ impl App {
             ScrollTarget::Picker
         } else if l.tabs.contains(x, y) {
             ScrollTarget::Tabs
+        } else if self.right_sidebar_body_shown() && l.right_sidebar_body.contains(x, y) {
+            ScrollTarget::RightSidebar
         } else if self.outline_shown()
             && self.outline_list().contains(x, y)
             && !(self.panels.sidebar.peek
@@ -105,8 +107,6 @@ impl App {
                 && l.sidebar.contains(x, y))
         {
             ScrollTarget::Outline
-        } else if self.right_sidebar_body_shown() && l.right_sidebar_body.contains(x, y) {
-            ScrollTarget::RightSidebar
         } else if self.panel_shown() && l.sidebar.contains(x, y) {
             ScrollTarget::Results
         } else if l.sidebar.contains(x, y) || self.in_tree_overflow(x, y) {
@@ -286,7 +286,11 @@ impl App {
             ScrollTarget::Picker => Some(self.overlays.picker.scroll),
             ScrollTarget::Tabs => Some(self.tabs.scroll),
             ScrollTarget::Outline => Some(self.panels.outline.scroll),
-            ScrollTarget::RightSidebar => Some(self.panels.right_sidebar.scroll),
+            ScrollTarget::RightSidebar => Some(if self.right_sidebar_history_active() {
+                self.history.inspector.panel.scroll
+            } else {
+                self.panels.right_sidebar.scroll
+            }),
             ScrollTarget::Results => Some(self.panels.global.scroll),
             ScrollTarget::Tree => Some(if self.sidebar_flat_list() {
                 self.panels.sidebar.flat_notes.scroll
@@ -346,7 +350,13 @@ impl App {
             ScrollTarget::Picker => self.overlays.picker.scroll = scroll,
             ScrollTarget::Tabs => self.tabs.scroll = scroll,
             ScrollTarget::Outline => self.panels.outline.scroll = scroll,
-            ScrollTarget::RightSidebar => self.panels.right_sidebar.scroll = scroll,
+            ScrollTarget::RightSidebar => {
+                if self.right_sidebar_history_active() {
+                    self.history.inspector.panel.scroll = scroll;
+                } else {
+                    self.panels.right_sidebar.scroll = scroll;
+                }
+            }
             ScrollTarget::Results => self.panels.global.scroll = scroll,
             ScrollTarget::Tree => {
                 if self.sidebar_flat_list() {

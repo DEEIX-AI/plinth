@@ -186,11 +186,6 @@ impl App {
             self.pace_wheel_frame();
             return;
         }
-        if !self.modal_blocks_wheel() && self.history.inspector.panel.wheel(self.pointer.mouse, dy)
-        {
-            self.request_redraw();
-            return;
-        }
         if !self.modal_blocks_wheel() && self.history.changes.wheel(self.pointer.mouse, dy) {
             self.relayout();
             self.request_redraw();

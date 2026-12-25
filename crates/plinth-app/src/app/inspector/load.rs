@@ -68,12 +68,10 @@ impl App {
             p.binding = Some(binding);
             p.refresh = false;
             p.filter = Filter::All;
-            p.words = None;
             p.query.clear();
             p.limit = 40;
             self.ensure_note_links();
             self.refresh_inspector_links();
-            self.track_words();
             self.load_history();
         } else if p.refresh
             && p.job.is_none()
@@ -118,7 +116,6 @@ impl App {
             Vec::new()
         };
         p.refresh = false;
-        p.hits.clear();
         p.rows.clear();
         p.entries.clear();
         p.archives.clear();

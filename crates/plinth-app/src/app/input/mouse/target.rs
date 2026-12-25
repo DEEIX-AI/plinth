@@ -467,11 +467,6 @@ impl App {
         if let Some(&hit) = self.hits.right_sidebar.at(x, y) {
             return Target::RightSidebar(hit);
         }
-        if self.right_sidebar_history_active()
-            && let Some(action) = self.history.inspector.panel.hit(x, y)
-        {
-            return Target::Inspector(action);
-        }
         if !peek && y < TOP_BAR_END && !self.panels.right_sidebar.peek {
             return Target::TitleBar;
         }
@@ -768,7 +763,6 @@ pub(super) enum Target {
     Placeholder(crate::app::PlaceholderAction),
     Diff(crate::app::DiffTarget),
     Review(crate::app::review::Action),
-    Inspector(crate::app::inspector::Action),
     Start(crate::app::StartAction),
     Sticky(crate::app::editor::sticky::StickyRow),
     /// 折叠处，参数为行号（从 0 起）。

@@ -1,20 +1,22 @@
-//! 右侧边栏「历史」面板：固定行高时间线列表，按需格式化、测量与登记可见行命中，
-//! 复用 Plinth `card_surface` / 分段底槽 / 强调色高亮胶囊视觉语言。
+//! 右侧边栏「历史」面板：无边框轻盈时间线检查器，统一复用右侧边栏命中、悬停、提示与滚动视口管线。
 
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
-    use plinth_cpui::widgets::{paint_card_surface, paint_segment_track};
+    use plinth_cpui::HitMap;
+    use plinth_cpui::widgets::paint_segment_track;
     use plinth_editor::git::revisions::Source;
-    use plinth_render::{Faux, rounded_outline};
+    use plinth_render::Faux;
 
     use super::super::*;
+    use crate::app::ScrollTarget;
     use crate::app::inspector::{
         Action, Filter, InspectorFrame, Panel, Row, Scope, kind_label, source_label,
     };
     use crate::app::workspace::local_history::format_timestamp;
+    use crate::app::workspace::right_sidebar::RightSidebarHit;
 
-    const PAD_X: f32 = 10.0;
-    const PAD_TOP: f32 = 4.0;
+    const PAD_X: f32 = 12.0;
+    const PAD_TOP: f32 = 6.0;
     const MEDIUM: Faux = Faux {
         bold: false,
         italic: false,
@@ -84,12 +86,10 @@ mod imp {
 
     pub(in crate::view) fn tooltip(app: &App, a: Action) -> Option<(Rect, String)> {
         let p = &app.history.inspector.panel;
-        let (x, y) = app.mouse();
-        let rect = p
+        let rect = app
             .hits
-            .iter()
-            .find(|(r, action)| *action == a && r.contains(x, y))?
-            .0;
+            .right_sidebar
+            .rect_of(&RightSidebarHit::History(a))?;
         let text = match a {
             Action::Restore => t!("history-restore-tip"),
             Action::Refresh => t!("history-refresh"),
@@ -110,25 +110,24 @@ mod imp {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum BtnStyle {
         Ghost,
-        Pill,
+        Soft,
         Accent,
-        CardRow,
     }
 
     struct Paint<'a, 'b> {
         app: &'a App,
         frame: &'a mut Frame<'b>,
-        hits: Vec<(Rect, Action)>,
+        hits: &'a mut HitMap<RightSidebarHit>,
         clip: Rect,
         size: f32,
-        words: Option<usize>,
         side_bg: Color,
     }
 
     impl Paint<'_, '_> {
         fn hovered(&self, clip: Rect, a: Action) -> bool {
             let (mx, my) = self.app.mouse();
-            self.app.pointer.hover == Hover::Preview(crate::app::PreviewHover::Inspector(a))
+            self.app.pointer.hover
+                == Hover::Sidebar(SidebarHover::RightSidebar(RightSidebarHit::History(a)))
                 && clip.contains(mx, my)
         }
 
@@ -172,7 +171,15 @@ mod imp {
             }
         }
 
-        fn button(&mut self, r: Rect, a: Action, title: &str, on: bool, style: BtnStyle) {
+        fn button(
+            &mut self,
+            r: Rect,
+            a: Action,
+            title: &str,
+            on: bool,
+            style: BtnStyle,
+            centered: bool,
+        ) {
             let clip = r.intersect(self.clip);
             if clip.w < 1. || clip.h < 1. {
                 return;
@@ -180,7 +187,7 @@ mod imp {
             let p = &self.app.palette;
             let theme = p.cpui_theme();
             let hover = self.hovered(clip, a);
-            self.hits.push((clip, a));
+            self.hits.push(clip, RightSidebarHit::History(a));
             let (active_fill, active_text) = self.active_colors();
 
             let ink = match style {
@@ -193,37 +200,13 @@ mod imp {
                     self.frame.rect_clipped(r, fill, p.control_radius, clip);
                     active_text
                 }
-                BtnStyle::Pill => {
+                BtnStyle::Soft => {
                     let fill = if on {
                         active_fill
                     } else {
                         theme.pill_bg(hover)
                     };
                     self.frame.rect_clipped(r, fill, p.control_radius, clip);
-                    let border = if on {
-                        p.accent.alpha(0.32)
-                    } else {
-                        theme.surface_border
-                    };
-                    let outline = rounded_outline(r.x, r.y, r.w, r.h, p.control_radius);
-                    self.frame.stroke(&outline, 1.0, border, clip);
-                    if on {
-                        active_text
-                    } else if hover {
-                        p.text
-                    } else {
-                        p.text_muted
-                    }
-                }
-                BtnStyle::CardRow => {
-                    if hover {
-                        self.frame.rect_clipped(
-                            r,
-                            theme.controls.ghost.hover.background,
-                            5.0,
-                            clip,
-                        );
-                    }
                     if on {
                         active_text
                     } else if hover {
@@ -266,14 +249,14 @@ mod imp {
                         title,
                         self.size,
                         ink,
-                        style != BtnStyle::CardRow,
+                        centered,
                         faux,
                     );
                 }
             }
         }
 
-        fn render(&mut self, p: &Panel, body: Rect) -> (f32, f32) {
+        fn render(&mut self, p: &Panel, body: Rect) -> (f32, Rect, f32) {
             let palette = &self.app.palette;
             let theme = palette.cpui_theme();
             let x = body.x + PAD_X;
@@ -286,7 +269,7 @@ mod imp {
             let compact = body.h < 320.;
             self.clip = body;
 
-            // 1. 顶部操作行：范围切换 + 搜索/刷新/归档操作
+            // 1. 顶部操作行：无边框范围切换 + 搜索 / 刷新 / 添加存档
             if body.h > 170. {
                 let mut trail = right;
                 if p.root().is_some() {
@@ -294,8 +277,8 @@ mod imp {
                     let add_w = (self
                         .frame
                         .measure_faux(FontKind::Ui, MEDIUM, size, &add_label)
-                        + 16.0)
-                        .clamp(58.0, 96.0);
+                        + 14.0)
+                        .clamp(56.0, 96.0);
                     trail -= add_w;
                     self.button(
                         Rect::new(trail, y, add_w, 24.),
@@ -303,6 +286,7 @@ mod imp {
                         &add_label,
                         true,
                         BtnStyle::Accent,
+                        true,
                     );
                     trail -= 4.0;
                 }
@@ -313,6 +297,7 @@ mod imp {
                     "",
                     false,
                     BtnStyle::Ghost,
+                    true,
                 );
                 if !matches!(p.scope, Scope::Links(_)) {
                     trail -= 26.0;
@@ -322,6 +307,7 @@ mod imp {
                         "",
                         !p.query.is_empty(),
                         BtnStyle::Ghost,
+                        true,
                     );
                 }
                 let lead_w = (trail - x - 4.0).max(0.0);
@@ -338,7 +324,8 @@ mod imp {
                         Action::Switch,
                         &format!("{} {switch}", if file { "↗" } else { "‹" }),
                         false,
-                        BtnStyle::Pill,
+                        BtnStyle::Ghost,
+                        false,
                     );
                 } else {
                     self.text(
@@ -350,104 +337,58 @@ mod imp {
                         Some(MEDIUM),
                     );
                 }
-                y += 32.;
+                y += 30.;
             }
 
-            // 2. 当前文档与链接摘要卡片（复用 `card_surface` 与信息面板一致的统计网格）
-            if file
-                && !compact
-                && let Some(path) = p.file()
-            {
-                let card_h = 74.0;
-                let card = Rect::new(x, y, w, card_h);
-                paint_card_surface(self.frame, theme, card, body);
-
-                let name = plinth_editor::display_name(path);
-                let cur_on = self.app.editor.active().map(|d| d.id) != p.preview;
-                let cur_rect = Rect::new(card.x + 4., card.y + 3., (card.w - 8.).max(0.), 24.);
-                self.button(
-                    cur_rect,
-                    Action::Current,
-                    &format!("{} · {name}", t!("history-current")),
-                    cur_on,
-                    BtnStyle::CardRow,
-                );
-
-                let sep_y = card.y + 30.;
-                self.frame.rect_clipped(
-                    Rect::new(card.x + 1., sep_y, (card.w - 2.).max(0.), 1.),
-                    theme.divider,
-                    0.,
-                    body,
-                );
-
-                let stats_y = sep_y + 2.;
-                let stats_h = card.bottom() - stats_y - 2.;
-                let part = card.w / 3.;
-                let big_size = (self.app.fonts.ui + 1.0).clamp(13.5, 15.5);
-                for (i, (label, count)) in [
-                    (t!("history-words"), self.words),
-                    (t!("history-outgoing"), p.counts[0]),
-                    (t!("history-incoming"), p.counts[1]),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let left = card.x + i as f32 * part;
-                    let title = count.map_or_else(|| "—".to_owned(), |n| n.to_string());
-                    if i != 0 {
-                        self.frame.rect_clipped(
-                            Rect::new(left, stats_y + 4., 1., (stats_h - 8.).max(0.)),
-                            theme.divider,
-                            0.,
-                            body,
-                        );
-                        if count.is_some() {
-                            let cell = Rect::new(
-                                left + 3.,
-                                stats_y + 1.,
-                                (part - 6.).max(0.),
-                                stats_h - 2.,
-                            );
-                            let clip = cell.intersect(self.clip);
-                            if clip.w >= 1. && clip.h >= 1. {
-                                let act = Action::Links(i == 2);
-                                self.hits.push((clip, act));
-                                if self.hovered(clip, act) {
-                                    self.frame.rect_clipped(
-                                        cell,
-                                        theme.controls.ghost.hover.background,
-                                        5.,
-                                        clip,
-                                    );
-                                }
-                            }
-                        }
+            // 2. 紧凑状态与链接条（移除与「信息」重复的字数统计和白底卡片框）
+            if file && !compact && p.file().is_some() {
+                let mut trail = right;
+                for (incoming, label) in [
+                    (true, t!("history-incoming")),
+                    (false, t!("history-outgoing")),
+                ] {
+                    let Some(count) = p.counts[usize::from(incoming)] else {
+                        continue;
+                    };
+                    let chip_text = format!("{label} {count}");
+                    let chip_w = (self.frame.measure(FontKind::Ui, small, &chip_text) + 12.0)
+                        .clamp(38.0, 92.0);
+                    if trail - chip_w < x + 64.0 {
+                        break;
                     }
-                    self.text(
-                        Rect::new(left, stats_y + 2., part, 20.),
-                        &title,
-                        big_size,
-                        theme.title_color(),
+                    trail -= chip_w;
+                    self.button(
+                        Rect::new(trail, y, chip_w, 22.),
+                        Action::Links(incoming),
+                        &chip_text,
+                        false,
+                        BtnStyle::Ghost,
                         true,
-                        Some(SEMIBOLD),
                     );
-                    self.text(
-                        Rect::new(left, stats_y + 22., part, 16.),
-                        label,
-                        small,
-                        palette.text_dim,
-                        true,
-                        None,
-                    );
+                    trail -= 2.0;
                 }
-                y += card_h + 10.;
+                let cur_w = (trail - x - 4.0).max(0.0);
+                let cur_on = self.app.editor.active().map(|d| d.id) != p.preview;
+                self.button(
+                    Rect::new(x, y, cur_w, 22.),
+                    Action::Current,
+                    t!("history-current"),
+                    cur_on,
+                    BtnStyle::Ghost,
+                    false,
+                );
+                y += 28.;
             }
 
-            // 3. 搜索筛选词条（如有）
+            // 3. 搜索筛选词条（无描边柔底胶囊）
             if !p.query.is_empty() {
                 let chip = Rect::new(x, y, w, 24.);
-                paint_card_surface(self.frame, theme, chip, body);
+                self.frame.rect_clipped(
+                    chip,
+                    palette.sidebar.search.normal.background,
+                    palette.control_radius,
+                    body,
+                );
                 self.text(
                     Rect::new(chip.x + 8., chip.y, (chip.w - 30.).max(0.), 24.),
                     &p.query,
@@ -462,11 +403,12 @@ mod imp {
                     "",
                     false,
                     BtnStyle::Ghost,
+                    true,
                 );
                 y += 30.;
             }
 
-            // 4. Plinth 风格分段筛选条（全部 / 归档 / 保存 / Git）
+            // 4. Plinth 风格分段筛选条（全部 / 存档 / 保存 / Git）
             if file && body.h > 210. {
                 let count = if p.git { 4 } else { 3 };
                 let track = Rect::new(x, y, w, 26.);
@@ -514,7 +456,7 @@ mod imp {
                         continue;
                     }
                     let act = Action::Filter(filter);
-                    self.hits.push((clip, act));
+                    self.hits.push(clip, RightSidebarHit::History(act));
                     let selected = filter == p.filter;
                     let hovered = self.hovered(clip, act);
                     if !selected && hovered {
@@ -542,8 +484,11 @@ mod imp {
                 y += 34.;
             }
 
-            // 5. 分组小标题（与左侧栏「置顶 / 文档」及信息/大纲面板对齐）
+            // 5. 极细分隔线与分组小标题（与左侧栏「置顶 / 文档」及信息/大纲面板对齐）
             if !compact {
+                self.frame
+                    .rect_clipped(Rect::new(x, y, w, 1.), theme.divider, 0., body);
+                y += 8.;
                 let section = match p.scope {
                     Scope::File => t!("history-timeline").to_owned(),
                     Scope::Workspace => t!("history-workspace").to_owned(),
@@ -552,7 +497,7 @@ mod imp {
                     Scope::Links(false) => t!("history-outgoing").to_owned(),
                 };
                 self.text(
-                    Rect::new(x + 4., y, w, 20.),
+                    Rect::new(x + 2., y, w, 20.),
                     &section,
                     size,
                     palette.text_dim,
@@ -564,7 +509,8 @@ mod imp {
 
             let bottom = self.render_footer(p, body, x, w, small);
             let list = Rect::new(body.x + 6., y, (body.w - 12.).max(0.), (bottom - y).max(0.));
-            self.list(p, list)
+            let (scroll, content_h) = self.list(p, list);
+            (scroll, list, content_h)
         }
 
         fn render_footer(&mut self, p: &Panel, body: Rect, x: f32, w: f32, small: f32) -> f32 {
@@ -634,7 +580,7 @@ mod imp {
                                 t!("history-anchor")
                             },
                             p.anchor.is_some(),
-                            BtnStyle::Pill,
+                            BtnStyle::Soft,
                         ),
                         (
                             Action::Compare,
@@ -650,7 +596,7 @@ mod imp {
                             Action::Restore,
                             t!("history-restore"),
                             false,
-                            BtnStyle::Pill,
+                            BtnStyle::Soft,
                         ),
                     ]
                     .into_iter()
@@ -662,6 +608,7 @@ mod imp {
                             name,
                             on,
                             style,
+                            true,
                         );
                     }
                 } else if matches!(p.scope, Scope::Files(_)) {
@@ -671,6 +618,7 @@ mod imp {
                         t!("history-open"),
                         true,
                         BtnStyle::Accent,
+                        true,
                     );
                 }
             }
@@ -693,7 +641,8 @@ mod imp {
                     Action::More,
                     t!("history-more"),
                     false,
-                    BtnStyle::Pill,
+                    BtnStyle::Soft,
+                    true,
                 );
             }
             if bottom < start_bottom {
@@ -712,8 +661,11 @@ mod imp {
             let small = (size - 0.5).max(10.5);
             let stride = (size * 2. + 26.).max(48.);
             let height = p.rows.len() as f32 * stride;
-            let max = (height - list.h).max(0.);
-            let scroll = p.scroll.min(max);
+            let view = self
+                .app
+                .scroll_viewport(ScrollTarget::RightSidebar, list, height, p.scroll);
+            let scroll = view.visual_offset();
+            let offset = view.metrics().offset;
             let (active_fill, active_text) = self.active_colors();
 
             if p.rows.is_empty() {
@@ -747,7 +699,7 @@ mod imp {
                     _ => false,
                 };
                 let action = Action::Row(i);
-                self.hits.push((clip, action));
+                self.hits.push(clip, RightSidebarHit::History(action));
                 let hover = self.hovered(clip, action);
                 let base = matches!(row, Row::Version(j) if p.anchor == Some(j));
                 if on {
@@ -801,38 +753,34 @@ mod imp {
                     None,
                 );
             }
-            if list.h > 0.
-                && let Some(thumb) = scrollbar_thumb(list, scroll, height)
-            {
-                self.frame
-                    .rect_clipped(thumb, ink.text_dim.alpha(0.42), 2., list);
-            }
-            (scroll, max)
+            (offset, height)
         }
     }
 
-    pub(in crate::view) fn draw_in(app: &App, frame: &mut Frame<'_>, body: Rect) -> InspectorFrame {
+    pub(in crate::view) fn draw_in(
+        app: &App,
+        frame: &mut Frame<'_>,
+        body: Rect,
+        all_hits: &mut HitMap<RightSidebarHit>,
+    ) -> InspectorFrame {
         let p = &app.history.inspector.panel;
-        let new_words = p.open.then(|| app.word_count().map(|(w, _)| w)).flatten();
         let mut paint = Paint {
             app,
             frame,
-            hits: Vec::with_capacity(p.hits.len()),
+            hits: all_hits,
             clip: body,
             size: app.fonts.ui_small,
-            words: new_words.or(p.words),
             side_bg: workspace_sidebar_bg(app),
         };
-        let (scroll, max_scroll) = if p.open && body.w > 0. && body.h > 0. {
+        let (scroll, list_area, list_content_h) = if p.open && body.w > 0. && body.h > 0. {
             paint.render(p, body)
         } else {
-            (0., 0.)
+            (0., Rect::default(), 0.)
         };
         InspectorFrame {
-            words: new_words,
-            hits: paint.hits,
             scroll,
-            max_scroll,
+            list_area,
+            list_content_h,
         }
     }
 }
@@ -841,6 +789,8 @@ mod imp {
 mod imp {
     use crate::app::App;
     use crate::app::inspector::{Action, InspectorFrame};
+    use crate::app::workspace::right_sidebar::RightSidebarHit;
+    use plinth_cpui::HitMap;
     use plinth_render::{Frame, Rect};
 
     pub(in crate::view) fn tooltip(_app: &App, _a: Action) -> Option<(Rect, String)> {
@@ -851,6 +801,7 @@ mod imp {
         _app: &App,
         _frame: &mut Frame<'_>,
         _body: Rect,
+        _all_hits: &mut HitMap<RightSidebarHit>,
     ) -> InspectorFrame {
         InspectorFrame::default()
     }

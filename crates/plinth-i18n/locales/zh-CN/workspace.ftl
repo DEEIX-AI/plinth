@@ -692,7 +692,6 @@ history-note = 存档说明
 history-query = 关键词
 history-placeholder = 简要说明这次修改（可选）
 history-search-placeholder = 输入路径、说明或提交标题
-history-words = 字数
 history-outgoing = 出链
 history-incoming = 反链
 history-timeline = 版本历史

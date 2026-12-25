@@ -1,8 +1,9 @@
-//! 右侧边栏「信息」面板：文档摘要卡片、分组统计网格卡片与文件属性卡片。
+//! 右侧边栏「信息」面板：无边框轻盈排版（文档身份 + 统计指标 + 文件属性），
+//! 让中央写作卡片保持窗口唯一的主视觉焦点。
 
 use plinth_core::Lines;
-use plinth_cpui::widgets::{BadgeTone, Theme, badge, card_surface};
-use plinth_cpui::{HitMap, Node, divider, hstack, spacer, text, vdivider, vstack};
+use plinth_cpui::widgets::{BadgeTone, Theme, badge};
+use plinth_cpui::{HitMap, Node, divider, hstack, spacer, text, vstack};
 use plinth_i18n::t;
 use plinth_render::{Frame, Rect};
 
@@ -15,9 +16,9 @@ use crate::app::workspace::right_sidebar::RightSidebarHit;
 use crate::icons::UiIcon;
 use crate::view::Palette;
 
-const SECTION_GAP: f32 = 14.0;
+const SECTION_GAP: f32 = 12.0;
 
-/// 绘制 Plinth 卡片风格的「信息」面板：文档摘要卡片 + 分组指标网格卡片 + 文件属性卡片。
+/// 绘制与左侧栏保持同一克制气质的无边框「信息」面板。
 pub(super) fn draw_info_panel(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -190,7 +191,7 @@ pub(super) fn draw_info_panel(
     let badge_size = (small - 1.0).max(10.0);
     let big_size = (app.fonts.ui + 2.5).clamp(15.0, 17.5);
     let mid_size = (app.fonts.ui + 0.5).clamp(13.0, 14.5);
-    let hover = theme.controls.ghost.hover;
+    let hover = p.sidebar.row.hover;
 
     let mut content = vstack()
         .w_full()
@@ -199,12 +200,10 @@ pub(super) fn draw_info_panel(
         .pb(BODY_PAD_BOTTOM)
         .gap(SECTION_GAP);
 
-    // 1. 文档摘要卡片（名称 + 状态胶囊 + 目录与快捷操作）
-    let mut doc_card_body = vstack().w_full().child(
+    // 1. 文档身份区（无边框标题 + 状态胶囊 + 目录与快捷操作）
+    let mut identity = vstack().w_full().px(2.0).gap(6.0).child(
         hstack()
             .w_full()
-            .px(12.0)
-            .py(10.0)
             .gap(8.0)
             .items_center()
             .child(
@@ -213,7 +212,7 @@ pub(super) fn draw_info_panel(
                     .min_w(0.0)
                     .text_size(app.fonts.ui)
                     .line_height(app.fonts.ui * 1.35)
-                    .color(theme.title_color())
+                    .color(p.text)
                     .faux(SEMIBOLD)
                     .wrap(),
             )
@@ -223,13 +222,10 @@ pub(super) fn draw_info_panel(
     if let Some(dir_value) = dir_text {
         let copy_btn = icon_action_btn(UiIcon::Copy, p, hover, RightSidebarHit::CopyPath);
         let reveal_btn = icon_action_btn(UiIcon::FolderOpen, p, hover, RightSidebarHit::RevealFile);
-        doc_card_body = doc_card_body.child(divider(theme.divider)).child(
+        identity = identity.child(
             hstack()
                 .w_full()
-                .pl(12.0)
-                .pr(6.0)
-                .py(7.0)
-                .gap(4.0)
+                .gap(2.0)
                 .items_center()
                 .child(
                     text(dir_value)
@@ -237,7 +233,7 @@ pub(super) fn draw_info_panel(
                         .min_w(0.0)
                         .text_size(caption_size)
                         .line_height(caption_size * 1.4)
-                        .color(p.text_muted)
+                        .color(p.text_dim)
                         .wrap(),
                 )
                 .child(copy_btn)
@@ -245,55 +241,44 @@ pub(super) fn draw_info_panel(
         );
     }
 
-    content = content.child(card_surface(theme, doc_card_body));
+    content = content.child(identity);
 
-    // 2. 统计指标分组卡片（复用设置卡片底面与极细分割线）
+    // 2. 统计指标区（无框纯排版网格）
     if !primary_metrics.is_empty() || !secondary_metrics.is_empty() {
-        let mut stats_body = vstack().w_full();
+        let mut stats_body = vstack().w_full().px(2.0).gap(10.0);
         if !primary_metrics.is_empty() {
             stats_body = stats_body.child(build_metric_row(
                 &primary_metrics,
                 big_size,
                 caption_size,
-                11.0,
-                theme,
                 p,
             ));
         }
         if !secondary_metrics.is_empty() {
-            if !primary_metrics.is_empty() {
-                stats_body = stats_body.child(divider(theme.divider));
-            }
             stats_body = stats_body.child(build_metric_row(
                 &secondary_metrics,
                 mid_size,
                 caption_size,
-                9.5,
-                theme,
                 p,
             ));
         }
-        content = content.child(
+        content = content.child(divider(theme.divider)).child(
             vstack()
                 .w_full()
-                .gap(6.0)
+                .gap(8.0)
                 .child(section_heading(t!("workspace-right-info-stats"), small, p))
-                .child(card_surface(theme, stats_body)),
+                .child(stats_body),
         );
     }
 
-    // 3. 文件属性分组卡片（紧凑左右键值对 + 发丝行分隔线）
+    // 3. 文件属性区（紧凑无边框左右键值对）
     if !file_rows.is_empty() {
-        let mut rows_body = vstack().w_full();
-        for (i, (label_text, value_text)) in file_rows.into_iter().enumerate() {
-            if i > 0 {
-                rows_body = rows_body.child(divider(theme.divider));
-            }
+        let mut rows_body = vstack().w_full().px(2.0).gap(2.0);
+        for (label_text, value_text) in file_rows {
             rows_body = rows_body.child(
                 hstack()
                     .w_full()
-                    .px(12.0)
-                    .py(8.0)
+                    .py(3.0)
                     .gap(8.0)
                     .items_center()
                     .child(
@@ -311,12 +296,12 @@ pub(super) fn draw_info_panel(
                     ),
             );
         }
-        content = content.child(
+        content = content.child(divider(theme.divider)).child(
             vstack()
                 .w_full()
                 .gap(6.0)
                 .child(section_heading(t!("workspace-right-info-file"), small, p))
-                .child(card_surface(theme, rows_body)),
+                .child(rows_body),
         );
     }
 
@@ -327,27 +312,19 @@ fn build_metric_row<'a>(
     metrics: &'a [(String, String)],
     value_size: f32,
     label_size: f32,
-    pad_y: f32,
-    theme: &'a Theme,
     p: &'a Palette,
 ) -> Node<'a, RightSidebarHit> {
-    let mut row = hstack().w_full();
-    for (i, (value, label_text)) in metrics.iter().enumerate() {
-        if i > 0 {
-            row = row.child(vdivider(theme.divider));
-        }
+    let mut row = hstack().w_full().gap(8.0);
+    for (value, label_text) in metrics {
         row = row.child(
             vstack()
                 .flex_1()
                 .min_w(0.0)
-                .py(pad_y)
-                .px(4.0)
                 .gap(2.0)
-                .items_center()
                 .child(
                     text(value.clone())
                         .text_size(value_size)
-                        .color(theme.title_color())
+                        .color(p.text)
                         .faux(SEMIBOLD),
                 )
                 .child(

@@ -9,18 +9,17 @@ fn panel(app: &App) -> &crate::app::inspector::Panel {
 }
 
 fn tap(app: &mut App, a: A) {
-    let r = panel(app)
+    let r = app
         .hits
-        .iter()
-        .find(|(_, b)| *b == a)
+        .right_sidebar
+        .rect_of(&RightSidebarHit::History(a))
         .unwrap_or_else(|| {
             panic!(
                 "missing {a:?} among {:?} (error {:?})",
-                panel(app).hits,
+                app.hits.right_sidebar.entries().collect::<Vec<_>>(),
                 panel(app).error
             )
-        })
-        .0;
+        });
     press(app, r);
 }
 
@@ -161,10 +160,10 @@ fn inspector_groups_saves_filters_and_compares_two_versions() {
     open(&mut app, &path);
     assert!(!panel(&app).git);
     assert!(
-        !panel(&app)
-            .hits
-            .iter()
-            .any(|(_, a)| *a == A::Filter(Filter::Git))
+        app.hits
+            .right_sidebar
+            .rect_of(&RightSidebarHit::History(A::Filter(Filter::Git)))
+            .is_none()
     );
     let group = panel(&app)
         .rows
@@ -335,10 +334,10 @@ fn inspector_narrow_window_scroll_and_close_do_not_retarget_the_article() {
     paint(&mut app);
     assert!(panel(&app).scroll > 0.);
     assert!(
-        panel(&app)
-            .hits
-            .iter()
-            .filter(|(_, a)| matches!(a, A::Row(_)))
+        app.hits
+            .right_sidebar
+            .entries()
+            .filter(|(_, h)| matches!(h, RightSidebarHit::History(A::Row(_))))
             .all(|(r, _)| r.bottom() <= area.bottom())
     );
     shoot(&mut app, "history-narrow");

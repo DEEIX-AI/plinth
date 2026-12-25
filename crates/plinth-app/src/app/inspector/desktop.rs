@@ -40,7 +40,6 @@ pub(crate) struct Panel {
     pub open: bool,
     pub area: Rect,
     pub overlay: bool,
-    pub hits: Vec<(Rect, Action)>,
     pub scope: Scope,
     pub filter: Filter,
     pub query: String,
@@ -54,11 +53,11 @@ pub(crate) struct Panel {
     pub links: Vec<PathBuf>,
     pub counts: [Option<usize>; 2],
     pub scroll: f32,
-    pub max_scroll: f32,
+    pub list_area: Rect,
+    pub list_content_h: f32,
     pub git: bool,
     git_head: Option<String>,
     pub more: bool,
-    pub words: Option<usize>,
     pub error: Option<String>,
     pub preview: Option<DocumentId>,
     preview_source: Option<(DocumentId, PathBuf)>,
@@ -117,23 +116,9 @@ impl Panel {
     pub fn loading(&self) -> bool {
         self.job.is_some()
     }
-    pub fn hit(&self, x: f32, y: f32) -> Option<Action> {
-        self.hits
-            .iter()
-            .find(|(r, _)| r.contains(x, y))
-            .map(|(_, a)| *a)
-    }
-    pub fn wheel(&mut self, (x, y): (f32, f32), dy: f32) -> bool {
-        if !self.open || !self.area.contains(x, y) {
-            return false;
-        }
-        self.scroll = (self.scroll - dy).clamp(0., self.max_scroll);
-        true
-    }
 
     fn rebuild(&mut self) {
         self.rows.clear();
-        self.hits.clear();
         let q = self.query.trim().to_lowercase();
         match self.scope {
             Scope::File => {
@@ -214,9 +199,8 @@ impl App {
         } else {
             p.area = Rect::default();
             p.overlay = false;
-            if !active {
-                p.hits.clear();
-            }
+            p.list_area = Rect::default();
+            p.list_content_h = 0.0;
         }
     }
 
@@ -239,7 +223,8 @@ impl App {
             }
             panel.open = should_open;
             if !should_open {
-                panel.hits.clear();
+                panel.list_area = Rect::default();
+                panel.list_content_h = 0.0;
             }
         } else {
             *panel = Panel {
@@ -253,11 +238,6 @@ impl App {
         if should_open {
             self.sync_history_panel();
         }
-    }
-
-    /// 在右侧边栏收起或切换到非「历史」面板时清空旧的历史命中矩形。
-    pub(crate) fn clear_history_inspector_hits(&mut self) {
-        self.history.inspector.panel.hits.clear();
     }
 
     pub(in crate::app) fn refresh_inspector_links(&mut self) {
@@ -435,11 +415,8 @@ impl App {
 
     pub(crate) fn apply_inspector_frame(&mut self, out: InspectorFrame) {
         let p = &mut self.history.inspector.panel;
-        if let Some(words) = out.words {
-            p.words = Some(words);
-        }
-        p.hits = out.hits;
         p.scroll = out.scroll;
-        p.max_scroll = out.max_scroll;
+        p.list_area = out.list_area;
+        p.list_content_h = out.list_content_h;
     }
 }

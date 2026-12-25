@@ -83,6 +83,8 @@ pub enum RightSidebarHit {
     OutlineRow(usize),
     /// 点击大纲中的折叠/展开箭头（不跳转）。
     OutlineToggle(usize),
+    /// 历史检查器内的交互动作（统一走右侧边栏命中、悬停与提示管线）。
+    History(crate::app::inspector::Action),
 }
 
 /// 右侧边栏的界面状态：宽度、显隐动画、窄窗浮动 Sheet、当前面板与滚动位置。
@@ -320,6 +322,15 @@ impl App {
 
     /// 右侧边栏内容区的滚动视口（绘制、滚动与命中共用）。
     pub(crate) fn right_sidebar_viewport(&self) -> ScrollViewport {
+        if self.right_sidebar_history_active() {
+            let p = &self.history.inspector.panel;
+            return self.scroll_viewport(
+                ScrollTarget::RightSidebar,
+                p.list_area,
+                p.list_content_h,
+                p.scroll,
+            );
+        }
         self.scroll_viewport(
             ScrollTarget::RightSidebar,
             self.layout.right_sidebar_body,
@@ -374,6 +385,7 @@ impl App {
             }
             RightSidebarHit::OutlineRow(i) => self.jump_to_right_outline(i),
             RightSidebarHit::OutlineToggle(i) => self.toggle_right_outline_heading(i),
+            RightSidebarHit::History(action) => self.press_history(action),
         }
     }
 }
