@@ -149,6 +149,8 @@ workspace-start-open-folder = 打开…
 workspace-start-empty = 暂无最近项目
 workspace-start-version = 版本 { $version }
 workspace-start-section-recent = 最近
+workspace-start-recent-more = 展开更多
+workspace-start-recent-less = 收起
 
 ## 全局搜索
 

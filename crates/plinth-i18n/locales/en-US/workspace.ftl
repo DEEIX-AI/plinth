@@ -155,6 +155,8 @@ workspace-start-open-folder = Open…
 workspace-start-empty = No recent items
 workspace-start-version = Version { $version }
 workspace-start-section-recent = Recent
+workspace-start-recent-more = Show more
+workspace-start-recent-less = Show less
 
 ## Global search
 

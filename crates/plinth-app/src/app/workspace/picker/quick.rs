@@ -247,9 +247,13 @@ impl App {
     fn quick_recent_files(&self, text: &str) -> Vec<QuickRow> {
         let p = &self.overlays.picker;
         let mut query = QuickQuery::new(text);
-        self.history
-            .files
-            .iter()
+        let paths: Vec<&Path> = if self.config.remember_recent_files != Some(false) {
+            self.recent_file_paths().collect()
+        } else {
+            self.history.files.iter().map(PathBuf::as_path).collect()
+        };
+        paths
+            .into_iter()
             .filter_map(|path| {
                 let i = p.index.position_of(path)?;
                 if !p.accepts_file(i) {
