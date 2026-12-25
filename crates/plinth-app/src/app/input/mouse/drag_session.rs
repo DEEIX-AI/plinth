@@ -98,10 +98,13 @@ impl App {
         if domain != ActiveDragKind::TerminalTab && self.terminal.strip.dragging() {
             self.terminal.strip.cancel_drag();
         }
-        if domain != ActiveDragKind::Pointer && self.pointer.drag != Drag::None {
-            let _ = self.cancel_block_drag();
-            let _ = self.cancel_table_drag();
-            self.pointer.drag = Drag::None;
+        if domain != ActiveDragKind::Pointer {
+            if self.pointer.drag != Drag::None {
+                let _ = self.cancel_block_drag();
+                let _ = self.cancel_table_drag();
+                self.pointer.drag = Drag::None;
+            }
+            self.preview.markdown.live_drag = None;
         }
         if domain != ActiveDragKind::ExternalDrop && self.panels.drop_plan.is_some() {
             self.end_file_hover();
@@ -137,13 +140,14 @@ impl App {
         false
     }
 
-    /// 失焦或窗口切换时统一清除所有拖拽域状态及远端标签落点预览。
+    /// 失焦或窗口切换时统一清除所有本地拖拽域状态及本窗口发出的远端标签悬停提示。
     pub(in crate::app) fn drop_all_drags(&mut self) {
         self.cancel_tree_drag();
         self.cancel_tab_drag();
         self.terminal.strip.cancel_drag();
         self.cancel_block_drag();
         self.cancel_table_drag();
+        self.preview.markdown.live_drag = None;
         self.pointer.drag = Drag::None;
         self.pointer.close_pressed = None;
         self.pointer.control_pressed = None;

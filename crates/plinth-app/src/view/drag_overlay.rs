@@ -272,7 +272,7 @@ fn draw_cursor_hint(app: &App, frame: &mut Frame<'_>, hint: DropAction, alpha: f
         return;
     }
     let p = &app.palette;
-    let count = app.panels.file_hover_paths.len();
+    let count = dragged_count(app);
     let label: Cow<'_, str> = if count > 1 {
         Cow::Owned(format!(
             "{base} · {}",

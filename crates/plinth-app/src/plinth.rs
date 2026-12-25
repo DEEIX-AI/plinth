@@ -1010,8 +1010,8 @@ impl Plinth {
                         active,
                         copy,
                     } => {
-                        self.clear_remote_tab_hover(from);
                         self.transfer_tabs_between_windows(from, to, &docs, active, copy);
+                        self.clear_remote_tab_hover(from);
                     }
                     Request::TabDragHover {
                         from,
@@ -1631,8 +1631,10 @@ impl Plinth {
         };
         for slot in &mut self.windows {
             if slot.key == to {
-                if let Some(pos) = local {
-                    slot.app.set_remote_tab_drop_hover(from, pos, count, copy);
+                if let Some((lx, ly)) = local {
+                    let zoom = slot.app.zoom().max(0.01);
+                    slot.app
+                        .set_remote_tab_drop_hover(from, (lx / zoom, ly / zoom), count, copy);
                 }
             } else {
                 slot.app.clear_remote_tab_drop_hover(from);

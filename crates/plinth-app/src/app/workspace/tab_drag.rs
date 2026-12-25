@@ -327,11 +327,12 @@ impl App {
     }
 
     fn finish_tab_drag(&mut self, drop_allowed: bool) {
-        self.clear_sent_remote_tab_hover();
         let Some(drag) = self.tabs.drag.take() else {
+            self.clear_sent_remote_tab_hover();
             return;
         };
         if !drag.moving {
+            self.clear_sent_remote_tab_hover();
             if drag.grouped {
                 self.tabs.marked.clear();
                 self.tabs.anchor = Some(drag.id);
@@ -344,6 +345,7 @@ impl App {
             let docs = self.dragged_block(drag);
             let copy = self.pointer.modifiers.alt_key();
             self.panes.drop = None;
+            let mut transferred_remote = false;
             if drop_allowed {
                 let (x, y) = self.pointer.mouse;
                 if docs.len() == 1
@@ -363,6 +365,8 @@ impl App {
                     if let Some(pos) = screen
                         && let Some((to, _)) = self.link.shared.window_at_screen(pos, from)
                     {
+                        transferred_remote = true;
+                        self.tabs.remote_hover_target = None;
                         self.link
                             .shared
                             .request(crate::plinth::Request::TransferTabsToWindow {
@@ -399,9 +403,13 @@ impl App {
                     }
                 }
             }
+            if !transferred_remote {
+                self.clear_sent_remote_tab_hover();
+            }
             self.request_redraw();
             return;
         }
+        self.clear_sent_remote_tab_hover();
         if let Some(index) = self.tab_index(drag.id) {
             let left = self.dragged_tab_left(index, drag.grab);
             let from = left - self.tab_slot(index);

@@ -474,13 +474,16 @@ unsafe fn drag_payload(sender: *mut AnyObject, include_image_bytes: bool) -> Opt
     };
     // SAFETY: 上方已确认 `pb` 非空且指向主线程存活的 `NSPasteboard`。
     if unsafe { super::pasteboard::has_image_on(pb) } {
-        let bytes = if include_image_bytes {
-            // SAFETY: 上方已确认 `pb` 为主线程存活的 `NSPasteboard`。
-            unsafe { super::pasteboard::png_on(pb)? }
-        } else {
-            Vec::new()
-        };
-        return Some(DragPayload::ImagePng { bytes, name: None });
+        if !include_image_bytes {
+            return Some(DragPayload::ImagePng {
+                bytes: Vec::new(),
+                name: None,
+            });
+        }
+        // SAFETY: 上方已确认 `pb` 为主线程存活的 `NSPasteboard`。
+        if let Some(bytes) = unsafe { super::pasteboard::png_on(pb) }.filter(|b| !b.is_empty()) {
+            return Some(DragPayload::ImagePng { bytes, name: None });
+        }
     }
     // SAFETY: 上方已确认 `pb` 为主线程存活的 `NSPasteboard`。
     if let Some(url) = unsafe { pasteboard_string(pb, "public.url") }

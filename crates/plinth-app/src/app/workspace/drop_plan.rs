@@ -372,7 +372,7 @@ fn resolve_rich_payload(
     };
     let in_pane = matches!(
         region,
-        DropRegion::PaneBody { .. } | DropRegion::PaneHeader { .. } | DropRegion::PaneEdge { .. }
+        DropRegion::PaneBody { .. } | DropRegion::PaneEdge { .. }
     );
     match ctx.payload_kind {
         PayloadKind::Files => forbidden,
@@ -847,5 +847,24 @@ mod tests {
         );
         assert_eq!(url_term.primary, DropAction::TerminalPath);
         assert_eq!(url_term.os_effect, DragEffect::Copy);
+
+        for kind in [PayloadKind::Text, PayloadKind::ImageBytes, PayloadKind::Url] {
+            let header = resolve_drop(
+                DropOrigin::External,
+                DropRegion::PaneHeader {
+                    pane: pane(),
+                    tab_slot: None,
+                },
+                DropContext {
+                    payload_kind: kind,
+                    can_insert_markdown: true,
+                    can_insert_text: true,
+                    ..Default::default()
+                },
+                None,
+                Some(pane()),
+            );
+            assert_eq!(header.primary, DropAction::Forbidden);
+        }
     }
 }

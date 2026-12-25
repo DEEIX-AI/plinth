@@ -146,6 +146,15 @@ impl Drop for DragTarget {
     }
 }
 
+/// RAII 守卫：确保 `SHDoDragDrop` 提前返回或 panic 时也清理 `ACTIVE_OUTBOUND_HWND`。
+struct OutboundGuard;
+
+impl Drop for OutboundGuard {
+    fn drop(&mut self) {
+        ACTIVE_OUTBOUND_HWND.with(|slot| slot.set(None));
+    }
+}
+
 /// 把 `paths` 中的各项交给系统的拖放；支持拖往其他程序，也支持拖回自身或跨 Plinth 窗口。
 pub fn drag_files(window: &Window, paths: &[PathBuf]) -> bool {
     let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|h| h.as_raw()) else {
@@ -157,11 +166,11 @@ pub fn drag_files(window: &Window, paths: &[PathBuf]) -> bool {
     };
     let source: IDropSource = Source.into();
     ACTIVE_OUTBOUND_HWND.with(|slot| slot.set(Some(hwnd.0 as isize)));
+    let _outbound = OutboundGuard;
     // SAFETY: `hwnd` 属于仍然存活的 `window`，`data` 和 `source` 在调用期间有效。winit 在创建
     // 窗口时已为本线程初始化 OLE；拖放期间到达的窗口事件由 winit 缓存，返回后再派发。
     let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
     let _ = unsafe { SHDoDragDrop(Some(hwnd), &data, &source, allowed) };
-    ACTIVE_OUTBOUND_HWND.with(|slot| slot.set(None));
     true
 }
 
@@ -269,6 +278,31 @@ impl DropTargetCom {
     }
 }
 
+/// 按 OLE 契约将目标期望掩码与源允许掩码求交，并收敛为单一 `DROPEFFECT` 位。
+fn pick_single_effect(desired: u32, allowed: DROPEFFECT) -> DROPEFFECT {
+    if desired == 0 || allowed.0 == 0 {
+        return DROPEFFECT_NONE;
+    }
+    let masked = desired & allowed.0;
+    if desired == DROPEFFECT_MOVE.0 && (masked & DROPEFFECT_MOVE.0) != 0 {
+        DROPEFFECT_MOVE
+    } else if (masked & DROPEFFECT_COPY.0) != 0 {
+        DROPEFFECT_COPY
+    } else if (masked & DROPEFFECT_LINK.0) != 0 {
+        DROPEFFECT_LINK
+    } else if (masked & DROPEFFECT_MOVE.0) != 0 {
+        DROPEFFECT_MOVE
+    } else if (allowed.0 & DROPEFFECT_COPY.0) != 0 {
+        DROPEFFECT_COPY
+    } else if (allowed.0 & DROPEFFECT_LINK.0) != 0 {
+        DROPEFFECT_LINK
+    } else if (allowed.0 & DROPEFFECT_MOVE.0) != 0 {
+        DROPEFFECT_MOVE
+    } else {
+        DROPEFFECT_NONE
+    }
+}
+
 impl IDropTarget_Impl for DropTargetCom_Impl {
     fn DragEnter(
         &self,
@@ -277,6 +311,12 @@ impl IDropTarget_Impl for DropTargetCom_Impl {
         pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> WinResult<()> {
+        let allowed = if pdweffect.is_null() {
+            DROPEFFECT_NONE
+        } else {
+            // SAFETY: OLE 契约保证非空 `pdweffect` 可读且携带源允许的效果掩码。
+            unsafe { *pdweffect }
+        };
         let set_effect = |effect: DROPEFFECT| {
             if !pdweffect.is_null() {
                 // SAFETY: OLE 契约保证非空 `pdweffect` 可写。
@@ -312,7 +352,10 @@ impl IDropTarget_Impl for DropTargetCom_Impl {
             payload,
             from_own_window,
         });
-        set_effect(self.current_effect(grfkeystate));
+        set_effect(pick_single_effect(
+            self.current_effect(grfkeystate).0,
+            allowed,
+        ));
         Ok(())
     }
 
@@ -322,6 +365,12 @@ impl IDropTarget_Impl for DropTargetCom_Impl {
         pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> WinResult<()> {
+        let allowed = if pdweffect.is_null() {
+            DROPEFFECT_NONE
+        } else {
+            // SAFETY: OLE 契约保证非空 `pdweffect` 可读且携带源允许的效果掩码。
+            unsafe { *pdweffect }
+        };
         let set_effect = |effect: DROPEFFECT| {
             if !pdweffect.is_null() {
                 // SAFETY: OLE 契约保证非空 `pdweffect` 可写。
@@ -338,7 +387,10 @@ impl IDropTarget_Impl for DropTargetCom_Impl {
             pos,
             from_own_window,
         });
-        set_effect(self.current_effect(grfkeystate));
+        set_effect(pick_single_effect(
+            self.current_effect(grfkeystate).0,
+            allowed,
+        ));
         Ok(())
     }
 
@@ -354,13 +406,19 @@ impl IDropTarget_Impl for DropTargetCom_Impl {
         pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> WinResult<()> {
+        let allowed = if pdweffect.is_null() {
+            DROPEFFECT_NONE
+        } else {
+            // SAFETY: OLE 契约保证非空 `pdweffect` 可读且携带源允许的效果掩码。
+            unsafe { *pdweffect }
+        };
         let set_effect = |effect: DROPEFFECT| {
             if !pdweffect.is_null() {
                 // SAFETY: OLE 契约保证非空 `pdweffect` 可写。
                 unsafe { *pdweffect = effect };
             }
         };
-        let effect = self.current_effect(grfkeystate);
+        let effect = pick_single_effect(self.current_effect(grfkeystate).0, allowed);
         if self.blocked.load(Ordering::Relaxed) || effect == DROPEFFECT_NONE {
             set_effect(DROPEFFECT_NONE);
             return Ok(());
@@ -397,13 +455,14 @@ fn format_hglobal(cf: u16) -> FORMATETC {
 
 fn read_hglobal_bytes(data: &IDataObject, cf: u16, copy_bytes: bool) -> Option<Vec<u8>> {
     let format = format_hglobal(cf);
+    if !copy_bytes {
+        // SAFETY: `QueryGetData` 只探测剪贴板格式可用性，不分配或拷贝任何 `STGMEDIUM` 数据。
+        return unsafe { data.QueryGetData(&format) }.is_ok().then(Vec::new);
+    }
     // SAFETY: `IDataObject::GetData` 契约要求 `format` 有效；返回的 `STGMEDIUM` 由 `StgGuard` 释放。
     let guard = StgGuard(unsafe { data.GetData(&format) }.ok()?);
     if (guard.0.tymed & (TYMED_HGLOBAL.0 as u32)) == 0 {
         return None;
-    }
-    if !copy_bytes {
-        return Some(Vec::new());
     }
     // SAFETY: 上方已确认 `tymed` 包含 `TYMED_HGLOBAL`。
     let hglobal = unsafe { guard.0.u.hGlobal };

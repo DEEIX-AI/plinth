@@ -747,8 +747,6 @@ impl App {
                         ws.select(None);
                     }
                     self.start_new_entry(false);
-                } else {
-                    self.return_to_new_tab();
                 }
             } else if let Some(ws) = &mut self.editor.workspace {
                 ws.select(None);

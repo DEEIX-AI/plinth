@@ -691,15 +691,14 @@ impl App {
                 let _ = self.run_action(crate::keymap::Action::Settings);
             }
             SidebarTarget::Background => {
-                if !self.command_held() && !self.pointer.modifiers.shift_key() {
-                    if self.window.standalone_doc {
-                        if let Some(ws) = self.sidebar_tree_mut() {
-                            ws.select(None);
-                        }
-                        self.request_redraw();
-                    } else {
-                        self.return_to_new_tab();
+                if !self.command_held()
+                    && !self.pointer.modifiers.shift_key()
+                    && self.window.standalone_doc
+                {
+                    if let Some(ws) = self.sidebar_tree_mut() {
+                        ws.select(None);
                     }
+                    self.request_redraw();
                 }
             }
             SidebarTarget::FlatRow(index) => {
