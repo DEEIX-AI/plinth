@@ -392,9 +392,8 @@ impl ApplicationHandler<UserEvent> for App {
                 self.set_occluded(occluded);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                if self.pointer.modifiers.alt_key() != modifiers.state().alt_key()
-                    && self.markdown_layout_guides()
-                {
+                let alt_changed = self.pointer.modifiers.alt_key() != modifiers.state().alt_key();
+                if alt_changed && self.markdown_layout_guides() {
                     self.request_redraw();
                 }
                 self.pointer.modifiers = modifiers.state();
@@ -403,6 +402,9 @@ impl ApplicationHandler<UserEvent> for App {
                     modifiers.lalt_state() == pressed,
                     modifiers.ralt_state() == pressed,
                 );
+                if alt_changed {
+                    self.sync_block_drag_modifiers();
+                }
                 if self.terminal.open {
                     self.update_terminal_link();
                 }

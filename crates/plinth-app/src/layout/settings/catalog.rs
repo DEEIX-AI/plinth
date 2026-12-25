@@ -671,6 +671,10 @@ pub enum Setting {
     CollapseTallBlocks,
     /// Markdown 页：支持 Typora 风格 `⌘1–⌘6` 快速切换标题层级。
     HeadingShortcutsTypora,
+    /// Markdown 页：启用可折叠 Markdown 标题（H1–H6 嵌套折叠并记住每篇文档的折叠状态）。
+    MarkdownCollapsibleHeadings,
+    /// Markdown 页：拖动标题手柄时默认移动完整章节（按住 Option / Alt 可临时切换）。
+    MarkdownDragHeadingSection,
     /// 文件与工作区页：侧栏文件树行高密度（紧凑 / 舒适）。
     SidebarDensity,
     /// 文件与工作区页：删除文件或目录前先弹出二次确认。

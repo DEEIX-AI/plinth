@@ -157,6 +157,7 @@ impl App {
 
         if self.pointer.drag == Drag::None {
             self.update_outline_hover(x, y);
+            self.update_heading_fold_hover(x, y);
             self.update_block_hover(x, y);
             self.update_seamless_link_hover(x, y);
         }

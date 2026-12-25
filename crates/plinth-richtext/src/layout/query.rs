@@ -69,7 +69,22 @@ pub(super) fn hit_content(
 ) -> Option<Hit> {
     let mut best: Option<((f32, f32), Hit)> = None;
     let i = tops.partition_point(|&t| t <= y).saturating_sub(1);
-    let visible = i.saturating_sub(1)..(i + 2).min(blocks.len());
+    let mut lo = i;
+    while lo > 0 {
+        lo -= 1;
+        if !blocks[lo].1.items().is_empty() {
+            break;
+        }
+    }
+    let mut hi = (i + 1).min(blocks.len());
+    while hi < blocks.len() {
+        let non_empty = !blocks[hi].1.items().is_empty();
+        hi += 1;
+        if non_empty {
+            break;
+        }
+    }
+    let visible = lo..hi;
     let table = table_cell(blocks, tops, visible.clone(), x, y, shift);
     let mut inside: Option<((f32, f32), Hit)> = None;
     let mut row_bands: Vec<(f32, f32, f32)> = Vec::new();

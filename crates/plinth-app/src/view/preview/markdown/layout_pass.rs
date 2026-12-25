@@ -56,6 +56,34 @@ fn compute_near(
     }
 }
 
+struct LayoutContext<'a> {
+    colors: plinth_typeset::Colors,
+    style: &'a plinth_theme::TypesetStyle,
+    preedit: &'a str,
+    base_embeds_rev: u64,
+    hidden_blocks_rev: u64,
+}
+
+impl<'a> LayoutContext<'a> {
+    fn args<T: plinth_typeset::BaseEmbedResolver + 'a>(
+        &self,
+        properties: Option<plinth_preview::markdown::Block>,
+        base_embeds: Option<&'a T>,
+        hidden_blocks: &'a [bool],
+    ) -> LayoutInputArgs<'a> {
+        LayoutInputArgs {
+            colors: self.colors,
+            style: self.style,
+            preedit: self.preedit,
+            properties,
+            base_embeds: base_embeds.map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
+            base_embeds_rev: self.base_embeds_rev,
+            hidden_blocks,
+            hidden_blocks_rev: self.hidden_blocks_rev,
+        }
+    }
+}
+
 struct LayoutInputArgs<'a> {
     colors: plinth_typeset::Colors,
     style: &'a plinth_theme::TypesetStyle,
@@ -63,6 +91,8 @@ struct LayoutInputArgs<'a> {
     properties: Option<plinth_preview::markdown::Block>,
     base_embeds: Option<&'a dyn plinth_typeset::BaseEmbedResolver>,
     base_embeds_rev: u64,
+    hidden_blocks: &'a [bool],
+    hidden_blocks_rev: u64,
 }
 
 fn with_layout_input<R>(
@@ -77,6 +107,8 @@ fn with_layout_input<R>(
         properties,
         base_embeds,
         base_embeds_rev,
+        hidden_blocks,
+        hidden_blocks_rev,
     } = args;
     let p = app.palette.clone();
     let doc_path = app.editor.active().and_then(|d| d.path.clone());
@@ -122,6 +154,8 @@ fn with_layout_input<R>(
         base_embeds,
         base_embeds_rev,
         source_drawer,
+        hidden_blocks,
+        hidden_blocks_rev,
     };
     f(input)
 }
@@ -183,6 +217,7 @@ pub(super) fn resolve_layout(
     // 很长的文档只保留这个范围内的块的排版结果：视口前后各两屏，以及光标、选区所在的块前后。
     let near = compute_near(app, area, pad, live.as_ref(), block_selected);
     let table_widths_rev = app.preview.markdown.table_widths_rev;
+    let hidden_blocks_rev = app.preview.markdown.folded_headings_rev;
     let widgets_hash = app
         .preview
         .markdown
@@ -195,6 +230,7 @@ pub(super) fn resolve_layout(
         live_key: live_key.as_ref(),
         widgets_hash,
         table_widths_rev,
+        hidden_blocks_rev,
     };
     let mut laid = time_layout(|| match app.preview.markdown.session.layout.take() {
         Some(laid)
@@ -221,16 +257,14 @@ pub(super) fn resolve_layout(
             }
             let wanted_images = with_layout_input(
                 app,
-                LayoutInputArgs {
+                LayoutContext {
                     colors,
                     style: &style,
                     preedit: &preedit,
-                    properties,
-                    base_embeds: base_resolver
-                        .as_ref()
-                        .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
                     base_embeds_rev,
-                },
+                    hidden_blocks_rev,
+                }
+                .args(properties, base_resolver.as_ref(), &[]),
                 |input| laid.refresh_near(input, frame, parsed, live.as_ref(), near),
             );
             request_wanted_images(app, wanted_images);
@@ -281,6 +315,14 @@ pub(super) fn resolve_layout(
             // 单块常规实时输入快路径：条件、挂件与块数未变且无需过渡动画时，就地重排改动的块。
             let properties = markdown_properties_panel(app, parsed, hide_front_matter);
             let preedit = app.preedit_at(Focus::Editor).to_owned();
+            let hidden_blocks = app.active_hidden_blocks(parsed);
+            let ctx = LayoutContext {
+                colors,
+                style: &style,
+                preedit: &preedit,
+                base_embeds_rev,
+                hidden_blocks_rev,
+            };
             let mut old = old;
             let patch_eligible = before.is_none()
                 && !slide
@@ -300,16 +342,7 @@ pub(super) fn resolve_layout(
                 let mut candidate = old.take().unwrap();
                 let result = with_layout_input(
                     app,
-                    LayoutInputArgs {
-                        colors,
-                        style: &style,
-                        preedit: &preedit,
-                        properties: None,
-                        base_embeds: base_resolver
-                            .as_ref()
-                            .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
-                        base_embeds_rev,
-                    },
+                    ctx.args(None, base_resolver.as_ref(), &hidden_blocks),
                     |input| {
                         candidate.patch_edited(
                             input,
@@ -363,16 +396,7 @@ pub(super) fn resolve_layout(
                     let fresh = reuse.take().unwrap_or_default();
                     let (laid, wanted_images) = with_layout_input(
                         app,
-                        LayoutInputArgs {
-                            colors,
-                            style: &style,
-                            preedit: &preedit,
-                            properties: properties.clone(),
-                            base_embeds: base_resolver
-                                .as_ref()
-                                .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
-                            base_embeds_rev,
-                        },
+                        ctx.args(properties.clone(), base_resolver.as_ref(), &hidden_blocks),
                         |input| {
                             Laid::build(
                                 input,
@@ -533,6 +557,7 @@ struct FrameMatch<'a> {
     live_key: Option<&'a plinth_richtext::LayoutLiveKey>,
     widgets_hash: u64,
     table_widths_rev: u64,
+    hidden_blocks_rev: u64,
 }
 
 fn laid_matches_frame(laid: &Laid, m: FrameMatch<'_>, near: &Near, area_h: f32) -> bool {
@@ -542,6 +567,7 @@ fn laid_matches_frame(laid: &Laid, m: FrameMatch<'_>, near: &Near, area_h: f32) 
         m.live_key,
         m.widgets_hash,
         m.table_widths_rev,
+        m.hidden_blocks_rev,
         near,
         area_h,
     )
@@ -554,6 +580,7 @@ fn laid_can_resume(laid: &Laid, m: FrameMatch<'_>) -> bool {
         m.live_key,
         m.widgets_hash,
         m.table_widths_rev,
+        m.hidden_blocks_rev,
     )
 }
 

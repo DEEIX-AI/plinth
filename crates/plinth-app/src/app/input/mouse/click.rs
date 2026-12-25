@@ -436,6 +436,9 @@ impl App {
                     });
                 }
             }
+            Target::HeadingFold(idx) => {
+                self.toggle_heading_fold_hit(idx);
+            }
             Target::BlockHandle(idx) => {
                 self.start_block_handle_press(idx, (x, y));
             }

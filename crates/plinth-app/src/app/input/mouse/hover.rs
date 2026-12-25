@@ -85,6 +85,7 @@ pub enum MarkdownHover {
     SourceButton(crate::app::hits::SourceButtonKind),
     Image,
     TableColResize(usize, usize),
+    HeadingFold(usize),
     BlockHandle,
 }
 

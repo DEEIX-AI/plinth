@@ -220,6 +220,8 @@ impl Setting {
             Setting::NewDocDefaultH1 => t!("settings-new-doc-default-h1"),
             Setting::CollapseTallBlocks => t!("settings-collapse-tall-blocks"),
             Setting::HeadingShortcutsTypora => t!("settings-heading-shortcuts-typora"),
+            Setting::MarkdownCollapsibleHeadings => t!("settings-markdown-collapsible-headings"),
+            Setting::MarkdownDragHeadingSection => t!("settings-markdown-drag-heading-section"),
             Setting::SidebarDensity => t!("settings-sidebar-density"),
             Setting::ConfirmDelete => t!("settings-confirm-delete"),
             Setting::TrashDestination => t!("settings-trash-destination"),
@@ -474,6 +476,12 @@ impl Setting {
                 Some(t!("settings-heading-shortcuts-typora-desc-macos"))
             }
             Setting::HeadingShortcutsTypora => Some(t!("settings-heading-shortcuts-typora-desc")),
+            Setting::MarkdownCollapsibleHeadings => {
+                Some(t!("settings-markdown-collapsible-headings-desc"))
+            }
+            Setting::MarkdownDragHeadingSection => {
+                Some(t!("settings-markdown-drag-heading-section-desc"))
+            }
             Setting::SidebarDensity => Some(t!("settings-sidebar-density-desc")),
             Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
                 Some(t!("settings-theme-rhythm-desc"))
@@ -645,6 +653,8 @@ impl Setting {
             | Setting::NewDocDefaultH1
             | Setting::CollapseTallBlocks
             | Setting::HeadingShortcutsTypora
+            | Setting::MarkdownCollapsibleHeadings
+            | Setting::MarkdownDragHeadingSection
             | Setting::MarkdownTypewriter
             | Setting::MarkdownTypewriterSyncFocus
             | Setting::AutoSpaceCjk

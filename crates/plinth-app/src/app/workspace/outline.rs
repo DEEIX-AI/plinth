@@ -197,6 +197,11 @@ impl App {
                     area_x + 32.0
                 }
             }
+            OutlineDisplay::EdgeOnly | OutlineDisplay::Popover
+                if self.layout.outline_rail.w > 0.0 =>
+            {
+                self.layout.outline_rail.right() + 2.0
+            }
             OutlineDisplay::Ticks
             | OutlineDisplay::Popover
             | OutlineDisplay::EdgeOnly

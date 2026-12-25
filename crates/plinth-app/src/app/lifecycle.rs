@@ -141,6 +141,7 @@ pub(in crate::app) struct MarkdownScrollSnapshot {
     pub(in crate::app) font_rev: u64,
     pub(in crate::app) images_paint_rev: u64,
     pub(in crate::app) table_widths_rev: u64,
+    pub(in crate::app) folded_headings_rev: u64,
     pub(in crate::app) decorations_rev: u64,
     pub(in crate::app) layout_flags_hash: u64,
     pub(in crate::app) hscroll_hash: u64,

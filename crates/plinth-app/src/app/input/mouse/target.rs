@@ -427,6 +427,10 @@ impl App {
                 .at(x, y)
                 .map_or(Target::Blocked, |&to| Target::PdfThumb(to));
         }
+        // 表格或行内链接之外的可折叠标题按钮。
+        if let Some(fold) = self.heading_fold_at(x, y) {
+            return Target::HeadingFold(fold);
+        }
         // 表格或行内链接之外的块级左侧手柄。
         if let Some(handle) = self.block_handle_at(x, y) {
             return Target::BlockHandle(handle);
@@ -720,6 +724,8 @@ pub(super) enum Target {
     TableColResize(usize, usize),
     /// Markdown 预览中的图片主体。
     MarkdownImage(crate::app::preview::markdown::resize::ImageAt),
+    /// 可折叠标题旁的展开/收起按钮或收起态 `⋯` 徽章，参数为 `heading_fold_hits` 下标。
+    HeadingFold(usize),
     /// 可编辑的预览中左侧块级手柄，参数为本帧 `blocks.hits` 下标。
     BlockHandle(usize),
     /// 标签，参数为标签下标与是否位于关闭按钮上。
