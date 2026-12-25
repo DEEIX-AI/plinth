@@ -468,35 +468,86 @@ fn command_slash_toggles_markdown_source_and_still_comments_code() {
 
 #[test]
 fn each_kind_of_file_keeps_its_own_preview_mode() {
-    use plinth_editor::PreviewMode;
+    use plinth_editor::{PreviewKind, PreviewMode};
 
     let dir = sample_folder("preview-mode-per-kind");
-    let (a, b, table) = (dir.join("a.md"), dir.join("b.md"), dir.join("t.csv"));
+    let a = dir.join("a.md");
+    let b = dir.join("b.md");
+    let csv = dir.join("t.csv");
+    let tsv = dir.join("t.tsv");
+    let json = dir.join("data.json");
+    let svg = dir.join("icon.svg");
+    let html = dir.join("page.html");
     std::fs::write(&a, "# 标题\n").unwrap();
     std::fs::write(&b, "# 标题\n").unwrap();
-    std::fs::write(&table, "a,b\n1,2\n").unwrap();
+    std::fs::write(&csv, "a,b\n1,2\n").unwrap();
+    std::fs::write(&tsv, "a\tb\n1\t2\n").unwrap();
+    std::fs::write(&json, "{}\n").unwrap();
+    std::fs::write(&svg, LOGO).unwrap();
+    std::fs::write(&html, "<p>hello</p>\n").unwrap();
+
     let mut app = blank_app(false);
     App::apply_preview_state(&mut app.editor, &app.state);
-    app.open_path(&a);
-    paint(&mut app);
-    let mode = |app: &App| app.editor.active().unwrap().preview_mode();
-    assert_eq!(mode(&app), PreviewMode::Preview);
+    assert_eq!(
+        PreviewKind::ALL.map(|kind| app.editor.preview_default(kind)),
+        [PreviewMode::Preview; PreviewKind::ALL.len()]
+    );
 
-    // 表格可继续切换；不会影响 Markdown 的固定视图。
-    app.open_path(&table);
+    let mode = |app: &App| app.editor.active().unwrap().preview_mode();
+    for path in [&a, &csv, &tsv, &json, &svg, &html] {
+        app.open_path(path);
+        paint(&mut app);
+        assert_eq!(mode(&app), PreviewMode::Preview, "{}", path.display());
+    }
+
+    // 各类文件可各自切换并持久化覆盖项；切回默认预览时清除记录，且不影响 Markdown。
+    app.open_path(&csv);
     paint(&mut app);
-    assert_eq!(mode(&app), PreviewMode::Source);
     app.choose_preview_mode(PreviewMode::Split);
     assert_eq!(mode(&app), PreviewMode::Split);
+    assert_eq!(
+        app.state.preview_modes.get("table").map(String::as_str),
+        Some("split")
+    );
+
+    app.open_path(&json);
+    paint(&mut app);
+    app.choose_preview_mode(PreviewMode::Source);
+    assert_eq!(mode(&app), PreviewMode::Source);
+    assert_eq!(
+        app.state.preview_modes.get("json").map(String::as_str),
+        Some("source")
+    );
+
+    app.open_path(&svg);
+    paint(&mut app);
+    app.choose_preview_mode(PreviewMode::Source);
+    assert_eq!(mode(&app), PreviewMode::Source);
+    assert_eq!(
+        app.state.preview_modes.get("svg").map(String::as_str),
+        Some("source")
+    );
+
+    app.open_path(&html);
+    paint(&mut app);
+    app.choose_preview_mode(PreviewMode::Source);
+    assert_eq!(
+        app.state.preview_modes.get("html").map(String::as_str),
+        Some("source")
+    );
+    app.choose_preview_mode(PreviewMode::Preview);
+    assert!(!app.state.preview_modes.contains_key("html"));
+
     app.open_path(&b);
     paint(&mut app);
     assert_eq!(mode(&app), PreviewMode::Preview);
 
-    // 新窗口按状态恢复各类的方式。
-    app.editor.reset_preview_defaults();
-    App::apply_preview_state(&mut app.editor, &app.state);
+    // 经过 JSON 序列化往返后，新窗口按状态恢复各类的方式并在重新打开文件时生效。
+    let reloaded = plinth_config::State::parse(&app.state.to_json());
+    let mut fresh = blank_app(false);
+    App::apply_preview_state(&mut fresh.editor, &reloaded);
     assert_eq!(
-        plinth_editor::PreviewKind::ALL.map(|kind| app.editor.preview_default(kind)),
+        PreviewKind::ALL.map(|kind| fresh.editor.preview_default(kind)),
         [
             PreviewMode::Source,
             PreviewMode::Preview,
@@ -504,9 +555,19 @@ fn each_kind_of_file_keeps_its_own_preview_mode() {
             PreviewMode::Source,
             PreviewMode::Preview,
             PreviewMode::Preview,
-            PreviewMode::Source,
+            PreviewMode::Preview,
         ]
     );
+    for (path, expected) in [
+        (&json, PreviewMode::Source),
+        (&csv, PreviewMode::Split),
+        (&svg, PreviewMode::Source),
+        (&html, PreviewMode::Preview),
+    ] {
+        fresh.open_path(path);
+        paint(&mut fresh);
+        assert_eq!(mode(&fresh), expected, "{}", path.display());
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
