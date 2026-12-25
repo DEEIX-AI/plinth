@@ -99,7 +99,12 @@ pub(crate) struct BlockScanner {
 
 impl BlockScanner {
     /// 实时输入与全文整理共用开闭围栏判定，返回当前行的保护类型（包含开、闭行）。
-    pub(crate) fn scan(&mut self, mut line: &str) -> Option<CursorContext> {
+    pub(crate) fn scan(&mut self, line: &str) -> Option<CursorContext> {
+        self.scan_with_list_open(line).0
+    }
+
+    /// 扫描单行并返回 `(保护上下文, 本行是否开启了列表项容器)`。
+    fn scan_with_list_open(&mut self, mut line: &str) -> (Option<CursorContext>, bool) {
         for i in 0..self.containers.len() {
             let Some(rest) = self.containers[i].continuation(line) else {
                 self.containers.truncate(i);
@@ -120,15 +125,21 @@ impl BlockScanner {
                     self.fence = None;
                 }
             }
-            return Some(if mark == b'$' {
-                CursorContext::DisplayMath
-            } else {
-                CursorContext::FencedCode
-            });
+            return (
+                Some(if mark == b'$' {
+                    CursorContext::DisplayMath
+                } else {
+                    CursorContext::FencedCode
+                }),
+                false,
+            );
         }
 
+        let mut opened_list = false;
         let body = loop {
-            let body = shallow_body(line)?;
+            let Some(body) = shallow_body(line) else {
+                return (None, opened_list);
+            };
             if let Some(rest) = Container::Quote.continuation(line) {
                 self.containers.push(Container::Quote);
                 line = rest;
@@ -136,31 +147,77 @@ impl BlockScanner {
                 plinth_markdown::list_syntax::parse_list_line_no_quote(line)
             {
                 self.containers.push(Container::List(parsed.content_col()));
+                opened_list = true;
                 line = &line[parsed.marker_end()..];
             } else {
                 break body;
             }
         };
-        let mark = *body.as_bytes().first()?;
+        let Some(&mark) = body.as_bytes().first() else {
+            return (None, opened_list);
+        };
         if mark == b'$' {
             let trimmed = body.trim_end();
             if trimmed == "$$" {
                 self.fence = Some((mark, 2));
-                return Some(CursorContext::DisplayMath);
+                return (Some(CursorContext::DisplayMath), opened_list);
             }
-            return (trimmed.len() > 4 && trimmed.starts_with("$$") && trimmed.ends_with("$$"))
+            let ctx = (trimmed.len() > 4 && trimmed.starts_with("$$") && trimmed.ends_with("$$"))
                 .then_some(CursorContext::DisplayMath);
+            return (ctx, opened_list);
         }
         if !matches!(mark, b'`' | b'~') {
-            return None;
+            return (None, opened_list);
         }
         let count = body.bytes().take_while(|&b| b == mark).count();
         if count < 3 || (mark == b'`' && body[count..].contains('`')) {
-            return None;
+            return (None, opened_list);
         }
         self.fence = Some((mark, count));
-        Some(CursorContext::FencedCode)
+        (Some(CursorContext::FencedCode), opened_list)
     }
+}
+
+/// 判断已排序行号切片 `lines` 中的每一行是否处于正文中的真实列表项行首
+/// （排除 YAML/TOML 属性头、围栏代码块、数学公式块及无外层列表的 4 空格缩进代码块）。
+///
+/// 仅流式扫描至 `lines` 的最后一行，避免拷贝整篇文档。
+pub fn prose_task_lines(rope: &Rope, lines: &[usize]) -> Vec<bool> {
+    let mut out = vec![false; lines.len()];
+    if lines.is_empty() {
+        return out;
+    }
+    let body_start = frontmatter_end_line(rope).map_or(0, |end| end + 1);
+    let mut target = 0usize;
+    while target < lines.len() && lines[target] < body_start {
+        target += 1;
+    }
+    if target >= lines.len() {
+        return out;
+    }
+    let max_line = lines[lines.len() - 1].min(rope.len_lines().saturating_sub(1));
+    if body_start > max_line {
+        return out;
+    }
+    let mut scanner = BlockScanner::default();
+    for (offset, row) in rope
+        .lines_at(body_start)
+        .take(max_line + 1 - body_start)
+        .enumerate()
+    {
+        let row_idx = body_start + offset;
+        let text = Cow::<str>::from(row);
+        let had_fence = scanner.fence.is_some();
+        let (_, opened_list) = scanner.scan_with_list_open(text.trim_end_matches(['\r', '\n']));
+        while target < lines.len() && lines[target] == row_idx {
+            out[target] = !had_fence && opened_list;
+            target += 1;
+        }
+        if target >= lines.len() {
+            break;
+        }
+    }
+    out
 }
 
 /// 若文档首行为 YAML 属性头 `---` 或 TOML 属性头 `+++` 且存在闭合分隔行，返回闭合行号。
@@ -677,5 +734,34 @@ mod tests {
                 "mismatch for sample: {s:?}"
             );
         }
+    }
+
+    #[test]
+    fn prose_task_lines_matches_list_container_context_without_full_string() {
+        let doc = concat!(
+            "---\n",              // 0: fm
+            "- [ ] fm\n",         // 1: fm
+            "---\n",              // 2: fm
+            "- [ ] top\n",        // 3: true
+            "> - [ ] quoted\n",   // 4: true
+            "- parent\n",         // 5: true (list)
+            "  - child\n",        // 6: true (list)
+            "    - [ ] deep\n",   // 7: true (3rd-level nested task)
+            "```\n",              // 8: fence open
+            "- [ ] in code\n",    // 9: false
+            "```\n",              // 10: fence close
+            "$$\n",               // 11: math open
+            "- [ ] in math\n",    // 12: false
+            "$$\n",               // 13: math close
+            "Paragraph\n",        // 14: prose
+            "\n",                 // 15: blank
+            "    - [ ] indent\n"  // 16: indented code -> false
+        );
+        let rope = Rope::from_str(doc);
+        let query = [1, 3, 4, 7, 9, 12, 16];
+        assert_eq!(
+            prose_task_lines(&rope, &query),
+            vec![false, true, true, true, false, false, false]
+        );
     }
 }

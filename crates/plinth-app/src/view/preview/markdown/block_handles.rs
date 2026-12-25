@@ -124,24 +124,11 @@ pub(super) fn item_unit_index(
 }
 
 fn item_source_offset(item: &Item) -> Option<usize> {
-    match item {
-        Item::Text {
-            span: Some(span), ..
-        } => span.source.map(|s| s as usize),
-        Item::Check { source, .. } => Some(*source as usize),
-        Item::Spot {
-            at: (_, source), ..
-        } => Some(*source as usize),
-        Item::Image {
-            at: Some((_, source)),
-            ..
-        } => Some(*source as usize),
-        _ => None,
-    }
+    item.source_offset()
 }
 
 fn item_local_center_y(item: &Item) -> Option<f32> {
-    match item {
+    match item.unwrapped() {
         Item::Text { baseline, size, .. } => Some(baseline - size * 0.36),
         Item::Fill { rect, .. }
         | Item::Corners { rect, .. }
@@ -179,6 +166,7 @@ fn item_local_center_y(item: &Item) -> Option<f32> {
             }
             min_y.is_finite().then_some((min_y + max_y) * 0.5)
         }
+        Item::Marker { inner, .. } => item_local_center_y(inner),
     }
 }
 
@@ -464,7 +452,7 @@ pub(super) fn prepare(
     let line_height = app.markdown_line_height();
     let body_metrics = frame.metrics(FontKind::Body, base);
     let fallback_offset = base * 0.7;
-    let list_indent = base * app.theme_variant().style.list_indent.unwrap_or(1.5);
+    let list_indent = plinth_typeset::base_list_indent(base, &app.theme_variant().style);
     let eff_gap = base
         * app
             .theme_variant()
@@ -765,7 +753,7 @@ fn compute_unit_box(
     let first_top_center = || -> f32 {
         items
             .iter()
-            .find_map(|item| match item {
+            .find_map(|item| match item.unwrapped() {
                 Item::Text { baseline, size, .. } => Some(block_top + baseline - size * 0.36),
                 Item::Check { rect, .. } => Some(block_top + rect.y + rect.h * 0.5),
                 _ => None,
@@ -801,7 +789,7 @@ fn compute_unit_box(
             if src >= rel_end {
                 break;
             }
-            let (top, bottom, center) = match item {
+            let (top, bottom, center) = match item.unwrapped() {
                 Item::Text {
                     baseline,
                     font,
@@ -820,7 +808,10 @@ fn compute_unit_box(
                     let c = block_top + baseline - size * 0.36;
                     (t, b, c)
                 }
-                Item::Check { rect, .. } => (
+                Item::Check { rect, .. }
+                | Item::Fill { rect, .. }
+                | Item::Path { rect, .. }
+                | Item::Polygon { rect, .. } => (
                     block_top + rect.y - 2.0,
                     block_top + rect.bottom() + 2.0,
                     block_top + rect.y + rect.h * 0.5,
@@ -1232,6 +1223,7 @@ fn draw_floating_drag_card(
                 let draw_top = content_y + rel_top;
                 let mut owned_items = Vec::new();
                 for item in block.items() {
+                    let item = item.unwrapped();
                     match item {
                         Item::Check { rect, checked, .. } => {
                             let r =
@@ -1314,6 +1306,7 @@ fn draw_floating_drag_card(
                     if !belongs {
                         continue;
                     }
+                    let item = item.unwrapped();
                     match item {
                         Item::Check { rect, checked, .. } => {
                             let r =

@@ -473,27 +473,51 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return;
         };
-        let lines: Vec<_> = std::iter::once(&doc.selection)
-            .chain(doc.extra_selections())
-            .map(|selection| {
-                let from = rope.char_to_line(selection.from());
-                let end = selection
-                    .to()
-                    .saturating_sub(usize::from(!selection.is_empty()));
-                from..=rope.char_to_line(end)
-            })
-            .collect();
-        let text = rope.to_string();
-        let changes: Vec<_> = plinth_preview::markdown::task_markers(&text)
-            .filter_map(|(byte, checked)| {
-                let line = rope.byte_to_line(byte);
-                if !lines.iter().any(|range| range.contains(&line)) {
+        let mut selected_lines = std::collections::BTreeSet::new();
+        let last_line = rope.len_lines().saturating_sub(1);
+        for selection in std::iter::once(&doc.selection).chain(doc.extra_selections()) {
+            let from = rope.char_to_line(selection.from()).min(last_line);
+            let end = selection
+                .to()
+                .saturating_sub(usize::from(!selection.is_empty()));
+            let to = rope.char_to_line(end).min(last_line);
+            for line in from..=to {
+                selected_lines.insert(line);
+            }
+        }
+        let mut candidates = Vec::new();
+        let mut candidate_lines = Vec::new();
+        for line in selected_lines {
+            let line_str = plinth_richtext::line_text(rope, line);
+            let Some(parsed) = plinth_preview::markdown::list_syntax::parse_list_line(&line_str)
+            else {
+                continue;
+            };
+            let Some(task) = parsed.task else {
+                continue;
+            };
+            candidates.push((line, parsed.marker_end(), task.checked));
+            candidate_lines.push(line);
+        }
+        if candidates.is_empty() {
+            return;
+        }
+        let allowed = plinth_richtext::context::prose_task_lines(rope, &candidate_lines);
+        let changes: Vec<_> = candidates
+            .into_iter()
+            .zip(allowed)
+            .filter_map(|((line, box_rel, checked), is_prose)| {
+                if !is_prose {
                     return None;
                 }
-                let mark = text.get(byte + 1..byte + 2)?;
-                matches!(mark, " " | "x" | "X").then(|| Change {
+                let byte = rope.line_to_byte(line) + box_rel;
+                if byte + 1 >= rope.len_bytes() {
+                    return None;
+                }
+                let b = rope.byte(byte + 1);
+                matches!(b, b' ' | b'x' | b'X').then(|| Change {
                     start: rope.byte_to_char(byte) + 1,
-                    removed: mark.to_owned(),
+                    removed: (b as char).to_string(),
                     inserted: if checked { " " } else { "x" }.to_owned(),
                 })
             })

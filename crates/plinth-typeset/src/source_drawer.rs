@@ -874,7 +874,7 @@ impl Cx<'_, '_> {
             // 只平移源码项，预览中的图形、图片和命中区从一开始就使用最终坐标。
             target.rect.y = preview_h + gap;
             for item in &mut out.items[bg_at..first_preview] {
-                item.shift_in_place(target.rect.y, 0, 0, false);
+                item.shift_in_place(target.rect.y, 0, 0);
             }
             first_baseline = first_baseline.map(|y| y + target.rect.y);
         }

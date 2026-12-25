@@ -135,7 +135,7 @@ fn cell_index(center: f32, bounds: &[f32]) -> usize {
 }
 
 fn item_local_center(item: &Item) -> Option<(f32, f32)> {
-    match item {
+    match item.unwrapped() {
         Item::Text {
             x,
             baseline,
@@ -161,6 +161,7 @@ fn item_local_center(item: &Item) -> Option<(f32, f32)> {
         Item::Path { rect, .. } | Item::Polygon { rect, .. } => {
             Some((rect.x + rect.w * 0.5, rect.y + rect.h * 0.5))
         }
+        Item::Marker { inner, .. } => item_local_center(inner),
     }
 }
 
@@ -660,6 +661,7 @@ fn replay_table_items(
 ) {
     let mut plain = Vec::new();
     for &item in items {
+        let item = item.unwrapped();
         match item {
             Item::Check { rect, checked, .. } => {
                 let r = Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);

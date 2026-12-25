@@ -642,7 +642,7 @@ impl Cx<'_, '_> {
         let para = self.body_para(env);
         let open = open != self.toggled.contains(&id);
         let rtl = self.text_direction == TextDirection::Rtl;
-        let indent = (base * self.style.list_indent.unwrap_or(1.5)).round();
+        let indent = base_list_indent(base, self.style).round();
         let content_x = if rtl { x } else { x + indent };
         let content_w = (width - indent).max(1.0);
         let flow = self.flow(summary, content_x, y, content_w, para, &mut out.items);

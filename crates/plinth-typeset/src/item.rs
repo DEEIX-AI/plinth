@@ -101,6 +101,13 @@ pub enum Item {
         /// `[ ]` 在原文中的位置。
         source: u32,
     },
+    /// 带源码归属的列表记号（无序项目符号或有序编号），`source` 为该列表项相对顶层块起点的字节偏移。
+    Marker {
+        /// 所属列表项在原文中的起点（相对顶层块）。
+        source: u32,
+        /// 实际绘制项（`Text` / `Fill` / `Path` / `Polygon`）。
+        inner: Box<Item>,
+    },
     /// 代码块的范围和内容：鼠标悬停时右上角显示语言徽标和复制按钮。
     ///
     /// `diagram` 为真时表示 mermaid 图的范围和源码，复制按钮左侧另显示全屏按钮。
@@ -162,6 +169,32 @@ pub enum Item {
 }
 
 impl Item {
+    /// 若该项为带源码归属的包装项（如 [`Item::Marker`]），解包返回底层绘制项。
+    pub fn unwrapped(&self) -> &Item {
+        match self {
+            Item::Marker { inner, .. } => inner.unwrapped(),
+            other => other,
+        }
+    }
+
+    /// 返回该绘制项关联的原文相对字节偏移（正文片段、勾选框、列表记号、图片或定位点）。
+    pub fn source_offset(&self) -> Option<usize> {
+        match self {
+            Item::Text {
+                span: Some(span), ..
+            } => span.source.map(|s| s as usize),
+            Item::Check { source, .. } | Item::Marker { source, .. } => Some(*source as usize),
+            Item::Spot {
+                at: (_, source), ..
+            } => Some(*source as usize),
+            Item::Image {
+                at: Some((_, source)),
+                ..
+            } => Some(*source as usize),
+            _ => None,
+        }
+    }
+
     /// Scales an item's coordinates, geometry, and text size uniformly from the origin by `factor`.
     pub fn scaled(&self, factor: f32) -> Item {
         let sr = |r: Rect| Rect::new(r.x * factor, r.y * factor, r.w * factor, r.h * factor);
@@ -240,6 +273,10 @@ impl Item {
                 rect: sr(*rect),
                 checked: *checked,
                 source: *source,
+            },
+            Item::Marker { source, inner } => Item::Marker {
+                source: *source,
+                inner: Box::new(inner.scaled(factor)),
             },
             Item::Code {
                 rect,

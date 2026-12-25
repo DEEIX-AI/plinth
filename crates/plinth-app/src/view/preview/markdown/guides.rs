@@ -227,7 +227,7 @@ impl Guides {
 impl BoxGuide {
     pub(super) fn item(&mut self, item: &Item, left: f32, top: f32, clip: Rect) {
         let screen = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
-        match item {
+        match item.unwrapped() {
             Item::Text {
                 x,
                 baseline,
