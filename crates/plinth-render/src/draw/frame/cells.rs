@@ -9,6 +9,13 @@ use crate::draw::canvas::IRect;
 use crate::text::glyphs::{CellGlyph, GlyphFormat, GlyphKey, MAX_SQUEEZE, squeeze_for};
 use crate::{Color, FontKind, Rect};
 
+/// 等宽格宽按整数物理像素取整引入的最大误差（物理像素）。
+///
+/// `Metrics::on_pixel_grid(scale)` 把单格宽对齐到整数物理像素时，双格全角字符可能比字体的
+/// 1.0 em 步宽略窄最多约 1 物理像素（含浮点舍入放宽至 1.5）。忽略这段取整误差，避免普通汉字
+/// 被误判为超宽字符而在伪斜体下逐字触发降字号重绘；真正明显超宽的后备字形仍照常缩放。
+const SLOT_ROUNDING_PX: f32 = 1.5;
+
 /// 单行等宽网格文字的批量绘制上下文（由 [`Frame::cell_painter`] 创建）。
 ///
 /// 复用本行共享的物理像素裁剪框、基线纵坐标、物理字号与最近一次的颜色打包值，
@@ -70,7 +77,10 @@ impl CellPainter<'_, '_> {
             .glyphs
             .lookup_cell_styled(kind, bold, self.size, c);
         let width = self.cell * cells as f32;
-        if info.advance > width && !joins_neighbors(c) {
+        if info.advance > width
+            && (info.advance - width) * self.frame.scale > SLOT_ROUNDING_PX
+            && !joins_neighbors(c)
+        {
             self.draw_wide_cell_char(x, width, c, info, argb, alpha);
             return;
         }
@@ -311,4 +321,126 @@ fn narrowable(c: char) -> bool {
             c,
             '\u{2460}'..='\u{24ff}' | '\u{2776}'..='\u{2793}' | '\u{1f100}'..='\u{1f1ff}'
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{CanvasColor, Color, FontKind, Rect, Renderer};
+
+    fn ink_bbox(img: &crate::Image, bg_px: u32, x0: usize, x1: usize) -> (usize, usize, usize) {
+        let w = img.width as usize;
+        let h = img.height as usize;
+        let (mut min_y, mut max_y, mut min_x, mut max_x) = (h, 0usize, x1, x0);
+        for y in 0..h {
+            for x in x0..x1.min(w) {
+                if img.pixels[y * w + x] != bg_px {
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                }
+            }
+        }
+        assert!(min_y <= max_y, "expected non-empty glyph ink in {x0}..{x1}");
+        (min_y, max_y - min_y + 1, max_x - min_x + 1)
+    }
+
+    #[test]
+    fn italic_cjk_cell_height_is_invariant_under_pixel_grid_rounding() {
+        let bg = Color::hex(0xffffff);
+        let bg_px = bg.argb();
+        let fg = Color::hex(0x111111);
+        let clip = Rect::new(0.0, 0.0, 160.0, 64.0);
+        let sample = ['春', '风', '又', '岸'];
+        let mut checked_cases = 0usize;
+
+        for scale in [1.0f32, 1.25, 1.5] {
+            for size in [13.0f32, 14.0, 15.0, 16.0] {
+                let mut probe = Renderer::offscreen(160.0, 64.0, scale, bg, None, None).unwrap();
+                let mut adv = 0.0f32;
+                probe.draw(|frame| {
+                    adv = frame
+                        .glyphs
+                        .lookup_cell_styled(FontKind::MonoItalic, false, size, '春')
+                        .advance;
+                });
+                // Simulate 2:1 CJK font whose cell width rounded down by <= 1 physical pixel.
+                let rounded_cell = ((adv * 0.5) * scale).floor() / scale;
+                let exact_cell = adv * 0.5;
+                let excess_px = (adv - rounded_cell * 2.0) * scale;
+                if excess_px <= 0.01 || excess_px > super::SLOT_ROUNDING_PX {
+                    continue;
+                }
+                checked_cases += 1;
+
+                for &ch in &sample {
+                    let mut ref_r =
+                        Renderer::offscreen(160.0, 64.0, scale, bg, None, None).unwrap();
+                    ref_r.draw(|frame| {
+                        let mut p = frame.cell_painter(size, 40.0, exact_cell, clip);
+                        p.draw_char(FontKind::MonoItalic, 20.0, 2, ch, fg);
+                    });
+                    let ref_box =
+                        ink_bbox(ref_r.image().unwrap(), bg_px, 0, (160.0 * scale) as usize);
+
+                    for lead_spaces in 0..4 {
+                        let x = 20.0 + lead_spaces as f32 * rounded_cell;
+                        let mut r =
+                            Renderer::offscreen(160.0, 64.0, scale, bg, None, None).unwrap();
+                        r.draw(|frame| {
+                            let mut p = frame.cell_painter(size, 40.0, rounded_cell, clip);
+                            p.draw_char(FontKind::MonoItalic, x, 2, ch, fg);
+                        });
+                        let got_box =
+                            ink_bbox(r.image().unwrap(), bg_px, 0, (160.0 * scale) as usize);
+                        assert_eq!(
+                            got_box.1, ref_box.1,
+                            "scale={scale} size={size} ch={ch:?} lead={lead_spaces}: height shrunk {got_box:?} vs {ref_box:?}"
+                        );
+                        assert_eq!(
+                            got_box.0, ref_box.0,
+                            "scale={scale} size={size} ch={ch:?} lead={lead_spaces}: baseline shifted {got_box:?} vs {ref_box:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            checked_cases > 0,
+            "expected at least one rounded (scale, size) case within SLOT_ROUNDING_PX"
+        );
+    }
+
+    #[test]
+    fn genuinely_oversized_cell_glyph_still_scales_inside_room() {
+        let bg = Color::hex(0xffffff);
+        let bg_px = bg.argb();
+        let fg = Color::hex(0x111111);
+        let clip = Rect::new(0.0, 0.0, 120.0, 48.0);
+        let narrow_cell = 4.0;
+        let x = 20.0;
+        let mut r = Renderer::offscreen(120.0, 48.0, 1.0, bg, None, None).unwrap();
+        r.draw(|frame| {
+            let mut p = frame.cell_painter(16.0, 30.0, narrow_cell, clip);
+            p.draw_char(FontKind::MonoItalic, x, 2, '春', fg);
+        });
+        let img = r.image().unwrap();
+        let w = img.width as usize;
+        for row in 0..img.height as usize {
+            for col in 0..20 {
+                assert_eq!(
+                    img.pixels[row * w + col],
+                    bg_px,
+                    "left overflow ({col},{row})"
+                );
+            }
+            for col in 28..w {
+                assert_eq!(
+                    img.pixels[row * w + col],
+                    bg_px,
+                    "right overflow ({col},{row})"
+                );
+            }
+        }
+    }
 }
