@@ -124,10 +124,7 @@ fn named_key(app: &mut App, key: winit::keyboard::NamedKey) {
 }
 
 fn settle(app: &mut App) {
-    for _ in 0..4 {
-        app.wait_for_markdown();
-        paint(app);
-    }
+    settle_markdown(app, 4);
 }
 
 #[test]

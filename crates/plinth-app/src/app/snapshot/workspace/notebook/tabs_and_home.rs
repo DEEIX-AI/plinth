@@ -349,10 +349,7 @@ fn in_document_outline_toggles_and_collapses_overlay_on_outside_click() {
     use crate::keymap::Action;
 
     fn settle(app: &mut App) {
-        for _ in 0..8 {
-            app.wait_for_markdown();
-            paint(app);
-        }
+        settle_markdown(app, 8);
     }
 
     let (mut app, root) = note_app("in-doc-toc");

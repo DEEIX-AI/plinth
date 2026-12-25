@@ -8,10 +8,7 @@ use crate::app::{OutlineDisplay, OutlineTarget};
 use crate::keymap::Action;
 
 fn settle(app: &mut App) {
-    for _ in 0..8 {
-        app.wait_for_markdown();
-        paint(app);
-    }
+    settle_markdown(app, 8);
 }
 
 fn hit_rect(app: &App, target: OutlineTarget) -> Rect {

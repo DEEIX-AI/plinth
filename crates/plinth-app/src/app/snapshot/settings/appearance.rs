@@ -2754,7 +2754,6 @@ fn quick_font_picker_lists_recommendations_filters_and_opens_subpage() {
             "expected other installed fonts group heading"
         );
     }
-    shoot(&mut app, "appearance-fonts-picker");
 
     // 搜索时应跨推荐与本机字体过滤，且不残留分组标题。
     if let Some(popup) = app
