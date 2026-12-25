@@ -33,7 +33,7 @@ pub(super) fn window(
     status: f32,
 ) {
     let p = &app.palette;
-    frame.rounded(r, p.secondary_bg(), 8.0);
+    frame.rounded(r, p.secondary_bg(), p.tab_radius);
     let left = (r.w * 0.32 * sidebar).round();
     if left > 0.0 {
         let pane = Rect::new(r.x, r.y, left, r.h);
@@ -49,7 +49,7 @@ pub(super) fn window(
                 let y = r.y + 6.0 + i as f32 * 26.0;
                 let row = Rect::new(r.x + 4.0, y, r.w * 0.32 - 8.0, 24.0);
                 if i == 1 {
-                    frame.rounded(row, p.accent.alpha(0.12), 4.0);
+                    frame.rounded(row, p.accent.alpha(0.12), p.selection_radius);
                 }
                 let icon = if i == 0 {
                     UiIcon::FolderOpen
@@ -129,7 +129,7 @@ pub(super) fn window(
                 frame.with_opacity(if i == 0 { 1.0 } else { second }, |frame| {
                     if active {
                         if pill {
-                            frame.rounded(tab, p.editor_bg, 6.0);
+                            frame.rounded(tab, p.editor_bg, p.control_radius);
                         } else {
                             crate::view::workspace::top_bar::draw_connected_tab_fill(
                                 frame,
@@ -218,5 +218,11 @@ pub(super) fn window(
             );
         });
     }
-    frame.stroke_rounded(r, 8.0, StrokeStyle::new(1.0), widgets::card_border(p), r);
+    frame.stroke_rounded(
+        r,
+        p.tab_radius,
+        StrokeStyle::new(1.0),
+        widgets::card_border(p),
+        r,
+    );
 }

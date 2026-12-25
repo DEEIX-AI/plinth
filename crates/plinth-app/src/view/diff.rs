@@ -331,7 +331,7 @@ fn draw_header(
         let mut end = ui_text(frame, app, x, header, main, p.text, clip);
         if let Some(rest) = rest {
             let rest = format!(" · {rest}");
-            end = ui_text(frame, app, end, header, &rest, p.text_dim, clip);
+            end = ui_text(frame, app, end, header, &rest, p.text_muted, clip);
         }
         // 文件路径显示在第一个标题之后（单栏显示在最后），过长时从中间截短。
         if side == if view.is_unified() { RIGHT } else { LEFT }
@@ -345,7 +345,7 @@ fn draw_header(
                 app.fonts.ui_small,
                 (clip.right() - x).max(0.0),
             );
-            ui_text_small(frame, app, x, header, &path, p.text_dim, clip);
+            ui_text_small(frame, app, x, header, &path, p.text_muted, clip);
         }
         after = joined.then_some(end);
     }
@@ -954,7 +954,7 @@ fn draw_diff_fold_row(
     };
     frame.rect_clipped(band, fill, 0.0, body);
     let icon = (pane.number_end - app.metrics.cell / 2.0, y + lh / 2.0);
-    let color = if hovered { p.text_muted } else { p.text_dim };
+    let color = if hovered { p.text } else { p.text_muted };
     icons::up_down(frame, icon, color, pane.gutter);
     let label = t!("editor-diff-unchanged-lines", count = count);
     let x = pane.text.x + DIFF_TEXT_PAD;
@@ -1266,7 +1266,7 @@ fn draw_diff_ribbons_and_empty(
         let w = frame.measure(FontKind::Ui, app.fonts.ui_small, note);
         let row = Rect::new(text.x, body.y + 2.0 * lh, text.w, lh);
         let x = text.x + ((text.w - w) / 2.0).max(DIFF_TEXT_PAD);
-        ui_text_small(frame, app, x, row, note, p.text_dim, text);
+        ui_text_small(frame, app, x, row, note, p.text_muted, text);
     }
 
     // 带子：每段改动从左侧的改动行连接到右侧的改动行；一侧没有行时该侧绘制一道线。

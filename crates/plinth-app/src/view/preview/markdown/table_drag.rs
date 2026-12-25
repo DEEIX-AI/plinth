@@ -15,9 +15,6 @@ use crate::app::preview::markdown::table_drag_fx::{
 use crate::app::preview::markdown::{BlockMotion, MarkdownPreview};
 use crate::theme::Palette;
 
-const SLOT_RADIUS: f32 = 4.0;
-const CARD_RADIUS: f32 = 8.0;
-
 #[derive(Clone, Copy, Debug)]
 pub(super) enum TableItemRole {
     Static,
@@ -351,7 +348,7 @@ pub(super) fn draw_displaced_dividers(
         let inner = slot.intersect(table.inset(1.0, 1.0)).inset(2.0, 2.0);
         if inner.w > 0.0 && inner.h > 0.0 {
             let fill = crate::view::workspace::over(p.editor_bg, crate::view::drag_slot_fill(p));
-            frame.rect_clipped(inner, fill, SLOT_RADIUS, clip);
+            frame.rect_clipped(inner, fill, p.selection_radius, clip);
         }
     }
     let Some(color) = plan.line_color else {
@@ -483,7 +480,7 @@ pub(super) fn draw_floating_card(
         (card, draw_left, draw_top, pill)
     };
 
-    crate::view::draw_elevated_drag_card(frame, p, card_rect, CARD_RADIUS, 16.0, 4.0, area);
+    crate::view::draw_elevated_drag_card(frame, p, card_rect, p.tab_radius, 16.0, 4.0, area);
     let content_clip = card_rect.inset(1.0, 1.0).intersect(area);
 
     if !drag.is_row
@@ -629,7 +626,7 @@ pub(super) fn draw_gliding_row_or_col(
             )
         };
         frame.with_opacity(lift, |frame| {
-            crate::view::draw_elevated_drag_card(frame, p, card, CARD_RADIUS, 14.0, 3.0, clip);
+            crate::view::draw_elevated_drag_card(frame, p, card, p.tab_radius, 14.0, 3.0, clip);
         });
     }
 

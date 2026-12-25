@@ -24,17 +24,18 @@ pub(super) fn draw_styles(app: &App, frame: &mut Frame<'_>, layout: &SettingsLay
         } else {
             p.text.alpha(0.16)
         };
-        frame.rect_clipped(window, p.editor_bg, 7.0, clip);
+        let frame_r = p.pill_tab_radius;
+        frame.rect_clipped(window, p.editor_bg, frame_r, clip);
         if hovered || active {
             frame.rect_clipped(
                 window,
                 p.accent.alpha(if hovered { 0.085 } else { 0.04 }),
-                7.0,
+                frame_r,
                 clip,
             );
         }
         draw_window(frame, app, window, mode, clip.intersect(window));
-        let edge = icons::rounded_outline(window.x, window.y, window.w, window.h, 7.0);
+        let edge = icons::rounded_outline(window.x, window.y, window.w, window.h, frame_r);
         frame.stroke(&edge, if active { 1.7 } else { 1.0 }, border, clip);
 
         let row = Rect::new(rect.x, window.bottom() + 4.0, rect.w, 22.0);
@@ -96,7 +97,7 @@ fn draw_window(frame: &mut Frame<'_>, app: &App, window: Rect, mode: StatusBarMo
         }
         StatusBarMode::Floating => {
             let pill = Rect::new(window.right() - 51.0, window.bottom() - 21.0, 44.0, 14.0);
-            frame.rect_clipped(pill, p.accent.alpha(0.15), 7.0, clip);
+            frame.rect_clipped(pill, p.tint_accent(TintTier::Soft), p.pill_tab_radius, clip);
             icons::check(frame, (pill.x + 8.0, pill.y + 7.0), 2.8, p.accent, clip);
             line(
                 frame,

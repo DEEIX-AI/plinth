@@ -106,7 +106,7 @@ fn build_card(
 
     let text_block = ui::vstack()
         .w_full()
-        .gap(8.0)
+        .gap(plinth_cpui::space::MD)
         .child(
             ui::text(alert.message.clone())
                 .w_full()
