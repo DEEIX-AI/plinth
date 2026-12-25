@@ -346,7 +346,7 @@ impl App {
         self.show_alert(
             t!("plugin-change-error"),
             &detail,
-            vec![AlertButton::cancel(plinth_i18n::trusted!("common-close"))],
+            vec![AlertButton::cancel(t!("common-close"))],
             None,
             |_, _| None,
         );

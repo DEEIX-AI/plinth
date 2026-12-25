@@ -58,13 +58,13 @@ impl Package {
     /// Returns the offending declaration if this package requires the experimental host.
     pub fn check_resources(&self) -> Result<(), String> {
         if let Some(field) = &self.resource_issue {
-            return Err(plinth_i18n::trusted!(
+            return Err(plinth_i18n::t!(
                 "plugin-unsupported-resource",
                 field = field.as_str()
             ));
         }
         if !self.supported() || !self.has_assets() || !self.manifest.permissions.is_empty() {
-            return Err(plinth_i18n::trusted!(
+            return Err(plinth_i18n::t!(
                 "plugin-nothing-supported",
                 id = self.manifest.id.as_str()
             ));
@@ -97,7 +97,7 @@ pub fn check_legacy_resources(manifest: &plinth_ext::Manifest) -> Result<(), Str
     } else {
         return Ok(());
     };
-    Err(plinth_i18n::trusted!(
+    Err(plinth_i18n::t!(
         "plugin-unsupported-resource",
         field = unsupported
     ))

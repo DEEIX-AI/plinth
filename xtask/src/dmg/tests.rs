@@ -83,3 +83,33 @@ fn info_plist_declares_the_open_service_for_text_files_and_folders() {
         );
     }
 }
+
+#[test]
+fn info_plist_lists_supported_localizations() {
+    let plist = info_plist("1.2.3", &sparkle::UpdateConfig::default(), "arm64");
+    let document = roxmltree::Document::parse_with_options(
+        &plist,
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let array = document
+        .descendants()
+        .find(|n| n.has_tag_name("key") && n.text() == Some("CFBundleLocalizations"))
+        .expect("CFBundleLocalizations key")
+        .next_sibling_element()
+        .unwrap();
+    let tags: Vec<&str> = array
+        .children()
+        .filter(|n| n.has_tag_name("string"))
+        .filter_map(|n| n.text())
+        .collect();
+    for expected in [
+        "en", "zh-Hans", "zh-Hant", "de", "es", "fr", "hi", "it", "ja", "ko", "nl", "pl", "pt-BR",
+        "sv",
+    ] {
+        assert!(tags.contains(&expected), "missing {expected} in {tags:?}");
+    }
+}

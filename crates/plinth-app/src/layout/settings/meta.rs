@@ -351,9 +351,9 @@ impl Setting {
             Setting::ExperimentalExtensions => Some(if !extensions_enabled {
                 t!("plugin-off-detail")
             } else if crate::extensions::RESOURCES_ONLY {
-                plinth_i18n::trusted!("plugin-resource-mode")
+                t!("plugin-resource-mode")
             } else {
-                plinth_i18n::trusted!("settings-extensions-beta-notice")
+                t!("settings-extensions-beta-notice")
             }),
             Setting::ExtensionsDirectory => Some(t!("settings-extensions-directory-desc")),
             Setting::ExtensionsReload => Some(t!("settings-extensions-reload-desc")),

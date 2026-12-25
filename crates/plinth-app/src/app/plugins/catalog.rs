@@ -72,7 +72,7 @@ impl CatalogView {
     pub(crate) fn summary(r: &Release, installed: Option<&str>) -> String {
         let mut text = r.description().to_owned();
         if r.needs_process() {
-            text.push_str(&format!("\n{}", plinth_i18n::trusted!("plugin-process")));
+            text.push_str(&format!("\n{}", t!("plugin-process")));
         }
         if !r.compatible() {
             text.push_str(&format!(

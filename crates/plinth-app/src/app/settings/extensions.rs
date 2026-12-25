@@ -38,6 +38,8 @@ impl App {
             self.apply_theme(self.theme.choice);
             plinth_i18n::clear_external_locale();
             crate::refresh_cjk_language();
+            #[cfg(target_os = "macos")]
+            crate::macos::refresh_menu_titles();
             self.reinstall_keymap();
             plinth_preview::markdown::math::set_macros(BTreeMap::new());
             self.preview.markdown.invalidate_math_caches();
@@ -53,6 +55,8 @@ impl App {
         {
             self.notify(NoticeKind::Error, error);
         }
+        #[cfg(target_os = "macos")]
+        crate::macos::refresh_menu_titles();
         crate::refresh_cjk_language();
         self.desktop_close_revoked_plugin_tabs();
 

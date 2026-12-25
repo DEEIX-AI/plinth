@@ -18,6 +18,7 @@ static HANDLER: OnceLock<Handler> = OnceLock::new();
 
 thread_local! {
     static ITEMS: RefCell<Vec<CommandItem>> = const { RefCell::new(Vec::new()) };
+    static TITLES: RefCell<Vec<TitleTarget>> = const { RefCell::new(Vec::new()) };
     static KEY_CONTEXT: Cell<Option<(Context, bool)>> = const { Cell::new(None) };
 }
 
@@ -27,15 +28,34 @@ struct CommandItem {
     state: MenuState,
 }
 
+type TextFn = fn() -> &'static str;
+
+enum TitleTarget {
+    Menu {
+        item: Retained<AnyObject>,
+        menu: Retained<AnyObject>,
+        title: TextFn,
+    },
+    Item {
+        item: Retained<AnyObject>,
+        title: TextFn,
+    },
+    Link {
+        item: Retained<AnyObject>,
+        title: TextFn,
+        url: TextFn,
+    },
+}
+
 /// 在原生菜单上显示的命令可用性（与跨平台桌面菜单共用 [`DesktopMenuState`](crate::app::desktop_menu::DesktopMenuState)）。
 use crate::app::desktop_menu::DesktopMenuState as MenuState;
 
 enum Entry {
     Command(Action),
-    Group(&'static str, Option<MenuAnchorIcon>, &'static [Action]),
-    Submenu(&'static str, Option<MenuAnchorIcon>, Vec<Entry>),
-    System(&'static str, Sel),
-    Link(&'static str, &'static str),
+    Group(TextFn, Option<MenuAnchorIcon>, &'static [Action]),
+    Submenu(TextFn, Option<MenuAnchorIcon>, Vec<Entry>),
+    System(TextFn, Sel),
+    Link(TextFn, TextFn),
     Divider,
 }
 
@@ -78,6 +98,7 @@ extern "C-unwind" fn open_link(_this: *mut AnyObject, _cmd: Sel, sender: *mut An
 }
 
 extern "C-unwind" fn menu_will_open(_this: *mut AnyObject, _cmd: Sel, menu: *mut AnyObject) {
+    super::refresh_menu_titles();
     apply_states();
     show_shortcuts(menu, KEY_CONTEXT.get());
 }
@@ -162,6 +183,58 @@ pub(crate) fn refresh(context: Option<(Context, bool)>, state: impl Fn(Action) -
     }
 }
 
+pub(super) fn is_installed() -> bool {
+    HANDLER.get().is_some()
+}
+
+/// 按当前界面语言刷新桌面菜单中所有命令项、子菜单标题、系统项及帮助链接。
+pub(super) fn refresh_titles() {
+    ITEMS.with_borrow(|items| {
+        for entry in items {
+            if let Some(title) = ns_string(action_title(entry.action)) {
+                // SAFETY: 本函数仅在主线程调用，登记的菜单项由 `ITEMS` 持有，`setTitle:` 复制新字符串。
+                unsafe {
+                    let () = msg_send![&*entry.item, setTitle: &*title];
+                }
+            }
+        }
+    });
+    TITLES.with_borrow(|targets| {
+        for target in targets {
+            match target {
+                TitleTarget::Menu { item, menu, title } => {
+                    if let Some(label) = ns_string(title()) {
+                        // SAFETY: 本函数仅在主线程调用，菜单与菜单项由 `TITLES` 持有；同时更新二者确保顶层与子菜单标题均刷新。
+                        unsafe {
+                            let () = msg_send![&**item, setTitle: &*label];
+                            let () = msg_send![&**menu, setTitle: &*label];
+                        }
+                    }
+                }
+                TitleTarget::Item { item, title } => {
+                    if let Some(label) = ns_string(title()) {
+                        // SAFETY: 本函数仅在主线程调用，菜单项由 `TITLES` 持有，`setTitle:` 复制新字符串。
+                        unsafe {
+                            let () = msg_send![&**item, setTitle: &*label];
+                        }
+                    }
+                }
+                TitleTarget::Link { item, title, url } => {
+                    // SAFETY: 本函数仅在主线程调用，菜单项由 `TITLES` 持有；`setTitle:` 与 `setRepresentedObject:` 均为公开 setter。
+                    unsafe {
+                        if let Some(label) = ns_string(title()) {
+                            let () = msg_send![&**item, setTitle: &*label];
+                        }
+                        if let Some(href) = ns_string(url()) {
+                            let () = msg_send![&**item, setRepresentedObject: &*href];
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
 /// 在原生应用菜单与窗口菜单之间加入编辑器的菜单，并保留系统窗口列表和程序坞行为。
 pub(crate) fn install(run: impl Fn(Action) + Send + Sync + 'static) {
     if HANDLER.set(Box::new(run)).is_err() {
@@ -195,20 +268,23 @@ pub(crate) fn install(run: impl Fn(Action) + Send + Sync + 'static) {
             .iter()
             .position(|entry| matches!(entry, Entry::Command(CloseFolder)))
         {
-            file.insert(pos + 1, System(t!("cmd-close-window"), sel!(performClose:)));
+            file.insert(
+                pos + 1,
+                System(|| t!("cmd-close-window"), sel!(performClose:)),
+            );
         }
-        let menus: [(&str, Vec<Entry>); 4] = [
-            (t!("menu-file"), file),
+        let menus: [(TextFn, Vec<Entry>); 4] = [
+            (|| t!("menu-file"), file),
             (
-                t!("menu-edit"),
+                || t!("menu-edit"),
                 spec::edit_entries().into_iter().map(Into::into).collect(),
             ),
             (
-                t!("menu-format"),
+                || t!("menu-format"),
                 spec::format_entries().into_iter().map(Into::into).collect(),
             ),
             (
-                t!("menu-view"),
+                || t!("menu-view"),
                 spec::view_entries(false)
                     .into_iter()
                     .map(Into::into)
@@ -225,19 +301,24 @@ pub(crate) fn install(run: impl Fn(Action) + Send + Sync + 'static) {
 
         let window_menu: *mut AnyObject = msg_send![app, windowsMenu];
         if let Some(window_menu) = window_menu.as_ref() {
-            let fullscreen = System(t!("menu-fullscreen"), sel!(toggleFullScreen:));
+            let fullscreen = System(|| t!("menu-fullscreen"), sel!(toggleFullScreen:));
             append(window_menu, &fullscreen, target, false, None);
             append(window_menu, &Divider, target, false, None);
-            let tabs = Group(t!("menu-tabs-and-splits"), None, spec::window_tab_actions());
+            let tabs = Group(
+                || t!("menu-tabs-and-splits"),
+                None,
+                spec::window_tab_actions(),
+            );
             append(window_menu, &tabs, target, false, None);
         }
 
         let help: Vec<Entry> = spec::help_entries().into_iter().map(Into::into).collect();
-        if let Some((root, menu)) = submenu(t!("menu-help"), &help, target, true) {
+        if let Some((root, menu)) = submenu(|| t!("menu-help"), &help, target, true) {
             let () = msg_send![main, addItem: &*root];
             let () = msg_send![app, setHelpMenu: &*menu];
         }
     }
+    super::record_menu_locale_rev();
 }
 
 fn entry_icon(entry: &Entry) -> Option<MenuAnchorIcon> {
@@ -278,12 +359,13 @@ pub(super) unsafe fn spacer_image() -> Option<Retained<AnyObject>> {
 /// # Safety
 /// 调用方必须是主线程，且 target 是存活的应用委托。
 unsafe fn submenu(
-    title: &str,
+    title: TextFn,
     entries: &[Entry],
     target: &AnyObject,
     top_level: bool,
 ) -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
-    let label = ns_string(title)?;
+    let text = title();
+    let label = ns_string(text)?;
     // SAFETY: 主线程并且委托有效，由调用方保证。菜单与菜单项由 Retained 持有。
     unsafe {
         let menu: *mut AnyObject = msg_send![class!(NSMenu), alloc];
@@ -309,8 +391,15 @@ unsafe fn submenu(
                 append(&menu, entry, target, top_level, row_spacer);
             }
         }
-        let item = native_item(title, None)?;
+        let item = native_item(text, None)?;
         let () = msg_send![&*item, setSubmenu: &*menu];
+        TITLES.with_borrow_mut(|targets| {
+            targets.push(TitleTarget::Menu {
+                item: item.clone(),
+                menu: menu.clone(),
+                title,
+            });
+        });
         Some((item, menu))
     }
 }
@@ -330,17 +419,33 @@ unsafe fn append(
             Entry::Command(action) => action_item(*action, target),
             Entry::Group(title, _, actions) => {
                 let children: Vec<_> = actions.iter().copied().map(Entry::Command).collect();
-                submenu(title, &children, target, false).map(|(item, _)| item)
+                submenu(*title, &children, target, false).map(|(item, _)| item)
             }
             Entry::Submenu(title, _, children) => {
-                submenu(title, children, target, false).map(|(item, _)| item)
+                submenu(*title, children, target, false).map(|(item, _)| item)
             }
-            Entry::System(title, selector) => native_item(title, Some(*selector)),
-            Entry::Link(title, url) => native_item(title, Some(sel!(plinthOpenHelpLink:)))
+            Entry::System(title, selector) => {
+                native_item(title(), Some(*selector)).inspect(|item| {
+                    TITLES.with_borrow_mut(|targets| {
+                        targets.push(TitleTarget::Item {
+                            item: item.clone(),
+                            title: *title,
+                        });
+                    });
+                })
+            }
+            Entry::Link(title, url) => native_item(title(), Some(sel!(plinthOpenHelpLink:)))
                 .and_then(|item| {
-                    let url = ns_string(url)?;
+                    let href = ns_string(url())?;
                     let () = msg_send![&*item, setTarget: target];
-                    let () = msg_send![&*item, setRepresentedObject: &*url];
+                    let () = msg_send![&*item, setRepresentedObject: &*href];
+                    TITLES.with_borrow_mut(|targets| {
+                        targets.push(TitleTarget::Link {
+                            item: item.clone(),
+                            title: *title,
+                            url: *url,
+                        });
+                    });
                     Some(item)
                 }),
             Entry::Divider => {
@@ -395,5 +500,90 @@ unsafe fn native_item(title: &str, selector: Option<Sel>) -> Option<Retained<Any
             item, initWithTitle: &*label, action: selector, keyEquivalent: &*key
         ];
         Retained::from_raw(item)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refresh_titles_updates_menus_items_and_help_links() {
+        if std::env::var_os("PLINTH_ISOLATED_DESKTOP_MENU_TEST").is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .env("PLINTH_ISOLATED_DESKTOP_MENU_TEST", "1")
+                .args([
+                    "--exact",
+                    "macos::desktop_menu::tests::refresh_titles_updates_menus_items_and_help_links",
+                ])
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+
+        plinth_i18n::set_locale(plinth_i18n::Locale::EnUs);
+        let entries = vec![
+            Entry::System(|| t!("menu-fullscreen"), sel!(toggleFullScreen:)),
+            Entry::Link(|| t!("menu-quick-start"), crate::layout::documentation_url),
+        ];
+
+        // SAFETY: 测试在隔离进程的主线程上创建 NSObject / NSMenu / NSMenuItem，
+        // 返回值均判空后经 Retained 或 rust_string 安全读取。
+        let (root_item, menu, sys_item, link_item) = unsafe {
+            let target: *mut AnyObject = msg_send![class!(NSObject), new];
+            let target = Retained::from_raw(target).unwrap();
+            let (root_item, menu) = submenu(|| t!("menu-help"), &entries, &target, false).unwrap();
+            let sys_item: *mut AnyObject = msg_send![&*menu, itemAtIndex: 0isize];
+            let sys_item = Retained::retain(sys_item).unwrap();
+            let link_item: *mut AnyObject = msg_send![&*menu, itemAtIndex: 1isize];
+            let link_item = Retained::retain(link_item).unwrap();
+            (root_item, menu, sys_item, link_item)
+        };
+
+        let title_of = |obj: &AnyObject| -> String {
+            // SAFETY: `NSMenu` 与 `NSMenuItem` 均公开 `title` 属性。
+            unsafe {
+                let s: *mut AnyObject = msg_send![obj, title];
+                super::super::files::rust_string(s.as_ref().unwrap()).unwrap()
+            }
+        };
+        let url_of = |obj: &AnyObject| -> String {
+            // SAFETY: `link_item` 的 `representedObject` 由本模块设为 `NSString`。
+            unsafe {
+                let s: *mut AnyObject = msg_send![obj, representedObject];
+                super::super::files::rust_string(s.as_ref().unwrap()).unwrap()
+            }
+        };
+
+        assert_eq!(title_of(&root_item), "Help");
+        assert_eq!(title_of(&menu), "Help");
+        assert_eq!(title_of(&sys_item), "Enter or Exit Full Screen");
+        assert_eq!(title_of(&link_item), "Quick Start");
+        assert_eq!(url_of(&link_item), "https://docs.plinthwrite.com/docs");
+
+        plinth_i18n::set_locale(plinth_i18n::Locale::ZhCn);
+        refresh_titles();
+        assert_eq!(title_of(&root_item), "帮助");
+        assert_eq!(title_of(&menu), "帮助");
+        assert_eq!(title_of(&sys_item), "进入或退出全屏");
+        assert_eq!(title_of(&link_item), "快速入门");
+        assert_eq!(url_of(&link_item), "https://docs.plinthwrite.com/zh/docs");
+
+        plinth_i18n::set_external_locale(
+            "ja-JP",
+            &[(
+                "ui.ftl",
+                "menu-help = ヘルプ\nmenu-fullscreen = フルスクリーン切替\nmenu-quick-start = クイックスタート\n",
+            )],
+        )
+        .unwrap();
+        refresh_titles();
+        assert_eq!(title_of(&root_item), "ヘルプ");
+        assert_eq!(title_of(&menu), "ヘルプ");
+        assert_eq!(title_of(&sys_item), "フルスクリーン切替");
+        assert_eq!(title_of(&link_item), "クイックスタート");
+        assert_eq!(url_of(&link_item), "https://docs.plinthwrite.com/docs");
+        plinth_i18n::clear_external_locale();
     }
 }

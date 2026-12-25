@@ -39,6 +39,8 @@ impl App {
         self.config.language = Some(choice);
         crate::set_locale(choice.resolve());
         self.reload_extensions();
+        #[cfg(target_os = "macos")]
+        crate::macos::refresh_menu_titles();
         let _ = self.apply_fonts();
         self.settings_search_changed();
         self.save_config();

@@ -55,3 +55,91 @@ fn opened_urls_reach_the_handler_as_targets() {
         ]
     );
 }
+
+#[test]
+fn application_item_titles_follow_locale_changes() {
+    if std::env::var_os("PLINTH_ISOLATED_MENU_TEST").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env("PLINTH_ISOLATED_MENU_TEST", "1")
+            .args([
+                "--exact",
+                "macos::app_menu::tests::application_item_titles_follow_locale_changes",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+
+    use plinth_i18n::Locale;
+    let check = |expected_settings,
+                 expected_updates,
+                 expected_about,
+                 expected_quit,
+                 expected_keep,
+                 expected_hide| {
+        assert_eq!(
+            application_item_title(Some(sel!(plinthOpenSettings:)), false, "Plinth").as_deref(),
+            Some(expected_settings)
+        );
+        assert_eq!(
+            application_item_title(Some(sel!(plinthCheckUpdates:)), false, "Plinth").as_deref(),
+            Some(expected_updates)
+        );
+        assert_eq!(
+            application_item_title(Some(sel!(orderFrontStandardAboutPanel:)), false, "Plinth")
+                .as_deref(),
+            Some(expected_about)
+        );
+        assert_eq!(
+            application_item_title(Some(sel!(hide:)), false, "Plinth").as_deref(),
+            Some(expected_hide)
+        );
+        assert_eq!(
+            application_item_title(Some(sel!(terminate:)), false, "Plinth").as_deref(),
+            Some(expected_quit)
+        );
+        assert_eq!(
+            application_item_title(Some(sel!(terminate:)), true, "Plinth").as_deref(),
+            Some(expected_keep)
+        );
+    };
+
+    plinth_i18n::set_locale(Locale::EnUs);
+    check(
+        "Settings…",
+        "Check for Updates…",
+        "About",
+        "Quit Plinth",
+        "Quit and Keep Windows",
+        "Hide Plinth",
+    );
+
+    plinth_i18n::set_locale(Locale::ZhCn);
+    check(
+        "设置…",
+        "检查更新…",
+        "关于",
+        "退出 Plinth",
+        "退出并保留窗口",
+        "隐藏 Plinth",
+    );
+
+    plinth_i18n::set_external_locale(
+        "ja-JP",
+        &[(
+            "ui.ftl",
+            "menu-settings = 設定…\nmenu-check-updates = 更新を確認…\nmenu-app-about = について\nmenu-app-quit = { $app } を終了\nmenu-app-quit-keep-windows = ウィンドウを保持して終了\nmenu-app-hide = { $app } を隠す\n",
+        )],
+    )
+    .unwrap();
+    check(
+        "設定…",
+        "更新を確認…",
+        "について",
+        "Plinth を終了",
+        "ウィンドウを保持して終了",
+        "Plinth を隠す",
+    );
+    plinth_i18n::clear_external_locale();
+}

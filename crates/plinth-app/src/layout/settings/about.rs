@@ -20,18 +20,38 @@ pub const VALUE_PADDING: f32 = 10.0 + SETTINGS_GLYPH_PAD;
 /// 以及没有打开目录时的窗口标题中。命令行命令仍是小写的 `plinth`。
 pub const PRODUCT_NAME: &str = "Plinth";
 
+fn use_zh_docs_for(builtin: plinth_i18n::Locale, external: Option<&str>) -> bool {
+    match external {
+        Some(tag) => {
+            tag.eq_ignore_ascii_case("zh")
+                || (tag.len() > 2
+                    && tag[..2].eq_ignore_ascii_case("zh")
+                    && matches!(tag.as_bytes()[2], b'-' | b'_'))
+        }
+        None => builtin == plinth_i18n::Locale::ZhCn,
+    }
+}
+
 /// 让桌面菜单与设置页使用同一语言的官网入口。
 pub fn website_url() -> &'static str {
-    match plinth_i18n::locale() {
-        plinth_i18n::Locale::ZhCn => concat!(env!("CARGO_PKG_HOMEPAGE"), "/zh"),
-        plinth_i18n::Locale::EnUs => env!("CARGO_PKG_HOMEPAGE"),
+    if use_zh_docs_for(
+        plinth_i18n::locale(),
+        plinth_i18n::external_locale().as_deref(),
+    ) {
+        concat!(env!("CARGO_PKG_HOMEPAGE"), "/zh")
+    } else {
+        env!("CARGO_PKG_HOMEPAGE")
     }
 }
 
 pub fn documentation_url() -> &'static str {
-    match plinth_i18n::locale() {
-        plinth_i18n::Locale::ZhCn => "https://docs.plinthwrite.com/zh/docs",
-        plinth_i18n::Locale::EnUs => "https://docs.plinthwrite.com/docs",
+    if use_zh_docs_for(
+        plinth_i18n::locale(),
+        plinth_i18n::external_locale().as_deref(),
+    ) {
+        "https://docs.plinthwrite.com/zh/docs"
+    } else {
+        "https://docs.plinthwrite.com/docs"
     }
 }
 
@@ -435,5 +455,18 @@ mod tests {
         assert_eq!(platform("windows", "x86_64"), "Windows · x64");
         assert_eq!(platform("linux", "aarch64"), "Linux · ARM64");
         assert!(version_label().contains(plinth_version::VERSION));
+    }
+
+    #[test]
+    fn docs_url_follows_external_locale_language() {
+        use plinth_i18n::Locale;
+        assert!(use_zh_docs_for(Locale::ZhCn, None));
+        assert!(!use_zh_docs_for(Locale::EnUs, None));
+        assert!(!use_zh_docs_for(Locale::ZhCn, Some("ja-JP")));
+        assert!(!use_zh_docs_for(Locale::ZhCn, Some("fr-FR")));
+        assert!(use_zh_docs_for(Locale::EnUs, Some("zh-TW")));
+        assert!(use_zh_docs_for(Locale::EnUs, Some("zh")));
+        assert!(use_zh_docs_for(Locale::EnUs, Some("zh_Hant")));
+        assert!(!use_zh_docs_for(Locale::EnUs, Some("zha")));
     }
 }

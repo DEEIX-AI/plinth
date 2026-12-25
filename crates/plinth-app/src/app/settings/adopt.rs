@@ -92,6 +92,8 @@ impl App {
         let language = old.language != new.language;
         if language {
             crate::set_locale(new.language.unwrap_or_default().resolve());
+            #[cfg(target_os = "macos")]
+            crate::macos::refresh_menu_titles();
         }
         let title_bar = old.ui_native_title_bar != new.ui_native_title_bar;
         let terminal_module = old.terminal_enabled != new.terminal_enabled;
