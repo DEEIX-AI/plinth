@@ -514,6 +514,19 @@ pub fn shift(s: Stroke, dx: f32, dy: f32) -> Stroke {
     }
 }
 
+/// Scales a vector stroke around the origin by `factor`.
+pub fn scale_stroke(s: Stroke, factor: f32) -> Stroke {
+    match s {
+        Stroke::Line(ax, ay, bx, by) => {
+            Stroke::Line(ax * factor, ay * factor, bx * factor, by * factor)
+        }
+        Stroke::Circle(cx, cy, r) => Stroke::Circle(cx * factor, cy * factor, r * factor),
+        Stroke::Arc(cx, cy, r, from, to) => {
+            Stroke::Arc(cx * factor, cy * factor, r * factor, from, to)
+        }
+    }
+}
+
 /// 一段能选中的文字在块文字（[`LaidBlock::text`]）里从哪个字符开始、每个字的宽度，以及在
 /// 原文中的位置。
 #[derive(Clone)]
@@ -543,6 +556,29 @@ pub struct Span {
 }
 
 impl Span {
+    /// Scales span metrics and glyph advances by `factor`, preserving 1-em shaped runs.
+    pub fn scaled(&self, factor: f32) -> Span {
+        Span {
+            line: TextLine {
+                above: self.line.above * factor,
+                below: self.line.below * factor,
+            },
+            start: self.start,
+            advances: self
+                .advances
+                .iter()
+                .map(|a| a * factor)
+                .collect::<Vec<_>>()
+                .into(),
+            lead_shift: self.lead_shift * factor,
+            rtl: self.rtl,
+            preedit: self.preedit,
+            source: self.source,
+            jumps: self.jumps.clone(),
+            shaped: self.shaped.clone(),
+        }
+    }
+
     /// 源码中第 `k` 个字符边界在文字段中的视觉横坐标。
     pub fn x_at(&self, k: usize) -> f32 {
         let k = k.min(self.advances.len());

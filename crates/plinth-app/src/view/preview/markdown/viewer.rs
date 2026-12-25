@@ -494,8 +494,8 @@ fn draw_image_thumbnails(
     (pending, edge, radius_px)
 }
 
-/// 计算适应查看区域的倍数，并按当前倍数排版 Mermaid 图；倍数、字号、配色和查看区域都未改变时
-/// 沿用上次的结果。
+/// 计算适应查看区域的倍数，并在 1.0x 基准排版结果上等比缩放 Mermaid 图：缩放时不再重新断行，
+/// 消除文字折行闪烁与布局跳动。
 fn lay_out_mermaid(
     app: &App,
     frame: &mut Frame<'_>,
@@ -512,47 +512,60 @@ fn lay_out_mermaid(
         (area.h - VIEWER_MARGIN * 2.0).max(1.0),
     );
     let fit_of = |(w, h): (f32, f32)| (room.0 / w.max(1.0)).min(room.1 / h.max(1.0));
-    let (natural, narrow) = match laid {
-        Some(laid)
-            if laid.key.1 == base
-                && laid.key.2 == p.text
-                && laid.key.3 == p.editor_bg
-                && laid.room == room =>
-        {
-            (laid.natural, laid.narrow)
-        }
-        _ => {
-            // 两种折行各排版一次，取适应倍数较大的一种：较宽的图折窄后可以按更大的字号显示。
-            let mut size =
-                |narrow| lay_diagram(app, frame, source, 1.0, narrow, base).map(|(_, w, h)| (w, h));
-            let Some(wide) = size(false) else {
-                // 源码无法解析时不绘制图，仍绘制工具栏，以便关闭全屏查看。
-                *laid = None;
-                return view;
-            };
-            match size(true) {
-                Some(narrowed) if fit_of(narrowed) > fit_of(wide) => (narrowed, true),
-                _ => (wide, false),
-            }
-        }
-    };
-    view.fit = fit_of(natural).clamp(MIN_ZOOM, FIT_MAX.min(MAX_ZOOM));
-    let key = (view.zoom.unwrap_or(view.fit), base, p.text, p.editor_bg);
-    let need_relayout = laid
+    let base_key = (base, p.text, p.editor_bg);
+    let cache_valid = laid
         .as_ref()
-        .is_none_or(|laid| laid.key != key || laid.room != room);
-    if need_relayout {
-        let next =
-            lay_diagram(app, frame, source, key.0, narrow, base).map(|(items, w, h)| DiagramLaid {
-                key,
-                narrow,
-                items,
-                size: (w, h),
-                natural,
-                room,
-            });
-        if let ViewerContent::Mermaid { laid, .. } = &mut view.content {
-            *laid = next;
+        .is_some_and(|c| c.base_key == base_key && c.room == room);
+    if !cache_valid {
+        // 两种折行各排版一次，取适应倍数较大的一种；直接复用胜出的 1.0x 结果作为缩放基准。
+        let mut build = |narrow| lay_diagram(app, frame, source, 1.0, narrow, base);
+        let Some(wide) = build(false) else {
+            // 源码无法解析时不绘制图，仍绘制工具栏，以便关闭全屏查看。
+            *laid = None;
+            return view;
+        };
+        let chosen = match build(true) {
+            Some(narrowed) if fit_of((narrowed.1, narrowed.2)) > fit_of((wide.1, wide.2)) => {
+                narrowed
+            }
+            _ => wide,
+        };
+        let natural = (chosen.1, chosen.2);
+        let fit = fit_of(natural).clamp(MIN_ZOOM, FIT_MAX.min(MAX_ZOOM));
+        let scale = view.zoom.unwrap_or(fit);
+        let base_items: Arc<[Item]> = chosen.0.into();
+        let items = if (scale - 1.0).abs() > 1e-6 {
+            base_items.iter().map(|it| it.scaled(scale)).collect()
+        } else {
+            base_items.to_vec()
+        };
+        view.fit = fit;
+        *laid = Some(DiagramLaid {
+            base_key,
+            base_items,
+            items,
+            applied_zoom: scale,
+            size: (natural.0 * scale, natural.1 * scale),
+            natural,
+            room,
+        });
+        return view;
+    }
+    if let Some(cached) = laid.as_mut() {
+        view.fit = fit_of(cached.natural).clamp(MIN_ZOOM, FIT_MAX.min(MAX_ZOOM));
+        let scale = view.zoom.unwrap_or(view.fit);
+        if (cached.applied_zoom - scale).abs() > 1e-6 {
+            cached.items = if (scale - 1.0).abs() > 1e-6 {
+                cached
+                    .base_items
+                    .iter()
+                    .map(|it| it.scaled(scale))
+                    .collect()
+            } else {
+                cached.base_items.to_vec()
+            };
+            cached.applied_zoom = scale;
+            cached.size = (cached.natural.0 * scale, cached.natural.1 * scale);
         }
     }
     view
