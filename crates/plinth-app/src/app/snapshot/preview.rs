@@ -5,10 +5,9 @@ use plinth_editor::PreviewMode;
 
 use super::*;
 
-mod backport;
 mod base;
+mod block_handles;
 mod caret;
-mod combination_matrix;
 mod editor_writing;
 mod epub;
 mod guides;
@@ -36,8 +35,6 @@ mod replay;
 mod seamless;
 mod selection;
 mod source_drawer;
-mod stage3;
-mod stage4;
 mod tables;
 mod writing;
 mod writing_latency;
@@ -121,6 +118,29 @@ fn named_key(app: &mut App, key: winit::keyboard::NamedKey) {
         repeat: false,
     };
     app.on_key_press(&press, "", None);
+}
+
+fn assert_parsed_matches_full(app: &App) -> plinth_preview::markdown::Markdown {
+    assert!(
+        app.preview
+            .markdown
+            .is_checked(app.editor.active().unwrap()),
+        "尚未追平当前原文"
+    );
+    let text = doc_text(app);
+    let parsed = app
+        .preview
+        .markdown
+        .session
+        .parsed
+        .as_deref()
+        .expect("live session parsed AST must exist");
+    let full = plinth_preview::markdown::parse_with_options(&text, app.markdown_parse_options());
+    assert_eq!(
+        parsed, &full,
+        "incremental AST drifted from full parse for {text:?}"
+    );
+    full
 }
 
 fn settle(app: &mut App) {

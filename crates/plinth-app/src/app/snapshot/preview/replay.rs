@@ -110,7 +110,7 @@ impl Replay {
 // 只在回放结束后重建，避免清空中途的缓存，让真实的连续编辑走完增量路径。
 // 不重开文件，保留同一选区、会话段首、视口和输入法状态。
 fn assert_fresh_layout(app: &mut App, state: &State) {
-    let parsed = combination_matrix::assert_parsed_matches_full(app);
+    let parsed = assert_parsed_matches_full(app);
     let ime = app.ime.cursor;
     let md = &mut app.preview.markdown;
     let warm = md.session.unmount_view().unwrap();
