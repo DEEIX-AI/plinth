@@ -656,6 +656,9 @@ workspace-drop-action-embed-image = Insert Image
 workspace-drop-action-open = Open
 workspace-drop-action-split = Open in Split
 workspace-drop-action-folder = Add or Open Folder
+workspace-drop-action-insert-text = Insert Text
+workspace-drop-action-remote-tab-move = Move Tab Here
+workspace-drop-action-remote-tab-copy = Copy Tab Here
 
 workspace-picker-themes = { $count ->
         [one] { $count } theme

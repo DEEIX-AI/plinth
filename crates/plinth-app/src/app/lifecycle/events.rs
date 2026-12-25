@@ -177,10 +177,14 @@ impl ApplicationHandler<UserEvent> for App {
                     })
                 });
                 if !settings {
-                    self.install_macos_drag_target(&window);
+                    self.install_os_drag_target(&window);
                 }
                 self.window.reduce_transparency = crate::macos::reduce_transparency();
                 self.window.vibrancy = Default::default();
+            }
+            #[cfg(windows)]
+            if !settings {
+                self.install_os_drag_target(&window);
             }
 
             // 窗口初始即为最大化时无法测量还原后的大小，先使用记录的大小。
@@ -492,19 +496,20 @@ impl ApplicationHandler<UserEvent> for App {
 }
 
 impl App {
-    #[cfg(target_os = "macos")]
-    fn install_macos_drag_target(&mut self, window: &Window) {
-        self.link.drag_target = self.link.proxy.clone().and_then(|proxy| {
+    #[cfg(any(target_os = "macos", windows))]
+    fn install_os_drag_target(&mut self, window: &Window) {
+        #[cfg(target_os = "macos")]
+        let target = self.link.proxy.clone().and_then(|proxy| {
             crate::macos::DragTarget::new(window, move |event| {
                 use crate::app::workspace::drag_bridge::OsDragEvent;
                 let converted = match event {
                     crate::macos::MacDragEvent::Entered {
                         pos,
-                        paths,
+                        payload,
                         from_own_window,
                     } => OsDragEvent::Entered {
                         pos,
-                        paths,
+                        payload,
                         from_own_window,
                     },
                     crate::macos::MacDragEvent::Updated {
@@ -517,18 +522,57 @@ impl App {
                     crate::macos::MacDragEvent::Exited => OsDragEvent::Exited,
                     crate::macos::MacDragEvent::Dropped {
                         pos,
-                        paths,
+                        payload,
                         from_own_window,
                     } => OsDragEvent::Dropped {
                         pos,
-                        paths,
+                        payload,
                         from_own_window,
                     },
                 };
                 let _ =
                     proxy.send_event(crate::app::WorkspaceTransferEvent::OsDrag(converted).into());
             })
+            .map(crate::app::workspace::drag_bridge::OsDragTarget::macos)
         });
+        #[cfg(windows)]
+        let target = self.link.proxy.clone().and_then(|proxy| {
+            crate::windows::DragTarget::new(window, move |event| {
+                use crate::app::workspace::drag_bridge::OsDragEvent;
+                let converted = match event {
+                    crate::windows::WindowsDragEvent::Entered {
+                        pos,
+                        payload,
+                        from_own_window,
+                    } => OsDragEvent::Entered {
+                        pos,
+                        payload,
+                        from_own_window,
+                    },
+                    crate::windows::WindowsDragEvent::Updated {
+                        pos,
+                        from_own_window,
+                    } => OsDragEvent::Updated {
+                        pos,
+                        from_own_window,
+                    },
+                    crate::windows::WindowsDragEvent::Exited => OsDragEvent::Exited,
+                    crate::windows::WindowsDragEvent::Dropped {
+                        pos,
+                        payload,
+                        from_own_window,
+                    } => OsDragEvent::Dropped {
+                        pos,
+                        payload,
+                        from_own_window,
+                    },
+                };
+                let _ =
+                    proxy.send_event(crate::app::WorkspaceTransferEvent::OsDrag(converted).into());
+            })
+            .map(crate::app::workspace::drag_bridge::OsDragTarget::windows)
+        });
+        self.link.drag_target = target;
     }
 
     /// 处理送回事件循环的事件 `event`。

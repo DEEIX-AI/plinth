@@ -545,6 +545,9 @@ workspace-drop-action-embed-image = 插入图片
 workspace-drop-action-open = 打开
 workspace-drop-action-split = 分栏打开
 workspace-drop-action-folder = 添加或打开目录
+workspace-drop-action-insert-text = 插入文本
+workspace-drop-action-remote-tab-move = 移入此窗口
+workspace-drop-action-remote-tab-copy = 复制到此窗口
 
 workspace-picker-themes = { $count } 个主题
 workspace-picker-themes-placeholder = 输入主题名称…

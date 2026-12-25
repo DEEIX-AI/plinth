@@ -715,6 +715,9 @@ impl App {
                 };
                 let (x, y) = self.pointer.mouse;
                 let keep = self.click_count(x, y) == 2;
+                self.begin_exclusive_drag(
+                    crate::app::input::mouse::drag_session::ActiveDragKind::Tree,
+                );
                 self.panels.tree.drag =
                     Some(super::tree_drag::TreeDrag::from_note(path, (x, y), keep));
             }
@@ -753,6 +756,9 @@ impl App {
                 if !is_dir {
                     let (x, y) = self.pointer.mouse;
                     let keep = self.click_count(x, y) == 2;
+                    self.begin_exclusive_drag(
+                        crate::app::input::mouse::drag_session::ActiveDragKind::Tree,
+                    );
                     self.panels.tree.drag =
                         Some(super::tree_drag::TreeDrag::from_note(path, (x, y), keep));
                     return;

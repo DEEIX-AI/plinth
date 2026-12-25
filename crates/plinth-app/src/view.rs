@@ -249,14 +249,14 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
-fn sync_macos_drag_blocked(app: &App) {
-    #[cfg(target_os = "macos")]
+fn sync_os_drag_blocked(app: &App) {
+    #[cfg(any(target_os = "macos", windows))]
     if let Some(target) = &app.link.drag_target {
         target.set_blocked(
             app.settings.open || app.overlays.alert.is_some() || app.overlays.form_dialog.is_some(),
         );
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     let _ = app;
 }
 
@@ -277,7 +277,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         draw_modal(app, frame);
         return;
     }
-    sync_macos_drag_blocked(app);
+    sync_os_drag_blocked(app);
     // 设置浮层出现、消失的动画期间，下方的窗口和卡片内容不变，用动画开始时保存的快照绘制。
     if settings::draw_cached(app, frame) || settings::draw_scrolling(app, frame) {
         return;

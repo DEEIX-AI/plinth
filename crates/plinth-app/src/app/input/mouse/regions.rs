@@ -782,6 +782,7 @@ impl App {
         let mut drag = TreeDrag::new(ws, index, (x, y));
         drag.sticky = sticky;
         drag.keep = count == 2;
+        self.begin_exclusive_drag(drag_session::ActiveDragKind::Tree);
         self.panels.tree.drag = Some(drag);
     }
 

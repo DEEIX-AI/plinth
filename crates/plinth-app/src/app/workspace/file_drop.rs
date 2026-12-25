@@ -13,9 +13,10 @@ use web_time::{Duration, Instant};
 
 use plinth_i18n::t;
 
-use super::drag_bridge::{DragEffect, OsDragEvent};
+use super::drag_bridge::{DragEffect, DragPayload, OsDragEvent};
 use super::drop_plan::{
-    DropAction, DropContext, DropOrigin, DropOverlayHit, DropPlan, DropRegion, resolve_drop,
+    DropAction, DropContext, DropOrigin, DropOverlayHit, DropPlan, DropRegion, PayloadKind,
+    resolve_drop,
 };
 use super::*;
 
@@ -55,19 +56,36 @@ pub struct PaneDrop {
 }
 
 impl App {
-    /// 读取此刻的修饰键状态：在 macOS 真机窗口上直接查询系统全局修饰键，确保外部拖入窗口
-    /// 尚未聚焦时也能实时响应 `⌘` / `⌥` / `Shift`。
+    /// 读取此刻的修饰键状态：在 macOS / Windows 真机窗口上直接查询系统全局修饰键，确保外部拖入窗口
+    /// 尚未聚焦时也能实时响应 `⌘` / `Ctrl` / `⌥` / `Shift`。
     pub(crate) fn live_modifiers(&self) -> winit::keyboard::ModifiersState {
         #[cfg(target_os = "macos")]
         if self.window.handle.is_some() {
             return crate::macos::modifier_flags();
         }
+        #[cfg(windows)]
+        if self.window.handle.is_some() {
+            return crate::windows::modifier_flags();
+        }
         self.pointer.modifiers
     }
 
-    /// 指定窗格（`None` 表示前台窗格）当前是否可以将拖入的图片或文件链接插入编辑中的 Markdown 笔记。
-    fn pane_can_embed_dropped_image(&self, pane: Option<plinth_editor::panes::PaneId>) -> bool {
-        let doc = match pane {
+    fn has_native_drag_target(&self) -> bool {
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            self.link.drag_target.is_some()
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            false
+        }
+    }
+
+    fn pane_document(
+        &self,
+        pane: Option<plinth_editor::panes::PaneId>,
+    ) -> Option<&plinth_editor::Document> {
+        match pane {
             Some(id) if id != self.editor.panes.focused => self
                 .editor
                 .panes
@@ -77,10 +95,25 @@ impl App {
                 .and_then(|p| p.active)
                 .and_then(|doc_id| self.editor.document(doc_id)),
             _ => self.editor.active(),
-        };
-        doc.is_some_and(|doc| {
+        }
+    }
+
+    /// 指定窗格（`None` 表示前台窗格）当前是否可以将拖入的图片或文件链接插入编辑中的 Markdown 笔记。
+    fn pane_can_embed_dropped_image(&self, pane: Option<plinth_editor::panes::PaneId>) -> bool {
+        self.pane_document(pane).is_some_and(|doc| {
             doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
                 && doc.diff.is_none()
+                && doc.edits_text()
+                && doc
+                    .edit_blocked(&plinth_editor::Command::Paste(String::new()))
+                    .is_none()
+        })
+    }
+
+    /// 指定窗格当前是否可以插入拖入的纯文本或 URL。
+    fn pane_can_insert_text(&self, pane: Option<plinth_editor::panes::PaneId>) -> bool {
+        self.pane_document(pane).is_some_and(|doc| {
+            doc.diff.is_none()
                 && doc.edits_text()
                 && doc
                     .edit_blocked(&plinth_editor::Command::Paste(String::new()))
@@ -136,9 +169,10 @@ impl App {
                 DropZone::Open(plan.pane.map(|pane| PaneDrop { pane, edge: None }))
             }
             DropAction::HandleFolder => DropZone::Open(None),
-            DropAction::CopyToDir | DropAction::MoveToDir | DropAction::Forbidden => {
-                DropZone::Open(None)
-            }
+            DropAction::CopyToDir
+            | DropAction::MoveToDir
+            | DropAction::InsertText
+            | DropAction::Forbidden => DropZone::Open(None),
         }
     }
 
@@ -161,6 +195,30 @@ impl App {
         y: f32,
         mods: winit::keyboard::ModifiersState,
     ) -> DropPlan {
+        self.resolve_drop_plan_for_payload_with_mods(
+            origin,
+            &DragPayload::Files(paths.to_vec()),
+            x,
+            y,
+            mods,
+        )
+    }
+
+    fn resolve_drop_plan_for_payload_with_mods(
+        &self,
+        origin: DropOrigin,
+        payload: &DragPayload,
+        x: f32,
+        y: f32,
+        mods: winit::keyboard::ModifiersState,
+    ) -> DropPlan {
+        let paths = payload.files();
+        let payload_kind = match payload {
+            DragPayload::Files(_) => PayloadKind::Files,
+            DragPayload::ImagePng { .. } => PayloadKind::ImageBytes,
+            DragPayload::Url { .. } => PayloadKind::Url,
+            DragPayload::Text(_) => PayloadKind::Text,
+        };
         let has_dir = paths.iter().any(plinth_backend::fs::is_dir);
         let all_images = !paths.is_empty()
             && !has_dir
@@ -183,8 +241,11 @@ impl App {
         let same_as_active_doc = paths.len() == 1
             && target_pane.is_some_and(|pane| self.pane_shows_path(pane, &paths[0]));
         let can_insert_markdown = self.pane_can_embed_dropped_image(target_pane);
+        let can_insert_text = self.pane_can_insert_text(target_pane);
         let ctx = DropContext {
+            payload_kind,
             can_insert_markdown,
+            can_insert_text,
             all_images,
             has_dir,
             all_in_workspace,
@@ -318,18 +379,7 @@ impl App {
         self.panels.file_hover.as_ref()
     }
 
-    #[cfg(target_os = "macos")]
-    fn effect_kind(effect: DragEffect) -> u8 {
-        match effect {
-            DragEffect::None => 0,
-            DragEffect::Copy => 1,
-            DragEffect::Move => 2,
-            DragEffect::Link => 3,
-            DragEffect::Generic => 4,
-        }
-    }
-
-    /// 同步当前 `DropPlan` 给 macOS 原生 `DragTarget` 以更新默认与 `⌥` 光标掩码。
+    /// 同步当前 `DropPlan` 给 macOS / Windows 原生拖放目标以更新默认与修饰键光标掩码。
     fn sync_os_drag_effect(
         &self,
         origin: DropOrigin,
@@ -337,7 +387,7 @@ impl App {
         current_effect: DragEffect,
         mods: winit::keyboard::ModifiersState,
     ) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         if let Some(target) = &self.link.drag_target {
             let blocked = self.settings.open
                 || self.overlays.alert.is_some()
@@ -346,39 +396,47 @@ impl App {
             let mut flipped = mods;
             flipped.set(winit::keyboard::ModifiersState::ALT, !mods.alt_key());
             let other_effect = self
-                .resolve_drop_plan_at_with_mods(
-                    origin,
-                    &self.panels.file_hover_paths,
-                    x,
-                    y,
-                    flipped,
-                )
-                .os_effect;
+                .current_hover_payload()
+                .map(|payload| {
+                    self.resolve_drop_plan_for_payload_with_mods(origin, &payload, x, y, flipped)
+                        .os_effect
+                })
+                .unwrap_or(current_effect);
             let (default_effect, alt_effect) = if mods.alt_key() {
                 (other_effect, current_effect)
             } else {
                 (current_effect, other_effect)
             };
-            target.set_effects(
-                crate::macos::drag_effect_mask(Self::effect_kind(default_effect)),
-                crate::macos::drag_effect_mask(Self::effect_kind(alt_effect)),
-            );
+            target.set_effects(default_effect, alt_effect);
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         let _ = (origin, x, y, current_effect, mods);
     }
 
-    /// 处理平台拖放桥推送的统一事件（macOS 原生 `NSDraggingDestination`）。
+    fn current_hover_payload(&self) -> Option<DragPayload> {
+        self.panels.file_hover_payload.clone().or_else(|| {
+            (!self.panels.file_hover_paths.is_empty())
+                .then(|| DragPayload::Files(self.panels.file_hover_paths.clone()))
+        })
+    }
+
+    /// 处理平台拖放桥推送的统一事件（macOS `NSDraggingDestination` / Windows `IDropTarget`）。
     pub(in crate::app) fn handle_os_drag(&mut self, event: OsDragEvent) {
         let zoom = self.zoom().max(0.01);
         match event {
             OsDragEvent::Entered {
                 pos,
-                paths,
+                payload,
                 from_own_window,
             } => {
+                if !from_own_window {
+                    self.begin_exclusive_drag(
+                        crate::app::input::mouse::drag_session::ActiveDragKind::ExternalDrop,
+                    );
+                }
                 self.panes.dropped_into = None;
-                self.panels.file_hover_paths = paths;
+                self.panels.file_hover_paths = payload.files().to_vec();
+                self.panels.file_hover_payload = Some(payload);
                 let logical = (pos.0 / zoom, pos.1 / zoom);
                 self.panels.file_hover_pos = Some(logical);
                 let origin = if from_own_window {
@@ -407,7 +465,7 @@ impl App {
             }
             OsDragEvent::Dropped {
                 pos,
-                paths,
+                payload,
                 from_own_window,
             } => {
                 let logical = (pos.0 / zoom, pos.1 / zoom);
@@ -416,7 +474,7 @@ impl App {
                 } else {
                     DropOrigin::External
                 };
-                self.drop_paths_at_with_origin(origin, &paths, logical.0, logical.1);
+                self.drop_payload_at_with_origin(origin, &payload, logical.0, logical.1);
             }
         }
     }
@@ -424,8 +482,7 @@ impl App {
     /// 文件或目录拖入了窗口（`HoveredFile`；同时拖动多项时每项触发一次）：开始跟踪落点。
     pub(in crate::app) fn hover_file(&mut self, path: &Path) {
         self.panes.dropped_into = None;
-        #[cfg(target_os = "macos")]
-        if self.link.drag_target.is_some() {
+        if self.has_native_drag_target() {
             return;
         }
         self.panels.file_hover_origin = DropOrigin::External;
@@ -433,12 +490,15 @@ impl App {
         if !self.panels.file_hover_paths.contains(&owned) {
             self.panels.file_hover_paths.push(owned);
         }
+        self.panels.file_hover_payload =
+            Some(DragPayload::Files(self.panels.file_hover_paths.clone()));
         self.update_file_hover();
     }
 
     /// 拖出了窗口或松了手：不再标出落点。
     pub(in crate::app) fn end_file_hover(&mut self) {
         self.panels.file_hover_paths.clear();
+        self.panels.file_hover_payload = None;
         self.panels.file_hover_pos = None;
         self.panels.file_hover_origin = DropOrigin::External;
         self.panels.drop_dock_since = None;
@@ -524,11 +584,10 @@ impl App {
 
     /// 拖动文件经过窗口时，在无原生拖放桥的回退后端上按 [`POLL`] 间隔查询鼠标位置。
     pub(in crate::app) fn file_hover_tick(&mut self, now: Instant) -> Option<Instant> {
-        #[cfg(target_os = "macos")]
-        if self.link.drag_target.is_some() {
+        if self.has_native_drag_target() {
             return None;
         }
-        if self.panels.file_hover_paths.is_empty() {
+        if self.panels.file_hover_payload.is_none() && self.panels.file_hover_paths.is_empty() {
             return None;
         }
         self.update_file_hover();
@@ -546,8 +605,10 @@ impl App {
         let pos_changed = self.panels.file_hover_pos != Some((x, y));
         self.panels.file_hover_pos = Some((x, y));
         let mods = self.live_modifiers();
-        let plan =
-            self.resolve_drop_plan_at_with_mods(origin, &self.panels.file_hover_paths, x, y, mods);
+        let Some(payload) = self.current_hover_payload() else {
+            return;
+        };
+        let plan = self.resolve_drop_plan_for_payload_with_mods(origin, &payload, x, y, mods);
         let zone =
             (plan.primary != DropAction::Forbidden).then(|| Self::drop_zone_from_plan(&plan));
         self.sync_os_drag_effect(origin, (x, y), plan.os_effect, mods);
@@ -581,8 +642,7 @@ impl App {
 
     /// 处理拖进窗口松手的文件或目录 `path`（回退路径：同帧合并为整批再执行）。
     pub(in crate::app) fn drop_file(&mut self, path: &Path) {
-        #[cfg(target_os = "macos")]
-        if self.link.drag_target.is_some() {
+        if self.has_native_drag_target() {
             return;
         }
         if let Some(proxy) = self.link.proxy.clone() {
@@ -638,6 +698,92 @@ impl App {
     /// 处理在 (`x`, `y`) 处放下的一批外部路径。
     pub(in crate::app) fn drop_paths_at(&mut self, paths: &[PathBuf], x: f32, y: f32) {
         self.drop_paths_at_with_origin(DropOrigin::External, paths, x, y);
+    }
+
+    fn drop_payload_at_with_origin(
+        &mut self,
+        origin: DropOrigin,
+        payload: &DragPayload,
+        x: f32,
+        y: f32,
+    ) {
+        if payload.is_empty() {
+            self.end_file_hover();
+            return;
+        }
+        if let DragPayload::Files(paths) = payload {
+            self.drop_paths_at_with_origin(origin, paths, x, y);
+            return;
+        }
+        self.clear_markdown_trigger();
+        let mods = self.live_modifiers();
+        let plan = self.resolve_drop_plan_for_payload_with_mods(origin, payload, x, y, mods);
+        self.end_file_hover();
+        self.execute_drop_payload(origin, payload, plan);
+    }
+
+    fn execute_drop_payload(&mut self, origin: DropOrigin, payload: &DragPayload, plan: DropPlan) {
+        match payload {
+            DragPayload::Files(paths) => self.execute_drop_plan(origin, paths, plan),
+            DragPayload::ImagePng { bytes, .. } => {
+                if plan.primary == DropAction::EmbedImage && !bytes.is_empty() {
+                    if let Some(pane) = plan.pane {
+                        self.focus_pane(pane);
+                    }
+                    self.focus = Focus::Editor;
+                    self.paste_image(bytes);
+                }
+            }
+            DragPayload::Url { url, title } => match plan.primary {
+                DropAction::TerminalPath => {
+                    if let Some(id) = self.terminal.tab().map(|t| t.id) {
+                        self.confirmed_terminal_paste(id, url.clone());
+                        self.focus = Focus::Terminal;
+                        self.request_redraw();
+                    }
+                }
+                DropAction::InsertLink => {
+                    if let Some(pane) = plan.pane {
+                        self.focus_pane(pane);
+                    }
+                    let text = if self.pane_can_embed_dropped_image(plan.pane) {
+                        DragPayload::format_markdown_url(url, title.as_deref())
+                    } else {
+                        url.clone()
+                    };
+                    self.focus = Focus::Editor;
+                    self.run(plinth_editor::Command::Paste(text));
+                    if self.markdown_live() {
+                        self.finish_live_edit();
+                    }
+                    self.relayout();
+                    self.request_redraw();
+                }
+                _ => {}
+            },
+            DragPayload::Text(text) => match plan.primary {
+                DropAction::TerminalPath => {
+                    if let Some(id) = self.terminal.tab().map(|t| t.id) {
+                        self.confirmed_terminal_paste(id, text.clone());
+                        self.focus = Focus::Terminal;
+                        self.request_redraw();
+                    }
+                }
+                DropAction::InsertText => {
+                    if let Some(pane) = plan.pane {
+                        self.focus_pane(pane);
+                    }
+                    self.focus = Focus::Editor;
+                    self.run(plinth_editor::Command::Paste(text.clone()));
+                    if self.markdown_live() {
+                        self.finish_live_edit();
+                    }
+                    self.relayout();
+                    self.request_redraw();
+                }
+                _ => {}
+            },
+        }
     }
 
     fn drop_paths_at_with_origin(&mut self, origin: DropOrigin, paths: &[PathBuf], x: f32, y: f32) {
@@ -795,7 +941,7 @@ impl App {
                     self.drop_folder(path, into.clone());
                 }
             }
-            DropAction::Forbidden => {}
+            DropAction::InsertText | DropAction::Forbidden => {}
         }
     }
 

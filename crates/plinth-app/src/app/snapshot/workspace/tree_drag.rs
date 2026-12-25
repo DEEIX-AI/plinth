@@ -729,7 +729,7 @@ fn sidebar_drag_of_active_doc_and_mixed_folder_selection_executes_editor_plan() 
 
 #[test]
 fn os_drag_preserves_window_origin_on_update_and_forbids_noop_sidebar_drag_back() {
-    use crate::app::workspace::drag_bridge::OsDragEvent;
+    use crate::app::workspace::drag_bridge::{DragPayload, OsDragEvent};
     use crate::app::workspace::drop_plan::DropAction;
 
     let (base, root, mut app) = writing_drag_app("drag-os-origin-forbidden");
@@ -740,7 +740,7 @@ fn os_drag_preserves_window_origin_on_update_and_forbids_noop_sidebar_drag_back(
     let second = root.join("second.md");
     app.handle_os_drag(OsDragEvent::Entered {
         pos: (fx, fy),
-        paths: vec![second.clone()],
+        payload: DragPayload::Files(vec![second.clone()]),
         from_own_window: false,
     });
     assert_eq!(
@@ -760,7 +760,7 @@ fn os_drag_preserves_window_origin_on_update_and_forbids_noop_sidebar_drag_back(
     let (sx, sy) = tree_row_center(&app, second_idx);
     app.handle_os_drag(OsDragEvent::Entered {
         pos: (sx, sy),
-        paths: vec![second.clone()],
+        payload: DragPayload::Files(vec![second.clone()]),
         from_own_window: true,
     });
     assert_eq!(
@@ -771,7 +771,7 @@ fn os_drag_preserves_window_origin_on_update_and_forbids_noop_sidebar_drag_back(
     let tabs_before = app.editor.tab_count();
     app.handle_os_drag(OsDragEvent::Dropped {
         pos: (sx, sy),
-        paths: vec![second],
+        payload: DragPayload::Files(vec![second]),
         from_own_window: true,
     });
     assert_eq!(app.editor.tab_count(), tabs_before);
@@ -876,6 +876,130 @@ fn double_clicking_empty_writing_tree_starts_new_file_instead_of_new_tab() {
         app.panels.name_input.is_some(),
         "double-clicking empty writing tree should start inline new file creation"
     );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn os_drag_url_image_and_text_payloads_insert_into_markdown() {
+    use crate::app::workspace::drag_bridge::{DragPayload, OsDragEvent};
+
+    let base = std::env::temp_dir().join(format!("plinth-rich-drop-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    let note = root.join("note.md");
+    std::fs::write(&note, "hello ").unwrap();
+
+    let mut app = app_with(&note, false);
+    app.relayout();
+    paint(&mut app);
+    let body = (
+        app.layout.editor.x + app.layout.editor.w * 0.5,
+        app.layout.editor.y + app.layout.editor.h * 0.5,
+    );
+    app.run(Command::Insert(String::new()));
+    let end = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .len_chars();
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end);
+
+    app.handle_os_drag(OsDragEvent::Dropped {
+        pos: body,
+        payload: DragPayload::Url {
+            url: "https://plinth.app".into(),
+            title: Some("Plinth".into()),
+        },
+        from_own_window: false,
+    });
+    let text = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(text.contains("[Plinth](https://plinth.app)"), "got: {text}");
+
+    app.handle_os_drag(OsDragEvent::Dropped {
+        pos: body,
+        payload: DragPayload::Text(" snippet".into()),
+        from_own_window: false,
+    });
+    let text = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(text.contains("snippet"), "got: {text}");
+
+    app.handle_os_drag(OsDragEvent::Dropped {
+        pos: body,
+        payload: DragPayload::ImagePng {
+            bytes: b"png-bytes".to_vec(),
+            name: None,
+        },
+        from_own_window: false,
+    });
+    let text = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(text.contains("!["), "expected embedded image, got: {text}");
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn exclusive_drag_arbiter_and_remote_tab_drop_preview() {
+    use crate::app::input::mouse::drag_session::ActiveDragKind;
+    use crate::app::workspace::drag_bridge::{DragPayload, OsDragEvent};
+
+    let base = std::env::temp_dir().join(format!("plinth-drag-arbiter-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    let note = root.join("note.md");
+    std::fs::write(&note, "hello").unwrap();
+
+    let mut app = app_with(&note, false);
+    app.relayout();
+    paint(&mut app);
+
+    let body = (
+        app.layout.editor.x + app.layout.editor.w * 0.5,
+        app.layout.editor.y + app.layout.editor.h * 0.5,
+    );
+    app.handle_os_drag(OsDragEvent::Entered {
+        pos: body,
+        payload: DragPayload::Text("hi".into()),
+        from_own_window: false,
+    });
+    assert_eq!(app.active_drag_kind(), Some(ActiveDragKind::ExternalDrop));
+    assert!(app.has_active_drag());
+    assert!(app.cancel_active_drag());
+    assert_eq!(app.active_drag_kind(), None);
+
+    // Remote tab drop preview sets, paints cleanly, and clears.
+    let from = crate::plinth::WindowKey::for_test(99);
+    app.set_remote_tab_drop_hover(from, body, 2, true);
+    assert!(app.tabs.remote_tab_drop.is_some());
+    paint(&mut app);
+    app.clear_remote_tab_drop_hover(from);
+    assert!(app.tabs.remote_tab_drop.is_none());
 
     let _ = std::fs::remove_dir_all(&base);
 }
