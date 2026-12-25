@@ -642,17 +642,15 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         }
 
         let g = grow[index];
-        if g < 1.0 {
-            let clip = Rect::new(tab.x, view.y, tab.w, view.h).intersect(view);
-            let full = Rect::new(tab.x, tab.y, tab.w / g.max(0.01), tab.h);
-            frame.with_opacity(reveal(g), |frame| {
-                let mut hit = draw_tab(app, frame, index, full, label, clip, &strip, false);
-                hit.tab = tab;
-                hits.push(hit);
-            });
-            continue;
-        }
-        hits.push(draw_tab(app, frame, index, tab, label, view, &strip, false));
+        hits.push(draw_strip_tab(
+            app,
+            frame,
+            index,
+            (tab, view),
+            g,
+            label,
+            &strip,
+        ));
     }
 
     if !overflow && !labels.is_empty() && plain(labels.len() - 1) && !app.writing_workspace() {
@@ -672,17 +670,15 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
 
     if let Some((index, tab, g)) = active_draw {
         let label = &labels[index];
-        if g < 1.0 {
-            let clip = Rect::new(tab.x, view.y, tab.w, view.h).intersect(view);
-            let full = Rect::new(tab.x, tab.y, tab.w / g.max(0.01), tab.h);
-            frame.with_opacity(reveal(g), |frame| {
-                let mut hit = draw_tab(app, frame, index, full, label, clip, &strip, false);
-                hit.tab = tab;
-                hits.push(hit);
-            });
-        } else {
-            hits.push(draw_tab(app, frame, index, tab, label, view, &strip, false));
-        }
+        hits.push(draw_strip_tab(
+            app,
+            frame,
+            index,
+            (tab, view),
+            g,
+            label,
+            &strip,
+        ));
     }
 
     hits.sort_by_key(|h| h.index);
@@ -813,7 +809,7 @@ fn draw_lifted_tab(
     frame.within(shadow_clip, |frame| {
         paint_shadow(frame, tab, lift_radius, shadow_spec, Some(covered));
     });
-    draw_tab(app, frame, index, tab, label, view, strip, true)
+    draw_tab(app, frame, index, (tab, view), label, strip, true)
 }
 
 fn draw_tab_strip_fades_and_buttons(
@@ -1035,18 +1031,37 @@ struct TabStrip<'a> {
     bg: Color,
 }
 
+fn draw_strip_tab(
+    app: &App,
+    frame: &mut Frame<'_>,
+    index: usize,
+    (tab, view): (Rect, Rect),
+    grow: f32,
+    label: &TabLabel,
+    strip: &TabStrip<'_>,
+) -> TabHit {
+    if grow < 1.0 {
+        let clip = Rect::new(tab.x, view.y, tab.w, view.h).intersect(view);
+        let full = Rect::new(tab.x, tab.y, tab.w / grow.max(0.01), tab.h);
+        let mut out = None;
+        frame.with_opacity(reveal(grow), |frame| {
+            let mut hit = draw_tab(app, frame, index, (full, clip), label, strip, false);
+            hit.tab = tab;
+            out = Some(hit);
+        });
+        out.expect("with_opacity runs closure once")
+    } else {
+        draw_tab(app, frame, index, (tab, view), label, strip, false)
+    }
+}
+
 /// 绘制第 `index` 个标签（占据 `tab` 矩形，裁剪到 `view`），返回其命中区域。
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal tab renderer mirrors TabStrip layout parameters"
-)]
 fn draw_tab(
     app: &App,
     frame: &mut Frame<'_>,
     index: usize,
-    tab: Rect,
+    (tab, view): (Rect, Rect),
     label: &TabLabel,
-    view: Rect,
     strip: &TabStrip<'_>,
     lifted: bool,
 ) -> TabHit {
