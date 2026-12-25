@@ -255,7 +255,8 @@ impl ParagraphRows<'_> {
             let cols = rope
                 .filter(|r| start <= next && next <= r.len_bytes())
                 .map_or(0, |r| {
-                    let slice = r.byte_slice(start..next);
+                    let range = crate::mapping::snap_byte_range(r, start..next);
+                    let slice = r.byte_slice(range);
                     let mut len = slice.len_bytes();
                     while len > 0 && matches!(slice.byte(len - 1), b'\r' | b'\n') {
                         len -= 1;

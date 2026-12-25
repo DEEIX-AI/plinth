@@ -1086,3 +1086,39 @@ fn list_triple_click_never_highlights_previous_row_tail() {
         }
     }
 }
+
+#[test]
+fn single_row_selection_unifies_scripts_into_one_rect() {
+    let source = "Alpha x^2^ beta H~2~O";
+    let (mut app, dir) = live_doc("md-selection-scripts-unified", source);
+    app.config.markdown_hide_syntax = Some(true);
+    app.on_markdown_hide_syntax_changed();
+    settle(&mut app);
+
+    let doc = app.editor.active().unwrap();
+    let rope = doc.text().rope().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let block = 0;
+    let top =
+        laid.origin_y(app.preview.markdown.area.y, app.preview.markdown.scroll()) + laid.top(block);
+    let body = plinth_render::Rect::new(
+        laid.left(),
+        top,
+        laid.key.width,
+        laid.block_at(block).unwrap().height,
+    );
+    let rects = crate::view::preview::selection_rects_for_test(
+        laid,
+        block,
+        body,
+        (0, source.len()),
+        Some(rope),
+    );
+    assert_eq!(
+        rects.len(),
+        1,
+        "expected a single unified selection rect across superscript/subscript runs, got {rects:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
