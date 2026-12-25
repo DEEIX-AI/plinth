@@ -1,11 +1,11 @@
-//! 插件清单中的运行平台及继承规则。
+//! 插件清单中的运行平台。
 
 use crate::Json;
 
 use super::issue::{Expected, Issue, Reason, choice, quoted};
 use super::keys::PLATFORM_NAMES;
 
-/// 插件支持的操作系统。
+/// 扩展支持的操作系统。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Platform {
     /// macOS。
@@ -26,7 +26,7 @@ impl Platform {
         Self::Linux
     };
 
-    /// 返回清单中使用的系统名称，也是 `${host:os}` 的取值。
+    /// 返回清单中使用的系统名称。
     pub fn key(self) -> &'static str {
         match self {
             Self::Macos => "macos",
@@ -49,17 +49,9 @@ impl Platform {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Platforms(u8);
 
-impl From<Platform> for Platforms {
-    fn from(platform: Platform) -> Self {
-        Self(platform as u8)
-    }
-}
-
 impl Platforms {
     /// 未限定平台的清单项。
     pub const ALL: Self = Self(7);
-    /// 尚未识别的 Unix 主机需要同时适用的系统。
-    pub const UNIX: Self = Self(3);
 
     pub(super) fn read(item: &Json, default: Self) -> Result<Self, Issue> {
         let Some(value) = item.get("platforms") else {
@@ -77,9 +69,6 @@ impl Platforms {
                 "linux" => Platform::Linux,
                 _ => Platform::Windows,
             };
-            if !default.contains(platform) {
-                return Err(at(Reason::UndeclaredPlatform(name.to_owned()).into()));
-            }
             if found.contains(platform) {
                 return Err(at(Reason::Duplicate(quoted(name)).into()));
             }
@@ -96,11 +85,6 @@ impl Platforms {
         self.0 & platform as u8 != 0
     }
 
-    /// 是否覆盖所给系统集合。
-    pub fn includes(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
-    }
-
     /// 是否没有适用系统。
     pub fn is_empty(self) -> bool {
         self.0 == 0
@@ -111,20 +95,5 @@ impl Platforms {
         [Platform::Macos, Platform::Linux, Platform::Windows]
             .into_iter()
             .filter(move |&platform| self.contains(platform))
-    }
-
-    /// 移除另一个清单项已占用的系统。
-    pub fn without(self, used: Self) -> Self {
-        Self(self.0 & !used.0)
-    }
-
-    /// 加入单个系统。
-    pub fn with(self, platform: Platform) -> Self {
-        Self(self.0 | platform as u8)
-    }
-
-    /// 返回两个集合的并集。
-    pub fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
     }
 }

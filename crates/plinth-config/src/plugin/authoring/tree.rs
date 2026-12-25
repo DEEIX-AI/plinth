@@ -1,96 +1,52 @@
-//! 带位置的宽容 JSONC 读取，供清单诊断与补全定位键和值。
-//!
-//! 输入可能正在编辑：缺少引号、冒号或括号时尽量读出已有部分，不报告错误。
+//! 带位置的宽容 JSONC 读取，供清单诊断定位键和值。
 
-/// 嵌套层数上限，超出后其余文字不再读取。
 const MAX_DEPTH: usize = 128;
 
-/// 一个值及其在文本中的字节范围。
 #[derive(Debug)]
 pub(crate) struct Node {
-    /// 起始字节位置。
     pub start: usize,
-    /// 结束字节位置，不含。
     pub end: usize,
-    /// 值的内容。
     pub value: Value,
 }
 
-/// 值的内容。
 #[derive(Debug)]
 pub(crate) enum Value {
-    /// 对象的成员，以及是否有结尾的 `}`。
-    Object(Vec<Member>, bool),
-    /// 数组的元素，以及是否有结尾的 `]`。
-    Array(Vec<Node>, bool),
-    /// 解码后的字符串，以及是否有结尾引号。
-    String(String, bool),
-    /// 数字、`true`、`false`、`null` 或无法识别的词。
+    Object(Vec<Member>),
+    Array(Vec<Node>),
+    String(String),
     Word,
 }
 
-/// 对象中的一个成员。
 #[derive(Debug)]
 pub(crate) struct Member {
-    /// 解码后的键。
     pub key: String,
-    /// 键的起始字节位置，带引号时含引号。
     pub key_start: usize,
-    /// 键的结束字节位置，不含。
     pub key_end: usize,
-    /// 键是否写在引号中，以及是否有结尾引号。
-    pub quoted: Option<bool>,
-    /// 冒号的字节位置。
-    pub colon: Option<usize>,
-    /// 冒号后的值。
     pub value: Option<Node>,
 }
 
-/// 值的种类，供结构说明判断类型。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
-    /// 对象。
-    Object,
-    /// 数组。
-    Array,
-    /// 字符串。
-    String,
-    /// 数字。
-    Number,
-    /// 布尔值。
-    Boolean,
-    /// `null`。
-    Null,
-    /// 无法识别的词。
-    Unknown,
-}
-
 impl Node {
-    /// 是对象时返回成员。
     pub fn members(&self) -> Option<&[Member]> {
         match &self.value {
-            Value::Object(members, _) => Some(members),
+            Value::Object(members) => Some(members),
             _ => None,
         }
     }
 
-    /// 是数组时返回元素。
     pub fn items(&self) -> Option<&[Node]> {
         match &self.value {
-            Value::Array(items, _) => Some(items),
+            Value::Array(items) => Some(items),
             _ => None,
         }
     }
 
-    /// 是字符串时返回解码后的文字。
     pub fn as_str(&self) -> Option<&str> {
         match &self.value {
-            Value::String(text, _) => Some(text),
+            Value::String(text) => Some(text),
             _ => None,
         }
     }
 
-    /// 是对象时返回键为 `key` 的最后一个成员，与读取清单时重复键的取舍一致。
     pub fn member(&self, key: &str) -> Option<&Member> {
         self.members()?
             .iter()
@@ -98,38 +54,11 @@ impl Node {
             .find(|member| member.key == key)
     }
 
-    /// 返回键为 `key` 的成员的值。
     pub fn get(&self, key: &str) -> Option<&Node> {
         self.member(key)?.value.as_ref()
     }
-
-    /// `offset` 是否落在值的内部，可以在此处编辑这个值。
-    ///
-    /// 字符串与容器要求在开头的引号或括号之后，未结束时文字末尾也算在内。
-    pub fn contains(&self, offset: usize) -> bool {
-        match &self.value {
-            Value::Word => self.start <= offset && offset <= self.end,
-            Value::String(_, closed) | Value::Object(_, closed) | Value::Array(_, closed) => {
-                self.start < offset && (offset < self.end || (!closed && offset == self.end))
-            }
-        }
-    }
 }
 
-impl Member {
-    /// `offset` 是否落在键的内部。
-    pub fn key_contains(&self, offset: usize) -> bool {
-        match self.quoted {
-            Some(closed) => {
-                self.key_start < offset
-                    && (offset < self.key_end || (!closed && offset == self.key_end))
-            }
-            None => self.key_start <= offset && offset <= self.key_end,
-        }
-    }
-}
-
-/// 读取文本中的第一个值，没有值时返回 `None`。
 pub(crate) fn parse(text: &str) -> Option<Node> {
     let mut reader = Reader { text, pos: 0 };
     reader.skip_trivia();
@@ -146,7 +75,6 @@ impl Reader<'_> {
         self.text.as_bytes().get(self.pos).copied()
     }
 
-    /// 跳过一个字符。
     fn bump(&mut self) {
         self.pos += self.text[self.pos..]
             .chars()
@@ -185,11 +113,11 @@ impl Reader<'_> {
             b'[' => Some(self.array(depth)),
             b'"' => {
                 let start = self.pos;
-                let (text, closed) = self.string();
+                let text = self.string();
                 Some(Node {
                     start,
                     end: self.pos,
-                    value: Value::String(text, closed),
+                    value: Value::String(text),
                 })
             }
             b',' | b':' | b'}' | b']' => None,
@@ -219,14 +147,12 @@ impl Reader<'_> {
         let start = self.pos;
         self.pos += 1;
         let mut members = Vec::new();
-        let mut closed = false;
         loop {
             self.skip_trivia();
             let Some(byte) = self.peek() else { break };
             match byte {
                 b'}' => {
                     self.pos += 1;
-                    closed = true;
                     break;
                 }
                 b']' => break,
@@ -248,30 +174,26 @@ impl Reader<'_> {
         Node {
             start,
             end: self.pos,
-            value: Value::Object(members, closed),
+            value: Value::Object(members),
         }
     }
 
     fn member(&mut self, depth: usize) -> Member {
         let key_start = self.pos;
-        let (key, quoted) = if self.peek() == Some(b'"') {
-            let (key, closed) = self.string();
-            (key, Some(closed))
+        let key = if self.peek() == Some(b'"') {
+            self.string()
         } else {
-            (self.word().to_owned(), None)
+            self.word().to_owned()
         };
         let key_end = self.pos;
         let mut member = Member {
             key,
             key_start,
             key_end,
-            quoted,
-            colon: None,
             value: None,
         };
         self.skip_trivia();
         if self.peek() == Some(b':') {
-            member.colon = Some(self.pos);
             self.pos += 1;
             self.skip_trivia();
             member.value = self.value(depth + 1);
@@ -283,14 +205,12 @@ impl Reader<'_> {
         let start = self.pos;
         self.pos += 1;
         let mut items = Vec::new();
-        let mut closed = false;
         loop {
             self.skip_trivia();
             let Some(byte) = self.peek() else { break };
             match byte {
                 b']' => {
                     self.pos += 1;
-                    closed = true;
                     break;
                 }
                 b'}' => break,
@@ -304,12 +224,11 @@ impl Reader<'_> {
         Node {
             start,
             end: self.pos,
-            value: Value::Array(items, closed),
+            value: Value::Array(items),
         }
     }
 
-    /// 读取从引号开始的字符串，未结束的字符串在行尾或文字末尾结束。
-    fn string(&mut self) -> (String, bool) {
+    fn string(&mut self) -> String {
         self.pos += 1;
         let mut out = String::new();
         let mut chars = self.text[self.pos..].char_indices();
@@ -318,11 +237,11 @@ impl Reader<'_> {
             match c {
                 '"' => {
                     self.pos = base + at + 1;
-                    return (out, true);
+                    return out;
                 }
                 '\n' | '\r' => {
                     self.pos = base + at;
-                    return (out, false);
+                    return out;
                 }
                 '\\' => match chars.next() {
                     Some((_, 'n')) => out.push('\n'),
@@ -342,7 +261,7 @@ impl Reader<'_> {
                     }
                     Some((at, '\n' | '\r')) => {
                         self.pos = base + at;
-                        return (out, false);
+                        return out;
                     }
                     Some((_, other)) => out.push(other),
                     None => break,
@@ -351,6 +270,6 @@ impl Reader<'_> {
             }
         }
         self.pos = self.text.len();
-        (out, false)
+        out
     }
 }

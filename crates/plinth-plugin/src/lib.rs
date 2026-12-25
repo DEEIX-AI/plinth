@@ -4,7 +4,7 @@
 
 use std::{fs, path::Path};
 
-use plinth_config::plugin::{self, COMPAT_VERSION, LocaleTables, Platform, Plugin, authoring};
+use plinth_config::plugin::{self, LocaleTables, Platform, Plugin, authoring};
 use plinth_ext::{
     Diagnostics, MANIFEST_MAX_BYTES,
     validate::{check_package_tree, read_package_text, resolve_safe_file},
@@ -52,9 +52,9 @@ pub struct Package {
 }
 
 impl Package {
-    /// 系统与清单兼容性基线。
+    /// 系统兼容性基线。
     pub fn supported(&self) -> bool {
-        self.manifest.compatible && self.manifest.platforms.contains(Platform::LOCAL)
+        self.manifest.platforms.contains(Platform::LOCAL)
     }
 
     /// 宿主具备该资源包所需的运行环境且整包符合资源准入规则。
@@ -188,7 +188,7 @@ pub fn scan(root: &Path) -> Result<ScannedPackage, String> {
     let mut warnings = Vec::new();
     let mut errors = Vec::new();
     let missing = authoring::missing_files(&source, &|p| resolve_safe_file(root, p).is_err());
-    let (parsed, problems) = authoring::analyze(&source, COMPAT_VERSION, None);
+    let (parsed, problems) = authoring::analyze(&source);
     for problem in problems
         .into_iter()
         .chain(missing.into_iter().map(|(_, mut p)| {
@@ -218,9 +218,6 @@ pub fn scan(root: &Path) -> Result<ScannedPackage, String> {
     }
     let tables = locales(root)?;
     let mut localizations = Vec::new();
-    if !manifest.localizations.is_empty() && !manifest.permissions.is_empty() {
-        return Err("UI language packs cannot request process permissions".into());
-    }
     let mut dirs = std::collections::BTreeSet::new();
     for loc in &manifest.localizations {
         if !dirs.insert(&loc.dir) {

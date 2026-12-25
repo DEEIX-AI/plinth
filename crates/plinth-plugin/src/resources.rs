@@ -15,9 +15,6 @@ pub(super) fn unsupported(document: &Json, manifest: &Plugin) -> Option<String> 
         "contributes",
     ];
     const ASSETS: &[&str] = &["themes", "styleOverlays", "iconThemes", "localizations"];
-    if !manifest.permissions.is_empty() {
-        return Some("permissions".into());
-    }
     if let Some(field) = document
         .as_object()?
         .keys()
@@ -50,7 +47,7 @@ impl Package {
                 field = field.as_str()
             ));
         }
-        if !self.supported() || !self.has_assets() || !self.manifest.permissions.is_empty() {
+        if !self.supported() || !self.has_assets() {
             return Err(plinth_i18n::t!(
                 "plugin-nothing-supported",
                 id = self.manifest.id.as_str()

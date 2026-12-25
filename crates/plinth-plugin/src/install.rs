@@ -264,10 +264,7 @@ pub fn install_language(
         .collect();
     let (staging, pkg) = prepare_entries(root, entries)?;
     pkg.check_resources()?;
-    if pkg.manifest.id != id
-        || pkg.localizations.len() != 1
-        || pkg.localizations[0].0.locale != tag
-        || !pkg.manifest.permissions.is_empty()
+    if pkg.manifest.id != id || pkg.localizations.len() != 1 || pkg.localizations[0].0.locale != tag
     {
         return Err(format!("unexpected language package: {id}"));
     }

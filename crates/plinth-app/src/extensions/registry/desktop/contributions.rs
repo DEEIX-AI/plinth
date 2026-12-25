@@ -68,11 +68,6 @@ impl ExtensionRegistry {
                         "plugin-directory-mismatch",
                         id = manifest.id.as_str()
                     ));
-                } else if !manifest.compatible {
-                    entry.errors.push(plinth_i18n::t!(
-                        "plugin-incompatible",
-                        range = manifest.winc.as_str()
-                    ));
                 } else if !has_assets {
                     entry
                         .errors

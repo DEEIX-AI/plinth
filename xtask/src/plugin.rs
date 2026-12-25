@@ -54,7 +54,6 @@ fn new(dir: &Path, id: &str) -> Result<()> {
         "id": id,
         "name": id,
         "version": "1.0.0",
-        "winc": ">=0.3.0",
         "contributes": {
             "iconThemes": [{ "id": "paper", "label": "Paper", "path": "theme.json" }]
         }

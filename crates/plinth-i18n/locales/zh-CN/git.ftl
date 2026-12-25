@@ -20,7 +20,6 @@ git-push-no-remote = 此仓库未配置远程仓库
 git-rebase-has-merges = 此提交之后有合并提交，无法改写历史
 git-rebase-moved = 当前分支在此期间有了变化，请重新操作
 git-rebase-not-on-branch = 此提交不在当前分支上
-git-remote-head-missing = 仓库没有提供默认分支
 git-run-failed = Git 运行失败
 git-run-spawn-failed = 无法运行 Git（{ $error }）
 git-stash-gone = 此储藏已不存在

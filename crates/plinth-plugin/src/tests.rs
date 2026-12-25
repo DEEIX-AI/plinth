@@ -21,7 +21,7 @@ fn example(root: &Path) {
         root.join("plugin.json"),
         r#"{
         // A JSONC manifest with Plinth icon themes.
-        "id":"paper.icons","name":"%title%","version":"1.0.0","winc":">=0.3.0",
+        "id":"paper.icons","name":"%title%","version":"1.0.0",
         "contributes":{
             "iconThemes":[{"id":"ink","label":"%title%","path":"./icons/theme.json"}]
         }
@@ -111,20 +111,17 @@ fn executable_and_snippet_packs_fail_resource_policy() {
     fs::create_dir_all(&exec_dir).unwrap();
     fs::write(
         exec_dir.join("plugin.json"),
-        r#"{"id":"git.example","name":"Git","version":"1.0.0","winc":">=0.3.0","permissions":[{"kind":"process","command":"git","args":["status"]}],"contributes":{"commands":[{"id":"status","title":"Status","command":"git","args":["status"],"in":"background","shell":false}]}}"#,
+        r#"{"id":"git.example","name":"Git","version":"1.0.0","permissions":[{"kind":"process","command":"git","args":["status"]}],"contributes":{"commands":[{"id":"status","title":"Status","command":"git","args":["status"],"in":"background","shell":false}]}}"#,
     )
     .unwrap();
-    let pkg = plugin::inspect(&exec_dir).unwrap();
-    assert!(!pkg.has_assets());
-    assert!(!pkg.can_activate());
-    assert!(pkg.check_resources().is_err());
+    assert!(plugin::inspect(&exec_dir).is_err());
     assert!(plugin::Change::stage(&root.join("ext"), &exec_dir, None).is_err());
 
     let snip_dir = root.join("snip");
     fs::create_dir_all(&snip_dir).unwrap();
     fs::write(
         snip_dir.join("plugin.json"),
-        r#"{"id":"paper.snip","name":"Snip","version":"1.0.0","winc":">=0.3.0","contributes":{"snippets":[{"language":"markdown","path":"pieces.json"}]}}"#,
+        r#"{"id":"paper.snip","name":"Snip","version":"1.0.0","contributes":{"snippets":[{"language":"markdown","path":"pieces.json"}]}}"#,
     )
     .unwrap();
     fs::write(
@@ -136,6 +133,20 @@ fn executable_and_snippet_packs_fail_resource_policy() {
     assert!(!snip_pkg.can_activate());
     assert!(snip_pkg.check_resources().is_err());
     assert!(plugin::Change::stage(&root.join("ext"), &snip_dir, None).is_err());
+
+    // Minimal manifests without "winc" and legacy published language packs with "winc" + empty "permissions" both succeed.
+    let legacy_lang = root.join("legacy-lang");
+    fs::create_dir_all(legacy_lang.join("ui")).unwrap();
+    fs::write(
+        legacy_lang.join("plugin.json"),
+        r#"{"id":"plinth.lang-fr","name":"Français","version":"0.3.2","winc":">=0.3.0","permissions":[],"contributes":{"localizations":[{"locale":"fr-FR","name":"Français","dir":"ui"}]}}"#,
+    )
+    .unwrap();
+    fs::write(legacy_lang.join("ui/main.ftl"), "menu-file = Fichier\n").unwrap();
+    let pkg = plugin::inspect(&legacy_lang).unwrap();
+    assert!(pkg.supported() && pkg.can_activate());
+    assert!(pkg.check_resources().is_ok());
+    assert!(pkg.warnings.is_empty(), "{:?}", pkg.warnings);
 }
 
 #[test]
@@ -171,7 +182,10 @@ fn update_preserves_old_version_on_errors_and_supports_restore() {
     for invalid in [
         "{".to_owned(),
         old.replace("paper.icons", "wrong.id"),
-        old.replace(">=0.3.0", ">=9.0.0"),
+        old.replace(
+            r#""version":"1.0.0""#,
+            r#""version":"1.0.0","permissions":["process"]"#,
+        ),
     ] {
         fs::write(&manifest, invalid).unwrap();
         assert!(plugin::update("paper.icons", &src, &dest).is_err());
