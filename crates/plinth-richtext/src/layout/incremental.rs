@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use plinth_render::Frame;
+use plinth_render::FontMeasurer;
 use plinth_typeset::{Env, LaidBlock};
 
 use crate::decorations::DecorationSet;
@@ -40,7 +40,7 @@ impl Laid {
     pub fn refresh_near(
         &mut self,
         input: LayoutInput<'_>,
-        frame: &mut Frame<'_>,
+        fonts: &mut FontMeasurer<'_>,
         parsed: &plinth_markdown::Markdown,
         live: Option<&LiveLeaf>,
         near: Near,
@@ -90,7 +90,7 @@ impl Laid {
             let table_widths = input.table_widths;
             let rope = input.rope;
             prepare_memo(input.memo, key);
-            let (mut cx, properties) = build_cx(input, frame, key);
+            let (mut cx, properties) = build_cx(input, fonts, key);
             let env = Env {
                 color: cx.colors.text,
                 depth: 0,
@@ -237,7 +237,7 @@ impl Laid {
     pub fn patch_edited(
         &mut self,
         mut input: LayoutInput<'_>,
-        frame: &mut Frame<'_>,
+        fonts: &mut FontMeasurer<'_>,
         parsed: &plinth_markdown::Markdown,
         source: usize,
         live: Option<&LiveLeaf>,
@@ -346,7 +346,7 @@ impl Laid {
         let same_parsed = self.source == source;
         let table_widths = input.table_widths;
         let wanted = {
-            let mut cx = build_cx_mut(&mut input, frame, key);
+            let mut cx = build_cx_mut(&mut input, fonts, key);
             let env = Env {
                 color: cx.colors.text,
                 depth: 0,
@@ -485,7 +485,7 @@ impl Laid {
                     .flat_map(|r| self.blocks[r.clone()].iter().map(|(_, b)| &*b.memo)),
             );
             if !kept.covers(&near, key.tall) {
-                let extra = self.refresh_near(input, frame, parsed, live, near);
+                let extra = self.refresh_near(input, fonts, parsed, live, near);
                 let mut wanted = wanted;
                 wanted.extend(extra);
                 return Some(wanted);

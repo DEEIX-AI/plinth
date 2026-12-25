@@ -50,7 +50,7 @@ impl Cx<'_, '_> {
         let pad_y_override = self.style.code_padding_y.map(|em| (self.base * em).round());
         let size = self.base * self.style.code_scale;
         let line_h = (size * self.style.code_line_height).round();
-        let m = self.frame.metrics(FontKind::Mono, size);
+        let m = self.fonts.metrics(FontKind::Mono, size);
         // 行号栏：容得下最大行号的位数，与代码之间隔一个字宽。
         let count = text.split('\n').count();
         let gutter = match self.line_numbers {
@@ -81,7 +81,7 @@ impl Cx<'_, '_> {
         };
         let label_info = show_lang.then(|| {
             let label_size = (size * 0.9).round().max(10.0);
-            let label_w = self.frame.measure(FontKind::Mono, label_size, lang);
+            let label_w = self.fonts.measure(FontKind::Mono, label_size, lang);
             (label_size, label_w)
         });
         let language = plinth_syntax::resolve_fence(lang);
@@ -221,7 +221,7 @@ impl Cx<'_, '_> {
                 .unwrap_or_else(|| (self.token)(TokenKind::Type).alpha(0.85));
             let label_x = (x + width - pad_x - label_w).max(x + pad_x);
             let label_baseline = if has_bar_header {
-                let lm = self.frame.metrics(FontKind::Mono, label_size);
+                let lm = self.fonts.metrics(FontKind::Mono, label_size);
                 y + (header_h + lm.ascent - lm.descent) * 0.5
             } else {
                 y + outer_pad_y + (line_h - m.ascent - m.descent) * 0.5 + m.ascent
@@ -399,7 +399,7 @@ impl Cx<'_, '_> {
             .iter()
             .all(|&(_, font, faux)| font == FontKind::Mono && faux == Faux::default());
         let mut widths = if uniform {
-            self.frame
+            self.fonts
                 .advances_faux(FontKind::Mono, Faux::default(), size, &chars)
         } else {
             let mut out_w = Vec::with_capacity(chars.len());
@@ -410,7 +410,7 @@ impl Cx<'_, '_> {
                 while end < chars.len() && styles[end].1 == font && styles[end].2 == faux {
                     end += 1;
                 }
-                out_w.extend(self.frame.advances_faux(font, faux, size, &chars[idx..end]));
+                out_w.extend(self.fonts.advances_faux(font, faux, size, &chars[idx..end]));
                 idx = end;
             }
             out_w

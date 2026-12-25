@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use plinth_markdown::{Alert, Align, Block, Inline, Item as ListItem, SourceMap, Style};
-use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
+use plinth_render::{Color, Faux, FontKind, FontMeasurer, Rect, Stroke};
 use plinth_syntax::TokenKind;
 
 mod out;
@@ -709,8 +709,8 @@ impl Item {
 pub struct Cx<'a, 'f> {
     /// 已解析的排版参数。
     pub style: &'a plinth_theme::TypesetStyle,
-    /// 量字宽、画图用的绘制上下文。
-    pub frame: &'a mut Frame<'f>,
+    /// 量字宽、查字体度量的轻量测量视图。
+    pub fonts: &'a mut FontMeasurer<'f>,
     /// 正文字号（逻辑像素），标题、代码按它缩放。
     pub base: f32,
     /// 正文行高倍数（默认为 [`BODY_LINE`]）。
@@ -1232,7 +1232,7 @@ impl Cx<'_, '_> {
         let size = self.base;
         let baseline = baseline.unwrap_or_else(|| y + self.body_line().above);
         let gap = size * 0.35;
-        let width = self.frame.measure(FontKind::Body, size, marker);
+        let width = self.fonts.measure(FontKind::Body, size, marker);
         Item::Text {
             x: if rtl { edge + gap } else { edge - gap - width },
             baseline,
@@ -1289,7 +1289,7 @@ impl Cx<'_, '_> {
             .unwrap_or(fallback_color);
         let baseline = baseline.unwrap_or_else(|| y + self.body_line().above);
         let gap = self.base * 0.35;
-        let width = self.frame.measure(font, size, &marker);
+        let width = self.fonts.measure(font, size, &marker);
         Item::Text {
             x: if rtl { edge + gap } else { edge - gap - width },
             baseline,
@@ -1335,7 +1335,7 @@ impl Cx<'_, '_> {
             plinth_theme::ListNumberFont::Heading => FontKind::Heading,
         };
         let size = self.base * self.style.list_ordered_scale;
-        let width = self.frame.measure(font, size, &marker);
+        let width = self.fonts.measure(font, size, &marker);
         base_indent.max(width + self.base * 0.45)
     }
 
@@ -1489,7 +1489,7 @@ impl Cx<'_, '_> {
 
     /// 空段、列表标记和普通正文共享同一行框，不逐行取整。
     pub fn body_line(&mut self) -> TextLine {
-        let m = self.frame.metrics(FontKind::Body, self.base);
+        let m = self.fonts.metrics(FontKind::Body, self.base);
         TextLine::new(m.ascent, m.descent, self.base * self.line_height)
     }
 
@@ -1578,7 +1578,7 @@ impl Cx<'_, '_> {
             return gap + line_h;
         }
         let widths = self
-            .frame
+            .fonts
             .advances_faux(FontKind::Body, Faux::default(), size, &chars);
         let mut top = base_top;
         let mut pen = 0.0f32;

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use plinth_markdown::Block;
-use plinth_render::Frame;
+use plinth_render::FontMeasurer;
 use plinth_typeset::{Env, LaidBlock, ParagraphGap, Raw, themed_margins};
 
 use crate::mapping::LiveLeaf;
@@ -77,7 +77,7 @@ impl Laid {
     )]
     pub fn build(
         input: LayoutInput<'_>,
-        frame: &mut Frame<'_>,
+        fonts: &mut FontMeasurer<'_>,
         parsed: &plinth_markdown::Markdown,
         key: Key,
         source: usize,
@@ -119,7 +119,7 @@ impl Laid {
             key.hide_syntax,
         );
         prepare_memo(input.memo, key);
-        let space_width = frame
+        let space_width = fonts
             .advance_faux(
                 plinth_render::FontKind::Body,
                 plinth_render::Faux::default(),
@@ -127,7 +127,7 @@ impl Laid {
                 ' ',
             )
             .max(1.0);
-        let (mut cx, properties) = build_cx(input, frame, key);
+        let (mut cx, properties) = build_cx(input, fonts, key);
         let env = Env {
             color: cx.colors.text,
             depth: 0,

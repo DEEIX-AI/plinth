@@ -27,7 +27,7 @@ pub use draw::frame::{CellPainter, Frame, JoinedTab, ShadowLayer};
 pub use draw::gradient::{ColorStop, GradientShape};
 pub use draw::snap::snap_stroke_width;
 pub use draw::vector::{Corners, FillRule, LineCap, LineJoin, Path, StrokeStyle};
-pub use font_system::FontSystem;
+pub use font_system::{FontMeasurer, FontSystem};
 pub use text::antialias::{DesktopAntialias, DesktopTextSettings, SubpixelOrder, TextAntialias};
 pub use text::complex::{has_complex_line_breaks, line_breaks, needs_bidi, needs_shaping};
 pub use text::face::{WebFontRole, register_web_font};

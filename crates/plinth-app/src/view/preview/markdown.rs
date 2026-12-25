@@ -80,29 +80,28 @@ pub(super) type Point = (f32, f32, f32);
 const TABLE_FADE: f32 = 24.0;
 
 impl App {
-    /// 在离屏画布上只更新键盘导航需要的排版坐标，保留上次绘制生成的命中区。
-    pub(crate) fn layout_markdown_for_navigation(&mut self, measure: &mut plinth_render::Renderer) {
+    /// 借用字体缓存更新键盘导航需要的排版坐标，不创建临时渲染器，也不改变命中区。
+    pub(crate) fn layout_markdown_for_navigation(&mut self, fonts: &plinth_render::FontSystem) {
         let md = &self.preview.markdown;
         let Some(parsed) = md.session.parsed.clone() else {
             return;
         };
         let area = md.area;
         let scroll = md.scroll().min(md.max_scroll());
-        measure.draw(|frame| {
-            self.sync_markdown_decorations();
-            let layout_pass::LayoutOutcome { laid, still, .. } = layout_pass::resolve_layout(
-                self,
-                frame,
-                area,
-                &parsed,
-                scroll,
-                self.active_block_selection().is_some(),
-            );
-            if !self.preview.markdown.suppress_caret_scroll_once {
-                self.keep_markdown_caret_still(still, &laid);
-            }
-            self.preview.markdown.session.mount_view(laid);
-        });
+        let mut measurer = fonts.measurer();
+        self.sync_markdown_decorations();
+        let layout_pass::LayoutOutcome { laid, still, .. } = layout_pass::resolve_layout(
+            self,
+            &mut measurer,
+            area,
+            &parsed,
+            scroll,
+            self.active_block_selection().is_some(),
+        );
+        if !self.preview.markdown.suppress_caret_scroll_once {
+            self.keep_markdown_caret_still(still, &laid);
+        }
+        self.preview.markdown.session.mount_view(laid);
     }
 }
 
@@ -153,7 +152,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         pad,
         left,
         blank,
-    } = layout_pass::resolve_layout(app, frame, area, &parsed, prev_scroll, block_selected);
+    } = layout_pass::resolve_layout(
+        app,
+        &mut frame.measurer(),
+        area,
+        &parsed,
+        prev_scroll,
+        block_selected,
+    );
 
     let suppress_scroll = std::mem::take(&mut app.preview.markdown.suppress_caret_scroll_once);
     if !suppress_scroll {

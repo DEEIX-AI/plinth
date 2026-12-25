@@ -550,7 +550,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
         };
         let (built, _) = Laid::build(
             input,
-            frame,
+            &mut frame.measurer(),
             &parsed,
             key,
             1,
@@ -621,7 +621,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
             hidden_blocks_rev: 0,
         };
         if let Some(moved_near) = moved_near.take() {
-            let _ = laid.refresh_near(input, frame, &parsed, None, moved_near);
+            let _ = laid.refresh_near(input, &mut frame.measurer(), &parsed, None, moved_near);
         }
     });
 

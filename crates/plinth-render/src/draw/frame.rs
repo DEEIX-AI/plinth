@@ -10,7 +10,6 @@ use crate::draw::vector::VectorScratch;
 use crate::text::antialias::Raster;
 use crate::text::complex::{Cluster, needs_shaping};
 use plinth_emoji as sequence;
-use unicode_segmentation::UnicodeSegmentation;
 
 mod card;
 mod cells;
@@ -810,9 +809,30 @@ impl<'a> Frame<'a> {
         })
     }
 
+    /// 返回绑定当前帧字形缓存的轻量测量视图（[`FontMeasurer`]），供排版阶段量字而无需操作画布。
+    pub fn measurer(&mut self) -> FontMeasurer<'_> {
+        FontMeasurer::from_glyphs(self.glyphs)
+    }
+
     /// 返回字符 `c` 在字体 `kind`、`faux` 下的 1 em 水平墨迹边界 `(ink_left_em, ink_right_em)`。
     pub fn glyph_ink_x_em(&mut self, kind: FontKind, faux: Faux, c: char) -> Option<(f32, f32)> {
         self.glyphs.glyph_ink_x_em(kind, faux, c)
+    }
+
+    /// 返回字符 `c` 在字体 `kind`、`faux` 下的 1 em 纵向墨迹边界 `(top_em, bottom_em)`。
+    pub fn glyph_ink_y_em(&mut self, kind: FontKind, faux: Faux, c: char) -> Option<(f32, f32)> {
+        self.glyphs.glyph_ink_y_em(kind, faux, c)
+    }
+
+    /// 返回字符 `c` 在字体 `kind`、`faux` 及逻辑字号 `size` 下的纵向墨迹边界 `(top, bottom)`。
+    pub fn glyph_ink_y(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        size: f32,
+        c: char,
+    ) -> Option<(f32, f32)> {
+        self.glyphs.glyph_ink_y(kind, faux, size, c)
     }
 
     /// 绘制圆角矩形下方的柔和阴影，向下偏移 `offset`，向外扩散 `blur`（均为逻辑像素）。
@@ -1162,32 +1182,7 @@ impl<'a> Frame<'a> {
         text: &str,
         rtl: bool,
     ) -> Vec<f32> {
-        let mut starts = Vec::new();
-        let mut count = 0;
-        for grapheme in text.graphemes(true) {
-            starts.push(count);
-            count += grapheme.chars().count();
-        }
-        let mut widths = vec![0.0; count];
-        for cluster in self
-            .glyphs
-            .directional_clusters(kind, faux, size, text, rtl)
-        {
-            let a = starts.partition_point(|i| *i < cluster.chars.start);
-            let b = starts.partition_point(|i| *i < cluster.chars.end);
-            if a == b {
-                // 部分字体分开返回组合符的字形，宽度归给前面的字素。
-                if let Some(i) = a.checked_sub(1).and_then(|i| starts.get(i)) {
-                    widths[*i] += cluster.width;
-                }
-            } else {
-                let advance = cluster.width / (b - a) as f32;
-                for &i in &starts[a..b] {
-                    widths[i] += advance;
-                }
-            }
-        }
-        widths
+        self.measurer().shaped_advances(kind, faux, size, text, rtl)
     }
 
     /// 画一个由段落确定方向的文字段，使用排版阶段为同一源字符区间计算的宽度。

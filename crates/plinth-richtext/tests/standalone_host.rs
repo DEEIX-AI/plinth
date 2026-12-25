@@ -141,7 +141,14 @@ impl Harness {
                     blocks: std::iter::once(0..parsed.blocks.len().min(NEAR_BLOCKS)).collect(),
                 };
                 let wanted = laid
-                    .patch_edited(input, frame, &parsed, serial, live.as_ref(), near)
+                    .patch_edited(
+                        input,
+                        &mut frame.measurer(),
+                        &parsed,
+                        serial,
+                        live.as_ref(),
+                        near,
+                    )
                     .expect("expected incremental layout");
                 assert!(wanted.is_empty());
                 out = Some(laid);
@@ -149,7 +156,7 @@ impl Harness {
             }
             let (mut laid, wanted) = Laid::build(
                 input,
-                frame,
+                &mut frame.measurer(),
                 &parsed,
                 key,
                 serial,

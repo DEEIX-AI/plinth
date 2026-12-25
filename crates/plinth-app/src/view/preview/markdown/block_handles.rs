@@ -449,7 +449,7 @@ pub(super) fn prepare(
     let body_w = laid.key.width;
     let body_left = left;
     let reserved = if is_live && app.markdown_line_numbers_on() {
-        number_room(app, frame)
+        number_room(app, &mut frame.measurer())
     } else {
         0.0
     };

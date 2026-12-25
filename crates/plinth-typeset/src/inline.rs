@@ -310,7 +310,7 @@ impl Cx<'_, '_> {
                     rule_thickness: self.style.math.rule_thickness,
                 };
                 let b = crate::math::layout_with_params(
-                    self.frame, self.dark, tex, st.size, false, math_color, params,
+                    self.fonts, self.dark, tex, st.size, false, math_color, params,
                 );
                 let width = b.w;
                 let brk = !atoms.is_empty() && !prev_forbids_break_after(&atoms);
@@ -335,7 +335,7 @@ impl Cx<'_, '_> {
             let next_is_code =
                 ri + 1 < runs_list.len() && same_code_capsule_style(style, runs_list[ri + 1].1);
             let slot_w = if code {
-                self.frame
+                self.fonts
                     .advance_faux(FontKind::Mono, Faux::default(), st.size, '`')
             } else {
                 0.0
@@ -355,7 +355,7 @@ impl Cx<'_, '_> {
                         .chars()
                         .map(|c| {
                             let c = if c == '\t' { ' ' } else { c };
-                            self.frame.advance_faux(st.font, st.faux, st.size, c)
+                            self.fonts.advance_faux(st.font, st.faux, st.size, c)
                         })
                         .sum()
                 } else {
@@ -403,10 +403,10 @@ impl Cx<'_, '_> {
                     {
                         let card = NoteCard::new(note, image);
                         let w = self
-                            .frame
+                            .fonts
                             .measure(FontKind::Ui, st.size * 0.92, &card.title)
                             .max(
-                                self.frame
+                                self.fonts
                                     .measure(FontKind::Ui, st.size * 0.78, &card.detail),
                             );
                         atoms.push(Atom {
@@ -441,12 +441,12 @@ impl Cx<'_, '_> {
                         }
                         let (status, action) = state.labels();
                         let alt = image.alt.trim();
-                        let w = self.frame.measure(FontKind::Ui, 13., status)
-                            + self.frame.measure(FontKind::Ui, 13., action)
+                        let w = self.fonts.measure(FontKind::Ui, 13., status)
+                            + self.fonts.measure(FontKind::Ui, 13., action)
                             + if alt.is_empty() {
                                 0.
                             } else {
-                                self.frame.measure(FontKind::Ui, 13., alt).min(148.) + 12.
+                                self.fonts.measure(FontKind::Ui, 13., alt).min(148.) + 12.
                             };
                         // Leave room for the image icon and a separate source toggle.
                         atoms.push(Atom {
@@ -575,7 +575,7 @@ impl Cx<'_, '_> {
                         .chars()
                         .map(|c| {
                             let c = if c == '\t' { ' ' } else { c };
-                            self.frame.advance_faux(st.font, st.faux, st.size, c)
+                            self.fonts.advance_faux(st.font, st.faux, st.size, c)
                         })
                         .sum()
                 } else {
@@ -717,7 +717,7 @@ impl Cx<'_, '_> {
                 j += 1;
             }
             let byte_range = byte_starts[i]..byte_starts[j];
-            let shaped = self.frame.shape_proportional_in(
+            let shaped = self.fonts.shape_proportional_in(
                 st.font, st.faux, st.size, &para_text, byte_range, ligatures,
             );
             let count = j - i;
@@ -836,7 +836,7 @@ impl Cx<'_, '_> {
                 let st = runs[run];
                 let text: String = characters[i..end].iter().collect();
                 let widths = self
-                    .frame
+                    .fonts
                     .shaped_advances(st.font, st.faux, st.size, &text, rtl);
                 for (atom, width) in atoms[i..end].iter_mut().zip(widths) {
                     atom.width = width;
@@ -873,7 +873,7 @@ impl Cx<'_, '_> {
                         || (is_latin_or_digit(a) && is_cjk_ideograph(b))
                     {
                         let sz = st0.size.min(st1.size);
-                        let space = self.frame.advance_faux(
+                        let space = self.fonts.advance_faux(
                             para_font(st0.font, st1.font),
                             Faux::default(),
                             sz,
@@ -899,8 +899,8 @@ impl Cx<'_, '_> {
                             None
                         };
                         if let Some(close_open) = pair_kind {
-                            let ink_a = self.frame.glyph_ink_x_em(st0.font, st0.faux, a);
-                            let ink_b = self.frame.glyph_ink_x_em(st1.font, st1.faux, b);
+                            let ink_a = self.fonts.glyph_ink_x_em(st0.font, st0.faux, a);
+                            let ink_b = self.fonts.glyph_ink_x_em(st1.font, st1.faux, b);
                             if let (Some((_, right_a_em)), Some((left_b_em, _))) = (ink_a, ink_b) {
                                 let sz = st0.size.min(st1.size);
                                 let current_gap = (atoms[i - 1].width - right_a_em * st0.size)
@@ -955,7 +955,7 @@ impl Cx<'_, '_> {
                 })
                 .chain([c])
                 .collect();
-            let widths = self.frame.advances_faux(st.font, st.faux, st.size, &chars);
+            let widths = self.fonts.advances_faux(st.font, st.faux, st.size, &chars);
             for (atom, &width) in atoms[start..].iter_mut().zip(&widths) {
                 atom.width = width;
             }
@@ -976,7 +976,7 @@ impl Cx<'_, '_> {
             });
             return;
         }
-        let width = self.frame.advance_faux(st.font, st.faux, st.size, c);
+        let width = self.fonts.advance_faux(st.font, st.faux, st.size, c);
         let (brk, attached) = match atoms.last() {
             None => (false, false),
             Some(last) => match last.kind {
@@ -1051,8 +1051,8 @@ impl Cx<'_, '_> {
         let mut top = y;
         let mut first_baseline = None;
         let mut first_marker_baseline = None;
-        self.frame.prepare_font(para.font);
-        let main = self.frame.metrics(para.font, para.size);
+        self.fonts.prepare_font(para.font);
+        let main = self.fonts.metrics(para.font, para.size);
         let mut prev_end = 0;
         let total_atoms = atoms.len();
         for line in lines {
@@ -1082,7 +1082,7 @@ impl Cx<'_, '_> {
                     && is_cjk_open(c)
                     && atoms[line.start].width >= st.size * 0.85
                 {
-                    let squeeze = match self.frame.glyph_ink_x_em(st.font, st.faux, c) {
+                    let squeeze = match self.fonts.glyph_ink_x_em(st.font, st.faux, c) {
                         Some((ink_left_em, _)) => (ink_left_em * st.size - st.size * 0.06)
                             .clamp(0.0, atoms[line.start].width * 0.45),
                         None => atoms[line.start].width * 0.35,
@@ -1123,7 +1123,7 @@ impl Cx<'_, '_> {
                     AtomKind::Char(_) => {
                         let st = runs[atom.run];
                         if st.size > para.size {
-                            let m = self.frame.metrics(st.font, st.size);
+                            let m = self.fonts.metrics(st.font, st.size);
                             ascent = ascent.max(m.ascent);
                             descent = descent.max(m.descent);
                             line_h = line_h.max(st.size * para.line);
@@ -1248,7 +1248,7 @@ impl Cx<'_, '_> {
         pool: Option<(&ShapedPool, usize)>,
         out: &mut Vec<Item>,
     ) {
-        let revision = self.frame.font_revision();
+        let revision = self.fonts.font_revision();
         let mut code_capsule: Option<(usize, f32, f32, bool, FontKind, f32)> = None;
         let mut i = 0;
         while i < atoms.len() {
@@ -1415,7 +1415,7 @@ impl Cx<'_, '_> {
                 (start, *pen - trailing)
             };
             if st.broken && has_visible && end > start {
-                let m = self.frame.metrics(st.font, st.size);
+                let m = self.fonts.metrics(st.font, st.size);
                 let pad_y = (st.size * 0.15).round();
                 let rect = Rect::new(
                     start,
@@ -1456,7 +1456,7 @@ impl Cx<'_, '_> {
                     && cv
                     && ce > cs
                 {
-                    let m = self.frame.metrics(cf, csz);
+                    let m = self.fonts.metrics(cf, csz);
                     let pad = self
                         .style
                         .inline_code_padding_y
@@ -1489,7 +1489,7 @@ impl Cx<'_, '_> {
                 }
             }
             if st.flags & Style::MARK != 0 && end > start {
-                let m = self.frame.metrics(st.font, st.size);
+                let m = self.fonts.metrics(st.font, st.size);
                 let pad_y = self
                     .style
                     .mark_padding_y

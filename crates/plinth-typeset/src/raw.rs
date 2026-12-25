@@ -664,7 +664,7 @@ impl Cx<'_, '_> {
         let text = block.get(leaf.clone()).unwrap_or_default();
         let size = self.base * self.style.code_scale;
         let line_h = (size * self.style.code_line_height).round();
-        let m = self.frame.metrics(FontKind::Mono, size);
+        let m = self.fonts.metrics(FontKind::Mono, size);
         let row = Row {
             room: width.max(size),
             size,
@@ -729,7 +729,7 @@ impl Cx<'_, '_> {
             .unwrap_or_default()
             .trim_end_matches('\r');
         let size = self.base * self.style.code_scale;
-        let m = self.frame.metrics(FontKind::Mono, size);
+        let m = self.fonts.metrics(FontKind::Mono, size);
         let row = Row {
             room: width.max(size),
             size,
@@ -793,7 +793,7 @@ impl Cx<'_, '_> {
         let text = block.get(leaf.clone()).unwrap_or_default();
         let pad = self.base;
         let size = self.base * self.style.code_scale;
-        let m = self.frame.metrics(FontKind::Mono, size);
+        let m = self.fonts.metrics(FontKind::Mono, size);
         let show_numbers = self.line_numbers && fenced && !matches!(lang, "latex" | "math");
         let depth = if fenced { raw.quote_depth } else { 0 };
         // 列表标记和开围栏前的缩进属于 Markdown 容器。原文可能刚改过，

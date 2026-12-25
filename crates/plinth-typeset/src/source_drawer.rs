@@ -384,7 +384,7 @@ impl Cx<'_, '_> {
             .map(|c| if c == '\t' { ' ' } else { c })
             .collect();
         let widths = self
-            .frame
+            .fonts
             .advances_faux(FontKind::Mono, Faux::default(), row.size, &chars);
         let mark_end = fence_mark_end(line).map_or(line.len(), |(end, _)| end);
         let (lang_start, lang_end) = {
@@ -548,7 +548,7 @@ impl Cx<'_, '_> {
         let drawer_radius = self.style.code_radius.max(8.0);
         let size = self.base * self.style.code_scale;
         let line_h = (size * self.style.code_line_height).round();
-        let m = self.frame.metrics(FontKind::Mono, size);
+        let m = self.fonts.metrics(FontKind::Mono, size);
         let bg_at = out.items.len();
         out.items.push(Item::Fill {
             rect: Rect::new(x, y, drawer_w, 0.0),

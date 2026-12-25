@@ -50,26 +50,27 @@ pub(super) fn prepare(
     } else {
         app.fonts.ui + 2.0
     };
-    let (blocks, expanded) = editor::with_isolated_typesetter(app, frame, size, |cx, mut env| {
-        if page.typography() {
-            cx.line_height = 1.45;
-            cx.first_line_indent = indent;
-            env.allow_first_line_indent = true;
-        }
-        cx.line_numbers = page.code && app.markdown_code_line_numbers_on();
-        cx.horizontal_scroll = page.setting == Setting::MarkdownTableHorizontalScroll;
-        // 开合两种状态各排版一次，展开时只移动视口。
-        let expanded = (page.setting == Setting::MarkdownDiagramCollapseTall).then(|| {
-            let full = cx.layout_block(&sample[0], width, env, None);
-            cx.tall = 96.0;
-            Box::new(full)
+    let (blocks, expanded) =
+        editor::with_isolated_typesetter(app, &mut frame.measurer(), size, |cx, mut env| {
+            if page.typography() {
+                cx.line_height = 1.45;
+                cx.first_line_indent = indent;
+                env.allow_first_line_indent = true;
+            }
+            cx.line_numbers = page.code && app.markdown_code_line_numbers_on();
+            cx.horizontal_scroll = page.setting == Setting::MarkdownTableHorizontalScroll;
+            // 开合两种状态各排版一次，展开时只移动视口。
+            let expanded = (page.setting == Setting::MarkdownDiagramCollapseTall).then(|| {
+                let full = cx.layout_block(&sample[0], width, env, None);
+                cx.tall = 96.0;
+                Box::new(full)
+            });
+            let blocks = sample
+                .iter()
+                .map(|block| cx.layout_block_with_options(block, width, env, None, options))
+                .collect();
+            (blocks, expanded)
         });
-        let blocks = sample
-            .iter()
-            .map(|block| cx.layout_block_with_options(block, width, env, None, options))
-            .collect();
-        (blocks, expanded)
-    });
     Some(SampleLayout {
         indent,
         width,

@@ -51,9 +51,8 @@ pub(super) fn export_png(snapshot: &ExportSnapshot) -> Result<(), String> {
     let logical_h = raw_logical_h.min(max_logical_h);
 
     let bg = snapshot.palette.editor_bg;
-    let mut renderer = Renderer::offscreen(logical_w, logical_h, scale, bg, None, None)
-        .map_err(|e| format!("offscreen renderer failed: {e}"))?;
-    renderer.use_glyphs(doc.glyphs.clone());
+    let mut renderer =
+        Renderer::offscreen_with_font_system(logical_w, logical_h, scale, bg, doc.glyphs.clone());
     renderer.draw(|frame| {
         let clip = Rect::new(0.0, 0.0, logical_w, logical_h);
         frame.rect(clip, bg);
@@ -115,10 +114,13 @@ pub(super) fn export_pdf(snapshot: &ExportSnapshot) -> Result<(), String> {
     let mut pages = Vec::with_capacity(total_pages);
 
     for (page_idx, band) in bands.iter().enumerate() {
-        let mut renderer =
-            Renderer::offscreen(page_logical_w, page_logical_h, PDF_SCALE, bg, None, None)
-                .map_err(|e| format!("offscreen PDF renderer failed: {e}"))?;
-        renderer.use_glyphs(doc.glyphs.clone());
+        let mut renderer = Renderer::offscreen_with_font_system(
+            page_logical_w,
+            page_logical_h,
+            PDF_SCALE,
+            bg,
+            doc.glyphs.clone(),
+        );
         let visible_h = (band.y_end - band.y_start).clamp(0.0, content_logical_h);
         renderer.draw(|frame| {
             let full = Rect::new(0.0, 0.0, page_logical_w, page_logical_h);
@@ -210,8 +212,8 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
     let letter_spacing = snapshot.letter_spacing;
     let numbers = snapshot.code_line_numbers;
 
-    let mut measure = Renderer::offscreen(width.max(64.0), 64.0, 2.0, p.editor_bg, None, None)
-        .map_err(|e| format!("offscreen measurement renderer failed: {e}"))?;
+    let fonts = plinth_render::FontSystem::new(plinth_render::FontSet::default(), 0)
+        .map_err(|e| format!("offscreen font system failed: {e}"))?;
 
     let mut images: HashMap<PathBuf, ImageStatus> = HashMap::new();
     let mut pictures: HashMap<PathBuf, Arc<Picture>> = HashMap::new();
@@ -247,8 +249,8 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
     };
 
     // Pass 1: discover all local images and decode synchronously so Pass 2 gets exact heights.
-    let mut wanted = Vec::new();
-    measure.draw(|frame| {
+    let wanted = {
+        let mut measurer = fonts.measurer();
         let image_path = |url: &str| {
             crate::app::preview::markdown::image_path(
                 doc_path_owned.as_deref(),
@@ -290,7 +292,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         };
         let (_, need) = Laid::build(
             input,
-            frame,
+            &mut measurer,
             &parsed,
             key(0),
             1,
@@ -299,8 +301,8 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
             None,
             None,
         );
-        wanted = need;
-    });
+        need
+    };
 
     for (path, _) in wanted {
         if images.contains_key(&path) {
@@ -326,8 +328,8 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
     }
 
     // Pass 2: final full-document layout with accurate image dimensions and shared glyphs.
-    let mut built = None;
-    measure.draw(|frame| {
+    let laid = {
+        let mut measurer = fonts.measurer();
         let image_path = |url: &str| {
             crate::app::preview::markdown::image_path(
                 doc_path_owned.as_deref(),
@@ -369,7 +371,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         };
         let (laid, _) = Laid::build(
             input,
-            frame,
+            &mut measurer,
             &parsed,
             key(1),
             2,
@@ -378,10 +380,8 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
             None,
             None,
         );
-        built = Some(laid);
-    });
-
-    let laid = built.ok_or_else(|| "failed to build offscreen layout".to_owned())?;
+        laid
+    };
     let tops = laid.tops().to_vec();
     let height = laid.height;
     let blocks = laid.into_blocks();
@@ -392,7 +392,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         tops,
         height,
         pictures,
-        glyphs: measure.shared_glyphs(),
+        glyphs: fonts,
     })
 }
 

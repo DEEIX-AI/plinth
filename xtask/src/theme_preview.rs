@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-use plinth_render::{FontSet, Frame, Image, Rect, Renderer, theme_font_specs};
+use plinth_render::{FontSet, FontSystem, Frame, Image, Rect, Renderer, theme_font_specs};
 use plinth_theme::{Palette, Theme, ThemeVariant};
 use plinth_typeset::{Colors, Cx, Env, Item, LaidBlock, Memo, themed_margins};
 
@@ -127,7 +127,6 @@ fn render(
     let p = &variant.palette;
     let style = &variant.style;
     let width = f32::from(style.content_width.unwrap_or(720));
-    let mut renderer = Renderer::offscreen(width + PAD * 2.0, 1.0, scale, p.editor_bg, None, None)?;
     let specs = |names: &[String], emphasis| theme_font_specs(&theme.fonts, names, emphasis);
     let (mono, body, heading, emphasis) = (
         specs(&theme.fonts.mono, false),
@@ -135,7 +134,7 @@ fn render(
         specs(&theme.fonts.heading, false),
         specs(&theme.fonts.emphasis, true),
     );
-    renderer.set_fonts(
+    let fonts = FontSystem::new(
         FontSet {
             mono: &mono,
             mono_cjk: &specs(&theme.fonts.mono_cjk, false),
@@ -151,9 +150,10 @@ fn render(
 
     let mut blocks = Vec::new();
     let mut height = PAD;
-    renderer.draw(|frame| {
+    {
+        let mut measurer = fonts.measurer();
         let mut cx = Cx {
-            frame,
+            fonts: &mut measurer,
             style,
             base: style.font_size.unwrap_or(16.0),
             line_height: style.line_height,
@@ -213,11 +213,17 @@ fn render(
                 break;
             }
         }
-    });
+    }
     if height + PAD > MAX_HEIGHT {
         return Err(format!("preview exceeds {MAX_HEIGHT} logical pixels"));
     }
-    renderer.resize_offscreen(width + PAD * 2.0, (height + PAD).ceil(), scale);
+    let mut renderer = Renderer::offscreen_with_font_system(
+        width + PAD * 2.0,
+        (height + PAD).ceil(),
+        scale,
+        p.editor_bg,
+        fonts,
+    );
     renderer.draw(|frame| {
         let clip = Rect::new(PAD, 0.0, width, height + PAD);
         for (y, block) in &blocks {

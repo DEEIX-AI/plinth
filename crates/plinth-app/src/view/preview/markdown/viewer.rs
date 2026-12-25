@@ -583,7 +583,7 @@ fn lay_diagram(
     narrow: bool,
     base: f32,
 ) -> Option<(Vec<Item>, f32, f32)> {
-    with_isolated_typesetter(app, frame, base, |cx, env| {
+    with_isolated_typesetter(app, &mut frame.measurer(), base, |cx, env| {
         cx.diagram_alone(source, zoom, narrow, env)
     })
 }
@@ -591,7 +591,7 @@ fn lay_diagram(
 /// 设置中的示例与独立图表都不需要活动文档、外部图片或编辑器的排版缓存。
 pub(in crate::view) fn with_isolated_typesetter<R>(
     app: &App,
-    frame: &mut Frame<'_>,
+    fonts: &mut plinth_render::FontMeasurer<'_>,
     base: f32,
     layout: impl FnOnce(&mut Cx<'_, '_>, Env) -> R,
 ) -> R {
@@ -602,7 +602,7 @@ pub(in crate::view) fn with_isolated_typesetter<R>(
     let token = |kind| p.token(kind);
     let token_style = |kind| p.token_style(kind);
     let mut cx = Cx {
-        frame,
+        fonts,
         base,
         line_height: app.markdown_line_height(),
         paragraph_gap: app.markdown_paragraph_gap(),

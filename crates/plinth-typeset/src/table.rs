@@ -330,7 +330,7 @@ impl Cx<'_, '_> {
         };
         let mono = base * 0.85;
         let raw_row = |room: f32, cx: &mut Self| {
-            let m = cx.frame.metrics(FontKind::Mono, mono);
+            let m = cx.fonts.metrics(FontKind::Mono, mono);
             Row {
                 room: room.max(mono),
                 size: mono,

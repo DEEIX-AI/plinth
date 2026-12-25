@@ -115,7 +115,7 @@ impl Cx<'_, '_> {
                 continue;
             }
             let text = self.fit_embed_text(font, size, text, r.right() - x - s * 2.1);
-            let m = self.frame.metrics(font, size);
+            let m = self.fonts.metrics(font, size);
             out.push(Item::Text {
                 x,
                 baseline: r.y + dy * s + (m.ascent - m.descent) / 2.,
