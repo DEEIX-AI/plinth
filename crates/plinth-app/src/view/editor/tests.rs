@@ -43,3 +43,54 @@ fn wrapped_spans_end_where_each_row_ends() {
         assert_eq!(b, a + range.len(), "第 {part} 段");
     }
 }
+
+#[test]
+fn ligature_runs_respect_syntax_tokens_and_dim_boundaries() {
+    use super::glyphs::{is_ligature_punct, ligature_run_end};
+    use plinth_syntax::{Token, TokenKind};
+
+    assert!(is_ligature_punct('='));
+    assert!(is_ligature_punct('>'));
+    assert!(!is_ligature_punct('a'));
+    assert!(!is_ligature_punct(' '));
+
+    let chars: Vec<char> = "a !== b ==> c".chars().collect();
+    let tokens = [
+        Token {
+            start: 0,
+            end: 1,
+            kind: TokenKind::Text,
+        },
+        Token {
+            start: 2,
+            end: 4,
+            kind: TokenKind::Keyword,
+        },
+        Token {
+            start: 4,
+            end: 5,
+            kind: TokenKind::Text,
+        },
+        Token {
+            start: 8,
+            end: 11,
+            kind: TokenKind::Text,
+        },
+    ];
+    // Split across differing syntax tokens (`!=` Keyword vs `=` Operator).
+    assert_eq!(
+        ligature_run_end(&chars, chars.len(), 2, &tokens, 1, &[], 1.0),
+        4
+    );
+    // Keep contiguous operator run together when token and dim factor match.
+    assert_eq!(
+        ligature_run_end(&chars, chars.len(), 8, &tokens, 3, &[], 1.0),
+        11
+    );
+    // Split across differing focus-dim factors inside one token.
+    let dimmed = [(9, 11, 0.35)];
+    assert_eq!(
+        ligature_run_end(&chars, chars.len(), 8, &tokens, 3, &dimmed, 1.0),
+        9
+    );
+}

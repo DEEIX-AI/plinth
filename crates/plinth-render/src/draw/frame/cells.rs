@@ -275,6 +275,101 @@ impl CellPainter<'_, '_> {
         self.frame.push_glyph(area, draw_clip, data, format, packed);
     }
 
+    /// Shapes and draws an ASCII monospaced programming ligature run (`calt`/`liga`/`clig`)
+    /// spanning `text.len()` grid cells starting at `x`.
+    ///
+    /// Returns `true` if a ligature or contextual substitution was shaped and rendered (or
+    /// skipped because the clip/color is empty), or `false` when the caller should fall back
+    /// to per-character [`Self::draw_char_styled`] rendering.
+    pub fn draw_ligature_run(
+        &mut self,
+        kind: FontKind,
+        bold: bool,
+        x: f32,
+        text: &str,
+        color: Color,
+    ) -> bool {
+        if self.clip_px.is_empty() || text.len() < 2 {
+            return false;
+        }
+        let Some((slot, faux_bold, oblique, run)) =
+            self.frame.glyphs.shape_mono_ligatures(kind, bold, text)
+        else {
+            return false;
+        };
+        let argb = self.color_argb(color);
+        let alpha = argb >> 24;
+        if alpha == 0 {
+            return true;
+        }
+        let room = self.cell * text.len() as f32;
+        let shaped_w = run.total_advance_em * self.size;
+        let (draw_size, mut pen) = if shaped_w > room + 0.5 && shaped_w > 0.0 {
+            (self.size * (room / shaped_w), x)
+        } else {
+            (self.size, x + ((room - shaped_w) * 0.5).max(0.0))
+        };
+        let s = self.frame.scale;
+        let draw_size_px = draw_size * s;
+        let size_q = (draw_size_px * 4.0) as u32;
+        let (raster, hinted) = self.frame.glyphs.raster_for(
+            slot,
+            draw_size_px,
+            self.frame.antialias,
+            self.frame.opaque,
+        );
+        for &(gid, dx_em, dy_em, adv_em) in &run.glyphs {
+            let gx = pen + dx_em * draw_size;
+            let gy = self.baseline - dy_em * draw_size;
+            pen += adv_em * draw_size;
+            if gid == 0 {
+                continue;
+            }
+            let quarters = (gx * s * 4.0).round();
+            let snapped = (quarters / 4.0).floor();
+            let subpixel = (quarters - snapped * 4.0) as u8;
+            let key = GlyphKey {
+                slot,
+                glyph: gid,
+                size: size_q,
+                optical: 0,
+                subpixel,
+                oblique,
+                bold: faux_bold,
+                dark: self.frame.dark,
+                squeeze: 0,
+                raster,
+                hinted,
+            };
+            let Some(glyph) = self.frame.glyphs.get(key, draw_size_px, self.frame.gamma) else {
+                continue;
+            };
+            if glyph.width == 0 || glyph.height == 0 {
+                continue;
+            }
+            let baseline_px = if dy_em == 0.0 {
+                self.baseline_px
+            } else {
+                (gy * s).round() as i32
+            };
+            let area = IRect::new(
+                snapped as i32 + glyph.left as i32,
+                baseline_px - glyph.top as i32,
+                glyph.width as i32,
+                glyph.height as i32,
+            );
+            let (data, format) = (Arc::clone(&glyph.data), glyph.format);
+            let packed = if format == GlyphFormat::Color {
+                alpha
+            } else {
+                argb
+            };
+            self.frame
+                .push_glyph(area, self.clip_px, data, format, packed);
+        }
+        true
+    }
+
     /// 在等宽网格上绘制 emoji 序列 `unit`（占 `cells` 格）；返回是否已合成绘制。
     #[inline]
     pub fn draw_sequence(

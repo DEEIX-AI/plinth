@@ -44,7 +44,7 @@ fn layered(font: &Font, glyph: u16, size: f32, dx: f32, slant: f32) -> Option<Gl
             dx: 0.0,
             dy: 0.0,
         }],
-        clip: None,
+        clips: Vec::new(),
         layers: Vec::new(),
         supported: true,
     };
@@ -53,37 +53,57 @@ fn layered(font: &Font, glyph: u16, size: f32, dx: f32, slant: f32) -> Option<Gl
         return None;
     }
     let offset = Vector::new(dx, 0.0);
-    let masks: Vec<_> = painter
-        .layers
+    composite_layers(&painter.layers, offset, size)
+}
+
+/// Rasterizes and composites `layers` into a straight RGBA8 `Glyph`, honoring per-layer clip boxes.
+fn composite_layers(layers: &[ColorLayer], offset: Vector, size: f32) -> Option<Glyph> {
+    let dx = offset.x;
+    let masks: Vec<_> = layers
         .iter()
-        .map(|(path, color)| {
-            let (coverage, at) = mask(path, Style::Fill(Fill::NonZero), None, offset);
-            (coverage, at, color)
+        .filter_map(|layer| {
+            let (coverage, at) = mask(&layer.path, Style::Fill(Fill::NonZero), None, offset);
+            let mut lx0 = at.left;
+            let mut ly0 = at.top;
+            let mut lx1 = at.left + at.width as i32;
+            let mut ly1 = at.top - at.height as i32;
+            if let Some(cb) = layer.clip_box {
+                lx0 = lx0.max((cb.x0 + dx).floor() as i32);
+                lx1 = lx1.min((cb.x1 + dx).ceil() as i32);
+                ly0 = ly0.min(cb.y1.ceil() as i32);
+                ly1 = ly1.max(cb.y0.floor() as i32);
+            }
+            if lx1 <= lx0 || ly0 <= ly1 {
+                return None;
+            }
+            Some((coverage, at, (lx0, ly0, lx1, ly1), layer.color))
         })
         .collect();
-    let left = masks.iter().map(|(_, at, _)| at.left).min()?;
-    let top = masks.iter().map(|(_, at, _)| at.top).max()?;
-    let right = masks
-        .iter()
-        .map(|(_, at, _)| at.left + at.width as i32)
-        .max()?;
-    let bottom = masks
-        .iter()
-        .map(|(_, at, _)| at.top - at.height as i32)
-        .min()?;
+    let left = masks.iter().map(|(_, _, b, _)| b.0).min()?;
+    let top = masks.iter().map(|(_, _, b, _)| b.1).max()?;
+    let right = masks.iter().map(|(_, _, b, _)| b.2).max()?;
+    let bottom = masks.iter().map(|(_, _, b, _)| b.3).min()?;
     let (width, height) = ((right - left) as usize, (top - bottom) as usize);
     if width == 0 || height == 0 {
         return None;
     }
     let mut pixels = vec![[0.0_f32; 4]; width * height];
-    for (coverage, at, color) in &masks {
-        let (x0, y0) = ((at.left - left) as usize, (top - at.top) as usize);
-        for (row, line) in coverage
-            .chunks_exact((at.width as usize).max(1))
-            .enumerate()
-        {
-            let target = &mut pixels[(y0 + row) * width + x0..][..line.len()];
-            for (pixel, &cover) in target.iter_mut().zip(line) {
+    for (coverage, at, (lx0, ly0, lx1, ly1), color) in &masks {
+        let stride = (at.width as usize).max(1);
+        for (row, line) in coverage.chunks_exact(stride).enumerate() {
+            let py = at.top - row as i32;
+            if py > *ly0 || py <= *ly1 {
+                continue;
+            }
+            let dy_out = (top - py) as usize;
+            let col_start = (lx0 - at.left).max(0) as usize;
+            let col_end = (lx1 - at.left).clamp(0, stride as i32) as usize;
+            if col_start >= col_end {
+                continue;
+            }
+            let out_x0 = (at.left + col_start as i32 - left) as usize;
+            let target = &mut pixels[dy_out * width + out_x0..][..(col_end - col_start)];
+            for (pixel, &cover) in target.iter_mut().zip(&line[col_start..col_end]) {
                 let alpha = color[3] * f32::from(cover) / 255.0;
                 for channel in 0..3 {
                     pixel[channel] = color[channel] * alpha + pixel[channel] * (1.0 - alpha);
@@ -120,13 +140,44 @@ fn straight(rgb: [f32; 3], a: f32) -> [u8; 4] {
     ]
 }
 
+/// Axis-aligned clip box in physical pixel space (y-up, matching glyph outline coordinates).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ClipRect {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+}
+
+impl ClipRect {
+    fn intersect(self, other: Self) -> Self {
+        Self {
+            x0: self.x0.max(other.x0),
+            y0: self.y0.max(other.y0),
+            x1: self.x1.min(other.x1),
+            y1: self.y1.min(other.y1),
+        }
+    }
+}
+
+enum Clip {
+    Glyph(GlyphPath),
+    Box(ClipRect),
+}
+
+struct ColorLayer {
+    path: GlyphPath,
+    color: [f32; 4],
+    clip_box: Option<ClipRect>,
+}
+
 /// 收集纯色 `COLR` 字形各图层转换到物理像素后的轮廓。
 struct Painter<'a> {
     scaler: ScalerFont,
     palette: &'a [skrifa::font::glyph::color::Color],
     transforms: Vec<Matrix<f32>>,
-    clip: Option<GlyphPath>,
-    layers: Vec<(GlyphPath, [f32; 4])>,
+    clips: Vec<Clip>,
+    layers: Vec<ColorLayer>,
     supported: bool,
 }
 
@@ -143,6 +194,27 @@ impl Painter<'_> {
             .draw(DrawMemory::Scratch, &mut sink)
             .ok()?;
         Some(path)
+    }
+
+    fn active_clip_box(&self) -> Option<ClipRect> {
+        let mut acc: Option<ClipRect> = None;
+        for clip in &self.clips {
+            if let Clip::Box(rect) = clip {
+                acc = Some(acc.map_or(*rect, |cur| cur.intersect(*rect)));
+            }
+        }
+        acc
+    }
+
+    fn has_glyph_clip(&self) -> bool {
+        self.clips.iter().any(|c| matches!(c, Clip::Glyph(_)))
+    }
+
+    fn top_glyph_clip(&self) -> Option<&GlyphPath> {
+        match self.clips.last() {
+            Some(Clip::Glyph(path)) => Some(path),
+            _ => None,
+        }
     }
 
     fn color(&self, palette_index: u16, alpha: f32) -> [f32; 4] {
@@ -177,22 +249,46 @@ impl PaintSink for Painter<'_> {
     }
 
     fn push_clip_glyph(&mut self, glyph: GlyphId) {
-        match self.outline(glyph).filter(|_| self.clip.is_none()) {
-            Some(path) => self.clip = Some(path),
+        if self.has_glyph_clip() {
+            self.supported = false;
+            return;
+        }
+        match self.outline(glyph) {
+            Some(path) => self.clips.push(Clip::Glyph(path)),
             None => self.supported = false,
         }
     }
 
-    fn push_clip_box(&mut self, _clip_box: BoundingBox<f32>) {
-        self.supported = false;
+    fn push_clip_box(&mut self, clip_box: BoundingBox<f32>) {
+        let Some(&t) = self.transforms.last() else {
+            self.supported = false;
+            return;
+        };
+        let corners = [
+            (clip_box.x_min, clip_box.y_min),
+            (clip_box.x_max, clip_box.y_min),
+            (clip_box.x_min, clip_box.y_max),
+            (clip_box.x_max, clip_box.y_max),
+        ];
+        let (mut x0, mut y0) = (f32::INFINITY, f32::INFINITY);
+        let (mut x1, mut y1) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for (cx, cy) in corners {
+            let px = t.xx * cx + t.xy * cy + t.dx;
+            let py = t.yx * cx + t.yy * cy + t.dy;
+            x0 = x0.min(px);
+            y0 = y0.min(py);
+            x1 = x1.max(px);
+            y1 = y1.max(py);
+        }
+        self.clips.push(Clip::Box(ClipRect { x0, y0, x1, y1 }));
     }
 
     fn pop_clip(&mut self) {
-        self.clip = None;
+        self.clips.pop();
     }
 
     fn fill(&mut self, brush: Brush<'_>) {
-        match (brush, &self.clip) {
+        match (brush, self.top_glyph_clip()) {
             (
                 Brush::Solid {
                     palette_index,
@@ -200,28 +296,51 @@ impl PaintSink for Painter<'_> {
                 },
                 Some(clip),
             ) => {
+                let path = clip.clone();
                 let color = self.color(palette_index, alpha);
-                self.layers.push((clip.clone(), color));
+                let clip_box = self.active_clip_box();
+                self.layers.push(ColorLayer {
+                    path,
+                    color,
+                    clip_box,
+                });
             }
             _ => self.supported = false,
         }
     }
 
     fn fill_glyph(&mut self, glyph: GlyphId, transform: Option<Matrix<f32>>, brush: Brush<'_>) {
-        match (brush, transform, self.clip.is_none(), self.outline(glyph)) {
-            (
-                Brush::Solid {
-                    palette_index,
-                    alpha,
-                },
-                None,
-                true,
-                Some(path),
-            ) => {
+        let Brush::Solid {
+            palette_index,
+            alpha,
+        } = brush
+        else {
+            self.supported = false;
+            return;
+        };
+        if self.has_glyph_clip() {
+            self.supported = false;
+            return;
+        }
+        let pushed = transform.is_some();
+        if let Some(t) = transform {
+            self.push_transform(t);
+        }
+        let outline = self.outline(glyph);
+        if pushed {
+            self.pop_transform();
+        }
+        match outline {
+            Some(path) => {
                 let color = self.color(palette_index, alpha);
-                self.layers.push((path, color));
+                let clip_box = self.active_clip_box();
+                self.layers.push(ColorLayer {
+                    path,
+                    color,
+                    clip_box,
+                });
             }
-            _ => self.supported = false,
+            None => self.supported = false,
         }
     }
 
@@ -436,5 +555,100 @@ impl Spans {
     fn of(&self, at: usize) -> (usize, &[f32]) {
         let (first, ref range) = self.spans[at];
         (first, &self.weights[range.clone()])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skrifa::Font;
+
+    #[test]
+    fn colrv1_transform_and_clip_box_crop_solid_layers() {
+        let fonts = crate::text::font::Fonts::load(&[], &[], &[], &[], 400).expect("system font");
+        let mut fonts = fonts;
+        fonts.prepare(crate::FontKind::Mono);
+        let face = fonts
+            .primary_face(crate::FontKind::Mono)
+            .expect("mono face");
+        let font: Font = face.font().clone();
+        let gid = GlyphId::new(u32::from(face.glyph('H')));
+        let scale = 24.0 / face.units_per_em();
+        let palette = [skrifa::font::glyph::color::Color {
+            red: 255,
+            green: 0,
+            blue: 0,
+            alpha: 255,
+        }];
+        let make_painter = || Painter {
+            scaler: ScalerFont::force_unhinted(font.clone(), None),
+            palette: &palette,
+            transforms: vec![Matrix {
+                xx: scale,
+                yx: 0.0,
+                xy: 0.0,
+                yy: scale,
+                dx: 0.0,
+                dy: 0.0,
+            }],
+            clips: Vec::new(),
+            layers: Vec::new(),
+            supported: true,
+        };
+
+        let mut unclipped = make_painter();
+        unclipped.fill_glyph(
+            gid,
+            Some(Matrix {
+                xx: 1.0,
+                yx: 0.0,
+                xy: 0.0,
+                yy: 1.0,
+                dx: 200.0,
+                dy: 0.0,
+            }),
+            Brush::Solid {
+                palette_index: 0,
+                alpha: 1.0,
+            },
+        );
+        assert!(unclipped.supported);
+        assert_eq!(unclipped.layers.len(), 1);
+        let full =
+            composite_layers(&unclipped.layers, Vector::new(0.0, 0.0), 24.0).expect("full glyph");
+
+        let mut clipped = make_painter();
+        let upem = face.units_per_em();
+        clipped.push_clip_box(BoundingBox {
+            x_min: 0.0,
+            y_min: 0.0,
+            x_max: upem * 0.5,
+            y_max: upem * 0.5,
+        });
+        clipped.fill_glyph(
+            gid,
+            Some(Matrix {
+                xx: 1.0,
+                yx: 0.0,
+                xy: 0.0,
+                yy: 1.0,
+                dx: 200.0,
+                dy: 0.0,
+            }),
+            Brush::Solid {
+                palette_index: 0,
+                alpha: 1.0,
+            },
+        );
+        clipped.pop_clip();
+        assert!(clipped.supported);
+        assert_eq!(clipped.layers.len(), 1);
+        let cropped =
+            composite_layers(&clipped.layers, Vector::new(0.0, 0.0), 24.0).expect("cropped glyph");
+
+        assert!(cropped.width < full.width || cropped.height < full.height);
+        let max_x = (upem * 0.5 * scale).ceil() as i32;
+        assert!(i32::from(cropped.left) + i32::from(cropped.width) <= max_x);
+        assert!(i32::from(cropped.top) <= (upem * 0.5 * scale).ceil() as i32);
     }
 }
