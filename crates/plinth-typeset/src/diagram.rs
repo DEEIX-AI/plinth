@@ -330,7 +330,8 @@ impl Cx<'_, '_> {
             self.chars = best_chars;
         }
         // 缩到下限以内能放下时缩小字号，否则保持字号并收起。
-        let id = self.toggle_id(tall_id(source));
+        let canonical_id = self.toggle_id(tall_id(source));
+        let id = self.mermaid_toggle_override.unwrap_or(canonical_id);
         let open = self.toggled.contains(&id);
         let tall = self.tall;
         let shrink = h > tall && size * tall / h * 0.98 >= floor;
@@ -467,6 +468,14 @@ impl Cx<'_, '_> {
             SourceBlockKind::Mermaid,
             source.into(),
         );
+        if !self.in_property_panel
+            && diagram_rect.w > 0.0
+            && diagram_rect.h > 0.0
+            && let Some(st) = out.source_targets.last_mut()
+        {
+            st.toggle_id = Some(id);
+            st.canonical_toggle_id = Some(canonical_id);
+        }
         self.end_paragraph();
         Some(Laid {
             height: total_h,

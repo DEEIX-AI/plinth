@@ -176,6 +176,7 @@ preview-tool-highlight = Highlight
 preview-tool-link = Link
 
 preview-mermaid-unsupported = This Mermaid diagram could not be rendered
+preview-mermaid-stale-notice = Last valid preview — current edits are not shown yet
 
 
 ## Obsidian Bases (.base)

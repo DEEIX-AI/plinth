@@ -58,7 +58,7 @@ impl App {
                         let s = mapped.start.0.min(len);
                         let e = mapped.end.0.min(len);
                         if s >= e {
-                            self.preview.markdown.source_drawer = None;
+                            self.preview.markdown.take_source_drawer();
                         } else {
                             drawer.range = s..e;
                         }
@@ -82,7 +82,7 @@ impl App {
                         }
                     }
                     if has_drawer {
-                        self.preview.markdown.source_drawer = None;
+                        self.preview.markdown.take_source_drawer();
                     }
                 }
             }
@@ -139,7 +139,7 @@ impl App {
                 }
             }
             if cleared {
-                self.preview.markdown.source_drawer = None;
+                self.preview.markdown.take_source_drawer();
                 self.preview.markdown.property_layout_dirty = true;
             }
         }

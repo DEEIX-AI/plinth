@@ -115,8 +115,8 @@ impl ImageMetrics for HashMap<PathBuf, ImageStatus> {
 
 mod source_drawer;
 pub use source_drawer::{
-    DRAWER_TOOLS_H, DRAWER_TOOLS_W, DRAWER_TOOLS_W_THREE, SourceBlockKind, SourceDrawerInput,
-    SourceDrawerLayout, SourceTarget,
+    ActiveSourceDrawer, DRAWER_TOOLS_H, DRAWER_TOOLS_W, DRAWER_TOOLS_W_THREE, SourceBlockKind,
+    SourceDrawerInput, SourceDrawerLayout, SourceTarget,
 };
 mod base_embed;
 mod block;
@@ -775,6 +775,8 @@ pub struct Cx<'a, 'f> {
     pub repeat: u32,
     /// 当前顶层块中各开合标识出现的次数，见 `Cx::toggle_id`。
     pub toggles: HashMap<u64, u32>,
+    /// 展开 Mermaid 源码抽屉期间临时固定的开合标识（避免编辑修改哈希导致图重新折叠）。
+    pub mermaid_toggle_override: Option<u64>,
 }
 
 /// 块里文字继承的样式：颜色和嵌套深度。
@@ -1790,6 +1792,11 @@ pub const DETAILS: &str = "\u{1}details:";
 /// 返回折叠块的内容哈希（见 [`Cx::toggle_id`]）。
 fn details_id(block: &Block) -> u64 {
     memo::key(|h| block.hash(h))
+}
+
+/// 判断 Mermaid 源码是否能被解析并绘制为受支持的图表。
+pub fn is_supported_mermaid(source: &str) -> bool {
+    diagram::is_supported(source)
 }
 
 pub(crate) use plinth_markdown::slug;

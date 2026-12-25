@@ -130,22 +130,24 @@ impl Laid {
                         .map(|(_, r)| r);
                     cx.table_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
                     cx.drawer = if !(i == 0 && properties.is_some())
-                        && let Some((dr, kind, layout)) = &source_drawer
+                        && let Some(active) = &source_drawer
                         && let Some(br) = self.ranges.get(i)
                         && let Some(rope) = rope
-                        && dr.start >= br.start
-                        && dr.end <= br.end
+                        && active.range.start >= br.start
+                        && active.range.end <= br.end
                         && br.start < br.end
                         && br.end <= rope.len_bytes()
                     {
                         let s = rope.char_to_byte(rope.byte_to_char(br.start));
                         let e = rope.char_to_byte(rope.byte_to_char(br.end));
-                        (s < e && dr.start >= s && dr.end <= e).then(|| {
+                        (s < e && active.range.start >= s && active.range.end <= e).then(|| {
                             plinth_typeset::SourceDrawerInput {
                                 block_text: rope.byte_slice(s..e).to_string().into(),
-                                rel_range: (dr.start - s)..(dr.end - s),
-                                kind: *kind,
-                                layout: *layout,
+                                rel_range: (active.range.start - s)..(active.range.end - s),
+                                kind: active.kind,
+                                layout: active.layout,
+                                mermaid_toggle_id: active.mermaid_toggle_id,
+                                fallback_mermaid: active.fallback_mermaid.clone(),
                                 parse_options: parsed.parse_options,
                             }
                         })

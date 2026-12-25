@@ -233,12 +233,8 @@ pub struct LayoutInput<'a> {
     pub base_embeds: Option<&'a dyn plinth_typeset::BaseEmbedResolver>,
     /// Revision for embedded Base data (`0` when absent).
     pub base_embeds_rev: u64,
-    /// 当前打开的顶部源码抽屉（文档字节范围 + 块类型 + 排布模式）；为空时无抽屉展开。
-    pub source_drawer: Option<(
-        std::ops::Range<usize>,
-        plinth_typeset::SourceBlockKind,
-        plinth_typeset::SourceDrawerLayout,
-    )>,
+    /// 当前打开的顶部源码抽屉；为空时无抽屉展开。
+    pub source_drawer: Option<plinth_typeset::ActiveSourceDrawer>,
     /// 被标题折叠隐藏的顶层块掩码（全部可见时为空切片）。
     pub hidden_blocks: &'a [bool],
     /// 标题折叠状态版本号，用于在复用排版缓存时检测折叠变更。
@@ -419,6 +415,7 @@ pub(super) fn build_cx_mut<'a, 'b, 'f>(
         table_widths: None,
         base_embeds: input.base_embeds,
         toggles: HashMap::new(),
+        mermaid_toggle_override: None,
     }
 }
 
@@ -475,6 +472,7 @@ pub(super) fn build_cx<'a, 'f>(
         table_widths: None,
         base_embeds,
         toggles: HashMap::new(),
+        mermaid_toggle_override: None,
     };
     (cx, properties)
 }

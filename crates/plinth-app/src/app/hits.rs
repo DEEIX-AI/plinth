@@ -350,6 +350,7 @@ pub(crate) struct SourceTargetHit {
     pub(crate) drawer_open: bool,
     pub(crate) text: std::sync::Arc<str>,
     pub(crate) image: Option<crate::app::preview::markdown::resize::ImageAt>,
+    pub(crate) toggle_id: Option<u64>,
 }
 
 /// 悬停按钮或展开态抽屉右上角按钮种类。

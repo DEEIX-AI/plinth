@@ -21,6 +21,38 @@ pub(crate) struct OpenSourceDrawer {
     pub(crate) doc: DocumentId,
     pub(crate) range: std::ops::Range<usize>,
     pub(crate) kind: SourceBlockKind,
+    /// 展开 Mermaid 抽屉期间固定的长图开合标识。
+    pub(crate) mermaid_toggle_id: Option<u64>,
+    /// 当前源码内容对应的规范长图开合标识，关闭抽屉时用于迁移展开状态。
+    pub(crate) canonical_mermaid_toggle_id: Option<u64>,
+    /// 最近一次成功解析的有效 Mermaid 源码（用于编辑出错时保留预览提示）。
+    pub(crate) last_valid_mermaid: Option<std::sync::Arc<str>>,
+}
+
+impl crate::app::preview::markdown::MarkdownPreview {
+    /// 返回指定块类型的生效源码抽屉分栏模式（不支持分栏切换的块始终保持上下分栏）。
+    pub(crate) fn effective_source_drawer_layout(
+        &self,
+        kind: SourceBlockKind,
+    ) -> plinth_typeset::SourceDrawerLayout {
+        if kind.supports_split_layout() {
+            self.source_drawer_layout
+        } else {
+            plinth_typeset::SourceDrawerLayout::Stacked
+        }
+    }
+
+    /// 取出当前打开的源码抽屉，并在其为展开的长 Mermaid 图时迁移展开标识至规范哈希。
+    pub(crate) fn take_source_drawer(&mut self) -> Option<OpenSourceDrawer> {
+        let drawer = self.source_drawer.take()?;
+        if let Some(old_id) = drawer.mermaid_toggle_id
+            && self.toggled.remove(&old_id)
+            && let Some(canon_id) = drawer.canonical_mermaid_toggle_id
+        {
+            self.toggled.insert(canon_id);
+        }
+        Some(drawer)
+    }
 }
 
 impl App {
@@ -201,6 +233,9 @@ impl App {
             doc: doc_id,
             range,
             kind,
+            mermaid_toggle_id: None,
+            canonical_mermaid_toggle_id: None,
+            last_valid_mermaid: None,
         });
         self.preview.markdown.property_layout_dirty = true;
         self.preview.markdown.slide = true;
@@ -231,7 +266,7 @@ impl App {
     /// 关闭抽屉时，仍停在原文内的光标移到相邻的可见正文。只有嵌入块的文档使用文末虚拟行。
     pub(crate) fn close_source_drawer(&mut self) {
         let inside = self.caret_in_source_drawer();
-        let Some(drawer) = self.preview.markdown.source_drawer.take() else {
+        let Some(drawer) = self.preview.markdown.take_source_drawer() else {
             return;
         };
         self.preview.markdown.property_layout_dirty = true;
@@ -328,6 +363,14 @@ impl App {
             self.close_source_drawer();
         } else {
             self.open_source_drawer(drawer_range, target.kind, Some(target.range.clone()));
+            if target.kind == SourceBlockKind::Mermaid
+                && let Some(drawer) = self.preview.markdown.source_drawer.as_mut()
+            {
+                drawer.mermaid_toggle_id = target.toggle_id;
+                drawer.canonical_mermaid_toggle_id = target.toggle_id;
+                drawer.last_valid_mermaid = plinth_typeset::is_supported_mermaid(&target.text)
+                    .then(|| std::sync::Arc::clone(&target.text));
+            }
         }
     }
 
@@ -366,7 +409,8 @@ impl App {
         md.source_drawer.as_ref().is_some_and(|drawer| {
             drawer.kind == SourceBlockKind::Image
                 || (drawer.kind.preview_first()
-                    && md.source_drawer_layout == plinth_typeset::SourceDrawerLayout::Stacked)
+                    && md.effective_source_drawer_layout(drawer.kind)
+                        == plinth_typeset::SourceDrawerLayout::Stacked)
         }) && self.caret_in_source_drawer()
     }
 
@@ -392,14 +436,64 @@ impl App {
         true
     }
 
+    /// 为本次排版准备活动源码抽屉状态；退出实时可编辑模式或进入纯净模式时同步收尾并迁移展开态。
+    pub(crate) fn prepare_source_drawer_for_layout(
+        &mut self,
+    ) -> Option<plinth_typeset::ActiveSourceDrawer> {
+        if !self.markdown_live() || self.markdown_hide_syntax() {
+            self.preview.markdown.take_source_drawer();
+            return None;
+        }
+        self.active_source_drawer_input()
+    }
+
+    /// 排版完成后回填 Mermaid 规范展开标识，并在抽屉不再命中任何块时安全清理。
+    pub(crate) fn sync_source_drawer_after_layout(
+        &mut self,
+        laid: &crate::app::preview::markdown::laid::Laid,
+    ) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let doc_id = doc.id;
+        let is_checked = self.preview.markdown.is_checked(doc);
+        if self
+            .preview
+            .markdown
+            .source_drawer
+            .as_ref()
+            .is_none_or(|d| d.doc != doc_id)
+        {
+            return;
+        }
+        let open_target = laid
+            .iter_blocks()
+            .find_map(|(_, _, b)| b.source_targets().iter().find(|t| t.drawer_open));
+        if let Some(st) = open_target {
+            if st.kind == SourceBlockKind::Mermaid
+                && let Some(drawer) = self
+                    .preview
+                    .markdown
+                    .source_drawer
+                    .as_mut()
+                    .filter(|d| d.doc == doc_id)
+            {
+                drawer.canonical_mermaid_toggle_id = st
+                    .canonical_toggle_id
+                    .or(drawer.canonical_mermaid_toggle_id);
+                if let Some(valid) = &st.valid_mermaid {
+                    drawer.last_valid_mermaid = Some(std::sync::Arc::clone(valid));
+                } else if st.clear_fallback_mermaid {
+                    drawer.last_valid_mermaid = None;
+                }
+            }
+        } else if is_checked {
+            self.preview.markdown.take_source_drawer();
+        }
+    }
+
     /// 计算供 `LayoutInput::source_drawer` 使用的活动抽屉信息（仅实时可编辑模式且非纯净模式生效）。
-    pub(crate) fn active_source_drawer_input(
-        &self,
-    ) -> Option<(
-        std::ops::Range<usize>,
-        SourceBlockKind,
-        plinth_typeset::SourceDrawerLayout,
-    )> {
+    pub(crate) fn active_source_drawer_input(&self) -> Option<plinth_typeset::ActiveSourceDrawer> {
         if !self.markdown_live() || self.markdown_hide_syntax() {
             return None;
         }
@@ -408,11 +502,16 @@ impl App {
         if doc.id != drawer.doc || drawer.range.is_empty() {
             return None;
         }
-        Some((
-            drawer.range.clone(),
-            drawer.kind,
-            self.preview.markdown.source_drawer_layout,
-        ))
+        Some(plinth_typeset::ActiveSourceDrawer {
+            range: drawer.range.clone(),
+            kind: drawer.kind,
+            layout: self
+                .preview
+                .markdown
+                .effective_source_drawer_layout(drawer.kind),
+            mermaid_toggle_id: drawer.mermaid_toggle_id,
+            fallback_mermaid: drawer.last_valid_mermaid.clone(),
+        })
     }
 
     /// 根据当前按钮矩形供 tooltip 查询。

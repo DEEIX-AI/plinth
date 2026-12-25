@@ -127,6 +127,7 @@ pub(super) fn draw_typeset(
             table_widths: None,
             base_embeds: None,
             toggles: HashMap::new(),
+            mermaid_toggle_override: None,
         };
         if let Some(draw) = draw.take() {
             draw(
