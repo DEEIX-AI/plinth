@@ -55,7 +55,7 @@ pub use display_link::DisplayLink;
     allow(unused_imports, reason = "import used only in non-test builds")
 )]
 pub use drag::drag_files;
-pub use drag::{DragTarget, MacDragEvent, drag_effect_mask};
+pub(crate) use drag::{DragTarget, MacDragEvent, drag_effect_mask};
 pub(crate) use file_icons::file_icon;
 pub use files::{default_browser, move_to_trash};
 pub use folder_menu::{FolderItem, on_folder_menu, popup_folder_menu};

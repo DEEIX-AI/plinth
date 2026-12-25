@@ -12,18 +12,22 @@ use plinth_markdown::{
 pub enum HiddenKind {
     /// 块级前缀（标题 `# `、引用 `> `、列表 `- ` / `1. ` / `- [ ] `）。
     BlockPrefix,
-    /// 行内成对格式左定界符（`**`、`*`、`~~`、`==`、`` ` ``）。
+    /// 行内成对格式左定界符（`**`、`*`、`~~`、`==`、`` ` ``、`^`、`~`）。
     MarkOpen,
     /// 行内成对格式右定界符。
     MarkClose,
-    /// 内联链接左前缀 `[`。
+    /// 链接左前缀（`[`、`[[`、`[[target|`、`<`）。
     LinkPrefix,
-    /// 内联链接右后缀 `](url)`。
+    /// 链接右后缀（`](url)`、`]]`、`>`、`][ref]`）。
     LinkSuffix,
+    /// 行内隐藏注释（`%%…%%`），渲染后无可见字符，光标单步跨过。
+    Comment,
     /// 行内或行间数学公式（光标按单个原子步进，点击用浮层编辑）。
     MathAtomic,
     /// 行内图片（光标按单个原子步进）。
     ImageAtomic,
+    /// 脚注引用（`[^id]`），渲染为单个角标原子，光标单步跨过。
+    FootnoteAtomic,
 }
 
 /// 叶子块中的一段对用户隐藏或需原子跨过的语法区间（字节偏移相对于叶子块起点）。
@@ -166,7 +170,9 @@ impl LeafAnalysis {
                             break;
                         }
                     }
-                    HiddenKind::MathAtomic | HiddenKind::ImageAtomic => {
+                    HiddenKind::MathAtomic
+                    | HiddenKind::ImageAtomic
+                    | HiddenKind::FootnoteAtomic => {
                         if h.range.start < byte && byte < h.range.end {
                             byte = if forward { h.range.end } else { h.range.start };
                             moved = true;
@@ -176,7 +182,8 @@ impl LeafAnalysis {
                     HiddenKind::MarkOpen
                     | HiddenKind::MarkClose
                     | HiddenKind::LinkPrefix
-                    | HiddenKind::LinkSuffix => {
+                    | HiddenKind::LinkSuffix
+                    | HiddenKind::Comment => {
                         if h.range.start < byte && byte < h.range.end {
                             byte = if forward { h.range.end } else { h.range.start };
                             moved = true;
@@ -198,7 +205,10 @@ impl LeafAnalysis {
         loop {
             let mut advanced = false;
             for h in &self.hidden {
-                if matches!(h.kind, HiddenKind::MathAtomic | HiddenKind::ImageAtomic) {
+                if matches!(
+                    h.kind,
+                    HiddenKind::MathAtomic | HiddenKind::ImageAtomic | HiddenKind::FootnoteAtomic
+                ) {
                     continue;
                 }
                 if forward && h.range.start == pos && h.range.end > pos {
@@ -222,12 +232,14 @@ impl LeafAnalysis {
     /// 返回包含 `byte`（起点或终点在方向 `forward` 上）的原子元素（公式或图片）。
     pub fn adjacent_atomic(&self, byte: usize, forward: bool) -> Option<&HiddenSpan> {
         self.hidden.iter().find(|h| {
-            matches!(h.kind, HiddenKind::MathAtomic | HiddenKind::ImageAtomic)
-                && if forward {
-                    h.range.start == byte
-                } else {
-                    h.range.end == byte
-                }
+            matches!(
+                h.kind,
+                HiddenKind::MathAtomic | HiddenKind::ImageAtomic | HiddenKind::FootnoteAtomic
+            ) && if forward {
+                h.range.start == byte
+            } else {
+                h.range.end == byte
+            }
         })
     }
 
@@ -251,7 +263,9 @@ pub fn analyze_leaf(leaf_text: &str, opts: ParseOptions) -> LeafAnalysis {
         links: raw_links,
         maths: raw_maths,
         images: raw_images,
-        ..
+        comments: raw_comments,
+        footnotes: raw_footnotes,
+        html_tags: _,
     } = inspect_inline_syntax(leaf_text, opts);
 
     let mut marks = Vec::with_capacity(raw_marks.len());
@@ -315,6 +329,20 @@ pub fn analyze_leaf(leaf_text: &str, opts: ParseOptions) -> LeafAnalysis {
         hidden.push(HiddenSpan {
             range: img.full,
             kind: HiddenKind::ImageAtomic,
+        });
+    }
+
+    for comment in raw_comments {
+        hidden.push(HiddenSpan {
+            range: comment,
+            kind: HiddenKind::Comment,
+        });
+    }
+
+    for footnote in raw_footnotes {
+        hidden.push(HiddenSpan {
+            range: footnote,
+            kind: HiddenKind::FootnoteAtomic,
         });
     }
 
@@ -410,7 +438,12 @@ pub fn trailing_closing_syntax_end(line: &str, at: usize, opts: ParseOptions) ->
         let next = analysis
             .hidden
             .iter()
-            .filter(|h| matches!(h.kind, HiddenKind::MarkClose | HiddenKind::LinkSuffix))
+            .filter(|h| {
+                matches!(
+                    h.kind,
+                    HiddenKind::MarkClose | HiddenKind::LinkSuffix | HiddenKind::Comment
+                )
+            })
             .filter(|h| h.range.start <= cur && cur < h.range.end)
             .map(|h| h.range.end)
             .max();

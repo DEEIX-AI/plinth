@@ -89,17 +89,14 @@ pub(in crate::view) fn draw(app: &App, frame: &mut Frame<'_>) -> plinth_cpui::Hi
                 crate::app::Hover::Overlay(OverlayHover::Start(StartAction::Update(_)))
             );
         if quick {
-            let tint = if hovered { 0.09 } else { 0.045 };
-            frame.rect_clipped(row, p.text.alpha(tint), 11.0, editor);
-            let outline = icons::rounded_outline(row.x, row.y, row.w, row.h, 11.0);
-            frame.stroke(
-                &outline,
-                1.0,
-                p.text.alpha(if hovered { 0.12 } else { 0.06 }),
-                editor,
-            );
+            let tier = if hovered {
+                TintTier::Hover
+            } else {
+                TintTier::Subtle
+            };
+            frame.rect_clipped(row, p.tint_neutral(tier), p.bar_radius, editor);
         } else if hovered {
-            frame.rect_clipped(row, p.hover_fill(), 8.0, editor);
+            frame.rect_clipped(row, p.hover_fill(), p.tab_radius, editor);
         }
         let icon_box = Rect::new(x + 12.0, y, 16.0, row.h);
         action_icon(
@@ -166,9 +163,9 @@ fn draw_recent(
     let expanded = app.history.start_recent_expanded;
     let heading = Rect::new(x, y, w, SECTION_TITLE);
     let ink = if app.shell_hovered(heading, editor) {
-        p.text_muted
+        p.text
     } else {
-        p.text_dim
+        p.text_muted
     };
     let direction = if expanded {
         icons::Direction::Down
@@ -183,11 +180,17 @@ fn draw_recent(
         ink,
         editor,
     );
-    ui_text_small(
-        frame,
-        app,
+    let heading_baseline = ui_baseline(app, heading, app.fonts.ui_small);
+    frame.text_faux(
+        FontKind::Ui,
+        Faux {
+            bold: false,
+            italic: false,
+            weight: Some(500),
+        },
+        app.fonts.ui_small,
         x + 25.0,
-        heading,
+        heading_baseline,
         t!("workspace-start-section-recent"),
         ink,
         editor,
@@ -250,7 +253,7 @@ fn draw_recent(
             x + 25.0,
             Rect::new(x, y, w, RECENT_ROW),
             t!("workspace-start-empty"),
-            p.text_dim,
+            p.text_muted,
             editor,
         );
         return;
@@ -259,7 +262,7 @@ fn draw_recent(
         let row = Rect::new(x, y, w, RECENT_ROW);
         let hovered = app.shell_hovered(row, editor);
         if hovered {
-            frame.rect_clipped(row, p.hover_fill(), 8.0, editor);
+            frame.rect_clipped(row, p.hover_fill(), p.tab_radius, editor);
         }
         let name = app.workspace_name(path);
         let at = (x + 12.0, center(row).1);
@@ -348,15 +351,15 @@ fn draw_brand_header(app: &App, frame: &mut Frame<'_>, x: f32, y: f32, w: f32, c
 
     let text_x = x + 54.0;
     let text_w = (w - 54.0).max(0.0);
-    let title_size = app.fonts.ui + 8.0;
-    let top_row = Rect::new(text_x, y, text_w, 24.0);
+    let title_size = app.fonts.ui + 9.0;
+    let top_row = Rect::new(text_x, y, text_w, 25.0);
     let baseline = ui_baseline(app, top_row, title_size);
     frame.text_faux(
         FontKind::Ui,
         Faux {
-            bold: true,
+            bold: false,
             italic: false,
-            weight: None,
+            weight: Some(600),
         },
         title_size,
         top_row.x,
@@ -366,14 +369,14 @@ fn draw_brand_header(app: &App, frame: &mut Frame<'_>, x: f32, y: f32, w: f32, c
         clip,
     );
 
-    let sub_row = Rect::new(text_x, y + 24.0, text_w, 18.0);
+    let sub_row = Rect::new(text_x, y + 25.0, text_w, 18.0);
     #[cfg(test)]
     let version_label = plinth_version::VERSION;
     #[cfg(not(test))]
     let version_label = plinth_version::display_version();
     let version = t!("workspace-start-version", version = version_label);
     let version = ellipsize(frame, &version, app.fonts.ui_small, text_w);
-    ui_text_small(frame, app, text_x, sub_row, &version, p.text_dim, clip);
+    ui_text_small(frame, app, text_x, sub_row, &version, p.text_muted, clip);
 }
 
 /// 绘制快捷操作按钮左侧的图标。

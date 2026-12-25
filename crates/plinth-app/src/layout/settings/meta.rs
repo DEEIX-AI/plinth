@@ -127,6 +127,10 @@ impl Setting {
             Setting::FilesVisibility => t!("settings-files-visibility"),
             Setting::ShowHiddenFiles => t!("workspace-tree-show-hidden"),
             Setting::FilesExclude => t!("settings-files-exclude"),
+            Setting::TemplatesFolder => t!("settings-templates-folder"),
+            Setting::TemplateDateFormat => t!("settings-template-date-format"),
+            Setting::TemplateTimeFormat => t!("settings-template-time-format"),
+            Setting::OpenTemplatesFolder => t!("settings-open-templates-folder"),
             Setting::DefaultMarkdownApp => t!("settings-default-markdown-app"),
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
             Setting::MarkdownCodeLineNumbers => t!("settings-markdown-code-line-numbers"),
@@ -347,6 +351,10 @@ impl Setting {
             Setting::FilesVisibility => Some(t!("settings-files-visibility-desc")),
             Setting::ShowHiddenFiles => Some(t!("settings-files-show-hidden-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
+            Setting::TemplatesFolder => Some(t!("settings-templates-folder-desc")),
+            Setting::TemplateDateFormat => Some(t!("settings-template-date-format-desc")),
+            Setting::TemplateTimeFormat => Some(t!("settings-template-time-format-desc")),
+            Setting::OpenTemplatesFolder => Some(t!("settings-open-templates-folder-desc")),
             Setting::DefaultMarkdownApp => Some(t!("settings-default-markdown-app-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
@@ -545,6 +553,9 @@ impl Setting {
             Setting::ImageFolder
             | Setting::ImageName
             | Setting::FilesExclude
+            | Setting::TemplatesFolder
+            | Setting::TemplateDateFormat
+            | Setting::TemplateTimeFormat
             | Setting::SpellCheckDictionary
             | Setting::ExportSubpageName
             | Setting::SyncFormRemoteUrl
@@ -732,6 +743,7 @@ impl Setting {
             | Setting::ImageBrowse
             | Setting::ImageWorkspaceOverride
             | Setting::ClearRecentFiles
+            | Setting::OpenTemplatesFolder
             | Setting::CopyDiagnostics
             | Setting::OpenLogsDirectory
             | Setting::ExtensionsDirectory

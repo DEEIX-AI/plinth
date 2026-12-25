@@ -562,6 +562,13 @@ fn files_sections() -> Vec<Section> {
         Setting::FileSwitch(FileSwitch::HotExit),
     ];
     save_restore.extend(desktop::files_recovery_items());
+    let template_items = vec![
+        Setting::TemplatesFolder,
+        Setting::TemplateDateFormat,
+        Setting::TemplateTimeFormat,
+        #[cfg(not(target_arch = "wasm32"))]
+        Setting::OpenTemplatesFolder,
+    ];
     vec![
         beta_group(t!("settings-section-save-restore"), save_restore),
         beta_group(
@@ -574,6 +581,7 @@ fn files_sections() -> Vec<Section> {
                 Setting::FileSwitch(FileSwitch::TrimTrailingWhitespace),
             ],
         ),
+        group(t!("settings-section-templates"), template_items),
         beta_group(
             t!("settings-section-workspace-startup"),
             vec![

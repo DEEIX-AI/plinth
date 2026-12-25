@@ -112,6 +112,7 @@ pub enum MenuButton {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
     NewFile,
+    NewFromTemplate,
     NewBase,
     NewFolder,
     /// 把一个目录加为窗口的附加目录。
@@ -603,6 +604,7 @@ impl MenuCommand {
         }
         match self {
             MenuCommand::NewFile => t!("menu-new-file"),
+            MenuCommand::NewFromTemplate => t!("cmd-new-from-template"),
             MenuCommand::NewBase => t!("menu-new-base"),
             MenuCommand::NewFolder => t!("menu-new-folder"),
             MenuCommand::AddFolder => t!("cmd-add-folder"),
@@ -915,6 +917,7 @@ impl MenuCommand {
             MenuCommand::AddBookmark | MenuCommand::RemoveBookmark => Action::ToggleBookmark,
             MenuCommand::ListBookmarks => Action::ListBookmarks,
             MenuCommand::NewFile => Action::NewFile,
+            MenuCommand::NewFromTemplate => Action::NewFromTemplate,
             MenuCommand::IndentUsingSpaces => Action::IndentUsingSpaces,
             MenuCommand::IndentUsingTabs => Action::IndentUsingTabs,
             MenuCommand::ConvertToSpaces => Action::ConvertIndentationToSpaces,
@@ -932,7 +935,10 @@ impl MenuCommand {
     pub fn shortcut(self, context: Context) -> Option<Stroke> {
         // 右键菜单中的「新建文件…」是在点中的目录里新建，与 `⌘N` 新建未命名文档不同，
         // 因此不显示快捷键。
-        if matches!(self, MenuCommand::NewFile | MenuCommand::NewBase) {
+        if matches!(
+            self,
+            MenuCommand::NewFile | MenuCommand::NewFromTemplate | MenuCommand::NewBase
+        ) {
             return None;
         }
         // 终端里的复制、粘贴与查找另有终端的命令和键。

@@ -10,9 +10,6 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, Tag, TagEnd};
 
-use super::syntax::{
-    InlineElement, InlineElementKind, inspect_inline_elements, inspect_inline_elements_events,
-};
 use super::{Block, Builder, Inline, Run, SourceMap, Style, parse_with_options};
 
 /// 编辑器核心 · 行内标记显隐：从当前段落或标题的原文 `text` 生成可编辑的排版块。
@@ -155,28 +152,7 @@ fn reveal_table_cell_with(
     parse_options: super::ParseOptions,
     hide_syntax: bool,
 ) -> Inline {
-    // A leading word and space force a paragraph while keeping the cell's
-    // first character at an inline boundary. Exclude the prefix from every map.
-    const PREFIX: &str = "x ";
-    let wrapped = format!("{PREFIX}{text}");
-    let events = || {
-        super::source_events_with(&wrapped, parse_options).filter_map(|(event, range)| {
-            let event = match event {
-                Event::Text(value) if range.start < PREFIX.len() => {
-                    let body = value.get(PREFIX.len() - range.start..)?;
-                    if body.is_empty() {
-                        return None;
-                    }
-                    Event::Text(body.to_owned().into())
-                }
-                other => other,
-            };
-            Some((
-                event,
-                range.start.saturating_sub(PREFIX.len())..range.end.saturating_sub(PREFIX.len()),
-            ))
-        })
-    };
+    let cell_events = super::syntax::cell_events_with(text, parse_options);
     // 与整表解析共用单元格语义。只有 <br> 的单元格仍包含可编辑的行。
     let mut builder = Builder {
         source: text,
@@ -184,7 +160,7 @@ fn reveal_table_cell_with(
         ..Builder::default()
     };
     builder.step(Event::Start(Tag::Table(Vec::new())), 0..text.len());
-    for (event, range) in events() {
+    for (event, range) in cell_events {
         let event = match event {
             Event::Start(Tag::Paragraph) => Event::Start(Tag::TableCell),
             Event::End(TagEnd::Paragraph) => Event::End(TagEnd::TableCell),
@@ -199,6 +175,10 @@ fn reveal_table_cell_with(
         return verbatim(text, insert.map(|text| (caret, text)), Some);
     };
     let lines = Lines::strip(text, false);
+    let cell_elements = elements_from_syntax(
+        super::syntax::inspect_cell_inline_syntax(text, parse_options),
+        0,
+    );
     lines.reveal_slice(
         text,
         0..text.len(),
@@ -208,11 +188,7 @@ fn reveal_table_cell_with(
         Some(caret),
         insert.map(|text| (caret, text)),
         false,
-        Some(inspect_inline_elements_events(
-            text,
-            events(),
-            parse_options,
-        )),
+        Some(cell_elements),
         parse_options,
         hide_syntax,
         false,
@@ -229,11 +205,80 @@ pub fn include_hidden_paragraph_markers(
     Lines::strip(text, false).include_hidden_markers(selection, revealed_at, options)
 }
 
+/// 带标记的行内元素类别。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ElementKind {
+    Normal,
+    Code,
+    Image,
+}
+
+/// 带标记的行内元素在 `plain` 中的字节范围及其类别。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Element {
+    range: Range<usize>,
+    kind: ElementKind,
+}
+
+/// 将统一行内语法表 [`super::syntax::RawInlineSyntax`] 转为揭示器使用的元素范围列表。
+fn elements_from_syntax(syntax: super::syntax::RawInlineSyntax, offset: usize) -> Vec<Element> {
+    let shift = |r: Range<usize>| (offset + r.start)..(offset + r.end);
+    let mut elements = Vec::with_capacity(
+        syntax.marks.len()
+            + syntax.links.len()
+            + syntax.images.len()
+            + syntax.maths.len()
+            + syntax.comments.len()
+            + syntax.footnotes.len()
+            + syntax.html_tags.len(),
+    );
+    for m in syntax.marks {
+        elements.push(Element {
+            range: shift(m.full),
+            kind: if m.kind == super::syntax::MarkDelimiterKind::Code {
+                ElementKind::Code
+            } else {
+                ElementKind::Normal
+            },
+        });
+    }
+    for l in syntax.links {
+        elements.push(Element {
+            range: shift(l.full),
+            kind: ElementKind::Normal,
+        });
+    }
+    for img in syntax.images {
+        elements.push(Element {
+            range: shift(img.full),
+            kind: ElementKind::Image,
+        });
+    }
+    for m in syntax.maths {
+        elements.push(Element {
+            range: shift(m.full),
+            kind: ElementKind::Normal,
+        });
+    }
+    for r in syntax
+        .comments
+        .into_iter()
+        .chain(syntax.footnotes)
+        .chain(syntax.html_tags)
+    {
+        elements.push(Element {
+            range: shift(r),
+            kind: ElementKind::Normal,
+        });
+    }
+    elements
+}
+
 /// 原文字节对应的最内层元素只在起止边界变化。保留同样长时先遇到的元素。
-struct ElementIndex<'a>(Vec<(usize, Option<&'a InlineElement>)>);
+struct ElementIndex<'a>(Vec<(usize, Option<&'a Element>)>);
 
 impl<'a> ElementIndex<'a> {
-    fn new(ranges: &'a [InlineElement]) -> Self {
+    fn new(ranges: &'a [Element]) -> Self {
         let mut boundaries: Vec<_> = ranges
             .iter()
             .enumerate()
@@ -255,7 +300,7 @@ impl<'a> ElementIndex<'a> {
         Self(innermost)
     }
 
-    fn at(&self, at: usize) -> Option<&'a InlineElement> {
+    fn at(&self, at: usize) -> Option<&'a Element> {
         let i = self.0.partition_point(|(start, _)| *start <= at);
         self.0.get(i.checked_sub(1)?)?.1
     }
@@ -284,55 +329,21 @@ fn quote_at(text: &str, caret: usize, leading_quote: bool) -> Option<(&str, usiz
     (caret <= start + end).then_some((&prefix[..end], start))
 }
 
-/// 去掉续行开头引用 `>` 和缩进后的原文，以及它与原文的对应关系。
-struct Lines {
-    plain: String,
-    /// 各行在 `plain` 和原文中的起点（字节偏移）。
-    starts: Vec<(usize, usize)>,
+/// 去掉续行开头引用 `>` 和缩进后的原文，复用 [`super::syntax::StrippedLines`] 的偏移映射。
+struct Lines(super::syntax::StrippedLines);
+
+impl std::ops::Deref for Lines {
+    type Target = super::syntax::StrippedLines;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl Lines {
     /// 返回去掉续行开头 `>` 和缩进后的文字，并记下各行在两个字符串中的起点。
     fn strip(text: &str, leading_quote: bool) -> Lines {
-        let mut plain = String::with_capacity(text.len());
-        let mut starts = Vec::new();
-        let mut start = 0;
-        for (i, line) in text.split('\n').enumerate() {
-            // 段落续行开头的 `>` 只能视为引用标记，否则该行将开始一个新的引用。
-            if i > 0 {
-                plain.push('\n');
-            }
-            let skip = if i == 0 && !leading_quote {
-                0
-            } else {
-                line.len() - line.trim_start_matches([' ', '\t', '>']).len()
-            };
-            starts.push((plain.len(), start + skip));
-            plain.push_str(&line[skip..]);
-            start += line.len() + 1;
-        }
-        Lines { plain, starts }
-    }
-
-    /// 返回 `plain` 中的位置在原文中的位置；行间的换行对应原文的换行。
-    fn to_text(&self, at: usize) -> usize {
-        let i = self
-            .starts
-            .partition_point(|&(p, _)| p <= at)
-            .saturating_sub(1);
-        let (p, t) = self.starts[i];
-        t + (at - p)
-    }
-
-    /// 返回原文中的位置在 `plain` 中的位置；位于已去掉的行首标记中时取该行的开头。
-    fn to_plain(&self, at: usize) -> usize {
-        let i = self.starts.partition_point(|&(_, t)| t <= at);
-        let Some(line) = i.checked_sub(1) else {
-            return 0;
-        };
-        let (p, t) = self.starts[line];
-        let next = self.starts.get(i).map_or(usize::MAX, |&(p, _)| p);
-        (p + (at - t)).min(next)
+        Lines(super::syntax::StrippedLines::strip(text, leading_quote))
     }
 
     /// 将去掉引用前缀后的文字按逐字段落返回。
@@ -690,7 +701,7 @@ impl Lines {
         caret: Option<usize>,
         insert: Option<(usize, &str)>,
         leading_quote: bool,
-        cell_elements: Option<Vec<InlineElement>>,
+        cell_elements: Option<Vec<Element>>,
         parse_options: super::ParseOptions,
         hide_syntax: bool,
         reveal_quote: bool,
@@ -698,14 +709,13 @@ impl Lines {
         let plain = &self.plain;
         let ranges = cell_elements.unwrap_or_else(|| {
             caret.map_or_else(Vec::new, |_| {
-                let raw = &plain[slice.clone()];
-                inspect_inline_elements(raw, parse_options)
-                    .into_iter()
-                    .map(|el| InlineElement {
-                        range: slice.start + el.range.start..slice.start + el.range.end,
-                        kind: el.kind,
-                    })
-                    .collect()
+                elements_from_syntax(
+                    super::syntax::inspect_plain_inline_syntax(
+                        &plain[slice.clone()],
+                        parse_options,
+                    ),
+                    slice.start,
+                )
             })
         });
         let elements = ElementIndex::new(&ranges);
@@ -732,7 +742,7 @@ impl Lines {
                 if image && !shown {
                     let img_src = elements
                         .at(gap_start)
-                        .filter(|e| e.kind == InlineElementKind::Image)
+                        .filter(|e| e.kind == ElementKind::Image)
                         .map_or(gap_start, |e| e.range.start);
                     let source = self.to_text(img_src);
                     // 图片是生成字符，copy 不会像正文那样在它前面写入待排版的组字。
@@ -985,11 +995,11 @@ impl Out<'_> {
             }
             let at = gap.start + i;
             let (show, style) = match elements.at(at) {
-                Some(e) if e.kind == InlineElementKind::Image => (false, Style::default()),
+                Some(e) if e.kind == ElementKind::Image => (false, Style::default()),
                 Some(e) => (
                     !hide_syntax && touches(&e.range, caret),
                     Style {
-                        flags: if e.kind == InlineElementKind::Code {
+                        flags: if e.kind == ElementKind::Code {
                             Style::CODE | Style::SYNTAX
                         } else {
                             Style::SYNTAX

@@ -111,7 +111,13 @@ impl<'a, A> Widget<'a, A> for Select<'a, A> {
                 }
                 let icon_only = label.is_empty() && swatch.is_none();
                 let right = rect.right() - GLYPH_PAD;
-                let arrow_color = color;
+                let arrow_color = if icon_only || open {
+                    color
+                } else if disabled {
+                    theme.text_dim
+                } else {
+                    theme.text_muted
+                };
                 let arrow_center = if icon_only {
                     (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5)
                 } else {
@@ -148,8 +154,8 @@ impl<'a, A> Widget<'a, A> for Select<'a, A> {
         .bg(rest.background)
         .rounded(radius)
         .when(!disabled && !open, |n| {
-            n.hover(|s| s.colors(states.hover))
-                .active(|s| s.colors(states.pressed))
+            n.hover(move |s| s.colors(states.hover))
+                .active(move |s| s.colors(states.pressed))
         })
         .when(!disabled, |n| {
             n.focus_visible(move |s| s.border(1.5, theme.border_focused))
@@ -237,7 +243,13 @@ pub fn paint_select(
 
     let icon_only = state.label.is_empty() && state.swatch.is_none();
     let right = rect.right() - GLYPH_PAD;
-    let arrow_color = colors.foreground;
+    let arrow_color = if !state.enabled {
+        theme.text_dim
+    } else if icon_only || state.open || hovered {
+        colors.foreground
+    } else {
+        theme.text_muted
+    };
     let arrow_center = if icon_only {
         (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5)
     } else {

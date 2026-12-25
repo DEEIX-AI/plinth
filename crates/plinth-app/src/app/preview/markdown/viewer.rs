@@ -264,6 +264,8 @@ impl App {
         ) else {
             return;
         };
+        self.panels.outline.dock_hovered = false;
+        self.dismiss_outline_popover();
         self.preview.markdown.diagram = Some(DiagramView::mermaid(doc, source));
         self.request_redraw();
     }
@@ -315,6 +317,8 @@ impl App {
         let need_load = picture.is_none();
         self.pointer.hover_tools = None;
         self.preview.markdown.image_hover = None;
+        self.panels.outline.dock_hovered = false;
+        self.dismiss_outline_popover();
         self.preview.markdown.diagram = Some(DiagramView {
             doc,
             content: ViewerContent::Image(ImageLightbox {

@@ -2,7 +2,7 @@
 //!
 //! 图标（`::icon(…)`）与样式类（`:::类名`）被忽略。
 
-use super::label;
+use super::{MAX_NODES, ParseError, label};
 
 /// 思维导图节点的形状。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,12 +37,14 @@ pub struct MindNode {
 /// 思维导图：节点按源码中的先后排列，第一个是根节点，父节点总在子节点之前。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mindmap {
+    /// YAML frontmatter 指定的标题。
+    pub title: Option<String>,
     /// 所有节点。
     pub nodes: Vec<MindNode>,
 }
 
-/// 解析思维导图的正文（保留行首空白）；没有任何节点时返回 `None`。
-pub(super) fn parse(lines: &[&str]) -> Option<Mindmap> {
+/// 解析思维导图的正文（保留行首空白）；没有任何节点或超出上限时返回错误。
+pub(super) fn parse(lines: &[&str]) -> Result<Mindmap, ParseError> {
     let mut nodes: Vec<MindNode> = Vec::new();
     // 从根到当前节点的一串祖先：缩进和序号。
     let mut stack: Vec<(usize, usize)> = Vec::new();
@@ -61,6 +63,9 @@ pub(super) fn parse(lines: &[&str]) -> Option<Mindmap> {
         }
         // 缩进不超过根节点的行也挂在根节点下：只有一个根。
         let parent = stack.last().map(|&(_, i)| i);
+        if nodes.len() >= MAX_NODES {
+            return Err(ParseError::LimitExceeded);
+        }
         let (shape, text) = node(text.split(":::").next().unwrap_or(text).trim());
         nodes.push(MindNode {
             label: label(text),
@@ -69,7 +74,10 @@ pub(super) fn parse(lines: &[&str]) -> Option<Mindmap> {
         });
         stack.push((indent, nodes.len() - 1));
     }
-    (!nodes.is_empty()).then_some(Mindmap { nodes })
+    if nodes.is_empty() {
+        return Err(ParseError::InvalidSyntax);
+    }
+    Ok(Mindmap { title: None, nodes })
 }
 
 /// 节点的形状和文字：`id(文字)` 这类写法去掉前面的名字和括号，没有括号时整行是文字。

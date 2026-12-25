@@ -456,6 +456,8 @@ mod tests {
                 above: size,
                 below: size * 0.25,
             },
+            rise: 0.0,
+            row_size: size,
             start: 0,
             advances: Arc::from(advances),
             lead_shift: 0.0,

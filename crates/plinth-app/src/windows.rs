@@ -15,10 +15,10 @@ pub use display_link::DisplayLink;
     test,
     allow(unused_imports, reason = "import used only in non-test builds")
 )]
-pub use drag::drag_files;
+pub(crate) use drag::{DragTarget, WindowsDragEvent, drag_effect_mask, drag_files};
 pub use file_manager::{open_path_in_default_app, reveal_in_file_manager};
 pub use jump_list::sync_jump_list;
-pub use pointer::mouse_location;
+pub use pointer::{modifier_flags, mouse_location};
 pub use touch::{WindowHitTest, WindowInput};
 
 use std::io;

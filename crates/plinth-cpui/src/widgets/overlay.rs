@@ -14,13 +14,13 @@ pub struct Dialog<'a, A> {
     show_close: bool,
     width: f32,
     max_width: Option<f32>,
-    radius: f32,
+    radius: Option<f32>,
     body: Option<Node<'a, A>>,
     footer: Option<Node<'a, A>>,
 }
 
 impl<'a, A> Dialog<'a, A> {
-    /// 创建一个带标题与关闭动作的模态对话框外壳（默认宽 `420.0`、圆角 `10.0`）。
+    /// 创建一个带标题与关闭动作的模态对话框外壳（默认宽 `420.0`、圆角跟随 `theme.card_radius`）。
     pub fn new(title: impl Into<Cow<'a, str>>, on_close: A) -> Self {
         Self {
             title: title.into(),
@@ -28,7 +28,7 @@ impl<'a, A> Dialog<'a, A> {
             show_close: true,
             width: 420.0,
             max_width: None,
-            radius: 10.0,
+            radius: None,
             body: None,
             footer: None,
         }
@@ -46,9 +46,9 @@ impl<'a, A> Dialog<'a, A> {
         self
     }
 
-    /// 覆盖卡片圆角半径（逻辑像素，默认 `10.0`）。
+    /// 覆盖卡片圆角半径（逻辑像素，默认跟随 `theme.card_radius`）。
     pub fn radius(mut self, radius: f32) -> Self {
-        self.radius = radius;
+        self.radius = Some(radius);
         self
     }
 
@@ -94,7 +94,7 @@ impl<'a, A> Widget<'a, A> for Dialog<'a, A> {
             .w(self.width)
             .when_some(self.max_width, Node::max_w)
             .bg(theme.surface_elevated)
-            .rounded(self.radius)
+            .rounded(self.radius.unwrap_or(theme.card_radius))
             .card_frame(theme.card_frame())
             .occlude()
             .child(box_().w_full().h(44.0).child(header_content))
@@ -117,7 +117,7 @@ pub struct Popover<'a, A> {
     max_width: Option<f32>,
     pad: f32,
     gap: f32,
-    radius: f32,
+    radius: Option<f32>,
     children: Vec<Node<'a, A>>,
 }
 
@@ -128,16 +128,16 @@ impl<'a, A> Default for Popover<'a, A> {
 }
 
 impl<'a, A> Popover<'a, A> {
-    /// 创建一个默认采用 [`Elevation::Elevated`] 海拔层级的弹出层容器。
+    /// 创建一个默认采用 [`Elevation::Elevated`] 海拔层级的弹出层容器（默认外圆角按同心规则取 `row_radius + pad`）。
     pub fn new() -> Self {
         Self {
             elevation: Elevation::Elevated,
             width: None,
             min_width: None,
             max_width: None,
-            pad: 6.0,
+            pad: 4.0,
             gap: 2.0,
-            radius: 8.0,
+            radius: None,
             children: Vec::new(),
         }
     }
@@ -166,7 +166,7 @@ impl<'a, A> Popover<'a, A> {
         self
     }
 
-    /// 设置四边内边距（逻辑像素，默认 `6.0`）。
+    /// 设置四边内边距（逻辑像素，默认 `4.0`）。
     pub fn p(mut self, pad: f32) -> Self {
         self.pad = pad;
         self
@@ -178,9 +178,9 @@ impl<'a, A> Popover<'a, A> {
         self
     }
 
-    /// 覆盖卡片圆角半径（逻辑像素，默认 `8.0`）。
+    /// 覆盖卡片圆角半径（逻辑像素，默认按同心规则取 `theme.row_radius + pad`）。
     pub fn radius(mut self, radius: f32) -> Self {
-        self.radius = radius;
+        self.radius = Some(radius);
         self
     }
 
@@ -205,11 +205,12 @@ impl<'a, A> Widget<'a, A> for Popover<'a, A> {
         if bg.a >= 0.999 {
             card.border_base = bg;
         }
+        let radius = self.radius.unwrap_or(theme.row_radius + self.pad);
         vstack()
             .p(self.pad)
             .gap(self.gap)
             .bg(bg)
-            .rounded(self.radius)
+            .rounded(radius)
             .card_frame(card)
             .occlude()
             .when_some(self.width, Node::w)

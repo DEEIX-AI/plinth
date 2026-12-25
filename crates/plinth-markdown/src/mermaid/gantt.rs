@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use super::label;
+use super::{MAX_NODES, ParseError, label};
 
 /// 甘特图的一项任务。
 #[derive(Debug, Clone, PartialEq)]
@@ -43,8 +43,8 @@ pub struct Gantt {
 /// 一天的秒数。
 const DAY: i64 = 86_400;
 
-/// 解析甘特图的正文；没有任何能确定时间的任务时返回 `None`。
-pub(super) fn parse(lines: &[&str]) -> Option<Gantt> {
+/// 解析甘特图的正文；没有任何能确定时间的任务或超出上限时返回错误。
+pub(super) fn parse(lines: &[&str]) -> Result<Gantt, ParseError> {
     let mut gantt = Gantt {
         title: None,
         sections: Vec::new(),
@@ -84,8 +84,14 @@ pub(super) fn parse(lines: &[&str]) -> Option<Gantt> {
                 gantt.tasks.push(task);
             }
         }
+        if gantt.tasks.len() > MAX_NODES || gantt.sections.len() > MAX_NODES {
+            return Err(ParseError::LimitExceeded);
+        }
     }
-    (!gantt.tasks.is_empty()).then_some(gantt)
+    if gantt.tasks.is_empty() {
+        return Err(ParseError::InvalidSyntax);
+    }
+    Ok(gantt)
 }
 
 /// 解析一行任务 `名字 : 状态, id, 开始, 结束或时长`；返回任务的 `id` 和任务（分组待定）。

@@ -11,6 +11,7 @@ fn initial_panels(panel_visible: bool) -> crate::app::workspace::Panels {
         },
         file_hover: None,
         file_hover_paths: Vec::new(),
+        file_hover_payload: None,
         file_hover_origin: workspace::drop_plan::DropOrigin::External,
         file_hover_pos: None,
         drop_plan: None,
@@ -291,7 +292,7 @@ impl App {
                 traffic_lights: None,
                 #[cfg(target_os = "macos")]
                 display_options: None,
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", windows))]
                 drag_target: None,
                 key: None,
                 shared: Default::default(),

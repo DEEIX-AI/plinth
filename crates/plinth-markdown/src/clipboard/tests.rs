@@ -66,3 +66,101 @@ fn html_keeps_formatting_without_executing_raw_markup_or_unsafe_urls() {
     assert!(html.contains("<strong>boy</strong>"));
     assert!(!html.contains("<script") && !html.contains("javascript:"));
 }
+
+#[test]
+fn include_hidden_markers_respects_options_latex_scripts_and_nested_spans() {
+    let highlight_line = "Keep ==mark== literal.";
+    let at = highlight_line.find("mark").unwrap();
+    let opts_off = ParseOptions {
+        highlight: false,
+        ..ParseOptions::default()
+    };
+    assert_eq!(
+        &highlight_line[include_hidden_markers(highlight_line, at..at + 4, None, opts_off)],
+        "mark"
+    );
+    assert_eq!(
+        &highlight_line
+            [include_hidden_markers(highlight_line, at..at + 4, None, ParseOptions::default())],
+        "==mark=="
+    );
+
+    let strict = ParseOptions {
+        strict_mode: true,
+        ..ParseOptions::default()
+    };
+    let scripts = "H~2~O and x^2^";
+    let two = scripts.find('2').unwrap();
+    assert_eq!(
+        &scripts[include_hidden_markers(scripts, two..two + 1, None, ParseOptions::default())],
+        "~2~"
+    );
+    assert_eq!(
+        &scripts[include_hidden_markers(scripts, two..two + 1, None, strict)],
+        "2"
+    );
+
+    let latex = r"Eq \(x+y\) end";
+    let body = latex.find("x+y").unwrap();
+    assert_eq!(
+        &latex[include_hidden_markers(latex, body..body + 3, None, ParseOptions::default())],
+        r"\(x+y\)"
+    );
+
+    let display_dollar = "- $$e\u{301}$$**粗体**";
+    let inner_sel = display_dollar.find("$e").unwrap()..display_dollar.find("$$**").unwrap() + 1;
+    assert_eq!(
+        include_hidden_markers(
+            display_dollar,
+            inner_sel.clone(),
+            None,
+            ParseOptions::default()
+        ),
+        inner_sel
+    );
+    let tex_only = display_dollar.find("e\u{301}").unwrap()..display_dollar.find("$$**").unwrap();
+    assert_eq!(
+        include_hidden_markers(
+            display_dollar,
+            tex_only.clone(),
+            None,
+            ParseOptions::default()
+        ),
+        tex_only
+    );
+    let display_latex = r"\[x+y\]";
+    let latex_body = display_latex.find("x+y").unwrap();
+    assert_eq!(
+        &display_latex[include_hidden_markers(
+            display_latex,
+            latex_body..latex_body + 3,
+            None,
+            ParseOptions::default()
+        )],
+        "x+y"
+    );
+
+    let nested_code = "See **`code`** end";
+    let code_at = nested_code.find("code").unwrap();
+    assert_eq!(
+        &nested_code[include_hidden_markers(
+            nested_code,
+            code_at..code_at + 4,
+            None,
+            ParseOptions::default()
+        )],
+        "**`code`**"
+    );
+
+    let nested_link = "See [**重点**](https://example.com) end";
+    let label_at = nested_link.find("重点").unwrap();
+    assert_eq!(
+        &nested_link[include_hidden_markers(
+            nested_link,
+            label_at..label_at + "重点".len(),
+            None,
+            ParseOptions::default()
+        )],
+        "[**重点**](https://example.com)"
+    );
+}

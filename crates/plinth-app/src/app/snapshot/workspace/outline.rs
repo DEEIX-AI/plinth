@@ -483,3 +483,80 @@ fn scroll_pacing_outline_tracks_viewport_and_keeps_keyboard_selection() {
     settle(&mut app);
     assert_eq!(app.outline_current(), Some(0));
 }
+
+#[test]
+fn fullscreen_diagram_viewer_hides_outline_and_blocks_hover() {
+    let dir = sample_folder("viewer-outline-zorder");
+    let path = dir.join("doc.md");
+    let mut text = String::from("# Title\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n");
+    for i in 1..20 {
+        text.push_str(&format!("## Section {i}\n\n"));
+    }
+    std::fs::write(&path, text).unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&path);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+
+    // 1. Docked outline hides while viewer is open and restores after closing.
+    app.panels.outline.pinned = true;
+    settle(&mut app);
+    paint(&mut app);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Docked);
+    assert!(!app.hits.outline.is_empty());
+
+    app.hits.markdown_expand = Some("flowchart LR\n  A --> B\n".into());
+    app.open_diagram_view();
+    paint(&mut app);
+    assert!(app.hits.outline.is_empty());
+    assert!(!app.outline_shown());
+    let dock = app.layout.outline;
+    assert!(!matches!(
+        app.hover_at(dock.x + 12.0, dock.y + 12.0),
+        Hover::Sidebar(SidebarHover::Outline(_))
+    ));
+    app.on_mouse_move(dock.x + 12.0, dock.y + 12.0);
+    settle_hover(&mut app);
+    assert!(!app.panels.outline.dock_hovered);
+
+    app.close_diagram_view();
+    paint(&mut app);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Docked);
+    assert!(app.outline_shown());
+    assert!(!app.hits.outline.is_empty());
+
+    // 2. Popover outline closes on open and cannot be awakened from the rail while viewer is open.
+    app.panels.outline.pinned = false;
+    settle(&mut app);
+    paint(&mut app);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Ticks);
+    let rail = app.layout.outline_rail;
+    let (rx, ry) = (rail.x + rail.w / 2.0, rail.y + rail.h / 2.0);
+    app.on_mouse_move(rx, ry);
+    settle_hover(&mut app);
+    app.panels.outline.popover_motion = None;
+    paint(&mut app);
+    assert!(app.panels.outline.popover_open);
+
+    app.hits.markdown_expand = Some("flowchart LR\n  A --> B\n".into());
+    app.open_diagram_view();
+    assert!(!app.panels.outline.popover_open);
+    app.panels.outline.popover_motion = None;
+    paint(&mut app);
+    assert!(app.hits.outline.is_empty());
+    app.on_mouse_move(rx, ry);
+    settle_hover(&mut app);
+    paint(&mut app);
+    assert!(!app.panels.outline.popover_open);
+    assert!(app.hits.outline.is_empty());
+
+    app.close_diagram_view();
+    paint(&mut app);
+    app.on_mouse_move(rx, ry);
+    settle_hover(&mut app);
+    app.panels.outline.popover_motion = None;
+    paint(&mut app);
+    assert!(app.panels.outline.popover_open);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

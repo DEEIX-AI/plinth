@@ -9,12 +9,9 @@ use crate::app::{EditorHover, OverlayHover};
 use crate::layout::APP_SCROLLBAR;
 
 impl App {
-    /// 是否有非全屏查看器的拖动正在进行（分隔条、滚动条、文件树、标签、终端标签或笔记库卡片）。
+    /// 是否有非全屏查看器的拖动正在进行（分隔条、滚动条、文件树、标签、终端标签或外部拖入）。
     pub(in crate::app) fn has_active_drag(&self) -> bool {
-        self.pointer.drag != Drag::None
-            || self.panels.tree.drag.is_some()
-            || self.tabs.drag.is_some()
-            || self.terminal.strip.dragging()
+        self.has_pending_or_active_drag()
     }
 
     /// 活跃拖拽期间清理与拖拽无关的悬停浮层与手柄状态，防止扫过编辑区时误弹大纲或工具条。
@@ -44,6 +41,7 @@ impl App {
     /// 无需等待鼠标移动。
     pub(super) fn grab_scrollbar(&mut self, bar: Scrollbar, grab: f32) {
         self.settle_glides();
+        self.begin_exclusive_drag(drag_session::ActiveDragKind::Pointer);
         self.pointer.drag = Drag::Editor(EditorDrag::Scrollbar { bar, grab });
         let (x, y) = self.pointer.mouse;
         self.on_mouse_move(x, y);
@@ -550,7 +548,7 @@ impl App {
             | Drag::Markdown(MarkdownDrag::Image {
                 start, click_count, ..
             }) => {
-                if (x - start.0).hypot(y - start.1) > 4.0 {
+                if drag_session::exceeded_drag_threshold(start, (x, y)) {
                     self.click_markdown(start.0, start.1, click_count);
                     self.drag_markdown(x, y);
                 }
@@ -656,12 +654,13 @@ impl App {
         let max = self.max_scroll_line();
         if let Some(doc) = self.editor.active_mut() {
             if outside != 0.0 {
-                let step = drag_scroll_speed(outside.abs() / lh) * seconds;
+                let step = drag_session::outside_scroll_speed(outside.abs() / lh) * seconds;
                 let row = doc.scroll_line + f64::from(step.copysign(outside));
                 set_scroll_line(doc, row.clamp(0.0, max));
             }
             if outside_x != 0.0 {
-                let step = drag_scroll_speed(outside_x.abs() / cell) * cell * seconds;
+                let step =
+                    drag_session::outside_scroll_speed(outside_x.abs() / cell) * cell * seconds;
                 doc.scroll_x = (doc.scroll_x + step.copysign(outside_x)).max(0.0);
             }
         }
@@ -784,14 +783,6 @@ impl App {
     }
 }
 
-/// 返回鼠标超出编辑区边缘 `lines` 行时的滚动速度（行/秒）。
-///
-/// 紧贴边缘时为 6 行/秒，每远一行增加 6 行/秒，上限 120 行/秒。取自调参：刚超出边缘时可以
-/// 逐行查看内容，拖远后可以快速到达文档两端。
-fn drag_scroll_speed(lines: f32) -> f32 {
-    (6.0 + 6.0 * lines).min(120.0)
-}
-
 impl App {
     /// 返回拖选超出边缘 `lines` 行时这一帧滚动的行数；距上次滚动的间隔最多按 100 ms 计算。
     pub(in crate::app) fn drag_scroll_lines(&mut self, lines: f32) -> f32 {
@@ -802,6 +793,6 @@ impl App {
             .map_or(self.frame.frame_interval, |at| now - at)
             .min(std::time::Duration::from_millis(100));
         self.pointer.drag_scrolled_at = Some(now);
-        drag_scroll_speed(lines) * elapsed.as_secs_f32()
+        drag_session::outside_scroll_speed(lines) * elapsed.as_secs_f32()
     }
 }

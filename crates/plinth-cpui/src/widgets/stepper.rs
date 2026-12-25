@@ -8,6 +8,7 @@ use super::Theme;
 use super::traits::{Disableable, Sizable, Size, UiCtx, Widget};
 use crate::layout::TextBasis;
 use crate::node::{Node, custom, hstack};
+use crate::wrap::truncate_end;
 
 /// 声明式数值步进器 `[ − | 数值 | + ]` Builder（零 `*_hovered: bool` 参数）。
 pub struct Stepper<'a, A> {
@@ -126,6 +127,7 @@ impl<'a, A> Widget<'a, A> for Stepper<'a, A> {
             } else {
                 theme.text_dim.alpha(theme.text_dim.a * 0.45)
             };
+            let slot_r = (radius - 1.0).max(0.0);
             crate::node::custom_tinted((bw, h), idle_color, move |frame, rect, clip, color| {
                 let center = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
                 if is_left {
@@ -135,6 +137,7 @@ impl<'a, A> Widget<'a, A> for Stepper<'a, A> {
                 }
             })
             .flex_shrink(0.0)
+            .rounded(slot_r)
             .when(enabled, |n| {
                 n.hover(|s| s.colors(theme.controls.ghost.hover))
                     .active(|s| s.colors(theme.controls.ghost.pressed))
@@ -162,20 +165,24 @@ impl<'a, A> Widget<'a, A> for Stepper<'a, A> {
                     );
                     return;
                 }
-                let w = frame.measure(FontKind::Ui, font_size, value.as_ref());
+                let shown = truncate_end(value.as_ref(), (rect.w - 6.0).max(0.0), |s| {
+                    frame.measure(FontKind::Ui, font_size, s)
+                });
+                let w = frame.measure(FontKind::Ui, font_size, shown.as_ref());
                 let x = (rect.x + (rect.w - w) / 2.0).round();
-                let baseline = basis.caps_baseline(rect, font_size, value.as_ref());
+                let baseline = basis.caps_baseline(rect, font_size, shown.as_ref());
                 frame.text(
                     FontKind::Ui,
                     font_size,
                     x,
                     baseline,
-                    value.as_ref(),
+                    shown.as_ref(),
                     value_color,
                     clip,
                 );
             },
         )
+        .rounded((radius - 1.0).max(0.0))
         .when(editable && !editing, |n| {
             n.hover(|s| s.colors(theme.controls.ghost.hover))
                 .focus_visible(move |s| s.border(1.5, theme.border_focused))
@@ -397,15 +404,18 @@ pub fn paint_stepper_chrome(
             clip,
         );
     }
-    let w = frame.measure(FontKind::Ui, font_size, state.value);
+    let shown = truncate_end(state.value, (parts.value.w - 6.0).max(0.0), |s| {
+        frame.measure(FontKind::Ui, font_size, s)
+    });
+    let w = frame.measure(FontKind::Ui, font_size, shown.as_ref());
     let x = (parts.value.x + (parts.value.w - w) / 2.0).round();
-    let baseline = basis.caps_baseline(parts.value, font_size, state.value);
+    let baseline = basis.caps_baseline(parts.value, font_size, shown.as_ref());
     frame.text(
         FontKind::Ui,
         font_size,
         x,
         baseline,
-        state.value,
+        shown.as_ref(),
         theme.text,
         clip,
     );
@@ -483,15 +493,18 @@ pub fn stepper<'a, A>(
             x_height: font_size * 0.52,
             cap_height: font_size * 0.72,
         };
-        let w = frame.measure(FontKind::Ui, font_size, &value);
+        let shown = truncate_end(&value, (rect.w - 6.0).max(0.0), |s| {
+            frame.measure(FontKind::Ui, font_size, s)
+        });
+        let w = frame.measure(FontKind::Ui, font_size, shown.as_ref());
         let x = (rect.x + (rect.w - w) / 2.0).round();
-        let baseline = basis.caps_baseline(rect, font_size, &value);
+        let baseline = basis.caps_baseline(rect, font_size, shown.as_ref());
         frame.text(
             FontKind::Ui,
             font_size,
             x,
             baseline,
-            &value,
+            shown.as_ref(),
             theme
                 .controls
                 .ghost

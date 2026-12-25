@@ -957,11 +957,6 @@ fn draw_file_row(
         let top_row = Rect::new(row.x, row.y, row.w, FILE_HEADER_H);
         let x = row.x + 21.0;
         let display_name = app.note_display_name(text.name);
-        let ink = if p.dark {
-            Color::hex(0xFFFFFF)
-        } else {
-            Color::hex(0x000000)
-        };
 
         let mut badge_right = row.right() - 14.0;
         if !end.covered && !file.matches.is_empty() {
@@ -976,12 +971,7 @@ fn draw_file_row(
                 badge_w,
                 badge_h,
             );
-            frame.rect_clipped(
-                badge,
-                ink.alpha(if p.dark { 0.075 } else { 0.055 }),
-                badge_h / 2.0,
-                clip,
-            );
+            frame.rect_clipped(badge, p.tint_neutral(TintTier::Soft), badge_h / 2.0, clip);
             let cx_num = badge.x + (badge.w - count_w) / 2.0;
             caps_label(
                 frame,

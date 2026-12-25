@@ -1,4 +1,7 @@
-//! 行内 Markdown 语法定界符、链接与公式区间的只读扫描器（供无语法编辑内核复用，保持与渲染解析一致）。
+//! 行内 Markdown 语法定界符、链接、公式、图片、注释与脚注区间的统一只读扫描器。
+//!
+//! 供 [`super::reveal`]、[`super::clipboard`] 与无语法编辑内核复用同一份区间表，确保渲染、
+//! 光标显露、选区扩展与无缝导航对语法边界的判定完全一致。
 
 use std::ops::Range;
 
@@ -13,12 +16,16 @@ pub enum MarkDelimiterKind {
     Bold,
     /// 斜体（`*` 或 `_`）。
     Italic,
-    /// 删除线（`~~`）。
+    /// 删除线（`~~` 或 `~`）。
     Strike,
     /// 高亮（`==`）。
     Highlight,
     /// 行内代码（`` ` ``）。
     Code,
+    /// 上标（`^`）。
+    Superscript,
+    /// 下标（`~`）。
+    Subscript,
 }
 
 impl MarkDelimiterKind {
@@ -30,6 +37,8 @@ impl MarkDelimiterKind {
             Self::Strike => "~~",
             Self::Highlight => "==",
             Self::Code => "`",
+            Self::Superscript => "^",
+            Self::Subscript => "~",
         }
     }
 
@@ -41,6 +50,8 @@ impl MarkDelimiterKind {
             "~~" => Some(Self::Strike),
             "==" => Some(Self::Highlight),
             "`" => Some(Self::Code),
+            "^" => Some(Self::Superscript),
+            "~" => Some(Self::Subscript),
             _ => None,
         }
     }
@@ -51,24 +62,28 @@ impl MarkDelimiterKind {
 pub struct RawMarkSpan {
     /// 格式种类。
     pub kind: MarkDelimiterKind,
+    /// 外层显露范围（连续同字符定界符组如 `***abc***` 共用整组外缘，其余等同于 `open.start..close.end`）。
+    pub full: Range<usize>,
     /// 左定界符字节范围。
     pub open: Range<usize>,
     /// 右定界符字节范围。
     pub close: Range<usize>,
+    /// 去除定界符（以及行内代码两端对称单空格填充）后的可见内容字节范围。
+    pub visible: Range<usize>,
 }
 
 /// 正文中的一个行内链接及其各部分字节范围。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawLinkSpan {
-    /// 整个链接语法（如 `[text](url)`）的字节范围。
+    /// 整个链接语法（如 `[text](url)`、`[[note|alias]]`、`<https://...>`、`[text][ref]`）的字节范围。
     pub full: Range<usize>,
-    /// 左前缀 `[` 的字节范围（标准内联链接非空）。
+    /// 左前缀定界符字节范围（如 `[`、`[[`、`[[note|`、`<`）。
     pub prefix: Range<usize>,
     /// 可见文字区域的字节范围。
     pub text: Range<usize>,
-    /// 右后缀 `](url)` 的字节范围。
+    /// 右后缀定界符字节范围（如 `](url)`、`]]`、`>`、`][ref]`）。
     pub suffix: Range<usize>,
-    /// URL 地址的字节范围。
+    /// URL 或目标路径的字节范围。
     pub url: Range<usize>,
     /// 解析得到的可见标签文本。
     pub label: String,
@@ -96,36 +111,18 @@ pub struct RawMathSpan {
 pub struct RawImageSpan {
     /// 整个图片语法（如 `![alt](src)`）的字节范围。
     pub full: Range<usize>,
+    /// 替代文字在原文中的字节范围（存在可见文字时非空）。
+    pub visible: Option<Range<usize>>,
     /// 图片地址。
     pub url: String,
     /// 替代文字。
     pub alt: String,
 }
 
-/// 行内语法元素的揭示类别（供聚焦块标记显隐使用）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InlineElementKind {
-    /// 普通成对语法或行内标签（粗体、斜体、删除线、上下标、链接、公式、高亮、注释、HTML、脚注）。
-    Normal,
-    /// 行内代码（显露反引号时保留代码胶囊样式）。
-    Code,
-    /// 行内图片（光标接触时不展开源码，由独立抽屉编辑）。
-    Image,
-}
-
-/// 行内语法元素在原文切片中的字节范围与揭示类别。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InlineElement {
-    /// 包含定界符在内的完整字节范围。
-    pub range: Range<usize>,
-    /// 揭示类别。
-    pub kind: InlineElementKind,
-}
-
 /// 单块正文中解析出的全部行内语法区间集合。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RawInlineSyntax {
-    /// 所有行内成对定界符（粗体、斜体、删除线、高亮、行内代码）。
+    /// 所有行内成对定界符（粗体、斜体、删除线、高亮、行内代码、上下标）。
     pub marks: Vec<RawMarkSpan>,
     /// 所有行内链接。
     pub links: Vec<RawLinkSpan>,
@@ -133,16 +130,73 @@ pub struct RawInlineSyntax {
     pub maths: Vec<RawMathSpan>,
     /// 所有行内图片。
     pub images: Vec<RawImageSpan>,
-    /// 所有行内上下标元素范围。
-    pub scripts: Vec<Range<usize>>,
-    /// 所有行内 HTML 标签范围。
-    pub html: Vec<Range<usize>>,
-    /// 所有行内脚注引用范围。
-    pub footnotes: Vec<Range<usize>>,
-    /// 所有行内 `%%` 注释范围。
+    /// 所有行内注释（`%%…%%`，仅在启用 `comments` 时产生）。
     pub comments: Vec<Range<usize>>,
-    /// 供聚焦块标记显隐使用的全部行内元素范围与类别。
-    pub elements: Vec<InlineElement>,
+    /// 所有脚注引用（`[^id]`）。
+    pub footnotes: Vec<Range<usize>>,
+    /// 所有行内 HTML 标签（`<kbd>`、`<br>` 等）。
+    pub html_tags: Vec<Range<usize>>,
+}
+
+/// 去掉续行开头引用 `>` 和缩进后的原文，以及它与原文之间的字节偏移映射。
+pub(crate) struct StrippedLines {
+    pub(crate) plain: String,
+    /// 各行在 `plain` 和原文中的起点（字节偏移）。
+    starts: Vec<(usize, usize)>,
+}
+
+impl StrippedLines {
+    /// 返回去掉续行开头 `>` 和缩进后的文字，并记下各行在两个字符串中的起点。
+    pub(crate) fn strip(text: &str, leading_quote: bool) -> Self {
+        let mut plain = String::with_capacity(text.len());
+        let mut starts = Vec::new();
+        let mut start = 0;
+        for (i, line) in text.split('\n').enumerate() {
+            if i > 0 {
+                plain.push('\n');
+            }
+            let skip = if i == 0 && !leading_quote {
+                0
+            } else {
+                line.len() - line.trim_start_matches([' ', '\t', '>']).len()
+            };
+            starts.push((plain.len(), start + skip));
+            plain.push_str(&line[skip..]);
+            start += line.len() + 1;
+        }
+        Self { plain, starts }
+    }
+
+    /// 返回 `plain` 中的位置在原文中的位置；行间的换行对应原文的换行。
+    pub(crate) fn to_text(&self, at: usize) -> usize {
+        let i = self
+            .starts
+            .partition_point(|&(p, _)| p <= at)
+            .saturating_sub(1);
+        let (p, t) = self.starts[i];
+        t + (at - p)
+    }
+
+    /// 返回原文中的位置在 `plain` 中的位置；位于已去掉的行首标记中时取该行的开头。
+    pub(crate) fn to_plain(&self, at: usize) -> usize {
+        let i = self.starts.partition_point(|&(_, t)| t <= at);
+        let Some(line) = i.checked_sub(1) else {
+            return 0;
+        };
+        let (p, t) = self.starts[line];
+        let next = self.starts.get(i).map_or(usize::MAX, |&(p, _)| p);
+        (p + (at - t)).min(next)
+    }
+
+    /// 把 `plain` 中的字节范围映射回原文；非空范围按末字节前移 1 后再加 1，避免跨过下一行被剥离的引用前缀。
+    pub(crate) fn to_text_range(&self, range: Range<usize>) -> Range<usize> {
+        if range.start < range.end {
+            self.to_text(range.start)..(self.to_text(range.end - 1) + 1)
+        } else {
+            let p = self.to_text(range.start);
+            p..p
+        }
+    }
 }
 
 struct OpenMark {
@@ -154,121 +208,245 @@ struct OpenMark {
 }
 
 struct OpenLink {
+    id: usize,
+    link_type: LinkType,
     full: Range<usize>,
     target: String,
     label: String,
     child_max_end: usize,
-    is_wiki: bool,
 }
 
 struct OpenImage {
     full: Range<usize>,
+    visible: Option<Range<usize>>,
     url: String,
     alt: String,
 }
 
-/// 扫描文本块 `text` 中的行内定界符、链接、公式、图片、上下标、HTML、脚注、注释及揭示元素。
+/// 扫描文本块 `text` 中的行内语法区间在原文中的精确字节位置。
+///
+/// 若多行叶子块首行不含引用 `>` 而续行包含引用 `>`（如 `前 **甲\n> 乙** 后`），
+/// 会先剥离续行引用前缀后统一扫描，再将所有区间精确映射回 `text`。
 pub fn inspect_inline_syntax(text: &str, opts: ParseOptions) -> RawInlineSyntax {
+    let has_continuation_quote = {
+        let mut lines = text.split('\n');
+        let first_quoted = lines
+            .next()
+            .is_some_and(|l| l.trim_start_matches([' ', '\t']).starts_with('>'));
+        !first_quoted && lines.any(|l| l.trim_start_matches([' ', '\t']).starts_with('>'))
+    };
+    if has_continuation_quote {
+        let stripped = StrippedLines::strip(text, false);
+        let mut syntax = inspect_plain_inline_syntax(&stripped.plain, opts);
+        remap_syntax(&mut syntax, &stripped);
+        syntax
+    } else {
+        inspect_plain_inline_syntax(text, opts)
+    }
+}
+
+/// 扫描已经剥离续行引用前缀的纯段落/行内片段。
+pub(crate) fn inspect_plain_inline_syntax(plain: &str, opts: ParseOptions) -> RawInlineSyntax {
     let eff = opts.effective();
-    scan_inline_events::<true>(text, crate::note_links::events_with(text, eff), opts)
+    scan_events(plain, eff, crate::note_links::events_with(plain, eff))
 }
 
-/// 仅扫描供聚焦块标记显隐使用的行内元素区间与类别，避免为链接/公式/图片分配额外字符串。
-pub(crate) fn inspect_inline_elements(text: &str, opts: ParseOptions) -> Vec<InlineElement> {
+/// 生成表格单元格专用的行内事件流（前置 `"x "` 避免首字符 `# ` / `- ` / `> ` 被误判为块级标记，
+/// 并从所有返回事件及范围中排除该占位前缀）。
+pub(crate) fn cell_events_with(
+    text: &str,
+    opts: ParseOptions,
+) -> Vec<(Event<'static>, Range<usize>)> {
+    const PREFIX: &str = "x ";
+    let wrapped = format!("{PREFIX}{text}");
     let eff = opts.effective();
-    inspect_inline_elements_events(text, crate::note_links::events_with(text, eff), opts)
+    crate::note_links::events_with(&wrapped, eff)
+        .filter_map(|(event, range)| {
+            let event = match event {
+                Event::Text(value) if range.start < PREFIX.len() => {
+                    let body = value.get(PREFIX.len() - range.start..)?;
+                    if body.is_empty() {
+                        return None;
+                    }
+                    Event::Text(body.to_owned().into())
+                }
+                other => other.into_static(),
+            };
+            Some((
+                event,
+                range.start.saturating_sub(PREFIX.len())..range.end.saturating_sub(PREFIX.len()),
+            ))
+        })
+        .collect()
 }
 
-pub(crate) fn inspect_inline_elements_events<'a>(
+/// 扫描单个表格单元格内的行内语法区间，保持单元格首部的 `# ` / `- ` / `> ` 为字面量。
+pub fn inspect_cell_inline_syntax(text: &str, opts: ParseOptions) -> RawInlineSyntax {
+    let eff = opts.effective();
+    let events = cell_events_with(text, eff);
+    scan_events(text, eff, events.into_iter())
+}
+
+fn remap_syntax(syntax: &mut RawInlineSyntax, lines: &StrippedLines) {
+    for m in &mut syntax.marks {
+        m.full = lines.to_text_range(m.full.clone());
+        m.open = lines.to_text_range(m.open.clone());
+        m.close = lines.to_text_range(m.close.clone());
+        m.visible = lines.to_text_range(m.visible.clone());
+    }
+    for l in &mut syntax.links {
+        l.full = lines.to_text_range(l.full.clone());
+        l.prefix = lines.to_text_range(l.prefix.clone());
+        l.text = lines.to_text_range(l.text.clone());
+        l.suffix = lines.to_text_range(l.suffix.clone());
+        l.url = lines.to_text_range(l.url.clone());
+    }
+    for m in &mut syntax.maths {
+        m.full = lines.to_text_range(m.full.clone());
+        m.tex = lines.to_text_range(m.tex.clone());
+    }
+    for img in &mut syntax.images {
+        img.full = lines.to_text_range(img.full.clone());
+        if let Some(vis) = &mut img.visible {
+            *vis = lines.to_text_range(vis.clone());
+        }
+    }
+    for c in &mut syntax.comments {
+        *c = lines.to_text_range(c.clone());
+    }
+    for f in &mut syntax.footnotes {
+        *f = lines.to_text_range(f.clone());
+    }
+    for h in &mut syntax.html_tags {
+        *h = lines.to_text_range(h.clone());
+    }
+}
+
+fn scan_events<'a>(
     text: &str,
+    eff: ParseOptions,
     events: impl Iterator<Item = (Event<'a>, Range<usize>)>,
-    opts: ParseOptions,
-) -> Vec<InlineElement> {
-    scan_inline_events::<false>(text, events, opts).elements
-}
-
-#[derive(Default)]
-struct ScanStacks {
-    marks: Vec<OpenMark>,
-    links: Vec<OpenLink>,
-    images: Vec<OpenImage>,
-}
-
-fn scan_inline_events<'a, const FULL: bool>(
-    text: &str,
-    events: impl Iterator<Item = (Event<'a>, Range<usize>)>,
-    opts: ParseOptions,
 ) -> RawInlineSyntax {
     let mut out = RawInlineSyntax::default();
-    let mut stacks = ScanStacks::default();
-    let mut code_ranges: Vec<Range<usize>> = Vec::new();
+    let mut mark_stack: Vec<OpenMark> = Vec::new();
+    let mut link_stack: Vec<OpenLink> = Vec::new();
+    let mut image_stack: Vec<OpenImage> = Vec::new();
+    let mut prose_chunks: Vec<(Range<usize>, usize)> = Vec::new();
+    let mut literal_block: Option<TagEnd> = None;
+    let mut next_link_id = 1usize;
 
     for (event, range) in events {
-        if FULL {
-            update_open_labels(&event, &range, &mut stacks);
+        if let Some(end) = literal_block {
+            if matches!(event, Event::End(e) if e == end) {
+                literal_block = None;
+            }
+            continue;
         }
-        if let Some(kind) = inline_element_kind(&event) {
-            out.elements.push(InlineElement {
-                range: range.clone(),
-                kind,
-            });
+        if let Event::Start(tag @ (Tag::CodeBlock(_) | Tag::MetadataBlock(_) | Tag::HtmlBlock)) =
+            &event
+        {
+            literal_block = Some(tag.to_end());
+            continue;
         }
-        if matches!(
-            event,
-            Event::Code(_) | Event::InlineMath(_) | Event::DisplayMath(_)
-        ) {
-            code_ranges.push(range.clone());
+
+        if let Some(link) = link_stack.last_mut()
+            && !matches!(event, Event::End(TagEnd::Link))
+            && range.end <= link.full.end
+        {
+            match &event {
+                Event::Text(t) | Event::Code(t) | Event::InlineMath(t) => {
+                    link.label.push_str(t);
+                    link.child_max_end = link.child_max_end.max(range.end);
+                }
+                Event::DisplayMath(_)
+                | Event::InlineHtml(_)
+                | Event::FootnoteReference(_)
+                | Event::SoftBreak
+                | Event::HardBreak
+                | Event::End(_) => {
+                    link.child_max_end = link.child_max_end.max(range.end);
+                }
+                _ => {}
+            }
         }
-        if FULL {
-            record_full_event(text, event, range, &mut stacks, &mut out);
+        if let Some(img) = image_stack.last_mut()
+            && !matches!(event, Event::End(TagEnd::Image))
+            && range.end <= img.full.end
+        {
+            match &event {
+                Event::Text(t) => {
+                    img.alt.push_str(t);
+                    extend_opt_range(&mut img.visible, range.clone());
+                }
+                Event::Code(t) => {
+                    img.alt.push_str(t);
+                    extend_opt_range(&mut img.visible, code_visible_range(text, &range));
+                }
+                _ => {}
+            }
         }
-    }
 
-    append_extension_syntax::<FULL>(text, opts, &mut code_ranges, &mut out);
+        let in_autolink = link_stack
+            .iter()
+            .any(|l| matches!(l.link_type, LinkType::Autolink | LinkType::Email));
+        let current_link_group = link_stack.last().map_or(0, |l| l.id);
 
-    if FULL {
-        out.marks
-            .sort_unstable_by_key(|m| (m.open.start, m.close.end));
-        out.links.sort_unstable_by_key(|l| l.full.start);
-        out.maths.sort_unstable_by_key(|m| m.full.start);
-        out.images.sort_unstable_by_key(|m| m.full.start);
-        out.scripts.sort_unstable_by_key(|r| r.start);
-        out.html.sort_unstable_by_key(|r| r.start);
-        out.footnotes.sort_unstable_by_key(|r| r.start);
-        out.comments.sort_unstable_by_key(|r| r.start);
-    }
-    out
-}
-
-fn inline_element_kind(event: &Event<'_>) -> Option<InlineElementKind> {
-    match event {
-        Event::Code(_) => Some(InlineElementKind::Code),
-        Event::Start(Tag::Image { .. }) => Some(InlineElementKind::Image),
-        Event::Start(
-            Tag::Emphasis
-            | Tag::Strong
-            | Tag::Strikethrough
-            | Tag::Superscript
-            | Tag::Subscript
-            | Tag::Link { .. },
-        )
-        | Event::InlineMath(_)
-        | Event::DisplayMath(_)
-        | Event::InlineHtml(_)
-        | Event::FootnoteReference(_) => Some(InlineElementKind::Normal),
-        _ => None,
-    }
-}
-
-fn update_open_labels(event: &Event<'_>, range: &Range<usize>, stacks: &mut ScanStacks) {
-    if let Some(link) = stacks.links.last_mut()
-        && !matches!(event, Event::End(TagEnd::Link))
-        && range.end <= link.full.end
-    {
         match event {
-            Event::Text(t) | Event::Code(t) => {
-                link.label.push_str(t);
-                link.child_max_end = link.child_max_end.max(range.end);
+            Event::Text(_) => {
+                if image_stack.is_empty() && !in_autolink && !range.is_empty() {
+                    push_prose_chunk(
+                        text,
+                        &mut prose_chunks,
+                        range,
+                        current_link_group,
+                        eff.autolink,
+                    );
+                }
+            }
+            Event::Start(
+                Tag::Strong
+                | Tag::Emphasis
+                | Tag::Strikethrough
+                | Tag::Superscript
+                | Tag::Subscript,
+            ) => {
+                let kind = match event {
+                    Event::Start(Tag::Strong) => MarkDelimiterKind::Bold,
+                    Event::Start(Tag::Emphasis) => MarkDelimiterKind::Italic,
+                    Event::Start(Tag::Strikethrough) => MarkDelimiterKind::Strike,
+                    Event::Start(Tag::Superscript) => MarkDelimiterKind::Superscript,
+                    _ => MarkDelimiterKind::Subscript,
+                };
+                let slice = text.get(range.clone()).unwrap_or_default();
+                let wanted = match kind {
+                    MarkDelimiterKind::Bold => 2,
+                    MarkDelimiterKind::Italic
+                    | MarkDelimiterKind::Superscript
+                    | MarkDelimiterKind::Subscript => 1,
+                    MarkDelimiterKind::Strike => {
+                        if slice.starts_with("~~") && slice.ends_with("~~") {
+                            2
+                        } else {
+                            1
+                        }
+                    }
+                    _ => 0,
+                };
+                let open_offset: usize = mark_stack
+                    .iter()
+                    .rev()
+                    .take_while(|m| m.full_start == range.start)
+                    .map(|m| m.len)
+                    .sum();
+                let open_start = (range.start + open_offset).min(range.end);
+                let open_end = (open_start + wanted).min(range.end);
+                mark_stack.push(OpenMark {
+                    kind,
+                    full_start: range.start,
+                    full_end: range.end,
+                    len: open_end - open_start,
+                    open: open_start..open_end,
+                });
             }
             Event::End(
                 TagEnd::Strong
@@ -277,276 +455,199 @@ fn update_open_labels(event: &Event<'_>, range: &Range<usize>, stacks: &mut Scan
                 | TagEnd::Superscript
                 | TagEnd::Subscript,
             ) => {
-                link.child_max_end = link.child_max_end.max(range.end);
+                let expected = match event {
+                    Event::End(TagEnd::Strong) => MarkDelimiterKind::Bold,
+                    Event::End(TagEnd::Emphasis) => MarkDelimiterKind::Italic,
+                    Event::End(TagEnd::Strikethrough) => MarkDelimiterKind::Strike,
+                    Event::End(TagEnd::Superscript) => MarkDelimiterKind::Superscript,
+                    _ => MarkDelimiterKind::Subscript,
+                };
+                if let Some(pos) = mark_stack.iter().rposition(|m| m.kind == expected) {
+                    let item = mark_stack.remove(pos);
+                    let close_offset: usize = mark_stack[..pos]
+                        .iter()
+                        .rev()
+                        .take_while(|m| m.full_end == item.full_end)
+                        .map(|m| m.len)
+                        .sum();
+                    let close_end = item.full_end.saturating_sub(close_offset);
+                    let close_start = close_end.saturating_sub(item.len);
+                    let close = close_start..close_end;
+                    if item.open.end <= close_start
+                        && is_valid_delimiter_pair(text, item.kind, &item.open, &close)
+                    {
+                        let visible = item.open.end..close.start;
+                        let full = item.open.start..close.end;
+                        out.marks.push(RawMarkSpan {
+                            kind: item.kind,
+                            full,
+                            open: item.open,
+                            close,
+                            visible,
+                        });
+                    }
+                }
+            }
+            Event::Code(_) => {
+                if let Some(slice) = text.get(range.clone()) {
+                    let open_len = slice.bytes().take_while(|&b| b == b'`').count();
+                    let close_len = slice.bytes().rev().take_while(|&b| b == b'`').count();
+                    if open_len > 0
+                        && open_len == close_len
+                        && range.start + open_len <= range.end - close_len
+                    {
+                        let open = range.start..range.start + open_len;
+                        let close = range.end - close_len..range.end;
+                        let visible = code_visible_range(text, &range);
+                        out.marks.push(RawMarkSpan {
+                            kind: MarkDelimiterKind::Code,
+                            full: range,
+                            open,
+                            close,
+                            visible,
+                        });
+                    }
+                }
+            }
+            Event::InlineMath(tex) => {
+                let tex_range = math_tex_range(text, &range);
+                out.maths.push(RawMathSpan {
+                    full: range,
+                    tex: tex_range,
+                    tex_text: tex.into_string(),
+                    display: false,
+                });
+            }
+            Event::DisplayMath(tex) => {
+                let tex_range = math_tex_range(text, &range);
+                out.maths.push(RawMathSpan {
+                    full: range,
+                    tex: tex_range,
+                    tex_text: tex.into_string(),
+                    display: true,
+                });
+            }
+            Event::FootnoteReference(_) => {
+                out.footnotes.push(range);
+            }
+            Event::InlineHtml(_) => {
+                out.html_tags.push(range);
+            }
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            }) => {
+                let id = next_link_id;
+                next_link_id += 1;
+                link_stack.push(OpenLink {
+                    id,
+                    link_type,
+                    full: range.clone(),
+                    target: dest_url.into_string(),
+                    label: String::new(),
+                    child_max_end: (range.start + 1).min(range.end),
+                });
+            }
+            Event::End(TagEnd::Link) => {
+                if let Some(link) = link_stack.pop()
+                    && link.full.start < link.full.end
+                {
+                    out.links.push(build_link_span(text, link));
+                }
+            }
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                image_stack.push(OpenImage {
+                    full: range,
+                    visible: None,
+                    url: dest_url.into_string(),
+                    alt: String::new(),
+                });
+            }
+            Event::End(TagEnd::Image) => {
+                if let Some(img) = image_stack.pop() {
+                    out.images.push(RawImageSpan {
+                        full: img.full,
+                        visible: img.visible,
+                        url: img.url,
+                        alt: img.alt,
+                    });
+                }
             }
             _ => {}
         }
     }
-    if let Some(img) = stacks.images.last_mut()
-        && !matches!(event, Event::End(TagEnd::Image))
-        && let Event::Text(t) | Event::Code(t) = event
-    {
-        img.alt.push_str(t);
-    }
-}
 
-fn record_full_event(
-    text: &str,
-    event: Event<'_>,
-    range: Range<usize>,
-    stacks: &mut ScanStacks,
-    out: &mut RawInlineSyntax,
-) {
-    match event {
-        Event::Start(Tag::Superscript | Tag::Subscript) => out.scripts.push(range),
-        Event::InlineHtml(_) => out.html.push(range),
-        Event::FootnoteReference(_) => out.footnotes.push(range),
-        Event::Start(Tag::Strong | Tag::Emphasis | Tag::Strikethrough) => {
-            let kind = match event {
-                Event::Start(Tag::Strong) => MarkDelimiterKind::Bold,
-                Event::Start(Tag::Emphasis) => MarkDelimiterKind::Italic,
-                _ => MarkDelimiterKind::Strike,
-            };
-            let slice = text.get(range.clone()).unwrap_or_default();
-            let wanted = match kind {
-                MarkDelimiterKind::Bold => 2,
-                MarkDelimiterKind::Italic => 1,
-                MarkDelimiterKind::Strike => {
-                    if slice.starts_with("~~") && slice.ends_with("~~") {
-                        2
-                    } else {
-                        1
-                    }
-                }
-                _ => 0,
-            };
-            let open_offset: usize = stacks
-                .marks
-                .iter()
-                .rev()
-                .take_while(|m| m.full_start == range.start)
-                .map(|m| m.len)
-                .sum();
-            let open_start = (range.start + open_offset).min(range.end);
-            let open_end = (open_start + wanted).min(range.end);
-            stacks.marks.push(OpenMark {
-                kind,
-                full_start: range.start,
-                full_end: range.end,
-                len: open_end - open_start,
-                open: open_start..open_end,
-            });
-        }
-        Event::End(TagEnd::Strong | TagEnd::Emphasis | TagEnd::Strikethrough) => {
-            let expected = match event {
-                Event::End(TagEnd::Strong) => MarkDelimiterKind::Bold,
-                Event::End(TagEnd::Emphasis) => MarkDelimiterKind::Italic,
-                _ => MarkDelimiterKind::Strike,
-            };
-            if let Some(pos) = stacks.marks.iter().rposition(|m| m.kind == expected) {
-                let item = stacks.marks.remove(pos);
-                let close_offset: usize = stacks
-                    .marks
-                    .iter()
-                    .skip(pos)
-                    .filter(|m| m.full_end == item.full_end)
-                    .map(|m| m.len)
-                    .sum();
-                let close_end = item.full_end.saturating_sub(close_offset);
-                let close_start = close_end.saturating_sub(item.len);
-                if item.open.end <= close_start
-                    && is_valid_delimiter_pair(
-                        text,
-                        item.kind,
-                        &item.open,
-                        &(close_start..close_end),
-                    )
-                {
-                    out.marks.push(RawMarkSpan {
-                        kind: item.kind,
-                        open: item.open,
-                        close: close_start..close_end,
-                    });
-                }
-            }
-        }
-        Event::Code(_) => {
-            if let Some(slice) = text.get(range.clone()) {
-                let open_len = slice.bytes().take_while(|&b| b == b'`').count();
-                let close_len = slice.bytes().rev().take_while(|&b| b == b'`').count();
-                if open_len > 0
-                    && open_len == close_len
-                    && range.start + open_len <= range.end - close_len
-                {
-                    out.marks.push(RawMarkSpan {
-                        kind: MarkDelimiterKind::Code,
-                        open: range.start..range.start + open_len,
-                        close: range.end - close_len..range.end,
-                    });
-                }
-            }
-        }
-        Event::InlineMath(tex) => {
-            let tex_range = math_tex_range(text, &range);
-            out.maths.push(RawMathSpan {
-                full: range,
-                tex: tex_range,
-                tex_text: tex.into_string(),
-                display: false,
-            });
-        }
-        Event::DisplayMath(tex) => {
-            let tex_range = math_tex_range(text, &range);
-            out.maths.push(RawMathSpan {
-                full: range,
-                tex: tex_range,
-                tex_text: tex.into_string(),
-                display: true,
-            });
-        }
-        Event::Start(Tag::Link {
-            link_type,
-            dest_url,
-            ..
-        }) => {
-            stacks.links.push(OpenLink {
-                full: range.clone(),
-                target: dest_url.into_string(),
-                label: String::new(),
-                child_max_end: (range.start + 1).min(range.end),
-                is_wiki: matches!(link_type, LinkType::WikiLink { .. }),
-            });
-        }
-        Event::End(TagEnd::Link) => {
-            if let Some(link) = stacks.links.pop()
-                && link.full.start < link.full.end
-            {
-                let slice = text.get(link.full.clone()).unwrap_or_default();
-                let suffix_candidate = text
-                    .get(link.child_max_end..link.full.end)
-                    .unwrap_or_default();
-                if !link.is_wiki
-                    && slice.starts_with('[')
-                    && suffix_candidate.starts_with("](")
-                    && suffix_candidate.ends_with(')')
-                {
-                    let prefix = link.full.start..link.full.start + 1;
-                    let text_range = prefix.end..link.child_max_end;
-                    let suffix = link.child_max_end..link.full.end;
-                    let url_start = link.child_max_end + 2;
-                    let url_end = suffix_url_end(text, url_start, link.full.end - 1);
-                    out.links.push(RawLinkSpan {
-                        full: link.full,
-                        prefix,
-                        text: text_range,
-                        suffix,
-                        url: url_start..url_end,
-                        label: link.label,
-                        target: link.target,
-                        editable: true,
-                    });
-                } else {
-                    out.links.push(RawLinkSpan {
-                        full: link.full.clone(),
-                        prefix: link.full.start..link.full.start,
-                        text: link.full.clone(),
-                        suffix: link.full.end..link.full.end,
-                        url: link.full.end..link.full.end,
-                        label: link.label,
-                        target: link.target,
-                        editable: false,
-                    });
-                }
-            }
-        }
-        Event::Start(Tag::Image { dest_url, .. }) => {
-            stacks.images.push(OpenImage {
-                full: range,
-                url: dest_url.into_string(),
-                alt: String::new(),
-            });
-        }
-        Event::End(TagEnd::Image) => {
-            if let Some(img) = stacks.images.pop() {
-                out.images.push(RawImageSpan {
-                    full: img.full,
-                    url: img.url,
-                    alt: img.alt,
-                });
-            }
-        }
-        _ => {}
-    }
-}
-
-fn append_extension_syntax<const FULL: bool>(
-    text: &str,
-    opts: ParseOptions,
-    code_ranges: &mut [Range<usize>],
-    out: &mut RawInlineSyntax,
-) {
-    let eff = opts.effective();
-    code_ranges.sort_unstable_by_key(|r| r.end);
-    let inside_code_or_escaped = |at: usize| {
-        let i = code_ranges.partition_point(|r| r.end <= at);
-        code_ranges.get(i).is_some_and(|r| r.contains(&at)) || super::mark::escaped(text, at)
-    };
+    prose_chunks.sort_unstable_by_key(|(r, _)| r.end);
+    let is_unprotected =
+        |at: usize| prose_group_at(&prose_chunks, at).is_some() && !super::mark::escaped(text, at);
+    let protected_pair = |at: usize| !is_unprotected(at) || !is_unprotected(at + 1);
 
     if eff.highlight {
-        for [open, close] in super::mark::pairs(text, inside_code_or_escaped) {
-            out.elements.push(InlineElement {
-                range: open.start..close.end,
-                kind: InlineElementKind::Normal,
-            });
-            if FULL
-                && !overlaps_existing(&out.marks, &open)
-                && !overlaps_existing(&out.marks, &close)
-            {
+        for [open, close] in super::mark::pairs(text, protected_pair) {
+            if !overlaps_existing(&out.marks, &open) && !overlaps_existing(&out.marks, &close) {
+                let full = open.start..close.end;
+                let visible = open.end..close.start;
                 out.marks.push(RawMarkSpan {
                     kind: MarkDelimiterKind::Highlight,
+                    full,
                     open,
                     close,
+                    visible,
                 });
             }
         }
     }
 
     if eff.comments {
-        for range in super::comment::pairs(text, inside_code_or_escaped) {
-            out.elements.push(InlineElement {
-                range: range.clone(),
-                kind: InlineElementKind::Normal,
-            });
-            if FULL {
+        for range in super::comment::pairs(text, protected_pair) {
+            if range.len() >= 4
+                && !overlaps_existing(&out.marks, &(range.start..range.start + 2))
+                && !overlaps_existing(&out.marks, &(range.end - 2..range.end))
+            {
                 out.comments.push(range);
             }
         }
+        out.comments.sort_unstable_by_key(|r| r.start);
     }
 
-    for span in super::emphasis::pairs(text, inside_code_or_escaped) {
-        out.elements.push(InlineElement {
-            range: span.open.start..span.close.end,
-            kind: InlineElementKind::Normal,
-        });
-        if !FULL
-            || overlaps_existing(&out.marks, &span.open)
-            || overlaps_existing(&out.marks, &span.close)
+    let in_comment = |at: usize| {
+        let i = out.comments.partition_point(|r| r.end <= at);
+        out.comments.get(i).is_some_and(|r| r.contains(&at))
+    };
+    let emphasis_inside = |at: usize| !is_unprotected(at) || in_comment(at);
+
+    for span in super::emphasis::pairs(text, emphasis_inside) {
+        if prose_group_at(&prose_chunks, span.open.start)
+            != prose_group_at(&prose_chunks, span.close.start)
         {
+            continue;
+        }
+        if overlaps_existing(&out.marks, &span.open) || overlaps_existing(&out.marks, &span.close) {
             continue;
         }
         let Some(open_str) = text.get(span.open.clone()) else {
             continue;
         };
         if open_str == "***" && span.open.len() == 3 && span.close.len() == 3 {
+            let group_full = span.open.start..span.close.end;
+            let italic_open = span.open.start..span.open.start + 1;
+            let italic_close = span.close.start + 2..span.close.end;
+            let bold_open = span.open.start + 1..span.open.end;
+            let bold_close = span.close.start..span.close.start + 2;
             out.marks.push(RawMarkSpan {
                 kind: MarkDelimiterKind::Italic,
-                open: span.open.start..span.open.start + 1,
-                close: span.close.start + 2..span.close.end,
+                full: group_full.clone(),
+                visible: italic_open.end..italic_close.start,
+                open: italic_open,
+                close: italic_close,
             });
             out.marks.push(RawMarkSpan {
                 kind: MarkDelimiterKind::Bold,
-                open: span.open.start + 1..span.open.end,
-                close: span.close.start..span.close.start + 2,
+                full: group_full,
+                visible: bold_open.end..bold_close.start,
+                open: bold_open,
+                close: bold_close,
             });
         } else {
             let kind = match open_str {
@@ -557,11 +658,234 @@ fn append_extension_syntax<const FULL: bool>(
             };
             out.marks.push(RawMarkSpan {
                 kind,
+                full: span.open.start..span.close.end,
+                visible: span.open.end..span.close.start,
                 open: span.open,
                 close: span.close,
             });
         }
     }
+
+    propagate_shared_delimiter_group_full(&mut out.marks, text);
+    out.marks
+        .sort_unstable_by_key(|m| (m.open.start, m.close.end));
+    out.links.sort_unstable_by_key(|l| l.full.start);
+    out.maths.sort_unstable_by_key(|m| m.full.start);
+    out.images.sort_unstable_by_key(|img| img.full.start);
+    out.footnotes.sort_unstable_by_key(|r| r.start);
+    out.html_tags.sort_unstable_by_key(|r| r.start);
+    out
+}
+
+fn push_prose_chunk(
+    text: &str,
+    chunks: &mut Vec<(Range<usize>, usize)>,
+    range: Range<usize>,
+    group: usize,
+    autolink: bool,
+) {
+    let push_merged = |chunks: &mut Vec<(Range<usize>, usize)>, sub: Range<usize>| {
+        if sub.is_empty() {
+            return;
+        }
+        if let Some((last_r, last_g)) = chunks.last_mut()
+            && *last_g == group
+            && last_r.end == sub.start
+        {
+            last_r.end = sub.end;
+        } else {
+            chunks.push((sub, group));
+        }
+    };
+
+    if !autolink
+        || group != 0
+        || (!text[range.clone()].contains("http") && !text[range.clone()].contains("www."))
+    {
+        push_merged(chunks, range);
+        return;
+    }
+
+    let mut at = range.start;
+    while let Some((from, to)) = super::autolink::find(text, at, range.end) {
+        if from > at {
+            push_merged(chunks, at..from);
+        }
+        at = to;
+    }
+    if range.end > at {
+        push_merged(chunks, at..range.end);
+    }
+}
+
+fn prose_group_at(chunks: &[(Range<usize>, usize)], at: usize) -> Option<usize> {
+    let i = chunks.partition_point(|(r, _)| r.end <= at);
+    let (r, group) = chunks.get(i)?;
+    r.contains(&at).then_some(*group)
+}
+
+fn propagate_shared_delimiter_group_full(marks: &mut [RawMarkSpan], text: &str) {
+    marks.sort_unstable_by_key(|m| (m.open.start, std::cmp::Reverse(m.close.end)));
+    let bytes = text.as_bytes();
+    for j in 0..marks.len() {
+        let (open_s, close_e) = (marks[j].open.start, marks[j].close.end);
+        let Some(ch) = bytes.get(open_s) else {
+            continue;
+        };
+        for i in (0..j).rev() {
+            let outer = &marks[i];
+            if outer.open.end == open_s
+                && close_e == outer.close.start
+                && bytes.get(outer.open.start) == Some(ch)
+            {
+                marks[j].full = outer.full.clone();
+                break;
+            }
+        }
+    }
+}
+
+fn build_link_span(text: &str, link: OpenLink) -> RawLinkSpan {
+    let slice = text.get(link.full.clone()).unwrap_or_default();
+    let suffix_candidate = text
+        .get(link.child_max_end..link.full.end)
+        .unwrap_or_default();
+    let start = link.full.start;
+    let end = link.full.end;
+
+    match link.link_type {
+        LinkType::WikiLink { has_pothole }
+            if slice.starts_with("[[") && slice.ends_with("]]") && slice.len() >= 4 =>
+        {
+            let inner = &slice[2..slice.len() - 2];
+            if has_pothole && let Some(pipe_rel) = inner.find('|') {
+                let pipe_abs = start + 2 + pipe_rel;
+                RawLinkSpan {
+                    full: link.full,
+                    prefix: start..(pipe_abs + 1),
+                    text: (pipe_abs + 1)..(end - 2),
+                    suffix: (end - 2)..end,
+                    url: (start + 2)..pipe_abs,
+                    label: link.label,
+                    target: link.target,
+                    editable: false,
+                }
+            } else {
+                RawLinkSpan {
+                    full: link.full,
+                    prefix: start..(start + 2),
+                    text: (start + 2)..(end - 2),
+                    suffix: (end - 2)..end,
+                    url: (start + 2)..(end - 2),
+                    label: link.label,
+                    target: link.target,
+                    editable: false,
+                }
+            }
+        }
+        LinkType::Autolink | LinkType::Email
+            if slice.starts_with('<') && slice.ends_with('>') && slice.len() >= 2 =>
+        {
+            RawLinkSpan {
+                full: link.full,
+                prefix: start..(start + 1),
+                text: (start + 1)..(end - 1),
+                suffix: (end - 1)..end,
+                url: (start + 1)..(end - 1),
+                label: link.label,
+                target: link.target,
+                editable: false,
+            }
+        }
+        LinkType::Inline
+            if slice.starts_with('[')
+                && suffix_candidate.starts_with("](")
+                && suffix_candidate.ends_with(')') =>
+        {
+            let prefix = start..(start + 1);
+            let text_range = prefix.end..link.child_max_end;
+            let suffix = link.child_max_end..end;
+            let url_start = link.child_max_end + 2;
+            let url_end = suffix_url_end(text, url_start, end - 1);
+            RawLinkSpan {
+                full: link.full,
+                prefix,
+                text: text_range,
+                suffix,
+                url: url_start..url_end,
+                label: link.label,
+                target: link.target,
+                editable: true,
+            }
+        }
+        _ if !matches!(link.link_type, LinkType::WikiLink { .. })
+            && slice.starts_with('[')
+            && suffix_candidate.starts_with(']') =>
+        {
+            let editable = suffix_candidate.starts_with("](") && suffix_candidate.ends_with(')');
+            let url = if editable {
+                let url_start = link.child_max_end + 2;
+                url_start..suffix_url_end(text, url_start, end - 1)
+            } else {
+                end..end
+            };
+            RawLinkSpan {
+                full: link.full,
+                prefix: start..(start + 1),
+                text: (start + 1)..link.child_max_end,
+                suffix: link.child_max_end..end,
+                url,
+                label: link.label,
+                target: link.target,
+                editable,
+            }
+        }
+        _ => RawLinkSpan {
+            full: link.full.clone(),
+            prefix: start..start,
+            text: link.full,
+            suffix: end..end,
+            url: end..end,
+            label: link.label,
+            target: link.target,
+            editable: false,
+        },
+    }
+}
+
+fn extend_opt_range(slot: &mut Option<Range<usize>>, range: Range<usize>) {
+    if range.is_empty() {
+        return;
+    }
+    match slot {
+        Some(existing) => {
+            existing.start = existing.start.min(range.start);
+            existing.end = existing.end.max(range.end);
+        }
+        None => *slot = Some(range),
+    }
+}
+
+fn code_visible_range(text: &str, range: &Range<usize>) -> Range<usize> {
+    let Some(raw) = text.get(range.clone()) else {
+        return range.clone();
+    };
+    let ticks = raw.bytes().take_while(|&b| b == b'`').count();
+    if ticks == 0 || raw.len() < ticks * 2 || !raw[raw.len() - ticks..].bytes().all(|b| b == b'`') {
+        return range.clone();
+    }
+    let mut start = range.start + ticks;
+    let mut end = range.end - ticks;
+    let inner = &text[start..end];
+    if inner.len() >= 2
+        && inner.starts_with(' ')
+        && inner.ends_with(' ')
+        && inner.bytes().any(|b| b != b' ')
+    {
+        start += 1;
+        end -= 1;
+    }
+    start..end
 }
 
 fn is_valid_delimiter_pair(
@@ -579,6 +903,8 @@ fn is_valid_delimiter_pair(
         MarkDelimiterKind::Strike => matches!(o, "~~" | "~") && o == c,
         MarkDelimiterKind::Highlight => o == "==" && c == "==",
         MarkDelimiterKind::Code => !o.is_empty() && o == c && o.bytes().all(|b| b == b'`'),
+        MarkDelimiterKind::Superscript => o == "^" && c == "^",
+        MarkDelimiterKind::Subscript => o == "~" && c == "~",
     }
 }
 
@@ -624,60 +950,4 @@ pub fn list_prefix_end(line: &str) -> Option<usize> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn inspects_scripts_html_footnotes_comments_wiki_and_elements() {
-        let text = "a ^2^ <b>hi</b> [^1] %%note%% [[target|alias]] **bold** `code` ![alt](img.png)\n\n[^1]: note";
-        let syntax = inspect_inline_syntax(text, ParseOptions::default());
-
-        assert_eq!(syntax.scripts.len(), 1);
-        assert_eq!(&text[syntax.scripts[0].clone()], "^2^");
-
-        assert_eq!(syntax.html.len(), 2);
-        assert_eq!(&text[syntax.html[0].clone()], "<b>");
-        assert_eq!(&text[syntax.html[1].clone()], "</b>");
-
-        assert_eq!(syntax.footnotes.len(), 1);
-        assert_eq!(&text[syntax.footnotes[0].clone()], "[^1]");
-
-        assert_eq!(syntax.comments.len(), 1);
-        assert_eq!(&text[syntax.comments[0].clone()], "%%note%%");
-
-        assert_eq!(syntax.links.len(), 1);
-        assert_eq!(syntax.links[0].target, "target");
-        assert_eq!(syntax.links[0].label, "alias");
-        assert!(!syntax.links[0].editable);
-
-        assert!(
-            syntax
-                .elements
-                .iter()
-                .any(|el| el.kind == InlineElementKind::Code && &text[el.range.clone()] == "`code`")
-        );
-        assert!(syntax.elements.iter().any(|el| {
-            el.kind == InlineElementKind::Image && &text[el.range.clone()] == "![alt](img.png)"
-        }));
-        assert!(syntax.elements.iter().any(
-            |el| el.kind == InlineElementKind::Normal && &text[el.range.clone()] == "%%note%%"
-        ));
-    }
-
-    #[test]
-    fn inspect_inline_elements_matches_full_syntax_elements() {
-        let text = "a ==mark== ^2^ ~sub~ <b>hi</b> [^1] %%note%% [[target|alias]] [web](https://example.com) **bold** *em* ~~del~~ `code` $x+1$ ![alt](img.png)\n\n[^1]: note";
-        for opts in [
-            ParseOptions::default(),
-            ParseOptions {
-                strict_mode: true,
-                ..ParseOptions::default()
-            },
-        ] {
-            assert_eq!(
-                inspect_inline_elements(text, opts),
-                inspect_inline_syntax(text, opts).elements
-            );
-        }
-    }
-}
+mod tests;

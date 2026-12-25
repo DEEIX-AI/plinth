@@ -10,16 +10,36 @@ use web_time::{Duration, Instant};
 
 use super::*;
 
-/// 侧栏展开、收起的动画时长（取自调参）。
-pub(super) const SIDEBAR_ANIMATION: Duration = Duration::from_millis(200);
-/// 目录展开、收起的动画时长（取自调参）。
-pub(super) const TREE_ANIMATION: Duration = Duration::from_millis(160);
+// ── 动效基础时长阶梯（Motion Scale）────────────────────────────────────────
+/// 极短淡出（内容先在原宽度淡出，避免裁切残影）。
+pub(crate) const MOTION_INSTANT: Duration = Duration::from_millis(70);
+/// 轻量反馈（高亮条滑动、即时切换）。
+pub(crate) const MOTION_FAST: Duration = Duration::from_millis(100);
+/// 轻快过渡（小浮窗淡出、详情淡入）。
+pub(crate) const MOTION_SNAPPY: Duration = Duration::from_millis(120);
+/// 标准微交互（标签让位、开关滑动、小浮窗出现、对话框退场、大纲浮出）。
+pub(crate) const MOTION_BASE: Duration = Duration::from_millis(150);
+/// 柔和展开（目录折叠、代码折叠、工具栏收起、`⌘P` 高度变化、预览重排）。
+pub(crate) const MOTION_SMOOTH: Duration = Duration::from_millis(160);
+/// 面板级展开（侧栏开关）。
+pub(crate) const MOTION_SLOW: Duration = Duration::from_millis(200);
+/// 大面积浮层进场与远距离平滑跳转（设置对话框进场、大纲跳转、通知重入）。
+pub(crate) const MOTION_DELIBERATE: Duration = Duration::from_millis(220);
+
+/// 侧栏展开、收起的动画时长。
+pub(super) const SIDEBAR_ANIMATION: Duration = MOTION_SLOW;
+/// 目录展开、收起的动画时长。
+pub(super) const TREE_ANIMATION: Duration = MOTION_SMOOTH;
+/// 文件树工具栏按钮滑进 / 滑出「⋯」的动画时长。
+pub(crate) const TOOL_FOLD: Duration = MOTION_SMOOTH;
+/// Markdown 左侧大纲悬停卡片浮出 / 收起的动画时长。
+pub(crate) const OUTLINE_POPOVER: Duration = MOTION_BASE;
 /// 编辑区跳转式滚动（翻页、跳到行、查找跳转）的平滑滚动时长。
 ///
 /// 取自调参：该时长足以看清滚动方向，连续翻页时也不会明显滞后于按键。
 pub(super) const SCROLL_GLIDE: Duration = Duration::from_millis(125);
 /// 大纲及文档内标题跳转的平滑滚动时长，略长于 [`SCROLL_GLIDE`]，使远距离跳转的过渡更柔和。
-pub(super) const OUTLINE_GLIDE: Duration = Duration::from_millis(220);
+pub(super) const OUTLINE_GLIDE: Duration = MOTION_DELIBERATE;
 /// 差异跳转到一处改动时该段改动的高亮时长。
 ///
 /// 长于 [`SCROLL_GLIDE`]：滚动结束后高亮仍持续约 475 ms，跳转距离很近时同样能看清落点。
@@ -30,12 +50,12 @@ pub(crate) const JUMP_PULSE: Duration = Duration::from_millis(1400);
 pub(super) const FOLD_ANIMATION: Duration = TREE_ANIMATION;
 /// `⌘P` 面板高度变化的动画时长，取 [`TREE_ANIMATION`]。
 pub(super) const PICKER_ANIMATION: Duration = TREE_ANIMATION;
-/// 标签滑动的动画时长（取自调参）：用于为拖动中的标签让位，以及松开后标签移到目标位置。
-pub(super) const TAB_SLIDE: Duration = Duration::from_millis(150);
+/// 标签滑动的动画时长：用于为拖动中的标签让位，以及松开后标签移到目标位置。
+pub(super) const TAB_SLIDE: Duration = MOTION_BASE;
 /// 元素消失时内容淡出的时长。
 ///
 /// 取自调参：内容先在原宽度内淡出，之后宽度收起，收起途中不显示被部分裁去的文字或图标。
-pub(super) const EXIT_FADE: Duration = Duration::from_millis(70);
+pub(super) const EXIT_FADE: Duration = MOTION_INSTANT;
 /// 元素出现时内容开始淡入的显示比例（0 到 1）。
 ///
 /// 取自调参：宽度按缓出曲线展开，达到该比例时约经过三分之一的时长，此后被裁去的内容很少。
@@ -43,7 +63,7 @@ const REVEAL_FROM: f32 = 0.7;
 /// 日志详情切换到另一个提交时内容淡入的时长。
 ///
 /// 取自调参：该淡入仅用于缓和内容的突然替换，因此短于视图切换的动画。
-pub(super) const DETAILS_FADE: Duration = Duration::from_millis(120);
+pub(super) const DETAILS_FADE: Duration = MOTION_SNAPPY;
 /// 在 Markdown 预览中点击锚点后，正文中该目标底色淡出的时长。
 ///
 /// 取自调参：取 1.2 秒时，滚动结束后仍能看清被标出的目标，底色也不会长时间停留。
@@ -54,22 +74,22 @@ pub(super) const VIEW_SLIDE: Duration = TAB_SLIDE;
 ///
 /// macOS 系统开关的动画约为 0.2 秒；此处的开关更小，滑动距离更短，因此时长略短。
 pub(super) const SWITCH_SLIDE: Duration = TAB_SLIDE;
-/// 位置浮窗（定义、用法、书签）出现的动画时长（取自调参）：浮窗从名字一侧滑出并淡入。
-pub(super) const POPUP_IN: Duration = Duration::from_millis(150);
-/// 提示条连续触发时先淡出再重新出现的动画时长（取自调参）。
-pub(in crate::app) const NOTICE_REENTER: Duration = Duration::from_millis(220);
-/// 位置浮窗消失的动画时长（取自调参）：短于 [`POPUP_IN`]，浮窗在原位置淡出。
+/// 位置浮窗（定义、用法、书签）出现的动画时长：浮窗从名字一侧滑出并淡入。
+pub(super) const POPUP_IN: Duration = MOTION_BASE;
+/// 提示条连续触发时先淡出再重新出现的动画时长。
+pub(in crate::app) const NOTICE_REENTER: Duration = MOTION_DELIBERATE;
+/// 位置浮窗消失的动画时长：短于 [`POPUP_IN`]，浮窗在原位置淡出。
 pub(super) const POPUP_OUT: Duration = Duration::from_millis(110);
 /// 可编辑的预览重排后各块滑到新位置、新显示的标记淡入的时长，取 [`TREE_ANIMATION`]。
 pub(crate) const MARKDOWN_MOTION: Duration = TREE_ANIMATION;
 /// PDF 预览与图片预览缩放、PDF 缩略图栏滑入滑出的时长，取 [`TREE_ANIMATION`]。
 pub(crate) const PDF_MOTION: Duration = TREE_ANIMATION;
-/// 设置浮层出现的时长（取自调参）：卡片面积远大于小浮窗，时长相应加长。
-pub(super) const DIALOG_IN: Duration = Duration::from_millis(220);
-/// 设置浮层消失的时长（取自调参），短于 [`DIALOG_IN`]。
-pub(super) const DIALOG_OUT: Duration = Duration::from_millis(150);
+/// 设置浮层出现的时长：卡片面积远大于小浮窗，时长相应加长。
+pub(super) const DIALOG_IN: Duration = MOTION_DELIBERATE;
+/// 设置浮层消失的时长，短于 [`DIALOG_IN`]。
+pub(super) const DIALOG_OUT: Duration = MOTION_BASE;
 /// 菜单及快速打开面板高亮选中条滑动的过渡时长（附带首帧 25% 前导跃迁）。
-pub(super) const MENU_PILL_GLIDE: Duration = Duration::from_millis(100);
+pub(super) const MENU_PILL_GLIDE: Duration = MOTION_FAST;
 
 /// 返回浮层卡片（设置、`⌘P` 面板、输入条）出现、消失途中的（不透明度，缩放）。
 ///
@@ -146,11 +166,11 @@ pub enum Card {
 }
 
 impl Card {
-    /// 返回卡片的圆角半径：输入条和面板用较小的 `RADIUS_BAR`，对话框和提示框用 `RADIUS_CARD`。
-    pub fn radius(self) -> f32 {
+    /// 返回卡片的圆角半径，遵循当前主题的 `bar_radius` / `popup_radius` 令牌。
+    pub fn radius(self, p: &crate::theme::Palette) -> f32 {
         match self {
-            Card::Picker | Card::Bar => crate::theme::RADIUS_BAR,
-            Card::QuickOpen | Card::Dialog | Card::Alert => crate::theme::RADIUS_CARD,
+            Card::Picker | Card::Bar => p.bar_radius,
+            Card::QuickOpen | Card::Dialog | Card::Alert => p.popup_radius,
         }
     }
 }

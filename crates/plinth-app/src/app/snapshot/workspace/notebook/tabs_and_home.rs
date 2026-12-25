@@ -54,18 +54,21 @@ fn notebook_defaults_to_new_tab_and_restores_it_on_last_doc_close() {
     let blank = (app.layout.tree.x + 24.0, app.layout.tree.bottom() - 10.0);
     click(&mut app, blank);
     paint(&mut app);
-    assert!(app.new_tab_shown());
-    assert_eq!(app.editor.documents.len(), 2);
-    assert!(app.editor.document(doc).is_some());
+    assert!(!app.new_tab_shown());
+    assert_eq!(app.editor.documents.len(), 1);
+    assert_eq!(app.editor.active().unwrap().id, doc);
     app.pointer.last_click = None;
     click(&mut app, blank);
-    assert_eq!(app.editor.documents.len(), 2);
+    assert!(!app.new_tab_shown());
+    assert_eq!(app.editor.documents.len(), 1);
+    assert_eq!(app.editor.active().unwrap().id, doc);
     app.activate_tab(0);
     paint(&mut app);
     app.pointer.last_click = None;
     click(&mut app, blank);
-    assert!(app.new_tab_shown());
-    assert_eq!(app.editor.documents.len(), 2);
+    assert!(!app.new_tab_shown());
+    assert_eq!(app.editor.documents.len(), 1);
+    assert_eq!(app.editor.active().unwrap().id, doc);
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
@@ -147,7 +150,8 @@ fn start_page_without_workspace_opens_recent_folders_and_new_documents() {
         app.layout.sidebar.bottom() - 12.0,
     );
     click(&mut app, blank);
-    assert!(app.start_page_shown());
+    assert!(!app.start_page_shown());
+    assert_eq!(app.editor.active().unwrap().id, draft);
     assert!(app.editor.document(draft).unwrap().is_dirty());
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -221,6 +225,10 @@ fn start_locations_and_single_file_sidebar_use_the_same_workspace_paths() {
         app.layout.sidebar.bottom() - 12.0,
     );
     click(&mut app, blank);
+    paint(&mut app);
+    assert!(!app.start_page_shown());
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&external));
+    app.return_to_new_tab();
     paint(&mut app);
     assert!(app.start_page_shown());
     // 仅够显示一行时，空标签也不能挤走之前打开的文稿。

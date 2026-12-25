@@ -4,11 +4,16 @@
 
 use std::collections::HashMap;
 
-use super::{Dir, MAX_EDGES, direction, label, unquote};
+use super::{Dir, MAX_EDGES, MAX_NODES, ParseError, direction, label, unquote};
+
+/// 单个实体关系图允许的最大属性总数。
+const MAX_ATTRIBUTES: usize = 1000;
 
 /// 实体关系图。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Er {
+    /// YAML frontmatter 指定的标题。
+    pub title: Option<String>,
     /// 绘制方向，默认从上往下。
     pub dir: Dir,
     /// 实体，按第一次出现的先后排列。
@@ -71,9 +76,10 @@ pub struct Link {
     pub label: String,
 }
 
-/// 解析实体关系图的正文；没有任何实体或关系数超过上限时返回 `None`。
-pub(super) fn parse(lines: &[&str]) -> Option<Er> {
+/// 解析实体关系图的正文；没有任何实体或关系数超过上限时返回错误。
+pub(super) fn parse(lines: &[&str]) -> Result<Er, ParseError> {
     let mut er = Er {
+        title: None,
         dir: Dir::Down,
         entities: Vec::new(),
         links: Vec::new(),
@@ -99,12 +105,20 @@ pub(super) fn parse(lines: &[&str]) -> Option<Er> {
     };
     // 正在读取属性的实体（`A {` 之后、`}` 之前）。
     let mut body: Option<usize> = None;
+    let mut total_attributes = 0usize;
     for &line in lines {
+        if er.entities.len() > MAX_NODES
+            || er.links.len() > MAX_EDGES
+            || total_attributes > MAX_ATTRIBUTES
+        {
+            return Err(ParseError::LimitExceeded);
+        }
         if let Some(i) = body {
             if line == "}" {
                 body = None;
             } else if let Some(a) = attribute(line) {
                 er.entities[i].attributes.push(a);
+                total_attributes += 1;
             }
             continue;
         }
@@ -136,7 +150,16 @@ pub(super) fn parse(lines: &[&str]) -> Option<Er> {
             entity(&mut er, line);
         }
     }
-    (!er.entities.is_empty() && er.links.len() <= MAX_EDGES).then_some(er)
+    if er.entities.len() > MAX_NODES
+        || er.links.len() > MAX_EDGES
+        || total_attributes > MAX_ATTRIBUTES
+    {
+        return Err(ParseError::LimitExceeded);
+    }
+    if er.entities.is_empty() {
+        return Err(ParseError::InvalidSyntax);
+    }
+    Ok(er)
 }
 
 /// 找出关系的符号：返回左侧部分、左端基数、是否为实线、右端基数和右侧部分。

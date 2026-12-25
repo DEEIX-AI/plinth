@@ -626,6 +626,22 @@ impl BlankGaps {
             .map(|gap| gap.top)
     }
 
+    /// 若第 `block` 块上方存在可编辑空行槽，返回 `(槽高, 可见停靠行数)`。
+    pub(super) fn gap_before_info(&self, block: usize) -> Option<(f32, usize)> {
+        self.gaps
+            .iter()
+            .find(|gap| gap.owner == GapOwner::BeforeBlock(block))
+            .map(|gap| (gap.height, gap.stops.len()))
+    }
+
+    /// 若文末存在可编辑空行槽，返回 `(槽高, 偏移数, 可见停靠行数, 首行属性)`。
+    pub(super) fn trailing_gap_info(&self) -> Option<(f32, usize, usize, FirstLine)> {
+        self.gaps
+            .iter()
+            .find(|gap| gap.owner == GapOwner::Trailing)
+            .map(|gap| (gap.height, gap.offsets.len(), gap.stops.len(), gap.first))
+    }
+
     /// 返回与原文选区 `from..to` 相交的空行高亮矩形（相对内容左上角，逻辑像素）。
     pub(super) fn selection_rects(
         &self,

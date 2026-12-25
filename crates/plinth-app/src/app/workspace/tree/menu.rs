@@ -245,6 +245,18 @@ impl App {
                 };
                 self.create_new_base_file(&dir);
             }
+            MenuCommand::NewFromTemplate => {
+                let dir = if self.is_folder(&target) {
+                    target
+                } else {
+                    target.parent().unwrap_or(&root).to_path_buf()
+                };
+                self.open_template_picker(
+                    crate::app::workspace::templates::TemplatePickerAction::NewNote {
+                        target_dir: Some(dir),
+                    },
+                );
+            }
             MenuCommand::CloseFolder if target == root => self.close_folder(),
             MenuCommand::AddFolder => self.ask_add_folder(),
             MenuCommand::RemoveFolder => self.remove_folder(&target),
@@ -536,6 +548,7 @@ fn notebook_tree_menu(
     }
     menu.extend([
         Item(NewFile, true),
+        Item(NewFromTemplate, true),
         Item(NewBase, true),
         Item(NewFolder, true),
         Separator,
@@ -616,6 +629,7 @@ fn notebook_note_first_file_menu(menu: NoteFirstFileMenu) -> Vec<MenuEntry> {
     }
     file_ops.extend([
         Item(NewFile, true),
+        Item(NewFromTemplate, true),
         Item(NewBase, true),
         Item(NewFolder, true),
         Item(OpenInNewWindow, true),
@@ -661,8 +675,8 @@ fn disable_workspace_only_tree_entries(entries: &mut [MenuEntry]) {
     for entry in entries {
         match entry {
             MenuEntry::Item(
-                Delete | Cut | Paste | TreeDuplicateNote | TreeMoveTo | NewBase | TreeMergeNotes
-                | FindInFolder,
+                Delete | Cut | Paste | TreeDuplicateNote | TreeMoveTo | NewBase | NewFromTemplate
+                | TreeMergeNotes | FindInFolder,
                 enabled,
             ) => {
                 *enabled = false;

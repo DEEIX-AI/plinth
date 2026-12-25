@@ -226,7 +226,7 @@ fn build_card(
                 p.popup_ui.controls.ghost.hover.foreground,
             )
         } else {
-            (p.text, p.text_dim)
+            (p.text, p.text_muted)
         };
 
         let icon_hit = entry.hit;
@@ -279,14 +279,16 @@ fn build_card(
 
         let mut labels = ui::hstack()
             .flex_1()
+            .min_w(0.0)
             .h_full()
             .items_center()
             .gap(DIR_GAP)
             .child(
                 ui::text(entry.name)
+                    .min_w(0.0)
+                    .truncate()
                     .text_size(size)
-                    .color(ink)
-                    .flex_shrink(0.0),
+                    .color(ink),
             );
         if commands {
             labels = labels.justify_between();
@@ -311,11 +313,11 @@ fn build_card(
         if is_selected {
             band = band
                 .bg(p.popup_ui.controls.primary.normal.background)
-                .rounded(RADIUS_ROW);
+                .rounded(p.popup_ui.row_radius);
         } else if is_hovered {
             band = band
                 .bg(p.popup_ui.controls.ghost.hover.background)
-                .rounded(RADIUS_ROW);
+                .rounded(p.popup_ui.row_radius);
         }
 
         let mut row = ui::vstack()
@@ -361,7 +363,7 @@ fn build_card(
         .h(card.h)
         .py(POPUP_PAD)
         .bg(p.popup_bg)
-        .rounded(RADIUS_POPUP)
+        .rounded(p.nested_radius(p.popup_ui.row_radius, ROW_INSET))
         .card_frame(p.card_frame())
         .hit(crate::app::hits::SuggestHit::Card)
         .child(list.flex_1())

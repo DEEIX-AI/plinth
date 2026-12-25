@@ -177,6 +177,11 @@ preview-tool-link = 链接
 
 preview-mermaid-unsupported = 无法绘制这张 Mermaid 图
 preview-mermaid-stale-notice = 上次有效预览，当前修改尚未显示
+preview-mermaid-error-empty = 图表内容为空
+preview-mermaid-error-unknown = 未识别的图表类型：{ $kind }
+preview-mermaid-error-unsupported = 暂不支持绘制 { $kind } 图表
+preview-mermaid-error-limit = 元素数量超出预览上限
+preview-mermaid-error-syntax = 语法不完整或缺少有效元素
 
 
 ## Obsidian Bases（.base 数据库）
@@ -259,3 +264,5 @@ preview-remote-image-loading = 正在加载图片…
 preview-remote-image-failed = 图片加载失败
 preview-remote-image-settings = 设置
 preview-remote-image-retry = 重试
+
+preview-slash-template = 模板

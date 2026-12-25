@@ -1418,3 +1418,710 @@ fn ink_driven_cjk_punctuation_compression_prevents_overlap() {
         }
     }
 }
+
+#[test]
+fn line_boxes_unify_scripts_inline_code_and_isolate_table_cells_and_patches() {
+    let prose = "Alpha x^2^ beta H~2~O and `code`.";
+    let prose_doc = plinth_markdown::parse(prose);
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let laid = cx.layout_block(&prose_doc.blocks[0], 600.0, env, None);
+        assert_eq!(laid.lines().len(), 1);
+        let line = &laid.lines()[0];
+        assert!(line.has_text);
+        assert!((line.font_size - cx.base).abs() < 1e-3);
+        let mut text_runs = 0usize;
+        for &idx in &line.items {
+            if let Item::Text {
+                baseline,
+                span: Some(span),
+                ..
+            } = &laid.items()[idx as usize]
+            {
+                text_runs += 1;
+                let (row_base, row_size) = span.row_geometry(*baseline);
+                assert!((row_base - line.baseline).abs() < 1e-3);
+                assert!((row_size - cx.base).abs() < 1e-3);
+            }
+        }
+        assert!(
+            text_runs >= 5,
+            "expected multiple mixed runs on one LineBox"
+        );
+
+        let table_md = "| Col A | Col B |\n| - | - |\n| a^1^ | b~2~ |\n";
+        let table_doc = plinth_markdown::parse(table_md);
+        let table_laid = cx.layout_block(&table_doc.blocks[0], 600.0, env, None);
+        assert_eq!(table_laid.lines().len(), 4);
+        let cells: Vec<_> = table_laid
+            .lines()
+            .iter()
+            .map(|l| l.cell.map(|c| (c.row, c.col)))
+            .collect();
+        assert_eq!(
+            cells,
+            [Some((0, 0)), Some((0, 1)), Some((1, 0)), Some((1, 1))]
+        );
+
+        let list_src: String = (1..=70).map(|i| format!("- item {i} x^2^\n")).collect();
+        let list_doc = plinth_markdown::parse(&list_src);
+        let orig_raw = Raw::new(Arc::from(list_src.as_str()), 2..14, 14, 6, true, None);
+        let edited_src = list_src.replacen("- item 1 x^2^\n", "- edited 1 x^2^ tail\n", 1);
+        let edit_raw = Raw::new(Arc::from(edited_src.as_str()), 2..22, 14, 10, true, None);
+        let mut patched = cx.layout_block(&list_doc.blocks[0], 400.0, env, Some(&orig_raw));
+        assert!(cx.patch_block(
+            &mut patched,
+            &list_doc.blocks[0],
+            true,
+            400.0,
+            env,
+            Some(&edit_raw),
+        ));
+        let fresh = cx.layout_block(&list_doc.blocks[0], 400.0, env, Some(&edit_raw));
+        assert_eq!(patched.lines().len(), fresh.lines().len());
+        for (a, b) in patched.lines().iter().zip(fresh.lines()) {
+            assert!((a.top - b.top).abs() < 1e-3);
+            assert!((a.bottom - b.bottom).abs() < 1e-3);
+            assert!((a.baseline - b.baseline).abs() < 1e-3);
+            assert!((a.font_size - b.font_size).abs() < 1e-3);
+            assert_eq!(a.chars, b.chars);
+            assert_eq!(a.source, b.source);
+        }
+    });
+}
+
+#[test]
+fn span_cluster_helpers_respect_combining_marks_and_zwj_emoji() {
+    let sample = "e\u{301} 👨‍👩‍👧‍👦 z";
+    let doc = plinth_markdown::parse(sample);
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let laid = cx.layout_block(&doc.blocks[0], 400.0, env, None);
+        let (text, span) = laid
+            .items()
+            .iter()
+            .find_map(|it| match it {
+                Item::Text {
+                    text,
+                    span: Some(span),
+                    ..
+                } => Some((text.as_ref(), span)),
+                _ => None,
+            })
+            .expect("text span");
+        let valid = [0usize, 2, 3, 10, 11, 12];
+        assert_eq!(span.snap_char_to_cluster(text, 1), 0);
+        for intra in 4..10 {
+            assert_eq!(span.snap_char_to_cluster(text, intra), 3);
+        }
+        let mut x = -8.0_f32;
+        while x <= 200.0 {
+            let idx = span.cluster_at_x(text, x);
+            assert!(
+                valid.contains(&idx),
+                "cluster_at_x landed inside grapheme cluster at char {idx} for x={x}"
+            );
+            x += 0.5;
+        }
+    });
+}
+
+#[test]
+fn revealing_syntax_or_preedit_freezes_upstream_paragraph_and_balanced_heading_lines() {
+    let para_md = "aaaaaaa aa aaaa [aaaaaa](https://example.com/very/long/documentation/path)";
+    let para_doc = plinth_markdown::parse(para_md);
+    let plain_md = "aaaaaaa aa aaaa aaaaaa";
+    let plain_doc = plinth_markdown::parse(plain_md);
+
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let measure = plinth_markdown::parse("aaaaaaa aa");
+        let Block::Paragraph(measure_line) = &measure.blocks[0] else {
+            unreachable!()
+        };
+        let width = cx.measure(measure_line, cx.body_para(env)).1;
+
+        let line_texts = |laid: &LaidBlock| -> Vec<String> {
+            laid.lines()
+                .iter()
+                .map(|line| {
+                    let mut s = String::new();
+                    for &k in &line.items {
+                        if let Item::Text { text, .. } = &laid.items()[k as usize] {
+                            s.push_str(text);
+                        }
+                    }
+                    s
+                })
+                .collect()
+        };
+
+        let unfocused = cx.layout_block(&para_doc.blocks[0], width, env, None);
+        let unfocused_lines = line_texts(&unfocused);
+        assert_eq!(
+            &unfocused_lines[..2],
+            &["aaaaaaa ".to_owned(), "aa aaaa ".to_owned()]
+        );
+
+        let caret_in_link = para_md.find("[aaaaaa]").unwrap() + 2;
+        let reveal_raw = Raw::new(
+            Arc::from(para_md),
+            0..para_md.len(),
+            para_md.len(),
+            caret_in_link,
+            true,
+            None,
+        );
+        let revealed = cx.layout_block(&para_doc.blocks[0], width, env, Some(&reveal_raw));
+        let revealed_lines = line_texts(&revealed);
+        assert!(revealed_lines.len() >= 4);
+        assert_eq!(
+            &revealed_lines[..2],
+            &["aaaaaaa ".to_owned(), "aa aaaa ".to_owned()],
+            "revealing link on line 2 must not shift lines 0..2: {revealed_lines:?}"
+        );
+
+        let preedit_raw = Raw::new(
+            Arc::from(plain_md),
+            0..plain_md.len(),
+            plain_md.len(),
+            plain_md.len(),
+            true,
+            Some(Arc::from("verylongimecomposition")),
+        );
+        let with_preedit = cx.layout_block(&plain_doc.blocks[0], width, env, Some(&preedit_raw));
+        let preedit_lines = line_texts(&with_preedit);
+        assert_eq!(
+            &preedit_lines[..2],
+            &["aaaaaaa ".to_owned(), "aa aaaa ".to_owned()],
+            "IME preedit on line 2 must not shift lines 0..2: {preedit_lines:?}"
+        );
+
+        let h_md =
+            "# Designing Typography That [Feels Effortless](https://example.com/typography/guide)";
+        let h_doc = plinth_markdown::parse(h_md);
+        let probe_doc = plinth_markdown::parse("# Designing Typography That Feels");
+        let probe_laid = cx.layout_block(&probe_doc.blocks[0], 1000.0, env, None);
+        let h_width = probe_laid.lines()[0].right - probe_laid.lines()[0].left + 2.0;
+
+        let h_unfocused = cx.layout_block(&h_doc.blocks[0], h_width, env, None);
+        let h_unfocused_lines = line_texts(&h_unfocused);
+        assert_eq!(h_unfocused_lines.len(), 2);
+
+        let caret_on_that = h_md.find("That").unwrap() + 1;
+        let h_focus_plain = Raw::new(
+            Arc::from(h_md),
+            0..h_md.len(),
+            h_md.len(),
+            caret_on_that,
+            true,
+            None,
+        );
+        let h_focused = cx.layout_block(&h_doc.blocks[0], h_width, env, Some(&h_focus_plain));
+        assert_eq!(
+            line_texts(&h_focused),
+            h_unfocused_lines,
+            "focusing a balanced heading must not cause line breaks to jump"
+        );
+
+        let caret_on_link = h_md.find("Feels").unwrap() + 2;
+        let h_focus_link = Raw::new(
+            Arc::from(h_md),
+            0..h_md.len(),
+            h_md.len(),
+            caret_on_link,
+            true,
+            None,
+        );
+        let h_revealed = cx.layout_block(&h_doc.blocks[0], h_width, env, Some(&h_focus_link));
+        let h_revealed_lines = line_texts(&h_revealed);
+        assert_eq!(
+            h_revealed_lines[0], h_unfocused_lines[0],
+            "revealing syntax on line 1 of a balanced heading must keep line 0 frozen"
+        );
+    });
+}
+
+#[test]
+fn mermaid_node_styles_apply_fill_stroke_and_preserve_dark_mode_contrast() {
+    let source = concat!(
+        "```mermaid\n",
+        "flowchart LR\n",
+        "  A[告警]:::warn --> B[正常]\n",
+        "  classDef warn fill:#ff0000,stroke:#111111,color:#ee0000\n",
+        "  style B fill:#004488,stroke:#22cc88\n",
+        "```\n",
+    );
+    let doc = plinth_markdown::parse(source);
+    let style = plinth_theme::TypesetStyle::BUILTIN;
+
+    let render = |dark: bool| {
+        let mut out = Out::default();
+        draw_typeset(&(), 0.0, &style, |cx, env| {
+            if dark {
+                cx.dark = true;
+                cx.surface = Color::hex(0x18181b);
+            }
+            cx.block(&doc.blocks[0], 0.0, 0.0, 640.0, env, &mut out);
+        });
+        out
+    };
+
+    let light = render(false);
+    let dark = render(true);
+
+    // Light mode: fill of `A` should carry strong red hue (> blue).
+    assert!(light.items.iter().any(|it| matches!(
+        it,
+        Item::Fill { color, .. } if color.r > 0.8 && color.g < 0.2 && color.b < 0.2
+    )));
+    // Styled stroke on `B` should appear in path strokes.
+    assert!(light.items.iter().any(|it| matches!(
+        it,
+        Item::Path { color, .. } if color.g > 0.7 && color.b > 0.45 && color.r < 0.3
+    )));
+    // Dark mode: `A`'s fill is blended toward dark surface instead of raw blinding red.
+    assert!(dark.items.iter().any(|it| matches!(
+        it,
+        Item::Fill { color, .. } if color.r > color.b + 0.15 && color.r < 0.85
+    )));
+    // `A` specified low-contrast red text on red fill; renderer nudges text to high-contrast ink.
+    let luma = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    let warn_text_color = light
+        .items
+        .iter()
+        .find_map(|it| match it {
+            Item::Text { text, color, .. } if text.as_ref() == "告警" => Some(*color),
+            _ => None,
+        })
+        .expect("styled node text");
+    assert!(
+        luma(warn_text_color) > 0.85 || luma(warn_text_color) < 0.2,
+        "expected nudged high-contrast ink, got {warn_text_color:?}"
+    );
+}
+
+#[test]
+fn mermaid_error_message_distinguishes_unknown_unsupported_and_limit() {
+    assert!(mermaid_error_message("flowchart LR\n  A --> B\n").is_none());
+    let empty = mermaid_error_message("  \n").expect("empty error");
+    let unknown = mermaid_error_message("flowchar LR\n  A --> B\n").expect("unknown error");
+    let unsupported = mermaid_error_message("journey\n  title x\n").expect("unsupported error");
+    let syntax = mermaid_error_message("classDiagram\n").expect("syntax error");
+    let mut too_many = String::from("pie\n");
+    for i in 0..=500 {
+        too_many.push_str(&format!("  \"S{i}\" : 1\n"));
+    }
+    let limit = mermaid_error_message(&too_many).expect("limit error");
+
+    let msgs = [&empty, &unknown, &unsupported, &syntax, &limit];
+    for msg in msgs {
+        assert!(!msg.is_empty());
+    }
+    assert!(unknown.contains("flowchar"), "{unknown}");
+    assert!(unsupported.contains("journey"), "{unsupported}");
+    let unique: std::collections::HashSet<_> = msgs.into_iter().collect();
+    assert_eq!(unique.len(), 5, "expected 5 distinct messages: {msgs:?}");
+}
+
+fn text_rects(items: &[Item]) -> Vec<(&str, Rect)> {
+    items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Text {
+                text,
+                x,
+                baseline,
+                size,
+                span,
+                ..
+            } => {
+                let w = span
+                    .as_ref()
+                    .map_or(text.chars().count() as f32 * size * 0.5, |s| {
+                        s.advances.iter().sum()
+                    });
+                Some((
+                    text.as_ref(),
+                    Rect::new(*x, baseline - size, w, *size * 1.1),
+                ))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn rects_overlap(a: Rect, b: Rect) -> bool {
+    a.x + 0.5 < b.right()
+        && b.x + 0.5 < a.right()
+        && a.y + 0.5 < b.bottom()
+        && b.y + 0.5 < a.bottom()
+}
+
+#[test]
+fn mermaid_frontmatter_title_renders_once_for_all_diagram_types() {
+    let cases = [
+        "flowchart LR\n  A[写作] --> B[导出]\n",
+        "stateDiagram-v2\n  A --> B\n",
+        "classDiagram\n  class A\n",
+        "erDiagram\n  USER\n",
+        "mindmap\n  root\n    child\n",
+        "gitGraph\n  commit\n",
+        "sankey-beta\n  A, B, 5\n",
+        "kanban\n  todo[待办]\n    c1[任务]\n",
+        "pie\n  \"A\" : 1\n",
+        "sequenceDiagram\n  A->>B: hi\n",
+    ];
+    for body in cases {
+        let raw = format!("---\ntitle: '发布标题'\n---\n{body}");
+        let laid = lay(&format!("```mermaid\n{raw}```\n"), 720.0);
+        let count = laid[0]
+            .0
+            .items
+            .iter()
+            .filter(|it| matches!(it, Item::Text { text, .. } if text.as_ref() == "发布标题"))
+            .count();
+        assert_eq!(count, 1, "expected exactly 1 title in {body}");
+        assert!(
+            !laid[0].0.items.iter().any(|it| matches!(
+                it,
+                Item::Text { text, .. } if text.contains("'发布标题'")
+            )),
+            "quotes should be stripped in {body}"
+        );
+        let mut alone = None;
+        draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+            alone = cx.diagram_alone(&raw, 1.0, false, env);
+        });
+        let (items, _, _) = alone.unwrap();
+        let alone_count = items
+            .iter()
+            .filter(|it| matches!(it, Item::Text { text, .. } if text.as_ref() == "发布标题"))
+            .count();
+        assert_eq!(
+            alone_count, 1,
+            "expected exactly 1 title in fullscreen {body}"
+        );
+    }
+}
+
+#[test]
+fn pie_small_slices_show_callout_or_legend_percentages_without_overlap() {
+    let cases = [
+        (
+            "```mermaid\npie showData\n  title 工时分配\n  \"写作\" : 84.5\n  \"校对\" : 14\n  \"整理\" : 1.5\n```\n",
+            vec!["84.5%", "14%", "1.5%", "[84.5]", "[14]", "[1.5]"],
+        ),
+        (
+            "```mermaid\npie\n  \"A\" : 1\n  \"B\" : 1\n  \"C\" : 1\n```\n",
+            vec!["33.3%"],
+        ),
+        (
+            "```mermaid\npie\n  \"主\" : 98\n  \"次1\" : 1\n  \"次2\" : 1\n```\n",
+            vec!["98%", "1%"],
+        ),
+    ];
+    for (src, expected) in cases {
+        let laid = lay(src, 720.0);
+        let labels = text_rects(&laid[0].0.items);
+        for token in expected {
+            assert!(
+                labels.iter().any(|(t, _)| t.contains(token)),
+                "missing {token:?} in {src}: {labels:?}"
+            );
+        }
+        for i in 0..labels.len() {
+            for j in (i + 1)..labels.len() {
+                assert!(
+                    !rects_overlap(labels[i].1, labels[j].1),
+                    "overlapping pie labels {:?} vs {:?} in {src}",
+                    labels[i],
+                    labels[j]
+                );
+            }
+        }
+        // Leader line segments must stay outside the pie circle interior.
+        let circle = laid[0].0.items.iter().find_map(|it| match it {
+            Item::Path { strokes, .. } => strokes.iter().find_map(|st| match *st {
+                plinth_render::Stroke::Circle(cx, cy, r) => Some((cx, cy, r)),
+                _ => None,
+            }),
+            _ => None,
+        });
+        if let Some((cx, cy, r)) = circle {
+            for it in &laid[0].0.items {
+                if let Item::Path { strokes, width, .. } = it
+                    && (*width - 1.0).abs() < 0.01
+                {
+                    for st in strokes.iter() {
+                        if let plinth_render::Stroke::Line(x0, y0, x1, y1) = *st {
+                            let (mx, my) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+                            let dist = ((mx - cx).powi(2) + (my - cy).powi(2)).sqrt();
+                            assert!(
+                                dist >= r - 0.5,
+                                "leader line crossed inside pie circle: ({mx}, {my}) vs ({cx}, {cy}, r={r}) in {src}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Many tiny slices packed together fall back to merging percentages into the legend cleanly.
+    let mut crowded = String::from("```mermaid\npie\n  \"大项\" : 80\n");
+    for i in 0..20 {
+        crowded.push_str(&format!("  \"项{i}\" : 1\n"));
+    }
+    crowded.push_str("```\n");
+    let laid = lay(&crowded, 720.0);
+    let labels = text_rects(&laid[0].0.items);
+    assert!(labels.iter().any(|(t, _)| t.contains("(1%)")), "{labels:?}");
+    for i in 0..labels.len() {
+        for j in (i + 1)..labels.len() {
+            assert!(
+                !rects_overlap(labels[i].1, labels[j].1),
+                "overlapping crowded pie labels {:?} vs {:?}",
+                labels[i],
+                labels[j]
+            );
+        }
+    }
+}
+
+#[test]
+fn gantt_multiday_axes_label_midnight_dates_and_preserve_custom_format() {
+    let multi = lay(
+        "```mermaid\ngantt\n  dateFormat YYYY-MM-DD\n  起草 :a, 2026-03-01, 2d\n  校对 :b, after a, 1d\n```\n",
+        720.0,
+    );
+    let multi_texts: Vec<&str> = multi[0]
+        .0
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Text { text, .. } => Some(text.as_ref()),
+            _ => None,
+        })
+        .collect();
+    for date in ["03-01", "03-02", "03-03", "03-04"] {
+        assert!(
+            multi_texts.contains(&date),
+            "expected date label {date} in {multi_texts:?}"
+        );
+    }
+
+    let single = lay(
+        "```mermaid\ngantt\n  dateFormat YYYY-MM-DD HH:mm\n  任务 :a, 2026-03-01 08:00, 4h\n```\n",
+        720.0,
+    );
+    let single_texts: Vec<&str> = single[0]
+        .0
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Text { text, .. } => Some(text.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !single_texts.contains(&"03-01") && single_texts.iter().any(|t| t.contains(':')),
+        "single-day gantt should keep time labels: {single_texts:?}"
+    );
+
+    let custom = lay(
+        "```mermaid\ngantt\n  dateFormat YYYY-MM-DD\n  axisFormat %H:%M\n  起草 :a, 2026-03-01, 2d\n  校对 :b, after a, 1d\n```\n",
+        720.0,
+    );
+    let custom_texts: Vec<&str> = custom[0]
+        .0
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Text { text, .. } => Some(text.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !custom_texts.contains(&"03-01") && custom_texts.contains(&"00:00"),
+        "explicit axisFormat must be preserved verbatim: {custom_texts:?}"
+    );
+}
+
+#[test]
+fn leading_inline_code_flushes_text_left_in_top_level_paragraphs_only() {
+    let first_text_x = |items: &[Item], needle: &str| -> f32 {
+        items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text { x, text, .. } if text.as_ref().starts_with(needle) => Some(*x),
+                _ => None,
+            })
+            .unwrap_or_else(|| {
+                let seen: Vec<_> = items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Text { x, text, .. } => Some((*x, text.as_ref())),
+                        _ => None,
+                    })
+                    .collect();
+                panic!("missing text {needle:?} in {seen:?}")
+            })
+    };
+    let code_fill_x = |items: &[Item], text_x: f32| -> f32 {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Fill { rect, .. }
+                    if rect.w > 6.0 && rect.x <= text_x && text_x <= rect.right() =>
+                {
+                    Some(rect.x)
+                }
+                _ => None,
+            })
+            .next_back()
+            .expect("expected inline code background fill")
+    };
+
+    let plain = lay("./wt 说明", 500.0);
+    let plain_x = first_text_x(&plain[0].0.items, "./wt");
+
+    // 1. Non-editing top-level paragraph starting with inline code.
+    let code = lay("`./wt` 说明", 500.0);
+    let code_x = first_text_x(&code[0].0.items, "./wt");
+    let fill_x = code_fill_x(&code[0].0.items, code_x);
+    assert!(
+        (code_x - plain_x).abs() < 0.01,
+        "leading inline code text ({code_x}) should align with plain text ({plain_x})"
+    );
+    assert!(
+        fill_x < plain_x,
+        "inline code background ({fill_x}) should overflow left of body margin ({plain_x})"
+    );
+
+    // 2. Live-editing with revealed opening backtick keeps `./wt` flush with plain text.
+    let src = "`./wt` 说明";
+    let parsed = plinth_markdown::parse(src);
+    let mut edited_out = Out::default();
+    let raw = Raw::new(Arc::from(src), 0..src.len(), src.len(), 2, true, None);
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        cx.raw = Some(raw);
+        cx.block(&parsed.blocks[0], 0.0, 0.0, 500.0, env, &mut edited_out);
+    });
+    let edited_code_x = first_text_x(&edited_out.items, "./wt");
+    let bt_x = first_text_x(&edited_out.items, "`");
+    assert!(
+        (edited_code_x - plain_x).abs() < 0.01,
+        "edited inline code text ({edited_code_x}) should remain aligned with plain text ({plain_x})"
+    );
+    assert!(
+        bt_x < plain_x,
+        "revealed opening backtick ({bt_x}) should overflow left of body margin ({plain_x})"
+    );
+
+    // 3. Nested list item and blockquote must NOT overflow their container content edge.
+    let list_plain = lay("- ./wt 说明", 500.0);
+    let list_code = lay("- `./wt` 说明", 500.0);
+    let list_plain_x = first_text_x(&list_plain[0].0.items, "./wt");
+    let list_code_x = first_text_x(&list_code[0].0.items, "./wt");
+    let list_code_fill_x = code_fill_x(&list_code[0].0.items, list_code_x);
+    assert!(
+        list_code_fill_x >= list_plain_x - 0.01,
+        "list inline code fill ({list_code_fill_x}) should not overflow left of list edge ({list_plain_x})"
+    );
+
+    let quote_plain = lay("> ./wt 说明", 500.0);
+    let quote_code = lay("> `./wt` 说明", 500.0);
+    let quote_plain_x = first_text_x(&quote_plain[0].0.items, "./wt");
+    let quote_code_x = first_text_x(&quote_code[0].0.items, "./wt");
+    let quote_code_fill_x = code_fill_x(&quote_code[0].0.items, quote_code_x);
+    assert!(
+        quote_code_fill_x >= quote_plain_x - 0.01,
+        "quote inline code fill ({quote_code_fill_x}) should not overflow left of quote edge ({quote_plain_x})"
+    );
+
+    // 4. Soft-wrapped line 2 starting with inline code flushes its text left, while mid-line code keeps normal padding.
+    let wrapped = lay("prefix word `./wt` tail", 95.0);
+    let wrapped_code_x = first_text_x(&wrapped[0].0.items, "./wt");
+    let prefix_x = first_text_x(&wrapped[0].0.items, "prefix");
+    assert!(
+        (wrapped_code_x - prefix_x).abs() < 0.01,
+        "soft-wrapped leading inline code ({wrapped_code_x}) should align with line edge ({prefix_x})"
+    );
+    let inline_mid = lay("a `./wt` b", 500.0);
+    let mid_code_x = first_text_x(&inline_mid[0].0.items, "./wt");
+    let mid_fill_x = code_fill_x(&inline_mid[0].0.items, mid_code_x);
+    assert!(
+        mid_code_x > mid_fill_x + 2.0,
+        "mid-line inline code ({mid_code_x}) should keep left padding inside fill ({mid_fill_x})"
+    );
+
+    // 5. A syntax-only leading code span followed by plain text and a later inline code span
+    // must NOT steal `has_code_after` from the second span.
+    let syntax_only_inline = plinth_markdown::Inline {
+        text: "` plain second".to_owned(),
+        runs: vec![
+            plinth_markdown::Run {
+                end: 1,
+                style: plinth_markdown::Style {
+                    flags: plinth_markdown::Style::CODE | plinth_markdown::Style::SYNTAX,
+                    link: 0,
+                },
+            },
+            plinth_markdown::Run {
+                end: 8,
+                style: plinth_markdown::Style::default(),
+            },
+            plinth_markdown::Run {
+                end: 14,
+                style: plinth_markdown::Style {
+                    flags: plinth_markdown::Style::CODE,
+                    link: 0,
+                },
+            },
+        ],
+        links: vec![],
+        images: vec![],
+        align: plinth_markdown::Align::None,
+        map: Default::default(),
+        ids: vec![],
+        source: 0,
+    };
+    let mut syntax_only_out = Out::default();
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        cx.block(
+            &plinth_markdown::Block::Paragraph(syntax_only_inline),
+            0.0,
+            0.0,
+            500.0,
+            env,
+            &mut syntax_only_out,
+        );
+    });
+    let bt_syntax_only_x = first_text_x(&syntax_only_out.items, "`");
+    assert!(
+        (bt_syntax_only_x - plain_x).abs() < 0.01,
+        "syntax-only leading backtick ({bt_syntax_only_x}) must not overflow left using a later code span ({plain_x})"
+    );
+
+    // 6. Live editing on line 2 of a multi-line top-level paragraph (flow_pinned) keeps leading
+    // inline code flush with the left margin.
+    let pinned_src = "`./wt` first line content here secondword tail";
+    let pinned_doc = plinth_markdown::parse(pinned_src);
+    let caret_line2 = pinned_src.find("tail").unwrap() + 1;
+    let pinned_raw = Raw::new(
+        Arc::from(pinned_src),
+        0..pinned_src.len(),
+        pinned_src.len(),
+        caret_line2,
+        true,
+        None,
+    );
+    let mut pinned_out = Out::default();
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        cx.raw = Some(pinned_raw);
+        cx.block(&pinned_doc.blocks[0], 0.0, 0.0, 140.0, env, &mut pinned_out);
+    });
+    let pinned_code_x = first_text_x(&pinned_out.items, "./wt");
+    assert!(
+        (pinned_code_x - plain_x).abs() < 0.01,
+        "flow_pinned leading inline code ({pinned_code_x}) should stay aligned with plain text ({plain_x})"
+    );
+}

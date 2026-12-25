@@ -28,3 +28,32 @@ pub fn mouse_location(window: &Window) -> Option<(f32, f32)> {
     let scale = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
     Some((point.x as f32 / scale, point.y as f32 / scale))
 }
+
+/// 读取此刻系统全局修饰键状态（拖入未聚焦窗口时 `winit` 不更新 `pointer.modifiers`）。
+pub fn modifier_flags() -> winit::keyboard::ModifiersState {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    use winit::keyboard::ModifiersState;
+    const VK_SHIFT: i32 = 0x10;
+    const VK_CONTROL: i32 = 0x11;
+    const VK_MENU: i32 = 0x12;
+    const VK_LWIN: i32 = 0x5B;
+    const VK_RWIN: i32 = 0x5C;
+    let down = |vk: i32| {
+        // SAFETY: `GetAsyncKeyState` 无指针参数，按虚拟键码返回当前按压位。
+        (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0
+    };
+    let mut state = ModifiersState::empty();
+    if down(VK_SHIFT) {
+        state |= ModifiersState::SHIFT;
+    }
+    if down(VK_CONTROL) {
+        state |= ModifiersState::CONTROL;
+    }
+    if down(VK_MENU) {
+        state |= ModifiersState::ALT;
+    }
+    if down(VK_LWIN) || down(VK_RWIN) {
+        state |= ModifiersState::SUPER;
+    }
+    state
+}

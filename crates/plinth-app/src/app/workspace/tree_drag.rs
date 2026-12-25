@@ -12,9 +12,6 @@ use plinth_i18n::t;
 
 use super::*;
 
-/// 判定为拖动的鼠标移动距离（逻辑像素）：按下后移动不足此距离时，松开按单击处理。
-const DRAG_THRESHOLD: f32 = 4.0;
-
 /// 拖动时停在收起的目录上多久之后自动展开该目录。
 ///
 /// 取 600 ms：足以与路过区分，又不会让用户等待；展开后可以继续把项目放入其中的子目录。
@@ -150,8 +147,8 @@ impl App {
             return;
         };
         if !drag.active {
-            let (ox, oy) = drag.origin;
-            if (x - ox).hypot(y - oy) < DRAG_THRESHOLD {
+            if !crate::app::input::mouse::drag_session::exceeded_drag_threshold(drag.origin, (x, y))
+            {
                 return;
             }
             drag.active = true;
@@ -510,20 +507,18 @@ impl App {
         let (x, y) = self.pointer.mouse;
         let tree = self.layout.tree;
         let row_height = self.tree_row_height();
-        let push = if !tree.contains(x, y) {
+        let step = if !tree.contains(x, y) {
             0.0
-        } else if y < tree.y + row_height {
-            y - (tree.y + row_height)
-        } else if y > tree.bottom() - row_height {
-            y - (tree.bottom() - row_height)
         } else {
-            0.0
+            crate::app::input::mouse::drag_session::edge_scroll_step(
+                y,
+                tree.y,
+                tree.bottom(),
+                row_height,
+                EDGE_SPEED,
+            )
         };
-        let scroll = self
-            .tree_rows()
-            .view
-            .metrics()
-            .scroll_by(push / row_height * EDGE_SPEED);
+        let scroll = self.tree_rows().view.metrics().scroll_by(step);
         if scroll != self.panels.tree.scroll {
             self.panels.tree.scroll = scroll;
             // 文件树滚动后，鼠标下方的行改变，需要重新计算放置目标。
