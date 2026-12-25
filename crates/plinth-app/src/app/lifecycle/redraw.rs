@@ -720,9 +720,6 @@ impl App {
 
     /// 判断当前全局界面是否存在浮层、面板或过渡动画等会妨碍编辑区像素搬运的状态。
     fn clean_scroll_chrome(&self) -> bool {
-        if self.history.inspector.panel.overlay {
-            return false;
-        }
         !self.settings.standalone
             && !self.settings.open
             && self.settings.motion.is_none()
@@ -746,6 +743,8 @@ impl App {
             && self.panes.dividers.is_empty()
             && self.motion.fold_motion.is_none()
             && self.panels.sidebar.motion.is_none()
+            && !self.panels.right_sidebar.peek
+            && self.panels.right_sidebar.motion.is_none()
             && self.panels.tree.motion.is_none()
             && self.tabs.slides.is_empty()
             && self.tabs.closing.is_empty()

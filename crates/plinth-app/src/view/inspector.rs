@@ -12,7 +12,6 @@ mod imp {
         Action, Filter, InspectorFrame, Panel, Row, Scope, kind_label, source_label,
     };
     use crate::app::workspace::local_history::format_timestamp;
-    use crate::view::workspace::over;
 
     const PAD_X: f32 = 10.0;
     const PAD_TOP: f32 = 4.0;
@@ -92,7 +91,6 @@ mod imp {
             .find(|(r, action)| *action == a && r.contains(x, y))?
             .0;
         let text = match a {
-            Action::Toggle => t!("history-close"),
             Action::Restore => t!("history-restore-tip"),
             Action::Refresh => t!("history-refresh"),
             Action::Search => t!("history-search"),
@@ -125,7 +123,6 @@ mod imp {
         size: f32,
         words: Option<usize>,
         side_bg: Color,
-        translucent: bool,
     }
 
     impl Paint<'_, '_> {
@@ -136,21 +133,7 @@ mod imp {
         }
 
         fn active_colors(&self) -> (Color, Color) {
-            let p = &self.app.palette;
-            let fill = if self.translucent {
-                p.accent.alpha(if p.dark { 0.24 } else { 0.16 })
-            } else {
-                over(
-                    self.side_bg,
-                    p.accent.alpha(if p.dark { 0.17 } else { 0.11 }),
-                )
-            };
-            let text_col = if p.dark {
-                over(p.text, p.accent.alpha(0.35))
-            } else {
-                over(p.accent, p.text.alpha(0.28))
-            };
-            (fill, text_col)
+            crate::view::workspace::workspace_active_row_colors(self.app)
         }
 
         fn text(
@@ -839,7 +822,6 @@ mod imp {
             size: app.fonts.ui_small,
             words: new_words.or(p.words),
             side_bg: workspace_sidebar_bg(app),
-            translucent: sidebar_backdrop_translucent(app),
         };
         let (scroll, max_scroll) = if p.open && body.w > 0. && body.h > 0. {
             paint.render(p, body)

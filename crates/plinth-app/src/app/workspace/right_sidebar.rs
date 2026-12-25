@@ -3,7 +3,6 @@
 use std::collections::HashSet;
 
 use plinth_editor::DocumentId;
-use plinth_editor::symbols::Symbol;
 use plinth_i18n::t;
 
 use super::*;
@@ -11,6 +10,8 @@ use crate::app::ScrollTarget;
 use crate::app::animation::{Clock, SIDEBAR_ANIMATION};
 use crate::icons::UiIcon;
 use crate::ui::ScrollViewport;
+
+mod panels;
 
 /// 右侧边栏内挂载的面板标识。
 ///
@@ -344,103 +345,6 @@ impl App {
             && (self.panels.right_sidebar.visible
                 || self.panels.right_sidebar.peek
                 || self.right_sidebar_shown() > 0.0)
-    }
-
-    /// 返回当前文档的缓存字符数（不含空白，按 `(doc.id, doc.revision)` 缓存）。
-    pub(crate) fn right_sidebar_char_count(&mut self) -> Option<usize> {
-        let doc = self.editor.active()?;
-        if doc.is_large() || !doc.holds_file_text() {
-            return None;
-        }
-        let key = (doc.id, doc.revision);
-        if let Some((id, rev, chars)) = self.panels.right_sidebar.info_chars
-            && (id, rev) == key
-        {
-            return Some(chars);
-        }
-        let chars = doc.text().rope().map(|rope| {
-            plinth_preview::markdown::words::count_unit(
-                rope.chunks(),
-                plinth_preview::markdown::words::Unit::Characters,
-            )
-        })?;
-        self.panels.right_sidebar.info_chars = Some((key.0, key.1, chars));
-        Some(chars)
-    }
-
-    /// 返回当前文档在给定标题列表中正在阅读/光标所在的标题下标。
-    pub(crate) fn right_sidebar_outline_current(&self, items: &[Symbol]) -> Option<usize> {
-        let doc = self.editor.active()?;
-        if items.is_empty() {
-            return None;
-        }
-        if doc.preview_mode() != plinth_editor::PreviewMode::Source
-            && let Some(laid) = self.preview.markdown.session.layout.as_ref()
-            && let Some(rope) = doc.text().rope()
-        {
-            let md = &self.preview.markdown;
-            let (scroll, max, area_h) = (md.scroll(), md.max_scroll(), md.area.h);
-            let probe = if max > 0.0 && scroll >= max - 1.0 {
-                scroll + area_h * 0.5
-            } else {
-                scroll + 24.0
-            };
-            let line_count = doc.text().line_count();
-            let idx = items
-                .partition_point(|item| {
-                    let line = item.line.min(line_count.saturating_sub(1));
-                    let byte = rope.line_to_byte(line);
-                    let raw = laid
-                        .source_top(byte)
-                        .unwrap_or_else(|| laid.y_of_line(line as f32, line_count));
-                    laid.content_y(raw).max(0.0) <= probe
-                })
-                .saturating_sub(1);
-            return Some(idx);
-        }
-        let line = doc.text().pos_to_line_col(doc.selection.head).0;
-        Some(
-            items
-                .partition_point(|item| item.line <= line)
-                .saturating_sub(1),
-        )
-    }
-
-    /// 切换右侧大纲面板中某个标题的折叠状态。
-    pub(in crate::app) fn toggle_right_outline_heading(&mut self, index: usize) {
-        let doc_id = self.editor.active().map(|d| d.id);
-        let rs = &mut self.panels.right_sidebar;
-        if rs.outline_collapsed_doc != doc_id {
-            rs.outline_collapsed_doc = doc_id;
-            rs.outline_collapsed.clear();
-        }
-        if !rs.outline_collapsed.remove(&index) {
-            rs.outline_collapsed.insert(index);
-        }
-        self.request_redraw();
-    }
-
-    /// 点击右侧大纲中的标题跳转到对应位置。
-    pub(in crate::app) fn jump_to_right_outline(&mut self, index: usize) {
-        let headings = self.active_document_headings();
-        let Some(symbol) = headings.get(index) else {
-            return;
-        };
-        let (line, col, len) = (symbol.line, symbol.col, symbol.name.chars().count());
-        if self.markdown_shown_area().is_some()
-            && self
-                .editor
-                .active()
-                .is_some_and(|d| d.preview_mode() != plinth_editor::PreviewMode::Source)
-        {
-            self.focus = Focus::Editor;
-            self.when_loaded(move |app| app.jump_to_markdown_heading(line, col, len));
-        } else {
-            self.jump_to(line, col, len);
-        }
-        if self.panels.right_sidebar.peek {
-            self.close_right_sidebar_sheet();
-        }
     }
 
     /// 处理右侧边栏内的点击动作。

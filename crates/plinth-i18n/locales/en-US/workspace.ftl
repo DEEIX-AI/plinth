@@ -783,7 +783,7 @@ workspace-review-show = Show changes
 workspace-review-hide = Hide changes
 workspace-review-remaining = { $count } left
 
-history-title = Info & History
+history-title = History
 history-initial = Tracking started
 history-reviewed = Review completed
 history-archive = Manual archive
@@ -832,6 +832,5 @@ history-open = Open file history
 history-more = Load earlier commits
 history-refresh = Refresh history
 history-clear = Clear search
-history-close = Close inspector
 history-base = Comparison base
 history-tracked = Stored on this device

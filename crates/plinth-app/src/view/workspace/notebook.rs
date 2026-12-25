@@ -241,16 +241,7 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
                 .map(|e| e.path.as_path())
         })
         .flatten();
-    let active_fill = if crate::view::sidebar_backdrop_translucent(app) {
-        p.accent.alpha(if p.dark { 0.24 } else { 0.16 })
-    } else {
-        over(side_bg, p.accent.alpha(if p.dark { 0.17 } else { 0.11 }))
-    };
-    let active_text = if p.dark {
-        over(p.text, p.accent.alpha(0.35))
-    } else {
-        over(p.accent, p.text.alpha(0.28))
-    };
+    let (active_fill, active_text) = super::workspace_active_row_colors(app);
     let medium = plinth_render::Faux {
         bold: false,
         italic: false,

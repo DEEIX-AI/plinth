@@ -186,12 +186,12 @@ impl App {
             self.pace_wheel_frame();
             return;
         }
-        if !self.overlays.picker.open && self.history.inspector.panel.wheel(self.pointer.mouse, dy)
+        if !self.modal_blocks_wheel() && self.history.inspector.panel.wheel(self.pointer.mouse, dy)
         {
             self.request_redraw();
             return;
         }
-        if !self.overlays.picker.open && self.history.changes.wheel(self.pointer.mouse, dy) {
+        if !self.modal_blocks_wheel() && self.history.changes.wheel(self.pointer.mouse, dy) {
             self.relayout();
             self.request_redraw();
             return;
@@ -388,6 +388,15 @@ impl App {
         if !gone {
             self.scroll_target_by(target, origin, shift, delta);
         }
+    }
+
+    /// 是否有模态浮层（弹窗、菜单、表单对话框、设置、快速打开）正在阻断背景面板滚轮。
+    fn modal_blocks_wheel(&self) -> bool {
+        self.overlays.alert.is_some()
+            || self.popup().is_some()
+            || self.overlays.form_dialog.is_some()
+            || self.settings.open
+            || self.overlays.picker.open
     }
 
     /// 是否在触控板或触摸滚动之后的 [`SCROLL_INPUT_HOLD`] 之内，需要继续逐帧绘制。

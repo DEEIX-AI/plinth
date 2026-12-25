@@ -17,6 +17,23 @@ pub(super) mod top_bar;
 pub(in crate::view) use super::controls::list::{RowFocus, retracting_color};
 pub(in crate::view) use super::controls::{over, segment_colors};
 
+/// 工作区侧栏与右侧检查器共用的当前选中行强调色（背景胶囊填充, 文字前景色）。
+pub(in crate::view) fn workspace_active_row_colors(app: &App) -> (Color, Color) {
+    let p = &app.palette;
+    let side_bg = workspace_sidebar_bg(app);
+    let fill = if sidebar_backdrop_translucent(app) {
+        p.accent.alpha(if p.dark { 0.24 } else { 0.16 })
+    } else {
+        over(side_bg, p.accent.alpha(if p.dark { 0.17 } else { 0.11 }))
+    };
+    let text = if p.dark {
+        over(p.text, p.accent.alpha(0.35))
+    } else {
+        over(p.accent, p.text.alpha(0.28))
+    };
+    (fill, text)
+}
+
 /// 两行共用同一个左边界和可用宽度，避免长标题把路径挤出列表。
 pub(in crate::view) fn location_lines(row: Rect) -> (Rect, Rect) {
     let mid = center(row).1 + 1.0;

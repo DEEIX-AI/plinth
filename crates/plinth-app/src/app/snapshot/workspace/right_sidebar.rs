@@ -659,3 +659,38 @@ fn terminal_moves_to_doc_more_menu_and_status_unseen_indicator() {
 
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
+
+#[test]
+fn history_panel_wheel_is_blocked_by_modal_and_tab_label_is_concise() {
+    let (mut app, root) = wide_notebook_app("right-sidebar-modal-wheel");
+    app.open_path(&root.join("薄荷.md"));
+    app.panels.right_sidebar.visible = true;
+    app.panels.right_sidebar.active = RightPanelId::History;
+    settle_sidebars(&mut app);
+
+    // Concise label without repeating Info.
+    let label = RightPanelId::History.label();
+    assert!(
+        !label.contains("信息") && !label.contains("Info"),
+        "got {label}"
+    );
+
+    // Simulate scrollable History panel under an open modal overlay (`settings.open`).
+    let area = app.layout.right_sidebar_body;
+    app.history.inspector.panel.open = true;
+    app.history.inspector.panel.area = area;
+    app.history.inspector.panel.max_scroll = 240.0;
+    app.history.inspector.panel.scroll = 0.0;
+    let (mx, my) = rect_center(area);
+    app.on_mouse_move(mx, my);
+    app.settings.open = true;
+    app.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -5.0));
+    assert_eq!(app.history.inspector.panel.scroll, 0.0);
+
+    // Closing the modal restores wheel scrolling on History panel.
+    app.settings.open = false;
+    app.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -5.0));
+    assert!(app.history.inspector.panel.scroll > 0.0);
+
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}

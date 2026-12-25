@@ -666,7 +666,7 @@ workspace-review-show = 显示差异
 workspace-review-hide = 隐藏差异
 workspace-review-remaining = 还有 { $count } 处
 
-history-title = 信息与历史
+history-title = 历史
 history-initial = 开始追踪
 history-reviewed = 审阅完成
 history-archive = 手动存档
@@ -715,6 +715,5 @@ history-open = 打开文件历史
 history-more = 加载更早的提交
 history-refresh = 刷新历史
 history-clear = 清除搜索
-history-close = 关闭检查器
 history-base = 对比基准
 history-tracked = 仅在此设备存储

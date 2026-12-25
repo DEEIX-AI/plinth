@@ -695,10 +695,9 @@ impl App {
             .unwrap_or_default()
     }
 
-    /// 返回当前阅读位置或光标所在标题的下标。
-    pub(crate) fn outline_current(&self) -> Option<usize> {
+    /// 在给定标题列表中计算当前阅读位置或光标所在标题的下标（左侧大纲与右侧边栏大纲共用）。
+    pub(in crate::app) fn active_heading_index(&self, items: &[Symbol]) -> Option<usize> {
         let doc = self.editor.active()?;
-        let items = &self.panels.outline.items;
         if items.is_empty() {
             return None;
         }
@@ -726,6 +725,11 @@ impl App {
 
         let line = doc.text().pos_to_line_col(doc.selection.head).0;
         Some(heading_at_probe(items, |item| item.line <= line))
+    }
+
+    /// 返回当前阅读位置或光标所在标题的下标。
+    pub(crate) fn outline_current(&self) -> Option<usize> {
+        self.active_heading_index(&self.panels.outline.items)
     }
 
     /// 当前高亮行：键盘选中优先，否则为当前阅读/光标标题。

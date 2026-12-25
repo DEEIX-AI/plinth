@@ -93,7 +93,6 @@ mod imp {
     pub(crate) struct Panel {
         pub open: bool,
         pub area: Rect,
-        pub button: Rect,
         pub overlay: bool,
     }
 

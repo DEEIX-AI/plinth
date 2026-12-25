@@ -152,21 +152,7 @@ impl App {
             && l.right_sidebar.x < l.window.right()
             && l.right_sidebar.contains(x, y)
         {
-            if let Some((bar, grab)) = self
-                .scrollbar_at(x, y)
-                .filter(|(b, _)| *b == Scrollbar::RightSidebar)
-            {
-                return Target::Scrollbar(bar, grab);
-            }
-            if let Some(&hit) = self.hits.right_sidebar.at(x, y) {
-                return Target::RightSidebar(hit);
-            }
-            if self.right_sidebar_history_active()
-                && let Some(action) = self.history.inspector.panel.hit(x, y)
-            {
-                return Target::Inspector(action);
-            }
-            return Target::Blocked;
+            return self.right_sidebar_target_at(x, y, true);
         }
         if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::More) {
             return Target::TreeMore;
@@ -209,24 +195,7 @@ impl App {
             return Target::RightSplitter;
         }
         if self.right_sidebar_present() && l.right_sidebar.contains(x, y) {
-            if let Some((bar, grab)) = self
-                .scrollbar_at(x, y)
-                .filter(|(b, _)| *b == Scrollbar::RightSidebar)
-            {
-                return Target::Scrollbar(bar, grab);
-            }
-            if let Some(&hit) = self.hits.right_sidebar.at(x, y) {
-                return Target::RightSidebar(hit);
-            }
-            if self.right_sidebar_history_active()
-                && let Some(action) = self.history.inspector.panel.hit(x, y)
-            {
-                return Target::Inspector(action);
-            }
-            if y < TOP_BAR_END && !self.panels.right_sidebar.peek {
-                return Target::TitleBar;
-            }
-            return Target::Blocked;
+            return self.right_sidebar_target_at(x, y, false);
         }
         if let Some(&crate::app::hits::SidebarHeaderHit::Tool(tool)) =
             self.hits.sidebar_header.at(x, y)
@@ -485,6 +454,28 @@ impl App {
             .tree
             .overflow
             .is_some_and(|(rect, _)| (rect.y..rect.bottom()).contains(&y))
+    }
+
+    /// 返回右侧边栏（停靠或浮动 peek sheet）内部的命中目标；空白处阻断编辑区命中。
+    fn right_sidebar_target_at(&self, x: f32, y: f32, peek: bool) -> Target {
+        if let Some((bar, grab)) = self
+            .scrollbar_at(x, y)
+            .filter(|(b, _)| *b == Scrollbar::RightSidebar)
+        {
+            return Target::Scrollbar(bar, grab);
+        }
+        if let Some(&hit) = self.hits.right_sidebar.at(x, y) {
+            return Target::RightSidebar(hit);
+        }
+        if self.right_sidebar_history_active()
+            && let Some(action) = self.history.inspector.panel.hit(x, y)
+        {
+            return Target::Inspector(action);
+        }
+        if !peek && y < TOP_BAR_END && !self.panels.right_sidebar.peek {
+            return Target::TitleBar;
+        }
+        Target::Blocked
     }
 
     /// 返回浮动自动唤出侧栏（peek sheet）内部的命中目标；命中遮罩空白时拦截下层编辑区。

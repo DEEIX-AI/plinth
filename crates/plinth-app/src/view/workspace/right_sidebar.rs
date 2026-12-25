@@ -1,34 +1,29 @@
-//! 右侧边栏与内置面板（「信息」「大纲」，遵循 Plinth 统一视觉语言与 `plinth-cpui` 组件体系）。
+//! 右侧边栏外壳、单行顶栏分段切换与子面板共享原语（「信息」「大纲」「历史」）。
 
-use plinth_core::Lines;
-use plinth_cpui::widgets::{BadgeTone, Theme, badge, card_surface};
-use plinth_cpui::{
-    HitMap, Node, box_, custom_tinted, divider, hstack, render_with_input, spacer, text, vdivider,
-    vstack,
-};
-use plinth_i18n::t;
+use plinth_cpui::widgets::Theme;
+use plinth_cpui::{HitMap, Node, custom_tinted, hstack, render_with_input, text, vstack};
 use plinth_render::{Color, Faux, Frame, Rect, Stroke};
 
 use super::*;
 use crate::app::workspace::right_sidebar::{RightPanelId, RightSidebarHit};
-use crate::icons::{Direction, UiIcon};
+use crate::icons::UiIcon;
+
+mod info;
+mod outline;
 
 const HEADER_PAD_X: f32 = 10.0;
 const SEGMENT_H: f32 = 26.0;
-const BODY_PAD_X: f32 = 10.0;
-const BODY_PAD_TOP: f32 = 4.0;
-const BODY_PAD_BOTTOM: f32 = 14.0;
-const SECTION_GAP: f32 = 14.0;
-const OUTLINE_ROW_H: f32 = 27.0;
-const OUTLINE_INDENT: f32 = 12.0;
+pub(super) const BODY_PAD_X: f32 = 10.0;
+pub(super) const BODY_PAD_TOP: f32 = 4.0;
+pub(super) const BODY_PAD_BOTTOM: f32 = 14.0;
 
-const MEDIUM: Faux = Faux {
+pub(super) const MEDIUM: Faux = Faux {
     bold: false,
     italic: false,
     weight: Some(500),
 };
 
-const SEMIBOLD: Faux = Faux {
+pub(super) const SEMIBOLD: Faux = Faux {
     bold: false,
     italic: false,
     weight: Some(600),
@@ -126,11 +121,11 @@ pub(in crate::view) fn draw_right_sidebar(app: &mut App, frame: &mut Frame<'_>) 
         match app.panels.right_sidebar.active {
             RightPanelId::Info => {
                 app.clear_history_inspector_hits();
-                draw_info_panel(app, frame, body, &p, &theme, basis, &mut all_hits);
+                info::draw_info_panel(app, frame, body, &p, &theme, basis, &mut all_hits);
             }
             RightPanelId::Outline => {
                 app.clear_history_inspector_hits();
-                draw_outline_panel(app, frame, body, &p, basis, &mut all_hits);
+                outline::draw_outline_panel(app, frame, body, &p, basis, &mut all_hits);
             }
             RightPanelId::History => {
                 let out = crate::view::inspector::draw_in(app, frame, body);
@@ -256,493 +251,7 @@ fn draw_panel_tab_icon(
     }
 }
 
-/// 绘制 Plinth 卡片风格的「信息」面板：文档摘要卡片 + 分组指标网格卡片 + 文件属性卡片。
-fn draw_info_panel(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    body: Rect,
-    p: &Palette,
-    theme: &Theme,
-    basis: plinth_cpui::TextBasis,
-    all_hits: &mut HitMap<RightSidebarHit>,
-) {
-    if app.editor.active().is_none() {
-        draw_empty_state(app, frame, body, p, basis, t!("workspace-right-info-empty"));
-        return;
-    }
-
-    let is_markdown = app
-        .editor
-        .active()
-        .is_some_and(|d| d.preview_kind() == Some(plinth_editor::PreviewKind::Markdown));
-    if is_markdown {
-        app.track_words();
-    }
-
-    let doc_path = app
-        .editor
-        .active()
-        .and_then(|d| d.path.as_deref())
-        .map(std::path::Path::to_path_buf);
-    let (created_date, modified_date) = app.active_file_full_dates(doc_path.as_deref());
-    let word_count = app.word_count();
-    let read_words = app.read_word_count();
-    let char_count = app.right_sidebar_char_count();
-    let heading_count = is_markdown.then(|| app.active_document_headings().len());
-    let backlink_count = if is_markdown {
-        app.active_backlink_count()
-    } else {
-        None
-    };
-
-    let (
-        name_text,
-        dir_text,
-        status_label,
-        status_tone,
-        primary_metrics,
-        secondary_metrics,
-        file_rows,
-    ) = {
-        let Some(doc) = app.editor.active() else {
-            return;
-        };
-        let name_text = doc.name().into_owned();
-        let dir_text = doc
-            .path
-            .as_deref()
-            .and_then(|path| path.parent())
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .map(|parent| app.workspace_path_label(parent));
-
-        let (status_label, status_tone) = if doc.readonly_reason().is_some() {
-            (
-                t!("workspace-status-readonly").to_owned(),
-                BadgeTone::Neutral,
-            )
-        } else if doc.is_dirty() {
-            (
-                t!("workspace-status-save-unsaved-title").to_owned(),
-                BadgeTone::Warning,
-            )
-        } else if doc.path.is_none() {
-            (
-                t!("workspace-status-unsaved").to_owned(),
-                BadgeTone::Warning,
-            )
-        } else {
-            (t!("workspace-status-saved").to_owned(), BadgeTone::Success)
-        };
-
-        let mut primary: Vec<(String, String)> = Vec::new();
-        let mut secondary: Vec<(String, String)> = Vec::new();
-
-        if is_markdown {
-            if let Some((total, _)) = word_count {
-                primary.push((
-                    format_count(total),
-                    t!("workspace-right-info-words").to_owned(),
-                ));
-            }
-            if let Some(chars) = char_count {
-                primary.push((
-                    format_count(chars),
-                    t!("workspace-right-info-chars").to_owned(),
-                ));
-            }
-            if let Some(count) = heading_count {
-                primary.push((
-                    format_count(count),
-                    t!("workspace-right-info-headings").to_owned(),
-                ));
-            }
-            if doc.shows_text() || doc.holds_file_text() {
-                secondary.push((
-                    format_count(doc.text().line_count()),
-                    t!("workspace-right-info-lines").to_owned(),
-                ));
-            }
-            if let Some(words) = read_words {
-                let mins = crate::app::status::words::reading_minutes(words);
-                secondary.push((
-                    t!("workspace-right-info-minutes", count = mins),
-                    t!("workspace-right-info-reading-time").to_owned(),
-                ));
-            }
-            if let Some(count) = backlink_count {
-                secondary.push((
-                    format_count(count),
-                    t!("workspace-right-info-backlinks").to_owned(),
-                ));
-            }
-        } else if doc.shows_text() || doc.holds_file_text() {
-            if let Some(chars) = char_count {
-                primary.push((
-                    format_count(chars),
-                    t!("workspace-right-info-chars").to_owned(),
-                ));
-            }
-            primary.push((
-                format_count(doc.text().line_count()),
-                t!("workspace-right-info-lines").to_owned(),
-            ));
-        }
-
-        let mut file_rows: Vec<(String, String)> = Vec::new();
-        if let Some(rope) = doc.text().rope() {
-            file_rows.push((
-                t!("workspace-right-info-size").to_owned(),
-                format_bytes_compact(rope.len_bytes()),
-            ));
-        } else if let Some(pic) = doc.picture() {
-            file_rows.push((
-                t!("workspace-right-info-size").to_owned(),
-                format_bytes_compact(pic.file_size as usize),
-            ));
-        }
-        if doc.holds_file_text() {
-            file_rows.push((
-                t!("workspace-right-info-encoding").to_owned(),
-                format!("{} · {}", doc.encoding.label(), doc.line_ending.label()),
-            ));
-        }
-        if let Some(created) = created_date {
-            file_rows.push((t!("workspace-status-created").to_owned(), created));
-        }
-        if let Some(modified) = modified_date {
-            file_rows.push((t!("workspace-status-modified").to_owned(), modified));
-        }
-
-        (
-            name_text,
-            dir_text,
-            status_label,
-            status_tone,
-            primary,
-            secondary,
-            file_rows,
-        )
-    };
-
-    let small = app.fonts.ui_small;
-    let caption_size = (small - 0.5).max(10.5);
-    let badge_size = (small - 1.0).max(10.0);
-    let big_size = (app.fonts.ui + 2.5).clamp(15.0, 17.5);
-    let mid_size = (app.fonts.ui + 0.5).clamp(13.0, 14.5);
-    let hover = theme.controls.ghost.hover;
-
-    let mut content = vstack()
-        .w_full()
-        .px(BODY_PAD_X)
-        .pt(BODY_PAD_TOP)
-        .pb(BODY_PAD_BOTTOM)
-        .gap(SECTION_GAP);
-
-    // 1. 文档摘要卡片（名称 + 状态胶囊 + 目录与快捷操作）
-    let mut doc_card_body = vstack().w_full().child(
-        hstack()
-            .w_full()
-            .px(12.0)
-            .py(10.0)
-            .gap(8.0)
-            .items_center()
-            .child(
-                text(name_text)
-                    .flex_1()
-                    .min_w(0.0)
-                    .text_size(app.fonts.ui)
-                    .line_height(app.fonts.ui * 1.35)
-                    .color(theme.title_color())
-                    .faux(SEMIBOLD)
-                    .wrap(),
-            )
-            .child(badge(theme, badge_size, 19.0, status_label, status_tone)),
-    );
-
-    if let Some(dir_value) = dir_text {
-        let copy_btn = icon_action_btn(UiIcon::Copy, p, hover, RightSidebarHit::CopyPath);
-        let reveal_btn = icon_action_btn(UiIcon::FolderOpen, p, hover, RightSidebarHit::RevealFile);
-        doc_card_body = doc_card_body.child(divider(theme.divider)).child(
-            hstack()
-                .w_full()
-                .pl(12.0)
-                .pr(6.0)
-                .py(7.0)
-                .gap(4.0)
-                .items_center()
-                .child(
-                    text(dir_value)
-                        .flex_1()
-                        .min_w(0.0)
-                        .text_size(caption_size)
-                        .line_height(caption_size * 1.4)
-                        .color(p.text_muted)
-                        .wrap(),
-                )
-                .child(copy_btn)
-                .child(reveal_btn),
-        );
-    }
-
-    content = content.child(card_surface(theme, doc_card_body));
-
-    // 2. 统计指标分组卡片（复用设置卡片底面与极细分割线）
-    if !primary_metrics.is_empty() || !secondary_metrics.is_empty() {
-        let mut stats_body = vstack().w_full();
-        if !primary_metrics.is_empty() {
-            stats_body = stats_body.child(build_metric_row(
-                &primary_metrics,
-                big_size,
-                caption_size,
-                11.0,
-                theme,
-                p,
-            ));
-        }
-        if !secondary_metrics.is_empty() {
-            if !primary_metrics.is_empty() {
-                stats_body = stats_body.child(divider(theme.divider));
-            }
-            stats_body = stats_body.child(build_metric_row(
-                &secondary_metrics,
-                mid_size,
-                caption_size,
-                9.5,
-                theme,
-                p,
-            ));
-        }
-        content = content.child(
-            vstack()
-                .w_full()
-                .gap(6.0)
-                .child(section_heading(t!("workspace-right-info-stats"), small, p))
-                .child(card_surface(theme, stats_body)),
-        );
-    }
-
-    // 3. 文件属性分组卡片（紧凑左右键值对 + 发丝行分隔线）
-    if !file_rows.is_empty() {
-        let mut rows_body = vstack().w_full();
-        for (i, (label_text, value_text)) in file_rows.into_iter().enumerate() {
-            if i > 0 {
-                rows_body = rows_body.child(divider(theme.divider));
-            }
-            rows_body = rows_body.child(
-                hstack()
-                    .w_full()
-                    .px(12.0)
-                    .py(8.0)
-                    .gap(8.0)
-                    .items_center()
-                    .child(
-                        text(label_text)
-                            .text_size(small)
-                            .color(p.text_muted)
-                            .flex_shrink(0.0),
-                    )
-                    .child(spacer())
-                    .child(
-                        text(value_text)
-                            .text_size(small)
-                            .color(p.text)
-                            .flex_shrink(1.0),
-                    ),
-            );
-        }
-        content = content.child(
-            vstack()
-                .w_full()
-                .gap(6.0)
-                .child(section_heading(t!("workspace-right-info-file"), small, p))
-                .child(card_surface(theme, rows_body)),
-        );
-    }
-
-    paint_scrollable_body(app, frame, body, basis, content, all_hits);
-}
-
-/// 绘制与左侧栏树形列表同源的「大纲」面板：分组小标题 + 轻盈缩进树 + 强调色当前行胶囊。
-fn draw_outline_panel(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    body: Rect,
-    p: &Palette,
-    basis: plinth_cpui::TextBasis,
-    all_hits: &mut HitMap<RightSidebarHit>,
-) {
-    let side_bg = workspace_sidebar_bg(app);
-    let translucent = sidebar_backdrop_translucent(app);
-    let Some(doc_id) = app.editor.active().map(|d| d.id) else {
-        draw_empty_state(
-            app,
-            frame,
-            body,
-            p,
-            basis,
-            t!("workspace-right-outline-empty-doc"),
-        );
-        return;
-    };
-
-    if app.panels.right_sidebar.outline_collapsed_doc != Some(doc_id) {
-        app.panels.right_sidebar.outline_collapsed_doc = Some(doc_id);
-        app.panels.right_sidebar.outline_collapsed.clear();
-    }
-
-    let headings = app.active_document_headings();
-    if headings.is_empty() {
-        draw_empty_state(
-            app,
-            frame,
-            body,
-            p,
-            basis,
-            t!("workspace-right-outline-empty"),
-        );
-        return;
-    }
-
-    let active_idx = app.right_sidebar_outline_current(&headings);
-    let min_heading = headings.iter().map(|h| h.heading.max(1)).min().unwrap_or(1);
-    let small = app.fonts.ui_small;
-    let hover = p.sidebar.row.hover;
-
-    // 复用左侧栏 (`notebook.rs`) 的当前激活行强调色胶囊，让左右侧栏呈现同一套视觉体系。
-    let active_fill = if translucent {
-        p.accent.alpha(if p.dark { 0.24 } else { 0.16 })
-    } else {
-        over(side_bg, p.accent.alpha(if p.dark { 0.17 } else { 0.11 }))
-    };
-    let active_text = if p.dark {
-        over(p.text, p.accent.alpha(0.35))
-    } else {
-        over(p.accent, p.text.alpha(0.28))
-    };
-
-    let header_row = hstack()
-        .w_full()
-        .px(6.0)
-        .h(22.0)
-        .items_center()
-        .child(
-            text(t!("workspace-right-panel-outline"))
-                .text_size(small)
-                .color(p.text_dim)
-                .faux(SEMIBOLD),
-        )
-        .child(spacer())
-        .child(
-            text(headings.len().to_string())
-                .text_size((small - 0.5).max(10.5))
-                .color(p.text_dim),
-        );
-
-    let mut list = vstack()
-        .w_full()
-        .px(8.0)
-        .pt(BODY_PAD_TOP)
-        .pb(BODY_PAD_BOTTOM)
-        .gap(1.0)
-        .child(header_row)
-        .child(box_().h(3.0));
-
-    let mut hidden_until_level: Option<u8> = None;
-
-    for (idx, sym) in headings.iter().enumerate() {
-        let level = sym.heading.max(1);
-        if let Some(parent_level) = hidden_until_level {
-            if level > parent_level {
-                continue;
-            }
-            hidden_until_level = None;
-        }
-        let has_children = headings
-            .get(idx + 1)
-            .is_some_and(|next| next.heading.max(1) > level);
-        let is_collapsed =
-            has_children && app.panels.right_sidebar.outline_collapsed.contains(&idx);
-        if is_collapsed {
-            hidden_until_level = Some(level);
-        }
-
-        let depth = level.saturating_sub(min_heading).min(5);
-        let indent = depth as f32 * OUTLINE_INDENT;
-        let is_active = active_idx == Some(idx);
-
-        // 预计算标题可用宽度并截断，确保超长标题整齐显示省略号。
-        let avail_w = (body.w - 16.0 - indent - 28.0).max(24.0);
-        let label_text = ellipsize(frame, &sym.name, small, avail_w).into_owned();
-
-        let toggle_color = if is_active { active_text } else { p.text_dim };
-        let toggle_node: Node<'_, RightSidebarHit> = if has_children {
-            let dir = if is_collapsed {
-                Direction::Right
-            } else {
-                Direction::Down
-            };
-            custom_tinted((16.0, 16.0), toggle_color, move |f, r, c, color| {
-                icons::chevron(f, center(r), 4.8, dir, color, c);
-            })
-            .rounded(4.0)
-            .flex_shrink(0.0)
-            .hit(RightSidebarHit::OutlineToggle(idx))
-            .hover(move |s| s.text_color(p.text))
-        } else {
-            box_().w(16.0).h(16.0).flex_shrink(0.0)
-        };
-
-        let text_color = if is_active {
-            active_text
-        } else if depth == 0 {
-            p.text
-        } else if depth == 1 {
-            p.text_muted
-        } else {
-            p.text_dim
-        };
-        let mut title_node = text(label_text).text_size(small).color(text_color);
-        if is_active {
-            title_node = title_node.faux(MEDIUM);
-        }
-
-        let mut title_hit = hstack()
-            .flex_1()
-            .min_w(0.0)
-            .h_full()
-            .items_center()
-            .child(title_node);
-        if has_children {
-            title_hit = title_hit.hit(RightSidebarHit::OutlineRow(idx));
-        }
-
-        let mut row = hstack()
-            .w_full()
-            .h(OUTLINE_ROW_H)
-            .pl(4.0 + indent)
-            .pr(8.0)
-            .gap(2.0)
-            .items_center()
-            .rounded(6.0)
-            .child(toggle_node)
-            .child(title_hit);
-
-        if !has_children {
-            row = row.hit(RightSidebarHit::OutlineRow(idx));
-        }
-        if is_active {
-            row = row.bg(active_fill);
-        } else {
-            row = row.hover(move |s| s.colors(hover));
-        }
-
-        list = list.child(row);
-    }
-
-    paint_scrollable_body(app, frame, body, basis, list, all_hits);
-}
-
-fn draw_empty_state(
+pub(super) fn draw_empty_state(
     app: &mut App,
     frame: &mut Frame<'_>,
     body: Rect,
@@ -761,7 +270,7 @@ fn draw_empty_state(
     drop(layout.paint_with_input(frame, (body.x, body.y), body, app.shell_ui_input_in(body)));
 }
 
-fn paint_scrollable_body(
+pub(super) fn paint_scrollable_body(
     app: &mut App,
     frame: &mut Frame<'_>,
     body: Rect,
@@ -793,51 +302,18 @@ fn paint_scrollable_body(
 }
 
 /// 分组小标题：与左侧栏「置顶 / 文档」保持同字号、同字重与同色阶。
-fn section_heading<'a>(title: &'a str, size: f32, p: &'a Palette) -> Node<'a, RightSidebarHit> {
+pub(super) fn section_heading<'a>(
+    title: &'a str,
+    size: f32,
+    p: &'a Palette,
+) -> Node<'a, RightSidebarHit> {
     hstack()
         .w_full()
         .px(4.0)
         .child(text(title).text_size(size).color(p.text_dim).faux(SEMIBOLD))
 }
 
-fn build_metric_row<'a>(
-    metrics: &'a [(String, String)],
-    value_size: f32,
-    label_size: f32,
-    pad_y: f32,
-    theme: &'a Theme,
-    p: &'a Palette,
-) -> Node<'a, RightSidebarHit> {
-    let mut row = hstack().w_full();
-    for (i, (value, label_text)) in metrics.iter().enumerate() {
-        if i > 0 {
-            row = row.child(vdivider(theme.divider));
-        }
-        row = row.child(
-            vstack()
-                .flex_1()
-                .min_w(0.0)
-                .py(pad_y)
-                .px(4.0)
-                .gap(2.0)
-                .items_center()
-                .child(
-                    text(value.clone())
-                        .text_size(value_size)
-                        .color(theme.title_color())
-                        .faux(SEMIBOLD),
-                )
-                .child(
-                    text(label_text.clone())
-                        .text_size(label_size)
-                        .color(p.text_dim),
-                ),
-        );
-    }
-    row
-}
-
-fn icon_action_btn(
+pub(super) fn icon_action_btn(
     icon: UiIcon,
     p: &Palette,
     hover: plinth_theme::ColorPair,
@@ -850,35 +326,4 @@ fn icon_action_btn(
     .flex_shrink(0.0)
     .hit(hit)
     .hover(move |s| s.colors(hover))
-}
-
-/// 将整数按千分位分组格式化（如 `4,758`）。
-fn format_count(n: usize) -> String {
-    let raw = n.to_string();
-    let len = raw.len();
-    if len <= 3 {
-        return raw;
-    }
-    let mut out = String::with_capacity(len + (len - 1) / 3);
-    for (i, ch) in raw.chars().enumerate() {
-        if i > 0 && (len - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
-/// 紧凑格式化文件大小并附带字节数（如 `8.0 KB · 8,184 B`）。
-fn format_bytes_compact(bytes: usize) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-    let b = bytes as f64;
-    if bytes < 1024 {
-        format!("{} B", format_count(bytes))
-    } else if b < MB {
-        format!("{:.1} KB · {} B", b / KB, format_count(bytes))
-    } else {
-        format!("{:.2} MB · {} B", b / MB, format_count(bytes))
-    }
 }

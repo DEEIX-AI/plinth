@@ -39,7 +39,6 @@ struct Binding {
 pub(crate) struct Panel {
     pub open: bool,
     pub area: Rect,
-    pub button: Rect,
     pub overlay: bool,
     pub hits: Vec<(Rect, Action)>,
     pub scope: Scope,
@@ -209,7 +208,6 @@ impl App {
         let body = self.layout.right_sidebar_body;
         let overlay = self.panels.right_sidebar.peek && !self.right_sidebar_open();
         let p = &mut self.history.inspector.panel;
-        p.button = Rect::default();
         if active && body.w > 0.0 && body.h > 0.0 {
             p.area = body;
             p.overlay = overlay;
