@@ -185,6 +185,8 @@ pub(crate) struct FrameState {
     pub(in crate::app) renderer: Option<Renderer>,
     /// 系统窗口连续变宽或变窄时暂缓长文档的全量断行。
     pub(in crate::app) resize_wrap: Option<relayout::ResizeWrap>,
+    #[cfg(test)]
+    pub(in crate::app) resize_wrap_now: Option<Instant>,
     /// 动画下一帧的绘制时刻（没有显示链接时按计时器安排）。
     pub(in crate::app) next_frame: Option<Instant>,
     /// 显示器每刷新一次触发一次回调；有动画时据此绘制下一帧（macOS 14 起、Windows）。
@@ -216,6 +218,16 @@ pub(crate) struct FrameState {
     /// 当前主题 `backdrop.image` 的解码缓存 `(规范路径, 可选像素)`。
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) backdrop_image: Option<(std::path::PathBuf, Option<plinth_preview::image::Pixels>)>,
+}
+
+impl FrameState {
+    pub(in crate::app) fn resize_wrap_now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(now) = self.resize_wrap_now {
+            return now;
+        }
+        Instant::now()
+    }
 }
 
 /// 各字体的行高、基线等尺寸和字符格的宽度（逻辑像素），随字体设置和缩放比例更新。

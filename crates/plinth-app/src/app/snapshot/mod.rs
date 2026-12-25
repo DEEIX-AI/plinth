@@ -75,7 +75,7 @@ std::thread_local! {
         const { std::cell::RefCell::new(ScratchDirs(Vec::new())) };
 }
 
-pub(super) fn sample_folder(name: &str) -> PathBuf {
+pub(super) fn empty_folder(name: &str) -> PathBuf {
     let parent = std::env::temp_dir().join(format!(
         "plinth-snapshot-{}-{:?}",
         std::process::id(),
@@ -85,6 +85,11 @@ pub(super) fn sample_folder(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     SCRATCH_DIRS.with(|dirs| dirs.borrow_mut().0.push((dir.clone(), parent)));
+    dir
+}
+
+pub(super) fn sample_folder(name: &str) -> PathBuf {
+    let dir = empty_folder(name);
 
     let code = "fn main() {\n    println!(\"hello\");\n}\n";
     let files = [

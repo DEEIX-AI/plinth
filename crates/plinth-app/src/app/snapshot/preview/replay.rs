@@ -161,10 +161,9 @@ fn assert_fresh_layout(app: &mut App, state: &State) {
 }
 
 fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Replay {
-    let (mut app, dir) = live_doc("md-replay", source);
-    app.config.ui_animations = Some(false);
-    put_caret(&mut app, anchor, true);
-    app.start_live_editing();
+    let (mut app, dir) = live_editing_doc("md-replay", source, anchor, |app| {
+        app.config.ui_animations = Some(false);
+    });
     app.preview.markdown.background_only = schedule == Schedule::Background;
     let mut states = Vec::new();
     let mut record = |app: &App| {

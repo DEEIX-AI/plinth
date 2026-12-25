@@ -99,7 +99,6 @@ fn readme(name: &str, dark: bool, mode: PreviewMode) -> (App, PathBuf) {
     let path = dir.join("README.md");
     std::fs::write(&path, SAMPLE).unwrap();
     let mut app = app_with(&path, dark);
-    paint(&mut app);
     app.set_preview_mode(mode);
     settle(&mut app);
     (app, dir)
@@ -251,8 +250,26 @@ fn live_doc(name: &str, text: &str) -> (App, PathBuf) {
     let path = dir.join("LIVE.md");
     std::fs::write(&path, text).unwrap();
     let mut app = app_with(&path, false);
-    paint(&mut app);
     app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    (app, dir)
+}
+
+/// 打开内容为 `text` 的 Markdown 文件并直接进入可编辑预览，只做一次 `settle`。
+fn live_editing_doc(
+    name: &str,
+    text: &str,
+    anchor: &str,
+    configure: impl FnOnce(&mut App),
+) -> (App, PathBuf) {
+    let dir = empty_folder(name);
+    let path = dir.join("LIVE.md");
+    std::fs::write(&path, text).unwrap();
+    let mut app = app_with(&path, false);
+    configure(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    set_caret(&mut app, anchor, true);
+    app.start_live_editing();
     settle(&mut app);
     (app, dir)
 }
@@ -286,12 +303,16 @@ fn doc_text(app: &App) -> String {
 }
 
 /// 将光标放到第一处 `needle` 之后（`after` 为假时之前），等待排版完成。
-fn put_caret(app: &mut App, needle: &str, after: bool) {
+fn set_caret(app: &mut App, needle: &str, after: bool) {
     let text = doc_text(app);
     let byte = text.find(needle).unwrap() + if after { needle.len() } else { 0 };
     let doc = app.editor.active_mut().unwrap();
     let pos = doc.text().rope().unwrap().byte_to_char(byte);
     doc.selection = plinth_core::Selection::point(pos);
+}
+
+fn put_caret(app: &mut App, needle: &str, after: bool) {
+    set_caret(app, needle, after);
     settle(app);
 }
 

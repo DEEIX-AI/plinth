@@ -35,6 +35,8 @@ fn width(app: &App) -> usize {
 fn resize_burst_preserves_text_anchor_and_settles_at_final_width() {
     let text = format!("{}\n", "abc 中文 ".repeat(20)).repeat(2000);
     let mut app = source("resize-wrap", &text);
+    let mut now = Instant::now();
+    app.frame.resize_wrap_now = Some(now);
     app.set_active_scroll(350.0);
     let doc = app.editor.active_mut().unwrap();
     let top = doc.line_of_row(doc.scroll_line as usize);
@@ -48,14 +50,19 @@ fn resize_burst_preserves_text_anchor_and_settles_at_final_width() {
     resize(&mut app, 1180.0);
     let first = width(&app);
     assert!(first < initial);
+    now += Duration::from_millis(16);
+    app.frame.resize_wrap_now = Some(now);
     resize(&mut app, 1080.0);
+    now += Duration::from_millis(16);
+    app.frame.resize_wrap_now = Some(now);
     resize(&mut app, 960.0);
     app.relayout();
     assert_eq!(width(&app), first);
-    let wake = app.resize_wrap_tick(Instant::now()).unwrap();
+    let wake = app.resize_wrap_tick(now).unwrap();
     app.frame.dirty = false;
     assert_eq!(app.resize_wrap_tick(wake), None);
     assert!(app.frame.dirty);
+    app.frame.resize_wrap_now = Some(wake);
     app.relayout();
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.line_of_row(doc.scroll_line as usize), top);
@@ -76,10 +83,16 @@ fn short_text_and_large_window_jumps_wrap_immediately() {
     resize(&mut app, 1100.0);
     assert!(width(&app) < first);
     let mut app = source("resize-jump", &"short\n".repeat(2000));
+    let mut now = Instant::now();
+    app.frame.resize_wrap_now = Some(now);
     resize(&mut app, 1200.0);
     let first = width(&app);
+    now += Duration::from_millis(16);
+    app.frame.resize_wrap_now = Some(now);
     resize(&mut app, 1100.0);
     assert_eq!(width(&app), first);
+    now += Duration::from_millis(16);
+    app.frame.resize_wrap_now = Some(now);
     resize(&mut app, 720.0);
     assert!(width(&app) < first);
 }
@@ -87,8 +100,12 @@ fn short_text_and_large_window_jumps_wrap_immediately() {
 #[test]
 fn editing_during_resize_uses_the_current_width() {
     let mut app = source("resize-edit", &"example\n".repeat(2000));
+    let mut now = Instant::now();
+    app.frame.resize_wrap_now = Some(now);
     resize(&mut app, 1200.0);
     let first = width(&app);
+    now += Duration::from_millis(16);
+    app.frame.resize_wrap_now = Some(now);
     resize(&mut app, 1050.0);
     assert_eq!(width(&app), first);
     app.run(plinth_editor::Command::Insert("中".into()));

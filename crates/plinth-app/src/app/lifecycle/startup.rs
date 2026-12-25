@@ -264,6 +264,8 @@ impl App {
                 renderer: None,
                 next_frame: None,
                 resize_wrap: None,
+                #[cfg(test)]
+                resize_wrap_now: None,
                 #[cfg(any(target_os = "macos", windows))]
                 display_link: None,
                 frame_interval: Duration::from_micros(16_667),

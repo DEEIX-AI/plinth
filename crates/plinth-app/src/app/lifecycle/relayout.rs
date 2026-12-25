@@ -11,11 +11,8 @@ pub(in crate::app) struct ResizeWrap {
 }
 
 impl ResizeWrap {
-    pub(in crate::app) fn holds(&self, doc: &plinth_editor::Document) -> bool {
-        self.deferred
-            && self.doc == doc.id
-            && self.revision == doc.revision
-            && Instant::now() < self.until
+    pub(in crate::app) fn holds(&self, doc: &plinth_editor::Document, now: Instant) -> bool {
+        self.deferred && self.doc == doc.id && self.revision == doc.revision && now < self.until
     }
 }
 
@@ -38,7 +35,7 @@ impl App {
         {
             return;
         }
-        let now = Instant::now();
+        let now = self.frame.resize_wrap_now();
         self.frame.resize_wrap = Some(ResizeWrap {
             doc: doc.id,
             revision: doc.revision,

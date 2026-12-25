@@ -9,9 +9,7 @@ fn list_middle_exit_accepts_multibyte_input_before_the_next_item() {
     for eol in ["\n", "\r\n"] {
         for (word, ime) in [("文", true), ("文", false), ("🦀", false)] {
             let text = "- 1\n- 2\n- ".replace('\n', eol);
-            let (mut app, dir) = live_doc("list-middle-input", &text);
-            put_caret(&mut app, "- 1", true);
-            app.start_live_editing();
+            let (mut app, dir) = live_editing_doc("list-middle-input", &text, "- 1", |_| {});
             for _ in 0..2 {
                 named_key(&mut app, NamedKey::Enter);
                 settle(&mut app);
@@ -72,13 +70,10 @@ fn list_middle_exit_keeps_the_same_row_through_retyping() {
         "1. 甲\n2. 乙",
         "- [ ] 甲\n- [x] 乙",
     ] {
-        let (mut app, dir) = live_doc("list-middle-geometry", source);
-        app.config.editor_size = Some(11.0);
-        app.apply_font_sizes();
-        app.relayout();
-        put_caret(&mut app, "甲", true);
-        app.start_live_editing();
-        settle(&mut app);
+        let (mut app, dir) = live_editing_doc("list-middle-geometry", source, "甲", |app| {
+            app.config.editor_size = Some(11.0);
+            app.apply_font_sizes();
+        });
         let first = caret_screen_y(&app);
         let step =
             app.markdown_base_size() * (app.markdown_line_height() + app.markdown_paragraph_gap());
@@ -112,10 +107,7 @@ fn list_middle_exit_keeps_the_same_row_through_retyping() {
 fn list_middle_exit_only_session_paragraphs_occupy_space() {
     use winit::keyboard::NamedKey;
 
-    let (mut app, dir) = live_doc("list-middle-session", "- 甲\n- 乙");
-    put_caret(&mut app, "甲", true);
-    app.start_live_editing();
-    settle(&mut app);
+    let (mut app, dir) = live_editing_doc("list-middle-session", "- 甲\n- 乙", "甲", |_| {});
     let step = list_distance(&app, '甲', '乙');
     named_key(&mut app, NamedKey::Enter);
     for k in 1..=4 {
@@ -157,10 +149,12 @@ fn list_middle_backspace_keeps_a_single_paragraph_until_the_next_backspace() {
         ("1. 甲\n2. \n3. 乙", "1. 甲\n|\n2. 乙"),
         ("- 父\n  - 甲\n  - \n  - 乙", "- 父\n  - 甲\n|\n  - 乙"),
     ] {
-        let (mut app, dir) = live_doc("list-middle-erase", before);
-        put_caret(&mut app, &before[..before.find(" \n").unwrap() + 1], true);
-        app.start_live_editing();
-        settle(&mut app);
+        let (mut app, dir) = live_editing_doc(
+            "list-middle-erase",
+            before,
+            &before[..before.find(" \n").unwrap() + 1],
+            |_| {},
+        );
         let original = list_distance(&app, '甲', '乙');
         for action in ["erase", "undo", "redo", "merge", "undo"] {
             match action {
@@ -193,10 +187,7 @@ fn list_middle_arrows_skip_separators_and_visit_each_editable_paragraph_once() {
     use winit::keyboard::NamedKey;
     for eol in ["\n", "\r\n"] {
         let start = format!("- 甲{eol}- 乙");
-        let (mut app, dir) = live_doc("list-blank-arrows", &start);
-        put_caret(&mut app, "甲", true);
-        app.start_live_editing();
-        settle(&mut app);
+        let (mut app, dir) = live_editing_doc("list-blank-arrows", &start, "甲", |_| {});
         let step = list_distance(&app, '甲', '乙');
         for _ in 0..3 {
             named_key(&mut app, NamedKey::Enter);
@@ -234,10 +225,7 @@ fn identical_list_sources_keep_distinct_geometry_across_repeated_undo() {
     use winit::keyboard::NamedKey;
     // 两段列表源码完全相同，只有第一段具有会话段首。
     let source = "- 甲\n- 乙\n\n分隔\n\n- 甲\n\n\n\n- 乙";
-    let (mut app, dir) = live_doc("list-cache", source);
-    put_caret(&mut app, "甲", true);
-    app.start_live_editing();
-    settle(&mut app);
+    let (mut app, dir) = live_editing_doc("list-cache", source, "甲", |_| {});
     let step = list_distance(&app, '甲', '乙');
     for _ in 0..2 {
         named_key(&mut app, NamedKey::Enter);
