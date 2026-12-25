@@ -28,13 +28,13 @@ pub enum ChromeHover {
     ResizeEdge(winit::window::ResizeDirection),
     AppMenuButton,
     SidebarButton,
+    RightSidebarButton,
     WorkspaceHistory(HistoryStep),
     Tab(usize, bool),
     NewTab,
     TabList,
     Preview(plinth_editor::PreviewMode),
     Browser,
-    TerminalButton,
     DocAction(workspace::doc_chrome::DocActionButton),
     NoticeButton,
     ConflictButton(ConflictAction),
@@ -53,6 +53,7 @@ pub enum SidebarHover {
     CloudBadge(usize),
     NotebookNav(workspace::notebook::SidebarTarget),
     Outline(OutlineTarget),
+    RightSidebar(workspace::right_sidebar::RightSidebarHit),
     Panel(PanelButton),
     Result(usize),
     RowAction(usize, RowAction),
@@ -69,6 +70,7 @@ pub enum EditorHover {
     LongLine(usize),
     Scrollbar(Scrollbar),
     Splitter,
+    RightSplitter,
     TerminalDivider,
     SplitDivider,
     PaneDivider(usize),
@@ -89,13 +91,14 @@ pub enum MarkdownHover {
     BlockHandle,
 }
 
-/// Hover targets in structured previews (JSON, Bases, PDF, and Diff).
+/// Hover targets in structured previews (JSON, Bases, PDF, Diff, and Review).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewHover {
     Json(preview::json::Target),
     Base(preview::base::Target),
     PdfTool(crate::app::preview::pdf::PdfTool),
     Diff(DiffTarget),
+    Review(crate::app::review::Action),
 }
 
 /// Hover targets in the integrated terminal panel.
@@ -127,12 +130,12 @@ impl ChromeHover {
             self,
             Self::AppMenuButton
                 | Self::SidebarButton
+                | Self::RightSidebarButton
                 | Self::WorkspaceHistory(_)
                 | Self::TabList
                 | Self::NewTab
                 | Self::Preview(_)
                 | Self::Browser
-                | Self::TerminalButton
                 | Self::DocAction(_)
         )
     }
@@ -161,6 +164,12 @@ impl SidebarHover {
                         | workspace::notebook::SidebarTarget::Settings
                 )
                 | Self::Outline(OutlineTarget::Pin)
+                | Self::RightSidebar(
+                    workspace::right_sidebar::RightSidebarHit::Tab(_)
+                        | workspace::right_sidebar::RightSidebarHit::CopyPath
+                        | workspace::right_sidebar::RightSidebarHit::RevealFile
+                        | workspace::right_sidebar::RightSidebarHit::History(_),
+                )
                 | Self::Panel(
                     PanelButton::Tool(_)
                         | PanelButton::Details
@@ -193,6 +202,17 @@ impl MarkdownHover {
 
 impl PreviewHover {
     pub fn has_tooltip(self) -> bool {
+        if let Self::Review(action) = self {
+            return matches!(
+                action,
+                crate::app::review::Action::Open(_)
+                    | crate::app::review::Action::PrevHunk
+                    | crate::app::review::Action::NextHunk
+                    | crate::app::review::Action::ToggleInline
+                    | crate::app::review::Action::RestoreHunk
+                    | crate::app::review::Action::KeepHunk
+            );
+        }
         matches!(
             self,
             Self::Diff(
@@ -242,13 +262,18 @@ impl StatusHover {
                     | StatusItem::Update
                     | StatusItem::Words
                     | StatusItem::Zoom
-                    | StatusItem::Backlinks,
+                    | StatusItem::Backlinks
+                    | StatusItem::Terminal,
             )
         )
     }
 }
 
 impl Hover {
+    pub(crate) fn is_review(self) -> bool {
+        matches!(self, Self::Preview(PreviewHover::Review(_)))
+    }
+
     /// Whether this hover target shows a delayed tooltip.
     pub fn has_tooltip(self) -> bool {
         match self {

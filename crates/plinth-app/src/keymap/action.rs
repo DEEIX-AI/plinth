@@ -315,6 +315,7 @@ pub enum Action {
     FindInFolder,
 
     ToggleSidebar,
+    ToggleRightSidebar,
     ToggleHiddenFiles,
     FocusSidebar,
     ShowFiles,
@@ -623,6 +624,7 @@ impl Action {
             PreviewSelected => t!("cmd-preview-selected"),
             FindInFolder => t!("cmd-find-in-folder"),
             ToggleSidebar => t!("cmd-toggle-sidebar"),
+            ToggleRightSidebar => t!("cmd-toggle-right-sidebar"),
             ToggleHiddenFiles => t!("workspace-tree-show-hidden"),
             FocusSidebar => t!("cmd-focus-sidebar"),
             ShowFiles => t!("cmd-show-files"),
@@ -1294,6 +1296,7 @@ pub const ACTIONS: &[Action] = {
         ShowCommands,
         Settings,
         ToggleSidebar,
+        ToggleRightSidebar,
         ToggleHiddenFiles,
         ShowFiles,
         ShowOutline,

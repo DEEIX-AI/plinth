@@ -253,6 +253,10 @@ impl App {
                 self.focus = Focus::Editor;
             }
         }
+        let open_right = session
+            .as_ref()
+            .is_some_and(|session| session.right_sidebar_open);
+        self.set_right_sidebar(open_right);
         // 当前标签在后台读取：上次的当前标签可能是很大的文件或在很慢的磁盘上。
         self.load_active_in_background();
         if self.editor.active.is_some() {
@@ -515,6 +519,9 @@ impl App {
             name = session.name.clone();
         }
         let sidebar_hidden = !self.panels.sidebar.visible;
+        let right_sidebar_open = self.panels.right_sidebar.visible
+            || self.panels.right_sidebar.auto_hidden
+            || self.panels.right_sidebar.focus_hidden;
         let manual_sort = self.panels.sidebar.manual_sort;
         let manual_orders: Vec<(PathBuf, Vec<String>)> = if folder.is_some() {
             self.panels
@@ -595,6 +602,7 @@ impl App {
                 encodings,
                 text_scrolls,
                 sidebar_hidden,
+                right_sidebar_open,
                 manual_sort,
                 manual_orders,
                 pinned_notes,

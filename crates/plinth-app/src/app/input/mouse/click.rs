@@ -90,6 +90,14 @@ impl App {
                 self.close_sidebar_sheet();
             }
         }
+        if self.panels.right_sidebar.peek && !self.right_sidebar_open() {
+            let in_sheet = self.layout.right_sidebar.contains(x, y);
+            let on_toggle = self.right_sidebar_button_shown()
+                && self.layout.right_sidebar_button.contains(x, y);
+            if !in_sheet && !on_toggle {
+                self.close_right_sidebar_sheet();
+            }
+        }
 
         // The card opens its own link, not whatever happens to sit behind it.
         if matches!(
@@ -353,7 +361,10 @@ impl App {
                 self.grab_scrollbar(Scrollbar::Picker, grab)
             }
             _ if self.overlays.picker.open => self.close_picker(),
-            Target::Scrollbar(bar @ (Scrollbar::Panel | Scrollbar::Outline), grab) => {
+            Target::Scrollbar(
+                bar @ (Scrollbar::Panel | Scrollbar::Outline | Scrollbar::RightSidebar),
+                grab,
+            ) => {
                 self.grab_scrollbar(bar, grab);
             }
             Target::Panel(_) => {
@@ -380,18 +391,43 @@ impl App {
                     start_width: self.panels.sidebar.width.min(most),
                 });
             }
+            Target::RightSplitter if self.click_count(x, y) == 2 => {
+                self.panels.right_sidebar.width = crate::theme::DEFAULT_RIGHT_PANEL_WIDTH;
+                self.remember_right_panel_width();
+                self.relayout();
+                self.request_redraw();
+            }
+            Target::RightSplitter => {
+                let left_w = if self.panels.sidebar.visible {
+                    self.layout.sidebar.right().max(0.0)
+                } else {
+                    0.0
+                };
+                let max = (self.layout.window.w - left_w - 320.0).clamp(
+                    crate::theme::MIN_RIGHT_PANEL_WIDTH,
+                    crate::theme::MAX_RIGHT_PANEL_WIDTH,
+                );
+                self.pointer.drag = Drag::Divider(DividerDrag::RightSplitter {
+                    start_x: x,
+                    start_width: self.panels.right_sidebar.width.min(max),
+                });
+            }
+            Target::RightSidebar(hit) => {
+                self.focus = Focus::RightSidebar;
+                self.click_right_sidebar(hit);
+            }
             Target::TreeTool(tool) => self.run_tree_tool(tool),
             Target::TreeMore => self.open_tree_tools_menu(),
             Target::ProjectName => self.open_project_menu(),
             Target::AppMenuButton => self.toggle_app_menu(),
             Target::SidebarButton => self.toggle_sidebar(),
+            Target::RightSidebarButton => self.toggle_right_sidebar(),
             Target::Json(target) => self.click_json(target, x, y),
             Target::Base(target) => self.click_base(target, x, y),
             Target::NewTab => self.new_tab(),
             Target::TabList => self.open_tab_list_menu(),
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::Browser => self.open_in_browser(),
-            Target::TerminalButton => self.click_terminal_button(),
             Target::DocAction(button) => self.click_doc_action(button),
             Target::MarkdownLink(link) if self.start_table_handle_drag(link, (x, y)) => {}
             Target::MarkdownLink(link) if self.markdown_link_is_control(link) => {
@@ -418,7 +454,10 @@ impl App {
                     self.pointer.drag = Drag::Markdown(MarkdownDrag::TableColResize);
                 }
             }
-            Target::MarkdownText(_) => self.click_markdown(x, y, native_click_count),
+            Target::MarkdownText(_) => {
+                self.select_review_band(x, y);
+                self.click_markdown(x, y, native_click_count);
+            }
             Target::RemoteImage(index) => self.remote_image_action(index),
             Target::SourceButton(_) => {
                 if let Some(btn) = self.source_button_at(x, y) {
@@ -508,6 +547,7 @@ impl App {
             Target::Diff(crate::app::DiffTarget::Resolve(..))
                 if native_click_count.unwrap_or_else(|| self.click_count(x, y)) > 1 => {}
             Target::Diff(target) => self.press_diff(target),
+            Target::Review(action) => self.press_review(action),
             // 按住 `⌥` 点击最近的目录时在新窗口中打开，与项目菜单中 `⌥` 的含义保持统一。
             Target::Start(crate::app::StartAction::Recent(i))
                 if self.pointer.modifiers.alt_key() =>

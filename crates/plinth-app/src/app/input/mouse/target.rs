@@ -15,8 +15,7 @@ impl App {
         }
         let fx = &self.motion.module_fx;
         let left = fx.closed_header_tools.moving();
-        let right = fx.terminal_hover.moving();
-        if !(left || right)
+        if !left
             || self.has_active_drag()
             || self.settings.open
             || self.overlays.form_dialog.is_some()
@@ -27,20 +26,7 @@ impl App {
         }
         let action = match self.hover_at(x, y) {
             Hover::Chrome(ChromeHover::NewTab) => Some(HeaderAction::NewTab),
-            Hover::Chrome(ChromeHover::TabList) if right => Some(HeaderAction::TabList),
-            Hover::Chrome(ChromeHover::Preview(mode)) if right => self
-                .editor
-                .active()
-                .map(|doc| HeaderAction::Preview(doc.id, mode)),
-            Hover::Chrome(ChromeHover::DocAction(button)) if right => self
-                .editor
-                .active()
-                .map(|doc| HeaderAction::DocAction(doc.id, button)),
-            Hover::Chrome(ChromeHover::Browser) if right => self
-                .editor
-                .active()
-                .map(|doc| HeaderAction::Browser(doc.id)),
-            Hover::Chrome(ChromeHover::Tab(i, close)) if left => {
+            Hover::Chrome(ChromeHover::Tab(i, close)) => {
                 self.editor.documents.get(i).map(|doc| HeaderAction::Tab {
                     index: i,
                     id: doc.id,
@@ -146,6 +132,9 @@ impl App {
             }
             return Target::Picker;
         }
+        if let Some(action) = self.history.changes.hit(x, y) {
+            return action.map_or(Target::Blocked, Target::Review);
+        }
         if self.panels.sidebar.peek
             && !self.sidebar_open()
             && l.sidebar.right() > 0.0
@@ -154,6 +143,16 @@ impl App {
                 || self.in_result_overflow(x, y))
         {
             return self.peek_sidebar_target_at(x, y);
+        }
+        if self.right_sidebar_button_shown() && l.right_sidebar_button.contains(x, y) {
+            return Target::RightSidebarButton;
+        }
+        if self.panels.right_sidebar.peek
+            && !self.right_sidebar_open()
+            && l.right_sidebar.x < l.window.right()
+            && l.right_sidebar.contains(x, y)
+        {
+            return self.right_sidebar_target_at(x, y, true);
         }
         if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::More) {
             return Target::TreeMore;
@@ -193,6 +192,12 @@ impl App {
         if self.panels.sidebar.visible && !over_any && l.splitter.contains(x, y) {
             return Target::Splitter;
         }
+        if self.panels.right_sidebar.visible && l.right_splitter.contains(x, y) {
+            return Target::RightSplitter;
+        }
+        if self.right_sidebar_present() && l.right_sidebar.contains(x, y) {
+            return self.right_sidebar_target_at(x, y, false);
+        }
         if let Some(&crate::app::hits::SidebarHeaderHit::Tool(tool)) =
             self.hits.sidebar_header.at(x, y)
         {
@@ -209,10 +214,6 @@ impl App {
         {
             return match action {
                 HeaderAction::NewTab => Target::NewTab,
-                HeaderAction::TabList => Target::TabList,
-                HeaderAction::Preview(_, mode) => Target::Preview(mode),
-                HeaderAction::Browser(_) => Target::Browser,
-                HeaderAction::DocAction(_, button) => Target::DocAction(button),
                 HeaderAction::Tab { index, close, .. } => Target::Tab(index, close),
             };
         }
@@ -242,10 +243,6 @@ impl App {
         // 切换到非网页文件后，按钮收起的动画过程中不响应点击。
         if l.browser.contains(x, y) && self.browser_page().is_some() {
             return Target::Browser;
-        }
-        // 关闭终端模块后，按钮收起的动画过程中不响应点击。
-        if l.terminal_button.contains(x, y) && self.terminal_enabled() {
-            return Target::TerminalButton;
         }
         if l.doc_actions.contains(x, y) {
             if let Some((_, button)) = self
@@ -458,6 +455,23 @@ impl App {
             .tree
             .overflow
             .is_some_and(|(rect, _)| (rect.y..rect.bottom()).contains(&y))
+    }
+
+    /// 返回右侧边栏（停靠或浮动 peek sheet）内部的命中目标；空白处阻断编辑区命中。
+    fn right_sidebar_target_at(&self, x: f32, y: f32, peek: bool) -> Target {
+        if let Some((bar, grab)) = self
+            .scrollbar_at(x, y)
+            .filter(|(b, _)| *b == Scrollbar::RightSidebar)
+        {
+            return Target::Scrollbar(bar, grab);
+        }
+        if let Some(&hit) = self.hits.right_sidebar.at(x, y) {
+            return Target::RightSidebar(hit);
+        }
+        if !peek && y < TOP_BAR_END && !self.panels.right_sidebar.peek {
+            return Target::TitleBar;
+        }
+        Target::Blocked
     }
 
     /// 返回浮动自动唤出侧栏（peek sheet）内部的命中目标；命中遮罩空白时拦截下层编辑区。
@@ -692,10 +706,13 @@ pub(super) enum Target {
     Prompt,
     Search,
     Splitter,
+    RightSplitter,
+    RightSidebar(crate::app::workspace::right_sidebar::RightSidebarHit),
     TreeTool(crate::layout::TreeTool),
     ProjectName,
     AppMenuButton,
     SidebarButton,
+    RightSidebarButton,
     WorkspaceHistory(crate::app::HistoryStep),
     Json(crate::app::preview::json::Target),
     Base(crate::app::preview::base::Target),
@@ -706,8 +723,6 @@ pub(super) enum Target {
     Preview(plinth_editor::PreviewMode),
     /// 标签栏右端「在浏览器中打开」。
     Browser,
-    /// 顶栏右端的终端面板开关按钮。
-    TerminalButton,
     /// 文档操作按钮（`⋯`）。
     DocAction(crate::app::workspace::doc_chrome::DocActionButton),
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
@@ -749,6 +764,7 @@ pub(super) enum Target {
     TreeDisclosure(usize),
     Placeholder(crate::app::PlaceholderAction),
     Diff(crate::app::DiffTarget),
+    Review(crate::app::review::Action),
     Start(crate::app::StartAction),
     Sticky(crate::app::editor::sticky::StickyRow),
     /// 折叠处，参数为行号（从 0 起）。

@@ -45,6 +45,14 @@ On Linux, downloaded and imported fonts and custom tags live in `$XDG_DATA_HOME/
 
 Recovery copies, discarded drafts and local history can contain note text. Workspace locks use the system runtime or temporary directory by default. Upgrading leaves old files in place. See the [test isolation guide](../.github/CONTRIBUTING.md#test-isolation) for directory overrides.
 
+### Workspace history
+
+When you open a local workspace, Plinth builds a baseline of eligible text files in the background. This lets you review edits from other apps, even for notes you haven't opened individually. The history folder can contain file names, previous text and unsaved drafts. It lives under the app's data directory, which on Linux defaults to `~/.local/share/plinth/history`.
+
+Adding an archive leaves pending changes open for review. Restoring a revision first keeps a local copy of the current draft. Opening history also imports older snapshots without removing them, so an older client can still read its own snapshots after a rollback. It cannot read newer archives.
+
+The history panel can read local Git revisions. It does not stage, commit or push files. Keep a separate backup if you need to recover from device loss.
+
 ## Reporting a problem
 
 Use [GitHub Issues](https://github.com/DEEIX-AI/plinth/issues/new/choose) for public feedback. Include the

@@ -27,7 +27,10 @@ impl App {
         self.config.ui_tab_bar_mode = None;
         self.config.status_bar = None;
         match preset {
-            LayoutPreset::Minimal => self.set_sidebar(false),
+            LayoutPreset::Minimal => {
+                self.set_sidebar(false);
+                self.set_right_sidebar(false);
+            }
             LayoutPreset::Document | LayoutPreset::Workbench => self.set_sidebar(true),
         }
         self.save_config();
@@ -162,6 +165,12 @@ impl App {
             ),
             MenuEntry::Item(MenuCommand::DesktopAction(Action::ToggleStatusBar), true),
         ]);
+        if self.terminal_enabled() {
+            items.push(MenuEntry::Item(
+                MenuCommand::DesktopAction(Action::ToggleTerminalPanel),
+                true,
+            ));
+        }
         if self.note_properties_available() {
             let mut prop_entries = self.property_menu(None);
             prop_entries.push(MenuEntry::Separator);

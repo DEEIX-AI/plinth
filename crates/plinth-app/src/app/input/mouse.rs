@@ -120,6 +120,7 @@ impl App {
         let was_divider = matches!(
             self.pointer.drag,
             Drag::Divider(DividerDrag::Splitter { .. })
+                | Drag::Divider(DividerDrag::RightSplitter { .. })
                 | Drag::Divider(DividerDrag::Terminal { .. })
                 | Drag::Divider(DividerDrag::Split { .. })
                 | Drag::Divider(DividerDrag::Pane { .. })
@@ -137,6 +138,14 @@ impl App {
             )
         {
             self.remember_panel_width();
+        }
+        if matches!(button, MouseButton::Left)
+            && matches!(
+                self.pointer.drag,
+                Drag::Divider(DividerDrag::RightSplitter { .. })
+            )
+        {
+            self.remember_right_panel_width();
         }
         let finish_table_drag =
             matches!(self.pointer.drag, Drag::Markdown(MarkdownDrag::TableHandle));

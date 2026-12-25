@@ -260,6 +260,21 @@ impl App {
         )
     }
 
+    /// 读取并按完整日期时间格式格式化活动文档的创建时间与编辑时间（供信息检查器显示）。
+    pub(crate) fn active_file_full_dates(
+        &mut self,
+        path: Option<&Path>,
+    ) -> (Option<String>, Option<String>) {
+        let (created_secs, modified_secs) = self.active_file_date_secs(path);
+        let now = now_unix_secs();
+        (
+            created_secs
+                .map(|s| format_status_timestamp(s, now, StatusBarDateFormat::FullDateTime)),
+            modified_secs
+                .map(|s| format_status_timestamp(s, now, StatusBarDateFormat::FullDateTime)),
+        )
+    }
+
     pub(crate) fn saved_notice_visible(&self, id: DocumentId) -> bool {
         self.status
             .saved_notice

@@ -453,6 +453,7 @@ impl App {
             || prev.table_widths_rev != cur.table_widths_rev
             || prev.folded_headings_rev != cur.folded_headings_rev
             || prev.decorations_rev != cur.decorations_rev
+            || prev.review != cur.review
             || prev.layout_flags_hash != cur.layout_flags_hash
             || prev.hscroll_hash != cur.hscroll_hash
             || prev.last_table != cur.last_table
@@ -479,6 +480,15 @@ impl App {
             0.0
         };
         let right_pad = crate::theme::SCROLLBAR_HIT + 4.0;
+        // Only margin buttons pinned to the bottom overlap the scrolled pixels.
+        // Docked buttons live in the review bar.
+        let (right_pad, floating_h) = match cur.review {
+            Some(review) => (
+                crate::theme::SCROLLBAR_HIT + 10.0,
+                if review.pinned { 88.0 } else { floating_h },
+            ),
+            None => (right_pad, floating_h),
+        };
         let split_x = (((cur.area.right() - right_pad) * cur.scale).floor() / cur.scale)
             .clamp(cur.area.x, cur.area.right());
         let scroll_w = (split_x - cur.area.x).max(0.0);
@@ -733,6 +743,8 @@ impl App {
             && self.panes.dividers.is_empty()
             && self.motion.fold_motion.is_none()
             && self.panels.sidebar.motion.is_none()
+            && !self.panels.right_sidebar.peek
+            && self.panels.right_sidebar.motion.is_none()
             && self.panels.tree.motion.is_none()
             && self.tabs.slides.is_empty()
             && self.tabs.closing.is_empty()
@@ -951,7 +963,11 @@ impl App {
 
         let md = &self.preview.markdown;
         let laid = md.session.layout.as_ref()?;
+        let review = self
+            .markdown_review_scroll(area, laid.origin_y(area.y, scroll_y), laid.key.base)
+            .ok()?;
         Some(MarkdownScrollSnapshot {
+            review,
             doc_id,
             revision,
             parse_serial: md.session.parse_serial,

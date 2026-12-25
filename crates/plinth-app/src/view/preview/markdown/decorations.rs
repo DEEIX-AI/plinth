@@ -453,6 +453,9 @@ pub(super) fn draw_decoration_widgets(
         }
     }
     for (widget, r) in laid.visible_widgets(left, origin_y, clip) {
+        if widget.layer == plinth_richtext::DecorationLayer::Review {
+            continue;
+        }
         let card = build_widget_card(widget, r, p, base, small);
         let laid_card = crate::ui::layout(frame, basis, (Some(r.w), Some(r.h)), card);
         let hits = laid_card.paint_at(frame, (r.x, r.y), r.intersect(clip));
@@ -476,7 +479,7 @@ fn build_widget_card<'a>(
     let (tone, tag) = match widget.layer {
         DecorationLayer::AiPreview | DecorationLayer::Attribution => (p.accent, "AI"),
         DecorationLayer::Diagnostic => (p.error, "提示"),
-        DecorationLayer::Annotation => (p.warning, "批注"),
+        DecorationLayer::Annotation | DecorationLayer::Review => (p.warning, "批注"),
         DecorationLayer::Search => (p.warning, "查找"),
         DecorationLayer::SpellCheck => (p.error, "拼写"),
     };

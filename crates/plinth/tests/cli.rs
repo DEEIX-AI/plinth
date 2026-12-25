@@ -27,14 +27,32 @@ fn run(dir: &Path, args: &[&str], success: bool) -> Output {
     out
 }
 
+// Keep the data directory outside the tree being moved, including on platforms
+// where the temporary directory has both a canonical and an aliased spelling.
+fn move_root(dir: &tempfile::TempDir) -> std::path::PathBuf {
+    let root = dir.path().join("notes");
+    fs::create_dir(&root).unwrap();
+    root
+}
+
+fn run_move(root: &Path, args: &[&str], success: bool) -> Output {
+    let out = isolated_cli(root.parent().unwrap())
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.success(), success, "{args:?} {out:?}");
+    out
+}
+
 #[test]
 fn move_rewrites_backlinks_and_outgoing_links_without_touching_metadata() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+    let root = &move_root(&dir);
     fs::write(root.join("Old.md"), "[ref](ref.md)\n").unwrap();
     let original = "[[Old#Section|Alias]] [text](Old.md) `[[Old]]`\r\n";
     fs::write(root.join("ref.md"), original).unwrap();
-    run(root, &["mv", "--dry-run", "Old.md", "archive/New.md"], true);
+    run_move(root, &["mv", "--dry-run", "Old.md", "archive/New.md"], true);
     assert!(!root.join("archive").exists());
     assert_eq!(fs::read_to_string(root.join("ref.md")).unwrap(), original);
     assert!(!root.join(".plinth").exists());
@@ -50,7 +68,7 @@ fn move_rewrites_backlinks_and_outgoing_links_without_touching_metadata() {
         fs::create_dir_all(metadata.join(path)).unwrap();
         fs::write(metadata.join(path).join("old.md"), original).unwrap();
     }
-    run(
+    run_move(
         root,
         &["--launcher", "mv", "Old.md", "archive/New.md"],
         true,
@@ -77,7 +95,7 @@ fn move_rewrites_backlinks_and_outgoing_links_without_touching_metadata() {
 #[test]
 fn move_refuses_overwrites_metadata_and_escapes() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+    let root = &move_root(&dir);
     fs::write(root.join("note.md"), "original").unwrap();
     fs::write(root.join("taken.md"), "keep").unwrap();
     for dst in [
@@ -86,12 +104,12 @@ fn move_refuses_overwrites_metadata_and_escapes() {
         "../escape.md",
         ".git/config",
     ] {
-        run(root, &["mv", "note.md", dst], false);
+        run_move(root, &["mv", "note.md", dst], false);
     }
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink("..", root.join("outside")).unwrap();
-        run(root, &["mv", "note.md", "outside/escaped.md"], false);
+        run_move(root, &["mv", "note.md", "outside/escaped.md"], false);
     }
     assert_eq!(
         fs::read_to_string(root.join("note.md")).unwrap(),
@@ -218,7 +236,7 @@ fn absolute_moves_reject_symlinks_even_under_an_aliased_root() {
     ] {
         let from = alias.join(src);
         let to = alias.join(dst);
-        run(
+        run_move(
             &root,
             &["mv", from.to_str().unwrap(), to.to_str().unwrap()],
             false,
@@ -232,7 +250,7 @@ fn absolute_moves_reject_symlinks_even_under_an_aliased_root() {
     assert!(!root.join("actual/new.md").exists());
     // A spelling of the root such as /tmp on macOS is harmless by itself.
     let source = alias.join("real.md");
-    run(
+    run_move(
         &root,
         &["mv", source.to_str().unwrap(), "actual/new.md"],
         true,
@@ -243,7 +261,7 @@ fn absolute_moves_reject_symlinks_even_under_an_aliased_root() {
 #[test]
 fn move_disambiguates_old_and_new_wiki_names() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+    let root = &move_root(&dir);
     for sub in ["A", "B", "C"] {
         fs::create_dir(root.join(sub)).unwrap();
     }
@@ -257,7 +275,7 @@ fn move_disambiguates_old_and_new_wiki_names() {
     .unwrap();
     fs::write(root.join("B/link.md"), "[[Old|B]] [[Old.md]]").unwrap();
     fs::write(root.join("root.md"), "[[Old]] [[A/Old]]").unwrap();
-    run(root, &["mv", "A/Old.md", "C/New.md"], true);
+    run_move(root, &["mv", "A/Old.md", "C/New.md"], true);
     // 普通链接就近绑定。嵌入的短名在移动前已有歧义，只有写明路径的那处跟随移动。
     assert_eq!(
         fs::read_to_string(root.join("A/link.md")).unwrap(),
@@ -276,7 +294,7 @@ fn move_disambiguates_old_and_new_wiki_names() {
 #[test]
 fn move_preserves_relative_and_short_wiki_targets_in_the_moved_note() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+    let root = &move_root(&dir);
     for sub in ["a", "b"] {
         fs::create_dir(root.join(sub)).unwrap();
         fs::write(root.join(sub).join("ref.md"), sub).unwrap();
@@ -286,7 +304,7 @@ fn move_preserves_relative_and_short_wiki_targets_in_the_moved_note() {
         "[[./ref#s|local]] ![[./ref.md]] [[ref]] [ref](ref.md) `[[./ref]]`",
     )
     .unwrap();
-    run(root, &["mv", "a/note.md", "b/note.md"], true);
+    run_move(root, &["mv", "a/note.md", "b/note.md"], true);
     assert_eq!(
         fs::read_to_string(root.join("b/note.md")).unwrap(),
         "[[../a/ref#s|local]] ![[../a/ref.md]] [[a/ref]] [ref](../a/ref.md) `[[./ref]]`"
@@ -296,11 +314,11 @@ fn move_preserves_relative_and_short_wiki_targets_in_the_moved_note() {
 #[test]
 fn move_uses_disk_spelling_on_case_insensitive_volumes() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+    let root = &move_root(&dir);
     fs::write(root.join("Old.md"), "[ref](ref.md)").unwrap();
     fs::write(root.join("ref.md"), "[[Old]] [text](Old.md)").unwrap();
     let insensitive = root.join("old.md").exists();
-    run(root, &["mv", "old.md", "sub/New.md"], insensitive);
+    run_move(root, &["mv", "old.md", "sub/New.md"], insensitive);
     if insensitive {
         assert_eq!(
             fs::read_to_string(root.join("ref.md")).unwrap(),
@@ -318,7 +336,7 @@ fn move_uses_disk_spelling_on_case_insensitive_volumes() {
 #[test]
 fn move_skips_git_ignored_notes_and_respects_negation() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+    let root = &move_root(&dir);
     fs::create_dir(root.join(".git")).unwrap();
     fs::create_dir(root.join("gen")).unwrap();
     fs::write(root.join(".gitignore"), "gen/*\n!gen/keep.md\n").unwrap();
@@ -326,14 +344,14 @@ fn move_skips_git_ignored_notes_and_respects_negation() {
     for name in ["gen/keep.md", "gen/out.md"] {
         fs::write(root.join(name), "[[Old]]").unwrap();
     }
-    let preview = run(root, &["mv", "--dry-run", "Old.md", "New.md"], true);
+    let preview = run_move(root, &["mv", "--dry-run", "Old.md", "New.md"], true);
     assert!(
         String::from_utf8(preview.stdout)
             .unwrap()
             .trim_end()
             .ends_with("\t1")
     );
-    run(root, &["mv", "Old.md", "New.md"], true);
+    run_move(root, &["mv", "Old.md", "New.md"], true);
     assert_eq!(
         fs::read_to_string(root.join("gen/out.md")).unwrap(),
         "[[Old]]"
@@ -381,20 +399,42 @@ fn cli_uses_the_selected_storage_root_and_honors_explicit_lock_dir() {
     assert!(!root.join("state/locks").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn move_refuses_to_create_history_under_an_alias_of_the_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = move_root(&dir);
+    let alias = dir.path().join("alias");
+    std::os::unix::fs::symlink(&root, &alias).unwrap();
+    fs::write(root.join("Old.md"), "note").unwrap();
+    fs::write(root.join("Ref.md"), "[[Old]]").unwrap();
+    let result = isolated_cli(dir.path())
+        .current_dir(&root)
+        .env("PLINTH_STATE_DIR", alias.join("private"))
+        .args(["mv", "Old.md", "New.md"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Ref.md"));
+    assert!(root.join("New.md").is_file());
+    assert!(!root.join("private/history").exists());
+    assert_eq!(fs::read_to_string(root.join("Ref.md")).unwrap(), "[[Old]]");
+}
+
 #[test]
 fn move_saves_the_original_through_the_link_scan_limit() {
     const MIB: usize = 1024 * 1024;
     for size in [2 * MIB, 2 * MIB + 1, 4 * MIB] {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+        let root = &move_root(&dir);
         fs::write(root.join("Old.md"), "note").unwrap();
         let original = format!("[[Old]]\n{}", "x".repeat(size - 8));
         fs::write(root.join("Ref.md"), &original).unwrap();
-        let history = root.join(".data/state/local-history");
-        run(root, &["mv", "--dry-run", "Old.md", "New.md"], true);
+        let history = dir.path().join(".data/state/history");
+        run_move(root, &["mv", "--dry-run", "Old.md", "New.md"], true);
         assert!(!history.exists());
-        run(root, &["mv", "Old.md", "New.md"], true);
-        let saved = fs::read_dir(history)
+        run_move(root, &["mv", "Old.md", "New.md"], true);
+        let saved = fs::read_dir(history.join("objects"))
             .unwrap()
             .flatten()
             .flat_map(|entry| fs::read_dir(entry.path()).unwrap().flatten())
@@ -411,17 +451,17 @@ fn move_saves_the_original_through_the_link_scan_limit() {
 #[test]
 fn move_reports_incomplete_scan_and_partial_rewrites_separately() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+    let root = &move_root(&dir);
     fs::write(root.join("Old.md"), "note").unwrap();
     fs::write(root.join("Ref.md"), "[[Old]]").unwrap();
     fs::write(root.join("Big.md"), "x".repeat((4 << 20) + 1)).unwrap();
-    let preview = run(root, &["mv", "--dry-run", "Old.md", "New.md"], true);
+    let preview = run_move(root, &["mv", "--dry-run", "Old.md", "New.md"], true);
     assert!(String::from_utf8_lossy(&preview.stderr).contains("Big.md"));
     assert!(root.join("Old.md").exists());
-    let state = root.join(".data/state");
+    let state = dir.path().join(".data/state");
     fs::create_dir_all(&state).unwrap();
-    fs::write(state.join("local-history"), "blocked").unwrap();
-    let result = run(root, &["mv", "Old.md", "New.md"], false);
+    fs::write(state.join("history"), "blocked").unwrap();
+    let result = run_move(root, &["mv", "Old.md", "New.md"], false);
     let error = String::from_utf8_lossy(&result.stderr);
     assert!(
         error.contains("Big.md") && error.contains("Ref.md"),
@@ -434,20 +474,29 @@ fn move_reports_incomplete_scan_and_partial_rewrites_separately() {
 #[test]
 fn move_skips_only_the_note_with_an_unwritable_history_bucket() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+    let root = &move_root(&dir);
     fs::write(root.join("Old.md"), "note").unwrap();
     fs::write(root.join("Blocked.md"), "[[Old]]").unwrap();
-    run(root, &["mv", "Old.md", "New.md"], true);
-    let bucket = fs::read_dir(root.join(".data/state/local-history"))
+    run_move(root, &["mv", "Old.md", "New.md"], true);
+    // Only the first file has a checkpoint. Damaging its index must not
+    // prevent a second file with identical contents from being protected.
+    let history = dir.path().join(".data/state/history");
+    let workspace = fs::read_dir(history.join("workspaces"))
         .unwrap()
         .next()
         .unwrap()
         .unwrap()
         .path();
-    fs::rename(&bucket, root.join("saved-history")).unwrap();
-    fs::write(&bucket, "not a directory").unwrap();
+    let index = fs::read_dir(workspace.join("checkpoints"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::rename(&index, dir.path().join("saved-index")).unwrap();
+    fs::create_dir(&index).unwrap();
     fs::write(root.join("Other.md"), "[[New]]").unwrap();
-    let result = run(root, &["mv", "New.md", "Old.md"], false);
+    let result = run_move(root, &["mv", "New.md", "Old.md"], false);
     assert!(String::from_utf8_lossy(&result.stderr).contains("Blocked.md"));
     assert_eq!(
         fs::read_to_string(root.join("Blocked.md")).unwrap(),

@@ -99,6 +99,41 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 };
                 (app.layout.sidebar_button, label.to_owned())
             }
+            Hover::Chrome(ChromeHover::RightSidebarButton) => {
+                let label = if app.right_sidebar_open() || app.panels.right_sidebar.peek {
+                    t!("workspace-tip-right-sidebar-hide")
+                } else {
+                    t!("workspace-tip-right-sidebar-show")
+                };
+                (app.layout.right_sidebar_button, label.to_owned())
+            }
+            Hover::Sidebar(SidebarHover::RightSidebar(hit)) => {
+                let Some(rect) = app.hits.right_sidebar.rect_of(&hit) else {
+                    return;
+                };
+                let label = match hit {
+                    crate::app::workspace::right_sidebar::RightSidebarHit::Tab(panel) => {
+                        panel.label().to_owned()
+                    }
+                    crate::app::workspace::right_sidebar::RightSidebarHit::CopyPath => {
+                        t!("cmd-copy-path").to_owned()
+                    }
+                    crate::app::workspace::right_sidebar::RightSidebarHit::RevealFile => {
+                        t!("common-reveal-in-finder").to_owned()
+                    }
+                    crate::app::workspace::right_sidebar::RightSidebarHit::History(action) => {
+                        let Some((_r, text)) = super::inspector::tooltip(app, action) else {
+                            return;
+                        };
+                        text
+                    }
+                    crate::app::workspace::right_sidebar::RightSidebarHit::OutlineRow(_)
+                    | crate::app::workspace::right_sidebar::RightSidebarHit::OutlineToggle(_) => {
+                        return;
+                    }
+                };
+                (rect, label)
+            }
             Hover::Chrome(ChromeHover::WorkspaceHistory(step)) => (
                 app.hits
                     .top_bar
@@ -112,14 +147,6 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
             ),
             Hover::Chrome(ChromeHover::Browser) => {
                 (app.layout.browser, t!("preview-browser-open").to_owned())
-            }
-            Hover::Chrome(ChromeHover::TerminalButton) => {
-                let label = if app.terminal.open {
-                    t!("workspace-tip-terminal-hide")
-                } else {
-                    t!("workspace-tip-terminal-show")
-                };
-                (app.layout.terminal_button, label.to_owned())
             }
             Hover::Chrome(ChromeHover::Preview(mode)) => {
                 use plinth_editor::PreviewMode::*;
@@ -592,6 +619,11 @@ fn status_tooltip(app: &App, item: crate::app::StatusItem) -> Option<(Rect, Stri
         StatusItem::FocusMode => t!("workspace-status-focus-tip").to_owned(),
         StatusItem::TypewriterMode => t!("workspace-status-typewriter-tip").to_owned(),
         StatusItem::TextDirection => t!("workspace-status-text-direction-tip").to_owned(),
+        StatusItem::Terminal => match app.terminal_unseen_state() {
+            Some(true) => t!("workspace-status-terminal-failed-tip").to_owned(),
+            Some(false) => t!("workspace-status-terminal-finished-tip").to_owned(),
+            None => t!("workspace-tip-terminal-show").to_owned(),
+        },
         _ => return None,
     };
     Some((rect, text))
@@ -618,6 +650,7 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label.to_owned()))
         }
+        Hover::Preview(PreviewHover::Review(action)) => super::review::tooltip(app, action),
         Hover::Preview(PreviewHover::Diff(target)) => {
             let rect = app.hits.diff.rect_of(&target)?;
             let label = match target {

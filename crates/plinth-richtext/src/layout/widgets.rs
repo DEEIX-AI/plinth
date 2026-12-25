@@ -151,6 +151,46 @@ impl<'a> WidgetBuckets<'a> {
     }
 }
 
+/// Move review cards within a top-level list into the list's own flow.
+/// Other widget layers and cards for the first row stay before the block.
+pub(super) fn list_gaps(
+    widgets: &mut [LaidWidget],
+    block: &plinth_markdown::Block,
+    start: usize,
+    top: &mut f32,
+) -> Vec<(usize, f32)> {
+    let plinth_markdown::Block::List(_, items) = block else {
+        return Vec::new();
+    };
+    if widgets.is_empty() || items.len() < 2 || items.iter().any(|item| item.meta.is_none()) {
+        return Vec::new();
+    }
+    let index = |w: &LaidWidget| {
+        if w.layer != DecorationLayer::Review {
+            return 0;
+        }
+        let offset = w.source.saturating_sub(start);
+        items
+            .partition_point(|item| item.meta.as_ref().is_some_and(|m| m.range.end <= offset))
+            .min(items.len() - 1)
+    };
+    let mut y = widgets[0].rect.y;
+    widgets.sort_by_key(index);
+    let mut gaps = Vec::new();
+    for w in widgets {
+        let item = index(w);
+        let height = w.rect.h + WIDGET_GAP;
+        if item == 0 {
+            w.rect.y = y;
+            y += height;
+        } else {
+            gaps.push((item, height));
+        }
+    }
+    *top = y;
+    gaps
+}
+
 /// 有序正文只需检查起点不晚于 source 的最后一块，再查重排到文末的脚注。
 fn block_index_for_source(ranges: &[Range<usize>], source: usize, ordered: usize) -> usize {
     let prev = ranges[..ordered]

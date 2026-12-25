@@ -118,6 +118,10 @@ pub struct Out {
     pub scrolls: Vec<Scroller>,
     /// 按块内源码起点排序的可写行。
     pub(crate) blank_slots: Vec<BlockGap>,
+    /// Extra space before top-level list items, sorted by item index.
+    pub(crate) list_gaps: Vec<(usize, f32)>,
+    /// Resolved tops of those slots in the same order.
+    pub(crate) list_tops: Vec<f32>,
     /// 显示原文的块中渲染结果的第一项和上边缘（相对块的左上角）。
     pub preview: Option<(u32, f32)>,
     /// 块级悬停源码按钮与顶部源码抽屉目标（坐标相对顶层块左上角）。
@@ -136,6 +140,8 @@ impl Default for Out {
             anchors: Vec::new(),
             scrolls: Vec::new(),
             blank_slots: Vec::new(),
+            list_gaps: Vec::new(),
+            list_tops: Vec::new(),
             preview: None,
             source_targets: Vec::new(),
             patch: None,
@@ -260,7 +266,23 @@ impl Cx<'_, '_> {
         options: BlockLayoutOptions,
         blank_slots: Vec<BlockGap>,
     ) -> LaidBlock {
+        self.layout_block_with_list_gaps(block, width, env, raw, options, (blank_slots, Vec::new()))
+    }
+
+    /// Lay out a block with writable blank slots and additional space before
+    /// specific list items. Each list gap pair is a zero-based item index and
+    /// a height, in item order.
+    pub fn layout_block_with_list_gaps(
+        &mut self,
+        block: &Block,
+        width: f32,
+        env: Env,
+        raw: Option<&Raw>,
+        options: BlockLayoutOptions,
+        (blank_slots, list_gaps): (Vec<BlockGap>, Vec<(usize, f32)>),
+    ) -> LaidBlock {
         let mut out = Out {
+            list_gaps,
             options,
             blank_slots,
             ..Out::default()
@@ -288,6 +310,7 @@ impl Cx<'_, '_> {
             raw.parsed_end = raw.block.len();
             raw.kind = raw.guess();
             out = Out {
+                list_gaps: out.list_gaps,
                 options,
                 ..Out::default()
             };

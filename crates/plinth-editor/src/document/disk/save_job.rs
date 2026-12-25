@@ -116,7 +116,47 @@ struct Written {
     metadata: Metadata,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn large_hashes(file: &Path, text: &LargeText, encoding: Encoding) -> Option<(String, String)> {
+    use sha2::{Digest, Sha256};
+
+    if !matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) || plinth_backend::is_remote(file) {
+        return None;
+    }
+    let limit = plinth_config::MAX_HISTORY_BLOB_BYTES as u64;
+    let bom = encoding == Encoding::Utf8Bom;
+    if text.byte_len(0, text.end_pos()) + if bom { 3 } else { 0 } > limit {
+        return None;
+    }
+    // Hash the same immutable piece table as the writer. Never infer authorship
+    // from whatever happens to be at the destination after the rename.
+    let prior = FileRevision::read(file, limit).ok()?.hex();
+    let mut digest = Sha256::new();
+    if bom {
+        digest.update(UTF8_BOM);
+    }
+    text.write_to(&mut digest).ok()?;
+    Some((prior, format!("{:x}", digest.finalize())))
+}
+
 impl SaveJob {
+    /// Stream the prior and intended SHA-256 fingerprints on the save worker.
+    pub fn large_review_hashes(&self) -> Option<(String, String)> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            match &self.text {
+                Snapshot::Large(text) => {
+                    large_hashes(&self.origin.path, text, self.origin.encoding)
+                }
+                Snapshot::Remote(..) => None,
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
+    }
+
     /// 写出并改名替换原文件（在后台线程上调用）。大文件随后打开写好的文件并建好行索引，耗时
     /// 和文件大小成正比。
     pub fn run(self) -> Saved {
@@ -179,7 +219,29 @@ impl SaveJob {
     }
 }
 
+impl Saved {
+    /// Whether the worker successfully published its immutable snapshot.
+    pub fn published(&self) -> bool {
+        self.result.is_ok()
+    }
+}
+
 impl Document {
+    /// Synchronous counterpart of [`SaveJob::large_review_hashes`].
+    pub fn large_review_hashes(&self) -> Option<(String, String)> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            match &self.text {
+                Content::Large(text) => large_hashes(self.path.as_deref()?, text, self.encoding),
+                Content::Rope(_) => None,
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
+    }
+
     /// 发起后台保存；本机普通文档返回 `None`。远端保存需要读取目标元数据。
     ///
     /// 返回的 [`SaveJob`] 在后台线程上调用 `SaveJob::run`，写完交给 [`Document::finish_save`]；

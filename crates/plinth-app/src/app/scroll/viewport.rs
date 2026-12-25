@@ -4,7 +4,7 @@ use crate::ui::ScrollViewport;
 use plinth_editor::Document;
 
 impl App {
-    pub(in crate::app) fn scroll_viewport(
+    pub(crate) fn scroll_viewport(
         &self,
         target: ScrollTarget,
         clip: Rect,

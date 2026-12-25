@@ -111,7 +111,16 @@ impl App {
         };
         let (w, h) = renderer.logical_size();
         let prev_w = self.layout.window.w;
+        self.sync_right_sidebar_for_width(prev_w, w);
         self.sync_sidebar_for_width(prev_w, w);
+        if self.panels.right_sidebar.peek
+            && (self.panels.right_sidebar.visible
+                || self.settings.open
+                || self.overlays.picker.open
+                || self.is_start_home())
+        {
+            self.panels.right_sidebar.peek = false;
+        }
         if self.panels.sidebar.peek
             && (self.panels.sidebar.visible
                 || self.settings.open
@@ -151,11 +160,15 @@ impl App {
             0.0
         };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
+        let (right_panel, right_shown) =
+            (self.panels.right_sidebar.width, self.right_sidebar_shown());
         self.layout = Layout::compute(crate::layout::LayoutInputs {
             width: w,
             height: h,
             panel_width: panel,
             shown,
+            right_panel_width: right_panel,
+            right_shown,
             search_rows: rows,
             picker_list_height,
             gutter_width: self.gutter_width(),
@@ -189,7 +202,7 @@ impl App {
             };
             l.tabs.w = (right - l.tabs.x).max(0.0);
         }
-        self.place_writing_card(shown);
+        self.place_writing_card(shown, right_shown);
         // 差异标签：查找条放在差异的标题栏下面，不盖住标题栏右端的按钮。
         if self.layout.search.h > 0.0 && self.editor.active().is_some_and(|d| d.diff.is_some()) {
             self.layout.search.y += crate::app::diff::DIFF_HEADER;
@@ -197,9 +210,9 @@ impl App {
 
         self.place_terminal();
         self.place_window_controls();
-        self.place_terminal_button();
+        self.place_right_sidebar_button();
         self.place_panes();
-        self.place_editor_parts();
+        self.place_editor_parts(true);
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();
         self.place_property_picker();
@@ -258,7 +271,38 @@ impl App {
                 self.layout.tree.x = 0.0;
             }
         }
+        if !self.panels.right_sidebar.visible
+            && self.panels.right_sidebar.peek
+            && self.panels.right_sidebar.motion.is_none()
+        {
+            if self.writing_workspace() {
+                let sheet_top = self.layout.top_bar.bottom().max(TOP_BAR_END) + 4.0;
+                let sheet_bottom = (h - 12.0).max(sheet_top + 120.0).min(h - 4.0);
+                let sheet_w = right_panel
+                    .clamp(MIN_RIGHT_PANEL_WIDTH, MAX_RIGHT_PANEL_WIDTH)
+                    .round()
+                    .min((w - CARD_MARGIN * 2.0).max(0.0));
+                let sheet_x = (w - CARD_MARGIN - sheet_w).max(CARD_MARGIN);
+                let sheet_h = (sheet_bottom - sheet_top).max(0.0);
+                self.layout.right_sidebar = Rect::new(sheet_x, sheet_top, sheet_w, sheet_h);
+                self.layout.right_sidebar_header = Rect::new(sheet_x, sheet_top, sheet_w, TOP_BAR);
+                self.layout.right_sidebar_body = Rect::new(
+                    sheet_x,
+                    self.layout.right_sidebar_header.bottom(),
+                    sheet_w,
+                    (self.layout.right_sidebar.bottom()
+                        - self.layout.right_sidebar_header.bottom())
+                    .max(0.0),
+                );
+            } else {
+                let sheet_w = self.layout.right_sidebar.w.min(w);
+                self.layout.right_sidebar.x = w - sheet_w;
+                self.layout.right_sidebar_header.x = self.layout.right_sidebar.x;
+                self.layout.right_sidebar_body.x = self.layout.right_sidebar.x;
+            }
+        }
 
+        self.place_history_panel();
         self.place_notebook_search((w, h));
         self.place_notebook_sidebar();
         self.clamp_flat_scroll();
@@ -276,8 +320,11 @@ impl App {
 
     /// 在编辑区里放置随当前标签变化的部分：二级导航条（`view_header`）、右上角文档操作、分栏预览、
     /// 合并的两侧、缩略图。
-    pub(in crate::app) fn place_editor_parts(&mut self) {
+    pub(in crate::app) fn place_editor_parts(&mut self, front: bool) {
         self.place_view_header();
+        if front {
+            self.place_review_bar();
+        }
         self.place_outline();
         self.place_preview_button();
         self.place_browser_button();
@@ -285,9 +332,9 @@ impl App {
         self.place_minimap();
     }
 
-    /// 写作工作区（非分屏）把编辑区收成浮起的圆角卡片：右、下留出窗口底色，连体标签排在卡片上方，
-    /// 胶囊标签与单文档面包屑嵌在卡片第一行；侧栏收起时随侧栏平滑贴满窗口。
-    fn place_writing_card(&mut self, shown: f32) {
+    /// 写作工作区（非分屏）把编辑区收成浮起的圆角卡片：左右任一侧栏展开时保持圆角浮起，
+    /// 连体标签排在卡片上方，胶囊标签与单文档面包屑嵌在卡片第一行；两侧都收起时平滑贴满窗口。
+    fn place_writing_card(&mut self, left_shown: f32, right_shown: f32) {
         self.layout.card = Rect::default();
         self.layout.card_radius = 0.0;
         if !self.writing_workspace() || self.editor.panes.is_split() {
@@ -299,18 +346,25 @@ impl App {
         let outer_chrome = outer_tabs || self.window.controls;
         let search_dialog = self.product_search_dialog();
         let l = &mut self.layout;
-        let s = shown.clamp(0.0, 1.0);
+        let ls = left_shown.clamp(0.0, 1.0);
+        let rs = right_shown.clamp(0.0, 1.0);
+        let shell = ls.max(rs);
         let surface = match self.config.ui_editor_surface.unwrap_or_default() {
-            plinth_config::SurfaceStyle::Theme => WritingSurface::at(&self.theme.active.layout, s),
+            plinth_config::SurfaceStyle::Theme => {
+                WritingSurface::at(&self.theme.active.layout, shell)
+            }
             plinth_config::SurfaceStyle::Flat => WritingSurface::at(&self.theme.active.layout, 0.0),
-            plinth_config::SurfaceStyle::Card => WritingSurface::at(&Default::default(), s),
+            plinth_config::SurfaceStyle::Card => WritingSurface::at(&Default::default(), shell),
         };
         let inset = surface.inset;
-        let mut x = l.top_bar.x + surface.gap;
+        let left_pad = (inset * (1.0 - ls) + surface.gap * ls).round();
+        let right_pad = (inset * (1.0 - rs) + surface.gap * rs).round();
+        let mut x = l.top_bar.x + left_pad;
         if outer_chrome {
             x = x.max(inset);
         }
-        let w = l.window.right() - inset - x;
+        let card_right = l.top_bar.right() - right_pad;
+        let w = card_right - x;
         let card_bottom = l.window.bottom() - inset;
         let editor_bottom = card_bottom - l.status.h.max(0.0);
         let top_end = if outer_tabs {
@@ -328,7 +382,7 @@ impl App {
             (top_end, Rect::new(x, 0.0, w, top_end))
         } else {
             let bar_h = if tabbed {
-                (TOP_BAR - 2.0 * s).round()
+                (TOP_BAR - 2.0 * shell).round()
             } else {
                 TOP_BAR
             };
@@ -452,13 +506,14 @@ impl App {
             }
             return;
         }
-        let right = if l.terminal_button.w > 0.0 && l.terminal_button.x < l.top_bar.right() {
-            l.terminal_button.x - BUTTON_GAP
-        } else if l.controls.w > 0.0 && l.controls.x < l.top_bar.right() {
-            l.controls.x - 12.0
-        } else {
-            l.top_bar.right() - 8.0
-        };
+        let right =
+            if l.right_sidebar_button.w > 0.0 && l.right_sidebar_button.x < l.top_bar.right() {
+                l.right_sidebar_button.x - BUTTON_GAP
+            } else if l.controls.w > 0.0 && l.controls.x < l.top_bar.right() {
+                l.controls.x - 12.0
+            } else {
+                l.top_bar.right() - 8.0
+            };
         if right - l.tabs.x >= actions_w + BUTTON {
             let x = right - actions_w;
             let y = l.top_bar.y + (l.top_bar.h - DOC_ACTIONS_H) / 2.0;
@@ -469,24 +524,58 @@ impl App {
         }
     }
 
-    /// 终端模块启用时，在顶栏右端留出终端面板开关按钮，标签栏让出这一块。
-    fn place_terminal_button(&mut self) {
-        let enabled = self.terminal_enabled();
-        let share =
-            self.motion.module_fx.terminal.share(enabled) * self.terminal_button_hover_share();
+    /// 在顶栏右上角放置右侧边栏开关按钮，并在侧栏展开/收起时在卡片顶栏与外层顶栏间平滑插值。
+    fn place_right_sidebar_button(&mut self) {
+        let show = self.right_sidebar_button_shown();
+        let writing = self.writing_workspace();
+        let tabbed = self.tab_strip_shown();
+        let right_shown = self.right_sidebar_shown().clamp(0.0, 1.0);
         let l = &mut self.layout;
-        l.terminal_button = Rect::default();
-        if share <= 0.0 || l.tabs.w < BUTTON * 2.0 {
+        l.right_sidebar_button = Rect::default();
+        if !show || l.window.w < BUTTON * 3.0 {
             return;
         }
-        let (tabs, w) = (l.tabs, BUTTON * share);
-        l.terminal_button = Rect::new(
-            tabs.right() - w,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
-            w,
-            BUTTON,
-        );
-        l.tabs.w = (l.tabs.w - (BUTTON + TAB_GAP) * share).max(0.0);
+        let ctrl_gap = if writing { 12.0 } else { TAB_GAP };
+        let in_card = l.card.w > 0.0 && l.top_bar.y >= l.card.y;
+        let closed_y = if l.controls.w > 0.0 {
+            l.controls.y
+        } else if l.top_bar.h > 0.0 {
+            l.top_bar.y + (l.top_bar.h - BUTTON) / 2.0
+        } else {
+            ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0
+        };
+        let closed_right = if l.controls.w > 0.0 {
+            l.controls.x - ctrl_gap
+        } else if in_card {
+            let inset = if tabbed { 6.0 } else { 8.0 };
+            l.top_bar.right() - inset
+        } else if l.top_bar.w > 0.0 && l.top_bar.right() < l.window.right() - 0.5 {
+            l.top_bar.right()
+        } else if l.top_bar.w > 0.0 {
+            l.top_bar.right() - 8.0
+        } else {
+            l.window.right() - 8.0
+        };
+        let closed_x = closed_right - BUTTON;
+
+        let open_y = if l.controls.w > 0.0 {
+            l.controls.y
+        } else {
+            ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0
+        };
+        let open_right = if l.controls.w > 0.0 {
+            l.controls.x - ctrl_gap
+        } else {
+            l.window.right() - 10.0
+        };
+        let open_x = open_right - BUTTON;
+
+        let x = (closed_x + (open_x - closed_x) * right_shown).round();
+        let y = (closed_y + (open_y - closed_y) * right_shown).round();
+        l.right_sidebar_button = Rect::new(x, y, BUTTON, BUTTON);
+        if x < l.top_bar.right() && l.tabs.right() > x - TAB_GAP {
+            l.tabs.w = (x - TAB_GAP - l.tabs.x).max(0.0);
+        }
     }
 
     /// 当前文件能切换预览时，在标签栏右端留出「源代码 / 分栏 / 预览」三个按钮，标签栏

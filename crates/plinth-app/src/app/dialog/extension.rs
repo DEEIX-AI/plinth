@@ -1,4 +1,4 @@
-use super::{App, FormDialog, FormPlan, QuestionView};
+use super::{App, FormDialog, FormPlan, QuestionInput, QuestionView};
 use crate::app::CatalogView;
 use crate::layout::DialogLayout;
 use plinth_i18n::t;
@@ -8,16 +8,43 @@ use plinth_render::Rect;
 /// Desktop-only form dialog variants gated behind `not(target_arch = "wasm32")`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DesktopForm {
+    Archive(std::path::PathBuf),
+    HistorySearch,
     Extension(Box<ExtensionPreview>),
 }
 
 impl DesktopForm {
     pub(super) fn view(&self) -> QuestionView {
-        let DesktopForm::Extension(preview) = self;
-        QuestionView {
-            title: preview.release.name.clone(),
-            values: vec![],
-            inputs: vec![],
+        match self {
+            DesktopForm::Archive(_) | DesktopForm::HistorySearch => {
+                let archive = matches!(self, DesktopForm::Archive(_));
+                QuestionView {
+                    title: if archive {
+                        t!("history-add")
+                    } else {
+                        t!("history-search")
+                    }
+                    .to_owned(),
+                    values: vec![],
+                    inputs: vec![QuestionInput {
+                        label: if archive {
+                            t!("history-note")
+                        } else {
+                            t!("history-query")
+                        },
+                        placeholder: if archive {
+                            t!("history-placeholder")
+                        } else {
+                            t!("history-search-placeholder")
+                        },
+                    }],
+                }
+            }
+            DesktopForm::Extension(preview) => QuestionView {
+                title: preview.release.name.clone(),
+                values: vec![],
+                inputs: vec![],
+            },
         }
     }
 
@@ -26,7 +53,9 @@ impl DesktopForm {
         window: Rect,
         measure: impl FnMut(&str) -> f32,
     ) -> Option<DialogLayout> {
-        let DesktopForm::Extension(preview) = self;
+        let DesktopForm::Extension(preview) = self else {
+            return None;
+        };
         Some(DialogLayout::reading(
             window,
             &preview.description,
@@ -36,14 +65,23 @@ impl DesktopForm {
     }
 
     pub(super) fn plan(&self, app: &App, _dialog: &FormDialog) -> FormPlan {
-        let DesktopForm::Extension(preview) = self;
-        FormPlan {
-            confirm: if preview.installed.is_some() {
-                t!("plugin-update")
-            } else {
-                t!("plugin-install")
+        match self {
+            DesktopForm::Archive(_) | DesktopForm::HistorySearch => FormPlan {
+                confirm: if matches!(self, DesktopForm::Archive(_)) {
+                    t!("history-add")
+                } else {
+                    t!("history-search")
+                },
+                enabled: true,
             },
-            enabled: preview.download_index(app).is_some(),
+            DesktopForm::Extension(preview) => FormPlan {
+                confirm: if preview.installed.is_some() {
+                    t!("plugin-update")
+                } else {
+                    t!("plugin-install")
+                },
+                enabled: preview.download_index(app).is_some(),
+            },
         }
     }
 }
@@ -51,11 +89,22 @@ impl DesktopForm {
 impl App {
     pub(super) fn close_desktop_form(&mut self, _form: DesktopForm) {}
 
-    pub(super) fn submit_desktop_form(&mut self, form: DesktopForm, _dialog_text: String) {
-        let DesktopForm::Extension(preview) = form;
-        if let Some(index) = preview.download_index(self) {
-            self.close_form_dialog();
-            self.manage_plugin(crate::layout::PluginAction::Download(index));
+    pub(super) fn submit_desktop_form(&mut self, form: DesktopForm, dialog_text: String) {
+        match form {
+            DesktopForm::Archive(root) => {
+                self.close_form_dialog();
+                self.add_archive(&root, dialog_text);
+            }
+            DesktopForm::HistorySearch => {
+                self.close_form_dialog();
+                self.search_history(dialog_text);
+            }
+            DesktopForm::Extension(preview) => {
+                if let Some(index) = preview.download_index(self) {
+                    self.close_form_dialog();
+                    self.manage_plugin(crate::layout::PluginAction::Download(index));
+                }
+            }
         }
     }
 }

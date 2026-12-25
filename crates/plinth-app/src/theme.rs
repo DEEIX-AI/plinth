@@ -491,6 +491,14 @@ pub const DEFAULT_WRITING_PANEL_WIDTH: f32 = 230.0;
 pub const MIN_PANEL_WIDTH: f32 = 180.0;
 /// 窗口宽度窄于该阈值时自动收起停靠侧栏，并在写作工作区中将侧栏按钮切换为浮动圆角 Sheet 模式。
 pub const SIDEBAR_AUTO_HIDE_WIDTH: f32 = 720.0;
+/// 右侧边栏拖拽和恢复已保存宽度时的下限。
+pub const MIN_RIGHT_PANEL_WIDTH: f32 = 220.0;
+/// 右侧边栏的默认宽度。
+pub const DEFAULT_RIGHT_PANEL_WIDTH: f32 = 264.0;
+/// 右侧边栏宽度上限（为后续 Agent 对话等宽面板预留空间）。
+pub const MAX_RIGHT_PANEL_WIDTH: f32 = 560.0;
+/// 窗口宽度窄于该阈值时优先自动收起右侧停靠边栏，并在写作工作区中转为浮动圆角 Sheet 模式。
+pub const RIGHT_SIDEBAR_AUTO_HIDE_WIDTH: f32 = 960.0;
 /// 专注模式中光标所在段落以外的内容的不透明度：文字仍能看清，又明显淡于正在写的段落。
 pub const FOCUS_DIM: f32 = 0.35;
 /// 文件树一行的高度。

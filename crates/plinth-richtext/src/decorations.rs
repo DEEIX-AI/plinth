@@ -19,6 +19,8 @@ pub struct DecorationId(pub u64);
 /// 装饰所属语义层，支持按层整体刷新或清空。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DecorationLayer {
+    /// External changes and non-editable previews of the previous text.
+    Review,
     /// 查找匹配与当前匹配高亮。
     Search,
     /// 断链或语法校验提示。

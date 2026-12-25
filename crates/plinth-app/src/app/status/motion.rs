@@ -74,6 +74,8 @@ pub enum StatusKey {
     Indent,
     /// 语言。
     Language,
+    /// 终端未读输出提示。
+    Terminal,
     /// 新版本提示。
     Update,
 }

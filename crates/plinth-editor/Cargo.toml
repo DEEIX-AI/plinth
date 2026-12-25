@@ -38,6 +38,7 @@ notify.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+plinth-config = { workspace = true, features = ["test-support"] }
 plinth-backend = { workspace = true, features = ["test-support"] }
 
 [lints]

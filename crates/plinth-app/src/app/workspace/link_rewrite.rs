@@ -245,9 +245,12 @@ impl App {
 
         let mut first_error = None;
         if !closed_edits.is_empty() {
-            let history_root = self.local_history_root();
+            let history = super::note_io::BatchHistory::open(
+                Some(&plan.root),
+                self.history.local_history_root.as_deref(),
+            );
             for edit in closed_edits {
-                match edit.write_if_unchanged(history_root.as_deref(), |_| Ok(())) {
+                match edit.write_if_unchanged(&history, |_| Ok(())) {
                     Ok(()) => {
                         updated_files += 1;
                         updated_links += edit.replacements;
@@ -291,11 +294,11 @@ impl App {
 impl LinkRewriteFile {
     pub(crate) fn write_if_unchanged(
         &self,
-        history_root: Option<&Path>,
+        history: &super::note_io::BatchHistory,
         check_path: impl Fn(&Path) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
         self.original
-            .write_if_unchanged(&self.path, &self.next_text, history_root, check_path)
+            .write_if_unchanged(&self.path, &self.next_text, history, check_path)
     }
 }
 
@@ -378,6 +381,41 @@ mod tests {
     }
 
     #[test]
+    fn closed_link_rewrites_keep_external_edits_pending_and_preserve_bom() {
+        let parent =
+            std::env::temp_dir().join(format!("plinth-review-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&parent);
+        let root = parent.join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = plinth_config::files::canonicalize(&root).unwrap();
+        let history = parent.join("history");
+        let old = root.join("Old.md");
+        let new = root.join("New.md");
+        let note = root.join("Ref.md");
+        std::fs::write(&new, "target\n").unwrap();
+        std::fs::write(&note, "\u{feff}See [[Old]]\n\nOriginal\n").unwrap();
+        let store = plinth_config::review::ReviewStore::open_at(&history, &root).unwrap();
+        store.reconcile(None).unwrap();
+        std::fs::write(&note, "\u{feff}See [[Old]]\n\nExternal\n").unwrap();
+        let mut app = crate::app::snapshot::blank_app(false);
+        app.history.local_history_root = Some(history);
+        app.open_path(&root);
+        app.config.auto_update_links_on_rename = Some(plinth_config::LinkUpdatePolicy::Always);
+        app.relocate_workspace_references(&old, &new);
+        let pending = store.reconcile(None).unwrap().changes;
+        assert_eq!(pending.len(), 1);
+        assert_eq!(
+            store.text(pending[0].before.as_ref().unwrap()).unwrap(),
+            "\u{feff}See [[New]]\n\nOriginal\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&note).unwrap(),
+            "\u{feff}See [[New]]\n\nExternal\n"
+        );
+        let _ = std::fs::remove_dir_all(parent);
+    }
+
+    #[test]
     fn relocate_respects_auto_update_links_policy() {
         let dir = std::env::temp_dir().join(format!("plinth-link-policy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -445,9 +483,11 @@ mod tests {
         assert_eq!(std::fs::read(&utf16_note).unwrap(), utf16_bytes);
         drop(held);
 
-        // 单篇历史目录不可用时保留其原始编码字节，其他可恢复的笔记仍能更新。
-        let blocked = plinth_config::local_history::snapshot_dir(&history, &gbk_note);
-        std::fs::create_dir_all(&history).unwrap();
+        // 只破坏 GBK 原文对应的历史对象。其原始字节必须保留，其他可恢复的笔记仍能更新。
+        let hash = plinth_config::sha256_hex(gbk_before.as_bytes());
+        let bucket = history.join("objects").join(&hash[..2]);
+        std::fs::create_dir_all(&bucket).unwrap();
+        let blocked = bucket.join(&hash[2..]);
         std::fs::write(&blocked, "blocked").unwrap();
         app.notice.text = None;
         app.relocate_workspace_references(&old_note, &new_note);
@@ -474,19 +514,12 @@ mod tests {
         assert_eq!(utf16_enc, plinth_editor::Encoding::Utf16Le);
         assert_eq!(utf16_after, "# 标题\nSee [[New]]\n");
 
-        let gbk_snaps = crate::app::workspace::local_history::list_snapshots(&history, &gbk_note);
-        assert_eq!(gbk_snaps.len(), 1);
-        assert_eq!(
-            crate::app::workspace::local_history::read_snapshot(&gbk_snaps[0]).as_deref(),
-            Some(gbk_before)
-        );
-        let utf16_snaps =
-            crate::app::workspace::local_history::list_snapshots(&history, &utf16_note);
-        assert_eq!(utf16_snaps.len(), 1);
-        assert_eq!(
-            crate::app::workspace::local_history::read_snapshot(&utf16_snaps[0]).as_deref(),
-            Some(utf16_before)
-        );
+        let store = plinth_config::review::ReviewStore::open_at(&history, &dir).unwrap();
+        for (file, before) in [(&gbk_note, gbk_before), (&utf16_note, utf16_before)] {
+            let versions = store.revisions(file).unwrap();
+            assert_eq!(versions.len(), 1);
+            assert_eq!(store.text(&versions[0].hash).unwrap(), before);
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }

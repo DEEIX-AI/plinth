@@ -369,7 +369,11 @@ impl App {
                 true
             }
             MenuCommand::StatusOpenHistory => {
-                self.open_local_history();
+                if !self.history.inspector.panel.open {
+                    self.press_history(crate::app::inspector::Action::Toggle);
+                } else {
+                    self.press_history(crate::app::inspector::Action::Refresh);
+                }
                 true
             }
             #[cfg(not(target_arch = "wasm32"))]

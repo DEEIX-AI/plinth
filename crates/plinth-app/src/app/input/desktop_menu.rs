@@ -160,6 +160,9 @@ impl App {
             ThemeLight => self.theme.choice == ThemeChoice::Light,
             ThemeDark => self.theme.choice == ThemeChoice::Dark,
             ToggleSidebar => self.panels.sidebar.visible,
+            ToggleRightSidebar => {
+                self.panels.right_sidebar.visible || self.panels.right_sidebar.peek
+            }
             ToggleHiddenFiles => self.switch_on(crate::layout::Setting::ShowHiddenFiles),
             ShowOutline => self.panels.outline.pinned && self.outline_view_available(),
             ToggleStatusBar => self.status_bar_shown(),

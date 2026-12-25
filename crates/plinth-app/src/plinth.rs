@@ -1490,6 +1490,7 @@ impl Plinth {
             .map(State::load_from)
             .unwrap_or_default();
         app.restore_panel_width();
+        app.restore_right_sidebar_state();
         app.editor.diff_unified = app.config.diff_inline == Some(true);
         App::apply_preview_state(&mut app.editor, &app.state);
         app.store.state_path = template.state_path;

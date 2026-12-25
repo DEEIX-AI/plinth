@@ -1,4 +1,4 @@
-"""Exercise old -> candidate -> old with disposable drafts, history and settings."""
+"""Exercise old -> candidate -> old -> candidate with disposable drafts, history and settings."""
 import argparse
 import json
 import os
@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-BASELINES = ("v0.0.8", "v0.0.11", "v0.1.0-beta.7")
+BASELINES = ("v0.0.8", "v0.0.11", "v0.1.0-beta.7", "v0.1.0")
 
 # Use the actual backup writer and restoration logic from each checkout.
 EDITOR = r'''
@@ -32,7 +32,7 @@ fn compat_round_trip_editor() {
         let expected = if step == "upgrade" { "草稿\r\nbase\n" } else { "新🌱草稿\r\nbase\n" };
         assert_eq!(doc.text().rope().unwrap().to_string(), expected);
         assert_eq!(fs::read_to_string(&file).unwrap(), "base\n");
-        if step == "rollback" { return; }
+        if step != "upgrade" { return; }
         type_into(doc, 0, "新🌱");
     }
     backups.snapshot(&editor.documents[0], "note", 0).unwrap().write().unwrap();
@@ -46,27 +46,13 @@ fn compat_round_trip_history_and_config() {
     let root = PathBuf::from(std::env::var_os("COMPAT_ROOT").unwrap());
     let path = root.join("config.json");
     let history = root.join("local-history");
-    let file = root.join("history.md");
+    let notes = root.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    let file = notes.join("history.md");
     let step = std::env::var("COMPAT_STEP").unwrap();
     let (base, _) = Config::load_from(&path);
     let mut next = base.clone();
-    if step == "create" {
-        next.insert_final_newline = Some(true);
-        assert!(record_snapshot(&history, &file, b"stable", 100));
-    } else {
-        assert_eq!(base.insert_final_newline, Some(true));
-        let snaps = list_snapshots(&history, &file);
-        assert_eq!(snaps.len(), if step == "upgrade" { 1 } else { 2 });
-        assert_eq!(read_snapshot(snaps.last().unwrap()).as_deref(), Some("stable"));
-        if step == "upgrade" {
-            next.status_bar = Some(false);
-            assert!(record_snapshot(&history, &file, b"current", 200));
-        } else {
-            assert_eq!(base.status_bar, Some(false));
-            assert_eq!(read_snapshot(&snaps[0]).as_deref(), Some("current"));
-            next.status_bar = Some(true);
-        }
-    }
+    probe_history(&root, &history, &file, &step, &mut next);
     next.save_to(&path, &base).unwrap();
     let (saved, _) = Config::load_from(&path);
     assert_eq!(saved.insert_final_newline, Some(true));
@@ -75,7 +61,54 @@ fn compat_round_trip_history_and_config() {
 '''
 
 
-def checkout(path, rev):
+# Keep the two sets of APIs separate. Old clients cannot read unified history,
+# but must still be able to read and append to their own local snapshots.
+LEGACY = r'''
+fn probe_history(_: &Path, history: &Path, file: &Path, step: &str, config: &mut plinth_config::Config) {
+    if step == "create" {
+        config.insert_final_newline = Some(true);
+        assert!(record_snapshot(history, file, b"stable", 100));
+    } else {
+        assert_eq!(step, "rollback");
+        assert_eq!(config.insert_final_newline, Some(true));
+        assert_eq!(config.status_bar, Some(false));
+        let snaps = list_snapshots(history, file);
+        assert_eq!(snaps.len(), 1);
+        assert_eq!(read_snapshot(&snaps[0]).as_deref(), Some("stable"));
+        assert_eq!(std::fs::read(file).unwrap(), b"current");
+        assert!(record_snapshot(history, file, b"after rollback", 200));
+        config.status_bar = Some(true);
+    }
+}
+'''
+
+UNIFIED = r'''
+fn probe_history(root: &Path, history: &Path, file: &Path, step: &str, config: &mut plinth_config::Config) {
+    use plinth_config::review::ReviewStore;
+    let store = ReviewStore::open_at(&root.join("unified"), file.parent().unwrap()).unwrap();
+    assert_eq!(config.insert_final_newline, Some(true));
+    assert_eq!(store.import_legacy(history, file).unwrap(), 1);
+    assert_eq!(store.import_legacy(history, file).unwrap(), 0);
+    let expected = if step == "upgrade" {
+        std::fs::write(file, "current").unwrap();
+        store.saved(file, None, "current").unwrap();
+        config.status_bar = Some(false);
+        vec!["current", "stable"]
+    } else {
+        assert_eq!(step, "reopen");
+        assert_eq!(config.status_bar, Some(true));
+        assert_eq!(std::fs::read(file).unwrap(), b"current");
+        vec!["current", "after rollback", "stable"]
+    };
+    let versions = store.revisions(file).unwrap();
+    let texts: Vec<_> = versions.iter().map(|r| store.text(&r.hash).unwrap()).collect();
+    assert_eq!(texts, expected);
+    assert_eq!(list_snapshots(history, file).len(), expected.len() - 1);
+}
+'''
+
+
+def checkout(path, rev, probe):
     path.mkdir()
     with subprocess.Popen(["git", "archive", rev], cwd=ROOT, stdout=subprocess.PIPE) as git:
         subprocess.run(["tar", "-xf", "-", "-C", path], stdin=git.stdout, check=True)
@@ -83,7 +116,7 @@ def checkout(path, rev):
         raise RuntimeError(f"git archive failed for {rev}")
     for rel, test in [
         ("plinth-editor/src/backup/tests.rs", EDITOR),
-        ("plinth-app/src/app/workspace/local_history.rs", APP),
+        ("plinth-app/src/app/workspace/local_history.rs", APP + probe),
     ]:
         target = path / "crates" / rel
         if not target.is_file() or target.is_symlink():
@@ -137,10 +170,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="plinth-compat-") as tmp:
         root = Path(tmp).resolve()
         current = root / "candidate"
-        checkout(current, tree)
+        checkout(current, tree, UNIFIED)
         for tag in dict.fromkeys(args.tags):
             old, data = root / tag, root / f"data-{tag}"
-            checkout(old, f"refs/tags/{tag}")
+            checkout(old, f"refs/tags/{tag}", LEGACY)
             if (old / "VERSION").read_text().strip() != tag[1:]:
                 raise RuntimeError(f"VERSION does not match {tag}")
             data.mkdir(mode=0o700)
@@ -148,6 +181,7 @@ def main():
             run_step(data, old, "create")
             run_step(data, current, "upgrade")
             run_step(data, old, "rollback")
+            run_step(data, current, "reopen")
 
 
 if __name__ == "__main__":

@@ -95,13 +95,145 @@ impl Default for TreeScans {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+mod review_watch {
+    use super::*;
+
+    /// Coalesce notifications that arrive during a slow cold scan into one more pass.
+    #[derive(Default)]
+    pub(crate) struct ReviewQueue {
+        running: bool,
+        pending: Changes,
+        counts: crate::app::review::LineCounts,
+        pub(in crate::app) report: Option<std::io::Result<crate::app::review::Snapshot>>,
+    }
+
+    impl App {
+        pub(in crate::app) fn queue_review(&self, root: PathBuf, batch: Option<&Changes>) {
+            if plinth_backend::is_remote(&root)
+                || root.parent().is_none()
+                || std::env::home_dir().as_ref() == Some(&root)
+            {
+                return;
+            }
+            let queue = self.history.review.clone();
+            {
+                let mut q = queue
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(batch) = batch {
+                    q.pending.rescan |= batch.rescan;
+                    q.pending.paths.extend_from_slice(&batch.paths);
+                } else {
+                    q.pending.rescan = true;
+                }
+                q.report = None;
+                if q.running {
+                    return;
+                }
+                q.running = true;
+            }
+            let cold = batch.is_none();
+            let proxy = self.link.proxy.clone();
+            let data = self.history.local_history_root.clone();
+            plinth_editor::background::spawn(move || {
+                use plinth_config::review::{DEFAULT_QUOTA, ReviewStore};
+                let store = match data {
+                    Some(data) => ReviewStore::open_at(&data, &root),
+                    None => ReviewStore::open(&root),
+                };
+                let mut retried = false;
+                loop {
+                    let (batch, mut counts) = {
+                        let mut q = queue
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        (
+                            std::mem::take(&mut q.pending),
+                            std::mem::take(&mut q.counts),
+                        )
+                    };
+                    let mut paths = batch.paths;
+                    if batch.rescan {
+                        // Full walk plus explicit file invalidations in the same batch.
+                        paths.push(root.clone());
+                    }
+                    let report = match &store {
+                        Ok(store) => crate::app::review::Snapshot::scan_cached(
+                            store,
+                            Some(&paths),
+                            &mut counts,
+                        ),
+                        Err(err) => Err(std::io::Error::from(err.kind())),
+                    };
+                    let mut q = queue
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    q.counts = counts;
+                    if report.is_err() {
+                        // Preserve explicit invalidations (including same-stamp edits).
+                        // Bound retries so a permanently unreadable file cannot spin.
+                        let incoming = !q.pending.is_empty();
+                        q.pending.paths.extend(paths);
+                        q.pending.paths.sort();
+                        q.pending.paths.dedup();
+                        q.pending.rescan |= batch.rescan;
+                        if incoming || !retried {
+                            retried = true;
+                            drop(q);
+                            std::thread::sleep(std::time::Duration::from_millis(35));
+                            continue;
+                        }
+                    } else if !q.pending.is_empty() {
+                        retried = false;
+                        continue;
+                    }
+                    q.report = Some(report);
+                    if let Some(proxy) = &proxy {
+                        let _ = proxy.send_event(UserEvent::Background(BackgroundJob::ReviewReady));
+                    }
+                    q.running = false;
+                    break;
+                }
+                if (cold || plinth_config::review::maintenance_due())
+                    && let Ok(store) = store
+                {
+                    let _ = store.gc(DEFAULT_QUOTA);
+                }
+            });
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod review_watch {
+    use super::*;
+
+    #[derive(Default)]
+    pub(crate) struct ReviewQueue;
+
+    impl App {
+        pub(in crate::app) fn queue_review(&self, _root: PathBuf, _batch: Option<&Changes>) {}
+    }
+}
+
+pub(crate) use review_watch::ReviewQueue;
+
 impl App {
     /// 开始监视已打开的目录；目录改变时改为监视新目录。
     ///
     /// 没有事件循环（测试中）时不监视，测试直接把变化传给 [`App::apply_changes`]。
     pub(in crate::app) fn watch_folder(&mut self) {
         let root = self.editor.root().map(Path::to_path_buf);
-        if self.disk.watcher.as_ref().map(Watcher::root) == root.as_deref() {
+        // The first report may still be in flight when the window resumes.
+        // Keep its queue if the watcher already belongs to this root.
+        if let Some(watcher) = &self.disk.watcher
+            && Some(watcher.root()) == root.as_deref()
+        {
+            return;
+        }
+        self.reset_review_for_root(root.as_deref());
+        if root.is_none() && self.disk.watcher.is_none() {
             return;
         }
         self.disk.watcher = None;
@@ -117,6 +249,7 @@ impl App {
             let _ = proxy.send_event(BackgroundJob::FilesChanged.into());
         })
         .ok();
+        self.queue_review(root, None);
         self.index_folder();
     }
 
@@ -148,6 +281,10 @@ impl App {
             );
         }
         if let Some(changes) = self.disk.watcher.as_ref().map(Watcher::take) {
+            // A branch tip can change with no visible document paths.
+            if let Some(root) = self.editor.root() {
+                self.queue_review(root.to_owned(), Some(&changes));
+            }
             self.apply_changes(changes);
         }
         let limited: Vec<PathBuf> = (self.disk.extra_watchers.iter())

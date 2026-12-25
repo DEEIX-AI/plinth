@@ -60,10 +60,13 @@ impl App {
                 .button_at(x, y)
                 .map_or(Hover::None, |b| Hover::Editor(EditorHover::Search(b))),
             Target::Splitter => Hover::Editor(EditorHover::Splitter),
+            Target::RightSplitter => Hover::Editor(EditorHover::RightSplitter),
+            Target::RightSidebar(hit) => Hover::Sidebar(SidebarHover::RightSidebar(hit)),
             Target::TreeTool(tool) => Hover::Sidebar(SidebarHover::TreeTool(tool)),
             Target::ProjectName => Hover::Sidebar(SidebarHover::ProjectName),
             Target::AppMenuButton => Hover::Chrome(ChromeHover::AppMenuButton),
             Target::SidebarButton => Hover::Chrome(ChromeHover::SidebarButton),
+            Target::RightSidebarButton => Hover::Chrome(ChromeHover::RightSidebarButton),
             Target::WorkspaceHistory(step) => Hover::Chrome(ChromeHover::WorkspaceHistory(step)),
             Target::Json(target) => Hover::Preview(PreviewHover::Json(target)),
             Target::Base(target) => Hover::Preview(PreviewHover::Base(target)),
@@ -71,7 +74,6 @@ impl App {
             Target::TabList => Hover::Chrome(ChromeHover::TabList),
             Target::Preview(mode) => Hover::Chrome(ChromeHover::Preview(mode)),
             Target::Browser => Hover::Chrome(ChromeHover::Browser),
-            Target::TerminalButton => Hover::Chrome(ChromeHover::TerminalButton),
             Target::DocAction(button) => Hover::Chrome(ChromeHover::DocAction(button)),
             Target::MarkdownLink(link) => Hover::Markdown(MarkdownHover::Link(link)),
             Target::Suggest(row) => Hover::Markdown(MarkdownHover::Suggest(row)),
@@ -103,6 +105,7 @@ impl App {
             }),
             Target::Placeholder(action) => Hover::Overlay(OverlayHover::Placeholder(action)),
             Target::Diff(target) => Hover::Preview(PreviewHover::Diff(target)),
+            Target::Review(action) => Hover::Preview(PreviewHover::Review(action)),
             Target::Start(action) => Hover::Overlay(OverlayHover::Start(action)),
             Target::Sticky(row) => Hover::Editor(EditorHover::Sticky(row.depth)),
             Target::Folded(line) => Hover::Editor(EditorHover::Folded(line)),
@@ -387,10 +390,14 @@ impl App {
             }
         } else if matches!(
             self.pointer.drag,
-            Drag::Divider(DividerDrag::Splitter { .. }) | Drag::Divider(DividerDrag::Split { .. })
+            Drag::Divider(DividerDrag::Splitter { .. })
+                | Drag::Divider(DividerDrag::RightSplitter { .. })
+                | Drag::Divider(DividerDrag::Split { .. })
         ) || matches!(
             self.pointer.hover,
-            Hover::Editor(EditorHover::Splitter) | Hover::Editor(EditorHover::SplitDivider)
+            Hover::Editor(EditorHover::Splitter)
+                | Hover::Editor(EditorHover::RightSplitter)
+                | Hover::Editor(EditorHover::SplitDivider)
         ) {
             CursorIcon::ColResize
         } else if matches!(self.pointer.drag, Drag::Preview(PreviewDrag::Json { .. })) {
@@ -470,13 +477,18 @@ impl App {
                 | Hover::Status(StatusHover::Crumb(_))
                 | Hover::Status(StatusHover::Item(_))
                 | Hover::Editor(EditorHover::Scrollbar(
-                    Scrollbar::Tree | Scrollbar::Panel | Scrollbar::Outline
+                    Scrollbar::Tree
+                        | Scrollbar::Panel
+                        | Scrollbar::Outline
+                        | Scrollbar::RightSidebar
                 ))
                 | Hover::Sidebar(SidebarHover::TreeRowAction(..))
                 | Hover::Sidebar(SidebarHover::Outline(
                     crate::app::OutlineTarget::Row(_) | crate::app::OutlineTarget::Pin,
                 ))
+                | Hover::Sidebar(SidebarHover::RightSidebar(_))
         ) || self.terminal.link.is_some()
+            || self.pointer.hover.is_review()
         {
             // 终端中命令块的色带和吸顶的命令行同样可点击。
             CursorIcon::Pointer
@@ -526,9 +538,16 @@ impl App {
                 CursorIcon::Text
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Some(SettingsPart::Plugin(crate::layout::PluginAction::Search)) => CursorIcon::Text,
-            #[cfg(not(target_arch = "wasm32"))]
-            Some(SettingsPart::ExtensionToggle(_) | SettingsPart::Plugin(_)) => CursorIcon::Pointer,
+            Some(part @ (SettingsPart::ExtensionToggle(_) | SettingsPart::Plugin(_))) => {
+                if matches!(
+                    part,
+                    SettingsPart::Plugin(crate::layout::PluginAction::Search)
+                ) {
+                    CursorIcon::Text
+                } else {
+                    CursorIcon::Pointer
+                }
+            }
             Some(
                 SettingsPart::KeySearch
                 | SettingsPart::SearchField

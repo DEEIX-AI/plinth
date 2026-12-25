@@ -176,13 +176,16 @@ impl Laid {
                         None
                     };
                     // 滚动后只恢复绘制数据，保留离开视口前同一份空段几何。
-                    let laid = cx.layout_block_with_gaps(
+                    let laid = cx.layout_block_with_list_gaps(
                         block,
                         key.width,
                         env,
                         raw_i,
                         key.block_options(),
-                        self.blocks[i].1.blank_slots().to_vec(),
+                        (
+                            self.blocks[i].1.blank_slots().to_vec(),
+                            self.blocks[i].1.list_gaps().to_vec(),
+                        ),
                     );
                     cx.drawer = None;
                     cx.table_widths = None;
@@ -639,13 +642,16 @@ impl Laid {
                     cx.table_widths = custom_widths;
                     cx.drawer = drawer_i.cloned();
                     // 滚动后只恢复绘制数据，保留离开视口前同一份空段几何。
-                    let laid = cx.layout_block_with_gaps(
+                    let laid = cx.layout_block_with_list_gaps(
                         block,
                         key.width,
                         env,
                         raw_i,
                         key.block_options(),
-                        self.blocks[i].1.blank_slots().to_vec(),
+                        (
+                            self.blocks[i].1.blank_slots().to_vec(),
+                            self.blocks[i].1.list_gaps().to_vec(),
+                        ),
                     );
                     cx.drawer = None;
                     cx.table_widths = None;

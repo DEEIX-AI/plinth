@@ -207,6 +207,10 @@ pub(super) fn resolve_layout(
             hide_front_matter,
         },
     );
+    if let Some((k, data)) = app.take_review_cards_build(key) {
+        let (cards, decos) = super::review_cards::build(app, frame, k, parsed, &data);
+        app.finish_review_cards_build(k, data, cards, decos);
+    }
     let blank = live.as_ref().is_some_and(|l| l.blank);
     let toggled = app.preview.markdown.toggled_now.take();
     let property_changed = std::mem::take(&mut app.preview.markdown.property_layout_dirty);
@@ -239,6 +243,7 @@ pub(super) fn resolve_layout(
                 && toggled.is_none()
                 && !property_changed =>
         {
+            app.history.changes.inline.geometry.clear();
             // 纯滚动或跳转跨出 `Near` 缓冲：就地释放离屏块、重排新进入视口的块，不重建整篇排版。
             let properties = markdown_properties_panel(app, parsed, hide_front_matter);
             let preedit = app.preedit_at(Focus::Editor).to_owned();
@@ -262,6 +267,7 @@ pub(super) fn resolve_layout(
             laid
         }
         old => {
+            app.history.changes.inline.geometry.clear();
             // 继续上一帧未完成的排版，或视口移到了保留的范围之外：排版条件和文字都未变，选区、
             // 查找结果和光标位置保留。
             let resumed = old.as_ref().is_some_and(|l| {
@@ -274,33 +280,27 @@ pub(super) fn resolve_layout(
             let mut slide = false;
             if !resumed {
                 app.preview.markdown.find_doc = None;
-                still = app
+                let old_caret = app
                     .markdown_live()
                     .then(|| app.live_caret_source())
                     .flatten()
-                    .and_then(|caret| {
-                        app.old_markdown_caret(old.as_ref(), source, live_key.as_ref(), caret)
+                    .and_then(|c| {
+                        app.old_markdown_caret(old.as_ref(), source, live_key.as_ref(), c)
                     });
                 slide = std::mem::take(&mut app.preview.markdown.slide);
-                // 纯文字输入（已有编辑态且版本号或 IME preedit 变化）不触发块滑动与淡入动画，跳过对整篇拍快照并清理旧动画。
-                let typing = old
-                    .as_ref()
-                    .is_some_and(|l| l.is_typing_update(current_rev, live_key.as_ref()));
-                if app.editing_below_preview() {
-                    // 避免下面的段落从预览底部滑过源码，旧光标位置也不参与锚定。
-                    still = None;
+                let transition = prepare_relayout_motion(
+                    app,
+                    old.as_ref(),
+                    old_caret,
+                    frame_match,
+                    prev_scroll,
+                    current_rev,
+                    slide,
+                );
+                still = transition.still;
+                before = transition.before;
+                if transition.clear_motion {
                     app.preview.markdown.motion = None;
-                } else if (typing && !slide) || app.preview.markdown.table_col_resize.is_some() {
-                    app.preview.markdown.motion = None;
-                } else {
-                    before = snapshot_before_relayout(
-                        app,
-                        old.as_ref(),
-                        key,
-                        prev_scroll,
-                        current_rev,
-                        slide,
-                    );
                 }
             }
             // 单块常规实时输入快路径：条件、挂件与块数未变且无需过渡动画时，就地重排改动的块。
@@ -428,10 +428,7 @@ pub(super) fn resolve_layout(
         }
     });
     app.sync_source_drawer_after_layout(&laid);
-    time_layout(|| {
-        laid.place(left, pad, app.live_upstream());
-        laid.set_viewport((area.x + pad_x) - left, (area.right() - pad_x) - left);
-    });
+    place_resolved_layout(&mut laid, area, left, pad_x, pad, app.live_upstream());
     app.preview.markdown.height = compute_height_with_overscroll(app, &laid, area.h, pad);
     if app.maybe_anchor_collapsed_diagram_scroll(&laid, toggled.as_deref(), old_toggle, prev_scroll)
     {
@@ -550,6 +547,62 @@ struct FrameMatch<'a> {
     widgets_hash: u64,
     table_widths_rev: u64,
     hidden_blocks_rev: u64,
+}
+
+fn place_resolved_layout(
+    laid: &mut Laid,
+    area: Rect,
+    left: f32,
+    pad_x: f32,
+    pad: f32,
+    upstream: Option<usize>,
+) {
+    time_layout(|| {
+        laid.place(left, pad, upstream);
+        laid.set_viewport((area.x + pad_x) - left, (area.right() - pad_x) - left);
+    });
+}
+
+struct RelayoutMotion {
+    still: Option<(usize, f32)>,
+    before: Option<(Before, bool)>,
+    clear_motion: bool,
+}
+
+fn prepare_relayout_motion(
+    app: &App,
+    old: Option<&Laid>,
+    old_caret: Option<(usize, f32)>,
+    frame_match: FrameMatch<'_>,
+    prev_scroll: f32,
+    current_rev: Option<u64>,
+    slide: bool,
+) -> RelayoutMotion {
+    if app.editing_below_preview() {
+        // 避免下面的段落从预览底部滑过源码，旧光标位置也不参与锚定。
+        return RelayoutMotion {
+            still: None,
+            before: None,
+            clear_motion: true,
+        };
+    }
+    // 纯文字输入（已有编辑态且版本号或 IME preedit 变化）不触发块滑动与淡入动画，跳过对整篇拍快照并清理旧动画。
+    let typing = old.is_some_and(|l| l.is_typing_update(current_rev, frame_match.live_key));
+    if (typing && !slide) || app.preview.markdown.table_col_resize.is_some() {
+        RelayoutMotion {
+            still: old_caret,
+            before: None,
+            clear_motion: true,
+        }
+    } else {
+        let before =
+            snapshot_before_relayout(app, old, frame_match.key, prev_scroll, current_rev, slide);
+        RelayoutMotion {
+            still: old_caret,
+            before,
+            clear_motion: false,
+        }
+    }
 }
 
 fn laid_matches_frame(laid: &Laid, m: FrameMatch<'_>, near: &Near, area_h: f32) -> bool {

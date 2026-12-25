@@ -153,6 +153,7 @@ impl App {
             let Some(index) = self.editor.finish_load(loaded) else {
                 continue;
             };
+            self.attach_review_undo(index);
             // 未读取的标签不参与磁盘同步，读取期间文件可能再次被修改：读完后按路径同步一次元数据。
             if let Some(path) = self.editor.documents[index].path.clone() {
                 #[cfg(target_os = "macos")]

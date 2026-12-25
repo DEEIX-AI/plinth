@@ -48,6 +48,9 @@ class CompatibilityTests(unittest.TestCase):
 
         def step(data, work, phase):
             calls.append((phase, (work / "VERSION").read_text()))
+            probe = (work / "crates/plinth-app/src/app/workspace/local_history.rs").read_text()
+            self.assertEqual("record_snapshot(" in probe, phase in ("create", "rollback"))
+            self.assertEqual("ReviewStore::open_at" in probe, phase in ("upgrade", "reopen"))
             marker = data / "marker"
             if phase == "create":
                 self.assertFalse(marker.exists())
@@ -59,8 +62,8 @@ class CompatibilityTests(unittest.TestCase):
                 patch("sys.argv", ["compat", "--staged", "--from", *tags]):
             compat.main()
         self.assertEqual(calls, [
-            ("create", "0.0.8"), ("upgrade", "staged"), ("rollback", "0.0.8"),
-            ("create", "0.1.0-beta.7"), ("upgrade", "staged"), ("rollback", "0.1.0-beta.7"),
+            ("create", "0.0.8"), ("upgrade", "staged"), ("rollback", "0.0.8"), ("reopen", "staged"),
+            ("create", "0.1.0-beta.7"), ("upgrade", "staged"), ("rollback", "0.1.0-beta.7"), ("reopen", "staged"),
         ])
 
     def test_overrides_do_not_point_to_the_developers_files(self):

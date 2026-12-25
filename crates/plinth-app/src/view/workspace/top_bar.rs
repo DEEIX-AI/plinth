@@ -256,7 +256,7 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
     }
     let p = &app.palette;
     if app.writing_workspace()
-        && [app.layout.doc_actions, app.layout.terminal_button]
+        && [app.layout.doc_actions, app.layout.right_sidebar_button]
             .into_iter()
             .any(|r| {
                 r.w > 0.0
@@ -873,58 +873,6 @@ fn draw_tab_strip_fades_and_buttons(
             },
         );
     }
-}
-
-/// 绘制顶栏右端的终端面板开关按钮（`Layout::terminal_button`）：开启终端模块时显示，
-/// 开关模块时随按钮宽度淡入淡出；面板收着且后台有命令结束时右上角显示圆点。
-pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {
-    let button = app.layout.terminal_button;
-    if button.w <= 0.0 {
-        return;
-    }
-    let p = &app.palette;
-    let enabled = app.terminal_enabled();
-    let opacity =
-        app.motion.module_fx.terminal.opacity(enabled) * app.terminal_button_hover_opacity();
-    if opacity <= 0.005 {
-        return;
-    }
-    let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
-    let open = app.terminal.open;
-    let pressed = enabled && open;
-    let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
-    let input = if enabled {
-        app.shell_ui_input_in(app.layout.window)
-    } else {
-        disabled_input()
-    };
-    let clip = button.intersect(app.layout.window);
-    frame.with_opacity(opacity * dim, |frame| {
-        draw_cpui_icon_button(
-            frame,
-            basis,
-            button,
-            clip,
-            input,
-            IconButtonStyle {
-                pressed_bg: pressed.then_some(p.sidebar_selected()),
-                hover: enabled.then_some(p.controls().ghost.hover),
-                radius: p.control_radius,
-                idle_color: if open { p.text } else { p.text_muted },
-            },
-            move |frame, r, color, c| {
-                icons::with_emphasized(open, || {
-                    icons::terminal(frame, center(r), color, c);
-                });
-            },
-        );
-        let unseen = app.terminal.tabs.iter().filter_map(|t| t.unseen);
-        if !open && let Some(failed) = unseen.reduce(|a, b| a || b) {
-            let dot = if failed { p.error } else { p.accent };
-            let at = Rect::new(button.right() - 7.0, button.y + 3.0, 5.0, 5.0);
-            frame.rect_clipped(at, dot, 2.5, clip);
-        }
-    });
 }
 
 /// 绘制标签栏右端的「在浏览器中打开」按钮（`Layout::browser`）：出现、消失时随按钮宽度淡入

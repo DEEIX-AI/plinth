@@ -174,6 +174,7 @@ fn private_directories_are_created_and_repaired_without_following_symlinks() {
         backups_dir(),
         discarded_drafts_dir(),
         local_history_dir(),
+        history_dir(),
         logs_dir(),
         locks_dir(),
     ]

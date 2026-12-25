@@ -73,9 +73,12 @@ impl App {
             Focus::BaseCell => self.preview.base.cell_edit.as_mut().map(|e| &mut e.field),
             Focus::BaseFilterValue => self.preview.base.active_filter_field(),
             Focus::Editor => self.seamless_popover_field_mut(),
-            Focus::Tree | Focus::Results | Focus::Settings | Focus::Outline | Focus::Terminal => {
-                None
-            }
+            Focus::Tree
+            | Focus::Results
+            | Focus::Settings
+            | Focus::Outline
+            | Focus::RightSidebar
+            | Focus::Terminal => None,
         }
     }
 

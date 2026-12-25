@@ -241,7 +241,7 @@ impl App {
             return;
         }
 
-        let history_root = self.local_history_root();
+        let history_root = self.history.local_history_root.clone();
         let (sender, receiver) = mpsc::channel();
         self.panels.global.replacing = Some((receiver, expected));
         self.spawn_then(BackgroundJob::Replaced, move || {
@@ -256,10 +256,11 @@ impl App {
                         continue;
                     }
                 };
+                let history = note_io::BatchHistory::open(Some(&root), history_root.as_deref());
                 for file in files {
                     let result = note_io::replace_in_closed_file(
                         &file.path,
-                        history_root.as_deref(),
+                        &history,
                         &query,
                         &replacement,
                         &file.matches,
@@ -410,7 +411,7 @@ impl App {
                 ResultRow::More(..) => return,
             }
             self.after_results_changed(index);
-            let history_root = self.local_history_root();
+            let history_root = self.history.local_history_root.clone();
             let (sender, receiver) = mpsc::channel();
             self.panels.global.row_replacing.push(receiver);
             self.spawn_then(BackgroundJob::Replaced, move || {

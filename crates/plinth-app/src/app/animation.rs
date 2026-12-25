@@ -403,6 +403,7 @@ impl App {
 
         self.sample_scroll_driver();
         settle(&mut self.panels.sidebar.motion, |m| m.clock);
+        settle(&mut self.panels.right_sidebar.motion, |m| m.clock);
         settle(&mut self.panels.tree.motion, |m| m.clock);
         self.panels.tree.labels.settle();
         self.panels.global.names.settle();
@@ -536,6 +537,7 @@ impl App {
     // 仅光标移动时，仍可使用 macOS 独立光标层。
     pub(super) fn non_caret_animating(&self) -> bool {
         self.panels.sidebar.motion.is_some()
+            || self.panels.right_sidebar.motion.is_some()
             || self.panels.tree.motion.is_some()
             || self.panels.tree.labels.moving()
             || self.panels.global.names.moving()

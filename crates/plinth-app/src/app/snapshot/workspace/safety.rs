@@ -31,12 +31,13 @@ fn attached_save_and_save_as_use_the_destination_lock() {
 fn attached_base_property_respects_lock_encoding_and_history() {
     use plinth_preview::markdown::properties::Kind;
     let (mut app, _, b) = attached_workspace("base-owner");
-    let path = b.join("note.md");
+    std::fs::create_dir(b.join("nested")).unwrap();
+    let path = b.join("nested/note.md");
     let before = "---\r\ntitle: draft\r\n---\r\n正文\r\n";
     let encoding = plinth_editor::Encoding::Utf16Le;
     let bytes = plinth_editor::encoding::encode(before, encoding).unwrap();
     std::fs::write(&path, &bytes).unwrap();
-    let history = b.join(".history");
+    let history = b.parent().unwrap().join("private-history");
     app.history.local_history_root = Some(history.clone());
     let lock = plinth_config::WorkspaceLayout::new(&b)
         .try_acquire_lock()
@@ -45,19 +46,26 @@ fn attached_base_property_respects_lock_encoding_and_history() {
     assert!(!app.write_note_property(&path, "title", Kind::Text, "ready"));
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
     drop(lock);
+    std::fs::write(&history, "blocked").unwrap();
+    assert!(!app.write_note_property(&path, "title", Kind::Text, "ready"));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    std::fs::remove_file(&history).unwrap();
     assert!(app.write_note_property(&path, "title", Kind::Text, "ready"));
     let (updated, actual_encoding) =
         plinth_editor::encoding::decode_unknown(&std::fs::read(&path).unwrap());
     assert_eq!(actual_encoding, encoding);
     assert!(updated.contains("ready") && updated.ends_with("正文\r\n"));
-    // 历史面板只展示文本，同时间戳的原始副本保留 UTF-16 字节和 BOM。
-    let snapshots = crate::app::workspace::local_history::list_snapshots(&history, &path);
-    assert_eq!(snapshots.len(), 1);
-    let saved = &snapshots[0];
-    assert_eq!(std::fs::read_to_string(&saved.path).unwrap(), before);
-    let digest = plinth_editor::FileRevision::of(&bytes).hex();
-    let original = saved.path.with_extension(format!("{digest}.original"));
-    assert_eq!(std::fs::read(original).unwrap(), bytes);
+    let store = app.review_store(&path).unwrap();
+    assert_eq!(store.workspace(), b);
+    let versions = store.revisions(&path).unwrap();
+    assert_eq!(versions.len(), 1);
+    assert_eq!(store.text(&versions[0].hash).unwrap(), before);
+    let raw_hash = plinth_config::sha256_hex(&bytes);
+    let raw_copy = history
+        .join("originals")
+        .join(&raw_hash[..2])
+        .join(&raw_hash[2..]);
+    assert_eq!(std::fs::read(raw_copy).unwrap(), bytes);
 }
 
 #[test]

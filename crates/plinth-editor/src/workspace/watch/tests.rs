@@ -131,3 +131,55 @@ fn too_many_changes_become_a_rescan() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn only_head_changes_request_a_git_rescan() {
+    let root = scratch("head-rescan");
+    let mut batch = Pending::default();
+    batch.add_paths(
+        &root,
+        [root.join(".git/index"), root.join(".git/objects/aa/x")],
+    );
+    assert!(!batch.rescan && batch.paths.is_empty());
+    batch.add_paths(&root, [root.join(".git/HEAD")]);
+    assert!(batch.rescan && batch.paths.is_empty());
+}
+
+#[test]
+fn linked_head_replacement_wakes_review_without_reporting_git_files() {
+    let parent = scratch("linked-head");
+    let dir = parent.join("notes");
+    let git = parent.join("gitdir");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(&git).unwrap();
+    fs::write(dir.join(".git"), "gitdir: ../gitdir\n").unwrap();
+    fs::write(git.join("HEAD"), "ref: refs/heads/first\n").unwrap();
+    let before = crate::git::revisions::head_fingerprint(&dir).unwrap();
+    let (sender, woken) = mpsc::channel();
+    let watcher = Watcher::start(&dir, move || {
+        let _ = sender.send(());
+    })
+    .unwrap();
+    fs::write(dir.join("ready.txt"), "ok").unwrap();
+    wait_for(&watcher, &woken, &[&dir.join("ready.txt")]);
+    fs::write(git.join("index"), "x").unwrap();
+    fs::write(git.join("HEAD.lock"), "ref: refs/heads/second\n").unwrap();
+    fs::rename(git.join("HEAD.lock"), git.join("HEAD")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        woken
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+        let batch = watcher.take();
+        assert!(batch.paths.iter().all(|p| p.starts_with(&dir)));
+        if batch.rescan {
+            break;
+        }
+    }
+    assert_ne!(
+        crate::git::revisions::head_fingerprint(&dir).unwrap(),
+        before
+    );
+    drop(watcher);
+    let _ = fs::remove_dir_all(parent);
+}

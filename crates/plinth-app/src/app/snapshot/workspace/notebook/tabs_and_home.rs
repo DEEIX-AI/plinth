@@ -790,7 +790,6 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     assert_eq!(app.layout.card_radius, crate::theme::RADIUS_ISLAND);
     assert!((tab0.x - app.layout.card.x).abs() <= 0.5);
     assert!(tab0.bottom() <= app.layout.card.y + 0.5);
-    assert_eq!(app.layout.terminal_button.w, crate::theme::BUTTON);
 
     app.set_sidebar(false);
     app.panels.sidebar.motion = None;
@@ -806,7 +805,6 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     assert_eq!(app.layout.card_radius, 0.0);
     assert_eq!(app.layout.sidebar_button.w, 0.0);
     assert!((collapsed_joined_tab0.x - app.layout.sidebar_button.x).abs() <= 0.5);
-    assert_eq!(app.layout.terminal_button.w, crate::theme::BUTTON);
 
     let sb_x = app.layout.sidebar_button.x;
     app.on_mouse_move(sb_x + 6.0, 18.0);
@@ -835,7 +833,6 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     assert!(tab0.bottom() <= app.layout.top_bar.bottom());
     assert!((tab0.x - (app.layout.card.x + 6.0)).abs() <= 0.5);
     assert!(((tab0.y - app.layout.card.y) - (tab0.x - app.layout.card.x)).abs() <= 0.5);
-    assert_eq!(app.layout.terminal_button.w, 0.0);
 
     // Collapsing the sidebar in Pill mode expands the card flush to the window and auto-hides the top-left sidebar button.
     app.set_sidebar(false);
@@ -865,54 +862,13 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     paint(&mut app);
     assert_eq!(app.layout.sidebar_button.w, 0.0);
 
-    // Terminal button in Pill and single-doc modes is hidden until hovering the top-right corner or opened.
-    app.set_sidebar(true);
-    app.panels.sidebar.motion = None;
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
-    assert_eq!(app.layout.terminal_button.w, 0.0);
-
-    let hot_x = app.layout.top_bar.right() - 16.0;
-    app.on_mouse_move(hot_x, 18.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
-    assert_eq!(app.layout.terminal_button.w, crate::theme::BUTTON);
-
-    app.on_mouse_move(420.0, 200.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
-    assert_eq!(app.layout.terminal_button.w, 0.0);
-
-    app.terminal.open = true;
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
-    assert_eq!(app.layout.terminal_button.w, crate::theme::BUTTON);
-
-    // Single-document mode (both MultiOnly and Always when sidebar is closed) uses the 1-row clean header
-    // and hides the terminal button until hovering the top-right corner.
-    app.terminal.open = false;
+    // Single-document mode (MultiOnly) uses the 1-row clean header.
     app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::MultiOnly);
     while app.editor.tabs().len() > 1 {
         let last = app.editor.tabs().len() - 1;
         app.close_tab(last);
     }
     assert!(!app.tab_strip_shown());
-    app.on_mouse_move(420.0, 200.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
-    assert_eq!(app.layout.terminal_button.w, 0.0);
-
-    let solo_hot_x = app.layout.top_bar.right() - 16.0;
-    app.on_mouse_move(solo_hot_x, 18.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
-    assert_eq!(app.layout.terminal_button.w, crate::theme::BUTTON);
 
     // TabBarMode::Always with 1 unpinned doc shows tabs when sidebar is open, and collapses to 1-row header when closed.
     app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);

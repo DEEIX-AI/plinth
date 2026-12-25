@@ -186,6 +186,11 @@ impl App {
             self.pace_wheel_frame();
             return;
         }
+        if !self.modal_blocks_wheel() && self.history.changes.wheel(self.pointer.mouse, dy) {
+            self.relayout();
+            self.request_redraw();
+            return;
+        }
         // 先把位移交给浮层，避免触发下层文档的原生滚动、回弹或连续重绘。
         let origin = self.pointer.mouse;
         if self.hits.suggest_card().is_some()
@@ -378,6 +383,15 @@ impl App {
         if !gone {
             self.scroll_target_by(target, origin, shift, delta);
         }
+    }
+
+    /// 是否有模态浮层（弹窗、菜单、表单对话框、设置、快速打开）正在阻断背景面板滚轮。
+    fn modal_blocks_wheel(&self) -> bool {
+        self.overlays.alert.is_some()
+            || self.popup().is_some()
+            || self.overlays.form_dialog.is_some()
+            || self.settings.open
+            || self.overlays.picker.open
     }
 
     /// 是否在触控板或触摸滚动之后的 [`SCROLL_INPUT_HOLD`] 之内，需要继续逐帧绘制。

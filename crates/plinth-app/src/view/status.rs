@@ -842,6 +842,35 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         status_hits.push(pill, crate::app::hits::StatusHit::Item(item));
     }
 
+    if let Some(failed) = app.terminal_unseen_state() {
+        let item = StatusItem::Terminal;
+        let slot = right - icons::SIDEBAR_WIDTH;
+        right -= icons::SIDEBAR_WIDTH + STATUS_GAP;
+        let pill = Rect::new(
+            slot - CRUMB_PAD,
+            bar.y + 4.0,
+            icons::SIDEBAR_WIDTH + 2.0 * CRUMB_PAD,
+            bar.h - 8.0,
+        );
+        let hovered = app.shell_hovered(pill, bar);
+        draw_button(
+            frame,
+            p,
+            pill,
+            bar,
+            ButtonState {
+                hovered,
+                active: false,
+            },
+        );
+        let center = (slot + icons::SIDEBAR_WIDTH / 2.0, bar.y + bar.h / 2.0);
+        let color = if failed { p.error } else { p.accent };
+        icons::terminal(frame, center, color, bar);
+        let dot = Rect::new(pill.right() - 5.5, pill.y + 2.0, 4.5, 4.5);
+        frame.rect_clipped(dot, color, 2.25, bar);
+        status_hits.push(pill, crate::app::hits::StatusHit::Item(item));
+    }
+
     // 后台检查更新找到了新版本：在右侧控件组左边放一个更新按钮（见 [`update_button`]）。
     let strip = StatusStrip {
         bar,
