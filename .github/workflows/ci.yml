@@ -14,7 +14,7 @@ on:
   # Pushes to dev cancel each other, so a busy day can end without one complete run. The nightly
   # run checks the head of the default branch on every platform and counts as release evidence.
   schedule:
-    - cron: "0 19 * * *"
+    - cron: "23 19 * * *"
 
 permissions:
   contents: read
