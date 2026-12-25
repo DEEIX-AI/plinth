@@ -705,6 +705,7 @@ impl Cx<'_, '_> {
             keep_spaces: false,
             first_line_indent: 0.0,
             direction: TextDirection::Auto,
+            flush_leading_code: false,
         };
         let inline = Inline {
             text: label.clone(),

@@ -1389,11 +1389,19 @@ impl Cx<'_, '_> {
                 .sum();
             let line_indent = if first_line { first_indent } else { 0.0 };
             let paragraph_rtl = directions.as_ref().is_some_and(|d| d.is_rtl(line.start));
+            let code_hang = if para.flush_leading_code
+                && !paragraph_rtl
+                && matches!(align, Align::None | Align::Left)
+            {
+                Self::leading_code_overflow(atoms, &runs)
+            } else {
+                0.0
+            };
             let mut pen = x + match align {
                 Align::Center => ((width - used) / 2.0).max(0.0),
                 Align::Right => (width - used).max(0.0),
                 Align::None if paragraph_rtl => (width - used - line_indent).max(0.0),
-                Align::None | Align::Left => line_indent,
+                Align::None | Align::Left => line_indent - code_hang,
             };
             if let Some(directions) = &directions {
                 for mut piece in directions.line_pieces(line_start, atoms, pen) {
@@ -1459,7 +1467,66 @@ impl Cx<'_, '_> {
         }
     }
 
-    /// 绘制一行：同一样式连着的字合成一段文字，行内代码铺底色，删除线、链接范围一起记下。
+    /// 计算行首行内代码的左侧溢出量（逻辑像素）：
+    /// 包含外侧反引号预留槽 `outer_left`、胶囊左内边距 `inner_pad`，
+    /// 以及实时编辑态下显露的开启反引号 `Style::CODE | Style::SYNTAX` 宽度。
+    fn leading_code_overflow(atoms: &[Atom], runs: &[RunStyle]) -> f32 {
+        let mut i = 0;
+        let mut hang = 0.0;
+        if let Some(first) = atoms.get(i)
+            && matches!(first.kind, AtomKind::Pad)
+            && runs[first.run].flags & Style::CODE == 0
+            && !runs[first.run].broken
+            && let Some(next) = atoms.get(i + 1)
+            && matches!(next.kind, AtomKind::Pad)
+            && runs[next.run].flags & Style::CODE != 0
+        {
+            hang += first.width;
+            i += 1;
+        }
+        let Some(inner_pad) = atoms.get(i) else {
+            return 0.0;
+        };
+        if !matches!(inner_pad.kind, AtomKind::Pad) || runs[inner_pad.run].flags & Style::CODE == 0
+        {
+            return 0.0;
+        }
+        let capsule_st = runs[inner_pad.run];
+        hang += inner_pad.width;
+        i += 1;
+        if let Some(sym) = atoms.get(i)
+            && matches!(sym.kind, AtomKind::Char(_))
+            && runs[sym.run].flags & (Style::CODE | Style::SYNTAX) == (Style::CODE | Style::SYNTAX)
+        {
+            let syntax_run = sym.run;
+            let mut j = i;
+            let mut syntax_w = 0.0;
+            while let Some(a) = atoms.get(j)
+                && a.run == syntax_run
+                && matches!(a.kind, AtomKind::Char(_))
+            {
+                syntax_w += a.width;
+                j += 1;
+            }
+            let has_code_after = atoms[j..]
+                .iter()
+                .take_while(|a| same_code_capsule_run(capsule_st, runs[a.run]))
+                .any(|a| {
+                    matches!(a.kind, AtomKind::Char(_)) && runs[a.run].flags & Style::SYNTAX == 0
+                });
+            if has_code_after {
+                hang += syntax_w;
+                i = j;
+            }
+        }
+        let has_visible = atoms[i..]
+            .iter()
+            .take_while(|a| same_code_capsule_run(capsule_st, runs[a.run]))
+            .any(|a| matches!(a.kind, AtomKind::Char(_)));
+        if has_visible { hang } else { 0.0 }
+    }
+
+    /// 同一样式连着的字合成一段文字，行内代码铺底色，删除线、链接范围一起记下。
     #[allow(
         clippy::too_many_arguments,
         reason = "legacy signature with many parameters; group semantically or convert to a method later"

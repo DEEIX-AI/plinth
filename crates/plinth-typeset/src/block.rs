@@ -88,6 +88,7 @@ impl Cx<'_, '_> {
             keep_spaces,
             first_line_indent: 0.0,
             direction: self.text_direction,
+            flush_leading_code: false,
         };
         out.anchors.push((slug(&inline.text), y));
         // 先生成原文锚点。ASCII 大小写转换保留 UTF-8 字节位置，行内样式、光标和链接仍能映射回源码。
@@ -741,6 +742,7 @@ impl Cx<'_, '_> {
             keep_spaces: false,
             first_line_indent: 0.0,
             direction: self.text_direction,
+            flush_leading_code: false,
         }
     }
 
@@ -760,6 +762,7 @@ impl Cx<'_, '_> {
             prose: true,
             keep_spaces,
             first_line_indent: indent,
+            flush_leading_code: env.allow_first_line_indent && env.depth == 0,
             ..self.body_para(env)
         }
     }
