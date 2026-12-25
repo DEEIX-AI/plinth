@@ -85,8 +85,22 @@ jobs:
       - name: Install native packaging tools
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           choco install nsis --version=3.11 --allow-downgrade --yes --no-progress
-          choco install wixtoolset --version=3.14.1 --allow-downgrade --yes --no-progress
+          # WiX 3.14.1 binaries target CLR v4.0.30319 directly and do not need .NET Framework 3.5,
+          # which Chocolatey otherwise installs (~5m27s on windows-11-arm).
+          $wixUrl = 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip'
+          $wixSha256 = '6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31'
+          $wixZip = Join-Path $env:RUNNER_TEMP 'wix314-binaries.zip'
+          $wixBin = "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin"
+          Invoke-WebRequest -Uri $wixUrl -OutFile $wixZip
+          $actual = (Get-FileHash -Path $wixZip -Algorithm SHA256).Hash
+          if ($actual -ne $wixSha256) {
+            throw "wix314-binaries.zip SHA-256 mismatch: expected $wixSha256, got $actual"
+          }
+          New-Item -ItemType Directory -Force $wixBin | Out-Null
+          Expand-Archive -Path $wixZip -DestinationPath $wixBin -Force
+          Remove-Item $wixZip -Force
       - name: Sign executables
         if: env.WINDOWS_CERTIFICATE_THUMBPRINT != ''
         shell: pwsh
