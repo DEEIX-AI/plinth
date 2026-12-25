@@ -1134,4 +1134,120 @@ fn seamless_backspace_delegates_lists_and_nested_quotes() {
     apply_bs("1. a\n2. ¦b\n3. c", "1. ab\n2. c");
     apply_bs("> - ¦item", "> item");
     apply_bs("> > ¦quote", "> quote");
+    apply_bs("- item\n    > ¦quote", "- item\n    quote");
+}
+
+#[test]
+fn review_regressions_tab_children_anchors_fences_and_writing_clamps() {
+    let run_shift = |doc: &str, needle: &str, outdent: bool| {
+        let rope = Rope::from_str(doc);
+        let at = doc.find(needle).unwrap();
+        let sel = Selection::point(rope.byte_to_char(at));
+        let plan = plan_list_shift_in(&rope, sel, None, outdent, LineEnding::Lf)
+            .expect("should handle list")
+            .expect("should produce edit");
+        apply_plan(doc, &plan)
+    };
+
+    // Tab-indented child normalizes to spaces on indent and outdent.
+    assert_eq!(
+        run_shift("- a\n  - x\n  - b\n\t- c\n", "b", false),
+        "- a\n  - x\n    - b\n      - c\n"
+    );
+    assert_eq!(
+        run_shift("- a\n  - b\n  \t- c\n", "b", true),
+        "- a\n- b\n  - c\n"
+    );
+
+    // Bullet item between ordered items does not poison removed_anchors.
+    assert_eq!(
+        run_shift("- top\n- bullet\n1. a\n2. b\n", "bullet", false),
+        "- top\n  - bullet\n1. a\n2. b\n"
+    );
+
+    // Multi-line Shift+Tab renumbers unchanged sibling line `2. b` -> `3. b`.
+    let multi = "1. a\n   1. a1\n   2. a2\n2. b\n3. c\n";
+    let multi_rope = Rope::from_str(multi);
+    let sel_start = multi_rope.byte_to_char(multi.find("2. a2").unwrap());
+    let sel_end = multi_rope.byte_to_char(multi.find("2. b").unwrap() + 4);
+    let multi_plan = plan_list_shift_in(
+        &multi_rope,
+        Selection::new(sel_start, sel_end),
+        None,
+        true,
+        LineEnding::Lf,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        apply_plan(multi, &multi_plan),
+        "1. a\n   1. a1\n2. a2\n3. b\n4. c\n"
+    );
+
+    // Shifting a list item containing a fenced code block succeeds.
+    let fenced_item = "- a\n- b\n  ```\n  code\n  ```\n";
+    let fi_rope = Rope::from_str(fenced_item);
+    let fi_sel = Selection::new(
+        fi_rope.byte_to_char(fenced_item.find("- b").unwrap()),
+        fi_rope.byte_to_char(fenced_item.len() - 1),
+    );
+    let fi_plan = plan_list_shift_in(&fi_rope, fi_sel, None, false, LineEnding::Lf)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        apply_plan(fenced_item, &fi_plan),
+        "- a\n  - b\n    ```\n    code\n    ```\n"
+    );
+
+    // Selection ending at col 0 of next line stays at col 0.
+    let map_doc = "- a\n- b\n  - child\n";
+    let map_rope = Rope::from_str(map_doc);
+    let m_sel = Selection::new(
+        map_rope.byte_to_char(map_doc.find("- b").unwrap()),
+        map_rope.byte_to_char(map_doc.find("  - child").unwrap()),
+    );
+    let m_plan = plan_list_shift_in(&map_rope, m_sel, None, false, LineEnding::Lf)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        m_plan.selection.head,
+        map_rope.byte_to_char(map_doc.find("  - child").unwrap()) + 2
+    );
+
+    // Multi-line plan_enter spanning a fenced code block returns None.
+    let enter_doc = "para\n```\ncode\n```\n";
+    let enter_rope = Rope::from_str(enter_doc);
+    let enter_sel = Selection::new(0, enter_rope.byte_to_char(enter_doc.find("code").unwrap()));
+    assert!(plan_enter(&enter_rope, None, enter_sel, None, false, LineEnding::Lf).is_none());
+
+    // Bold on "- [ ] # tag" keeps "# tag" inside bold; bold on empty "- " does not wrap marker.
+    let task_hash = Rope::from_str("- [ ] # tag");
+    let th_plan = writing::plan_inline_format_in(
+        &task_hash,
+        Selection::new(0, task_hash.len_chars()),
+        None,
+        None,
+        "**",
+        false,
+    )
+    .unwrap();
+    let mut th_buf = task_hash;
+    th_buf.remove(th_plan.replace.clone());
+    th_buf.insert(th_plan.replace.start, &th_plan.insert);
+    assert_eq!(th_buf.to_string(), "- [ ] **# tag**");
+
+    let empty_bullet = Rope::from_str("- ");
+    let eb_plan = writing::plan_inline_format_in(
+        &empty_bullet,
+        Selection::new(0, 2),
+        None,
+        None,
+        "**",
+        false,
+    )
+    .unwrap();
+    let mut eb_buf = empty_bullet;
+    eb_buf.remove(eb_plan.replace.clone());
+    eb_buf.insert(eb_plan.replace.start, &eb_plan.insert);
+    assert_eq!(eb_buf.to_string(), "- ****");
 }

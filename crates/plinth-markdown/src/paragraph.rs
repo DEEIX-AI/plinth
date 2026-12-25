@@ -50,14 +50,16 @@ pub fn change(lines: &[&str], kind: Kind) -> Vec<Line> {
 pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line> {
     if lines.len() == 1 && lines[0].trim().is_empty() {
         let line = lines[0];
+        let cols = crate::list_syntax::indent_columns(line);
+        let lead = if cols >= 4 { "" } else { line };
         let text = match kind {
             Kind::Heading(0) | Kind::PromoteHeading => line.to_owned(),
-            Kind::Heading(level) => format!("{line}{} ", "#".repeat(usize::from(level))),
-            Kind::DemoteHeading => format!("{line}# "),
-            Kind::Quote => format!("> {line}"),
-            Kind::Bullet => format!("{line}{bullet} "),
-            Kind::Ordered => format!("{line}1. "),
-            Kind::Task => format!("{line}{bullet} [ ] "),
+            Kind::Heading(level) => format!("{lead}{} ", "#".repeat(usize::from(level))),
+            Kind::DemoteHeading => format!("{lead}# "),
+            Kind::Quote => "> ".to_owned(),
+            Kind::Bullet => format!("{lead}{bullet} "),
+            Kind::Ordered => format!("{lead}1. "),
+            Kind::Task => format!("{lead}{bullet} [ ] "),
         };
         let new_start = text.len();
         return vec![Line {
@@ -67,40 +69,145 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
         }];
     }
 
-    let is_list_kind = matches!(kind, Kind::Ordered | Kind::Bullet | Kind::Task);
-    let mut is_continuation = vec![false; lines.len()];
-    if is_list_kind {
-        let mut active_list: Option<(usize, usize)> = None;
-        for (idx, &line) in lines.iter().enumerate() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            if let Some(pl) = crate::list_syntax::parse_list_line(line) {
-                active_list = Some((pl.quote_depth, pl.content_col()));
-                continue;
-            }
+    let is_blank_like = |line: &str| -> (bool, usize) {
+        if line.trim().is_empty() {
+            return (true, 0);
+        }
+        if lines.len() > 1 {
             let (q_str, q_depth) = crate::list_syntax::parse_quote_prefix(line);
-            let after_q = &line[q_str.len()..];
-            let body = after_q.trim_start_matches([' ', '\t']);
-            let cols = crate::list_syntax::indent_columns(&after_q[..after_q.len() - body.len()]);
-            if let Some((active_q, content_col)) = active_list
-                && q_depth == active_q
-                && cols >= content_col
+            if q_depth > 0 && line[q_str.len()..].trim().is_empty() {
+                return (true, q_depth);
+            }
+        }
+        (false, 0)
+    };
+
+    let parse_fence_opener = |trimmed: &str| -> Option<(char, usize)> {
+        let ch = trimmed.chars().next().filter(|&c| matches!(c, '`' | '~'))?;
+        let len = trimmed.bytes().take_while(|&b| b == ch as u8).count();
+        if len < 3 || (ch == '`' && trimmed[len..].contains('`')) {
+            return None;
+        }
+        Some((ch, len))
+    };
+
+    let is_list_kind = matches!(kind, Kind::Ordered | Kind::Bullet | Kind::Task);
+    let mut cont_owner: Vec<Option<(usize, usize)>> = vec![None; lines.len()];
+    if is_list_kind {
+        let mut active_stack: Vec<(usize, usize)> = Vec::new();
+        let mut fence: Option<(char, usize, usize, usize)> = None;
+        for (idx, &line) in lines.iter().enumerate() {
+            let (blank, blank_q) = is_blank_like(line);
+            if blank {
+                if blank_q > 0 {
+                    active_stack.retain(|&(eq, _)| eq <= blank_q);
+                    if let Some(&(_, _, fq, _)) = fence.as_ref()
+                        && fq > blank_q
+                    {
+                        fence = None;
+                    }
+                }
+                continue;
+            }
+            if let Some((fch, flen, fq, fcol)) = fence {
+                if let Some(after_fq) = crate::list_syntax::strip_n_quotes(line, fq) {
+                    let q_head = &line[..line.len() - after_fq.len()];
+                    let q_cols = crate::list_syntax::indent_columns(q_head);
+                    let trimmed = after_fq.trim_start_matches([' ', '\t']);
+                    let cols = crate::list_syntax::advance_columns(
+                        q_cols,
+                        &after_fq[..after_fq.len() - trimmed.len()],
+                    )
+                    .saturating_sub(q_cols);
+                    if cols >= fcol {
+                        cont_owner[idx] = Some((fq, fcol));
+                        if cols.saturating_sub(fcol) <= 3
+                            && trimmed.starts_with(fch)
+                            && trimmed.bytes().take_while(|&b| b == fch as u8).count() >= flen
+                            && trimmed.trim_start_matches(fch).trim().is_empty()
+                        {
+                            fence = None;
+                        }
+                        continue;
+                    }
+                }
+                fence = None;
+            }
+
+            while let Some(&(top_q, top_col)) = active_stack.last() {
+                let Some(after_top) = crate::list_syntax::strip_n_quotes(line, top_q) else {
+                    active_stack.pop();
+                    continue;
+                };
+                let q_head = &line[..line.len() - after_top.len()];
+                let q_cols = crate::list_syntax::indent_columns(q_head);
+                let trimmed = after_top.trim_start_matches([' ', '\t']);
+                let cols = crate::list_syntax::advance_columns(
+                    q_cols,
+                    &after_top[..after_top.len() - trimmed.len()],
+                )
+                .saturating_sub(q_cols);
+                if cols < top_col {
+                    active_stack.pop();
+                } else {
+                    break;
+                }
+            }
+
+            if let Some(&(top_q, top_col)) = active_stack.last()
+                && let Some(after_top) = crate::list_syntax::strip_n_quotes(line, top_q)
             {
-                is_continuation[idx] = true;
-            } else {
-                active_list = None;
+                let q_head = &line[..line.len() - after_top.len()];
+                let q_cols = crate::list_syntax::indent_columns(q_head);
+                let trimmed = after_top.trim_start_matches([' ', '\t']);
+                let cols = crate::list_syntax::advance_columns(
+                    q_cols,
+                    &after_top[..after_top.len() - trimmed.len()],
+                )
+                .saturating_sub(q_cols);
+                if trimmed.starts_with('>') {
+                    cont_owner[idx] = Some((top_q, top_col));
+                    continue;
+                }
+                if cols.saturating_sub(top_col) <= 3
+                    && let Some((fch, flen)) = parse_fence_opener(trimmed)
+                {
+                    fence = Some((fch, flen, top_q, top_col));
+                    cont_owner[idx] = Some((top_q, top_col));
+                    continue;
+                }
+            }
+
+            if let Some(pl) = crate::list_syntax::parse_list_line(line) {
+                let c_col = pl.content_col();
+                active_stack.push((pl.quote_depth, c_col));
+                if pl.task.is_none() {
+                    let rest_trimmed = pl.rest.trim_start_matches([' ', '\t']);
+                    let rest_cols = crate::list_syntax::indent_columns(
+                        &pl.rest[..pl.rest.len() - rest_trimmed.len()],
+                    );
+                    if rest_cols <= 3
+                        && let Some((fch, flen)) = parse_fence_opener(rest_trimmed)
+                    {
+                        fence = Some((fch, flen, pl.quote_depth, c_col));
+                    }
+                }
+                continue;
+            }
+
+            if let Some(&(top_q, top_col)) = active_stack.last() {
+                cont_owner[idx] = Some((top_q, top_col));
             }
         }
     }
 
-    let filled = || lines.iter().filter(|l| !l.trim().is_empty());
+    let filled = || lines.iter().filter(|l| !is_blank_like(l).0);
     let has_filled = filled().next().is_some();
     let list_items = || {
         lines
             .iter()
             .enumerate()
-            .filter(|(i, l)| !l.trim().is_empty() && !is_continuation[*i])
+            .filter(|(i, l)| !is_blank_like(l).0 && cont_owner[*i].is_none())
             .map(|(_, l)| *l)
     };
     let has_list_items = list_items().next().is_some();
@@ -129,8 +236,10 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
         quote_depth: usize,
         old_indent_cols: usize,
         old_content_col: usize,
+        new_indent_cols: usize,
         new_content_col: usize,
         count: usize,
+        had_marker: bool,
     }
 
     let mut levels: Vec<ListLevel> = Vec::new();
@@ -138,7 +247,11 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
         .iter()
         .enumerate()
         .map(|(idx, &line)| {
-            if line.trim().is_empty() {
+            let (blank, blank_q) = is_blank_like(line);
+            if blank {
+                if blank_q > 0 {
+                    levels.retain(|lvl| lvl.quote_depth <= blank_q);
+                }
                 let at = line.len();
                 return Line {
                     text: line.to_owned(),
@@ -151,34 +264,43 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
             let body = prefix.rest.trim_start_matches([' ', '\t']);
             let lead = &line[..line.len() - body.len()];
             let (head, rest) = if is_list_kind {
-                let parsed_list = crate::list_syntax::parse_list_line(line);
-                let q_depth = prefix.quote.bytes().filter(|&b| b == b'>').count();
-                let after_quote = &line[prefix.quote.len()..];
-                let raw_indent = if prefix.marker.is_some() {
-                    prefix.indent
-                } else {
-                    &after_quote[..after_quote.len() - body.len()]
-                };
-                let raw_indent_cols = crate::list_syntax::indent_columns(raw_indent);
-
-                if is_continuation[idx] {
-                    let delta = levels
-                        .iter()
-                        .rev()
-                        .find(|lvl| {
-                            lvl.quote_depth == q_depth && raw_indent_cols >= lvl.old_content_col
-                        })
-                        .map_or(0, |lvl| {
-                            lvl.new_content_col as isize - lvl.old_content_col as isize
+                if let Some((owner_q, owner_col)) = cont_owner[idx] {
+                    if let Some(pos) = levels.iter().rposition(|lvl| {
+                        lvl.quote_depth == owner_q && lvl.old_content_col == owner_col
+                    }) {
+                        levels.truncate(pos + 1);
+                    }
+                    let (q_head, after_q) = crate::list_syntax::strip_n_quotes(line, owner_q)
+                        .map_or((prefix.quote, &line[prefix.quote.len()..]), |after| {
+                            (&line[..line.len() - after.len()], after)
                         });
+                    let q_cols = crate::list_syntax::indent_columns(q_head);
+                    let tail = after_q.trim_start_matches([' ', '\t']);
+                    let raw_indent = &after_q[..after_q.len() - tail.len()];
+                    let raw_indent_cols = crate::list_syntax::advance_columns(q_cols, raw_indent)
+                        .saturating_sub(q_cols);
+                    let delta = levels.last().map_or(0, |lvl| {
+                        lvl.new_content_col as isize - lvl.old_content_col as isize
+                    });
                     let new_cols = (raw_indent_cols as isize + delta).max(0) as usize;
                     let indent_str = if new_cols == raw_indent_cols {
                         raw_indent.to_owned()
                     } else {
                         " ".repeat(new_cols)
                     };
-                    (format!("{}{indent_str}", prefix.quote), body)
+                    (format!("{q_head}{indent_str}"), tail)
                 } else {
+                    let parsed_list = crate::list_syntax::parse_list_line(line);
+                    let q_depth = prefix.quote.bytes().filter(|&b| b == b'>').count();
+                    let q_cols = crate::list_syntax::indent_columns(prefix.quote);
+                    let after_quote = &line[prefix.quote.len()..];
+                    let raw_indent = if prefix.marker.is_some() {
+                        prefix.indent
+                    } else {
+                        &after_quote[..after_quote.len() - body.len()]
+                    };
+                    let raw_indent_cols = crate::list_syntax::advance_columns(q_cols, raw_indent)
+                        .saturating_sub(q_cols);
                     while let Some(top) = levels.last() {
                         if top.quote_depth != q_depth || raw_indent_cols < top.old_indent_cols {
                             levels.pop();
@@ -189,7 +311,8 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
                     let old_content_col =
                         parsed_list.map_or(raw_indent_cols, |pl| pl.content_col());
                     let parent_match = levels.last().filter(|top| {
-                        top.quote_depth == q_depth
+                        top.had_marker
+                            && top.quote_depth == q_depth
                             && raw_indent_cols > top.old_indent_cols
                             && raw_indent_cols >= top.old_content_col
                     });
@@ -204,11 +327,19 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
                     {
                         let parent_delta = if levels.len() >= 2 {
                             let parent = &levels[levels.len() - 2];
-                            parent.new_content_col as isize - parent.old_content_col as isize
+                            if parent.had_marker {
+                                parent.new_content_col as isize - parent.old_content_col as isize
+                            } else {
+                                0
+                            }
                         } else {
                             0
                         };
-                        let new_cols = (raw_indent_cols as isize + parent_delta).max(0) as usize;
+                        let mut new_cols =
+                            (raw_indent_cols as isize + parent_delta).max(0) as usize;
+                        if new_cols >= top.new_content_col {
+                            new_cols = top.new_indent_cols;
+                        }
                         (new_cols, top.count + 1)
                     } else {
                         (raw_indent_cols, 1usize)
@@ -224,19 +355,24 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
                         }
                     };
                     let new_content_col = new_indent_cols + marker_width;
+                    let had_marker = parsed_list.is_some();
 
                     if is_child || levels.is_empty() {
                         levels.push(ListLevel {
                             quote_depth: q_depth,
                             old_indent_cols: raw_indent_cols,
                             old_content_col,
+                            new_indent_cols,
                             new_content_col,
                             count,
+                            had_marker,
                         });
                     } else if let Some(top) = levels.last_mut() {
                         top.old_content_col = old_content_col;
+                        top.new_indent_cols = new_indent_cols;
                         top.new_content_col = new_content_col;
                         top.count = count;
+                        top.had_marker |= had_marker;
                     }
 
                     let indent_str = if new_indent_cols == raw_indent_cols {

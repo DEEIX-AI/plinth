@@ -74,7 +74,8 @@ impl NumberingPlan {
             .push((rows.start, indent.len()..indent.len() + digits, value));
         if new_len != digits {
             let gap = whitespace(&body[digits + 1..]);
-            let column = |n| content_column(indent_columns(indent), n + 1, gap, false);
+            let empty_after_gap = body[digits + 1 + gap.len()..].trim().is_empty();
+            let column = |n| content_column(indent_columns(indent), n + 1, gap, empty_after_gap);
             let old = column(digits);
             let delta = column(new_len) as isize - old as isize;
             if delta != 0 {
@@ -113,5 +114,36 @@ impl NumberingPlan {
         self.edits
             .sort_unstable_by_key(|(row, span, _)| (*row, span.start, span.end));
         self.edits
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_ordered_item_with_wide_gap_keeps_children_attached() {
+        let lines = ["9.\t", "   - child"];
+        let mut plan = NumberingPlan::default();
+        assert!(plan.renumber(&lines, &(0..2), 10));
+        let edits = plan.finish(&lines);
+        // Empty item has content_col = indent + marker + 1 (3 -> 4), so child shifts +1 (minimal diff: insert " " at 3..3).
+        assert_eq!(edits.len(), 2);
+        assert_eq!(edits[0].2, "10");
+        assert!(
+            edits
+                .iter()
+                .any(|(row, span, rep)| *row == 1 && span == &(3..3) && rep == " ")
+        );
+
+        let spaced = ["9.   ", "   - child"];
+        let mut plan2 = NumberingPlan::default();
+        assert!(plan2.renumber(&spaced, &(0..2), 10));
+        let edits2 = plan2.finish(&spaced);
+        assert!(
+            edits2
+                .iter()
+                .any(|(row, span, rep)| *row == 1 && span == &(3..3) && rep == " ")
+        );
     }
 }

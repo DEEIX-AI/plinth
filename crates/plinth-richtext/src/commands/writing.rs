@@ -132,20 +132,24 @@ pub fn plan_writing(
 
 fn prose_content_start(line: &str) -> usize {
     let mut start = enter::body_start(line).min(line.len());
-    let rest = &line[start..];
-    let lead_spaces = rest.bytes().take_while(|&b| b == b' ').count();
-    let candidate = if lead_spaces <= 3 {
-        &rest[lead_spaces..]
-    } else {
-        rest
-    };
-    let after_hashes = candidate.trim_start_matches('#');
-    let hashes = candidate.len() - after_hashes.len();
-    if (1..=6).contains(&hashes) {
-        if after_hashes.starts_with([' ', '\t']) {
-            start = line.len() - after_hashes.trim_start_matches([' ', '\t']).len();
-        } else if after_hashes.is_empty() {
-            start = line.len();
+    let has_task =
+        plinth_markdown::list_syntax::parse_list_line(line).is_some_and(|p| p.task.is_some());
+    if !has_task {
+        let rest = &line[start..];
+        let lead_spaces = rest.bytes().take_while(|&b| b == b' ').count();
+        let candidate = if lead_spaces <= 3 {
+            &rest[lead_spaces..]
+        } else {
+            rest
+        };
+        let after_hashes = candidate.trim_start_matches('#');
+        let hashes = candidate.len() - after_hashes.len();
+        if (1..=6).contains(&hashes) {
+            if after_hashes.starts_with([' ', '\t']) {
+                start = line.len() - after_hashes.trim_start_matches([' ', '\t']).len();
+            } else if after_hashes.is_empty() {
+                start = line.len();
+            }
         }
     }
     start.min(line.len())
@@ -154,8 +158,12 @@ fn prose_content_start(line: &str) -> usize {
 fn clamp_single_line_inline(text: &str, a: usize, b: usize, is_table: bool) -> Range<usize> {
     if !is_table && a < b {
         let content = prose_content_start(text);
-        if a < content && b > content {
-            return content..b;
+        if a < content {
+            return if b > content {
+                content..b
+            } else {
+                content..content
+            };
         }
     }
     a..b

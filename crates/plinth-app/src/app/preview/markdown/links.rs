@@ -463,13 +463,13 @@ pub(crate) fn percent_decode(text: &str) -> String {
 
 impl App {
     pub(in crate::app) fn toggle_selected_markdown_tasks(&mut self) {
-        let Some(doc) = self
-            .editor
-            .active()
-            .filter(|doc| doc.readonly_reason().is_none())
-        else {
+        let Some(doc) = self.editor.active() else {
             return;
         };
+        if let Some(reason) = doc.readonly_reason() {
+            self.flash(reason);
+            return;
+        }
         let Some(rope) = doc.text().rope() else {
             return;
         };

@@ -289,6 +289,11 @@ impl App {
     }
 
     fn apply_slash(&mut self, command: Slash, start: usize) -> bool {
+        if (command.line().is_some() || matches!(command, Slash::Code | Slash::Math | Slash::Table))
+            && self.in_raw_block()
+        {
+            return false;
+        }
         let Some(doc) = self.editor.active() else {
             return false;
         };

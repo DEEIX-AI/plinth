@@ -818,11 +818,14 @@ fn compute_unit_box(
                 Item::Check { rect, .. }
                 | Item::Fill { rect, .. }
                 | Item::Path { rect, .. }
-                | Item::Polygon { rect, .. } => (
-                    block_top + rect.y - 2.0,
-                    block_top + rect.bottom() + 2.0,
-                    block_top + rect.y + rect.h * 0.5,
-                ),
+                | Item::Polygon { rect, .. } => {
+                    let center = block_top + rect.y + rect.h * 0.5;
+                    let half = ((base * line_height)
+                        .max(body_metrics.ascent + body_metrics.descent)
+                        * 0.5)
+                        .max(rect.h * 0.5 + 2.0);
+                    (center - half, center + half, center)
+                }
                 Item::Spot { rect, .. } | Item::Image { rect, .. } => (
                     block_top + rect.y,
                     block_top + rect.bottom(),

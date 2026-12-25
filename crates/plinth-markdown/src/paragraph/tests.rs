@@ -98,3 +98,44 @@ fn wiki_link_targets_and_callout_headers_are_detected() {
     assert_eq!(&"> [!Tip] 自定义标题"[header.trailing], " 自定义标题");
     assert!(callout_header("> [!UNKNOWN]").is_none());
 }
+
+#[test]
+fn review_regressions_fences_quoted_blanks_continuations_and_siblings() {
+    // Fenced code inside list items stays continuation lines, not new list items.
+    assert_eq!(
+        texts(
+            &["- a", "  ```md", "  - fake", "  ```", "- b"],
+            Kind::Ordered
+        ),
+        ["1. a", "   ```md", "   - fake", "   ```", "2. b"]
+    );
+    // Loose quoted lists keep quote-only blank separators untouched.
+    assert_eq!(
+        texts(&["> - a", ">", "> - b"], Kind::Bullet),
+        ["> a", ">", "> b"]
+    );
+    // Parent continuation after nested child stays attached to parent (not turned into a list item).
+    assert_eq!(
+        texts(
+            &["- parent", "  - child", "", "  parent cont"],
+            Kind::Bullet
+        ),
+        ["parent", "child", "", "parent cont"]
+    );
+    // Nested blockquote inside list item is preserved.
+    assert_eq!(
+        texts(&["- a", "  > quote", "- b"], Kind::Ordered),
+        ["1. a", "   > quote", "2. b"]
+    );
+    // Ordered -> Bullet keeps siblings as siblings when indent < old content_col.
+    assert_eq!(
+        texts(&["1. first", "  2. second"], Kind::Bullet),
+        ["- first", "- second"]
+    );
+    // Plain indented lines do not over-indent when converting to ordered.
+    assert_eq!(texts(&["a", " b"], Kind::Ordered), ["1. a", " 2. b"]);
+    // Single whitespace-only line with 4+ spaces does not emit indented code.
+    assert_eq!(texts(&["    "], Kind::Bullet), ["- "]);
+    assert_eq!(texts(&["    "], Kind::Heading(1)), ["# "]);
+    assert_eq!(texts(&["  "], Kind::Quote), ["> "]);
+}

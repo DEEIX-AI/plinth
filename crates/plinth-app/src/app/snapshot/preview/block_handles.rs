@@ -424,3 +424,75 @@ fn block_selection_tab_and_shift_tab_indent_and_outdent_selected_list_items() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn review_regressions_noncontiguous_shift_raw_block_guard_and_empty_bullet_height() {
+    // 1. Non-contiguous block selection Shift only shifts selected items, leaves middle untouched.
+    let source = "- a\n\nParagraph\n\n- b\n- c\n";
+    let (mut app, dir) = live_doc("review-noncontig-shift", source);
+    settle(&mut app);
+    let hits = app.preview.markdown.blocks.hits.clone();
+    let doc_id = app.editor.active().unwrap().id;
+    let rev = app.editor.active().unwrap().revision;
+    let first = hits
+        .iter()
+        .find(|h| &source[h.unit.range.clone()] == "- a")
+        .unwrap()
+        .unit
+        .range
+        .clone();
+    let last = hits
+        .iter()
+        .find(|h| &source[h.unit.range.clone()] == "- c")
+        .unwrap()
+        .unit
+        .range
+        .clone();
+    app.preview.markdown.blocks.selection =
+        Some(crate::app::preview::markdown::block_ops::BlockSelection {
+            doc: doc_id,
+            revision: rev,
+            anchor: first.clone(),
+            ranges: vec![first, last],
+        });
+    assert!(app.shift_block_selection(false));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "- a\n\nParagraph\n\n- b\n  - c\n");
+    assert!(app.editor.active().unwrap().selection.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // 2. Empty bullet item keeps full line height (not 8px sliver).
+    let (mut app2, dir2) = live_doc("review-empty-bullet-height", "- \n");
+    settle(&mut app2);
+    let h = app2.preview.markdown.blocks.hits[0].rect.h;
+    assert!(h >= 16.0, "expected minimum line height, got {h}");
+    let _ = std::fs::remove_dir_all(&dir2);
+
+    // 3. apply_paragraph_kind_to_block_selection skips fenced code block and restores caret on redo.
+    let mix = "alpha\n\n```rs\nlet x = 1;\n```\n";
+    let (mut app3, dir3) = live_doc("review-skip-raw-block", mix);
+    settle(&mut app3);
+    let hits3 = app3.preview.markdown.blocks.hits.clone();
+    let doc_id3 = app3.editor.active().unwrap().id;
+    let rev3 = app3.editor.active().unwrap().revision;
+    let all_ranges: Vec<_> = hits3.iter().map(|h| h.unit.range.clone()).collect();
+    app3.preview.markdown.blocks.selection =
+        Some(crate::app::preview::markdown::block_ops::BlockSelection {
+            doc: doc_id3,
+            revision: rev3,
+            anchor: all_ranges[0].clone(),
+            ranges: all_ranges,
+        });
+    assert!(
+        app3.apply_paragraph_kind_to_block_selection(
+            plinth_richtext::commands::ParagraphKind::Bullet
+        )
+    );
+    settle(&mut app3);
+    assert_eq!(doc_text(&app3), "- alpha\n\n```rs\nlet x = 1;\n```\n");
+    app3.run(plinth_editor::Command::Undo);
+    app3.run(plinth_editor::Command::Redo);
+    settle(&mut app3);
+    assert!(app3.editor.active().unwrap().selection.is_empty());
+    let _ = std::fs::remove_dir_all(&dir3);
+}

@@ -61,11 +61,13 @@ enum Container {
 }
 
 impl Container {
-    fn continuation(self, line: &str) -> Option<&str> {
+    fn continuation(self, line: &str) -> Option<Cow<'_, str>> {
         match self {
             Self::Quote => {
                 let rest = shallow_body(line)?.strip_prefix('>')?;
-                Some(rest.strip_prefix([' ', '\t']).unwrap_or(rest))
+                Some(Cow::Borrowed(
+                    rest.strip_prefix([' ', '\t']).unwrap_or(rest),
+                ))
             }
             Self::List(width) => {
                 let mut columns = 0;
@@ -76,10 +78,16 @@ impl Container {
                         _ => return None,
                     }
                     if columns >= width {
-                        return Some(&line[i + 1..]);
+                        let rest = &line[i + 1..];
+                        if columns > width {
+                            let mut out = " ".repeat(columns - width);
+                            out.push_str(rest);
+                            return Some(Cow::Owned(out));
+                        }
+                        return Some(Cow::Borrowed(rest));
                     }
                 }
-                Some("") // 列表内的空行可以不缩进。
+                Some(Cow::Borrowed("")) // 列表内的空行可以不缩进。
             }
         }
     }
@@ -104,15 +112,39 @@ impl BlockScanner {
     }
 
     /// 扫描单行并返回 `(保护上下文, 本行是否开启了列表项容器)`。
-    fn scan_with_list_open(&mut self, mut line: &str) -> (Option<CursorContext>, bool) {
+    fn scan_with_list_open(&mut self, line: &str) -> (Option<CursorContext>, bool) {
+        let mut cur = Cow::Borrowed(line);
         for i in 0..self.containers.len() {
-            let Some(rest) = self.containers[i].continuation(line) else {
-                self.containers.truncate(i);
-                self.fence = None;
-                break;
-            };
-            line = rest;
+            let next: Option<Result<usize, String>> =
+                match self.containers[i].continuation(cur.as_ref()) {
+                    Some(Cow::Borrowed("")) => Some(Ok(cur.len())),
+                    Some(Cow::Borrowed(s)) => Some(Ok(s.as_ptr() as usize - cur.as_ptr() as usize)),
+                    Some(Cow::Owned(s)) => Some(Err(s)),
+                    None => None,
+                };
+            match next {
+                Some(Ok(start)) => {
+                    if start > 0 {
+                        cur = match cur {
+                            Cow::Borrowed(b) => Cow::Borrowed(&b[start..]),
+                            Cow::Owned(mut o) => {
+                                o.drain(..start);
+                                Cow::Owned(o)
+                            }
+                        };
+                    }
+                }
+                Some(Err(s)) => {
+                    cur = Cow::Owned(s);
+                }
+                None => {
+                    self.containers.truncate(i);
+                    self.fence = None;
+                    break;
+                }
+            }
         }
+        let mut line = cur.as_ref();
         if let Some((mark, min_count)) = self.fence {
             if let Some(body) = shallow_body(line) {
                 let count = body.bytes().take_while(|&b| b == mark).count();
@@ -140,7 +172,7 @@ impl BlockScanner {
             let Some(body) = shallow_body(line) else {
                 return (None, opened_list);
             };
-            if let Some(rest) = Container::Quote.continuation(line) {
+            if let Some(Cow::Borrowed(rest)) = Container::Quote.continuation(line) {
                 self.containers.push(Container::Quote);
                 line = rest;
             } else if let Some(parsed) =
@@ -178,24 +210,42 @@ impl BlockScanner {
     }
 }
 
-/// 判断已排序行号切片 `lines` 中的每一行是否处于正文中的真实列表项行首
+/// 判断行号切片 `lines` 中的每一行是否处于正文中的真实列表项行首
 /// （排除 YAML/TOML 属性头、围栏代码块、数学公式块及无外层列表的 4 空格缩进代码块）。
 ///
-/// 仅流式扫描至 `lines` 的最后一行，避免拷贝整篇文档。
+/// 仅流式扫描至 `lines` 的最后一行，避免拷贝整篇文档；输入未排序时会自动按行号排序后回填。
 pub fn prose_task_lines(rope: &Rope, lines: &[usize]) -> Vec<bool> {
     let mut out = vec![false; lines.len()];
     if lines.is_empty() {
         return out;
     }
+    let sorted = lines.windows(2).all(|w| w[0] <= w[1]);
+    let ordered_buf: Vec<(usize, usize)>;
+    let ordered: &[(usize, usize)] = if sorted {
+        &[]
+    } else {
+        let mut pairs: Vec<(usize, usize)> = lines
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, l)| (l, i))
+            .collect();
+        pairs.sort_unstable_by_key(|&(l, _)| l);
+        ordered_buf = pairs;
+        &ordered_buf
+    };
+    let line_at = |idx: usize| -> usize { if sorted { lines[idx] } else { ordered[idx].0 } };
+    let out_at = |idx: usize| -> usize { if sorted { idx } else { ordered[idx].1 } };
+
     let body_start = frontmatter_end_line(rope).map_or(0, |end| end + 1);
     let mut target = 0usize;
-    while target < lines.len() && lines[target] < body_start {
+    while target < lines.len() && line_at(target) < body_start {
         target += 1;
     }
     if target >= lines.len() {
         return out;
     }
-    let max_line = lines[lines.len() - 1].min(rope.len_lines().saturating_sub(1));
+    let max_line = line_at(lines.len() - 1).min(rope.len_lines().saturating_sub(1));
     if body_start > max_line {
         return out;
     }
@@ -207,10 +257,9 @@ pub fn prose_task_lines(rope: &Rope, lines: &[usize]) -> Vec<bool> {
     {
         let row_idx = body_start + offset;
         let text = Cow::<str>::from(row);
-        let had_fence = scanner.fence.is_some();
         let (_, opened_list) = scanner.scan_with_list_open(text.trim_end_matches(['\r', '\n']));
-        while target < lines.len() && lines[target] == row_idx {
-            out[target] = !had_fence && opened_list;
+        while target < lines.len() && line_at(target) == row_idx {
+            out[out_at(target)] = opened_list;
             target += 1;
         }
         if target >= lines.len() {
@@ -763,5 +812,22 @@ mod tests {
             prose_task_lines(&rope, &query),
             vec![false, true, true, true, false, false, false]
         );
+
+        // Unsorted query lines are handled cleanly.
+        assert_eq!(
+            prose_task_lines(&rope, &[9, 3, 16, 4]),
+            vec![false, true, false, true]
+        );
+
+        // Real task after an unclosed fence inside a quote is still recognized.
+        let after_q = Rope::from_str("> ```\n> code\n- [ ] real task\n");
+        assert_eq!(
+            prose_task_lines(&after_q, &[0, 1, 2]),
+            vec![false, false, true]
+        );
+
+        // Tab overshoot past Container::List(2) leaves 2 spaces -> 4-space indented code.
+        let tab_over = Rope::from_str("- item\n\t  - [ ] code\n");
+        assert_eq!(prose_task_lines(&tab_over, &[0, 1]), vec![true, false]);
     }
 }

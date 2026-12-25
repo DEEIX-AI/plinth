@@ -543,19 +543,24 @@ fn scan_list_items(source: &str, block_index: usize, span: Range<usize>) -> Vec<
     }
 
     let mut markers: Vec<(usize, usize, usize, ListMarker)> = Vec::new();
-    let mut fence: Option<(char, usize)> = None;
+    let mut fence: Option<(char, usize, usize)> = None;
     let mut container_stack: Vec<usize> = Vec::new();
     for (idx, line) in lines.iter().enumerate() {
         let body = line.text.trim_start_matches([' ', '\t']);
         let line_indent = indent_cols(&line.text[..line.text.len() - body.len()]);
-        if let Some((fch, flen)) = fence {
-            if body.starts_with(fch)
-                && body.bytes().take_while(|&b| b == fch as u8).count() >= flen
-                && body.trim_start_matches(fch).trim().is_empty()
-            {
+        if let Some((fch, flen, owner_col)) = fence {
+            if !body.is_empty() && line_indent < owner_col {
                 fence = None;
+            } else {
+                if line_indent.saturating_sub(owner_col) <= 3
+                    && body.starts_with(fch)
+                    && body.bytes().take_while(|&b| b == fch as u8).count() >= flen
+                    && body.trim_start_matches(fch).trim().is_empty()
+                {
+                    fence = None;
+                }
+                continue;
             }
-            continue;
         }
         if !body.is_empty() {
             while container_stack
@@ -571,13 +576,32 @@ fn scan_list_items(source: &str, block_index: usize, span: Range<usize>) -> Vec<
         {
             let flen = body.bytes().take_while(|&b| b == fch as u8).count();
             if flen >= 3 && (fch != '`' || !body[flen..].contains('`')) {
-                fence = Some((fch, flen));
+                fence = Some((fch, flen, active_content_col));
                 continue;
             }
         }
-        if let Some((indent, content_col, marker, _)) = parse_list_marker_line(line.text) {
+        if line_indent.saturating_sub(active_content_col) <= 3
+            && let Some((indent, content_col, marker, parsed_rest, is_task)) =
+                parse_list_marker_line_with_rest(line.text)
+        {
             container_stack.push(content_col);
             markers.push((idx, indent, content_col, marker));
+            if !is_task {
+                let rest_trimmed = parsed_rest.trim_start_matches([' ', '\t']);
+                let rest_indent =
+                    indent_cols(&parsed_rest[..parsed_rest.len() - rest_trimmed.len()]);
+                if rest_indent <= 3
+                    && let Some(fch) = rest_trimmed
+                        .chars()
+                        .next()
+                        .filter(|&c| c == '`' || c == '~')
+                {
+                    let flen = rest_trimmed.bytes().take_while(|&b| b == fch as u8).count();
+                    if flen >= 3 && (fch != '`' || !rest_trimmed[flen..].contains('`')) {
+                        fence = Some((fch, flen, content_col));
+                    }
+                }
+            }
         }
     }
 
@@ -640,6 +664,30 @@ fn parse_list_marker_line(line: &str) -> Option<(usize, usize, ListMarker, usize
     ))
 }
 
+fn parse_list_marker_line_with_rest(line: &str) -> Option<(usize, usize, ListMarker, &str, bool)> {
+    let parsed = crate::list_syntax::parse_list_line_allow_bare_no_quote(line)?;
+    let is_task = parsed.task.is_some();
+    let marker = match (parsed.kind, parsed.task) {
+        (ListMarkerKind::Bullet(bullet), Some(task)) => ListMarker::Task {
+            bullet,
+            checked: task.checked,
+        },
+        (ListMarkerKind::Bullet(bullet), None) => ListMarker::Bullet(bullet),
+        (ListMarkerKind::Ordered { delimiter, .. }, Some(task)) => ListMarker::OrderedTask {
+            delimiter,
+            checked: task.checked,
+        },
+        (ListMarkerKind::Ordered { delimiter, .. }, None) => ListMarker::Ordered(delimiter),
+    };
+    Some((
+        parsed.indent_cols,
+        parsed.content_col(),
+        marker,
+        parsed.rest,
+        is_task,
+    ))
+}
+
 fn adapt_unit_text(
     chunk: &str,
     src_list: Option<(usize, ListMarker)>,
@@ -699,6 +747,9 @@ fn adapt_unit_text(
             tail = rest;
         } else if let Some(rest) = tail.strip_prefix('\n') {
             result.push('\n');
+            tail = rest;
+        } else if let Some(rest) = tail.strip_prefix('\r') {
+            result.push('\r');
             tail = rest;
         } else {
             result.push_str(eol);
@@ -1201,6 +1252,38 @@ mod tests {
         assert_eq!(units.len(), 2);
         assert_eq!(units[0].list_depth, 0);
         assert_eq!(units[1].list_depth, 1);
+    }
+
+    #[test]
+    fn scan_list_items_and_adapt_unit_text_handle_review_edge_cases() {
+        // Bare empty markers are kept.
+        let bare = "-\n1.\n";
+        let bare_units = scan_list_items(bare, 0, 0..bare.len());
+        assert_eq!(bare_units.len(), 2);
+
+        // Unclosed fence inside list item closes on dedent to next item.
+        let unclosed = "- a\n  ```\n  code\n- b\n";
+        let unclosed_units = scan_list_items(unclosed, 0, 0..unclosed.len());
+        assert_eq!(unclosed_units.len(), 2);
+
+        // Over-indented closing fence does not close fence; same-line fence protects interior.
+        let same_line = "- ```rust\n  - not item\n      ```\n  - still code\n  ```\n- real\n";
+        let same_line_units = scan_list_items(same_line, 0, 0..same_line.len());
+        assert_eq!(same_line_units.len(), 2);
+
+        // Indented code line inside list item is not parsed as nested item.
+        let indented_code = "- a\n\n      - code\n\n- b\n";
+        let code_units = scan_list_items(indented_code, 0, 0..indented_code.len());
+        assert_eq!(code_units.len(), 2);
+
+        // Bare \r / \r\r\n terminates without looping.
+        let adapted = adapt_unit_text(
+            "- a\r\r\n  - b\r",
+            Some((0, ListMarker::Bullet('-'))),
+            Some((0, ListMarker::Ordered('.'))),
+            "\r\n",
+        );
+        assert!(adapted.starts_with("1. a"));
     }
 
     #[test]

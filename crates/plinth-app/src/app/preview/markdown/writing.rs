@@ -7,7 +7,7 @@ use super::*;
 
 impl App {
     /// 可编辑的预览中光标在代码块、公式、表格等按原文显示的块里，写作命令不改动它。
-    fn in_raw_block(&mut self) -> bool {
+    pub(super) fn in_raw_block(&mut self) -> bool {
         if !self.markdown_live() {
             return false;
         }

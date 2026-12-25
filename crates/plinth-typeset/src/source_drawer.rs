@@ -881,8 +881,12 @@ impl Cx<'_, '_> {
         let preview_rect =
             (preview_h > 0.0).then(|| Rect::new(preview_x, preview_y, preview_w, preview_h));
 
-        // 预览区只做可视化渲染：剥离所有 span / spot / 图片偏移及交互项，避免 truncate(saved_chars) 后产生越界或误命中。
+        // 预览区只做可视化渲染：先展开 Item::Marker，再剥离所有 span / spot / 图片偏移及交互项，
+        // 避免 truncate(saved_chars) 后产生越界或向 BlockItemIndex 泄漏虚假的 source_offset()。
         for item in &mut out.items[first_preview..] {
+            if let Item::Marker { inner, .. } = item {
+                *item = inner.unwrapped().clone();
+            }
             match item {
                 Item::Text { span, .. } => {
                     *span = None;

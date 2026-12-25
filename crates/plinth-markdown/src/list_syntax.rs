@@ -14,9 +14,14 @@ pub fn advance_column(col: usize, byte: u8) -> usize {
     }
 }
 
+/// 按 `CommonMark` Tab Stop（4 列对齐）从起始列号 `start_col` 计算推进后的视觉列号。
+pub fn advance_columns(start_col: usize, s: &str) -> usize {
+    s.bytes().fold(start_col, advance_column)
+}
+
 /// 按 `CommonMark` Tab Stop（4 列对齐）计算缩进前缀的视觉列宽。
 pub fn indent_columns(s: &str) -> usize {
-    s.bytes().fold(0, advance_column)
+    advance_columns(0, s)
 }
 
 /// 按 `CommonMark` 规则计算列表项正文内容的起始列号（不含任务框 `[ ] `）。
@@ -38,20 +43,28 @@ pub fn content_column(
     }
 }
 
-/// 从行首移除至多 `cols` 个视觉列的空白（`' '` / `'\t'`）；若 Tab 被部分截断则补足剩余空格。
+/// 从行首移除至多 `cols` 个视觉列的空白（`' '` / `'\t'`）；若 Tab 被部分截断或后续前导空白含 Tab
+/// 导致 Tab Stop 偏移，则按整段前导空白列宽展开为空格。
 pub fn strip_columns(line: &str, cols: usize) -> String {
     if cols == 0 || line.is_empty() {
         return line.to_owned();
     }
+    let ws_end = line
+        .bytes()
+        .take_while(|&b| matches!(b, b' ' | b'\t'))
+        .count();
     let mut col = 0usize;
     let mut consumed = 0usize;
-    for b in line.bytes() {
-        if !matches!(b, b' ' | b'\t') {
-            break;
-        }
+    for b in line[..ws_end].bytes() {
         let next = advance_column(col, b);
         consumed += 1;
         if next >= cols {
+            if line[consumed..ws_end].contains('\t') {
+                let orig_cols = indent_columns(&line[..ws_end]);
+                let mut out = " ".repeat(orig_cols.saturating_sub(cols));
+                out.push_str(&line[ws_end..]);
+                return out;
+            }
             let mut out = " ".repeat(next - cols);
             out.push_str(&line[consumed..]);
             return out;
@@ -63,7 +76,7 @@ pub fn strip_columns(line: &str, cols: usize) -> String {
 
 /// 判断去除了前导缩进后的行是否构成 `CommonMark` 水平分隔线（`---`、`- - -`、`***`、`___`）。
 pub fn is_thematic_break(trimmed: &str) -> bool {
-    let bytes = trimmed.as_bytes();
+    let bytes = trimmed.trim_end_matches(['\r', '\n']).as_bytes();
     let Some(&mark) = bytes.first() else {
         return false;
     };
@@ -145,14 +158,20 @@ impl ParsedListLine<'_> {
         self.marker_start..self.body_start()
     }
 
-    /// 该列表项的 `CommonMark` 内容起始列号（**不含**任务框 `[ ] `）。
+    /// 该列表项的 `CommonMark` 内容起始列号（**不含**任务框 `[ ] `，相对引用前缀之后）。
     pub fn content_col(&self) -> usize {
-        content_column(
-            self.indent_cols,
-            self.bullet.len(),
-            self.gap,
-            self.task.is_none() && self.rest.trim().is_empty(),
-        )
+        let quote_cols = indent_columns(self.quote);
+        let indent_end = advance_columns(quote_cols, self.indent);
+        let marker_end = indent_end + self.bullet.len();
+        let gap_end = advance_columns(marker_end, self.gap);
+        let gap_cols = gap_end - marker_end;
+        let empty = self.task.is_none() && self.rest.trim().is_empty();
+        let abs = if !empty && (1..=4).contains(&gap_cols) {
+            gap_end
+        } else {
+            marker_end + 1
+        };
+        abs.saturating_sub(quote_cols)
     }
 
     /// 是否为有序列表项。
@@ -204,8 +223,29 @@ pub fn parse_quote_prefix(line: &str) -> (&str, usize) {
     (&line[..at], depth)
 }
 
+/// 剥离行首恰好 `depth` 层引用标记（`>` 及其前后空白，规则与 [`parse_quote_prefix`] 一致）；
+/// 若引用层数不足 `depth` 则返回 `None`。
+pub fn strip_n_quotes(line: &str, depth: usize) -> Option<&str> {
+    let bytes = line.as_bytes();
+    let mut at = 0usize;
+    for _ in 0..depth {
+        let ws = bytes[at..]
+            .iter()
+            .take_while(|&&b| matches!(b, b' ' | b'\t'))
+            .count();
+        if bytes.get(at + ws) != Some(&b'>') {
+            return None;
+        }
+        at += ws + 1;
+        if matches!(bytes.get(at), Some(b' ' | b'\t')) {
+            at += 1;
+        }
+    }
+    Some(&line[at..])
+}
+
 fn parse_task_prefix(after: &str) -> Option<TaskMarker> {
-    let bytes = after.as_bytes();
+    let bytes = after.trim_end_matches(['\r', '\n']).as_bytes();
     if bytes.len() < 3 || bytes[0] != b'[' || bytes[2] != b']' {
         return None;
     }
@@ -223,8 +263,7 @@ fn parse_task_prefix(after: &str) -> Option<TaskMarker> {
     }
 }
 
-/// 解析单行开头的列表标记（允许前导引用前缀 `>`，拒绝 `- - -` / `* * *` 分隔线）。
-pub fn parse_list_line(line: &str) -> Option<ParsedListLine<'_>> {
+fn parse_list_line_inner(line: &str, allow_bare: bool) -> Option<ParsedListLine<'_>> {
     let (quote, quote_depth) = parse_quote_prefix(line);
     let after_quote = &line[quote.len()..];
     let indent_len = after_quote
@@ -263,32 +302,66 @@ pub fn parse_list_line(line: &str) -> Option<ParsedListLine<'_>> {
         .iter()
         .take_while(|&&b| b == b' ' || b == b'\t')
         .count();
-    if gap_len == 0 {
+    let after_gap = &body[bullet_len + gap_len..];
+    if gap_len == 0 && !(allow_bare && after_gap.trim_end_matches(['\r', '\n']).is_empty()) {
         return None;
     }
-    let after_gap = &body[bullet_len + gap_len..];
-    let task = parse_task_prefix(after_gap);
-    let rest = match task {
-        Some(t) => &after_gap[t.len..],
-        None => after_gap,
+    let quote_cols = indent_columns(quote);
+    let indent_end_col = advance_columns(quote_cols, indent);
+    let marker_end_col = indent_end_col + bullet_len;
+    let raw_gap = &body[bullet_len..bullet_len + gap_len];
+    let gap_cols = advance_columns(marker_end_col, raw_gap) - marker_end_col;
+    let is_indented_code_gap = !after_gap.trim().is_empty() && gap_cols > 4;
+    let (gap, task, rest) = if is_indented_code_gap {
+        let split = if raw_gap.starts_with(' ') || raw_gap.starts_with('\t') {
+            1
+        } else {
+            gap_len
+        };
+        (
+            &body[bullet_len..bullet_len + split],
+            None,
+            &body[bullet_len + split..],
+        )
+    } else {
+        let task = if gap_len > 0 {
+            parse_task_prefix(after_gap)
+        } else {
+            None
+        };
+        let rest = match task {
+            Some(t) => &after_gap[t.len..],
+            None => after_gap,
+        };
+        (raw_gap, task, rest)
     };
     Some(ParsedListLine {
         quote,
         quote_depth,
         indent,
-        indent_cols: indent_columns(indent),
+        indent_cols: indent_end_col.saturating_sub(quote_cols),
         marker_start: quote.len() + indent_len,
         bullet: &body[..bullet_len],
         kind,
-        gap: &body[bullet_len..bullet_len + gap_len],
+        gap,
         task,
         rest,
     })
 }
 
+/// 解析单行开头的列表标记（允许前导引用前缀 `>`，拒绝 `- - -` / `* * *` 分隔线）。
+pub fn parse_list_line(line: &str) -> Option<ParsedListLine<'_>> {
+    parse_list_line_inner(line, false)
+}
+
 /// 仅在不含前导引用前缀（`>`）时解析列表标记。
 pub fn parse_list_line_no_quote(line: &str) -> Option<ParsedListLine<'_>> {
-    parse_list_line(line).filter(|p| p.quote_depth == 0)
+    parse_list_line_inner(line, false).filter(|p| p.quote_depth == 0)
+}
+
+/// 仅在不含前导引用前缀（`>`）时解析列表标记，并允许行尾裸记号（`-`、`1.`）。
+pub fn parse_list_line_allow_bare_no_quote(line: &str) -> Option<ParsedListLine<'_>> {
+    parse_list_line_inner(line, true).filter(|p| p.quote_depth == 0)
 }
 
 /// 剥离行首无序或有序列表记号（允许行尾裸记号 `-`、`1.`，拒绝分隔线），返回剩余切片。
@@ -421,5 +494,44 @@ mod tests {
         assert_eq!(strip_list_prefix_allow_bare("2) a", Some(true)), Some("a"));
         assert_eq!(strip_list_prefix_allow_bare("2) a", Some(false)), None);
         assert_eq!(strip_list_prefix_allow_bare("- a", Some(true)), None);
+    }
+
+    #[test]
+    fn review_regressions_eol_code_gap_quote_tabs_and_bare_no_quote() {
+        // Trailing \r / \n in thematic break & bare task.
+        assert_eq!(strip_list_prefix_allow_bare("- - -\r\n", None), None);
+        assert!(parse_list_line("- - -\r\n").is_none());
+        let cr_task = parse_list_line("- [ ]\r").unwrap();
+        assert_eq!(
+            cr_task.task,
+            Some(TaskMarker {
+                checked: false,
+                len: 3
+            })
+        );
+
+        // CommonMark 5.2: 5+ space gap on non-empty line is indented code, not a task item.
+        let code_gap = parse_list_line("-     [ ] foo").unwrap();
+        assert_eq!(code_gap.task, None);
+        assert_eq!(code_gap.gap, " ");
+        assert_eq!(code_gap.rest, "    [ ] foo");
+        assert_eq!(code_gap.content_col(), 2);
+
+        // Tab-stop column calculation starts from column 0 including quote prefix.
+        let qt = parse_list_line("> -\ta").unwrap();
+        assert_eq!(qt.content_col(), 2);
+        // ">  -\ta": quote="> "(2 cols), indent=" "(1 col), "-" at col 3 -> 4, "\t" -> col 8 (gap=4), rel=6.
+        let qt2 = parse_list_line(">  -\ta").unwrap();
+        assert_eq!(qt2.content_col(), 6);
+
+        // strip_columns expands leading whitespace when a remaining '\t' would shift stops.
+        assert_eq!(strip_columns("  \t- b", 2), "  - b");
+        assert_eq!(strip_columns("  \t- b", 4), "- b");
+
+        // Bare marker no-quote parser accepts "-" / "1." and rejects thematic breaks / quotes.
+        assert!(parse_list_line_allow_bare_no_quote("-").is_some());
+        assert!(parse_list_line_allow_bare_no_quote("1.").is_some());
+        assert!(parse_list_line_allow_bare_no_quote("---").is_none());
+        assert!(parse_list_line_allow_bare_no_quote("> -").is_none());
     }
 }

@@ -3,7 +3,7 @@
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
 
 use super::{first_line, last_eol};
-use crate::list_syntax::{ListMarkerKind, parse_list_line_no_quote};
+use crate::list_syntax::{ListMarkerKind, parse_list_line_allow_bare_no_quote};
 
 /// 块拼接时的文档约束。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +48,7 @@ enum ListFamily {
 }
 
 fn list_family(line: &str) -> Option<ListFamily> {
-    let parsed = parse_list_line_no_quote(line)?;
+    let parsed = parse_list_line_allow_bare_no_quote(line)?;
     if parsed.indent_cols > 3 {
         return None;
     }
@@ -329,5 +329,12 @@ mod tests {
         let html_fix =
             guard_after_delete("> quote\n", "<span>", GuardOptions::new(false, false)).unwrap();
         assert_eq!(html_fix.prefix_fix, "\n");
+    }
+
+    #[test]
+    fn list_family_accepts_bare_empty_markers() {
+        assert!(matches!(list_family("-"), Some(ListFamily::Bullet('-'))));
+        assert!(matches!(list_family("1."), Some(ListFamily::Ordered('.'))));
+        assert!(list_family("---").is_none());
     }
 }

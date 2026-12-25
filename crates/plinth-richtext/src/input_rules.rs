@@ -77,19 +77,20 @@ pub fn plan_space_input_rule_with(
     let line = rope.byte_to_line(caret);
     let text = line_text(rope, line);
     let at = (caret - rope.line_to_byte(line)).min(text.len());
-    let (a_char, b_char, inserted_raw) = if let Some(edit) = enter::task(&text[..at], &text[at..]) {
-        (
-            rope.byte_to_char(caret - edit.before),
-            rope.byte_to_char(caret + edit.after),
-            edit.text,
-        )
-    } else if cjk_shortcuts
-        && let Some((before_bytes, replace)) = fullwidth_block_prefix(&text[..at])
-    {
-        (rope.byte_to_char(caret - before_bytes), caret_char, replace)
-    } else {
-        return None;
-    };
+    let (a_char, b_char, inserted_raw) =
+        if let Some(edit) = allowed_task_input(&text[..at], &text[at..], cjk_shortcuts) {
+            (
+                rope.byte_to_char(caret - edit.before),
+                rope.byte_to_char(caret + edit.after),
+                edit.text,
+            )
+        } else if cjk_shortcuts
+            && let Some((before_bytes, replace)) = fullwidth_block_prefix(&text[..at])
+        {
+            (rope.byte_to_char(caret - before_bytes), caret_char, replace)
+        } else {
+            return None;
+        };
     if !crate::context::cursor_context(rope, caret_char, leaf).is_prose() {
         return None;
     }
@@ -123,6 +124,21 @@ pub fn plan_space_input_rule_with(
     );
 
     Some(InputRulePlan { raw, transform })
+}
+
+fn allowed_task_input(before: &str, after: &str, cjk_shortcuts: bool) -> Option<enter::Edit> {
+    let edit = enter::task(before, after)?;
+    let has_fullwidth = before.contains('【') || after.starts_with('】');
+    if has_fullwidth {
+        if !cjk_shortcuts {
+            return None;
+        }
+        let parsed = plinth_markdown::list_syntax::parse_list_line(before);
+        if parsed.is_none() && enter::margin_columns(before).1 > 3 {
+            return None;
+        }
+    }
+    Some(edit)
 }
 
 fn fullwidth_block_prefix(before: &str) -> Option<(usize, String)> {
@@ -830,6 +846,24 @@ mod tests {
             plan_space_input_rule_with(
                 &indented,
                 Selection::point(indented.len_chars()),
+                None,
+                LineEnding::Lf,
+                true,
+            )
+            .is_none()
+        );
+
+        // cjk_shortcuts == false disables fullwidth task brackets; 4-space bare 【】 is rejected.
+        let fw_task = Rope::from_str("【】");
+        assert!(
+            plan_space_input_rule_with(&fw_task, Selection::point(2), None, LineEnding::Lf, false)
+                .is_none()
+        );
+        let fw_indented = Rope::from_str("    【】");
+        assert!(
+            plan_space_input_rule_with(
+                &fw_indented,
+                Selection::point(fw_indented.len_chars()),
                 None,
                 LineEnding::Lf,
                 true,

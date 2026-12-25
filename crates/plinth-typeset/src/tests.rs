@@ -1403,6 +1403,81 @@ fn list_bullets_and_ordered_markers_carry_source_ownership() {
 }
 
 #[test]
+fn source_drawer_preview_unwraps_markers_and_patch_list_uses_source_delta() {
+    let src = "> [!NOTE]\n> - item\n";
+    let md = plinth_markdown::parse(src);
+    let style = plinth_theme::TypesetStyle::BUILTIN;
+    draw_typeset(&(), 0.0, &style, |cx, env| {
+        cx.drawer = Some(crate::SourceDrawerInput {
+            block_text: Arc::from(src),
+            rel_range: 0..src.len(),
+            kind: SourceBlockKind::Callout,
+            layout: crate::SourceDrawerLayout::Stacked,
+            mermaid_toggle_id: None,
+            fallback_mermaid: None,
+            parse_options: plinth_markdown::ParseOptions::default(),
+        });
+        let mut out = Out::default();
+        cx.layout_with_source_drawer(&md.blocks[0], 400.0, env, &mut out);
+        assert!(
+            out.items
+                .iter()
+                .all(|it| !matches!(it, Item::Marker { .. })),
+            "source drawer preview must unwrap Item::Marker"
+        );
+    });
+
+    // patch_list uses raw.source_delta even when different from leaf.end - parsed_end.
+    let list_src = (0..crate::block::HUGE_LIST_ITEMS)
+        .map(|i| format!("- [ ] item {i}\n"))
+        .collect::<String>();
+    let list_md = plinth_markdown::parse(&list_src);
+    let orig_1 = list_src.find("- [ ] item 1\n").unwrap() + 2;
+    let first_end = list_src.find('\n').unwrap();
+    let edited = list_src.replacen("item 0\n", "item 0x\n", 1);
+    let mut raw = Raw::new(
+        Arc::from(edited.as_str()),
+        6..(first_end + 1),
+        first_end,
+        first_end + 1,
+        false,
+        None,
+    );
+    raw.hide_syntax = true;
+    let mut raw_custom = Raw::new(
+        Arc::from(edited.as_str()),
+        6..(first_end + 1),
+        first_end,
+        first_end + 1,
+        false,
+        None,
+    );
+    raw_custom.hide_syntax = true;
+    raw_custom.source_delta = 5;
+    draw_typeset(&(), 0.0, &style, |cx, env| {
+        let mut laid = cx.layout_block(&list_md.blocks[0], 400.0, env, Some(&raw));
+        assert!(cx.patch_block(
+            &mut laid,
+            &list_md.blocks[0],
+            true,
+            400.0,
+            env,
+            Some(&raw_custom)
+        ));
+        let item1_src = laid
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Check { source, .. } => Some(*source as usize),
+                _ => None,
+            })
+            .nth(1)
+            .unwrap();
+        assert_eq!(item1_src, orig_1 + 5);
+    });
+}
+
+#[test]
 fn proportional_markdown_spans_carry_shaped_glyphs_and_kerning() {
     for sample in ["AV To WA", "你好 World"] {
         let laid = lay(sample, 400.0);

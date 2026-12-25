@@ -478,7 +478,7 @@ impl Cx<'_, '_> {
         let di = new_items_len as isize - old_items_range.len() as isize;
         let dc = self.chars as isize - old_ch.len() as isize;
         let dtb = self.text.len() as isize - old_tb.len() as isize;
-        let new_live_delta = raw.leaf.end as isize - raw.parsed_end as isize;
+        let new_live_delta = raw.source_delta;
         let ds = (new_live_delta + parsed_delta) - p.live_delta;
 
         offset_item_chars(&mut item_out.items, old_ch.start);
@@ -672,7 +672,7 @@ impl Cx<'_, '_> {
         }
 
         let old_col_right: f32 = p.widths[..=lc].iter().sum();
-        let new_live_delta = raw.leaf.end as isize - raw.parsed_end as isize;
+        let new_live_delta = raw.source_delta;
         let row_top = p.row_entries[lr].top;
         let mut row_items: Vec<Item> = Vec::new();
         let (new_row_h, _) = self.table_row(
