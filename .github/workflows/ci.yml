@@ -6,10 +6,15 @@ on:
   pull_request:
     types: [opened, edited, synchronize, reopened, ready_for_review, labeled, unlabeled]
   workflow_dispatch:
+    inputs:
+      data_compat:
+        description: Run cross-version data compatibility checks.
+        type: boolean
+        default: false
   # Pushes to dev cancel each other, so a busy day can end without one complete run. The nightly
   # run checks the head of the default branch on every platform and counts as release evidence.
   schedule:
-    - cron: "0 19 * * *"
+    - cron: "23 19 * * *"
 
 permissions:
   contents: read
@@ -54,6 +59,7 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
       platform: ${{ steps.diff.outputs.platform }}
+      save_failures: ${{ steps.diff.outputs.save_failures }}
       test_args: ${{ steps.diff.outputs.test_args }}
       doc_args: ${{ steps.diff.outputs.doc_args }}
       test_matrix: ${{ steps.diff.outputs.test_matrix }}
@@ -80,6 +86,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
             echo "platform=true" >> "$GITHUB_OUTPUT"
+            echo "save_failures=true" >> "$GITHUB_OUTPUT"
             echo "test_args=--workspace" >> "$GITHUB_OUTPUT"
             echo "doc_args=--workspace" >> "$GITHUB_OUTPUT"
             echo "test_matrix=${FULL_MATRIX}" >> "$GITHUB_OUTPUT"
@@ -89,6 +96,7 @@ jobs:
           if [[ "${IS_DRAFT}" == "true" ]]; then
             echo "code=false" >> "$GITHUB_OUTPUT"
             echo "platform=false" >> "$GITHUB_OUTPUT"
+            echo "save_failures=false" >> "$GITHUB_OUTPUT"
             echo "test_args=--workspace" >> "$GITHUB_OUTPUT"
             echo "doc_args=--workspace" >> "$GITHUB_OUTPUT"
             echo "test_matrix=${FAST_MATRIX}" >> "$GITHUB_OUTPUT"
@@ -138,6 +146,20 @@ jobs:
           else
             echo "platform=false" >> "$GITHUB_OUTPUT"
             echo "test_matrix=${FAST_MATRIX}" >> "$GITHUB_OUTPUT"
+          fi
+
+          save_failure_files="$(git diff --no-renames --name-only "${BASE}...${HEAD}" -- \
+            crates/plinth-backend/ \
+            crates/plinth-config/ \
+            crates/plinth-editor/ \
+            xtask/scripts/check-save-failures.py \
+            Cargo.toml \
+            Cargo.lock \
+            .github/workflows/ci.yml)"
+          if [[ "${HAS_FULL_LABEL}" == "true" || -n "${save_failure_files}" ]]; then
+            echo "save_failures=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "save_failures=false" >> "$GITHUB_OUTPUT"
           fi
 
           if [[ "$HAS_FULL_LABEL" == true ]]; then
@@ -348,6 +370,10 @@ jobs:
           TEST_ARGS: ${{ needs.changes.outputs.test_args }}
         run: cargo nextest run ${TEST_ARGS} --locked --no-fail-fast
 
+      - name: Check Unix save failures
+        if: runner.os != 'Windows' && needs.changes.outputs.save_failures == 'true'
+        run: python3 -B xtask/scripts/check-save-failures.py
+
       - name: Test
         if: runner.os == 'Windows'
         shell: pwsh
@@ -384,6 +410,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item target/debug/conpty.dll, target/debug/OpenConsole.exe
 
+  data-compat:
+    name: Data compatibility
+    needs: changes
+    if: >-
+      needs.changes.outputs.code == 'true'
+      && (github.event_name == 'schedule'
+          || (github.event_name == 'workflow_dispatch' && inputs.data_compat == true))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Check cross-version data compatibility
+        run: python3 -B xtask/scripts/check-data-compat.py --from v0.0.8 v0.0.11 v0.1.0-beta.7
+
   result:
     name: >-
       ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled')
@@ -392,7 +443,7 @@ jobs:
       always()
       && ((github.event.action != 'labeled' && github.event.action != 'unlabeled')
           || github.event.label.name == 'ci: full')
-    needs: [changes, lint, test]
+    needs: [changes, lint, test, data-compat]
     runs-on: ubuntu-24.04
     steps:
       - name: All checks passed
