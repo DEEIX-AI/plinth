@@ -148,26 +148,29 @@ impl App {
         if !self.markdown_collapsible_headings_on() {
             return false;
         }
-        let Some(parsed) = self.preview.markdown.parsed_for(id).cloned() else {
-            return false;
+        let byte = {
+            let Some(parsed) = self.preview.markdown.parsed_for(id) else {
+                return false;
+            };
+            let target = percent_decode(anchor).to_lowercase();
+            let target_slug = plinth_preview::markdown::slug(&target);
+            let main_len = plinth_preview::markdown::blocks::main_body_block_count(parsed);
+            (0..main_len).find_map(|i| {
+                if let plinth_preview::markdown::Block::Heading(_, inline) = &parsed.blocks[i]
+                    && (inline
+                        .ids
+                        .iter()
+                        .any(|hid| hid.eq_ignore_ascii_case(&target))
+                        || inline.text.trim().to_lowercase() == target
+                        || plinth_preview::markdown::slug(&inline.text) == target_slug)
+                {
+                    parsed.ranges.get(i).map(|r| r.start)
+                } else {
+                    None
+                }
+            })
         };
-        let target = percent_decode(anchor).to_lowercase();
-        let target_slug = plinth_preview::markdown::slug(&target);
-        let main_len = plinth_preview::markdown::blocks::main_body_block_count(&parsed);
-        let Some(byte) = (0..main_len).find_map(|i| {
-            if let plinth_preview::markdown::Block::Heading(_, inline) = &parsed.blocks[i]
-                && (inline
-                    .ids
-                    .iter()
-                    .any(|hid| hid.eq_ignore_ascii_case(&target))
-                    || inline.text.trim().to_lowercase() == target
-                    || plinth_preview::markdown::slug(&inline.text) == target_slug)
-            {
-                parsed.ranges.get(i).map(|r| r.start)
-            } else {
-                None
-            }
-        }) else {
+        let Some(byte) = byte else {
             return false;
         };
         self.reveal_markdown_source(byte)
