@@ -31,6 +31,10 @@ impl DragEffect {
 }
 
 /// 跨平台拖放载荷：支持本地文件批次、网页/链接 URL、图片 PNG 字节与纯文本片段。
+#[cfg_attr(
+    not(any(target_os = "macos", windows)),
+    allow(dead_code, reason = "constructed by native macOS/Windows drag bridges")
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DragPayload {
     /// 本地文件或目录路径批次。

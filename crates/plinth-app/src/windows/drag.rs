@@ -167,9 +167,9 @@ pub fn drag_files(window: &Window, paths: &[PathBuf]) -> bool {
     let source: IDropSource = Source.into();
     ACTIVE_OUTBOUND_HWND.with(|slot| slot.set(Some(hwnd.0 as isize)));
     let _outbound = OutboundGuard;
+    let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
     // SAFETY: `hwnd` 属于仍然存活的 `window`，`data` 和 `source` 在调用期间有效。winit 在创建
     // 窗口时已为本线程初始化 OLE；拖放期间到达的窗口事件由 winit 缓存，返回后再派发。
-    let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
     let _ = unsafe { SHDoDragDrop(Some(hwnd), &data, &source, allowed) };
     true
 }
@@ -262,7 +262,7 @@ impl DropTargetCom {
         }
     }
 
-    fn from_own_window(&self) -> bool {
+    fn is_own_window(&self) -> bool {
         ACTIVE_OUTBOUND_HWND.with(|slot| slot.get() == Some(self.hwnd.0 as isize))
     }
 
@@ -335,7 +335,7 @@ impl IDropTarget_Impl for DropTargetCom_Impl {
             set_effect(DROPEFFECT_NONE);
             return Ok(());
         };
-        let from_own_window = self.from_own_window();
+        let from_own_window = self.is_own_window();
         let (default_mask, alt_mask) = if from_own_window {
             (DROPEFFECT_MOVE.0, DROPEFFECT_COPY.0)
         } else {
@@ -382,7 +382,7 @@ impl IDropTarget_Impl for DropTargetCom_Impl {
             return Ok(());
         }
         let pos = self.pt_to_logical(pt);
-        let from_own_window = self.from_own_window();
+        let from_own_window = self.is_own_window();
         (self.on_event)(WindowsDragEvent::Updated {
             pos,
             from_own_window,
@@ -432,7 +432,7 @@ impl IDropTarget_Impl for DropTargetCom_Impl {
             return Ok(());
         };
         let pos = self.pt_to_logical(pt);
-        let from_own_window = self.from_own_window();
+        let from_own_window = self.is_own_window();
         (self.on_event)(WindowsDragEvent::Dropped {
             pos,
             payload,
@@ -488,7 +488,7 @@ fn decode_utf16_z(bytes: &[u8]) -> Option<String> {
         return None;
     }
     let mut units = Vec::with_capacity(bytes.len() / 2);
-    for chunk in bytes.chunks_exact(2) {
+    for &chunk in bytes.as_chunks::<2>().0 {
         let u = u16::from_le_bytes([chunk[0], chunk[1]]);
         if u == 0 {
             break;
