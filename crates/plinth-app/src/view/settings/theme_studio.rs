@@ -424,8 +424,8 @@ fn draw_content(
                     if !msg.is_empty() {
                         frame.rect_clipped(
                             *dr,
-                            p.error.alpha(if p.dark { 0.16 } else { 0.1 }),
-                            RADIUS_ROW,
+                            p.tint_danger(TintTier::Soft),
+                            p.control_radius,
                             clip,
                         );
                         let shown = ellipsize(frame, msg, app.fonts.ui_small, dr.w - 16.0);

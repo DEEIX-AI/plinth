@@ -53,7 +53,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
             rect.x,
             *rect,
             text,
-            p.text_dim,
+            p.text_muted,
             list_clip.intersect(*rect),
         );
     }
@@ -64,8 +64,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
             continue;
         }
         if row.divider {
+            let inset = SETTINGS_INSET.min(rect.w * 0.5);
             frame.rect_clipped(
-                Rect::new(rect.x + 1., rect.y, rect.w - 2., 1.),
+                Rect::new(rect.x + inset, rect.y, (rect.w - inset * 2.0).max(0.0), 1.0),
                 widgets::row_divider(&app.palette),
                 0.,
                 list_clip,
@@ -105,7 +106,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
                 app.fonts.ui_small,
                 title.right() - cursor_x,
             );
-            cursor_x = ui_text_small(frame, app, cursor_x, title, &meta, p.text_dim, title_clip);
+            cursor_x = ui_text_small(frame, app, cursor_x, title, &meta, p.text_muted, title_clip);
         }
 
         // Compact type / active badges inline after version.
@@ -166,7 +167,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
                 fr.x,
                 fr,
                 &ftext,
-                p.text_dim,
+                p.text_muted,
                 list_clip.intersect(fr),
             );
         }
@@ -219,13 +220,18 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
 
     // Sticky lightweight category filter chips (distinct from the grooved tabs above).
     let p = &app.palette;
+    let chip_r = p.control_radius;
     for chip in &layout.chips {
         let hovered = !layout.busy && widgets::hovered_rect(app, chip.rect, body, None);
         if chip.active {
-            let bg = p.accent.alpha(if p.dark { 0.20 } else { 0.12 });
-            frame.rect_clipped(chip.rect, bg, 6., body);
+            let tier = if hovered {
+                TintTier::Hover
+            } else {
+                TintTier::Soft
+            };
+            frame.rect_clipped(chip.rect, p.tint_accent(tier), chip_r, body);
         } else if hovered {
-            frame.rect_clipped(chip.rect, p.text.alpha(0.05), 6., body);
+            frame.rect_clipped(chip.rect, p.tint_neutral(TintTier::Subtle), chip_r, body);
         }
         let color = if chip.active {
             p.accent
@@ -288,7 +294,12 @@ fn draw_actions(
             ExtButtonKind::Ellipsis => {
                 let hovered = btn.enabled && widgets::hovered_rect(app, rect, clip, None);
                 if hovered {
-                    frame.rect_clipped(rect, widgets::pill_bg(&app.palette, true), 6., clip);
+                    frame.rect_clipped(
+                        rect,
+                        widgets::pill_bg(&app.palette, true),
+                        app.palette.control_radius,
+                        clip,
+                    );
                 }
                 let color = if btn.enabled {
                     if hovered {

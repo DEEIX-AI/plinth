@@ -260,14 +260,7 @@ fn draw_rank_pill(
     let p = &app.palette;
     let radius = rect.h / 2.0;
     if primary {
-        frame.rect_clipped(
-            rect,
-            p.accent.alpha(if p.dark { 0.18 } else { 0.11 }),
-            radius,
-            clip,
-        );
-        let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
-        frame.stroke(&outline, 1.0, p.accent.alpha(0.38), clip);
+        frame.rect_clipped(rect, p.tint_accent(TintTier::Soft), radius, clip);
         let w = frame.measure(FontKind::Ui, app.fonts.ui_small, label);
         let x = rect.x + ((rect.w - w) / 2.0).max(0.0);
         ui_text_small(frame, app, x, rect, label, p.accent, clip);
@@ -541,14 +534,9 @@ fn draw_catalog_rows(
         let rank = app.active_font_chain_position(&family.name);
         let hovered = !state.show_filters && widgets::hovered_rect(app, row, clip, None);
         if hovered {
-            frame.rect_clipped(row, p.hover_fill(), RADIUS_ROW, clip);
+            frame.rect_clipped(row, p.hover_fill(), p.control_radius, clip);
         } else if rank.is_some() {
-            frame.rect_clipped(
-                row,
-                p.accent.alpha(if p.dark { 0.12 } else { 0.07 }),
-                RADIUS_ROW,
-                clip,
-            );
+            frame.rect_clipped(row, p.tint_accent(TintTier::Subtle), p.control_radius, clip);
         }
 
         let title = Rect::new(

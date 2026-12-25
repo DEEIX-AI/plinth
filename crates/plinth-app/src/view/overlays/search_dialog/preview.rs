@@ -27,11 +27,12 @@ pub(super) fn button(
     let bg = if hover {
         p.popup_ui.controls.ghost.hover.background
     } else if active {
-        p.accent.alpha(0.09)
+        p.tint_accent(TintTier::Subtle)
     } else {
         p.popup_ui.controls.secondary.normal.background
     };
-    frame.rect_clipped(rect, bg, 6.0, footer);
+    let row_r = p.popup_ui.row_radius;
+    frame.rect_clipped(rect, bg, row_r, footer);
     icons::ui(
         frame,
         icons::UiIcon::Eye,
@@ -47,8 +48,8 @@ pub(super) fn button(
         key_w,
         rect.h - 6.0,
     );
-    frame.rect_clipped(cap, p.popup_bg, 4.0, footer);
-    ui_text_small(frame, app, cap.x + 4.5, cap, key, p.text_dim, footer);
+    frame.rect_clipped(cap, p.popup_bg, p.inner_radius(row_r, 2.0), footer);
+    ui_text_small(frame, app, cap.x + 4.5, cap, key, p.text_muted, footer);
     hits.push(rect, PickerPart::ToggleQuickPreview);
     rect.x
 }
@@ -170,7 +171,12 @@ fn draw_excerpt(app: &App, frame: &mut Frame<'_>, area: Rect, text: &str, marks:
         positions.extend(marks[range].iter().map(|pos| pos - offset));
         let row = Rect::new(area.x, area.y + i as f32 * line_h, area.w, line_h);
         if !positions.is_empty() {
-            frame.rect_clipped(row, app.palette.accent.alpha(0.07), 4.0, area);
+            frame.rect_clipped(
+                row,
+                app.palette.tint_accent(TintTier::Subtle),
+                app.palette.selection_radius,
+                area,
+            );
         }
         let tail;
         let shown = if i + 1 == count && lines.len() > start + count && positions.is_empty() {

@@ -158,6 +158,7 @@ impl<'a, A> Widget<'a, A> for TabItem<'a, A> {
                 text(self.label)
                     .flex_1()
                     .min_w(0.0)
+                    .truncate()
                     .text_size(font_size)
                     .line_height(h)
                     .color(text_color)

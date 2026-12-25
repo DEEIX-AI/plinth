@@ -3,7 +3,7 @@
 use plinth_render::{FontKind, Frame};
 
 use super::super::*;
-use super::{RADIUS_CARD, draw_dialog};
+use super::draw_dialog;
 use crate::app::DialogCache;
 use crate::layout::SettingsLayout;
 
@@ -42,7 +42,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             .snapshots
             .set_scroll_base(frame.snapshot(frame.bounds()));
     }
-    crate::view::draw_card_frame(frame, p, layout.card, RADIUS_CARD);
+    crate::view::draw_card_frame(frame, p, layout.card, p.popup_radius);
     draw_dialog(app, frame, &layout);
 }
 
@@ -60,7 +60,7 @@ pub(crate) fn draw_scrolling(app: &mut App, frame: &mut Frame<'_>) -> bool {
     // `tint` 全透明时 `restore_tinted` 原样恢复快照。
     frame.restore_tinted(base, app.palette.scrim.alpha(0.0));
     let layout = layout(app, frame);
-    crate::view::draw_card_frame(frame, &app.palette, layout.card, RADIUS_CARD);
+    crate::view::draw_card_frame(frame, &app.palette, layout.card, app.palette.popup_radius);
     draw_dialog(app, frame, &layout);
     true
 }

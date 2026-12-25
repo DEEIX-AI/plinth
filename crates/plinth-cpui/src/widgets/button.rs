@@ -147,6 +147,17 @@ impl<'a, A> Button<'a, A> {
             rest.foreground
         };
         let danger = self.variant == ButtonVariant::Danger;
+        let (hover_colors, pressed_colors) = if !self.disabled
+            && matches!(self.variant, ButtonVariant::Normal | ButtonVariant::Ghost)
+            && let Some(custom_fg) = self.text_color
+        {
+            (
+                plinth_theme::ColorPair::on(theme.surface, colors.hover.background, custom_fg),
+                plinth_theme::ColorPair::on(theme.surface, colors.pressed.background, custom_fg),
+            )
+        } else {
+            (colors.hover, colors.pressed)
+        };
         let mut node = hstack()
             .h(height)
             .items_center()
@@ -159,8 +170,8 @@ impl<'a, A> Button<'a, A> {
                 n.border(1.0, theme.error.alpha(theme.error.a * opacity))
             })
             .when(!self.disabled, |n| {
-                n.hover(|s| s.colors(colors.hover))
-                    .active(|s| s.colors(colors.pressed))
+                n.hover(|s| s.colors(hover_colors))
+                    .active(|s| s.colors(pressed_colors))
                     .when(danger, |m| {
                         m.hover(|s| s.border(1.0, theme.error.alpha(theme.error.a * 0.50)))
                     })
@@ -447,7 +458,17 @@ pub fn dialog_header<'a, A>(
         .items_center()
         .justify_between()
         .gap(8.0)
-        .child(text(title).min_w(0.0).text_size(size).color(theme.text))
+        .child(
+            text(title)
+                .min_w(0.0)
+                .text_size(size + 1.0)
+                .faux(plinth_render::Faux {
+                    bold: false,
+                    italic: false,
+                    weight: Some(600),
+                })
+                .color(theme.text),
+        )
         .child(close_btn)
 }
 

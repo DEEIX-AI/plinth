@@ -6,15 +6,16 @@ use plinth_i18n::t;
 use plinth_render::Rect;
 
 use super::SETTINGS_ROW;
-use crate::theme::{SETTINGS_CONTROL_H, SETTINGS_INSET};
+use crate::theme::SETTINGS_INSET;
 
-const ICON_SIZE: f32 = 36.0;
+const ICON_SIZE: f32 = 32.0;
 const ICON_GAP: f32 = 12.0;
-const INFO_HEIGHT: f32 = 40.0;
-const ROW_PADDING: f32 = 14.0;
-const ACTION_GAP: f32 = 8.0;
-const MIN_INFO_WIDTH: f32 = 168.0;
-const SYNC_CARD_BOTTOM_GAP: f32 = 12.0;
+const INFO_HEIGHT: f32 = 38.0;
+const ROW_PADDING: f32 = 12.0;
+const ACTION_BUTTON_SIZE: f32 = 28.0;
+const ACTION_GAP: f32 = 4.0;
+const MIN_INFO_WIDTH: f32 = 148.0;
+const SYNC_CARD_BOTTOM_GAP: f32 = 16.0;
 
 /// 「我的工作区」列表的一条目录数据。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +69,6 @@ pub(crate) fn compute(
     y: &mut f32,
     group_w: f32,
     items: &[SyncFolderItem],
-    measure: &mut dyn FnMut(&str) -> f32,
 ) -> SyncFoldersLayout {
     let top = *y;
     if items.is_empty() {
@@ -81,22 +81,13 @@ pub(crate) fn compute(
         };
     }
 
-    // 同一列使用相同宽度。切换当前工作区或置顶状态时，按钮和路径都不左右跳动。
+    // 同一列使用固定尺寸的轻量图标按钮，切换当前工作区或置顶状态时，图标与路径都不左右跳动。
     let show_remove = items.len() > 1 || !items[0].active;
     let show_rename = items.iter().any(|item| item.managed);
     let columns = 1 + usize::from(show_rename) + usize::from(show_remove);
-    let mut button_w =
-        measure(t!("settings-sync-pin-label")).max(measure(t!("settings-sync-unpin-label")));
-    if show_rename {
-        button_w = button_w.max(measure(t!("settings-workspace-rename-label")));
-    }
-    if show_remove {
-        button_w = button_w.max(measure(t!("settings-sync-remove-label")));
-    }
     let inner_w = (group_w - SETTINGS_INSET * 2.0).max(0.0);
     let gaps = (columns - 1) as f32 * ACTION_GAP;
-    let button_w =
-        (button_w.ceil() + 24.0).min(((inner_w - gaps) / columns as f32).max(0.0).floor());
+    let button_w = ACTION_BUTTON_SIZE.min(((inner_w - gaps) / columns as f32).max(0.0).floor());
     let icon_space = if inner_w >= ICON_SIZE + ICON_GAP + 80.0 {
         ICON_SIZE + ICON_GAP
     } else {
@@ -118,14 +109,14 @@ pub(crate) fn compute(
         let btn_y = if stacked {
             info_y + INFO_HEIGHT + ACTION_GAP
         } else {
-            info_y + (INFO_HEIGHT - SETTINGS_CONTROL_H) / 2.0
+            info_y + (INFO_HEIGHT - ACTION_BUTTON_SIZE) / 2.0
         };
         let mut right = left + inner_w;
         let mut button = |visible: bool| {
             if !visible {
                 return Rect::default();
             }
-            let rect = Rect::new(right - button_w, btn_y, button_w, SETTINGS_CONTROL_H);
+            let rect = Rect::new(right - button_w, btn_y, button_w, ACTION_BUTTON_SIZE);
             right = rect.x - ACTION_GAP;
             rect
         };

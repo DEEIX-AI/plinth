@@ -36,7 +36,7 @@ impl<'a, A> FilterPill<'a, A> {
             leading: None,
             trailing: None,
             size: Size::Medium,
-            height: Some(26.0),
+            height: None,
             max_width: None,
             px: 10.0,
             gap: 6.0,
@@ -135,7 +135,11 @@ impl<'a, A> Widget<'a, A> for FilterPill<'a, A> {
         let theme = ctx.theme;
         let h = self
             .height
-            .unwrap_or_else(|| self.size.control_height(theme).min(28.0))
+            .unwrap_or_else(|| match self.size {
+                Size::Small => (theme.control_height - 6.0).max(20.0),
+                Size::Medium => (theme.control_height - 2.0).max(24.0),
+                Size::Large => (theme.control_height + 2.0).max(28.0),
+            })
             .max(16.0);
         let radius = self.radius.unwrap_or(h * 0.5);
         let font_size = self.text_size.unwrap_or(match self.size {
@@ -149,14 +153,9 @@ impl<'a, A> Widget<'a, A> for FilterPill<'a, A> {
         let states = if active {
             &theme.controls.toggle
         } else {
-            &theme.controls.ghost
+            &theme.controls.secondary
         };
         let rest = states.resolve(!disabled, opened, false);
-        let border_color = if active {
-            theme.accent.alpha(0.38)
-        } else {
-            theme.divider
-        };
         let rest_text = if disabled || active || opened {
             rest.foreground
         } else {
@@ -164,6 +163,7 @@ impl<'a, A> Widget<'a, A> for FilterPill<'a, A> {
         };
         let label_node = text(self.label)
             .min_w(0.0)
+            .truncate()
             .text_size(font_size)
             .line_height(h)
             .color(rest_text);
@@ -177,7 +177,6 @@ impl<'a, A> Widget<'a, A> for FilterPill<'a, A> {
             .flex_shrink(0.0)
             .rounded(radius)
             .overflow_hidden()
-            .border(1.0, border_color)
             .bg(rest.background)
             .when(!disabled, |n| {
                 n.group(GROUP_NAME)

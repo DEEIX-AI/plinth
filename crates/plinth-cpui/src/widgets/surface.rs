@@ -8,6 +8,7 @@ use super::Theme;
 use super::traits::{Elevation, Sizable, Size, UiCtx, Widget};
 use crate::layout::TextBasis;
 use crate::node::{Node, hstack, text, vstack};
+use crate::wrap::truncate_end;
 
 /// 徽标（Pill / Badge）色调分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,14 +159,19 @@ impl<'a, A> Widget<'a, A> for Keycap<'a> {
             Size::Medium => 18.0,
             Size::Large => 20.0,
         });
-        let font_size = self.text_size.unwrap_or(ctx.font_small);
+        let font_size = self.text_size.unwrap_or_else(|| match self.size {
+            Size::Small => (ctx.font_small - 1.5).max(9.5),
+            Size::Medium => (ctx.font_small - 1.0).max(10.0),
+            Size::Large => ctx.font_small,
+        });
         let bg = self
             .bg
             .unwrap_or(theme.controls.secondary.normal.background);
-        let fg = self.text_color.unwrap_or(theme.text_muted);
+        let raw_fg = self.text_color.unwrap_or(theme.text_muted);
+        let fg = plinth_theme::ColorPair::on(theme.surface, bg, raw_fg).foreground;
         hstack()
             .h(height)
-            .min_w(0.0)
+            .min_w(height)
             .px(self.px)
             .items_center()
             .justify_center()
@@ -195,19 +201,13 @@ pub fn paint_keycap(
     if rect.w <= 0.0 || rect.h <= 0.0 {
         return;
     }
-    frame.rect_clipped(rect, theme.controls.secondary.normal.background, 4.0, clip);
+    let bg = theme.controls.secondary.normal.background;
+    frame.rect_clipped(rect, bg, 4.0, clip);
+    let fg = plinth_theme::ColorPair::on(theme.surface, bg, theme.text_muted).foreground;
     let w = frame.measure(FontKind::Ui, font_size, label);
     let x = rect.x + ((rect.w - w) / 2.0).max(0.0);
-    let baseline = basis.baseline(rect, font_size);
-    frame.text(
-        FontKind::Ui,
-        font_size,
-        x,
-        baseline,
-        label,
-        theme.text_muted,
-        clip,
-    );
+    let baseline = basis.caps_baseline(rect, font_size, label);
+    frame.text(FontKind::Ui, font_size, x, baseline, label, fg, clip);
 }
 
 /// 声明式通用卡片容器 Builder，支持视觉海拔（[`Elevation`]）、内边距与遮挡阻断。
@@ -311,28 +311,29 @@ pub fn paint_inset_surface(
 }
 
 fn badge_colors(theme: &Theme, tone: BadgeTone) -> (Color, Option<Color>, Color) {
+    let fg_on =
+        |bg: Color, fg: Color| plinth_theme::ColorPair::on(theme.surface, bg, fg).foreground;
     match tone {
-        BadgeTone::Neutral => (
-            theme.controls.secondary.normal.background,
-            None,
-            theme.text_muted,
-        ),
-        BadgeTone::Accent => (
-            theme.accent.alpha(if theme.dark { 0.18 } else { 0.11 }),
-            Some(theme.accent.alpha(0.32)),
-            theme.accent,
-        ),
-        BadgeTone::Success => (theme.success.alpha(0.12), None, theme.success),
-        BadgeTone::Warning => (
-            theme.warning.alpha(if theme.dark { 0.18 } else { 0.12 }),
-            Some(theme.warning.alpha(0.32)),
-            theme.warning,
-        ),
-        BadgeTone::Danger => (
-            theme.error.alpha(if theme.dark { 0.18 } else { 0.11 }),
-            Some(theme.error.alpha(0.32)),
-            theme.error,
-        ),
+        BadgeTone::Neutral => {
+            let bg = theme.controls.secondary.normal.background;
+            (bg, None, fg_on(bg, theme.text_muted))
+        }
+        BadgeTone::Accent => {
+            let bg = theme.accent.alpha(if theme.dark { 0.18 } else { 0.11 });
+            (bg, None, fg_on(bg, theme.accent))
+        }
+        BadgeTone::Success => {
+            let bg = theme.success.alpha(if theme.dark { 0.18 } else { 0.12 });
+            (bg, None, fg_on(bg, theme.success))
+        }
+        BadgeTone::Warning => {
+            let bg = theme.warning.alpha(if theme.dark { 0.18 } else { 0.12 });
+            (bg, None, fg_on(bg, theme.warning))
+        }
+        BadgeTone::Danger => {
+            let bg = theme.error.alpha(if theme.dark { 0.18 } else { 0.11 });
+            (bg, None, fg_on(bg, theme.error))
+        }
     }
 }
 
@@ -358,10 +359,19 @@ pub fn paint_badge(
     let radius = rect.h / 2.0;
     frame.rect_clipped(rect, bg, radius, clip);
     if let Some(border) = border {
-        let outline = rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
+        let inset = rect.inset(0.5, 0.5);
+        let outline = rounded_outline(inset.x, inset.y, inset.w, inset.h, (radius - 0.5).max(0.0));
         frame.stroke(&outline, 1.0, border, clip);
     }
-    let w = frame.measure(FontKind::Ui, font_size, label);
+    let max_text_w = (rect.w - 10.0).max(0.0);
+    let shown: Cow<'_, str> = if frame.measure(FontKind::Ui, font_size, label) > rect.w - 4.0 {
+        truncate_end(label, max_text_w, |s| {
+            frame.measure(FontKind::Ui, font_size, s)
+        })
+    } else {
+        Cow::Borrowed(label)
+    };
+    let w = frame.measure(FontKind::Ui, font_size, shown.as_ref());
     let x = rect.x + ((rect.w - w) / 2.0).max(0.0);
     let baseline = basis.baseline(rect, font_size);
     frame.text(
@@ -369,7 +379,7 @@ pub fn paint_badge(
         font_size,
         x,
         baseline,
-        label,
+        shown.as_ref(),
         text_color,
         clip,
     );
@@ -395,15 +405,17 @@ pub fn badge<'a, A>(
         .justify_center()
         .bg(bg)
         .rounded(radius)
+        .overflow_hidden()
         .when(border.is_some(), |n| {
             n.border(1.0, border.unwrap_or(Color::hex(0)))
         })
         .child(
             text(label)
+                .min_w(0.0)
+                .truncate()
                 .text_size(font_size)
                 .line_height(height)
-                .color(text_color)
-                .flex_shrink(0.0),
+                .color(text_color),
         )
 }
 
@@ -424,11 +436,12 @@ pub fn chip<'a, A>(
         .px(7.0)
         .items_center()
         .bg(bg)
-        .rounded(4.0)
+        .rounded((height * 0.22).round().clamp(4.0, 6.0))
         .overflow_hidden()
         .child(
             text(label)
                 .min_w(0.0)
+                .truncate()
                 .text_size(size)
                 .line_height(height)
                 .color(fg),

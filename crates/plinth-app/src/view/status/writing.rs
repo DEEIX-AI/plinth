@@ -788,7 +788,7 @@ impl WritingStrip {
             } else if entry.accent {
                 fade(p.accent)
             } else {
-                fade(p.text_dim)
+                fade(p.text_muted.alpha(p.text_muted.a * 0.85))
             };
 
             let mut tx = x;

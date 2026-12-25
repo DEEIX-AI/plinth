@@ -40,6 +40,7 @@ pub(crate) struct TextSpec<'a> {
     pub(crate) line_height: Option<f32>,
     pub(crate) color: Color,
     pub(crate) wrap: bool,
+    pub(crate) truncate: bool,
     pub(crate) align: TextAlign,
     pub(crate) faux: Faux,
 }
@@ -246,6 +247,7 @@ pub fn text<'a, A>(content: impl Into<Cow<'a, str>>) -> Node<'a, A> {
             line_height: None,
             color: Color::hex(0xffffff),
             wrap: false,
+            truncate: false,
             align: TextAlign::Start,
             faux: Faux::default(),
         }),
@@ -672,6 +674,14 @@ impl<'a, A> Node<'a, A> {
     pub fn wrap(mut self) -> Self {
         if let NodeKind::Text(spec) = &mut self.kind {
             spec.wrap = true;
+        }
+        self
+    }
+
+    /// 启用单行超出宽度时的末尾省略号截断（`…`）。
+    pub fn truncate(mut self) -> Self {
+        if let NodeKind::Text(spec) = &mut self.kind {
+            spec.truncate = true;
         }
         self
     }
