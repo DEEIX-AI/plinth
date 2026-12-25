@@ -84,7 +84,7 @@ fn check_first_input(app: &mut App, expected: f32) {
     settle(app);
     check_y(app, expected);
     assert!((caret_screen_y(app) - caret).abs() < 0.5, "{empty:?}");
-    combination_matrix::assert_parsed_matches_full(app);
+    assert_parsed_matches_full(app);
     let typed = with_caret(app);
     named_key(app, NamedKey::Backspace);
     settle(app);

@@ -740,3 +740,26 @@ fn live_markdown_reserves_bottom_whitespace_when_nearly_filling_page() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn standalone_mermaid_is_laid_out_from_the_file() {
+    let (mut app, dir) = super::writing::source_doc("mermaid-alone", "");
+    let path = dir.join("chart.mmd");
+    std::fs::write(&path, "flowchart LR\n A-->B\n").unwrap();
+    App::apply_preview_state(&mut app.editor, &app.state);
+    app.open_path(&path);
+    settle(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(
+        doc.preview_kind(),
+        Some(plinth_editor::PreviewKind::Mermaid)
+    );
+    assert_eq!(doc.preview_mode(), PreviewMode::Preview);
+    paint(&mut app);
+    let (_, _, view) = app.preview.markdown.standalone_diagram.as_ref().unwrap();
+    assert!(matches!(
+        view.content,
+        crate::app::preview::markdown::ViewerContent::Mermaid { laid: Some(_), .. }
+    ));
+    std::fs::remove_dir_all(dir).unwrap();
+}

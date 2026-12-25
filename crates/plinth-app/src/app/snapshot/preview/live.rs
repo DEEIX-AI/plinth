@@ -517,7 +517,7 @@ fn double_click_on_revealed_bold_keeps_word_selection_instead_of_markers() {
 }
 
 #[test]
-fn m6_1_live_hit_test_click_and_navigation_never_split_zwj_emoji() {
+fn live_hit_test_click_and_navigation_never_split_zwj_emoji() {
     use plinth_core::movement;
     use plinth_editor::Command;
     use winit::keyboard::{Key, NamedKey};

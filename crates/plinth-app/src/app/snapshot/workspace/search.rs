@@ -572,3 +572,35 @@ fn consistency_row_replacement_cannot_apply_to_a_new_format_with_the_same_previe
     finish_search(&mut app);
     assert_eq!(std::fs::read(path).unwrap(), external);
 }
+
+#[test]
+fn search_without_workspace_does_not_offer_or_execute_disk_replacements() {
+    use crate::app::workspace::global::ResultRow;
+    use crate::layout::{PanelButton, RowAction};
+    let mut app = blank_app(false);
+    app.new_file();
+    app.run(plinth_editor::Command::Insert("needle in a draft".into()));
+    let draft = app.editor.active().unwrap().id;
+    app.focus_global_search(false, Some("needle".into()));
+    app.panels.global.engine.wait();
+    app.poll_global();
+    app.panels.global.rebuild_rows();
+
+    app.press_panel_button(PanelButton::Expand);
+    assert!(!app.panels.global.replace_open);
+    assert_eq!(app.panel_parts().expand.w, 0.0);
+    app.panels.global.replace.set_text("changed");
+    let index = app
+        .panels
+        .global
+        .rows()
+        .iter()
+        .position(|row| matches!(row, ResultRow::Match(..)))
+        .unwrap();
+    app.press_row_action(index, RowAction::Replace);
+    app.ask_replace_all();
+    assert!(app.overlays.alert.is_none());
+    assert_eq!(app.panels.global.engine.total(), 1);
+    let doc = app.editor.document(draft).unwrap();
+    assert_eq!(doc.text().rope().unwrap().to_string(), "needle in a draft");
+}

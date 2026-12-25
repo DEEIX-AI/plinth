@@ -267,7 +267,7 @@ fn identical_list_sources_keep_distinct_geometry_across_repeated_undo() {
         paint_once(&mut app);
         assert_eq!(doc_text(&app), original);
         assert_eq!(app.editor.active().unwrap().selection, selected);
-        combination_matrix::assert_parsed_matches_full(&app);
+        assert_parsed_matches_full(&app);
         check(&app);
     }
     put_caret(&mut app, "分隔", true);

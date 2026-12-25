@@ -90,7 +90,7 @@ fn live_input_waits_for_ime_and_preserves_a_concurrent_disk_edit() {
     settle(&mut app);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "起风了\n");
     assert_eq!(with_caret(&app), "起风了|\n");
-    combination_matrix::assert_parsed_matches_full(&app);
+    assert_parsed_matches_full(&app);
 
     app.on_ime(Ime::Commit("。".into()));
     let due = app.auto_save_tick(next).unwrap();
@@ -611,7 +611,7 @@ fn check_history(app: &mut App, original: &str, seed: u64) {
     assert!(!states.is_empty());
     assert_eq!(doc_text(app), original, "撤销 seed={seed:#x}");
     settle(app);
-    combination_matrix::assert_parsed_matches_full(app);
+    assert_parsed_matches_full(app);
     for (step, expected) in states.iter().rev().enumerate() {
         app.run(Command::Redo);
         assert_eq!(
@@ -622,7 +622,7 @@ fn check_history(app: &mut App, original: &str, seed: u64) {
     }
     assert!(app.editor.active().unwrap().redo_origin().is_none());
     settle(app);
-    combination_matrix::assert_parsed_matches_full(app);
+    assert_parsed_matches_full(app);
 }
 
 #[test]
@@ -658,7 +658,7 @@ fn burst_editing_roundtrips_history_and_matches_full_parse() {
             );
             if step % 32 == 0 {
                 settle(&mut app);
-                combination_matrix::assert_parsed_matches_full(&app);
+                assert_parsed_matches_full(&app);
             } else if step % 7 == 0 {
                 paint_once(&mut app);
             }
@@ -687,7 +687,7 @@ fn matching_revisions_do_not_make_a_previous_tabs_preview_current() {
 
     settle(&mut app);
     assert_eq!(app.markdown_caret_source(), Some(0));
-    combination_matrix::assert_parsed_matches_full(&app);
+    assert_parsed_matches_full(&app);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -701,14 +701,14 @@ fn changing_line_breaks_replaces_the_preview_without_editing_the_document() {
     settle(&mut app);
     assert_eq!(app.editor.active().unwrap().revision, revision);
     assert_ne!(app.preview.markdown.parsed_version(), Some(before));
-    combination_matrix::assert_parsed_matches_full(&app);
+    assert_parsed_matches_full(&app);
 
     let version = app.preview.markdown.parsed_version().unwrap();
     app.preview.markdown.invalidate_math_caches();
     assert!(app.preview.markdown.parsed_version().is_none());
     settle(&mut app);
     assert_ne!(app.preview.markdown.parsed_version(), Some(version));
-    combination_matrix::assert_parsed_matches_full(&app);
+    assert_parsed_matches_full(&app);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -738,7 +738,7 @@ fn delayed_parses_cannot_replace_a_newer_result_or_consume_its_request() {
     app.poll_markdown();
     assert_eq!(app.preview.markdown.pending, None);
     assert_eq!(app.preview.markdown.session.parse_serial, serial + 1);
-    combination_matrix::assert_parsed_matches_full(&app);
+    assert_parsed_matches_full(&app);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1441,4 +1441,290 @@ fn html_image_resize_preserves_unicode_spacing_and_undo_restores_the_caret() {
     app.run(Command::Undo);
     assert_eq!(with_caret(&app), source.replace("后文", "后文|"));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cross_container_replace_undo_redo_and_line_breaks_toggle() {
+    use plinth_richtext::{ByteOffset, Decoration, DecorationId, DecorationLayer, MarkStyle};
+
+    let initial = "> quote start\n> quote end\n\n- list one\n- list two\n\nTail\n";
+    let (mut app, dir) = live_doc("matrix-m5", initial);
+    settle(&mut app);
+
+    // Register a persistent decoration on `Tail` and verify it maps + survives line-break toggle.
+    let tail_start = initial.find("Tail").unwrap();
+    app.preview
+        .markdown
+        .session
+        .decorations
+        .upsert(Decoration::mark(
+            DecorationId(901),
+            DecorationLayer::Annotation,
+            ByteOffset::range(tail_start..tail_start + "Tail".len()),
+            MarkStyle::SolidUnderline(plinth_render::Color::hex(0x44aa88)),
+        ));
+
+    // 1. Cross-container selection replace (from `quote end` across blank gap into `list one`).
+    let from = initial.find("quote end").unwrap();
+    let to = initial.find("list one").unwrap() + "list one".len();
+    {
+        let doc = app.editor.active_mut().unwrap();
+        let rope = doc.text().rope().unwrap();
+        doc.selection = plinth_core::Selection::new(rope.byte_to_char(from), rope.byte_to_char(to));
+    }
+    app.start_live_editing();
+    app.run(plinth_editor::Command::Insert("merged line".into()));
+    settle(&mut app);
+    assert!(doc_text(&app).contains("merged line"));
+    assert_parsed_matches_full(&app);
+
+    let new_tail_start = doc_text(&app).find("Tail").unwrap();
+    assert_eq!(
+        app.preview
+            .markdown
+            .session
+            .decorations
+            .get(DecorationId(901))
+            .map(|d| d.range.clone()),
+        Some(ByteOffset::range(
+            new_tail_start..new_tail_start + "Tail".len()
+        ))
+    );
+
+    // 2. Toggle MarkdownPreserveLineBreaks off & on while keeping decoration & live editing active.
+    app.settings_toggle(crate::layout::Setting::MarkdownPreserveLineBreaks);
+    settle(&mut app);
+    assert!(!app.markdown_preserve_line_breaks());
+    assert!(app.live_editing());
+    assert!(
+        app.preview
+            .markdown
+            .session
+            .decorations
+            .get(DecorationId(901))
+            .is_some()
+    );
+    assert_parsed_matches_full(&app);
+
+    app.settings_toggle(crate::layout::Setting::MarkdownPreserveLineBreaks);
+    settle(&mut app);
+    assert!(app.markdown_preserve_line_breaks());
+    assert_parsed_matches_full(&app);
+
+    // 3. Undo and Redo restore exact cross-container source and decoration anchor.
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), initial);
+    assert_parsed_matches_full(&app);
+
+    app.run(plinth_editor::Command::Redo);
+    settle(&mut app);
+    assert!(doc_text(&app).contains("merged line"));
+    assert_parsed_matches_full(&app);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn badge_triggers_reclaim_overlay_ownership_and_reject_stale_keys() {
+    use crate::app::input::context_menu::{
+        ContextMenu, MenuCommand, MenuEntry, MenuTarget, TableMenuKind,
+    };
+    use plinth_richtext::overlay::{ActiveOverlay, ControlOverlay};
+    use winit::keyboard::{Key, NamedKey};
+
+    let md = "> [!NOTE]\n> body\n\n| a | b |\n|---|---|\n| c | d |\n\n```rust\nlet x = 1;\n```\n";
+    let (mut app, dir) = live_doc("md-badge-overlay-ownership", md);
+    paint(&mut app);
+
+    let doc_id = app.editor.active().unwrap().id;
+    let doc_rev = app.editor.active().unwrap().revision;
+    let table = app.hits.markdown_tables[0].clone();
+    app.preview.markdown.table_selection = Some(crate::app::preview::markdown::TableSelection {
+        doc: doc_id,
+        revision: doc_rev,
+        block: table.block,
+        range: table.range.clone(),
+        anchor: (0, 0),
+        focus: (0, 0),
+    });
+    app.overlays.context_menu = Some(ContextMenu {
+        target: MenuTarget::TableHandle {
+            version: app.hits.markdown_version.unwrap(),
+            block: table.block,
+            range: table.range.clone(),
+            kind: TableMenuKind::Table,
+        },
+        entries: vec![MenuEntry::Item(MenuCommand::Table("delete"), true)],
+        popup: None,
+    });
+    app.activate_markdown_control(ControlOverlay::Menu, false);
+    app.preview.markdown.toolbar = Some((doc_id, plinth_core::Selection::new(0, 2)));
+    assert!(app.selection_toolbar().is_none());
+
+    // 徽标触发（代码块语言）清空之前的菜单、选区浮层与表格选区，并成为单一所有者。
+    let fence_byte = md.find("```rust").unwrap();
+    app.open_code_language_picker(fence_byte, plinth_render::Rect::new(10.0, 10.0, 40.0, 20.0));
+    assert!(app.overlays.context_menu.is_none());
+    assert!(app.preview.markdown.table_selection.is_none());
+    assert!(app.preview.markdown.toolbar.is_none());
+    assert!(matches!(
+        app.preview.markdown.session.overlays.active,
+        ActiveOverlay::Trigger(_)
+    ));
+
+    paint(&mut app);
+    assert!(app.hits.suggest_card().is_some());
+
+    // 若文档版本已变化而候选帧未刷新，`suggest_key` 不得盗用旧候选提交。
+    app.run(plinth_editor::Command::Insert("!".into()));
+    assert!(!app.suggest_key(&Key::Named(NamedKey::Enter)));
+
+    // 若控制浮层接管所有权，即使画面上仍有旧卡片矩形，也不得由 suggest_key 处理按键。
+    app.activate_markdown_control(ControlOverlay::Menu, false);
+    assert!(!app.suggest_key(&Key::Named(NamedKey::Enter)));
+    assert!(app.selection_toolbar().is_none());
+
+    // 撤销测试用插入以恢复合法的 Callout 首行，再验证 Callout 徽标改为打开系统/浮层菜单，
+    // 同样清掉旧选区与触发浮层并接管控制所有权。
+    app.run(plinth_editor::Command::Undo);
+    app.preview.markdown.table_selection = Some(crate::app::preview::markdown::TableSelection {
+        doc: doc_id,
+        revision: app.editor.active().unwrap().revision,
+        block: table.block,
+        range: table.range,
+        anchor: (0, 0),
+        focus: (0, 0),
+    });
+    app.preview.markdown.toolbar = Some((doc_id, plinth_core::Selection::new(0, 2)));
+    app.open_callout_picker(0, plinth_render::Rect::new(10.0, 10.0, 40.0, 20.0));
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(MenuTarget::CalloutKind { .. })
+    ));
+    assert!(app.preview.markdown.table_selection.is_none());
+    assert!(app.preview.markdown.toolbar.is_none());
+    assert!(app.hits.suggest_card().is_none());
+    assert!(matches!(
+        app.preview.markdown.session.overlays.active,
+        ActiveOverlay::Control(control) if control.kind == ControlOverlay::Menu
+    ));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[inline(never)]
+fn unmapped_reload_sanitizes_decorations_and_search_hash_tracks_middle_matches() {
+    use plinth_richtext::{
+        ByteOffset, Decoration, DecorationId, DecorationLayer, MarkStyle, WidgetStyle,
+    };
+
+    let md = "xyz AAA xyz BBB xyz\n";
+    let (mut app, dir) = live_doc("ch05-08-deco-search", md);
+    let pt = point_of(&app, 1);
+    super::click(&mut app, pt);
+    paint(&mut app);
+
+    // 1. Search decoration key detects changes in middle matches even when endpoints & count match.
+    app.open_search(false);
+    app.bars.find.input.set_text("xyz");
+    app.bars.search.set_query("xyz");
+    app.search_changed();
+    paint(&mut app);
+    let middle_before: Vec<usize> = app
+        .preview
+        .markdown
+        .session
+        .decorations
+        .in_layer(DecorationLayer::Search)
+        .map(|d| d.range.start.0)
+        .collect();
+    assert_eq!(middle_before.len(), 3);
+
+    // Shift only the middle match ("AAA xyz BBB" -> "AA xyz BBBB"): count, first, last, and current match stay equal.
+    let mid_start = md.find("AAA xyz BBB").unwrap();
+    let mid_end = mid_start + "AAA xyz BBB".len();
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::new(mid_start, mid_end);
+    app.run(plinth_editor::Command::Insert("AA xyz BBBB".into()));
+    settle(&mut app);
+    app.search_changed();
+    paint(&mut app);
+    let middle_after: Vec<usize> = app
+        .preview
+        .markdown
+        .session
+        .decorations
+        .in_layer(DecorationLayer::Search)
+        .map(|d| d.range.start.0)
+        .collect();
+    assert_eq!(middle_after.len(), 3);
+    assert_eq!(middle_before[0], middle_after[0]);
+    assert_eq!(middle_before[2], middle_after[2]);
+    assert_ne!(middle_before[1], middle_after[1]);
+
+    // 2. Unmapped revision jump (> EDIT_LOG sealed edits) clears AiPreview and clamps Annotation.
+    app.preview
+        .markdown
+        .session
+        .decorations
+        .upsert(Decoration::inline_widget(
+            DecorationId(50),
+            DecorationLayer::AiPreview,
+            ByteOffset(16),
+            "ghost",
+            WidgetStyle {
+                color: plinth_render::Color::hex(0x888888),
+                background: None,
+                italic: true,
+            },
+        ));
+    let len_now = doc_text(&app).len();
+    app.preview
+        .markdown
+        .session
+        .decorations
+        .upsert(Decoration::mark(
+            DecorationId(51),
+            DecorationLayer::Annotation,
+            ByteOffset::range(4..len_now - 1),
+            MarkStyle::SolidUnderline(plinth_render::Color::hex(0x3366ff)),
+        ));
+    app.sync_markdown_decorations();
+
+    // Perform 70 sealed edits (> EDIT_LOG=64) so byte_changes_since(prev_rev) returns None.
+    for _ in 0..70 {
+        app.editor.active_mut().unwrap().history.seal();
+        app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(0);
+        app.run(plinth_editor::Command::Insert("a".into()));
+    }
+    app.editor.active_mut().unwrap().history.seal();
+    app.run(plinth_editor::Command::SelectAll);
+    app.run(plinth_editor::Command::Insert("abc 中文\n".into()));
+    settle(&mut app);
+    app.sync_markdown_decorations();
+
+    assert_eq!(
+        app.preview
+            .markdown
+            .session
+            .decorations
+            .layer_len(DecorationLayer::AiPreview),
+        0
+    );
+    let clamped = app
+        .preview
+        .markdown
+        .session
+        .decorations
+        .get(DecorationId(51))
+        .unwrap()
+        .range
+        .clone();
+    let new_text = doc_text(&app);
+    assert!(new_text.is_char_boundary(clamped.start.0));
+    assert!(new_text.is_char_boundary(clamped.end.0));
+    assert!(clamped.end.0 <= new_text.len());
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
