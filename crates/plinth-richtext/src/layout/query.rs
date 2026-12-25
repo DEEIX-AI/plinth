@@ -87,136 +87,112 @@ pub(super) fn hit_content(
     let visible = lo..hi;
     let table = table_cell(blocks, tops, visible.clone(), x, y, shift);
     let mut inside: Option<((f32, f32), Hit)> = None;
-    let mut row_bands: Vec<(f32, f32, f32)> = Vec::new();
     for block in visible.clone() {
         let top = tops[block];
-        for item in blocks[block].1.items() {
-            let Item::Text {
-                baseline,
-                size,
-                span: Some(_),
-                ..
-            } = item
-            else {
+        let laid = &blocks[block].1;
+        let items = laid.items();
+        for line in laid.candidate_lines_near_y(y - top, 48.0) {
+            if !line.has_text {
                 continue;
-            };
-            let base_y = top + *baseline;
-            let (y0, h) = line_box(base_y, *size);
-            let y1 = y0 + h;
-            if y0 <= y + 48.0 && y1 >= y - 48.0 {
-                if let Some(band) = row_bands.iter_mut().find(|b| (b.0 - base_y).abs() <= 0.5) {
-                    band.1 = band.1.min(y0);
-                    band.2 = band.2.max(y1);
-                } else {
-                    row_bands.push((base_y, y0, y1));
-                }
             }
-        }
-    }
-    for block in visible.clone() {
-        let top = tops[block];
-        for (k, item) in blocks[block].1.items().iter().enumerate() {
-            let Item::Text {
-                x: ix_raw,
-                baseline,
-                size,
-                text,
-                span: Some(span),
-                ..
-            } = item
-            else {
-                continue;
-            };
-            let start = starts[block] + span.start;
-            let ix = *ix_raw - shift(block, k).0;
-            let base_y = top + *baseline;
-            let (y0, h) = line_box(base_y, *size);
-            let (hit_y0, hit_y1) = row_bands
-                .iter()
-                .find(|&&(b, _, _)| (b - base_y).abs() <= 0.5)
-                .map_or((y0, y0 + h), |&(_, ry0, ry1)| (ry0, ry1));
-            let width: f32 = span.advances.iter().sum();
+            let base_y = top + line.baseline;
+            let (hit_y0, row_h) = line_box(base_y, line.font_size);
+            let hit_y1 = hit_y0 + row_h;
             let dy = (hit_y0 - y).max(y - hit_y1).max(0.0);
-            let dx = (ix - x).max(x - (ix + width)).max(0.0);
-            let here = table
-                .as_ref()
-                .is_some_and(|(b, cell)| *b == block && cell.contains(ix, y0 + h / 2.0 - tops[*b]));
-            let slot = if here { &mut inside } else { &mut best };
-            if slot.as_ref().is_some_and(|(d, _)| *d <= (dy, dx)) {
-                continue;
-            }
-            let x_in_span = if span.rtl { ix + width - x } else { x - ix };
-            let mut pen = 0.0;
-            let mut at = span.advances.len();
-            let mut ci = 0usize;
-            for (_, grapheme) in plinth_core::movement::grapheme_indices(text) {
-                let count = grapheme.chars().count();
-                let end = (ci + count).min(span.advances.len());
-                let w: f32 = span.advances[ci..end].iter().sum();
-                if x_in_span < pen + w / 2.0 {
-                    at = ci;
-                    break;
+            let row_mid_local = hit_y0 + row_h * 0.5 - top;
+            for &k_u32 in &line.items {
+                let k = k_u32 as usize;
+                let Item::Text {
+                    x: ix_raw,
+                    text,
+                    span: Some(span),
+                    ..
+                } = &items[k]
+                else {
+                    continue;
+                };
+                let start = starts[block] + span.start;
+                let ix = *ix_raw - shift(block, k).0;
+                let width: f32 = span.advances.iter().sum();
+                let dx = (ix - x).max(x - (ix + width)).max(0.0);
+                let here = table
+                    .as_ref()
+                    .is_some_and(|(b, cell)| *b == block && cell.contains(ix, row_mid_local));
+                let slot = if here { &mut inside } else { &mut best };
+                if slot.as_ref().is_some_and(|(d, _)| *d <= (dy, dx)) {
+                    continue;
                 }
-                pen += w;
-                ci = end;
+                let at = span.cluster_at_x(text, x - ix);
+                let shared = (at == 0 && dy == 0.0)
+                    .then(|| blanks.shared_start(ix, base_y))
+                    .flatten();
+                let hit = Hit {
+                    offset: Some(start + at),
+                    source: shared.or_else(|| {
+                        ranges.get(block).map(|r| {
+                            r.start
+                                + span
+                                    .source_of(text, at)
+                                    .or(span.source.map(|s| s as usize))
+                                    .unwrap_or(0)
+                        })
+                    }),
+                };
+                *slot = Some(((dy, dx), hit));
             }
-            let shared = (at == 0 && dy == 0.0)
-                .then(|| blanks.shared_start(ix, base_y))
-                .flatten();
-            let hit = Hit {
-                offset: Some(start + at),
-                source: shared.or_else(|| {
-                    ranges.get(block).map(|r| {
-                        r.start
-                            + span
-                                .source_of(text, at)
-                                .or(span.source.map(|s| s as usize))
-                                .unwrap_or(0)
-                    })
-                }),
-            };
-            *slot = Some(((dy, dx), hit));
         }
     }
     for block in visible {
         let top = tops[block];
         let laid = &blocks[block].1;
-        for (k, rect, (start, source)) in laid.source_spots() {
-            let (off, clip) = shift(block, k);
-            let (x, y) = (x + off, y - top);
-            if let Item::Image { source_len, .. } = &laid.items()[k] {
-                // 图片行两侧的空白也能落光标。与同行文字按距离竞争，不能跨表格单元格。
-                if rect.w <= 0.0
-                    || y < rect.y
-                    || y >= rect.bottom()
-                    || clip.is_some_and(|r| !r.contains(x - off, y))
-                {
-                    continue;
-                }
-                let slot = match &table {
-                    Some((b, cell)) if *b == block && cell.contains(rect.x - off, rect.y) => {
-                        &mut inside
+        let items = laid.items();
+        let local_y = y - top;
+        for line in laid.lines_in_band(local_y, local_y) {
+            for &k_u32 in &line.items {
+                let k = k_u32 as usize;
+                let (rect, (start, source)) = match &items[k] {
+                    Item::Image {
+                        rect, at: Some(at), ..
                     }
-                    Some(_) => continue,
-                    None => &mut best,
+                    | Item::Spot { rect, at } => (*rect, *at),
+                    _ => continue,
                 };
-                let dx = (rect.x - x).max(x - rect.right()).max(0.0);
-                if slot.as_ref().is_none_or(|(d, _)| (0.0, dx) < *d) {
-                    let right = x >= rect.x + rect.w * 0.5;
-                    let edge = source as usize + if right { *source_len as usize } else { 0 };
-                    *slot = Some((
-                        (0.0, dx),
-                        Hit {
-                            offset: Some(starts[block] + start),
-                            source: ranges.get(block).map(|r| r.start + edge),
-                        },
-                    ));
+                let (off, clip) = shift(block, k);
+                let (lx, ly) = (x + off, local_y);
+                if let Item::Image { source_len, .. } = &items[k] {
+                    // 图片行两侧的空白也能落光标。与同行文字按距离竞争，不能跨表格单元格。
+                    if rect.w <= 0.0
+                        || ly < rect.y
+                        || ly >= rect.bottom()
+                        || clip.is_some_and(|r| !r.contains(lx - off, ly))
+                    {
+                        continue;
+                    }
+                    let slot = match &table {
+                        Some((b, cell)) if *b == block && cell.contains(rect.x - off, rect.y) => {
+                            &mut inside
+                        }
+                        Some(_) => continue,
+                        None => &mut best,
+                    };
+                    let dx = (rect.x - lx).max(lx - rect.right()).max(0.0);
+                    if slot.as_ref().is_none_or(|(d, _)| (0.0, dx) < *d) {
+                        let right = lx >= rect.x + rect.w * 0.5;
+                        let edge = source as usize + if right { *source_len as usize } else { 0 };
+                        *slot = Some((
+                            (0.0, dx),
+                            Hit {
+                                offset: Some(starts[block] + start),
+                                source: ranges.get(block).map(|r| r.start + edge),
+                            },
+                        ));
+                    }
+                } else if inside.is_none() && rect.contains(lx, ly) {
+                    return Some(Hit {
+                        offset: Some(starts[block] + start),
+                        source: ranges.get(block).map(|r| r.start + source as usize),
+                    });
                 }
-            } else if inside.is_none() && rect.contains(x, y) {
-                return Some(Hit {
-                    offset: Some(starts[block] + start),
-                    source: ranges.get(block).map(|r| r.start + source as usize),
-                });
             }
         }
     }
@@ -249,35 +225,40 @@ fn append_mark_rects(layout: &Laid, range: Range<usize>, rects: &mut Vec<Rect>) 
             continue;
         };
         let top = layout.tops[block_idx];
-        for (k, item) in laid.items().iter().enumerate() {
-            let Item::Text {
-                x: ix_raw,
-                baseline,
-                size,
-                text,
-                span: Some(span),
-                ..
-            } = item
-            else {
-                continue;
-            };
-            if span.source.is_none() || span.advances.is_empty() {
+        let items = laid.items();
+        for line in laid.lines() {
+            if !line.has_text || line.in_preview {
                 continue;
             }
-            let a = span.chars_before(text, range.start.saturating_sub(block_range.start));
-            let b = span.chars_before(text, range.end.saturating_sub(block_range.start));
-            if a >= b {
-                continue;
+            let (y, h) = line_box(top + line.baseline, line.font_size);
+            for &k_u32 in &line.items {
+                let k = k_u32 as usize;
+                let Item::Text {
+                    x: ix_raw,
+                    text,
+                    span: Some(span),
+                    ..
+                } = &items[k]
+                else {
+                    continue;
+                };
+                if span.source.is_none() || span.advances.is_empty() {
+                    continue;
+                }
+                let a = span.chars_before(text, range.start.saturating_sub(block_range.start));
+                let b = span.chars_before(text, range.end.saturating_sub(block_range.start));
+                if a >= b {
+                    continue;
+                }
+                let ix = *ix_raw - layout.shift(block_idx, k).0;
+                let (left, right) = span.visual_range(a, b);
+                let x = ix + left;
+                let w = right - left;
+                if w <= 0.0 {
+                    continue;
+                }
+                rects.push(Rect::new(x, y, w, h));
             }
-            let ix = *ix_raw - layout.shift(block_idx, k).0;
-            let (left, right) = span.visual_range(a, b);
-            let x = ix + left;
-            let w = right - left;
-            if w <= 0.0 {
-                continue;
-            }
-            let (y, h) = line_box(top + *baseline, *size);
-            rects.push(Rect::new(x, y, w, h));
         }
     }
 }
@@ -308,29 +289,38 @@ pub(super) fn point_in_items(
             Item::Text {
                 x,
                 baseline,
-                size,
                 text,
                 span: Some(span),
                 ..
-            } if drawer.is_none_or(|r| (r.y..r.bottom()).contains(baseline)) => Some((
-                top,
-                *x - shift(block, start + off).0,
-                *baseline,
-                *size,
-                span,
-                &**text,
-            )),
+            } => {
+                let (row_baseline, row_size) = span.row_geometry(*baseline);
+                if drawer.is_some_and(|r| {
+                    *x < r.x - 1.0
+                        || *x > r.right() + 1.0
+                        || !(r.y..r.bottom()).contains(&row_baseline)
+                }) {
+                    return None;
+                }
+                Some((
+                    top,
+                    *x - shift(block, start + off).0,
+                    row_baseline,
+                    row_size,
+                    span,
+                    &**text,
+                ))
+            }
             _ => None,
         });
     if upstream
-        && let Some((top, x, baseline, size, span, text)) = spans_iter
+        && let Some((top, x, row_baseline, row_size, span, text)) = spans_iter
             .clone()
             .filter(|(.., span, _)| span.source.is_some_and(|s| (s as usize) < source))
             .max_by_key(|(.., span, _)| span.source)
         && span.source_of(text, span.advances.len()) == Some(source)
     {
         let x = x + span.x_at(span.advances.len());
-        let (y, h) = line_box(top + baseline, size);
+        let (y, h) = line_box(top + row_baseline, row_size);
         return Some((x, pad + y, h));
     }
     // 文字折行的行尾归属优先。其余情况下光标贴着图片边缘，贯穿整张图片。
@@ -356,21 +346,21 @@ pub(super) fn point_in_items(
         };
         return Some((x - shift(block, start + off).0, pad + top + rect.y, rect.h));
     }
-    if let Some((top, x, baseline, size, span, text)) = spans_iter
+    if let Some((top, x, row_baseline, row_size, span, text)) = spans_iter
         .clone()
         .filter(|(.., span, _)| span.source.is_some_and(|s| s as usize <= source))
         .max_by_key(|(.., span, _)| span.source)
     {
         let k = span.char_at_source(text, source)?;
         let x = x + span.x_at(k);
-        let (y, h) = line_box(top + baseline, size);
+        let (y, h) = line_box(top + row_baseline, row_size);
         return Some((x, pad + y, h));
     }
     if start == 0 && end == laid.items().len() {
-        let (top, x, baseline, size, span, _) = spans_iter
+        let (top, x, row_baseline, row_size, span, _) = spans_iter
             .filter(|(.., span, _)| span.source.is_some())
             .min_by_key(|(.., span, _)| span.source)?;
-        let (y, h) = line_box(top + baseline, size);
+        let (y, h) = line_box(top + row_baseline, row_size);
         return Some((x + span.x_at(0), pad + y, h));
     }
     None
@@ -393,26 +383,39 @@ pub(super) fn source_lines_in_view(
             continue;
         };
         let top = tops[block];
-        for (k, item) in blocks[block].1.items().iter().enumerate() {
-            let Item::Text {
-                x,
-                baseline,
-                span: Some(span),
-                ..
-            } = item
-            else {
+        let laid = &blocks[block].1;
+        let items = laid.items();
+        for line in laid.lines_in_band(view.start - top, view.end - top) {
+            if !line.has_text || line.in_preview {
                 continue;
-            };
-            let Some(start) = span.source else {
+            }
+            let y = top + line.baseline;
+            if !(view.start..=view.end).contains(&y) {
                 continue;
-            };
-            let y = top + *baseline;
-            if (view.start..=view.end).contains(&y) {
-                rows.push((
-                    y,
-                    *x - shift(block, k).0,
-                    (range.start + start as usize).min(rope.len_bytes()),
-                ));
+            }
+            let mut best_on_line: Option<(f32, u32)> = None;
+            for &k_u32 in &line.items {
+                let k = k_u32 as usize;
+                let Item::Text {
+                    x,
+                    span: Some(span),
+                    ..
+                } = &items[k]
+                else {
+                    continue;
+                };
+                let Some(start) = span.source else {
+                    continue;
+                };
+                let vx = *x - shift(block, k).0;
+                if best_on_line
+                    .is_none_or(|(bx, bs)| vx.total_cmp(&bx).then(start.cmp(&bs)).is_lt())
+                {
+                    best_on_line = Some((vx, start));
+                }
+            }
+            if let Some((vx, start)) = best_on_line {
+                rows.push((y, vx, (range.start + start as usize).min(rope.len_bytes())));
             }
         }
     }
@@ -570,7 +573,6 @@ impl Laid {
             let Item::Text {
                 x,
                 baseline,
-                size,
                 span: Some(span),
                 ..
             } = item
@@ -580,7 +582,8 @@ impl Laid {
             if !span.preedit {
                 continue;
             }
-            let (y, h) = line_box(self.tops[block] + baseline, *size);
+            let (row_baseline, row_size) = span.row_geometry(*baseline);
+            let (y, h) = line_box(self.tops[block] + row_baseline, row_size);
             let x = x - self.shift(block, i).0;
             let len = span.advances.len();
             if offset < len {
@@ -714,8 +717,14 @@ impl Laid {
             let part = (offset - self.starts[i]) as f32 / block.chars.max(1) as f32;
             return Some(self.pad + self.tops[i] + block.height * part.min(1.0));
         }
+        if let Some(line) = block.line_at_char(offset - self.starts[i]) {
+            return Some(self.pad + line_box(self.tops[i] + line.baseline, line.font_size).0);
+        }
         self.spans(i..i + 1)
             .find(|(_, start, _, _, _, span, _, _)| offset < start + span.advances.len())
-            .map(|(top, _, _, baseline, size, ..)| self.pad + line_box(top + baseline, size).0)
+            .map(|(top, _, _, baseline, _, span, ..)| {
+                let (row_baseline, row_size) = span.row_geometry(baseline);
+                self.pad + line_box(top + row_baseline, row_size).0
+            })
     }
 }
