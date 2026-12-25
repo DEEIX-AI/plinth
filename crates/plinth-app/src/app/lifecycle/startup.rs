@@ -14,6 +14,8 @@ fn initial_panels(panel_visible: bool) -> crate::app::workspace::Panels {
         file_hover_origin: workspace::drop_plan::DropOrigin::External,
         file_hover_pos: None,
         drop_plan: None,
+        drop_dock_since: None,
+        drop_dock_settled: false,
         pending_drops: Vec::new(),
         pending_drop_point: None,
         project_image_folder: None,

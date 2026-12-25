@@ -522,6 +522,7 @@ fn dropping_on_header_opens_new_tab_and_center_does_not_split() {
         plan.choices
             .contains(&crate::app::workspace::drop_plan::DropAction::Open)
     );
+    app.panels.drop_dock_since = Some(web_time::Instant::now() - web_time::Duration::from_secs(1));
     paint(&mut app);
     let open_pill = app
         .hits
@@ -591,6 +592,17 @@ fn option_dock_clears_bottom_split_zone_and_retains_choices_across_pill_gaps() {
     app.on_mouse_move(center.0, center.1);
     app.hover_file(&root.join("second.md"));
     paint(&mut app);
+    assert_eq!(app.drop_dock_progress(), 0.0);
+    assert!(
+        app.hits
+            .drop_options
+            .rect_of(&DropOverlayHit::Dock)
+            .is_none()
+    );
+
+    app.panels.drop_dock_since = Some(web_time::Instant::now() - web_time::Duration::from_secs(1));
+    paint(&mut app);
+    assert_eq!(app.drop_dock_progress(), 1.0);
 
     let dock = app
         .hits
@@ -695,6 +707,7 @@ fn sidebar_drag_of_active_doc_and_mixed_folder_selection_executes_editor_plan() 
             DropAction::Open
         ]
     );
+    app.panels.drop_dock_since = Some(web_time::Instant::now() - web_time::Duration::from_secs(1));
     paint(&mut app);
     let new_tab = app
         .hits
@@ -830,6 +843,38 @@ fn explicit_open_preference_readonly_doc_and_modal_overlay_govern_body_drops() {
             .unwrap()
             .to_string(),
         text_before
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn double_clicking_empty_writing_tree_starts_new_file_instead_of_new_tab() {
+    let base =
+        std::env::temp_dir().join(format!("plinth-empty-writing-tree-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&root);
+    app.set_sidebar(true);
+    app.panels.sidebar.view = SidebarView::Files;
+    app.relayout();
+    paint(&mut app);
+    assert!(app.notebook_sidebar());
+
+    let (tx, ty) = (app.layout.tree.x + 60.0, app.layout.tree.y + 80.0);
+    app.on_mouse_move(tx, ty);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.panels.name_input.is_none());
+
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(
+        app.panels.name_input.is_some(),
+        "double-clicking empty writing tree should start inline new file creation"
     );
 
     let _ = std::fs::remove_dir_all(&base);

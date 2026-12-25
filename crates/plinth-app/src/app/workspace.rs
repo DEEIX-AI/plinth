@@ -261,6 +261,10 @@ pub(crate) struct Panels {
     pub(crate) file_hover_pos: Option<(f32, f32)>,
     /// 纯函数解析出的当前拖放计划（驱动光标反馈、悬浮选项条与松手执行）。
     pub(crate) drop_plan: Option<workspace::drop_plan::DropPlan>,
+    /// 拖拽进入可弹出选择条的主区域起始时刻（悬停超过阈值后渐显悬浮选择条）。
+    pub(crate) drop_dock_since: Option<web_time::Instant>,
+    /// 悬浮选择条淡入完成后是否已触发最后一帧重绘。
+    pub(in crate::app) drop_dock_settled: bool,
     /// Windows / Linux 回退模式下等待同帧合并的外部 `DroppedFile` 批次。
     pub(in crate::app) pending_drops: Vec<PathBuf>,
     /// Windows / Linux 回退模式下本批 `DroppedFile` 对应的落点坐标（逻辑像素）。

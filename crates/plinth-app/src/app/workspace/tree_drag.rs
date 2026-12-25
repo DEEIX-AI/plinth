@@ -211,6 +211,7 @@ impl App {
                 })
             };
             self.panels.drop_plan = Some(plan);
+            self.sync_drop_dock_timer();
             self.panels.file_hover_pos = Some((x, y));
             if let Some(drag) = &mut self.panels.tree.drag {
                 drag.target = None;
@@ -221,6 +222,7 @@ impl App {
             return;
         }
         self.panels.drop_plan = None;
+        self.sync_drop_dock_timer();
 
         let target = if on_tree {
             self.drop_target(&paths, x, y, self.pointer.modifiers.alt_key())
@@ -296,6 +298,8 @@ impl App {
         }
 
         let plan = self.panels.drop_plan.take();
+        self.panels.drop_dock_since = None;
+        self.panels.drop_dock_settled = false;
         self.panels.file_hover_pos = None;
         if self.terminal_takes_drop(self.pointer.mouse.0, self.pointer.mouse.1) {
             // 拖进终端：插入路径，不移动文件。
@@ -404,6 +408,8 @@ impl App {
     /// 取消拖动（按下 Esc，或窗口失去焦点而没能交给系统的拖放），不移动任何文件。
     pub(in crate::app) fn cancel_tree_drag(&mut self) {
         self.panels.drop_plan = None;
+        self.panels.drop_dock_since = None;
+        self.panels.drop_dock_settled = false;
         self.panels.file_hover_pos = None;
         let Some(drag) = self.panels.tree.drag.take() else {
             return;

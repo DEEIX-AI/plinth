@@ -24,6 +24,11 @@ use super::*;
 /// 取 16 667 µs，即 60 Hz 的一帧；系统在拖动期间不发送鼠标移动事件，落点更新频率不能低于帧率。
 const POLL: Duration = Duration::from_micros(16_667);
 
+/// 拖拽悬停在主区域超过该时长后才渐显悬浮动作选择条，确保快速拖放直接执行默认「插入」。
+pub(crate) const DROP_DOCK_DELAY: Duration = Duration::from_millis(360);
+/// 悬浮动作选择条淡入动画时长（三次缓出）。
+pub(crate) const DROP_DOCK_FADE: Duration = Duration::from_millis(180);
+
 /// 拖入窗口的文件或目录此刻松手时的落点。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DropZone {
@@ -436,11 +441,85 @@ impl App {
         self.panels.file_hover_paths.clear();
         self.panels.file_hover_pos = None;
         self.panels.file_hover_origin = DropOrigin::External;
+        self.panels.drop_dock_since = None;
+        self.panels.drop_dock_settled = false;
         let had_plan = self.panels.drop_plan.take().is_some();
         let had_hover = self.panels.file_hover.take().is_some();
         if had_plan || had_hover {
             self.request_redraw();
         }
+    }
+
+    /// 同步悬浮动作选择条的悬停计时器：进入带候选动作的主区域时启动，离开时立即清零。
+    pub(in crate::app) fn sync_drop_dock_timer(&mut self) {
+        let has_choices = self
+            .panels
+            .drop_plan
+            .as_ref()
+            .is_some_and(|p| !p.choices.is_empty());
+        if has_choices {
+            if self.panels.drop_dock_since.is_none() {
+                self.panels.drop_dock_since = Some(Instant::now());
+                self.panels.drop_dock_settled = false;
+            }
+        } else {
+            self.panels.drop_dock_since = None;
+            self.panels.drop_dock_settled = false;
+        }
+    }
+
+    /// 返回悬浮动作选择条当前的渐显进度（`0.0` = 未到阈值完全隐藏，`1.0` = 完全显示）。
+    pub(crate) fn drop_dock_progress(&self) -> f32 {
+        if self
+            .panels
+            .drop_plan
+            .as_ref()
+            .is_none_or(|p| p.choices.is_empty())
+        {
+            return 0.0;
+        }
+        let Some(since) = self.panels.drop_dock_since else {
+            return 0.0;
+        };
+        let elapsed = since.elapsed();
+        if elapsed < DROP_DOCK_DELAY {
+            return 0.0;
+        }
+        if !self.animations_on() {
+            return 1.0;
+        }
+        let t = ((elapsed - DROP_DOCK_DELAY).as_secs_f32() / DROP_DOCK_FADE.as_secs_f32())
+            .clamp(0.0, 1.0);
+        1.0 - (1.0 - t).powi(3)
+    }
+
+    /// 推进悬浮动作选择条的悬停等待与淡入重绘，返回下一次唤醒时刻。
+    pub(in crate::app) fn drop_dock_tick(&mut self, now: Instant) -> Option<Instant> {
+        if self
+            .panels
+            .drop_plan
+            .as_ref()
+            .is_none_or(|p| p.choices.is_empty())
+        {
+            self.panels.drop_dock_since = None;
+            self.panels.drop_dock_settled = false;
+            return None;
+        }
+        let since = self.panels.drop_dock_since?;
+        let reveal_at = since + DROP_DOCK_DELAY;
+        if now < reveal_at {
+            return Some(reveal_at);
+        }
+        let done_at = reveal_at + DROP_DOCK_FADE;
+        if now < done_at && self.animations_on() {
+            self.request_redraw();
+            return Some(now + self.frame.frame_interval);
+        }
+        if !self.panels.drop_dock_settled {
+            self.panels.drop_dock_settled = true;
+            self.request_redraw();
+        }
+        None
     }
 
     /// 拖动文件经过窗口时，在无原生拖放桥的回退后端上按 [`POLL`] 间隔查询鼠标位置。
@@ -477,6 +556,7 @@ impl App {
         if plan_changed || zone_changed || pos_changed {
             self.panels.drop_plan = Some(plan);
             self.panels.file_hover = zone;
+            self.sync_drop_dock_timer();
             self.request_redraw();
         }
     }
