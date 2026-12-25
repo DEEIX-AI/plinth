@@ -569,9 +569,7 @@ settings-extensions-directory-desc = Open the local extensions folder
 settings-extensions-open-dir = Open Folder
 settings-extensions-reload = Reload
 settings-extensions-reload-desc = Rescan the extensions folder and refresh loaded packs
-settings-extensions-beta-notice = Extensions ask for permission before running local programs.
 settings-extensions-empty-title = No Extensions Installed
-settings-extensions-l1-pending = This plugin has no supported local commands.
 settings-extensions-unsupported-os = Not supported on this OS
 
 settings-letter-spacing = Letter Spacing

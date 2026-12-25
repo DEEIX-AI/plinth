@@ -185,37 +185,6 @@ impl App {
             self.overlays.picker.recent = recent.len();
             hits.splice(0..0, recent);
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.extensions_enabled() {
-            let base = palette().len();
-            let mut matcher = plinth_editor::QuickQuery::new(&query);
-            let mut extra = self
-                .extensions
-                .items
-                .iter()
-                .enumerate()
-                .filter_map(|(i, entry)| {
-                    if !matches!(entry.place, plinth_plugin::interface::Place::Palette)
-                        || !self.plugin_item_available(i, None)
-                    {
-                        return None;
-                    }
-                    let score = if query.trim().is_empty() {
-                        None
-                    } else {
-                        Some(
-                            [entry.title.as_str(), entry.id.as_str(), entry.key.as_str()]
-                                .into_iter()
-                                .filter_map(|s| matcher.score(s))
-                                .min()?,
-                        )
-                    };
-                    Some((score, base + i))
-                })
-                .collect::<Vec<_>>();
-            extra.sort();
-            hits.extend(extra.into_iter().map(|(_, i)| i));
-        }
         self.overlays.picker.hits = hits;
     }
 
@@ -243,12 +212,6 @@ impl App {
                 return;
             }
             self.execute_palette_action(action);
-            return;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(index) = hit.checked_sub(palette().len()) {
-            self.close_picker();
-            self.invoke_plugin_item(index, None);
         }
     }
 }

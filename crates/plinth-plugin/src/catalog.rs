@@ -49,6 +49,7 @@ pub struct Release {
     asset: String,
     sha256: String,
     summary: Summary,
+    #[serde(default)]
     permissions: Vec<serde_json::Value>,
     // An incomplete optional preview must not hide the entire catalog.
     theme_preview: Option<serde_json::Value>,
@@ -118,9 +119,11 @@ impl Release {
     }
 
     fn valid(&self) -> bool {
-        self.repository
-            .split_once('/')
-            .is_some_and(|(a, b)| segment(a) && segment(b))
+        self.permissions.is_empty()
+            && self
+                .repository
+                .split_once('/')
+                .is_some_and(|(a, b)| segment(a) && segment(b))
             && self.repository.eq_ignore_ascii_case(OFFICIAL) == self.official
             && self.id.starts_with("plinth.") == self.official
             && plinth_config::plugin::valid_id(&self.id)
@@ -153,11 +156,6 @@ impl Release {
             "https://github.com/{}/releases/download/{}/{}",
             self.repository, self.tag, self.asset
         )
-    }
-
-    /// Whether the package declares process permissions.
-    pub fn needs_process(&self) -> bool {
-        !self.permissions.is_empty()
     }
 
     /// Whether this release can be installed by this build.
@@ -197,17 +195,11 @@ impl Release {
         {
             return Err(invalid());
         }
-        let change = Change::catalog_archive(
-            root,
-            data,
-            &self.permissions,
-            installed.map(|_| self.id.as_str()),
-        )?;
+        let change = Change::catalog_archive(root, data, installed.map(|_| self.id.as_str()))?;
         let preview = change.preview();
         if preview.id != self.id
             || preview.to.as_deref() != Some(&self.version)
             || preview.from.as_deref() != installed
-            || preview.permissions.is_empty() != self.permissions.is_empty()
         {
             return Err(invalid());
         }

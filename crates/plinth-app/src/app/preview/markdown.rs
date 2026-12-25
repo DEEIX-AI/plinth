@@ -579,7 +579,8 @@ impl MarkdownPreview {
         self.images.forget();
     }
 
-    /// 失效公式解析与排版缓存（扩展宏表变化时调用）。
+    /// 失效公式解析与排版缓存（测试更改全局数学宏表后调用）。
+    #[cfg(test)]
     pub(crate) fn invalidate_math_caches(&mut self) {
         self.memo = Default::default();
         self.recent_memos.clear();

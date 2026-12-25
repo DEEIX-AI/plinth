@@ -141,8 +141,6 @@ impl App {
 
     /// 切换标签、读盘完成或切预览模式后，立即推进各类预览的首次解析/加载，避免先闪出一帧空白。
     pub(in crate::app) fn prepare_previews_after_switch(&mut self, hold_since: Option<Instant>) {
-        #[cfg(not(target_arch = "wasm32"))]
-        self.check_plugin_document();
         if self.settings.standalone || self.settings.open {
             return;
         }

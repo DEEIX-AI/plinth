@@ -44,7 +44,6 @@ impl App {
     /// 辅助进程意外退出了：标签和主程序这边的最后一屏留着，标签栏上写「终端组件已退出」，按 ↩
     /// 或点「重新启动」重来（[`App::restart_terminal_tab`]）。
     pub(in crate::app) fn terminal_helper_gone(&mut self) {
-        self.discard_waiting_terminal();
         let t = &mut self.terminal;
         t.client = None;
         t.ready = false;
@@ -138,7 +137,6 @@ impl App {
     ///
     /// 保留面板高度和检测到的 shell；后者与面板无关，设置中的「默认 Shell」菜单仍需列出。
     pub(crate) fn stop_terminal(&mut self) {
-        self.discard_waiting_terminal();
         self.terminal = TerminalPanel {
             height: self.terminal.height,
             shells: std::mem::take(&mut self.terminal.shells),
@@ -465,12 +463,10 @@ impl App {
             FromHelper::Hello { magic, version, .. } => {
                 if magic == MAGIC && version == VERSION {
                     t.ready = true;
-                    self.resume_plugin_terminal();
                     self.relayout();
                 } else {
                     t.client = None;
                     t.error = Some(plinth_i18n::t!("terminal-helper-version-mismatch").into());
-                    self.discard_waiting_terminal();
                 }
             }
             FromHelper::Frame { tab: id, frame } => {
@@ -655,82 +651,3 @@ impl App {
 // 测试用 sh 脚本冒充辅助进程。
 #[cfg(all(test, unix))]
 mod tests;
-
-#[cfg(not(target_arch = "wasm32"))]
-impl App {
-    /// 新建一次性终端。参数直接通过 PTY 协议传给程序，不进入 shell 也不写入会话配置。
-    pub(in crate::app) fn spawn_plugin_terminal(
-        &mut self,
-        entry: &crate::extensions::registry::LocalCommand,
-        program: &std::path::Path,
-        call: &plinth_plugin::commands::Invocation,
-    ) {
-        self.set_terminal_open(true);
-        if self.terminal.height <= 0.0 {
-            self.terminal.height = DEFAULT_HEIGHT
-        }
-        self.focus = Focus::Terminal;
-        self.relayout();
-        self.blur_terminal_tab();
-        let size = self.terminal_size();
-        let t = &mut self.terminal;
-        let Some(client) = &t.client else { return };
-        t.next_id = t.next_id.wrapping_add(1);
-        let id = t.next_id;
-        let cwd = os_bytes(call.cwd.as_os_str());
-        client.send(&ToHelper::Spawn {
-            tab: id,
-            program: Some(os_bytes(program.as_os_str())),
-            args: call.args.iter().map(|s| s.as_bytes().to_vec()).collect(),
-            login: false,
-            cwd: cwd.clone(),
-            env: environment(ShellEnvOptions {
-                prompt: false,
-                python: false,
-            }),
-            scrollback: self.config.terminal_scrollback.unwrap_or(SCROLLBACK),
-            size,
-            integration: None,
-            banner: Vec::new(),
-        });
-        let mut tab = TermTab::new(id, size);
-        tab.name = entry.command.run.name.clone();
-        tab.plugin = Some((entry.id.clone(), entry.hash.clone()));
-        tab.cwd = cwd;
-        t.tabs.push(tab);
-        t.active = t.tabs.len() - 1;
-        t.focus_sent = false;
-        t.want_active = None;
-        self.relayout();
-        self.request_redraw();
-    }
-
-    pub(in crate::app) fn close_revoked_plugin_tabs(&mut self) {
-        let closed: Vec<_> = self
-            .terminal
-            .tabs
-            .iter()
-            .flat_map(TermTab::panes)
-            .filter_map(|tab| {
-                let (id, hash) = tab.plugin.as_ref()?;
-                let active = self.extensions_enabled()
-                    && self.extensions.state.is_l1_enabled(id, hash)
-                    && self
-                        .extensions
-                        .commands
-                        .iter()
-                        .any(|c| c.id == *id && c.hash == *hash);
-                (!active).then_some(tab.id)
-            })
-            .collect();
-        for id in closed {
-            self.confirmed_terminal_close(id, false)
-        }
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-impl App {
-    fn discard_waiting_terminal(&mut self) {}
-    fn resume_plugin_terminal(&mut self) {}
-}

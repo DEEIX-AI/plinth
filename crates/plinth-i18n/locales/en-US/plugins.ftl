@@ -172,64 +172,7 @@ plugin-directory-mismatch = The plugin folder must be named { $id }.
 plugin-incompatible = The plugin requires Winc { $range }.
 plugin-no-supported-assets = This plugin has no assets supported by this version of Plinth.
 
-plugin-local-manual = Local only. Confirm each run.
-plugin-palette-label = Plugin · { $id }
-plugin-enable-title = Enable local commands from { $id }?
-plugin-enable-detail = Only enable plugins you trust. Programs can access files and the network with your account permissions. You’ll confirm each run.
-    Plugin folder  { $folder }
-    Requested permissions  { $permissions }
-    Available commands
-    { $commands }
-plugin-enable = Enable commands
 plugin-state-save-failed = Extension settings changed or could not be saved. Settings have been reloaded. Review them and try again.
-plugin-changed = The plugin or its permissions changed. Nothing was saved. Refresh and review it again.
-plugin-stale = The document, selection, or plugin changed. The operation was discarded.
-plugin-terminal-disabled = Enable the built-in terminal in Settings first.
-plugin-program-missing = Couldn’t find a local executable for { $name }.
-plugin-run-title = Run { $name } from { $id } locally?
-plugin-run-detail = This program runs with your account permissions and can access files and the network.
-    Program  { $program }
-    Arguments  { $args }
-    Working directory  { $cwd }
-    Plugin folder  { $folder }
-    { $io }
-plugin-run-once = Run once
-plugin-running = Running a plugin command…
-plugin-applied = Plugin result applied. You can undo this edit.
-plugin-input-too-large = Couldn’t read the input. Limit the text to 16 MiB.
-plugin-review-long = The command was too long to review in full. It was not run.
-plugin-io = Input  { $from }    Output  { $to }
-plugin-none = None
-plugin-selection = Current selection
-plugin-document = Entire document
-plugin-cursor = Insert at cursor
-plugin-notification = Notification
-plugin-terminal = Terminal
-plugin-configure = Configure { $name }
-plugin-field-value = Value
-plugin-field-hint = Details
-plugin-field-next = Continue
-plugin-field-apply = Save
-plugin-field-invalid = Check required fields, value ranges and available options.
-plugin-field-on = On
-plugin-field-off = Off
-plugin-field-flags = Enter multiple choices as a JSON array
-plugin-field-confirm = Confirm plugin settings
-plugin-shortcut-conflict = Multiple plugins use this shortcut. Choose one from the command palette.
-plugin-snippet-choices = ↑↓ Switch option · { $values }
-plugin-format = Format { $language } document
-plugin-fix = Fix { $language } document
-plugin-lsp-hover = { $language } · Inspect symbol at cursor
-plugin-lsp-diagnostics = { $language } · Check diagnostics
-plugin-lsp-format = { $language } · Format with language server
-plugin-lsp-completions = { $language } · List completion candidates
-plugin-lsp-unsupported = This language server does not support the requested action.
-plugin-lsp-timeout = The language server did not respond in time.
-plugin-lsp-invalid = The language server returned an invalid result.
-plugin-lsp-empty = The language server returned no results.
-plugin-lsp-clean = No diagnostics for this document.
-plugin-tool-empty = The tool returned no text. The document was left unchanged.
-plugin-tool-unchanged = The document already matches the tool output.
 
 plugin-install = Install
 plugin-update = Update
@@ -238,42 +181,31 @@ plugin-manager = Manage Extensions
 plugin-asset-icons = File icons
 plugin-asset-themes = Color themes
 plugin-asset-style-overlays = Style overlays
-plugin-asset-snippets = Snippets
 plugin-unsupported-resource = Unsupported in resource mode: { $field }.
-plugin-resource-mode = Install themes, file icons, languages and Markdown snippets. Extensions cannot run programs in this build.
+plugin-resource-mode = Install themes, file icons, and interface languages. Extensions provide resources only and cannot run programs.
 plugin-nothing-supported = { $id } has no resources or commands supported by this version of Plinth.
 plugin-update-id-mismatch = Choose a package for { $expected }. The selected package has the ID { $found }.
 plugin-already-installed = { $id } is already installed. Choose Update on its card to replace it.
 plugin-review-stale = { $id } changed during review. Reload and select the package again.
 plugin-choose-install = Install Manually…
 plugin-choose-update = Update…
-plugin-permissions = Permissions
 plugin-restore = Restore Backup…
 plugin-backup-source = Local backup
 plugin-resources = No local programs required
-plugin-process = Needs your permission to run local programs.
 plugin-processing = Processing plugin…
 plugin-install-title = Install Extension
 plugin-update-title = Update { $id }
 plugin-source-help = Choose a package containing plugin.json. You can review the version, source and permissions before continuing.
 plugin-source-zip = ZIP File
 plugin-source-folder = Folder
-plugin-source-git = Git Repository
-plugin-git-hint = Use an HTTPS URL without credentials. The repository must include plugin.json at its root.
-plugin-git-url = Repository URL
-plugin-inspect = Review Extension
 plugin-confirm-install = Install this plugin?
 plugin-confirm-update = Replace the installed version?
 plugin-confirm-removal = Remove this plugin?
 plugin-removal-hint = This stops the extension and keeps its settings and a local backup. Restore it from Extensions.
 plugin-backup-hint = The current version will be kept as a local backup.
 plugin-resource-hint = This package provides resources only. It cannot launch programs. Disabled extensions stay disabled.
-plugin-process-hint = Requested permissions include { $permissions }. The extension will remain off until you approve it separately.
-plugin-permissions-info = Requested permissions include { $permissions }. Each run needs confirmation. Turn off the extension to revoke access.
-    { $commands }
 plugin-change-error = Couldn’t complete the extension operation
 plugin-removed = Removed { $id } and kept a local backup
-plugin-awaits-grant = Installed { $id }. Review permissions when enabling it.
 plugin-installed = Installed { $id }
 plugin-removed-note = Removed · Available to reinstall from a local backup
 plugin-off-detail = Enable extensions to open the extensions folder, install or reload extensions.
@@ -289,8 +221,6 @@ catalog-all = All
 catalog-themes = Themes
 catalog-icons = Icons
 catalog-languages = Language Packs
-catalog-writing = Writing
-catalog-tools = Tools
 catalog-official = Official
 catalog-community = Community
 catalog-no-match = No matching extensions
@@ -301,7 +231,6 @@ catalog-more-themes = Get More Themes…
 catalog-more-icons = Get More Icons…
 catalog-more-languages = Get More Language Packs…
 catalog-store = Extension Store
-catalog-options = Options…
 plugin-use-theme = Use Theme
 plugin-use-icons = Use Icons
 plugin-active-badge = Active

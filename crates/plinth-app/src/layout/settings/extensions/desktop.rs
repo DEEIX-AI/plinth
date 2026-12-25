@@ -14,7 +14,7 @@ use super::{
     TITLE_H,
 };
 use crate::app::{App, CatalogView};
-use crate::extensions::{Tier, registry::ExtensionEntry};
+use crate::extensions::registry::ExtensionEntry;
 
 const ACTION_H: f32 = 24.;
 const GAP: f32 = 6.;
@@ -89,7 +89,7 @@ impl Page<'_> {
             .top_actions
             .iter()
             .map(|spec| match spec.kind {
-                ExtButtonKind::Gear | ExtButtonKind::Ellipsis => ICON_BTN,
+                ExtButtonKind::Ellipsis => ICON_BTN,
                 ExtButtonKind::Normal | ExtButtonKind::Primary => {
                     self.button_width(spec.label).min((width * 0.45).max(40.))
                 }
@@ -165,7 +165,7 @@ impl Page<'_> {
             .footer_actions
             .iter()
             .map(|spec| match spec.kind {
-                ExtButtonKind::Gear | ExtButtonKind::Ellipsis => ICON_BTN,
+                ExtButtonKind::Ellipsis => ICON_BTN,
                 ExtButtonKind::Normal | ExtButtonKind::Primary => {
                     self.button_width(spec.label).min((width * 0.45).max(40.))
                 }
@@ -251,7 +251,7 @@ impl Page<'_> {
             let mut widths = Vec::new();
             for spec in remaining {
                 let w = match spec.kind {
-                    ExtButtonKind::Gear | ExtButtonKind::Ellipsis => ICON_BTN,
+                    ExtButtonKind::Ellipsis => ICON_BTN,
                     ExtButtonKind::Normal | ExtButtonKind::Primary => {
                         self.button_width(spec.label).min(width)
                     }
@@ -583,8 +583,7 @@ impl Page<'_> {
             }
             shown += 1;
 
-            let callable = app.extensions.supports_process(&e.id);
-            let toggle = (e.is_valid() && (e.tier == Tier::L0 || callable) && e.platform_supported)
+            let toggle = (e.is_valid() && e.platform_supported)
                 .then_some((SettingsPart::ExtensionToggle(i), e.enabled));
 
             let mut description = summary.to_owned();
@@ -592,8 +591,6 @@ impl Page<'_> {
                 description = e.errors.join(" · ");
             } else if !e.platform_supported {
                 description.push_str(&format!("\n{}", t!("settings-extensions-unsupported-os")));
-            } else if !callable && e.tier == Tier::L1 {
-                description.push_str(&format!("\n{}", t!("settings-extensions-l1-pending")));
             }
 
             let theme_id = e.contributed_themes.first();
@@ -615,11 +612,7 @@ impl Page<'_> {
                 badges.push((t!("plugin-active-badge"), true));
             }
 
-            let access = if e.permissions.is_empty() {
-                t!("plugin-resources")
-            } else {
-                t!("plugin-local-manual")
-            };
+            let access = t!("plugin-resources");
             let footer = if e.author.is_empty() {
                 Some(access.to_owned())
             } else {
@@ -630,13 +623,6 @@ impl Page<'_> {
             let has_update = release
                 .filter(|(_, r)| e.managed && r.compatible() && r.newer_than(&e.version))
                 .map(|(j, _)| *j);
-            let has_settings = e.managed
-                && e.enabled
-                && app
-                    .extensions
-                    .commands
-                    .iter()
-                    .any(|c| c.id == e.id && !c.schema.settings.is_empty());
 
             if let Some(j) = has_update {
                 footer_actions.push(ButtonSpec {
@@ -655,12 +641,6 @@ impl Page<'_> {
                     part: Plugin(ApplyIcons(i)),
                     label: t!("plugin-use-icons"),
                     kind: ExtButtonKind::Normal,
-                });
-            } else if has_settings {
-                footer_actions.push(ButtonSpec {
-                    part: Plugin(Options(i)),
-                    label: t!("catalog-options"),
-                    kind: ExtButtonKind::Gear,
                 });
             }
 
@@ -827,9 +807,6 @@ impl Page<'_> {
                 ));
             }
             let mut description = r.description().to_owned();
-            if r.needs_process() {
-                description.push_str(&format!("\n{}", plinth_i18n::trusted!("plugin-process")));
-            }
             if !r.compatible() {
                 description.push_str(&format!(
                     "\n{}",

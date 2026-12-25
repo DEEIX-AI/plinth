@@ -1,14 +1,11 @@
-//! 扩展注册表与 L0 声明式扩展能力加载（仅在启用实验性扩展开关时生效）。
+//! 扩展注册表与资源包加载（主题、样式覆盖层、文件图标主题、界面语言包）。
 
 pub(crate) mod registry;
 
 pub(crate) use registry::ExtensionRegistry;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use registry::Tier;
 
-/// The desktop binary opts into resources. Only the experimental host can execute commands.
+/// 桌面端启用 `resource-extensions` 特性后支持资源扩展。
 pub(crate) const AVAILABLE: bool = cfg!(all(
     feature = "resource-extensions",
     not(target_arch = "wasm32")
 ));
-pub(crate) const RESOURCES_ONLY: bool = !cfg!(feature = "experimental-modules");

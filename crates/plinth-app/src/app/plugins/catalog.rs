@@ -14,19 +14,10 @@ pub(crate) enum CatalogView {
     Themes,
     Icons,
     Languages,
-    Writing,
-    Tools,
 }
 
 impl CatalogView {
-    pub(crate) const GROUPS: [Self; 6] = [
-        Self::All,
-        Self::Themes,
-        Self::Icons,
-        Self::Languages,
-        Self::Writing,
-        Self::Tools,
-    ];
+    pub(crate) const GROUPS: [Self; 4] = [Self::All, Self::Themes, Self::Icons, Self::Languages];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
@@ -36,8 +27,6 @@ impl CatalogView {
             Self::Themes => t!("catalog-themes"),
             Self::Icons => t!("catalog-icons"),
             Self::Languages => t!("catalog-languages"),
-            Self::Writing => t!("catalog-writing"),
-            Self::Tools => t!("catalog-tools"),
         }
     }
 
@@ -71,9 +60,6 @@ impl CatalogView {
 
     pub(crate) fn summary(r: &Release, installed: Option<&str>) -> String {
         let mut text = r.description().to_owned();
-        if r.needs_process() {
-            text.push_str(&format!("\n{}", t!("plugin-process")));
-        }
         if !r.compatible() {
             text.push_str(&format!(
                 "\n{}",
@@ -103,8 +89,6 @@ impl CatalogView {
             Self::Themes => Some("themes"),
             Self::Icons => Some("icons"),
             Self::Languages => Some("languages"),
-            Self::Writing => Some("writing"),
-            Self::Tools => Some("tools"),
             _ => None,
         }
     }
@@ -203,19 +187,6 @@ impl App {
         {
             push(CatalogView::Languages);
         }
-        if self
-            .extensions
-            .snippets
-            .iter()
-            .any(|s| s.extension_id == e.id)
-        {
-            push(CatalogView::Writing);
-        }
-        if e.tier == crate::extensions::Tier::L1
-            || self.extensions.commands.iter().any(|c| c.id == e.id)
-        {
-            push(CatalogView::Tools);
-        }
         if let Some(release) = self
             .extension_browser()
             .releases
@@ -261,15 +232,12 @@ impl App {
         }
         match result {
             Ok(mut items) => {
-                if crate::extensions::RESOURCES_ONLY {
-                    // Discovery filter only. Admission is based on the staged package.
-                    items.retain(|r| {
-                        !r.needs_process()
-                            && r.categories.iter().all(|s| {
-                                matches!(s.as_str(), "writing" | "languages" | "themes" | "icons")
-                            })
-                    });
-                }
+                // Discovery filter only. Admission is rechecked against the staged package.
+                items.retain(|r| {
+                    r.categories
+                        .iter()
+                        .all(|s| matches!(s.as_str(), "languages" | "themes" | "icons"))
+                });
                 self.plugin_runs.browser.releases = items;
                 self.plugin_runs.browser.loaded = Some(Instant::now());
                 self.catalog_layout_changed();

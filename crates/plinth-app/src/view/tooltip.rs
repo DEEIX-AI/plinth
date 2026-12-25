@@ -643,16 +643,6 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::Chrome(ChromeHover::DocAction(button)) => {
             use crate::app::workspace::doc_chrome::DocActionButton;
             match button {
-                #[cfg(not(target_arch = "wasm32"))]
-                DocActionButton::Plugin(i) => {
-                    let item = app.extensions.items.get(i)?;
-                    let rect = app
-                        .doc_action_rects()
-                        .into_iter()
-                        .find(|(_, b)| *b == button)?
-                        .0;
-                    Some((rect, format!("{} · {}", item.title, item.id)))
-                }
                 DocActionButton::More => (app.layout.doc_actions.w > 0.0).then(|| {
                     let more = app.doc_action_rects()[0].0;
                     (more, t!("workspace-tip-more").to_owned())

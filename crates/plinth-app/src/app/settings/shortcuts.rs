@@ -100,18 +100,10 @@ impl App {
         self.reinstall_keymap();
     }
 
-    /// 按配置重新安装键位表（若启用扩展键位方案则叠加上层）。
+    /// 按配置重新安装键位表。
     pub(in crate::app) fn reinstall_keymap(&mut self) {
-        if let Some(layer) = self.active_extension_keymap_layer() {
-            let (custom, problems) = Custom::from_config(&self.config.shortcuts);
-            for problem in problems {
-                eprintln!("plinth: {problem}");
-            }
-            keymap::install_with_layer(Some(&layer), &custom);
-        } else {
-            for problem in keymap::install_from(&self.config) {
-                eprintln!("plinth: {problem}");
-            }
+        for problem in keymap::install_from(&self.config) {
+            eprintln!("plinth: {problem}");
         }
         self.keymap_changed();
     }

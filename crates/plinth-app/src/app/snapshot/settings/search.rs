@@ -282,6 +282,8 @@ fn cancelling_a_search_restores_the_previous_location_but_enter_commits_the_jump
 #[test]
 fn disabled_extensions_route_search_to_the_switch_and_skip_hidden_actions() {
     let mut app = blank_app(false);
+    assert!(app.extensions_enabled());
+    app.config.experimental_extensions = Some(false);
     app.open_settings();
     for query in ["插件", "扩展目录", "重新加载"] {
         search(&mut app, query);

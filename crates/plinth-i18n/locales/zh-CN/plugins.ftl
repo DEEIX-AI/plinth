@@ -172,64 +172,7 @@ plugin-directory-mismatch = 插件文件夹必须命名为 { $id }。
 plugin-incompatible = 插件要求的 Winc 版本为 { $range }。
 plugin-no-supported-assets = 此插件不含当前 Plinth 支持的资源。
 
-plugin-local-manual = 仅限本机，每次运行前确认
-plugin-palette-label = 插件 · { $id }
-plugin-enable-title = 启用 { $id } 的本机命令？
-plugin-enable-detail = 仅启用你信任的插件。程序可以使用你的本机账户权限访问文件和网络。每次运行前仍需确认。
-    插件目录　{ $folder }
-    声明的权限　{ $permissions }
-    可用命令
-    { $commands }
-plugin-enable = 启用命令
 plugin-state-save-failed = 扩展设置已变更或无法写入。已重新加载，请检查后重试。
-plugin-changed = 插件或授权记录已变更，未保存。请刷新后重新审阅。
-plugin-stale = 文档、选区或插件已变更，已放弃这次操作。
-plugin-terminal-disabled = 请先在设置中启用内置终端。
-plugin-program-missing = 在本机找不到可直接启动的程序 { $name }。
-plugin-run-title = 在本机运行 { $id } 的 { $name }？
-plugin-run-detail = 该程序将使用你的本机账户权限运行，可能访问文件和网络。
-    程序　{ $program }
-    参数　{ $args }
-    工作目录　{ $cwd }
-    插件目录　{ $folder }
-    { $io }
-plugin-run-once = 仅运行一次
-plugin-running = 插件命令正在运行…
-plugin-applied = 已应用插件结果，可撤销。
-plugin-input-too-large = 无法读取插件的输入，请将文本限制在 16 MiB 以内。
-plugin-review-long = 命令过长，无法完整审阅，已停止运行。
-plugin-io = 输入　{ $from }　输出　{ $to }
-plugin-none = 无
-plugin-selection = 当前选区
-plugin-document = 整篇文档
-plugin-cursor = 在光标处插入
-plugin-notification = 通知
-plugin-terminal = 终端
-plugin-configure = 配置插件「{ $name }」
-plugin-field-value = 取值
-plugin-field-hint = 说明
-plugin-field-next = 继续
-plugin-field-apply = 保存
-plugin-field-invalid = 请检查必填项、取值范围和可用选项。
-plugin-field-on = 开启
-plugin-field-off = 关闭
-plugin-field-flags = 用 JSON 数组填写多个选项
-plugin-field-confirm = 确认插件设置
-plugin-shortcut-conflict = 多个插件使用这个快捷键，请从命令面板选择。
-plugin-snippet-choices = ↑↓ 切换选项 · { $values }
-plugin-format = 格式化 { $language } 文档
-plugin-fix = 修复 { $language } 文档
-plugin-lsp-hover = { $language } · 查看光标处的符号说明
-plugin-lsp-diagnostics = { $language } · 检查文档问题
-plugin-lsp-format = { $language } · 使用语言服务器格式化
-plugin-lsp-completions = { $language } · 查看补全候选
-plugin-lsp-unsupported = 当前语言服务器不支持这项操作。
-plugin-lsp-timeout = 语言服务器未在限定时间内返回结果。
-plugin-lsp-invalid = 语言服务器返回的结果无效。
-plugin-lsp-empty = 语言服务器没有返回相关内容。
-plugin-lsp-clean = 当前文档未报告问题。
-plugin-tool-empty = 工具没有返回文本，已保留文档原内容。
-plugin-tool-unchanged = 工具返回的文本与当前文档相同。
 
 plugin-install = 安装
 plugin-update = 更新
@@ -238,42 +181,31 @@ plugin-manager = 扩展管理
 plugin-asset-icons = 文件图标
 plugin-asset-themes = 配色主题
 plugin-asset-style-overlays = 样式覆盖
-plugin-asset-snippets = 片段
 plugin-unsupported-resource = 资源模式不支持 { $field }。
-plugin-resource-mode = 可安装主题、文件图标、界面语言和 Markdown 片段。此版本中的扩展不能运行程序。
+plugin-resource-mode = 可安装主题、文件图标和界面语言。扩展仅提供资源，不能运行程序。
 plugin-nothing-supported = { $id } 没有当前版本的 Plinth 可用的资源或命令。
 plugin-update-id-mismatch = 请选择 { $expected } 的扩展包。所选包的 ID 是 { $found }。
 plugin-already-installed = { $id } 已安装。如需更换版本，请在扩展卡片上选择「更新…」。
 plugin-review-stale = { $id } 在确认期间发生了变化。请重新加载并选择扩展包。
 plugin-choose-install = 手动安装…
 plugin-choose-update = 更新…
-plugin-permissions = 权限
 plugin-restore = 恢复备份…
 plugin-backup-source = 本机备份
 plugin-resources = 无需运行本机程序
-plugin-process = 需要运行本机程序，启用前需授权。
 plugin-processing = 正在处理扩展…
 plugin-install-title = 安装扩展
 plugin-update-title = 更新 { $id }
 plugin-source-help = 选择含 plugin.json 的扩展包。确认前可以查看版本、来源和所需权限。
 plugin-source-zip = ZIP 压缩包
 plugin-source-folder = 扩展文件夹
-plugin-source-git = Git 仓库
-plugin-git-hint = 使用不含凭据的 HTTPS 地址，仓库根目录须包含 plugin.json。
-plugin-git-url = 仓库地址
-plugin-inspect = 查看扩展
 plugin-confirm-install = 安装这个扩展？
 plugin-confirm-update = 替换当前版本？
 plugin-confirm-removal = 移除这个扩展？
 plugin-removal-hint = 扩展将停止运行，设置和本机备份会保留。可在扩展页恢复。
 plugin-backup-hint = 当前版本将保留为本机备份。
 plugin-resource-hint = 仅提供资源，无需启动本机程序。已停用的扩展会保持停用。
-plugin-process-hint = 申请的权限为 { $permissions }。安装后默认停用，启用时需单独授权。
-plugin-permissions-info = 申请的权限为 { $permissions }。每次运行前都需要确认。停用扩展可撤销授权。
-    { $commands }
 plugin-change-error = 未能完成扩展操作
 plugin-removed = 已移除 { $id }，本机备份已保留
-plugin-awaits-grant = 已安装 { $id }，请在启用时审阅权限
 plugin-installed = 已安装 { $id }
 plugin-removed-note = 已移除 · 可从本机备份重新安装
 plugin-off-detail = 启用后可打开扩展目录、安装或重新加载扩展。
@@ -289,8 +221,6 @@ catalog-all = 全部
 catalog-themes = 主题
 catalog-icons = 图标
 catalog-languages = 语言包
-catalog-writing = 写作辅助
-catalog-tools = 工具
 catalog-official = 官方
 catalog-community = 社区
 catalog-no-match = 没有匹配的扩展
@@ -301,7 +231,6 @@ catalog-more-themes = 获取更多主题…
 catalog-more-icons = 获取更多图标…
 catalog-more-languages = 获取更多语言包…
 catalog-store = 扩展商店
-catalog-options = 选项…
 plugin-use-theme = 使用主题
 plugin-use-icons = 使用图标
 plugin-active-badge = 使用中

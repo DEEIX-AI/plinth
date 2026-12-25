@@ -29,7 +29,6 @@ const PAD: f32 = 16.;
 pub(crate) enum ExtButtonKind {
     Normal,
     Primary,
-    Gear,
     Ellipsis,
 }
 

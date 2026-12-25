@@ -99,7 +99,7 @@ fn another_window(app: &App) -> App {
 }
 
 fn saved_state() -> plinth_ext::ExtensionsState {
-    plinth_plugin::commands::read_state(&extensions_state_path().unwrap()).unwrap()
+    plinth_plugin::state::read_state(&extensions_state_path().unwrap()).unwrap()
 }
 
 fn check_japanese_install(app: &App, choice: LocaleChoice, active: Option<&str>, title: &str) {
@@ -235,7 +235,7 @@ fn externally_changed_preferences_survive_completion_before_the_watcher_runs() {
         let mut after = before.clone();
         after.active_locale = Some("plinth.locale-ko-kr:ko-KR".into());
         assert!(
-            plinth_plugin::commands::save_state(&extensions_state_path().unwrap(), &before, &after)
+            plinth_plugin::state::save_state(&extensions_state_path().unwrap(), &before, &after)
                 .unwrap()
         );
         app.handle_event(done);

@@ -161,27 +161,6 @@ fn plugin_scaffold_check_install_list_and_remove_in_isolated_home() {
             .exists()
     );
     assert_eq!(run(&["list"], true)["plugins"], serde_json::json!([]));
-
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/plinth-plugin/testdata/git-status");
-    let source = fixture.to_str().unwrap();
-    let pkg = run(&["install", source], true);
-    let hash = pkg["grantHash"].as_str().unwrap();
-    assert_eq!(pkg["localCommands"][0]["id"], "git-status");
-    assert_eq!(pkg["deferred"], serde_json::json!([]));
-    let id = "example.git-status";
-    assert_eq!(run(&["list"], true)["plugins"][0]["enabled"], false);
-    run(&["enable", id], false);
-    run(&["enable", id, "--grant", "wrong"], false);
-    run(&["enable", id, "--grant", hash], true);
-    assert_eq!(run(&["list"], true)["plugins"][0]["enabled"], true);
-    run(&["disable", id], true);
-    assert_eq!(run(&["list"], true)["plugins"][0]["enabled"], false);
-    run(&["enable", id, "--grant", hash], true);
-    run(&["update", id, source], true);
-    assert_eq!(run(&["list"], true)["plugins"][0]["enabled"], false);
-    run(&["enable", id, "--grant", hash], false);
-    run(&["remove", id], true);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

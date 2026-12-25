@@ -285,23 +285,6 @@ fn draw_actions(
     for btn in buttons {
         let rect = btn.rect;
         match btn.kind {
-            ExtButtonKind::Gear => {
-                let hovered = btn.enabled && widgets::hovered_rect(app, rect, clip, None);
-                if hovered {
-                    frame.rect_clipped(rect, widgets::pill_bg(&app.palette, true), 6., clip);
-                }
-                let color = if btn.enabled {
-                    app.palette.text_muted
-                } else {
-                    app.palette.text_dim
-                };
-                icons::gear(
-                    frame,
-                    (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5),
-                    color,
-                    clip,
-                );
-            }
             ExtButtonKind::Ellipsis => {
                 let hovered = btn.enabled && widgets::hovered_rect(app, rect, clip, None);
                 if hovered {

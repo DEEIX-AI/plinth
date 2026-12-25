@@ -1,28 +1,24 @@
-//! 实验性扩展与插件设置页状态、L0 能力同步与操作处理。
+//! 资源扩展设置页状态与同步（默认开启；可通过 `experimental.extensions = false` 显式停用）。
 
 #![allow(
     clippy::disallowed_methods,
     reason = "extensions live in the local application configuration directory"
 )]
 
-use std::collections::BTreeMap;
-
 use super::*;
-use crate::keymap::{self, Custom};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;
 
 impl App {
-    /// 桌面版需同时开启构建能力与用户开关。
+    /// 桌面端默认开启资源扩展（主题、样式覆盖层、文件图标主题与语言包）。
     pub(crate) fn extensions_enabled(&self) -> bool {
-        crate::extensions::AVAILABLE && self.config.experimental_extensions == Some(true)
+        crate::extensions::AVAILABLE && self.config.experimental_extensions != Some(false)
     }
 
-    /// 按当前开关与 `extensions-state.json` 同步扩展目录及全部 L0 能力。
+    /// 按当前开关与 `extensions-state.json` 同步扩展目录及全部资源能力。
     pub(crate) fn sync_extensions(&mut self) {
         self.settings.snapshots.invalidate_motion();
-        self.desktop_reset_before_sync();
         if !self.extensions_enabled() {
             if matches!(
                 self.settings.selected,
@@ -40,9 +36,6 @@ impl App {
             crate::refresh_cjk_language();
             #[cfg(target_os = "macos")]
             crate::macos::refresh_menu_titles();
-            self.reinstall_keymap();
-            plinth_preview::markdown::math::set_macros(BTreeMap::new());
-            self.preview.markdown.invalidate_math_caches();
             let _ = self.apply_fonts();
             self.request_redraw();
             return;
@@ -58,7 +51,6 @@ impl App {
         #[cfg(target_os = "macos")]
         crate::macos::refresh_menu_titles();
         crate::refresh_cjk_language();
-        self.desktop_close_revoked_plugin_tabs();
 
         self.theme
             .registry
@@ -68,15 +60,12 @@ impl App {
             .set_style_overlays(self.extensions.style_overlays.clone());
         self.apply_theme(self.theme.choice);
 
-        self.reinstall_keymap();
-        plinth_preview::markdown::math::set_macros(self.extensions.tex_macros.clone());
-        self.preview.markdown.invalidate_math_caches();
         let _ = self.apply_fonts();
         self.settings_search_changed();
         self.request_redraw();
     }
 
-    /// 重新扫描扩展目录并刷新各扩展贡献的 L0 资源。
+    /// 重新扫描扩展目录并刷新各扩展贡献的资源。
     pub(in crate::app) fn reload_extensions(&mut self) {
         if self.extensions_enabled() {
             self.sync_extensions();
@@ -90,17 +79,7 @@ impl App {
         self.desktop_edit_extension_state(edit)
     }
 
-    /// 解析当前激活的扩展键位覆盖层（若开启且有效）。
-    pub(in crate::app) fn active_extension_keymap_layer(&self) -> Option<Custom> {
-        if !self.extensions_enabled() {
-            return None;
-        }
-        let (_, km) = self.extensions.active_keymap()?;
-        let (layer, _) = keymap::Custom::from_config(&km.shortcuts);
-        Some(layer)
-    }
-
-    /// 返回「扩展 (Beta)」页几何布局，供命中检测与滚动计算共用。
+    /// 返回「扩展」页几何布局，供命中检测与滚动计算共用。
     pub(crate) fn extensions_layout(
         &self,
         body: plinth_render::Rect,
@@ -111,7 +90,7 @@ impl App {
         })
     }
 
-    /// 切换 `experimental.extensions` 开关并同步全量扩展能力。
+    /// 切换 `experimental.extensions` 开关并同步资源扩展。
     pub(in crate::app) fn set_experimental_extensions(&mut self, on: bool) {
         if !on {
             self.advance_language_choice();
@@ -123,10 +102,8 @@ impl App {
 
 #[cfg(target_arch = "wasm32")]
 impl App {
-    fn desktop_reset_before_sync(&mut self) {}
     fn desktop_deactivate_extensions(&mut self) {}
     fn desktop_after_reload(&mut self) {}
-    fn desktop_close_revoked_plugin_tabs(&mut self) {}
 
     fn desktop_edit_extension_state(
         &mut self,

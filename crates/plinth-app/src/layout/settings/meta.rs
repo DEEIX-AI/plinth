@@ -350,10 +350,8 @@ impl Setting {
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
             Setting::ExperimentalExtensions => Some(if !extensions_enabled {
                 t!("plugin-off-detail")
-            } else if crate::extensions::RESOURCES_ONLY {
-                t!("plugin-resource-mode")
             } else {
-                t!("settings-extensions-beta-notice")
+                t!("plugin-resource-mode")
             }),
             Setting::ExtensionsDirectory => Some(t!("settings-extensions-directory-desc")),
             Setting::ExtensionsReload => Some(t!("settings-extensions-reload-desc")),
