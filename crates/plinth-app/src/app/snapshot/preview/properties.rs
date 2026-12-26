@@ -5,16 +5,15 @@ use super::*;
 #[test]
 fn notebook_properties_panel_edits_one_field_and_saves_portable_yaml() {
     use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
-    use plinth_preview::markdown::properties::PROPERTY;
+    use plinth_preview::markdown::properties::control::{PropertyControl, RowAction};
     use plinth_preview::markdown::properties::path::ValueKind;
     let source = "---\nkind: 文章 # 原注释\nauthor:\n  - Dan Abramov\ntags:\n  - 技术\ncomplex: {a: 2} # 别动\n---\n\n正文 **保留**\n";
     let (mut app, dir) = live_doc("md-properties-form", source);
 
     assert!(
-        !app.hits
-            .markdown_links
-            .iter()
-            .any(|(_, target)| target == &format!("{PROPERTY}type:0")),
+        !app.hits.markdown_links.iter().enumerate().any(|(i, _)| {
+            app.hits.property_control(i) == Some(&PropertyControl::Row(0, RowAction::Type))
+        }),
         "property panel should default to collapsed on initial open"
     );
     app.toggle_property_panel();
@@ -26,9 +25,12 @@ fn notebook_properties_panel_edits_one_field_and_saves_portable_yaml() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, target)| target == &format!("{PROPERTY}type:0"))
-        .unwrap()
-        .0;
+        .enumerate()
+        .find_map(|(i, (rect, _))| {
+            (app.hits.property_control(i) == Some(&PropertyControl::Row(0, RowAction::Type)))
+                .then_some(*rect)
+        })
+        .unwrap();
     super::click(&mut app, (hit.x + hit.w * 0.5, hit.y + hit.h * 0.5));
     assert!(matches!(
         app.overlays.context_menu.as_ref().map(|m| &m.target),
@@ -79,9 +81,12 @@ fn notebook_properties_panel_edits_one_field_and_saves_portable_yaml() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, target)| target == &format!("{PROPERTY}type:0"))
-        .unwrap()
-        .0;
+        .enumerate()
+        .find_map(|(i, (rect, _))| {
+            (app.hits.property_control(i) == Some(&PropertyControl::Row(0, RowAction::Type)))
+                .then_some(*rect)
+        })
+        .unwrap();
     super::click(&mut app, (hit.x + hit.w * 0.5, hit.y + hit.h * 0.5));
     app.run_menu_command(MenuCommand::PropertyNestedInsert(-1));
     assert!(doc_text(&app).starts_with("---\nproperty: \"\"\nkind:"));
@@ -134,7 +139,7 @@ fn yaml_fence_paste_into_a_note_without_properties_is_atomic() {
 
 #[test]
 fn property_panel_defaults_collapsed_remembers_expansion_by_path_and_auto_expands_on_command() {
-    use plinth_preview::markdown::properties::PROPERTY;
+    use plinth_preview::markdown::properties::control::{PropertyControl, RowAction};
 
     let dir = sample_folder("md-properties-collapsed-default");
     let first = dir.join("first.md");
@@ -146,10 +151,9 @@ fn property_panel_defaults_collapsed_remembers_expansion_by_path_and_auto_expand
     app.set_preview_mode(PreviewMode::Preview);
     settle(&mut app);
     let has_expanded_field = |app: &App| {
-        app.hits
-            .markdown_links
-            .iter()
-            .any(|(_, target)| target == &format!("{PROPERTY}type:0"))
+        app.hits.markdown_links.iter().enumerate().any(|(i, _)| {
+            app.hits.property_control(i) == Some(&PropertyControl::Row(0, RowAction::Type))
+        })
     };
 
     assert!(!has_expanded_field(&app));
@@ -193,7 +197,8 @@ fn property_panel_defaults_collapsed_remembers_expansion_by_path_and_auto_expand
 fn yaml_properties_type_conversion_reorder_list_toggle_and_source_guard() {
     use crate::app::input::context_menu::MenuCommand;
     use crate::app::preview::markdown::properties::popup::PropertyInput;
-    use plinth_preview::markdown::properties::{Kind, PROPERTY, RAW};
+    use plinth_preview::markdown::properties::Kind;
+    use plinth_preview::markdown::properties::control::PropertyControl;
 
     let source = "---\ncount: \"42\"\ntags: [\"rust\", \"md\"]\nflag: \"maybe\"\n---\n\n正文\n";
     let (mut app, dir) = live_doc("stage3-yaml", source);
@@ -238,7 +243,8 @@ fn yaml_properties_type_conversion_reorder_list_toggle_and_source_guard() {
         .hits
         .markdown_links
         .iter()
-        .position(|(_, url)| url == RAW)
+        .enumerate()
+        .position(|(i, _)| app.hits.property_control(i) == Some(&PropertyControl::Raw))
         .unwrap();
     app.open_markdown_link(raw_idx);
     app.overlays.picker.input.set_text("broken: [");
@@ -253,7 +259,6 @@ fn yaml_properties_type_conversion_reorder_list_toggle_and_source_guard() {
     let fields_anchor = plinth_render::Rect::default();
     app.show_property_source(false, fields_anchor);
     assert_eq!(app.overlays.picker.input.text(), "broken: [");
-    let _ = PROPERTY;
 
     let _ = std::fs::remove_dir_all(&dir);
 }

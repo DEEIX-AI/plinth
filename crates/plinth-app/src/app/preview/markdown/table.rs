@@ -149,9 +149,7 @@ impl App {
         else {
             return false;
         };
-        let Some(ControlHandle::Table { block, action }) =
-            self.hits.markdown_controls.get(&link_index)
-        else {
+        let Some(ControlHandle::Table { block, action }) = self.hits.control(link_index) else {
             return false;
         };
         let block = *block;
@@ -244,7 +242,7 @@ impl App {
             } else {
                 TableControl::Column(drag.from)
             };
-            if self.hits.markdown_controls.get(&drag.link_index)
+            if self.hits.control(drag.link_index)
                 == Some(&ControlHandle::Table {
                     block: drag.block,
                     action,

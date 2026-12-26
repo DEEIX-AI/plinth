@@ -282,6 +282,16 @@ fn validate_variant(
             .over(editor);
         check_soft("inline_code.color/bg", fg, bg);
     }
+    if c.wikilink.is_some() || c.wikilink_bg.is_some() {
+        let fg = c.wikilink.unwrap_or(p.text);
+        let default_bg = if let Some(tint) = c.wikilink {
+            tint.alpha(if p.dark { 0.13 } else { 0.07 })
+        } else {
+            p.text.alpha(if p.dark { 0.085 } else { 0.048 })
+        };
+        let bg = c.wikilink_bg.unwrap_or(default_bg).over(editor);
+        check_soft("wikilink.color/bg", fg, bg);
+    }
     if c.math.color.is_some() || c.math.bg.is_some() {
         let fg = c.math.color.unwrap_or(p.text);
         let bg = c.math.bg.map_or(editor, |b| b.over(editor));

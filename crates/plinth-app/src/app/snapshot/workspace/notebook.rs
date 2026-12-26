@@ -8,7 +8,8 @@ mod vibrancy;
 
 #[test]
 fn notebook_links_resolve_targets_without_a_backlinks_footer() {
-    use plinth_preview::note_links::WIKI_TARGET;
+    use crate::app::hits::MarkdownHit;
+    use plinth_preview::note_links::LinkTarget;
 
     let (mut app, root) = note_app("minc-link-navigation");
     let tea = root.join("Recipes/茶.md");
@@ -26,7 +27,7 @@ fn notebook_links_resolve_targets_without_a_backlinks_footer() {
         .hits
         .markdown_links
         .iter()
-        .position(|(_, url)| url.strip_prefix(WIKI_TARGET) == Some("薄荷"))
+        .position(|(_, hit)| matches!(hit, MarkdownHit::Link(LinkTarget::Wiki(t)) if t == "薄荷"))
         .expect("the Wiki link is a rendered hit");
     app.open_markdown_link(link);
     for _ in 0..3 {
@@ -53,7 +54,8 @@ fn notebook_links_resolve_targets_without_a_backlinks_footer() {
 
 #[test]
 fn notebook_links_with_equally_near_targets_open_a_choice_not_a_note() {
-    use plinth_preview::note_links::WIKI_TARGET;
+    use crate::app::hits::MarkdownHit;
+    use plinth_preview::note_links::LinkTarget;
 
     let (mut app, root) = note_app("minc-link-choice");
     let tea = root.join("Recipes/茶.md");
@@ -70,7 +72,7 @@ fn notebook_links_with_equally_near_targets_open_a_choice_not_a_note() {
         .hits
         .markdown_links
         .iter()
-        .position(|(_, url)| url.strip_prefix(WIKI_TARGET) == Some("薄荷"))
+        .position(|(_, hit)| matches!(hit, MarkdownHit::Link(LinkTarget::Wiki(t)) if t == "薄荷"))
         .unwrap();
     app.open_markdown_link(link);
     assert_eq!(

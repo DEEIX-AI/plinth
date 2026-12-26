@@ -128,8 +128,9 @@ fn attached_wiki_embed_uses_the_active_folder_for_explicit_paths() {
     app.open_path(&source);
     app.ensure_note_links();
     app.poll_note_links();
-    let embed = format!("{}sub/Plan", plinth_typeset::NOTE_EMBED_OPEN);
-    app.open_markdown_link_target(&embed);
+    app.run_preview_action(plinth_typeset::PreviewAction::OpenNoteEmbed(
+        "sub/Plan".into(),
+    ));
     assert_eq!(
         app.editor.active().unwrap().path.as_ref(),
         Some(&b.join("sub/Plan.md"))

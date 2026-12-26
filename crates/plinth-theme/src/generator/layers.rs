@@ -502,6 +502,10 @@ pub(super) fn roll_blocks_layer(draft: &mut ThemeDraft, choice: Blocks) -> (Stri
     draft.table.line = None;
     draft.hr.color = None;
     draft.link.color = Some("$accent".into());
+    draft.wikilink.color = None;
+    draft.wikilink.bg = None;
+    draft.wikilink.border = None;
+    draft.wikilink.hover_bg = None;
     draft.strong.color = None;
     draft.em.color = None;
     draft.blockquote.style = Some(m.quote);

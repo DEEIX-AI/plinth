@@ -5,7 +5,9 @@ use plinth_markdown::base::{FileProp, PropRef};
 use plinth_render::{FontKind, Rect};
 
 use super::super::{Cx, Item, Out, property_chip_colors};
-use super::{BASE_EMBED_NOTE, BaseEmbedData, GROUP_H, LIST_ROW_H, MAX_EMBED_ROWS};
+use std::sync::Arc;
+
+use super::{BaseEmbedData, GROUP_H, LIST_ROW_H, MAX_EMBED_ROWS};
 
 impl Cx<'_, '_> {
     #[allow(
@@ -66,10 +68,9 @@ impl Cx<'_, '_> {
                 let nw = self.fonts.measure(FontKind::Ui, size, &name_fit);
                 let nr = Rect::new(cx, rrect.y, nw.min(name_room), LIST_ROW_H);
                 self.push_embed_text(&name_fit, nr.x, nr, size, false, self.colors.link, out);
-                out.items.push(Item::Link {
+                out.items.push(Item::Action {
                     rect: nr,
-                    url: format!("{BASE_EMBED_NOTE}{}", row.rel_path).into(),
-                    underline: None,
+                    action: crate::PreviewAction::BaseOpenNote(Arc::from(row.rel_path.as_str())),
                 });
                 cx = nr.right() + 10.0;
 

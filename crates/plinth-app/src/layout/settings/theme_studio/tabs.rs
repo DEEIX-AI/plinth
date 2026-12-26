@@ -487,14 +487,39 @@ impl SectionBuilder<'_> {
                 count,
                 ThemeStudioChoice::LinkUnderline,
                 txt("链接下划线", "Link Underline"),
-                match d.link.underline.unwrap_or(LinkUnderline::Hover) {
-                    LinkUnderline::Hover | LinkUnderline::Default => txt("悬停显示", "On Hover"),
-                    LinkUnderline::Always => txt("始终显示", "Always"),
+                match d.link.underline.unwrap_or(LinkUnderline::Default) {
+                    LinkUnderline::Default | LinkUnderline::Always => txt("始终显示", "Always"),
+                    LinkUnderline::Hover => txt("悬停显示", "On Hover"),
                     LinkUnderline::None => txt("不显示", "None"),
                 }
                 .to_owned(),
             );
             this.add_color_field(count, ThemeStudioField::LinkColor, "$accent", true);
+            this.add_choice(
+                count,
+                ThemeStudioChoice::WikilinkStyle,
+                txt("双链样式", "Wikilink Style"),
+                match d
+                    .wikilink
+                    .style
+                    .unwrap_or(plinth_theme::WikilinkStyle::Button)
+                {
+                    plinth_theme::WikilinkStyle::Button => txt("按钮", "Button"),
+                    plinth_theme::WikilinkStyle::Pill => txt("胶囊", "Pill"),
+                    plinth_theme::WikilinkStyle::Text => txt("纯文本", "Text"),
+                }
+                .to_owned(),
+            );
+            this.add_stepper(
+                count,
+                ThemeStudioMetric::WikilinkRadius,
+                txt("双链圆角", "Wikilink Radius"),
+                format!("{:.1} px", d.wikilink.radius.unwrap_or(5.0)),
+            );
+            this.add_color_field(count, ThemeStudioField::WikilinkColor, "auto", true);
+            this.add_color_field(count, ThemeStudioField::WikilinkBg, "auto", true);
+            this.add_color_field(count, ThemeStudioField::WikilinkBorder, "auto", true);
+            this.add_color_field(count, ThemeStudioField::WikilinkHoverBg, "auto", true);
             this.add_stepper(
                 count,
                 ThemeStudioMetric::StrongWeight,

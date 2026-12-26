@@ -27,11 +27,11 @@ mod widgets;
 use blanks::BlankGaps;
 pub(crate) use blanks::blank_separator_at;
 pub use motion::{Before, Fading, Leaving, Moves};
-pub use plinth_typeset::{CALLOUT, DETAILS, Memo, TextDirection};
+pub use plinth_typeset::{Memo, TextDirection};
 pub use types::{
-    BASE_RATIO, CODE_LANG, COPY, EXPAND, Key, LAYOUT_BUDGET, Later, LayoutInput, MAX_WIDTH,
-    NARROW_WIDTH, NEAR_BLOCKS, Near, PAD, PAD_NARROW, PAD_X, PAD_X_MEDIUM, PAD_X_NARROW, Point,
-    SHED_BLOCKS, TABLE, TASK, WIDE_WIDTH, horizontal_pad, interpolate, line_box,
+    BASE_RATIO, Key, LAYOUT_BUDGET, Later, LayoutInput, MAX_WIDTH, NARROW_WIDTH, NEAR_BLOCKS, Near,
+    PAD, PAD_NARROW, PAD_X, PAD_X_MEDIUM, PAD_X_NARROW, Point, SHED_BLOCKS, WIDE_WIDTH,
+    horizontal_pad, interpolate, line_box,
 };
 use widgets::WidgetSlots;
 pub use widgets::{LaidWidget, WIDGET_GAP};

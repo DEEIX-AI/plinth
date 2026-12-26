@@ -310,7 +310,7 @@ pub enum ListBullet {
 /// 链接下划线的显示时机。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LinkUnderline {
-    /// 保留内置链接的默认绘制方式。
+    /// 保留内置链接的默认绘制方式（默认显示下划线，悬停加深）。
     #[default]
     Default,
     /// 始终绘制。
@@ -319,6 +319,18 @@ pub enum LinkUnderline {
     Hover,
     /// 隐藏下划线。
     None,
+}
+
+/// Wiki 双链与本地路径笔记链接的展示样式。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WikilinkStyle {
+    /// 带浅底与描边的内联按钮胶囊（默认）。
+    #[default]
+    Button,
+    /// 仅带浅底的无边框柔和胶囊。
+    Pill,
+    /// 按普通行内链接显示（无按钮胶囊，遵循链接下划线策略）。
+    Text,
 }
 
 /// 提示块（Callout / Alert）的视觉风格。
@@ -686,8 +698,14 @@ pub struct DocColors {
     pub hr: Option<Rgba>,
     /// 链接文字。
     pub link: Option<Rgba>,
-    /// Wiki 双链文字；空值回退到 `link`。
+    /// Wiki 双链/本地路径链接文字；按钮/胶囊模式下留空使用中性正文色，纯文本模式下回退到 `link`。
     pub wikilink: Option<Rgba>,
+    /// Wiki 双链按钮/胶囊背景填充色。
+    pub wikilink_bg: Option<Rgba>,
+    /// Wiki 双链按钮描边色。
+    pub wikilink_border: Option<Rgba>,
+    /// Wiki 双链按钮悬停叠加底色。
+    pub wikilink_hover_bg: Option<Rgba>,
     /// 实时编辑显露的 Markdown 原始标记符号色。
     pub syntax_marker: Option<Rgba>,
     /// 加粗文字。
@@ -821,7 +839,7 @@ pub struct TypesetStyle {
     pub table_border_style: crate::BorderStyle,
     /// 表格块级阴影。
     pub table_shadow: Option<crate::BoxShadow>,
-    /// 网页链接是否在末尾显示外链图标。
+    /// 兼容旧版主题清单的保留字段（外链图标已不再绘制）。
     pub external_icon: bool,
     /// 列表首层项目符号样式。
     pub list_bullet: ListBullet,
@@ -855,6 +873,16 @@ pub struct TypesetStyle {
     pub hr_margin: Option<f32>,
     /// 链接下划线显示时机。
     pub link_underline: LinkUnderline,
+    /// Wiki 双链与本地路径笔记链接的展示样式。
+    pub wikilink_style: WikilinkStyle,
+    /// Wiki 双链按钮圆角（逻辑像素）。
+    pub wikilink_radius: f32,
+    /// Wiki 双链按钮边框线宽（逻辑像素）。
+    pub wikilink_border_width: f32,
+    /// Wiki 双链按钮左右内边距（em，相对字号）。
+    pub wikilink_padding_x: Option<f32>,
+    /// Wiki 双链按钮上下内边距（em，相对字号）。
+    pub wikilink_padding_y: Option<f32>,
     /// 加粗文字的字重。
     pub strong_weight: Option<u16>,
     /// 使用专用字体表现强调。
@@ -939,7 +967,7 @@ impl TypesetStyle {
         table_header_uppercase: false,
         table_border_style: crate::BorderStyle::Solid,
         table_shadow: None,
-        external_icon: true,
+        external_icon: false,
         list_bullet: ListBullet::Disc,
         list_bullets: None,
         list_bullet_size: 1.0,
@@ -956,6 +984,11 @@ impl TypesetStyle {
         hr_height: 2.0,
         hr_margin: None,
         link_underline: LinkUnderline::Default,
+        wikilink_style: WikilinkStyle::Button,
+        wikilink_radius: 5.0,
+        wikilink_border_width: 1.0,
+        wikilink_padding_x: None,
+        wikilink_padding_y: None,
         strong_weight: Some(600),
         em_font: false,
         mark_radius: 2.0,
@@ -1085,7 +1118,7 @@ pub struct Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        let variant = |palette| ThemeVariant {
+        let variant = |palette, inline_code_text| ThemeVariant {
             has_inks: false,
             overrides: None,
             backdrop: None,
@@ -1099,7 +1132,10 @@ impl Default for Theme {
             surface_pattern_color: None,
             palette,
             syntax_overrides: SyntaxOverrides::default(),
-            colors: DocColors::default(),
+            colors: DocColors {
+                inline_code_text: Some(inline_code_text),
+                ..DocColors::default()
+            },
             style: TypesetStyle::BUILTIN,
         };
         Self {
@@ -1111,8 +1147,8 @@ impl Default for Theme {
                 description: None,
                 scheme: Scheme::Auto,
             },
-            light: Some(variant(crate::PLINTH_DAY)),
-            dark: Some(variant(crate::PLINTH_NIGHT)),
+            light: Some(variant(crate::PLINTH_DAY, Rgba::hex(0xB6323C))),
+            dark: Some(variant(crate::PLINTH_NIGHT, Rgba::hex(0xF08A8E))),
             layout: Default::default(),
             fonts: ThemeFonts::default(),
             options: Default::default(),

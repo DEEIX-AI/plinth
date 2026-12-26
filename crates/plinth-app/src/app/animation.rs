@@ -630,7 +630,7 @@ pub(crate) struct LinkTooltip {
     pub(crate) anchor: Rect,
     pub(crate) source: (DocumentId, u64),
     pub(crate) pane: plinth_editor::panes::PaneId,
-    pub(crate) target: String,
+    pub(crate) target: plinth_preview::note_links::LinkTarget,
 }
 
 impl LinkTooltip {

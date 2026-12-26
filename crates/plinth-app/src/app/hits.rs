@@ -132,16 +132,14 @@ pub struct Hits {
     pub(crate) notice: plinth_cpui::HitMap<NoticeHit>,
     /// 生成本帧命中区的 Markdown 快照。后台解析可以先于下一帧完成。
     pub(crate) markdown_version: Option<preview::markdown::MarkdownVersion>,
-    /// 预览内的结构化控件，键为链接下标。
-    pub(crate) markdown_controls:
-        std::collections::HashMap<usize, plinth_richtext::overlay::ControlHandle>,
     /// 上一帧绘制的可展开源码抽屉 / 悬停按钮目标。
     pub(crate) markdown_source_targets: Vec<SourceTargetHit>,
     /// 上一帧绘制的源码抽屉 / 悬停操作按钮命中区。
     pub(crate) markdown_source_buttons: Vec<SourceButtonHit>,
     /// 上一帧绘制的 YAML 属性行背景范围：仅用于滚动搬运前判定光标是否悬停在属性行上。
     pub(crate) markdown_property_rows: Vec<plinth_render::Rect>,
-    pub(crate) markdown_links: Vec<(plinth_render::Rect, String)>,
+    /// 预览内的强类型链接与内置控件命中区。
+    pub(crate) markdown_links: Vec<(plinth_render::Rect, MarkdownHit)>,
     /// Indices in [`Self::markdown_links`] generated from `[TOC]` that jump directly on plain click.
     pub(crate) markdown_direct_links: Vec<usize>,
     /// Visible network placeholders. Their actions are separate from document links.
@@ -159,11 +157,9 @@ pub struct Hits {
     )>,
     /// 编辑区顶部钉住的各行，绘制时记录，点击和悬停时使用。
     pub(crate) sticky: Vec<StickyRow>,
-    /// 复制链接序号 → 代码块源码起点与正文。与排版结果共享文字，避免悬停时逐帧复制。
-    pub(crate) markdown_copy: std::collections::HashMap<usize, (usize, std::sync::Arc<str>)>,
     /// 上一帧绘制了全屏按钮的图的源码。
     ///
-    /// `links` 中的按钮只记录 `EXPAND`，点击时从这里取源码，绘制时不必复制源码。
+    /// `ExpandDiagram` 命中项点击时从这里取源码，绘制时不必复制源码。
     pub(crate) markdown_expand: Option<std::sync::Arc<str>>,
     /// 上一帧绘制了滚动条的可横向滚动的表格；没有时为 `None`。
     ///
@@ -221,13 +217,25 @@ impl Hits {
         if rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
-        #[cfg(test)]
-        let label = legacy_control_label(&handle);
-        #[cfg(not(test))]
-        let label = String::new();
-        self.markdown_controls
-            .insert(self.markdown_links.len(), handle);
-        self.markdown_links.push((rect, label));
+        self.markdown_links
+            .push((rect, MarkdownHit::Control(handle)));
+    }
+
+    pub(crate) fn control(&self, index: usize) -> Option<&plinth_richtext::overlay::ControlHandle> {
+        match self.markdown_links.get(index)?.1 {
+            MarkdownHit::Control(ref handle) => Some(handle),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn link_target(
+        &self,
+        index: usize,
+    ) -> Option<&plinth_preview::note_links::LinkTarget> {
+        match self.markdown_links.get(index)?.1 {
+            MarkdownHit::Link(ref target) => Some(target),
+            _ => None,
+        }
     }
 
     pub(crate) fn property_control(
@@ -235,7 +243,7 @@ impl Hits {
         index: usize,
     ) -> Option<&plinth_richtext::overlay::PropertyControl> {
         use plinth_richtext::overlay::ControlHandle;
-        match self.markdown_controls.get(&index)? {
+        match self.control(index)? {
             ControlHandle::Property(property) => Some(property),
             _ => None,
         }
@@ -269,7 +277,6 @@ impl Hits {
             markdown_version,
             markdown_links,
             markdown_direct_links,
-            markdown_controls,
             markdown_source_targets,
             markdown_source_buttons,
             markdown_property_rows,
@@ -279,7 +286,6 @@ impl Hits {
             markdown_codes,
             markdown_widget_actions,
             sticky,
-            markdown_copy,
             markdown_expand,
             markdown_table_bar,
             markdown_tables,
@@ -319,7 +325,6 @@ impl Hits {
         *markdown_version = None;
         markdown_links.clear();
         markdown_direct_links.clear();
-        markdown_controls.clear();
         markdown_source_targets.clear();
         markdown_source_buttons.clear();
         markdown_property_rows.clear();
@@ -329,7 +334,6 @@ impl Hits {
         markdown_codes.clear();
         markdown_widget_actions.clear();
         sticky.clear();
-        markdown_copy.clear();
         *markdown_expand = None;
         *markdown_table_bar = None;
         markdown_tables.clear();
@@ -375,63 +379,15 @@ pub(crate) struct SourceButtonHit {
     pub(crate) target: SourceTargetHit,
 }
 
-#[cfg(test)]
-fn legacy_control_label(handle: &plinth_richtext::overlay::ControlHandle) -> String {
-    use crate::app::preview::markdown::laid::{CALLOUT, CODE_LANG, TABLE};
-    use plinth_richtext::overlay::{ControlHandle, TableControl};
-    match handle {
-        ControlHandle::Property(property) => legacy_property_label(property),
-        ControlHandle::CodeLanguageBadge(fence) => format!("{CODE_LANG}{}", fence.start.0),
-        ControlHandle::CalloutKindBadge(block) => format!("{CALLOUT}{}", block.start.0),
-        ControlHandle::Table { block, action } => match action {
-            TableControl::Menu => format!("{TABLE}menu-table:{block}"),
-            TableControl::Column(index) => format!("{TABLE}menu-col:{block}:{index}"),
-            TableControl::Row(index) => format!("{TABLE}menu-row:{block}:{index}"),
-            TableControl::InsertColumn(at) => format!("{TABLE}insert-col:{block}:{at}"),
-            TableControl::InsertRow(at) => format!("{TABLE}insert-row:{block}:{at}"),
-        },
-        ControlHandle::BlockGutter(_) => String::new(),
-    }
-}
-
-#[cfg(test)]
-fn legacy_property_label(handle: &plinth_richtext::overlay::PropertyControl) -> String {
-    use plinth_preview::markdown::properties::{
-        self,
-        control::{NestedAction, PropertyControl, RowAction},
-    };
-    match handle {
-        PropertyControl::Add => properties::ADD.into(),
-        PropertyControl::Toggle => properties::COLLAPSE.into(),
-        PropertyControl::Source => properties::SOURCE.into(),
-        PropertyControl::Fields => properties::FIELDS.into(),
-        PropertyControl::Raw => properties::RAW.into(),
-        PropertyControl::Cancel => properties::CANCEL.into(),
-        PropertyControl::Row(index, action) => {
-            let action = match action {
-                RowAction::Highlight => "row:",
-                RowAction::Name => "name:",
-                RowAction::Type => "type:",
-                RowAction::Value => "",
-                RowAction::Delete => "delete:",
-                RowAction::AddItem => "list:",
-                RowAction::RemoveItem(item) => {
-                    return format!("{}item:{index}:{item}", properties::PROPERTY);
-                }
-            };
-            format!("{}{action}{index}", properties::PROPERTY)
-        }
-        PropertyControl::Nested(path, action) => {
-            let prefix = match action {
-                NestedAction::Bool => properties::NESTED_BOOL,
-                NestedAction::Key => properties::NESTED_KEY,
-                NestedAction::Type => properties::NESTED_TYPE,
-                NestedAction::Value => properties::NESTED_VAL,
-                NestedAction::Delete => properties::NESTED_DEL,
-                NestedAction::AddKey => properties::NESTED_ADD_KEY,
-                NestedAction::AddItem => properties::NESTED_ADD_ITEM,
-            };
-            format!("{prefix}{}", properties::path::encode_path(path))
-        }
-    }
+/// Strongly typed hit entry for Markdown preview links and inline/block controls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MarkdownHit {
+    Link(plinth_preview::note_links::LinkTarget),
+    Control(plinth_richtext::overlay::ControlHandle),
+    Action(plinth_typeset::PreviewAction),
+    Task(usize),
+    CopyCode {
+        source: usize,
+        code: std::sync::Arc<str>,
+    },
 }

@@ -26,7 +26,8 @@ pub(super) fn bounds_shift(items: &mut [Item], w: f32, h: f32) -> (f32, f32, f32
             | Item::Path { rect, .. }
             | Item::Polygon { rect, .. }
             | Item::Control { rect, .. }
-            | Item::Link { rect, .. } => *rect,
+            | Item::Link { rect, .. }
+            | Item::Action { rect, .. } => *rect,
             Item::Text {
                 x,
                 baseline,

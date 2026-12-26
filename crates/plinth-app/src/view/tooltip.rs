@@ -153,10 +153,12 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
             | Hover::Markdown(MarkdownHover::LinkText(i))
                 if !app.markdown_link_is_control(i) =>
             {
-                let Some((rect, url)) = app.hits.markdown_links.get(i) else {
+                let Some((rect, crate::app::hits::MarkdownHit::Link(target))) =
+                    app.hits.markdown_links.get(i)
+                else {
                     return;
                 };
-                if app.markdown_live() && app.markdown_hide_syntax() && !url.starts_with("#fn") {
+                if app.markdown_live() && app.markdown_hide_syntax() && !target.is_footnote() {
                     return;
                 }
                 let source = app.editor.active().map(|doc| (doc.id, doc.revision));
@@ -165,28 +167,34 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                     && !previous_link.is_some_and(|tip| {
                         Some(tip.source) == source
                             && tip.anchor == *rect
-                            && tip.target == *url
+                            && tip.target == *target
                             && tip.contains(x, y)
                     })
                 {
                     return;
                 }
-                link_target = source.map(|source| (source, url));
-                let note = (url.strip_prefix("#fn-")).and_then(|n| {
-                    app.preview
-                        .markdown
-                        .session
-                        .parsed
-                        .as_ref()?
-                        .footnote_text(n)
-                });
-                let text = match note {
-                    Some(note) => note,
-                    None if url.starts_with("#fnref-") => return,
-                    None => url.clone(),
+                link_target = source.map(|source| (source, target));
+                let text = match target {
+                    plinth_preview::note_links::LinkTarget::Footnote { id, is_ref: false } => {
+                        match app
+                            .preview
+                            .markdown
+                            .session
+                            .parsed
+                            .as_ref()
+                            .and_then(|p| p.footnote_text(id))
+                        {
+                            Some(note) => note,
+                            None => target.display_label().into_owned(),
+                        }
+                    }
+                    plinth_preview::note_links::LinkTarget::Footnote { is_ref: true, .. } => {
+                        return;
+                    }
+                    _ => target.display_label().into_owned(),
                 };
                 // 无法打开的链接另起一行显示原因。
-                let text = match app.preview.markdown.links.get(url) {
+                let text = match app.preview.markdown.links.get(target) {
                     Some(broken) => format!("{text}\n{}", broken.reason()),
                     None => text,
                 };
@@ -204,11 +212,10 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 }
             }
             Hover::Markdown(MarkdownHover::Link(i))
-                if app
-                    .hits
-                    .markdown_links
-                    .get(i)
-                    .is_some_and(|(_, url)| url == crate::app::preview::markdown::laid::COPY) =>
+                if matches!(
+                    app.hits.markdown_links.get(i),
+                    Some((_, crate::app::hits::MarkdownHit::CopyCode { .. }))
+                ) =>
             {
                 let (rect, _) = &app.hits.markdown_links[i];
                 (*rect, t!("preview-code-copy").to_owned())

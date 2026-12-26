@@ -219,7 +219,14 @@ fn link_and_math_popovers_edit_and_unlink_cleanly() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, u)| u == "https://a.test")
+        .find(|(_, hit)| {
+            matches!(
+                hit,
+                crate::app::hits::MarkdownHit::Link(
+                    plinth_preview::note_links::LinkTarget::External(u)
+                ) if u == "https://a.test"
+            )
+        })
         .cloned()
         .expect("link hit rect present");
     app.on_mouse_move(anchor.x + anchor.w * 0.5, anchor.y + anchor.h * 0.5);
@@ -282,7 +289,14 @@ fn link_and_math_popovers_edit_and_unlink_cleanly() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, u)| u == "https://b.test/guide")
+        .find(|(_, hit)| {
+            matches!(
+                hit,
+                crate::app::hits::MarkdownHit::Link(
+                    plinth_preview::note_links::LinkTarget::External(u)
+                ) if u == "https://b.test/guide"
+            )
+        })
         .cloned()
         .expect("updated link hit rect present");
     app.on_mouse_move(anchor.x + anchor.w * 0.5, anchor.y + anchor.h * 0.5);

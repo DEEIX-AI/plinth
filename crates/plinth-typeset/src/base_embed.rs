@@ -11,19 +11,12 @@ use std::sync::Arc;
 
 use plinth_i18n::t;
 use plinth_markdown::base::{CellValue, EvaluatedView, FileProp, PropRef, SummaryOp, ViewKind};
-use plinth_markdown::note_links::WIKI_TARGET;
+use plinth_markdown::note_links::LinkTarget;
 use plinth_render::{Color, Faux, FontKind, Rect, Stroke};
 
-use super::{Cx, Flow, Item, Out, SourceBlockKind, property_chip_colors, rounded_frame};
-
-/// Internal action URL prefix for switching views on an embedded Base card (`<embed_key>\0<idx>`).
-pub const BASE_EMBED_VIEW: &str = "\u{1}base-view:";
-/// Internal action URL prefix for toggling a checkbox inside an embedded Base (`<rel_path>\0<prop>\0<true|false>`).
-pub const BASE_EMBED_CHECK: &str = "\u{1}base-check:";
-/// Internal action URL prefix for opening the backing `.base` file (`<rel_or_target>`).
-pub const BASE_EMBED_OPEN: &str = "\u{1}base-open:";
-/// Internal action URL prefix for opening a workspace note row inside an embedded Base (`<rel_path>`).
-pub const BASE_EMBED_NOTE: &str = "\u{1}base-note:";
+use super::{
+    Cx, Flow, Item, Out, PreviewAction, SourceBlockKind, property_chip_colors, rounded_frame,
+};
 
 pub(super) const MAX_EMBED_ROWS: usize = 25;
 const CARD_RADIUS: f32 = 8.0;
@@ -170,10 +163,9 @@ impl Cx<'_, '_> {
             let w = self.fonts.measure(FontKind::Ui, size, lbl) + 12.0;
             let r = Rect::new(x + width - pad_x - w, y + 5.0, w, top_h - 10.0);
             self.push_embed_text(lbl, r.x + 6.0, r, size, false, self.colors.link, out);
-            out.items.push(Item::Link {
+            out.items.push(Item::Action {
                 rect: r,
-                url: format!("{BASE_EMBED_OPEN}{url}").into(),
-                underline: None,
+                action: PreviewAction::BaseOpen(Arc::from(url)),
             });
             w + 8.0
         } else {
@@ -251,10 +243,9 @@ impl Cx<'_, '_> {
             let w = self.fonts.measure(FontKind::Ui, small, lbl) + 10.0;
             let r = Rect::new(right_limit - w, y + 6.0, w, HEADER_H - 12.0);
             self.push_embed_text(lbl, r.x + 5.0, r, small, false, self.colors.link, out);
-            out.items.push(Item::Link {
+            out.items.push(Item::Action {
                 rect: r,
-                url: format!("{BASE_EMBED_OPEN}{url}").into(),
-                underline: None,
+                action: PreviewAction::BaseOpen(Arc::from(url.as_str())),
             });
             right_limit = r.x - 6.0;
         }
@@ -298,10 +289,12 @@ impl Cx<'_, '_> {
                     out,
                 );
                 if !active {
-                    out.items.push(Item::Link {
+                    out.items.push(Item::Action {
                         rect: pr,
-                        url: format!("{BASE_EMBED_VIEW}{}\0{idx}", data.embed_key).into(),
-                        underline: None,
+                        action: PreviewAction::BaseSwitchView {
+                            embed_key: Arc::from(data.embed_key.as_str()),
+                            view_idx: idx,
+                        },
                     });
                 }
                 tx = pr.right() + 4.0;
@@ -407,10 +400,9 @@ impl Cx<'_, '_> {
             let fitted = self.fit_embed_text(FontKind::Ui, size, text, room);
             let lr = Rect::new(cell.x + 8.0, cell.y, room, cell.h);
             self.push_embed_text(&fitted, lr.x, lr, size, false, self.colors.link, out);
-            out.items.push(Item::Link {
+            out.items.push(Item::Action {
                 rect: lr,
-                url: format!("{BASE_EMBED_NOTE}{rel_path}").into(),
-                underline: None,
+                action: PreviewAction::BaseOpenNote(Arc::from(rel_path)),
             });
             return;
         }
@@ -448,10 +440,13 @@ impl Cx<'_, '_> {
                 }
                 if let Some(prop_name) = col.prop.note_key() {
                     let next = if *checked { "false" } else { "true" };
-                    out.items.push(Item::Link {
+                    out.items.push(Item::Action {
                         rect: cell,
-                        url: format!("{BASE_EMBED_CHECK}{rel_path}\0{prop_name}\0{next}").into(),
-                        underline: None,
+                        action: PreviewAction::BaseToggleCheck {
+                            rel_path: Arc::from(rel_path),
+                            property: Arc::from(prop_name),
+                            next_value: Arc::from(next),
+                        },
                     });
                 }
             }
@@ -492,7 +487,7 @@ impl Cx<'_, '_> {
                 self.push_embed_text(&fitted, lr.x, lr, small, false, self.colors.link, out);
                 out.items.push(Item::Link {
                     rect: lr,
-                    url: format!("{WIKI_TARGET}{target}").into(),
+                    target: LinkTarget::Wiki(target.clone()),
                     underline: None,
                 });
             }
@@ -566,10 +561,13 @@ impl Cx<'_, '_> {
                 }
                 if let Some(prop_name) = col.prop.note_key() {
                     let next = if *checked { "false" } else { "true" };
-                    out.items.push(Item::Link {
+                    out.items.push(Item::Action {
                         rect,
-                        url: format!("{BASE_EMBED_CHECK}{rel_path}\0{prop_name}\0{next}").into(),
-                        underline: None,
+                        action: PreviewAction::BaseToggleCheck {
+                            rel_path: Arc::from(rel_path),
+                            property: Arc::from(prop_name),
+                            next_value: Arc::from(next),
+                        },
                     });
                 }
             }

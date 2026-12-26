@@ -332,8 +332,9 @@ fn indexed_note_preview(path: &std::path::Path) -> App {
 
 #[test]
 fn wiki_relocation_opens_the_moved_note_from_its_rewritten_embed() {
+    use crate::app::hits::MarkdownHit;
     use crate::app::workspace::relocate::{disk_note, plan_links};
-    use plinth_typeset::NOTE_EMBED_OPEN;
+    use plinth_typeset::PreviewAction;
     let dir = plinth_editor::canonical_path(&sample_folder("md-relocated-embed"));
     std::fs::create_dir(dir.join("A")).unwrap();
     let source = dir.join("Home.md");
@@ -353,7 +354,13 @@ fn wiki_relocation_opens_the_moved_note_from_its_rewritten_embed() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, url)| url.strip_prefix(NOTE_EMBED_OPEN) == Some("A/Plan.v2.md#章节"))
+        .find(|(_, hit)| {
+            matches!(
+                hit,
+                MarkdownHit::Action(PreviewAction::OpenNoteEmbed(t))
+                    if t.as_ref() == "A/Plan.v2.md#章节"
+            )
+        })
         .expect("rewritten reference should still render as a note card")
         .0;
     super::click(&mut app, center(card));
@@ -364,7 +371,9 @@ fn wiki_relocation_opens_the_moved_note_from_its_rewritten_embed() {
 
 #[test]
 fn wiki_note_embeds_resolve_after_indexing_without_changing_ordinary_links() {
-    use plinth_typeset::NOTE_EMBED_OPEN;
+    use crate::app::hits::MarkdownHit;
+    use plinth_preview::note_links::LinkTarget;
+    use plinth_typeset::PreviewAction;
     let dir = plinth_editor::canonical_path(&sample_folder("md-embedded-notes"));
     std::fs::create_dir_all(dir.join("资料")).unwrap();
     let target = dir.join("资料/目标.md");
@@ -379,7 +388,10 @@ fn wiki_note_embeds_resolve_after_indexing_without_changing_ordinary_links() {
     let links = &app.hits.markdown_links;
     let embeds = links
         .iter()
-        .filter_map(|(r, url)| Some((center(*r), url.strip_prefix(NOTE_EMBED_OPEN)?)))
+        .filter_map(|(r, hit)| match hit {
+            MarkdownHit::Action(PreviewAction::OpenNoteEmbed(t)) => Some((center(*r), t.as_ref())),
+            _ => None,
+        })
         .collect::<Vec<_>>();
     assert_eq!(
         embeds.iter().map(|(_, s)| *s).collect::<Vec<_>>(),
@@ -389,13 +401,12 @@ fn wiki_note_embeds_resolve_after_indexing_without_changing_ordinary_links() {
     assert!(
         links
             .iter()
-            .any(|(_, u)| u.starts_with(plinth_preview::note_links::WIKI_TARGET))
+            .any(|(_, h)| matches!(h, MarkdownHit::Link(LinkTarget::Wiki(_))))
     );
-    assert!(
-        links
-            .iter()
-            .any(|(_, u)| u.ends_with(".md") && !u.starts_with(NOTE_EMBED_OPEN))
-    );
+    assert!(links.iter().any(|(_, h)| matches!(
+        h,
+        MarkdownHit::Link(LinkTarget::LocalPath(p)) if p.ends_with(".md")
+    )));
     assert!(app.hits.markdown_images.is_empty());
     assert_eq!(doc_text(&app), src);
     let (unique, duplicate) = (embeds[0].0, embeds[2].0);
@@ -416,10 +427,86 @@ fn wiki_note_embeds_resolve_after_indexing_without_changing_ordinary_links() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, u)| u.strip_prefix(NOTE_EMBED_OPEN) == Some("目标"))
+        .find(|(_, h)| {
+            matches!(
+                h,
+                MarkdownHit::Action(PreviewAction::OpenNoteEmbed(t)) if t.as_ref() == "目标"
+            )
+        })
         .unwrap()
         .0;
     assert!((center(back).1 - unique.1).abs() < 2.);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn clicking_right_after_external_link_lands_cleanly_without_icon_offset() {
+    let dir = sample_folder("md-ext-link-caret");
+    let path = dir.join("links.md");
+    let source = "[abc](https://example.com) def\n\nother\n";
+    std::fs::write(&path, source).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    // Start unfocused on the link line so the collapsed link geometry is active.
+    put_caret(&mut app, "other", true);
+    settle(&mut app);
+    let link_rect = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, h)| {
+            matches!(
+                h,
+                crate::app::hits::MarkdownHit::Link(
+                    plinth_preview::note_links::LinkTarget::External(u)
+                ) if u == "https://example.com"
+            )
+        })
+        .expect("external link hit")
+        .0;
+    let y = center(link_rect).1;
+    // Directly confirm there is no trailing icon gap between the link rect and the following space.
+    assert_eq!(
+        app.preview.markdown.source_at(link_rect.right() + 1.0, y),
+        Some("[abc](https://example.com)".len()),
+        "position right after external link should map directly to the space byte"
+    );
+    // Click right at the trailing edge of the collapsed external link text.
+    super::click(&mut app, (link_rect.right() - 1.0, y));
+    settle(&mut app);
+    let at_end = with_caret(&app);
+    assert!(
+        at_end.starts_with("[abc](https://example.com)| def")
+            || at_end.starts_with("[abc|](https://example.com) def"),
+        "caret right at external link edge drifted: {at_end:?}"
+    );
+    // Return to unfocused state and click into the zone where the old trailing icon sat.
+    put_caret(&mut app, "other", true);
+    settle(&mut app);
+    let link_rect = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, h)| {
+            matches!(
+                h,
+                crate::app::hits::MarkdownHit::Link(
+                    plinth_preview::note_links::LinkTarget::External(u)
+                ) if u == "https://example.com"
+            )
+        })
+        .expect("external link hit")
+        .0;
+    super::click(&mut app, (link_rect.right() + 6.0, center(link_rect).1));
+    settle(&mut app);
+    let after_link = with_caret(&app);
+    assert!(
+        after_link.starts_with("[abc](https://example.com) |def")
+            || after_link.starts_with("[abc](https://example.com) d|ef"),
+        "caret just after external link drifted: {after_link:?}"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

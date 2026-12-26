@@ -2556,7 +2556,43 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "style": {
+              "enum": [
+                "button",
+                "pill",
+                "text"
+              ]
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 128
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 2.0
+            },
+            "padding_x": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.5
+            },
+            "padding_y": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
+            },
             "color": {
+              "$ref": "#/$defs/color"
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "hover_bg": {
               "$ref": "#/$defs/color"
             }
           }
@@ -3195,6 +3231,15 @@
           "additionalProperties": false,
           "properties": {
             "color": {
+              "$ref": "#/$defs/color"
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "border": {
+              "$ref": "#/$defs/color"
+            },
+            "hover_bg": {
               "$ref": "#/$defs/color"
             }
           }

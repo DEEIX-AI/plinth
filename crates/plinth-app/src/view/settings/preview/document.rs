@@ -268,7 +268,11 @@ fn diagram(
             editor::draw_sample_items(frame, folded.items(), (clip.x, y), clip, false);
             if m.index == 1
                 && let Some(button) = folded.items().iter().find_map(|item| {
-                    if let Item::Link { rect, .. } = item {
+                    if let Item::Action {
+                        rect,
+                        action: plinth_typeset::PreviewAction::ToggleDetails(_),
+                    } = item
+                    {
                         Some(*rect)
                     } else {
                         None

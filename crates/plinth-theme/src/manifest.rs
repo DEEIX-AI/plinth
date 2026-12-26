@@ -1834,7 +1834,28 @@ pub(crate) fn apply_elements(
                         _ => return Err(bad()),
                     }
                 }
+                ("wikilink", "style") => {
+                    style.wikilink_style = match mode()? {
+                        "button" => crate::WikilinkStyle::Button,
+                        "pill" => crate::WikilinkStyle::Pill,
+                        "text" => crate::WikilinkStyle::Text,
+                        _ => return Err(bad()),
+                    }
+                }
+                ("wikilink", "radius") => style.wikilink_radius = dim()?,
+                ("wikilink", "border_width") => {
+                    style.wikilink_border_width = number(0.0..=2.0)?;
+                }
+                ("wikilink", "padding_x") => {
+                    style.wikilink_padding_x = Some(number(0.0..=1.5)?);
+                }
+                ("wikilink", "padding_y") => {
+                    style.wikilink_padding_y = Some(number(0.0..=1.0)?);
+                }
                 ("wikilink", "color") => colors.wikilink = color()?,
+                ("wikilink", "bg") => colors.wikilink_bg = color()?,
+                ("wikilink", "border") => colors.wikilink_border = color()?,
+                ("wikilink", "hover_bg") => colors.wikilink_hover_bg = color()?,
                 ("syntax_marker", "color") => colors.syntax_marker = color()?,
                 ("strong", "color") => colors.strong = color()?,
                 ("strong", "weight") => style.strong_weight = weight()?,

@@ -257,6 +257,7 @@ impl DiagramView {
 
 impl App {
     /// 全屏查看上一帧绘制了全屏按钮的图（`MarkdownPreview::expand`）。
+    #[cfg(test)]
     pub(crate) fn open_diagram_view(&mut self) {
         let (Some(source), Some(doc)) = (
             self.hits.markdown_expand.clone(),

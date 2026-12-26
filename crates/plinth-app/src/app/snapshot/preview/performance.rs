@@ -381,11 +381,14 @@ fn markdown_scroll_blit_invalidates_on_mark_decorations_view_flags_and_property_
         "live preview with YAML frontmatter should record markdown_property_rows"
     );
     assert!(
-        !blitted.hits.markdown_controls.values().any(|c| matches!(
-            c,
-            ControlHandle::Property(PropertyControl::Row(_, RowAction::Highlight))
+        !blitted.hits.markdown_links.iter().any(|(_, h)| matches!(
+            h,
+            crate::app::hits::MarkdownHit::Control(ControlHandle::Property(PropertyControl::Row(
+                _,
+                RowAction::Highlight
+            )))
         )),
-        "RowAction::Highlight must not register into hits.markdown_controls"
+        "RowAction::Highlight must not register into hits.markdown_links"
     );
 
     let prime_scroll = |blitted: &mut App, reference: &mut App, deltas: &[f32]| {

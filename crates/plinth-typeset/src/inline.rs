@@ -69,10 +69,8 @@ use note::NoteCard;
 enum AtomKind {
     /// 一个字符（制表符已换成空格）。
     Char(char),
-    /// 行内代码两边的留白。
+    /// 行内代码或双链按钮两边的留白。
     Pad,
-    /// 网页链接末尾的图标；不属于正文，不参与复制和选区。
-    ExternalLink,
     /// 行内图片。
     Image {
         /// 图片文件的路径。
@@ -109,10 +107,31 @@ struct RunStyle {
     flags: u16,
     /// 链接在 `Inline::links` 中的序号，从 1 起；不是链接时为 0。
     link: u16,
+    /// 是否为 `[[WikiLink]]` 双向链接（按内联按钮绘制）。
+    wiki: bool,
     /// 基线上移多少（脚注编号是上标）。
     rise: f32,
     /// 图片加载失败时的替代文字胶囊样式。
     broken: bool,
+}
+
+fn link_group_has_image(
+    runs_list: &[(std::ops::Range<usize>, Style)],
+    text: &str,
+    ri: usize,
+) -> bool {
+    let link = runs_list[ri].1.link;
+    if link == 0 {
+        return false;
+    }
+    let mut start = ri;
+    while start > 0 && runs_list[start - 1].1.link == link {
+        start -= 1;
+    }
+    runs_list[start..]
+        .iter()
+        .take_while(|(_, s)| s.link == link)
+        .any(|(r, _)| text[r.clone()].contains(IMAGE_MARK))
 }
 
 /// 两个相邻 `Style` 是否属于同一个行内代码胶囊（展开的反引号与正文合并，紧邻的两个独立行内代码分开）。
@@ -124,7 +143,9 @@ fn same_code_capsule_style(a: Style, b: Style) -> bool {
 
 /// 两个相邻 `RunStyle` 是否属于同一个行内代码胶囊。
 fn same_code_capsule_run(a: RunStyle, b: RunStyle) -> bool {
-    (a.flags & Style::CODE != 0)
+    !a.wiki
+        && !b.wiki
+        && (a.flags & Style::CODE != 0)
         && (b.flags & Style::CODE != 0)
         && ((a.flags & Style::SYNTAX != 0)
             || (b.flags & Style::SYNTAX != 0)
@@ -342,7 +363,12 @@ impl Cx<'_, '_> {
 }
 
 impl Cx<'_, '_> {
-    fn style_of(&self, style: Style, para: Para, link_url: Option<&str>) -> RunStyle {
+    fn style_of(
+        &self,
+        style: Style,
+        para: Para,
+        link_target: Option<&plinth_markdown::note_links::LinkTarget>,
+    ) -> RunStyle {
         let code = style.has(Style::CODE);
         let note = style.has(Style::NOTE);
         let (sup, sub) = (style.has(Style::SUP), style.has(Style::SUB));
@@ -373,6 +399,8 @@ impl Cx<'_, '_> {
         } else {
             para.weight
         };
+        let is_button_link = style.link != 0 && link_target.is_some_and(|t| t.is_button());
+        let wiki = is_button_link && self.style.wikilink_style != plinth_theme::WikilinkStyle::Text;
         RunStyle {
             font,
             faux: Faux {
@@ -387,8 +415,9 @@ impl Cx<'_, '_> {
                     .syntax_marker
                     .unwrap_or(self.colors.muted)
             } else if style.link != 0 || note {
-                if link_url.is_some_and(|u| u.starts_with(plinth_markdown::note_links::WIKI_TARGET))
-                {
+                if wiki {
+                    self.colors.wikilink_text
+                } else if is_button_link {
                     self.colors.elements.wikilink.unwrap_or(self.colors.link)
                 } else {
                     self.colors.link
@@ -414,6 +443,7 @@ impl Cx<'_, '_> {
                 style.flags
             },
             link: style.link,
+            wiki,
             rise: if note || sup {
                 para.size * 0.35
             } else if sub {
@@ -498,17 +528,10 @@ impl Cx<'_, '_> {
         for (ri, (range, style)) in runs_list.iter().enumerate() {
             let range = range.clone();
             let style = *style;
-            let link_url = (style.link != 0)
-                .then(|| {
-                    inline
-                        .links
-                        .get(style.link as usize - 1)
-                        .map(String::as_str)
-                })
-                .flatten();
-            let st = self.style_of(style, para, link_url);
-            if self.style.external_icon {
-                end_web_link(&mut atoms, &mut runs, inline, st.link);
+            let link_target = inline.link_target(style.link);
+            let mut st = self.style_of(style, para, link_target.as_ref());
+            if st.wiki && link_group_has_image(&runs_list, &inline.text, ri) {
+                st.wiki = false;
             }
             let run = runs.len();
             runs.push(st);
@@ -540,10 +563,21 @@ impl Cx<'_, '_> {
                 });
                 continue;
             }
-            let code = style.has(Style::CODE);
-            let prev_is_code = ri > 0 && same_code_capsule_style(runs_list[ri - 1].1, style);
-            let next_is_code =
-                ri + 1 < runs_list.len() && same_code_capsule_style(style, runs_list[ri + 1].1);
+            let wiki = st.wiki;
+            let prev_is_wiki = wiki && ri > 0 && runs_list[ri - 1].1.link == style.link;
+            let next_is_wiki =
+                wiki && ri + 1 < runs_list.len() && runs_list[ri + 1].1.link == style.link;
+            let wiki_inner_pad = self.style.wikilink_padding_x.map_or_else(
+                || (st.size * 0.38).round().max(5.0),
+                |em| (st.size * em).round(),
+            );
+            let wiki_outer_gap = (st.size * 0.14).round().max(2.0);
+            let code = style.has(Style::CODE) && !wiki;
+            let prev_is_code =
+                code && ri > 0 && same_code_capsule_style(runs_list[ri - 1].1, style);
+            let next_is_code = code
+                && ri + 1 < runs_list.len()
+                && same_code_capsule_style(style, runs_list[ri + 1].1);
             let slot_w = if code {
                 self.fonts
                     .advance_faux(FontKind::Mono, Faux::default(), st.size, '`')
@@ -557,9 +591,19 @@ impl Cx<'_, '_> {
             let margin_st = RunStyle {
                 flags: st.flags & !(Style::CODE | Style::MARK | Style::STRIKE),
                 link: 0,
+                wiki: false,
                 ..st
             };
-            if code && !prev_is_code {
+            if wiki && !prev_is_wiki {
+                push_wiki_open_pads(
+                    &mut atoms,
+                    &mut runs,
+                    run,
+                    margin_st,
+                    wiki_inner_pad,
+                    wiki_outer_gap,
+                );
+            } else if code && !prev_is_code {
                 let open_w = if style.has(Style::SYNTAX) {
                     inline.text[range.clone()]
                         .chars()
@@ -704,6 +748,7 @@ impl Cx<'_, '_> {
                                 color: self.colors.muted,
                                 flags: st.flags & !Style::CODE,
                                 link: st.link,
+                                wiki: false,
                                 rise: st.rise,
                                 broken: true,
                             };
@@ -779,7 +824,20 @@ impl Cx<'_, '_> {
                 }
                 self.push_char(&mut atoms, c, run, st, source);
             }
-            if code && !next_is_code {
+            if wiki && !next_is_wiki {
+                let next_run = runs_list
+                    .get(ri + 1)
+                    .map(|(r, s)| (&inline.text[r.clone()], *s));
+                push_wiki_close_pads(
+                    &mut atoms,
+                    &mut runs,
+                    run,
+                    margin_st,
+                    next_run,
+                    wiki_inner_pad,
+                    wiki_outer_gap,
+                );
+            } else if code && !next_is_code {
                 let close_w = if style.has(Style::SYNTAX) && prev_is_code {
                     inline.text[range.clone()]
                         .chars()
@@ -820,16 +878,12 @@ impl Cx<'_, '_> {
                 }
             }
         }
-        if self.style.external_icon {
-            end_web_link(&mut atoms, &mut runs, inline, 0);
-        }
-        // 图片与公式后面可以换行，但附属原子、外链图标与禁则行首标点应跟随前文。
+        // 图片与公式后面可以换行，但附属原子与禁则行首标点应跟随前文。
         for i in 1..atoms.len() {
             if atoms[i].attached {
                 continue;
             }
             let allows = match atoms[i].kind {
-                AtomKind::ExternalLink => false,
                 AtomKind::Char(c) => {
                     !no_break_before(c) && !matches!(c, '\u{00a0}' | '\u{202f}' | '\u{2060}')
                 }
@@ -1198,13 +1252,12 @@ impl Cx<'_, '_> {
                 // 行内代码 / 占位胶囊的左侧留白必须紧贴首字，不能单独留在上一行形成孤立灰条。
                 AtomKind::Pad if last.run == run => (false, true),
                 AtomKind::Newline => (false, false),
-                // 行内代码尾部留白、公式、图片或外链图标后的字符仍须遵守行首禁则（如 `、`、`。`、`）`）。
+                // 行内代码尾部留白、公式或图片后的字符仍须遵守行首禁则（如 `、`、`。`、`）`）。
                 AtomKind::Pad
                 | AtomKind::Note { .. }
                 | AtomKind::Image { .. }
                 | AtomKind::Remote { .. }
-                | AtomKind::Math { .. }
-                | AtomKind::ExternalLink => (
+                | AtomKind::Math { .. } => (
                     !no_break_before(c) && !matches!(c, '\u{00a0}' | '\u{202f}' | '\u{2060}'),
                     false,
                 ),
@@ -1550,6 +1603,7 @@ impl Cx<'_, '_> {
     ) {
         let revision = self.fonts.font_revision();
         let mut code_capsule: Option<(usize, f32, f32, bool, FontKind, f32)> = None;
+        let mut wiki_capsule: Option<WikiCapsule> = None;
         let mut i = 0;
         while i < atoms.len() {
             let run = atoms[i].run;
@@ -1710,27 +1764,6 @@ impl Cx<'_, '_> {
                         self.text.push_str(tex);
                         self.chars += tex.chars().count();
                     }
-                    AtomKind::ExternalLink => {
-                        let size = st.size * 0.6;
-                        let x = *pen + st.size * 0.23;
-                        let y = at - size;
-                        let right = x + size;
-                        let bottom = y + size;
-                        let mid = size * 0.47;
-                        out.push(Item::path(
-                            vec![
-                                Stroke::Line(x + mid, y, x, y),
-                                Stroke::Line(x, y, x, bottom),
-                                Stroke::Line(x, bottom, right, bottom),
-                                Stroke::Line(right, bottom, right, y + mid),
-                                Stroke::Line(x + mid * 0.8, bottom - mid * 0.8, right, y),
-                                Stroke::Line(right - mid, y, right, y),
-                                Stroke::Line(right, y, right, y + mid * 0.9),
-                            ],
-                            (st.size / 16.0).max(1.0),
-                            st.color,
-                        ));
-                    }
                     AtomKind::Pad | AtomKind::Newline => {
                         flush_text(
                             out,
@@ -1799,7 +1832,7 @@ impl Cx<'_, '_> {
                     Item::path(super::rounded_frame(rect, 4.0), 1.0, self.colors.border),
                 );
             }
-            if st.flags & Style::CODE != 0 {
+            if st.flags & Style::CODE != 0 && !st.wiki {
                 let (c_group, c_start, c_end, c_vis, c_font, c_size) = match code_capsule {
                     Some((g, cs, ce, cv, cf, csz)) => {
                         (g, cs.min(start), ce.max(end), cv || has_visible, cf, csz)
@@ -1891,31 +1924,147 @@ impl Cx<'_, '_> {
                     radius: 0.0,
                 });
             }
-            if st.link != 0
-                && let Some(url) = inline.links.get(st.link as usize - 1)
-            {
-                let line = Rect::new(
-                    start,
-                    baseline + st.size * 0.12,
-                    (end - start).max(1.0),
-                    (st.size / 16.0).max(1.0),
+            if st.wiki && !st.broken {
+                let next_is_wiki = j < atoms.len()
+                    && runs[atoms[j].run].wiki
+                    && !runs[atoms[j].run].broken
+                    && runs[atoms[j].run].link == st.link;
+                let capsule = match wiki_capsule.take() {
+                    Some(prev) => WikiCapsule {
+                        start: prev.start.min(start),
+                        end: prev.end.max(end),
+                        visible: prev.visible || has_visible,
+                        ..prev
+                    },
+                    None => WikiCapsule {
+                        group,
+                        start,
+                        end,
+                        visible: has_visible,
+                        font: st.font,
+                        size: st.size,
+                        link: st.link,
+                    },
+                };
+                if next_is_wiki {
+                    wiki_capsule = Some(capsule);
+                } else {
+                    self.flush_wiki_capsule(capsule, baseline, inline, out);
+                }
+            } else if st.link != 0 {
+                let has_text = atoms[i..trimmed_end]
+                    .iter()
+                    .any(|a| matches!(a.kind, AtomKind::Char(_)));
+                self.emit_regular_link(
+                    st,
+                    (start, end, top, height, baseline),
+                    has_text,
+                    inline,
+                    out,
                 );
-                if self.style.link_underline == plinth_theme::LinkUnderline::Always {
+            }
+            i = j;
+        }
+    }
+
+    fn flush_wiki_capsule(
+        &mut self,
+        capsule: WikiCapsule,
+        baseline: f32,
+        inline: &Inline,
+        out: &mut Vec<Item>,
+    ) {
+        if !capsule.visible || capsule.end <= capsule.start {
+            return;
+        }
+        let m = self.fonts.metrics(capsule.font, capsule.size);
+        let pad_y = self.style.wikilink_padding_y.map_or_else(
+            || (capsule.size * 0.16).round().max(2.0),
+            |em| (capsule.size * em).round(),
+        );
+        let rect = Rect::new(
+            capsule.start,
+            baseline - m.ascent - pad_y,
+            capsule.end - capsule.start,
+            m.ascent + m.descent + pad_y * 2.0,
+        );
+        let radius = self.style.wikilink_radius;
+        out.insert(
+            capsule.group,
+            Item::Fill {
+                rect,
+                color: self.colors.wikilink_bg,
+                radius,
+            },
+        );
+        if self.style.wikilink_style == plinth_theme::WikilinkStyle::Button
+            && self.style.wikilink_border_width > 0.0
+        {
+            out.insert(
+                capsule.group + 1,
+                Item::path(
+                    super::rounded_frame(rect, radius),
+                    self.style.wikilink_border_width,
+                    self.colors.wikilink_border,
+                ),
+            );
+        }
+        if let Some(target) = inline.link_target(capsule.link) {
+            out.push(Item::Link {
+                rect,
+                target,
+                underline: None,
+            });
+        }
+    }
+
+    fn emit_regular_link(
+        &self,
+        st: RunStyle,
+        (start, end, top, height, baseline): (f32, f32, f32, f32, f32),
+        has_text: bool,
+        inline: &Inline,
+        out: &mut Vec<Item>,
+    ) {
+        let Some(target) = inline.link_target(st.link) else {
+            return;
+        };
+        let is_note = st.flags & Style::NOTE != 0 || target.is_footnote();
+        let underline = if has_text && !is_note && end > start {
+            let line = Rect::new(
+                start,
+                baseline + st.size * 0.14,
+                (end - start).max(1.0),
+                (st.size / 16.0).max(1.0),
+            );
+            match self.style.link_underline {
+                plinth_theme::LinkUnderline::Default => {
+                    out.push(Item::Fill {
+                        rect: line,
+                        color: st.color.alpha(0.55),
+                        radius: 0.0,
+                    });
+                    Some((line, st.color))
+                }
+                plinth_theme::LinkUnderline::Always => {
                     out.push(Item::Fill {
                         rect: line,
                         color: st.color,
                         radius: 0.0,
                     });
+                    None
                 }
-                out.push(Item::Link {
-                    rect: Rect::new(start, top, (end - start).max(1.0), height),
-                    url: url.as_str().into(),
-                    underline: (self.style.link_underline == plinth_theme::LinkUnderline::Hover)
-                        .then_some((line, st.color)),
-                });
+                plinth_theme::LinkUnderline::Hover => Some((line, st.color)),
+                plinth_theme::LinkUnderline::None => None,
             }
-            i = j;
-        }
+        } else {
+            None
+        };
+        out.push(Item::Link {
+            rect: Rect::new(start, top, (end - start).max(1.0), height),
+            target,
+            underline,
+        });
     }
 
     /// 返回一段行内文字的测量结果：最长的不能断开的一段有多宽、整段不换行有多宽（逻辑像素），
@@ -2085,27 +2234,70 @@ fn apply_letter_spacing(atoms: &mut [Atom], runs: &[RunStyle], spacing: f32) {
     }
 }
 
-/// 给结束的网页链接留一个可点击的图标，不把图标当成正文字符。
-fn end_web_link(atoms: &mut Vec<Atom>, runs: &mut Vec<RunStyle>, inline: &Inline, next: u16) {
-    let Some(st) = atoms.last().map(|atom| runs[atom.run]) else {
-        return;
-    };
-    if st.link == next
-        || st.link == 0
-        // A linked image already has a click target; don't shift a centered image away from its resize handle.
-        || matches!(atoms.last().map(|atom| &atom.kind), Some(AtomKind::Image { .. } | AtomKind::Remote { .. }))
-        || !inline
-            .links
-            .get(st.link as usize - 1)
-            .is_some_and(|url| plinth_markdown::note_links::is_web(url))
-    {
-        return;
+struct WikiCapsule {
+    group: usize,
+    start: f32,
+    end: f32,
+    visible: bool,
+    font: FontKind,
+    size: f32,
+    link: u16,
+}
+
+fn push_wiki_open_pads(
+    atoms: &mut Vec<Atom>,
+    runs: &mut Vec<RunStyle>,
+    run: usize,
+    margin_st: RunStyle,
+    inner_pad: f32,
+    outer_gap: f32,
+) {
+    let can_brk = !atoms.is_empty() && !prev_forbids_break_after(atoms);
+    let need_left_gap = atoms.last().is_some_and(|last| {
+        !last.space
+            && !matches!(last.kind, AtomKind::Newline)
+            && runs[last.run].flags & Style::SYNTAX == 0
+    });
+    if need_left_gap {
+        let margin_run = runs.len();
+        runs.push(margin_st);
+        atoms.push(Atom {
+            kind: AtomKind::Pad,
+            width: outer_gap,
+            trailing_gap: 0.0,
+            lead_shift: 0.0,
+            run: margin_run,
+            brk: false,
+            attached: false,
+            space: true,
+            source: None,
+        });
     }
-    let run = runs.len();
-    runs.push(RunStyle { flags: 0, ..st });
     atoms.push(Atom {
-        kind: AtomKind::ExternalLink,
-        width: st.size * 0.95,
+        kind: AtomKind::Pad,
+        width: inner_pad,
+        trailing_gap: 0.0,
+        lead_shift: 0.0,
+        run,
+        brk: can_brk,
+        attached: false,
+        space: false,
+        source: None,
+    });
+}
+
+fn push_wiki_close_pads(
+    atoms: &mut Vec<Atom>,
+    runs: &mut Vec<RunStyle>,
+    run: usize,
+    margin_st: RunStyle,
+    next_run: Option<(&str, Style)>,
+    inner_pad: f32,
+    outer_gap: f32,
+) {
+    atoms.push(Atom {
+        kind: AtomKind::Pad,
+        width: inner_pad,
         trailing_gap: 0.0,
         lead_shift: 0.0,
         run,
@@ -2114,6 +2306,28 @@ fn end_web_link(atoms: &mut Vec<Atom>, runs: &mut Vec<RunStyle>, inline: &Inline
         space: false,
         source: None,
     });
+    let need_right_gap = next_run.is_some_and(|(text, style)| {
+        !style.has(Style::SYNTAX)
+            && !text
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_whitespace() || c == '\n')
+    });
+    if need_right_gap {
+        let margin_run = runs.len();
+        runs.push(margin_st);
+        atoms.push(Atom {
+            kind: AtomKind::Pad,
+            width: outer_gap,
+            trailing_gap: 0.0,
+            lead_shift: 0.0,
+            run: margin_run,
+            brk: false,
+            attached: true,
+            space: true,
+            source: None,
+        });
+    }
 }
 
 /// 一行里攒着的一段同样式的文字：文字、每个字的宽度、在块文字里的起点、横坐标。
@@ -2223,7 +2437,7 @@ fn break_lines(atoms: &[Atom], width: f32, first_indent: f32) -> Vec<std::ops::R
         // 行末不计入因后一原子附加的 `trailing_gap`。
         if x + (atom.width - atom.trailing_gap) > width + FIT_EPSILON && i > start && !atom.space {
             // 没有可断处、只能在字与字之间强制断行时，若下一行将以不可拆分的附属原子
-            // （如字素簇、行内代码留白、外链图标）或行首禁则标点开头，或上一行将以行尾禁则
+            // （如字素簇、行内代码或双链留白）或行首禁则标点开头，或上一行将以行尾禁则
             // 开括号结尾，断点向前退至合法位置。
             let forced = |mut at: usize| -> Option<usize> {
                 while at > start

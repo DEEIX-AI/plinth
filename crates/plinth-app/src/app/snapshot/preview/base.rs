@@ -362,29 +362,33 @@ fn markdown_embedded_bases_support_this_context_view_switch_and_writeback() {
         .expect("embedded markdown layout");
     assert!(laid.height() > 260.0);
 
+    use crate::app::hits::MarkdownHit;
+    use plinth_typeset::PreviewAction;
+
     let links = &app.hits.markdown_links;
     assert!(
         links
             .iter()
-            .any(|(_, u)| u.starts_with(plinth_typeset::BASE_EMBED_VIEW)),
+            .any(|(_, h)| matches!(h, MarkdownHit::Action(PreviewAction::BaseSwitchView { .. }))),
         "expected inline base view switcher link in {links:?}"
     );
     assert!(
-        links
-            .iter()
-            .any(|(_, u)| u.starts_with(plinth_typeset::BASE_EMBED_CHECK)),
+        links.iter().any(|(_, h)| matches!(
+            h,
+            MarkdownHit::Action(PreviewAction::BaseToggleCheck { .. })
+        )),
         "expected interactive checkbox link in embedded table"
     );
     assert!(
         links
             .iter()
-            .any(|(_, u)| u.starts_with(plinth_typeset::BASE_EMBED_OPEN)),
+            .any(|(_, h)| matches!(h, MarkdownHit::Action(PreviewAction::BaseOpen(_)))),
         "expected Open link for ![[Library.base#Gallery]]"
     );
     assert!(
         links
             .iter()
-            .any(|(_, u)| u.starts_with(plinth_typeset::BASE_EMBED_NOTE)),
+            .any(|(_, h)| matches!(h, MarkdownHit::Action(PreviewAction::BaseOpenNote(_)))),
         "expected note row link in embedded base"
     );
 
@@ -395,8 +399,12 @@ fn markdown_embedded_bases_support_this_context_view_switch_and_writeback() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, u)| {
-            u.starts_with(plinth_typeset::BASE_EMBED_CHECK) && u.contains("Engine Notes.md")
+        .find(|(_, h)| {
+            matches!(
+                h,
+                MarkdownHit::Action(PreviewAction::BaseToggleCheck { rel_path, .. })
+                    if rel_path.contains("Engine Notes.md")
+            )
         })
         .expect("checkbox link for Engine Notes.md")
         .0;
@@ -413,7 +421,12 @@ fn markdown_embedded_bases_support_this_context_view_switch_and_writeback() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, u)| u.starts_with(plinth_typeset::BASE_EMBED_VIEW) && u.ends_with("\x001"))
+        .find(|(_, h)| {
+            matches!(
+                h,
+                MarkdownHit::Action(PreviewAction::BaseSwitchView { view_idx: 1, .. })
+            )
+        })
         .expect("Compact List tab link on inline base")
         .0;
     click(&mut app, center(view_rect));
@@ -425,7 +438,13 @@ fn markdown_embedded_bases_support_this_context_view_switch_and_writeback() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, u)| u.starts_with(plinth_typeset::BASE_EMBED_NOTE) && u.contains("Engine Notes"))
+        .find(|(_, h)| {
+            matches!(
+                h,
+                MarkdownHit::Action(PreviewAction::BaseOpenNote(rel_path))
+                    if rel_path.contains("Engine Notes")
+            )
+        })
         .expect("note row link")
         .0;
     click(&mut app, center(note_rect));
@@ -446,7 +465,7 @@ fn markdown_embedded_bases_support_this_context_view_switch_and_writeback() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, u)| u.starts_with(plinth_typeset::BASE_EMBED_OPEN))
+        .find(|(_, h)| matches!(h, MarkdownHit::Action(PreviewAction::BaseOpen(_))))
         .expect("open base link")
         .0;
     click(&mut app, center(open_rect));

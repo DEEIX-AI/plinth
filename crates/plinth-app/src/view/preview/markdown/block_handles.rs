@@ -134,6 +134,7 @@ fn item_local_center_y(item: &Item) -> Option<f32> {
         | Item::RemoteImage { rect, .. }
         | Item::Control { rect, .. }
         | Item::Link { rect, .. }
+        | Item::Action { rect, .. }
         | Item::Check { rect, .. }
         | Item::Table { rect, .. }
         | Item::Spot { rect, .. }

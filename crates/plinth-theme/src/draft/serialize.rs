@@ -916,13 +916,37 @@ impl ThemeDraft {
                     LinkUnderline::Always => "always",
                     LinkUnderline::Hover => "hover",
                     LinkUnderline::None => "none",
-                    LinkUnderline::Default => "hover",
+                    LinkUnderline::Default => "always",
                 };
                 let _ = writeln!(out, "underline = {label:?}");
             }
         });
-        let wl = ec.wikilink.map(super::format_color);
-        section("wikilink", &[("color", &wl)], &|_| {});
+        section(
+            "wikilink",
+            &[
+                ("color", &self.wikilink.color),
+                ("bg", &self.wikilink.bg),
+                ("border", &self.wikilink.border),
+                ("hover_bg", &self.wikilink.hover_bg),
+            ],
+            &|out| {
+                if let Some(v) = self.wikilink.style {
+                    let _ = writeln!(out, "style = {:?}", wikilink_str(v));
+                }
+                if let Some(v) = self.wikilink.radius {
+                    let _ = writeln!(out, "radius = {v:.1}");
+                }
+                if let Some(v) = self.wikilink.border_width {
+                    let _ = writeln!(out, "border_width = {v:.2}");
+                }
+                if let Some(v) = es.wikilink_padding_x {
+                    let _ = writeln!(out, "padding_x = {v:.2}");
+                }
+                if let Some(v) = es.wikilink_padding_y {
+                    let _ = writeln!(out, "padding_y = {v:.2}");
+                }
+            },
+        );
         let sm = ec.syntax_marker.map(super::format_color);
         section("syntax_marker", &[("color", &sm)], &|_| {});
         section("strong", &[("color", &self.strong.color)], &|out| {
@@ -1196,6 +1220,14 @@ fn list_num_fmt_str(f: crate::ListNumberFormat) -> &'static str {
         crate::ListNumberFormat::Dot => "dot",
         crate::ListNumberFormat::Paren => "paren",
         crate::ListNumberFormat::ZeroPad => "zero_pad",
+    }
+}
+
+fn wikilink_str(s: crate::WikilinkStyle) -> &'static str {
+    match s {
+        crate::WikilinkStyle::Button => "button",
+        crate::WikilinkStyle::Pill => "pill",
+        crate::WikilinkStyle::Text => "text",
     }
 }
 

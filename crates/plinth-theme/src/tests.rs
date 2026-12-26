@@ -529,6 +529,130 @@ fn m1_validation_rejects_bad_variants_and_reports_soft_contrast() {
 }
 
 #[test]
+fn default_theme_inline_code_and_validation_pass() {
+    let theme = Theme::default();
+    let diag = validate(&theme);
+    assert!(
+        diag.errors.is_empty(),
+        "default theme errors: {:?}",
+        diag.errors
+    );
+    assert!(
+        diag.warnings.iter().all(|w| !w.contains("contrast")),
+        "default theme contrast warnings: {:?}",
+        diag.warnings
+    );
+    for (dark, expected) in [(false, 0xB6323C), (true, 0xF08A8E)] {
+        let v = theme.variant(dark).unwrap();
+        let fg = v.colors.inline_code_text.expect("default inline_code_text");
+        assert_eq!(fg, Rgba::hex(expected));
+        let bg = v
+            .palette
+            .text
+            .alpha(if dark { 0.12 } else { 0.06 })
+            .over(v.palette.editor_bg);
+        let ratio = fg.contrast(bg);
+        assert!(ratio >= 4.5, "dark={dark} contrast {ratio:.2} < 4.5");
+    }
+}
+
+#[test]
+fn wikilink_theme_fields_parse_roundtrip_and_validate() {
+    let source = r##"
+schema_version = 1
+id = "test.wikilink"
+name = "Wikilink"
+version = "1.0.0"
+color_scheme = "auto"
+
+[elements.wikilink]
+style = "pill"
+radius = 8
+border_width = 1.5
+padding_x = 0.5
+padding_y = 0.2
+
+[light.palette]
+frame = "#eceee9"
+card = "#ffffff"
+text = "#252725"
+text_muted = "#535950"
+accent = "#29614a"
+
+[light.elements.wikilink]
+color = "#333333"
+bg = "#eeeeee"
+border = "#cccccc"
+hover_bg = "#dddddd"
+
+[dark.palette]
+frame = "#16181d"
+card = "#1b1e24"
+text = "#d4d8df"
+text_muted = "#959ca8"
+accent = "#78aef2"
+
+[dark.elements.wikilink]
+color = "#e0e0e0"
+bg = "#2b303a"
+border = "#3d4452"
+hover_bg = "#353c48"
+"##;
+    let parsed = parse_manifest(source).and_then(resolve_theme).unwrap();
+    for dark in [false, true] {
+        let v = parsed.variant(dark).unwrap();
+        assert_eq!(v.style.wikilink_style, WikilinkStyle::Pill);
+        assert_eq!(v.style.wikilink_radius, 8.0);
+        assert_eq!(v.style.wikilink_border_width, 1.5);
+        assert_eq!(v.style.wikilink_padding_x, Some(0.5));
+        assert_eq!(v.style.wikilink_padding_y, Some(0.2));
+        assert!(v.colors.wikilink.is_some());
+        assert!(v.colors.wikilink_bg.is_some());
+        assert!(v.colors.wikilink_border.is_some());
+        assert!(v.colors.wikilink_hover_bg.is_some());
+    }
+
+    let draft = ThemeDraft::from_toml(source, false).unwrap();
+    let rt_toml = draft.to_toml();
+    let rt = parse_manifest(&rt_toml).and_then(resolve_theme).unwrap();
+    for dark in [false, true] {
+        let a = parsed.variant(dark).unwrap();
+        let b = rt.variant(dark).unwrap();
+        assert_eq!(a.style.wikilink_style, b.style.wikilink_style);
+        assert_eq!(a.style.wikilink_radius, b.style.wikilink_radius);
+        assert_eq!(a.style.wikilink_border_width, b.style.wikilink_border_width);
+        assert_eq!(a.style.wikilink_padding_x, b.style.wikilink_padding_x);
+        assert_eq!(a.style.wikilink_padding_y, b.style.wikilink_padding_y);
+        assert_eq!(a.colors.wikilink, b.colors.wikilink);
+        assert_eq!(a.colors.wikilink_bg, b.colors.wikilink_bg);
+        assert_eq!(a.colors.wikilink_border, b.colors.wikilink_border);
+        assert_eq!(a.colors.wikilink_hover_bg, b.colors.wikilink_hover_bg);
+    }
+
+    for geom in [
+        "style = 'text'",
+        "radius = 6",
+        "border_width = 1.0",
+        "padding_x = 0.4",
+        "padding_y = 0.2",
+    ] {
+        let bad = source.replace(
+            "[light.elements.wikilink]\n",
+            &format!("[light.elements.wikilink]\n{geom}\n"),
+        );
+        assert!(
+            parse_manifest(&bad).and_then(resolve_theme).is_err(),
+            "variant override should reject {geom}"
+        );
+    }
+
+    let low = format!("{MINIMAL}\n[elements.wikilink]\ncolor='#ffffff'\nbg='#fafafa'\n");
+    let t = parse_manifest(&low).and_then(resolve_theme).unwrap();
+    let d = validate(&t);
+    assert!(d.errors.iter().any(|e| e.contains("wikilink.color/bg")));
+}
+
+#[test]
 fn style_preset_inheritance_and_overrides_work() {
     let source = format!(
         "style_preset = 'academic'\n{MINIMAL}\n[typography]\nline_height = 1.85\n[elements.blockquote]\ncolor = '#112233'\n"

@@ -54,7 +54,7 @@ pub(in crate::app) enum MarkdownDrag {
     Text,
     Link {
         version: Option<preview::markdown::MarkdownVersion>,
-        url: String,
+        target: plinth_preview::note_links::LinkTarget,
         start: (f32, f32),
         click_count: Option<u8>,
     },

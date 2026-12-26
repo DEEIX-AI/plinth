@@ -364,9 +364,11 @@ pub(super) fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect
     }
     // 检查链接需要可变借用 `app`，检查期间暂时移出本帧的链接。
     let links = std::mem::take(&mut app.hits.markdown_links);
-    for (rect, url) in &links {
-        // 预览控件的地址以 `\u{1}` 开头，不检查。
-        if url.is_empty() || url.starts_with('\u{1}') || app.check_markdown_link(url).is_none() {
+    for (rect, hit) in &links {
+        let crate::app::hits::MarkdownHit::Link(target) = hit else {
+            continue;
+        };
+        if app.check_markdown_link(target).is_none() {
             continue;
         }
         if covered.iter().any(|c| {

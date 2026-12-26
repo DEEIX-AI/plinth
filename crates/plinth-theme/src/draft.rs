@@ -9,8 +9,8 @@ mod serialize;
 use crate::manifest::{Manifest, RawPalette, Variant};
 use crate::{
     CodeStyle, HeadingAlign, HeadingRule, LinkUnderline, ListBullet, ManifestError, Palette,
-    QuoteStyle, Rgba, Scheme, StylePresetId, TableStyle, Theme, TypesetStyle, parse_manifest,
-    resolve_theme, style_preset, valid_id,
+    QuoteStyle, Rgba, Scheme, StylePresetId, TableStyle, Theme, TypesetStyle, WikilinkStyle,
+    parse_manifest, resolve_theme, style_preset, valid_id,
 };
 
 /// `[chrome]` 可在工作室单独调节的界面颜色字段名。
@@ -210,6 +210,25 @@ pub struct LinkDraft {
     pub color: Option<String>,
 }
 
+/// `[elements.wikilink]` 可编辑草稿。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WikilinkDraft {
+    /// 双链按钮展示样式。
+    pub style: Option<WikilinkStyle>,
+    /// 按钮圆角（逻辑像素）。
+    pub radius: Option<f32>,
+    /// 按钮边框线宽（逻辑像素）。
+    pub border_width: Option<f32>,
+    /// 双链文字颜色。
+    pub color: Option<String>,
+    /// 按钮背景填充色。
+    pub bg: Option<String>,
+    /// 按钮边框颜色。
+    pub border: Option<String>,
+    /// 按钮悬停叠加底色。
+    pub hover_bg: Option<String>,
+}
+
 /// `[elements.strong]` 可编辑草稿。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StrongDraft {
@@ -372,6 +391,8 @@ pub struct ThemeDraft {
     pub hr: HrDraft,
     /// 链接样式覆盖。
     pub link: LinkDraft,
+    /// Wiki 双链与本地路径笔记链接样式覆盖。
+    pub wikilink: WikilinkDraft,
     /// 加粗文本样式覆盖。
     pub strong: StrongDraft,
     /// 强调文本样式覆盖。
@@ -669,6 +690,17 @@ impl ThemeDraft {
                 underline: (s.link_underline != LinkUnderline::Default).then_some(s.link_underline),
                 color: opt_color(c.link),
             },
+            wikilink: WikilinkDraft {
+                style: Some(s.wikilink_style),
+                radius: Some(s.wikilink_radius),
+                border_width: (s.wikilink_border_width
+                    != TypesetStyle::BUILTIN.wikilink_border_width)
+                    .then_some(s.wikilink_border_width),
+                color: opt_color(c.wikilink),
+                bg: opt_color(c.wikilink_bg),
+                border: opt_color(c.wikilink_border),
+                hover_bg: opt_color(c.wikilink_hover_bg),
+            },
             strong: StrongDraft {
                 weight: s.strong_weight,
                 color: opt_color(c.strong),
@@ -813,6 +845,10 @@ impl ThemeDraft {
             list.color,
             hr.color,
             link.color,
+            wikilink.color,
+            wikilink.bg,
+            wikilink.border,
+            wikilink.hover_bg,
             strong.color,
             em.color,
             mark,
@@ -978,6 +1014,7 @@ impl ThemeDraft {
             list: ListDraft::default(),
             hr: HrDraft::default(),
             link: LinkDraft::default(),
+            wikilink: WikilinkDraft::default(),
             strong: StrongDraft::default(),
             em: EmDraft::default(),
             mark: MarkDraft::default(),
@@ -1181,6 +1218,27 @@ impl ThemeDraft {
                             }
                             "external_icon" => self.link.external_icon = v.as_bool(),
                             "color" => self.link.color = text(v),
+                            _ => {}
+                        }
+                    }
+                }
+                "wikilink" => {
+                    for (k, v) in table {
+                        match k.as_str() {
+                            "style" => {
+                                self.wikilink.style = match v.as_str() {
+                                    Some("button") => Some(WikilinkStyle::Button),
+                                    Some("pill") => Some(WikilinkStyle::Pill),
+                                    Some("text") => Some(WikilinkStyle::Text),
+                                    _ => None,
+                                }
+                            }
+                            "radius" => self.wikilink.radius = num(v),
+                            "border_width" => self.wikilink.border_width = num(v),
+                            "color" => self.wikilink.color = text(v),
+                            "bg" => self.wikilink.bg = text(v),
+                            "border" => self.wikilink.border = text(v),
+                            "hover_bg" => self.wikilink.hover_bg = text(v),
                             _ => {}
                         }
                     }

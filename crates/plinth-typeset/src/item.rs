@@ -2,6 +2,37 @@
 
 use super::*;
 
+/// Built-in non-document interactive action emitted by layout.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PreviewAction {
+    /// Open the callout kind picker for the callout starting at this block-relative byte offset.
+    CalloutKind(usize),
+    /// Toggle a collapsible `<details>` block or tall diagram by its stable layout hash.
+    ToggleDetails(u64),
+    /// Open or disambiguate an embedded `![[note]]` card.
+    OpenNoteEmbed(Arc<str>),
+    /// Open the backing `.base` file for an embedded Base view.
+    BaseOpen(Arc<str>),
+    /// Switch the active view tab on an embedded Base block.
+    BaseSwitchView {
+        /// Identifier of the embedded Base block.
+        embed_key: Arc<str>,
+        /// Target view index within the Base definition.
+        view_idx: usize,
+    },
+    /// Open a note row/card listed inside an embedded Base.
+    BaseOpenNote(Arc<str>),
+    /// Toggle a boolean property checkbox inside an embedded Base.
+    BaseToggleCheck {
+        /// Workspace-relative note path.
+        rel_path: Arc<str>,
+        /// Frontmatter property key to update.
+        property: Arc<str>,
+        /// Serialized next boolean value (`"true"` or `"false"`).
+        next_value: Arc<str>,
+    },
+}
+
 /// 要画的一项。
 ///
 /// 文字、宽度用 `Arc` 存，排版缓存（[`Memo`]）里取出来挪个位置就能用，
@@ -78,10 +109,17 @@ pub enum Item {
     Link {
         /// 范围。
         rect: Rect,
-        /// 链接的地址。
-        url: Arc<str>,
+        /// 强类型链接目标。
+        target: plinth_markdown::note_links::LinkTarget,
         /// 悬停时在行内绘制的下划线。
         underline: Option<(Rect, Color)>,
+    },
+    /// 内置预览交互控件（与正文文档链接分离）。
+    Action {
+        /// 命中范围。
+        rect: Rect,
+        /// 交互动作。
+        action: PreviewAction,
     },
     /// 点击时光标移到原文 `at` 处的范围，不画：单独成行的公式中没有可定位的文字。
     ///
@@ -254,12 +292,16 @@ impl Item {
             },
             Item::Link {
                 rect,
-                url,
+                target,
                 underline,
             } => Item::Link {
                 rect: sr(*rect),
-                url: Arc::clone(url),
+                target: target.clone(),
                 underline: underline.map(|(r, c)| (sr(r), c)),
+            },
+            Item::Action { rect, action } => Item::Action {
+                rect: sr(*rect),
+                action: action.clone(),
             },
             Item::Spot { rect, at } => Item::Spot {
                 rect: sr(*rect),

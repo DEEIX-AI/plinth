@@ -212,8 +212,8 @@ impl App {
             {
                 let color = self.palette.error.alpha(0.7);
                 let mut built = Vec::new();
-                for (idx, (range, url)) in parsed.links_with_ranges().into_iter().enumerate() {
-                    if url.starts_with('\u{1}') || self.check_markdown_link(url).is_none() {
+                for (idx, (range, target)) in parsed.links_with_ranges().into_iter().enumerate() {
+                    if self.check_markdown_link(&target).is_none() {
                         continue;
                     }
                     built.push(plinth_richtext::Decoration::mark(

@@ -149,6 +149,7 @@ fn item_local_center(item: &Item) -> Option<(f32, f32)> {
         | Item::RemoteImage { rect, .. }
         | Item::Control { rect, .. }
         | Item::Link { rect, .. }
+        | Item::Action { rect, .. }
         | Item::Check { rect, .. }
         | Item::Spot { rect, .. }
         | Item::Code { rect, .. }

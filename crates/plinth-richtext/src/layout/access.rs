@@ -230,14 +230,14 @@ impl Laid {
         self.blocks.iter().map(|(_, b)| b.text()).collect()
     }
 
-    /// 返回指向 `url` 的链接所在的顶层块序号，以及它在内容坐标中的上边缘和高度（逻辑像素）。
-    pub fn link_box(&self, url: &str) -> Option<(usize, f32, f32)> {
+    /// 返回折叠切换按钮 `id` 所在的顶层块序号，以及它在内容坐标中的上边缘和高度（逻辑像素）。
+    pub fn details_box(&self, id: u64) -> Option<(usize, f32, f32)> {
         self.blocks
             .iter()
             .zip(&self.tops)
             .enumerate()
             .find_map(|(i, ((_, block), top))| {
-                let (y, h) = block.link_box(url)?;
+                let (y, h) = block.details_box(id)?;
                 Some((i, top + y, h))
             })
     }
@@ -247,13 +247,13 @@ impl Laid {
     /// 以 `fnref-` 开头的锚点指向引用脚注的编号；脚注是整条脚注，标题是标题所在的块。
     pub fn anchor_box(&self, anchor: &str) -> Option<(f32, f32)> {
         // 脚注末尾的 ↩ 跳回正文里第一次引用该脚注的位置，即链到脚注的编号。
-        let reference = anchor.strip_prefix("fnref-").map(|n| format!("#fn-{n}"));
+        let reference = anchor.strip_prefix("fnref-");
         self.blocks
             .iter()
             .zip(&self.tops)
             .find_map(|((_, block), top)| {
-                let (y, h) = match &reference {
-                    Some(url) => block.link_box(url),
+                let (y, h) = match reference {
+                    Some(id) => block.footnote_ref_box(id),
                     None => block.anchor_box(anchor),
                 }?;
                 Some((top + y, h))

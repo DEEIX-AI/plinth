@@ -34,9 +34,6 @@ pub enum ImageStatus {
     Failed,
 }
 
-/// 嵌入笔记的控件地址，余下部分是原文中的 Wiki 目标（含标题锚点）。
-pub const NOTE_EMBED_OPEN: &str = "\u{1}note-embed:";
-
 /// 当前工作区索引对 `![[笔记]]` 的解析结果。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoteEmbed {
@@ -132,13 +129,12 @@ mod properties;
 mod raw;
 mod table;
 
-pub use base_embed::{
-    BASE_EMBED_CHECK, BASE_EMBED_NOTE, BASE_EMBED_OPEN, BASE_EMBED_VIEW, BaseEmbedData,
-    BaseEmbedResolver, BaseEmbedResult, summary_short_label,
-};
+pub use base_embed::{BaseEmbedData, BaseEmbedResolver, BaseEmbedResult, summary_short_label};
 use block::is_fence;
-pub use block::{CALLOUT, LaidBlock, Scroller};
+pub use block::{LaidBlock, Scroller};
 pub use colors::Colors;
+pub use item::PreviewAction;
+pub use plinth_markdown::note_links::LinkTarget;
 mod line_box;
 pub use line_box::{LineBox, LineCell};
 pub use math::{MathBox, layout_inline_math};
@@ -375,6 +371,7 @@ impl Item {
             | Item::RemoteImage { rect, .. }
             | Item::Control { rect, .. }
             | Item::Link { rect, .. }
+            | Item::Action { rect, .. }
             | Item::Spot { rect, .. }
             | Item::Check { rect, .. }
             | Item::Code { rect, .. }
@@ -398,6 +395,7 @@ impl Item {
             | Item::RemoteImage { rect, .. }
             | Item::Control { rect, .. }
             | Item::Link { rect, .. }
+            | Item::Action { rect, .. }
             | Item::Spot { rect, .. }
             | Item::Check { rect, .. }
             | Item::Code { rect, .. }
@@ -459,6 +457,7 @@ impl Item {
             | Item::RemoteImage { rect, .. }
             | Item::Control { rect, .. }
             | Item::Link { rect, .. }
+            | Item::Action { rect, .. }
             | Item::Code { rect, .. }
             | Item::Table { rect, .. } => {
                 rect.y += dy;
@@ -523,6 +522,7 @@ impl Item {
             | Item::RemoteImage { rect, .. }
             | Item::Control { rect, .. }
             | Item::Link { rect, .. }
+            | Item::Action { rect, .. }
             | Item::Spot { rect, .. }
             | Item::Check { rect, .. }
             | Item::Code { rect, .. }
@@ -618,12 +618,16 @@ impl Item {
             },
             Item::Link {
                 rect: r,
-                url,
+                target,
                 underline,
             } => Item::Link {
                 rect: rect(r),
-                url: Arc::clone(url),
+                target: target.clone(),
                 underline: underline.map(|(line, color)| (rect(&line), color)),
+            },
+            Item::Action { rect: r, action } => Item::Action {
+                rect: rect(r),
+                action: action.clone(),
             },
             Item::Spot { rect: r, at } => Item::Spot {
                 rect: rect(r),
@@ -2214,9 +2218,6 @@ pub fn themed_margins(
         _ => (0.0, base * paragraph_gap),
     }
 }
-
-/// 折叠块标题的「链接」地址的开头，后面接 `details_id`：点了不是打开链接，是展开、收起。
-pub const DETAILS: &str = "\u{1}details:";
 
 /// 返回折叠块的内容哈希（见 [`Cx::toggle_id`]）。
 fn details_id(block: &Block) -> u64 {
