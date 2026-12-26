@@ -369,14 +369,6 @@ pub(super) fn resolve_layout(
                     .filter(|l| l.source == source && l.block_count() == parsed.blocks.len());
                 let top = markdown_scroll_top(app);
                 let anchor = relayout_anchor(same, key.width, top, area.h);
-                // 超过普通文件上限的原生 Markdown 才分帧暂存新布局。阅读标签、HTML 和
-                // 转换后的文档仍走原路径。已有旧布局时保留视口优先的分帧补排。
-                let bounded = plinth_editor::markdown_budget::is_candidate(parsed.len as u64)
-                    && app.editor.active().is_some_and(|doc| {
-                        doc.reading.is_none()
-                            && doc.unsupported.is_none()
-                            && doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
-                    });
                 let mut window = anchor.window;
                 let mut kept = same.map(Laid::clone_blocks);
                 // 有图片刚读好时，用到它的块大小变了，需要重排；折叠块开合时，它所在的块需要
@@ -395,6 +387,7 @@ pub(super) fn resolve_layout(
                         deadline,
                     });
                     let fresh = reuse.take().unwrap_or_default();
+                    let budget = layout_budget(app.editor.active(), parsed.len, &mut building);
                     let (laid, wanted_images) = with_layout_input(
                         app,
                         ctx.args(properties.clone(), base_resolver.as_ref(), &hidden_blocks),
@@ -409,11 +402,7 @@ pub(super) fn resolve_layout(
                                 fresh,
                                 later,
                                 Some(near.clone()),
-                                bounded.then_some(LayoutBudget {
-                                    duration: LAYOUT_BUDGET,
-                                    revision: current_rev.unwrap_or_default(),
-                                    building: &mut building,
-                                }),
+                                budget,
                             )
                         },
                     );
@@ -465,6 +454,27 @@ pub(super) fn resolve_layout(
         pad,
         left,
         blank,
+    })
+}
+
+/// 只有超过普通文件上限的原生 Markdown 才分帧暂存新布局。
+/// 阅读标签、HTML 和转换后的文档沿用原路径。
+fn layout_budget<'a>(
+    doc: Option<&plinth_editor::Document>,
+    bytes: usize,
+    building: &'a mut Option<Building>,
+) -> Option<LayoutBudget<'a>> {
+    let doc = doc?;
+    if !plinth_editor::markdown_budget::is_candidate(bytes as u64)
+        || doc.reading.is_some()
+        || doc.preview_kind() != Some(plinth_editor::PreviewKind::Markdown)
+    {
+        return None;
+    }
+    Some(LayoutBudget {
+        duration: LAYOUT_BUDGET,
+        revision: doc.revision,
+        building,
     })
 }
 
