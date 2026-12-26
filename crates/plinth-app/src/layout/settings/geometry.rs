@@ -146,6 +146,8 @@ pub enum SettingsPart {
     FontChainReset,
     /// 主题与排版页「排版」标题右侧的「恢复默认」按钮。
     TypographyReset,
+    /// 编辑器页「源码与差异」标题右侧的「恢复默认」按钮。
+    SourceDiffReset,
     /// 恢复动效总开关的系统偏好和各项默认值。
     MotionReset,
     /// 拖动已选字体，松开后应用新的优先顺序。
@@ -304,6 +306,8 @@ pub struct SettingsLayout {
     pub(crate) colorways: [Option<themes::ColorwayParts>; 2],
     /// 主题与排版页「排版」标题右侧的「恢复默认」按钮。
     pub typography_reset: Option<Rect>,
+    /// 编辑器页「源码与差异」标题右侧的「恢复默认」按钮。
+    pub source_diff_reset: Option<Rect>,
     /// 动效分组的恢复默认按钮。
     pub motion_reset: Option<Rect>,
     /// 界面与动效页「状态栏」标题右侧的「恢复默认」按钮。
@@ -711,6 +715,7 @@ impl SettingsLayout {
             theme_bar: body_layout.theme_bar,
             colorways: body_layout.colorways,
             typography_reset: body_layout.typography_reset,
+            source_diff_reset: body_layout.source_diff_reset,
             motion_reset: body_layout.motion_reset,
             status_bar_reset: body_layout.status_bar_reset,
             sync_folders: body_layout.sync_folders,
@@ -844,6 +849,9 @@ impl SettingsLayout {
         }
         if self.typography_reset.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::TypographyReset);
+        }
+        if self.source_diff_reset.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::SourceDiffReset);
         }
 
         let bar = &self.theme_bar;
@@ -1115,6 +1123,7 @@ struct BodyLayout {
     theme_bar: themes::ThemeBarLayout,
     colorways: [Option<themes::ColorwayParts>; 2],
     typography_reset: Option<Rect>,
+    source_diff_reset: Option<Rect>,
     motion_reset: Option<Rect>,
     status_bar_reset: Option<Rect>,
     sync_folders: SyncFoldersLayout,
@@ -1145,6 +1154,7 @@ fn compute_sections_body(
     let mut theme_bar = themes::ThemeBarLayout::default();
     let mut colorways = [None; 2];
     let mut typography_reset = None;
+    let mut source_diff_reset = None;
     let mut motion_reset = None;
     let mut status_bar_reset = None;
     #[cfg_attr(
@@ -1169,6 +1179,8 @@ fn compute_sections_body(
                 Some((&mut status_bar_reset, t!("settings-status-bar-reset")))
             } else if section.items.contains(&Setting::MarkdownFontSize) {
                 Some((&mut typography_reset, t!("settings-typography-reset")))
+            } else if section.items.contains(&Setting::EditorSize) {
+                Some((&mut source_diff_reset, t!("settings-source-diff-reset")))
             } else if section.items.contains(&Setting::UiAnimations) {
                 Some((&mut motion_reset, t!("settings-motion-reset")))
             } else {
@@ -1280,6 +1292,7 @@ fn compute_sections_body(
         theme_bar,
         colorways,
         typography_reset,
+        source_diff_reset,
         motion_reset,
         status_bar_reset,
         sync_folders,

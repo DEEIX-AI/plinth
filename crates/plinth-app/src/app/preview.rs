@@ -85,8 +85,19 @@ impl App {
     }
 
     /// 用户从源码切回排版时继续编辑。自动打开预览时仍保持阅读状态。
+    ///
+    /// 对 Markdown 文档切换模式时同步记住并持久化该偏好，使已打开及后续打开的 Markdown
+    /// 文档都继承当前模式状态。
     pub(in crate::app) fn switch_editor_mode(&mut self, mode: PreviewMode) {
         self.set_preview_mode(mode);
+        if self.editor.active().is_some_and(|doc| {
+            doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+                && doc.preview_mode() == mode
+        }) {
+            self.remember_preview_mode(plinth_editor::PreviewKind::Markdown, mode);
+            self.sync_open_markdown_modes(mode);
+            self.request_redraw();
+        }
         if mode == PreviewMode::Preview && self.markdown_live() {
             self.focus = crate::app::Focus::Editor;
             self.start_live_editing();

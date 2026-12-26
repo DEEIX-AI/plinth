@@ -200,6 +200,18 @@ impl App {
             self.request_overlay_redraw();
         }
         self.set_hover(hover);
+        let next_gutter_line = (self.pointer.hover == Hover::Editor(EditorHover::Gutter)
+            && self.line_numbers_mode().is_shown())
+        .then(|| {
+            let doc = self.editor.active()?;
+            let row = self.editor_row_at(doc, y);
+            (row < doc.row_count()).then(|| doc.line_of_row(row))
+        })
+        .flatten();
+        if next_gutter_line != self.motion.gutter_hover_line {
+            self.motion.gutter_hover_line = next_gutter_line;
+            self.request_redraw();
+        }
         self.track_tree_segment();
         if self.terminal.link.is_some() || self.layout.terminal.contains(x, y) {
             self.update_terminal_link();
@@ -648,7 +660,7 @@ impl App {
             .map_or(self.frame.frame_interval, |at| now - at)
             .min(std::time::Duration::from_millis(100));
         self.pointer.drag_scrolled_at = Some(now);
-        let lh = self.fonts.line_height;
+        let lh = self.editor_line_height();
         let cell = self.metrics.cell;
         let seconds = elapsed.as_secs_f32();
         let max = self.max_scroll_line();

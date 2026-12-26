@@ -882,8 +882,12 @@ impl App {
         if !text.is_empty() {
             self.run(Command::Insert(text));
         }
+        let preferred_markdown = self.preferred_markdown_mode();
         if let Some(doc) = self.editor.active_mut() {
-            if plinth_editor::PreviewKind::of(language).is_some() {
+            let kind = plinth_editor::PreviewKind::of(language);
+            if kind == Some(plinth_editor::PreviewKind::Markdown) {
+                doc.set_preview_mode(preferred_markdown);
+            } else if kind.is_some() {
                 doc.set_preview_mode(preview_mode);
             }
             let end = doc.text().end_pos();

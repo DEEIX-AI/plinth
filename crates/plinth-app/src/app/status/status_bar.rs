@@ -413,10 +413,11 @@ impl App {
         if leaves {
             self.set_preview_mode(PreviewMode::Source);
         }
+        let preferred_markdown = self.preferred_markdown_mode();
         if let Some(doc) = self.editor.active_mut() {
             doc.choose_language(language);
             if doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown) {
-                doc.set_preview_mode(PreviewMode::Preview);
+                doc.set_preview_mode(preferred_markdown);
             }
         }
         self.relayout();

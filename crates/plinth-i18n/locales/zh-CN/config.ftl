@@ -12,6 +12,7 @@ config-project-unsupported-key = 项目设置仅支持 format 和部分 markdown
 
 config-theme-invalid = { $name } 的值只能是 auto、dark 或 light，已忽略
 config-render-whitespace-invalid = { $name } 的值只能是 none、selection、trailing 或 all，已忽略
+config-line-numbers-invalid = { $name } 的值只能是 sparse、all、off 或布尔值，已忽略
 config-auto-save-invalid = { $name } 的值只能是 off、onFocusChange 或 afterDelay，已忽略
 config-startup-behavior-invalid = { $name } 的值只能是 "new-file"、"restore-folders" 或 "restore-files-and-folders"，已忽略
 config-external-file-open-invalid = { $name } 的值只能是 "standalone"、"new-tab" 或 "new-window"，已忽略

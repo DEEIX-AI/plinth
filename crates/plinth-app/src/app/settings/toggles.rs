@@ -483,9 +483,8 @@ impl App {
             Setting::FileSwitch(item) => item.enabled(&self.config),
             Setting::ConfirmDelete => self.confirm_delete_on(),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close == Some(true),
-            Setting::WordWrap => self.config.word_wrap == Some(true),
+            Setting::WordWrap => self.config.word_wrap != Some(false),
             Setting::Outline => self.config.outline != Some(false),
-            Setting::LineNumbers => self.config.line_numbers != Some(false),
             Setting::DiffInline => self.config.diff_inline == Some(true),
             Setting::ExperimentalExtensions => self.extensions_enabled(),
             Setting::CompactFolders => self.config.compact_folders != Some(false),
@@ -681,7 +680,6 @@ impl App {
                 Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),
                 Setting::WordWrap => self.config.word_wrap = Some(on),
                 Setting::Outline => self.config.outline = Some(on),
-                Setting::LineNumbers => self.config.line_numbers = Some(on),
                 Setting::DiffInline => self.config.diff_inline = Some(on),
                 Setting::ExperimentalExtensions => self.set_experimental_extensions(on),
                 Setting::CompactFolders => self.config.compact_folders = Some(on),
@@ -722,10 +720,7 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::LineNumbers
-                | Setting::Outline
-                | Setting::AppMenuButton
-                | Setting::TerminalModule
+            Setting::Outline | Setting::AppMenuButton | Setting::TerminalModule
         ) {
             self.relayout();
         }
@@ -908,5 +903,42 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    /// 判断「编辑器 › 源码与差异」分组中的各项设置是否全部处于默认值。
+    pub(crate) fn source_diff_is_default(&self) -> bool {
+        self.config.editor_size.is_none()
+            && self.config.tab_width.is_none()
+            && self.config.line_numbers.is_none()
+            && self.config.word_wrap.is_none()
+            && self.config.diff_inline.is_none()
+            && self.config.markdown_shortcuts.is_none()
+    }
+
+    /// 将「编辑器 › 源码与差异」分组中的全部设置恢复为默认值。
+    pub(in crate::app) fn reset_source_diff_settings(&mut self) {
+        if self.source_diff_is_default() {
+            return;
+        }
+        if matches!(
+            &self.settings.editing,
+            Some((Setting::EditorSize | Setting::TabWidth, _))
+        ) {
+            self.finish_setting_edit();
+        }
+        self.config.editor_size = None;
+        self.config.tab_width = None;
+        self.config.line_numbers = None;
+        self.config.word_wrap = None;
+        self.config.diff_inline = None;
+        self.config.markdown_shortcuts = None;
+        self.motion.gutter_hover_fade = None;
+        self.motion.gutter_hover_line = None;
+        self.editor.tab_width = plinth_editor::Editor::default().tab_width;
+        self.apply_fonts().ok();
+        self.apply_diff_layout();
+        self.relayout();
+        self.save_config();
+        self.request_redraw();
     }
 }

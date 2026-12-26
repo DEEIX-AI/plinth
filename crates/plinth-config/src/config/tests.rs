@@ -147,7 +147,7 @@ fn round_trips_through_json() {
         outline: Some(false),
         render_whitespace: Some(RenderWhitespace::Trailing),
         diff_inline: Some(true),
-        line_numbers: Some(false),
+        line_numbers: Some(LineNumbers::Off),
         status_bar: Some(false),
         restore_window: Some(false),
         theme: Some(ThemeChoice::Dark),
@@ -634,4 +634,34 @@ fn image_settings_preserve_unrecognized_workspace_sections() {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn line_numbers_supports_modes_and_legacy_booleans() {
+    for (raw, expected) in [
+        (
+            r#"{"editor":{"lineNumbers":"sparse"}}"#,
+            Some(LineNumbers::Sparse),
+        ),
+        (
+            r#"{"editor":{"lineNumbers":"all"}}"#,
+            Some(LineNumbers::All),
+        ),
+        (
+            r#"{"editor":{"lineNumbers":"off"}}"#,
+            Some(LineNumbers::Off),
+        ),
+        (r#"{"editor":{"lineNumbers":true}}"#, Some(LineNumbers::All)),
+        (
+            r#"{"editor":{"lineNumbers":false}}"#,
+            Some(LineNumbers::Off),
+        ),
+    ] {
+        let (config, problems) = Config::parse(raw);
+        assert!(problems.is_empty(), "{raw}: {problems:?}");
+        assert_eq!(config.line_numbers, expected, "{raw}");
+    }
+    let (config, problems) = Config::parse(r#"{"editor":{"lineNumbers":"bogus"}}"#);
+    assert_eq!(config.line_numbers, None);
+    assert_eq!(problems.len(), 1);
 }

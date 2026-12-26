@@ -395,7 +395,7 @@ impl App {
         self.open_file_with(path, OpenTabOptions::preview(preview))
     }
 
-    /// 拖入或从系统打开文件。只有新打开的 Markdown 才默认切到预览，已有标签保留编辑模式。
+    /// 拖入或从系统打开文件。新打开的 Markdown 沿用当前偏好的显示方式，已有标签保留编辑模式。
     pub(in crate::app) fn open_external_file(&mut self, path: &Path, force_new_tab: bool) {
         let preview_new = self.writing_workspace()
             && self
@@ -403,11 +403,12 @@ impl App {
                 .is_none();
         if self.open_file_with(path, OpenTabOptions::force_new_tab(force_new_tab)) && preview_new {
             self.when_loaded(|app| {
+                let preferred = app.preferred_markdown_mode();
                 if app.editor.active().is_some_and(|doc| {
                     doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
-                        && doc.preview_mode() != plinth_editor::PreviewMode::Preview
+                        && doc.preview_mode() != preferred
                 }) {
-                    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+                    app.set_preview_mode(preferred);
                 }
             });
         }
@@ -959,6 +960,10 @@ impl App {
             .flatten();
         let count = self.editor.tab_count();
         let index = self.editor.new_untitled_note();
+        let preferred = self.preferred_markdown_mode();
+        if preferred != plinth_editor::PreviewMode::Preview {
+            self.editor.documents[index].set_preview_mode(preferred);
+        }
         if let Some((old_idx, _)) = replaceable
             && self.editor.tab_count() > count
         {
@@ -991,6 +996,10 @@ impl App {
             .flatten();
         let count = self.editor.tab_count();
         let index = self.editor.new_untitled_note();
+        let preferred = self.preferred_markdown_mode();
+        if preferred != plinth_editor::PreviewMode::Preview {
+            self.editor.documents[index].set_preview_mode(preferred);
+        }
         if let Some((old_idx, _)) = replaceable
             && self.editor.tab_count() > count
         {

@@ -5,6 +5,7 @@
 mod area;
 mod caret;
 mod glyphs;
+mod markdown_source;
 mod minimap;
 mod picture;
 mod placeholder;

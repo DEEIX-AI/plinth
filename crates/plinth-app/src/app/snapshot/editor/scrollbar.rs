@@ -13,6 +13,8 @@ fn shift_turns_only_mouse_wheel_scrolling_sideways() {
     std::fs::write(&path, long).unwrap();
 
     let mut app = app_with(&path, false);
+    app.config.word_wrap = Some(false);
+    app.relayout();
     let editor = app.layout.editor;
     app.on_mouse_move(editor.x + editor.w / 2.0, editor.y + editor.h / 2.0);
     app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;

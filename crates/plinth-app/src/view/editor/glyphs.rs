@@ -31,6 +31,7 @@ pub(super) fn draw_glyph_run(
     (chars, range, tokens): (&[char], Range<usize>, &[plinth_syntax::Token]),
     (origin_x, start, baseline, tab_width): (f32, usize, f32, usize),
     dimmed: &[(usize, usize, f32)],
+    overrides: &[Option<super::markdown_source::CellStyle>],
     clip: Rect,
 ) -> usize {
     let p = &app.palette;
@@ -58,20 +59,30 @@ pub(super) fn draw_glyph_run(
             .filter(|t| t.start <= col)
             .map_or(TokenKind::Text, |t| t.kind);
         let factor = dim_factor_at(dimmed, col);
-        let (base_color, style) = p.token_style(kind);
+        let ov = overrides.get(col).copied().flatten();
+        let (base_color, style) = match ov {
+            Some(o) => (o.color, o.faux()),
+            None => p.token_style(kind),
+        };
         let color = if factor < 1.0 {
             base_color.alpha(base_color.a * factor)
         } else {
             base_color
         };
-        let font = token_font(kind, style.italic);
-        if let Some(run_len) = try_draw_ligature_run(
-            &mut painter,
-            (chars, end_col, col),
-            (tokens, token),
-            (dimmed, factor),
-            (kind, style, font, x, color),
-        ) {
+        let font = match ov {
+            Some(o) if o.italic => FontKind::MonoItalic,
+            Some(_) => FontKind::Mono,
+            None => token_font(kind, style.italic),
+        };
+        if ov.is_none()
+            && let Some(run_len) = try_draw_ligature_run(
+                &mut painter,
+                (chars, end_col, col),
+                (tokens, token),
+                (dimmed, factor),
+                (kind, style, font, x, color),
+            )
+        {
             joined = col + run_len;
             continue;
         }
@@ -163,7 +174,7 @@ pub(in crate::view) fn draw_whitespace_mark(
     /// 制表符箭头两端的留白（逻辑像素）。
     const TAB_PAD: f32 = 2.0;
     let color = app.palette.indent_guide_active;
-    let mid = y + app.fonts.line_height / 2.0;
+    let mid = y + app.editor_line_height() / 2.0;
     if c == ' ' {
         let dot = Rect::new(x + width / 2.0 - DOT / 2.0, mid - DOT / 2.0, DOT, DOT);
         frame.rect_clipped(dot, color, DOT / 2.0, clip);
@@ -216,17 +227,19 @@ pub(in crate::view) fn draw_glyphs(
         (chars, tokens),
         (origin_x, baseline, tab_width),
         &[],
+        &[],
         clip,
     )
 }
 
-/// 同 [`draw_glyphs`]，支持按行内字符区间弱化前景对比度（用于专注模式）。
+/// 同 [`draw_glyphs`]，支持按行内字符区间弱化前景对比度（用于专注模式）与 Markdown 源码样式覆盖。
 pub(super) fn draw_glyphs_dimmed(
     app: &App,
     frame: &mut Frame<'_>,
     (chars, tokens): (&[char], &[plinth_syntax::Token]),
     (origin_x, baseline, tab_width): (f32, f32, usize),
     dimmed: &[(usize, usize, f32)],
+    overrides: &[Option<super::markdown_source::CellStyle>],
     clip: Rect,
 ) -> usize {
     let p = &app.palette;
@@ -266,20 +279,30 @@ pub(super) fn draw_glyphs_dimmed(
             .filter(|t| t.start <= col)
             .map_or(TokenKind::Text, |t| t.kind);
         let factor = dim_factor_at(dimmed, col);
-        let (base_color, style) = p.token_style(kind);
+        let ov = overrides.get(col).copied().flatten();
+        let (base_color, style) = match ov {
+            Some(o) => (o.color, o.faux()),
+            None => p.token_style(kind),
+        };
         let color = if factor < 1.0 {
             base_color.alpha(base_color.a * factor)
         } else {
             base_color
         };
-        let font = token_font(kind, style.italic);
-        if let Some(run_len) = try_draw_ligature_run(
-            &mut painter,
-            (chars, chars.len(), col),
-            (tokens, token),
-            (dimmed, factor),
-            (kind, style, font, x, color),
-        ) {
+        let font = match ov {
+            Some(o) if o.italic => FontKind::MonoItalic,
+            Some(_) => FontKind::Mono,
+            None => token_font(kind, style.italic),
+        };
+        if ov.is_none()
+            && let Some(run_len) = try_draw_ligature_run(
+                &mut painter,
+                (chars, chars.len(), col),
+                (tokens, token),
+                (dimmed, factor),
+                (kind, style, font, x, color),
+            )
+        {
             joined = col + run_len;
             continue;
         }

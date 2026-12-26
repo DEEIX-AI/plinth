@@ -46,7 +46,7 @@ impl App {
     /// 不显示行号时只保留两侧供折叠箭头、书签和改动标记使用的空白。
     pub(in crate::app) fn gutter_width(&self) -> f32 {
         let digits = self.line_count().max(1).ilog10() as usize + 1;
-        let numbers = if self.config.line_numbers == Some(false) {
+        let numbers = if !self.line_numbers_mode().is_shown() {
             0.0
         } else {
             digits.max(2) as f32 * self.metrics.cell
@@ -95,9 +95,8 @@ impl App {
         if !doc.shows_text() {
             return;
         }
-        // 用户未显式关闭自动换行时，Markdown 源码视图默认按编辑区宽度自动折行。
-        let wrap = wrap_config
-            .unwrap_or_else(|| doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown));
+        // 未显式关闭时默认自动换行（含 Markdown 源码与代码文件）。
+        let wrap = wrap_config != Some(false);
         let width = wrap.then_some(wrap_cells);
         let before = doc.wrap_width();
         // 整篇断行的耗时与行数成正比（20 万行约 115 ms），不能在宽度逐帧变化时每帧执行。此时沿用
@@ -198,7 +197,7 @@ impl App {
         // 正在进行的平滑滚动按断行前的显示行计算，断行后已不再对应原先的内容。
         self.scroll.glide = None;
         self.relayout();
-        let message = match (self.config.word_wrap == Some(true), self.editor.active()) {
+        let message = match (self.config.word_wrap != Some(false), self.editor.active()) {
             (true, Some(doc)) if doc.diff.as_deref().is_some_and(|v| !v.is_wrapping()) => {
                 t!("editor-word-wrap-on-large")
             }
@@ -298,7 +297,7 @@ impl App {
         editor_content_height(
             self.row_count(),
             self.scroll_track().h,
-            self.fonts.line_height,
+            self.editor_line_height(),
         )
     }
 

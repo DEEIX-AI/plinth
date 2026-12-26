@@ -222,6 +222,7 @@ pub(crate) enum Scene {
     Clipboard(ClipboardSample),
     Files(FileSample),
     Diff(DiffSample),
+    LineNumbers,
     Workspace(WorkspaceSample),
     Motion(Option<plinth_config::Motion>),
     Bullets(&'static str),
@@ -306,6 +307,7 @@ impl WritingPreview {
             PreviewExample::Bullets(second) => Scene::Bullets(second),
             PreviewExample::Files => Scene::Files(FileSample::new(setting, config, images)),
             PreviewExample::Diff => Scene::Diff(DiffSample::new()),
+            PreviewExample::LineNumbers => Scene::LineNumbers,
             PreviewExample::Motion(effect) => Scene::Motion(effect),
             PreviewExample::Workspace => Scene::Workspace(WorkspaceSample::new(setting, config)),
             PreviewExample::Typewriter => Scene::Typewriter,
@@ -352,6 +354,7 @@ impl WritingPreview {
             Scene::Markdown(_) => 3680,
             Scene::Bullets(_) => 3640,
             Scene::Files(_) | Scene::Diff(_) => 3920,
+            Scene::LineNumbers => 3600,
             Scene::Workspace(WorkspaceSample::Outline) => 5110,
             Scene::Workspace(_) => 3960,
             Scene::Toolbar | Scene::Link | Scene::Clipboard(_) => 3720,
@@ -502,6 +505,7 @@ impl WritingPreview {
                 }
             }
             Scene::Diff(_) => steps(&[0, 540, 980, 1380]),
+            Scene::LineNumbers => steps(&[0, 560, 1320, 2180]),
             Scene::Files(file) => {
                 let (i, age, next, motion) = steps(file.stages());
                 let downloading = i == 1 && self.setting == Setting::ImageLocalizeRemote;

@@ -303,6 +303,37 @@ impl RenderWhitespace {
     }
 }
 
+/// 源码编辑区行号显示模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LineNumbers {
+    /// 写作模式 Markdown 源码稀疏显示（当前行与每 10 行，悬停行号栏时逐行显影）；代码文件始终逐行。
+    #[default]
+    Sparse,
+    /// 始终逐行显示。
+    All,
+    /// 不显示行号（差异视图除外）。
+    Off,
+}
+
+impl LineNumbers {
+    /// 全部选项，顺序与设置中分段控件的顺序一致。
+    pub const ALL: [LineNumbers; 3] = [LineNumbers::Sparse, LineNumbers::All, LineNumbers::Off];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sparse => "sparse",
+            Self::All => "all",
+            Self::Off => "off",
+        }
+    }
+
+    /// 是否显示行号栏数字。
+    pub fn is_shown(self) -> bool {
+        self != Self::Off
+    }
+}
+
 /// Markdown 预览正文的最大宽度：更宽的预览中正文居中、两侧留白。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextWidth {

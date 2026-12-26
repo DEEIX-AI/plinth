@@ -489,6 +489,11 @@ impl App {
         let Some(kind) = doc.preview_kind() else {
             return;
         };
+        self.remember_preview_mode(kind, mode);
+    }
+
+    /// 为可预览类型 `kind` 记录并持久化当前显示方式，后续打开同类文件及重启后沿用。
+    pub(in crate::app) fn remember_preview_mode(&mut self, kind: PreviewKind, mode: PreviewMode) {
         self.editor.set_preview_default(kind, mode);
         let saved = match mode {
             PreviewMode::Preview => None,
@@ -502,17 +507,41 @@ impl App {
         });
     }
 
-    /// 打开 Markdown 始终进入可编辑的排版视图；其他可预览类型默认进入预览，沿用上次的选择。
-    pub(crate) fn apply_preview_state(editor: &mut Editor, state: &State) {
-        editor.apply_preview_defaults(|kind| {
-            let saved = state.preview_modes.get(preview_key(kind));
-            match (kind, saved.map(String::as_str)) {
-                (PreviewKind::Markdown, _) => PreviewMode::Preview,
-                (_, Some("source")) => PreviewMode::Source,
-                (_, Some("split")) => PreviewMode::Split,
-                _ => PreviewMode::Preview,
+    /// 返回当前窗口对 Markdown 文档偏好的显示方式（默认为实时排版 `Preview`）。
+    pub(in crate::app) fn preferred_markdown_mode(&self) -> PreviewMode {
+        saved_preview_mode(&self.state, PreviewKind::Markdown)
+    }
+
+    /// 同步除当前活动文档外的其他已加载、非差异 Markdown 文档的显示方式。
+    pub(in crate::app) fn sync_open_markdown_modes(&mut self, mode: PreviewMode) {
+        let active_id = self.editor.active().map(|doc| doc.id);
+        for doc in &mut self.editor.documents {
+            if Some(doc.id) != active_id
+                && !doc.is_pending()
+                && doc.diff.is_none()
+                && doc.preview_kind() == Some(PreviewKind::Markdown)
+                && doc.preview_mode() != mode
+            {
+                doc.set_preview_mode(mode);
             }
-        });
+        }
+    }
+
+    /// 所有可预览类型默认进入预览/实时排版，并沿用上次持久化保存的选择（含 Markdown 源码模式）。
+    pub(crate) fn apply_preview_state(editor: &mut Editor, state: &State) {
+        editor.apply_preview_defaults(|kind| saved_preview_mode(state, kind));
+    }
+}
+
+fn saved_preview_mode(state: &State, kind: PreviewKind) -> PreviewMode {
+    match state
+        .preview_modes
+        .get(preview_key(kind))
+        .map(String::as_str)
+    {
+        Some("source") => PreviewMode::Source,
+        Some("split") => PreviewMode::Split,
+        _ => PreviewMode::Preview,
     }
 }
 

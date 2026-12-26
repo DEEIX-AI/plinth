@@ -122,6 +122,8 @@ fn cursors_are_added_with_the_keymap_and_removed_with_escape() {
 #[test]
 fn alt_click_adds_cursors_and_shift_alt_drag_selects_a_column() {
     let (mut app, dir) = cursors_app("cursor-mouse", false);
+    app.config.word_wrap = Some(false);
+    app.relayout();
 
     // 普通单击放置一个光标，⌥ 单击再添加一个；⌥ 单击已有的光标则移除该光标。
     click_at(&mut app, 1, 4);

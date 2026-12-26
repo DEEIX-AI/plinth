@@ -207,7 +207,7 @@ impl App {
         if self.motion.fold_motion.is_some() {
             self.scroll.glide = None;
         }
-        let lh = self.fonts.line_height;
+        let lh = self.editor_line_height();
         let glide = self.scroll.glide.clone();
         let editor = self.editor.active_mut().map(|doc| {
             let target = doc.scroll_line;

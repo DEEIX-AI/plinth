@@ -28,13 +28,13 @@ impl App {
     }
 
     pub(in crate::app) fn editor_row_at(&self, doc: &Document, y: f32) -> usize {
-        let within = f64::from(y - self.layout.text.y) / f64::from(self.fonts.line_height);
+        let within = f64::from(y - self.layout.text.y) / f64::from(self.editor_line_height());
         (within + self.editor_view_line(doc)).floor().max(0.0) as usize
     }
 
     /// 超大文档用双精度行号，不能先把整篇文档的位置压成单精度像素。
     pub(crate) fn editor_view_line(&self, doc: &Document) -> f64 {
-        let height = self.fonts.line_height;
+        let height = self.editor_line_height();
         crate::layout::drawn_scroll_line(doc.scroll_line, height)
             - f64::from(self.edge_offset(ScrollTarget::Editor(doc.id))) / f64::from(height)
     }

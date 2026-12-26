@@ -147,7 +147,7 @@ fn settings_written_back_keep_what_was_edited_in_the_file_meanwhile() {
     let (config, _) = Config::load_from(&path);
     assert_eq!(
         (config.editor_size, config.word_wrap),
-        (Some(16.0), Some(true))
+        (Some(16.0), Some(false))
     );
     // 手动修改的字号没有被覆盖，两个窗口都已应用。
     for key in [a, b] {

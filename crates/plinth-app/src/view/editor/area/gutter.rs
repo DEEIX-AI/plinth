@@ -7,10 +7,47 @@ impl Screen<'_> {
     ///
     /// `number` 是复用的缓冲区。
     pub(super) fn draw_number(&self, frame: &mut Frame<'_>, row: &Row<'_>, number: &mut String) {
-        if self.app.config.line_numbers == Some(false) {
+        let mode = self.app.line_numbers_mode();
+        if mode == plinth_config::LineNumbers::Off {
             return;
         }
         let (p, gutter, line) = (&self.app.palette, self.gutter, row.line);
+        let is_caret = line == self.caret_line || self.extra_carets.iter().any(|c| c.0 == line);
+        let is_hovered = self.app.motion.gutter_hover_line == Some(line);
+        let number_color = if self.app.writing_markdown_source() {
+            match mode {
+                plinth_config::LineNumbers::Sparse => {
+                    let reveal = self.app.gutter_reveal();
+                    let is_anchor = (line + 1).is_multiple_of(10);
+                    if !is_caret && !is_anchor && reveal <= 0.001 {
+                        return;
+                    }
+                    if is_hovered {
+                        p.gutter_text_current
+                    } else if is_caret {
+                        p.gutter_text_current
+                            .alpha(p.gutter_text_current.a * (0.85 + 0.15 * reveal))
+                    } else if is_anchor {
+                        p.gutter_text
+                            .alpha(p.gutter_text.a * (0.48 + 0.24 * reveal))
+                    } else {
+                        p.gutter_text.alpha(p.gutter_text.a * 0.72 * reveal)
+                    }
+                }
+                plinth_config::LineNumbers::All => {
+                    if is_caret || is_hovered {
+                        p.gutter_text_current
+                    } else {
+                        p.gutter_text.alpha(p.gutter_text.a * 0.65)
+                    }
+                }
+                plinth_config::LineNumbers::Off => return,
+            }
+        } else if is_caret || is_hovered {
+            p.gutter_text_current
+        } else {
+            p.gutter_text
+        };
         number.clear();
         let shown = line + 1;
         #[expect(
@@ -19,12 +56,6 @@ impl Screen<'_> {
         )]
         let _ = write!(number, "{shown}");
         let number_x = gutter.right() - GUTTER_PADDING - number.len() as f32 * self.cell;
-        let number_color =
-            if line == self.caret_line || self.extra_carets.iter().any(|c| c.0 == line) {
-                p.gutter_text_current
-            } else {
-                p.gutter_text
-            };
         frame.text(
             FontKind::Mono,
             self.app.fonts.code,

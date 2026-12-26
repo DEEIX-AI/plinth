@@ -1094,6 +1094,12 @@ const SIDEBAR_DENSITY_LABELS: [Label; 2] = [
     || t!("settings-sidebar-density-comfortable"),
 ];
 
+const LINE_NUMBERS_LABELS: [Label; 3] = [
+    || t!("settings-line-numbers-sparse"),
+    || t!("settings-line-numbers-all"),
+    || t!("settings-line-numbers-off"),
+];
+
 const FILE_ICON_LABELS: [Label; 2] = [
     || t!("settings-file-icons-plinth"),
     || t!("settings-file-icons-system"),
@@ -1158,6 +1164,7 @@ impl Setting {
             Setting::TerminalTabPosition => Some(&TERMINAL_TAB_POSITION_LABELS),
             Setting::UpdateChannel => Some(&UPDATE_CHANNEL_LABELS),
             Setting::SidebarDensity => Some(&SIDEBAR_DENSITY_LABELS),
+            Setting::LineNumbers => Some(&LINE_NUMBERS_LABELS),
             _ => None,
         }
     }

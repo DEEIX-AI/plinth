@@ -196,8 +196,9 @@ pub struct Config {
     pub render_whitespace: Option<RenderWhitespace>,
     /// 差异单栏显示：新旧内容上下排列，默认为否（左右并排）。
     pub diff_inline: Option<bool>,
-    /// 在行号栏显示行号，默认为是；关闭后折叠箭头、书签和改动标记仍然显示。
-    pub line_numbers: Option<bool>,
+    /// 源码编辑区行号显示模式，默认为稀疏（Markdown 源码悬停显影，代码文件始终逐行）；
+    /// 兼容旧版布尔值（`true` 视为 `all`，`false` 视为 `off`）。
+    pub line_numbers: Option<LineNumbers>,
     /// 显示窗口底部的状态栏，默认为是。
     pub status_bar: Option<bool>,
     /// 新窗口沿用上次关闭时的大小和位置，默认为是。

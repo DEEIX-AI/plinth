@@ -602,7 +602,8 @@ impl Setting {
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition
             | Setting::UpdateChannel
-            | Setting::SidebarDensity => SettingControl::Segmented,
+            | Setting::SidebarDensity
+            | Setting::LineNumbers => SettingControl::Segmented,
             Setting::ThemePalette { .. } => SettingControl::Choice,
             Setting::LightTheme
             | Setting::DarkTheme
@@ -630,7 +631,6 @@ impl Setting {
             | Setting::CompactFolders
             | Setting::WordWrap
             | Setting::Outline
-            | Setting::LineNumbers
             | Setting::DiffInline
             | Setting::UiAnimations
             | Setting::Motion(_)

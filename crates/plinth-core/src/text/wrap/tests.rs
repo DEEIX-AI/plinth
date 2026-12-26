@@ -59,3 +59,34 @@ fn emoji_sequences_are_never_split_across_rows() {
     assert_eq!(split("aa😀😀", 4), ["aa😀", "😀"]);
     assert!(!can_break('❤', '\u{fe0f}') && !can_break('\u{200d}', '👩'));
 }
+
+#[test]
+fn markdown_hanging_indent_matches_breaks_and_each_break() {
+    for (text, width, expected_indent) in [
+        ("- first item wraps cleanly across lines", 16, 2),
+        ("  * nested bullet wraps cleanly", 16, 4),
+        ("1. ordered list item wraps here", 16, 3),
+        ("10) wide ordered marker wraps", 16, 4),
+        ("- [x] completed task wraps here", 20, 6),
+        ("> blockquote line wraps cleanly", 16, 2),
+        ("> > nested quote wraps cleanly", 16, 4),
+        ("- 中文列表项在折行时应当保持悬挂缩进", 16, 2),
+        // 前缀超过行宽一半时回退到行首缩进（0）。
+        ("- [x] narrow viewport", 10, 0),
+        // 普通段落没有悬挂缩进。
+        ("plain paragraph wraps with zero indent", 16, 0),
+        // 仅有前缀没有正文时不应用悬挂缩进。
+        ("- [x]          ", 10, 0),
+    ] {
+        let chars: Vec<char> = text.chars().collect();
+        let b = breaks_markdown(&chars, width, 4);
+        assert_eq!(b.indent, expected_indent, "breaks_markdown: {text:?}");
+        let mut starts = Vec::new();
+        let each_indent = each_break_markdown(text, width, 4, |col| starts.push(col));
+        assert_eq!(each_indent, b.indent, "each_break indent: {text:?}");
+        assert_eq!(starts, b.starts, "each_break starts: {text:?}");
+    }
+    // 普通代码模式不对 `- ` 启用悬挂缩进。
+    let chars: Vec<char> = "- first item wraps cleanly across lines".chars().collect();
+    assert_eq!(breaks(&chars, 16, 4).indent, 0);
+}

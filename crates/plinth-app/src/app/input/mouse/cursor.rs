@@ -555,6 +555,13 @@ impl App {
                     CursorIcon::Pointer
                 }
             }
+            Some(SettingsPart::SourceDiffReset) => {
+                if self.source_diff_is_default() {
+                    CursorIcon::Default
+                } else {
+                    CursorIcon::Pointer
+                }
+            }
             Some(SettingsPart::FontCatalogRow(i))
                 if self
                     .settings

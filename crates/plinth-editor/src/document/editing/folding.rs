@@ -87,6 +87,8 @@ pub(crate) struct Wrap {
     pub tab_width: usize,
     /// 每行参与断行的字符数上限（字符），见 [`Document::wrap_limit`]。
     pub limit: usize,
+    /// 是否按 Markdown 语法启用列表/引用悬挂缩进。
+    pub markdown: bool,
     /// 被断开的行及各自额外占用的显示行数：（行号，额外显示行数），按行号排序。
     extra: Vec<(usize, usize)>,
     /// 长行的行内断点索引，按行号排序；只在整行断开（`limit` 不设上限）时建立。
@@ -120,7 +122,8 @@ impl Wrap {
         let mut fresh = WrapRows::default();
         for line in first..=new_last.min(text.line_count().saturating_sub(1)) {
             let limit = limits.of(line);
-            let (breaks, len) = measure_line(text, line, self.width, self.tab_width, limit);
+            let (breaks, len) =
+                measure_line(text, line, self.width, self.tab_width, limit, self.markdown);
             fresh.push(line, len, &breaks, limit == usize::MAX);
         }
         let long_from = self.long.partition_point(|l| l.line < first);
@@ -587,14 +590,16 @@ impl Folds {
         text: &impl Lines,
         wrap: Option<(usize, usize)>,
         limits: Limits<'_>,
+        markdown: bool,
         revision: u64,
     ) {
         self.wrap = wrap.map(|(width, tab_width)| {
-            let rows = wrapped_lines(text, 0..usize::MAX, width, tab_width, limits);
+            let rows = wrapped_lines(text, 0..usize::MAX, width, tab_width, limits, markdown);
             Wrap {
                 width,
                 tab_width,
                 limit: limits.base,
+                markdown,
                 extra: rows.extra,
                 long: rows.long,
                 partial: false,
@@ -859,8 +864,9 @@ impl Document {
                 base: self.wrap_limit(),
                 whole: Some(&self.whole),
             };
+            let markdown = self.preview_kind() == Some(crate::PreviewKind::Markdown);
             self.folds
-                .set_wrap(&self.text, Some(wrap), limits, self.revision);
+                .set_wrap(&self.text, Some(wrap), limits, markdown, self.revision);
         }
         true
     }

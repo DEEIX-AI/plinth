@@ -201,7 +201,7 @@ fn wrapping_maps_rows_with_folds_and_follows_edits() {
     for line in 0..d.text().line_count() {
         assert_eq!(
             d.line_breaks(line),
-            line_breaks(d.text(), line, 10, 4, MAX_LINE_CHARS)
+            line_breaks(d.text(), line, 10, 4, MAX_LINE_CHARS, false)
         );
         assert_eq!(d.line_breaks(line).rows(), d.rows_of(line));
     }

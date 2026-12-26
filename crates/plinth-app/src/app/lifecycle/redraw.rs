@@ -787,7 +787,7 @@ impl App {
         if !matches!(doc.tab_surface(), plinth_editor::TabSurface::Text) {
             return None;
         }
-        let lh = self.fonts.line_height;
+        let lh = self.editor_line_height();
         let scroll_y =
             (crate::layout::drawn_scroll_line(doc.scroll_line, lh) * f64::from(lh)) as f32;
         Some(TextScrollSnapshot {
@@ -1006,7 +1006,7 @@ impl App {
             f64::from(self.preview.markdown.scroll())
         } else {
             self.editor.active().map_or(0.0, |doc| {
-                doc.scroll_line * f64::from(self.fonts.line_height)
+                doc.scroll_line * f64::from(self.editor_line_height())
             })
         }
     }
@@ -1024,7 +1024,7 @@ impl App {
             let limit = if preview.is_some() {
                 f64::from(self.preview.markdown.max_scroll())
             } else {
-                self.max_scroll_line() * f64::from(self.fonts.line_height)
+                self.max_scroll_line() * f64::from(self.editor_line_height())
             };
             self.frame
                 .bench

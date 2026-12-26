@@ -391,6 +391,18 @@ impl App {
         }
     }
 
+    /// 返回稀疏行号悬停显影进度（0.0 = 稀疏静默，1.0 = 逐行显影）。
+    pub(crate) fn gutter_reveal(&self) -> f32 {
+        if let Some((entering, clock)) = self.motion.gutter_hover_fade {
+            let t = clock.progress();
+            if entering { t } else { 1.0 - t }
+        } else if self.pointer.hover == Hover::Editor(EditorHover::Gutter) {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
     /// 清除已经结束的动画。
     ///
     /// 每帧绘制之前调用，使动画的最后一帧按终点状态绘制。
@@ -411,6 +423,7 @@ impl App {
         settle(&mut self.panels.global.field_motion, |m| m.2);
         settle(&mut self.panels.global.motion, |m| m.clock);
         settle(&mut self.motion.fold_motion, |m| m.clock);
+        settle(&mut self.motion.gutter_hover_fade, |m| m.1);
         self.finish_diff_fold(false);
         settle(&mut self.scroll.glide, |g| g.clock);
         self.scroll.pane_glides.retain(|g| !g.clock.done());
@@ -546,6 +559,7 @@ impl App {
             || self.drag_autoscrolling()
             || self.panels.global.rows_moving()
             || self.motion.fold_motion.is_some()
+            || self.motion.gutter_hover_fade.is_some()
             || self.motion.diff_fold.is_some()
             || self.scroll.glide.is_some()
             || self.scroll.wheel.needs_scroll_frame()
@@ -755,6 +769,10 @@ pub(crate) struct Motions {
     pub(crate) popup_pill: std::cell::Cell<MenuPillGlide>,
     /// 侧栏文件树/文档列表当前选中高亮条的平滑滑动状态。
     pub(crate) sidebar_pill: std::cell::Cell<MenuPillGlide>,
+    /// 稀疏行号悬停显影/隐去过渡时钟（`(entering, clock)`）。
+    pub(crate) gutter_hover_fade: Option<(bool, Clock)>,
+    /// 鼠标当前悬停在行号栏中的逻辑行号。
+    pub(crate) gutter_hover_line: Option<usize>,
 }
 
 /// 菜单与快速打开列表选中高亮条的平滑纵向滑动状态（含首帧 25% 前导跃迁）。

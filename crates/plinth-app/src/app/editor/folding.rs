@@ -206,7 +206,7 @@ impl App {
             return None;
         }
         let tab_width = self.editor.active_tab_width();
-        let line_height = self.fonts.line_height;
+        let line_height = self.editor_line_height();
         let scroll = self.editor_view_line(self.editor.active()?);
         let offset = (y - self.layout.text.y) / line_height;
         let position = scroll + f64::from(offset);

@@ -71,7 +71,7 @@ pub(crate) struct Jumps {
 impl App {
     /// 返回文本区可容纳的行数，至少为 1。
     pub(in crate::app) fn visible_lines(&self) -> usize {
-        (self.layout.text.h / self.fonts.line_height)
+        (self.layout.text.h / self.editor_line_height())
             .floor()
             .max(1.0) as usize
     }

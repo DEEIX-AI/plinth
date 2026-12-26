@@ -112,7 +112,7 @@ impl App {
         let view = match target {
             ScrollTarget::Editor(id) => {
                 let doc = self.editor.active().filter(|d| d.id == id)?;
-                let pos = (doc.scroll_line * f64::from(self.fonts.line_height)) as f32;
+                let pos = (doc.scroll_line * f64::from(self.editor_line_height())) as f32;
                 crate::ui::ScrollViewport::new(self.scroll_track(), self.content_height(), pos)
             }
             ScrollTarget::Markdown if self.preview.markdown.session.doc_id.is_some() => {

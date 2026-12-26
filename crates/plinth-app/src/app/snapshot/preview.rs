@@ -35,6 +35,7 @@ mod replay;
 mod seamless;
 mod selection;
 mod source_drawer;
+mod source_typography;
 mod stage4_sections;
 mod tables;
 mod writing;

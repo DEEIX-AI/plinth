@@ -33,10 +33,18 @@ pub(crate) fn line_breaks(
     width: usize,
     tab_width: usize,
     limit: usize,
+    markdown: bool,
 ) -> Breaks {
     let content = text.line_content(line);
     let slice = content.slice();
-    breaks_of(slice.len_chars(), || slice.chars(), width, tab_width, limit)
+    breaks_of(
+        slice.len_chars(),
+        || slice.chars(),
+        width,
+        tab_width,
+        limit,
+        markdown,
+    )
 }
 
 /// 返回一行文字按 `width` 个显示列断开的结果：`chars` 每次调用都从行首起依次给出该行的字符，
@@ -49,6 +57,7 @@ pub(crate) fn breaks_of<I: Iterator<Item = char>>(
     width: usize,
     tab_width: usize,
     limit: usize,
+    markdown: bool,
 ) -> Breaks {
     // 先做粗略估计：每个字符最宽 2 个显示列（Tab 按 Tab 宽度计），按该上界估算仍可容纳的行
     // 无需逐字符测量。
@@ -67,7 +76,11 @@ pub(crate) fn breaks_of<I: Iterator<Item = char>>(
         return Breaks::default();
     }
     let chars: Vec<char> = chars().take(limit).collect();
-    wrap::breaks(&chars, width, tab_width)
+    if markdown {
+        wrap::breaks_markdown(&chars, width, tab_width)
+    } else {
+        wrap::breaks(&chars, width, tab_width)
+    }
 }
 
 /// 查找所在块时向上最多查看的行数（行）。
