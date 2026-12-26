@@ -1,6 +1,6 @@
 # Upload local images
 
-Open the Images settings on desktop and enable uploads. Under **Image host**, choose a provider with a plus sign to add a profile. Name each profile and select its name to switch. Test Upload sends a real sample image to the selected service.
+Open **Settings → Images and Attachments → Image Upload** on desktop. Enable uploads, then choose **Image host → Add Image Host**. New profiles open for editing. For a saved profile, choose **Edit** to change the connection settings or manage credentials. **Test Upload** sends a real sample image to the selected service.
 
 | Destination | Configuration |
 | --- | --- |

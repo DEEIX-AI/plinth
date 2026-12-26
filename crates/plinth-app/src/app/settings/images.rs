@@ -96,10 +96,13 @@ impl App {
             self.settings_show_page(SettingsPage::Images);
         }
         self.prepare_settings_subpage(entry);
-        let selected = if entry == Setting::ImageLocation {
-            Setting::ImageBase(self.image_location())
-        } else {
-            Setting::ImageName
+        let selected = match entry {
+            Setting::ImageLocation => Setting::ImageBase(self.image_location()),
+            Setting::ImageUploads => {
+                self.settings.host_expanded = false;
+                Setting::upload_switch().unwrap_or(entry)
+            }
+            _ => Setting::ImageName,
         };
         self.enter_settings_subpage(
             ActiveSubpage::Images {

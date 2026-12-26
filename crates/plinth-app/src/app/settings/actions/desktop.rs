@@ -23,6 +23,14 @@ impl App {
                 use crate::app::image_hosts::Field;
                 let saved = self.host_summary().1;
                 match field {
+                    Field::Edit => normal(
+                        if self.settings.host_expanded {
+                            t!("host-collapse")
+                        } else {
+                            t!("host-edit")
+                        },
+                        true,
+                    ),
                     Field::Secret => normal(
                         if saved {
                             t!("host-saved")
@@ -32,7 +40,11 @@ impl App {
                         !saved,
                     ),
                     Field::Forget => normal(t!("host-forget-btn"), saved),
-                    Field::Remove => normal(t!("host-remove-btn"), !saved),
+                    Field::Remove => Some(SettingsButtonSpec {
+                        label: t!("host-remove-btn"),
+                        enabled: !saved,
+                        role: ButtonKind::Destructive,
+                    }),
                     _ => None,
                 }
             }

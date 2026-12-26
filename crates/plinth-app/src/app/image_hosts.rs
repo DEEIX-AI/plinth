@@ -70,6 +70,7 @@ impl Provider {
 #[serde(rename_all = "camelCase")]
 pub enum Field {
     Profile,
+    Edit,
     Name,
     Repo,
     Branch,
@@ -93,9 +94,7 @@ pub enum Field {
 }
 
 impl Field {
-    pub(crate) const ALL: [Self; 21] = [
-        Self::Profile,
-        Self::Name,
+    pub(crate) const CONNECTION: [Self; 16] = [
         Self::Repo,
         Self::Branch,
         Self::Bucket,
@@ -112,14 +111,13 @@ impl Field {
         Self::Pointer,
         Self::Header,
         Self::Secret,
-        Self::Forget,
-        Self::Auto,
-        Self::Remove,
     ];
-    pub(crate) fn visible(self, p: Provider, saved: bool) -> bool {
+    pub(crate) fn visible(self, p: Provider, saved: bool, expanded: bool) -> bool {
         use Field::*;
         match self {
-            Profile | Name | Remove | Auto => true,
+            Profile | Auto | Edit => true,
+            _ if !expanded => false,
+            Name | Remove => true,
             Repo | Branch => p == Provider::Github,
             Bucket | Access => p.storage(),
             Prefix | Domain => p.storage() || p == Provider::Github,
@@ -136,7 +134,7 @@ impl Field {
     pub(crate) fn control(self) -> SettingControl {
         match self {
             Self::Profile => SettingControl::Choice,
-            Self::Secret | Self::Forget | Self::Remove => SettingControl::Button,
+            Self::Edit | Self::Secret | Self::Forget | Self::Remove => SettingControl::Button,
             Self::Auto => SettingControl::Switch,
             _ => SettingControl::Text,
         }
@@ -145,6 +143,7 @@ impl Field {
         use Field::*;
         match self {
             Profile => t!("host-profile"),
+            Edit => t!("host-connection"),
             Name => t!("host-name"),
             Repo => t!("host-repo"),
             Branch => t!("host-branch"),

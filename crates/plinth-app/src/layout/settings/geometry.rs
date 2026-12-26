@@ -195,6 +195,7 @@ pub struct SettingsView<'a> {
     /// 正在输入的设置项。
     pub show_image_folder: bool,
     pub image_upload: bool,
+    pub host_expanded: bool,
     pub image_host: (crate::app::image_hosts::Provider, bool, bool),
     pub image_location: plinth_editor::paste::ImageLocation,
     pub image_override: bool,
@@ -592,7 +593,26 @@ impl SettingsLayout {
         {
             Vec::new()
         } else if let Some(sub) = active_detail_subpage {
-            super::pages::subpage_sections(sub)
+            let mut sections = super::pages::subpage_sections(sub);
+            if sub == Setting::ImageUploads {
+                let (provider, saved, _) = view.image_host;
+                for section in &mut sections {
+                    section.items.retain(|&setting| {
+                        if !view.image_upload {
+                            return setting.is_image_upload_switch();
+                        }
+                        match setting {
+                            Setting::ImageHost(field) => {
+                                field.visible(provider, saved, view.host_expanded)
+                            }
+                            s if s.is_image_upload_port() => view.host_expanded && provider.local(),
+                            _ => true,
+                        }
+                    });
+                }
+                sections.retain(|section| !section.items.is_empty());
+            }
+            sections
                 .into_iter()
                 .map(|section| (page, section))
                 .collect()
@@ -1264,17 +1284,6 @@ fn compute_sections_body(
         let top = y;
         let group_start = rows.len();
         for setting in items {
-            if let Setting::ImageHost(field) = setting
-                && !field.visible(view.image_host.0, view.image_host.1)
-            {
-                continue;
-            }
-            if setting.is_image_upload_port() && !view.image_host.0.local() {
-                continue;
-            }
-            if !searching && !view.image_upload && setting.requires_image_upload() {
-                continue;
-            }
             if !searching && !setting.visible_in_status_mode(view.status_bar_mode) {
                 continue;
             }

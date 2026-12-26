@@ -165,6 +165,7 @@ pub struct SettingsState {
     pub(crate) image_draft: Option<images::ImageFolderDraft>,
     #[cfg(not(target_arch = "wasm32"))]
     image_picker: Option<Box<images::ImagePicker>>,
+    pub(crate) host_expanded: bool,
     pub(crate) image_location_edit: Option<plinth_editor::paste::ImageLocation>,
     /// Workspace context synced from the active window; the settings window owns no documents.
     pub(crate) image_preview_root: Option<PathBuf>,
@@ -794,6 +795,7 @@ impl App {
             modules: self.settings_modules(),
             show_image_folder: self.show_image_folder(),
             image_upload: self.config.markdown_image_upload == Some(true),
+            host_expanded: self.settings.host_expanded,
             image_host: if self.config.markdown_image_upload == Some(true) {
                 self.host_summary()
             } else {

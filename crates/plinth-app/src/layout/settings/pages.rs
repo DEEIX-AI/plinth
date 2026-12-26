@@ -73,9 +73,12 @@ fn beta_group(title: &'static str, items: Vec<Setting>) -> Section {
 }
 
 impl Setting {
-    pub(super) fn requires_image_upload(self) -> bool {
-        matches!(self, Setting::ImageHost(_))
-            || desktop::UPLOAD_SETTINGS.contains(&self) && !self.is_image_upload_switch()
+    pub(super) fn is_upload_child(self) -> bool {
+        matches!(self, Setting::ImageHost(_)) || desktop::UPLOAD_SETTINGS.contains(&self)
+    }
+
+    pub(crate) fn upload_switch() -> Option<Self> {
+        desktop::UPLOAD_SETTINGS.first().copied()
     }
 }
 
@@ -210,10 +213,8 @@ impl SettingsPage {
                 ),
                 group(t!("settings-section-remote-images"), {
                     let mut items = vec![Setting::RemoteImages, Setting::ImageLocalizeRemote];
-                    if let Some((switch, rest)) = desktop::UPLOAD_SETTINGS.split_first() {
-                        items.push(*switch);
-                        items.extend(crate::app::image_hosts::Field::ALL.map(Setting::ImageHost));
-                        items.extend_from_slice(rest);
+                    if Setting::upload_switch().is_some() {
+                        items.push(Setting::ImageUploads);
                     }
                     items
                 }),
@@ -698,6 +699,27 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
                         Setting::ImageScope,
                         Setting::ImageWorkspaceOverride,
                     ],
+                ),
+            ]
+        }
+        Setting::ImageUploads => {
+            use crate::app::image_hosts::Field;
+            use Setting::ImageHost;
+            let &[switch, port, test] = desktop::UPLOAD_SETTINGS else {
+                return Vec::new();
+            };
+            let mut connection = vec![ImageHost(Field::Edit), ImageHost(Field::Name), port];
+            connection.extend(Field::CONNECTION.map(ImageHost));
+            vec![
+                group(
+                    None,
+                    vec![switch, ImageHost(Field::Profile), ImageHost(Field::Auto)],
+                ),
+                group(None, connection),
+                group(None, vec![test]),
+                group(
+                    None,
+                    vec![ImageHost(Field::Forget), ImageHost(Field::Remove)],
                 ),
             ]
         }

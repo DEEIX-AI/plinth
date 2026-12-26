@@ -401,10 +401,10 @@ impl App {
                     .map(|i| MenuEntry::Item(MenuCommand::ImageHost(i), true))
                     .collect();
                 items.push(MenuEntry::Separator);
-                items.extend(
-                    (0..crate::app::image_hosts::Provider::ALL.len())
-                        .map(|i| MenuEntry::Item(MenuCommand::ImageHost(count + i), true)),
-                );
+                let providers = (0..crate::app::image_hosts::Provider::ALL.len())
+                    .map(|i| MenuEntry::Item(MenuCommand::ImageHost(count + i), true))
+                    .collect();
+                items.push(MenuEntry::Submenu(t!("host-add").into(), None, providers));
                 items
             }
             MenuTarget::MarkdownDropFileAction => (0..plinth_config::DropFileAction::ALL.len())

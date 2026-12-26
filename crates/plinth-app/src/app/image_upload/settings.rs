@@ -82,13 +82,23 @@ impl App {
         }
         Provider::ALL
             .get(index - b.profiles.len())
-            .map(|p| format!("＋ {}", p.title()))
+            .map(|p| p.title().to_owned())
             .unwrap_or_default()
     }
     pub(in crate::app) fn choose_host(&mut self, index: usize) {
+        let adding = index >= self.host_menu().1;
         if let Err(e) = self.update_host(|book| book.choose(index)) {
             self.notify(NoticeKind::Error, e.message());
+            return;
         }
+        self.settings.selected = Setting::ImageHost(Field::Profile);
+        self.show_host_form(adding);
+    }
+
+    fn show_host_form(&mut self, expanded: bool) {
+        self.settings.host_expanded = expanded;
+        self.settings.snapshots.invalidate_scroll();
+        self.request_redraw();
     }
     pub(in crate::app) fn set_host_value(
         &mut self,
@@ -140,6 +150,12 @@ impl App {
         saved
     }
     pub(in crate::app) fn host_action(&mut self, field: Field) {
+        if field == Field::Edit {
+            self.settings_leave_field();
+            self.settings.selected = Setting::ImageHost(field);
+            self.show_host_form(!self.settings.host_expanded);
+            return;
+        }
         let book = Arc::new(self.image_book().clone());
         let detail = match field {
             Field::Remove => t!("host-remove-desc"),
@@ -175,6 +191,7 @@ impl App {
         }
         if field == Field::Remove {
             self.update_host(Book::remove)?;
+            self.show_host_form(false);
             self.settings.selected = Setting::ImageHost(Field::Profile);
             return Ok(());
         }

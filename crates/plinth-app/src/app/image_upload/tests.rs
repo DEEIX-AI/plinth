@@ -265,10 +265,21 @@ fn user_controls_port_independently_of_paste_and_remote_preview() {
     app.open_settings();
     app.settings_show_page(crate::layout::SettingsPage::Images);
     assert!(!app.switch_on(switch));
+    let entry = Setting::ImageUploads;
+    let edit = Setting::ImageHost(Field::Edit);
+    assert!(app.settings_layout().row(switch).is_none());
+    assert!(app.settings_layout().row(entry).is_some());
+    assert_eq!(app.settings_popup_label(entry), t!("host-disabled"));
+    app.settings_open_menu(entry);
+    assert_eq!(app.detail_subpage_setting(), Some(entry));
     assert!(app.settings_layout().row(switch).is_some());
+    assert!(app.settings_layout().row(edit).is_none());
     assert!(app.settings_layout().row(port).is_none());
     assert!(app.settings_layout().row(test).is_none());
     app.settings_toggle(switch);
+    assert!(app.settings_layout().row(port).is_none());
+    assert!(app.settings_layout().row(edit).is_some());
+    app.settings_open_menu(edit);
     assert!(app.settings_layout().row(port).is_some());
     assert!(app.settings_layout().row(test).is_some());
     assert_eq!(app.upload_port(), Some(36677));
@@ -288,7 +299,11 @@ fn user_controls_port_independently_of_paste_and_remote_preview() {
         assert_eq!(app.upload_port(), Some(if valid { 36679 } else { 36677 }));
         app.settings_cancel_field();
     }
+    app.settings_open_menu(edit);
+    assert!(app.settings_layout().row(port).is_none());
+    assert!(app.settings_layout().row(test).is_some());
     app.settings_toggle(switch);
+    assert!(app.settings_layout().row(test).is_none());
     assert_eq!(app.upload_port(), None);
     assert!(!app.config.remote_images_enabled());
     assert_eq!(app.config.markdown_image_localize_remote, localize);
@@ -457,8 +472,13 @@ fn selecting_a_provider_changes_visible_settings_and_invalidates_stale_work() {
     app.settings_show_page(SettingsPage::Images);
     let profile = Setting::ImageHost(Field::Profile);
     let port = Setting::Desktop(DesktopSetting::ImageUploadPort);
+    let entry = Setting::ImageUploads;
+    assert!(app.settings_layout().row(entry).is_some());
+    assert!(app.settings_layout().row(profile).is_none());
+    assert!(Setting::found("picgo", app.settings_modules()).contains(&entry));
+    app.settings_open_result(entry);
     assert!(app.settings_layout().row(profile).is_some());
-    assert!(app.settings_layout().row(port).is_some());
+    assert!(app.settings_layout().row(port).is_none());
     let index = Provider::ALL
         .iter()
         .position(|&p| p == Provider::Github)
@@ -497,9 +517,21 @@ fn selecting_a_provider_changes_visible_settings_and_invalidates_stale_work() {
         "owner/images"
     );
     assert!(plan.check(&app).is_err());
+    let remove = Setting::ImageHost(Field::Remove);
+    assert!(app.settings_layout().row(remove).is_some());
+    assert!(app.close_settings_subpage());
+    assert_eq!(app.settings.selected, entry);
+    assert!(app.settings_popup_label(entry).contains("GitHub"));
+    assert!(app.settings_layout().row(repo).is_none());
+    app.settings_open_menu(entry);
+    assert!(app.settings_layout().row(repo).is_none());
+    assert!(app.settings_layout().row(remove).is_none());
+    app.settings_open_menu(Setting::ImageHost(Field::Edit));
+    assert!(app.settings_layout().row(repo).is_some());
     app.choose_host(0);
     assert_eq!(app.host_summary().0, Provider::PicGo);
-    assert!(app.settings_layout().row(port).is_some());
+    assert!(app.settings_layout().row(port).is_none());
+    assert!(app.settings_layout().row(repo).is_none());
 }
 
 #[test]

@@ -141,7 +141,7 @@ impl App {
             }
             Setting::WorkspaceConfig => return self.open_settings_workspace_config(),
             Setting::ImageWorkspaceOverride => return self.apply_image_scope(),
-            Setting::ImageLocation | Setting::ImageDetails => {
+            s if s.opens_image_subpage() => {
                 return self.open_image_subpage(setting);
             }
             Setting::ImageBase(location) => return self.choose_image_location(location),

@@ -248,6 +248,7 @@ impl Setting {
             Setting::ImageEscapeUrl => t!("settings-image-escape-url"),
             Setting::ImageLocalizeRemote => t!("settings-image-localize-remote"),
             Setting::ImageDetails => t!("settings-image-details"),
+            Setting::ImageUploads => t!("settings-image-uploads"),
             Setting::SyncProfileForm => t!("settings-sync-profile-form"),
             Setting::SyncStatusOverview => t!("settings-sync-status-overview"),
             Setting::ExportAfterAction => t!("settings-export-after-action"),
@@ -736,6 +737,7 @@ impl Setting {
             | Setting::StartupBehavior
             | Setting::ImageBase(_)
             | Setting::ImageDetails
+            | Setting::ImageUploads
             | Setting::ImageLocation
             | Setting::StatusBarSettings
             | Setting::MotionSettings
@@ -955,7 +957,10 @@ pub fn update_channel_label(choice: plinth_config::UpdateChannel) -> &'static st
 
 impl Setting {
     pub(crate) fn opens_image_subpage(self) -> bool {
-        matches!(self, Self::ImageLocation | Self::ImageDetails)
+        matches!(
+            self,
+            Self::ImageLocation | Self::ImageDetails | Self::ImageUploads
+        )
     }
 
     pub(crate) fn opens_detail_subpage(self) -> bool {
@@ -999,6 +1004,7 @@ impl Setting {
             | Self::ImageRelativePath
             | Self::ImageEscapeUrl
             | Self::ImageLinkPreview => Some(Self::ImageDetails),
+            s if s.is_upload_child() => Some(Self::ImageUploads),
             _ => None,
         }
     }

@@ -252,6 +252,19 @@ impl App {
                 }
                 label
             }
+            Setting::ImageUploads => {
+                if self.config.markdown_image_upload != Some(true) {
+                    t!("host-disabled")
+                } else {
+                    let mode = if self.host_summary().2 {
+                        t!("host-automatic")
+                    } else {
+                        t!("host-manual")
+                    };
+                    let name = self.host_value(crate::app::image_hosts::Field::Profile);
+                    return Cow::Owned(format!("{name} · {mode}"));
+                }
+            }
             Setting::ImageDetails => {
                 let syntax = if self.config.markdown_image_html == Some(true) {
                     "HTML"

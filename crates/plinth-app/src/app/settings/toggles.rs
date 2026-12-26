@@ -666,7 +666,10 @@ impl App {
                     self.set_host_auto(on);
                     return;
                 }
-                s if s.is_image_upload_switch() => self.config.markdown_image_upload = Some(on),
+                s if s.is_image_upload_switch() => {
+                    self.settings.host_expanded = false;
+                    self.config.markdown_image_upload = Some(on);
+                }
                 Setting::RemoteImages => {
                     self.config.markdown_remote_images = Some(on);
                     self.preview.markdown.forget_images();
