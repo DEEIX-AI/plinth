@@ -472,11 +472,16 @@ fn format_key(k: &str) -> String {
     if safe_plain { k.to_owned() } else { quoted(k) }
 }
 
-/// Serialize `value` cleanly respecting flow vs block presentation at `indent`.
+/// Render a new top-level key and its inline value.
 pub(super) fn import_entry(name: &str, value: &Value) -> (String, String) {
-    (format_key(name), serialize_value(value, 2, true, None))
+    (format_key(name), import_value(value))
 }
 
+pub(super) fn import_value(value: &Value) -> String {
+    serialize_value(value, 2, true, None)
+}
+
+/// Serialize `value` respecting flow vs block presentation at `indent`.
 fn serialize_value(
     value: &Value,
     indent: usize,
@@ -487,13 +492,9 @@ fn serialize_value(
         Value::Null => "null".to_owned(),
         Value::Bool(b) => b.to_string(),
         Value::Number(n) => n.to_string(),
-        Value::String(s) => {
-            if s.is_empty() {
-                "\"\"".to_owned()
-            } else {
-                yaml_block_scalar(s)
-            }
-        }
+        // Flow collections use commas and brackets as syntax even inside a plain scalar.
+        Value::String(s) if flow && s.contains([',', '[', ']', '{', '}']) => quoted(s),
+        Value::String(s) => yaml_block_scalar(s),
         Value::Sequence(items) => {
             let flow = match raw_tree_for_flow {
                 Some(YamlNode::Seq { flow: f, .. }) => *f,

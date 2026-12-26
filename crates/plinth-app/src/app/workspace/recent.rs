@@ -322,10 +322,14 @@ impl App {
         }
     }
 
+    fn forget_recent_file(&mut self, file: &Path) {
+        self.history.files.retain(|path| path != file);
+        self.update_state(|state| state.forget_file(file));
+    }
+
     fn check_recent_file(&mut self, file: &Path) -> bool {
         if !self.may_exist(file) {
-            self.history.files.retain(|path| path != file);
-            self.update_state(|state| state.forget_file(file));
+            self.forget_recent_file(file);
             let path = plinth_editor::display_path(file, None);
             self.notify(
                 NoticeKind::Warning,
@@ -340,17 +344,18 @@ impl App {
     /// 的位置。
     pub(in crate::app) fn forget_picker_folder(&mut self, row: usize) {
         let entry = (self.overlays.picker.hits.get(row)).and_then(|&i| self.recent_entry(i));
-        let Some(entry) = entry.map(|e| match e {
-            Recent::Folder(f) => (true, f.to_path_buf()),
-            Recent::File(f) => (false, f.to_path_buf()),
-        }) else {
-            return;
-        };
         let selected = self.overlays.picker.selected;
-        self.update_state(|state| match entry {
-            (true, folder) => state.forget(&folder),
-            (false, file) => state.forget_file(&file),
-        });
+        match entry {
+            Some(Recent::Folder(folder)) => {
+                let folder = folder.to_path_buf();
+                self.update_state(|state| state.forget(&folder));
+            }
+            Some(Recent::File(file)) => {
+                let file = file.to_path_buf();
+                self.forget_recent_file(&file);
+            }
+            None => return,
+        }
         self.picker_refresh();
         self.overlays.picker.selected =
             selected.min(self.overlays.picker.hits.len().saturating_sub(1));

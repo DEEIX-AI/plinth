@@ -245,6 +245,11 @@ impl App {
             let Some(head) = self.editor.active().map(|d| d.selection.head) else {
                 return false;
             };
+            let Some(picker) = self.prepare_template_picker(
+                crate::app::workspace::templates::TemplatePickerAction::Insert,
+            ) else {
+                return false;
+            };
             if !self.replace_markdown_source(
                 plinth_richtext::CharOffset::range(start..head),
                 "",
@@ -253,9 +258,7 @@ impl App {
             ) {
                 return false;
             }
-            self.open_template_picker(
-                crate::app::workspace::templates::TemplatePickerAction::Insert,
-            );
+            self.show_template_picker(picker);
             return true;
         }
         if let Some(text) = command.block() {

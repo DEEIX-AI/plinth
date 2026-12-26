@@ -424,3 +424,63 @@ fn merge_template_front_matter_merges_existing_prepends_missing_and_skips_invali
     assert!(out_bom_b.starts_with("\u{feff}---\n"), "got: {out_bom_b:?}");
     assert!(out_bom_b.ends_with("\n\nPlain body\n"));
 }
+
+#[test]
+fn template_merge_preserves_yaml_comments_spelling_and_delimiters() {
+    for eol in ["\n", "\r\n"] {
+        let note = "\u{feff}---\n# Keep\ntitle: 'Plan'  # name\nowner: '' # who\ntags: ['a'] # tags\n...\n\nBody".replace('\n', eol);
+        let merge = |tpl: &str| {
+            let plan = merge_template_front_matter(&note, tpl).unwrap();
+            let mut result = note.clone();
+            result.replace_range(plan.front_matter_range, &plan.front_matter_text);
+            result
+        };
+        assert_eq!(merge("---\ntitle: Default\ntags: [a]\n---\n"), note);
+        let changed = merge("---\nowner: Bob\ntags: [a, b]\ndate: 2026-01-01\n---\n");
+        assert_eq!(
+            changed,
+            note.replace("owner: ''", "owner: Bob")
+                .replace("['a']", "['a', b]")
+                .replace("...", &format!("date: 2026-01-01{eol}..."))
+        );
+    }
+}
+
+#[test]
+fn template_merge_appends_block_items_without_rewriting_commented_items() {
+    let note = "---\ntags: # list\n  - 'work' # keep\nnext: true\n---\n";
+    let plan = merge_template_front_matter(note, "---\ntags: [work, new, new]\n---\n").unwrap();
+    assert_eq!(
+        plan.front_matter_text,
+        note.replace("next:", "  - new\nnext:")
+    );
+}
+
+#[test]
+fn template_sequences_preserve_string_items_and_fence_import_still_overwrites() {
+    let original = "---\ntags: [] # keep\ntitle: Note\n---\n";
+    let template = "---\ntags: ['one, two', 'three']\ntitle: Template\n---\n";
+    let merged = merge_template_front_matter(original, template).unwrap();
+    let map = mapping(&merged.front_matter_text[source_range(&merged.front_matter_text).unwrap()])
+        .unwrap();
+    assert_eq!(
+        map["tags"],
+        Value::Sequence(vec!["one, two".into(), "three".into()])
+    );
+    assert_eq!(map["title"], "Note");
+    let mut updated = merged.front_matter_text;
+    let edit = import_yaml_fence_to_header(&updated, "tags: [a]\ntitle: Changed\n", "\n").unwrap();
+    updated.replace_range(edit.replace, &edit.insert);
+    assert_eq!(updated, "---\ntags: [a] # keep\ntitle: Changed\n---\n");
+    assert!(import_yaml_fence_to_header(&updated, "title: Changed", "\n").is_none());
+}
+
+#[test]
+fn template_header_without_a_target_header_keeps_the_original_yaml() {
+    let template = "---\n# typed\ntitle: 'A' # comment\n...\n\nNote";
+    let plan = merge_template_front_matter("Body\r\n", template).unwrap();
+    assert_eq!(
+        plan.front_matter_text,
+        "---\r\n# typed\r\ntitle: 'A' # comment\r\n...\r\n\r\n"
+    );
+}
