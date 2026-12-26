@@ -319,3 +319,72 @@ fn cell_value_cmp_sort_is_total_with_nan_and_infinities() {
     let summary = format_summary_value(SummaryOp::Median, &refs);
     assert_eq!(summary, "2");
 }
+
+fn resize_yaml(input: &str, view_index: usize, key: &str, width: u32) -> Result<String, BaseError> {
+    patch_base_yaml(
+        input,
+        BasePatchOp::SetColumnSize {
+            view_index,
+            prop_key: key.to_owned(),
+            width,
+        },
+    )
+}
+
+#[test]
+fn resize_only_changes_the_selected_width_and_keeps_the_source() {
+    let input = concat!(
+        "# notes\r\nviews:\r\n",
+        "- type: table\n  columnSize:\r\n    status: 130 # first\r\n",
+        "- type: table # second\r\n  custom: '##' # unknown\r\n",
+        "  columnSize: # sizes\r\n    'note.status':  140  # keep\r\n",
+        "    file.name: 90 # other",
+    );
+    let output = resize_yaml(input, 1, "status", 700).unwrap();
+    assert_eq!(output, input.replace("140", "480"));
+    assert_eq!(resize_yaml(&output, 1, "note.status", 480).unwrap(), output);
+}
+
+#[test]
+fn resize_adds_to_existing_mapping_without_rewriting_comments() {
+    let input = "views:\n  - type: table\n    columnSize:\n      file.name: 90 # old\n    name: 书 # keep\n";
+    let output = resize_yaml(input, 0, "rating", 0).unwrap();
+    assert_eq!(
+        output,
+        input.replace("    name:", "      rating: 54\n    name:")
+    );
+}
+
+#[test]
+fn resize_preserves_other_views_comments_and_final_newline_style() {
+    let input =
+        "views:\r\n  - type: table # first\r\n    name: Books # keep-me\r\n  - type: list # second";
+    let output = resize_yaml(input, 0, "file.name", 178).unwrap();
+    assert_eq!(
+        output,
+        input.replace(
+            "  - type: list",
+            "    columnSize:\r\n      file.name: 178\r\n  - type: list"
+        )
+    );
+}
+
+#[test]
+fn resize_does_not_replace_malformed_or_shared_widths() {
+    for yaml in [
+        "views:\n- type: table\n  columnSize: wrong # keep\n",
+        "views:\n- type: table\n  columnSize: &shared\n    file.name: 80\n- type: table\n  columnSize: *shared\n",
+    ] {
+        assert!(resize_yaml(yaml, 0, "file.name", 178).is_err());
+    }
+}
+
+#[test]
+fn resize_materializes_an_implicit_table_without_rewriting_filters() {
+    for input in ["", "filters: 'done' # keep\r\n"] {
+        let changed = resize_yaml(input, 0, "file.name", 178).unwrap();
+        assert!(changed.starts_with(input));
+        let spec = BaseSpec::parse(&changed).unwrap();
+        assert_eq!(spec.views[0].column_sizes["file.name"], 178);
+    }
+}
