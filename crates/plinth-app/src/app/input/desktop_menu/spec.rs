@@ -596,7 +596,13 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
         Submenu(
             || t!("menu-image-group"),
             Some(MenuAnchorIcon::Image),
-            vec![MarkdownImage.into(), Divider, OpenImageSettings.into()],
+            vec![
+                MarkdownImage.into(),
+                #[cfg(not(target_arch = "wasm32"))]
+                UploadLocalImages.into(),
+                Divider,
+                OpenImageSettings.into(),
+            ],
         ),
         Submenu(
             || t!("menu-insert-group"),

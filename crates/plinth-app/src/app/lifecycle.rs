@@ -300,6 +300,8 @@ pub(crate) struct BackgroundTasks {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) cleaning_recovery: bool,
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) image_upload: Option<super::image_upload::Pending>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) paste_localize_rxs:
         Vec<std::sync::mpsc::Receiver<crate::app::editor::paste::PasteLocalizeResult>>,
 }

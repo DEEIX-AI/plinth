@@ -76,6 +76,7 @@ config-default-extension-invalid = { $name } 的值只能是 "md"、"markdown" �
 config-default-file-name-invalid = { $name } 的值只能是 "untitled" 或 "heading"，已忽略
 config-sort-order-invalid = { $name } 的值只能是 "name-asc"、"name-desc"、"modified-desc" 或 "created-desc"，已忽略
 config-link-update-policy-invalid = { $name } 的值只能是 "always"、"ask" 或 "never"，已忽略
+config-image-upload-port-invalid = { $name } 必须是 1 到 65535 之间的整数。
 config-image-insert-action-invalid = { $name } 的值只能是 "copy-external"、"copy-always" 或 "keep-path"，已忽略
 config-image-path-style-invalid = { $name } 的值只能是 "relative"、"dot-slash" 或 "absolute"，已忽略
 config-export-image-scale-invalid = { $name } 的值只能是 "1x"、"2x"、"3x" 或数字 1～3，已忽略

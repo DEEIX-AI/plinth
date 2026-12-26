@@ -1194,6 +1194,13 @@ fn draw_field(
             };
             (Some(app.image_folder_input().to_owned()), hint)
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        Setting::Desktop(crate::layout::DesktopSetting::ImageUploadPort) => (
+            app.config
+                .markdown_image_upload_port
+                .map(|port| port.to_string()),
+            "36677",
+        ),
         Setting::ImageName => (app.effective_image_name().map(str::to_owned), "image"),
         Setting::FilesExclude => (
             (!app.config.files_exclude.is_empty()).then(|| app.config.files_exclude.join(", ")),

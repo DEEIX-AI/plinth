@@ -14,6 +14,9 @@ pub enum RewriteScope {
     Document,
     /// Include standalone reference definitions in copied Markdown.
     Fragment,
+    /// Inline Markdown images and plain HTML images with a single source.
+    /// Replacing one such address cannot change a shared reference definition.
+    DirectImages,
 }
 
 /// Distinct encodings for the original source tokens.
@@ -136,7 +139,12 @@ fn suffix_offset(raw: &str, syntax: DestinationSyntax) -> Option<usize> {
     None
 }
 
-fn html_destinations(text: &str, span: Range<usize>, out: &mut Vec<Destination>) {
+fn html_destinations(
+    text: &str,
+    span: Range<usize>,
+    out: &mut Vec<Destination>,
+    mut picture_depth: Option<&mut usize>,
+) {
     let mut rest = &text[span.clone()];
     while let Some(start) = rest.find('<') {
         rest = &rest[start..];
@@ -153,6 +161,20 @@ fn html_destinations(text: &str, span: Range<usize>, out: &mut Vec<Destination>)
         let tag_start = span.end - rest.len() + 1;
         let tag = &rest[1..end];
         rest = &rest[end + 1..];
+        if let Some(depth) = picture_depth.as_deref_mut() {
+            let name = tag.split_ascii_whitespace().next().unwrap_or_default();
+            if name.eq_ignore_ascii_case("picture") {
+                *depth += 1;
+            } else if name.eq_ignore_ascii_case("/picture") {
+                *depth = depth.saturating_sub(1);
+            }
+            if *depth != 0
+                || !name.eq_ignore_ascii_case("img")
+                || html::attribute_range(tag, "srcset").is_some()
+            {
+                continue;
+            }
+        }
         let Some((name, _)) = tag.split_once(char::is_whitespace) else {
             continue;
         };
@@ -196,15 +218,25 @@ fn collect(text: &str, scope: RewriteScope, mut observe: impl FnMut(&str)) -> Ve
     let mut open: Vec<(NoteReference, LinkType)> = Vec::new();
     let mut last_end = 0;
     let mut in_paragraph = false;
+    let direct_images = scope == RewriteScope::DirectImages;
+    let mut picture_depth = 0;
     let fragment_defs = scope == RewriteScope::Fragment && text.contains("]:");
     for (event, source) in events_stream(stream, text, true) {
         let previous_end = std::mem::replace(&mut last_end, source.end);
         match event {
             Event::Start(Tag::Paragraph) => in_paragraph = true,
             Event::End(TagEnd::Paragraph) => in_paragraph = false,
-            Event::Html(_) | Event::InlineHtml(_) => html_destinations(text, source, &mut out),
+            Event::Html(_) | Event::InlineHtml(_) => html_destinations(
+                text,
+                source,
+                &mut out,
+                direct_images.then_some(&mut picture_depth),
+            ),
             Event::End(TagEnd::Link | TagEnd::Image) => {
                 let Some((r, ty)) = open.pop() else { continue };
+                if direct_images && (ty != LinkType::Inline || r.kind != ReferenceKind::Image) {
+                    continue;
+                }
                 let mut span = r.source;
                 match ty {
                     LinkType::Inline => {

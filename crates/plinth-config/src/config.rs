@@ -367,6 +367,10 @@ pub struct Config {
     pub markdown_escape_image_url: Option<bool>,
     /// 粘贴含网络图片的网页或 Markdown 时是否自动下载到附件目录并改写为本地链接，默认为否。
     pub markdown_image_localize_remote: Option<bool>,
+    /// Permit explicit image uploads via PicGo/PicList on this machine. User configuration only.
+    pub markdown_image_upload: Option<bool>,
+    /// Loopback upload service port. Defaults to 36677.
+    pub markdown_image_upload_port: Option<u16>,
     /// 向 Markdown 正文拖入非图片文件时的处理方式，默认为直接打开。
     pub markdown_drop_file_action: Option<DropFileAction>,
     /// 是否定时检查更新（启动后 5 秒、之后每天一次），默认为是。

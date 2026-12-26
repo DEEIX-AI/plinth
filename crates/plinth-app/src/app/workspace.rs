@@ -71,6 +71,9 @@ pub enum WorkspaceEvent {
     /// Folder prompt prepared on a background thread for copying.
     #[cfg(not(target_arch = "wasm32"))]
     CopiedFolderPrompt(plinth_editor::FolderPrompt),
+    /// Explicit response to an image upload or results dialog.
+    #[cfg(not(target_arch = "wasm32"))]
+    ImageUpload(super::image_upload::Action),
     /// Background workspace sync completed.
     #[cfg(not(target_arch = "wasm32"))]
     SyncDone(Box<crate::app::sync::SyncOutcome>),
@@ -92,6 +95,8 @@ impl App {
             WorkspaceEvent::OpenFolderIn { path, open_in, ask } => {
                 self.open_folder_in(&path, open_in, ask);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            WorkspaceEvent::ImageUpload(action) => self.handle_image_upload(action),
             WorkspaceEvent::ReplaceAllConfirmed(plan) => self.replace_all_confirmed(&plan),
             #[cfg(not(target_arch = "wasm32"))]
             WorkspaceEvent::CopiedFolderPrompt(prompt) => self.finish_folder_prompt(prompt),

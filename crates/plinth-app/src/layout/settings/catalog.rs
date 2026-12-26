@@ -319,6 +319,12 @@ pub enum DesktopSetting {
     SyncProfilesFile,
     /// Open or edit the export presets file (`export-presets.json`).
     ExportPresetsFile,
+    /// Explicit, local `PicGo` / `PicList` integration.
+    ImageUpload,
+    /// Local upload server port.
+    ImageUploadPort,
+    /// Upload the built-in test image.
+    TestImageUpload,
     /// External Pandoc executable path.
     ExportPandocPath,
     /// Open the user themes directory.

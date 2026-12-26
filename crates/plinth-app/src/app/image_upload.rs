@@ -1,0 +1,497 @@
+//! Desktop-only, explicit uploads. No worker, directory or network probe at startup.
+//! Each dispatch crosses the UI thread so the next file needs live authorization.
+use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+
+use plinth_i18n::t;
+
+use super::{AlertButton, App, BackgroundJob, NoticeAction, NoticeKind, WorkspaceEvent};
+use plan::{Plan, Scope};
+use service::{Failure, Outcome};
+
+mod plan;
+mod service;
+#[cfg(test)]
+mod tests;
+
+/// Large payloads and potentially sensitive paths and URLs stay out of event diagnostics.
+#[derive(Clone, PartialEq)]
+pub struct Action(Command);
+
+impl std::fmt::Debug for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ImageUpload")
+    }
+}
+
+#[derive(Clone, PartialEq)]
+enum Command {
+    Start(Arc<Plan>),
+    Review(Arc<Plan>, usize),
+    Test(u16),
+    Copy(String),
+}
+
+pub(crate) struct Pending {
+    rx: mpsc::Receiver<Step>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+enum Step {
+    Scanned(Option<Plan>),
+    Sent(Batch),
+    Tested(u16, Outcome),
+}
+
+struct Batch {
+    plan: Plan,
+    results: Vec<Outcome>,
+    references: usize,
+}
+
+#[derive(PartialEq)]
+pub struct Report {
+    summary: String,
+    details: String,
+    links: Vec<String>,
+    retry: Option<Arc<Plan>>,
+}
+
+impl std::fmt::Debug for Report {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ImageUploadReport")
+    }
+}
+
+impl App {
+    fn upload_port(&self) -> Option<u16> {
+        (self.config.markdown_image_upload == Some(true))
+            .then_some(self.config.markdown_image_upload_port.unwrap_or(36677))
+            .filter(|port| *port != 0)
+    }
+
+    /// Only inspect the clicked token. Never take a downloaded preview cache as the source.
+    pub(super) fn local_upload_target(&self) -> Option<Range<usize>> {
+        let (start, end, _) = self.image_source(self.preview.markdown.menu_image?)?;
+        let doc = self.editor.active()?;
+        let path = doc.path.as_deref()?;
+        if plinth_backend::is_remote(path) || end.checked_sub(start)? > 64 * 1024 {
+            return None;
+        }
+        let rope = doc.text().rope()?;
+        let block = rope.get_byte_slice(start..end)?.to_string();
+        let span = plinth_preview::markdown::resize::image_span(&block)?;
+        plan::local_image(&block[span.clone()], path).then_some(start..start + span.end)
+    }
+
+    pub(super) fn upload_clicked_image(&mut self) {
+        if let Some(range) = self.local_upload_target() {
+            self.scan_images(Some(range));
+        } else {
+            self.notify(NoticeKind::Warning, t!("upload-image-stale"));
+        }
+    }
+
+    pub(super) fn upload_document_images(&mut self) {
+        self.scan_images(None);
+    }
+
+    fn scan_images(&mut self, only: Option<Range<usize>>) {
+        if self.tasks.image_upload.is_some() {
+            self.cancel_upload_notice();
+            return;
+        }
+        let Some(port) = self.upload_port() else {
+            self.open_settings_target(crate::plinth::SettingsTarget::Item(
+                crate::layout::Setting::Desktop(crate::layout::DesktopSetting::ImageUpload),
+            ));
+            return;
+        };
+        let Some(scope) = Scope::capture(self) else {
+            self.notify(NoticeKind::Warning, t!("upload-image-document"));
+            return;
+        };
+        let Some(rope) = self
+            .editor
+            .active()
+            .and_then(|doc| doc.text().rope())
+            .cloned()
+        else {
+            return;
+        };
+        self.upload_worker(t!("upload-image-scan").to_owned(), move |_| {
+            Step::Scanned(Plan::scan(scope, port, &rope.to_string(), only))
+        });
+    }
+
+    pub(super) fn test_image_upload(&mut self) {
+        if let Some(port) = self.upload_port() {
+            self.upload_dialog(
+                t!("upload-image-test-title"),
+                &t!("upload-image-test-confirm", port = port),
+                Command::Test(port),
+                None,
+            );
+        }
+    }
+
+    fn upload_dialog(&mut self, title: &str, detail: &str, run: Command, review: Option<Command>) {
+        let mut buttons = vec![
+            AlertButton::new(t!("upload-image-send")),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        if review.is_some() {
+            buttons.push(AlertButton::new(t!("upload-image-select")));
+        }
+        self.show_alert(title, detail, buttons, None, move |button, _| {
+            let action = match button {
+                0 => run.clone(),
+                2 => review.clone()?,
+                _ => return None,
+            };
+            Some(WorkspaceEvent::ImageUpload(Action(action)).into())
+        });
+    }
+
+    fn confirm_images(&mut self, mut plan: Plan) {
+        if !plan.refresh(self) {
+            self.notify(NoticeKind::Warning, t!("upload-image-stale"));
+            return;
+        }
+        plan.files.retain(plan::Image::referenced);
+        let skipped = &plan.skipped;
+        let skipped = if skipped.unavailable + skipped.unsupported + skipped.oversized == 0 {
+            String::new()
+        } else {
+            t!(
+                "upload-image-skipped",
+                unavailable = skipped.unavailable,
+                unsupported = skipped.unsupported,
+                oversized = skipped.oversized
+            )
+        };
+        if plan.files.is_empty() {
+            self.notify(NoticeKind::Info, t!("upload-image-none", skipped = skipped));
+            return;
+        }
+        let names = plan
+            .files
+            .iter()
+            .take(5)
+            .map(plan::Image::name)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let names = if plan.files.len() > 5 {
+            format!("{names}…")
+        } else {
+            names
+        };
+        let title = t!(
+            "upload-image-confirm",
+            files = plan.files.len(),
+            size = plan.size(),
+            refs = plan.references()
+        );
+        let detail = t!(
+            "upload-image-policy",
+            names = names,
+            port = plan.port,
+            skipped = skipped
+        );
+        let plan = Arc::new(plan);
+        self.upload_dialog(
+            &title,
+            &detail,
+            Command::Start(plan.clone()),
+            (plan.files.len() > 1).then(|| Command::Review(plan, 0)),
+        );
+    }
+
+    fn choose_upload_item(&mut self, mut plan: Plan, index: usize) {
+        if !plan.refresh(self) || plan.files.iter().any(|f| !f.referenced()) {
+            self.notify(NoticeKind::Warning, t!("upload-image-stale"));
+            return;
+        }
+        if index >= plan.files.len() {
+            self.confirm_images(plan);
+            return;
+        }
+        let file = &plan.files[index];
+        let title = t!("upload-image-include", name = file.name());
+        let path = file.path.to_string_lossy().into_owned();
+        let buttons = vec![
+            AlertButton::new(t!("upload-image-keep")),
+            AlertButton::cancel(t!("common-cancel")),
+            AlertButton::new(t!("upload-image-skip")),
+        ];
+        self.show_alert(&title, &path, buttons, None, move |button, _| {
+            let mut next = plan.clone();
+            let at = match button {
+                0 => index + 1,
+                2 => {
+                    next.files.remove(index);
+                    index
+                }
+                _ => return None,
+            };
+            Some(WorkspaceEvent::ImageUpload(Action(Command::Review(Arc::new(next), at))).into())
+        });
+    }
+
+    pub(super) fn handle_image_upload(&mut self, action: Action) {
+        if let Command::Copy(text) = action.0 {
+            if !self.set_clipboard(text, false) {
+                self.notify(NoticeKind::Error, t!("upload-image-copy-failed"));
+            }
+            return;
+        }
+        if self.tasks.image_upload.is_some() {
+            self.cancel_upload_notice();
+            return;
+        }
+        match action.0 {
+            Command::Copy(_) => unreachable!(),
+            Command::Test(port) if self.upload_port() == Some(port) => {
+                self.upload_worker(t!("upload-image-testing").to_owned(), move |cancelled| {
+                    let result =
+                        plinth_editor::paste::encode_png(16, 16, &[46, 124, 165, 255].repeat(256))
+                            .ok_or(Failure::Source)
+                            .and_then(|bytes| service::upload(port, &bytes, "png", cancelled));
+                    Step::Tested(port, result)
+                });
+            }
+            Command::Test(_) => self.notify(NoticeKind::Warning, t!("upload-image-stale")),
+            Command::Start(plan) => {
+                let references = plan.references();
+                self.advance_upload(
+                    Batch {
+                        plan: Arc::unwrap_or_clone(plan),
+                        references,
+                        results: Vec::new(),
+                    },
+                    false,
+                );
+            }
+            Command::Review(plan, index) => {
+                self.choose_upload_item(Arc::unwrap_or_clone(plan), index)
+            }
+        }
+    }
+
+    fn upload_worker(
+        &mut self,
+        message: String,
+        work: impl FnOnce(&AtomicBool) -> Step + Send + 'static,
+    ) {
+        let (tx, rx) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.tasks.image_upload = Some(Pending {
+            rx,
+            cancelled: cancelled.clone(),
+        });
+        self.notify_pinned(message, NoticeAction::CancelImageUpload);
+        self.spawn_blocking_then(BackgroundJob::ImageUpload, move || {
+            let _ = tx.send(work(&cancelled));
+        });
+    }
+
+    fn cancel_upload_notice(&mut self) {
+        self.notify_pinned(t!("upload-image-busy"), NoticeAction::CancelImageUpload);
+    }
+
+    pub(super) fn cancel_image_upload(&mut self) {
+        if let Some(pending) = &mut self.tasks.image_upload {
+            pending.cancelled.store(true, Ordering::Relaxed);
+            self.notify(NoticeKind::Warning, t!("upload-image-cancelled"));
+        }
+    }
+
+    pub(super) fn poll_image_upload(&mut self) {
+        let Some(pending) = self.tasks.image_upload.take() else {
+            return;
+        };
+        if self.notice.action == Some(NoticeAction::CancelImageUpload) {
+            self.dismiss_notice();
+        }
+        let Ok(step) = pending.rx.try_recv() else {
+            self.notify(NoticeKind::Error, Failure::Unknown.message());
+            return;
+        };
+        let cancelled = pending.cancelled.load(Ordering::Relaxed);
+        match step {
+            Step::Sent(batch) => self.advance_upload(batch, cancelled),
+            _ if cancelled => {}
+            Step::Scanned(Some(plan)) => self.confirm_images(plan),
+            Step::Scanned(None) => self.notify(NoticeKind::Warning, t!("upload-image-limit")),
+            Step::Tested(port, result) if self.upload_port() == Some(port) => match result {
+                Ok(url) => {
+                    let domain = url
+                        .trim_start_matches("https://")
+                        .split(['/', '?', '#'])
+                        .next()
+                        .unwrap_or_default();
+                    let summary = t!("upload-image-tested", host = domain);
+                    self.show_upload_report(&Report {
+                        summary,
+                        details: t!("upload-image-not-verified").into(),
+                        links: vec![url],
+                        retry: None,
+                    });
+                }
+                Err(e) => self.notify(NoticeKind::Error, e.message()),
+            },
+            Step::Tested(..) => self.notify(NoticeKind::Warning, t!("upload-image-stale")),
+        }
+    }
+
+    fn advance_upload(&mut self, mut batch: Batch, cancelled: bool) {
+        let valid = !cancelled && batch.plan.refresh(self);
+        let total = batch.plan.files.len();
+        if valid && batch.results.len() < total {
+            let index = batch.results.len();
+            let message = t!(
+                "upload-image-sending",
+                index = index + 1,
+                total = total,
+                name = batch.plan.files[index].name()
+            );
+            self.upload_worker(message, move |cancelled| {
+                let file = &batch.plan.files[index];
+                let result = file.read().and_then(|(bytes, ext)| {
+                    service::upload(batch.plan.port, &bytes, ext, cancelled)
+                });
+                if result == Err(Failure::Unavailable) {
+                    // The same local endpoint handles the whole queue.
+                    batch.results.resize(total, result);
+                } else {
+                    batch.results.push(result);
+                }
+                Step::Sent(batch)
+            });
+            return;
+        }
+        self.finish_image_upload(batch, valid);
+    }
+
+    fn finish_image_upload(&mut self, batch: Batch, valid: bool) {
+        let Batch {
+            mut plan,
+            results,
+            references,
+        } = batch;
+        let mut changes = vec![];
+        let mut links = vec![];
+        let mut details = vec![];
+        let mut retry = vec![];
+        let mut sent = 0;
+        let total = plan.files.len();
+        for (file, result) in std::mem::take(&mut plan.files).into_iter().zip(results) {
+            match result {
+                Ok(url) => {
+                    sent += 1;
+                    let applied = if valid && let Some(doc) = self.editor.active() {
+                        file.replacements(doc, &url, &mut changes)
+                    } else {
+                        0
+                    };
+                    if applied == 0 {
+                        details.push(format!("{} — {}", file.name(), t!("upload-image-stale")));
+                    }
+                    links.push(url);
+                }
+                Err(error) => {
+                    details.push(format!("{} — {}", file.name(), error.message()));
+                    if valid
+                        && file.referenced()
+                        && matches!(error, Failure::Unavailable | Failure::Rejected)
+                    {
+                        retry.push(file);
+                    }
+                }
+            }
+        }
+        let count = changes.len();
+        if let Some(doc) = self.editor.active_mut()
+            && count != 0
+        {
+            plan::commit(doc, changes);
+            self.request_redraw();
+        }
+        let mut summary = t!(
+            "upload-image-summary",
+            sent = sent,
+            total = total,
+            count = count,
+            refs = references
+        );
+        if !valid {
+            summary.push(' ');
+            summary.push_str(t!("upload-image-stopped"));
+        }
+        if count != 0 && !self.config.remote_images_enabled() {
+            summary.push(' ');
+            summary.push_str(t!("upload-image-preview-off"));
+        }
+        plan.files = retry;
+        let retry = (!plan.files.is_empty()).then(|| Arc::new(plan));
+        let complete = valid && count == references;
+        if !complete && let Some(first) = details.first() {
+            summary.push_str(&format!(" {first}"));
+        }
+        let report = Report {
+            summary: summary.clone(),
+            details: details.join("\n"),
+            links,
+            retry,
+        };
+        self.notify_with(
+            if complete {
+                NoticeKind::Done
+            } else {
+                NoticeKind::Warning
+            },
+            summary,
+            NoticeAction::ImageUploadDetails(Arc::new(report)),
+        );
+        if !complete {
+            // A delayed response may be the only remaining copy of the returned link.
+            self.notice.until = None;
+        }
+    }
+
+    pub(super) fn show_upload_report(&mut self, report: &Report) {
+        let mut buttons = vec![AlertButton::cancel(t!("common-close"))];
+        let retry = report.retry.clone();
+        if retry.is_some() {
+            buttons.push(AlertButton::new(t!("upload-image-retry")));
+        }
+        let links = report.links.join("\n");
+        let copy_index = buttons.len();
+        if !links.is_empty() {
+            buttons.push(AlertButton::new(t!("upload-image-copy")));
+        }
+        self.show_alert(
+            &report.summary,
+            &report.details,
+            buttons,
+            None,
+            move |index, _| {
+                let command = if index == copy_index && !links.is_empty() {
+                    Command::Copy(links.clone())
+                } else if index == 1 {
+                    Command::Start(retry.clone()?)
+                } else {
+                    return None;
+                };
+                Some(WorkspaceEvent::ImageUpload(Action(command)).into())
+            },
+        );
+    }
+}

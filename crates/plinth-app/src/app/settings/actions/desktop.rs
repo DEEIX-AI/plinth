@@ -54,6 +54,11 @@ impl App {
             Setting::Desktop(DesktopSetting::SyncAddFolder) => {
                 normal(t!("settings-sync-add-folder-btn"), true)
             }
+            Setting::Desktop(DesktopSetting::TestImageUpload) => normal(
+                t!("settings-image-upload-test-btn"),
+                self.config.markdown_image_upload == Some(true)
+                    && self.tasks.image_upload.is_none(),
+            ),
             Setting::Desktop(DesktopSetting::SyncNow) => normal(t!("settings-sync-now-btn"), true),
             Setting::Desktop(DesktopSetting::SyncProfilesFile) => {
                 normal(t!("settings-sync-profiles-file-btn"), true)
@@ -143,6 +148,10 @@ impl App {
             Setting::Desktop(DesktopSetting::SyncAddFolder) => {
                 self.settings.selected = setting;
                 self.pick(Pick::Desktop(DesktopPick::AddSyncFolder));
+            }
+            Setting::Desktop(DesktopSetting::TestImageUpload) => {
+                self.settings.selected = setting;
+                self.test_image_upload();
             }
             Setting::Desktop(DesktopSetting::SyncNow) => {
                 self.settings.selected = setting;

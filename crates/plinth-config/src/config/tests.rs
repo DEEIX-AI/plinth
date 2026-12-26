@@ -19,6 +19,23 @@ fn sidebar_transparency_accepts_percentages_and_rejects_invalid_values() {
 }
 
 #[test]
+fn manual_image_upload_is_user_only_and_ports_are_strict() {
+    let raw = r#"{"markdown":{"imageUpload":true,"imageUploadPort":36679}}"#;
+    let project = Config::parse_project(raw).0;
+    assert_eq!(project.markdown_image_upload, None);
+    assert_eq!(project.markdown_image_upload_port, None);
+    let (config, errors) = Config::parse(raw);
+    assert!(errors.is_empty());
+    assert_eq!(config.markdown_image_upload, Some(true));
+    assert_eq!(config.markdown_image_upload_port, Some(36679));
+    for input in ["0", "65536", "-5", "3.01", "false"] {
+        let (config, problems) = Config::parse(&raw.replace("36679", input));
+        assert!(config.markdown_image_upload_port.is_none());
+        assert!(!problems.is_empty());
+    }
+}
+
+#[test]
 fn project_configs_apply_format_and_ignore_legacy_attribution() {
     let (config, problems) = Config::parse_project(
         r#"{
@@ -238,6 +255,8 @@ fn round_trips_through_json() {
         markdown_image_path_style: Some(ImagePathStyle::DotSlash),
         markdown_escape_image_url: Some(true),
         markdown_image_localize_remote: Some(true),
+        markdown_image_upload: Some(true),
+        markdown_image_upload_port: Some(37899),
         markdown_drop_file_action: Some(DropFileAction::InsertLink),
         update_auto_check: Some(false),
         update_channel: Some(UpdateChannel::Beta),

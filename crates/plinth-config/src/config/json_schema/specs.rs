@@ -1092,6 +1092,18 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     false,
                     "Download pasted remote images locally into the image folder. 粘贴网络图片时自动本地化下载。",
                 ),
+                b(
+                    "imageUpload",
+                    false,
+                    "Allow manual uploads via local PicGo or PicList. 允许手动通过本机 PicGo 或 PicList 上传图片。",
+                ),
+                n(
+                    "imageUploadPort",
+                    ConfigValueKind::Integer,
+                    Some(36677.0),
+                    1.0..=65535.0,
+                    "Local PicGo or PicList HTTP port. 本机图片上传服务的 HTTP 端口。",
+                ),
                 e(
                     "dropFileAction",
                     Some(DropFileAction::Open.name()),

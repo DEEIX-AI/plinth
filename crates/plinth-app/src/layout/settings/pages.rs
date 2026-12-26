@@ -203,7 +203,16 @@ impl SettingsPage {
                 ),
                 group(
                     t!("settings-section-remote-images"),
-                    vec![Setting::RemoteImages, Setting::ImageLocalizeRemote],
+                    vec![
+                        Setting::RemoteImages,
+                        Setting::ImageLocalizeRemote,
+                        #[cfg(not(target_arch = "wasm32"))]
+                        Setting::Desktop(super::DesktopSetting::ImageUpload),
+                        #[cfg(not(target_arch = "wasm32"))]
+                        Setting::Desktop(super::DesktopSetting::ImageUploadPort),
+                        #[cfg(not(target_arch = "wasm32"))]
+                        Setting::Desktop(super::DesktopSetting::TestImageUpload),
+                    ],
                 ),
             ],
             SettingsPage::Workspaces => workspaces_sections(macos),

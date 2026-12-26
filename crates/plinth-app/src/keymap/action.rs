@@ -194,6 +194,8 @@ pub enum Action {
     MarkdownCopyLinkAddress,
     /// Markdown 中插入图片；选中的文字作为替代文字。
     MarkdownImage,
+    #[cfg(not(target_arch = "wasm32"))]
+    UploadLocalImages,
     MarkdownInsertParagraphAbove,
     MarkdownInsertParagraphBelow,
     MarkdownHorizontalRule,
@@ -699,6 +701,8 @@ impl Action {
             MarkdownLink => t!("cmd-markdown-link"),
             MarkdownOpenLink => t!("menu-open-link"),
             MarkdownCopyLinkAddress => t!("menu-copy-link-address"),
+            #[cfg(not(target_arch = "wasm32"))]
+            UploadLocalImages => t!("cmd-upload-local-images"),
             MarkdownImage => t!("cmd-markdown-image"),
             MarkdownInsertParagraphAbove => t!("menu-insert-paragraph-above"),
             MarkdownInsertParagraphBelow => t!("menu-insert-paragraph-below"),
@@ -783,6 +787,10 @@ impl Action {
     /// 打字机模式。
     pub fn markdown_only(self) -> bool {
         use Action::*;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self == UploadLocalImages {
+            return true;
+        }
         matches!(
             self,
             MarkdownBold
@@ -1103,6 +1111,8 @@ pub const ACTIONS: &[Action] = {
         MarkdownLink,
         MarkdownOpenLink,
         MarkdownCopyLinkAddress,
+        #[cfg(not(target_arch = "wasm32"))]
+        UploadLocalImages,
         MarkdownImage,
         MarkdownInsertParagraphAbove,
         MarkdownInsertParagraphBelow,

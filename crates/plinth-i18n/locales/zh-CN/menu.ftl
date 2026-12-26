@@ -48,6 +48,7 @@ menu-table = 表格
 menu-image-size = 图片大小
 menu-image-original-size = 原始大小
 menu-paste-plain = 粘贴为纯文本
+menu-upload-image = 上传图片…
 menu-open-image = 在新标签中打开图片
 menu-open-in-new-window = 在新窗口中打开
 menu-open-recent-in-new-window = 在新窗口中打开「{ $name }」

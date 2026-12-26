@@ -782,6 +782,18 @@
           ],
           "type": "string"
         },
+        "imageUpload": {
+          "default": false,
+          "description": "Allow manual uploads via local PicGo or PicList. 允许手动通过本机 PicGo 或 PicList 上传图片。",
+          "type": "boolean"
+        },
+        "imageUploadPort": {
+          "default": 36677,
+          "description": "Local PicGo or PicList HTTP port. 本机图片上传服务的 HTTP 端口。",
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
         "latinFont": {
           "description": "General mode font for Latin, Greek and Cyrillic in Markdown text and headings. 通用模式的正文与标题西文字体。",
           "type": "string"

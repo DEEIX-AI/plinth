@@ -857,6 +857,8 @@ impl App {
             MarkdownToc => self.markdown_toc(),
             MarkdownInsertDate => self.markdown_insert_date(),
             MarkdownLink => self.markdown_link(false),
+            #[cfg(not(target_arch = "wasm32"))]
+            UploadLocalImages => self.upload_document_images(),
             MarkdownImage => self.markdown_link(true),
             MarkdownOpenLink => self.open_link_at_caret(),
             MarkdownCopyLinkAddress => self.copy_link_address_at_caret(),

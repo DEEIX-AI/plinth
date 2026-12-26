@@ -73,6 +73,11 @@ impl App {
             | Setting::SyncFormBucketOrRepo
             | Setting::SyncFormPrefixOrBranch
             | Setting::SyncFormRegion => self.detail_subpage_field_raw(setting),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::Desktop(crate::layout::DesktopSetting::ImageUploadPort) => self
+                .config
+                .markdown_image_upload_port
+                .map(|port| port.to_string()),
             Setting::ImageFolder => Some(self.image_folder_input().to_owned()),
             Setting::ImageName => self.effective_image_name().map(str::to_owned),
             Setting::FilesExclude => (!self.config.files_exclude.is_empty())
@@ -267,6 +272,26 @@ impl App {
             return;
         }
         match setting {
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::Desktop(crate::layout::DesktopSetting::ImageUploadPort) => {
+                let port = match value {
+                    None => None,
+                    Some(s) => {
+                        let Some(port) = s.parse::<u16>().ok().filter(|p| *p != 0) else {
+                            self.settings.error = Some((
+                                setting,
+                                t!("config-image-upload-port-invalid", name = setting.label()),
+                            ));
+                            self.request_redraw();
+                            return;
+                        };
+                        Some(port)
+                    }
+                };
+                self.config.markdown_image_upload_port = port;
+                self.finish_setting_edit();
+                self.save_config();
+            }
             Setting::ImageFolder | Setting::ImageName => {
                 if let Err(message) = self.commit_image_field(setting, value) {
                     self.settings.error = Some((setting, message));

@@ -495,6 +495,10 @@ impl App {
             Setting::DeveloperMode => self.config.ui_developer_mode == Some(true),
             Setting::MarkdownLayoutGuides => self.config.ui_markdown_layout_guides == Some(true),
             Setting::ImageAskName => self.config.markdown_ask_image_name == Some(true),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::Desktop(crate::layout::DesktopSetting::ImageUpload) => {
+                self.config.markdown_image_upload == Some(true)
+            }
             Setting::RemoteImages => self.config.remote_images_enabled(),
             Setting::ImageLocalizeRemote => self.effective_image_localize_remote(),
             Setting::StatusBarReadTime => self.status_bar_show_read_time(),
@@ -659,6 +663,10 @@ impl App {
                         return;
                     }
                     self.config.ui_markdown_layout_guides = Some(on);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                Setting::Desktop(crate::layout::DesktopSetting::ImageUpload) => {
+                    self.config.markdown_image_upload = Some(on)
                 }
                 Setting::RemoteImages => {
                     self.config.markdown_remote_images = Some(on);

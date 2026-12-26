@@ -7,6 +7,8 @@ impl Action {
     pub fn group(self) -> Group {
         use Action::*;
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            UploadLocalImages => Group::Writing,
             MarkdownBold
             | MarkdownItalic
             | MarkdownUnderline

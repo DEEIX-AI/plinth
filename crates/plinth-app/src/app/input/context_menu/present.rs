@@ -494,6 +494,10 @@ impl App {
                 }
             }
             if image {
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.local_upload_target().is_some() {
+                    menu.push(MenuEntry::Item(MenuCommand::UploadImage, true));
+                }
                 use crate::app::preview::markdown::resize::PRESETS;
                 let sizes = PRESETS.map(|p| MenuEntry::Item(MenuCommand::ImageWidth(p), true));
                 menu.push(MenuEntry::Submenu(

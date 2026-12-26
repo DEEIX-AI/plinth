@@ -88,6 +88,7 @@ cmd-markdown-code-block = Code Block
 cmd-markdown-math-block = Math Block
 cmd-markdown-table = Insert Table
 cmd-markdown-link = Insert Link
+cmd-upload-local-images = Upload Local Images in Document…
 cmd-markdown-image = Insert Image
 cmd-markdown-focus-mode = Focus Mode
 cmd-markdown-typewriter-mode = Typewriter Mode

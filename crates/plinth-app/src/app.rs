@@ -12,6 +12,8 @@ pub(crate) mod export;
 mod fields;
 pub(crate) mod file_icons;
 pub(crate) mod hits;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod image_upload;
 pub(crate) mod import;
 mod input;
 mod lifecycle;
@@ -257,6 +259,9 @@ pub enum BackgroundJob {
         allow(dead_code, reason = "called only in non-test desktop builds")
     )]
     PasteImagesLocalized,
+    /// A local image scan or one upload completed.
+    #[cfg(not(target_arch = "wasm32"))]
+    ImageUpload,
     /// Background save of a document completed.
     Saved,
     /// Background read of a newly opened document completed.
@@ -757,6 +762,8 @@ impl App {
             BackgroundJob::BaseCoverDecoded => self.poll_base_covers(),
             BackgroundJob::SpellScanned => self.poll_spell_scan(),
             BackgroundJob::PasteImagesLocalized => self.poll_paste_localized(),
+            #[cfg(not(target_arch = "wasm32"))]
+            BackgroundJob::ImageUpload => self.poll_image_upload(),
             BackgroundJob::Saved => self.poll_saves(),
             BackgroundJob::Loaded => self.poll_loads(),
             BackgroundJob::Counted => self.poll_words(),
