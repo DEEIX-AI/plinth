@@ -250,6 +250,12 @@ impl App {
         {
             self.preview.markdown.blocks.clear_selection();
         }
+        // 矩形选区独立于正文光标，折叠也不会改变文档版本。
+        if let Some(sel) = self.active_table_selection()
+            && hidden.get(sel.block) == Some(&true)
+        {
+            self.clear_table_selection_overlay();
+        }
     }
 
     /// Unfold any collapsed ancestor headings currently hiding `byte`. Returns `true` if state changed.

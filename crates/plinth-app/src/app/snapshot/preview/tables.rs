@@ -281,15 +281,8 @@ fn clicking_any_empty_cell_in_3x3_table_targets_that_exact_cell() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn dragging_across_cells_creates_table_selection_and_supports_copy_backspace_escape() {
+fn drag_first_four_cells(app: &mut App) {
     use winit::event::MouseButton;
-    use winit::keyboard::{Key, NamedKey};
-
-    let source = "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n";
-    let (mut app, dir) = live_doc("md-table-cell-drag", source);
-    paint(&mut app);
-
     let hit = app.hits.markdown_tables[0].clone();
     let x0 = hit.rect.x + hit.cols[0] / 2.0;
     let y0 = hit.rect.y + hit.rows[0] / 2.0;
@@ -300,6 +293,46 @@ fn dragging_across_cells_creates_table_selection_and_supports_copy_backspace_esc
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_move(x1, y1);
     app.on_mouse_up(MouseButton::Left);
+}
+
+#[test]
+fn folding_clears_only_the_table_selection_hidden_by_the_heading() {
+    use crate::keymap::Action;
+    use winit::keyboard::NamedKey;
+
+    let table = "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n";
+    let source = format!("# H\n\n{table}\n# Other\n\ntext\n");
+    let (mut app, dir) = live_doc("md-fold-table-selection", &source);
+    paint(&mut app);
+    drag_first_four_cells(&mut app);
+    let selection = app.active_table_selection().unwrap();
+
+    // 折叠另一个章节不应打断可见表格的编辑。
+    assert!(app.toggle_heading_fold_by_block(2));
+    settle(&mut app);
+    assert_eq!(app.active_table_selection(), Some(selection.clone()));
+
+    assert!(app.run_action(Action::FoldAll));
+    settle(&mut app);
+    let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+    assert!(layout.is_block_hidden(selection.block));
+    let still_selected = app.active_table_selection().is_some();
+    named_key(&mut app, NamedKey::Backspace);
+    settle(&mut app);
+    assert!(doc_text(&app).contains(table));
+    assert!(!still_selected);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn dragging_across_cells_creates_table_selection_and_supports_copy_backspace_escape() {
+    use winit::event::MouseButton;
+    use winit::keyboard::{Key, NamedKey};
+
+    let source = "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n";
+    let (mut app, dir) = live_doc("md-table-cell-drag", source);
+    paint(&mut app);
+    drag_first_four_cells(&mut app);
 
     let sel = app.active_table_selection().expect("multi-cell selection");
     assert_eq!(sel.rows(), 0..=1);
