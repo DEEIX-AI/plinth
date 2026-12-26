@@ -86,25 +86,6 @@ impl App {
         }
     }
 
-    /// 目录属于这台设备，展开菜单只读内存，不检查磁盘或解析工作区路径。
-    #[cfg(not(target_arch = "wasm32"))]
-    fn recovery_menu(&self) -> MenuEntry {
-        let mut items = vec![
-            MenuEntry::Item(
-                MenuCommand::DesktopAction(crate::keymap::Action::ReopenClosed),
-                !self.history.closed.is_empty(),
-            ),
-            MenuEntry::Separator,
-            MenuEntry::Item(MenuCommand::RecoverDrafts, true),
-            MenuEntry::Item(MenuCommand::RecoverFiles, true),
-        ];
-        // 已停用的同步通道也可能留下待找回的副本。
-        if !self.registries.sync_profiles.profiles.is_empty() {
-            items.push(MenuEntry::Item(MenuCommand::RecoverSync, true));
-        }
-        MenuEntry::Submenu(t!("workspace-status-recovery").to_owned(), None, items)
-    }
-
     /// 构建状态栏各可点击条目对应的弹出菜单条目。
     pub(in crate::app) fn status_menu_entries(
         &self,
@@ -158,13 +139,7 @@ impl App {
                     doc.path.is_some(),
                 ));
                 #[cfg(not(target_arch = "wasm32"))]
-                {
-                    entries.push(self.recovery_menu());
-                    entries.push(MenuEntry::Item(
-                        MenuCommand::StatusRevealFile,
-                        doc.path.is_some(),
-                    ));
-                }
+                entries.extend(self.desktop_save_menu_entries(doc.path.is_some()));
                 entries.push(MenuEntry::Item(
                     MenuCommand::StatusToggleReadOnly,
                     doc.title.is_none(),
@@ -256,7 +231,6 @@ impl App {
             MenuCommand::StatusOpenHistory => {
                 Some(MenuLabel::plain(t!("workspace-status-open-history")))
             }
-            MenuCommand::StatusRevealFile => Some(MenuLabel::plain(crate::system::reveal_label())),
             MenuCommand::StatusToggleReadOnly => {
                 Some(MenuLabel::plain(t!("workspace-status-toggle-readonly")))
             }
@@ -400,24 +374,8 @@ impl App {
                 }
                 true
             }
-            #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::DesktopAction(crate::keymap::Action::ReopenClosed) => {
                 self.reopen_closed();
-                true
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::RecoverDrafts => {
-                self.open_discarded_drafts_dir();
-                true
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::RecoverFiles => {
-                self.open_recovery_folder(plinth_config::files::FILE_RECOVERY);
-                true
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::RecoverSync => {
-                self.open_recovery_folder(plinth_config::files::SYNC_RECOVERY);
                 true
             }
             MenuCommand::StatusOpenHistory => {
@@ -425,14 +383,7 @@ impl App {
                 true
             }
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::StatusRevealFile => {
-                if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
-                    let _ = crate::system::reveal_in_file_manager(&path);
-                }
-                true
-            }
-            #[cfg(target_arch = "wasm32")]
-            MenuCommand::StatusRevealFile => true,
+            MenuCommand::Desktop(command) => self.run_desktop_save_command(command),
             MenuCommand::StatusToggleReadOnly => {
                 if let Some(doc) = self.editor.active() {
                     let id = doc.id;

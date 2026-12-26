@@ -279,19 +279,6 @@ pub enum MenuCommand {
     StatusJumpHeading(usize),
     /// 状态栏保存状态弹窗：浏览本地版本历史。
     StatusOpenHistory,
-    /// 保存状态菜单中的恢复入口。各类副本沿用设置页的保留和打开方式。
-    #[cfg(not(target_arch = "wasm32"))]
-    RecoverDrafts,
-    #[cfg(not(target_arch = "wasm32"))]
-    RecoverFiles,
-    #[cfg(not(target_arch = "wasm32"))]
-    RecoverSync,
-    /// 状态栏保存状态弹窗：在文件管理器中显示。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        allow(dead_code, reason = "desktop-only; not called on wasm32")
-    )]
-    StatusRevealFile,
     /// 状态栏保存状态弹窗：切换只读状态。
     StatusToggleReadOnly,
     /// 状态栏拼写检查弹窗：跳至首个拼写问题。
@@ -768,7 +755,6 @@ impl MenuCommand {
             | MenuCommand::StatusInfo(_)
             | MenuCommand::StatusJumpHeading(_)
             | MenuCommand::StatusOpenHistory
-            | MenuCommand::StatusRevealFile
             | MenuCommand::StatusToggleReadOnly
             | MenuCommand::StatusSpellJumpFirst
             | MenuCommand::StatusSpellRecheck
@@ -782,12 +768,6 @@ impl MenuCommand {
             | MenuCommand::ParagraphSpacing(Some(_))
             | MenuCommand::FirstLineIndent(_) => "",
             MenuCommand::Font(_) => "",
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::RecoverDrafts => t!("settings-discarded-drafts-folder"),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::RecoverFiles => t!("settings-file-recovery-folder"),
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::RecoverSync => t!("settings-sync-recovery-folder"),
             MenuCommand::NewWindow => t!("cmd-new-window"),
             MenuCommand::PastePlain => t!("menu-paste-plain"),
             MenuCommand::CopyMarkdown => t!("cmd-markdown-copy"),
