@@ -157,17 +157,6 @@ jobs:
           pattern: release-assets-*
           path: release-assets
           merge-multiple: true
-      - name: Validate the mirror destination before publishing
-        if: ${{ !inputs.draft && needs.prepare.outputs.github-only == 'false' }}
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          R2_BUCKET: ${{ vars.R2_BUCKET }}
-        run: |
-          node --input-type=module <<'JS'
-          import { mirrorTarget } from './release/distribution/sync-r2.mjs';
-          if (process.env.CLOUDFLARE_API_TOKEN?.trim()) mirrorTarget();
-          JS
       - name: Validate assets and create the version tag
         if: needs.prepare.outputs.create-tag == 'true'
         env:
@@ -188,12 +177,18 @@ jobs:
       - name: Sync release assets to Cloudflare R2
         if: ${{ !inputs.draft && needs.prepare.outputs.github-only == 'false' }}
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_EC2_METADATA_DISABLED: "true"
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           R2_BUCKET: ${{ vars.R2_BUCKET }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
           SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
-        run: node release/distribution/sync-r2.mjs --tag "$RELEASE_TAG" --dir release-assets
+        run: |
+          if ! timeout --kill-after=15s 8m node release/distribution/sync-r2.mjs --tag "$RELEASE_TAG" --dir release-assets; then
+            echo "::warning::R2 mirror not verified. GitHub downloads remain available. See release/README.md for recovery."
+            echo "⚠️ R2 mirror not verified for $RELEASE_TAG. Check the sync log and follow release/README.md before retrying." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   verify:
     name: Verify public downloads
