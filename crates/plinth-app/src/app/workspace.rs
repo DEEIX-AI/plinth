@@ -34,7 +34,7 @@ pub(crate) mod notes;
 pub(crate) mod outline;
 pub(crate) mod panes;
 pub(crate) mod picker;
-pub(super) mod recent;
+pub(crate) mod recent;
 pub(crate) mod relocate;
 pub(crate) mod scan;
 pub(super) mod session;

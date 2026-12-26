@@ -609,6 +609,41 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     false,
                     "Show hidden files in the sidebar. With visibility set to all, include system folders such as .git. 显示隐藏文件，选择全部时也显示 .git 等系统目录。",
                 ),
+                b(
+                    "respectGitignore",
+                    false,
+                    "Hide files and folders ignored by .gitignore / .ignore rules. 遵循 .gitignore / .ignore 规则隐藏被忽略的文件与目录。",
+                ),
+                e(
+                    "filterMode",
+                    Some(FileFilterMode::Blacklist.name()),
+                    enum_names(&FileFilterMode::ALL, FileFilterMode::name),
+                    "Format filtering mode: blacklist (hide disabled categories) or whitelist (show only enabled categories and custom extensions). 格式筛选模式：黑名单或白名单。",
+                ),
+                b(
+                    "showNotes",
+                    true,
+                    "Show note documents (.md, .txt, .org, etc.). 显示笔记文档。",
+                ),
+                b(
+                    "showAttachments",
+                    true,
+                    "Show images, PDFs, Office documents, and other attachments. 显示附件与办公文档。",
+                ),
+                b(
+                    "showConfig",
+                    true,
+                    "Show configuration files (.json, .toml, .yaml, .xml, etc.). 显示配置文件。",
+                ),
+                b(
+                    "showCode",
+                    true,
+                    "Show source code files (.rs, .ts, .py, etc.). 显示源代码文件。",
+                ),
+                arr(
+                    "customFormats",
+                    "Custom file extensions for blacklist/whitelist filtering (e.g. excalidraw, csv). 自定义文件扩展名列表。",
+                ),
                 e(
                     "eol",
                     Some(DefaultEol::Lf.name()),

@@ -302,9 +302,9 @@ impl App {
             && self.editor.documents.is_empty()
     }
 
-    /// 顶栏左侧的侧栏开关按钮是否显示（起始主页隐藏）。
+    /// 顶栏左侧的侧栏开关按钮是否显示（无工作区起始页同样允许按需打开侧栏）。
     pub(crate) fn sidebar_button_shown(&self) -> bool {
-        !self.is_start_home()
+        true
     }
 
     /// 单文件窗口沿用普通写作界面，初始收起侧栏。
@@ -366,16 +366,12 @@ impl App {
     /// 点击侧栏按钮以浮动圆角 Sheet 展示侧栏，避免并排挤压正文区域。
     pub(crate) fn sidebar_uses_sheet(&self) -> bool {
         self.writing_workspace()
-            && !self.is_start_home()
             && self.layout.window.w > 0.0
             && self.layout.window.w < SIDEBAR_AUTO_HIDE_WIDTH
     }
 
     /// 在窄窗阈值下打开浮动侧栏 Sheet。
     pub(in crate::app) fn open_sidebar_sheet(&mut self) {
-        if self.is_start_home() {
-            return;
-        }
         self.panels.sidebar.peek = true;
         self.show_parent_tree();
         self.relayout();
@@ -657,9 +653,6 @@ impl App {
     ///
     /// 显示时焦点交给文件树或搜索输入框，隐藏时还给编辑区；焦点在终端里时保持不变。
     pub(in crate::app) fn toggle_sidebar(&mut self) {
-        if self.is_start_home() {
-            return;
-        }
         if self.panels.sidebar.peek {
             self.close_sidebar_sheet();
             if self.focus != Focus::Terminal {
@@ -677,7 +670,7 @@ impl App {
             return;
         }
         self.set_sidebar(!self.panels.sidebar.visible);
-        if self.editor.workspace.is_none() && !self.window.standalone_doc {
+        if self.editor.workspace.is_none() && !self.window.standalone_doc && !self.is_start_home() {
             let visible = self.panels.sidebar.visible;
             self.update_state(|state| state.draft_sidebar_open = Some(visible));
         }

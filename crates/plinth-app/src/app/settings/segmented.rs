@@ -68,6 +68,10 @@ impl App {
                 .iter()
                 .position(|&mode| mode == self.config.files_visibility.unwrap_or_default())
                 .unwrap_or_default(),
+            Setting::FilesFilterMode => plinth_config::FileFilterMode::ALL
+                .iter()
+                .position(|&mode| mode == self.config.files_filter_mode.unwrap_or_default())
+                .unwrap_or_default(),
             Setting::TreeMenuStyle => match self.effective_tree_menu_style() {
                 plinth_config::TreeMenuStyle::NoteFirst => 0,
                 plinth_config::TreeMenuStyle::FileExplorer => 1,
@@ -274,6 +278,14 @@ impl App {
             Setting::FilesVisibility => {
                 if let Some(&mode) = plinth_config::FileTreeVisibility::ALL.get(index) {
                     self.set_files_visibility(mode);
+                }
+            }
+            Setting::FilesFilterMode => {
+                if let Some(&mode) = plinth_config::FileFilterMode::ALL.get(index) {
+                    self.config.files_filter_mode = Some(mode);
+                    self.apply_file_filters();
+                    self.save_config();
+                    self.request_redraw();
                 }
             }
             Setting::TreeMenuStyle => {

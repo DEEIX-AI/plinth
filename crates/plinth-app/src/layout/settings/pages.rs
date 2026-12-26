@@ -616,6 +616,13 @@ fn workspaces_sections(macos: bool) -> Vec<Section> {
             vec![
                 Setting::FilesVisibility,
                 Setting::ShowHiddenFiles,
+                Setting::FilesRespectGitignore,
+                Setting::FilesFilterMode,
+                Setting::FilesShowNotes,
+                Setting::FilesShowAttachments,
+                Setting::FilesShowConfig,
+                Setting::FilesShowCode,
+                Setting::FilesCustomFormats,
                 Setting::FilesExclude,
                 Setting::FileTreeSortOrder,
             ],

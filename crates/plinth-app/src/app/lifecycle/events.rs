@@ -691,11 +691,30 @@ impl App {
             self.preview.markdown.copied_code = None;
             self.request_redraw();
         }
+        if self
+            .overlays
+            .picker
+            .preview_copied
+            .as_ref()
+            .is_some_and(|(_, until)| now >= *until)
+        {
+            self.overlays.picker.preview_copied = None;
+            if self.overlays.picker.open && self.picker_backdrop_eligible() {
+                self.request_overlay_redraw();
+            } else {
+                self.request_redraw();
+            }
+        }
 
         let mut wake = [
             self.status.until,
             self.notice.until,
             self.preview.markdown.copied_code.map(|(_, until)| until),
+            self.overlays
+                .picker
+                .preview_copied
+                .as_ref()
+                .map(|(_, until)| *until),
             self.touch_tick(now),
             self.resize_wrap_tick(now),
         ]
@@ -724,6 +743,7 @@ impl App {
         earliest(&mut wake, self.cloud_badge_tick(now));
         earliest(&mut wake, self.terminal_settle_tick(now));
         earliest(&mut wake, self.quick_body_tick(now));
+        earliest(&mut wake, self.sync_picker_indexing_delay(now));
         earliest(&mut wake, self.auto_save_tick(now));
         earliest(&mut wake, self.saved_notice_tick(now));
         earliest(&mut wake, self.status_fade_tick(now));

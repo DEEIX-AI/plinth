@@ -185,19 +185,23 @@ impl App {
             self.suspend_ambient_hover();
         }
         let hover = self.hover_here(x, y);
-        if let Hover::Overlay(OverlayHover::PickerRow(row)) = hover
-            && self.state.quick_search_preview
-            && self.product_search_shows_filters()
+        if self.state.quick_search_preview
+            && self.product_search_shows_preview()
             && !self.dragging()
             && prev_pointer != Some((x, y))
-            && !self.overlays.picker.folder_dropdown_open
-            && self.overlays.picker.type_menu.is_none()
+            && !self.overlays.picker.has_open_popover()
+            && let Hover::Overlay(OverlayHover::PickerRow(row)) = hover
+            && row < self.overlays.picker.hits.len()
             && self.overlays.picker.selected != row
         {
             self.overlays.picker.select_quick_row(row);
             self.overlays.picker.armed_confirm = None;
             self.overlays.picker.default = None;
-            self.request_overlay_redraw();
+            if self.picker_backdrop_eligible() {
+                self.request_overlay_redraw();
+            } else {
+                self.request_redraw();
+            }
         }
         self.set_hover(hover);
         let next_gutter_line = (self.pointer.hover == Hover::Editor(EditorHover::Gutter)

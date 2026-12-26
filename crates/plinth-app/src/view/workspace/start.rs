@@ -63,7 +63,8 @@ pub(in crate::view) fn draw(app: &App, frame: &mut Frame<'_>) -> plinth_cpui::Hi
     let gap = if compact { 8.0 } else { 18.0 };
     let actions = actions();
     let actions_h = quick_h + gap + (actions.len() - 1) as f32 * row_h;
-    let show_recent = app.config.remember_recent_files != Some(false);
+    let show_recent = app.config.remember_recent_files != Some(false)
+        && !(!app.notebook_sidebar() && (app.sidebar_open() || app.panels.sidebar.peek));
     let recent_h = if show_recent {
         gap + SECTION_TITLE + RECENT_ROW
     } else {
@@ -202,13 +203,10 @@ fn draw_recent(
     y += SECTION_TITLE;
     let available_h = (editor.bottom() - y).max(0.0);
     let max_fit = (available_h / RECENT_ROW).floor().max(0.0) as usize;
-    let total_folders = app
-        .state
-        .recent
-        .iter()
-        .filter(|path| Some(path.as_path()) != app.editor.root())
-        .count();
-    let total_files = app.recent_file_paths().count();
+    let recent_folders = app.recent_workspace_items(true, usize::MAX);
+    let recent_files = app.recent_file_items_filtered();
+    let total_folders = recent_folders.len();
+    let total_files = recent_files.len();
     let total_available = (total_files + total_folders).min(MAX_SHOWN);
     let (limit, toggle_more) = if app.history.start_recent_show_all {
         if total_available > PREVIEW_SHOWN && available_h >= RECENT_ROW + MORE_ROW {
@@ -231,20 +229,19 @@ fn draw_recent(
         (max_fit.min(PREVIEW_SHOWN), None)
     };
     // 同时有文件和文件夹时给两者留位置，跳过当前打开的工作区。
-    let folders = app
-        .state
-        .recent
+    let reserved = recent_folders.iter().take(limit / 2).count();
+    let files = recent_files
         .iter()
-        .enumerate()
-        .filter(|(_, path)| Some(path.as_path()) != app.editor.root())
-        .take(limit)
-        .map(|(i, path)| (StartAction::Recent(i), path.as_path()));
-    let reserved = folders.clone().take(limit / 2).count();
-    let files = app
-        .recent_file_paths()
         .take(limit - reserved)
         .enumerate()
-        .map(|(i, path)| (StartAction::RecentFile(i), path));
+        .map(|(i, &path)| (StartAction::RecentFile(i), path, None));
+    let folders = recent_folders.iter().take(limit).map(|item| {
+        (
+            StartAction::Recent(item.state_index),
+            item.path.as_path(),
+            Some(item),
+        )
+    });
     let mut entries = files.chain(folders).take(limit).peekable();
     if entries.peek().is_none() {
         ui_text_small(
@@ -258,45 +255,26 @@ fn draw_recent(
         );
         return;
     }
-    for (open, path) in entries {
+    for (open, path, workspace_item) in entries {
         let row = Rect::new(x, y, w, RECENT_ROW);
         let hovered = app.shell_hovered(row, editor);
-        if hovered {
-            frame.rect_clipped(row, p.hover_fill(), p.tab_radius, editor);
-        }
-        let name = app.workspace_name(path);
-        let at = (x + 12.0, center(row).1);
-        let mut right = row.right() - 12.0;
-        let close = Rect::new(
-            right - BUTTON_SMALL,
-            center(row).1 - BUTTON_SMALL * 0.5,
-            BUTTON_SMALL,
-            BUTTON_SMALL,
-        );
-        if matches!(open, StartAction::RecentFile(_)) {
-            draw_file_icon(frame, app, at, &name, editor);
-        } else {
-            draw_folder_icon(frame, app, at, &name, editor);
-            right = close.x - 8.0;
-        }
-        let text_x = x + 38.0;
-        let room = (right - text_x).max(0.0);
-        let label = Rect::new(text_x, y, room, row.h);
-        draw_location_label(app, frame, label, &name, path.parent(), editor);
-        out.push(row, open);
-        if let StartAction::Recent(index) = open {
-            if hovered {
-                draw_cpui_close_button(
-                    app,
-                    frame,
-                    close,
-                    6.5,
-                    editor,
-                    app.shell_ui_input_in(editor),
-                );
-            }
+        if let Some(item) = workspace_item {
+            let close = super::draw_recent_workspace_row(app, frame, row, item, hovered, editor);
+            out.push(row, open);
             // ✕ 压在整行之上，后追加以确保 `HitMap::at` 逆序查找时优先命中。
-            out.push(close, StartAction::Forget(index));
+            out.push(close, StartAction::Forget(item.state_index));
+        } else {
+            if hovered {
+                frame.rect_clipped(row, p.hover_fill(), p.tab_radius, editor);
+            }
+            let name = app.workspace_name(path);
+            let at = (x + 12.0, center(row).1);
+            draw_file_icon(frame, app, at, &name, editor);
+            let text_x = x + 36.0;
+            let room = (row.right() - 12.0 - text_x).max(0.0);
+            let label = Rect::new(text_x, y, room, row.h);
+            draw_location_label(app, frame, label, &name, path.parent(), editor);
+            out.push(row, open);
         }
         y += RECENT_ROW;
     }

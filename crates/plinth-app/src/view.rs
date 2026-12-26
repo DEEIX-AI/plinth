@@ -482,8 +482,8 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             app.follow_property_picker();
             draw_picker(app, frame);
         } else {
-            if app.overlays.picker.notebook.is_some() || app.product_search_dialog() {
-                workspace::note_search::draw_scrim(app, frame);
+            if app.overlays.picker.is_wiki_links() || app.product_search_dialog() {
+                overlays::draw_scrim(app, frame);
             }
             let rect = app.layout.picker;
             draw_moving_card(app, frame, Card::Picker, rect, draw_picker);
@@ -629,8 +629,8 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             .capture(frame, frame.bounds(), BackdropLayer::Picker);
     }
     if picker_open {
-        if app.overlays.picker.notebook.is_some() || app.product_search_dialog() {
-            workspace::note_search::draw_scrim(app, frame);
+        if app.overlays.picker.is_wiki_links() || app.product_search_dialog() {
+            overlays::draw_scrim(app, frame);
         }
         let rect = app.layout.picker;
         draw_moving_card(app, frame, Card::Picker, rect, draw_picker);

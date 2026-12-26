@@ -98,7 +98,9 @@ pub use workspace::tree::{
     DirEntry, DirListing, DirScan, EXPAND_DIRS, Entry, EntryKind, HiddenEntries, Workspace,
     copy_entry, create_at, list_dir, move_at, natural_cmp, rename_at, segment_name,
 };
-pub use workspace::visibility::is_supported_file;
+pub use workspace::visibility::{
+    FileFormatCategory, VisibilityRules, classify_file, is_supported_file, normalize_ext,
+};
 pub use workspace::watch::{Changes, Watcher};
 
 use std::borrow::Cow;

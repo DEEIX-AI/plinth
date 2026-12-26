@@ -2,6 +2,52 @@
 
 use super::*;
 
+/// 绘制同名双链笔记候选列表：标题与相对目录两行展示。
+pub(super) fn draw_wiki_link_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let p = &app.palette;
+    let list = parts.list;
+    let Some((notes, _)) = app.overlays.picker.wiki_links() else {
+        return;
+    };
+    if app.overlays.picker.hits.is_empty() {
+        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
+        ui_text(
+            frame,
+            app,
+            list.x + PICKER_TEXT_X,
+            row,
+            t!("workspace-notebook-search-empty"),
+            p.text_dim,
+            list,
+        );
+        return;
+    }
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+        let Some(choice) = app
+            .overlays
+            .picker
+            .hits
+            .get(i)
+            .and_then(|&idx| notes.get(idx))
+        else {
+            continue;
+        };
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+        let at = (row.x + PICKER_ICON_X + 2.0, center(row).1);
+        draw_file_icon(frame, app, at, &choice.title, clip);
+        let x = row.x + PICKER_TEXT_X;
+        let width = (row.right() - 14.0 - x).max(0.0);
+        let (top, bottom) = crate::view::workspace::location_lines(row);
+        let title = ellipsize(frame, &choice.title, app.fonts.ui, width);
+        ui_text(frame, app, x, top, &title, p.text, clip);
+        let folder = ellipsize(frame, &choice.folder, app.fonts.ui_small, width);
+        ui_text_small(frame, app, x, bottom, &folder, p.text_muted, clip);
+    }
+}
+
 /// 绘制语言列表：当前文档的语言前面打勾，名字中命中查询的字标出，右侧淡色写出扩展名。
 pub(super) fn draw_language_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     use crate::app::LanguageRow;
@@ -394,6 +440,74 @@ pub(super) fn draw_quick_open_rows(app: &mut App, frame: &mut Frame<'_>, parts: 
     }
 }
 
+/// 搜索弹窗双行结果行的内紧外松排版：标题 18px + 2.5px 间距 + 副标题 15px，居中于 48px 行高内。
+pub(super) fn dialog_row_lines(row: Rect) -> (Rect, Rect) {
+    let title_h = 18.0;
+    let gap = 2.5;
+    let sub_h = 15.0;
+    let top_y = (row.y + (row.h - (title_h + gap + sub_h)) * 0.5).round();
+    (
+        Rect::new(row.x, top_y, row.w, title_h),
+        Rect::new(row.x, top_y + title_h + gap, row.w, sub_h),
+    )
+}
+
+/// 带有指定字重与颜色的文本样式，供加权高亮标签绘制复用。
+pub(super) struct WeightedTextStyle {
+    pub(super) size: f32,
+    pub(super) weight: u16,
+    pub(super) color: Color,
+}
+
+pub(super) fn marked_label_weighted(
+    frame: &mut Frame<'_>,
+    app: &App,
+    style: WeightedTextStyle,
+    (x, row): (f32, Rect),
+    marked: MarkedText<'_>,
+    clip: Rect,
+) {
+    let MarkedText { text, marked } = marked;
+    let accent = app.palette.accent;
+    let baseline = ui_baseline(app, row, style.size);
+    let faux = Faux {
+        bold: false,
+        italic: false,
+        weight: Some(style.weight),
+    };
+    let (mut cur_x, mut start, mut on) = (x, 0, false);
+    for (i, (at, _)) in text.char_indices().enumerate() {
+        let hit = marked.binary_search(&i).is_ok();
+        if hit != on {
+            if at > start {
+                let c = if on { accent } else { style.color };
+                cur_x = frame.text_faux(
+                    FontKind::Ui,
+                    faux,
+                    style.size,
+                    cur_x,
+                    baseline,
+                    &text[start..at],
+                    c,
+                    clip,
+                );
+            }
+            (start, on) = (at, hit);
+        }
+    }
+    let c = if on { accent } else { style.color };
+    frame.text_faux(
+        FontKind::Ui,
+        faux,
+        style.size,
+        cur_x,
+        baseline,
+        &text[start..],
+        c,
+        clip,
+    );
+}
+
 /// 两种快速打开面板共用同一套标题、路径和命中标记。索引中的字符位置以相对路径为准。
 pub(super) fn draw_indexed_file_label(
     app: &App,
@@ -404,7 +518,11 @@ pub(super) fn draw_indexed_file_label(
     title: &str,
     clip: Rect,
 ) {
-    let (top, bottom) = crate::view::workspace::location_lines(label);
+    let (top, bottom) = dialog_row_lines(label);
+    let title_size = app.fonts.ui + 0.5;
+    let sub_size = (app.fonts.ui_small - 0.5).max(10.5);
+    let folder_size = (app.fonts.ui - 2.0).max(10.5);
+    let sub_color = app.palette.text_muted.alpha(0.78);
     let matched = app.picker_matched(row_index);
     let dir = relative
         .rsplit_once('/')
@@ -419,24 +537,34 @@ pub(super) fn draw_indexed_file_label(
     if snippet.is_some()
         && let Some(folder) = dir.rsplit('/').next().filter(|s| !s.is_empty())
     {
-        let w = frame.measure(FontKind::Ui, app.fonts.ui_small, folder);
-        if w + 20.0 + frame.measure(FontKind::Ui, app.fonts.ui, title) < room {
-            ui_text_small(
+        let w = frame.measure(FontKind::Ui, folder_size, folder);
+        let title_w = frame.measure_faux(
+            FontKind::Ui,
+            Faux {
+                bold: false,
+                italic: false,
+                weight: Some(500),
+            },
+            title_size,
+            title,
+        );
+        if w + 20.0 + title_w < room {
+            super::super::label(
                 frame,
                 app,
-                label.right() - w,
-                top,
+                folder_size,
+                (label.right() - w, top),
                 folder,
-                app.palette.text_muted,
+                app.palette.text_muted.alpha(0.70),
                 clip,
             );
             room -= w + 20.0;
         }
     }
     let shown = if snippet.is_some() {
-        truncate_end(frame, title, app.fonts.ui, room)
+        truncate_end(frame, title, title_size, room)
     } else {
-        ellipsize(frame, title, app.fonts.ui, room)
+        ellipsize(frame, title, title_size, room)
     };
     let visible = if snippet.is_none() && shown != title {
         0
@@ -458,21 +586,24 @@ pub(super) fn draw_indexed_file_label(
                 .filter(|&i| i < visible),
         );
     }
-    marked_label(
+    marked_label_weighted(
         frame,
         app,
-        app.fonts.ui,
+        WeightedTextStyle {
+            size: title_size,
+            weight: 500,
+            color: app.palette.text,
+        },
         (label.x, top),
         MarkedText {
             text: &shown,
             marked: &marks,
         },
-        app.palette.text,
         clip,
     );
 
     if let Some(snippet) = snippet {
-        let shown = truncate_end(frame, &snippet.text, app.fonts.ui_small, label.w);
+        let shown = truncate_end(frame, &snippet.text, sub_size, label.w);
         let visible = shown
             .chars()
             .count()
@@ -481,13 +612,13 @@ pub(super) fn draw_indexed_file_label(
         marked_label(
             frame,
             app,
-            app.fonts.ui_small,
+            sub_size,
             (label.x, bottom),
             MarkedText {
                 text: &shown,
                 marked: &snippet.marks[..count],
             },
-            app.palette.text_muted,
+            sub_color,
             clip,
         );
         return;
@@ -513,7 +644,7 @@ pub(super) fn draw_indexed_file_label(
             }
         }
     }
-    let shown = ellipsize(frame, &path, app.fonts.ui_small, label.w);
+    let shown = ellipsize(frame, &path, sub_size, label.w);
     if shown != path {
         let visible = shown.chars().count().saturating_sub(1);
         marks.retain(|&i| i < visible);
@@ -521,13 +652,13 @@ pub(super) fn draw_indexed_file_label(
     marked_label(
         frame,
         app,
-        app.fonts.ui_small,
+        sub_size,
         (label.x, bottom),
         MarkedText {
             text: &shown,
             marked: &marks,
         },
-        app.palette.text_muted,
+        sub_color,
         clip,
     );
 }
@@ -543,7 +674,11 @@ pub(super) fn draw_quick_target(
 ) {
     let picker = &app.overlays.picker;
     let p = &app.palette;
-    let at = (row.x + PICKER_ICON_X + 2.0, center(row).1);
+    let (top, bottom) = dialog_row_lines(row);
+    let at = (row.x + PICKER_ICON_X + 2.0, top.y + top.h * 0.5 + 0.5);
+    let title_size = app.fonts.ui + 0.5;
+    let sub_size = (app.fonts.ui_small - 0.5).max(10.5);
+    let sub_color = p.text_muted.alpha(0.78);
     let mut right = row.right() - 16.;
     let (title, detail) = match hit {
         QuickHit::Location(i) => {
@@ -617,21 +752,23 @@ pub(super) fn draw_quick_target(
     };
     let x = row.x + PICKER_TEXT_X;
     let width = (right - x).max(0.);
-    let (top, bottom) = crate::view::workspace::location_lines(row);
-    let title = ellipsize(frame, &title, app.fonts.ui, width);
+    let title = ellipsize(frame, &title, title_size, width);
     let positions = app.picker_matched(row_index);
-    marked_label(
+    marked_label_weighted(
         frame,
         app,
-        app.fonts.ui,
+        WeightedTextStyle {
+            size: title_size,
+            weight: 500,
+            color: p.text,
+        },
         (x, top),
         MarkedText {
             text: &title,
             marked: positions,
         },
-        p.text,
         clip,
     );
-    let detail = ellipsize(frame, &detail, app.fonts.ui_small, width);
-    ui_text_small(frame, app, x, bottom, &detail, p.text_muted, clip);
+    let detail = ellipsize(frame, &detail, sub_size, width);
+    super::super::label(frame, app, sub_size, (x, bottom), &detail, sub_color, clip);
 }

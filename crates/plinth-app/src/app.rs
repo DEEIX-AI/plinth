@@ -243,8 +243,6 @@ pub enum BackgroundJob {
     QuickBodySearched,
     /// Quick-open passage location finished.
     QuickPassageLocated,
-    /// Notebook structured query finished.
-    NotebookQueryDone,
     /// Note link index updated in the background.
     NoteLinksScanned,
     /// Bases workspace note index scan finished.
@@ -754,7 +752,6 @@ impl App {
             BackgroundJob::NotebookSearchScanned => self.poll_notebook_search(),
             BackgroundJob::QuickBodySearched => self.poll_quick_body(),
             BackgroundJob::QuickPassageLocated => self.poll_passage_jump(),
-            BackgroundJob::NotebookQueryDone => self.poll_notebook_query(),
             BackgroundJob::NoteLinksScanned => self.poll_note_links(),
             BackgroundJob::BaseScanned => self.poll_base_scans(),
             BackgroundJob::BaseCoverDecoded => self.poll_base_covers(),

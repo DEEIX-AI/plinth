@@ -150,8 +150,9 @@ pub struct Workspace {
     segment: Option<PathBuf>,
     /// 是否把连续的单子目录合并显示为一行。
     compact: bool,
-    hidden_entries: HiddenEntries,
-    supported_only: bool,
+    visibility: super::visibility::VisibilityRules,
+    #[cfg(not(target_arch = "wasm32"))]
+    gitignore_matchers: std::cell::RefCell<Option<Vec<(PathBuf, ignore::IncrementalIgnore)>>>,
     excludes: Excludes,
     reverse_name_order: bool,
     sort_by_modified: bool,
@@ -324,8 +325,9 @@ impl Workspace {
             anchor: None,
             segment: None,
             compact: true,
-            hidden_entries: HiddenEntries::DotFiles,
-            supported_only: false,
+            visibility: super::visibility::VisibilityRules::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            gitignore_matchers: std::cell::RefCell::new(None),
             excludes: Excludes::default(),
             reverse_name_order: false,
             sort_by_modified: false,
@@ -344,9 +346,28 @@ impl Workspace {
 
     /// 使用已缓存的目录内容切换隐藏项，不重新扫描工作区。
     pub fn set_hidden_entries(&mut self, mode: HiddenEntries) {
-        if self.hidden_entries != mode {
-            self.hidden_entries = mode;
+        if self.visibility.hidden_entries != mode {
+            self.visibility.hidden_entries = mode;
             self.rebuild();
+        }
+    }
+
+    /// 一次性更新文件树的可见性规则（隐藏项、`.gitignore` 联动、格式类别、白名单与自定义扩展名）。
+    pub fn set_visibility_rules(&mut self, rules: super::visibility::VisibilityRules) {
+        let rules = rules.normalize();
+        if self.visibility != rules {
+            if self.visibility.respect_gitignore != rules.respect_gitignore {
+                self.invalidate_gitignore();
+            }
+            self.visibility = rules;
+            self.rebuild();
+        }
+    }
+
+    pub(super) fn invalidate_gitignore(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            *self.gitignore_matchers.borrow_mut() = None;
         }
     }
 
@@ -359,8 +380,8 @@ impl Workspace {
 
     /// 仅在文件树显示受支持（可编辑或可预览）的文件；变化时重建可见行。
     pub fn set_supported_only(&mut self, supported_only: bool) {
-        if self.supported_only != supported_only {
-            self.supported_only = supported_only;
+        if self.visibility.supported_only != supported_only {
+            self.visibility.supported_only = supported_only;
             self.rebuild();
         }
     }
@@ -584,7 +605,8 @@ impl Workspace {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let listed = path.parent().is_some_and(|parent| {
-                self.hidden_entries
+                self.visibility
+                    .hidden_entries
                     .tree_walker(parent)
                     .max_depth(Some(1))
                     .build()
@@ -620,7 +642,7 @@ impl Workspace {
                 self.expanded.extend(found);
                 return limited;
             }
-            let mut walk = self.hidden_entries.tree_walker(dir);
+            let mut walk = self.visibility.hidden_entries.tree_walker(dir);
             walk.sort_by_file_name(|a, b| a.cmp(b));
             for item in walk.build().filter_map(Result::ok) {
                 if *entries_left == 0 {
@@ -657,7 +679,7 @@ impl Workspace {
                     let Some(name) = item.name.to_str() else {
                         continue;
                     };
-                    if self.hidden_entries.hides(name) {
+                    if self.visibility.hidden_entries.hides(name) {
                         continue;
                     }
                     if item.kind.is_dir() {
@@ -705,7 +727,8 @@ impl Workspace {
             return;
         };
         if relative.components().any(|part| {
-            self.hidden_entries
+            self.visibility
+                .hidden_entries
                 .hides(&part.as_os_str().to_string_lossy())
         }) {
             return;
@@ -738,6 +761,7 @@ impl Workspace {
     ///
     /// 就在调用的线程上读；界面线程上用 [`Workspace::scan`] 把读交给后台。
     pub fn refresh(&mut self) {
+        self.invalidate_gitignore();
         let listing = self.scan(None).run();
         self.apply_scan(listing);
     }
@@ -746,8 +770,21 @@ impl Workspace {
     ///
     /// 只重新读取已缓存且受影响的目录，见 [`Workspace::scan`]、[`Workspace::apply_scan`]。
     pub fn refresh_paths(&mut self, paths: &[PathBuf]) -> bool {
+        let ignore_changed = paths.iter().any(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| matches!(n, ".gitignore" | ".ignore" | "exclude"))
+        });
+        if ignore_changed {
+            self.invalidate_gitignore();
+        }
         let listing = self.scan(Some(paths)).run();
-        self.apply_scan(listing)
+        let changed = self.apply_scan(listing);
+        if ignore_changed && self.visibility.respect_gitignore {
+            self.rebuild();
+            return true;
+        }
+        changed
     }
 
     /// 工作区根目录或附加文件夹下是否还有展开的目录。
@@ -1069,14 +1106,43 @@ impl Workspace {
         self.reveal(to);
     }
 
+    fn is_gitignored(&self, folder: &Path, relative: &Path, is_dir: bool) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if !self.visibility.respect_gitignore || plinth_backend::is_remote(folder) {
+                return false;
+            }
+            let mut slot = self.gitignore_matchers.borrow_mut();
+            let matchers = slot.get_or_insert_with(|| {
+                std::iter::once(&self.root)
+                    .chain(self.extra.iter())
+                    .filter(|dir| !plinth_backend::is_remote(dir))
+                    .filter_map(|dir| {
+                        let matcher = walker(dir).build_matchers().into_iter().next()?;
+                        Some((dir.clone(), matcher))
+                    })
+                    .collect()
+            });
+            matchers
+                .iter_mut()
+                .find(|(dir, _)| dir == folder)
+                .is_some_and(|(_, matcher)| matcher.matched(relative, is_dir).is_ignore())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (folder, relative, is_dir);
+            false
+        }
+    }
+
     fn entry_visible(&self, entry: &DirEntry) -> bool {
         super::visibility::visible_entry(
             entry,
-            self.hidden_entries,
-            self.supported_only,
+            &self.visibility,
             &self.excludes,
             &self.root,
             &self.extra,
+            |folder, relative, is_dir| self.is_gitignored(folder, relative, is_dir),
         )
     }
 
@@ -1099,6 +1165,29 @@ impl Workspace {
             // Only apply root directory manual ordering when extra folders aren't wrapping root.
             self.extra.is_empty().then_some(self.root.as_path())
         });
+        let visibility = &self.visibility;
+        let excludes = &self.excludes;
+        let root = &self.root;
+        let extra = &self.extra;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut gitignore_slot = self.gitignore_matchers.borrow_mut();
+        #[cfg(not(target_arch = "wasm32"))]
+        let gitignore_matchers = if visibility.respect_gitignore {
+            Some(gitignore_slot.get_or_insert_with(|| {
+                std::iter::once(root)
+                    .chain(extra.iter())
+                    .filter(|dir| !plinth_backend::is_remote(dir))
+                    .filter_map(|dir| {
+                        let matcher = walker(dir).build_matchers().into_iter().next()?;
+                        Some((dir.clone(), matcher))
+                    })
+                    .collect()
+            }))
+        } else {
+            None
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let gitignore_cell = std::cell::RefCell::new(gitignore_matchers);
         flatten(
             &mut self.children,
             &mut self.missing,
@@ -1114,11 +1203,29 @@ impl Workspace {
                 visible: &|entry| {
                     super::visibility::visible_entry(
                         entry,
-                        self.hidden_entries,
-                        self.supported_only,
-                        &self.excludes,
-                        &self.root,
-                        &self.extra,
+                        visibility,
+                        excludes,
+                        root,
+                        extra,
+                        |folder, relative, is_dir| {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                let mut slot = gitignore_cell.borrow_mut();
+                                slot.as_deref_mut().is_some_and(|matchers| {
+                                    matchers
+                                        .iter_mut()
+                                        .find(|(dir, _)| dir == folder)
+                                        .is_some_and(|(_, matcher)| {
+                                            matcher.matched(relative, is_dir).is_ignore()
+                                        })
+                                })
+                            }
+                            #[cfg(target_arch = "wasm32")]
+                            {
+                                let _ = (folder, relative, is_dir);
+                                false
+                            }
+                        },
                     )
                 },
             },

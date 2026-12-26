@@ -381,7 +381,7 @@ impl App {
     }
 
     /// `path` 是否存在。
-    pub(in crate::app) fn may_exist(&self, path: &Path) -> bool {
+    pub(crate) fn may_exist(&self, path: &Path) -> bool {
         plinth_backend::fs::exists(path)
     }
 

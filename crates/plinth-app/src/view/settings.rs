@@ -1155,6 +1155,11 @@ fn draw_field(
             (!app.config.files_exclude.is_empty()).then(|| app.config.files_exclude.join(", ")),
             t!("settings-files-exclude-placeholder"),
         ),
+        Setting::FilesCustomFormats => (
+            (!app.config.files_custom_formats.is_empty())
+                .then(|| app.config.files_custom_formats.join(", ")),
+            t!("settings-files-custom-formats-placeholder"),
+        ),
         Setting::TemplatesFolder => (
             app.config.templates_folder.clone(),
             t!("settings-templates-folder-placeholder"),

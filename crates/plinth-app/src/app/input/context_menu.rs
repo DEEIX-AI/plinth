@@ -130,6 +130,8 @@ pub enum MenuCommand {
     /// 按创建时间降序排列文件树。
     TreeCreatedOrder,
     NotebookShowHidden,
+    NotebookRespectGitignore,
+    NotebookHideCodeAndConfig,
     SwitchNotebookWorkspace(usize),
     /// 从窗口中移除附加的目录，不改动磁盘上的内容。
     RemoveFolder,
@@ -633,6 +635,8 @@ impl MenuCommand {
             }
             MenuCommand::TreeMergeNotes => t!("menu-tree-merge-notes"),
             MenuCommand::NotebookShowHidden => t!("workspace-tree-show-hidden"),
+            MenuCommand::NotebookRespectGitignore => t!("workspace-tree-respect-gitignore"),
+            MenuCommand::NotebookHideCodeAndConfig => t!("workspace-tree-hide-code-config"),
             MenuCommand::SwitchNotebookWorkspace(_) => "",
             MenuCommand::RemoveFolder => t!("menu-remove-folder"),
             MenuCommand::RenameGroup => t!("menu-rename-group"),

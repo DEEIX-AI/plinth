@@ -63,8 +63,16 @@ impl App {
             old.preview_on_click != new.preview_on_click && new.preview_on_click == Some(false);
         let compact = old.compact_folders != new.compact_folders;
         let hidden_changed = old.files_show_hidden != new.files_show_hidden;
-        let file_excludes =
-            old.files_exclude != new.files_exclude || old.files_visibility != new.files_visibility;
+        let file_excludes = old.files_exclude != new.files_exclude
+            || old.files_visibility != new.files_visibility
+            || old.files_show_hidden != new.files_show_hidden
+            || old.files_respect_gitignore != new.files_respect_gitignore
+            || old.files_filter_mode != new.files_filter_mode
+            || old.files_show_notes != new.files_show_notes
+            || old.files_show_attachments != new.files_show_attachments
+            || old.files_show_config != new.files_show_config
+            || old.files_show_code != new.files_show_code
+            || old.files_custom_formats != new.files_custom_formats;
         let sort_order_changed = old.file_tree_sort_order != new.file_tree_sort_order;
         let word_unit_changed = old.ui_word_count_unit != new.ui_word_count_unit;
         let spell_changed = old.markdown_spell_check != new.markdown_spell_check

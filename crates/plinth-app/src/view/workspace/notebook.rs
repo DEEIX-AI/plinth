@@ -577,7 +577,7 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
 
     for (rows, title) in [
         (&nav.open_tabs, t!("workspace-notebook-open-tabs")),
-        (&nav.recent, t!("workspace-notebook-recent-folders")),
+        (&nav.recent, t!("workspace-notebook-recent-workspaces")),
     ] {
         if let Some((first, _)) = rows.first() {
             let h = crate::app::workspace::notebook::SECTION_H;
@@ -622,20 +622,15 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
         let parent = doc.path.as_deref().and_then(std::path::Path::parent);
         draw_location_label(app, frame, label, &name, parent, row);
     }
-    for &(row, i) in &nav.recent {
-        let Some(path) = app.state.recent.get(i) else {
+    let recent_items = app.recent_workspace_items(true, usize::MAX);
+    for &(row, state_index) in &nav.recent {
+        let Some(item) = recent_items
+            .iter()
+            .find(|item| item.state_index == state_index)
+        else {
             continue;
         };
-        draw_button(
-            frame,
-            p,
-            row,
-            clip,
-            ButtonState::hover(app.shell_hovered(row, clip)),
-        );
-        let name = app.workspace_name(path);
-        draw_folder_icon(frame, app, (row.x + 9.0, center(row).1), &name, row);
-        let name = ellipsize(frame, &name, app.fonts.ui, (row.w - 40.0).max(0.0));
-        ui_text(frame, app, row.x + 32.0, row, &name, p.text, row);
+        let hovered = app.shell_hovered(row, clip);
+        super::draw_recent_workspace_row(app, frame, row, item, hovered, clip);
     }
 }

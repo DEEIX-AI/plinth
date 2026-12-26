@@ -50,9 +50,9 @@ impl SearchButton {
 /// 产品化居中搜索弹框（Notion 风格 `⌘P`）顶部搜索框、筛选胶囊行、结果行与底栏尺寸。
 pub const SEARCH_DIALOG_BAR_H: f32 = 50.0;
 pub const SEARCH_DIALOG_FILTERS_H: f32 = 38.0;
-pub const SEARCH_DIALOG_FOOTER_H: f32 = 32.0;
+pub const SEARCH_DIALOG_FOOTER_H: f32 = 34.0;
 pub const SEARCH_DIALOG_ROW_H: f32 = 36.0;
-pub(crate) const SEARCH_LOCATION_ROW_H: f32 = 44.0;
+pub(crate) const SEARCH_LOCATION_ROW_H: f32 = 48.0;
 pub const SEARCH_DIALOG_PAD: f32 = 6.0;
 pub const FOLDER_POPOVER_HEADER_H: f32 = 34.0;
 pub const FOLDER_POPOVER_ROW_H: f32 = 28.0;
@@ -61,6 +61,14 @@ pub const FOLDER_POPOVER_ROW_H: f32 = 28.0;
 pub const MENU_PICKER_BAR: f32 = 34.0;
 /// 分支、位置选择器列表下方的留白（逻辑像素）：和搜索框下面留的一样。
 pub const MENU_PICKER_PAD: f32 = 4.0;
+
+/// 产品化居中搜索弹窗的布局模式开关。
+#[derive(Debug, Clone, Copy)]
+pub struct SearchDialogLayout {
+    pub show_filters: bool,
+    pub recent: Option<usize>,
+    pub double_line_rows: bool,
+}
 
 /// 快速打开面板（⌘P）的几何：上方是输入框所在的一行，下方是结果列表。
 ///
@@ -116,34 +124,47 @@ impl PickerParts {
     }
 
     /// 最近项目使用双行排版，按完整行数收短面板。没有项目时保留一行空状态。
-    pub fn recent_height(available: f32, count: usize) -> f32 {
+    pub fn recent_height(available: f32, count: usize, headers: usize) -> f32 {
         let footer = if count == 0 {
             0.0
         } else {
             SEARCH_DIALOG_FOOTER_H
         };
         let chrome = SEARCH_DIALOG_BAR_H + footer + 2.0 * SEARCH_DIALOG_PAD;
-        let capacity = ((available - chrome) / SEARCH_LOCATION_ROW_H)
+        let header_h = headers as f32 * Self::HEADER_H;
+        let capacity = ((available - chrome - header_h) / SEARCH_LOCATION_ROW_H)
             .floor()
             .max(1.0) as usize;
-        (chrome + count.clamp(1, capacity) as f32 * SEARCH_LOCATION_ROW_H).min(available)
+        (chrome + header_h + count.clamp(1, capacity) as f32 * SEARCH_LOCATION_ROW_H).min(available)
     }
 
-    /// 搜索框、可选筛选栏、列表和底栏共用同一份布局。
-    pub fn search_dialog(card: Rect, show_filters: bool, recent: Option<usize>) -> PickerParts {
-        let bar_h = SEARCH_DIALOG_BAR_H.min(card.h);
+    /// 计算主搜索弹窗的理想高度，使列表高度恰好为「分组标题高度 + 整数个双行结果行高度」，
+    /// 避免首屏未滚动时最后一行副标题被底栏水平裁切。
+    pub fn dialog_height(available: f32, show_filters: bool, initial_headers: usize) -> f32 {
         let filters_h = if show_filters {
-            let h = if card.w < 460.0 {
-                72.0
-            } else {
-                SEARCH_DIALOG_FILTERS_H
-            };
-            h.min((card.h - bar_h).max(0.0))
+            SEARCH_DIALOG_FILTERS_H
+        } else {
+            0.0
+        };
+        let chrome =
+            SEARCH_DIALOG_BAR_H + filters_h + SEARCH_DIALOG_FOOTER_H + 2.0 * SEARCH_DIALOG_PAD;
+        let header_h = initial_headers as f32 * Self::HEADER_H;
+        let rows = ((available - chrome - header_h) / SEARCH_LOCATION_ROW_H)
+            .floor()
+            .max(1.0);
+        (chrome + header_h + rows * SEARCH_LOCATION_ROW_H).min(available)
+    }
+
+    /// 搜索框、可选筛选栏、列表和底栏共用同一份布局，可独立指定是否采用双行结果行高。
+    pub fn search_dialog(card: Rect, layout: SearchDialogLayout) -> PickerParts {
+        let bar_h = SEARCH_DIALOG_BAR_H.min(card.h);
+        let filters_h = if layout.show_filters {
+            SEARCH_DIALOG_FILTERS_H.min((card.h - bar_h).max(0.0))
         } else {
             0.0
         };
         let top = bar_h + filters_h;
-        let footer_h = if recent == Some(0) {
+        let footer_h = if layout.recent == Some(0) {
             0.0
         } else {
             SEARCH_DIALOG_FOOTER_H.min((card.h - top).max(0.0))
@@ -157,7 +178,7 @@ impl PickerParts {
             bar: Rect::new(card.x, card.y, card.w, bar_h),
             actions: Rect::new(card.x, card.y + bar_h, card.w, filters_h),
             list: Rect::new(card.x, list_y, card.w, list_h),
-            row_height: if show_filters || recent.is_some() {
+            row_height: if layout.double_line_rows {
                 SEARCH_LOCATION_ROW_H
             } else {
                 SEARCH_DIALOG_ROW_H
@@ -173,8 +194,8 @@ impl PickerParts {
         }
         // Leave space for the filename and a readable excerpt. On compact
         // cards the preview stays below the rows instead.
-        if self.list.w >= 704.0 && self.list.h >= 84.0 {
-            let left = (self.list.w * 0.52).round();
+        if self.list.w >= 660.0 && self.list.h >= 120.0 {
+            let left = (self.list.w * 0.53).round();
             return Some(Rect::new(
                 self.list.x + left,
                 self.list.y,
@@ -205,7 +226,7 @@ impl PickerParts {
         }
     }
 
-    pub(crate) const HEADER_H: f32 = 25.0;
+    pub(crate) const HEADER_H: f32 = 28.0;
 
     /// Vertical extent of the first n selectable rows, including their headers.
     pub(crate) fn extent(&self, n: usize) -> f32 {

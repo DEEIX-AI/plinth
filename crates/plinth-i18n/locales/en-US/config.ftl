@@ -26,6 +26,7 @@ config-front-matter-export-invalid = { $name } must be "keep" or "strip"; ignore
 config-sync-conflict-policy-invalid = { $name } must be "auto-merge" or "always-ask"; ignored
 config-eol-invalid = { $name } must be "lf" or "crlf"; ignored
 config-files-visibility-invalid = { $name } must be "all", "supported", or "custom"; ignored
+config-files-filter-mode-invalid = { $name } must be "blacklist" or "whitelist"; ignored
 config-language-invalid = { $name } must be auto, zh-CN, or en-US; ignored
 config-not-integer = { $name } should be an integer (currently { $value }); ignored
 config-not-string = { $name } should be a string; ignored

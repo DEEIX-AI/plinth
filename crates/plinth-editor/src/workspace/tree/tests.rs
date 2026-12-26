@@ -339,3 +339,104 @@ fn a_symlink_cycle_does_not_expand_forever() {
     ws.toggle(0);
     assert_eq!(labels(&ws), [("a".to_owned(), 0), ("again".to_owned(), 1)]);
 }
+
+#[test]
+fn visibility_rules_filter_categories_whitelist_custom_and_gitignore() {
+    use crate::workspace::visibility::{FileFormatCategory, VisibilityRules, classify_file};
+
+    assert_eq!(
+        classify_file(Path::new("note.md")),
+        FileFormatCategory::Notes
+    );
+    assert_eq!(
+        classify_file(Path::new("config.json")),
+        FileFormatCategory::Config
+    );
+    assert_eq!(
+        classify_file(Path::new("photo.png")),
+        FileFormatCategory::Attachments
+    );
+    assert_eq!(
+        classify_file(Path::new("main.rs")),
+        FileFormatCategory::Code
+    );
+    assert_eq!(
+        classify_file(Path::new("diagram.excalidraw")),
+        FileFormatCategory::Other
+    );
+
+    let root = crate::test_util::scratch("ws-visibility-rules");
+    fs::create_dir_all(root.join(".obsidian")).unwrap();
+    fs::create_dir_all(root.join("ignored_dir")).unwrap();
+    fs::write(root.join(".gitignore"), "ignored_dir/\n*.bak\n").unwrap();
+    fs::write(root.join(".obsidian/workspace.json"), "{}").unwrap();
+    fs::write(root.join("ignored_dir/secret.md"), "hi").unwrap();
+    fs::write(root.join("draft.bak"), "old").unwrap();
+    fs::write(root.join("note.md"), "# Note").unwrap();
+    fs::write(root.join("main.rs"), "fn main() {}").unwrap();
+    fs::write(root.join("config.json"), "{}").unwrap();
+    fs::write(root.join("board.excalidraw"), "{}").unwrap();
+
+    let mut ws = Workspace::open(&root).unwrap();
+    let row_names =
+        |ws: &Workspace| -> Vec<String> { ws.rows().iter().map(|r| r.name.clone()).collect() };
+
+    // 默认不启用 gitignore 联动，仍可见 ignored_dir 与 draft.bak。
+    assert!(row_names(&ws).iter().any(|n| n == "ignored_dir"));
+    assert!(row_names(&ws).iter().any(|n| n == "draft.bak"));
+
+    // 开启 respect_gitignore + 隐藏代码/配置 + 隐藏自定义扩展名。
+    let mut rules = VisibilityRules {
+        hidden_entries: HiddenEntries::Hide,
+        respect_gitignore: true,
+        show_code: false,
+        show_config: false,
+        custom_extensions: vec![".EXCALIDRAW".into()],
+        ..Default::default()
+    };
+    ws.set_visibility_rules(rules.clone());
+    assert_eq!(row_names(&ws), vec!["note.md"]);
+
+    // 切换为白名单模式：仅显示笔记 + 自定义 excalidraw。
+    rules.whitelist_mode = true;
+    rules.show_attachments = false;
+    ws.set_visibility_rules(rules);
+    let shown = row_names(&ws);
+    assert!(shown.contains(&"note.md".to_owned()));
+    assert!(shown.contains(&"board.excalidraw".to_owned()));
+    assert!(!shown.contains(&"main.rs".to_owned()));
+    assert!(!shown.contains(&"config.json".to_owned()));
+
+    // FileIndex 同步过滤点目录和格式类别。
+    let mut index = crate::FileIndex::collect_now(&root);
+    let mut bl_rules = VisibilityRules {
+        hidden_entries: HiddenEntries::Hide,
+        show_code: false,
+        show_config: false,
+        ..Default::default()
+    };
+    index.set_visibility_rules(bl_rules.clone());
+    let listed: Vec<_> = index
+        .search("")
+        .into_iter()
+        .filter_map(|i| index.file(i).map(|f| f.path.to_owned()))
+        .collect();
+    assert!(listed.contains(&"note.md".to_owned()));
+    assert!(!listed.iter().any(|p| p.starts_with(".obsidian")));
+    assert!(!listed.contains(&"main.rs".to_owned()));
+    assert!(!listed.contains(&"config.json".to_owned()));
+
+    bl_rules.hidden_entries = HiddenEntries::DotFiles;
+    bl_rules.show_code = true;
+    bl_rules.show_config = true;
+    index.set_visibility_rules(bl_rules);
+    let restored: Vec<_> = index
+        .search("")
+        .into_iter()
+        .filter_map(|i| index.file(i).map(|f| f.path.to_owned()))
+        .collect();
+    assert!(restored.contains(&"main.rs".to_owned()));
+    assert!(restored.contains(&"config.json".to_owned()));
+
+    let _ = fs::remove_dir_all(&root);
+}

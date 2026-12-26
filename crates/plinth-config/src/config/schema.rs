@@ -182,6 +182,43 @@ impl Config {
         string_field!("templateTimeFormat", template_time_format),
         bool_field!("rememberRecent", remember_recent_files),
         bool_field!("showHidden", files_show_hidden),
+        bool_field!("respectGitignore", files_respect_gitignore),
+        enum_field!("filterMode", files_filter_mode, FileFilterMode, |name| t!(
+            "config-files-filter-mode-invalid",
+            name = name
+        )),
+        bool_field!("showNotes", files_show_notes),
+        bool_field!("showAttachments", files_show_attachments),
+        bool_field!("showConfig", files_show_config),
+        bool_field!("showCode", files_show_code),
+        Field {
+            key: "customFormats",
+            read: |config, value, name, problems| {
+                let Some(items) = value.as_array() else {
+                    problems.push(t!("config-not-array", name = name));
+                    return;
+                };
+                for item in items {
+                    if let Some(ext) = item.as_str() {
+                        config.files_custom_formats.push(ext.to_owned());
+                    } else {
+                        problems.push(t!("config-item-not-string", name = name));
+                    }
+                }
+            },
+            write: |config| {
+                (!config.files_custom_formats.is_empty()).then(|| {
+                    Json::Array(
+                        config
+                            .files_custom_formats
+                            .iter()
+                            .cloned()
+                            .map(Json::String)
+                            .collect(),
+                    )
+                })
+            },
+        },
         enum_field!(
             "visibility",
             files_visibility,

@@ -4,11 +4,9 @@ use super::*;
 
 pub(super) mod doc_chrome;
 pub(super) mod flat_list;
-pub(super) mod note_search;
 mod notebook;
 pub(super) mod outline;
 pub(super) mod panel;
-mod preview_table;
 pub(super) mod sidebar;
 pub(super) mod start;
 pub(super) mod top_bar;
@@ -52,4 +50,35 @@ pub(in crate::view) fn draw_location_label(
         app.palette.text_muted,
         clip,
     );
+}
+
+/// 起始页与无工作区侧栏共用的最近工作区行绘制（文件夹图标 + 名称 + 缩写上级路径 + 悬停移除按钮）。
+pub(in crate::view) fn draw_recent_workspace_row(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    item: &crate::app::workspace::recent::RecentWorkspaceItem,
+    hovered: bool,
+    clip: Rect,
+) -> Rect {
+    let p = &app.palette;
+    if hovered {
+        frame.rect_clipped(row, p.hover_fill(), p.tab_radius, clip);
+    }
+    let at = (row.x + 12.0, center(row).1);
+    draw_folder_icon(frame, app, at, &item.name, clip);
+    let close = Rect::new(
+        row.right() - 10.0 - BUTTON_SMALL,
+        center(row).1 - BUTTON_SMALL * 0.5,
+        BUTTON_SMALL,
+        BUTTON_SMALL,
+    );
+    let text_x = row.x + 36.0;
+    let right = close.x - 6.0;
+    let label = Rect::new(text_x, row.y, (right - text_x).max(0.0), row.h);
+    draw_location_label(app, frame, label, &item.name, item.path.parent(), clip);
+    if hovered {
+        draw_cpui_close_button(app, frame, close, 6.5, clip, app.shell_ui_input_in(clip));
+    }
+    close
 }

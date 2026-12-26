@@ -126,6 +126,13 @@ impl Setting {
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::FilesVisibility => t!("settings-files-visibility"),
             Setting::ShowHiddenFiles => t!("workspace-tree-show-hidden"),
+            Setting::FilesRespectGitignore => t!("settings-files-respect-gitignore"),
+            Setting::FilesFilterMode => t!("settings-files-filter-mode"),
+            Setting::FilesShowNotes => t!("settings-files-show-notes"),
+            Setting::FilesShowAttachments => t!("settings-files-show-attachments"),
+            Setting::FilesShowConfig => t!("settings-files-show-config"),
+            Setting::FilesShowCode => t!("settings-files-show-code"),
+            Setting::FilesCustomFormats => t!("settings-files-custom-formats"),
             Setting::FilesExclude => t!("settings-files-exclude"),
             Setting::TemplatesFolder => t!("settings-templates-folder"),
             Setting::TemplateDateFormat => t!("settings-template-date-format"),
@@ -350,6 +357,13 @@ impl Setting {
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
             Setting::FilesVisibility => Some(t!("settings-files-visibility-desc")),
             Setting::ShowHiddenFiles => Some(t!("settings-files-show-hidden-desc")),
+            Setting::FilesRespectGitignore => Some(t!("settings-files-respect-gitignore-desc")),
+            Setting::FilesFilterMode => Some(t!("settings-files-filter-mode-desc")),
+            Setting::FilesShowNotes => Some(t!("settings-files-show-notes-desc")),
+            Setting::FilesShowAttachments => Some(t!("settings-files-show-attachments-desc")),
+            Setting::FilesShowConfig => Some(t!("settings-files-show-config-desc")),
+            Setting::FilesShowCode => Some(t!("settings-files-show-code-desc")),
+            Setting::FilesCustomFormats => Some(t!("settings-files-custom-formats-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
             Setting::TemplatesFolder => Some(t!("settings-templates-folder-desc")),
             Setting::TemplateDateFormat => Some(t!("settings-template-date-format-desc")),
@@ -553,6 +567,7 @@ impl Setting {
             Setting::ImageFolder
             | Setting::ImageName
             | Setting::FilesExclude
+            | Setting::FilesCustomFormats
             | Setting::TemplatesFolder
             | Setting::TemplateDateFormat
             | Setting::TemplateTimeFormat
@@ -573,6 +588,7 @@ impl Setting {
             | Setting::IconStyle
             | Setting::FileIcons
             | Setting::FilesVisibility
+            | Setting::FilesFilterMode
             | Setting::TreeMenuStyle
             | Setting::DefaultLineEnding
             | Setting::MarkdownFocus
@@ -619,6 +635,11 @@ impl Setting {
             | Setting::AppMenuButton
             | Setting::HideMarkdownExt
             | Setting::ShowHiddenFiles
+            | Setting::FilesRespectGitignore
+            | Setting::FilesShowNotes
+            | Setting::FilesShowAttachments
+            | Setting::FilesShowConfig
+            | Setting::FilesShowCode
             | Setting::MarkdownHideSyntax
             | Setting::SelectionToolbar
             | Setting::MarkdownAutoPair

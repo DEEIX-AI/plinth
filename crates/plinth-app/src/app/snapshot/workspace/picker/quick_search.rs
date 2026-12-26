@@ -15,6 +15,14 @@ fn quick_search_combines_files_settings_commands_and_workspaces_without_crossing
     app.open_path(&root.join("薄荷.md"));
     app.open_picker();
     assert!(
+        !app.overlays
+            .picker
+            .quick_hits()
+            .any(|hit| hit == QuickHit::Location(0)),
+        "current workspace default scope must not leak other workspaces"
+    );
+    app.press_picker_part(PickerPart::SelectScopeAllWorkspaces);
+    assert!(
         app.overlays
             .picker
             .quick_hits()
@@ -50,6 +58,7 @@ fn quick_search_combines_files_settings_commands_and_workspaces_without_crossing
     assert!(app.settings.keyboard);
     app.close_settings();
     app.open_picker();
+    app.press_picker_part(PickerPart::SelectScopeAllWorkspaces);
     app.overlays.picker.input.set_text("grzsk");
     app.picker_refresh();
     app.picker_accept();

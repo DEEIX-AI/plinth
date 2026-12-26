@@ -75,6 +75,7 @@ impl Workspace {
         }
         self.expanded.insert(path.clone());
         self.extra.push(path.clone());
+        self.invalidate_gitignore();
         self.rebuild();
         Ok(path)
     }
@@ -102,6 +103,7 @@ impl Workspace {
             self.expanded.insert(self.root.clone());
             self.set_alias(None);
         }
+        self.invalidate_gitignore();
         self.rebuild();
         true
     }

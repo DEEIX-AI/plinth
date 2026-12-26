@@ -125,14 +125,14 @@ impl App {
 
     fn picker_row_hover(&self, x: f32, y: f32) -> Hover {
         let picker = &self.overlays.picker;
-        if picker.folder_dropdown_open {
+        if picker.has_open_popover() {
             return Hover::None;
         }
         let parts = crate::app::workspace::picker::picker_parts(self, self.layout.picker);
         if !parts.list.contains(x, y) {
             return Hover::None;
         }
-        let scroll = if picker.notebook.is_some() || self.product_search_dialog() {
+        let scroll = if self.product_search_dialog() {
             crate::layout::drawn_scroll(picker.scroll)
         } else {
             picker.scroll
@@ -448,7 +448,7 @@ impl App {
         } else if matches!(
             self.pointer.hover,
             Hover::Overlay(OverlayHover::PickerPart(
-                crate::app::PickerPart::FolderDropdownInput
+                crate::app::PickerPart::SearchInput | crate::app::PickerPart::FolderDropdownInput
             ))
         ) {
             CursorIcon::Text

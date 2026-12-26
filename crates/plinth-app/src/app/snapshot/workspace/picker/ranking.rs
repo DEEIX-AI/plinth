@@ -50,7 +50,8 @@ fn ranked_garden_body_respects_literals_and_scope() {
         .unwrap();
     }
     let mut app = ranked_garden(&root);
-    app.overlays.picker.scope_folder = Some("in".into());
+    app.overlays.picker.search_scope =
+        crate::app::workspace::picker::SearchScope::Folder("in".into());
     app.press_picker_part(PickerPart::SearchField(SearchField::Body));
     for q in ["12:30", "C#", "@someone", "> b", ":30"] {
         assert_eq!(first_file(&mut app, q), Some("reading.md"), "{q}");

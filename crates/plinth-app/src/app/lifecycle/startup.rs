@@ -42,15 +42,31 @@ impl App {
             .default_line_ending
             .map(plinth_config::DefaultEol::to_line_ending);
         let compact = config.compact_folders != Some(false);
-        let supported_only =
-            config.files_visibility == Some(plinth_config::FileTreeVisibility::SupportedOnly);
-        let excludes: &[String] = match config.files_visibility {
-            Some(plinth_config::FileTreeVisibility::All) => &[],
+        let vis = config.files_visibility.unwrap_or_default();
+        let excludes: &[String] = match vis {
+            plinth_config::FileTreeVisibility::All => &[],
             _ => &config.files_exclude,
+        };
+        let rules = if vis == plinth_config::FileTreeVisibility::All {
+            plinth_editor::VisibilityRules::default()
+        } else {
+            plinth_editor::VisibilityRules {
+                respect_gitignore: config.files_respect_gitignore == Some(true),
+                supported_only: vis == plinth_config::FileTreeVisibility::SupportedOnly,
+                whitelist_mode: config.files_filter_mode.unwrap_or_default()
+                    == plinth_config::FileFilterMode::Whitelist,
+                show_notes: config.files_show_notes != Some(false),
+                show_attachments: config.files_show_attachments != Some(false),
+                show_config: config.files_show_config != Some(false),
+                show_code: config.files_show_code != Some(false),
+                custom_extensions: config.files_custom_formats.clone(),
+                ..Default::default()
+            }
+            .normalize()
         };
         if let Some(ws) = &mut editor.workspace {
             ws.set_compact(compact);
-            ws.set_supported_only(supported_only);
+            ws.set_visibility_rules(rules);
             ws.set_excludes(excludes);
         }
         // 启动时恢复的标签同样计入最近打开的文件，当前标签排在最前。

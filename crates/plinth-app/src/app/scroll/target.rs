@@ -80,11 +80,11 @@ impl App {
         {
             return ScrollTarget::TerminalFind(self.field_at(x, y) == Some(Focus::TerminalFind));
         }
-        if self.overlays.picker.open
-            && (self.overlays.picker.notebook.is_some() || self.product_search_dialog())
-        {
-            return if self.overlays.picker.folder_dropdown_open
-                || picker_parts(self, l.picker).list.contains(x, y)
+        if self.overlays.picker.open && self.product_search_dialog() {
+            let parts = picker_parts(self, l.picker);
+            return if self.overlays.picker.has_open_popover()
+                || parts.list.contains(x, y)
+                || parts.preview.is_some_and(|r| r.contains(x, y))
             {
                 ScrollTarget::Picker
             } else {
@@ -214,6 +214,28 @@ impl App {
                 self.scroll_folder_dropdown(dy);
             }
             ScrollTarget::Picker if self.overlays.picker.places.is_some() => self.step_places(dy),
+            ScrollTarget::Picker
+                if self.product_search_shows_preview()
+                    && self.state.quick_search_preview
+                    && !self.overlays.picker.has_open_popover() =>
+            {
+                let parts = crate::app::workspace::picker::picker_parts(self, self.picker_rect());
+                if let Some(preview) = parts.preview.filter(|r| r.contains(x, y)) {
+                    let max = self
+                        .overlays
+                        .picker
+                        .preview_cache
+                        .as_ref()
+                        .map_or(0.0, |c| {
+                            (c.total_height() - (preview.h - 90.0).max(40.0)).max(0.0)
+                        });
+                    self.overlays.picker.preview_scroll =
+                        (self.overlays.picker.preview_scroll - dy).clamp(0.0, max);
+                    self.request_redraw();
+                    return;
+                }
+                self.scroll_pane_by(target, dy);
+            }
             ScrollTarget::Picker if self.overlays.picker.input.is_multiline() => {
                 let view = &mut self.overlays.picker.input.view;
                 view.scroll = (view.scroll - dy).max(0.0);
