@@ -1037,11 +1037,9 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
     }
     // 命令需要用户输入时运行服务进程自身来提问（`git` 和它启动的 `ssh` 各认一个变量）；
     // `SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖 `DISPLAY` 和控制终端。通道随命令结束而关闭。
-    // 通道建不起来（临时目录不可写）时命令仍然运行，只是需要输入时会失败。
-    let relay = ask
-        .then(|| Relay::open(frame.id, job, output).ok())
-        .flatten();
-    if let Some(relay) = &relay {
+    // 通道不可用时仍执行命令，只有命令失败才补充诊断，避免影响不需要提问的正常输出。
+    let relay = ask.then(|| Relay::open(frame.id, job, output));
+    if let Some(Ok(relay)) = &relay {
         let this = std::env::current_exe()?;
         command
             .env("GIT_ASKPASS", &this)
@@ -1150,13 +1148,23 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
     // 命令和它启动的进程到此都已结束：此后的取消不再结束这一组进程。
     *job.tree.lock().unwrap_or_else(PoisonError::into_inner) = None;
     let status = status?;
-    match cancelled.load(Ordering::Relaxed) {
-        true => Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled")),
-        false => Ok(Writer::default()
-            .u8(u8::from(status.code().is_some()))
-            .u32(status.code().unwrap_or(0).cast_unsigned())
-            .finish()),
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
     }
+    if !status.success()
+        && let Some(Err(error)) = relay
+    {
+        let detail = format!("plinth-server: askpass unavailable: {error}\n");
+        let chunk = Writer::default()
+            .u8(kind::STDERR)
+            .bytes(detail.as_bytes())
+            .finish();
+        write_frame(output, kind::CHUNK, frame.id, &chunk)?;
+    }
+    Ok(Writer::default()
+        .u8(u8::from(status.code().is_some()))
+        .u32(status.code().unwrap_or(0).cast_unsigned())
+        .finish())
 }
 
 /// 返回运行 `program` 时实际启动的程序。

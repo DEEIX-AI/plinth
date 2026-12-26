@@ -222,7 +222,7 @@ fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
 #[cfg(unix)]
 mod imp {
     use std::io::{BufRead, BufReader, Read, Write};
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -271,9 +271,19 @@ mod imp {
         })
     }
 
+    /// 仅读取套接字自身的设备号和 inode，不能沿符号链接找到其他端点。
+    fn socket_identity(path: &Path) -> std::io::Result<(u64, u64)> {
+        let metadata = std::fs::symlink_metadata(path)?;
+        if !metadata.file_type().is_socket() {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        Ok((metadata.dev(), metadata.ino()))
+    }
+
     /// 在整个应用的套接字上等待其他 plinth 交来的目标，丢弃时停止监听并删除套接字文件。
     pub struct Listener {
         path: PathBuf,
+        identity: (u64, u64),
         stop: Arc<AtomicBool>,
     }
 
@@ -284,25 +294,34 @@ mod imp {
         /// 发送 `true`，发送成功才打开目标，发送失败说明新进程已不再等待并自行打开；不收时发送
         /// `false` 或关闭通道。
         ///
-        /// 调用方必须已持有 [`AppLock`](super::AppLock)：此时同名的套接字文件只可能由异常退出的
-        /// 进程留下，先移除再创建。无法创建时返回 `None`，其他 plinth 仍然自行打开目标。
+        /// 调用方必须已持有 [`AppLock`](super::AppLock)。仅在应用私有目录清理异常退出后遗留的
+        /// 套接字；同名的普通文件和符号链接原样保留。无法创建时其他进程仍可自行打开目标。
         pub fn bind_app(open: impl Fn(Launch, Sender<bool>) + Send + 'static) -> Option<Listener> {
-            Self::bind_at(app_socket_path()?, open)
+            let path = app_socket_path()?;
+            if socket_identity(&path).is_ok() {
+                std::fs::remove_file(&path).ok()?;
+            }
+            Self::bind_at(path, open)
+                .inspect_err(|error| eprintln!("plinth: cannot start desktop listener: {error}"))
+                .ok()
         }
 
         /// 在套接字 `path` 上等待交给整个应用的目标，`open` 的约定同 [`Listener::bind_app`]。
         ///
-        /// 无法创建套接字时返回 `None`。
+        /// 保留创建套接字、设置权限和启动线程时的系统错误。
         pub(super) fn bind_at(
             path: PathBuf,
             open: impl Fn(Launch, Sender<bool>) + Send + 'static,
-        ) -> Option<Listener> {
-            let _ = std::fs::remove_file(&path);
-            let listener = UnixListener::bind(&path).ok()?;
-            // 权限设为 0600，只允许当前用户连接。
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-            let stop = Arc::new(AtomicBool::new(false));
-            let stopped = stop.clone();
+        ) -> std::io::Result<Listener> {
+            let listener = UnixListener::bind(&path)?;
+            // 绑定成功后立即接管路径，后续初始化失败也由 Drop 清理。
+            let handle = Listener {
+                identity: socket_identity(&path)?,
+                path,
+                stop: Arc::new(AtomicBool::new(false)),
+            };
+            std::fs::set_permissions(&handle.path, std::fs::Permissions::from_mode(0o600))?;
+            let stopped = handle.stop.clone();
             std::thread::Builder::new()
                 .name("plinth-instance".into())
                 .spawn(move || {
@@ -314,15 +333,7 @@ mod imp {
                             continue;
                         };
                         let _ = stream.set_read_timeout(Some(REPLY_TIMEOUT));
-                        let mut bytes = Vec::new();
-                        let read = (&mut stream)
-                            .take(MESSAGE_LIMIT + 1)
-                            .read_to_end(&mut bytes);
-                        if read.is_err() || bytes.len() as u64 > MESSAGE_LIMIT {
-                            continue;
-                        }
-                        // 内容不是 plinth 发出的或格式不正确时不答复。
-                        let Some(launch) = decode(&bytes) else {
+                        let Some(launch) = read_message(&mut stream) else {
                             continue;
                         };
                         let (answer, answered) = channel();
@@ -333,10 +344,22 @@ mod imp {
                         };
                         let _ = stream.write_all(reply);
                     }
-                })
-                .ok()?;
-            Some(Listener { path, stop })
+                })?;
+            Ok(handle)
         }
+    }
+
+    /// 多读一个字节以区分恰好达到上限和超长消息。错误或非 Plinth 消息不交给界面线程。
+    pub(super) fn read_message(stream: &mut UnixStream) -> Option<Launch> {
+        let mut bytes = Vec::new();
+        stream
+            .take(MESSAGE_LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 > MESSAGE_LIMIT {
+            return None;
+        }
+        decode(&bytes)
     }
 
     impl Drop for Listener {
@@ -344,8 +367,13 @@ mod imp {
             // 监听线程阻塞在 `accept` 上，需要先连接一次使其返回，线程读到停止标志后退出，
             // 之后才能移除套接字文件；先移除文件会使该连接失败，监听线程无法退出。
             self.stop.store(true, Ordering::Relaxed);
-            let _ = UnixStream::connect(&self.path);
-            let _ = std::fs::remove_file(&self.path);
+            let owns_socket = || socket_identity(&self.path).ok() == Some(self.identity);
+            if owns_socket() {
+                let _ = UnixStream::connect(&self.path);
+                if owns_socket() {
+                    let _ = std::fs::remove_file(&self.path);
+                }
+            }
         }
     }
 }

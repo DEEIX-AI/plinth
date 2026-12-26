@@ -45,7 +45,10 @@ impl Relay {
             let dir = std::env::temp_dir().join(name);
             std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
             let socket = dir.join("ask");
-            let listener = std::os::unix::net::UnixListener::bind(&socket)?;
+            // 绑定失败时 Relay 尚未建立，没有 Drop 负责清理刚创建的私有目录。
+            let listener = std::os::unix::net::UnixListener::bind(&socket).inspect_err(|_| {
+                let _ = std::fs::remove_dir(&dir);
+            })?;
             let relay = Self {
                 address: socket.into_os_string(),
                 done: Arc::clone(&done),
