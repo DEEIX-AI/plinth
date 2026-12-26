@@ -413,6 +413,23 @@ fn workspace_image_settings_do_not_grant_downloads_or_writes_outside_the_root() 
 }
 
 #[test]
+fn existing_workspace_metadata_image_setting_never_creates_an_attachment_or_link() {
+    let root = sample_folder("image-metadata");
+    let config = root.join(".plinth/config.json");
+    let original = br#"{"markdown":{"imageFolder":".plinth/assets"}}"#;
+    std::fs::create_dir_all(root.join(".plinth")).unwrap();
+    std::fs::write(&config, original).unwrap();
+    let note = root.join("note.md");
+    std::fs::write(&note, "").unwrap();
+    let mut app = app_with(&note, false);
+    app.paste_image(b"test");
+    assert_eq!(app.editor.active().unwrap().text().end_pos(), 0);
+    assert!(!root.join(".plinth/assets").exists());
+    assert_eq!(std::fs::read(config).unwrap(), original);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn image_storage_failed_override_keeps_existing_files_and_global_destination() {
     let root = sample_folder("image-invalid-config");
     let config = plinth_config::WorkspaceLayout::new(&root).config_path();

@@ -373,6 +373,114 @@ fn html_tables_keep_the_cell_after_absolute_value_formulas() {
 }
 
 #[test]
+fn export_workspace_metadata_allows_only_explicit_legacy_images() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("plinth-export-metadata-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let metadata = root.join("nested/.PLINTH");
+    fs::create_dir_all(metadata.join("assets")).unwrap();
+    fs::create_dir_all(metadata.join("history")).unwrap();
+    let mut png = Vec::new();
+    {
+        let encoder = png::Encoder::new(&mut png, 1, 1);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[0]).unwrap();
+    }
+    fs::write(metadata.join("config.json"), b"private config").unwrap();
+    fs::write(metadata.join("history/old.png"), &png).unwrap();
+    fs::write(metadata.join("assets/old.png"), &png).unwrap();
+    fs::write(metadata.join("assets/fake.png"), b"private config").unwrap();
+    fs::write(root.join("public.png"), &png).unwrap();
+    let out = root.join("dist");
+    let md_path = out.join("note.md");
+    let html_path = out.join("note.html");
+    let md = |source: &str| {
+        write_markdown_bundle(
+            source,
+            &md_path,
+            &MarkdownExportOptions {
+                source_dir: Some(&root),
+                workspace_root: Some(&root),
+                strip_front_matter: false,
+                rewrite_wikilinks: true,
+                assets_dir_name: "note.assets",
+            },
+        )
+    };
+    let html = |source: &str, inline_assets| {
+        write_html_export(
+            source,
+            &html_path,
+            &HtmlExportOptions {
+                title: "Example",
+                source_dir: Some(&root),
+                workspace_root: Some(&root),
+                inline_assets,
+                preserve_line_breaks: false,
+                parse_options: Default::default(),
+                theme: sample_theme(),
+            },
+        )
+    };
+    let source = "![old](nested/%2EPLINTH/assets/old.png)\n![ok](public.png)";
+    assert_eq!(md(source).unwrap().copied_assets.len(), 2);
+    assert_eq!(fs::read(out.join("note.assets/old.png")).unwrap(), png);
+    assert_eq!(
+        md("![[nested/.PLINTH/assets/old.png]]")
+            .unwrap()
+            .copied_assets
+            .len(),
+        1
+    );
+    assert_eq!(html(source, false).unwrap(), 2);
+    assert_eq!(fs::read(out.join("note_files/old.png")).unwrap(), png);
+    assert_eq!(html(source, true).unwrap(), 2);
+    assert!(
+        fs::read_to_string(&html_path)
+            .unwrap()
+            .contains("data:image/png;base64,")
+    );
+    fs::write(&md_path, "existing").unwrap();
+    fs::write(&html_path, "existing").unwrap();
+    let md_asset = out.join("note.assets/public.png");
+    let html_asset = out.join("note_files/public.png");
+    fs::write(&md_asset, b"previous").unwrap();
+    fs::write(&html_asset, b"previous").unwrap();
+    let blocked = |url: &str| {
+        let source = format!("![ok](public.png)\n![bad]({url})");
+        assert!(md(&source).is_err(), "{url}");
+        assert!(html(&source, false).is_err(), "{url}");
+        assert!(html(&source, true).is_err(), "{url}");
+        assert_eq!(fs::read(&md_path).unwrap(), b"existing");
+        assert_eq!(fs::read(&html_path).unwrap(), b"existing");
+        assert_eq!(fs::read(&md_asset).unwrap(), b"previous");
+        assert_eq!(fs::read(&html_asset).unwrap(), b"previous");
+    };
+    for url in [
+        "nested/.PLINTH/config.json",
+        "nested/.PLINTH/assets/fake.png",
+        "nested/.PLINTH/history/old.png",
+        "nested/.PLINTH/assets/missing.png",
+    ] {
+        blocked(url);
+    }
+    assert!(md("![[nested/.PLINTH/config.json]]").is_err());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(metadata.join("assets/old.png"), root.join("alias.png"))
+            .unwrap();
+        std::os::unix::fs::symlink(root.join("public.png"), metadata.join("assets/link.png"))
+            .unwrap();
+        std::fs::hard_link(root.join("public.png"), metadata.join("assets/hard.png")).unwrap();
+        blocked("alias.png");
+        blocked("nested/.PLINTH/assets/link.png");
+        blocked("nested/.PLINTH/assets/hard.png");
+    }
+    assert_eq!(fs::read(metadata.join("assets/old.png")).unwrap(), png);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn export_blocks_absolute_paths_parent_traversal_and_symlink_escapes() {
     let base = std::env::temp_dir().join(format!("plinth-export-sec-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);

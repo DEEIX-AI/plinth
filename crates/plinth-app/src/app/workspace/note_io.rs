@@ -274,7 +274,10 @@ pub(crate) fn replace_in_closed_file(
     source: SearchVersion,
 ) -> Result<usize, String> {
     // 搜索允许浏览文件链接，批量写回不能借链接越过原搜索目录和锁。
-    if plinth_backend::fs::is_symlink(path) || plinth_editor::canonical_path(path) != path {
+    if plinth_backend::is_workspace_metadata(path)
+        || plinth_backend::fs::is_symlink(path)
+        || plinth_editor::canonical_path(path) != path
+    {
         return Err(t!("editor-original-changed").to_owned());
     }
     let mut doc = Document::open(DocumentId(u64::MAX), path.to_path_buf())

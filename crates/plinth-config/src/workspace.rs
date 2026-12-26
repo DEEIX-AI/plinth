@@ -9,19 +9,22 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs::File;
-use std::io::{Error, ErrorKind};
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use plinth_core::hash::fnv;
 
 use crate::files::{self, canonicalize};
 
-/// 工作区元数据目录名。
-pub const WORKSPACE_DIR: &str = ".plinth";
+mod metadata;
+pub(crate) use metadata::CONFIG_LIMIT;
+pub use plinth_backend::WORKSPACE_DIR;
 
 /// 工作区目录布局版本。
 pub const WORKSPACE_SPEC_VERSION: u32 = 2;
 
+const ATTRIBUTION_GITIGNORE: &str =
+    "# Plinth: 本机缓存与临时文件，不进 git\ncache/\n*.tmp\n*.bak\n.DS_Store\n";
 const V1_GITIGNORE: &str =
     "# Plinth: 本机缓存、历史对象与临时文件，不进 git\ncache/\nhistory/\n*.tmp\n*.bak\n.DS_Store\n";
 
@@ -44,6 +47,12 @@ impl WorkspaceLayout {
     /// 返回规范化后的工作区根目录。
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// A sync root inside private metadata would bypass relative-path filters.
+    pub fn is_metadata_root(path: &Path) -> bool {
+        plinth_backend::is_workspace_metadata(path)
+            || plinth_backend::is_workspace_metadata(&resolve_with_existing_ancestor(path))
     }
 
     /// 与笔记相对路径不同，私有目录和根目录本身也属于工作区。
@@ -96,6 +105,9 @@ impl WorkspaceLayout {
             path.to_path_buf()
         };
 
+        if plinth_backend::is_workspace_metadata(&rel) {
+            return None;
+        }
         let mut segments = Vec::new();
         for component in rel.components() {
             match component {
@@ -110,67 +122,7 @@ impl WorkspaceLayout {
             }
         }
 
-        if segments.is_empty()
-            || segments
-                .iter()
-                .any(|s| s.eq_ignore_ascii_case(WORKSPACE_DIR))
-        {
-            return None;
-        }
-        Some(segments.join("/"))
-    }
-
-    /// 确保项目配置目录存在，补建缺失的忽略文件。拒绝沿符号链接写入。
-    ///
-    /// # Errors
-    ///
-    /// 目录无效或无法写入时返回文件系统错误。
-    pub fn ensure_initialized(&self) -> std::io::Result<()> {
-        let dir = self.plinth_dir();
-        plinth_backend::fs::create_dir_all(&dir)?;
-        self.ensure_gitignore()
-    }
-
-    /// 打开已有项目时补建或升级默认忽略规则，不为普通目录创建 .plinth。
-    pub(crate) fn ensure_gitignore(&self) -> std::io::Result<()> {
-        use plinth_backend::fs;
-        if !fs::symlink_metadata(self.plinth_dir())?.is_dir() {
-            return Err(ErrorKind::InvalidInput.into());
-        }
-        let path = self.gitignore_path();
-        if fs::symlink_metadata(&path).is_ok() {
-            // 用户编辑过的规则保持原样。写入临时文件后再次确认，避免覆盖并发修改。
-            let stock = |path: &Path| {
-                fs::symlink_metadata(self.plinth_dir()).is_ok_and(|m| m.is_dir())
-                    && fs::symlink_metadata(path).is_ok_and(|m| {
-                        m.is_file() && m.len == V1_GITIGNORE.len() as u64 && !m.cloud_placeholder
-                    })
-                    && fs::read(path).is_ok_and(|bytes| bytes == V1_GITIGNORE.as_bytes())
-            };
-            if !stock(&path) {
-                return Ok(());
-            }
-            let validate = |p: &Path| {
-                if stock(p) {
-                    Ok(())
-                } else {
-                    Err(ErrorKind::AlreadyExists.into())
-                }
-            };
-            let options = fs::SaveOptions {
-                before_publish: Some(&validate),
-                ..Default::default()
-            };
-            return fs::save(&path, &options, |out| {
-                out.write_all(DEFAULT_GITIGNORE.as_bytes())
-            })
-            .map(drop)
-            .map_err(Error::other);
-        }
-        match fs::create_new(path, DEFAULT_GITIGNORE.as_bytes()) {
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
-            other => other,
-        }
+        (!segments.is_empty()).then(|| segments.join("/"))
     }
 
     /// 返回工作区在本机运行时目录中的写锁路径。
@@ -179,7 +131,7 @@ impl WorkspaceLayout {
     }
 
     fn prepare_lock(&self) -> std::io::Result<PathBuf> {
-        let dir = files::locks_dir().ok_or_else(|| Error::from(ErrorKind::NotFound))?;
+        let dir = files::locks_dir().ok_or(ErrorKind::NotFound)?;
         files::prepare_locks_dir(&dir)?;
         Ok(dir.join(format!("{}.lock", self.workspace_id())))
     }

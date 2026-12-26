@@ -14,6 +14,25 @@ pub(crate) struct ImageFolderDraft {
     value: Option<String>,
 }
 
+// Convert a typed host path before saving a shared setting. Resolving the filename
+// placeholder here would accidentally bind the workspace to one particular note.
+fn shared_image_location(root: &Path, absolute: &Path) -> Option<String> {
+    let relative = absolute.strip_prefix(root).ok()?.to_str()?;
+    if relative.is_empty() {
+        return ImageLocation::Workspace.setting("", true);
+    }
+    if relative.trim() != relative {
+        return None;
+    }
+    let path = if cfg!(windows) {
+        relative.replace('\\', "/")
+    } else {
+        relative.to_owned()
+    };
+    // An explicit workspace prefix keeps templates relative to the workspace.
+    ImageLocation::WorkspaceFolder.setting(&path, false)
+}
+
 impl App {
     pub(crate) fn image_workspace_override(&self) -> bool {
         self.panels.project_image_folder.is_some()
@@ -167,7 +186,18 @@ impl App {
         let root = self
             .workspace_config_root()
             .ok_or_else(|| t!("settings-workspace-image-folder-no-workspace").to_owned())?;
-        Config::save_project_image_folder(root, value.as_deref()).map_err(|e| e.to_string())?;
+        if let Some(raw) = &value {
+            self.check_image_location(raw, true)?;
+        }
+        if let Err(error) = Config::save_project_image_folder(root, value.as_deref()) {
+            // The settings may have been published before Git rule maintenance failed.
+            self.refresh_project_markdown();
+            if self.panels.project_image_folder == value {
+                self.store.config_rev += 1;
+                self.settings.snapshots.invalidate_scroll();
+            }
+            return Err(error.to_string());
+        }
         self.panels.project_image_folder = value;
         // Wake the editor window immediately, even when workspace file watching is delayed.
         self.store.config_rev += 1;
@@ -274,6 +304,22 @@ impl App {
         self.request_redraw();
     }
 
+    fn check_image_location(&self, raw: &str, project: bool) -> Result<(), String> {
+        let (root, doc) = self.image_example_context();
+        let (location, path) = ImageLocation::parse(project.then_some(raw), Some(raw));
+        // Without a base, only absolute locations can be checked before insertion.
+        if root.is_none() && doc.is_none() && !Path::new(path).is_absolute() {
+            return Ok(());
+        }
+        let sample = root.unwrap_or(Path::new("")).join("Note.md");
+        let folder = location.resolve(root, doc.unwrap_or(&sample), path);
+        let boundary = if project { root } else { None };
+        if !paste::image_folder_allowed(boundary, &folder) {
+            return Err(t!("editor-image-folder-unsafe").to_owned());
+        }
+        Ok(())
+    }
+
     fn save_image_location(&mut self, location: ImageLocation, input: &str) -> Result<(), String> {
         if self.restoring_image_location() {
             return Ok(());
@@ -288,16 +334,18 @@ impl App {
             .to_owned()
         })?;
         if project {
-            if location == ImageLocation::Custom {
-                let (root, doc) = self.image_example_context();
-                let Some(root) = root else {
-                    return Err(t!("settings-workspace-image-folder-no-workspace").to_owned());
-                };
-                let sample = root.join("Note.md");
-                let folder = location.resolve(Some(root), doc.unwrap_or(&sample), input.trim());
-                if !crate::app::editor::paste::image_folder_inside(root, &folder) {
-                    return Err(t!("editor-image-folder-unsafe").to_owned());
-                }
+            let raw = if location == ImageLocation::Custom && Path::new(&raw).is_absolute() {
+                let root = self
+                    .image_example_context()
+                    .0
+                    .ok_or_else(|| t!("settings-workspace-image-folder-no-workspace").to_owned())?;
+                shared_image_location(root, Path::new(&raw))
+                    .ok_or_else(|| t!("editor-image-folder-unsafe").to_owned())?
+            } else {
+                raw
+            };
+            if self.settings.image_draft.is_some() {
+                self.check_image_location(&raw, true)?;
             }
             if let Some(draft) = &mut self.settings.image_draft {
                 draft.value = Some(raw);
@@ -305,6 +353,7 @@ impl App {
                 self.write_image_override(Some(raw))?;
             }
         } else {
+            self.check_image_location(&raw, false)?;
             self.config.markdown_image_folder =
                 (location != ImageLocation::Document).then_some(raw);
             self.save_config();
@@ -385,6 +434,9 @@ impl App {
             _ => {}
         }
         let folder = location.resolve(root, doc, path);
+        if plinth_backend::is_workspace_metadata(&folder) {
+            return None;
+        }
         let folder = if location == ImageLocation::Custom {
             let normalized = plinth_preview::links::normalize_path(&folder)?;
             if self.editing_project_folder() && root.is_some_and(|r| !normalized.starts_with(r)) {

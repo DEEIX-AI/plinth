@@ -29,7 +29,7 @@ impl Worker<'_> {
     pub(super) fn search_remote(&mut self) {
         let walk = self.walk;
         for root in std::iter::once(&walk.root).chain(walk.extra.iter().map(|(_, dir)| dir)) {
-            if !plinth_backend::is_remote(root) {
+            if !plinth_backend::is_remote(root) || plinth_backend::is_workspace_metadata(root) {
                 continue;
             }
             if walk.cancel.load(Relaxed) || self.remaining().is_none() {
@@ -55,7 +55,7 @@ impl Worker<'_> {
             Source::Files(files) => {
                 let paths: Vec<_> = files
                     .iter()
-                    .filter(|p| p.starts_with(root))
+                    .filter(|p| p.starts_with(root) && !plinth_backend::is_workspace_metadata(p))
                     .filter_map(|path| plinth_backend::locate(path).map(|at| at.path))
                     .collect();
                 if paths.is_empty() {
@@ -67,7 +67,7 @@ impl Worker<'_> {
         let (skip, skipped): (Vec<_>, Vec<_>) = walk
             .dirty
             .keys()
-            .filter(|p| p.starts_with(root))
+            .filter(|p| p.starts_with(root) && !plinth_backend::is_workspace_metadata(p))
             .filter_map(|path| Some((plinth_backend::locate(path)?.path, path)))
             .unzip();
         let q = &walk.query;
@@ -141,6 +141,9 @@ impl Worker<'_> {
                 } => {
                     let path = crate::workspace::listing::checked_path(root, &at.target, &path)
                         .ok_or(io::ErrorKind::InvalidData)?;
+                    if plinth_backend::is_workspace_metadata(&path) {
+                        continue;
+                    }
                     FileResult {
                         source: SearchVersion::Unversioned,
                         relative: crate::workspace::tree::labelled_path(

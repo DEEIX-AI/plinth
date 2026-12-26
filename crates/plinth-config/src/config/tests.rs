@@ -633,6 +633,31 @@ fn project_edits_keep_legacy_keys_and_back_up_comments_only_locally() {
 }
 
 #[test]
+fn project_image_folder_rejects_metadata_but_legacy_values_can_be_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let layout = crate::WorkspaceLayout::new(root);
+    for folder in [
+        " .plinth ",
+        "${workspace}/nested/.PLINTH/assets",
+        r"notes\.Plinth\assets",
+    ] {
+        let error = Config::save_project_image_folder(root, Some(folder)).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(!layout.plinth_dir().exists());
+    }
+    layout.ensure_initialized().unwrap();
+    let old = r#"{"markdown":{"imageFolder":".plinth/assets"}}"#;
+    std::fs::write(layout.config_path(), old).unwrap();
+    let read = || Config::load_project(root).unwrap().0.markdown_image_folder;
+    assert_eq!(read().as_deref(), Some(".plinth/assets"));
+    assert!(Config::save_project_image_folder(root, Some(".plinth/new")).is_err());
+    assert_eq!(std::fs::read_to_string(layout.config_path()).unwrap(), old);
+    Config::save_project_image_folder(root, Some(".plinth-copy")).unwrap();
+    assert_eq!(read().as_deref(), Some(".plinth-copy"));
+}
+
+#[test]
 fn image_settings_preserve_unrecognized_workspace_sections() {
     let dir = std::env::temp_dir().join(format!("plinth-project-section-{}", std::process::id()));
     let layout = crate::WorkspaceLayout::new(&dir);

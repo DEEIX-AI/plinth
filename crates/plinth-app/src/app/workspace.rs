@@ -293,6 +293,8 @@ pub(crate) struct Panels {
     pub(crate) project_image_folder: Option<String>,
     /// 当前工作区 `.plinth/config.json` 中缓存的其余 `markdown.*` 覆盖项。
     pub(crate) project_markdown: ProjectMarkdownOverrides,
+    /// Repeated watch notifications should not recreate the same warning.
+    pub(crate) project_warning: Option<(PathBuf, String)>,
     /// 侧栏搜索面板的状态。
     pub global: GlobalSearch,
     /// 文件视图底部大纲的状态。
@@ -314,9 +316,27 @@ impl App {
         let Some(root) = self.workspace_config_root() else {
             self.panels.project_image_folder = None;
             self.panels.project_markdown = Default::default();
+            self.panels.project_warning = None;
             return;
         };
-        if let Some((project, _)) = Config::load_project(root) {
+        let loaded = Config::load_project(root);
+        let warning = loaded.as_ref().and_then(|(_, problems)| {
+            let problem = problems.first()?;
+            Some((
+                root.to_owned(),
+                problem.chars().take(240).collect::<String>(),
+            ))
+        });
+        if self.panels.project_warning != warning {
+            if let Some((_, reason)) = &warning {
+                self.notify(
+                    NoticeKind::Warning,
+                    plinth_i18n::t!("settings-project-config-warning", reason = reason.as_str()),
+                );
+            }
+            self.panels.project_warning = warning;
+        }
+        if let Some((project, _)) = loaded {
             self.panels.project_image_folder = project
                 .markdown_image_folder
                 .filter(|s| !s.trim().is_empty());

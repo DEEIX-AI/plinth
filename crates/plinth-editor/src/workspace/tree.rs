@@ -251,7 +251,7 @@ impl HiddenEntries {
 pub(crate) fn walker(dir: &Path) -> WalkBuilder {
     let mut builder = WalkBuilder::new(dir);
     // `hidden(false)` 关闭 `ignore` 对以 `.` 开头的名字的过滤：`.github`、`.editorconfig`
-    // 照常收录，只有 [`HIDDEN`] 中的名字由 `filter_entry` 跳过。
+    // 照常收录，工作区元数据和 [`HIDDEN`] 中的名字始终跳过。
     builder
         .hidden(false)
         .parents(true)
@@ -261,11 +261,14 @@ pub(crate) fn walker(dir: &Path) -> WalkBuilder {
         .git_exclude(true)
         .require_git(in_repository(dir))
         .follow_links(false)
-        .filter_entry(|entry| !HIDDEN.contains(&entry.file_name().to_string_lossy().as_ref()));
+        .filter_entry(|entry| {
+            !plinth_backend::is_workspace_metadata(entry.path())
+                && !HIDDEN.contains(&entry.file_name().to_string_lossy().as_ref())
+        });
     builder
 }
 
-/// 同 [`walker`]，但不遵守忽略规则，只跳过 [`HIDDEN`] 中的名字。
+/// 同 [`walker`]，但不遵守忽略规则，仍跳过工作区元数据和 [`HIDDEN`] 中的名字。
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn walker_with_ignored(dir: &Path) -> WalkBuilder {
     let mut builder = walker(dir);
@@ -286,14 +289,7 @@ fn in_repository(dir: &Path) -> bool {
     })
 }
 
-/// 判断类型为 `kind` 的目录项 `path` 是否作为文件收录：普通文件，或指向普通文件的符号链接。
-///
-/// 只有符号链接才多做一次 stat。指向目录的符号链接不收录、不进入，避免链接成环时无限遍历，
-/// 以及同一棵目录被重复收录。
-pub(crate) fn is_listed_file(kind: impl Into<plinth_backend::fs::Kind>, path: &Path) -> bool {
-    let kind = kind.into();
-    kind.is_file() || kind.is_symlink() && plinth_backend::fs::is_file(path)
-}
+pub(crate) use plinth_search::is_listed_file;
 
 impl Workspace {
     /// 打开目录作为工作区，只读取顶层，返回就绪的文件树。

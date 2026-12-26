@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use pulldown_cmark::{Event, Tag, html};
 
 use super::{
-    MAX_EXPORT_ASSET_BYTES, MAX_INLINE_ASSET_BYTES, escape_html_attr, resolve_local_asset,
-    sanitize_css_color, sanitize_css_font_stack, sanitize_css_page_size, sanitize_image_url,
-    sanitize_link_url, split_front_matter,
+    MAX_INLINE_ASSET_BYTES, escape_html_attr, resolve_local_asset, sanitize_css_color,
+    sanitize_css_font_stack, sanitize_css_page_size, sanitize_image_url, sanitize_link_url,
+    split_front_matter,
 };
 
 /// 标题装饰线样式。
@@ -472,6 +472,8 @@ pub struct HtmlExportOptions<'a> {
 /// HTML 导出生成结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HtmlExportOutput {
+    /// A referenced private file was blocked. Do not publish this document.
+    pub blocked_metadata: bool,
     /// 完整的 HTML5 文档内容。
     pub html: String,
     /// 当 `inline_assets == false` 时需要随页面一同复制的资源 `(相对目标路径, 源路径)`。
@@ -511,6 +513,7 @@ pub fn render_html(
     let mut used_names = HashSet::new();
     let mut assets = Vec::new();
     let mut inlined_images = 0usize;
+    let mut blocked_metadata = false;
 
     let events = parser.map(|mut event| {
         match &mut event {
@@ -520,13 +523,19 @@ pub fn render_html(
                 }
             }
             Event::Start(Tag::Image { dest_url, .. }) => {
-                if let Some(asset_path) =
-                    resolve_local_asset(options.source_dir, options.workspace_root, dest_url)
-                {
+                if let Some(asset_path) = resolve_local_asset(
+                    options.source_dir,
+                    options.workspace_root,
+                    dest_url,
+                    &mut blocked_metadata,
+                ) {
                     if options.inline_assets {
                         if let Some(data_uri) = inline_data_uri(&asset_path) {
                             *dest_url = data_uri.into();
                             inlined_images += 1;
+                        } else if plinth_backend::is_workspace_metadata(&asset_path) {
+                            blocked_metadata = true;
+                            *dest_url = "".into();
                         } else if !sanitize_image_url(dest_url) {
                             *dest_url = "".into();
                         }
@@ -536,7 +545,7 @@ pub fn render_html(
                         assets.push((rel.clone(), asset_path));
                         *dest_url = format!("./{rel}").into();
                     }
-                } else if !sanitize_image_url(dest_url) {
+                } else if blocked_metadata || !sanitize_image_url(dest_url) {
                     *dest_url = "".into();
                 }
             }
@@ -695,6 +704,7 @@ img {{ max-width: 100%; height: auto; border-radius: 6px; break-inside: avoid; }
     );
 
     HtmlExportOutput {
+        blocked_metadata,
         html,
         assets,
         inlined_images,
@@ -717,31 +727,11 @@ pub fn write_html_export(
         .filter(|s| !s.is_empty())
         .unwrap_or("export");
     let rendered = render_html(source, stem, options);
-    if let Some(parent) = out_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        plinth_backend::fs::create_dir_all(parent)?;
+    if rendered.blocked_metadata {
+        return Err(super::private_asset_error());
     }
-    plinth_backend::fs::write(out_path, rendered.html.as_bytes())?;
-    let parent = out_path.parent().unwrap_or_else(|| Path::new(""));
-    let mut copied = 0usize;
-    for (rel, src) in &rendered.assets {
-        let meta = plinth_backend::fs::metadata(src)?;
-        if !meta.is_file() || meta.cloud_placeholder || meta.len > MAX_EXPORT_ASSET_BYTES {
-            continue;
-        }
-        let dest = parent.join(rel);
-        if let Some(dir) = dest.parent() {
-            plinth_backend::fs::create_dir_all(dir)?;
-        }
-        let bytes = plinth_backend::fs::read(src)?;
-        if bytes.len() as u64 > MAX_EXPORT_ASSET_BYTES {
-            continue;
-        }
-        plinth_backend::fs::write(&dest, &bytes)?;
-        copied += 1;
-    }
-    Ok(rendered.inlined_images + copied)
+    super::write_bundle(out_path, rendered.html.as_bytes(), &rendered.assets)?;
+    Ok(rendered.inlined_images + rendered.assets.len())
 }
 
 fn sanitize_f32(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
@@ -1224,14 +1214,7 @@ fn inline_data_uri(path: &Path) -> Option<String> {
         "ico" => "image/x-icon",
         _ => return None,
     };
-    let meta = plinth_backend::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.cloud_placeholder || meta.len > MAX_INLINE_ASSET_BYTES {
-        return None;
-    }
-    let bytes = plinth_backend::fs::read(path).ok()?;
-    if bytes.len() as u64 > MAX_INLINE_ASSET_BYTES {
-        return None;
-    }
+    let bytes = super::asset_bytes(path, MAX_INLINE_ASSET_BYTES).ok()?;
     Some(format!("data:{mime};base64,{}", encode_base64(&bytes)))
 }
 

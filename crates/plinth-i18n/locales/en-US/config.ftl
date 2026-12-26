@@ -85,3 +85,4 @@ config-ui-density-invalid = { $name } must be "compact" or "comfortable"; ignore
 config-outline-side-invalid = { $name } must be "left" or "right"; ignored
 config-status-bar-mode-invalid = { $name } must be "hidden", "bar", or "floating"; ignored
 config-text-direction-invalid = { $name } must be "auto", "ltr", or "rtl"; ignored
+config-project-ignore-failed = Workspace settings were saved, but .plinth/.gitignore could not be updated. { $error }
