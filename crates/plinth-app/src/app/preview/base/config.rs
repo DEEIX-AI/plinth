@@ -596,26 +596,28 @@ impl App {
         }
         let doc_id = doc.id;
         let was_dirty = doc.is_dirty();
-        let eol = doc.line_ending.as_str().to_owned();
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        let raw_source = rope.to_string();
-        let normalized = if eol == "\n" {
-            raw_source
-        } else {
-            raw_source.replace(&eol, "\n")
-        };
-        let Ok(patched_lf) = patch_base_yaml(&normalized, op) else {
-            self.flash(t!("base-parse-error"));
+        let old_text = rope.to_string();
+        let resize = matches!(op, BasePatchOp::SetColumnSize { .. });
+        // Width changes are byte-preserving. Other operations still emit normalized YAML.
+        let eol = doc.line_ending.as_str();
+        let normalize = !resize && eol != "\n";
+        let normalized = normalize.then(|| old_text.replace(eol, "\n"));
+        let Ok(patched) = patch_base_yaml(normalized.as_deref().unwrap_or(&old_text), op) else {
+            self.flash(if resize {
+                t!("properties-cannot-edit")
+            } else {
+                t!("base-parse-error")
+            });
             return false;
         };
-        let next_text = if eol == "\n" {
-            patched_lf
+        let next_text = if normalize {
+            patched.replace('\n', eol)
         } else {
-            patched_lf.replace('\n', &eol)
+            patched
         };
-        let old_text = rope.to_string();
         if old_text == next_text {
             return true;
         }

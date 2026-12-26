@@ -1,6 +1,8 @@
 //! Visual filter model and surgical `.base` YAML patch writer.
 
-use serde_yaml::{Mapping, Number, Value};
+mod column_size;
+
+use serde_yaml::{Mapping, Value};
 
 use super::PropRef;
 use super::parse::{
@@ -232,6 +234,7 @@ pub enum BasePatchOp {
 /// Apply `op` to a `.base` YAML string and validate the resulting document via [`BaseSpec::parse`].
 ///
 /// Leading `#` comment lines before the YAML mapping are preserved verbatim.
+/// Column resizing edits the source in place and refuses ambiguous changes.
 ///
 /// # Errors
 ///
@@ -363,21 +366,24 @@ pub fn patch_base_yaml(source: &str, op: BasePatchOp) -> Result<String, BaseErro
             width,
         } => {
             let view = view_mapping_mut(views, view_index)?;
-            let key = Value::String("columnSize".to_owned());
+            let columns = view
+                .entry(Value::String("columnSize".to_owned()))
+                .or_insert_with(|| Value::Mapping(Mapping::new()))
+                .as_mapping_mut()
+                .ok_or_else(|| BaseError::new("columnSize must be a mapping"))?;
             let canonical = PropRef::parse(&prop_key).canonical_key();
-            let clamped = u64::from(width.clamp(54, 480));
-            let col_val = view
-                .entry(key)
-                .or_insert_with(|| Value::Mapping(Mapping::new()));
-            if !col_val.is_mapping() {
-                *col_val = Value::Mapping(Mapping::new());
+            let width = width.clamp(54, 480);
+            // A note property can be written as either `name` or `note.name`.
+            let mut aliases = columns
+                .keys()
+                .filter_map(Value::as_str)
+                .filter(|k| PropRef::parse(k).canonical_key() == canonical);
+            let key = aliases.next().unwrap_or(&canonical).to_owned();
+            if aliases.next().is_some() {
+                return Err(BaseError::new("Ambiguous column size"));
             }
-            if let Some(map) = col_val.as_mapping_mut() {
-                map.insert(
-                    Value::String(canonical),
-                    Value::Number(Number::from(clamped)),
-                );
-            }
+            columns.insert(Value::String(key), Value::from(width));
+            return column_size::patch(source, &root_val, view_index, &canonical, width);
         }
         BasePatchOp::SetViewFilters {
             view_index,

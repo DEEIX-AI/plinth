@@ -482,3 +482,42 @@ fn markdown_embedded_bases_support_this_context_view_switch_and_writeback() {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn base_column_resize_preserves_comments_on_disk() {
+    let dir = sample_folder("base-resize-comments");
+    let path = dir.join("Books.base");
+    let input = "# top\nviews:\n  - type: table\n    name: Books # keep-me\n    order:\n      - file.name\n";
+    std::fs::write(&path, input).unwrap();
+    let mut app = app_base(&dir, &path);
+    app.drag_base_col_resize(0, 0., 120., 58.);
+    app.finish_base_col_resize(0);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("178"));
+    assert!(saved.contains("name: Books # keep-me"));
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        saved
+    );
+}
+
+#[test]
+fn base_column_resize_refuses_to_change_a_shared_mapping() {
+    let dir = sample_folder("base-shared-width");
+    let path = dir.join("Books.base");
+    let input = "views:\n- type: table\n  order: [file.name]\n  columnSize: &sizes\n    file.name: 120 # keep\n- type: table\n  columnSize: *sizes\n";
+    std::fs::write(&path, input).unwrap();
+    let mut app = app_base(&dir, &path);
+    app.drag_base_col_resize(0, 0., 120., 58.);
+    app.finish_base_col_resize(0);
+    let doc = app.editor.active().unwrap();
+    assert!(!doc.is_dirty());
+    assert_eq!(doc.text().rope().unwrap().to_string(), input);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), input);
+}
