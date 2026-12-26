@@ -465,7 +465,9 @@ impl App {
         // 预览中只复制选中的文字（预览只读，剪切也只复制）。
         if self.markdown_focused() {
             if let Some(text) = self.markdown_selected_text() {
-                self.set_clipboard(text, false);
+                if !self.set_clipboard(text, false) {
+                    return;
+                }
                 self.flash(t!("editor-selection-copied"));
             }
             return;
@@ -482,13 +484,13 @@ impl App {
                     &text,
                     sel.rows(),
                     sel.cols(),
-                ) && self.clipboard.set_text(tsv, false)
+                ) && self.set_clipboard(tsv, false)
                 {
                     self.flash(t!("editor-selection-copied"));
+                    if cut {
+                        self.clear_table_selection(sel);
+                    }
                 }
-            }
-            if cut {
-                self.clear_table_selection(sel);
             }
             return;
         }
@@ -533,20 +535,25 @@ impl App {
             content.push_str(doc.line_ending.as_str());
         }
 
-        let mark_md = self.focus == Focus::Editor;
-        let snapshot = mark_md.then(|| content.clone());
-        self.set_clipboard(content, whole_line);
-        if let Some(key) = snapshot {
-            self.sync_markdown_copy_source(&[&key]);
-        }
-
-        if cut {
+        if self.copy_editor_text(content, whole_line) && cut {
             self.run(if whole_line {
                 Command::DeleteLine
             } else {
                 Command::Delete { word: false }
             });
         }
+    }
+
+    /// 剪切只在写入成功后删除原文，跨文档粘贴的来源也必须与剪贴板内容一致。
+    fn copy_editor_text(&mut self, content: String, whole_line: bool) -> bool {
+        let source = (self.focus == Focus::Editor).then(|| content.clone());
+        if !self.set_clipboard(content, whole_line) {
+            return false;
+        }
+        if let Some(key) = source {
+            self.sync_markdown_copy_source(&[&key]);
+        }
+        true
     }
 
     /// 多光标时复制（`cut` 为 `true` 时剪切）：各选区的文字按位置顺序以换行符连接；
@@ -593,14 +600,7 @@ impl App {
 
         // 整行各自带有行尾换行符，直接相连；选中的文字之间补充换行符。
         let content = parts.join(if whole_line { "" } else { ending });
-        let mark_md = self.focus == Focus::Editor;
-        let snapshot = mark_md.then(|| content.clone());
-        self.set_clipboard(content, whole_line);
-        if let Some(key) = snapshot {
-            self.sync_markdown_copy_source(&[&key]);
-        }
-
-        if cut {
+        if self.copy_editor_text(content, whole_line) && cut {
             // 剪切只删除选中的文字：空选区（光标）替换为空串不算修改。
             self.run(if whole_line {
                 Command::DeleteLine

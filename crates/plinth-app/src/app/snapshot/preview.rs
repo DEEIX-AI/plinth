@@ -8,6 +8,7 @@ use super::*;
 mod base;
 mod block_handles;
 mod caret;
+mod clipboard;
 mod editor_writing;
 mod epub;
 mod guides;
