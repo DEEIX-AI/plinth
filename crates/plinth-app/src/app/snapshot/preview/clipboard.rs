@@ -142,15 +142,28 @@ fn failed_table_handle_cut_preserves_rows_and_columns() {
 
 #[test]
 fn failed_file_paste_keeps_rectangle_and_successful_paste_undoes_in_one_step() {
+    use plinth_config::ImageInsertAction::{CopyExternal, KeepPath};
+
     let (mut app, dir) = live_doc("clipboard-file-rectangle", GRID);
     let outside = empty_folder("clipboard-external-image");
     let file = outside.join("missing.png");
-    assert!(!file.exists());
+    let local = dir.join("moved.png");
+    let folder = dir.join("folder.png");
+    std::fs::create_dir(&folder).unwrap();
     select_rectangle(&mut app);
-    app.clipboard.copied_files = vec![file.clone()];
-    app.paste();
-    assert_eq!(doc_text(&app), GRID);
-    assert!(app.active_table_selection().is_some());
+    let selected = app.active_table_selection().unwrap();
+    for (action, path) in [
+        (CopyExternal, local),
+        (CopyExternal, folder),
+        (KeepPath, file.clone()),
+        (CopyExternal, file.clone()),
+    ] {
+        app.config.markdown_image_insert_action = Some(action);
+        app.clipboard.copied_files = vec![path];
+        app.paste();
+        assert_eq!(doc_text(&app), GRID);
+        assert_eq!(app.active_table_selection().as_ref(), Some(&selected));
+    }
 
     std::fs::write(&file, b"example").unwrap();
     app.paste();

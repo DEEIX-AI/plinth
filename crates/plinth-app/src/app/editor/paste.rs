@@ -327,6 +327,18 @@ impl App {
             return;
         };
 
+        // 原地引用的图片不会经过复制。替换矩形选区前先检查整批图片，避免用失效链接清空单元格。
+        if rectangle.is_some()
+            && let Some(path) = files
+                .iter()
+                .find(|path| paste::is_markdown_image(path) && !plinth_backend::fs::is_file(path))
+        {
+            self.notify(
+                NoticeKind::Error,
+                t!("editor-reading-failed", name = display_name(path)),
+            );
+            return;
+        }
         let root = self.active_folder().map(Path::to_path_buf);
         let folder = self.markdown_image_folder();
         let policy = doc_dir
