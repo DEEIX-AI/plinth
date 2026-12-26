@@ -418,6 +418,7 @@ pub enum Setting {
     ImageFolder,
     ImageName,
     MarkdownDropFileAction,
+    ImageHost(crate::app::image_hosts::Field),
     /// Desktop-only settings entries.
     #[cfg(not(target_arch = "wasm32"))]
     Desktop(DesktopSetting),

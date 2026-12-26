@@ -447,3 +447,109 @@ fn ignored_aliases_cannot_authorize_their_targets() {
     assert!(plan.files[0].read().is_err());
     assert_eq!(scan(&app, None).references(), 0);
 }
+
+#[test]
+fn selecting_a_provider_changes_visible_settings_and_invalidates_stale_work() {
+    use crate::layout::{DesktopSetting, Setting, SettingsPage};
+    let mut app = sample("image-hosts-profile", BODY);
+    let plan = scan(&app, None);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Images);
+    let profile = Setting::ImageHost(Field::Profile);
+    let port = Setting::Desktop(DesktopSetting::ImageUploadPort);
+    assert!(app.settings_layout().row(profile).is_some());
+    assert!(app.settings_layout().row(port).is_some());
+    let index = Provider::ALL
+        .iter()
+        .position(|&p| p == Provider::Github)
+        .unwrap();
+    use crate::app::{MenuCommand, MenuEntry, MenuTarget};
+    app.settings_scroll_setting_into_view(profile);
+    app.settings_open_menu(profile);
+    let menu = app
+        .overlays
+        .context_menu
+        .as_ref()
+        .expect("image host picker");
+    let command = MenuCommand::ImageHost(app.host_menu().1 + index);
+    assert!(matches!(menu.target, MenuTarget::ImageHosts));
+    assert!(MenuEntry::offers(&menu.entries, command));
+    app.run_menu_command(command);
+    assert_eq!(app.host_summary().0, Provider::Github);
+    assert!(
+        app.settings_layout()
+            .row(Setting::ImageHost(Field::Repo))
+            .is_some()
+    );
+    assert!(
+        app.settings_layout()
+            .row(Setting::ImageHost(Field::Bucket))
+            .is_none()
+    );
+    assert!(app.settings_layout().row(port).is_none());
+    let repo = Setting::ImageHost(Field::Repo);
+    app.settings_start_editing(repo);
+    app.edit_field(|field| field.insert("owner/images"));
+    app.settings_commit_field();
+    assert_eq!(app.host_value(Field::Repo), "owner/images");
+    assert_eq!(
+        Book::load().unwrap().current().value(Field::Repo),
+        "owner/images"
+    );
+    assert!(plan.check(&app).is_err());
+    app.choose_host(0);
+    assert_eq!(app.host_summary().0, Provider::PicGo);
+    assert!(app.settings_layout().row(port).is_some());
+}
+
+#[test]
+fn inserting_a_file_does_not_auto_authorize_other_sources() {
+    let app = sample("image-hosts-fence", BODY);
+    let mut plan = scan(&app, None);
+    let mut saved = plan.scope.profile.as_ref().clone();
+    saved.auto = true;
+    plan.scope.profile = Arc::new(saved.clone());
+    let only = plan.files[1].path.clone();
+    plan.retain_inserted(&saved, &[only]);
+    assert_eq!(plan.references(), 1);
+    saved.auto = false;
+    plan.retain_inserted(&saved, &[]);
+    assert_eq!(plan.references(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn automatic_file_insertion_uses_the_configured_program_only_for_new_images() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut app = sample("image-auto-insert", "![existing](a.png)\n\n");
+    let root = app.active_folder().unwrap().to_path_buf();
+    let script = root.join("trusted upload");
+    fs::write(
+        &script,
+        b"#!/bin/sh\n[ -f \"$1\" ] || exit 1\nprintf 'https://cdn.example.org/new.png\\n'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    let index = Provider::ALL
+        .iter()
+        .position(|&p| p == Provider::Command)
+        .unwrap();
+    app.choose_host(app.host_menu().1 + index);
+    app.set_host_value(Field::Program, script.to_str().unwrap())
+        .unwrap();
+    app.set_host_auto(true);
+    assert!(app.host_summary().2);
+    app.paste_files(&[root.join("图 2.png")]);
+    assert!(text(&app).contains("![existing](a.png)"));
+    assert!(
+        text(&app).contains("https://cdn.example.org/new.png"),
+        "{}",
+        text(&app)
+    );
+    app.run(Edit::Undo);
+    assert!(!text(&app).contains("https://cdn.example.org/new.png"));
+    assert!(root.join("图 2.png").exists());
+    app.set_host_auto(false);
+    app.paste_files(&[root.join("a.png")]);
+    assert!(!text(&app).contains("https://cdn.example.org/new.png"));
+}

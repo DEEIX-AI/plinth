@@ -10,10 +10,15 @@ use super::{AlertButton, App, BackgroundJob, NoticeAction, NoticeKind, Workspace
 use plan::{Plan, Scope};
 use service::{Failure, Outcome};
 
+use super::image_hosts::{Field, Provider};
+use profiles::{Book, Profile};
 mod plan;
+mod profiles;
 mod service;
+mod settings;
 #[cfg(test)]
 mod tests;
+mod vault;
 
 /// Large payloads and potentially sensitive paths and URLs stay out of event diagnostics.
 #[derive(Clone, PartialEq)]
@@ -29,13 +34,15 @@ impl std::fmt::Debug for Action {
 enum Command {
     Start(Arc<Plan>),
     Review(Arc<Plan>, usize),
-    Test(u16),
+    Test(u16, Arc<Profile>),
+    Edit(Arc<Book>, Field),
     Copy(String),
 }
 
 #[derive(Default)]
 pub(crate) struct State {
     pub(super) pending: Option<Pending>,
+    book: std::cell::OnceCell<Book>,
     last: Option<Arc<Report>>,
 }
 
@@ -54,6 +61,7 @@ impl Drop for Pending {
 
 enum Step {
     Scanned(Option<Plan>),
+    Inserted(Option<Plan>),
     Review(Plan, usize),
     Sent(Batch),
     Tested(u16, Outcome),
@@ -62,7 +70,7 @@ enum Step {
 impl Step {
     fn plan_mut(&mut self) -> Option<&mut Plan> {
         match self {
-            Self::Scanned(plan) => plan.as_mut(),
+            Self::Scanned(plan) | Self::Inserted(plan) => plan.as_mut(),
             Self::Review(plan, _) => Some(plan),
             Self::Sent(batch) => Some(&mut batch.plan),
             Self::Tested(..) => None,
@@ -124,6 +132,34 @@ impl App {
     }
 
     fn scan_images(&mut self, only: Option<Range<usize>>) {
+        self.scan_image_sources(only, None);
+    }
+
+    // Only files explicitly inserted by the image clipboard / file-drop paths
+    // qualify. Never infer consent from pasted Markdown, HTML or another note.
+    pub(super) fn inserted_images(&mut self, range: Range<usize>, targets: &[std::path::PathBuf]) {
+        if self.upload_port().is_none() || targets.is_empty() {
+            return;
+        }
+        let Ok(book) = Book::load() else { return };
+        if !book.current().auto {
+            return;
+        }
+        if self.tasks.uploads.pending.is_some() {
+            self.notify(NoticeKind::Info, t!("host-insert-busy"));
+            return;
+        }
+        self.scan_image_sources(
+            Some(range),
+            Some((book.current().clone(), targets.to_vec())),
+        );
+    }
+
+    fn scan_image_sources(
+        &mut self,
+        only: Option<Range<usize>>,
+        inserted: Option<(Profile, Vec<std::path::PathBuf>)>,
+    ) {
         if self.tasks.uploads.pending.is_some() {
             self.cancel_upload_notice();
             return;
@@ -147,16 +183,31 @@ impl App {
             return;
         };
         self.upload_worker(t!("upload-image-scan").to_owned(), move |_| {
-            Step::Scanned(Plan::scan(scope, port, &rope.to_string(), only))
+            let mut plan = Plan::scan(scope, port, &rope.to_string(), only);
+            if let Some((profile, targets)) = inserted {
+                if let Some(plan) = &mut plan {
+                    plan.retain_inserted(&profile, &targets);
+                }
+                Step::Inserted(plan)
+            } else {
+                Step::Scanned(plan)
+            }
         });
     }
 
     pub(super) fn test_image_upload(&mut self) {
         if let Some(port) = self.upload_port() {
+            let Ok(book) = Book::load() else {
+                self.notify(NoticeKind::Error, Failure::Config.message());
+                return;
+            };
             self.upload_dialog(
                 t!("upload-image-test-title"),
-                &t!("upload-image-test-confirm", port = port),
-                Command::Test(port),
+                &t!(
+                    "upload-image-test-confirm",
+                    destination = book.current().destination(port)
+                ),
+                Command::Test(port, Arc::new(book.current().clone())),
                 None,
             );
         }
@@ -218,7 +269,7 @@ impl App {
         let detail = t!(
             "upload-image-policy",
             names = names,
-            port = plan.port,
+            destination = plan.scope.profile.destination(plan.port),
             skipped = skipped
         );
         let plan = Arc::new(plan);
@@ -274,16 +325,25 @@ impl App {
         }
         match action.0 {
             Command::Copy(_) => unreachable!(),
-            Command::Test(port) if self.upload_port() == Some(port) => {
+            Command::Edit(book, field) => {
+                if let Err(error) = self.apply_host_action(&book, field) {
+                    self.notify(NoticeKind::Error, error.message());
+                } else {
+                    self.notify(NoticeKind::Done, t!("host-updated"));
+                }
+            }
+            Command::Test(port, profile) if self.upload_port() == Some(port) => {
                 self.upload_worker(t!("upload-image-testing").to_owned(), move |cancelled| {
                     let result =
                         plinth_editor::paste::encode_png(16, 16, &[46, 124, 165, 255].repeat(256))
                             .ok_or(Failure::Source)
-                            .and_then(|bytes| service::upload(port, &bytes, "png", cancelled));
+                            .and_then(|bytes| {
+                                service::upload(&profile, port, &bytes, "png", cancelled)
+                            });
                     Step::Tested(port, result)
                 });
             }
-            Command::Test(_) => self.notify(NoticeKind::Warning, t!("upload-image-stale")),
+            Command::Test(..) => self.notify(NoticeKind::Warning, t!("upload-image-stale")),
             Command::Start(plan) => {
                 let references = plan.references();
                 self.advance_upload(
@@ -389,6 +449,14 @@ impl App {
         match step {
             Step::Sent(batch) => self.send_next_image(batch),
             Step::Review(plan, index) => self.choose_upload_item(plan, index),
+            Step::Inserted(Some(plan)) if plan.references() > 0 => {
+                self.send_next_image(Batch {
+                    references: plan.references(),
+                    plan,
+                    results: vec![],
+                });
+            }
+            Step::Inserted(_) => self.notify(NoticeKind::Info, t!("host-insert-kept")),
             Step::Scanned(Some(plan)) => self.confirm_images(plan),
             Step::Scanned(None) => self.notify(NoticeKind::Warning, t!("upload-image-limit")),
             Step::Tested(port, result) if self.upload_port() == Some(port) => match result {
@@ -429,9 +497,22 @@ impl App {
             self.upload_worker(message, move |cancelled| {
                 let file = &batch.plan.files[index];
                 let result = file.read().and_then(|(bytes, ext)| {
-                    service::upload(batch.plan.port, &bytes, ext, cancelled)
+                    service::upload(
+                        &batch.plan.scope.profile,
+                        batch.plan.port,
+                        &bytes,
+                        ext,
+                        cancelled,
+                    )
                 });
-                if result == Err(Failure::Unavailable) {
+                if matches!(
+                    result,
+                    Err(Failure::Unavailable
+                        | Failure::Credential
+                        | Failure::Config
+                        | Failure::Transport
+                        | Failure::Changed)
+                ) {
                     // The same local endpoint handles the whole queue.
                     batch.results.resize(total, result);
                 } else {
@@ -474,7 +555,13 @@ impl App {
                     details.push(format!("{} — {}", file.name(), error.message()));
                     if valid
                         && file.referenced()
-                        && matches!(error, Failure::Unavailable | Failure::Rejected)
+                        && matches!(
+                            error,
+                            Failure::Unavailable
+                                | Failure::Rejected
+                                | Failure::Transport
+                                | Failure::Credential
+                        )
                     {
                         retry.push(file);
                     }

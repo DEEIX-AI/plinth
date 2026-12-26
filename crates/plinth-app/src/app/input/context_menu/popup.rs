@@ -1538,6 +1538,7 @@ impl App {
                 plinth_config::DropFileAction::ALL.get(i)
                     == Some(&self.effective_drop_file_action())
             }
+            MenuCommand::ImageHost(i) => self.host_menu().0 == i,
             MenuCommand::FileIconTheme(i) => self.file_icon_choice() == i,
             MenuCommand::FileTreeSortOrder(i) => {
                 plinth_config::FileTreeSortOrder::ALL.get(i) == Some(&self.file_tree_sort_order())

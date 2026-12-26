@@ -237,6 +237,7 @@ impl App {
                     MenuLabel::plain("")
                 }
             }
+            MenuCommand::ImageHost(i) => MenuLabel::plain(&self.host_label(i)),
             MenuCommand::FileIconTheme(index) => MenuLabel::plain(self.file_icon_label(index)),
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::Desktop(DesktopMenuCommand::MoreExtensions(view)) => {

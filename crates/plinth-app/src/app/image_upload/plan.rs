@@ -14,7 +14,7 @@ use plinth_preview::note_links::{
     Destination, DestinationSyntax, ReferenceKind, RewriteScope, rewrite_targets,
 };
 
-use super::{App, Failure};
+use super::{App, Book, Failure, Profile};
 
 pub(super) const DOCUMENT_LIMIT: usize = 8 * 1024 * 1024;
 const FILE_LIMIT: u64 = 20 * 1024 * 1024;
@@ -24,6 +24,7 @@ const REFERENCE_LIMIT: usize = 1000;
 
 #[derive(Clone, PartialEq)]
 pub(super) struct Scope {
+    pub profile: Arc<Profile>,
     id: DocumentId,
     path: PathBuf,
     root: Option<PathBuf>,
@@ -45,6 +46,7 @@ impl Scope {
             return None;
         }
         Some(Self {
+            profile: Arc::new(Book::load().ok()?.current().clone()),
             id: doc.id,
             path: path.clone(),
             root: app.workspace_folder_of(path),
@@ -269,6 +271,18 @@ impl Plan {
         })
     }
 
+    pub(super) fn retain_inserted(&mut self, profile: &Profile, targets: &[PathBuf]) {
+        if !profile.auto || self.scope.profile.as_ref() != profile || targets.len() > COUNT_LIMIT {
+            self.files.clear();
+            return;
+        }
+        let allowed = targets
+            .iter()
+            .filter_map(|p| canonicalize(p).ok())
+            .collect::<std::collections::HashSet<_>>();
+        self.files.retain(|file| allowed.contains(&file.path));
+    }
+
     pub(super) fn size(&self) -> String {
         plinth_preview::image::size_label(self.files.iter().map(|file| file.stamp.len).sum())
     }
@@ -287,6 +301,7 @@ impl Plan {
         if self.scope.id != now.id
             || self.scope.path != now.path
             || self.scope.root != now.root
+            || self.scope.profile != now.profile
             || self.scope.excludes != now.excludes
         {
             return Err(Failure::Source);

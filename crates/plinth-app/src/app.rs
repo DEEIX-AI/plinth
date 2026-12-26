@@ -12,6 +12,7 @@ pub(crate) mod export;
 mod fields;
 pub(crate) mod file_icons;
 pub(crate) mod hits;
+pub(crate) mod image_hosts;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod image_upload;
 pub(crate) mod import;

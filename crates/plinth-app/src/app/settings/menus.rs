@@ -48,6 +48,7 @@ impl App {
             Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => *target == MenuTarget::DefaultFileLocation,
+            Setting::ImageHost(_) => *target == MenuTarget::ImageHosts,
             Setting::MarkdownDropFileAction => *target == MenuTarget::MarkdownDropFileAction,
             Setting::ExportPreset => *target == MenuTarget::ExportPreset,
             Setting::ExportSubpagePreset => *target == MenuTarget::ExportSubpagePreset,
@@ -277,6 +278,7 @@ impl App {
                 }
                 t!("settings-default-file-location-none")
             }
+            Setting::ImageHost(field) => return Cow::Owned(self.host_value(field)),
             Setting::MarkdownDropFileAction => {
                 crate::layout::drop_file_action_label(self.effective_drop_file_action())
             }

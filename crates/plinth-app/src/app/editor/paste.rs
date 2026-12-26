@@ -374,7 +374,7 @@ impl App {
             &targets,
             self.image_link_options(),
         );
-        self.insert_snippet(snippet);
+        self.insert_snippet(snippet, &targets);
         self.files_created(copied);
     }
 
@@ -494,7 +494,7 @@ impl App {
                     std::slice::from_ref(&path),
                     self.image_link_options(),
                 );
-                self.insert_snippet(snippet);
+                self.insert_snippet(snippet, std::slice::from_ref(&path));
                 let mut created = vec![path];
                 created.extend((folder != dir).then_some(folder));
                 self.files_created(created);
@@ -556,9 +556,32 @@ impl App {
     }
 
     /// 在光标处插入 `snippet`，并选中其中的占位文字（有时）。
-    fn insert_snippet(&mut self, snippet: Snippet) {
+    fn insert_snippet(&mut self, snippet: Snippet, targets: &[PathBuf]) {
         let length = snippet.text.chars().count();
+        let before = (self.config.markdown_image_upload == Some(true))
+            .then(|| {
+                self.editor
+                    .active()
+                    .map(|doc| (doc.id, doc.revision, snippet.text.clone()))
+            })
+            .flatten();
         self.run(Command::Paste(snippet.text));
+        if let Some((id, revision, raw)) = before
+            && let Some(doc) = self.editor.active()
+            && doc.id == id
+            && doc.revision != revision
+            && doc.extra_selections().is_empty()
+            && let Some(rope) = doc.text().rope()
+            && let Some(start) = doc.selection.head.checked_sub(length)
+            && rope
+                .get_slice(start..doc.selection.head)
+                .is_some_and(|s| s == raw.as_str())
+        {
+            self.inserted_images(
+                rope.char_to_byte(start)..rope.char_to_byte(doc.selection.head),
+                targets,
+            );
+        }
         if let (Some(range), Some(doc)) = (snippet.placeholder, self.editor.active()) {
             let start = doc.selection.head.saturating_sub(length);
             self.select(start + range.start, start + range.end);

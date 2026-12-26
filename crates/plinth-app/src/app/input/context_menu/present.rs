@@ -395,6 +395,18 @@ impl App {
                 self.extend_default_file_location_desktop(&mut entries);
                 entries
             }
+            MenuTarget::ImageHosts => {
+                let (_, count) = self.host_menu();
+                let mut items: Vec<_> = (0..count)
+                    .map(|i| MenuEntry::Item(MenuCommand::ImageHost(i), true))
+                    .collect();
+                items.push(MenuEntry::Separator);
+                items.extend(
+                    (0..crate::app::image_hosts::Provider::ALL.len())
+                        .map(|i| MenuEntry::Item(MenuCommand::ImageHost(count + i), true)),
+                );
+                items
+            }
             MenuTarget::MarkdownDropFileAction => (0..plinth_config::DropFileAction::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::MarkdownDropFileAction(i), true))
                 .collect(),
@@ -906,6 +918,9 @@ impl App {
             MenuTarget::FirstLineIndent => Some(Setting::FirstLineIndent),
             MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
             MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
+            MenuTarget::ImageHosts => {
+                Some(Setting::ImageHost(crate::app::image_hosts::Field::Profile))
+            }
             MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
             MenuTarget::FileIconThemes => Some(Setting::FileIconThemes),
             MenuTarget::FileTreeSortOrder => Some(Setting::FileTreeSortOrder),
@@ -982,6 +997,7 @@ impl App {
                 | MenuTarget::FirstLineIndent
                 | MenuTarget::StartupBehavior
                 | MenuTarget::DefaultFileLocation
+                | MenuTarget::ImageHosts
                 | MenuTarget::MarkdownDropFileAction
                 | MenuTarget::FileIconThemes
                 | MenuTarget::FileTreeSortOrder

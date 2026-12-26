@@ -641,3 +641,40 @@ impl App {
     pub(super) fn cancel_image_upload(&mut self) {}
     pub(super) fn check_image_upload_permission(&mut self) {}
 }
+
+impl App {
+    pub(crate) fn host_summary(&self) -> (super::image_hosts::Provider, bool, bool) {
+        Default::default()
+    }
+    pub(crate) fn host_value(&self, _: super::image_hosts::Field) -> String {
+        String::new()
+    }
+    pub(super) fn host_menu(&self) -> (usize, usize) {
+        (0, 0)
+    }
+    pub(super) fn host_label(&self, index: usize) -> String {
+        super::image_hosts::Provider::ALL
+            .get(index)
+            .map_or(String::new(), |p| p.title().into())
+    }
+    pub(super) fn choose_host(&mut self, _: usize) {}
+    pub(super) fn set_host_value(
+        &mut self,
+        _: super::image_hosts::Field,
+        _: &str,
+    ) -> Result<(), &'static str> {
+        Ok(())
+    }
+    pub(super) fn set_host_auto(&mut self, _: bool) {}
+    pub(super) fn inserted_images(&mut self, _: std::ops::Range<usize>, _: &[std::path::PathBuf]) {}
+}
+
+impl App {
+    pub(crate) fn host_port(&self) -> Option<u16> {
+        None
+    }
+    pub(super) fn save_host_port(&mut self, _: Option<u16>) -> Result<(), &'static str> {
+        Ok(())
+    }
+    pub(super) fn reload_image_hosts(&mut self) {}
+}

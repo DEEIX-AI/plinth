@@ -794,6 +794,11 @@ impl App {
             modules: self.settings_modules(),
             show_image_folder: self.show_image_folder(),
             image_upload: self.config.markdown_image_upload == Some(true),
+            image_host: if self.config.markdown_image_upload == Some(true) {
+                self.host_summary()
+            } else {
+                Default::default()
+            },
             image_location: self.image_location(),
             image_override: self.image_workspace_override(),
             image_draft: self.settings.image_draft.is_some(),

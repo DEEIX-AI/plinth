@@ -294,6 +294,7 @@ impl App {
             Setting::FileTreeSortOrder => MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => MenuTarget::DefaultFileLocation,
+            Setting::ImageHost(_) => MenuTarget::ImageHosts,
             Setting::MarkdownDropFileAction => MenuTarget::MarkdownDropFileAction,
             Setting::ExportPreset => MenuTarget::ExportPreset,
             Setting::ExportSubpagePreset => MenuTarget::ExportSubpagePreset,

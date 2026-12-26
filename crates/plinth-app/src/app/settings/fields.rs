@@ -73,11 +73,9 @@ impl App {
             | Setting::SyncFormBucketOrRepo
             | Setting::SyncFormPrefixOrBranch
             | Setting::SyncFormRegion => self.detail_subpage_field_raw(setting),
-            s if s.is_image_upload_port() => self
-                .config
-                .markdown_image_upload_port
-                .map(|port| port.to_string()),
             Setting::ImageFolder => Some(self.image_folder_input().to_owned()),
+            Setting::ImageHost(field) => Some(self.host_value(field)),
+            s if s.is_image_upload_port() => self.host_port().map(|port| port.to_string()),
             Setting::ImageName => self.effective_image_name().map(str::to_owned),
             Setting::FilesExclude => (!self.config.files_exclude.is_empty())
                 .then(|| self.config.files_exclude.join(", ")),
@@ -271,6 +269,16 @@ impl App {
             return;
         }
         match setting {
+            Setting::ImageHost(field) => {
+                if let Err(message) =
+                    self.set_host_value(field, value.as_deref().unwrap_or_default())
+                {
+                    self.settings.error = Some((setting, message.into()));
+                    self.request_redraw();
+                    return;
+                }
+                self.finish_setting_edit();
+            }
             s if s.is_image_upload_port() => {
                 let port = match value {
                     None => None,
@@ -286,7 +294,11 @@ impl App {
                         Some(port)
                     }
                 };
-                self.config.markdown_image_upload_port = port;
+                if let Err(message) = self.save_host_port(port) {
+                    self.settings.error = Some((setting, message.into()));
+                    self.request_redraw();
+                    return;
+                }
                 self.finish_setting_edit();
                 self.save_config();
             }

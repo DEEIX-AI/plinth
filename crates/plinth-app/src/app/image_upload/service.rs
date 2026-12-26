@@ -10,11 +10,27 @@ use plinth_config::files;
 use plinth_i18n::t;
 use serde_json::{Value, json};
 
+mod command;
+mod requests;
+use super::{
+    Field, Provider,
+    profiles::{Book, Profile},
+    vault,
+};
+pub(super) use command::{arguments, program};
+pub(super) use requests::{Plugin, base_url};
+
 const MAX_REPLY: u64 = 64 * 1024;
 const MAX_URL: usize = 4096;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Failure {
+    Config,
+    Credential,
+    Bound,
+    Changed,
+    Transport,
+    Command,
     Source,
     Cancelled,
     Unavailable,
@@ -27,6 +43,12 @@ pub(super) enum Failure {
 impl Failure {
     pub(super) fn message(self) -> &'static str {
         match self {
+            Self::Config => t!("host-config-error"),
+            Self::Credential => t!("host-credential-error"),
+            Self::Bound => t!("host-bound"),
+            Self::Changed => t!("host-changed"),
+            Self::Transport => t!("host-transport-error"),
+            Self::Command => t!("host-command-error"),
             Self::Cancelled => t!("upload-image-cancelled"),
             Self::Source => t!("upload-image-source"),
             Self::Unavailable => t!("upload-image-unavailable"),
@@ -74,12 +96,38 @@ impl Drop for Snapshot {
     }
 }
 
-pub(super) fn upload(port: u16, bytes: &[u8], extension: &str, cancelled: &AtomicBool) -> Outcome {
+pub(super) fn upload(
+    profile: &Profile,
+    port: u16,
+    bytes: &[u8],
+    extension: &str,
+    cancelled: &AtomicBool,
+) -> Outcome {
+    if cancelled.load(Ordering::Acquire) {
+        return Err(Failure::Cancelled);
+    }
+    if Book::load()?.current() != profile {
+        return Err(Failure::Changed);
+    }
+    if profile.provider == Provider::Command {
+        return command::execute(profile, bytes, extension, cancelled);
+    }
+    if !profile.provider.local() {
+        return requests::upload(profile, bytes, extension, cancelled);
+    }
     let snapshot = Snapshot::stage(bytes, extension).map_err(|_| Failure::Source)?;
     if cancelled.load(Ordering::Acquire) {
         return Err(Failure::Cancelled);
     }
-    send(port, snapshot, crate::web::curl(), cancelled)
+    if Book::load()?.current() != profile {
+        return Err(Failure::Changed);
+    }
+    send(
+        profile.port.unwrap_or(port),
+        snapshot,
+        crate::web::curl(),
+        cancelled,
+    )
 }
 
 fn send(port: u16, snapshot: Snapshot, mut curl: Command, cancelled: &AtomicBool) -> Outcome {
@@ -107,6 +155,22 @@ fn send(port: u16, snapshot: Snapshot, mut curl: Command, cancelled: &AtomicBool
         "\n%{http_code}",
         &format!("http://127.0.0.1:{port}/upload"),
     ]);
+    let (code, reply) = transfer(curl, &body, cancelled)?;
+    match code {
+        0 => parse_reply(&reply),
+        7 => Err(Failure::Unavailable),
+        _ => Err(Failure::Unknown),
+    }
+}
+
+fn transfer(
+    mut curl: Command,
+    body: &[u8],
+    cancelled: &AtomicBool,
+) -> Result<(i32, Vec<u8>), Failure> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err(Failure::Cancelled);
+    }
     let mut child = curl
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -123,7 +187,7 @@ fn send(port: u16, snapshot: Snapshot, mut curl: Command, cancelled: &AtomicBool
     let sent = child
         .stdin
         .take()
-        .is_some_and(|mut input| input.write_all(&body).is_ok());
+        .is_some_and(|mut input| input.write_all(body).is_ok());
     let read = child
         .stdout
         .take()
@@ -133,11 +197,12 @@ fn send(port: u16, snapshot: Snapshot, mut curl: Command, cancelled: &AtomicBool
         let _ = child.wait();
         return Err(Failure::Unknown);
     }
-    match child.wait().ok().and_then(|status| status.code()) {
-        Some(0) => parse_reply(&reply),
-        Some(7) => Err(Failure::Unavailable),
-        _ => Err(Failure::Unknown),
-    }
+    let code = child
+        .wait()
+        .ok()
+        .and_then(|status| status.code())
+        .ok_or(Failure::Unknown)?;
+    Ok((code, reply))
 }
 
 fn payload(path: &Path) -> Result<Vec<u8>, Failure> {
@@ -170,6 +235,10 @@ fn parse_reply(reply: &[u8]) -> Outcome {
     let Some([Value::String(url)]) = value["result"].as_array().map(Vec::as_slice) else {
         return Err(Failure::Invalid);
     };
+    link(url)
+}
+
+fn link(url: &str) -> Outcome {
     if url.len() > MAX_URL
         || !url.starts_with("https://")
         || url.contains(['<', '>', '"', '\'', '\\', '`'])
@@ -178,7 +247,7 @@ fn parse_reply(reply: &[u8]) -> Outcome {
     {
         return Err(Failure::Invalid);
     }
-    Ok(url.clone())
+    Ok(url.to_owned())
 }
 
 #[cfg(test)]

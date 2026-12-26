@@ -150,6 +150,9 @@ impl App {
             return;
         }
         self.settings_leave_field();
+        if page == SettingsPage::Images {
+            self.reload_image_hosts();
+        }
         if page != SettingsPage::Images {
             self.settings.image_draft = None;
         }

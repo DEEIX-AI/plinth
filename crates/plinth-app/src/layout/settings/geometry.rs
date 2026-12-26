@@ -195,6 +195,7 @@ pub struct SettingsView<'a> {
     /// 正在输入的设置项。
     pub show_image_folder: bool,
     pub image_upload: bool,
+    pub image_host: (crate::app::image_hosts::Provider, bool, bool),
     pub image_location: plinth_editor::paste::ImageLocation,
     pub image_override: bool,
     pub image_draft: bool,
@@ -1263,6 +1264,14 @@ fn compute_sections_body(
         let top = y;
         let group_start = rows.len();
         for setting in items {
+            if let Setting::ImageHost(field) = setting
+                && !field.visible(view.image_host.0, view.image_host.1)
+            {
+                continue;
+            }
+            if setting.is_image_upload_port() && !view.image_host.0.local() {
+                continue;
+            }
             if !searching && !view.image_upload && setting.requires_image_upload() {
                 continue;
             }

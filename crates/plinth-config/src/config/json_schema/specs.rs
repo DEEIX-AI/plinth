@@ -1095,7 +1095,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 b(
                     "imageUpload",
                     false,
-                    "Allow manual uploads via local PicGo or PicList. 允许手动通过本机 PicGo 或 PicList 上传图片。",
+                    "Allow uploads to the selected image host. Per-profile automatic upload is off by default. 允许向选定图床上传图片，各图床默认关闭自动上传。",
                 ),
                 n(
                     "imageUploadPort",

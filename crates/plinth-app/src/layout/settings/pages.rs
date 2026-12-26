@@ -74,7 +74,8 @@ fn beta_group(title: &'static str, items: Vec<Setting>) -> Section {
 
 impl Setting {
     pub(super) fn requires_image_upload(self) -> bool {
-        desktop::UPLOAD_SETTINGS.contains(&self) && !self.is_image_upload_switch()
+        matches!(self, Setting::ImageHost(_))
+            || desktop::UPLOAD_SETTINGS.contains(&self) && !self.is_image_upload_switch()
     }
 }
 
@@ -209,7 +210,11 @@ impl SettingsPage {
                 ),
                 group(t!("settings-section-remote-images"), {
                     let mut items = vec![Setting::RemoteImages, Setting::ImageLocalizeRemote];
-                    items.extend_from_slice(desktop::UPLOAD_SETTINGS);
+                    if let Some((switch, rest)) = desktop::UPLOAD_SETTINGS.split_first() {
+                        items.push(*switch);
+                        items.extend(crate::app::image_hosts::Field::ALL.map(Setting::ImageHost));
+                        items.extend_from_slice(rest);
+                    }
                     items
                 }),
             ],

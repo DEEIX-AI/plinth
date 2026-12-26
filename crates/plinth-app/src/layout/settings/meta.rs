@@ -70,6 +70,7 @@ impl Setting {
             Setting::ImageSyntax => t!("settings-image-syntax"),
             Setting::ImageAlt => t!("settings-image-alt"),
             Setting::ImageFolder => t!("settings-image-folder"),
+            Setting::ImageHost(field) => field.label(),
             Setting::ImageName => t!("settings-image-name"),
             Setting::MarkdownDropFileAction => t!("settings-drop-file-action"),
             #[cfg(not(target_arch = "wasm32"))]
@@ -310,6 +311,7 @@ impl Setting {
             Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
             Setting::ImageWorkspaceOverride => Some(t!("settings-workspace-image-folder-desc")),
 
+            Setting::ImageHost(field) => field.description(),
             Setting::ImageName => Some(t!("settings-image-name-desc")),
             Setting::MarkdownDropFileAction if cfg!(target_os = "macos") => {
                 Some(t!("settings-drop-file-action-desc-macos"))
@@ -565,6 +567,7 @@ impl Setting {
             | Setting::ParagraphSpacing
             | Setting::LetterSpacing
             | Setting::ContentWidth => SettingControl::Slider,
+            Setting::ImageHost(field) => field.control(),
             Setting::ImageFolder
             | Setting::ImageName
             | Setting::FilesExclude

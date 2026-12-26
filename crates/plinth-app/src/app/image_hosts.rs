@@ -1,0 +1,205 @@
+//! Upload preferences exposed by the shared settings renderer. Only desktop
+//! builds register the rows or have access to credentials and transports.
+use crate::layout::SettingControl;
+use plinth_i18n::t;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Provider {
+    #[default]
+    PicGo,
+    PicList,
+    Github,
+    Oss,
+    Cos,
+    Qiniu,
+    R2,
+    S3,
+    Compatible,
+    Http,
+    Command,
+    Plugin,
+}
+
+impl Provider {
+    pub(crate) const ALL: [Self; 12] = [
+        Self::PicGo,
+        Self::PicList,
+        Self::Github,
+        Self::Oss,
+        Self::Cos,
+        Self::Qiniu,
+        Self::R2,
+        Self::S3,
+        Self::Compatible,
+        Self::Http,
+        Self::Command,
+        Self::Plugin,
+    ];
+
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::PicGo => "PicGo",
+            Self::PicList => "PicList",
+            Self::Github => "GitHub",
+            Self::Oss => t!("host-oss"),
+            Self::Cos => t!("host-cos"),
+            Self::Qiniu => t!("host-qiniu"),
+            Self::R2 => "Cloudflare R2",
+            Self::S3 => "Amazon S3",
+            Self::Compatible => t!("host-compatible"),
+            Self::Http => "HTTP API",
+            Self::Command => t!("host-command"),
+            Self::Plugin => t!("host-plugin"),
+        }
+    }
+
+    pub(crate) fn local(self) -> bool {
+        matches!(self, Self::PicGo | Self::PicList)
+    }
+    pub(crate) fn storage(self) -> bool {
+        matches!(
+            self,
+            Self::Oss | Self::Cos | Self::Qiniu | Self::R2 | Self::S3 | Self::Compatible
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Field {
+    Profile,
+    Name,
+    Repo,
+    Branch,
+    Bucket,
+    Region,
+    Account,
+    Endpoint,
+    Access,
+    Prefix,
+    Domain,
+    Program,
+    Arguments,
+    Manifest,
+    Part,
+    Pointer,
+    Header,
+    Secret,
+    Forget,
+    Auto,
+    Remove,
+}
+
+impl Field {
+    pub(crate) const ALL: [Self; 21] = [
+        Self::Profile,
+        Self::Name,
+        Self::Repo,
+        Self::Branch,
+        Self::Bucket,
+        Self::Region,
+        Self::Account,
+        Self::Endpoint,
+        Self::Access,
+        Self::Prefix,
+        Self::Domain,
+        Self::Program,
+        Self::Arguments,
+        Self::Manifest,
+        Self::Part,
+        Self::Pointer,
+        Self::Header,
+        Self::Secret,
+        Self::Forget,
+        Self::Auto,
+        Self::Remove,
+    ];
+    pub(crate) fn visible(self, p: Provider, saved: bool) -> bool {
+        use Field::*;
+        match self {
+            Profile | Name | Remove | Auto => true,
+            Repo | Branch => p == Provider::Github,
+            Bucket | Access => p.storage(),
+            Prefix | Domain => p.storage() || p == Provider::Github,
+            Region => p.storage() && p != Provider::R2,
+            Account => p == Provider::R2,
+            Endpoint => matches!(p, Provider::Http | Provider::Compatible),
+            Program | Arguments => p == Provider::Command,
+            Manifest => p == Provider::Plugin,
+            Part | Pointer | Header => p == Provider::Http,
+            Secret => !p.local() && p != Provider::Command,
+            Forget => saved,
+        }
+    }
+    pub(crate) fn control(self) -> SettingControl {
+        match self {
+            Self::Profile => SettingControl::Choice,
+            Self::Secret | Self::Forget | Self::Remove => SettingControl::Button,
+            Self::Auto => SettingControl::Switch,
+            _ => SettingControl::Text,
+        }
+    }
+    pub(crate) fn label(self) -> &'static str {
+        use Field::*;
+        match self {
+            Profile => t!("host-profile"),
+            Name => t!("host-name"),
+            Repo => t!("host-repo"),
+            Branch => t!("host-branch"),
+            Bucket => t!("host-bucket"),
+            Region => t!("host-region"),
+            Account => t!("host-account"),
+            Endpoint => t!("host-endpoint"),
+            Access => "Access Key ID",
+            Prefix => t!("host-prefix"),
+            Domain => t!("host-domain"),
+            Program => t!("host-program"),
+            Arguments => t!("host-arguments"),
+            Manifest => t!("host-manifest"),
+            Part => t!("host-part"),
+            Pointer => t!("host-pointer"),
+            Header => t!("host-header"),
+            Secret => t!("host-secret"),
+            Forget => t!("host-forget"),
+            Auto => t!("host-auto"),
+            Remove => t!("host-remove"),
+        }
+    }
+    pub(crate) fn description(self) -> Option<&'static str> {
+        use Field::*;
+        Some(match self {
+            Profile => t!("host-profile-desc"),
+            Endpoint => t!("host-endpoint-desc"),
+            Domain => t!("host-domain-desc"),
+            Program => t!("host-program-desc"),
+            Arguments => t!("host-arguments-desc"),
+            Manifest => t!("host-manifest-desc"),
+            Secret => t!("host-secret-desc"),
+            Auto => t!("host-auto-desc"),
+            Header => t!("host-header-desc"),
+            Remove => t!("host-remove-desc"),
+            Region => t!("host-region-desc"),
+            _ => return None,
+        })
+    }
+    pub(crate) fn hint(self) -> &'static str {
+        use Field::*;
+        match self {
+            Repo => "owner/repo",
+            Branch => t!("host-default-branch"),
+            Bucket => "my-images",
+            Region => "cn-hangzhou / ap-guangzhou / cn-east-1 / us-east-1",
+            Endpoint => "https://…",
+            Domain => "https://images.example.org",
+            Prefix => "images",
+            Arguments => r#"["upload", "{file}"]"#,
+            Manifest => "…/uploader.json",
+            Part => "file",
+            Pointer => "/url",
+            Header => "Authorization",
+            _ => "",
+        }
+    }
+}

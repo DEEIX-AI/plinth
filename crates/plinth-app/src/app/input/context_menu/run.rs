@@ -167,6 +167,11 @@ impl App {
                 }
                 _ => {}
             },
+            MenuTarget::ImageHosts => {
+                if let MenuCommand::ImageHost(i) = command {
+                    self.choose_host(i);
+                }
+            }
             MenuTarget::MarkdownDropFileAction => {
                 if self.panels.project_markdown.drop_file_action.is_none()
                     && let MenuCommand::MarkdownDropFileAction(i) = command
