@@ -20,7 +20,7 @@ fn assert_refused(app: &App, source: &str) {
     assert!(app.clipboard.holds_line("previous"));
     assert!(app.markdown_copy_source_for(&[Some("previous")]).is_some());
     assert_eq!(
-        app.status.message,
+        app.status.message.as_deref(),
         Some(plinth_i18n::t!("editor-paste-clipboard-unavailable"))
     );
 }
