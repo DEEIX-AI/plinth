@@ -593,27 +593,7 @@ impl SettingsLayout {
         {
             Vec::new()
         } else if let Some(sub) = active_detail_subpage {
-            let mut sections = super::pages::subpage_sections(sub);
-            if sub == Setting::ImageUploads {
-                let (provider, saved, _) = view.image_host;
-                for section in &mut sections {
-                    section.items.retain(|&setting| {
-                        if !view.image_upload {
-                            return setting.is_image_upload_switch();
-                        }
-                        match setting {
-                            Setting::ImageHost(field) => {
-                                field.in_summary()
-                                    || view.host_expanded && field.in_form(provider, saved)
-                            }
-                            s if s.is_image_upload_port() => view.host_expanded && provider.local(),
-                            _ => true,
-                        }
-                    });
-                }
-                sections.retain(|section| !section.items.is_empty());
-            }
-            sections
+            visible_subpage_sections(sub, view)
                 .into_iter()
                 .map(|section| (page, section))
                 .collect()
@@ -1476,4 +1456,27 @@ fn layout_section_row(
         prefer_preview_below: false,
     });
     row.h
+}
+
+fn visible_subpage_sections(sub: Setting, view: &SettingsView<'_>) -> Vec<super::pages::Section> {
+    let mut sections = super::pages::subpage_sections(sub);
+    if sub == Setting::ImageUploads {
+        let (provider, saved, _) = view.image_host;
+        for section in &mut sections {
+            section.items.retain(|&setting| {
+                if !view.image_upload {
+                    return setting.is_image_upload_switch();
+                }
+                match setting {
+                    Setting::ImageHost(field) => {
+                        field.in_summary() || view.host_expanded && field.in_form(provider, saved)
+                    }
+                    s if s.is_image_upload_port() => view.host_expanded && provider.local(),
+                    _ => true,
+                }
+            });
+        }
+        sections.retain(|section| !section.items.is_empty());
+    }
+    sections
 }
